@@ -263,6 +263,15 @@ pub struct UpcomingResetWeekly {
     pub remaining_percent: f64,
 }
 
+/// 登录凭据中明确记录的订阅周期，仅用于监控降级，不代表实时续费或取消状态。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CredentialSubscriptionPeriod {
+    pub starts_at: Option<DateTime<Utc>>,
+    pub ends_at: Option<DateTime<Utc>>,
+    /// JWT iat 仅用于标记记录时间，绝不作为订阅周期边界。
+    pub recorded_at: Option<DateTime<Utc>>,
+}
+
 fn named_rate_window_usage_known_default() -> bool {
     true
 }
@@ -441,6 +450,10 @@ pub struct UsageSnapshot {
     /// dashboard/API. These are not derived from quota reset windows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subscription: Option<SubscriptionMetadata>,
+
+    /// 临时监控数据，不进入持久化或桌面桥接；与确认的订阅到期日期分别建模。
+    #[serde(skip)]
+    pub credential_subscription_period: Option<CredentialSubscriptionPeriod>,
 }
 
 impl UsageSnapshot {
@@ -463,6 +476,7 @@ impl UsageSnapshot {
             login_method: None,
             plan_observation: None,
             subscription: None,
+            credential_subscription_period: None,
         }
     }
 
