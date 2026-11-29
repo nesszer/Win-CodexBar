@@ -58,25 +58,30 @@
       "cost": {
         "used": 4.5,
         "limit": 50.0,
-        "currency_code": "USD",
+        "remaining": 45.5,
+        "currencyCode": "USD",
         "period": "Monthly",
-        "resets_at": "2026-11-30T00:00:00Z",
-        "updated_at": "2026-11-28T10:00:00Z",
+        "resetsAt": "2026-11-30T00:00:00+00:00",
+        "formattedUsed": "$4.50",
+        "formattedLimit": "$50.00",
         "balance": 20.0,
-        "balance_updated_at": "2026-11-28T10:00:00Z",
-        "account_id": "acct_workspace",
+        "balanceUpdatedAt": "2026-11-28T10:00:00+00:00",
+        "accountId": "acct_workspace",
+        "formattedBalance": "$20.00",
         "daily": [
           {
             "day": "2026-11-28",
             "amount": 1.5
           }
         ],
-        "always_visible": true
+        "alwaysVisible": true
       },
       "subscription": {
-        "startsAt": "2026-11-01T00:00:00Z",
-        "renewsAt": "2026-11-30T00:00:00Z",
-        "renewsAtIsDateOnly": true
+        "startsAt": "2026-11-01T00:00:00+00:00",
+        "expiresAt": null,
+        "renewsAt": "2026-11-30T00:00:00+00:00",
+        "renewsAtIsDateOnly": true,
+        "expiresAtIsDateOnly": false
       },
       "updatedAt": "2026-11-28T10:00:00Z"
     }

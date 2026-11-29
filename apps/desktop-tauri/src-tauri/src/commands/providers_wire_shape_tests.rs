@@ -408,7 +408,7 @@ fn full_codex_accounts_state_wire_shape() {
         accounts: vec![codex_account(id), ambient],
         display_names: HashMap::from([(id, "Work".to_string())]),
         account_ordinals: HashMap::from([(id, 1)]),
-        snapshots: HashMap::from([(id, codex_snapshot())]),
+        snapshots: HashMap::from([(id, CodexAccountUsageSnapshot::from(&codex_snapshot()))]),
         needs_authentication: HashMap::from([(id, true)]),
     };
     assert_wire(

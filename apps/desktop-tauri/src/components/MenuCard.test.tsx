@@ -24,7 +24,15 @@ import { LocaleProvider } from "../i18n/LocaleProvider";
 import { buildBundle } from "../test/localeHarness";
 import { loadStyles, ruleBlock } from "../test/styles";
 import type { UsageThresholdSettings } from "../lib/metricRowModel";
-import type { ProviderUsageSnapshot, WayfinderUsageSnapshot } from "../types/bridge";
+import type {
+  CodexAccountsStateBridge,
+  ProviderUsageSnapshot,
+  WayfinderUsageSnapshot,
+} from "../types/bridge";
+import { formatCreditsNumber } from "../lib/cardCost";
+import { expandOverviewAccountRows } from "../lib/overviewAccountRows";
+// The exact bytes the Rust wire-shape test asserts for get_codex_accounts_state.
+import codexAccountsStateFull from "../../src-tauri/src/commands/bridge/fixtures/codex_accounts_state_full.json";
 import MenuCard from "./MenuCard";
 
 function rateWindow(
@@ -1404,6 +1412,45 @@ describe("MenuCard", () => {
       "12.5",
     );
     expect(screen.getByText("Balance: $25.50")).toBeInTheDocument();
+  });
+
+  it("renders a Codex account row's cost from the bridge wire shape", async () => {
+    tauriMocks.getLocaleStrings.mockResolvedValue(
+      buildBundle({
+        ExtraUsage: "Extra usage",
+        UsedPercent: "{}% used",
+        DetailCostBalance: "Balance",
+        CostPeriodThisMonth: "This month",
+      }),
+    );
+    const state = codexAccountsStateFull as unknown as CodexAccountsStateBridge;
+    const workId = "6f1c2a9e-3b7d-4e1a-9c2f-5d8e7a6b4c3d";
+    const codexCard = { ...provider(null, 20), providerId: "codex", displayName: "Codex" };
+    const rows = expandOverviewAccountRows([codexCard], state, {
+      hidePersonalInfo: false,
+      accountWord: "Account",
+      unavailableText: "No usage data",
+    });
+    const row = rows.find((entry) => entry.accountId === workId);
+
+    // The row carries the camelCase cost the shell sends, currency included.
+    expect(row?.provider.cost).toMatchObject({
+      currencyCode: "USD",
+      formattedUsed: "$4.50",
+      formattedLimit: "$50.00",
+      resetsAt: "2026-11-30T00:00:00+00:00",
+      alwaysVisible: true,
+    });
+
+    // Codex prints its cost as unitless credits (cardCost CREDIT_COST_PROVIDERS).
+    // "hidden" still shows it only because the camelCase alwaysVisible arrived.
+    const { container } = renderCard(row!.provider, { costSummaryDisplayStyle: "hidden" });
+    expect(await screen.findByText("Extra usage")).toHaveClass("card-extra__title");
+    expect(container.querySelector(".card-extra__spend")).toHaveTextContent(
+      `${formatCreditsNumber(4.5)} / ${formatCreditsNumber(50)}`,
+    );
+    expect(screen.getByText("9% used")).toBeInTheDocument();
+    expect(screen.getByText(`Balance: ${formatCreditsNumber(20)}`)).toBeInTheDocument();
   });
 
   it("renders balance-only cost as one inline extra usage row", async () => {

@@ -1,15 +1,12 @@
-import type { AccountUsageSnapshot } from "../generated/AccountUsageSnapshot";
 import type { ClaudeAccountState } from "../generated/ClaudeAccountState";
 import type { ClaudeSwapHistoricalUsageDto } from "../generated/ClaudeSwapHistoricalUsageDto";
 import type { ClaudeSwapScopedWindowDto } from "../generated/ClaudeSwapScopedWindowDto";
 import type { ClaudeSwapSpendWindowDto } from "../generated/ClaudeSwapSpendWindowDto";
 import type { ClaudeSwapUsageWindowDto } from "../generated/ClaudeSwapUsageWindowDto";
-import type { CodexAccountsStateBridge as GeneratedCodexAccountsStateBridge } from "../generated/CodexAccountsStateBridge";
 import type { CreditsBalanceSnapshot } from "../generated/CreditsBalanceSnapshot";
 import type { GrokAccountUsage } from "../generated/GrokAccountUsage";
 import type { GrokUsageStatus } from "../generated/GrokUsageStatus";
 import type { UsageWindowSnapshot } from "../generated/UsageWindowSnapshot";
-import type { CostSnapshotBridge, SubscriptionMetadataSnapshot } from "./usage";
 
 // ── Codex, Claude, Grok and claude-swap account types ───────────────
 // Generated from Rust by ts-rs; the CI drift gate keeps them in sync.
@@ -24,6 +21,8 @@ export type { ClaudeSwapAccountSource } from "../generated/ClaudeSwapAccountSour
 export type { ClaudeSwapAccountsState } from "../generated/ClaudeSwapAccountsState";
 export type { CodexAccount } from "../generated/CodexAccount";
 export type { CodexAccountSource } from "../generated/CodexAccountSource";
+export type { CodexAccountsStateBridge } from "../generated/CodexAccountsStateBridge";
+export type { CodexAccountUsageSnapshot } from "../generated/CodexAccountUsageSnapshot";
 export type { CodexSwitchResult } from "../generated/CodexSwitchResult";
 export type { GrokAccount } from "../generated/GrokAccount";
 export type { GrokAccountUsage } from "../generated/GrokAccountUsage";
@@ -35,20 +34,6 @@ export type { HooksConfigSnapshot } from "../generated/HooksConfigSnapshot";
 export type CodexUsageWindow = UsageWindowSnapshot;
 
 export type CodexCreditsBalance = CreditsBalanceSnapshot;
-
-/**
- * The wire still sends the core `CostSnapshot` (snake_case) and
- * `SubscriptionMetadata` here; the UI reads them as the bridge shapes.
- */
-export type CodexAccountUsageSnapshot = Omit<AccountUsageSnapshot, "cost" | "subscription"> & {
-  /** Persisted account-scoped extra-usage cost, when available. */
-  cost?: CostSnapshotBridge | null;
-  subscription?: SubscriptionMetadataSnapshot | null;
-};
-
-export type CodexAccountsStateBridge = Omit<GeneratedCodexAccountsStateBridge, "snapshots"> & {
-  snapshots: Record<string, CodexAccountUsageSnapshot>;
-};
 
 export type ClaudeAccount = ClaudeAccountState;
 
