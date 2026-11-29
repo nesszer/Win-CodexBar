@@ -103,6 +103,8 @@ mod providers_wire_shape_tests;
 #[cfg(test)]
 mod session_cookie_scope_tests;
 #[cfg(test)]
+mod settings_wire_shape_tests;
+#[cfg(test)]
 mod tests;
 
 #[cfg(test)]

@@ -3,7 +3,8 @@ use super::*;
 // ── Locale / i18n commands ───────────────────────────────────────────
 
 /// Language catalog entry exposed to the frontend.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct LanguageOption {
     /// Stable bridge/settings value (e.g. "english")

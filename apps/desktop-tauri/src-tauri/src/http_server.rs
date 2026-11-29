@@ -16,7 +16,8 @@ use codexbar::settings::{HttpServerConfig, HttpServerValidationError};
 use serde::Serialize;
 use tokio::task::{AbortHandle, JoinHandle};
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(tag = "state", rename_all = "camelCase")]
 pub enum HttpServerStatus {
     Stopped,
@@ -28,7 +29,8 @@ pub enum HttpServerStatus {
     SaveFailed,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct HttpServerSnapshot {
     pub config: HttpServerConfig,

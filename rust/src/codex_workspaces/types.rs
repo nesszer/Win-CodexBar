@@ -41,6 +41,11 @@ impl Progress {
 
 /// Completeness of the read-only Codex thread catalog (`state_5.sqlite`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub enum SourceStatus {
     Complete,
@@ -58,9 +63,15 @@ impl SourceStatus {
 
 /// Known vs unknown cost split. Unknown pricing never becomes a synthetic zero.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub struct CostEstimate {
     pub known_usd: f64,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub unknown_tokens: u64,
 }
 
@@ -82,11 +93,20 @@ impl CostEstimate {
 
 /// Aggregated token totals.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub struct UsageTotals {
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub input_tokens: u64,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub cached_input_tokens: u64,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub output_tokens: u64,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub total_tokens: u64,
 }
 
@@ -113,23 +133,37 @@ impl UsageTotals {
 
 /// One calendar-day aggregate point.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub struct DailyPoint {
     pub day: String,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub total_tokens: u64,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub cached_input_tokens: u64,
     pub estimated_cost_usd: Option<f64>,
 }
 
 /// Per-session usage row (top sessions only on projects).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionUsage {
     pub id: String,
     pub project_id: String,
     pub display_title: String,
     pub cwd: Option<String>,
+    #[cfg_attr(feature = "ts", ts(as = "Option<String>"))]
     pub started_at: Option<DateTime<Utc>>,
+    #[cfg_attr(feature = "ts", ts(as = "Option<String>"))]
     pub latest_activity: Option<DateTime<Utc>>,
     pub totals: UsageTotals,
     pub cost_estimate: CostEstimate,
@@ -184,6 +218,11 @@ pub fn untitled_session_label(session_id: &str) -> String {
 
 /// Per-project usage aggregate.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectUsage {
     pub id: String,
@@ -192,6 +231,7 @@ pub struct ProjectUsage {
     pub totals: UsageTotals,
     pub cost_estimate: CostEstimate,
     pub session_count: u32,
+    #[cfg_attr(feature = "ts", ts(as = "Option<String>"))]
     pub latest_activity: Option<DateTime<Utc>>,
     pub top_model: Option<String>,
     pub top_sessions: Vec<SessionUsage>,
@@ -203,8 +243,14 @@ pub struct ProjectUsage {
 
 /// Complete workspaces snapshot published to the sidecar and presentation layer.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub struct CodexLocalProjectUsageSnapshot {
+    #[cfg_attr(feature = "ts", ts(as = "String"))]
     pub updated_at: DateTime<Utc>,
     pub history_days: u32,
     pub scope_signature: String,

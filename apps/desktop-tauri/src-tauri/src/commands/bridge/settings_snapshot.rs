@@ -1,6 +1,7 @@
 use super::*;
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct BootstrapState {
     pub(crate) contract_version: &'static str,
@@ -8,14 +9,16 @@ pub struct BootstrapState {
     pub(crate) settings: SettingsSnapshot,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct CurrentSurfaceState {
     pub mode: String,
     pub target: SurfaceTarget,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderCatalogEntry {
     pub(crate) id: String,
@@ -27,20 +30,23 @@ pub struct ProviderCatalogEntry {
 
 /// One provider's service status for the sidebar dot and the tray panel.
 /// `status` is `None` until the first successful poll.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderStatusEntry {
     pub provider_id: String,
     pub status: Option<ProviderServiceStatus>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderServiceStatus {
     /// Upstream raw indicator: none, minor, major, critical, maintenance, unknown.
     pub indicator: &'static str,
     pub description: Option<String>,
     /// Unix milliseconds of the feed's last update.
+    #[ts(type = "number | null")]
     pub updated_at: Option<i64>,
 }
 
@@ -54,12 +60,14 @@ impl From<&codexbar::status::ProviderStatus> for ProviderServiceStatus {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct SettingsSnapshot {
     preferred_currency_code: String,
     enabled_providers: Vec<String>,
     provider_order: Vec<String>,
+    #[ts(type = "number")]
     refresh_interval_secs: u64,
     adaptive_refresh: bool,
     refresh_all_providers_on_menu_open: bool,
@@ -481,6 +489,9 @@ fn metric_preference_label(pref: &MetricPreference) -> String {
 pub(in crate::commands) fn parse_metric_preference(s: &str) -> Option<MetricPreference> {
     MetricPreference::from_key(s)
 }
+
+#[cfg(test)]
+mod wire_shape_tests;
 
 #[cfg(test)]
 mod tests {
