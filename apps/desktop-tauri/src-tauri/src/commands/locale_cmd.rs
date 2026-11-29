@@ -27,7 +27,8 @@ pub fn get_available_languages() -> Vec<LanguageOption> {
 }
 
 /// Snapshot of every localized UI string in a given language.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct LocaleStrings {
     /// Serialized language code (`"english"` or `"chinese"`).
