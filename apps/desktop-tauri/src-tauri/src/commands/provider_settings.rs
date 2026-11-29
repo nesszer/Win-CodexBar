@@ -3,7 +3,8 @@ use super::*;
 // ── Provider summaries + ordering ─────────────────────────────────────
 
 /// Lightweight provider entry returned to the UI after a reorder.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderSummary {
     pub id: String,

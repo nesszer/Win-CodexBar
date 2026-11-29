@@ -1,7 +1,8 @@
 use serde::{Deserialize, Serialize};
 
 /// The four surfaces the desktop shell can present.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub enum SurfaceMode {
     #[default]

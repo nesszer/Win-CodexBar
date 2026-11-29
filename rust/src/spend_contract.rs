@@ -28,6 +28,11 @@ use merge::{
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub enum CostProvenance {
     ListPriceEstimate,
@@ -83,6 +88,11 @@ impl CostProvenance {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub struct CostCoverageCounts {
     pub priced: u32,
@@ -111,12 +121,22 @@ impl CostCoverageCounts {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub struct SpendTokenMix {
+    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
     pub input_tokens: Option<u64>,
+    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
     pub output_tokens: Option<u64>,
+    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
     pub cache_read_tokens: Option<u64>,
+    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
     pub cache_creation_tokens: Option<u64>,
+    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
     pub reasoning_tokens: Option<u64>,
     /// Keeps arithmetic overflow distinct from an ordinary missing class while
     /// the report is merged in memory.  It is deliberately not part of the
@@ -126,6 +146,11 @@ pub struct SpendTokenMix {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub struct SpendModelRow {
     pub model: String,
@@ -133,22 +158,37 @@ pub struct SpendModelRow {
     pub cost_usd: Option<f64>,
     /// None = unknown: at least one of the model's rows did not record usable
     /// token counts. Some(0) = known zero. Unknown is never summed as zero.
+    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
     pub input_tokens: Option<u64>,
+    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
     pub output_tokens: Option<u64>,
+    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
     pub cache_read_tokens: Option<u64>,
+    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
     pub total_tokens: Option<u64>,
     pub custom_pricing: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub struct SpendDailyPoint {
     pub day: String,
     pub cost_usd: Option<f64>,
+    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
     pub total_tokens: Option<u64>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub struct SpendActivityCell {
     /// Monday=0, Sunday=6.
@@ -158,6 +198,11 @@ pub struct SpendActivityCell {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportedSpendSource {
     pub source_id: String,
@@ -199,6 +244,11 @@ struct ResolvedSpendData {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub struct SpendContract {
     pub provider_id: String,
