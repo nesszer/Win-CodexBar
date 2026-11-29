@@ -1,0 +1,87 @@
+{
+  "accounts": [
+    {
+      "id": "6f1c2a9e-3b7d-4e1a-9c2f-5d8e7a6b4c3d",
+      "nickname": "Work",
+      "emailHint": "user@example.com",
+      "authSubject": "auth0|abc",
+      "providerAccountId": "acct_legacy",
+      "workspaceAccountId": "acct_workspace",
+      "codexHomePath": "managed-homes/work",
+      "source": "managedByApp",
+      "createdAt": "2026-11-01T08:00:00Z",
+      "updatedAt": "2026-11-20T09:00:00Z",
+      "lastAuthenticatedAt": "2026-11-20T09:00:00Z"
+    },
+    {
+      "id": "0b5e8f7a-1c2d-4e3f-8a9b-7c6d5e4f3a2b",
+      "nickname": null,
+      "emailHint": null,
+      "authSubject": null,
+      "providerAccountId": null,
+      "workspaceAccountId": null,
+      "codexHomePath": ".codex",
+      "source": "ambient",
+      "createdAt": "2026-11-01T08:00:00Z",
+      "updatedAt": "2026-11-20T09:00:00Z",
+      "lastAuthenticatedAt": null
+    }
+  ],
+  "displayNames": {
+    "6f1c2a9e-3b7d-4e1a-9c2f-5d8e7a6b4c3d": "Work"
+  },
+  "accountOrdinals": {
+    "6f1c2a9e-3b7d-4e1a-9c2f-5d8e7a6b4c3d": 1
+  },
+  "snapshots": {
+    "6f1c2a9e-3b7d-4e1a-9c2f-5d8e7a6b4c3d": {
+      "email": "user@example.com",
+      "providerAccountId": "acct_workspace",
+      "plan": "plus",
+      "allowed": true,
+      "limitReached": false,
+      "primaryWindow": {
+        "usedPercent": 30.0,
+        "resetAt": "2026-11-28T15:00:00Z",
+        "limitWindowSeconds": 18000
+      },
+      "secondaryWindow": {
+        "usedPercent": 60.0,
+        "resetAt": null,
+        "limitWindowSeconds": 604800
+      },
+      "credits": {
+        "hasCredits": true,
+        "unlimited": false,
+        "balance": 12.0
+      },
+      "cost": {
+        "used": 4.5,
+        "limit": 50.0,
+        "currency_code": "USD",
+        "period": "Monthly",
+        "resets_at": "2026-11-30T00:00:00Z",
+        "updated_at": "2026-11-28T10:00:00Z",
+        "balance": 20.0,
+        "balance_updated_at": "2026-11-28T10:00:00Z",
+        "account_id": "acct_workspace",
+        "daily": [
+          {
+            "day": "2026-11-28",
+            "amount": 1.5
+          }
+        ],
+        "always_visible": true
+      },
+      "subscription": {
+        "startsAt": "2026-11-01T00:00:00Z",
+        "renewsAt": "2026-11-30T00:00:00Z",
+        "renewsAtIsDateOnly": true
+      },
+      "updatedAt": "2026-11-28T10:00:00Z"
+    }
+  },
+  "needsAuthentication": {
+    "6f1c2a9e-3b7d-4e1a-9c2f-5d8e7a6b4c3d": true
+  }
+}

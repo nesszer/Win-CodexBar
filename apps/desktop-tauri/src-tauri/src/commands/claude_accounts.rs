@@ -25,7 +25,8 @@ pub fn claude_accounts_list() -> Result<Vec<ClaudeAccount>, String> {
 }
 
 /// External claude-swap accounts plus adapter status for the settings UI.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct ClaudeSwapAccountsState {
     pub enabled: bool,

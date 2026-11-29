@@ -1,0 +1,191 @@
+{
+  "id": "codex",
+  "displayName": "Codex",
+  "enabled": true,
+  "autoResumeAfterQuotaReset": true,
+  "autoResumeSupported": true,
+  "optionalDetailsSupported": true,
+  "optionalDetailsEnabled": true,
+  "email": "user@example.com",
+  "plan": "Pro",
+  "authType": "oauth",
+  "sourceLabel": "OAuth",
+  "organization": "Acme",
+  "lastUpdated": "2026-11-28T10:00:00+00:00",
+  "session": {
+    "usedPercent": 25.0,
+    "remainingPercent": 75.0,
+    "windowMinutes": 300,
+    "resetsAt": "2026-11-28T15:00:00+00:00",
+    "resetDescription": null,
+    "isExhausted": false,
+    "isInformational": false,
+    "descriptionIsDetail": false,
+    "reservePercent": null,
+    "reserveDescription": null,
+    "reserveWillLastToReset": false,
+    "reserveEtaSeconds": null,
+    "pace": null,
+    "monthlyLimitBlock": null
+  },
+  "weekly": {
+    "usedPercent": 50.0,
+    "remainingPercent": 50.0,
+    "windowMinutes": 300,
+    "resetsAt": "2026-11-28T15:00:00+00:00",
+    "resetDescription": null,
+    "isExhausted": false,
+    "isInformational": false,
+    "descriptionIsDetail": false,
+    "reservePercent": null,
+    "reserveDescription": null,
+    "reserveWillLastToReset": false,
+    "reserveEtaSeconds": null,
+    "pace": null,
+    "monthlyLimitBlock": null
+  },
+  "primaryLabel": "Personal budget",
+  "secondaryLabel": "Team budget",
+  "modelSpecific": {
+    "usedPercent": 10.0,
+    "remainingPercent": 90.0,
+    "windowMinutes": 300,
+    "resetsAt": "2026-11-28T15:00:00+00:00",
+    "resetDescription": null,
+    "isExhausted": false,
+    "isInformational": false,
+    "descriptionIsDetail": false,
+    "reservePercent": null,
+    "reserveDescription": null,
+    "reserveWillLastToReset": false,
+    "reserveEtaSeconds": null,
+    "pace": null,
+    "monthlyLimitBlock": null
+  },
+  "tertiary": {
+    "usedPercent": 75.0,
+    "remainingPercent": 25.0,
+    "windowMinutes": 300,
+    "resetsAt": "2026-11-28T15:00:00+00:00",
+    "resetDescription": null,
+    "isExhausted": false,
+    "isInformational": false,
+    "descriptionIsDetail": false,
+    "reservePercent": null,
+    "reserveDescription": null,
+    "reserveWillLastToReset": false,
+    "reserveEtaSeconds": null,
+    "pace": null,
+    "monthlyLimitBlock": null
+  },
+  "tertiaryLabelKey": "monthlyLabel",
+  "monthlyPlanWindowId": "monthly-plan",
+  "tokensPerMinuteMetric": true,
+  "namedExtraMetrics": [
+    {
+      "id": "grok-bot",
+      "label": "Grok Bot"
+    }
+  ],
+  "primaryMetricLabel": "Credits",
+  "extraRateWindows": [
+    {
+      "id": "extra-1",
+      "title": "Extra",
+      "window": {
+        "usedPercent": 5.0,
+        "remainingPercent": 95.0,
+        "windowMinutes": 300,
+        "resetsAt": "2026-11-28T15:00:00+00:00",
+        "resetDescription": null,
+        "isExhausted": false,
+        "isInformational": false,
+        "descriptionIsDetail": false,
+        "reservePercent": null,
+        "reserveDescription": null,
+        "reserveWillLastToReset": false,
+        "reserveEtaSeconds": null,
+        "pace": null,
+        "monthlyLimitBlock": null
+      },
+      "fallbackLane": true,
+      "iconFallback": "primary"
+    }
+  ],
+  "usageItems": [
+    {
+      "id": "primary",
+      "title": "Session",
+      "available": true,
+      "requiresCostSummary": true
+    }
+  ],
+  "hiddenUsageItemIds": [
+    "extra-1"
+  ],
+  "inventory": [
+    {
+      "id": "reset-credit",
+      "title": "Reset credits",
+      "availableCount": 2,
+      "nextExpiresAt": "2026-12-15T00:00:00+00:00"
+    }
+  ],
+  "displayDetails": [
+    {
+      "id": "detail-1",
+      "sectionTitle": "Details",
+      "title": "Requests",
+      "value": "120",
+      "secondaryValue": null,
+      "progress": null
+    }
+  ],
+  "subscription": {
+    "startsAt": "2026-01-01T00:00:00+00:00",
+    "expiresAt": null,
+    "renewsAt": "2027-01-01T00:00:00+00:00",
+    "renewsAtIsDateOnly": true,
+    "expiresAtIsDateOnly": false
+  },
+  "cost": {
+    "used": 12.5,
+    "limit": 100.0,
+    "remaining": 87.5,
+    "currencyCode": "USD",
+    "period": "month",
+    "resetsAt": "2026-12-01T00:00:00+00:00",
+    "formattedUsed": "$12.50",
+    "formattedLimit": "$100.00",
+    "balance": null,
+    "balanceUpdatedAt": null,
+    "accountId": null,
+    "formattedBalance": null,
+    "daily": [],
+    "alwaysVisible": false
+  },
+  "pace": {
+    "stage": "on_track",
+    "deltaPercent": 0.5,
+    "willLastToReset": true,
+    "etaSeconds": null,
+    "expectedUsedPercent": 24.5,
+    "actualUsedPercent": 25.0,
+    "monthlyLimitBlock": null
+  },
+  "openAiApiUsage": {
+    "historyDays": 30,
+    "projectId": "proj_abc",
+    "daily": []
+  },
+  "lastError": "Rate limited",
+  "errorState": "expiredSession",
+  "dashboardUrl": "https://example.com/dashboard",
+  "statusPageUrl": "https://status.example.com",
+  "buyCreditsUrl": "https://example.com/credits",
+  "hasSnapshot": true,
+  "usageSource": "oauth",
+  "cookieSource": "manual",
+  "region": "global",
+  "manualCookieMissing": true
+}

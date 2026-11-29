@@ -737,13 +737,18 @@ fn snapshots_for_accounts(
         .collect()
 }
 
-#[derive(Debug, serde::Serialize)]
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct CodexAccountsStateBridge {
     pub accounts: Vec<CodexAccount>,
+    #[ts(as = "HashMap<String, String>")]
     pub display_names: HashMap<Uuid, String>,
+    #[ts(as = "HashMap<String, usize>")]
     pub account_ordinals: HashMap<Uuid, usize>,
+    #[ts(as = "HashMap<String, codexbar::codex_accounts::AccountUsageSnapshot>")]
     pub snapshots: HashMap<Uuid, codexbar::codex_accounts::AccountUsageSnapshot>,
+    #[ts(as = "HashMap<String, bool>")]
     pub needs_authentication: HashMap<Uuid, bool>,
 }
 
