@@ -1,3 +1,4 @@
+import type { ProviderUsageItemSnapshot } from "../generated/ProviderUsageItemSnapshot";
 import type { ProviderUsagePresentationSnapshot } from "../generated/ProviderUsagePresentationSnapshot";
 import type { WindowPaceSnapshot } from "../generated/WindowPaceSnapshot";
 
@@ -20,6 +21,7 @@ export type { ProviderDisplayProgressSnapshot } from "../generated/ProviderDispl
 export type { ProviderInventoryItemSnapshot } from "../generated/ProviderInventoryItemSnapshot";
 export type { ProviderStateKind } from "../generated/ProviderStateKind";
 export type { ProviderThroughputSnapshot } from "../generated/ProviderThroughputSnapshot";
+export type { ProviderUsageItemSnapshot } from "../generated/ProviderUsageItemSnapshot";
 export type { ProviderUsagePresentationSnapshot } from "../generated/ProviderUsagePresentationSnapshot";
 export type { QuotaBurndownPointSnapshot } from "../generated/QuotaBurndownPointSnapshot";
 export type { QuotaBurndownSnapshot } from "../generated/QuotaBurndownSnapshot";
@@ -42,16 +44,10 @@ export type ProviderUsageSnapshot = ProviderUsagePresentationSnapshot;
 
 export type PaceStage = WindowPaceSnapshot["stage"];
 
-// ── Not generated yet ────────────────────────────────────────────────
-
 /** One metric or provider-emitted extra row available to visibility controls. */
-export interface ProviderUsageItem {
-  id: string;
-  title: string;
-  available: boolean;
-  /** Also suppressed while Cost summary display is Hidden. */
-  requiresCostSummary?: boolean;
-}
+export type ProviderUsageItem = ProviderUsageItemSnapshot;
+
+// ── Not generated yet ────────────────────────────────────────────────
 
 /** Manual organization limit for one model (OpenAI API Live Usage, upstream #4495). */
 export interface ModelRateLimitSnapshot {

@@ -179,7 +179,7 @@ describe("App window-label routing", () => {
       releaseUrl: null,
       canDownload: false,
       canApply: false,
-      lastCheckedAt: null,
+      lastCheckedAtMs: null,
     });
     tauriMocks.getLocaleStrings.mockResolvedValue(buildBundle());
     tauriMocks.getCurrentSurfaceState.mockResolvedValue({

@@ -22,12 +22,22 @@ function provider(): ProviderDetail {
     weekly: null,
     modelSpecific: null,
     tertiary: null,
+    primaryLabel: null,
+    secondaryLabel: null,
+    tertiaryLabelKey: null,
+    monthlyPlanWindowId: null,
+    tokensPerMinuteMetric: false,
+    namedExtraMetrics: [],
+    primaryMetricLabel: null,
     extraRateWindows: [],
     usageItems: [
       { id: "metric:primary", title: "Session", available: true },
       { id: "metric:extra-codex-spark", title: "Codex Spark", available: false },
     ],
     hiddenUsageItemIds: ["metric:extra-codex-spark"],
+    inventory: [],
+    displayDetails: [],
+    subscription: null,
     cost: null,
     pace: null,
     lastError: null,
@@ -36,8 +46,10 @@ function provider(): ProviderDetail {
     statusPageUrl: null,
     buyCreditsUrl: null,
     hasSnapshot: true,
+    usageSource: null,
     cookieSource: null,
     region: null,
+    manualCookieMissing: false,
   };
 }
 

@@ -344,7 +344,7 @@ describe("TrayPanel provider grid", () => {
       releaseUrl: null,
       canDownload: false,
       canApply: false,
-      lastCheckedAt: null,
+      lastCheckedAtMs: null,
     });
     tauriMocks.getProviderChartData.mockResolvedValue({
       providerId: "codex",
@@ -1662,7 +1662,7 @@ describe("TrayPanel overview account rows", () => {
       releaseUrl: null,
       canDownload: false,
       canApply: false,
-      lastCheckedAt: null,
+      lastCheckedAtMs: null,
     });
     tauriMocks.getLocaleStrings.mockResolvedValue(buildBundle({ ActionRefresh: "Refresh" }));
     tauriMocks.updateSettings.mockResolvedValue(settings());

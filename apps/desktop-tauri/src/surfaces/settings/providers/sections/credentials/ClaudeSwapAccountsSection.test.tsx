@@ -37,7 +37,9 @@ const active: ClaudeSwapAccount = {
   sevenDay: null,
   scoped: [],
   spend: null,
+  usageFetchedAt: null,
   historicalUsage: null,
+  sessionEquivalentForecast: null,
 };
 
 const switchable: ClaudeSwapAccount = {
@@ -61,7 +63,7 @@ const blocked: ClaudeSwapAccount = {
 };
 
 function enabledState(accounts: ClaudeSwapAccount[]): ClaudeSwapAccountsState {
-  return { enabled: true, executableConfigured: true, accounts, error: null };
+  return { enabled: true, source: "claude-swap", executableConfigured: true, accounts, error: null };
 }
 
 describe("ClaudeSwapAccountsSection", () => {
