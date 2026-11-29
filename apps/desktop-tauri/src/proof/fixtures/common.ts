@@ -93,24 +93,24 @@ export function providerSnapshot(
 /** A subset of the shipped catalog: enough for sidebars without listing every provider. */
 export const PROOF_PROVIDER_CATALOG: ProviderCatalogEntry[] = [
   { id: "codex", displayName: "Codex", cookieDomain: "chatgpt.com", cliAliases: ["openai"] },
-  { id: "claude", displayName: "Claude", cookieDomain: "claude.ai" },
+  { id: "claude", displayName: "Claude", cookieDomain: "claude.ai", cliAliases: [] },
   {
     id: "claudeplatform",
     displayName: "Claude Platform",
     cookieDomain: "platform.claude.com",
     cliAliases: ["claude-platform"],
   },
-  { id: "cursor", displayName: "Cursor", cookieDomain: "cursor.com" },
-  { id: "gemini", displayName: "Gemini", cookieDomain: "gemini.google.com" },
-  { id: "copilot", displayName: "Copilot", cookieDomain: null },
-  { id: "openrouter", displayName: "OpenRouter", cookieDomain: null },
-  { id: "factory", displayName: "Factory", cookieDomain: "app.factory.ai" },
-  { id: "kiro", displayName: "Kiro", cookieDomain: null },
-  { id: "zai", displayName: "z.ai", cookieDomain: null },
-  { id: "mistral", displayName: "Mistral", cookieDomain: null },
-  { id: "openaiapi", displayName: "OpenAI API", cookieDomain: null },
-  { id: "vercel", displayName: "Vercel", cookieDomain: null },
-  { id: "kimi", displayName: "Kimi", cookieDomain: "kimi.com" },
+  { id: "cursor", displayName: "Cursor", cookieDomain: "cursor.com", cliAliases: [] },
+  { id: "gemini", displayName: "Gemini", cookieDomain: "gemini.google.com", cliAliases: [] },
+  { id: "copilot", displayName: "Copilot", cookieDomain: null, cliAliases: [] },
+  { id: "openrouter", displayName: "OpenRouter", cookieDomain: null, cliAliases: [] },
+  { id: "factory", displayName: "Factory", cookieDomain: "app.factory.ai", cliAliases: [] },
+  { id: "kiro", displayName: "Kiro", cookieDomain: null, cliAliases: [] },
+  { id: "zai", displayName: "z.ai", cookieDomain: null, cliAliases: [] },
+  { id: "mistral", displayName: "Mistral", cookieDomain: null, cliAliases: [] },
+  { id: "openaiapi", displayName: "OpenAI API", cookieDomain: null, cliAliases: [] },
+  { id: "vercel", displayName: "Vercel", cookieDomain: null, cliAliases: [] },
+  { id: "kimi", displayName: "Kimi", cookieDomain: "kimi.com", cliAliases: [] },
 ];
 
 export function catalogOrder(): string[] {

@@ -4,6 +4,7 @@ import type {
   HooksConfigSnapshot,
   HttpServerConfig,
   HttpServerSnapshot,
+  HttpServerSnapshotWire,
   ClaudeAccount,
   ClaudeReconciliationSnapshot,
   GrokAccount,
@@ -13,7 +14,9 @@ import type {
   ApiKeyProviderInfoBridge,
   AppInfoBridge,
   BootstrapState,
+  BootstrapStateWire,
   CurrentSurfaceState,
+  CurrentSurfaceStateWire,
   CookieInfoBridge,
   DetectedBrowserBridge,
   Language,
@@ -21,6 +24,7 @@ import type {
   NotificationSoundEvent,
   ProviderCatalogEntry,
   ProviderStatusEntry,
+  ProviderStatusEntryWire,
   ProviderChartData,
   ProviderDetail,
   ProviderLocalUsageSummary,
@@ -31,6 +35,7 @@ import type {
   ClaudeSwapOverviewAccountsBridge,
   TokenAccountSupportBridge,
   SettingsSnapshot,
+  SettingsSnapshotWire,
   SettingsUpdate,
   SurfaceMode,
   SurfaceTargetForMode,
@@ -53,10 +58,19 @@ import type {
   CodexAccountsStateBridge,
   CodexSwitchResult,
   DeepSeekPricingStatus,
+  DeepSeekPricingStatusWire,
   CurrencyRatesSnapshot,
   OrgRateLimitsSnapshot,
   ProviderThroughputSnapshot,
 } from "../types/bridge";
+import {
+  toBootstrapState,
+  toCurrentSurfaceState,
+  toDeepSeekPricingStatus,
+  toHttpServerSnapshot,
+  toProviderStatusEntries,
+  toSettingsSnapshot,
+} from "./settingsWire";
 
 export const claudeAccountsList = () => invoke<ClaudeAccount[]>("get_claude_accounts_state");
 export const claudeReconciliationState = () =>
@@ -85,7 +99,7 @@ export const claudeSwapAccountReauthenticate = (slot: number) =>
   invoke<ClaudeReconciliationSnapshot>("claude_swap_account_reauthenticate", { slot });
 
 export function getBootstrapState(): Promise<BootstrapState> {
-  return invoke<BootstrapState>("get_bootstrap_state");
+  return invoke<BootstrapStateWire>("get_bootstrap_state").then(toBootstrapState);
 }
 
 export function getProviderCatalog(): Promise<ProviderCatalogEntry[]> {
@@ -93,7 +107,7 @@ export function getProviderCatalog(): Promise<ProviderCatalogEntry[]> {
 }
 
 export function getProviderStatuses(): Promise<ProviderStatusEntry[]> {
-  return invoke<ProviderStatusEntry[]>("get_provider_statuses");
+  return invoke<ProviderStatusEntryWire[]>("get_provider_statuses").then(toProviderStatusEntries);
 }
 
 export function reorderProviders(ids: string[]): Promise<ProviderSummary[]> {
@@ -111,7 +125,7 @@ export function restoreDefaultProviderOrder(): Promise<ProviderSummary[]> {
 }
 
 export function getSettingsSnapshot(): Promise<SettingsSnapshot> {
-  return invoke<SettingsSnapshot>("get_settings_snapshot");
+  return invoke<SettingsSnapshotWire>("get_settings_snapshot").then(toSettingsSnapshot);
 }
 
 export function getCurrencyRates(preferredCurrencyCode: string): Promise<CurrencyRatesSnapshot> {
@@ -123,11 +137,13 @@ export function getStayAwakeStatus(): Promise<boolean> {
 }
 
 export function getHttpServerState(): Promise<HttpServerSnapshot> {
-  return invoke<HttpServerSnapshot>("get_http_server_state");
+  return invoke<HttpServerSnapshotWire>("get_http_server_state").then(toHttpServerSnapshot);
 }
 
 export function applyHttpServerConfig(config: HttpServerConfig): Promise<HttpServerSnapshot> {
-  return invoke<HttpServerSnapshot>("apply_http_server_config", { config });
+  return invoke<HttpServerSnapshotWire>("apply_http_server_config", { config }).then(
+    toHttpServerSnapshot,
+  );
 }
 
 export function getHooksConfig(): Promise<HooksConfigSnapshot> {
@@ -141,7 +157,7 @@ export function saveHooksConfig(request: HooksConfigSave): Promise<HooksConfigSn
 export function updateSettings(
   patch: SettingsUpdate,
 ): Promise<SettingsSnapshot> {
-  return invoke<SettingsSnapshot>("update_settings", { patch });
+  return invoke<SettingsSnapshotWire>("update_settings", { patch }).then(toSettingsSnapshot);
 }
 
 export function getTrayVisibilityStatus(): Promise<TrayVisibilityStatusDto> {
@@ -191,7 +207,7 @@ export function closeSettingsWindow(): Promise<void> {
 }
 
 export function getCurrentSurfaceState(): Promise<CurrentSurfaceState> {
-  return invoke<CurrentSurfaceState>("get_current_surface_state");
+  return invoke<CurrentSurfaceStateWire>("get_current_surface_state").then(toCurrentSurfaceState);
 }
 
 export function refreshProviders(): Promise<void> {
@@ -207,7 +223,9 @@ export function getCachedProviders(): Promise<ProviderUsageSnapshot[]> {
 }
 
 export function getDeepSeekPricingStatus(): Promise<DeepSeekPricingStatus | null> {
-  return invoke<DeepSeekPricingStatus | null>("get_deepseek_pricing_status");
+  return invoke<DeepSeekPricingStatusWire | null>("get_deepseek_pricing_status").then(
+    toDeepSeekPricingStatus,
+  );
 }
 
 export function getWorkAreaRect(): Promise<WorkAreaRect> {
@@ -399,7 +417,7 @@ export function exportPreferences(path: string): Promise<number> {
 
 /** Apply the preferences file at `path`; the shell validates before saving anything. */
 export function importPreferences(path: string): Promise<SettingsSnapshot> {
-  return invoke<SettingsSnapshot>("import_preferences", { path });
+  return invoke<SettingsSnapshotWire>("import_preferences", { path }).then(toSettingsSnapshot);
 }
 
 // ── Token account bridge ─────────────────────────────────────────────
