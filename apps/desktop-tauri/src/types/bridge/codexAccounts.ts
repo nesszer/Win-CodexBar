@@ -52,6 +52,9 @@ export type ClaudeSwapSpendWindow = ClaudeSwapSpendWindowDto;
 /** Source-reported historical usage. It never drives current provider state. */
 export type ClaudeSwapHistoricalUsage = ClaudeSwapHistoricalUsageDto;
 
+/** Values Rust sends in `ClaudeSwapHistoricalUsage.provenance` (`HISTORICAL_USAGE_PROVENANCE`). */
+export type ClaudeSwapHistoricalProvenance = "source_reported_last_good";
+
 // ── Hooks (Settings > Hooks; Rust `commands/hooks.rs`) ────────────────
 
 /** The seven hook events, in the macOS picker order (`HookEventType.allCases`). */

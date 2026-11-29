@@ -1,6 +1,7 @@
 import type { AccountUsageEntry } from "../generated/AccountUsageEntry";
 import type { AccountUsageWindow } from "../generated/AccountUsageWindow";
 import type { ClaudeSwapOverviewAccount } from "../generated/ClaudeSwapOverviewAccount";
+import type { UpdateStatePayload } from "../generated/UpdateStatePayload";
 import type { Language } from "./settings";
 
 // ── Provider, account and app bridge types ──────────────────────────
@@ -58,6 +59,9 @@ export type UpdateStatus =
   | "downloading"
   | "ready"
   | "error";
+
+/** `UpdateStatePayload` after `toUpdateState` has narrowed its status. */
+export type UpdateState = Omit<UpdateStatePayload, "status"> & { status: UpdateStatus };
 
 /** Payload emitted for `locale-changed`: the persisted language label. */
 export type LocaleChangedPayload = Language;

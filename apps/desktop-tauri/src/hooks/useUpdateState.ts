@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import type { UpdateStatePayload } from "../types/bridge";
+import type { UpdateState, UpdateStatePayload } from "../types/bridge";
+import { toUpdateState } from "../lib/updateStatus";
 import {
   checkForUpdates,
   downloadUpdate,
@@ -12,7 +13,7 @@ import { useTauriEvent } from "./useTauriEvent";
 
 export interface UseUpdateStateResult {
   /** Current update lifecycle state from the backend. */
-  updateState: UpdateStatePayload;
+  updateState: UpdateState;
   /** Trigger an update check manually. */
   checkNow: () => void;
   /** Start downloading an available update. */
@@ -25,7 +26,7 @@ export interface UseUpdateStateResult {
   openRelease: () => void;
 }
 
-const IDLE_PAYLOAD: UpdateStatePayload = {
+const IDLE_PAYLOAD: UpdateState = {
   status: "idle",
   version: null,
   error: null,
@@ -44,17 +45,17 @@ const IDLE_PAYLOAD: UpdateStatePayload = {
  */
 export function useUpdateState(): UseUpdateStateResult {
   const [updateState, setUpdateState] =
-    useState<UpdateStatePayload>(IDLE_PAYLOAD);
+    useState<UpdateState>(IDLE_PAYLOAD);
 
   const checkNow = useCallback(() => {
     checkForUpdates()
-      .then(setUpdateState)
+      .then((payload) => setUpdateState(toUpdateState(payload)))
       .catch(() => {});
   }, []);
 
   const download = useCallback(() => {
     downloadUpdate()
-      .then(setUpdateState)
+      .then((payload) => setUpdateState(toUpdateState(payload)))
       .catch(() => {});
   }, []);
 
@@ -64,7 +65,7 @@ export function useUpdateState(): UseUpdateStateResult {
 
   const dismiss = useCallback(() => {
     dismissUpdate()
-      .then(setUpdateState)
+      .then((payload) => setUpdateState(toUpdateState(payload)))
       .catch(() => {});
   }, []);
 
@@ -76,7 +77,7 @@ export function useUpdateState(): UseUpdateStateResult {
     let cancelled = false;
 
     getUpdateState().then((s) => {
-      if (!cancelled) setUpdateState(s);
+      if (!cancelled) setUpdateState(toUpdateState(s));
     });
 
     return () => {
@@ -84,7 +85,7 @@ export function useUpdateState(): UseUpdateStateResult {
     };
   }, []);
 
-  useTauriEvent<UpdateStatePayload>("update-state-changed", (event) => setUpdateState(event.payload), []);
+  useTauriEvent<UpdateStatePayload>("update-state-changed", (event) => setUpdateState(toUpdateState(event.payload)), []);
 
   return { updateState, checkNow, download, apply, dismiss, openRelease };
 }
