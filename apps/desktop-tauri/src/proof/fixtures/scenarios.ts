@@ -403,6 +403,7 @@ function codexAccount(
     emailHint: email,
     authSubject: null,
     providerAccountId: null,
+    workspaceAccountId: null,
     codexHomePath: source === "ambient" ? "C:\\Users\\proof\\.codex" : `C:\\proof\\codex-homes\\${id}`,
     source,
     createdAt: isoBefore(now, 30 * DAY_MINUTES),
@@ -443,8 +444,10 @@ function singleCodexAccount(now: Date): CodexAccountsStateBridge {
   const email = "dev@example.com";
   return {
     accounts: [codexAccount(now, "proof-codex-ambient", email, "ambient", null)],
+    displayNames: {},
     accountOrdinals: { "proof-codex-ambient": 1 },
     snapshots: { "proof-codex-ambient": codexAccountUsage(now, email, "Plus", 34, 58) },
+    needsAuthentication: {},
   };
 }
 
@@ -462,6 +465,8 @@ function claudeAccounts(now: Date): ClaudeAccount[] {
         sevenDay: { usedPercent: 41, resetsAt: isoAfter(now, 5 * DAY_MINUTES + 30) },
         updatedAt: isoBefore(now, 2),
       },
+      usageError: null,
+      needsAuthentication: false,
     },
   ];
 }
@@ -493,7 +498,7 @@ function claudeTokenAccounts(): TokenAccountBridge[] {
 }
 
 function emptyCodexAccounts(): CodexAccountsStateBridge {
-  return { accounts: [], accountOrdinals: {}, snapshots: {} };
+  return { accounts: [], displayNames: {}, accountOrdinals: {}, snapshots: {}, needsAuthentication: {} };
 }
 
 const DEFAULT_ENABLED = ["codex", "claude", "cursor", "gemini", "copilot"];
@@ -530,7 +535,9 @@ function twoCodexAccountsScenario(now: Date): ProofScenario {
         codexAccount(now, "proof-codex-work", work, "ambient", "Work"),
         codexAccount(now, "proof-codex-personal", personal, "managedByApp", "Personal"),
       ],
+      displayNames: {},
       accountOrdinals: { "proof-codex-work": 1, "proof-codex-personal": 2 },
+      needsAuthentication: {},
       snapshots: {
         "proof-codex-work": codexAccountUsage(now, work, "Plus", 34, 58),
         "proof-codex-personal": codexAccountUsage(now, personal, "Pro", 9, 17),
@@ -877,7 +884,9 @@ function tcrPoolAccount(
     sevenDay: { usedPercent: sevenDay, resetsAt: isoAfter(now, 4 * 24 * 60) },
     scoped: [],
     spend: null,
+    usageFetchedAt: null,
     historicalUsage: null,
+    sessionEquivalentForecast: null,
   };
 }
 

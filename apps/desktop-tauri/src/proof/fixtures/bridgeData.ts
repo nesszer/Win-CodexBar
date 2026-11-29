@@ -29,7 +29,7 @@ export function proofUpdateState(): UpdateStatePayload {
     releaseUrl: null,
     canDownload: false,
     canApply: false,
-    lastCheckedAt: null,
+    lastCheckedAtMs: null,
   };
 }
 
@@ -103,16 +103,20 @@ export function providerDetail(
     secondaryLabel: snapshot?.secondaryLabel ?? null,
     modelSpecific: snapshot?.modelSpecific ?? null,
     tertiary: snapshot?.tertiary ?? null,
+    tertiaryLabelKey: null,
+    monthlyPlanWindowId: null,
     // Mirrors `Provider::reports_tokens_per_minute`: only OpenAI API reports throughput.
     tokensPerMinuteMetric: providerId === "openaiapi",
     // Mirrors `Provider::named_extra_metrics`: Cursor declares Grok Bot.
     namedExtraMetrics:
       providerId === "cursor" ? [{ id: "cursor-grok-bot", label: "Grok Bot" }] : [],
+    primaryMetricLabel: null,
     extraRateWindows: snapshot?.extraRateWindows ?? [],
     inventory: snapshot?.inventory ?? [],
     displayDetails: snapshot?.displayDetails ?? [],
     usageItems: [],
     hiddenUsageItemIds: [],
+    subscription: snapshot?.subscription ?? null,
     cost: snapshot?.cost ?? null,
     pace: snapshot?.pace ?? null,
     lastError: snapshot?.error ?? null,
@@ -124,6 +128,7 @@ export function providerDetail(
     usageSource: "auto",
     cookieSource: entry?.cookieDomain ? "auto" : null,
     region: null,
+    manualCookieMissing: false,
   };
 }
 

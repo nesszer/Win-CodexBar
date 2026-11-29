@@ -328,6 +328,50 @@ pub struct SubscriptionMetadataSnapshot {
     pub expires_at_is_date_only: bool,
 }
 
+/// The core cost snapshot as the webview reads it.
+pub(crate) fn cost_snapshot_bridge(c: &codexbar::core::CostSnapshot) -> CostSnapshotBridge {
+    CostSnapshotBridge {
+        used: c.used,
+        limit: c.limit,
+        remaining: c.remaining(),
+        currency_code: c.currency_code.clone(),
+        currency_symbol: c.currency_symbol.clone(),
+        period: c.period.clone(),
+        resets_at: c.resets_at.map(|dt| dt.to_rfc3339()),
+        formatted_used: c.format_used(),
+        formatted_limit: c.format_limit(),
+        balance: c.balance,
+        balance_updated_at: c.balance_updated_at.map(|dt| dt.to_rfc3339()),
+        account_id: c.account_id.clone(),
+        formatted_balance: c.format_balance(),
+        daily: c
+            .daily
+            .iter()
+            .map(|point| CostDailyPointBridge {
+                day: point.day.clone(),
+                amount: point.amount,
+            })
+            .collect(),
+        always_visible: c.always_visible,
+        folded_into_primary: c.folded_into_primary,
+        pay_as_you_go: c.pay_as_you_go,
+        title_key: c.card_title_key.map(|key| key.name().to_string()),
+    }
+}
+
+/// The core subscription dates as the webview reads them.
+pub(crate) fn subscription_metadata_snapshot(
+    subscription: &codexbar::core::SubscriptionMetadata,
+) -> SubscriptionMetadataSnapshot {
+    SubscriptionMetadataSnapshot {
+        starts_at: subscription.starts_at.map(|date| date.to_rfc3339()),
+        expires_at: subscription.expires_at.map(|date| date.to_rfc3339()),
+        renews_at: subscription.renews_at.map(|date| date.to_rfc3339()),
+        renews_at_is_date_only: subscription.renews_at_is_date_only,
+        expires_at_is_date_only: subscription.expires_at_is_date_only,
+    }
+}
+
 /// Display-only provider inventory. Redemption identifiers never cross the
 /// bridge.
 #[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
@@ -784,45 +828,14 @@ impl ProviderUsageSnapshot {
                         }),
                 })
                 .collect(),
-            cost: result.cost.as_ref().map(|c| CostSnapshotBridge {
-                used: c.used,
-                limit: c.limit,
-                remaining: c.remaining(),
-                currency_code: c.currency_code.clone(),
-                currency_symbol: c.currency_symbol.clone(),
-                period: c.period.clone(),
-                resets_at: c.resets_at.map(|dt| dt.to_rfc3339()),
-                formatted_used: c.format_used(),
-                formatted_limit: c.format_limit(),
-                balance: c.balance,
-                balance_updated_at: c.balance_updated_at.map(|dt| dt.to_rfc3339()),
-                account_id: c.account_id.clone(),
-                formatted_balance: c.format_balance(),
-                daily: c
-                    .daily
-                    .iter()
-                    .map(|point| CostDailyPointBridge {
-                        day: point.day.clone(),
-                        amount: point.amount,
-                    })
-                    .collect(),
-                always_visible: c.always_visible,
-                folded_into_primary: c.folded_into_primary,
-                pay_as_you_go: c.pay_as_you_go,
-                title_key: c.card_title_key.map(|key| key.name().to_string()),
-            }),
+            cost: result.cost.as_ref().map(cost_snapshot_bridge),
             plan_name: usage.login_method.clone(),
             account_email: usage.account_email.clone(),
             account_label: None,
-            subscription: usage.subscription.as_ref().map(|subscription| {
-                SubscriptionMetadataSnapshot {
-                    starts_at: subscription.starts_at.map(|date| date.to_rfc3339()),
-                    expires_at: subscription.expires_at.map(|date| date.to_rfc3339()),
-                    renews_at: subscription.renews_at.map(|date| date.to_rfc3339()),
-                    renews_at_is_date_only: subscription.renews_at_is_date_only,
-                    expires_at_is_date_only: subscription.expires_at_is_date_only,
-                }
-            }),
+            subscription: usage
+                .subscription
+                .as_ref()
+                .map(subscription_metadata_snapshot),
             source_label: result.source_label.clone(),
             has_successful_claude_cli_quota: result.has_successful_claude_cli_quota,
             updated_at: usage.updated_at.to_rfc3339(),

@@ -125,7 +125,9 @@ fn snapshot(hooks_path: &Path, settings_enabled: bool) -> HooksConfigSnapshot {
 #[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct HooksConfigSave {
+    /// Omitted (or null) leaves both master flags unchanged.
     #[serde(default)]
+    #[ts(optional = nullable)]
     pub enabled: Option<bool>,
     pub rules: Vec<HookRulePayload>,
 }

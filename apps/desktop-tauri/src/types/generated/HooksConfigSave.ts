@@ -5,4 +5,8 @@ import type { HookRulePayload } from "./HookRulePayload";
  * A save from the Hooks pane. `enabled` is set only by the Enable switch,
  * which writes both master flags; rule edits leave both flags as they are.
  */
-export type HooksConfigSave = { enabled: boolean | null, rules: Array<HookRulePayload>, };
+export type HooksConfigSave = { 
+/**
+ * Omitted (or null) leaves both master flags unchanged.
+ */
+enabled?: boolean | null, rules: Array<HookRulePayload>, };
