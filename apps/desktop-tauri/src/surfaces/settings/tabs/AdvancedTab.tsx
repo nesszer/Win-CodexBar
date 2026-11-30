@@ -230,7 +230,7 @@ export default function AdvancedTab({ settings, set, saving }: TabProps) {
                 <button
                   type="button"
                   className="shortcut-capture__button shortcut-capture__button--ghost"
-                  disabled={saving}
+                  disabled={!settings.httpProxyEnabled}
                   onClick={() => set({ httpProxyPassword: "" })}
                 >
                   {t("NetworkProxyPasswordClear")}

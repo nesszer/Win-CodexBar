@@ -111,6 +111,9 @@ function startSurfaceStore(): void {
   storeStarted = true;
 
   void listen<SurfaceModePayload>("surface-mode-changed", (event) => {
+    // Every event is newer than an in-flight initial read, even when it
+    // normalizes to the current snapshot and publishes nothing.
+    snapshotVersion += 1;
     publishSnapshot({
       mode: isSurfaceMode(event.payload.mode) ? event.payload.mode : "hidden",
       target: toSurfaceTarget(event.payload.target),

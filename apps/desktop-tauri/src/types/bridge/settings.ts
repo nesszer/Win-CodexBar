@@ -271,6 +271,9 @@ export type _SettingsWireChecks = [
   AssertAssignable<Omit<SettingsUpdate, "providerAccentColors">, SettingsUpdateWire>,
   AssertAssignable<NarrowedSettings, Pick<SettingsSnapshotWire, keyof NarrowedSettings>>,
   AssertAssignable<Partial<NarrowedSettings>, Pick<SettingsUpdateWire, keyof NarrowedSettings>>,
+  // `claudeSwapSource` is narrowed on SettingsUpdate alone: pin its wire key and `string` type.
+  AssertAssignable<Required<Pick<SettingsUpdateWire, "claudeSwapSource">>, { claudeSwapSource: string }>,
+  AssertAssignable<{ claudeSwapSource: string }, Required<Pick<SettingsUpdateWire, "claudeSwapSource">>>,
   AssertAssignable<LanguageOption, LanguageOptionWire>,
   AssertAssignable<DeepSeekPricingStatus, DeepSeekPricingStatusWire>,
   AssertAssignable<CurrentSurfaceState, CurrentSurfaceStateWire>,

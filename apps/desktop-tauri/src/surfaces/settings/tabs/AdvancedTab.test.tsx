@@ -152,6 +152,27 @@ describe("AdvancedTab", () => {
       expect(set).toHaveBeenCalledWith({ httpProxyPassword: "" });
     });
 
+    it("keeps Clear clickable while a save is in flight", () => {
+      const set = vi.fn();
+      render(<AdvancedTab settings={proxy(true)} set={set} saving={true} />);
+      const clear = screen.getByRole("button", { name: "NetworkProxyPasswordClear" });
+      expect(clear).toBeEnabled();
+      fireEvent.click(clear);
+      expect(set).toHaveBeenCalledWith({ httpProxyPassword: "" });
+    });
+
+    it("disables Clear like the field while the proxy is off", () => {
+      render(
+        <AdvancedTab
+          settings={makeSettings({ ...settings, httpProxyEnabled: false, hasProxyPassword: true })}
+          set={vi.fn()}
+          saving={false}
+        />,
+      );
+      expect(screen.getByLabelText("NetworkProxyPasswordLabel")).toBeDisabled();
+      expect(screen.getByRole("button", { name: "NetworkProxyPasswordClear" })).toBeDisabled();
+    });
+
     it("hides the indicator and Clear when no password is saved", () => {
       render(<AdvancedTab settings={proxy(false)} set={vi.fn()} saving={false} />);
       expect(screen.queryByText("NetworkProxyPasswordSaved")).toBeNull();
