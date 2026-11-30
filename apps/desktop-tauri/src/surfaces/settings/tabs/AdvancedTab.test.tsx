@@ -90,7 +90,6 @@ describe("AdvancedTab", () => {
           httpProxyEnabled: true,
           httpProxyUrl: "http://old-proxy:8080",
           httpProxyUsername: "old-user",
-          httpProxyPassword: "old-pass",
         }}
         set={set}
         saving={false}
@@ -113,11 +112,51 @@ describe("AdvancedTab", () => {
     expect(set).toHaveBeenCalledWith({ httpProxyUsername: "alice" });
 
     set.mockClear();
-    const password = screen.getByDisplayValue("old-pass");
+    const password = screen.getByLabelText("NetworkProxyPasswordLabel");
     fireEvent.change(password, { target: { value: "secret with spaces" } });
     expect(set).not.toHaveBeenCalled();
     fireEvent.blur(password);
     expect(set).toHaveBeenCalledWith({ httpProxyPassword: "secret with spaces" });
+  });
+
+  describe("write-only proxy password", () => {
+    const proxy = (hasProxyPassword: boolean) =>
+      makeSettings({ ...settings, httpProxyEnabled: true, hasProxyPassword });
+
+    it("starts empty and sends nothing when blurred empty", () => {
+      const set = vi.fn();
+      render(<AdvancedTab settings={proxy(true)} set={set} saving={false} />);
+      const password = screen.getByLabelText("NetworkProxyPasswordLabel");
+      expect(password).toHaveValue("");
+      fireEvent.focus(password);
+      fireEvent.blur(password);
+      expect(set).not.toHaveBeenCalled();
+    });
+
+    it("sends a typed password on blur and empties the field", () => {
+      const set = vi.fn();
+      render(<AdvancedTab settings={proxy(false)} set={set} saving={false} />);
+      const password = screen.getByLabelText("NetworkProxyPasswordLabel");
+      fireEvent.change(password, { target: { value: "synthetic-proxy-password" } });
+      fireEvent.blur(password);
+      expect(set).toHaveBeenCalledTimes(1);
+      expect(set).toHaveBeenCalledWith({ httpProxyPassword: "synthetic-proxy-password" });
+      expect(password).toHaveValue("");
+    });
+
+    it("shows the saved indicator and clears with an empty string", () => {
+      const set = vi.fn();
+      render(<AdvancedTab settings={proxy(true)} set={set} saving={false} />);
+      expect(screen.getByText("NetworkProxyPasswordSaved")).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "NetworkProxyPasswordClear" }));
+      expect(set).toHaveBeenCalledWith({ httpProxyPassword: "" });
+    });
+
+    it("hides the indicator and Clear when no password is saved", () => {
+      render(<AdvancedTab settings={proxy(false)} set={vi.fn()} saving={false} />);
+      expect(screen.queryByText("NetworkProxyPasswordSaved")).toBeNull();
+      expect(screen.queryByRole("button", { name: "NetworkProxyPasswordClear" })).toBeNull();
+    });
   });
 
   it("shows an error when copying diagnostics fails", async () => {

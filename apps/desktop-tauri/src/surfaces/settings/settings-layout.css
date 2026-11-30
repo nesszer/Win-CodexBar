@@ -2113,3 +2113,13 @@
   outline: 2px solid var(--accent, #0a84ff);
   outline-offset: 1px;
 }
+
+/* Advanced > Network proxy: password input, saved badge and Clear on one row. */
+.proxy-password-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}

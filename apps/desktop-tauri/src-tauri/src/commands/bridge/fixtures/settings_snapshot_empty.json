@@ -72,7 +72,7 @@
   "httpProxyEnabled": false,
   "httpProxyUrl": "",
   "httpProxyUsername": "",
-  "httpProxyPassword": "",
+  "hasProxyPassword": false,
   "uiLanguage": "en",
   "uiLanguageFollowsSystem": false,
   "theme": "auto",

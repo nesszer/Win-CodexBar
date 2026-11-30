@@ -132,7 +132,9 @@ pub struct SettingsSnapshot {
     http_proxy_enabled: bool,
     http_proxy_url: String,
     http_proxy_username: String,
-    http_proxy_password: String,
+    /// Whether a proxy password is saved. The password itself never reaches
+    /// the webview; `update_settings` takes a new one, and `""` clears it.
+    has_proxy_password: bool,
     ui_language: &'static str,
     ui_language_follows_system: bool,
     theme: &'static str,
@@ -336,7 +338,7 @@ impl From<Settings> for SettingsSnapshot {
             http_proxy_enabled: settings.http_proxy_enabled,
             http_proxy_url: settings.http_proxy_url,
             http_proxy_username: settings.http_proxy_username,
-            http_proxy_password: settings.http_proxy_password,
+            has_proxy_password: !settings.http_proxy_password.is_empty(),
             ui_language: language_label(settings.ui_language),
             ui_language_follows_system: settings.ui_language_follows_system,
             theme: theme_label(settings.theme),
@@ -510,5 +512,28 @@ mod tests {
         let json = serde_json::to_value(SettingsSnapshot::from(on)).expect("serialize snapshot");
         assert_eq!(json["mergedOverviewAllAccounts"], serde_json::json!(true));
         assert!(json.get("merged_overview_all_accounts").is_none());
+    }
+
+    #[test]
+    fn snapshot_reports_a_saved_proxy_password_without_its_value() {
+        let password = "synthetic-proxy-password";
+        let saved = Settings {
+            http_proxy_password: password.into(),
+            ..Settings::default()
+        };
+        let json = serde_json::to_value(SettingsSnapshot::from(saved)).expect("serialize snapshot");
+        assert_eq!(json["hasProxyPassword"], serde_json::json!(true));
+        assert!(json.get("httpProxyPassword").is_none());
+        assert!(json.get("http_proxy_password").is_none());
+        let text = json.to_string();
+        assert!(
+            !text.contains(password),
+            "snapshot must not carry the proxy password"
+        );
+
+        let empty = serde_json::to_value(SettingsSnapshot::from(Settings::default()))
+            .expect("serialize snapshot");
+        assert_eq!(empty["hasProxyPassword"], serde_json::json!(false));
+        assert!(empty.get("httpProxyPassword").is_none());
     }
 }

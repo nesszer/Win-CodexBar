@@ -30,9 +30,9 @@ export default function AdvancedTab({ settings, set, saving }: TabProps) {
   const [proxyUsernameDraft, setProxyUsernameDraft] = useState(() =>
     settings.httpProxyUsername ?? "",
   );
-  const [proxyPasswordDraft, setProxyPasswordDraft] = useState(() =>
-    settings.httpProxyPassword ?? "",
-  );
+  // Write-only: the snapshot never carries the saved password, so the draft
+  // starts empty and only a typed value is sent.
+  const [proxyPasswordDraft, setProxyPasswordDraft] = useState("");
 
   const copyDiagnostics = useCallback(async () => {
     try {
@@ -62,10 +62,6 @@ export default function AdvancedTab({ settings, set, saving }: TabProps) {
     if (!saving) setProxyUsernameDraft(settings.httpProxyUsername ?? "");
   }, [saving, settings.httpProxyUsername]);
 
-  useEffect(() => {
-    if (!saving) setProxyPasswordDraft(settings.httpProxyPassword ?? "");
-  }, [saving, settings.httpProxyPassword]);
-
   const commitProxyUrl = useCallback(() => {
     const next = proxyUrlDraft.trim();
     if (next !== (settings.httpProxyUrl ?? "")) set({ httpProxyUrl: next });
@@ -77,10 +73,10 @@ export default function AdvancedTab({ settings, set, saving }: TabProps) {
   }, [proxyUsernameDraft, set, settings.httpProxyUsername]);
 
   const commitProxyPassword = useCallback(() => {
-    if (proxyPasswordDraft !== (settings.httpProxyPassword ?? "")) {
-      set({ httpProxyPassword: proxyPasswordDraft });
-    }
-  }, [proxyPasswordDraft, set, settings.httpProxyPassword]);
+    if (proxyPasswordDraft === "") return;
+    set({ httpProxyPassword: proxyPasswordDraft });
+    setProxyPasswordDraft("");
+  }, [proxyPasswordDraft, set]);
 
   return (
     <>
@@ -212,19 +208,36 @@ export default function AdvancedTab({ settings, set, saving }: TabProps) {
           label={t("NetworkProxyPasswordLabel")}
           description={t("NetworkProxyPasswordHelper")}
         >
-          <input
-            type="password"
-            className="text-input"
-            value={proxyPasswordDraft}
-            aria-label={t("NetworkProxyPasswordLabel")}
-            autoComplete="new-password"
-            disabled={saving || !settings.httpProxyEnabled}
-            onChange={(event) => setProxyPasswordDraft(event.target.value)}
-            onBlur={commitProxyPassword}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") event.currentTarget.blur();
-            }}
-          />
+          <div className="proxy-password-row">
+            <input
+              type="password"
+              className="text-input"
+              value={proxyPasswordDraft}
+              aria-label={t("NetworkProxyPasswordLabel")}
+              autoComplete="new-password"
+              disabled={saving || !settings.httpProxyEnabled}
+              onChange={(event) => setProxyPasswordDraft(event.target.value)}
+              onBlur={commitProxyPassword}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") event.currentTarget.blur();
+              }}
+            />
+            {settings.hasProxyPassword && (
+              <>
+                <span className="credential-card__badge credential-card__badge--set">
+                  {t("NetworkProxyPasswordSaved")}
+                </span>
+                <button
+                  type="button"
+                  className="shortcut-capture__button shortcut-capture__button--ghost"
+                  disabled={saving}
+                  onClick={() => set({ httpProxyPassword: "" })}
+                >
+                  {t("NetworkProxyPasswordClear")}
+                </button>
+              </>
+            )}
+          </div>
         </Field>
       </SettingsGroup>
 

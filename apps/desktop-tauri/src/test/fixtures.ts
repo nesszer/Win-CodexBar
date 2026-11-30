@@ -114,7 +114,7 @@ export function makeSettings(overrides: Partial<SettingsSnapshot> = {}): Setting
     httpProxyEnabled: false,
     httpProxyUrl: "",
     httpProxyUsername: "",
-    httpProxyPassword: "",
+    hasProxyPassword: false,
     claudeSwapEnabled: false,
     claudeSwapExecutablePath: "",
     claudeSwapSource: "claude-swap",

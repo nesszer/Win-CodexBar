@@ -192,7 +192,7 @@ export function baseSettings(overrides: Partial<SettingsSnapshot> = {}): Setting
     httpProxyEnabled: false,
     httpProxyUrl: "",
     httpProxyUsername: "",
-    httpProxyPassword: "",
+    hasProxyPassword: false,
     uiLanguage: "english",
     uiLanguageFollowsSystem: false,
     theme: "dark",
