@@ -390,7 +390,7 @@ pub async fn claude_swap_account_reauthenticate(
 }
 
 fn changed(app: &tauri::AppHandle) {
-    let _emit = app.emit("claude-accounts-updated", ());
+    let _emit = app.emit(crate::events::CLAUDE_ACCOUNTS_UPDATED, ());
     let handle = app.clone();
     let _dispatch = app.run_on_main_thread(move || crate::tray_bridge::rebuild_tray_menu(&handle));
 }

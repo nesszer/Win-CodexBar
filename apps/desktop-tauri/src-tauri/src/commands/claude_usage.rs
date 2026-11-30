@@ -335,7 +335,7 @@ pub(crate) async fn refresh_claude_account_lanes(
         return;
     };
     persist(&snapshot);
-    let _ = app.emit("claude-accounts-updated", ());
+    let _ = app.emit(crate::events::CLAUDE_ACCOUNTS_UPDATED, ());
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || crate::tray_bridge::rebuild_tray_menu(&handle));
 }

@@ -63,6 +63,7 @@ import { AzureApiVersionSection } from "./sections/AzureApiVersionSection";
 import { MuseBrowserTeamSection } from "./sections/MuseBrowserTeamSection";
 import { QuotaWarningsSection } from "./sections/QuotaWarningsSection";
 import { OptionsSection } from "./sections/OptionsSection";
+import { EVENTS } from "../../../types/generated/bridgeNames";
 
 interface Props {
   providerId: string | null;
@@ -252,7 +253,7 @@ export function ProviderDetailPane({
     if (!providerId) return;
     const signal = { stale: false };
     const unlistenPromise = listen<{ providerId?: string }>(
-      "provider-updated",
+      EVENTS.PROVIDER_UPDATED,
       (event) => {
         const pid = event.payload?.providerId;
         if (!pid || pid === providerId) void load(providerId, signal);
@@ -270,7 +271,7 @@ export function ProviderDetailPane({
   useEffect(() => {
     if (!providerId) return;
     const signal = { stale: false };
-    const unlistenPromise = listen("settings-changed", () => {
+    const unlistenPromise = listen(EVENTS.SETTINGS_CHANGED, () => {
       void load(providerId, signal);
     });
     return () => {

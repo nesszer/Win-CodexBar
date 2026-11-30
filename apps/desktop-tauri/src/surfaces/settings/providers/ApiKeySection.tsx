@@ -12,6 +12,7 @@ import type {
   ApiKeyInfoBridge,
   ApiKeyProviderInfoBridge,
 } from "../../../types/bridge";
+import { EVENTS } from "../../../types/generated/bridgeNames";
 
 interface Props {
   providerId: string;
@@ -86,7 +87,7 @@ export function ApiKeySection({ providerId }: Props) {
     let active = true;
     let unlisten: UnlistenFn | undefined;
     // `Promise.resolve` tolerates test mocks that return a bare unlisten fn.
-    Promise.resolve(listen("api-keys-updated", refresh))
+    Promise.resolve(listen(EVENTS.API_KEYS_UPDATED, refresh))
       .then((fn) => {
         if (active) unlisten = fn;
         else fn?.();
