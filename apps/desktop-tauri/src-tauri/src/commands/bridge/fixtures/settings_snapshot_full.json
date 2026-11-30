@@ -103,7 +103,7 @@
   "httpProxyEnabled": true,
   "httpProxyUrl": "http://proxy.example.test:8080",
   "httpProxyUsername": "synthetic-proxy-user",
-  "httpProxyPassword": "synthetic-proxy-password",
+  "hasProxyPassword": true,
   "uiLanguage": "de",
   "uiLanguageFollowsSystem": true,
   "theme": "dark",

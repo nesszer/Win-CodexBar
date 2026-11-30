@@ -35,6 +35,7 @@ vi.mock("@tauri-apps/api/core", () => coreMocks);
 import FloatBar from "./FloatBar";
 import { LocaleProvider } from "../i18n/LocaleProvider";
 import { buildBundle } from "../test/localeHarness";
+import { makeSettings } from "../test/fixtures";
 import type {
   BootstrapState,
   ProviderUsageSnapshot,
@@ -147,7 +148,7 @@ function snapshot(
 }
 
 function settings(overrides: Partial<SettingsSnapshot> = {}): SettingsSnapshot {
-  return {
+  return makeSettings({
     enabledProviders: ["claude", "codex"],
     refreshIntervalSecs: 300,
     adaptiveRefresh: false,
@@ -234,7 +235,7 @@ function settings(overrides: Partial<SettingsSnapshot> = {}): SettingsSnapshot {
     costSummaryDisplayStyle: "compact",
     providerAccentColors: {},
     ...overrides,
-  };
+  });
 }
 
 function bootstrap(settingsOverrides: Partial<SettingsSnapshot> = {}): BootstrapState {

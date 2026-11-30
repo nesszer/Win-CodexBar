@@ -65,7 +65,7 @@ function input(overrides: Partial<MetricRowInput> = {}): MetricRowInput {
 }
 
 function thresholds(highUsageThreshold: number, criticalUsageThreshold = 90) {
-  return { highUsageThreshold, criticalUsageThreshold };
+  return { highUsageThreshold, criticalUsageThreshold, providerQuotaWarnings: {} };
 }
 
 function weekly(overrides: Partial<RateWindowSnapshot> = {}): RateWindowSnapshot {

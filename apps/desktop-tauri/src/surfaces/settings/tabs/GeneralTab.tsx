@@ -21,12 +21,14 @@ import { ShortcutCapture } from "../../../components/ShortcutCapture";
 import type {
   Language,
   LanguageOption,
+  LanguageOptionWire,
   NotificationSoundEvent,
   NotificationSoundPaths,
   NotificationSoundTheme,
   ThemePreference,
 } from "../../../types/bridge";
 import type { LocaleKey } from "../../../i18n/keys";
+import { toLanguageOptions } from "../../../lib/settingsWire";
 import { CURRENCY_PICKER_OPTIONS } from "../../../lib/currency";
 import type { TabProps } from "../settingsTabs";
 import PreferencesTransferSection from "./PreferencesTransferSection";
@@ -167,8 +169,11 @@ export default function GeneralTab({
   );
 
   useEffect(() => {
-    invoke<LanguageOption[]>("get_available_languages")
-      .then(setLanguageOptions)
+    invoke<LanguageOptionWire[]>("get_available_languages")
+      .then((options) => {
+        const known = toLanguageOptions(options);
+        if (Array.isArray(known) && known.length > 0) setLanguageOptions(known);
+      })
       .catch(() => {}); // graceful fallback to static default
   }, []);
 

@@ -47,15 +47,10 @@ export type PaceStage = WindowPaceSnapshot["stage"];
 /** One metric or provider-emitted extra row available to visibility controls. */
 export type ProviderUsageItem = ProviderUsageItemSnapshot;
 
-// ── Not generated yet ────────────────────────────────────────────────
-
 /** Manual organization limit for one model (OpenAI API Live Usage, upstream #4495). */
-export interface ModelRateLimitSnapshot {
-  model: string;
-  tokensPerMinute: number;
-  /** `null` or absent means no requests-per-minute limit. */
-  requestsPerMinute?: number | null;
-}
+export type { ModelRateLimitSnapshot } from "../generated/ModelRateLimitSnapshot";
+
+// ── Not generated yet ────────────────────────────────────────────────
 
 export interface OrgModelRateLimitSnapshot {
   model: string;
