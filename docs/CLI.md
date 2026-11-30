@@ -486,11 +486,12 @@ Only the `codexbar` CLI reads the variable. The desktop app ignores it. With the
 ```powershell
 codexbar account list claude
 codexbar account add zai --label Work --token <token>
+codexbar account update zai Work --token <new token>
 codexbar account switch zai Work
 codexbar account remove zai Work
 ```
 
-`account switch` and `account remove` take an account label or ID. `--token` takes a token or cookie value, and the value ends up in your shell history. Settings > Providers can add token accounts without that.
+`account update` replaces the token of an account in place: its ID, label, position and active state stay. `account update`, `account switch` and `account remove` take an account label or ID. `--token` takes a token or cookie value, and the value ends up in your shell history. Settings > Providers can add token accounts without that.
 
 ## Run hooks
 

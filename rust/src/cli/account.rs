@@ -33,6 +33,16 @@ pub enum AccountCommand {
         #[arg(short, long)]
         token: String,
     },
+    /// Replace an account's token; its id, label, position and active state stay
+    Update {
+        /// Provider name (e.g., claude, cursor, zai)
+        provider: String,
+        /// Account label, ID or ID prefix to update
+        account: String,
+        /// New token or cookie value
+        #[arg(short, long)]
+        token: String,
+    },
     /// Remove an account
     Remove {
         /// Provider name (e.g., claude, cursor, zai)
@@ -58,6 +68,11 @@ pub async fn run(args: AccountArgs) -> anyhow::Result<()> {
             label,
             token,
         } => add_account(&provider, &label, &token).await,
+        AccountCommand::Update {
+            provider,
+            account,
+            token,
+        } => update_account(&provider, &account, &token).await,
         AccountCommand::Remove { provider, account } => remove_account(&provider, &account).await,
         AccountCommand::Switch { provider, account } => switch_account(&provider, &account).await,
     }
@@ -128,6 +143,35 @@ async fn add_account(provider_name: &str, label: &str, token: &str) -> anyhow::R
 
     println!("Added account '{}' for {}.", label, provider.display_name());
     Ok(())
+}
+
+/// Replace the token of an existing account in place
+async fn update_account(provider_name: &str, account_ref: &str, token: &str) -> anyhow::Result<()> {
+    let (provider, store, mut data) = load_supported_accounts(provider_name)?;
+    let label = replace_token(&mut data, account_ref, token)?;
+    store.save_provider(provider, &data)?;
+
+    println!(
+        "Updated account '{}' for {}.",
+        label,
+        provider.display_name()
+    );
+    Ok(())
+}
+
+/// Give the account its new token; returns its label.
+fn replace_token(
+    data: &mut ProviderAccountData,
+    account_ref: &str,
+    token: &str,
+) -> anyhow::Result<String> {
+    if token.trim().is_empty() {
+        anyhow::bail!("The token is empty.");
+    }
+    let account = find_account(data, account_ref)?;
+    let (id, label) = (account.id, account.label.clone());
+    data.update_account(id, None, Some(token))?;
+    Ok(label)
 }
 
 /// Remove an account
@@ -236,5 +280,44 @@ fn mask_token(token: &str) -> String {
         format!("{}...", &trimmed[..4])
     } else {
         "****".to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn two_accounts() -> ProviderAccountData {
+        let mut data = ProviderAccountData::new();
+        data.add_account(TokenAccount::new("Work", "old-work"));
+        data.add_account(TokenAccount::new("Home", "old-home"));
+        data.set_active(1);
+        data
+    }
+
+    #[test]
+    fn update_by_id_replaces_only_the_token_and_keeps_the_rest() {
+        let mut data = two_accounts();
+        let before = data.accounts[0].clone();
+
+        let label = replace_token(&mut data, &before.id.to_string(), "new-work").unwrap();
+
+        assert_eq!(label, "Work");
+        assert_eq!(data.accounts[0].id, before.id);
+        assert_eq!(data.accounts[0].label, "Work");
+        assert_eq!(data.accounts[0].token, "new-work");
+        assert_eq!(data.accounts[0].added_at, before.added_at);
+        assert_eq!(data.accounts[1].token, "old-home");
+        assert_eq!(data.active_index, 1);
+    }
+
+    #[test]
+    fn update_refuses_an_unknown_account_or_an_empty_token_without_changes() {
+        let mut data = two_accounts();
+
+        assert!(replace_token(&mut data, "Nobody", "new").is_err());
+        assert!(replace_token(&mut data, "Work", "  ").is_err());
+        assert_eq!(data.accounts[0].token, "old-work");
+        assert_eq!(data.accounts[1].token, "old-home");
     }
 }
