@@ -9,7 +9,8 @@
 //! On Windows 10 and non-Windows platforms this module returns `Unsupported`
 //! and never touches the registry.
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub enum TrayVisibilitySupport {
     Supported,
@@ -46,7 +47,8 @@ impl std::fmt::Display for TrayVisibilityError {
 }
 
 /// DTO serialized to the frontend.
-#[derive(Debug, serde::Serialize)]
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct TrayVisibilityStatusDto {
     pub support: TrayVisibilitySupport,
@@ -55,7 +57,8 @@ pub struct TrayVisibilityStatusDto {
 
 /// PromotionState extended with an `Unknown` variant for the DTO when the
 /// registry call fails but the OS is supported (e.g. entry not found yet).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub enum PromotionStateSafe {
     Promoted,

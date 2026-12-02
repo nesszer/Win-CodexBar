@@ -549,6 +549,8 @@ export const CORE_LOCALE_KEYS = [
   "NetworkProxyInvalidUrl",
   "NetworkProxyPasswordHelper",
   "NetworkProxyPasswordLabel",
+  "NetworkProxyPasswordSaved",
+  "NetworkProxyPasswordClear",
   "NetworkProxyUserLabel",
   "NetworkProxyUrlHelper",
   "NetworkProxyUrlLabel",

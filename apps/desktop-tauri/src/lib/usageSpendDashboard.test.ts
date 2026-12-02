@@ -20,6 +20,9 @@ function row(providerId: string, periodCost: number | null, periodTokens: number
     currency,
     source: "local",
     includedInOverview: true,
+    sevenDayTokens: null,
+    thirtyDayTokens: null,
+    daily: [],
   };
 }
 
@@ -48,7 +51,7 @@ function codexContract(): SpendContract {
 }
 
 function summary(rows: UsageSpendRow[]): UsageSpendSummary {
-  return { rows, contract: codexContract(), reportingPeriod: "rolling:30", reportingDay: "2026-10-11", dashboardTimezone: "UTC" };
+  return { rows, contract: codexContract(), reportingPeriod: "rolling:30", reportingDay: "2026-10-11", dashboardTimezone: "UTC", costTrackingEnabled: true, tokenActivity: [] };
 }
 
 describe("spendTotalsByCurrency", () => {

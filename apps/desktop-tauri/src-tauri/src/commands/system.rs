@@ -122,7 +122,8 @@ pub fn open_path(path: String) -> Result<(), String> {
 
 // ── Session / environment ─────────────────────────────────────────────
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct WorkAreaRect {
     pub x: i32,

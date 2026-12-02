@@ -24,6 +24,7 @@ function account(id: string, emailHint: string): CodexAccount {
     emailHint,
     authSubject: null,
     providerAccountId: null,
+    workspaceAccountId: null,
     codexHomePath: `/example/${id}`,
     source: "managedByApp",
     createdAt: "2026-05-01T00:00:00Z",
@@ -67,6 +68,12 @@ const activeCodex = makeUsageSnapshot("codex", {
   primary: { ...makeUsageSnapshot("codex").primary, usedPercent: 80, remainingPercent: 20 },
   secondary: { ...makeUsageSnapshot("codex").primary, usedPercent: 90, remainingPercent: 10 },
   cost: {
+    balance: null,
+    balanceUpdatedAt: null,
+    accountId: null,
+    formattedBalance: null,
+    daily: [],
+    alwaysVisible: false,
     used: 9,
     limit: 10,
     remaining: 1,
@@ -97,7 +104,7 @@ function claudeState(overrides: Partial<ClaudeTokenOverviewAccounts> = {}): Clau
     usage: {
       "tok-work": {
         primary: { usedPercent: 22, windowMinutes: 300, resetsAt: "2026-05-24T05:00:00Z" },
-        secondary: { usedPercent: 41, windowMinutes: 10_080, resetsAt: null },
+        secondary: { usedPercent: 41, windowMinutes: 10_080 },
         updatedAt: "2026-05-24T00:00:00Z",
       },
     },
@@ -279,11 +286,11 @@ function swapState(
     usage: {
       "claude-swap:1": {
         primary: { usedPercent: 22, windowMinutes: 300, resetsAt: "2026-05-24T05:00:00Z" },
-        secondary: { usedPercent: 41, windowMinutes: 10_080, resetsAt: null },
+        secondary: { usedPercent: 41, windowMinutes: 10_080 },
         updatedAt: "2026-05-24T00:00:00Z",
       },
       "claude-swap:2": {
-        primary: { usedPercent: 63, windowMinutes: 300, resetsAt: null },
+        primary: { usedPercent: 63, windowMinutes: 300 },
         secondary: null,
         updatedAt: "2026-05-23T20:00:00Z",
       },

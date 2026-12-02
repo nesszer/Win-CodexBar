@@ -1,0 +1,27 @@
+[
+  {
+    "state": "stopped"
+  },
+  {
+    "state": "running",
+    "url": "http://127.0.0.1:8787"
+  },
+  {
+    "state": "invalid",
+    "code": "plainHttpNotAccepted"
+  },
+  {
+    "state": "startFailed",
+    "detail": "address in use"
+  },
+  {
+    "state": "exited",
+    "detail": "exit code 1"
+  },
+  {
+    "state": "loadFailed"
+  },
+  {
+    "state": "saveFailed"
+  }
+]

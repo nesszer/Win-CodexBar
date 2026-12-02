@@ -1155,6 +1155,8 @@ NetworkProxyUrlHelper = Ejemplo: http://127.0.0.1:7890 (solo http o https).
 NetworkProxyUserLabel = Usuario (opcional)
 NetworkProxyPasswordLabel = Contraseña (opcional)
 NetworkProxyPasswordHelper = Se guarda en settings.json local. Si es posible, prefiere un proxy local sin autenticación.
+NetworkProxyPasswordSaved = Guardada
+NetworkProxyPasswordClear = Borrar contraseña
 NetworkProxyInvalidUrl = URL de proxy no válida. Usa http://host:port.
 
 DeepSeekPricingTitle = Precios de DeepSeek

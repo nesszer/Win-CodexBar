@@ -19,7 +19,8 @@ struct PersistedRates {
 /// Everything the web UI needs to display preferred currencies. Rust owns the
 /// model (supported codes, fallback rates, sanitizing, USD-pivot conversion);
 /// the frontend formats with `Intl` only.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct CurrencyRatesSnapshot {
     /// Merged offline-fallback + persisted/fetched rates, sanitized.

@@ -89,9 +89,14 @@ describe("usage spend sharing", () => {
           currency: "USD",
           source: "local",
           includedInOverview: true,
+          sevenDayTokens: null,
+          thirtyDayTokens: null,
+          daily: [],
         }],
         reportingDay: "2026-09-19",
         dashboardTimezone: "UTC",
+        costTrackingEnabled: true,
+        tokenActivity: [],
       }),
     ).toBe("Data through Sep 19, 2026 · 1 subscription");
   });
@@ -102,6 +107,8 @@ describe("usage spend sharing", () => {
       reportingPeriod: "rolling:30",
       reportingDay: "2026-09-19",
       dashboardTimezone: "UTC",
+      costTrackingEnabled: true,
+      tokenActivity: [],
       rows: [
         {
           providerId: "codex",
@@ -113,6 +120,9 @@ describe("usage spend sharing", () => {
           currency: "USD",
           source: "local",
           includedInOverview: true,
+          sevenDayTokens: null,
+          thirtyDayTokens: null,
+          daily: [],
         },
         {
           providerId: "claude",
@@ -124,6 +134,9 @@ describe("usage spend sharing", () => {
           currency: "USD",
           source: "hidden",
           includedInOverview: false,
+          sevenDayTokens: null,
+          thirtyDayTokens: null,
+          daily: [],
         },
       ],
     };
@@ -157,6 +170,9 @@ describe("usage spend sharing", () => {
       currency: "USD",
       source: "local",
       includedInOverview: true,
+      sevenDayTokens: null,
+      thirtyDayTokens: null,
+      daily: [],
     };
     const unsafeKeys = Object.keys(row).filter(
       (key) => !renderedCells.includes(key as (typeof renderedCells)[number]),
@@ -164,7 +180,13 @@ describe("usage spend sharing", () => {
     // Nothing outside the drawn cells may be read by the renderer, and no
     // UsageSpendRow field may carry account-identity data (no email/org).
     expect(Object.keys(row).filter((key) => /email|org|account|secret|(access|auth|api|refresh)token/i.test(key))).toEqual([]);
-    expect(unsafeKeys).toEqual(["providerId", "includedInOverview"]);
+    expect(unsafeKeys).toEqual([
+      "providerId",
+      "includedInOverview",
+      "sevenDayTokens",
+      "thirtyDayTokens",
+      "daily",
+    ]);
   });
 
   it("adds a labelled History window column while keeping the fixed 7 and 30 day columns", () => {
@@ -178,6 +200,9 @@ describe("usage spend sharing", () => {
       currency: "USD",
       source: "local",
       includedInOverview: true,
+      sevenDayTokens: null,
+      thirtyDayTokens: null,
+      daily: [],
     };
     const withPeriod = usageSpendShareColumns("Month to date");
     expect(withPeriod.headers).toEqual([

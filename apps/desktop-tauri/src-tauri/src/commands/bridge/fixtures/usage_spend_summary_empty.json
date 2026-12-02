@@ -1,0 +1,40 @@
+{
+  "rows": [],
+  "contract": {
+    "providerId": "claude",
+    "historyDays": 0,
+    "reportingPeriod": "",
+    "knownCostUsd": null,
+    "knownZero": true,
+    "provenance": "unknown",
+    "priceCoverage": {
+      "priced": 0,
+      "unpriced": 0,
+      "unmetered": 0,
+      "estimated": 0
+    },
+    "priceCoverageRatio": null,
+    "historyCoverageEstablished": false,
+    "tokenMix": {
+      "inputTokens": null,
+      "outputTokens": null,
+      "cacheReadTokens": null,
+      "cacheCreationTokens": null,
+      "reasoningTokens": null
+    },
+    "conversationCount": 0,
+    "models": [],
+    "projects": [],
+    "conversations": [],
+    "daily": [],
+    "hourlyActivity": [],
+    "projectSourceStatus": null,
+    "customPricingActive": false,
+    "imports": []
+  },
+  "reportingPeriod": "7d",
+  "reportingDay": "2026-11-20",
+  "dashboardTimezone": "UTC",
+  "costTrackingEnabled": false,
+  "tokenActivity": []
+}

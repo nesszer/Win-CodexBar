@@ -21,7 +21,7 @@ const catalog: ProviderCatalogEntry[] = [
   "zai",
   "kimi",
   "amp",
-].map((id) => ({ id, displayName: id.toUpperCase(), cookieDomain: null }));
+].map((id) => ({ id, displayName: id.toUpperCase(), cookieDomain: null, cliAliases: [] }));
 
 const baseSettings = {
   enabledProviders: ["codex", "claude", "gemini", "cursor", "copilot", "zai", "kimi"],

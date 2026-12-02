@@ -740,7 +740,8 @@ fn record_provider_fetch_duration(
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct DeepSeekPricingStatus {
     pub period: &'static str,

@@ -1156,6 +1156,8 @@ NetworkProxyUrlHelper = 例: http://127.0.0.1:7890 (http または https のみ)
 NetworkProxyUserLabel = ユーザー名 (任意)
 NetworkProxyPasswordLabel = パスワード (任意)
 NetworkProxyPasswordHelper = ローカルの settings.json に保存されます。可能であれば認証なしのローカルプロキシを推奨します。
+NetworkProxyPasswordSaved = 保存済み
+NetworkProxyPasswordClear = パスワードを消去
 NetworkProxyInvalidUrl = プロキシ URL が無効です。http://host:port の形式で指定してください。
 
 DeepSeekPricingTitle = DeepSeek の料金

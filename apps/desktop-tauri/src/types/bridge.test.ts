@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import type { Language, LocaleStrings, SettingsSnapshot } from "./bridge";
+import { makeSettings } from "../test/fixtures";
 
 describe("Language type", () => {
   it("accepts supported locale labels as valid union members", () => {
@@ -67,7 +68,7 @@ describe("Language type", () => {
   });
 
   it("allows 'spanish' in SettingsSnapshot.uiLanguage", () => {
-    const snap: SettingsSnapshot = {
+    const snap: SettingsSnapshot = makeSettings({
       enabledProviders: [],
       refreshIntervalSecs: 300,
     adaptiveRefresh: false,
@@ -153,7 +154,7 @@ describe("Language type", () => {
       weeklyProgressWorkDays: null,
     costSummaryDisplayStyle: "compact",
     providerAccentColors: {},
-    };
+    });
     expect(snap.uiLanguage).toBe("spanish");
 
     const snapKo: SettingsSnapshot = {
