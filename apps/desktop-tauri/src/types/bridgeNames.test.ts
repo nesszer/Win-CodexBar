@@ -1,26 +1,55 @@
 import { readdirSync, readFileSync } from "node:fs";
+import * as ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { COMMANDS, EVENTS } from "./generated/bridgeNames";
 
 const SRC = `${import.meta.dirname}/..`;
 
-/** A bridge call whose first argument is a string or template literal. */
-const LITERAL_NAME_CALL =
-  /\b(invoke|listen|once|emit|emitTo|useTauriEvent)\s*(?:<[^;]*?>)?\(\s*(["'`])([^"'`]*)\2/g;
+/** Bridge APIs and the position of their command or event name argument. */
+const NAME_ARGUMENT: Record<string, number> = {
+  invoke: 0,
+  listen: 0,
+  once: 0,
+  emit: 0,
+  emitTo: 1,
+  useTauriEvent: 0,
+};
 
-function stripComments(source: string): string {
-  return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
+/** The called function's name, for `f(...)` and `obj.f(...)`. */
+function calleeName(callee: ts.Expression): string | undefined {
+  if (ts.isIdentifier(callee)) return callee.text;
+  if (ts.isPropertyAccessExpression(callee)) return callee.name.text;
+  return undefined;
+}
+
+/** The literal text of a string or template argument, if it is one. */
+function literalText(argument: ts.Expression | undefined): string | undefined {
+  if (!argument) return undefined;
+  if (ts.isStringLiteral(argument) || ts.isNoSubstitutionTemplateLiteral(argument)) return argument.text;
+  if (ts.isTemplateExpression(argument)) return argument.head.text;
+  return undefined;
 }
 
 /**
  * Command and event names passed as literals instead of `COMMANDS.*` /
- * `EVENTS.*`. Plugin commands (`plugin:...`) are not in the generated table
- * and stay literal.
+ * `EVENTS.*`. The source is parsed, so comments and call-like text inside
+ * strings are ignored. Plugin commands (`plugin:...`) are not in the
+ * generated table and stay literal.
  */
 export function literalBridgeNames(source: string): string[] {
-  return [...stripComments(source).matchAll(LITERAL_NAME_CALL)]
-    .filter((match) => !match[3].startsWith("plugin:"))
-    .map((match) => `${match[1]}("${match[3]}")`);
+  const file = ts.createSourceFile("scan.tsx", source, ts.ScriptTarget.Latest, false, ts.ScriptKind.TSX);
+  const found: string[] = [];
+  const visit = (node: ts.Node) => {
+    if (ts.isCallExpression(node)) {
+      const name = calleeName(node.expression);
+      const index = name === undefined ? undefined : NAME_ARGUMENT[name];
+      const text = index === undefined ? undefined : literalText(node.arguments[index]);
+      if (text !== undefined && !text.startsWith("plugin:")) found.push(`${name}("${text}")`);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return found;
 }
 
 function productionSources(dir: string): string[] {
@@ -58,6 +87,20 @@ describe("bridge name literals", () => {
       '/** invoke("quit_app") */',
     ].join("\n");
     expect(literalBridgeNames(sample)).toEqual([]);
+  });
+
+  it("checks the event argument of emitTo and ignores call-like text in strings", () => {
+    const sample = [
+      'emitTo("settings", EVENTS.SETTINGS_CHANGED);',
+      'emitTo(target, "settings-changed");',
+      'const path = "a//b"; listen("provider-updated", handler);',
+      "const help = 'invoke(\"quit_app\")';",
+      'const url = `https://example.invalid/${listen}`;',
+    ].join("\n");
+    expect(literalBridgeNames(sample)).toEqual([
+      'emitTo("settings-changed")',
+      'listen("provider-updated")',
+    ]);
   });
 
   it("finds no literal command or event names in production sources", () => {
