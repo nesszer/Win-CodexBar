@@ -520,6 +520,11 @@ impl AntigravityProvider {
         let Some(binary) = cli_resolution::locate_agy_binary()? else {
             return Ok(ManagedAgyOutcome::Missing);
         };
+        if !cli_fallback::oauth_endpoint_reachable().await {
+            return Err(ProviderError::Other(
+                "Antigravity OAuth endpoint unreachable; skipping managed agy launch".to_string(),
+            ));
+        }
         let probe_client = loopback_client(AGY_PROBE_TIMEOUT)?;
         let config = managed_agy_config(binary);
         let mut managed = ManagedProcess::spawn(&config)?;

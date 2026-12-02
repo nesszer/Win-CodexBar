@@ -34,6 +34,10 @@ const REPORT_MAX_OUTPUT_BYTES: usize = 1_048_576;
 const WORKDIR_CREATE_ATTEMPTS: usize = 8;
 const OAUTH_CREDENTIALS_ENV: &str = "ANTIGRAVITY_OAUTH_CREDENTIALS_JSON";
 const DISABLE_AUTO_UPDATE_ENV: &str = "AGY_CLI_DISABLE_AUTO_UPDATE";
+const BROWSER_ENV: &str = "BROWSER";
+const OAUTH_REACHABILITY_HOST: &str = "oauth2.googleapis.com";
+const OAUTH_REACHABILITY_PORT: u16 = 443;
+const OAUTH_REACHABILITY_TIMEOUT: Duration = Duration::from_secs(3);
 
 #[derive(Debug)]
 struct PrivateWorkdir {
@@ -157,8 +161,41 @@ async fn agy_version(binary: &Path, timeout: Duration) -> Result<String, LiveFai
     Ok(String::from_utf8_lossy(&version).trim().to_string())
 }
 
+/// Verify that Google's OAuth token endpoint is reachable before running a
+/// passive `agy` CLI probe. When offline or DNS is unavailable, `agy` treats
+/// the silent token refresh network error as unauthenticated in print mode and
+/// opens an interactive browser OAuth tab on every refresh tick (#1096 /
+/// upstream steipete/CodexBar#4441).
+pub(super) async fn oauth_endpoint_reachable() -> bool {
+    tcp_endpoint_reachable(
+        OAUTH_REACHABILITY_HOST,
+        OAUTH_REACHABILITY_PORT,
+        OAUTH_REACHABILITY_TIMEOUT,
+    )
+    .await
+}
+
+async fn tcp_endpoint_reachable(host: &str, port: u16, timeout: Duration) -> bool {
+    tokio::time::timeout(timeout, tokio::net::TcpStream::connect((host, port)))
+        .await
+        .is_ok_and(|connect_result| connect_result.is_ok())
+}
+
 async fn fetch_print_usage(binary: &Path) -> Result<ProviderFetchResult, LiveFailure> {
-    fetch_print_usage_with_version_timeout(binary, VERSION_TIMEOUT).await
+    fetch_print_usage_if_reachable(binary, VERSION_TIMEOUT, oauth_endpoint_reachable().await).await
+}
+
+async fn fetch_print_usage_if_reachable(
+    binary: &Path,
+    version_timeout: Duration,
+    endpoint_reachable: bool,
+) -> Result<ProviderFetchResult, LiveFailure> {
+    if !endpoint_reachable {
+        return Err(LiveFailure::cannot_connect(
+            "Antigravity OAuth endpoint unreachable; skipping passive agy CLI probe",
+        ));
+    }
+    fetch_print_usage_with_version_timeout(binary, version_timeout).await
 }
 
 async fn fetch_print_usage_with_version_timeout(
@@ -183,12 +220,16 @@ async fn fetch_print_usage_with_version_timeout(
 /// Environment overrides shared by every CodexBar-owned `agy` child: version
 /// checks, print usage and the managed session. Passive probes must not start
 /// agy's background auto-updater, even when the inherited environment sets it
-/// to `false`. agy ignores `1`, so the lowercase `true` is required.
+/// to `false`. agy ignores `1`, so the lowercase `true` is required. Setting
+/// `BROWSER=false` also provides defense-in-depth against browser launches.
 pub(super) fn child_environment() -> Vec<(OsString, OsString)> {
-    vec![(
-        OsString::from(DISABLE_AUTO_UPDATE_ENV),
-        OsString::from("true"),
-    )]
+    vec![
+        (
+            OsString::from(DISABLE_AUTO_UPDATE_ENV),
+            OsString::from("true"),
+        ),
+        (OsString::from(BROWSER_ENV), OsString::from("false")),
+    ]
 }
 
 fn prepare_command(binary: &Path, args: &[&str], working_dir: &Path) -> AsyncCommand {
@@ -776,5 +817,40 @@ mod tests {
         let guards =
             std::fs::read_to_string(dir.path().join("guards.txt")).expect("guard log written");
         assert_eq!(guards, "--version:true\r\n-p:true\r\n");
+    }
+
+    #[test]
+    fn every_cli_child_carries_the_browser_override() {
+        let workdir = PrivateWorkdir::create().expect("private working directory");
+        for args in [&VERSION_ARGS[..], &USAGE_ARGS[..]] {
+            let command = prepare_command(Path::new("agy"), args, workdir.path());
+            assert!(command.as_std().get_envs().any(|(key, value)| {
+                key == std::ffi::OsStr::new(BROWSER_ENV)
+                    && value == Some(std::ffi::OsStr::new("false"))
+            }));
+        }
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn unreachable_endpoint_skips_print_usage_without_spawning_agy() {
+        let dir = tempfile::tempdir().expect("fixture directory");
+        let marker = dir.path().join("spawned.txt");
+        let binary = dir.path().join("agy.cmd");
+        std::fs::write(
+            &binary,
+            "@echo off\r\necho ran> \"%~dp0spawned.txt\"\r\nexit /b 0\r\n",
+        )
+        .expect("agy fixture");
+
+        let failure = fetch_print_usage_if_reachable(&binary, FIXTURE_VERSION_TIMEOUT, false)
+            .await
+            .expect_err("offline guard should skip spawning agy");
+        assert_eq!(failure.reason(), LiveFailureReason::CannotConnect);
+        assert!(!failure.is_auth_required());
+        assert!(
+            !marker.exists(),
+            "agy executable must not be spawned when offline"
+        );
     }
 }
