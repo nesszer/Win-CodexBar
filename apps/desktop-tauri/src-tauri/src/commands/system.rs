@@ -372,6 +372,10 @@ async fn run_cli_provider_login(
         events::emit_login_phase(&app_handle, &provider_id_owned, phase.into(), None);
     })
     .await;
+    // The runner sends no final phase when the login fails; end the progress.
+    if !matches!(result.outcome, LoginOutcome::Success) {
+        events::emit_login_phase(app, provider_id, events::LoginPhase::Idle, None);
+    }
 
     match result.outcome {
         LoginOutcome::Success => Ok(()),

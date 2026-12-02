@@ -42,23 +42,26 @@ export function QuickActionsSection({
   if (links.length === 0) return null;
 
   return (
-    <div className="provider-detail-links">
-      {links.map((link) => (
-        <button
-          key={link.key}
-          type="button"
-          className="provider-detail-link-btn"
-          disabled={link.disabled}
-          onClick={link.onClick}
-        >
-          {t(link.label)}
-        </button>
-      ))}
+    <>
+      <div className="provider-detail-links">
+        {links.map((link) => (
+          <button
+            key={link.key}
+            type="button"
+            className="provider-detail-link-btn"
+            disabled={link.disabled}
+            onClick={link.onClick}
+          >
+            {t(link.label)}
+          </button>
+        ))}
+      </div>
+      {/* Upstream shows the progress as the "Switch account" subtitle. */}
       {loginStatus && (
         <p className="provider-detail-helper" role="status">
           {loginStatus}
         </p>
       )}
-    </div>
+    </>
   );
 }
