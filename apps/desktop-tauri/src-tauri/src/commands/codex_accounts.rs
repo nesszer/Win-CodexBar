@@ -477,7 +477,7 @@ fn persist_materialized_account(materialized: Option<&CodexAccount>) {
 pub async fn codex_account_fetch(
     app: tauri::AppHandle,
     id: String,
-) -> Result<codexbar::codex_accounts::AccountUsageSnapshot, String> {
+) -> Result<CodexAccountUsageSnapshot, String> {
     let accounts = load_codex_accounts()?;
     let target = accounts
         .iter()
@@ -541,13 +541,77 @@ pub async fn codex_account_fetch(
     if refresh_persisted_accounts(app, RegistryOperation::RegistryWrite).is_err() {
         // Non-fatal: the snapshot was still fetched.
     }
-    Ok(snapshot)
+    Ok(CodexAccountUsageSnapshot::from(&snapshot))
+}
+
+/// The stored snapshots, in the on-disk core shape.
+fn load_codex_account_snapshots()
+-> Result<HashMap<Uuid, codexbar::codex_accounts::AccountUsageSnapshot>, String> {
+    SnapshotStore::new().load().map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-pub fn codex_account_snapshots()
--> Result<HashMap<Uuid, codexbar::codex_accounts::AccountUsageSnapshot>, String> {
-    SnapshotStore::new().load().map_err(|e| e.to_string())
+pub fn codex_account_snapshots() -> Result<HashMap<Uuid, CodexAccountUsageSnapshot>, String> {
+    Ok(bridge_codex_account_snapshots(
+        &load_codex_account_snapshots()?,
+    ))
+}
+
+/// A Codex account snapshot as the webview reads it. The store keeps the
+/// core `AccountUsageSnapshot` on disk; this converts its cost and
+/// subscription to the bridge shapes the provider cards already use.
+#[derive(Debug, Clone, serde::Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
+#[serde(rename_all = "camelCase")]
+pub struct CodexAccountUsageSnapshot {
+    pub email: Option<String>,
+    pub provider_account_id: Option<String>,
+    pub plan: Option<String>,
+    pub allowed: Option<bool>,
+    pub limit_reached: Option<bool>,
+    pub primary_window: Option<codexbar::codex_accounts::UsageWindowSnapshot>,
+    pub secondary_window: Option<codexbar::codex_accounts::UsageWindowSnapshot>,
+    pub credits: Option<codexbar::codex_accounts::CreditsBalanceSnapshot>,
+    /// Account-scoped extra-usage cost persisted with the account lane.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub cost: Option<CostSnapshotBridge>,
+    /// Subscription dates observed from the same account-scoped request.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub subscription: Option<SubscriptionMetadataSnapshot>,
+    #[ts(as = "String")]
+    pub updated_at: chrono::DateTime<chrono::Utc>,
+}
+
+impl From<&codexbar::codex_accounts::AccountUsageSnapshot> for CodexAccountUsageSnapshot {
+    fn from(snapshot: &codexbar::codex_accounts::AccountUsageSnapshot) -> Self {
+        Self {
+            email: snapshot.email.clone(),
+            provider_account_id: snapshot.provider_account_id.clone(),
+            plan: snapshot.plan.clone(),
+            allowed: snapshot.allowed,
+            limit_reached: snapshot.limit_reached,
+            primary_window: snapshot.primary_window.clone(),
+            secondary_window: snapshot.secondary_window.clone(),
+            credits: snapshot.credits.clone(),
+            cost: snapshot.cost.as_ref().map(cost_snapshot_bridge),
+            subscription: snapshot
+                .subscription
+                .as_ref()
+                .map(subscription_metadata_snapshot),
+            updated_at: snapshot.updated_at,
+        }
+    }
+}
+
+pub(crate) fn bridge_codex_account_snapshots(
+    snapshots: &HashMap<Uuid, codexbar::codex_accounts::AccountUsageSnapshot>,
+) -> HashMap<Uuid, CodexAccountUsageSnapshot> {
+    snapshots
+        .iter()
+        .map(|(id, snapshot)| (*id, CodexAccountUsageSnapshot::from(snapshot)))
+        .collect()
 }
 
 #[tauri::command]
@@ -737,13 +801,18 @@ fn snapshots_for_accounts(
         .collect()
 }
 
-#[derive(Debug, serde::Serialize)]
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct CodexAccountsStateBridge {
     pub accounts: Vec<CodexAccount>,
+    #[ts(as = "HashMap<String, String>")]
     pub display_names: HashMap<Uuid, String>,
+    #[ts(as = "HashMap<String, usize>")]
     pub account_ordinals: HashMap<Uuid, usize>,
-    pub snapshots: HashMap<Uuid, codexbar::codex_accounts::AccountUsageSnapshot>,
+    #[ts(as = "HashMap<String, CodexAccountUsageSnapshot>")]
+    pub snapshots: HashMap<Uuid, CodexAccountUsageSnapshot>,
+    #[ts(as = "HashMap<String, bool>")]
     pub needs_authentication: HashMap<Uuid, bool>,
 }
 
@@ -755,7 +824,10 @@ pub fn get_codex_accounts_state(
     let accounts = load_codex_accounts()?;
     let display_names = display_names_by_id(&accounts);
     let account_ordinals = ordinals_by_id(&accounts);
-    let snapshots = snapshots_for_accounts(&accounts, codex_account_snapshots()?);
+    let snapshots = bridge_codex_account_snapshots(&snapshots_for_accounts(
+        &accounts,
+        load_codex_account_snapshots()?,
+    ));
     let guard = state.lock().map_err(|e| e.to_string())?;
     let needs_authentication = guard
         .codex_account_needs_authentication

@@ -810,6 +810,8 @@ locale_keys! {
     NetworkProxyUserLabel,
     NetworkProxyPasswordLabel,
     NetworkProxyPasswordHelper,
+    NetworkProxyPasswordSaved,
+    NetworkProxyPasswordClear,
     NetworkProxyInvalidUrl,
     HttpServerTitle,
     HttpServerCaption,

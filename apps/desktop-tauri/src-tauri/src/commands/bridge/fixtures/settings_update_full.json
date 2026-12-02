@@ -1,0 +1,168 @@
+{
+  "preferredCurrencyCode": "EUR",
+  "enabledProviders": [
+    "codex",
+    "claude"
+  ],
+  "refreshIntervalSecs": 300,
+  "adaptiveRefresh": true,
+  "refreshAllProvidersOnMenuOpen": true,
+  "statusChecksEnabled": true,
+  "lowPowerMode": true,
+  "lowPowerModePreference": "auto",
+  "startAtLogin": true,
+  "startMinimized": true,
+  "showNotifications": true,
+  "soundEnabled": true,
+  "notificationSoundTheme": "codexBar",
+  "notificationSoundPaths": {
+    "predictiveWarning": "C:\\Sounds\\predictive.wav",
+    "highUsage": "C:\\Sounds\\high.wav",
+    "criticalUsage": "C:\\Sounds\\critical.wav",
+    "exhausted": "C:\\Sounds\\exhausted.wav",
+    "statusIssue": "C:\\Sounds\\status.wav",
+    "sessionDepleted": "C:\\Sounds\\depleted.wav",
+    "sessionRestored": "C:\\Sounds\\restored.wav"
+  },
+  "highUsageThreshold": 75.5,
+  "criticalUsageThreshold": 90.5,
+  "providerQuotaWarnings": {
+    "codex": {
+      "session": {
+        "enabled": true,
+        "high": 70,
+        "critical": 95
+      },
+      "weekly": {
+        "enabled": false,
+        "high": 60,
+        "critical": 85
+      }
+    }
+  },
+  "predictivePaceWarningEnabled": true,
+  "predictivePaceWarningLeadHours": 6,
+  "limitResetNotificationsEnabled": true,
+  "credentialExpiryNotificationsEnabled": true,
+  "sessionQuotaNotificationsEnabled": true,
+  "showPace": true,
+  "trayIconMode": "perProvider",
+  "stackedTrayTopProvider": "codex",
+  "stackedTrayBottomProvider": "claude",
+  "switcherShowsIcons": true,
+  "menuBarShowsHighestUsage": true,
+  "menuBarShowsPercent": true,
+  "menuBarIconStyle": "stackedBars",
+  "mergedOverviewSelectedProviders": [
+    "codex"
+  ],
+  "mergedOverviewAllAccounts": true,
+  "quotaWarningMarkersVisible": true,
+  "highlightMenuCardsOnHover": true,
+  "workdayTickStyle": "high_contrast",
+  "menuBarColorPace": true,
+  "menuBarColorByProvider": true,
+  "menuBarPaceReservePositive": true,
+  "providersSortedAlphabetically": true,
+  "providersEnabledOnly": true,
+  "showAsUsed": true,
+  "showAllTokenAccountsInMenu": true,
+  "enableAnimations": true,
+  "resetTimeRelative": true,
+  "showResetWhenExhausted": true,
+  "menuBarDisplayMode": "compact",
+  "overviewLayout": "detailed",
+  "hidePersonalInfo": true,
+  "updateChannel": "beta",
+  "autoDownloadUpdates": true,
+  "installUpdatesOnQuit": true,
+  "globalShortcut": "Ctrl+Shift+U",
+  "switcherShortcuts": {
+    "next": "Ctrl+Alt+N"
+  },
+  "codexCustomSessionsDirs": [
+    "D:\\sessions"
+  ],
+  "antigravityAdditionalProfileHomes": [
+    "C:\\Users\\synthetic\\.antigravity"
+  ],
+  "agentSessionsEnabled": true,
+  "agentSessionsLocalOnly": true,
+  "stayAwakeEnabled": true,
+  "agentSessionSshHosts": [
+    "devbox"
+  ],
+  "hooksEnabled": true,
+  "httpProxyEnabled": true,
+  "httpProxyUrl": "http://proxy.example.test:8080",
+  "httpProxyUsername": "synthetic-proxy-user",
+  "httpProxyPassword": "synthetic-proxy-password",
+  "uiLanguage": "de",
+  "uiLanguageFollowsSystem": true,
+  "theme": "dark",
+  "windowScalePercent": 110,
+  "trayScalePercent": 125,
+  "trayPanelStyle": "modern",
+  "trayPanelWidth": 380,
+  "trayPanelAlwaysOnTop": true,
+  "trayPanelMovable": true,
+  "powertoysStatusPipeEnabled": true,
+  "shareUsageWithCli": true,
+  "claudeAvoidKeychainPrompts": true,
+  "claudeAllowReadingClaudeCodeCredentials": true,
+  "claudeSwapEnabled": true,
+  "claudeSwapExecutablePath": "C:\\Tools\\cswap.exe",
+  "claudeSwapSource": "tcr",
+  "claudeDesktopCookiesEnabled": true,
+  "codexSparkUsageVisible": true,
+  "codexOpenaiWebExtras": true,
+  "codexHistoricalTracking": true,
+  "codexExternalOauthSourcesAllowed": true,
+  "codexLocalSessionCostLedgerEnabled": true,
+  "codexOpencodeLocalHistoryEnabled": true,
+  "codexOpenaiWebBatterySaverEnabled": true,
+  "openAiLiveUsageEnabled": true,
+  "openAiModelRateLimits": [
+    {
+      "model": "gpt-5",
+      "tokensPerMinute": 30000,
+      "requestsPerMinute": 500
+    }
+  ],
+  "disableKeychainAccess": true,
+  "providerMetrics": {
+    "codex": "weekly"
+  },
+  "providerHiddenUsageItemIds": {
+    "codex": [
+      "credits"
+    ]
+  },
+  "floatBarEnabled": true,
+  "floatBarOpacity": 85,
+  "floatBarScale": 120,
+  "floatBarOrientation": "vertical",
+  "floatBarStyle": "taskbar",
+  "floatBarClickThrough": true,
+  "floatBarProviderIds": [
+    "codex"
+  ],
+  "floatBarDarkText": true,
+  "floatBarShowResetInline": true,
+  "floatBarShowCost": true,
+  "floatBarShowWeekly": true,
+  "promoteTrayIcon": true,
+  "claudeDailyRoutinesUsageVisible": true,
+  "alibabaTokenPlanRegion": "intl",
+  "copilotSeatCreditEntitlement": 300,
+  "weeklyProgressWorkDays": 5,
+  "costSummaryDisplayStyle": "detailed",
+  "openCodexUsageLogsEnabled": true,
+  "hideNativeCodexCostWhenOpenCodexPresent": true,
+  "costReportingPeriod": "30d",
+  "costUsageEnabled": true,
+  "spendDashboardPeriod": "7d",
+  "spendDashboardHiddenSourceIds": [
+    "opencode"
+  ]
+}

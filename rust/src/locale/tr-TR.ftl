@@ -1252,6 +1252,8 @@ NetworkProxyUrlHelper = Örnek: http://127.0.0.1:7890 (yalnızca http veya https
 NetworkProxyUserLabel = Kullanıcı adı (isteğe bağlı)
 NetworkProxyPasswordLabel = Parola (isteğe bağlı)
 NetworkProxyPasswordHelper = Yerel settings.json dosyasında saklanır. Mümkünse kimlik doğrulamasız yerel bir proxy tercih edin.
+NetworkProxyPasswordSaved = Kaydedildi
+NetworkProxyPasswordClear = Parolayı temizle
 NetworkProxyInvalidUrl = Geçersiz proxy URL'si. http://sunucu:port biçimini kullanın.
 
 DeepSeekPricingTitle = DeepSeek fiyatlandırması

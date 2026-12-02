@@ -7,6 +7,11 @@
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 pub enum ClaudeSwapAccountSource {
     /// claude-swap (`cswap --list --json`), github.com/realiti4/claude-swap.
     #[default]

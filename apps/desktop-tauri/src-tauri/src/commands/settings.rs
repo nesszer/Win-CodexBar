@@ -4,11 +4,13 @@ use super::*;
 
 /// Partial settings update — every field is optional so the frontend can
 /// send only what changed.
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/", optional_fields)]
 #[serde(default, rename_all = "camelCase")]
 pub struct SettingsUpdate {
     pub preferred_currency_code: Option<String>,
     pub enabled_providers: Option<Vec<String>>,
+    #[ts(optional, type = "number")]
     pub refresh_interval_secs: Option<u64>,
     pub adaptive_refresh: Option<bool>,
     pub refresh_all_providers_on_menu_open: Option<bool>,

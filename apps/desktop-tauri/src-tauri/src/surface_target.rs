@@ -17,7 +17,8 @@ const SETTINGS_TAB_IDS: &[&str] = &[
     "about",
 ];
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum SurfaceTarget {
     #[default]

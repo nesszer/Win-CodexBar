@@ -83,6 +83,9 @@ function row(providerId: string, displayName: string, periodCost: number | null,
     currency,
     source: "local",
     includedInOverview: true,
+    sevenDayTokens: null,
+    thirtyDayTokens: null,
+    daily: [],
   };
 }
 
@@ -96,6 +99,7 @@ function summary(reportingPeriod: string, costTrackingEnabled = true): UsageSpen
     reportingDay: "2026-10-11",
     dashboardTimezone: "UTC",
     costTrackingEnabled,
+    tokenActivity: [],
   };
 }
 

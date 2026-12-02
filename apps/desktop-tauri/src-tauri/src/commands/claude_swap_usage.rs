@@ -92,7 +92,8 @@ pub(crate) enum PoolObservation {
 }
 
 /// Rows and usage for Overview, read from the cache without fetching.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct ClaudeSwapOverviewAccount {
     pub id: String,
@@ -100,7 +101,8 @@ pub struct ClaudeSwapOverviewAccount {
     pub label: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct ClaudeSwapOverviewAccountsBridge {
     pub accounts: Vec<ClaudeSwapOverviewAccount>,

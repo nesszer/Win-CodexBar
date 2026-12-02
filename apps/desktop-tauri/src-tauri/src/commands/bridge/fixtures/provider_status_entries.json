@@ -1,0 +1,14 @@
+[
+  {
+    "providerId": "codex",
+    "status": {
+      "indicator": "minor",
+      "description": "Elevated error rates",
+      "updatedAt": 1795161600000
+    }
+  },
+  {
+    "providerId": "claude",
+    "status": null
+  }
+]
