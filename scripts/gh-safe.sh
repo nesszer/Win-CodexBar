@@ -16,11 +16,11 @@ Examples:
   bash scripts/gh-safe.sh --repo nesszer/Win-CodexBar --verify-kind pr --target 361 --what-if -- pr comment 361 --body-file .review/comment.md
   bash scripts/gh-safe.sh --repo nesszer/Win-CodexBar --verify-kind repo --what-if -- pr create --title "..." --body-file body.md
   bash scripts/gh-safe.sh --repo nesszer/Win-CodexBar --verify-kind pr --target 361 --what-if -- pr enqueue 361
+  bash scripts/gh-safe.sh --repo microsoft/winget-pkgs --verify-kind repo --what-if -- pr create --head Finesssee:branch --title "..." --body-file body.md
 
 `pr enqueue <n>` is handled by this wrapper, not gh: it adds the verified PR to the
 base branch's merge queue (GraphQL enqueuePullRequest) and checks that the queue entry
 belongs to the same PR. gh pr merge can't do this while repository auto-merge is off.
-  bash scripts/gh-safe.sh --repo microsoft/winget-pkgs --verify-kind repo --what-if -- pr create --head Finesssee:branch --title "..." --body-file body.md
 EOF
 }
 
