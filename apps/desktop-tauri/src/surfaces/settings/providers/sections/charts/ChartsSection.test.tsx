@@ -24,6 +24,7 @@ function chartData(overrides: Partial<ProviderChartData>): ProviderChartData {
     localUsage: null,
     tokensHistory: [{ date: "2026-08-16", tokens: 9000 }],
     tokensIncomplete: false,
+    quotaWindowHistory: null,
     ...overrides,
   };
 }

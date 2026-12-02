@@ -15,6 +15,7 @@ import type {
   LocaleStrings,
 } from "../types/bridge";
 import { ALL_LOCALE_KEYS, type LocaleKey } from "./keys";
+import { isLanguage } from "./language";
 
 interface LocaleContextValue {
   /** Translate a key using the active language. Returns the key name as a
@@ -87,7 +88,8 @@ export function LocaleProvider({ children }: { children: ReactNode }) {
     const entries = bundle.entries;
     return {
       t: (key: LocaleKey) => entries[key] ?? key,
-      language: bundle.language,
+      // The bridge sends a plain string; anything unknown reads as English.
+      language: isLanguage(bundle.language) ? bundle.language : "english",
       setLanguage,
       reload,
     };

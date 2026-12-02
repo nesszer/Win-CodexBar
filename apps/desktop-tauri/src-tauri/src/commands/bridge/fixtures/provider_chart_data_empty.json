@@ -1,0 +1,10 @@
+{
+  "providerId": "claude",
+  "costHistory": [],
+  "creditsHistory": [],
+  "usageBreakdown": [],
+  "localUsage": null,
+  "tokensHistory": [],
+  "tokensIncomplete": false,
+  "quotaWindowHistory": null
+}

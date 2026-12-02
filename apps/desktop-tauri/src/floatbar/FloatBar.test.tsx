@@ -35,6 +35,7 @@ vi.mock("@tauri-apps/api/core", () => coreMocks);
 import FloatBar from "./FloatBar";
 import { LocaleProvider } from "../i18n/LocaleProvider";
 import { buildBundle } from "../test/localeHarness";
+import { makeSettings } from "../test/fixtures";
 import type {
   BootstrapState,
   ProviderUsageSnapshot,
@@ -65,10 +66,14 @@ function rateWindow(
     resetsAt: opts.resetsAt ?? null,
     resetDescription: opts.resetDescription ?? null,
     isExhausted: opts.exhausted ?? false,
-    isInformational: opts.informational,
-    descriptionIsDetail: opts.descriptionIsDetail,
+    isInformational: opts.informational ?? false,
+    descriptionIsDetail: opts.descriptionIsDetail ?? false,
     reservePercent: null,
     reserveDescription: null,
+    reserveWillLastToReset: false,
+    reserveEtaSeconds: null,
+    pace: null,
+    monthlyLimitBlock: null,
   };
 }
 
@@ -131,11 +136,19 @@ function snapshot(
     pace: null,
     accountOrganization: null,
     trayStatusLabel: null,
+    primaryLabel: null,
+    secondaryLabel: null,
+    tertiaryLabel: null,
+    accountLabel: null,
+    subscription: null,
+    hasSuccessfulClaudeCliQuota: false,
+    fetchDurationMs: null,
+    wayfinderUsage: null,
   };
 }
 
 function settings(overrides: Partial<SettingsSnapshot> = {}): SettingsSnapshot {
-  return {
+  return makeSettings({
     enabledProviders: ["claude", "codex"],
     refreshIntervalSecs: 300,
     adaptiveRefresh: false,
@@ -222,7 +235,7 @@ function settings(overrides: Partial<SettingsSnapshot> = {}): SettingsSnapshot {
     costSummaryDisplayStyle: "compact",
     providerAccentColors: {},
     ...overrides,
-  };
+  });
 }
 
 function bootstrap(settingsOverrides: Partial<SettingsSnapshot> = {}): BootstrapState {

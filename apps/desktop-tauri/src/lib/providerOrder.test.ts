@@ -4,9 +4,9 @@ import { makeUsageSnapshot } from "../test/fixtures";
 import type { ProviderCatalogEntry, ProviderUsageSnapshot } from "../types/bridge";
 
 const catalog: ProviderCatalogEntry[] = [
-  { id: "codex", displayName: "Codex", cookieDomain: null },
-  { id: "claude", displayName: "Claude", cookieDomain: null },
-  { id: "gemini", displayName: "Gemini", cookieDomain: null },
+  { id: "codex", displayName: "Codex", cookieDomain: null, cliAliases: [] },
+  { id: "claude", displayName: "Claude", cookieDomain: null, cliAliases: [] },
+  { id: "gemini", displayName: "Gemini", cookieDomain: null, cliAliases: [] },
 ];
 
 function snapshot(providerId: string, displayName: string): ProviderUsageSnapshot {

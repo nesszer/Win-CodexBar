@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import type { GrokAccount, GrokAccountUsage, ProviderUsageSnapshot } from "../types/bridge";
+import type { GrokAccount, GrokAccountUsageState, ProviderUsageSnapshot } from "../types/bridge";
 import {
   grokAccountFetch,
   grokAccountsList,
@@ -8,7 +8,7 @@ import {
 
 export function useGrokAccounts({ reloadOnFocus = false }: { reloadOnFocus?: boolean } = {}) {
   const [accounts, setAccounts] = useState<GrokAccount[]>([]);
-  const [usage, setUsage] = useState<Record<string, GrokAccountUsage>>({});
+  const [usage, setUsage] = useState<Record<string, GrokAccountUsageState>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const mounted = useRef(false);
@@ -33,7 +33,7 @@ export function useGrokAccounts({ reloadOnFocus = false }: { reloadOnFocus?: boo
       }])));
       await Promise.all(
         next.map(async (account) => {
-          let snapshot: GrokAccountUsage;
+          let snapshot: GrokAccountUsageState;
           try {
             snapshot = await grokAccountFetch(account.id);
           } catch {

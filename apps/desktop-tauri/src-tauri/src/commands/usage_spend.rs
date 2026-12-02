@@ -27,14 +27,16 @@ use build::{
 };
 use build::{build_usage_spend_summary, cost_tracking_off_summary};
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct UsageSpendDailyPoint {
     pub day: String,
     pub amount: f64,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct UsageSpendRow {
     pub provider_id: String,
@@ -42,19 +44,26 @@ pub struct UsageSpendRow {
     pub seven_day: Option<f64>,
     pub thirty_day: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub seven_day_estimate: Option<codexbar::spend_contract::LocalCostEstimate>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub thirty_day_estimate: Option<codexbar::spend_contract::LocalCostEstimate>,
+    #[ts(type = "number | null")]
     pub seven_day_tokens: Option<u64>,
+    #[ts(type = "number | null")]
     pub thirty_day_tokens: Option<u64>,
     /// The token figure is a floor from an incomplete scan ("at least N").
     #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional = nullable)]
     pub seven_day_tokens_lower_bound: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional = nullable)]
     pub thirty_day_tokens_lower_bound: bool,
     /// Cost over the selected reporting period (History window).
     pub period_cost: Option<f64>,
     /// Tokens over the selected reporting period.
+    #[ts(type = "number | null")]
     pub period_tokens: Option<u64>,
     pub currency: String,
     pub source: String,
@@ -66,9 +75,11 @@ pub struct UsageSpendRow {
     /// while a background re-scan rebuilds the artifact. Frontend shows a
     /// "refreshing" indicator.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional = nullable)]
     pub refreshing: bool,
     /// ISO 8601 timestamp of the stale snapshot (when `refreshing` is true).
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub stale_updated_at: Option<String>,
 }
 
@@ -85,7 +96,8 @@ struct SpendValues {
     stale_updated_at: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct UsageSpendSummary {
     pub rows: Vec<UsageSpendRow>,
@@ -103,10 +115,12 @@ pub struct UsageSpendSummary {
     /// Per-source spend series for the trend explorer; absent while
     /// "Track costs" is off.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub trend: Option<SpendTrend>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct TokenActivitySource {
     pub provider_id: String,

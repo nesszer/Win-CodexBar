@@ -8,6 +8,7 @@ const t = (key: string) => key;
 const account: ClaudeAccount = {
   id: "one:org", email: "one@example.test", organization: null, plan: "max", isActive: false, isSaved: true,
   usage: { fiveHour: { usedPercent: 23, resetsAt: null }, sevenDay: { usedPercent: 81, resetsAt: null }, updatedAt: "2026-10-03T12:00:00Z" },
+  usageError: null, needsAuthentication: false,
 };
 
 describe("ClaudeAccountUsage", () => {

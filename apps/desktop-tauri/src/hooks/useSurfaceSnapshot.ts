@@ -4,8 +4,10 @@ import type {
   CurrentSurfaceState,
   SurfaceMode,
   SurfaceTarget,
+  SurfaceTargetWire,
 } from "../types/bridge";
 import { getCurrentSurfaceState } from "../lib/tauri";
+import { isSurfaceMode, toSurfaceTarget } from "../lib/settingsWire";
 
 export interface SurfaceSnapshot {
   mode: SurfaceMode;
@@ -19,10 +21,11 @@ interface InternalSnapshot {
   target: SurfaceTarget | null;
 }
 
+/** Rust `events::SurfaceModePayload`; the target carries the settings tab as a string. */
 interface SurfaceModePayload {
   mode: SurfaceMode;
   previous: SurfaceMode;
-  target: SurfaceTarget;
+  target: SurfaceTargetWire;
 }
 
 function defaultTarget(mode: SurfaceMode): SurfaceTarget {
@@ -108,9 +111,12 @@ function startSurfaceStore(): void {
   storeStarted = true;
 
   void listen<SurfaceModePayload>("surface-mode-changed", (event) => {
+    // Every event is newer than an in-flight initial read, even when it
+    // normalizes to the current snapshot and publishes nothing.
+    snapshotVersion += 1;
     publishSnapshot({
-      mode: event.payload.mode,
-      target: event.payload.target,
+      mode: isSurfaceMode(event.payload.mode) ? event.payload.mode : "hidden",
+      target: toSurfaceTarget(event.payload.target),
     });
   })
     .then(() => {

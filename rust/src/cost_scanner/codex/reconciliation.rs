@@ -113,14 +113,9 @@ fn codex_pending_path_affects_current_window(
         usage.codex_file_identity.as_deref(),
         JsonlScanner::codex_file_identity(Path::new(path_key), &metadata).as_deref(),
     );
-    if !identity_matches
+    !identity_matches
         || usage.mtime_unix_ms != system_time_to_unix_ms(metadata.modified().ok())
         || usage.size != observed_size
-    {
-        return true;
-    }
-
-    false
 }
 
 /// Return cached Codex files that are provably gone from the portion of the
