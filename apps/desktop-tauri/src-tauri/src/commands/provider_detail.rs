@@ -3,7 +3,8 @@ use super::*;
 // ── Provider detail pane (Phase 6b) ──────────────────────────────────
 
 /// DTO for the provider detail pane in the Settings Providers tab.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderDetail {
     pub id: String,
@@ -63,6 +64,7 @@ pub struct ProviderDetail {
     pub pace: Option<PaceSnapshot>,
     /// Per-day OpenAI Admin API history for the Settings daily usage chart.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub open_ai_api_usage: Option<OpenAiApiUsageSnapshot>,
 
     // Error / state.
@@ -91,7 +93,8 @@ pub struct ProviderDetail {
 }
 
 /// A named extra allowance the settings metric picker can offer.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct NamedExtraMetricOption {
     /// Extra rate window id; the picker value is `extra:<id>`.

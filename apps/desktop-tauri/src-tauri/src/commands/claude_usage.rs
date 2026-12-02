@@ -12,14 +12,16 @@ use tauri::{Emitter, Manager};
 use super::ordered_save::write_in_order;
 use crate::state::AppState;
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct ClaudeAccountWindow {
     pub used_percent: f64,
     pub resets_at: Option<String>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct ClaudeAccountUsage {
     pub five_hour: Option<ClaudeAccountWindow>,
@@ -27,7 +29,8 @@ pub struct ClaudeAccountUsage {
     pub updated_at: String,
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct ClaudeAccountUsageState {
     pub usage: Option<ClaudeAccountUsage>,
@@ -36,7 +39,8 @@ pub struct ClaudeAccountUsageState {
     pub needs_authentication: bool,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 pub struct ClaudeAccountState {
     #[serde(flatten)]
     pub account: ClaudeAccount,

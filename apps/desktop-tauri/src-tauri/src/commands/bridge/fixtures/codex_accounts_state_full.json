@@ -1,0 +1,92 @@
+{
+  "accounts": [
+    {
+      "id": "6f1c2a9e-3b7d-4e1a-9c2f-5d8e7a6b4c3d",
+      "nickname": "Work",
+      "emailHint": "user@example.com",
+      "authSubject": "auth0|abc",
+      "providerAccountId": "acct_legacy",
+      "workspaceAccountId": "acct_workspace",
+      "codexHomePath": "managed-homes/work",
+      "source": "managedByApp",
+      "createdAt": "2026-11-01T08:00:00Z",
+      "updatedAt": "2026-11-20T09:00:00Z",
+      "lastAuthenticatedAt": "2026-11-20T09:00:00Z"
+    },
+    {
+      "id": "0b5e8f7a-1c2d-4e3f-8a9b-7c6d5e4f3a2b",
+      "nickname": null,
+      "emailHint": null,
+      "authSubject": null,
+      "providerAccountId": null,
+      "workspaceAccountId": null,
+      "codexHomePath": ".codex",
+      "source": "ambient",
+      "createdAt": "2026-11-01T08:00:00Z",
+      "updatedAt": "2026-11-20T09:00:00Z",
+      "lastAuthenticatedAt": null
+    }
+  ],
+  "displayNames": {
+    "6f1c2a9e-3b7d-4e1a-9c2f-5d8e7a6b4c3d": "Work"
+  },
+  "accountOrdinals": {
+    "6f1c2a9e-3b7d-4e1a-9c2f-5d8e7a6b4c3d": 1
+  },
+  "snapshots": {
+    "6f1c2a9e-3b7d-4e1a-9c2f-5d8e7a6b4c3d": {
+      "email": "user@example.com",
+      "providerAccountId": "acct_workspace",
+      "plan": "plus",
+      "allowed": true,
+      "limitReached": false,
+      "primaryWindow": {
+        "usedPercent": 30.0,
+        "resetAt": "2026-11-28T15:00:00Z",
+        "limitWindowSeconds": 18000
+      },
+      "secondaryWindow": {
+        "usedPercent": 60.0,
+        "resetAt": null,
+        "limitWindowSeconds": 604800
+      },
+      "credits": {
+        "hasCredits": true,
+        "unlimited": false,
+        "balance": 12.0
+      },
+      "cost": {
+        "used": 4.5,
+        "limit": 50.0,
+        "remaining": 45.5,
+        "currencyCode": "USD",
+        "period": "Monthly",
+        "resetsAt": "2026-11-30T00:00:00+00:00",
+        "formattedUsed": "$4.50",
+        "formattedLimit": "$50.00",
+        "balance": 20.0,
+        "balanceUpdatedAt": "2026-11-28T10:00:00+00:00",
+        "accountId": "acct_workspace",
+        "formattedBalance": "$20.00",
+        "daily": [
+          {
+            "day": "2026-11-28",
+            "amount": 1.5
+          }
+        ],
+        "alwaysVisible": true
+      },
+      "subscription": {
+        "startsAt": "2026-11-01T00:00:00+00:00",
+        "expiresAt": null,
+        "renewsAt": "2026-11-30T00:00:00+00:00",
+        "renewsAtIsDateOnly": true,
+        "expiresAtIsDateOnly": false
+      },
+      "updatedAt": "2026-11-28T10:00:00Z"
+    }
+  },
+  "needsAuthentication": {
+    "6f1c2a9e-3b7d-4e1a-9c2f-5d8e7a6b4c3d": true
+  }
+}

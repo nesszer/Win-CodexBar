@@ -1156,6 +1156,8 @@ NetworkProxyUrlHelper = 示例：http://127.0.0.1:7890（仅支持 http 或 http
 NetworkProxyUserLabel = 用户名（可选）
 NetworkProxyPasswordLabel = 密码（可选）
 NetworkProxyPasswordHelper = 保存在本地 settings.json 中。尽可能使用无需认证的本地代理。
+NetworkProxyPasswordSaved = 已保存
+NetworkProxyPasswordClear = 清除密码
 NetworkProxyInvalidUrl = 代理 URL 无效。请使用 http://host:port。
 
 DeepSeekPricingTitle = DeepSeek 定价

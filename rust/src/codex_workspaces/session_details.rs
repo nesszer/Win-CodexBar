@@ -53,6 +53,11 @@ impl SessionDetailError {
 
 /// The summary accounting the details must reproduce.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionDetailCheckpoint {
     pub totals: UsageTotals,
@@ -61,31 +66,54 @@ pub struct SessionDetailCheckpoint {
 
 /// One recorded model request. Input includes cached input; output includes reasoning.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub struct CodexSessionRequest {
     pub id: String,
     pub model_name: String,
+    #[cfg_attr(feature = "ts", ts(as = "Option<String>"))]
     pub timestamp: Option<DateTime<Utc>>,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub input_tokens: u64,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub cached_input_tokens: u64,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub output_tokens: u64,
+    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
     pub reasoning_tokens: Option<u64>,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub total_tokens: u64,
     pub cost_usd: Option<f64>,
 }
 
 /// Requests grouped by turn. `turn_id: None` holds usage no turn owns.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub struct CodexSessionTurn {
     pub turn_id: Option<String>,
+    #[cfg_attr(feature = "ts", ts(as = "Option<String>"))]
     pub first_activity: Option<DateTime<Utc>>,
+    #[cfg_attr(feature = "ts", ts(as = "Option<String>"))]
     pub last_activity: Option<DateTime<Utc>>,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub input_tokens: u64,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub cached_input_tokens: u64,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub output_tokens: u64,
     /// `None` when any request in the turn did not report reasoning.
+    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
     pub reasoning_tokens: Option<u64>,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub total_tokens: u64,
     pub request_count: u32,
     /// `None` when any request in the turn could not be priced.
@@ -94,6 +122,11 @@ pub struct CodexSessionTurn {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub struct CodexSessionDetails {
     pub session_id: String,

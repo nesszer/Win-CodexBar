@@ -64,7 +64,7 @@ import type { BootstrapState } from "./types/bridge";
 import { makeSettings } from "./test/fixtures";
 
 function settings(overrides: Partial<SettingsSnapshot> = {}): SettingsSnapshot {
-  return {
+  return makeSettings({
     enabledProviders: ["codex", "claude"],
     refreshIntervalSecs: 300,
     adaptiveRefresh: false,
@@ -153,7 +153,7 @@ function settings(overrides: Partial<SettingsSnapshot> = {}): SettingsSnapshot {
     costSummaryDisplayStyle: "compact",
     providerAccentColors: {},
     ...overrides,
-  };
+  });
 }
 
 function bootstrap(): BootstrapState {
@@ -179,7 +179,7 @@ describe("App window-label routing", () => {
       releaseUrl: null,
       canDownload: false,
       canApply: false,
-      lastCheckedAt: null,
+      lastCheckedAtMs: null,
     });
     tauriMocks.getLocaleStrings.mockResolvedValue(buildBundle());
     tauriMocks.getCurrentSurfaceState.mockResolvedValue({

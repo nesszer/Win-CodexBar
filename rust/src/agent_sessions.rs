@@ -11,6 +11,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "lowercase")]
 pub enum AgentSessionProvider {
     Codex,
@@ -23,6 +28,11 @@ pub enum AgentSessionProvider {
 /// `pi` is the standalone coding agent; `omp` (Oh My Pi) wraps the same
 /// session file family with its own root/profile resolution.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "lowercase")]
 pub enum PiSessionDialect {
     Pi,
@@ -39,6 +49,11 @@ impl PiSessionDialect {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub enum AgentSessionSource {
     Cli,
@@ -48,6 +63,11 @@ pub enum AgentSessionSource {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "lowercase")]
 pub enum AgentSessionState {
     Active,
@@ -55,6 +75,11 @@ pub enum AgentSessionState {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentSessionWorkspace {
     pub cwd: Option<String>,
@@ -62,13 +87,25 @@ pub struct AgentSessionWorkspace {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentSessionActivity {
+    #[cfg_attr(feature = "ts", ts(as = "Option<String>"))]
     pub started_at: Option<DateTime<Utc>>,
+    #[cfg_attr(feature = "ts", ts(as = "Option<String>"))]
     pub last_activity_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase", tag = "kind")]
 pub enum AgentSessionFocusTarget {
     Process { pid: u32 },
@@ -77,6 +114,11 @@ pub enum AgentSessionFocusTarget {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentSession {
     pub id: String,
@@ -84,9 +126,11 @@ pub struct AgentSession {
     /// Pi-family dialect; absent for Codex/Claude sessions (kept optional for
     /// the legacy v1 remote JSON sniffed by older hosts).
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub dialect: Option<PiSessionDialect>,
     /// Optional human title (Pi-family `session_info`/`title` records).
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub session_name: Option<String>,
     pub source: AgentSessionSource,
     pub state: AgentSessionState,
@@ -99,6 +143,11 @@ pub struct AgentSession {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentSessionHostResult {
     pub host: String,
@@ -270,6 +319,11 @@ impl CodexRolloutMetadata {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase", tag = "status")]
 pub enum SessionFocusResult {
     Focused,
@@ -325,6 +379,11 @@ pub enum AgentSessionDiscoveryMode {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase", tag = "status", content = "hosts")]
 pub enum AgentSessionDiscoveryResult {
     Disabled,

@@ -29,6 +29,11 @@ pub(crate) const MAX_OPERATIONS: usize = 20_000;
 const READ_BUFFER_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub enum CodexToolOperationKind {
     Command,
@@ -68,6 +73,11 @@ impl CodexToolOperationKind {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub enum CodexToolOperationOutcome {
     Completed,
@@ -80,6 +90,11 @@ pub enum CodexToolOperationOutcome {
 /// Where a duration came from. Recorded intervals are labeled and never
 /// compete with native execution time for "longest".
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub enum CodexToolOperationTiming {
     Native,
@@ -87,6 +102,11 @@ pub enum CodexToolOperationTiming {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub struct CodexToolOperation {
     pub turn_id: String,
@@ -97,8 +117,10 @@ pub struct CodexToolOperation {
     pub name: String,
     /// First characters of the recorded command line.
     pub preview: Option<String>,
+    #[cfg_attr(feature = "ts", ts(as = "String"))]
     pub completed_at: DateTime<Utc>,
     pub outcome: CodexToolOperationOutcome,
+    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
     pub exit_code: Option<i64>,
     /// `None` when no timing was recorded, which is distinct from zero.
     pub duration_milliseconds: Option<f64>,
@@ -109,6 +131,11 @@ pub struct CodexToolOperation {
 
 /// Tool operations for one conversation, newest completion first.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub struct CodexSessionToolActivity {
     pub session_id: String,

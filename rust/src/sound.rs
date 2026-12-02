@@ -29,6 +29,11 @@ const SESSION_RESTORED_WAV: &[u8] = include_bytes!("../assets/sounds/session-res
 
 /// Notification events that can have individual sounds assigned.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub enum NotificationSoundEvent {
     PredictiveWarning,

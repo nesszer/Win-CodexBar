@@ -3,7 +3,8 @@ use super::*;
 // ── Browser cookie import commands ────────────────────────────────────
 
 /// Bridge-friendly detected browser entry.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct DetectedBrowserBridge {
     /// Stable key used when calling `import_browser_cookies`.
