@@ -108,8 +108,12 @@ shopt -u nocasematch
 
 echo "Verified GitHub write target: $verified_url"
 if ((enqueue == 1)); then
-  pr_id="$(gh pr view "$target" --repo "$repo" --json id --jq .id)"
-  [[ "$pr_id" =~ ^PR_[A-Za-z0-9_-]+$ ]] || { echo "Unexpected pull request node id '$pr_id'." >&2; exit 4; }
+  # Node ids are opaque (legacy and PR_ formats both occur), so bind the id to
+  # the verified PR by reading it in the same call as the PR's URL.
+  pr_ref="$(gh pr view "$target" --repo "$repo" --json id,url --jq '.id + "|" + .url')"
+  pr_id="${pr_ref%%|*}"
+  [[ "${pr_ref#*|}" == "$verified_url" ]] || { echo "Pull request read-back '$pr_ref' does not match $verified_url." >&2; exit 4; }
+  [[ "$pr_id" =~ ^[A-Za-z0-9_=+/-]+$ ]] || { echo "Unexpected pull request node id '$pr_id'." >&2; exit 4; }
   if ((what_if == 1)); then
     echo "WhatIf: enqueue $verified_url ($pr_id) in its merge queue"
     exit 0

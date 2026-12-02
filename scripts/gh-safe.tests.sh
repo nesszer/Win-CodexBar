@@ -18,8 +18,13 @@ if [[ "${FAKE_GH_MODE:-ok}" == cross ]]; then
 fi
 if [[ "${1:-}" == repo && "${2:-}" == view ]]; then
   printf '%s\n' "${3:?}|https://github.com/${3:?}"
-elif [[ "${1:-}" == pr && "${2:-}" == view && " $* " == *' --json id '* ]]; then
-  printf '%s\n' 'PR_kwTEST361'
+elif [[ "${1:-}" == pr && "${2:-}" == view && " $* " == *' --json id,url '* ]]; then
+  case "${FAKE_GH_MODE:-ok}" in
+    legacy-id) printf '%s\n' 'MDExOlB1bGxSZXF1ZXN0MzYx|https://github.com/nesszer/Win-CodexBar/pull/361' ;;
+    wrong-id-url) printf '%s\n' 'PR_kwTEST362|https://github.com/nesszer/Win-CodexBar/pull/362' ;;
+    empty-id) printf '%s\n' '|https://github.com/nesszer/Win-CodexBar/pull/361' ;;
+    *) printf '%s\n' 'PR_kwTEST361|https://github.com/nesszer/Win-CodexBar/pull/361' ;;
+  esac
 elif [[ "${1:-}" == pr && "${2:-}" == view ]]; then
   printf '%s\n' 'https://github.com/nesszer/Win-CodexBar/pull/361'
 elif [[ "${1:-}" == api && "${2:-}" == graphql ]]; then
@@ -159,6 +164,28 @@ grep -Fq 'enqueuePullRequest' "$log" && grep -Fq 'id=PR_kwTEST361' "$log" && gre
   cat "$log" >&2
   exit 1
 }
+
+: > "$log"
+FAKE_GH_MODE=legacy-id bash "$repo_root/scripts/gh-safe.sh" \
+  --repo nesszer/Win-CodexBar --verify-kind pr --target 361 -- \
+  pr enqueue 361 >/dev/null
+grep -Fq 'id=MDExOlB1bGxSZXF1ZXN0MzYx' "$log" || {
+  echo 'pr enqueue did not accept an opaque legacy node id.' >&2
+  cat "$log" >&2
+  exit 1
+}
+
+for mode in wrong-id-url empty-id; do
+  : > "$log"
+  FAKE_GH_MODE=$mode expect_fail bash "$repo_root/scripts/gh-safe.sh" \
+    --repo nesszer/Win-CodexBar --verify-kind pr --target 361 -- \
+    pr enqueue 361
+  if grep -Fq 'enqueuePullRequest' "$log"; then
+    echo "pr enqueue sent the mutation for a node id not bound to the verified PR ($mode)." >&2
+    cat "$log" >&2
+    exit 1
+  fi
+done
 
 FAKE_GH_MODE=wrong-entry expect_fail bash "$repo_root/scripts/gh-safe.sh" \
   --repo nesszer/Win-CodexBar --verify-kind pr --target 361 -- \
