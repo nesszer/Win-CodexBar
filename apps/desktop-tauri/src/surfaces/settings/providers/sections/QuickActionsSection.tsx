@@ -8,6 +8,8 @@ interface Props {
   onOpenDashboard: () => void;
   onOpenStatusPage: () => void;
   onBuyCredits: () => void;
+  /** Sign-in progress for "Switch account…", shown under the link row. */
+  loginStatus?: string | null;
   t: (key: LocaleKey) => string;
 }
 
@@ -23,6 +25,7 @@ export function QuickActionsSection({
   onOpenDashboard,
   onOpenStatusPage,
   onBuyCredits,
+  loginStatus = null,
   t,
 }: Props) {
   const links: { key: string; label: LocaleKey; onClick: () => void; disabled?: boolean }[] = [];
@@ -51,6 +54,11 @@ export function QuickActionsSection({
           {t(link.label)}
         </button>
       ))}
+      {loginStatus && (
+        <p className="provider-detail-helper" role="status">
+          {loginStatus}
+        </p>
+      )}
     </div>
   );
 }

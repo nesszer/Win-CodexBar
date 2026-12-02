@@ -476,6 +476,8 @@ locale_keys! {
     ActionStatusPage,
     ActionCopyError,
     ActionBuyCredits,
+    LoginPhaseRequesting,
+    LoginPhaseWaitingBrowser,
 
     // Main popup - Pace status
     PaceOnTrack,

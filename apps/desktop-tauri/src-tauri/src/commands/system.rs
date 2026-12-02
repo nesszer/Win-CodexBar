@@ -369,13 +369,7 @@ async fn run_cli_provider_login(
     let app_handle = app.clone();
     let provider_id_owned = provider_id.to_string();
     let result = login::run_kiro_login(timeout_secs, move |phase| {
-        let phase_str = match phase {
-            LoginPhase::Idle => "idle",
-            LoginPhase::Requesting => "requesting",
-            LoginPhase::WaitingBrowser => "waiting-browser",
-            LoginPhase::Complete => "complete",
-        };
-        events::emit_login_phase(&app_handle, &provider_id_owned, phase_str, None);
+        events::emit_login_phase(&app_handle, &provider_id_owned, phase.into(), None);
     })
     .await;
 
@@ -394,21 +388,47 @@ async fn run_cli_provider_login(
 }
 
 async fn run_copilot_device_login(app: &tauri::AppHandle) -> Result<(), String> {
+    let provider_id = ProviderId::Copilot.cli_name();
+    events::emit_login_phase(app, provider_id, events::LoginPhase::Requesting, None);
+    let result = copilot_device_login_steps(app, provider_id).await;
+    let end = if result.is_ok() {
+        events::LoginPhase::Complete
+    } else {
+        events::LoginPhase::Idle
+    };
+    events::emit_login_phase(app, provider_id, end, None);
+    result?;
+
+    let _ = app.emit(
+        events::PROVIDER_UPDATED,
+        serde_json::json!({ "providerId": "copilot" }),
+    );
+    Ok(())
+}
+
+/// Device code, browser, then polling until GitHub approves the code. The
+/// caller emits the first and last phase so a failure still ends the progress.
+async fn copilot_device_login_steps(
+    app: &tauri::AppHandle,
+    provider_id: &str,
+) -> Result<(), String> {
     let flow = CopilotDeviceFlow::new();
     let device = start_device_login(&flow).await.map_err(|e| e.to_string())?;
 
-    open_url_in_browser(device.verification_url_to_open())?;
+    let verification_url = device.verification_url_to_open();
+    open_url_in_browser(verification_url)?;
+    events::emit_login_phase(
+        app,
+        provider_id,
+        events::LoginPhase::WaitingBrowser,
+        Some(verification_url),
+    );
 
     let api = CopilotApi::new();
     let store = TokenAccountStore::new();
     finish_device_login(&flow, &api, &store, &device)
         .await
         .map_err(|e| e.to_string())?;
-
-    let _ = app.emit(
-        events::PROVIDER_UPDATED,
-        serde_json::json!({ "providerId": "copilot" }),
-    );
     Ok(())
 }
 

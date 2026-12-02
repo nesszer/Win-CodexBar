@@ -19,7 +19,15 @@ const tauri = vi.hoisted(() => ({
   setProviderOptionalDetails: vi.fn(),
 }));
 vi.mock("../../../lib/tauri", () => tauri);
-vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(() => Promise.resolve(() => {})) }));
+const eventListeners = vi.hoisted(
+  () => new Map<string, (event: { payload: unknown }) => void>(),
+);
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: vi.fn((name: string, handler: (event: { payload: unknown }) => void) => {
+    eventListeners.set(name, handler);
+    return Promise.resolve(() => {});
+  }),
+}));
 vi.mock("../../../hooks/useLocale", () => ({
   useLocale: () => ({ t: (key: string) => key, language: "english" }),
 }));
@@ -243,6 +251,27 @@ describe("ProviderDetailPane", () => {
     expect(toggle).not.toBeChecked();
     await act(async () => fireEvent.click(toggle));
     expect(onSettingsChange).toHaveBeenCalledWith({ enabledProviders: ["codex", "claude"] });
+  });
+
+  it("shows sign-in progress under Switch account and clears it when the login fails", async () => {
+    tauri.getProviderDetail.mockResolvedValue(detail("codex"));
+    let rejectLogin: (reason: Error) => void = () => {};
+    tauri.triggerProviderLogin.mockImplementation(
+      () => new Promise<void>((_, reject) => (rejectLogin = reject)),
+    );
+    await renderPane("codex");
+    await waitFor(() => expect(eventListeners.has("login-phase")).toBe(true));
+
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "ActionSwitchAccount" })));
+    act(() => {
+      eventListeners.get("login-phase")?.({
+        payload: { providerId: "codex", phase: "waiting-browser", authLink: null },
+      });
+    });
+    expect(screen.getByText("LoginPhaseWaitingBrowser")).toHaveAttribute("role", "status");
+
+    await act(async () => rejectLogin(new Error("fixture login failure")));
+    expect(screen.queryByText("LoginPhaseWaitingBrowser")).toBeNull();
   });
 
   it("refreshes from the header button", async () => {

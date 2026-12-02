@@ -247,6 +247,8 @@ export const CORE_LOCALE_KEYS = [
   "ActionStatusPage",
   "ActionCopyError",
   "ActionBuyCredits",
+  "LoginPhaseRequesting",
+  "LoginPhaseWaitingBrowser",
   "PaceOnTrack",
   "PaceBehind",
   "PaceOnPace",
