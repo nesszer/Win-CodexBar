@@ -43,8 +43,14 @@ impl From<CodexApiError> for CodexAccountManagerError {
 
 /// Result of switching the active account.
 #[derive(Debug, Clone, serde::Serialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub struct CodexSwitchResult {
+    #[cfg_attr(feature = "ts", ts(as = "String"))]
     pub switch_id: Uuid,
     pub materialized_account: Option<CodexAccount>,
     pub backup_path: Option<PathBuf>,

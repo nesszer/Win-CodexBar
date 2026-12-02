@@ -28,11 +28,12 @@ vi.mock("../providers/ProviderDetailPane", () => ({
 
 import ProvidersTab from "./ProvidersTab";
 
-const codex: ProviderCatalogEntry = { id: "codex", displayName: "Codex", cookieDomain: null };
+const codex: ProviderCatalogEntry = { id: "codex", displayName: "Codex", cookieDomain: null, cliAliases: [] };
 const claude: ProviderCatalogEntry = {
   id: "claude",
   displayName: "Claude",
   cookieDomain: "claude.ai",
+  cliAliases: [],
 };
 const settings = {
   enabledProviders: ["codex", "claude"],

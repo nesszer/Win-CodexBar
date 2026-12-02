@@ -64,6 +64,7 @@ const SOURCE_TEXT: Record<ClaudeSwapAccountSource, SourceText> = {
 
 const EMPTY_STATE: ClaudeSwapAccountsState = {
   enabled: false,
+  source: "claude-swap",
   executableConfigured: false,
   accounts: [],
   error: null,

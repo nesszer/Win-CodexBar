@@ -24,9 +24,21 @@ function provider(extra = true): ProviderDetail {
     weekly: null,
     modelSpecific: null,
     tertiary: null,
+    primaryLabel: null,
+    secondaryLabel: null,
+    tertiaryLabelKey: null,
+    monthlyPlanWindowId: null,
+    tokensPerMinuteMetric: false,
+    namedExtraMetrics: [],
+    primaryMetricLabel: null,
     extraRateWindows: extra
-      ? [{ id: "additional_budget", title: "Additional Budget", window: makeRateWindow(42) }]
+      ? [{ id: "additional_budget", title: "Additional Budget", window: makeRateWindow(42), fallbackLane: false }]
       : [],
+    usageItems: [],
+    hiddenUsageItemIds: [],
+    inventory: [],
+    displayDetails: [],
+    subscription: null,
     cost: null,
     pace: null,
     lastError: null,
@@ -35,8 +47,10 @@ function provider(extra = true): ProviderDetail {
     statusPageUrl: null,
     buyCreditsUrl: null,
     hasSnapshot: true,
+    usageSource: null,
     cookieSource: null,
     region: null,
+    manualCookieMissing: false,
   };
 }
 
@@ -49,7 +63,7 @@ function mistral(observed = true): ProviderDetail {
     monthlyPlanWindowId: "mistral-monthly-plan",
     session: observed ? makeRateWindow(2) : null,
     extraRateWindows: observed
-      ? [{ id: "mistral-monthly-plan", title: "Monthly Plan", window: makeRateWindow(42) }]
+      ? [{ id: "mistral-monthly-plan", title: "Monthly Plan", window: makeRateWindow(42), fallbackLane: false }]
       : [],
     hasSnapshot: observed,
   };

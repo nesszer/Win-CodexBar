@@ -1155,6 +1155,8 @@ NetworkProxyUrlHelper = 예: http://127.0.0.1:7890 (http 또는 https만 가능)
 NetworkProxyUserLabel = 사용자 이름(선택)
 NetworkProxyPasswordLabel = 비밀번호(선택)
 NetworkProxyPasswordHelper = 로컬 settings.json에 저장됩니다. 가능하면 인증이 없는 로컬 프록시를 권장합니다.
+NetworkProxyPasswordSaved = 저장됨
+NetworkProxyPasswordClear = 비밀번호 지우기
 NetworkProxyInvalidUrl = 프록시 URL이 잘못되었습니다. http://host:port 형식을 사용하세요.
 
 DeepSeekPricingTitle = DeepSeek 요금

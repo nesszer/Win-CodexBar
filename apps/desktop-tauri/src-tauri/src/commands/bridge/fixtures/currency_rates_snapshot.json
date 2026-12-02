@@ -1,0 +1,10 @@
+{
+  "rates": {
+    "EUR": 0.92
+  },
+  "supportedCodes": [
+    "USD",
+    "EUR"
+  ],
+  "preferredCode": "EUR"
+}
