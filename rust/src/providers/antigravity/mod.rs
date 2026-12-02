@@ -32,9 +32,8 @@ use regex_lite::Regex;
 use std::ffi::OsString;
 use std::future::Future;
 #[cfg(windows)]
-use std::os::windows::process::CommandExt;
-#[cfg(windows)]
 use std::path::PathBuf;
+#[cfg(not(windows))]
 use std::process::Command;
 use std::sync::LazyLock;
 #[cfg(windows)]
@@ -204,27 +203,30 @@ impl AntigravityProvider {
         Self
     }
 
-    /// Detect running Antigravity language server and extract connection info
+    /// Detect running Antigravity language server and extract connection info.
+    ///
+    /// On Windows, enumerates processes natively via ToolHelp32 and queries
+    /// matching process command lines via `NtQueryInformationProcess`
+    /// (`ProcessCommandLineInformation = 60`), avoiding periodic `powershell.exe`
+    /// spawns that can flash console/Windows Terminal windows (#1079).
+    #[cfg(windows)]
     fn detect_process_info() -> Result<Option<ProcessInfo>, ProviderError> {
-        // Use PowerShell to get process command lines
-        #[cfg(windows)]
-        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        let lines = native_antigravity_process_lines().map_err(ProviderError::NotInstalled)?;
+        Ok(Self::parse_process_info(&lines))
+    }
 
+    #[cfg(not(windows))]
+    fn detect_process_info() -> Result<Option<ProcessInfo>, ProviderError> {
         let mut cmd = Command::new("powershell.exe");
         cmd.args([
-                "-NoLogo",
-                "-NoProfile",
-                "-NonInteractive",
-                "-ExecutionPolicy", "Bypass",
-                "-Command",
-                // Match the desktop IDE/app language server (language_server.exe /
-                // language_server_windows*) and the `agy` CLI (agy / agy.exe), which
-                // hosts the same language server in-process with no --csrf_token flag.
-                "Get-CimInstance Win32_Process | Where-Object { $_.Name -like '*language_server_windows*' -or $_.Name -like 'language_server.exe' -or $_.Name -eq 'agy.exe' -or $_.Name -eq 'agy' } | ForEach-Object { \"$($_.ProcessId)`t$($_.CommandLine)\" }"
-            ]);
-        #[cfg(windows)]
-        cmd.creation_flags(CREATE_NO_WINDOW);
-
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            "Get-CimInstance Win32_Process | Where-Object { $_.Name -like '*language_server_windows*' -or $_.Name -like 'language_server.exe' -or $_.Name -eq 'agy.exe' -or $_.Name -eq 'agy' } | ForEach-Object { \"$($_.ProcessId)`t$($_.CommandLine)\" }",
+        ]);
         let output = cmd
             .output()
             .map_err(|e| ProviderError::Other(format!("Failed to run PowerShell: {}", e)))?;
@@ -988,6 +990,191 @@ fn managed_agy_config(binary: PathBuf) -> ManagedProcessConfig {
         pty_rows: 30,
         pty_cols: 120,
         label: "agy".to_string(),
+    }
+}
+
+#[cfg(windows)]
+fn is_antigravity_process_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.contains("language_server_windows")
+        || lower == "language_server.exe"
+        || lower == "agy.exe"
+        || lower == "agy"
+}
+
+#[cfg(windows)]
+fn query_process_command_line(pid: u32) -> Option<String> {
+    use std::ffi::c_void;
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+
+    #[repr(C)]
+    struct UnicodeString {
+        length: u16,
+        maximum_length: u16,
+        buffer: *const u16,
+    }
+
+    #[link(name = "ntdll")]
+    unsafe extern "system" {
+        fn NtQueryInformationProcess(
+            process_handle: *mut c_void,
+            process_information_class: u32,
+            process_information: *mut c_void,
+            process_information_length: u32,
+            return_length: *mut u32,
+        ) -> i32;
+    }
+
+    const PROCESS_COMMAND_LINE_INFORMATION: u32 = 60;
+    const STATUS_INFO_LENGTH_MISMATCH: i32 = i32::from_ne_bytes(0xC000_0004_u32.to_ne_bytes());
+    const STATUS_BUFFER_TOO_SMALL: i32 = i32::from_ne_bytes(0xC000_0023_u32.to_ne_bytes());
+    const STATUS_BUFFER_OVERFLOW: i32 = i32::from_ne_bytes(0x8000_0005_u32.to_ne_bytes());
+    const MAX_CMDLINE_BYTES: usize = 256 * 1024;
+
+    // SAFETY: `OpenProcess` with `PROCESS_QUERY_LIMITED_INFORMATION` returns a
+    // unique process handle that is wrapped immediately in `OwnedHandle`.
+    let raw = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
+    // SAFETY: `raw` is a valid, unique handle owned exclusively by `handle`.
+    let handle = unsafe { OwnedHandle::from_raw_handle(raw.0) };
+
+    let mut byte_len: usize = 2048;
+    for _ in 0..3 {
+        let word_count = byte_len.div_ceil(std::mem::size_of::<u64>());
+        let mut buf = vec![0_u64; word_count];
+        let alloc_bytes = u32::try_from(buf.len() * std::mem::size_of::<u64>()).ok()?;
+        let mut needed: u32 = 0;
+
+        // SAFETY: `handle` is live, `buf` is 8-byte aligned and writable for
+        // `alloc_bytes` bytes, and `needed` is a valid stack pointer.
+        let status = unsafe {
+            NtQueryInformationProcess(
+                handle.as_raw_handle(),
+                PROCESS_COMMAND_LINE_INFORMATION,
+                buf.as_mut_ptr().cast::<c_void>(),
+                alloc_bytes,
+                &mut needed,
+            )
+        };
+
+        if status == 0 {
+            if buf.len() * std::mem::size_of::<u64>() < std::mem::size_of::<UnicodeString>() {
+                return None;
+            }
+            // SAFETY: `buf` is 8-byte aligned and at least `size_of::<UnicodeString>()`
+            // bytes, initialized by `NtQueryInformationProcess` on success.
+            let us = unsafe { &*buf.as_ptr().cast::<UnicodeString>() };
+            if us.buffer.is_null() || us.length == 0 {
+                return None;
+            }
+            let buf_start = buf.as_ptr() as usize;
+            let buf_end = buf_start.checked_add(buf.len() * std::mem::size_of::<u64>())?;
+            let str_start = us.buffer as usize;
+            let str_bytes = usize::from(us.length);
+            let str_end = str_start.checked_add(str_bytes)?;
+            if str_start < buf_start || str_end > buf_end || !str_start.is_multiple_of(2) {
+                return None;
+            }
+            // SAFETY: `us.buffer` is verified to point within `buf`, is 2-byte
+            // aligned, and spans `str_bytes / 2` initialized `u16` code units.
+            let slice = unsafe { std::slice::from_raw_parts(us.buffer, str_bytes / 2) };
+            return Some(String::from_utf16_lossy(slice));
+        }
+
+        if matches!(
+            status,
+            STATUS_INFO_LENGTH_MISMATCH | STATUS_BUFFER_TOO_SMALL | STATUS_BUFFER_OVERFLOW
+        ) {
+            let requested = usize::try_from(needed).ok()?;
+            if requested <= byte_len || requested > MAX_CMDLINE_BYTES {
+                return None;
+            }
+            byte_len = requested;
+            continue;
+        }
+
+        return None;
+    }
+
+    None
+}
+
+#[cfg(windows)]
+fn native_antigravity_process_lines() -> Result<String, String> {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows::Win32::Foundation::{ERROR_NO_MORE_FILES, HANDLE};
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+        TH32CS_SNAPPROCESS,
+    };
+
+    // SAFETY: a successful call returns a unique snapshot handle owned below.
+    let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }
+        .map_err(|error| format!("Failed to snapshot processes: {error}"))?;
+    // SAFETY: `snapshot` is a valid, unique handle returned just above;
+    // `OwnedHandle` closes it when dropped.
+    let snapshot = unsafe { OwnedHandle::from_raw_handle(snapshot.0) };
+    let handle = HANDLE(snapshot.as_raw_handle());
+
+    let mut entry = PROCESSENTRY32W {
+        dwSize: u32::try_from(std::mem::size_of::<PROCESSENTRY32W>())
+            .map_err(|error| format!("Invalid process entry size: {error}"))?,
+        ..Default::default()
+    };
+
+    let mut output = String::new();
+    // SAFETY: `handle` is live and `entry.dwSize` matches `PROCESSENTRY32W`.
+    match unsafe { Process32FirstW(handle, &mut entry) } {
+        Ok(()) => {}
+        Err(error) if error.code() == ERROR_NO_MORE_FILES.to_hresult() => return Ok(output),
+        Err(error) => return Err(format!("Failed to enumerate processes: {error}")),
+    }
+
+    loop {
+        let len = entry
+            .szExeFile
+            .iter()
+            .position(|&unit| unit == 0)
+            .unwrap_or(entry.szExeFile.len());
+        let name = String::from_utf16_lossy(&entry.szExeFile[..len]);
+        if is_antigravity_process_name(&name) {
+            let pid = entry.th32ProcessID;
+            if let Some(cmd_line) = query_process_command_line(pid) {
+                output.push_str(&format!("{pid}\t{cmd_line}\n"));
+            }
+        }
+        // SAFETY: `entry` is valid for the next snapshot entry.
+        match unsafe { Process32NextW(handle, &mut entry) } {
+            Ok(()) => {}
+            Err(error) if error.code() == ERROR_NO_MORE_FILES.to_hresult() => break,
+            Err(error) => return Err(format!("Failed to enumerate processes: {error}")),
+        }
+    }
+
+    Ok(output)
+}
+
+#[cfg(all(test, windows))]
+mod native_process_tests {
+    use super::{is_antigravity_process_name, query_process_command_line};
+
+    #[test]
+    fn antigravity_process_name_filter_matches_expected_binaries() {
+        assert!(is_antigravity_process_name("language_server.exe"));
+        assert!(is_antigravity_process_name(
+            "LANGUAGE_SERVER_WINDOWS_X64.EXE"
+        ));
+        assert!(is_antigravity_process_name("agy.exe"));
+        assert!(is_antigravity_process_name("agy"));
+        assert!(!is_antigravity_process_name("powershell.exe"));
+        assert!(!is_antigravity_process_name("notagy.exe"));
+    }
+
+    #[test]
+    fn native_query_reads_current_process_command_line() {
+        let cmdline =
+            query_process_command_line(std::process::id()).expect("current process command line");
+        assert!(!cmdline.trim().is_empty());
     }
 }
 
