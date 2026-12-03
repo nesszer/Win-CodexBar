@@ -17,6 +17,7 @@ import type { BootstrapState, ThemePreference } from "./types/bridge";
 import type { SurfaceSnapshot } from "./hooks/useSurfaceSnapshot";
 import { useDeepSeekPricingStatus } from "./hooks/useDeepSeekPricingStatus";
 import { CurrencyProvider } from "./hooks/CurrencyProvider";
+import { EVENTS } from "./types/generated/bridgeNames";
 
 const Settings = lazy(() => import("./surfaces/Settings"));
 const FloatBar = lazy(() => import("./floatbar/FloatBar"));
@@ -111,7 +112,7 @@ function AppInner() {
     // listener opens a second window here.
 
     const unlistenSettingsChangePromise = isSettingsWindow()
-      ? listen<string>("settings-change-tab", () => {
+      ? listen<string>(EVENTS.SETTINGS_CHANGE_TAB, () => {
           void reloadBootstrapState()
             .then((bootstrap) => {
               setState(bootstrap);
@@ -230,7 +231,7 @@ function DetachedSettingsApp({ state }: { state: BootstrapState }) {
     // Listen for tab-change events from Rust (when the window is re-focused
     // with a different tab request). Each event gets a new id so repeating
     // the same `providers:<id>` deep link selects that provider again.
-    const unlisten = listen<string>("settings-change-tab", (event) => {
+    const unlisten = listen<string>(EVENTS.SETTINGS_CHANGE_TAB, (event) => {
       setRequest((current) => ({ tab: event.payload, id: current.id + 1 }));
     });
     return () => {

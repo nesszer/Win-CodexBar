@@ -15,7 +15,7 @@ pub fn register_global_shortcut(app: tauri::AppHandle, accelerator: String) -> R
     app.global_shortcut()
         .on_shortcut(shortcut, move |app, _sc, event| {
             if event.state == ShortcutState::Pressed {
-                let _ = app.emit("global-shortcut-triggered", accel_emit.clone());
+                let _ = app.emit(crate::events::GLOBAL_SHORTCUT_TRIGGERED, accel_emit.clone());
             }
         })
         .map_err(|e| format!("Failed to register shortcut \"{accelerator}\": {e}"))?;

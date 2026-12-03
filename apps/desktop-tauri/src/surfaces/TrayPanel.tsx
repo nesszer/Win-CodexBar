@@ -21,6 +21,7 @@ import { expandOverviewAccountRows, type OverviewEntry } from "../lib/overviewAc
 import { useCodexAccountsState } from "../hooks/useCodexAccountsState";
 import { useClaudeTokenOverviewAccounts } from "../hooks/useClaudeTokenOverviewAccounts";
 import { useClaudeSwapOverviewAccounts } from "../hooks/useClaudeSwapOverviewAccounts";
+import { EVENTS } from "../types/generated/bridgeNames";
 
 /**
  * Tray popover surface — two modes like macOS CodexBar:
@@ -331,7 +332,7 @@ function OverviewSpendSummary({
     };
     // Subscribe before the first read so a publication that lands while the
     // listener is registering still triggers a fresh read.
-    void listen("provider-updated", () => {
+    void listen(EVENTS.PROVIDER_UPDATED, () => {
       if (timer) clearTimeout(timer);
       timer = setTimeout(load, 200);
     }).then((fn) => {

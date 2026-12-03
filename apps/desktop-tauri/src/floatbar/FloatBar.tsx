@@ -38,8 +38,9 @@ import type {
   RateWindowSnapshot,
   SettingsSnapshot,
 } from "../types/bridge";
-import { FLOAT_BAR_CONFIG_CHANGED_EVENT, resizeFloatBar } from "./api";
+import { resizeFloatBar } from "./api";
 import "./FloatBar.css";
+import { EVENTS } from "../types/generated/bridgeNames";
 
 function sameWindow(a: RateWindowSnapshot, b: RateWindowSnapshot): boolean {
   return (
@@ -528,7 +529,7 @@ export default function FloatBar({ state }: { state: BootstrapState }) {
     return () => clearInterval(id);
   }, [settings.refreshIntervalSecs, settings.lowPowerMode]);
 
-  useTauriEvent(FLOAT_BAR_CONFIG_CHANGED_EVENT, () => {
+  useTauriEvent(EVENTS.FLOAT_BAR_CONFIG_CHANGED, () => {
     void getSettingsSnapshot().then(setSettings).catch(() => {});
   }, []);
 

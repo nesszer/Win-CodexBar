@@ -5,6 +5,7 @@ import {
   grokAccountFetch,
   grokAccountsList,
 } from "../lib/tauri";
+import { EVENTS } from "../types/generated/bridgeNames";
 
 export function useGrokAccounts({ reloadOnFocus = false }: { reloadOnFocus?: boolean } = {}) {
   const [accounts, setAccounts] = useState<GrokAccount[]>([]);
@@ -56,8 +57,8 @@ export function useGrokAccounts({ reloadOnFocus = false }: { reloadOnFocus?: boo
     mounted.current = true;
     const refresh = () => void reload();
     refresh();
-    const unlisten = listen("grok-accounts-updated", refresh);
-    const unlistenProvider = listen<ProviderUsageSnapshot>("provider-updated", ({ payload }) => {
+    const unlisten = listen(EVENTS.GROK_ACCOUNTS_UPDATED, refresh);
+    const unlistenProvider = listen<ProviderUsageSnapshot>(EVENTS.PROVIDER_UPDATED, ({ payload }) => {
       if (payload.providerId === "grok") refresh();
     });
     if (reloadOnFocus) window.addEventListener("focus", refresh);

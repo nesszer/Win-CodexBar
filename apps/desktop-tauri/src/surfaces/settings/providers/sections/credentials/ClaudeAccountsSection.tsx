@@ -23,6 +23,7 @@ import {
   localClaudeReconciliationOutcome,
   useClaudeReconciliation,
 } from "../../../../../hooks/useClaudeReconciliation";
+import { EVENTS } from "../../../../../types/generated/bridgeNames";
 
 export function ClaudeAccountsSection({
   t,
@@ -64,7 +65,7 @@ export function ClaudeAccountsSection({
       });
     };
     reload();
-    const unlisten = listen("claude-accounts-updated", reload);
+    const unlisten = listen(EVENTS.CLAUDE_ACCOUNTS_UPDATED, reload);
     return () => {
       mounted.current = false;
       void unlisten.then(fn => fn());

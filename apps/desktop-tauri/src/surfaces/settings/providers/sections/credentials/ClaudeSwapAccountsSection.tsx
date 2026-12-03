@@ -20,6 +20,7 @@ import {
 } from "../../../../../hooks/useClaudeReconciliation";
 import { useCurrency } from "../../../../../hooks/CurrencyProvider";
 import { formatSessionEquivalentEstimate } from "../UsageDetailsSection";
+import { EVENTS } from "../../../../../types/generated/bridgeNames";
 
 interface Props {
   t: (key: LocaleKey) => string;
@@ -211,7 +212,7 @@ export function ClaudeSwapAccountsSection({
       });
     };
     load();
-    const unlisten = listen("claude-accounts-updated", load);
+    const unlisten = listen(EVENTS.CLAUDE_ACCOUNTS_UPDATED, load);
     return () => {
       mounted.current = false;
       void unlisten.then((fn) => fn()).catch(() => {});

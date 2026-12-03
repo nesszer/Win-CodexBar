@@ -147,7 +147,7 @@ impl ClaudeReconciliationState {
 }
 
 pub(super) fn emit(app: &tauri::AppHandle, snapshot: &ClaudeReconciliationSnapshot) {
-    if let Err(error) = app.emit("claude-reconciliation-changed", snapshot) {
+    if let Err(error) = app.emit(crate::events::CLAUDE_RECONCILIATION_CHANGED, snapshot) {
         tracing::warn!(
             %error,
             generation = snapshot.generation,

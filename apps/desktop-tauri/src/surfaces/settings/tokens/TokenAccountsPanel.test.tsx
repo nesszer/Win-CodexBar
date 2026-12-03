@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ProviderTokenAccountsBridge, TokenAccountBridge } from "../../../types/bridge";
 import { TokenAccountsPanel } from "./TokenAccountsPanel";
@@ -19,6 +19,15 @@ vi.mock("../../../hooks/useLocale", () => ({
   useLocale: () => ({ t: (key: string) => key, language: "english" }),
 }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
+
+const eventMocks = vi.hoisted(() => ({
+  listeners: new Map<string, (event: { payload: unknown }) => void>(),
+  listen: vi.fn((name: string, handler: (event: { payload: unknown }) => void) => {
+    eventMocks.listeners.set(name, handler);
+    return Promise.resolve(() => eventMocks.listeners.delete(name));
+  }),
+}));
+vi.mock("@tauri-apps/api/event", () => ({ listen: eventMocks.listen }));
 
 // Synthetic fixtures only: the bridge never carries a credential.
 const WORK: TokenAccountBridge = {
@@ -245,5 +254,105 @@ describe("TokenAccountsPanel", () => {
     await waitFor(() =>
       expect(tauri.moveTokenAccount).toHaveBeenCalledWith("claude", "fixture-work", 1),
     );
+  });
+
+  it("shows Copilot sign-in progress and clears it when the login fails", async () => {
+    let rejectLogin: (reason: Error) => void = () => {};
+    tauri.triggerProviderLogin.mockImplementation(
+      () => new Promise<void>((_, reject) => (rejectLogin = reject)),
+    );
+    render(<TokenAccountsPanel providerId="copilot" />);
+    const login = await screen.findByRole("button", { name: "TokenAccountGithubLoginButton" });
+    await waitFor(() => expect(eventMocks.listeners.has("login-phase")).toBe(true));
+
+    fireEvent.click(login);
+    act(() => {
+      eventMocks.listeners.get("login-phase")?.({
+        payload: { providerId: "copilot", phase: "requesting", authLink: null },
+      });
+    });
+    expect(screen.getByRole("status").textContent).toBe("LoginPhaseRequesting");
+
+    act(() => {
+      eventMocks.listeners.get("login-phase")?.({
+        payload: { providerId: "claude", phase: "complete", authLink: null },
+      });
+      eventMocks.listeners.get("login-phase")?.({
+        payload: {
+          providerId: "copilot",
+          phase: "waiting-browser",
+          authLink: "https://github.com/login/device",
+        },
+      });
+    });
+    expect(screen.getByRole("status").textContent).toBe("LoginPhaseWaitingBrowser");
+
+    await act(async () => rejectLogin(new Error("fixture login failure")));
+    await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
+    expect(screen.getByText("fixture login failure")).toBeTruthy();
+  });
+
+  it("clears Copilot sign-in progress on the complete phase", async () => {
+    render(<TokenAccountsPanel providerId="copilot" />);
+    await screen.findByRole("button", { name: "TokenAccountGithubLoginButton" });
+    await waitFor(() => expect(eventMocks.listeners.has("login-phase")).toBe(true));
+
+    act(() => {
+      eventMocks.listeners.get("login-phase")?.({
+        payload: { providerId: "copilot", phase: "requesting", authLink: null },
+      });
+    });
+    expect(screen.getByRole("status").textContent).toBe("LoginPhaseRequesting");
+    act(() => {
+      eventMocks.listeners.get("login-phase")?.({
+        payload: { providerId: "copilot", phase: "complete", authLink: null },
+      });
+    });
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("shows the Copilot device code and verification page, copies it, and clears on complete", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    render(<TokenAccountsPanel providerId="copilot" />);
+    await screen.findByRole("button", { name: "TokenAccountGithubLoginButton" });
+    await waitFor(() => expect(eventMocks.listeners.has("login-phase")).toBe(true));
+
+    act(() => {
+      eventMocks.listeners.get("login-phase")?.({
+        payload: {
+          providerId: "copilot",
+          phase: "waiting-browser",
+          authLink: "https://github.com/login/device",
+          userCode: "FIXT-0002",
+        },
+      });
+    });
+    expect(screen.getByRole("status").textContent).toContain("LoginPhaseWaitingBrowser");
+    expect(screen.getByText("FIXT-0002", { selector: "strong" })).toBeTruthy();
+    await waitFor(() =>
+      expect(screen.getByText("FIXT-0002", { selector: "strong" }).parentElement?.textContent).toBe(
+        "CopilotDeviceCodeCopied FIXT-0002",
+      ),
+    );
+    expect(screen.getByText(/https:\/\/github\.com\/login\/device/).textContent).toBe(
+      "CopilotDeviceCodeVerifyAt https://github.com/login/device",
+    );
+    expect(screen.getByText("CopilotDeviceCodeWaiting")).toBeTruthy();
+    expect(writeText).toHaveBeenCalledWith("FIXT-0002");
+
+    writeText.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "CopilotCopyCode" }));
+    expect(writeText).toHaveBeenCalledWith("FIXT-0002");
+    expect(await screen.findByRole("button", { name: "PanelCopied" })).toBeTruthy();
+
+    act(() => {
+      eventMocks.listeners.get("login-phase")?.({
+        payload: { providerId: "copilot", phase: "complete", authLink: null },
+      });
+    });
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByText("FIXT-0002")).toBeNull();
+    expect(screen.queryByRole("button", { name: "CopilotCopyCode" })).toBeNull();
   });
 });

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { SettingsSnapshot, SettingsUpdate } from "../types/bridge";
 import { getSettingsSnapshot, updateSettings } from "../lib/tauri";
 import { useTauriEvent } from "./useTauriEvent";
+import { EVENTS } from "../types/generated/bridgeNames";
 
 interface UseSettingsReturn {
   settings: SettingsSnapshot;
@@ -88,7 +89,7 @@ export function useSettings(initial: SettingsSnapshot): UseSettingsReturn {
   // React state, so the in-window CustomEvent below never reaches them. Rust
   // broadcasts "settings-changed" after every persisted update; re-fetch the
   // snapshot so this surface (e.g. the tray zoom) re-renders live.
-  useTauriEvent("settings-changed", () => {
+  useTauriEvent(EVENTS.SETTINGS_CHANGED, () => {
     getSettingsSnapshot()
       .then((fresh) => {
         // While a save from this window is pending, its response is the

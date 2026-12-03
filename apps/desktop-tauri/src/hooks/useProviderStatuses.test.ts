@@ -10,7 +10,7 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("../lib/tauri", () => ({ getProviderStatuses: mocks.getProviderStatuses }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: mocks.listen }));
-import { PROVIDER_STATUSES_UPDATED, useProviderStatuses } from "./useProviderStatuses";
+import { useProviderStatuses } from "./useProviderStatuses";
 
 const entry = (indicator: "none" | "major"): ProviderStatusEntry[] => [
   { providerId: "claude", status: { indicator, description: null, updatedAt: null } },
@@ -34,7 +34,7 @@ describe("useProviderStatuses", () => {
   it("reads the snapshot only after the listener is registered", async () => {
     mocks.getProviderStatuses.mockResolvedValue(entry("none"));
     const { result } = renderHook(() => useProviderStatuses());
-    expect(mocks.listen).toHaveBeenCalledWith(PROVIDER_STATUSES_UPDATED, expect.any(Function));
+    expect(mocks.listen).toHaveBeenCalledWith("provider-statuses-updated", expect.any(Function));
     expect(mocks.getProviderStatuses).not.toHaveBeenCalled();
 
     await act(async () => registered?.());
