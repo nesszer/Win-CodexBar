@@ -595,18 +595,25 @@ mod tests {
         // PowerShell inherits the stdout/stderr pipes and sleeps long past the
         // deadline. The bounded runner must return on its own deadline instead
         // of blocking on the reader threads until the descendant exits.
+        //
+        // Margins: the deadline is 500 ms and the descendant sleeps 60 s, so a
+        // runner that waited for the descendant would take about 60 s. The
+        // 20 s bound leaves room for a loaded machine to spend seconds starting
+        // cmd and PowerShell, and it still fails by a wide margin on a real
+        // hang. The job-object containment kills the sleeping PowerShell when
+        // the deadline fires, so it does not outlive the test run.
         let started = Instant::now();
         let result = run_bounded(
             Path::new("cmd.exe"),
             &[
                 "/C".to_string(),
-                "start /B powershell -NoProfile -Command Start-Sleep -Seconds 5".to_string(),
+                "start /B powershell -NoProfile -Command Start-Sleep -Seconds 60".to_string(),
             ],
             Duration::from_millis(500),
         );
         assert!(matches!(result, Err(ClaudeSwapError::TimedOut(_))));
         assert!(
-            started.elapsed() < Duration::from_secs(3),
+            started.elapsed() < Duration::from_secs(20),
             "runner blocked past its deadline: {:?}",
             started.elapsed()
         );
