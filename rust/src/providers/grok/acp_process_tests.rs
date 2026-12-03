@@ -6,7 +6,7 @@
 //! `"<pid> <console>"` to a pid file before its handshake, so each test can see
 //! whether the child was hidden and whether it is gone afterwards.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command as StdCommand, Stdio};
 use std::time::{Duration, Instant};
 
@@ -15,6 +15,7 @@ use crate::core::{FetchContext, ProviderError};
 use crate::providers::grok::accounts::GrokAuthKind;
 use crate::providers::grok::credits_proxy::BearerBilling;
 use crate::providers::grok::{GrokCredentials, GrokProvider};
+use crate::providers::test_support::fake_example;
 
 /// Budgets for tests that expect a real answer. Process start-up is slow on a
 /// loaded machine, so these are far above the production budgets.
@@ -37,21 +38,8 @@ fn short() -> AcpTimeouts {
 }
 
 fn fake_grok() -> PathBuf {
-    let exe = std::env::current_exe().expect("test binary path");
-    // target/<profile>/deps/<test>.exe -> target/<profile>/examples/fake_grok_acp.exe
-    let profile_dir = exe
-        .parent()
-        .and_then(Path::parent)
-        .expect("cargo target layout");
-    let program = profile_dir
-        .join("examples")
-        .join(format!("fake_grok_acp{}", std::env::consts::EXE_SUFFIX));
-    assert!(
-        program.is_file(),
-        "{} is missing; cargo test builds the fake_grok_acp example",
-        program.display()
-    );
-    program
+    // Built by `cargo test` as `examples/fake_grok_acp`.
+    fake_example("fake_grok_acp")
 }
 
 /// What the fake child recorded about itself before the handshake.
@@ -150,7 +138,7 @@ fn process_is_running(pid: u32) -> bool {
 /// Linux only: a reaped child has no `/proc` entry.
 #[cfg(not(windows))]
 fn process_is_running(pid: u32) -> bool {
-    Path::new(&format!("/proc/{pid}")).exists()
+    std::path::Path::new(&format!("/proc/{pid}")).exists()
 }
 
 fn missing_login_error() -> ProviderError {
