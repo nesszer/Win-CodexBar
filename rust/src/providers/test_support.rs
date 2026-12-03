@@ -1,4 +1,6 @@
-//! Mock-server helpers shared by provider tests.
+//! Mock-server and example-binary helpers shared by tests.
+
+use std::path::PathBuf;
 
 use mockito::{Matcher, Mock, ServerGuard};
 
@@ -64,4 +66,28 @@ pub(crate) async fn mock_status_expect(
         .expect(hits)
         .create_async()
         .await
+}
+
+/// Path to a cargo example program, `examples/<name>`, for tests that run it.
+///
+/// `cargo test` builds examples into `target/<profile>/examples`. The test
+/// binary sits in `target/<profile>/deps`, but with a separate build dir it
+/// sits under `target/<profile>/build/...` instead. Walk up from the test
+/// binary and return the first `examples/<name>` that exists.
+pub(crate) fn fake_example(name: &str) -> PathBuf {
+    let exe = std::env::current_exe().expect("test binary path");
+    let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
+    let mut searched = Vec::new();
+    for dir in exe.ancestors().skip(1) {
+        let candidate = dir.join("examples").join(&file);
+        if candidate.is_file() {
+            return candidate;
+        }
+        searched.push(candidate);
+    }
+    let searched: Vec<String> = searched.iter().map(|p| p.display().to_string()).collect();
+    panic!(
+        "{file} is missing; cargo test builds the example first. Looked in: {}",
+        searched.join(", ")
+    );
 }

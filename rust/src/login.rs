@@ -362,19 +362,12 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::providers::test_support::fake_example;
     use std::path::PathBuf;
 
-    /// `fake_kiro_cli` is a cargo example. `cargo test` builds it into
-    /// `target/<profile>/examples`, next to the `deps` folder of this test binary.
+    /// `fake_kiro_cli` is a cargo example, built by `cargo test`.
     fn fake_kiro_cli() -> PathBuf {
-        let exe = std::env::current_exe().expect("test binary path");
-        let profile_dir = exe
-            .parent()
-            .and_then(std::path::Path::parent)
-            .expect("profile directory");
-        profile_dir
-            .join("examples")
-            .join(format!("fake_kiro_cli{}", std::env::consts::EXE_SUFFIX))
+        fake_example("fake_kiro_cli")
     }
 
     fn run(
