@@ -9,6 +9,8 @@ interface Props {
   textClassName: string;
   /** Class of the Copy code button, from the hosting panel. */
   buttonClassName: string;
+  /** Class of the block that holds a device code's lines, from the hosting panel. */
+  blockClassName?: string;
 }
 
 /**
@@ -16,7 +18,7 @@ interface Props {
  * upstream's `copilot_device_code` lines (the code, then where to enter it),
  * the first line of `copilot_waiting_text`, and a Copy code button.
  */
-export function LoginProgressNotice({ progress, t, textClassName, buttonClassName }: Props) {
+export function LoginProgressNotice({ progress, t, textClassName, buttonClassName, blockClassName }: Props) {
   const status = (
     <p className={textClassName} role="status">
       {t(loginPhaseLabelKey(progress.phase))}
@@ -24,18 +26,19 @@ export function LoginProgressNotice({ progress, t, textClassName, buttonClassNam
   );
   const code = progress.phase === "waiting-browser" ? progress.userCode : null;
   if (!code) return status;
+  // One block, so a host that rules off each child keeps this as one row.
   return (
-    <>
+    <div className={["login-progress", blockClassName].filter(Boolean).join(" ")}>
       {status}
       <p className={textClassName}>
-        {withValue(t("CopilotDeviceCodeCopied"), <strong>{code}</strong>)}
+        <span>{withValue(t("CopilotDeviceCodeCopied"), <strong>{code}</strong>)}</span>
+        <CopyCodeButton code={code} t={t} className={`${buttonClassName} login-progress__copy`} />
       </p>
       {progress.authLink && (
         <p className={textClassName}>{withValue(t("CopilotDeviceCodeVerifyAt"), progress.authLink)}</p>
       )}
       <p className={textClassName}>{t("CopilotDeviceCodeWaiting")}</p>
-      <CopyCodeButton code={code} t={t} className={buttonClassName} />
-    </>
+    </div>
   );
 }
 

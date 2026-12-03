@@ -65,6 +65,7 @@ export function QuickActionsSection({
           t={t}
           textClassName="provider-detail-helper"
           buttonClassName="provider-detail-link-btn"
+          blockClassName="provider-detail-login-progress"
         />
       )}
     </>
