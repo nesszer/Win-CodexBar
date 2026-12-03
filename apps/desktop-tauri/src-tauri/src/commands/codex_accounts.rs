@@ -390,7 +390,7 @@ pub fn codex_account_remove(app: tauri::AppHandle, id: String) -> Result<(), Str
         .ok_or_else(|| "Codex account not found.".to_string())?;
 
     manager
-        .remove_managed_files_if_owned(target)
+        .remove_managed_files_if_owned(target, &accounts)
         .map_err(into_user_message)?;
     runtime
         .invalidate_restart_for_removed_account(target)

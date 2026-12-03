@@ -109,10 +109,12 @@ impl CodexAccountManager {
         )
     }
 
-    /// Remove app-owned managed homes matching this account.
+    /// Remove app-owned managed homes matching this account, keeping any home
+    /// another saved account still references (upstream #4342).
     pub fn remove_managed_files_if_owned(
         &self,
         account: &CodexAccount,
+        saved_accounts: &[CodexAccount],
     ) -> Result<(), CodexAccountManagerError> {
         if !account.source.owns_files() {
             return Ok(());
@@ -134,7 +136,11 @@ impl CodexAccountManager {
                     "Refusing to remove the managed-homes root.".to_string(),
                 ));
             }
-            if target.exists() {
+            let still_referenced = saved_accounts.iter().any(|saved| {
+                saved.id != account.id
+                    && managed_home_key(&saved.codex_home_path) == managed_home_key(&target)
+            });
+            if target.exists() && !still_referenced {
                 fs::remove_dir_all(&target)?;
                 log_home_deletion(RegistryOperation::Remove);
             }
