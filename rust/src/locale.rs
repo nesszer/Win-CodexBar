@@ -478,6 +478,11 @@ locale_keys! {
     ActionBuyCredits,
     LoginPhaseRequesting,
     LoginPhaseWaitingBrowser,
+    CopilotDeviceCode,
+    CopilotDeviceCodeCopied,
+    CopilotDeviceCodeVerifyAt,
+    CopilotDeviceCodeWaiting,
+    CopilotCopyCode,
 
     // Main popup - Pace status
     PaceOnTrack,

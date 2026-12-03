@@ -310,4 +310,49 @@ describe("TokenAccountsPanel", () => {
     });
     expect(screen.queryByRole("status")).toBeNull();
   });
+
+  it("shows the Copilot device code and verification page, copies it, and clears on complete", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    render(<TokenAccountsPanel providerId="copilot" />);
+    await screen.findByRole("button", { name: "TokenAccountGithubLoginButton" });
+    await waitFor(() => expect(eventMocks.listeners.has("login-phase")).toBe(true));
+
+    act(() => {
+      eventMocks.listeners.get("login-phase")?.({
+        payload: {
+          providerId: "copilot",
+          phase: "waiting-browser",
+          authLink: "https://github.com/login/device",
+          userCode: "FIXT-0002",
+        },
+      });
+    });
+    expect(screen.getByRole("status").textContent).toContain("LoginPhaseWaitingBrowser");
+    expect(screen.getByText("FIXT-0002", { selector: "strong" })).toBeTruthy();
+    await waitFor(() =>
+      expect(screen.getByText("FIXT-0002", { selector: "strong" }).parentElement?.textContent).toBe(
+        "CopilotDeviceCodeCopied FIXT-0002",
+      ),
+    );
+    expect(screen.getByText(/https:\/\/github\.com\/login\/device/).textContent).toBe(
+      "CopilotDeviceCodeVerifyAt https://github.com/login/device",
+    );
+    expect(screen.getByText("CopilotDeviceCodeWaiting")).toBeTruthy();
+    expect(writeText).toHaveBeenCalledWith("FIXT-0002");
+
+    writeText.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "CopilotCopyCode" }));
+    expect(writeText).toHaveBeenCalledWith("FIXT-0002");
+    expect(await screen.findByRole("button", { name: "PanelCopied" })).toBeTruthy();
+
+    act(() => {
+      eventMocks.listeners.get("login-phase")?.({
+        payload: { providerId: "copilot", phase: "complete", authLink: null },
+      });
+    });
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByText("FIXT-0002")).toBeNull();
+    expect(screen.queryByRole("button", { name: "CopilotCopyCode" })).toBeNull();
+  });
 });

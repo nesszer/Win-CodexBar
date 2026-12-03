@@ -5,4 +5,11 @@ import type { LoginPhase } from "./LoginPhase";
  * `login-phase` payload. `authLink` is the page the user finishes signing in
  * on, when the flow knows it; it is `null` otherwise.
  */
-export type LoginPhasePayload = { providerId: string, phase: LoginPhase, authLink: string | null, };
+export type LoginPhasePayload = { providerId: string, phase: LoginPhase, authLink: string | null, 
+/**
+ * The one-time code a device login asks the user to type at `authLink`
+ * (Copilot's `waiting-browser`). Left out of the JSON when there is none,
+ * so every other payload keeps its bytes. Short-lived and public, but
+ * still never logged.
+ */
+userCode?: string, };

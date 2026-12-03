@@ -112,6 +112,13 @@ pub struct LoginPhasePayload {
     pub provider_id: String,
     pub phase: LoginPhase,
     pub auth_link: Option<String>,
+    /// The one-time code a device login asks the user to type at `authLink`
+    /// (Copilot's `waiting-browser`). Left out of the JSON when there is none,
+    /// so every other payload keeps its bytes. Short-lived and public, but
+    /// still never logged.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub user_code: Option<String>,
 }
 
 // ── Emit helpers ─────────────────────────────────────────────────────
@@ -192,6 +199,7 @@ pub fn emit_login_phase(
     provider_id: &str,
     phase: LoginPhase,
     auth_link: Option<&str>,
+    user_code: Option<&str>,
 ) {
     let _emit_login_phase = app.emit(
         LOGIN_PHASE,
@@ -199,6 +207,7 @@ pub fn emit_login_phase(
             provider_id: provider_id.to_string(),
             phase,
             auth_link: auth_link.map(|s| s.to_string()),
+            user_code: user_code.map(|s| s.to_string()),
         },
     );
 }
@@ -224,6 +233,7 @@ mod tests {
                 provider_id: "kiro".into(),
                 phase,
                 auth_link: auth_link.map(str::to_string),
+                user_code: None,
             })
             .expect("serialize")
         };
@@ -247,6 +257,32 @@ mod tests {
             r#"{"providerId":"kiro","phase":"complete","authLink":null}"#
         );
         assert_eq!(LOGIN_PHASE, "login-phase");
+    }
+
+    #[test]
+    fn login_phase_payload_carries_a_device_code_only_when_set() {
+        let with_code = serde_json::to_string(&LoginPhasePayload {
+            provider_id: "copilot".into(),
+            phase: LoginPhase::WaitingBrowser,
+            auth_link: Some("https://github.com/login/device".into()),
+            user_code: Some("ABCD-1234".into()),
+        })
+        .expect("serialize");
+        assert_eq!(
+            with_code,
+            r#"{"providerId":"copilot","phase":"waiting-browser","authLink":"https://github.com/login/device","userCode":"ABCD-1234"}"#
+        );
+        let without_code = serde_json::to_string(&LoginPhasePayload {
+            provider_id: "copilot".into(),
+            phase: LoginPhase::WaitingBrowser,
+            auth_link: Some("https://github.com/login/device".into()),
+            user_code: None,
+        })
+        .expect("serialize");
+        assert_eq!(
+            without_code,
+            r#"{"providerId":"copilot","phase":"waiting-browser","authLink":"https://github.com/login/device"}"#
+        );
     }
 
     #[test]

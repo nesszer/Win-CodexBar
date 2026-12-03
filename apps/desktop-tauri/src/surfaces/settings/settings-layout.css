@@ -1827,6 +1827,15 @@
   padding: 10px 0;
 }
 
+/* Device sign-in lines under the link row: one row in the Usage box. */
+.provider-detail-login-progress {
+  padding: 2px 0 8px;
+}
+
+.login-progress__copy {
+  margin-left: 8px;
+}
+
 /* The group title already says "Usage". */
 .provider-usage-group .provider-usage-main > h4 {
   display: none;

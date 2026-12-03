@@ -369,12 +369,12 @@ async fn run_cli_provider_login(
     let app_handle = app.clone();
     let provider_id_owned = provider_id.to_string();
     let result = login::run_kiro_login(timeout_secs, move |phase| {
-        events::emit_login_phase(&app_handle, &provider_id_owned, phase.into(), None);
+        events::emit_login_phase(&app_handle, &provider_id_owned, phase.into(), None, None);
     })
     .await;
     // The runner sends no final phase when the login fails; end the progress.
     if !matches!(result.outcome, LoginOutcome::Success) {
-        events::emit_login_phase(app, provider_id, events::LoginPhase::Idle, None);
+        events::emit_login_phase(app, provider_id, events::LoginPhase::Idle, None, None);
     }
 
     match result.outcome {
@@ -393,14 +393,14 @@ async fn run_cli_provider_login(
 
 async fn run_copilot_device_login(app: &tauri::AppHandle) -> Result<(), String> {
     let provider_id = ProviderId::Copilot.cli_name();
-    events::emit_login_phase(app, provider_id, events::LoginPhase::Requesting, None);
+    events::emit_login_phase(app, provider_id, events::LoginPhase::Requesting, None, None);
     let result = copilot_device_login_steps(app, provider_id).await;
     let end = if result.is_ok() {
         events::LoginPhase::Complete
     } else {
         events::LoginPhase::Idle
     };
-    events::emit_login_phase(app, provider_id, end, None);
+    events::emit_login_phase(app, provider_id, end, None, None);
     result?;
 
     let _ = app.emit(
@@ -419,14 +419,17 @@ async fn copilot_device_login_steps(
     let flow = CopilotDeviceFlow::new();
     let device = start_device_login(&flow).await.map_err(|e| e.to_string())?;
 
-    let verification_url = device.verification_url_to_open();
-    open_url_in_browser(verification_url)?;
+    // Upstream copies the code and shows it with the verification page before
+    // the browser opens. Sending it first lets Settings copy it while it still
+    // has focus; a failed open still ends the progress through the caller.
     events::emit_login_phase(
         app,
         provider_id,
         events::LoginPhase::WaitingBrowser,
-        Some(verification_url),
+        Some(&device.verification_uri),
+        Some(&device.user_code),
     );
+    open_url_in_browser(device.verification_url_to_open())?;
 
     let api = CopilotApi::new();
     let store = TokenAccountStore::new();
