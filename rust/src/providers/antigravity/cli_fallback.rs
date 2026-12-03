@@ -175,10 +175,39 @@ pub(super) async fn oauth_endpoint_reachable() -> bool {
     .await
 }
 
+/// Whether any address `host` resolves to accepts a TCP connection within
+/// `timeout`, which bounds the lookup and the connects together. The addresses
+/// are tried at once rather than in turn, so one stalled address (say, an IPv6
+/// route that drops packets) cannot use up the budget of a working one.
 async fn tcp_endpoint_reachable(host: &str, port: u16, timeout: Duration) -> bool {
-    tokio::time::timeout(timeout, tokio::net::TcpStream::connect((host, port)))
-        .await
-        .is_ok_and(|connect_result| connect_result.is_ok())
+    let deadline = tokio::time::Instant::now() + timeout;
+    let Ok(Ok(addresses)) =
+        tokio::time::timeout_at(deadline, tokio::net::lookup_host((host, port))).await
+    else {
+        return false;
+    };
+    any_address_connects(addresses, deadline).await
+}
+
+async fn any_address_connects(
+    addresses: impl IntoIterator<Item = std::net::SocketAddr>,
+    deadline: tokio::time::Instant,
+) -> bool {
+    let mut attempts = tokio::task::JoinSet::new();
+    for address in addresses {
+        attempts.spawn(async move {
+            tokio::time::timeout_at(deadline, tokio::net::TcpStream::connect(address))
+                .await
+                .is_ok_and(|connect_result| connect_result.is_ok())
+        });
+    }
+    while let Some(attempt) = attempts.join_next().await {
+        if attempt.unwrap_or(false) {
+            // Dropping the set aborts the attempts still in flight.
+            return true;
+        }
+    }
+    false
 }
 
 /// Environment variables that route agy's traffic through a proxy. Both cases
@@ -914,6 +943,36 @@ mod tests {
             .await
             .ok();
         assert!(spawns() >= 1, "the reachable gate must reach agy");
+    }
+
+    #[tokio::test]
+    async fn a_stalled_address_does_not_hide_a_working_one() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind a local listener");
+        let working = listener.local_addr().expect("listener address");
+        // A non-routable address: packets to it are dropped, so a connect stalls
+        // instead of failing fast. Listed first, as a resolver might return it.
+        let stalled: std::net::SocketAddr = "10.255.255.1:9".parse().expect("address");
+        let budget = Duration::from_secs(3);
+        let started = tokio::time::Instant::now();
+        let reachable = any_address_connects([stalled, working], started + budget).await;
+        assert!(reachable, "the working address must be found");
+        assert!(
+            started.elapsed() < budget,
+            "the working address must not wait for the stalled one"
+        );
+    }
+
+    #[tokio::test]
+    async fn no_connecting_address_means_unreachable() {
+        // Take a free local port, then close it so connects are refused.
+        let closed = std::net::TcpListener::bind("127.0.0.1:0")
+            .and_then(|listener| listener.local_addr())
+            .expect("free local port");
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+        assert!(!any_address_connects([closed], deadline).await);
+        assert!(!any_address_connects(Vec::new(), deadline).await);
     }
 
     #[test]
