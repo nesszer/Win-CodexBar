@@ -520,11 +520,7 @@ impl AntigravityProvider {
         let Some(binary) = cli_resolution::locate_agy_binary()? else {
             return Ok(ManagedAgyOutcome::Missing);
         };
-        if !cli_fallback::oauth_endpoint_reachable().await {
-            return Err(ProviderError::Other(
-                "Antigravity OAuth endpoint unreachable; skipping managed agy launch".to_string(),
-            ));
-        }
+        Self::managed_launch_gate(deadline, cli_fallback::passive_probe_allowed).await?;
         let probe_client = loopback_client(AGY_PROBE_TIMEOUT)?;
         let config = managed_agy_config(binary);
         let mut managed = ManagedProcess::spawn(&config)?;
@@ -589,6 +585,32 @@ impl AntigravityProvider {
 
         managed.shutdown(AGY_CLEANUP_RESERVE).await;
         result
+    }
+
+    /// Pre-spawn gate for a managed launch. The reachability probe may only use
+    /// the time left before `AGY_CLEANUP_RESERVE`. A probe that runs past that
+    /// budget reports the managed timeout rather than "offline".
+    #[cfg(windows)]
+    async fn managed_launch_gate<F, Fut>(deadline: Instant, probe: F) -> Result<(), ProviderError>
+    where
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = bool>,
+    {
+        let budget = deadline
+            .saturating_duration_since(Instant::now())
+            .checked_sub(AGY_CLEANUP_RESERVE)
+            .filter(|budget| !budget.is_zero())
+            .ok_or_else(Self::managed_agy_timeout)?;
+        let allowed = tokio::time::timeout(budget, probe())
+            .await
+            .map_err(|_| Self::managed_agy_timeout())?;
+        if allowed {
+            Ok(())
+        } else {
+            Err(ProviderError::Other(
+                "Antigravity OAuth endpoint unreachable; skipping managed agy launch".to_string(),
+            ))
+        }
     }
 
     #[cfg(windows)]
