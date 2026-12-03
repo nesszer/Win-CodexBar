@@ -12,4 +12,10 @@ export type LoginPhasePayload = { providerId: string, phase: LoginPhase, authLin
  * so every other payload keeps its bytes. Short-lived and public, but
  * still never logged.
  */
-userCode?: string, };
+userCode?: string, 
+/**
+ * Whether the native side put `user_code` on the clipboard before the
+ * browser opened. Only set with a code; left out of the JSON otherwise.
+ * When `true`, the frontend skips its own clipboard write.
+ */
+userCodeCopied?: boolean, };

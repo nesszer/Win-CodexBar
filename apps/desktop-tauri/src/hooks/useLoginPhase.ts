@@ -38,9 +38,10 @@ export interface LoginProgress {
  * Sign-in progress for one provider from `login-phase` events. Events for
  * other providers are ignored. Call `clear` when the login command settles,
  * so a failure that never sends a final phase still ends the progress.
- * A device code is copied to the clipboard once when it arrives, as upstream
- * does before opening the browser; `codeCopy` reports how that went, and
- * `markCodeCopied` records a later manual copy.
+ * A device code is copied once when it arrives, as upstream does before
+ * opening the browser. The native side copies it first and says so with
+ * `userCodeCopied`; otherwise the page tries itself. `codeCopy` reports how
+ * that went, and `markCodeCopied` records a later manual copy.
  */
 export function useLoginPhase(providerId: string | null | undefined): {
   progress: LoginProgress | null;
@@ -90,9 +91,19 @@ export function useLoginPhase(providerId: string | null | undefined): {
       // A repeated event for the code on screen neither copies again nor
       // resets its result; a new code starts over.
       const sameCode = userCode !== null && prev?.providerId === providerId && prev.progress.userCode === userCode;
-      const writeText = userCode && !sameCode ? clipboardWriter() : null;
+      // The native copy already worked: show it and skip the page's write, which
+      // WebView2 would refuse while Settings is out of focus.
+      const nativeCopied = payload.userCodeCopied === true;
+      const writeText = userCode && !sameCode && !nativeCopied ? clipboardWriter() : null;
       let codeCopy: CodeCopyState | null = null;
-      if (userCode) codeCopy = sameCode ? (prev?.progress.codeCopy ?? null) : writeText ? "pending" : "failed";
+      if (userCode)
+        codeCopy = nativeCopied
+          ? "copied"
+          : sameCode
+            ? (prev?.progress.codeCopy ?? null)
+            : writeText
+              ? "pending"
+              : "failed";
       commit({ providerId, progress: { phase: payload.phase, authLink: payload.authLink, userCode, codeCopy } });
       if (userCode && writeText) {
         writeText(userCode).then(

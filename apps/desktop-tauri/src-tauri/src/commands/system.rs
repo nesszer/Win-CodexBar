@@ -420,14 +420,23 @@ async fn copilot_device_login_steps(
     let device = start_device_login(&flow).await.map_err(|e| e.to_string())?;
 
     // Upstream copies the code and shows it with the verification page before
-    // the browser opens. Sending it first lets Settings copy it while it still
-    // has focus; a failed open still ends the progress through the caller.
-    events::emit_login_phase(
+    // the browser opens. The copy is native: WebView2 refuses a page clipboard
+    // write unless its window has focus, and the browser takes focus next. The
+    // result rides on the event so the frontend skips its own write when this
+    // one worked. A failed open still ends the progress through the caller.
+    let code = device.user_code.clone();
+    let copied = tauri::async_runtime::spawn_blocking(move || {
+        codexbar::host::clipboard::set_clipboard_text(&code)
+    })
+    .await
+    .unwrap_or(false);
+    events::emit_login_phase_with_copy(
         app,
         provider_id,
         events::LoginPhase::WaitingBrowser,
         Some(&device.verification_uri),
         Some(&device.user_code),
+        Some(copied),
     );
     open_url_in_browser(device.verification_url_to_open())?;
 
