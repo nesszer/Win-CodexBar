@@ -20,6 +20,11 @@ export function clipboardWriter(): ((text: string) => Promise<void>) | null {
 /** Clipboard copy of a device code: in flight, done, or not possible. */
 export type CodeCopyState = "pending" | "copied" | "failed";
 
+interface LoginState {
+  providerId: string;
+  progress: LoginProgress;
+}
+
 export interface LoginProgress {
   phase: ActiveLoginPhase;
   authLink: string | null;
@@ -42,54 +47,65 @@ export function useLoginPhase(providerId: string | null | undefined): {
   clear: () => void;
   markCodeCopied: (code: string) => void;
 } {
-  // Progress is stored with the provider it belongs to, so a provider change
-  // never shows the previous provider's progress, not even for one render.
-  const [state, setState] = useState<{ providerId: string; progress: LoginProgress } | null>(null);
-  // The last code sent to the clipboard and how that went, so a repeated
-  // event neither copies again nor resets the result.
-  const codeCopy = useRef<{ code: string; state: CodeCopyState } | null>(null);
-
-  const setCodeCopy = useCallback((code: string, copyState: CodeCopyState) => {
-    if (codeCopy.current?.code !== code) return;
-    codeCopy.current = { code, state: copyState };
-    setState((prev) =>
-      prev && prev.progress.userCode === code ? { ...prev, progress: { ...prev.progress, codeCopy: copyState } } : prev,
-    );
+  // Progress, including the code's copy result, is stored with the provider
+  // it belongs to, so neither shows for another provider or a later code, not
+  // even for one render. The ref mirrors it for event and clipboard callbacks.
+  const [state, setState] = useState<LoginState | null>(null);
+  const current = useRef<LoginState | null>(null);
+  const commit = useCallback((next: LoginState | null) => {
+    current.current = next;
+    setState(next);
   }, []);
+
+  /** Records a copy result, if that provider still shows that code. */
+  const settleCopy = useCallback(
+    (owner: string, code: string, codeCopy: CodeCopyState) => {
+      const prev = current.current;
+      if (!prev || prev.providerId !== owner || prev.progress.userCode !== code) return;
+      commit({ ...prev, progress: { ...prev.progress, codeCopy } });
+    },
+    [commit],
+  );
 
   // Drop it too, so returning to the provider later never revives old progress.
   useEffect(() => {
-    setState(null);
-  }, [providerId]);
+    commit(null);
+  }, [providerId, commit]);
 
   useTauriEvent<LoginPhasePayload>(
     EVENTS.LOGIN_PHASE,
     ({ payload }) => {
       if (!providerId || payload.providerId !== providerId) return;
-      if (payload.phase === "requesting" || payload.phase === "waiting-browser") {
-        const userCode = payload.userCode ?? null;
-        if (userCode && codeCopy.current?.code !== userCode) {
-          const writeText = clipboardWriter();
-          codeCopy.current = { code: userCode, state: writeText ? "pending" : "failed" };
-          writeText?.(userCode).then(
-            () => setCodeCopy(userCode, "copied"),
-            () => setCodeCopy(userCode, "failed"),
-          );
-        }
-        const copy = userCode ? (codeCopy.current?.state ?? null) : null;
-        setState({
-          providerId,
-          progress: { phase: payload.phase, authLink: payload.authLink, userCode, codeCopy: copy },
-        });
-      } else {
-        setState(null);
+      if (payload.phase !== "requesting" && payload.phase !== "waiting-browser") {
+        commit(null);
+        return;
+      }
+      const userCode = payload.userCode ?? null;
+      const prev = current.current;
+      // A repeated event for the code on screen neither copies again nor
+      // resets its result; a new code starts over.
+      const sameCode = userCode !== null && prev?.providerId === providerId && prev.progress.userCode === userCode;
+      const writeText = userCode && !sameCode ? clipboardWriter() : null;
+      let codeCopy: CodeCopyState | null = null;
+      if (userCode) codeCopy = sameCode ? (prev?.progress.codeCopy ?? null) : writeText ? "pending" : "failed";
+      commit({ providerId, progress: { phase: payload.phase, authLink: payload.authLink, userCode, codeCopy } });
+      if (userCode && writeText) {
+        writeText(userCode).then(
+          () => settleCopy(providerId, userCode, "copied"),
+          () => settleCopy(providerId, userCode, "failed"),
+        );
       }
     },
-    [providerId],
+    [providerId, commit, settleCopy],
   );
 
-  const clear = useCallback(() => setState(null), []);
-  const markCodeCopied = useCallback((code: string) => setCodeCopy(code, "copied"), [setCodeCopy]);
+  const clear = useCallback(() => commit(null), [commit]);
+  const markCodeCopied = useCallback(
+    (code: string) => {
+      if (providerId) settleCopy(providerId, code, "copied");
+    },
+    [providerId, settleCopy],
+  );
   const progress = state && state.providerId === providerId ? state.progress : null;
   return { progress, clear, markCodeCopied };
 }
