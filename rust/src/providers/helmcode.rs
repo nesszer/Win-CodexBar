@@ -1214,6 +1214,48 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn date_only_credit_period_dates_are_utc_midnight() {
+        // Upstream `ctx.date.iso` parses a date-only value as UTC midnight.
+        let body = USAGE_CREDITS
+            .replace(
+                r#""periodStart": "2026-11-06T16:01:55Z""#,
+                r#""periodStart": "2026-11-06""#,
+            )
+            .replace(
+                r#""periodEnd": "2026-12-06T16:01:55Z""#,
+                r#""periodEnd": "2026-12-06""#,
+            );
+        let result = credit_fetch(200, &body, Some("nanBuilders"), 0)
+            .await
+            .unwrap();
+        let primary = &result.usage.primary;
+        assert_eq!(primary.window_minutes, Some(43_200));
+        assert_eq!(
+            primary.resets_at,
+            Some(
+                DateTime::parse_from_rfc3339("2026-12-06T00:00:00Z")
+                    .unwrap()
+                    .into()
+            )
+        );
+        assert_eq!(primary.quota_unit.as_deref(), Some("credits"));
+
+        for garbage in ["not a date", "2026-13-01", ""] {
+            for (original, field) in [
+                (r#""periodStart": "2026-11-06""#, "periodStart"),
+                (r#""periodEnd": "2026-12-06""#, "periodEnd"),
+            ] {
+                let body = body.replace(original, &format!(r#""{field}": "{garbage}""#));
+                let result = credit_fetch(200, &body, Some("nanBuilders"), 0).await;
+                assert!(
+                    matches!(result, Err(ProviderError::Parse(_))),
+                    "{field}={garbage:?}: {result:?}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn credit_details_carry_per_model_usage_weights_and_pack() {
         let result = credit_fetch(200, USAGE_CREDITS, Some("nanBuilders"), 0)
             .await
