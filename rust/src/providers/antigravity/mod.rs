@@ -32,9 +32,8 @@ use regex_lite::Regex;
 use std::ffi::OsString;
 use std::future::Future;
 #[cfg(windows)]
-use std::os::windows::process::CommandExt;
-#[cfg(windows)]
 use std::path::PathBuf;
+#[cfg(not(windows))]
 use std::process::Command;
 use std::sync::LazyLock;
 #[cfg(windows)]
@@ -204,27 +203,30 @@ impl AntigravityProvider {
         Self
     }
 
-    /// Detect running Antigravity language server and extract connection info
+    /// Detect running Antigravity language server and extract connection info.
+    ///
+    /// On Windows, enumerates processes natively via ToolHelp32 and queries
+    /// matching process command lines via `NtQueryInformationProcess`
+    /// (`ProcessCommandLineInformation = 60`), avoiding periodic `powershell.exe`
+    /// spawns that can flash console/Windows Terminal windows (#1079).
+    #[cfg(windows)]
     fn detect_process_info() -> Result<Option<ProcessInfo>, ProviderError> {
-        // Use PowerShell to get process command lines
-        #[cfg(windows)]
-        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        let lines = native_antigravity_process_lines().map_err(ProviderError::NotInstalled)?;
+        Ok(Self::parse_process_info(&lines))
+    }
 
+    #[cfg(not(windows))]
+    fn detect_process_info() -> Result<Option<ProcessInfo>, ProviderError> {
         let mut cmd = Command::new("powershell.exe");
         cmd.args([
-                "-NoLogo",
-                "-NoProfile",
-                "-NonInteractive",
-                "-ExecutionPolicy", "Bypass",
-                "-Command",
-                // Match the desktop IDE/app language server (language_server.exe /
-                // language_server_windows*) and the `agy` CLI (agy / agy.exe), which
-                // hosts the same language server in-process with no --csrf_token flag.
-                "Get-CimInstance Win32_Process | Where-Object { $_.Name -like '*language_server_windows*' -or $_.Name -like 'language_server.exe' -or $_.Name -eq 'agy.exe' -or $_.Name -eq 'agy' } | ForEach-Object { \"$($_.ProcessId)`t$($_.CommandLine)\" }"
-            ]);
-        #[cfg(windows)]
-        cmd.creation_flags(CREATE_NO_WINDOW);
-
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            "Get-CimInstance Win32_Process | Where-Object { $_.Name -like '*language_server_windows*' -or $_.Name -like 'language_server.exe' -or $_.Name -eq 'agy.exe' -or $_.Name -eq 'agy' } | ForEach-Object { \"$($_.ProcessId)`t$($_.CommandLine)\" }",
+        ]);
         let output = cmd
             .output()
             .map_err(|e| ProviderError::Other(format!("Failed to run PowerShell: {}", e)))?;
@@ -1015,6 +1017,470 @@ fn managed_agy_config(binary: PathBuf) -> ManagedProcessConfig {
         pty_rows: 30,
         pty_cols: 120,
         label: "agy".to_string(),
+    }
+}
+
+#[cfg(windows)]
+fn is_antigravity_process_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.contains("language_server_windows")
+        || lower == "language_server.exe"
+        || lower == "agy.exe"
+        || lower == "agy"
+}
+
+#[cfg(windows)]
+const PROCESS_COMMAND_LINE_INFORMATION: u32 = 60;
+#[cfg(windows)]
+const STATUS_INFO_LENGTH_MISMATCH: i32 = i32::from_ne_bytes(0xC000_0004_u32.to_ne_bytes());
+#[cfg(windows)]
+const STATUS_BUFFER_TOO_SMALL: i32 = i32::from_ne_bytes(0xC000_0023_u32.to_ne_bytes());
+#[cfg(windows)]
+const STATUS_BUFFER_OVERFLOW: i32 = i32::from_ne_bytes(0x8000_0005_u32.to_ne_bytes());
+#[cfg(windows)]
+const INITIAL_COMMAND_LINE_BYTES: usize = 2048;
+#[cfg(windows)]
+const MAX_COMMAND_LINE_BYTES: usize = 256 * 1024;
+#[cfg(windows)]
+const MAX_COMMAND_LINE_ATTEMPTS: usize = 3;
+
+/// `UNICODE_STRING` header that `NtQueryInformationProcess` writes for
+/// `ProcessCommandLineInformation`. The UTF-16 data sits after it in the same buffer.
+#[cfg(windows)]
+#[repr(C)]
+struct UnicodeString {
+    length: u16,
+    maximum_length: u16,
+    buffer: *const u16,
+}
+
+/// One `NtQueryInformationProcess` result, reduced to what the retry loop needs.
+#[cfg(windows)]
+#[derive(Debug, PartialEq, Eq)]
+enum CommandLineStatus {
+    /// The buffer now holds the header followed by the UTF-16 command line.
+    Ready,
+    /// The buffer was too small; `required_bytes` is the size Windows asked for.
+    TooSmall { required_bytes: usize },
+    /// Any other status, such as access denied or an exited process.
+    Failed,
+}
+
+#[cfg(windows)]
+fn command_line_status(status: i32, needed: u32) -> CommandLineStatus {
+    if status == 0 {
+        return CommandLineStatus::Ready;
+    }
+    if matches!(
+        status,
+        STATUS_INFO_LENGTH_MISMATCH | STATUS_BUFFER_TOO_SMALL | STATUS_BUFFER_OVERFLOW
+    ) {
+        return usize::try_from(needed).map_or(CommandLineStatus::Failed, |required_bytes| {
+            CommandLineStatus::TooSmall { required_bytes }
+        });
+    }
+    CommandLineStatus::Failed
+}
+
+/// Reads a command line through `query`, growing the buffer when Windows reports it is
+/// too small. `query` fills the buffer it is given; decoding happens here.
+#[cfg(windows)]
+fn read_command_line_with<F>(mut query: F) -> Option<String>
+where
+    F: FnMut(&mut [u64]) -> CommandLineStatus,
+{
+    let mut byte_len = INITIAL_COMMAND_LINE_BYTES;
+    for _ in 0..MAX_COMMAND_LINE_ATTEMPTS {
+        // u64 words keep the buffer 8-byte aligned for the header and UTF-16 data.
+        let mut buf = vec![0_u64; byte_len.div_ceil(std::mem::size_of::<u64>())];
+        match query(&mut buf) {
+            CommandLineStatus::Ready => return decode_command_line_buffer(&buf),
+            CommandLineStatus::TooSmall { required_bytes } => {
+                if required_bytes <= byte_len || required_bytes > MAX_COMMAND_LINE_BYTES {
+                    return None;
+                }
+                byte_len = required_bytes;
+            }
+            CommandLineStatus::Failed => return None,
+        }
+    }
+    None
+}
+
+/// Decodes the `UNICODE_STRING` at the start of `buf`, checking that its data lies
+/// inside `buf`. An empty or out-of-bounds string yields `None`.
+#[cfg(windows)]
+fn decode_command_line_buffer(buf: &[u64]) -> Option<String> {
+    let buf_bytes = std::mem::size_of_val(buf);
+    if buf_bytes < std::mem::size_of::<UnicodeString>() {
+        return None;
+    }
+    // SAFETY: `buf` is 8-byte aligned, at least one `UnicodeString` long, and was
+    // zeroed and then written by the query before this call.
+    let us = unsafe { &*buf.as_ptr().cast::<UnicodeString>() };
+    if us.buffer.is_null() || us.length == 0 {
+        return None;
+    }
+    let buf_start = buf.as_ptr() as usize;
+    let buf_end = buf_start.checked_add(buf_bytes)?;
+    let str_start = us.buffer as usize;
+    let str_bytes = usize::from(us.length);
+    let str_end = str_start.checked_add(str_bytes)?;
+    if str_start < buf_start
+        || str_end > buf_end
+        || !str_start.is_multiple_of(2)
+        || !str_bytes.is_multiple_of(2)
+    {
+        return None;
+    }
+    // SAFETY: `us.buffer` lies inside `buf` (checked above) and is 2-byte aligned,
+    // and `str_bytes / 2` UTF-16 units end at or before `buf_end`.
+    let units = unsafe { std::slice::from_raw_parts(us.buffer, str_bytes / 2) };
+    Some(String::from_utf16_lossy(units))
+}
+
+#[cfg(windows)]
+fn query_process_command_line(pid: u32) -> Option<String> {
+    use std::ffi::c_void;
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+
+    #[link(name = "ntdll")]
+    unsafe extern "system" {
+        fn NtQueryInformationProcess(
+            process_handle: *mut c_void,
+            process_information_class: u32,
+            process_information: *mut c_void,
+            process_information_length: u32,
+            return_length: *mut u32,
+        ) -> i32;
+    }
+
+    // SAFETY: `OpenProcess` with `PROCESS_QUERY_LIMITED_INFORMATION` returns a
+    // unique process handle that is wrapped immediately in `OwnedHandle`. A denied or
+    // exited process fails here and returns `None`, so the caller skips it.
+    let raw = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
+    // SAFETY: `raw` is a valid, unique handle owned exclusively by `handle`.
+    let handle = unsafe { OwnedHandle::from_raw_handle(raw.0) };
+
+    read_command_line_with(|buf| {
+        let Ok(alloc_bytes) = u32::try_from(std::mem::size_of_val(buf)) else {
+            return CommandLineStatus::Failed;
+        };
+        let mut needed: u32 = 0;
+        // SAFETY: `handle` is live, `buf` is writable for `alloc_bytes` bytes and
+        // 8-byte aligned, and `needed` is a valid stack pointer.
+        let status = unsafe {
+            NtQueryInformationProcess(
+                handle.as_raw_handle(),
+                PROCESS_COMMAND_LINE_INFORMATION,
+                buf.as_mut_ptr().cast::<c_void>(),
+                alloc_bytes,
+                &mut needed,
+            )
+        };
+        command_line_status(status, needed)
+    })
+}
+
+/// Formats `<pid>\t<command line>\n` for each Antigravity process that `query` can read.
+/// A process that is denied, protected or already exited yields `None` and is skipped.
+#[cfg(windows)]
+fn format_matching_process_lines<I, Q>(processes: I, mut query: Q) -> String
+where
+    I: IntoIterator<Item = (u32, String)>,
+    Q: FnMut(u32) -> Option<String>,
+{
+    let mut output = String::new();
+    for (pid, name) in processes {
+        if !is_antigravity_process_name(&name) {
+            continue;
+        }
+        if let Some(cmd_line) = query(pid) {
+            output.push_str(&format!("{pid}\t{cmd_line}\n"));
+        }
+    }
+    output
+}
+
+/// Lists every running process as `(pid, exe name)` through a ToolHelp32 snapshot.
+#[cfg(windows)]
+fn enumerate_process_names() -> Result<Vec<(u32, String)>, String> {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows::Win32::Foundation::{ERROR_NO_MORE_FILES, HANDLE};
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+        TH32CS_SNAPPROCESS,
+    };
+
+    // SAFETY: a successful call returns a unique snapshot handle owned below.
+    let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }
+        .map_err(|error| format!("Failed to snapshot processes: {error}"))?;
+    // SAFETY: `snapshot` is a valid, unique handle returned just above; `OwnedHandle`
+    // closes it when dropped.
+    let snapshot = unsafe { OwnedHandle::from_raw_handle(snapshot.0) };
+    let handle = HANDLE(snapshot.as_raw_handle());
+
+    let mut entry = PROCESSENTRY32W {
+        dwSize: u32::try_from(std::mem::size_of::<PROCESSENTRY32W>())
+            .map_err(|error| format!("Invalid process entry size: {error}"))?,
+        ..Default::default()
+    };
+
+    let mut processes = Vec::new();
+    // SAFETY: `handle` is live and `entry.dwSize` matches `PROCESSENTRY32W`.
+    match unsafe { Process32FirstW(handle, &mut entry) } {
+        Ok(()) => {}
+        Err(error) if error.code() == ERROR_NO_MORE_FILES.to_hresult() => return Ok(processes),
+        Err(error) => return Err(format!("Failed to enumerate processes: {error}")),
+    }
+
+    loop {
+        let len = entry
+            .szExeFile
+            .iter()
+            .position(|&unit| unit == 0)
+            .unwrap_or(entry.szExeFile.len());
+        let name = String::from_utf16_lossy(&entry.szExeFile[..len]);
+        processes.push((entry.th32ProcessID, name));
+        // SAFETY: `entry` is valid for the next snapshot entry.
+        match unsafe { Process32NextW(handle, &mut entry) } {
+            Ok(()) => {}
+            Err(error) if error.code() == ERROR_NO_MORE_FILES.to_hresult() => break,
+            Err(error) => return Err(format!("Failed to enumerate processes: {error}")),
+        }
+    }
+
+    Ok(processes)
+}
+
+#[cfg(windows)]
+fn native_antigravity_process_lines() -> Result<String, String> {
+    let processes = enumerate_process_names()?;
+    Ok(format_matching_process_lines(
+        processes,
+        query_process_command_line,
+    ))
+}
+
+#[cfg(all(test, windows))]
+mod native_process_tests {
+    use super::{
+        CommandLineStatus, INITIAL_COMMAND_LINE_BYTES, MAX_COMMAND_LINE_BYTES,
+        STATUS_BUFFER_OVERFLOW, STATUS_BUFFER_TOO_SMALL, UnicodeString, command_line_status,
+        decode_command_line_buffer, format_matching_process_lines, is_antigravity_process_name,
+        native_antigravity_process_lines, query_process_command_line, read_command_line_with,
+    };
+    use std::process::{Command, Stdio};
+
+    const STATUS_ACCESS_DENIED: i32 = i32::from_ne_bytes(0xC000_0022_u32.to_ne_bytes());
+
+    /// Writes `text` the way `NtQueryInformationProcess` lays it out: a `UNICODE_STRING`
+    /// header followed by UTF-16 data. The caller guarantees `buf` is large enough.
+    fn write_unicode_string(buf: &mut [u64], text: &str) {
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let header = std::mem::size_of::<UnicodeString>();
+        let data_bytes = units.len() * 2;
+        assert!(
+            header + data_bytes <= buf.len() * 8,
+            "fake buffer too small"
+        );
+        let base = buf.as_mut_ptr();
+        let length = u16::try_from(data_bytes).expect("sample fits in a UNICODE_STRING");
+        // SAFETY: the assert above keeps every write inside `buf`. `header` is a
+        // multiple of 8, so the UTF-16 data is 2-byte aligned inside the u64 storage.
+        unsafe {
+            let data = base.cast::<u8>().add(header).cast::<u16>();
+            std::ptr::copy_nonoverlapping(units.as_ptr(), data, units.len());
+            base.cast::<UnicodeString>().write(UnicodeString {
+                length,
+                maximum_length: length,
+                buffer: data.cast_const(),
+            });
+        }
+    }
+
+    /// Simulates `NtQueryInformationProcess` for `text`: reports `TooSmall` until the
+    /// buffer can hold the header and data, then writes them and reports success.
+    fn fake_nt_query(text: &str) -> impl FnMut(&mut [u64]) -> CommandLineStatus + '_ {
+        let needed = std::mem::size_of::<UnicodeString>() + text.encode_utf16().count() * 2;
+        move |buf| {
+            if buf.len() * 8 < needed {
+                return CommandLineStatus::TooSmall {
+                    required_bytes: needed,
+                };
+            }
+            write_unicode_string(buf, text);
+            CommandLineStatus::Ready
+        }
+    }
+
+    fn decode_sample(text: &str) -> Option<String> {
+        read_command_line_with(fake_nt_query(text))
+    }
+
+    #[test]
+    fn antigravity_process_name_filter_matches_expected_binaries() {
+        assert!(is_antigravity_process_name("language_server.exe"));
+        assert!(is_antigravity_process_name(
+            "LANGUAGE_SERVER_WINDOWS_X64.EXE"
+        ));
+        assert!(is_antigravity_process_name("agy.exe"));
+        assert!(is_antigravity_process_name("agy"));
+        assert!(!is_antigravity_process_name("powershell.exe"));
+        assert!(!is_antigravity_process_name("notagy.exe"));
+    }
+
+    #[test]
+    fn fixed_utf16_samples_decode_to_exact_command_lines() {
+        let samples = [
+            (
+                "C:\\Program Files\\Antigravity\\language_server_windows_x64.exe --csrf_token abc123 --extension_server_port 4242",
+                "C:\\Program Files\\Antigravity\\language_server_windows_x64.exe --csrf_token abc123 --extension_server_port 4242",
+            ),
+            (
+                "\"C:\\Users\\Zo\u{eb}\\AppData\\Local\\Programs\\agy\\agy.exe\" --csrf_token tok-\u{1F600} --https_server_port 9443",
+                "\"C:\\Users\\Zo\u{eb}\\AppData\\Local\\Programs\\agy\\agy.exe\" --csrf_token tok-\u{1F600} --https_server_port 9443",
+            ),
+            ("agy", "agy"),
+        ];
+        for (input, expected) in samples {
+            assert_eq!(
+                decode_sample(input).as_deref(),
+                Some(expected),
+                "sample {input:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn empty_command_line_decodes_to_none() {
+        assert_eq!(decode_sample(""), None);
+    }
+
+    #[test]
+    fn command_line_read_retries_after_too_small_then_succeeds() {
+        let text = format!("agy --csrf_token t {}", "a".repeat(3000));
+        let mut fake = fake_nt_query(&text);
+        let mut buffer_sizes = Vec::new();
+        let decoded = read_command_line_with(|buf| {
+            buffer_sizes.push(buf.len() * 8);
+            fake(buf)
+        });
+        assert_eq!(decoded.as_deref(), Some(text.as_str()));
+        assert_eq!(
+            buffer_sizes.len(),
+            2,
+            "one too-small read, then one success"
+        );
+        assert_eq!(buffer_sizes[0], INITIAL_COMMAND_LINE_BYTES);
+        assert!(buffer_sizes[1] >= text.encode_utf16().count() * 2 + 16);
+    }
+
+    #[test]
+    fn command_line_read_gives_up_on_implausible_size_requests() {
+        assert_eq!(
+            read_command_line_with(|_| CommandLineStatus::TooSmall {
+                required_bytes: MAX_COMMAND_LINE_BYTES + 1,
+            }),
+            None
+        );
+        assert_eq!(
+            read_command_line_with(|_| CommandLineStatus::TooSmall {
+                required_bytes: INITIAL_COMMAND_LINE_BYTES,
+            }),
+            None
+        );
+    }
+
+    #[test]
+    fn failed_query_status_is_skipped_not_fatal() {
+        assert_eq!(read_command_line_with(|_| CommandLineStatus::Failed), None);
+        assert_eq!(
+            command_line_status(STATUS_ACCESS_DENIED, 0),
+            CommandLineStatus::Failed
+        );
+        assert_eq!(
+            command_line_status(STATUS_BUFFER_TOO_SMALL, 4096),
+            CommandLineStatus::TooSmall {
+                required_bytes: 4096
+            }
+        );
+        assert_eq!(
+            command_line_status(STATUS_BUFFER_OVERFLOW, 300),
+            CommandLineStatus::TooSmall {
+                required_bytes: 300
+            }
+        );
+        assert_eq!(command_line_status(0, 0), CommandLineStatus::Ready);
+    }
+
+    #[test]
+    fn decode_rejects_data_outside_the_buffer() {
+        let mut buf = vec![0_u64; 4];
+        write_unicode_string(&mut buf, "agy");
+        // Point the header far outside the buffer; decoding must refuse it.
+        let header = buf.as_mut_ptr().cast::<UnicodeString>();
+        // SAFETY: `header` points at the first 16 bytes of `buf`, which hold the header just written.
+        unsafe { (*header).buffer = 0x1000 as *const u16 };
+        assert_eq!(decode_command_line_buffer(&buf), None);
+    }
+
+    #[test]
+    fn denied_or_exited_matching_processes_are_skipped_not_fatal() {
+        let processes = vec![
+            (10, "explorer.exe".to_string()),
+            (20, "language_server_windows_x64.exe".to_string()),
+            (30, "agy.exe".to_string()),
+            (40, "agy.exe".to_string()),
+        ];
+        let output = format_matching_process_lines(processes, |pid| match pid {
+            10 => panic!("non-matching process must not be queried"),
+            20 => Some(
+                "language_server_windows_x64.exe --csrf_token t --extension_server_port 4242"
+                    .to_string(),
+            ),
+            30 => None,
+            40 => Some("agy chat".to_string()),
+            other => panic!("unexpected pid {other}"),
+        });
+        assert_eq!(
+            output,
+            "20\tlanguage_server_windows_x64.exe --csrf_token t --extension_server_port 4242\n40\tagy chat\n"
+        );
+    }
+
+    #[test]
+    fn real_query_on_pid_zero_is_denied_and_skipped() {
+        assert_eq!(query_process_command_line(0), None);
+    }
+
+    #[test]
+    fn native_query_reads_current_process_command_line() {
+        let cmdline =
+            query_process_command_line(std::process::id()).expect("current process command line");
+        assert!(!cmdline.trim().is_empty());
+    }
+
+    #[test]
+    fn native_query_reads_spawned_child_command_line() {
+        let mut child = Command::new("ping")
+            .args(["-n", "30", "127.0.0.1"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn ping child");
+        let read = query_process_command_line(child.id());
+        child.kill().expect("kill ping child");
+        child.wait().expect("reap ping child");
+        // Rust quotes argv[0] on Windows, so the OS-recorded line keeps the quotes.
+        assert_eq!(read.as_deref(), Some("\"ping\" -n 30 127.0.0.1"));
+    }
+
+    #[test]
+    fn native_process_enumeration_succeeds_on_this_machine() {
+        assert!(native_antigravity_process_lines().is_ok());
     }
 }
 
