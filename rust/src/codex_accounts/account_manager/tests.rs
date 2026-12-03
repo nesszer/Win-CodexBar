@@ -129,7 +129,7 @@ mod tests {
             auth_before
         );
 
-        let remaining = saved_accounts(&[sibling.clone()]);
+        let remaining = saved_accounts(std::slice::from_ref(&sibling));
         manager
             .remove_managed_files_if_owned(&sibling, &remaining)
             .unwrap();
