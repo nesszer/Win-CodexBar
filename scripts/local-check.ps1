@@ -58,7 +58,10 @@ function Assert-NoOrphanGeneratedBindings {
     param([Parameter(Mandatory = $true)][string]$GeneratedDir)
     Write-Host "==> Generated bridge types have no orphans" -ForegroundColor Cyan
     # The scratch export lives in the Cargo target dir, which is disposable build output.
-    $targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $RepoRoot "target" }
+    $targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { "target" }
+    # Absolute, because cargo runs the export tests from the crate folder and
+    # would resolve a relative TS_RS_EXPORT_DIR (CI sets CARGO_TARGET_DIR=target) there.
+    if (-not [IO.Path]::IsPathRooted($targetDir)) { $targetDir = Join-Path $RepoRoot $targetDir }
     $scratch = Join-Path $targetDir ("bindings-orphan-check\" + [guid]::NewGuid().ToString("N"))
     # export_to paths are relative to the base: <base>\..\..\src\types\generated
     $base = Join-Path $scratch "a\b"
