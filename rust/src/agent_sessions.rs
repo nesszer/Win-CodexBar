@@ -462,7 +462,14 @@ impl LocalAgentSessionScanner {
             .filter(|entry| entry.pid > 0)
             .map(|entry| {
                 let started_at = crate::host::processes::start_time(entry.pid);
-                let image = crate::host::processes::image_path(entry.pid);
+                // `record` uses the image path only as a fallback for a blank name,
+                // so skip that query for the usual named entry.
+                let image = entry
+                    .name
+                    .trim()
+                    .is_empty()
+                    .then(|| crate::host::processes::image_path(entry.pid))
+                    .flatten();
                 WindowsProcessOutputParser::record(
                     entry.pid,
                     entry.ppid,
