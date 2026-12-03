@@ -95,11 +95,18 @@ pub(super) async fn fetch_usage_limits() -> Result<KiroUsageLimits, ProviderErro
     parse_usage_limits(&bytes)
 }
 
+impl KiroUsageLimits {
+    /// A positive plan allowance whose usage is not mixed with bonus spend.
+    pub(super) fn has_plan_metrics(&self) -> bool {
+        !self.has_unseparated_bonus && self.plan_limit > 0.0
+    }
+}
+
 pub(super) fn apply_usage_limits(
     mut usage: UsageSnapshot,
     limits: &KiroUsageLimits,
 ) -> UsageSnapshot {
-    if !limits.has_unseparated_bonus && limits.plan_limit > 0.0 {
+    if limits.has_plan_metrics() {
         usage.primary.used_percent =
             (limits.plan_used / limits.plan_limit * 100.0).clamp(0.0, 100.0);
         usage.primary.resets_at = Some(limits.resets_at);

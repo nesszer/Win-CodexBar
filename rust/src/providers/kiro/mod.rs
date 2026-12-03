@@ -1,7 +1,8 @@
 //! Kiro provider implementation
 //!
-//! Fetches usage data from Kiro (Amazon's AI coding assistant)
-//! Uses kiro-cli for authentication and usage fetching
+//! Fetches usage data from Kiro (Amazon's AI coding assistant).
+//! Prefers the read-only `GetUsageLimits` service with the token `kiro-cli`
+//! stores, and falls back to the CLI's `/usage` report on the V2 harness.
 
 mod cli_path;
 #[cfg(test)]
@@ -26,6 +27,141 @@ use crate::core::{
 /// plan-credit window carries the calendar month ending at its reset.
 pub(crate) const PACE_CAPABILITY: crate::core::ProviderPaceCapability =
     crate::core::ProviderPaceCapability::CALENDAR_MONTH_RESET_WINDOW;
+
+/// `kiro-cli chat` arguments for the usage report, before harness selection.
+const USAGE_ARGS: [&str; 3] = ["chat", "--no-interactive", "/usage"];
+/// Selects the V2 harness for one invocation. Kiro CLI 3's V3 engine sends a
+/// non-interactive `/usage` to the model as a prompt instead of running it.
+const V2_HARNESS_FLAG: &str = "--v2";
+/// An older CLI rejecting `--v2` (clap-style errors), upstream `KiroStatusProbe.runChatCommand`.
+const REJECTED_V2_FLAG: &str = r#"(?m)^error: (?:unexpected argument|unrecognized option|unknown option) ['"]?--v2(?:['"\s]|$)"#;
+
+/// One finished `kiro-cli` run, reduced to what the provider inspects.
+struct CliRun {
+    success: bool,
+    stdout: String,
+    stderr: String,
+}
+
+impl CliRun {
+    fn from_output(output: Output) -> Self {
+        Self {
+            success: output.status.success(),
+            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        }
+    }
+
+    /// The report text: stdout, or stderr when stdout is blank.
+    fn report(&self) -> &str {
+        if self.stdout.trim().is_empty() {
+            &self.stderr
+        } else {
+            &self.stdout
+        }
+    }
+
+    /// True when the CLI failed because it does not know `--v2`. Both streams
+    /// are checked, since the error can arrive on either.
+    fn rejected_v2_flag(&self) -> bool {
+        if self.success {
+            return false;
+        }
+        let text = KiroProvider::strip_ansi(&format!("{}\n{}", self.stdout, self.stderr));
+        Regex::new(REJECTED_V2_FLAG).is_ok_and(|re| re.is_match(&text))
+    }
+}
+
+/// Runs the usage report on the V2 harness. A CLI that rejects `--v2` predates
+/// harness selection and already produces the report, so it is retried once
+/// without the flag. Any other failure is returned as is: retrying a V3 CLI
+/// without `--v2` would send `/usage` to the model again.
+async fn run_usage_command<R, F>(mut run: R) -> Result<CliRun, ProviderError>
+where
+    R: FnMut(Vec<&'static str>) -> F,
+    F: Future<Output = Result<CliRun, ProviderError>>,
+{
+    let mut args = USAGE_ARGS.to_vec();
+    args.push(V2_HARNESS_FLAG);
+    let result = run(args).await?;
+    if !result.rejected_v2_flag() {
+        return Ok(result);
+    }
+    tracing::debug!("kiro-cli rejected --v2; retrying /usage without harness selection");
+    run(USAGE_ARGS.to_vec()).await
+}
+
+/// Orders the Kiro sources like upstream `KiroStatusProbe.fetch()` (0.83.0):
+/// 1. `GetUsageLimits` first; usable plan limits return without any chat.
+/// 2. Otherwise the CLI report, enriched with the limits when they exist.
+/// 3. A failed CLI report retries the API once (the CLI may have refreshed its
+///    token) and keeps the CLI error unless that retry has usable plan limits.
+///
+/// `fetch_limits` is best effort and yields `None` on any failure. Sign-in,
+/// missing-CLI and transport failures from the CLI path are returned unchanged.
+async fn resolve_usage<L, LF, C, CF>(
+    mut fetch_limits: L,
+    run_cli: C,
+) -> Result<UsageSnapshot, ProviderError>
+where
+    L: FnMut() -> LF,
+    LF: Future<Output = Option<usage_limits::KiroUsageLimits>>,
+    C: FnOnce() -> CF,
+    CF: Future<Output = Result<UsageSnapshot, ProviderError>>,
+{
+    let mut limits = fetch_limits().await;
+    if let Some(usage) = limits.as_ref().and_then(api_only_usage) {
+        return Ok(usage);
+    }
+
+    match run_cli().await {
+        Ok(usage) => {
+            if limits.is_none() {
+                limits = fetch_limits().await;
+            }
+            Ok(match &limits {
+                Some(limits) => usage_limits::apply_usage_limits(usage, limits),
+                None => usage,
+            })
+        }
+        Err(error)
+            if matches!(
+                error,
+                ProviderError::AuthRequired | ProviderError::NotInstalled(_)
+            ) || error.is_transport_failure() =>
+        {
+            Err(error)
+        }
+        Err(error) => {
+            if limits.is_none() {
+                limits = fetch_limits().await;
+            }
+            limits.as_ref().and_then(api_only_usage).ok_or(error)
+        }
+    }
+}
+
+/// A snapshot from `GetUsageLimits` alone, when it carries usable plan limits.
+/// The API has no plan label, so the login method is the generic `Kiro`.
+fn api_only_usage(limits: &usage_limits::KiroUsageLimits) -> Option<UsageSnapshot> {
+    if !limits.has_plan_metrics() {
+        return None;
+    }
+    let usage = UsageSnapshot::new(RateWindow::informational("Usage unavailable"))
+        .with_login_method("Kiro");
+    Some(usage_limits::apply_usage_limits(usage, limits))
+}
+
+/// Best-effort `GetUsageLimits` read; every failure falls back to the CLI.
+async fn fetch_limits_best_effort() -> Option<usage_limits::KiroUsageLimits> {
+    match usage_limits::fetch_usage_limits().await {
+        Ok(limits) => Some(limits),
+        Err(error) => {
+            tracing::debug!("Kiro GetUsageLimits unavailable: {error}");
+            None
+        }
+    }
+}
 
 /// Kiro provider (AWS AI assistant)
 #[derive(Default)]
@@ -112,20 +248,14 @@ impl KiroProvider {
         // Windows intentionally uses pipe-first (stdout/stderr Stdio::piped) rather than a dual
         // ConPTY path: kiro-cli `/usage` under --no-interactive emits parseable text on pipes, and
         // a second ConPTY probe would add flaky process-lifetime cost without better quota data.
-        let output = Self::run_kiro(
-            &cli_path,
-            &["chat", "--no-interactive", "/usage"],
-            &[("TERM", "xterm-256color")],
-        )
+        let cli_path = cli_path.as_path();
+        let run = run_usage_command(move |args| async move {
+            Self::run_kiro(cli_path, &args, &[("TERM", "xterm-256color")])
+                .await
+                .map(CliRun::from_output)
+        })
         .await?;
-
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let combined = if stdout.trim().is_empty() {
-            stderr.as_ref()
-        } else {
-            stdout.as_ref()
-        };
+        let combined = run.report();
 
         // Check for login errors
         let lowered = combined.to_lowercase();
@@ -450,15 +580,10 @@ impl Provider for KiroProvider {
         match ctx.source_mode {
             SourceMode::Auto | SourceMode::Cli | SourceMode::Web => {
                 // Web has no independent Kiro transport; it intentionally shares
-                // the same CLI baseline and optional GetUsageLimits enrichment.
-                let usage = self.fetch_via_cli().await?;
-                let usage = match usage_limits::fetch_usage_limits().await {
-                    Ok(limits) => usage_limits::apply_usage_limits(usage, &limits),
-                    Err(error) => {
-                        tracing::debug!("Kiro GetUsageLimits enrichment unavailable: {error}");
-                        usage
-                    }
-                };
+                // the API-first read with the CLI report fallback. The source label
+                // stays "cli" like upstream: the CLI owns the token in both paths.
+                let usage =
+                    resolve_usage(fetch_limits_best_effort, || self.fetch_via_cli()).await?;
                 Ok(ProviderFetchResult::new(usage, "cli"))
             }
             SourceMode::OAuth => Err(ProviderError::UnsupportedSource(SourceMode::OAuth)),
