@@ -41,6 +41,21 @@ fn upstream_chunks(path: &str) -> Option<String> {
     Some(body)
 }
 
+/// Upstream's immutable-chunk case: `upstream_chunks` with every
+/// `static/chunks/` path and reference moved under `static/immutable/chunks/`.
+fn immutable_chunks(path: &str) -> Option<String> {
+    const LEGACY: &str = "static/chunks/";
+    const IMMUTABLE: &str = "static/immutable/chunks/";
+    let path = if path == "/" {
+        path.to_owned()
+    } else {
+        path.strip_prefix("/_next/")?
+            .strip_prefix(IMMUTABLE)
+            .map(|file| format!("/_next/{LEGACY}{file}"))?
+    };
+    upstream_chunks(&path).map(|body| body.replace(LEGACY, IMMUTABLE))
+}
+
 fn at(seconds: i64) -> Option<DateTime<Utc>> {
     DateTime::from_timestamp(seconds, 0)
 }
@@ -243,6 +258,37 @@ fn chunk_paths_are_prefixed_and_deduplicated_in_page_order() {
             "/_next/static/chunks/b~1.js".to_owned(),
             "/_next/static/chunks/a.js".to_owned()
         ]
+    );
+}
+
+#[test]
+fn chunk_paths_keep_legacy_and_immutable_paths_in_page_order() {
+    let page = concat!(
+        r#"<script src="/_next/static/immutable/chunks/b~1.js"></script>"#,
+        r#"<script src="/_next/static/chunks/a.js"></script>"#,
+        r#"<script src="/_next/static/immutable/chunks/b~1.js"></script>"#
+    );
+    assert_eq!(
+        chunk_paths(page),
+        vec![
+            "/_next/static/immutable/chunks/b~1.js".to_owned(),
+            "/_next/static/chunks/a.js".to_owned()
+        ]
+    );
+}
+
+#[test]
+fn the_settings_loader_lists_immutable_module_files() {
+    let text = format!(
+        "\n{}\n{}",
+        immutable_chunks("/_next/static/immutable/chunks/app.js").expect("app chunk"),
+        immutable_chunks("/_next/static/immutable/chunks/loader.js").expect("loader chunk")
+    );
+    assert_eq!(
+        settings_chunk_paths(&text),
+        Some(vec![
+            "/_next/static/immutable/chunks/settings.js".to_owned()
+        ])
     );
 }
 
@@ -533,6 +579,23 @@ async fn missing_or_stale_actions_are_rediscovered_and_saved() {
         }
         let posts = lines.iter().filter(|line| line.starts_with("POST")).count();
         assert_eq!(posts, if stored.is_some() { 2 } else { 1 });
+    }
+}
+
+#[tokio::test]
+async fn immutable_chunk_paths_discover_the_subscription_action() {
+    for stored in [None, Some(STALE_ID)] {
+        let run = fetch(Options {
+            chunks: immutable_chunks,
+            ..Options::new(stored, FREE)
+        })
+        .await;
+        let result = run.result.as_ref().expect("free plan");
+        assert_eq!(result.usage.primary.used_percent, 28.0);
+        let lines = run.lines();
+        assert!(lines.contains(&"GET /_next/static/immutable/chunks/settings.js".to_owned()));
+        assert!(!lines.contains(&"GET /_next/static/immutable/chunks/other.js".to_owned()));
+        assert_eq!(run.stored.as_deref(), Some(ACTION_ID));
     }
 }
 
