@@ -23,6 +23,10 @@ The hosted PR check delegates to scripts/local-check.ps1 -Slice ci:
 ~~~powershell
 powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File scripts\circleci-pr.tests.ps1
 cargo fmt --all --check
+# Git Bash from Git's own install; a bare `bash` may be missing or start WSL.
+$gitBash = Join-Path (Split-Path (Split-Path (Split-Path (git --exec-path).Trim()))) 'bin\bash.exe'
+if (-not (Test-Path -LiteralPath $gitBash -PathType Leaf)) { throw "Git Bash not found at $gitBash" }
+& $gitBash scripts/gh-safe.tests.sh
 node --test .github/scripts/interaction-guard.test.mjs
 pnpm --dir apps/desktop-tauri install --frozen-lockfile
 pnpm --dir apps/desktop-tauri run notices:check

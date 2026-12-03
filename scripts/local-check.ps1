@@ -32,6 +32,22 @@ function Invoke-Step {
     }
 }
 
+# Git Bash, found from Git's own install. A bare `bash` can be missing from PATH
+# or resolve to the WSL launcher in System32 on Windows.
+function Resolve-GitBash {
+    $execPath = (& git --exec-path).Trim()
+    if ($LASTEXITCODE -ne 0 -or -not $execPath) {
+        throw "git --exec-path failed; Git for Windows is required for the shell tests"
+    }
+    # <git root>\mingw64\libexec\git-core -> <git root>\bin\bash.exe
+    $gitRoot = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $execPath))
+    $bash = Join-Path $gitRoot "bin\bash.exe"
+    if (-not (Test-Path -LiteralPath $bash -PathType Leaf)) {
+        throw "Git Bash not found at $bash"
+    }
+    return $bash
+}
+
 # `cargo test --workspace` re-exports the ts-rs bridge types; any change or new
 # file under the generated dir means the committed TS has drifted from Rust.
 function Assert-GeneratedBindingsClean {
@@ -103,7 +119,7 @@ function Invoke-WorktreeStorageAudit {
 }
 
 # Hosted pr-check slice (-Slice ci): CircleCI and .github/workflows/pr-check.yml
-# both run exactly this. The fast checks (fmt, guard script tests, frontend
+# both run exactly this. The fast checks (fmt, write-safety and guard script tests, frontend
 # lint/type check/tests) run first so a mistake there fails in about a minute;
 # the workspace-wide Rust clippy and tests, which compile everything, run last.
 if ($Slice -eq 'ci') {
@@ -111,6 +127,7 @@ if ($Slice -eq 'ci') {
     try {
         Invoke-Step "CircleCI helper tests" "powershell.exe" @("-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", "scripts\circleci-pr.tests.ps1")
         Invoke-Step "Rust format check" "cargo" @("fmt", "--all", "--check")
+        Invoke-Step "GitHub write-safety tests" (Resolve-GitBash) @("scripts/gh-safe.tests.sh")
         Invoke-Step "Interaction guard script tests" "node" @("--test", ".github/scripts/interaction-guard.test.mjs")
         Invoke-Step "Frontend install" "pnpm" @("--dir", "apps\desktop-tauri", "install", "--frozen-lockfile")
         Invoke-Step "Third-party notices freshness" "pnpm" @("--dir", "apps\desktop-tauri", "run", "notices:check")
@@ -140,7 +157,7 @@ Push-Location $RepoRoot
 try {
     . (Join-Path $PSScriptRoot "worktree-env.ps1") -RepoRoot $RepoRoot
     Invoke-WorktreeStorageAudit
-    Invoke-Step "GitHub write-safety tests" "bash" @("scripts/gh-safe.tests.sh")
+    Invoke-Step "GitHub write-safety tests" (Resolve-GitBash) @("scripts/gh-safe.tests.sh")
     if ($All -or $Format) {
         Invoke-Step "Rust format" "cargo" @("fmt", "--all", "--check")
     }

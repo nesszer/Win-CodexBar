@@ -27,7 +27,8 @@ Move the hosted PR and push check to CircleCI, as a new `pr-check` job in
   itself is `scripts/local-check.ps1 -Slice ci`. This opt-in slice runs the
   same steps as `.github/workflows/pr-check.yml`, fast checks first, in this
   order: the CircleCI helper tests (`scripts/circleci-pr.tests.ps1`),
-  `cargo fmt --all --check`, the interaction-guard script tests,
+  `cargo fmt --all --check`, the gh-safe write-safety tests
+  (`scripts/gh-safe.tests.sh`, added later), the interaction-guard script tests,
   `pnpm install --frozen-lockfile`, `pnpm run notices:check`,
   `pnpm run lint`, `pnpm run check:anti-slop`, `pnpm run test:anti-slop`,
   `pnpm run build`, `pnpm test`,
