@@ -1,7 +1,8 @@
 use super::*;
 use crate::core::codex_included_pricing::mark_included_records;
 use crate::core::{
-    CodexForkAccountingState, CodexParseMode, CodexSessionLineage, CodexSessionMetadata,
+    CodexForkAccountingState, CodexParseMode, CodexRequestLedgerState, CodexSessionLineage,
+    CodexSessionMetadata,
 };
 
 mod cache_days;
@@ -581,6 +582,7 @@ impl CostScanner {
                     codex_lineage,
                     codex_fork_timestamp: codex_fork_timestamp.clone(),
                     codex_unresolved_fork_parent: true,
+                    codex_request_ledger: None,
                 },
             );
             stats.files_parsed = stats.files_parsed.saturating_add(1);
@@ -668,6 +670,9 @@ impl CostScanner {
                         initial_totals: entry.last_totals.clone(),
                         previous_token_timestamp: entry.codex_last_token_timestamp.clone(),
                         token_timestamps_monotonic: entry.codex_token_timestamps_monotonic,
+                        request_ledger: Some(
+                            entry.codex_request_ledger.clone().unwrap_or_default(),
+                        ),
                     },
                     cancel,
                     resumable_target_size,
@@ -724,6 +729,7 @@ impl CostScanner {
                         codex_lineage,
                         codex_fork_timestamp: codex_fork_timestamp.clone(),
                         codex_unresolved_fork_parent: false,
+                        codex_request_ledger: persisted_request_ledger(parse_result.request_ledger),
                     },
                 );
                 stats.files_resumed = stats.files_resumed.saturating_add(1);
@@ -759,6 +765,7 @@ impl CostScanner {
                     initial_totals: None,
                     previous_token_timestamp: None,
                     token_timestamps_monotonic: None,
+                    request_ledger: Some(CodexRequestLedgerState::default()),
                 },
                 None,
             ),
@@ -879,6 +886,7 @@ impl CostScanner {
                 codex_lineage,
                 codex_fork_timestamp,
                 codex_unresolved_fork_parent: false,
+                codex_request_ledger: persisted_request_ledger(parse_result.request_ledger),
             },
         );
         if resumed {
@@ -888,6 +896,13 @@ impl CostScanner {
         }
         outcome
     }
+}
+
+/// Typed-request state worth keeping with a cache entry.
+fn persisted_request_ledger(
+    state: Option<CodexRequestLedgerState>,
+) -> Option<CodexRequestLedgerState> {
+    state.filter(|state| *state != CodexRequestLedgerState::default())
 }
 
 /// Count one file's billed (cost, has_tokens) as a session when it has tokens.

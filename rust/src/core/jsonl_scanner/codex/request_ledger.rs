@@ -1,0 +1,376 @@
+//! Owned Codex `token_usage_record` accounting (upstream #4195).
+//!
+//! A resumed rollout can restart the legacy cumulative `token_count`
+//! counter below its high watermark, which the legacy path counts as zero.
+//! Typed request records carry a response identity instead, so an owned
+//! response counts once at its own timestamp. A legacy observation that
+//! mirrors a typed response is the same request: whichever arrives second is
+//! reconciled with the first, so the pair counts once. Legacy observations
+//! still advance the cumulative counters, keeping legacy-only requests and
+//! their replay protection unchanged.
+
+use super::CodexTotals;
+use super::helpers::{
+    codex_turn_id, model_evidence, nonempty_json_string, parse_codex_timestamp, session_meta_field,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Request-ledger state of one rollout, persisted with its cache entry so an
+/// append pass reconciles twins split across the cached boundary. Keys and
+/// response ids are stored as stable SHA-256 prefixes.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CodexRequestLedgerState {
+    /// Thread identity from the first `session_meta` row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    thread_id: Option<String>,
+    /// Execution-session identity, when `session_meta` names one apart from the thread.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    execution_session_id: Option<String>,
+    /// Turn opened by the latest `task_started` or `turn_context` row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    turn_id: Option<String>,
+    /// Owned responses already seen; a repeated identity is a replay.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    response_ids: BTreeSet<u64>,
+    /// Observation keys an owned response accounts for.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    mirrored: BTreeSet<u64>,
+    /// Counted legacy rows with no typed twin yet: snapshot key to the
+    /// source end offset of the row.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    legacy_rows: BTreeMap<u64, i64>,
+    /// The previous token observation, for adjacent twin matching.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pending: Option<PendingTwin>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum PendingTwin {
+    /// A typed response with no legacy twin yet.
+    Typed { adjacent: Vec<u64> },
+    /// A counted legacy row with no typed twin yet.
+    Legacy {
+        snapshot: u64,
+        adjacent: Vec<u64>,
+        offset: i64,
+    },
+}
+
+/// A legacy `token_count` observation's mirror keys.
+pub(super) struct LegacyObservation {
+    snapshot: u64,
+    adjacent: Vec<u64>,
+}
+
+/// What a typed record contributes once ownership and replay are settled.
+pub(super) enum TypedOutcome {
+    /// Not owned, malformed, or a replay without a twin: nothing changes.
+    Ignore,
+    /// Count the request, after retracting the twin's row at `retract` from
+    /// this pass when there is one.
+    Count {
+        request: TypedRequest,
+        retract: Option<i64>,
+    },
+    /// The twin was already counted; retract only this pass's twin row.
+    RetractOnly(i64),
+}
+
+/// A validated `token_usage_record`.
+pub(super) struct TypedRequest {
+    pub(super) timestamp: String,
+    pub(super) turn_id: Option<String>,
+    pub(super) model: Option<String>,
+    pub(super) usage: CodexTotals,
+}
+
+/// Whether `line` might be a row the ledger handles. A cheap prefilter; the
+/// caller confirms the row type after decoding.
+pub(super) fn is_ledger_candidate(state: &CodexRequestLedgerState, line: &str) -> bool {
+    line.contains("\"token_usage_record\"")
+        || (state.thread_id.is_none() && line.contains("\"session_meta\""))
+}
+
+impl CodexRequestLedgerState {
+    /// Learn the owning identities from the first `session_meta` row.
+    pub(super) fn observe_session_meta(&mut self, obj: &Value) {
+        if self.thread_id.is_some() {
+            return;
+        }
+        let payload = obj.get("payload").filter(|value| value.is_object());
+        self.thread_id = session_meta_field(obj, payload, &["id", "session_id", "sessionId"]);
+        self.execution_session_id = payload
+            .and_then(|payload| nonempty_json_string(payload.get("session_id")))
+            .filter(|session| Some(session) != self.thread_id.as_ref());
+        self.pending = None;
+    }
+
+    pub(super) fn observe_turn(&mut self, turn_id: Option<&str>, opens_context: bool) {
+        if let Some(turn_id) = turn_id.and_then(model_evidence) {
+            self.turn_id = Some(turn_id.to_string());
+        }
+        if opens_context {
+            self.pending = None;
+        }
+    }
+
+    pub(super) fn turn_id(&self) -> Option<&str> {
+        self.turn_id.as_deref()
+    }
+
+    /// Start a legacy observation keyed by `usage`. An adjacent typed response
+    /// with a shared timestamp or cumulative total claims it.
+    pub(super) fn begin_legacy(
+        &mut self,
+        turn: Option<&str>,
+        usage: &CodexTotals,
+        total: Option<&CodexTotals>,
+        timestamp: &str,
+    ) -> LegacyObservation {
+        let observation = LegacyObservation {
+            snapshot: mirror_key(turn, usage, total, Some(timestamp)),
+            adjacent: adjacent_keys(turn, usage, total, timestamp),
+        };
+        if let Some(PendingTwin::Typed { adjacent }) = self.pending.take()
+            && shares_key(&adjacent, &observation.adjacent)
+        {
+            self.mirrored.insert(observation.snapshot);
+        }
+        observation
+    }
+
+    pub(super) fn end_legacy(&mut self) {
+        self.pending = None;
+    }
+
+    pub(super) fn is_mirrored(&self, observation: &LegacyObservation) -> bool {
+        self.mirrored.contains(&observation.snapshot)
+    }
+
+    /// Remember a counted legacy row so a later typed twin replaces it.
+    pub(super) fn note_legacy_row(&mut self, observation: LegacyObservation, offset: i64) {
+        // Exact keys only matter once the rollout writes typed records;
+        // legacy-only histories would otherwise grow the cache entry.
+        if !self.response_ids.is_empty() {
+            self.legacy_rows.insert(observation.snapshot, offset);
+        }
+        self.pending = Some(PendingTwin::Legacy {
+            snapshot: observation.snapshot,
+            adjacent: observation.adjacent,
+            offset,
+        });
+    }
+
+    /// Settle one `token_usage_record` row.
+    pub(super) fn observe_typed(
+        &mut self,
+        obj: &Value,
+        current_turn: Option<&str>,
+    ) -> TypedOutcome {
+        let Some(record) = TypedRecord::parse(obj) else {
+            return TypedOutcome::Ignore;
+        };
+        let owned = self.thread_id.as_deref() == Some(record.thread_id.as_str())
+            && record.session_id.as_deref().is_none_or(|session| {
+                Some(session)
+                    == self
+                        .execution_session_id
+                        .as_deref()
+                        .or(self.thread_id.as_deref())
+            });
+        if !owned {
+            return TypedOutcome::Ignore;
+        }
+        let turn = record
+            .turn_id
+            .clone()
+            .or_else(|| current_turn.map(str::to_string))
+            .or_else(|| self.turn_id.clone());
+        let turn = turn.as_deref();
+        let timestamp = record.timestamp.as_str();
+        let usage = &record.usage;
+        let mut keys = vec![
+            mirror_key(turn, usage, Some(&record.thread_total), Some(timestamp)),
+            mirror_key(turn, usage, None, Some(timestamp)),
+        ];
+        if let Some(turn_total) = &record.turn_total {
+            keys.push(mirror_key(turn, usage, Some(turn_total), Some(timestamp)));
+        }
+        let adjacent = adjacent_keys(turn, usage, Some(&record.thread_total), timestamp);
+        let exact = keys
+            .iter()
+            .find_map(|key| self.legacy_rows.get(key).map(|offset| (*key, *offset)));
+        let twin = exact.or_else(|| match &self.pending {
+            Some(PendingTwin::Legacy {
+                snapshot,
+                adjacent: legacy,
+                offset,
+            }) if shares_key(legacy, &adjacent) => Some((*snapshot, *offset)),
+            _ => None,
+        });
+        self.pending = twin.is_none().then_some(PendingTwin::Typed { adjacent });
+        self.mirrored.extend(keys);
+        let replay = !self
+            .response_ids
+            .insert(digest(&[&record.thread_id, &record.response_id]));
+        if let Some((snapshot, offset)) = twin {
+            self.mirrored.insert(snapshot);
+            self.legacy_rows.retain(|_, row| *row != offset);
+            if replay {
+                return TypedOutcome::RetractOnly(offset);
+            }
+            return TypedOutcome::Count {
+                request: record.into_request(),
+                retract: Some(offset),
+            };
+        }
+        if replay {
+            return TypedOutcome::Ignore;
+        }
+        TypedOutcome::Count {
+            request: record.into_request(),
+            retract: None,
+        }
+    }
+}
+
+struct TypedRecord {
+    timestamp: String,
+    thread_id: String,
+    session_id: Option<String>,
+    response_id: String,
+    turn_id: Option<String>,
+    model: Option<String>,
+    usage: CodexTotals,
+    thread_total: CodexTotals,
+    turn_total: Option<CodexTotals>,
+}
+
+impl TypedRecord {
+    /// Validate a record the way upstream does; anything malformed is
+    /// ignored so legacy accounting stays in charge.
+    fn parse(obj: &Value) -> Option<Self> {
+        let payload = obj.get("payload")?;
+        let thread_id = nonempty_json_string(payload.get("thread_id"))?;
+        let response_id = nonempty_json_string(payload.get("response_id"))?;
+        let timestamp = obj.get("timestamp")?.as_str()?.to_string();
+        parse_codex_timestamp(&timestamp)?;
+        let usage = request_usage(payload.get("usage")?)?;
+        let thread_total = request_usage(payload.get("thread_token_usage")?)?;
+        if !at_least(&thread_total, &usage) {
+            return None;
+        }
+        let session_id = nonempty_json_string(payload.get("session_id"));
+        if payload.get("session_id").is_some() && session_id.is_none() {
+            return None;
+        }
+        let turn_total = payload
+            .get("turn_token_usage")
+            .and_then(request_usage)
+            .filter(|total| at_least(total, &usage));
+        Some(Self {
+            timestamp,
+            thread_id,
+            session_id,
+            response_id,
+            turn_id: codex_turn_id(payload).map(str::to_string),
+            model: nonempty_json_string(payload.get("model")),
+            usage,
+            thread_total,
+            turn_total,
+        })
+    }
+
+    fn into_request(self) -> TypedRequest {
+        TypedRequest {
+            timestamp: self.timestamp,
+            turn_id: self.turn_id,
+            model: self.model,
+            usage: self.usage,
+        }
+    }
+}
+
+/// Request usage: non-negative integers, cached within input and reasoning
+/// within output. A present but malformed field rejects the record.
+fn request_usage(usage: &Value) -> Option<CodexTotals> {
+    let field = |key: &str| -> Option<Option<i64>> {
+        match usage.get(key) {
+            None => Some(None),
+            Some(value) => value.as_i64().filter(|count| *count >= 0).map(Some),
+        }
+    };
+    let input = field("input_tokens")??;
+    let output = field("output_tokens")??;
+    let cached = field("cached_input_tokens")?.unwrap_or(0);
+    let reasoning = field("reasoning_output_tokens")?.unwrap_or(0);
+    if cached > input || reasoning > output || input.checked_add(output).is_none() {
+        return None;
+    }
+    Some(CodexTotals {
+        input,
+        cached,
+        output,
+        reasoning: Some(reasoning),
+    })
+}
+
+fn at_least(total: &CodexTotals, usage: &CodexTotals) -> bool {
+    total.input >= usage.input && total.cached >= usage.cached && total.output >= usage.output
+}
+
+/// Keys that pair neighbouring observations: the same request size with the
+/// same timestamp, or with the same cumulative total. Request size alone
+/// never pairs two observations.
+fn adjacent_keys(
+    turn: Option<&str>,
+    usage: &CodexTotals,
+    total: Option<&CodexTotals>,
+    timestamp: &str,
+) -> Vec<u64> {
+    let mut keys = vec![mirror_key(turn, usage, None, Some(timestamp))];
+    if let Some(total) = total {
+        keys.push(mirror_key(turn, usage, Some(total), None));
+    }
+    keys
+}
+
+fn shares_key(left: &[u64], right: &[u64]) -> bool {
+    left.iter().any(|key| right.contains(key))
+}
+
+fn mirror_key(
+    turn: Option<&str>,
+    usage: &CodexTotals,
+    total: Option<&CodexTotals>,
+    timestamp: Option<&str>,
+) -> u64 {
+    let count = |value: i64| value.to_string();
+    let total_part = |pick: fn(&CodexTotals) -> i64| total.map(pick).map(count).unwrap_or_default();
+    digest(&[
+        turn.unwrap_or_default(),
+        &count(usage.input),
+        &count(usage.cached),
+        &count(usage.output),
+        &count(usage.reasoning.unwrap_or(0)),
+        &total_part(|total| total.input),
+        &total_part(|total| total.cached),
+        &total_part(|total| total.output),
+        timestamp.unwrap_or_default(),
+    ])
+}
+
+/// A stable 64-bit digest of length-framed parts.
+fn digest(parts: &[&str]) -> u64 {
+    let mut hasher = Sha256::new();
+    for part in parts {
+        hasher.update(u64::try_from(part.len()).unwrap_or(u64::MAX).to_le_bytes());
+        hasher.update(part.as_bytes());
+    }
+    let bytes = hasher.finalize();
+    u64::from_le_bytes(bytes[..8].try_into().expect("SHA-256 has 32 bytes"))
+}

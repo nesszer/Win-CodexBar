@@ -482,3 +482,29 @@ fn typed_twins_of_monotonic_counters_keep_legacy_totals() {
         );
     }
 }
+
+/// Version 8 caches counted post-reset requests as zero; loading one must
+/// discard its stored totals so the rollouts are parsed again.
+#[test]
+fn version_8_codex_cache_is_discarded_for_the_typed_request_rebuild() {
+    let undercounted = CostUsageCache {
+        codex_cache_schema_version: 8,
+        days: HashMap::from([(
+            "2026-08-29".to_string(),
+            HashMap::from([("gpt-5".to_string(), vec![1000, 200, 100])]),
+        )]),
+        files: HashMap::from([(
+            "rollout.jsonl".to_string(),
+            test_file_usage(1, HashMap::new()),
+        )]),
+        ..CostUsageCache::default()
+    };
+    let rebuilt = codex_cache_apply_load_policy(undercounted, CacheStamp::from_bytes(b"v8"));
+    assert!(rebuilt.days.is_empty());
+    assert!(rebuilt.files.is_empty());
+    assert_eq!(
+        rebuilt.codex_cache_schema_version,
+        CODEX_CACHE_SCHEMA_VERSION
+    );
+    assert!(!codex_cache_schema_is_current(8));
+}

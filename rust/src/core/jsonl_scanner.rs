@@ -369,6 +369,10 @@ pub struct CostUsageFileUsage {
     /// True when a fork cannot be billed safely until its parent is available.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub codex_unresolved_fork_parent: bool,
+    /// Typed-request state that lets an append pass reconcile request twins
+    /// across the cached boundary (upstream #4195).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codex_request_ledger: Option<CodexRequestLedgerState>,
 }
 
 /// Billing-relevant Codex session lineage.
@@ -523,6 +527,8 @@ pub struct CodexParseResult {
     /// State to continue an unfinished parent-baseline fork parse. `None` once
     /// the parse is complete and for every other parse mode.
     pub fork_resume_state: Option<CodexForkResumeState>,
+    /// Typed-request state after this parse; `None` when it was disabled.
+    pub request_ledger: Option<CodexRequestLedgerState>,
 }
 
 /// A billable Codex token-count delta.
@@ -575,6 +581,7 @@ impl CostUsageDayRange {
 /// JSONL Scanner for cost/usage logs
 pub struct JsonlScanner;
 pub(crate) mod codex;
+pub use codex::CodexRequestLedgerState;
 pub(crate) use codex::priority::CodexPriorityOverlay;
 pub use codex::priority::{
     CODEX_PRIORITY_COMPLETED_MODEL_RETENTION_LIMIT, CodexPriorityCursorAnchor,

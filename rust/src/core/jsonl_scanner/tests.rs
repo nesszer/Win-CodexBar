@@ -11,6 +11,7 @@ impl CodexParserState {
             initial_totals,
             previous_token_timestamp: None,
             token_timestamps_monotonic: None,
+            request_ledger: Some(CodexRequestLedgerState::default()),
         })
     }
 

@@ -1,4 +1,7 @@
 use super::helpers::*;
+use super::request_ledger::{
+    CodexRequestLedgerState, LegacyObservation, TypedOutcome, is_ledger_candidate,
+};
 use super::{
     CodexForkParseResume, CodexForkResumeState, CodexTotals, CodexUsageRecord, CostUsageDayRange,
 };
@@ -33,6 +36,8 @@ pub(super) struct CodexParserState {
     fork_baseline_inference: Option<ForkBaselineInference>,
     /// Parent baseline a parent-baseline fork parse started from.
     fork_parse_baseline: Option<CodexTotals>,
+    /// Owned typed-request accounting; `None` keeps fork parses legacy-only.
+    pub(super) request_ledger: Option<CodexRequestLedgerState>,
 }
 
 pub(crate) enum CodexParseMode {
@@ -46,6 +51,9 @@ pub(crate) enum CodexParseMode {
         initial_totals: Option<CodexTotals>,
         previous_token_timestamp: Option<String>,
         token_timestamps_monotonic: Option<bool>,
+        /// Typed-request state of the decoded prefix (upstream #4195);
+        /// `None` disables typed-request accounting.
+        request_ledger: Option<CodexRequestLedgerState>,
     },
     /// Parse a forked child from byte zero with a parent cumulative baseline.
     /// Kept separate from append-resume parsing so non-fork semantics remain
@@ -224,9 +232,13 @@ fn totals_delta(last: &CodexTotals, total: &CodexTotals) -> CodexTotals {
 }
 
 impl CodexParserState {
-    pub(super) fn from_mode(mode: CodexParseMode) -> Self {
+    pub(super) fn from_mode(mut mode: CodexParseMode) -> Self {
         let fork_parse_baseline = match &mode {
             CodexParseMode::ParentBaseline { baseline, .. } => Some(baseline.clone()),
+            _ => None,
+        };
+        let request_ledger = match &mut mode {
+            CodexParseMode::Standard { request_ledger, .. } => request_ledger.take(),
             _ => None,
         };
         let (
@@ -309,6 +321,7 @@ impl CodexParserState {
             fork_baseline_ambiguous: false,
             fork_baseline_inference,
             fork_parse_baseline,
+            request_ledger,
         }
     }
 
@@ -333,6 +346,7 @@ impl CodexParserState {
             initial_totals: Some(last_totals),
             previous_token_timestamp: last_token_timestamp,
             token_timestamps_monotonic,
+            request_ledger: None,
         });
         parser.totals_watermark = state.totals_watermark;
         parser.saw_interleaved_totals = state.saw_interleaved_totals;
@@ -399,6 +413,10 @@ impl CodexParserState {
                 }
                 return;
             }
+        }
+
+        if self.process_ledger_line(line, range, source_end_offset) {
+            return;
         }
 
         let event_candidate = is_candidate_codex_line(line);
@@ -507,7 +525,16 @@ impl CodexParserState {
                     })
                 })
                 .map(str::to_string);
+            if let Some(ledger) = self.request_ledger.as_mut() {
+                ledger.observe_turn(self.current_turn_id.as_deref(), false);
+            }
             return;
+        }
+        if obj.get("type").and_then(Value::as_str) == Some("turn_context")
+            && let Some(ledger) = self.request_ledger.as_mut()
+        {
+            let turn_id = obj.get("payload").and_then(codex_turn_id);
+            ledger.observe_turn(turn_id, true);
         }
 
         let is_token_count = token_count_payload(&obj).is_some();
@@ -554,14 +581,20 @@ impl CodexParserState {
         source_end_offset: i64,
     ) {
         match event {
-            CodexFastEvent::TurnContext { model } => {
+            CodexFastEvent::TurnContext { model, turn_id } => {
                 // Explicit blank model evidence clears stale turn context.
                 if let Some(raw) = model {
                     self.current_model = model_evidence(raw).map(str::to_string);
                 }
+                if let Some(ledger) = self.request_ledger.as_mut() {
+                    ledger.observe_turn(turn_id, true);
+                }
             }
             CodexFastEvent::TaskStarted { turn_id } => {
                 self.current_turn_id = turn_id.map(str::to_string);
+                if let Some(ledger) = self.request_ledger.as_mut() {
+                    ledger.observe_turn(turn_id, false);
+                }
             }
             CodexFastEvent::TokenCount { timestamp, payload } => {
                 let parsed_timestamp = parse_codex_timestamp(timestamp);
@@ -575,6 +608,7 @@ impl CodexParserState {
                 }
                 self.record_fast_token_count(
                     payload,
+                    timestamp,
                     day_key,
                     parsed_timestamp
                         .parsed
@@ -630,18 +664,33 @@ impl CodexParserState {
         };
         let Some((delta_input, delta_cached, delta_output, reasoning)) = self.token_deltas(payload)
         else {
+            self.end_legacy_observation();
             return;
+        };
+        let info = payload.get("info");
+        let observation = match self.legacy_verdict(
+            codex_turn_id(payload),
+            info.and_then(|info| info.get("last_token_usage"))
+                .map(read_token_totals),
+            info.and_then(|info| info.get("total_token_usage"))
+                .map(read_token_totals),
+            obj.get("timestamp")
+                .and_then(Value::as_str)
+                .unwrap_or_default(),
+            (delta_input, delta_cached, delta_output, reasoning),
+        ) {
+            LegacyVerdict::Mirror => return,
+            LegacyVerdict::Count(observation) => observation,
         };
         if delta_input == 0 && delta_cached == 0 && delta_output == 0 {
             return;
         }
 
-        let info = payload.get("info");
         let model = self.resolve_token_model(info, payload, obj);
         let turn_id = codex_turn_id(payload)
             .map(str::to_string)
             .or_else(|| self.current_turn_id.clone());
-        self.record_usage(
+        let counted = self.record_usage(
             range,
             day_key,
             timestamp,
@@ -653,11 +702,17 @@ impl CodexParserState {
             turn_id,
             source_end_offset,
         );
+        self.note_legacy_row(counted, observation, source_end_offset);
     }
 
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the fast path forwards the decoded event fields without re-parsing the line"
+    )]
     fn record_fast_token_count(
         &mut self,
         payload: CodexFastPayload<'_>,
+        timestamp_text: &str,
         day_key: String,
         timestamp: Option<DateTime<Utc>>,
         range: &CostUsageDayRange,
@@ -666,7 +721,24 @@ impl CodexParserState {
         let Some((delta_input, delta_cached, delta_output, reasoning)) =
             self.fast_token_deltas(&payload)
         else {
+            self.end_legacy_observation();
             return;
+        };
+        let info = payload.info.as_ref();
+        let observation = match self.legacy_verdict(
+            payload
+                .turn_id
+                .or_else(|| info.and_then(|info| info.turn_id))
+                .and_then(model_evidence),
+            info.and_then(|info| info.last_token_usage)
+                .map(codex_totals_from_fast),
+            info.and_then(|info| info.total_token_usage)
+                .map(codex_totals_from_fast),
+            timestamp_text,
+            (delta_input, delta_cached, delta_output, reasoning),
+        ) {
+            LegacyVerdict::Mirror => return,
+            LegacyVerdict::Count(observation) => observation,
         };
         if delta_input == 0 && delta_cached == 0 && delta_output == 0 {
             return;
@@ -693,7 +765,7 @@ impl CodexParserState {
             .and_then(model_evidence)
             .map(str::to_string)
             .or_else(|| self.current_turn_id.clone());
-        self.record_usage(
+        let counted = self.record_usage(
             range,
             day_key,
             timestamp,
@@ -705,6 +777,7 @@ impl CodexParserState {
             turn_id,
             source_end_offset,
         );
+        self.note_legacy_row(counted, observation, source_end_offset);
     }
 
     #[allow(
@@ -723,9 +796,9 @@ impl CodexParserState {
         reasoning: Option<i64>,
         turn_id: Option<String>,
         source_end_offset: i64,
-    ) {
+    ) -> bool {
         if !CostUsageDayRange::is_in_range(&day_key, &range.since_key, &range.until_key) {
-            return;
+            return false;
         }
         self.records.push((
             CodexUsageRecord {
@@ -740,6 +813,159 @@ impl CodexParserState {
             },
             source_end_offset,
         ));
+        true
+    }
+
+    /// Handle a `token_usage_record` row, or the `session_meta` row that names
+    /// the owning identities. Returns false for every other row.
+    fn process_ledger_line(
+        &mut self,
+        line: &str,
+        range: &CostUsageDayRange,
+        source_end_offset: i64,
+    ) -> bool {
+        if !self
+            .request_ledger
+            .as_ref()
+            .is_some_and(|ledger| is_ledger_candidate(ledger, line))
+        {
+            return false;
+        }
+        let Ok(obj) = serde_json::from_str::<Value>(line) else {
+            return false;
+        };
+        match obj.get("type").and_then(Value::as_str) {
+            Some("session_meta") => {
+                if let Some(ledger) = self.request_ledger.as_mut() {
+                    ledger.observe_session_meta(&obj);
+                }
+                true
+            }
+            Some("token_usage_record") => {
+                self.record_typed_request(&obj, range, source_end_offset);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Count an owned typed request once at its own timestamp, replacing a
+    /// legacy twin this pass already counted.
+    fn record_typed_request(
+        &mut self,
+        obj: &Value,
+        range: &CostUsageDayRange,
+        source_end_offset: i64,
+    ) {
+        let current_turn = self.current_turn_id.clone();
+        let Some(ledger) = self.request_ledger.as_mut() else {
+            return;
+        };
+        let (request, twin) = match ledger.observe_typed(obj, current_turn.as_deref()) {
+            TypedOutcome::Ignore => return,
+            TypedOutcome::RetractOnly(offset) => {
+                self.retract_record(offset);
+                return;
+            }
+            TypedOutcome::Count { request, retract } => (request, retract),
+        };
+        let Some(timestamp) = parse_codex_timestamp(&request.timestamp) else {
+            return;
+        };
+        let day_key = timestamp.day_key();
+        if !CostUsageDayRange::is_in_range(&day_key, &range.since_key, &range.until_key) {
+            return;
+        }
+        // A twin missing from this pass was counted by an earlier pass.
+        if twin.is_some_and(|offset| !self.retract_record(offset)) {
+            return;
+        }
+        let model = request
+            .model
+            .as_deref()
+            .and_then(model_evidence)
+            .or_else(|| self.current_model.as_deref().and_then(model_evidence))
+            .unwrap_or(CostUsagePricing::CODEX_UNATTRIBUTED_MODEL)
+            .to_string();
+        let usage = request.usage;
+        self.record_usage(
+            range,
+            day_key,
+            timestamp.parsed.map(|value| value.with_timezone(&Utc)),
+            &model,
+            usage.input,
+            usage.cached,
+            usage.output,
+            usage.reasoning,
+            request.turn_id.or(current_turn),
+            source_end_offset,
+        );
+    }
+
+    /// Remove the record produced by the line ending at `offset`, if this pass
+    /// produced one. Records are pushed in line order, so offsets are sorted.
+    fn retract_record(&mut self, offset: i64) -> bool {
+        match self
+            .records
+            .binary_search_by_key(&offset, |(_, source_offset)| *source_offset)
+        {
+            Ok(index) => {
+                self.records.remove(index);
+                true
+            }
+            Err(_) => false,
+        }
+    }
+
+    /// Pair a legacy observation with a typed twin. Counters have already
+    /// advanced, so a mirrored observation only skips its row.
+    fn legacy_verdict(
+        &mut self,
+        event_turn: Option<&str>,
+        last: Option<CodexTotals>,
+        total: Option<CodexTotals>,
+        timestamp: &str,
+        (input, cached, output, reasoning): (i64, i64, i64, Option<i64>),
+    ) -> LegacyVerdict {
+        let current_turn = self.current_turn_id.as_deref();
+        let Some(ledger) = self.request_ledger.as_mut() else {
+            return LegacyVerdict::Count(None);
+        };
+        let turn = event_turn
+            .or(current_turn)
+            .or(ledger.turn_id())
+            .map(str::to_string);
+        let usage = last.unwrap_or(CodexTotals {
+            input,
+            cached,
+            output,
+            reasoning,
+        });
+        let observation = ledger.begin_legacy(turn.as_deref(), &usage, total.as_ref(), timestamp);
+        if ledger.is_mirrored(&observation) {
+            LegacyVerdict::Mirror
+        } else {
+            LegacyVerdict::Count(Some(observation))
+        }
+    }
+
+    fn end_legacy_observation(&mut self) {
+        if let Some(ledger) = self.request_ledger.as_mut() {
+            ledger.end_legacy();
+        }
+    }
+
+    fn note_legacy_row(
+        &mut self,
+        counted: bool,
+        observation: Option<LegacyObservation>,
+        source_end_offset: i64,
+    ) {
+        if let (true, Some(ledger), Some(observation)) =
+            (counted, self.request_ledger.as_mut(), observation)
+        {
+            ledger.note_legacy_row(observation, source_end_offset);
+        }
     }
 
     fn resolve_token_model(&self, info: Option<&Value>, payload: &Value, obj: &Value) -> String {
@@ -985,6 +1211,14 @@ impl CodexParserState {
             None => totals.clone(),
         });
     }
+}
+
+/// How a legacy `token_count` row relates to the typed records.
+enum LegacyVerdict {
+    /// Count the row; the observation lets a later typed twin replace it.
+    Count(Option<LegacyObservation>),
+    /// A typed response already counted this request.
+    Mirror,
 }
 
 fn subtract_optional(current: Option<i64>, inherited: Option<i64>) -> Option<i64> {

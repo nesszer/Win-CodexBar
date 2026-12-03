@@ -223,6 +223,7 @@ impl CodexWorkspacesIndex {
                     initial_totals: None,
                     previous_token_timestamp: None,
                     token_timestamps_monotonic: None,
+                    request_ledger: Some(Default::default()),
                 },
                 None,
                 Some(target),
