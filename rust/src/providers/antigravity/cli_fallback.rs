@@ -186,19 +186,30 @@ async fn tcp_endpoint_reachable(host: &str, port: u16, timeout: Duration) -> boo
     else {
         return false;
     };
-    any_address_connects(addresses, deadline).await
+    any_address_connects(addresses, deadline, |address| async move {
+        tokio::net::TcpStream::connect(address).await.is_ok()
+    })
+    .await
 }
 
-async fn any_address_connects(
+/// Runs `connect` for every address at once, each bounded by `deadline`, and
+/// reports whether any of them succeeded.
+async fn any_address_connects<C, Fut>(
     addresses: impl IntoIterator<Item = std::net::SocketAddr>,
     deadline: tokio::time::Instant,
-) -> bool {
+    connect: C,
+) -> bool
+where
+    C: Fn(std::net::SocketAddr) -> Fut,
+    Fut: std::future::Future<Output = bool> + Send + 'static,
+{
     let mut attempts = tokio::task::JoinSet::new();
     for address in addresses {
+        let attempt = connect(address);
         attempts.spawn(async move {
-            tokio::time::timeout_at(deadline, tokio::net::TcpStream::connect(address))
+            tokio::time::timeout_at(deadline, attempt)
                 .await
-                .is_ok_and(|connect_result| connect_result.is_ok())
+                .unwrap_or(false)
         });
     }
     while let Some(attempt) = attempts.join_next().await {
@@ -947,16 +958,21 @@ mod tests {
 
     #[tokio::test]
     async fn a_stalled_address_does_not_hide_a_working_one() {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("bind a local listener");
-        let working = listener.local_addr().expect("listener address");
-        // A non-routable address: packets to it are dropped, so a connect stalls
-        // instead of failing fast. Listed first, as a resolver might return it.
-        let stalled: std::net::SocketAddr = "10.255.255.1:9".parse().expect("address");
+        // The first address never answers, as a dropped route would; the second
+        // connects at once. Listed in that order, as a resolver might return them.
+        let stalled: std::net::SocketAddr = "192.0.2.1:443".parse().expect("address");
+        let working: std::net::SocketAddr = "192.0.2.2:443".parse().expect("address");
         let budget = Duration::from_secs(3);
         let started = tokio::time::Instant::now();
-        let reachable = any_address_connects([stalled, working], started + budget).await;
+        let reachable =
+            any_address_connects([stalled, working], started + budget, |address| async move {
+                if address == stalled {
+                    std::future::pending::<bool>().await
+                } else {
+                    true
+                }
+            })
+            .await;
         assert!(reachable, "the working address must be found");
         assert!(
             started.elapsed() < budget,
@@ -965,14 +981,33 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn no_connecting_address_means_unreachable() {
+    async fn a_stalled_only_address_is_bounded_by_the_deadline() {
+        let stalled: std::net::SocketAddr = "192.0.2.1:443".parse().expect("address");
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(200);
+        let reachable = any_address_connects([stalled], deadline, |_| async {
+            std::future::pending::<bool>().await
+        })
+        .await;
+        assert!(!reachable);
+        assert!(tokio::time::Instant::now() < deadline + Duration::from_secs(1));
+    }
+
+    #[tokio::test]
+    async fn real_connects_find_a_local_listener_and_reject_a_closed_port() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind a local listener");
+        let open = listener.local_addr().expect("listener address");
         // Take a free local port, then close it so connects are refused.
         let closed = std::net::TcpListener::bind("127.0.0.1:0")
-            .and_then(|listener| listener.local_addr())
+            .and_then(|probe| probe.local_addr())
             .expect("free local port");
         let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
-        assert!(!any_address_connects([closed], deadline).await);
-        assert!(!any_address_connects(Vec::new(), deadline).await);
+        let connect =
+            |address| async move { tokio::net::TcpStream::connect(address).await.is_ok() };
+        assert!(any_address_connects([closed, open], deadline, connect).await);
+        assert!(!any_address_connects([closed], deadline, connect).await);
+        assert!(!any_address_connects(Vec::new(), deadline, connect).await);
     }
 
     #[test]
