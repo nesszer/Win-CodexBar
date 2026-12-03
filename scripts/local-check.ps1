@@ -57,7 +57,9 @@ function Assert-GeneratedBindingsClean {
 function Assert-NoOrphanGeneratedBindings {
     param([Parameter(Mandatory = $true)][string]$GeneratedDir)
     Write-Host "==> Generated bridge types have no orphans" -ForegroundColor Cyan
-    $scratch = Join-Path ([IO.Path]::GetTempPath()) ("codexbar-bindings-" + [guid]::NewGuid().ToString("N"))
+    # The scratch export lives in the Cargo target dir, which is disposable build output.
+    $targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $RepoRoot "target" }
+    $scratch = Join-Path $targetDir ("bindings-orphan-check\" + [guid]::NewGuid().ToString("N"))
     # export_to paths are relative to the base: <base>\..\..\src\types\generated
     $base = Join-Path $scratch "a\b"
     $exported = Join-Path $scratch "src\types\generated"
