@@ -1,5 +1,6 @@
 //! Host module for process management and command execution
 
+pub mod clipboard;
 pub mod command_runner;
 pub mod console_launch;
 pub mod session;
