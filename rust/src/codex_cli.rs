@@ -99,8 +99,7 @@ fn newest_codex_package_binary(
     let mut packages: Vec<(Vec<u64>, PathBuf)> = entries
         .into_iter()
         .filter_map(|(full_name, root)| {
-            let version = full_name
-                .strip_prefix(CODEX_PACKAGE_PREFIX)?
+            let version = strip_prefix_ignore_ascii_case(&full_name, CODEX_PACKAGE_PREFIX)?
                 .split('_')
                 .next()?;
             Some((parse_package_version(version)?, root))
@@ -111,6 +110,15 @@ fn newest_codex_package_binary(
         .iter()
         .map(|(_, root)| codex_exe_in(root))
         .find(|candidate| exists(candidate))
+}
+
+/// Package identity comparisons are case-insensitive on Windows, so match the
+/// family prefix (including its trailing `_`) without regard to ASCII case.
+#[cfg(any(windows, test))]
+fn strip_prefix_ignore_ascii_case<'a>(name: &'a str, prefix: &str) -> Option<&'a str> {
+    let head = name.get(..prefix.len())?;
+    head.eq_ignore_ascii_case(prefix)
+        .then(|| &name[prefix.len()..])
 }
 
 /// Parse a dot-separated version such as `26.10.1.0`. Each part is a number, so
@@ -141,7 +149,7 @@ fn package_roots(prefix: &str) -> Vec<(String, PathBuf)> {
     packages
         .enum_keys()
         .filter_map(Result::ok)
-        .filter(|name| name.starts_with(prefix))
+        .filter(|name| strip_prefix_ignore_ascii_case(name, prefix).is_some())
         .filter_map(|name| {
             let root: String = packages
                 .open_subkey(&name)
@@ -200,6 +208,28 @@ mod tests {
         assert_eq!(
             newest_codex_package_binary(entries, |_| true),
             Some(codex_exe_in(&root_of("OpenAI.Codex_26.10.1_x64__abc")))
+        );
+    }
+
+    #[test]
+    fn newest_codex_package_matches_the_family_name_in_any_case() {
+        let entries = vec![
+            pkg("openai.codex_26.10.1.0_x64__abcdefghjkmnp"),
+            pkg("OPENAI.CODEXHELPER_99.0.0_x64__abc"),
+        ];
+        assert_eq!(
+            newest_codex_package_binary(entries, |_| true),
+            Some(codex_exe_in(&root_of(
+                "openai.codex_26.10.1.0_x64__abcdefghjkmnp"
+            )))
+        );
+        assert_eq!(
+            strip_prefix_ignore_ascii_case("OpenAI.Cod", "OpenAI.Codex_"),
+            None
+        );
+        assert_eq!(
+            strip_prefix_ignore_ascii_case("ÖpenAI.Codex_1", "OpenAI.Codex_"),
+            None
         );
     }
 
