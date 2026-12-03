@@ -1,7 +1,7 @@
 //! Helmcode Cloud and NaN Builders dashboard quota provider.
 
 use async_trait::async_trait;
-use chrono::{DateTime, TimeZone, Utc};
+use chrono::{DateTime, NaiveDate, TimeZone, Utc};
 use reqwest::{Client, StatusCode};
 use serde_json::Value;
 use std::time::Duration;
@@ -388,6 +388,19 @@ fn model_name(value: Option<&Value>) -> Option<String> {
         .map(str::to_string)
 }
 
+/// Upstream `ctx.date.iso`: an RFC 3339 timestamp, or a plain `YYYY-MM-DD`
+/// date, which JavaScript reads as UTC midnight.
+fn parse_credit_period_date(text: &str) -> Option<DateTime<Utc>> {
+    if let Ok(date) = DateTime::parse_from_rfc3339(text) {
+        return Some(date.with_timezone(&Utc));
+    }
+    if text.len() != 10 {
+        return None;
+    }
+    let day = NaiveDate::parse_from_str(text, "%Y-%m-%d").ok()?;
+    Some(Utc.from_utc_datetime(&day.and_hms_opt(0, 0, 0)?))
+}
+
 /// `None` for a plan reported as disabled. A plan that is enabled must report
 /// finite, non-negative totals and a positive allowance.
 fn parse_credit_plan(value: &Value) -> Result<Option<CreditPlan>, ProviderError> {
@@ -405,9 +418,9 @@ fn parse_credit_plan(value: &Value) -> Result<Option<CreditPlan>, ProviderError>
         return Err(parse_failure("allowanceCredits"));
     }
     let date = |field: &str| match object.get(field) {
-        Some(Value::String(text)) => DateTime::parse_from_rfc3339(text)
-            .map(|date| Some(date.with_timezone(&Utc)))
-            .map_err(|_| parse_failure(field)),
+        Some(Value::String(text)) => parse_credit_period_date(text)
+            .map(Some)
+            .ok_or_else(|| parse_failure(field)),
         _ => Ok(None),
     };
     let models = match object.get("models") {
