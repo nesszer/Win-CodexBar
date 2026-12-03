@@ -1,6 +1,8 @@
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct ParsedUsage {
-    pub system_prompt: u64,
+    /// Field 1, the model enum ID (1298 is `gemini-3.7-flash`). Never counted as tokens, but kept
+    /// so copies of one row that differ only here still conflict (upstream #4124).
+    pub model_id: Option<u64>,
     pub new_input: u64,
     pub cache_read: u64,
     pub output: u64,
@@ -277,12 +279,12 @@ fn parse_usage(bytes: &[u8], usage: &mut ParsedUsage) -> Option<()> {
     let mut bot_identifier = AuxiliaryIdentifier::new();
     fields(bytes, |field| {
         match field.number {
-            1 => usage.system_prompt = integer(field)?,
+            1 => usage.model_id = Some(integer(field)?),
             2 => usage.new_input = integer(field)?,
             5 => usage.cache_read = integer(field)?,
             7 => bot_identifier.read(field),
-            9 => usage.output = integer(field)?,
-            10 => usage.reasoning = integer(field)?,
+            9 => usage.reasoning = integer(field)?,
+            10 => usage.output = integer(field)?,
             11 => usage.response_id = text(field)?,
             _ => {}
         }
@@ -368,7 +370,7 @@ mod tests {
         let root = field_bytes(1, &chat);
         let turn = parse_turn(&root).unwrap();
         let usage = turn.usage.unwrap();
-        assert_eq!(usage.system_prompt, 1298);
+        assert_eq!(usage.model_id, Some(1298));
         assert_eq!(usage.new_input, 20);
         assert_eq!(usage.cache_read, 30);
         // Upstream #4124: field 9 is reasoning and field 10 is visible output.
