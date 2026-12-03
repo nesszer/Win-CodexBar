@@ -152,7 +152,11 @@ export function ProviderDetailPane({
   selectedProviderId.current = providerId;
   // Keeps "Updated N ago" advancing while the pane stays open.
   const nowMs = useNow();
-  const { progress: loginProgress, clear: clearLoginProgress } = useLoginPhase(providerId);
+  const {
+    progress: loginProgress,
+    clear: clearLoginProgress,
+    markCodeCopied: markLoginCodeCopied,
+  } = useLoginPhase(providerId);
 
   const load = useCallback(async (id: string, signal?: { stale: boolean }) => {
     const isStale = () => signal?.stale === true || selectedProviderId.current !== id;
@@ -422,6 +426,7 @@ export function ProviderDetailPane({
           onOpenStatusPage={handleOpenStatusPage}
           onBuyCredits={handleBuyCredits}
           loginProgress={loginProgress}
+          onCodeCopied={markLoginCodeCopied}
           t={t}
         />
       </SettingsGroup>

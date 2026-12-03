@@ -1,4 +1,4 @@
-import { act, renderHook } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { LoginPhasePayload } from "../types/generated/LoginPhasePayload";
 
@@ -38,13 +38,14 @@ describe("useLoginPhase", () => {
     const { result } = await mount("kiro");
 
     emit({ providerId: "kiro", phase: "requesting", authLink: null });
-    expect(result.current.progress).toEqual({ phase: "requesting", authLink: null, userCode: null });
+    expect(result.current.progress).toEqual({ phase: "requesting", authLink: null, userCode: null, codeCopy: null });
 
     emit({ providerId: "kiro", phase: "waiting-browser", authLink: "https://example.test/login" });
     expect(result.current.progress).toEqual({
       phase: "waiting-browser",
       authLink: "https://example.test/login",
       userCode: null,
+      codeCopy: null,
     });
 
     emit({ providerId: "kiro", phase: "complete", authLink: null });
@@ -127,12 +128,34 @@ describe("useLoginPhase", () => {
       phase: "waiting-browser",
       authLink: "https://github.com/login/device",
       userCode: "FIXT-0001",
+      codeCopy: "pending",
     });
     expect(writeText).toHaveBeenCalledTimes(1);
     expect(writeText).toHaveBeenCalledWith("FIXT-0001");
+    await waitFor(() => expect(result.current.progress?.codeCopy).toBe("copied"));
 
     emit({ providerId: "copilot", phase: "complete", authLink: null });
     expect(result.current.progress).toBeNull();
+  });
+
+  it("reports a failed copy, and a later manual copy as copied", async () => {
+    const writeText = vi.fn().mockRejectedValue(new Error("denied"));
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    const { result } = await mount("copilot");
+
+    emit({ providerId: "copilot", phase: "waiting-browser", authLink: null, userCode: "FIXT-0004" });
+    await waitFor(() => expect(result.current.progress?.codeCopy).toBe("failed"));
+
+    act(() => result.current.markCodeCopied("FIXT-0004"));
+    expect(result.current.progress?.codeCopy).toBe("copied");
+  });
+
+  it("reports a failed copy when there is no clipboard", async () => {
+    Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
+    const { result } = await mount("copilot");
+
+    emit({ providerId: "copilot", phase: "waiting-browser", authLink: null, userCode: "FIXT-0005" });
+    expect(result.current.progress?.codeCopy).toBe("failed");
   });
 
   it("maps phases to the upstream wording keys", () => {

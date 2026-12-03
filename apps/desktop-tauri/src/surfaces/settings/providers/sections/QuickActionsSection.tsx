@@ -12,6 +12,8 @@ interface Props {
   onBuyCredits: () => void;
   /** Sign-in progress for "Switch account…", shown under the link row. */
   loginProgress?: LoginProgress | null;
+  /** Records a manual Copy code for the progress above. */
+  onCodeCopied?: (code: string) => void;
   t: (key: LocaleKey) => string;
 }
 
@@ -28,6 +30,7 @@ export function QuickActionsSection({
   onOpenStatusPage,
   onBuyCredits,
   loginProgress = null,
+  onCodeCopied,
   t,
 }: Props) {
   const links: { key: string; label: LocaleKey; onClick: () => void; disabled?: boolean }[] = [];
@@ -66,6 +69,7 @@ export function QuickActionsSection({
           textClassName="provider-detail-helper"
           buttonClassName="provider-detail-link-btn"
           blockClassName="provider-detail-login-progress"
+          onCodeCopied={onCodeCopied}
         />
       )}
     </>

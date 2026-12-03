@@ -478,6 +478,7 @@ locale_keys! {
     ActionBuyCredits,
     LoginPhaseRequesting,
     LoginPhaseWaitingBrowser,
+    CopilotDeviceCode,
     CopilotDeviceCodeCopied,
     CopilotDeviceCodeVerifyAt,
     CopilotDeviceCodeWaiting,

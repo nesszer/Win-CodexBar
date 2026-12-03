@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { loginPhaseLabelKey, type LoginProgress } from "../../hooks/useLoginPhase";
+import { clipboardWriter, loginPhaseLabelKey, type LoginProgress } from "../../hooks/useLoginPhase";
 import type { LocaleKey } from "../../i18n/keys";
 
 interface Props {
@@ -11,28 +11,47 @@ interface Props {
   buttonClassName: string;
   /** Class of the block that holds a device code's lines, from the hosting panel. */
   blockClassName?: string;
+  /** Called after Copy code put `code` on the clipboard. */
+  onCodeCopied?: (code: string) => void;
 }
 
 /**
  * The sign-in status line ("Waiting in browser…"). For a device login it adds
- * upstream's `copilot_device_code` lines (the code, then where to enter it),
- * the first line of `copilot_waiting_text`, and a Copy code button.
+ * the code (upstream's `copilot_device_code` "copied to clipboard" line once
+ * the copy succeeded, a plain "Device code:" line otherwise), where to enter
+ * it, the first line of `copilot_waiting_text`, and a Copy code button.
  */
-export function LoginProgressNotice({ progress, t, textClassName, buttonClassName, blockClassName }: Props) {
-  const status = (
-    <p className={textClassName} role="status">
-      {t(loginPhaseLabelKey(progress.phase))}
-    </p>
-  );
+export function LoginProgressNotice({
+  progress,
+  t,
+  textClassName,
+  buttonClassName,
+  blockClassName,
+  onCodeCopied,
+}: Props) {
+  const label = t(loginPhaseLabelKey(progress.phase));
   const code = progress.phase === "waiting-browser" ? progress.userCode : null;
-  if (!code) return status;
-  // One block, so a host that rules off each child keeps this as one row.
+  if (!code) {
+    return (
+      <p className={textClassName} role="status">
+        {label}
+      </p>
+    );
+  }
+  const codeKey: LocaleKey = progress.codeCopy === "copied" ? "CopilotDeviceCodeCopied" : "CopilotDeviceCode";
+  // One block, so a host that rules off each child keeps this as one row, and
+  // one status region, so the code and where to enter it are announced too.
   return (
-    <div className={["login-progress", blockClassName].filter(Boolean).join(" ")}>
-      {status}
+    <div className={["login-progress", blockClassName].filter(Boolean).join(" ")} role="status">
+      <p className={textClassName}>{label}</p>
       <p className={textClassName}>
-        <span>{withValue(t("CopilotDeviceCodeCopied"), <strong>{code}</strong>)}</span>
-        <CopyCodeButton code={code} t={t} className={`${buttonClassName} login-progress__copy`} />
+        <span>{withValue(t(codeKey), <strong>{code}</strong>)}</span>
+        <CopyCodeButton
+          code={code}
+          t={t}
+          className={`${buttonClassName} login-progress__copy`}
+          onCopied={onCodeCopied}
+        />
       </p>
       {progress.authLink && (
         <p className={textClassName}>{withValue(t("CopilotDeviceCodeVerifyAt"), progress.authLink)}</p>
@@ -65,10 +84,12 @@ function CopyCodeButton({
   code,
   t,
   className,
+  onCopied,
 }: {
   code: string;
   t: (key: LocaleKey) => string;
   className: string;
+  onCopied?: (code: string) => void;
 }) {
   const [copied, setCopied] = useState(false);
   const timer = useRef<number | null>(null);
@@ -78,14 +99,23 @@ function CopyCodeButton({
     },
     [],
   );
-  const handleCopy = useCallback(() => {
-    navigator.clipboard?.writeText(code).catch(() => {});
+  // "Copied" only after the clipboard took the code; a failure leaves the
+  // button as it was so it can be tried again.
+  const handleCopy = useCallback(async () => {
+    const writeText = clipboardWriter();
+    if (!writeText) return;
+    try {
+      await writeText(code);
+    } catch {
+      return;
+    }
     setCopied(true);
+    onCopied?.(code);
     if (timer.current != null) window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => setCopied(false), 900);
-  }, [code]);
+  }, [code, onCopied]);
   return (
-    <button type="button" className={className} onClick={handleCopy}>
+    <button type="button" className={className} onClick={() => void handleCopy()}>
       {copied ? t("PanelCopied") : t("CopilotCopyCode")}
     </button>
   );

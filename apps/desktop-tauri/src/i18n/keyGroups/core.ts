@@ -249,6 +249,7 @@ export const CORE_LOCALE_KEYS = [
   "ActionBuyCredits",
   "LoginPhaseRequesting",
   "LoginPhaseWaitingBrowser",
+  "CopilotDeviceCode",
   "CopilotDeviceCodeCopied",
   "CopilotDeviceCodeVerifyAt",
   "CopilotDeviceCodeWaiting",

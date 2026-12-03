@@ -328,8 +328,13 @@ describe("TokenAccountsPanel", () => {
         },
       });
     });
-    expect(screen.getByRole("status").textContent).toBe("LoginPhaseWaitingBrowser");
+    expect(screen.getByRole("status").textContent).toContain("LoginPhaseWaitingBrowser");
     expect(screen.getByText("FIXT-0002", { selector: "strong" })).toBeTruthy();
+    await waitFor(() =>
+      expect(screen.getByText("FIXT-0002", { selector: "strong" }).parentElement?.textContent).toBe(
+        "CopilotDeviceCodeCopied FIXT-0002",
+      ),
+    );
     expect(screen.getByText(/https:\/\/github\.com\/login\/device/).textContent).toBe(
       "CopilotDeviceCodeVerifyAt https://github.com/login/device",
     );
@@ -339,7 +344,7 @@ describe("TokenAccountsPanel", () => {
     writeText.mockClear();
     fireEvent.click(screen.getByRole("button", { name: "CopilotCopyCode" }));
     expect(writeText).toHaveBeenCalledWith("FIXT-0002");
-    expect(screen.getByRole("button", { name: "PanelCopied" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "PanelCopied" })).toBeTruthy();
 
     act(() => {
       eventMocks.listeners.get("login-phase")?.({
