@@ -207,6 +207,41 @@ describe("useLoginPhase", () => {
     expect(result.current.progress?.codeCopy).toBe("failed");
   });
 
+  it("shows a device code the native side copied, without writing it again", async () => {
+    const writeText = vi.fn().mockRejectedValue(new Error("denied"));
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    const { result } = await mount("copilot");
+
+    emit({
+      providerId: "copilot",
+      phase: "waiting-browser",
+      authLink: "https://github.com/login/device",
+      userCode: "FIXT-0020",
+      userCodeCopied: true,
+    });
+    expect(result.current.progress).toMatchObject({ userCode: "FIXT-0020", codeCopy: "copied" });
+    await act(async () => {});
+    expect(writeText).not.toHaveBeenCalled();
+    expect(result.current.progress?.codeCopy).toBe("copied");
+  });
+
+  it("tries the page copy when the native copy did not work", async () => {
+    const writeText = vi.fn().mockRejectedValue(new Error("denied"));
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    const { result } = await mount("copilot");
+
+    emit({
+      providerId: "copilot",
+      phase: "waiting-browser",
+      authLink: "https://github.com/login/device",
+      userCode: "FIXT-0021",
+      userCodeCopied: false,
+    });
+    expect(result.current.progress?.codeCopy).toBe("pending");
+    expect(writeText).toHaveBeenCalledWith("FIXT-0021");
+    await waitFor(() => expect(result.current.progress?.codeCopy).toBe("failed"));
+  });
+
   it("maps phases to the upstream wording keys", () => {
     expect(loginPhaseLabelKey("requesting")).toBe("LoginPhaseRequesting");
     expect(loginPhaseLabelKey("waiting-browser")).toBe("LoginPhaseWaitingBrowser");

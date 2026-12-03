@@ -119,6 +119,12 @@ pub struct LoginPhasePayload {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub user_code: Option<String>,
+    /// Whether the native side put `user_code` on the clipboard before the
+    /// browser opened. Only set with a code; left out of the JSON otherwise.
+    /// When `true`, the frontend skips its own clipboard write.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub user_code_copied: Option<bool>,
 }
 
 // ── Emit helpers ─────────────────────────────────────────────────────
@@ -201,6 +207,19 @@ pub fn emit_login_phase(
     auth_link: Option<&str>,
     user_code: Option<&str>,
 ) {
+    emit_login_phase_with_copy(app, provider_id, phase, auth_link, user_code, None);
+}
+
+/// `emit_login_phase` for a device code the native side already tried to copy.
+/// `user_code_copied` says whether that copy worked.
+pub fn emit_login_phase_with_copy(
+    app: &AppHandle,
+    provider_id: &str,
+    phase: LoginPhase,
+    auth_link: Option<&str>,
+    user_code: Option<&str>,
+    user_code_copied: Option<bool>,
+) {
     let _emit_login_phase = app.emit(
         LOGIN_PHASE,
         LoginPhasePayload {
@@ -208,6 +227,7 @@ pub fn emit_login_phase(
             phase,
             auth_link: auth_link.map(|s| s.to_string()),
             user_code: user_code.map(|s| s.to_string()),
+            user_code_copied,
         },
     );
 }
@@ -234,6 +254,7 @@ mod tests {
                 phase,
                 auth_link: auth_link.map(str::to_string),
                 user_code: None,
+                user_code_copied: None,
             })
             .expect("serialize")
         };
@@ -266,6 +287,7 @@ mod tests {
             phase: LoginPhase::WaitingBrowser,
             auth_link: Some("https://github.com/login/device".into()),
             user_code: Some("ABCD-1234".into()),
+            user_code_copied: None,
         })
         .expect("serialize");
         assert_eq!(
@@ -277,11 +299,34 @@ mod tests {
             phase: LoginPhase::WaitingBrowser,
             auth_link: Some("https://github.com/login/device".into()),
             user_code: None,
+            user_code_copied: None,
         })
         .expect("serialize");
         assert_eq!(
             without_code,
             r#"{"providerId":"copilot","phase":"waiting-browser","authLink":"https://github.com/login/device"}"#
+        );
+    }
+
+    #[test]
+    fn login_phase_payload_reports_a_native_code_copy_only_when_set() {
+        let wire = |copied| {
+            serde_json::to_string(&LoginPhasePayload {
+                provider_id: "copilot".into(),
+                phase: LoginPhase::WaitingBrowser,
+                auth_link: Some("https://github.com/login/device".into()),
+                user_code: Some("ABCD-1234".into()),
+                user_code_copied: copied,
+            })
+            .expect("serialize")
+        };
+        assert_eq!(
+            wire(Some(true)),
+            r#"{"providerId":"copilot","phase":"waiting-browser","authLink":"https://github.com/login/device","userCode":"ABCD-1234","userCodeCopied":true}"#
+        );
+        assert_eq!(
+            wire(Some(false)),
+            r#"{"providerId":"copilot","phase":"waiting-browser","authLink":"https://github.com/login/device","userCode":"ABCD-1234","userCodeCopied":false}"#
         );
     }
 
