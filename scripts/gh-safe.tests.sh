@@ -178,6 +178,7 @@ grep -Fq 'expectedHeadOid' "$log" && grep -Fq "head=$pinned_head_361" "$log" || 
   exit 1
 }
 
+: > "$log"
 FAKE_GH_MODE=legacy-id bash "$repo_root/scripts/gh-safe.sh" \
   --repo nesszer/Win-CodexBar --verify-kind pr --target 361 -- \
   pr enqueue 361 >/dev/null
@@ -198,6 +199,31 @@ for mode in wrong-id-url empty-id bad-head; do
     exit 1
   fi
 done
+
+# --match-head-commit: the reviewed head is required to match, then pinned.
+: > "$log"
+bash "$repo_root/scripts/gh-safe.sh" \
+  --repo nesszer/Win-CodexBar --verify-kind pr --target 361 -- \
+  pr enqueue 361 --match-head-commit "$pinned_head_361" >/dev/null
+grep -Fq "head=$pinned_head_361" "$log" || {
+  echo 'pr enqueue --match-head-commit did not pin the matching head.' >&2
+  cat "$log" >&2
+  exit 1
+}
+
+: > "$log"
+expect_fail bash "$repo_root/scripts/gh-safe.sh" \
+  --repo nesszer/Win-CodexBar --verify-kind pr --target 361 -- \
+  pr enqueue 361 --match-head-commit 0123456789abcdef0123456789abcdef01234567
+if grep -Fq 'enqueuePullRequest' "$log"; then
+  echo 'pr enqueue sent the mutation although the head differs from --match-head-commit.' >&2
+  cat "$log" >&2
+  exit 1
+fi
+
+expect_fail bash "$repo_root/scripts/gh-safe.sh" \
+  --repo nesszer/Win-CodexBar --verify-kind pr --target 361 --what-if -- \
+  pr enqueue 361 --match-head-commit a1b2c3d
 
 FAKE_GH_MODE=wrong-entry expect_fail bash "$repo_root/scripts/gh-safe.sh" \
   --repo nesszer/Win-CodexBar --verify-kind pr --target 361 -- \

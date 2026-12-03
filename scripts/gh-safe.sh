@@ -15,15 +15,17 @@ Usage:
 Examples:
   bash scripts/gh-safe.sh --repo nesszer/Win-CodexBar --verify-kind pr --target 361 --what-if -- pr comment 361 --body-file .review/comment.md
   bash scripts/gh-safe.sh --repo nesszer/Win-CodexBar --verify-kind repo --what-if -- pr create --title "..." --body-file body.md
-  bash scripts/gh-safe.sh --repo nesszer/Win-CodexBar --verify-kind pr --target 361 --what-if -- pr enqueue 361
+  bash scripts/gh-safe.sh --repo nesszer/Win-CodexBar --verify-kind pr --target 361 --what-if -- pr enqueue 361 --match-head-commit <sha>
   bash scripts/gh-safe.sh --repo microsoft/winget-pkgs --verify-kind repo --what-if -- pr create --head Finesssee:branch --title "..." --body-file body.md
 
 `pr enqueue <n>` is handled by this wrapper, not gh: it adds the verified PR to the
 base branch's merge queue (GraphQL enqueuePullRequest) and checks that the queue entry
 belongs to the same PR. gh pr merge can't do this while repository auto-merge is off.
-The PR's head commit (headRefOid) is read in the same call as its node id and URL, and
-the enqueue passes it as expectedHeadOid, so a head that moved after verification is
-refused by GitHub instead of being queued unchecked. --what-if shows the pinned head.
+The enqueue is pinned to one head commit: GitHub refuses it (expectedHeadOid) if the
+PR head has moved since. Pass --match-head-commit <sha> to pin the commit you reviewed;
+the wrapper refuses before enqueueing if the current head differs. Without it, the
+pin is the head read together with the PR's node id, which only covers changes between
+that read and the enqueue. --what-if shows the pinned head.
 EOF
 }
 
@@ -68,7 +70,13 @@ if [[ "$verify_kind" != repo ]]; then
 fi
 enqueue=0
 if [[ "$verify_kind" == pr && "${gh_args[0]}" == pr && "${gh_args[1]}" == enqueue ]]; then
-  ((${#gh_args[@]} == 3)) || { echo 'pr enqueue takes only the PR number.' >&2; exit 3; }
+  expected_head=""
+  if ((${#gh_args[@]} == 5)) && [[ "${gh_args[3]}" == --match-head-commit ]]; then
+    expected_head="${gh_args[4]}"
+    [[ "$expected_head" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || { echo '--match-head-commit needs the full commit hash.' >&2; exit 3; }
+  else
+    ((${#gh_args[@]} == 3)) || { echo 'pr enqueue takes the PR number and optionally --match-head-commit <sha>.' >&2; exit 3; }
+  fi
   enqueue=1
 fi
 api_passthrough=0
@@ -112,8 +120,8 @@ shopt -u nocasematch
 echo "Verified GitHub write target: $verified_url"
 if ((enqueue == 1)); then
   # Node ids are opaque (legacy and PR_ formats both occur), so bind the id to the
-  # verified PR. The head commit comes from the same read, and the enqueue is pinned
-  # to it with expectedHeadOid.
+  # verified PR. The head commit comes from the same read; it must match
+  # --match-head-commit when given, and the enqueue is pinned to it with expectedHeadOid.
   pr_ref="$(gh pr view "$target" --repo "$repo" --json id,url,headRefOid --jq '.id + "|" + .url + "|" + .headRefOid')"
   pr_id="${pr_ref%%|*}"
   pr_rest="${pr_ref#*|}"
@@ -122,6 +130,7 @@ if ((enqueue == 1)); then
   [[ "$pr_url" == "$verified_url" ]] || { echo "Pull request read-back '$pr_ref' does not match $verified_url." >&2; exit 4; }
   [[ "$pr_id" =~ ^[A-Za-z0-9_=+/-]+$ ]] || { echo "Unexpected pull request node id '$pr_id'." >&2; exit 4; }
   [[ "$head_oid" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || { echo "Unexpected pull request head commit '$head_oid'." >&2; exit 4; }
+  [[ -z "$expected_head" || "$head_oid" == "$expected_head" ]] || { echo "Pull request head is $head_oid, not the expected $expected_head." >&2; exit 4; }
   if ((what_if == 1)); then
     echo "WhatIf: enqueue $verified_url ($pr_id) at head $head_oid in its merge queue"
     exit 0
