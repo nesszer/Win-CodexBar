@@ -21,6 +21,9 @@ Examples:
 `pr enqueue <n>` is handled by this wrapper, not gh: it adds the verified PR to the
 base branch's merge queue (GraphQL enqueuePullRequest) and checks that the queue entry
 belongs to the same PR. gh pr merge can't do this while repository auto-merge is off.
+The PR's head commit (headRefOid) is read in the same call as its node id and URL, and
+the enqueue passes it as expectedHeadOid, so a head that moved after verification is
+refused by GitHub instead of being queued unchecked. --what-if shows the pinned head.
 EOF
 }
 
@@ -108,19 +111,25 @@ shopt -u nocasematch
 
 echo "Verified GitHub write target: $verified_url"
 if ((enqueue == 1)); then
-  # Node ids are opaque (legacy and PR_ formats both occur), so bind the id to
-  # the verified PR by reading it in the same call as the PR's URL.
-  pr_ref="$(gh pr view "$target" --repo "$repo" --json id,url --jq '.id + "|" + .url')"
+  # Node ids are opaque (legacy and PR_ formats both occur), so bind the id to the
+  # verified PR. The head commit comes from the same read, and the enqueue is pinned
+  # to it with expectedHeadOid.
+  pr_ref="$(gh pr view "$target" --repo "$repo" --json id,url,headRefOid --jq '.id + "|" + .url + "|" + .headRefOid')"
   pr_id="${pr_ref%%|*}"
-  [[ "${pr_ref#*|}" == "$verified_url" ]] || { echo "Pull request read-back '$pr_ref' does not match $verified_url." >&2; exit 4; }
+  pr_rest="${pr_ref#*|}"
+  pr_url="${pr_rest%%|*}"
+  head_oid="${pr_rest#*|}"
+  [[ "$pr_url" == "$verified_url" ]] || { echo "Pull request read-back '$pr_ref' does not match $verified_url." >&2; exit 4; }
   [[ "$pr_id" =~ ^[A-Za-z0-9_=+/-]+$ ]] || { echo "Unexpected pull request node id '$pr_id'." >&2; exit 4; }
+  [[ "$head_oid" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || { echo "Unexpected pull request head commit '$head_oid'." >&2; exit 4; }
   if ((what_if == 1)); then
-    echo "WhatIf: enqueue $verified_url ($pr_id) in its merge queue"
+    echo "WhatIf: enqueue $verified_url ($pr_id) at head $head_oid in its merge queue"
     exit 0
   fi
   entry="$(gh api graphql \
-    -f query='mutation($id: ID!) { enqueuePullRequest(input: {pullRequestId: $id}) { mergeQueueEntry { state position pullRequest { url } } } }' \
+    -f query='mutation($id: ID!, $head: GitObjectID!) { enqueuePullRequest(input: {pullRequestId: $id, expectedHeadOid: $head}) { mergeQueueEntry { state position pullRequest { url } } } }' \
     -f id="$pr_id" \
+    -f head="$head_oid" \
     --jq '.data.enqueuePullRequest.mergeQueueEntry | "\(.pullRequest.url)|\(.state)|\(.position)"')"
   [[ "${entry%%|*}" == "$verified_url" ]] || { echo "Merge queue entry '$entry' does not belong to $verified_url." >&2; exit 4; }
   echo "Enqueued: $entry"

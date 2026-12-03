@@ -6,6 +6,7 @@ test_root="$(mktemp -d)"
 trap 'rm -rf "$test_root"' EXIT
 mkdir -p "$test_root/bin"
 log="$test_root/gh.log"
+pinned_head_361='a1b2c3d4e5f60718293a4b5c6d7e8f9012345678'
 
 cat > "$test_root/bin/gh" <<'EOF'
 #!/usr/bin/env bash
@@ -18,12 +19,13 @@ if [[ "${FAKE_GH_MODE:-ok}" == cross ]]; then
 fi
 if [[ "${1:-}" == repo && "${2:-}" == view ]]; then
   printf '%s\n' "${3:?}|https://github.com/${3:?}"
-elif [[ "${1:-}" == pr && "${2:-}" == view && " $* " == *' --json id,url '* ]]; then
+elif [[ "${1:-}" == pr && "${2:-}" == view && " $* " == *' --json id,url'* ]]; then
   case "${FAKE_GH_MODE:-ok}" in
-    legacy-id) printf '%s\n' 'MDExOlB1bGxSZXF1ZXN0MzYx|https://github.com/nesszer/Win-CodexBar/pull/361' ;;
-    wrong-id-url) printf '%s\n' 'PR_kwTEST362|https://github.com/nesszer/Win-CodexBar/pull/362' ;;
-    empty-id) printf '%s\n' '|https://github.com/nesszer/Win-CodexBar/pull/361' ;;
-    *) printf '%s\n' 'PR_kwTEST361|https://github.com/nesszer/Win-CodexBar/pull/361' ;;
+    legacy-id) printf '%s\n' 'MDExOlB1bGxSZXF1ZXN0MzYx|https://github.com/nesszer/Win-CodexBar/pull/361|a1b2c3d4e5f60718293a4b5c6d7e8f9012345678' ;;
+    wrong-id-url) printf '%s\n' 'PR_kwTEST362|https://github.com/nesszer/Win-CodexBar/pull/362|b2c3d4e5f60718293a4b5c6d7e8f9012345678ab' ;;
+    empty-id) printf '%s\n' '|https://github.com/nesszer/Win-CodexBar/pull/361|a1b2c3d4e5f60718293a4b5c6d7e8f9012345678' ;;
+    bad-head) printf '%s\n' 'PR_kwTEST361|https://github.com/nesszer/Win-CodexBar/pull/361|not-a-commit' ;;
+    *) printf '%s\n' 'PR_kwTEST361|https://github.com/nesszer/Win-CodexBar/pull/361|a1b2c3d4e5f60718293a4b5c6d7e8f9012345678' ;;
   esac
 elif [[ "${1:-}" == pr && "${2:-}" == view ]]; then
   printf '%s\n' 'https://github.com/nesszer/Win-CodexBar/pull/361'
@@ -146,14 +148,19 @@ bash "$repo_root/scripts/gh-safe.sh" \
 
 # pr enqueue: wrapper-handled merge-queue entry, bound to the verified PR.
 : > "$log"
-bash "$repo_root/scripts/gh-safe.sh" \
+whatif_out="$(bash "$repo_root/scripts/gh-safe.sh" \
   --repo nesszer/Win-CodexBar --verify-kind pr --target 361 --what-if -- \
-  pr enqueue 361 >/dev/null
+  pr enqueue 361)"
 if grep -Fq 'graphql' "$log"; then
   echo 'pr enqueue --what-if must not call the enqueue mutation.' >&2
   cat "$log" >&2
   exit 1
 fi
+grep -Fq "at head $pinned_head_361" <<<"$whatif_out" || {
+  echo 'pr enqueue --what-if does not show the pinned head.' >&2
+  echo "$whatif_out" >&2
+  exit 1
+}
 
 : > "$log"
 bash "$repo_root/scripts/gh-safe.sh" \
@@ -164,8 +171,13 @@ grep -Fq 'enqueuePullRequest' "$log" && grep -Fq 'id=PR_kwTEST361' "$log" && gre
   cat "$log" >&2
   exit 1
 }
+# The mutation must receive the head commit read with the verified PR as expectedHeadOid.
+grep -Fq 'expectedHeadOid' "$log" && grep -Fq "head=$pinned_head_361" "$log" || {
+  echo 'pr enqueue did not pin the mutation to the verified head commit.' >&2
+  cat "$log" >&2
+  exit 1
+}
 
-: > "$log"
 FAKE_GH_MODE=legacy-id bash "$repo_root/scripts/gh-safe.sh" \
   --repo nesszer/Win-CodexBar --verify-kind pr --target 361 -- \
   pr enqueue 361 >/dev/null
@@ -175,7 +187,7 @@ grep -Fq 'id=MDExOlB1bGxSZXF1ZXN0MzYx' "$log" || {
   exit 1
 }
 
-for mode in wrong-id-url empty-id; do
+for mode in wrong-id-url empty-id bad-head; do
   : > "$log"
   FAKE_GH_MODE=$mode expect_fail bash "$repo_root/scripts/gh-safe.sh" \
     --repo nesszer/Win-CodexBar --verify-kind pr --target 361 -- \
