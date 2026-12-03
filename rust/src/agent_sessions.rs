@@ -482,6 +482,7 @@ impl LocalAgentSessionScanner {
     }
 
     fn process_discovery_error(reason: &str) -> String {
+        let reason = crate::logging::safe_error_message(reason);
         format!("Windows process discovery failed: {reason}; file-only sessions may still appear.")
     }
 
