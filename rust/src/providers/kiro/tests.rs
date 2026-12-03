@@ -1,6 +1,9 @@
 use chrono::{TimeZone, Utc};
 
-use super::{KiroProvider, usage_limits};
+use std::cell::{Cell, RefCell};
+use std::future::ready;
+
+use super::{CliRun, KiroProvider, resolve_usage, run_usage_command, usage_limits};
 use crate::core::{Provider, ProviderError, ProviderFetchResult, ProviderId, RateWindow};
 
 fn parse(output: &str) -> crate::core::UsageSnapshot {
@@ -294,4 +297,242 @@ fn transport_failures_keep_last_good_while_sign_in_failures_replace_it() {
         provider.last_good_failure_policy_for_error(&ProviderError::AuthRequired),
         LastGoodFailurePolicy::Replace
     );
+}
+
+/// `kiro-cli chat --no-interactive /usage --v2` on Kiro CLI 3.6 (issue #1080).
+const CLI_V2_USAGE: &str = "Estimated Usage | resets on 2026-12-01 | KIRO PRO MAX\n\
+Credits (4474.77 of 5000 covered in plan), 89.5%\n\
+Overages: Disabled\n\
+Your plan is managed by your organization's administrator.\n";
+
+/// The same command without `--v2` under the V3 engine: the model answers in prose.
+const CLI_V3_PROSE: &str = "I can't run `/usage` from this session. It's a Kiro client command, \
+and none of my tools can read your usage or credit totals.\n";
+
+/// A pre-harness-selection CLI rejecting the flag, clap style.
+const CLI_REJECTS_V2: &str = "\u{1b}[1;31merror:\u{1b}[0m unexpected argument '--v2' found\n\n\
+  tip: to pass '--v2' as a value, use '-- --v2'\n\n\
+Usage: kiro-cli chat [OPTIONS] [INPUT]\n";
+
+fn cli_run(success: bool, stdout: &str, stderr: &str) -> CliRun {
+    CliRun {
+        success,
+        stdout: stdout.to_string(),
+        stderr: stderr.to_string(),
+    }
+}
+
+/// Runs `run_usage_command` against scripted CLI results and records each argument list.
+async fn usage_command_calls(
+    results: Vec<Result<CliRun, ProviderError>>,
+) -> (Result<CliRun, ProviderError>, Vec<String>) {
+    let mut results = results.into_iter();
+    let mut calls = Vec::new();
+    let result = run_usage_command(|args| {
+        calls.push(args.join(" "));
+        ready(results.next().expect("unexpected extra kiro-cli run"))
+    })
+    .await;
+    (result, calls)
+}
+
+#[test]
+fn cli_v2_report_parses_plan_credits() {
+    let usage = parse(CLI_V2_USAGE);
+
+    assert!(!usage.primary.is_informational);
+    assert!((usage.primary.used_percent - 89.4954).abs() < 0.001);
+}
+
+#[test]
+fn cli_v3_prose_answer_is_a_parse_error() {
+    let error = KiroProvider::new()
+        .parse_cli_output(CLI_V3_PROSE)
+        .expect_err("a model answer has no usage metrics");
+
+    assert!(matches!(error, ProviderError::Parse(_)));
+}
+
+#[tokio::test]
+async fn usage_command_selects_the_v2_harness() {
+    let (result, calls) = usage_command_calls(vec![Ok(cli_run(true, CLI_V2_USAGE, ""))]).await;
+
+    assert_eq!(calls, ["chat --no-interactive /usage --v2"]);
+    assert_eq!(result.expect("usage run").report(), CLI_V2_USAGE);
+}
+
+#[tokio::test]
+async fn cli_rejecting_v2_is_retried_once_without_it() {
+    for (stdout, stderr) in [("", CLI_REJECTS_V2), (CLI_REJECTS_V2, "")] {
+        let (result, calls) = usage_command_calls(vec![
+            Ok(cli_run(false, stdout, stderr)),
+            Ok(cli_run(true, CLI_V2_USAGE, "")),
+        ])
+        .await;
+
+        assert_eq!(
+            calls,
+            [
+                "chat --no-interactive /usage --v2",
+                "chat --no-interactive /usage"
+            ]
+        );
+        assert_eq!(result.expect("retried usage run").report(), CLI_V2_USAGE);
+    }
+}
+
+#[tokio::test]
+async fn other_failures_do_not_retry_without_v2() {
+    for run in [
+        // Any other non-zero exit, even one that mentions the flag in prose.
+        cli_run(
+            false,
+            "",
+            "error: failed to reach the service with --v2 enabled\n",
+        ),
+        cli_run(false, "", "error: unexpected argument '--v3' found\n"),
+        // A successful V3 prose answer must never trigger a flagless retry.
+        cli_run(true, CLI_V3_PROSE, ""),
+        // A successful run that merely quotes the error text.
+        cli_run(true, CLI_REJECTS_V2, ""),
+    ] {
+        let (_, calls) = usage_command_calls(vec![Ok(run)]).await;
+        assert_eq!(calls, ["chat --no-interactive /usage --v2"]);
+    }
+
+    let (result, calls) = usage_command_calls(vec![Err(ProviderError::Other(
+        "Failed to run kiro-cli".into(),
+    ))])
+    .await;
+    assert_eq!(calls, ["chat --no-interactive /usage --v2"]);
+    assert!(matches!(result, Err(ProviderError::Other(_))));
+}
+
+/// Runs `resolve_usage` with scripted API answers; returns the result, API calls and CLI calls.
+async fn resolve_with(
+    api: Vec<Option<usage_limits::KiroUsageLimits>>,
+    cli: Result<crate::core::UsageSnapshot, ProviderError>,
+) -> (
+    Result<crate::core::UsageSnapshot, ProviderError>,
+    usize,
+    usize,
+) {
+    let api = RefCell::new(api.into_iter());
+    let api_calls = Cell::new(0);
+    let cli_calls = Cell::new(0);
+    let result = resolve_usage(
+        || {
+            api_calls.set(api_calls.get() + 1);
+            ready(api.borrow_mut().next().expect("unexpected extra API call"))
+        },
+        || {
+            cli_calls.set(cli_calls.get() + 1);
+            ready(cli)
+        },
+    )
+    .await;
+    (result, api_calls.get(), cli_calls.get())
+}
+
+#[tokio::test]
+async fn usable_api_limits_skip_the_cli_chat() {
+    let (result, api_calls, cli_calls) =
+        resolve_with(vec![Some(limits(5000.0, 4474.77))], Ok(parse(CLI_V2_USAGE))).await;
+
+    let usage = result.expect("API usage");
+    assert_eq!((api_calls, cli_calls), (1, 0));
+    assert_eq!(usage.login_method.as_deref(), Some("Kiro"));
+    assert!(!usage.primary.is_informational);
+    assert!((usage.primary.used_percent - 89.4954).abs() < 0.001);
+    assert_eq!(usage.primary.resets_at, Some(limits(1.0, 0.0).resets_at));
+}
+
+#[tokio::test]
+async fn unusable_api_limits_fall_back_to_the_cli_and_still_enrich_it() {
+    let mut bonus = limits(60.0, 10.0);
+    bonus.has_unseparated_bonus = true;
+    for unusable in [limits(0.0, 0.0), bonus] {
+        let (result, api_calls, cli_calls) =
+            resolve_with(vec![Some(unusable)], Ok(parse(CLI_V2_USAGE))).await;
+
+        let usage = result.expect("CLI usage");
+        assert_eq!((api_calls, cli_calls), (1, 1));
+        // The CLI report keeps its own plan label rather than the API's generic one.
+        assert!(
+            usage
+                .login_method
+                .as_deref()
+                .is_some_and(|plan| plan.starts_with("KIRO PRO"))
+        );
+        assert!((usage.primary.used_percent - 89.4954).abs() < 0.001);
+    }
+}
+
+#[tokio::test]
+async fn unavailable_api_falls_back_to_the_cli_and_retries_enrichment() {
+    let (result, api_calls, cli_calls) = resolve_with(
+        vec![None, Some(limits(5000.0, 1000.0))],
+        Ok(parse(CLI_V2_USAGE)),
+    )
+    .await;
+
+    let usage = result.expect("enriched CLI usage");
+    assert_eq!((api_calls, cli_calls), (2, 1));
+    // The CLI report keeps its own plan label rather than the API's generic one.
+    assert!(
+        usage
+            .login_method
+            .as_deref()
+            .is_some_and(|plan| plan.starts_with("KIRO PRO"))
+    );
+    assert!((usage.primary.used_percent - 20.0).abs() < 0.001);
+}
+
+#[tokio::test]
+async fn failed_cli_report_is_recovered_by_a_retried_api_read() {
+    let cli_error = KiroProvider::new()
+        .parse_cli_output(CLI_V3_PROSE)
+        .expect_err("prose answer");
+    let (result, api_calls, cli_calls) =
+        resolve_with(vec![None, Some(limits(5000.0, 2500.0))], Err(cli_error)).await;
+
+    let usage = result.expect("recovered API usage");
+    assert_eq!((api_calls, cli_calls), (2, 1));
+    assert_eq!(usage.login_method.as_deref(), Some("Kiro"));
+    assert!((usage.primary.used_percent - 50.0).abs() < 0.001);
+}
+
+#[tokio::test]
+async fn failed_cli_report_keeps_its_error_without_usable_api_limits() {
+    for retry in [None, Some(limits(0.0, 0.0))] {
+        let (result, api_calls, cli_calls) = resolve_with(
+            vec![None, retry],
+            Err(ProviderError::Parse(
+                "Kiro CLI output did not include usable usage metrics".into(),
+            )),
+        )
+        .await;
+
+        assert_eq!((api_calls, cli_calls), (2, 1));
+        assert!(matches!(result, Err(ProviderError::Parse(_))));
+    }
+}
+
+#[tokio::test]
+async fn sign_in_missing_cli_and_offline_failures_skip_the_api_retry() {
+    for error in [
+        ProviderError::AuthRequired,
+        ProviderError::NotInstalled("kiro-cli not found. Install from https://kiro.dev".into()),
+        // The background reachability preflight's offline result.
+        ProviderError::Timeout,
+    ] {
+        let (result, api_calls, cli_calls) = resolve_with(vec![None], Err(error)).await;
+
+        assert_eq!((api_calls, cli_calls), (1, 1));
+        let error = result.expect_err("CLI error passes through");
+        assert!(matches!(
+            error,
+            ProviderError::AuthRequired | ProviderError::NotInstalled(_) | ProviderError::Timeout
+        ));
+    }
 }
