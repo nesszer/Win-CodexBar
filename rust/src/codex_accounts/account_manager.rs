@@ -113,6 +113,7 @@ impl CodexAccountManager {
     pub fn remove_managed_files_if_owned(
         &self,
         account: &CodexAccount,
+        _saved_accounts: &[CodexAccount],
     ) -> Result<(), CodexAccountManagerError> {
         if !account.source.owns_files() {
             return Ok(());
