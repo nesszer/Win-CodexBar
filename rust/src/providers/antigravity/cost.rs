@@ -437,6 +437,46 @@ mod pricing_alias_tests {
     }
 
     #[test]
+    fn safety_routed_gemini_flash_prices_from_gemini_3_7_flash() {
+        // Upstream 0.71.0 #4124: safety-routed turns record the same model enum ID as ordinary
+        // gemini-3.7-flash turns. Only pricing uses the alias; the recorded name stays.
+        assert_eq!(
+            pricing_base_model("gemini-3.7-flash-safety-le"),
+            Some("gemini-3.7-flash")
+        );
+        let snapshot = ModelsDevPricingSnapshot::from_catalog_json_for_tests(
+            r#"{
+                "google": {
+                    "id": "google",
+                    "models": {
+                        "gemini-3.7-flash": {
+                            "id": "gemini-3.7-flash",
+                            "cost": {"input": 0.5, "output": 3, "cache_read": 0.05}
+                        }
+                    }
+                }
+            }"#,
+        )
+        .unwrap();
+        let price = snapshot_price(&snapshot);
+        assert_close(
+            estimate_cost_usd_with(Some("gemini-3.7-flash-safety-le"), 100, 50, 0, 37, &price),
+            100.0 * 0.5e-6 + 50.0 * 0.05e-6 + 37.0 * 3e-6,
+            "gemini-3.7-flash-safety-le",
+        );
+
+        let mut estimate = LocalCostEstimate::default();
+        estimate.record_list_price(Some("gemini-3.7-flash-safety-le"), None);
+        assert_eq!(
+            refresh_targets(&estimate)["google"],
+            HashSet::from([
+                "gemini-3.7-flash-safety-le".to_string(),
+                "gemini-3.7-flash".to_string(),
+            ])
+        );
+    }
+
+    #[test]
     fn an_explicitly_catalogued_alias_keeps_its_own_price() {
         let snapshot = ModelsDevPricingSnapshot::from_catalog_json_for_tests(
             r#"{
