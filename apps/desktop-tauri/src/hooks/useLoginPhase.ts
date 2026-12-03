@@ -22,10 +22,13 @@ export function useLoginPhase(providerId: string | null | undefined): {
   progress: LoginProgress | null;
   clear: () => void;
 } {
-  const [progress, setProgress] = useState<LoginProgress | null>(null);
+  // Progress is stored with the provider it belongs to, so a provider change
+  // never shows the previous provider's progress, not even for one render.
+  const [state, setState] = useState<{ providerId: string; progress: LoginProgress } | null>(null);
 
+  // Drop it too, so returning to the provider later never revives old progress.
   useEffect(() => {
-    setProgress(null);
+    setState(null);
   }, [providerId]);
 
   useTauriEvent<LoginPhasePayload>(
@@ -33,15 +36,16 @@ export function useLoginPhase(providerId: string | null | undefined): {
     ({ payload }) => {
       if (!providerId || payload.providerId !== providerId) return;
       if (payload.phase === "requesting" || payload.phase === "waiting-browser") {
-        setProgress({ phase: payload.phase, authLink: payload.authLink });
+        setState({ providerId, progress: { phase: payload.phase, authLink: payload.authLink } });
       } else {
-        setProgress(null);
+        setState(null);
       }
     },
     [providerId],
   );
 
-  const clear = useCallback(() => setProgress(null), []);
+  const clear = useCallback(() => setState(null), []);
+  const progress = state && state.providerId === providerId ? state.progress : null;
   return { progress, clear };
 }
 
