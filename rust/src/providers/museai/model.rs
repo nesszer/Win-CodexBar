@@ -21,7 +21,8 @@ const MICRO_DOLLARS_PER_USD: f64 = 1e6;
 const UNEXPECTED_RESPONSE: &str = "Unexpected muse.ai response.";
 pub(super) const DISCOVERY_FAILURE: &str = "Could not find a working muse.ai subscription action. muse.ai may have changed. Refresh to retry.";
 
-static CHUNK_PATH: LazyLock<Regex> = LazyLock::new(|| compile(r"static/chunks/[\w~.-]+\.js"));
+static CHUNK_PATH: LazyLock<Regex> =
+    LazyLock::new(|| compile(r"static/(?:immutable/)?chunks/[\w~.-]+\.js"));
 static SETTINGS_MODULE: LazyLock<Regex> =
     LazyLock::new(|| compile(r"\.A\((\d+)\)\.then\(\(\{[^}]*Settings"));
 static ACTION_ID: LazyLock<Regex> =
@@ -40,8 +41,8 @@ fn unexpected_response() -> ProviderError {
     ProviderError::Parse(UNEXPECTED_RESPONSE.into())
 }
 
-/// Upstream `chunkPaths`: unique `/_next/static/chunks/*.js` paths in page
-/// order.
+/// Upstream `chunkPaths`: unique `/_next/static/chunks/*.js` and
+/// `/_next/static/immutable/chunks/*.js` paths in page order.
 pub(super) fn chunk_paths(text: &str) -> Vec<String> {
     let mut paths: Vec<String> = Vec::new();
     for found in CHUNK_PATH.find_iter(text) {
