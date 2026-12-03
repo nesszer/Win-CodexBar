@@ -47,6 +47,9 @@ export function LoginProgressNotice({
       <p className={textClassName}>
         <span>{withValue(t(codeKey), <strong>{code}</strong>)}</span>
         <CopyCodeButton
+          // Keyed by code, so a new code gets a fresh button and a late
+          // "Copied" from the previous code never lands on it.
+          key={code}
           code={code}
           t={t}
           className={`${buttonClassName} login-progress__copy`}

@@ -150,6 +150,20 @@ describe("useLoginPhase", () => {
     expect(result.current.progress?.codeCopy).toBe("copied");
   });
 
+  it("keeps a manual copy when the automatic write rejects afterwards", async () => {
+    let rejectAuto: (error: Error) => void = () => {};
+    const writeText = vi.fn(() => new Promise<void>((_, reject) => (rejectAuto = reject)));
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    const { result } = await mount("copilot");
+
+    emit({ providerId: "copilot", phase: "waiting-browser", authLink: null, userCode: "FIXT-0013" });
+    expect(result.current.progress?.codeCopy).toBe("pending");
+
+    act(() => result.current.markCodeCopied("FIXT-0013"));
+    await act(async () => rejectAuto(new Error("denied")));
+    expect(result.current.progress?.codeCopy).toBe("copied");
+  });
+
   it("starts a new code's copy result over instead of carrying the last one", async () => {
     let resolveSecond: () => void = () => {};
     const writeText = vi

@@ -138,6 +138,31 @@ describe("LoginProgressNotice", () => {
     expect(codeLine("FIXT-0009")).toBe("Device code copied to clipboard: FIXT-0009");
   });
 
+  it("does not carry a late Copied from the previous code to a new one", async () => {
+    let resolveManual: () => void = () => {};
+    const writeText = vi
+      .fn()
+      .mockResolvedValueOnce(undefined) // automatic copy of the first code
+      .mockImplementationOnce(() => new Promise<void>((resolve) => (resolveManual = resolve))) // manual copy of it
+      .mockImplementation(() => new Promise<void>(() => {})); // automatic copy of the second code stays pending
+    mockClipboard(writeText);
+    await showCode("FIXT-0014");
+    await act(async () => {});
+
+    fireEvent.click(screen.getByRole("button", { name: "Copy code" }));
+    const payload: LoginPhasePayload = {
+      providerId: "copilot",
+      phase: "waiting-browser",
+      authLink: "https://github.com/login/device",
+      userCode: "FIXT-0015",
+    };
+    act(() => eventMocks.listeners.get("login-phase")?.({ payload }));
+    await act(async () => resolveManual());
+
+    expect(screen.queryByRole("button", { name: "Copied" })).toBeNull();
+    expect(codeLine("FIXT-0015")).toBe("Device code: FIXT-0015");
+  });
+
   it("shows only the status line without a code", () => {
     render(
       <LoginProgressNotice

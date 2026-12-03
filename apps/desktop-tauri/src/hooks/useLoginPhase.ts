@@ -57,11 +57,16 @@ export function useLoginPhase(providerId: string | null | undefined): {
     setState(next);
   }, []);
 
-  /** Records a copy result, if that provider still shows that code. */
+  /**
+   * Records a copy result, if that provider still shows that code. Once any
+   * copy of the code succeeded, a later failure (say, the automatic write
+   * rejecting after a manual copy) does not undo it.
+   */
   const settleCopy = useCallback(
     (owner: string, code: string, codeCopy: CodeCopyState) => {
       const prev = current.current;
       if (!prev || prev.providerId !== owner || prev.progress.userCode !== code) return;
+      if (prev.progress.codeCopy === "copied") return;
       commit({ ...prev, progress: { ...prev.progress, codeCopy } });
     },
     [commit],
