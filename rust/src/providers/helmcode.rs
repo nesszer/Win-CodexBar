@@ -7,13 +7,17 @@ use serde_json::Value;
 use std::time::Duration;
 
 use crate::core::{
-    CostSnapshot, FetchContext, Provider, ProviderError, ProviderFetchResult, ProviderId,
-    RateWindow, SourceMode, UsageSnapshot,
+    CostSnapshot, FetchContext, Provider, ProviderDisplayDetail, ProviderError,
+    ProviderFetchResult, ProviderId, RateWindow, SourceMode, UsageSnapshot,
 };
-use crate::providers::{BoundedBodyError, read_bounded_response};
+use crate::providers::{BoundedBodyError, format, read_bounded_response};
 
 const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
 const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
+/// Upstream lists this many models per credit detail section.
+const MAX_CREDIT_MODEL_ROWS: usize = 20;
+/// Upstream's value for a credit figure the plan does not report.
+const NOT_REPORTED: &str = "—";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tenant {
@@ -40,6 +44,36 @@ impl Tenant {
     fn origin(self) -> String {
         format!("https://cloud.{}", self.domain())
     }
+}
+
+/// How a dashboard request treats a missing or failed response.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Need {
+    /// Every failure is an error.
+    Required,
+    /// Like `Required`, except HTTP 404 means the tenant has no such endpoint.
+    MissingAllowed,
+    /// Every failure means absent, so the quota never depends on it.
+    Optional,
+}
+
+/// `/api/usage/credits` for a tenant metered in credits (upstream #5044).
+#[derive(Debug, Clone, PartialEq)]
+struct CreditPlan {
+    allowance: f64,
+    used: f64,
+    period_start: Option<DateTime<Utc>>,
+    period_end: Option<DateTime<Utc>>,
+    models: Vec<CreditModel>,
+    pack: Option<f64>,
+    frozen: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct CreditModel {
+    name: String,
+    used: Option<f64>,
+    credits_per_million_tokens: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -130,8 +164,21 @@ impl HelmcodeProvider {
         tenant: Tenant,
         cookie: &str,
     ) -> Result<ProviderFetchResult, ProviderError> {
-        let quota_request = self.get(tenant, cookie, "/api/usage/quota", false);
-        let billing_request = self.get(tenant, cookie, "/api/billing", true);
+        // Only an absent or explicitly disabled credit plan permits the legacy
+        // token quotas, which a credit-metered tenant no longer updates.
+        let credit_plan = self
+            .get(tenant, cookie, "/api/usage/credits", Need::MissingAllowed)
+            .await?;
+        if let Some(plan) = credit_plan
+            .as_ref()
+            .map(parse_credit_plan)
+            .transpose()?
+            .flatten()
+        {
+            return Ok(credit_plan_result(tenant, &plan));
+        }
+        let quota_request = self.get(tenant, cookie, "/api/usage/quota", Need::Required);
+        let billing_request = self.get(tenant, cookie, "/api/billing", Need::Optional);
         let (quota_result, billing_result) = tokio::join!(quota_request, billing_request);
 
         let quota = quota_result?.ok_or_else(|| parse_failure("quota"))?;
@@ -150,7 +197,7 @@ impl HelmcodeProvider {
                 .then_with(|| a.name.cmp(&b.name))
         });
         let credits = if tenant == Tenant::Helmcode {
-            self.get(tenant, cookie, "/api/billing/credits", true)
+            self.get(tenant, cookie, "/api/billing/credits", Need::Optional)
                 .await?
         } else {
             None
@@ -181,8 +228,9 @@ impl HelmcodeProvider {
         tenant: Tenant,
         cookie: &str,
         path: &str,
-        optional: bool,
+        need: Need,
     ) -> Result<Option<Value>, ProviderError> {
+        let optional = need == Need::Optional;
         let request_timeout = Duration::from_secs(if optional { 2 } else { 8 });
         let response = match self
             .client
@@ -199,7 +247,9 @@ impl HelmcodeProvider {
             Err(error) => return Err(error.into()),
         };
         let status = response.status();
-        if optional && status != StatusCode::OK {
+        if (optional && status != StatusCode::OK)
+            || (need == Need::MissingAllowed && status == StatusCode::NOT_FOUND)
+        {
             return Ok(None);
         }
         if status == StatusCode::UNAUTHORIZED
@@ -290,17 +340,7 @@ fn parse_models(quota: &Value, premium: bool) -> Result<Vec<ModelQuota>, Provide
         .iter()
         .map(|value| {
             let row = value.as_object().ok_or_else(|| parse_failure("model"))?;
-            let name = row
-                .get("model")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|name| {
-                    !name.is_empty()
-                        && name.chars().count() <= 120
-                        && !name.chars().any(char::is_control)
-                })
-                .ok_or_else(|| parse_failure("model name"))?
-                .to_string();
+            let name = model_name(row.get("model")).ok_or_else(|| parse_failure("model name"))?;
             let cap = nonnegative(row.get("cap"), "cap")?;
             let used = nonnegative(row.get("tokensUsed"), "tokensUsed")?;
             let credit =
@@ -335,6 +375,171 @@ fn parse_models(quota: &Value, premium: bool) -> Result<Vec<ModelQuota>, Provide
             Err(error) => Some(Err(error)),
         })
         .collect()
+}
+
+/// Upstream `ctx.isDetailLabel`: non-empty, at most 120 characters, no control characters.
+fn model_name(value: Option<&Value>) -> Option<String> {
+    value
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|name| {
+            !name.is_empty() && name.chars().count() <= 120 && !name.chars().any(char::is_control)
+        })
+        .map(str::to_string)
+}
+
+/// `None` for a plan reported as disabled. A plan that is enabled must report
+/// finite, non-negative totals and a positive allowance.
+fn parse_credit_plan(value: &Value) -> Result<Option<CreditPlan>, ProviderError> {
+    let object = value
+        .as_object()
+        .ok_or_else(|| parse_failure("expected object"))?;
+    match object.get("enabled") {
+        Some(Value::Bool(true)) => {}
+        Some(Value::Bool(false)) => return Ok(None),
+        _ => return Err(parse_failure("enabled")),
+    }
+    let allowance = credit_amount(object.get("allowanceCredits"), "allowanceCredits")?;
+    let used = credit_amount(object.get("usedCredits"), "usedCredits")?;
+    if allowance <= 0.0 {
+        return Err(parse_failure("allowanceCredits"));
+    }
+    let date = |field: &str| match object.get(field) {
+        Some(Value::String(text)) => DateTime::parse_from_rfc3339(text)
+            .map(|date| Some(date.with_timezone(&Utc)))
+            .map_err(|_| parse_failure(field)),
+        _ => Ok(None),
+    };
+    let models = match object.get("models") {
+        Some(Value::Array(rows)) => rows
+            .iter()
+            .map(|value| {
+                let row = value
+                    .as_object()
+                    .ok_or_else(|| parse_failure("credit model"))?;
+                Ok(CreditModel {
+                    name: model_name(row.get("model"))
+                        .ok_or_else(|| parse_failure("credit model name"))?,
+                    used: optional_credit_amount(row.get("creditsThisMonth"), "creditsThisMonth")?,
+                    credits_per_million_tokens: optional_credit_amount(
+                        row.get("approxCreditsPerMTokens"),
+                        "approxCreditsPerMTokens",
+                    )?,
+                })
+            })
+            .collect::<Result<_, ProviderError>>()?,
+        _ => Vec::new(),
+    };
+    Ok(Some(CreditPlan {
+        allowance,
+        used,
+        period_start: date("periodStart")?,
+        period_end: date("periodEnd")?,
+        models,
+        pack: optional_credit_amount(object.get("packCredits"), "packCredits")?,
+        frozen: object.get("frozen") == Some(&Value::Bool(true)),
+    }))
+}
+
+/// One Credits window over the billing period, with per-model detail rows and
+/// no token windows or prepaid balance.
+fn credit_plan_result(tenant: Tenant, plan: &CreditPlan) -> ProviderFetchResult {
+    let window_minutes = match (plan.period_start, plan.period_end) {
+        // Upstream rounds the millisecond span to whole minutes.
+        (Some(start), Some(end)) if end > start => {
+            u32::try_from(((end - start).num_milliseconds() + 30_000) / 60_000).ok()
+        }
+        _ => None,
+    };
+    let primary = RateWindow::with_details(
+        (plan.used / plan.allowance * 100.0).clamp(0.0, 100.0),
+        window_minutes,
+        plan.period_end,
+        Some(format!(
+            "{} / {}",
+            credit_text(Some(plan.used)),
+            credit_text(Some(plan.allowance))
+        )),
+    )
+    .with_description_as_detail()
+    .with_quota(plan.allowance, "credits");
+    let usage = UsageSnapshot::new(primary)
+        .with_primary_label("Credits")
+        .with_organization(tenant.name())
+        .with_login_method("Dashboard session");
+
+    let listed = &plan.models[..plan.models.len().min(MAX_CREDIT_MODEL_ROWS)];
+    let mut rows: Vec<(&str, String, &str, String)> = Vec::new();
+    for (index, model) in listed.iter().enumerate() {
+        rows.push((
+            "Credits used",
+            format!("credits-used-{index}"),
+            &model.name,
+            credit_text(model.used),
+        ));
+    }
+    if plan.models.len() > MAX_CREDIT_MODEL_ROWS {
+        rows.push((
+            "Credits used",
+            "credits-used-other".into(),
+            "Other models",
+            NOT_REPORTED.into(),
+        ));
+    }
+    for (index, model) in listed.iter().enumerate() {
+        rows.push((
+            "Credits per million tokens",
+            format!("credits-weight-{index}"),
+            &model.name,
+            credit_text(model.credits_per_million_tokens),
+        ));
+    }
+    if let Some(pack) = plan.pack {
+        rows.push((
+            "Credits",
+            "credits-pack".into(),
+            "Top-up credits",
+            credit_text(Some(pack)),
+        ));
+    }
+    if plan.frozen {
+        rows.push((
+            "Credits",
+            "credits-frozen".into(),
+            "Paused during grace period",
+            NOT_REPORTED.into(),
+        ));
+    }
+    let details = rows.into_iter().filter_map(|(section, id, title, value)| {
+        ProviderDisplayDetail::new(id, title, value)?.with_section_title(section)
+    });
+    ProviderFetchResult::new(usage, "web").with_display_details(details)
+}
+
+/// Upstream `ctx.format.number(value, { maximumFractionDigits: 3 })`, or "—"
+/// for a figure the plan did not report.
+fn credit_text(value: Option<f64>) -> String {
+    value.map_or_else(
+        || NOT_REPORTED.to_string(),
+        |value| format::number(value, 3),
+    )
+}
+
+fn credit_amount(value: Option<&Value>, field: &str) -> Result<f64, ProviderError> {
+    value
+        .and_then(Value::as_f64)
+        .filter(|value| value.is_finite() && *value >= 0.0)
+        .ok_or_else(|| parse_failure(field))
+}
+
+fn optional_credit_amount(
+    value: Option<&Value>,
+    field: &str,
+) -> Result<Option<f64>, ProviderError> {
+    match value {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => credit_amount(Some(value), field).map(Some),
+    }
 }
 
 fn model_window(model: &ModelQuota) -> RateWindow {
@@ -443,7 +648,9 @@ fn parse_failure(field: impl AsRef<str>) -> ProviderError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::providers::test_support::{mock_response, mock_response_expect, mock_status};
+    use crate::providers::test_support::{
+        mock_response, mock_response_expect, mock_status, mock_status_expect,
+    };
     use serde_json::json;
 
     const QUOTA_GOLDEN: &str = r#"{"periodStart":"2026-09-01","models":[
@@ -486,6 +693,7 @@ mod tests {
         workspace_id: Option<&str>,
     ) -> Result<ProviderFetchResult, ProviderError> {
         let mut server = mockito::Server::new_async().await;
+        let probe = mock_status_expect(&mut server, "GET", "/api/usage/credits", 404, 1).await;
         let quota = mock_response(&mut server, "GET", "/api/usage/quota", 200, QUOTA_GOLDEN).await;
         let billing = mock_response(
             &mut server,
@@ -512,6 +720,7 @@ mod tests {
         let result = provider_at(&server.url())
             .fetch_usage(&fetch_context(workspace_id))
             .await;
+        probe.assert_async().await;
         quota.assert_async().await;
         billing.assert_async().await;
         credits.assert_async().await;
@@ -734,7 +943,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn nan_tenant_uses_its_identity_and_skips_credits_request() {
+    async fn nan_tenant_uses_its_identity_and_skips_prepaid_balance_request() {
         let result = mock_fetch(200, BILLING_FREE, 200, CREDITS, Some("nanBuilders"))
             .await
             .unwrap();
@@ -772,6 +981,7 @@ mod tests {
             {"model":"helm-a","cap":1000,"tokensUsed":2000,"creditTokens":20}
         ]}"#;
         let mut server = mockito::Server::new_async().await;
+        let probe = mock_status_expect(&mut server, "GET", "/api/usage/credits", 404, 1).await;
         let quota = mock_response(&mut server, "GET", "/api/usage/quota", 200, quota_body).await;
         let billing = mock_response(&mut server, "GET", "/api/billing", 200, "{}").await;
         let credits = mock_response(&mut server, "GET", "/api/billing/credits", 200, "{}").await;
@@ -798,6 +1008,7 @@ mod tests {
                 .contains("20 credit-funded")
         );
         assert!(result.usage.extra_rate_windows.is_empty());
+        probe.assert_async().await;
         quota.assert_async().await;
         billing.assert_async().await;
         credits.assert_async().await;
@@ -864,6 +1075,7 @@ mod tests {
     async fn quota_auth_responses_still_require_authentication() {
         for status in [401, 403, 302] {
             let mut server = mockito::Server::new_async().await;
+            let probe = mock_status_expect(&mut server, "GET", "/api/usage/credits", 404, 1).await;
             let quota = mock_status(&mut server, "GET", "/api/usage/quota", status).await;
             let billing =
                 mock_response(&mut server, "GET", "/api/billing", 200, BILLING_FREE).await;
@@ -874,6 +1086,7 @@ mod tests {
                 matches!(result, Err(ProviderError::AuthRequired)),
                 "HTTP {status}"
             );
+            probe.assert_async().await;
             quota.assert_async().await;
             billing.assert_async().await;
         }
@@ -882,12 +1095,14 @@ mod tests {
     #[tokio::test]
     async fn quota_schema_drift_remains_a_parse_error_when_optional_billing_fails() {
         let mut server = mockito::Server::new_async().await;
+        let probe = mock_status_expect(&mut server, "GET", "/api/usage/credits", 404, 1).await;
         let quota = mock_response(&mut server, "GET", "/api/usage/quota", 200, r#"{"periodStart":"2026-09-01T00:00:00Z","models":[{"model":"helm-model-a","limit":1000000,"consumed":250000}]}"#).await;
         let billing = mock_response(&mut server, "GET", "/api/billing", 503, "bad JSON").await;
         let result = provider_at(&server.url())
             .fetch_usage(&fetch_context(None))
             .await;
         assert!(matches!(result, Err(ProviderError::Parse(_))));
+        probe.assert_async().await;
         quota.assert_async().await;
         billing.assert_async().await;
     }
