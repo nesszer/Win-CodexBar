@@ -217,94 +217,28 @@ bad line
         assert_eq!(decoded, result);
     }
 
+    #[cfg(windows)]
     #[test]
-    fn windows_process_parser_uses_metadata_and_ignores_command_lines() {
-        let output = r#"[
-            {
-                "ProcessId": 101,
-                "ParentProcessId": 1,
-                "CreationDate": "/Date(1783773458193)/",
-                "Name": "claude.exe",
-                "ExecutablePath": "C:\\Tools\\claude.exe",
-                "CommandLine": "claude.exe --api-key super-secret"
-            },
-            {
-                "ProcessId": 202,
-                "ParentProcessId": 1,
-                "CreationDate": "2026-07-12T00:02:03Z",
-                "Name": "codex.exe",
-                "ExecutablePath": "C:\\Tools\\codex.exe"
-            }
-        ]"#;
+    fn native_record_for_a_renamed_agent_process_classifies_as_agent() {
+        use crate::host::processes;
 
-        let records = WindowsProcessOutputParser::parse(output).unwrap();
-
-        assert_eq!(records.len(), 2);
-        assert_eq!(records[0].provider, Some(AgentSessionProvider::Claude));
-        assert_eq!(records[1].provider, Some(AgentSessionProvider::Codex));
-        assert!(records[0].started_at.is_some());
-        assert_eq!(records[0].executable, "claude.exe");
-        assert!(!records[0].executable.contains("super-secret"));
-    }
-
-    #[test]
-    fn windows_process_parser_treats_empty_array_as_empty_result() {
-        let records = WindowsProcessOutputParser::parse("[]").unwrap();
-        assert!(records.is_empty());
-    }
-
-    #[test]
-    fn windows_process_parser_reports_unparseable_output() {
-        let error = WindowsProcessOutputParser::parse("<html>gateway timeout</html>")
-            .expect_err("malformed JSON must be an error");
-        assert!(error.contains("JSON"), "{error}");
-
-        let error = WindowsProcessOutputParser::parse("   ")
-            .expect_err("empty output must be an error");
-        assert!(error.contains("no output"), "{error}");
-    }
-
-    #[test]
-    fn error_tail_caps_line_length_and_redacts() {
-        let stderr = "Authorization: Bearer sk-secret-token\nshort line\n";
-        let tail = LocalAgentSessionScanner::error_tail(stderr);
-
-        assert!(!tail.contains("sk-secret-token"), "{tail}");
-        assert!(tail.contains("[REDACTED]"), "{tail}");
-        for line in tail.split("; ") {
-            assert!(line.chars().count() <= CommandRunner::MAX_LINE_CHARS + 1);
-        }
-    }
-
-    #[test]
-    fn error_tail_truncates_long_lines() {
-        let long_line = "x".repeat(CommandRunner::MAX_LINE_CHARS + 50);
-        let tail = LocalAgentSessionScanner::error_tail(&long_line);
-
-        assert!(tail.ends_with('\u{2026}'), "{tail}");
-        assert!(
-            tail.chars().count() <= CommandRunner::MAX_LINE_CHARS + 1,
-            "{tail}"
+        let child = processes::test_support::RenamedPing::spawn();
+        let entry = processes::snapshot()
+            .expect("process snapshot")
+            .into_iter()
+            .find(|entry| entry.pid == child.pid())
+            .expect("child is in the snapshot");
+        let record = WindowsProcessOutputParser::record(
+            entry.pid,
+            entry.ppid,
+            processes::start_time(entry.pid),
+            Some(entry.name),
+            processes::image_path(entry.pid).as_deref(),
         );
-    }
 
-    #[test]
-    fn exit_code_label_is_human_readable() {
-        assert_eq!(LocalAgentSessionScanner::exit_code_label(Some(1)), "1");
-        assert_eq!(
-            LocalAgentSessionScanner::exit_code_label(None),
-            "unknown"
-        );
-    }
-
-    #[test]
-    fn windows_process_query_never_requests_raw_command_lines() {
-        let options = LocalAgentSessionScanner::process_options(Duration::from_secs(2));
-        let script = options.extra_args.last().unwrap();
-
-        assert!(script.contains("ProcessId"));
-        assert!(script.contains("ExecutablePath"));
-        assert!(!script.contains("CommandLine"));
+        assert!(record.is_agent(), "{record:?}");
+        assert_eq!(record.provider, Some(AgentSessionProvider::Codex));
+        assert!(record.command.is_none());
     }
 
     #[test]
