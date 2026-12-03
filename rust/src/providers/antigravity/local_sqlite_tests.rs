@@ -7,7 +7,17 @@ pub(super) fn valid_turn_blob(input: u64, timestamp_seconds: u64) -> Vec<u8> {
 }
 
 fn valid_turn_blob_with_model(input: u64, timestamp_seconds: u64, model: Option<&str>) -> Vec<u8> {
-    let mut usage = field_varint(1, 11);
+    turn_blob_with_model_id(1298, input, timestamp_seconds, model)
+}
+
+/// Usage field 1 is the model enum ID (1298 is `gemini-3.7-flash`), not a token count.
+fn turn_blob_with_model_id(
+    model_id: u64,
+    input: u64,
+    timestamp_seconds: u64,
+    model: Option<&str>,
+) -> Vec<u8> {
+    let mut usage = field_varint(1, model_id);
     usage.extend(field_varint(2, input));
     usage.extend(field_varint(5, 50));
     usage.extend(field_varint(9, 30));
@@ -114,7 +124,7 @@ fn same_named_databases_in_separate_roots_keep_distinct_rows_and_sessions() {
     };
 
     assert_eq!(summary.coverage, LocalHistoryCoverage::Complete);
-    assert_eq!(summary.total_tokens, 496);
+    assert_eq!(summary.total_tokens, 474);
     assert_eq!(summary.session_count, 2);
 }
 
@@ -139,7 +149,7 @@ fn zero_token_unknown_model_does_not_poison_priced_history() {
     };
 
     assert_eq!(summary.coverage, LocalHistoryCoverage::Complete);
-    assert_eq!(summary.total_tokens, 198);
+    assert_eq!(summary.total_tokens, 187);
     assert_eq!(summary.session_count, 2);
     assert_eq!(summary.cost_estimate.coverage.estimated, 1);
     assert_eq!(summary.cost_estimate.coverage.unpriced, 0);
@@ -171,7 +181,7 @@ fn history_beyond_the_former_row_cap_produces_a_complete_summary() {
     let now = Utc::now();
     let timestamp = u64::try_from(now.timestamp()).unwrap();
     // 6 files x 10,000 rows = 60,000 rows, past the former 50,000 aggregate cap.
-    // Each row is worth 198 tokens (the input-100 turn used above).
+    // Each row is worth 187 tokens (the input-100 turn used above).
     let blob = valid_turn_blob(100, timestamp);
     for file in 0..6 {
         let conn = database_at(&root, &format!("session-{file}.db"));
@@ -187,7 +197,7 @@ fn history_beyond_the_former_row_cap_produces_a_complete_summary() {
     };
 
     assert_eq!(summary.coverage, LocalHistoryCoverage::Complete);
-    assert_eq!(summary.total_tokens, 60_000 * 198);
+    assert_eq!(summary.total_tokens, 60_000 * 187);
 }
 
 #[test]
@@ -313,7 +323,63 @@ fn contradicting_rows_for_one_index_are_withheld_not_published() {
 }
 
 #[test]
-fn list_price_uses_prompt_plus_input_and_output_plus_reasoning() {
+fn usage_field_1_is_a_model_enum_id_not_input_tokens() {
+    // Upstream 0.71.0 #4124: a row that sets only field 1 carries no tokens.
+    let dir = tempfile::tempdir().unwrap();
+    let root = cli_root(&dir);
+    let now = Utc::now();
+    let timestamp = u64::try_from(now.timestamp()).unwrap();
+    let conn = database_at(&root, "one.db");
+    insert_row(
+        &conn,
+        1,
+        valid_turn_blob_with_model(100, timestamp, Some("claude-sonnet-4-6")),
+    );
+    let mut chat = field_bytes(4, &field_varint(1, 1298));
+    chat.extend(field_bytes(9, &field_bytes(4, &field_varint(1, timestamp))));
+    chat.extend(field_bytes(19, b"fixture-unpriced"));
+    insert_row(&conn, 2, field_bytes(1, &chat));
+    drop(conn);
+
+    let SQLiteScan::Summary(summary) = summarize(std::slice::from_ref(&root), now, 30) else {
+        panic!("supported databases should produce coverage");
+    };
+
+    assert_eq!(summary.coverage, LocalHistoryCoverage::Complete);
+    assert_eq!(summary.total_tokens, 187);
+    assert_eq!(summary.cost_estimate.coverage.estimated, 1);
+    assert_eq!(summary.cost_estimate.coverage.unpriced, 0);
+}
+
+#[test]
+fn copies_differing_only_in_model_enum_id_conflict() {
+    // Upstream 0.71.0 #4124: field 1 no longer counts as tokens but still identifies the row,
+    // so two copies of one row that differ only there are withheld; equal copies count once.
+    for (second_model_id, coverage, total_tokens) in [
+        (1318, LocalHistoryCoverage::Partial, 0),
+        (1298, LocalHistoryCoverage::Complete, 187),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let timestamp = u64::try_from(Utc::now().timestamp()).unwrap();
+        let conn = database_at(&cli_root(&dir), "one.db");
+        for model_id in [1298, second_model_id] {
+            insert_row(
+                &conn,
+                1,
+                turn_blob_with_model_id(model_id, 100, timestamp, None),
+            );
+        }
+        drop(conn);
+
+        let summary = expect_summary(&dir);
+
+        assert_eq!(summary.coverage, coverage, "{second_model_id}");
+        assert_eq!(summary.total_tokens, total_tokens, "{second_model_id}");
+    }
+}
+
+#[test]
+fn list_price_uses_input_and_output_plus_reasoning() {
     // Upstream AntigravityLocalReaderTests: a known model gets a list-price estimate, a routing
     // variant prices from its base model, and an unknown model stays unpriced.
     let dir = tempfile::tempdir().unwrap();
@@ -335,9 +401,9 @@ fn list_price_uses_prompt_plus_input_and_output_plus_reasoning() {
     let SQLiteScan::Summary(summary) = summarize(std::slice::from_ref(&root), now, 30) else {
         panic!("supported databases should produce coverage");
     };
-    // system prompt 11 + input 100, cache read 50, output 30 + reasoning 7.
+    // Input 100, cache read 50, reasoning 30 + output 7. The model enum ID in field 1 is not input.
     let per_request =
-        crate::core::CostUsagePricing::claude_cost_usd("claude-sonnet-4-6", 111, 50, 0, 37)
+        crate::core::CostUsagePricing::claude_cost_usd("claude-sonnet-4-6", 100, 50, 0, 37)
             .expect("built-in public price");
     assert_eq!(summary.coverage, LocalHistoryCoverage::Complete);
     assert_eq!(summary.cost_estimate.coverage.estimated, 2);
@@ -413,13 +479,13 @@ fn routine_read_offers_background_pricing_only_for_unpriced_history() {
     }
 
     let known = routine_read(Some(Some("claude-sonnet-4-6")));
-    assert_eq!(known.total_tokens, 198);
+    assert_eq!(known.total_tokens, 187);
     assert!(known.total_usd().is_some());
     assert!(background_pricing_refresh(&known).is_none());
 
     let unknown = routine_read(Some(Some("gemini-fixture-unpriced")));
     assert_eq!(unknown.coverage, LocalHistoryCoverage::Complete);
-    assert_eq!(unknown.total_tokens, 198);
+    assert_eq!(unknown.total_tokens, 187);
     assert_eq!(unknown.total_usd(), None);
     assert!(background_pricing_refresh(&unknown).is_some());
 }
