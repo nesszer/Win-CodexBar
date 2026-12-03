@@ -80,11 +80,37 @@ pub struct ApiKeysUpdatedPayload {
     pub provider_id: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+/// Where a provider sign-in started from Settings has got to. The wire
+/// strings are the kebab-case variant names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export, export_to = "../../src/types/generated/")]
+pub enum LoginPhase {
+    Idle,
+    Requesting,
+    WaitingBrowser,
+    Complete,
+}
+
+impl From<codexbar::login::LoginPhase> for LoginPhase {
+    fn from(phase: codexbar::login::LoginPhase) -> Self {
+        match phase {
+            codexbar::login::LoginPhase::Idle => Self::Idle,
+            codexbar::login::LoginPhase::Requesting => Self::Requesting,
+            codexbar::login::LoginPhase::WaitingBrowser => Self::WaitingBrowser,
+            codexbar::login::LoginPhase::Complete => Self::Complete,
+        }
+    }
+}
+
+/// `login-phase` payload. `authLink` is the page the user finishes signing in
+/// on, when the flow knows it; it is `null` otherwise.
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/types/generated/")]
 pub struct LoginPhasePayload {
     pub provider_id: String,
-    pub phase: String,
+    pub phase: LoginPhase,
     pub auth_link: Option<String>,
 }
 
@@ -161,12 +187,17 @@ pub fn emit_stay_awake_changed(app: &AppHandle, held: bool) {
     let _emit_stay_awake = app.emit(STAY_AWAKE_CHANGED, held);
 }
 
-pub fn emit_login_phase(app: &AppHandle, provider_id: &str, phase: &str, auth_link: Option<&str>) {
+pub fn emit_login_phase(
+    app: &AppHandle,
+    provider_id: &str,
+    phase: LoginPhase,
+    auth_link: Option<&str>,
+) {
     let _emit_login_phase = app.emit(
         LOGIN_PHASE,
         LoginPhasePayload {
             provider_id: provider_id.to_string(),
-            phase: phase.to_string(),
+            phase,
             auth_link: auth_link.map(|s| s.to_string()),
         },
     );
@@ -184,5 +215,49 @@ mod tests {
         .expect("serialize");
         assert_eq!(json, serde_json::json!({ "providerId": "openrouter" }));
         assert_eq!(API_KEYS_UPDATED, "api-keys-updated");
+    }
+
+    #[test]
+    fn login_phase_payload_wire_bytes_are_unchanged_for_every_phase() {
+        let wire = |phase, auth_link: Option<&str>| {
+            serde_json::to_string(&LoginPhasePayload {
+                provider_id: "kiro".into(),
+                phase,
+                auth_link: auth_link.map(str::to_string),
+            })
+            .expect("serialize")
+        };
+        assert_eq!(
+            wire(LoginPhase::Idle, None),
+            r#"{"providerId":"kiro","phase":"idle","authLink":null}"#
+        );
+        assert_eq!(
+            wire(LoginPhase::Requesting, None),
+            r#"{"providerId":"kiro","phase":"requesting","authLink":null}"#
+        );
+        assert_eq!(
+            wire(
+                LoginPhase::WaitingBrowser,
+                Some("https://github.com/login/device")
+            ),
+            r#"{"providerId":"kiro","phase":"waiting-browser","authLink":"https://github.com/login/device"}"#
+        );
+        assert_eq!(
+            wire(LoginPhase::Complete, None),
+            r#"{"providerId":"kiro","phase":"complete","authLink":null}"#
+        );
+        assert_eq!(LOGIN_PHASE, "login-phase");
+    }
+
+    #[test]
+    fn core_login_phases_map_to_the_same_wire_phase() {
+        use codexbar::login::LoginPhase as Core;
+        assert_eq!(LoginPhase::from(Core::Idle), LoginPhase::Idle);
+        assert_eq!(LoginPhase::from(Core::Requesting), LoginPhase::Requesting);
+        assert_eq!(
+            LoginPhase::from(Core::WaitingBrowser),
+            LoginPhase::WaitingBrowser
+        );
+        assert_eq!(LoginPhase::from(Core::Complete), LoginPhase::Complete);
     }
 }

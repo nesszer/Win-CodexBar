@@ -1,0 +1,116 @@
+import { act, renderHook } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { LoginPhasePayload } from "../types/generated/LoginPhasePayload";
+
+const eventMocks = vi.hoisted(() => ({
+  listeners: new Map<string, (event: { payload: unknown }) => void>(),
+  listen: vi.fn(),
+}));
+
+vi.mock("@tauri-apps/api/event", () => eventMocks);
+
+import { loginPhaseLabelKey, useLoginPhase } from "./useLoginPhase";
+
+function emit(payload: LoginPhasePayload) {
+  act(() => {
+    eventMocks.listeners.get("login-phase")?.({ payload });
+  });
+}
+
+beforeEach(() => {
+  eventMocks.listeners.clear();
+  eventMocks.listen.mockImplementation(
+    (name: string, handler: (event: { payload: unknown }) => void) => {
+      eventMocks.listeners.set(name, handler);
+      return Promise.resolve(() => eventMocks.listeners.delete(name));
+    },
+  );
+});
+
+async function mount(providerId: string | null) {
+  const hook = renderHook(({ id }) => useLoginPhase(id), { initialProps: { id: providerId } });
+  await act(async () => {});
+  return hook;
+}
+
+describe("useLoginPhase", () => {
+  it("tracks its own provider's phases until complete", async () => {
+    const { result } = await mount("kiro");
+
+    emit({ providerId: "kiro", phase: "requesting", authLink: null });
+    expect(result.current.progress).toEqual({ phase: "requesting", authLink: null });
+
+    emit({ providerId: "kiro", phase: "waiting-browser", authLink: "https://example.test/login" });
+    expect(result.current.progress).toEqual({
+      phase: "waiting-browser",
+      authLink: "https://example.test/login",
+    });
+
+    emit({ providerId: "kiro", phase: "complete", authLink: null });
+    expect(result.current.progress).toBeNull();
+  });
+
+  it("ignores another provider's phases", async () => {
+    const { result } = await mount("kiro");
+
+    emit({ providerId: "copilot", phase: "waiting-browser", authLink: null });
+    expect(result.current.progress).toBeNull();
+
+    emit({ providerId: "kiro", phase: "requesting", authLink: null });
+    emit({ providerId: "copilot", phase: "complete", authLink: null });
+    expect(result.current.progress?.phase).toBe("requesting");
+  });
+
+  it("clears on idle, on clear() and when the provider changes", async () => {
+    const { result, rerender } = await mount("copilot");
+
+    emit({ providerId: "copilot", phase: "requesting", authLink: null });
+    emit({ providerId: "copilot", phase: "idle", authLink: null });
+    expect(result.current.progress).toBeNull();
+
+    emit({ providerId: "copilot", phase: "requesting", authLink: null });
+    act(() => result.current.clear());
+    expect(result.current.progress).toBeNull();
+
+    emit({ providerId: "copilot", phase: "requesting", authLink: null });
+    rerender({ id: "kiro" });
+    await act(async () => {});
+    expect(result.current.progress).toBeNull();
+  });
+
+  it("never shows the previous provider's progress, even for one render", async () => {
+    const seen: string[] = [];
+    const { rerender } = renderHook(
+      ({ id }) => {
+        const { progress } = useLoginPhase(id);
+        seen.push(`${id}:${progress?.phase ?? "none"}`);
+        return progress;
+      },
+      { initialProps: { id: "copilot" } },
+    );
+    await act(async () => {});
+    emit({ providerId: "copilot", phase: "waiting-browser", authLink: null });
+    seen.length = 0;
+
+    rerender({ id: "kiro" });
+    await act(async () => {});
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.every((entry) => entry === "kiro:none")).toBe(true);
+
+    rerender({ id: "copilot" });
+    await act(async () => {});
+    expect(seen[seen.length - 1]).toBe("copilot:none");
+  });
+
+  it("stops listening on unmount", async () => {
+    const { unmount } = await mount("kiro");
+    expect(eventMocks.listeners.has("login-phase")).toBe(true);
+    unmount();
+    expect(eventMocks.listeners.has("login-phase")).toBe(false);
+  });
+
+  it("maps phases to the upstream wording keys", () => {
+    expect(loginPhaseLabelKey("requesting")).toBe("LoginPhaseRequesting");
+    expect(loginPhaseLabelKey("waiting-browser")).toBe("LoginPhaseWaitingBrowser");
+  });
+});

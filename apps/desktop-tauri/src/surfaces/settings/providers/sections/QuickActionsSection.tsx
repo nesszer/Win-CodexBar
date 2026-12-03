@@ -8,6 +8,8 @@ interface Props {
   onOpenDashboard: () => void;
   onOpenStatusPage: () => void;
   onBuyCredits: () => void;
+  /** Sign-in progress for "Switch account…", shown under the link row. */
+  loginStatus?: string | null;
   t: (key: LocaleKey) => string;
 }
 
@@ -23,6 +25,7 @@ export function QuickActionsSection({
   onOpenDashboard,
   onOpenStatusPage,
   onBuyCredits,
+  loginStatus = null,
   t,
 }: Props) {
   const links: { key: string; label: LocaleKey; onClick: () => void; disabled?: boolean }[] = [];
@@ -39,18 +42,26 @@ export function QuickActionsSection({
   if (links.length === 0) return null;
 
   return (
-    <div className="provider-detail-links">
-      {links.map((link) => (
-        <button
-          key={link.key}
-          type="button"
-          className="provider-detail-link-btn"
-          disabled={link.disabled}
-          onClick={link.onClick}
-        >
-          {t(link.label)}
-        </button>
-      ))}
-    </div>
+    <>
+      <div className="provider-detail-links">
+        {links.map((link) => (
+          <button
+            key={link.key}
+            type="button"
+            className="provider-detail-link-btn"
+            disabled={link.disabled}
+            onClick={link.onClick}
+          >
+            {t(link.label)}
+          </button>
+        ))}
+      </div>
+      {/* Upstream shows the progress as the "Switch account" subtitle. */}
+      {loginStatus && (
+        <p className="provider-detail-helper" role="status">
+          {loginStatus}
+        </p>
+      )}
+    </>
   );
 }
