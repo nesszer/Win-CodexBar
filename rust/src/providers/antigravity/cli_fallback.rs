@@ -271,6 +271,15 @@ where
     reachable().await
 }
 
+/// The failure a refresh reports when the reachability gate refuses an agy
+/// launch. The managed path returns it directly so the passive probe, which
+/// runs the same gate, does not probe a second time.
+pub(super) fn oauth_unreachable() -> LiveFailure {
+    LiveFailure::cannot_connect(
+        "Antigravity OAuth endpoint unreachable; skipping passive agy CLI probe",
+    )
+}
+
 async fn fetch_print_usage(binary: &Path) -> Result<ProviderFetchResult, LiveFailure> {
     fetch_print_usage_if_reachable(binary, VERSION_TIMEOUT, passive_probe_allowed().await).await
 }
@@ -281,9 +290,7 @@ async fn fetch_print_usage_if_reachable(
     probe_allowed: bool,
 ) -> Result<ProviderFetchResult, LiveFailure> {
     if !probe_allowed {
-        return Err(LiveFailure::cannot_connect(
-            "Antigravity OAuth endpoint unreachable; skipping passive agy CLI probe",
-        ));
+        return Err(oauth_unreachable());
     }
     fetch_print_usage_with_version_timeout(binary, version_timeout).await
 }
@@ -1022,6 +1029,20 @@ mod tests {
         }
         assert!(!proxy_env_configured(|_: &str| Some(OsString::new())));
         assert!(!proxy_env_configured(|_: &str| None));
+    }
+
+    #[tokio::test]
+    async fn a_refused_passive_probe_reports_the_shared_offline_failure() {
+        // The managed path returns oauth_unreachable() instead of running the
+        // passive probe, so both must report the same failure.
+        let error = fetch_print_usage_if_reachable(
+            Path::new("agy-that-must-not-run.exe"),
+            Duration::from_secs(1),
+            false,
+        )
+        .await
+        .expect_err("a refused probe must not run agy");
+        assert_eq!(error.to_string(), oauth_unreachable().to_string());
     }
 
     #[tokio::test]

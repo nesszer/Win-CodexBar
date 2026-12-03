@@ -945,18 +945,20 @@ async fn managed_launch_gate_keeps_the_cleanup_reserve_and_bounds_the_probe() {
 
     // Reachable with budget left: the launch is allowed and the probe ran once.
     let deadline = Instant::now() + Duration::from_secs(10);
-    AntigravityProvider::managed_launch_gate(deadline, move || async move {
+    let allowed = AntigravityProvider::managed_launch_gate(deadline, move || async move {
         counter.set(counter.get() + 1);
         true
     })
     .await
-    .expect("a reachable endpoint allows the launch");
+    .expect("a probe within budget reports its result");
+    assert!(allowed, "a reachable endpoint allows the launch");
     assert_eq!(probes.get(), 1);
 
-    // Unreachable with budget left: refused as an unreachable endpoint.
+    // Unreachable with budget left: reported as offline, not as an error, so
+    // the caller can skip the passive probe instead of probing again.
     let deadline = Instant::now() + Duration::from_secs(10);
-    let error = AntigravityProvider::managed_launch_gate(deadline, || async { false })
+    let allowed = AntigravityProvider::managed_launch_gate(deadline, || async { false })
         .await
-        .expect_err("an unreachable endpoint must not launch agy");
-    assert!(error.to_string().contains("unreachable"));
+        .expect("an unreachable endpoint is a result, not a timeout");
+    assert!(!allowed, "an unreachable endpoint must not launch agy");
 }

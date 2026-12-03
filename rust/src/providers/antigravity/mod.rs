@@ -522,7 +522,9 @@ impl AntigravityProvider {
         let Some(binary) = cli_resolution::locate_agy_binary()? else {
             return Ok(ManagedAgyOutcome::Missing);
         };
-        Self::managed_launch_gate(deadline, cli_fallback::passive_probe_allowed).await?;
+        if !Self::managed_launch_gate(deadline, cli_fallback::passive_probe_allowed).await? {
+            return Ok(ManagedAgyOutcome::Offline);
+        }
         let probe_client = loopback_client(AGY_PROBE_TIMEOUT)?;
         let config = managed_agy_config(binary);
         let mut managed = ManagedProcess::spawn(&config)?;
@@ -589,11 +591,12 @@ impl AntigravityProvider {
         result
     }
 
-    /// Pre-spawn gate for a managed launch. The reachability probe may only use
-    /// the time left before `AGY_CLEANUP_RESERVE`. A probe that runs past that
-    /// budget reports the managed timeout rather than "offline".
+    /// Pre-spawn gate for a managed launch: whether the OAuth endpoint is
+    /// reachable. The reachability probe may only use the time left before
+    /// `AGY_CLEANUP_RESERVE`. A probe that runs past that budget reports the
+    /// managed timeout rather than "offline".
     #[cfg(windows)]
-    async fn managed_launch_gate<F, Fut>(deadline: Instant, probe: F) -> Result<(), ProviderError>
+    async fn managed_launch_gate<F, Fut>(deadline: Instant, probe: F) -> Result<bool, ProviderError>
     where
         F: FnOnce() -> Fut,
         Fut: Future<Output = bool>,
@@ -603,16 +606,9 @@ impl AntigravityProvider {
             .checked_sub(AGY_CLEANUP_RESERVE)
             .filter(|budget| !budget.is_zero())
             .ok_or_else(Self::managed_agy_timeout)?;
-        let allowed = tokio::time::timeout(budget, probe())
+        tokio::time::timeout(budget, probe())
             .await
-            .map_err(|_| Self::managed_agy_timeout())?;
-        if allowed {
-            Ok(())
-        } else {
-            Err(ProviderError::Other(
-                "Antigravity OAuth endpoint unreachable; skipping managed agy launch".to_string(),
-            ))
-        }
+            .map_err(|_| Self::managed_agy_timeout())
     }
 
     #[cfg(windows)]
@@ -698,6 +694,11 @@ impl AntigravityProvider {
                 Ok(Some(result))
             }
             Ok(ManagedAgyOutcome::Missing) => Ok(None),
+            Ok(ManagedAgyOutcome::Offline) => Self::resolve_probe_failure(
+                cli_fallback::oauth_unreachable(),
+                Self::offline_usage_result(),
+            )
+            .map(Some),
             Err(error) => {
                 if !matches!(error, ProviderError::AuthRequired) {
                     tracing::debug!(%error, "managed Antigravity CLI probe failed");
@@ -786,6 +787,13 @@ impl AntigravityProvider {
                                 return Ok(result);
                             }
                             Ok(ManagedAgyOutcome::Missing) => {}
+                            // The passive CLI fallback below runs the same
+                            // reachability gate. End here instead of probing
+                            // the endpoint a second time; the failure is the
+                            // one that fallback would return.
+                            Ok(ManagedAgyOutcome::Offline) => {
+                                return Err(cli_fallback::oauth_unreachable());
+                            }
                             Err(error) => {
                                 if matches!(error, ProviderError::AuthRequired) {
                                     return Err(error.into());
@@ -999,6 +1007,9 @@ enum ManagedAgyOutcome {
     Fetched(ProviderFetchResult),
     /// No configured `agy` executable exists, so offline history may be used.
     Missing,
+    /// The reachability gate found Google's OAuth endpoint unreachable, so
+    /// `agy` was not started. The passive CLI probe uses the same gate.
+    Offline,
 }
 
 /// Headless PTY session for one managed fetch. It carries the same agy
