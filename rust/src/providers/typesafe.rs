@@ -14,10 +14,9 @@ use crate::core::{
     ProviderFetchResult, ProviderId, RateWindow, SourceMode, UsageSnapshot,
 };
 
-pub(crate) const BILLING_URL: &str = "https://console.typesafe.ai/settings/billing";
+pub(crate) const BILLING_URL: &str = "https://console.typesafe.ai/billing";
 const ORIGIN: &str = "https://console.typesafe.ai";
 const OVERVIEW_PATH: &str = "/api/billing/overview";
-const OVERVIEW_REFERER: &str = "https://console.typesafe.ai/billing";
 const OVERVIEW_FAILURE: &str = "TypeSafe billing overview could not be read. Open https://console.typesafe.ai/billing to check access; if the page opens, report the integration failure.";
 // Cloudflare blocks non-browser user agents, so send a browser-style one.
 const USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36";
@@ -99,7 +98,7 @@ impl TypeSafeProvider {
                 .header("Cookie", cookie)
                 .header("Accept", "application/json")
                 .header("Origin", ORIGIN)
-                .header("Referer", OVERVIEW_REFERER)
+                .header("Referer", BILLING_URL)
                 .header("Sec-Fetch-Site", "same-origin")
                 .header("Sec-Fetch-Mode", "cors")
                 .header("Sec-Fetch-Dest", "empty")
