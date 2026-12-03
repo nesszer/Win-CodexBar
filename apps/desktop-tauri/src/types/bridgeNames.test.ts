@@ -36,8 +36,10 @@ function literalText(argument: ts.Expression | undefined): string | undefined {
  * strings are ignored. Plugin commands (`plugin:...`) are not in the
  * generated table and stay literal.
  */
-export function literalBridgeNames(source: string): string[] {
-  const file = ts.createSourceFile("scan.tsx", source, ts.ScriptTarget.Latest, false, ts.ScriptKind.TSX);
+export function literalBridgeNames(source: string, fileName = "scan.tsx"): string[] {
+  // .ts and .tsx parse differently: `<T>expr` is a type assertion in .ts but JSX in .tsx.
+  const kind = fileName.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
+  const file = ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, false, kind);
   const found: string[] = [];
   const visit = (node: ts.Node) => {
     if (ts.isCallExpression(node)) {
@@ -103,12 +105,18 @@ describe("bridge name literals", () => {
     ]);
   });
 
+  it("parses .ts files as TypeScript, where <T>expr is a type assertion", () => {
+    const sample = 'const n = <number>1;\nlisten("provider-updated", handler);';
+    expect(literalBridgeNames(sample, "hook.ts")).toEqual(['listen("provider-updated")']);
+  });
+
+  // Parses every production source, so allow for a loaded machine.
   it("finds no literal command or event names in production sources", () => {
     const found = productionSources(SRC).flatMap((file) =>
-      literalBridgeNames(readFileSync(file, "utf8")).map((call) => `${file.slice(SRC.length + 1)}: ${call}`),
+      literalBridgeNames(readFileSync(file, "utf8"), file).map((call) => `${file.slice(SRC.length + 1)}: ${call}`),
     );
     expect(found).toEqual([]);
-  });
+  }, 30_000);
 
   it("keys every generated name by itself or its Rust constant", () => {
     for (const [key, name] of Object.entries(COMMANDS)) expect(name).toBe(key);
