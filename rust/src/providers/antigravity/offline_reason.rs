@@ -126,6 +126,16 @@ impl LiveFailure {
         Self::new(ProviderError::Other(format!("{context}: {error}")), reason)
     }
 
+    /// The remote OAuth endpoint required for silent refresh could not be
+    /// reached (offline / DNS unavailable), so the passive `agy` probe was
+    /// skipped before it could fall back to an interactive browser sign-in.
+    pub(super) fn cannot_connect(message: impl Into<String>) -> Self {
+        Self::new(
+            ProviderError::Other(message.into()),
+            LiveFailureReason::CannotConnect,
+        )
+    }
+
     /// A classified `agy` print-usage failure. The error text is the same
     /// fixed description, so raw subprocess output never reaches it.
     pub(super) fn cli_report(failure: CliPrintFailure) -> Self {

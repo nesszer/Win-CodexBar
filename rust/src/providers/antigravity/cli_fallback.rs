@@ -34,6 +34,10 @@ const REPORT_MAX_OUTPUT_BYTES: usize = 1_048_576;
 const WORKDIR_CREATE_ATTEMPTS: usize = 8;
 const OAUTH_CREDENTIALS_ENV: &str = "ANTIGRAVITY_OAUTH_CREDENTIALS_JSON";
 const DISABLE_AUTO_UPDATE_ENV: &str = "AGY_CLI_DISABLE_AUTO_UPDATE";
+const BROWSER_ENV: &str = "BROWSER";
+const OAUTH_REACHABILITY_HOST: &str = "oauth2.googleapis.com";
+const OAUTH_REACHABILITY_PORT: u16 = 443;
+const OAUTH_REACHABILITY_TIMEOUT: Duration = Duration::from_secs(3);
 
 #[derive(Debug)]
 struct PrivateWorkdir {
@@ -157,8 +161,131 @@ async fn agy_version(binary: &Path, timeout: Duration) -> Result<String, LiveFai
     Ok(String::from_utf8_lossy(&version).trim().to_string())
 }
 
+/// Verify that Google's OAuth token endpoint is reachable before running a
+/// passive `agy` CLI probe. When offline or DNS is unavailable, `agy` treats
+/// the silent token refresh network error as unauthenticated in print mode and
+/// opens an interactive browser OAuth tab on every refresh tick (#1096 /
+/// upstream steipete/CodexBar#4441).
+pub(super) async fn oauth_endpoint_reachable() -> bool {
+    tcp_endpoint_reachable(
+        OAUTH_REACHABILITY_HOST,
+        OAUTH_REACHABILITY_PORT,
+        OAUTH_REACHABILITY_TIMEOUT,
+    )
+    .await
+}
+
+/// Whether any address `host` resolves to accepts a TCP connection within
+/// `timeout`, which bounds the lookup and the connects together. The addresses
+/// are tried at once rather than in turn, so one stalled address (say, an IPv6
+/// route that drops packets) cannot use up the budget of a working one.
+async fn tcp_endpoint_reachable(host: &str, port: u16, timeout: Duration) -> bool {
+    let deadline = tokio::time::Instant::now() + timeout;
+    let Ok(Ok(addresses)) =
+        tokio::time::timeout_at(deadline, tokio::net::lookup_host((host, port))).await
+    else {
+        return false;
+    };
+    any_address_connects(addresses, deadline, |address| async move {
+        tokio::net::TcpStream::connect(address).await.is_ok()
+    })
+    .await
+}
+
+/// Runs `connect` for every address at once, each bounded by `deadline`, and
+/// reports whether any of them succeeded.
+async fn any_address_connects<C, Fut>(
+    addresses: impl IntoIterator<Item = std::net::SocketAddr>,
+    deadline: tokio::time::Instant,
+    connect: C,
+) -> bool
+where
+    C: Fn(std::net::SocketAddr) -> Fut,
+    Fut: std::future::Future<Output = bool> + Send + 'static,
+{
+    let mut attempts = tokio::task::JoinSet::new();
+    for address in addresses {
+        let attempt = connect(address);
+        attempts.spawn(async move {
+            tokio::time::timeout_at(deadline, attempt)
+                .await
+                .unwrap_or(false)
+        });
+    }
+    while let Some(attempt) = attempts.join_next().await {
+        if attempt.unwrap_or(false) {
+            // Dropping the set aborts the attempts still in flight.
+            return true;
+        }
+    }
+    false
+}
+
+/// Environment variables that route agy's traffic through a proxy. Both cases
+/// are checked. ALL_PROXY is included fail-open: a false match only keeps the
+/// behaviour from before the gate existed.
+const PROXY_ENV_VARS: [&str; 6] = [
+    "HTTPS_PROXY",
+    "https_proxy",
+    "HTTP_PROXY",
+    "http_proxy",
+    "ALL_PROXY",
+    "all_proxy",
+];
+
+/// Whether agy will inherit a proxy. Both spawn paths pass the inherited
+/// environment through (only the OAuth credentials variable is removed), so this
+/// reads what agy sees. A direct TCP connect cannot reach a proxy-only route,
+/// which is why a configured proxy skips the gate. CodexBar's own Settings
+/// proxy is not counted: it configures CodexBar's reqwest clients only and is
+/// never exported to agy. The Windows system proxy is not counted either: Go's
+/// net/http reads these environment variables and does not consult WinINET or
+/// WinHTTP.
+fn proxy_env_configured(lookup: impl Fn(&str) -> Option<OsString>) -> bool {
+    PROXY_ENV_VARS
+        .iter()
+        .any(|name| lookup(name).is_some_and(|value| !value.is_empty()))
+}
+
+/// Whether a passive or managed agy launch may start. A configured proxy skips
+/// the direct reachability probe and keeps the previous behaviour.
+pub(super) async fn passive_probe_allowed() -> bool {
+    passive_probe_allowed_with(
+        |name: &str| std::env::var_os(name),
+        oauth_endpoint_reachable,
+    )
+    .await
+}
+
+async fn passive_probe_allowed_with<F, Fut>(
+    lookup: impl Fn(&str) -> Option<OsString>,
+    reachable: F,
+) -> bool
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = bool>,
+{
+    if proxy_env_configured(lookup) {
+        return true;
+    }
+    reachable().await
+}
+
 async fn fetch_print_usage(binary: &Path) -> Result<ProviderFetchResult, LiveFailure> {
-    fetch_print_usage_with_version_timeout(binary, VERSION_TIMEOUT).await
+    fetch_print_usage_if_reachable(binary, VERSION_TIMEOUT, passive_probe_allowed().await).await
+}
+
+async fn fetch_print_usage_if_reachable(
+    binary: &Path,
+    version_timeout: Duration,
+    probe_allowed: bool,
+) -> Result<ProviderFetchResult, LiveFailure> {
+    if !probe_allowed {
+        return Err(LiveFailure::cannot_connect(
+            "Antigravity OAuth endpoint unreachable; skipping passive agy CLI probe",
+        ));
+    }
+    fetch_print_usage_with_version_timeout(binary, version_timeout).await
 }
 
 async fn fetch_print_usage_with_version_timeout(
@@ -183,12 +310,16 @@ async fn fetch_print_usage_with_version_timeout(
 /// Environment overrides shared by every CodexBar-owned `agy` child: version
 /// checks, print usage and the managed session. Passive probes must not start
 /// agy's background auto-updater, even when the inherited environment sets it
-/// to `false`. agy ignores `1`, so the lowercase `true` is required.
+/// to `false`. agy ignores `1`, so the lowercase `true` is required. Setting
+/// `BROWSER=false` also provides defense-in-depth against browser launches.
 pub(super) fn child_environment() -> Vec<(OsString, OsString)> {
-    vec![(
-        OsString::from(DISABLE_AUTO_UPDATE_ENV),
-        OsString::from("true"),
-    )]
+    vec![
+        (
+            OsString::from(DISABLE_AUTO_UPDATE_ENV),
+            OsString::from("true"),
+        ),
+        (OsString::from(BROWSER_ENV), OsString::from("false")),
+    ]
 }
 
 fn prepare_command(binary: &Path, args: &[&str], working_dir: &Path) -> AsyncCommand {
@@ -461,9 +592,12 @@ mod tests {
     #[tokio::test]
     async fn missing_agy_executable_is_classified() {
         let dir = tempfile::tempdir().expect("fixture directory");
-        let failure = fetch_print_usage(&dir.path().join("agy.exe"))
-            .await
-            .expect_err("a missing executable cannot report usage");
+        // Pass reachability=true: this test is about classifying a missing
+        // binary, and must not depend on the network.
+        let failure =
+            fetch_print_usage_if_reachable(&dir.path().join("agy.exe"), VERSION_TIMEOUT, true)
+                .await
+                .expect_err("a missing executable cannot report usage");
         assert_eq!(
             failure.reason(),
             LiveFailureReason::CliReport(CliPrintFailure::ExecutableNotFound)
@@ -776,5 +910,142 @@ mod tests {
         let guards =
             std::fs::read_to_string(dir.path().join("guards.txt")).expect("guard log written");
         assert_eq!(guards, "--version:true\r\n-p:true\r\n");
+    }
+
+    #[test]
+    fn every_cli_child_carries_the_browser_override() {
+        let workdir = PrivateWorkdir::create().expect("private working directory");
+        for args in [&VERSION_ARGS[..], &USAGE_ARGS[..]] {
+            let command = prepare_command(Path::new("agy"), args, workdir.path());
+            assert!(command.as_std().get_envs().any(|(key, value)| {
+                key == std::ffi::OsStr::new(BROWSER_ENV)
+                    && value == Some(std::ffi::OsStr::new("false"))
+            }));
+        }
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn offline_gate_spawns_no_agy_and_a_reachable_gate_does() {
+        let dir = tempfile::tempdir().expect("fixture directory");
+        let marker = dir.path().join("spawned.txt");
+        let binary = dir.path().join("agy.cmd");
+        std::fs::write(
+            &binary,
+            "@echo off\r\necho ran>> \"%~dp0spawned.txt\"\r\nexit /b 0\r\n",
+        )
+        .expect("agy fixture");
+        let spawns = || {
+            std::fs::read_to_string(&marker)
+                .map(|text| text.lines().count())
+                .unwrap_or(0)
+        };
+
+        let failure = fetch_print_usage_if_reachable(&binary, FIXTURE_VERSION_TIMEOUT, false)
+            .await
+            .expect_err("offline gate should skip spawning agy");
+        assert_eq!(failure.reason(), LiveFailureReason::CannotConnect);
+        assert!(!failure.is_auth_required());
+        // Offline means zero agy spawns. Browser OAuth only starts inside agy.
+        assert_eq!(spawns(), 0, "agy must not be spawned while offline");
+
+        // Positive control: the same fixture is spawned once the gate allows it.
+        fetch_print_usage_if_reachable(&binary, FIXTURE_VERSION_TIMEOUT, true)
+            .await
+            .ok();
+        assert!(spawns() >= 1, "the reachable gate must reach agy");
+    }
+
+    #[tokio::test]
+    async fn a_stalled_address_does_not_hide_a_working_one() {
+        // The first address never answers, as a dropped route would; the second
+        // connects at once. Listed in that order, as a resolver might return them.
+        let stalled: std::net::SocketAddr = "192.0.2.1:443".parse().expect("address");
+        let working: std::net::SocketAddr = "192.0.2.2:443".parse().expect("address");
+        let budget = Duration::from_secs(3);
+        let started = tokio::time::Instant::now();
+        let reachable =
+            any_address_connects([stalled, working], started + budget, |address| async move {
+                if address == stalled {
+                    std::future::pending::<bool>().await
+                } else {
+                    true
+                }
+            })
+            .await;
+        assert!(reachable, "the working address must be found");
+        assert!(
+            started.elapsed() < budget,
+            "the working address must not wait for the stalled one"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_stalled_only_address_is_bounded_by_the_deadline() {
+        let stalled: std::net::SocketAddr = "192.0.2.1:443".parse().expect("address");
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(200);
+        let reachable = any_address_connects([stalled], deadline, |_| async {
+            std::future::pending::<bool>().await
+        })
+        .await;
+        assert!(!reachable);
+        assert!(tokio::time::Instant::now() < deadline + Duration::from_secs(1));
+    }
+
+    #[tokio::test]
+    async fn real_connects_find_a_local_listener_and_reject_a_closed_port() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind a local listener");
+        let open = listener.local_addr().expect("listener address");
+        // Take a free local port, then close it so connects are refused.
+        let closed = std::net::TcpListener::bind("127.0.0.1:0")
+            .and_then(|probe| probe.local_addr())
+            .expect("free local port");
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+        let connect =
+            |address| async move { tokio::net::TcpStream::connect(address).await.is_ok() };
+        assert!(any_address_connects([closed, open], deadline, connect).await);
+        assert!(!any_address_connects([closed], deadline, connect).await);
+        assert!(!any_address_connects(Vec::new(), deadline, connect).await);
+    }
+
+    #[test]
+    fn proxy_env_detection_accepts_either_case_and_ignores_empty_values() {
+        for name in PROXY_ENV_VARS {
+            let lookup =
+                |key: &str| (key == name).then(|| OsString::from("http://proxy.invalid:8080"));
+            assert!(
+                proxy_env_configured(lookup),
+                "{name} should count as a proxy"
+            );
+        }
+        assert!(!proxy_env_configured(|_: &str| Some(OsString::new())));
+        assert!(!proxy_env_configured(|_: &str| None));
+    }
+
+    #[tokio::test]
+    async fn configured_proxy_skips_the_reachability_gate() {
+        let probed = std::cell::Cell::new(false);
+        let probe_flag = &probed;
+        let allowed = passive_probe_allowed_with(
+            |key: &str| (key == "ALL_PROXY").then(|| OsString::from("http://proxy.invalid:8080")),
+            move || async move {
+                probe_flag.set(true);
+                false
+            },
+        )
+        .await;
+        assert!(allowed, "a configured proxy must skip the gate");
+        assert!(
+            !probed.get(),
+            "the direct TCP probe must not run behind a proxy"
+        );
+    }
+
+    #[tokio::test]
+    async fn without_a_proxy_the_reachability_result_decides() {
+        assert!(!passive_probe_allowed_with(|_: &str| None, || async { false }).await);
+        assert!(passive_probe_allowed_with(|_: &str| None, || async { true }).await);
     }
 }
