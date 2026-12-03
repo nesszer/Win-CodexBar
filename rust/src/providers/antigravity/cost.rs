@@ -12,13 +12,16 @@ const ROUTING_VARIANT_SUFFIXES: [&str; 3] = ["-tiered", "-low", "-thinking"];
 
 /// Gemini 3.1 Pro is catalogued only as `gemini-3.1-pro-preview`. Antigravity records it under
 /// product aliases and effort tiers that name no catalogued model (upstream 0.70.0 #4094;
-/// ccusage's Antigravity adapter maps the same IDs). Keys match case-insensitively.
-const PRICING_MODEL_ALIASES: [(&str, &str); 5] = [
+/// ccusage's Antigravity adapter maps the same IDs). Safety-routed Gemini 3.7 Flash turns record
+/// the same model enum ID as ordinary `gemini-3.7-flash` turns (upstream 0.71.0 #4124). Keys
+/// match case-insensitively.
+const PRICING_MODEL_ALIASES: [(&str, &str); 6] = [
     ("gemini-pro-default", "gemini-3.1-pro-preview"),
     ("gemini-pro-agent", "gemini-3.1-pro-preview"),
     ("gemini-3.1-pro", "gemini-3.1-pro-preview"),
     ("gemini-3.1-pro-high", "gemini-3.1-pro-preview"),
     ("gemini-3.1-pro-low", "gemini-3.1-pro-preview"),
+    ("gemini-3.7-flash-safety-le", "gemini-3.7-flash"),
 ];
 
 /// models.dev entries worth refreshing for unpriced history, grouped by
@@ -400,8 +403,8 @@ mod pricing_alias_tests {
         let snapshot =
             ModelsDevPricingSnapshot::from_catalog_json_for_tests(PREVIEW_CATALOG).unwrap();
         let price = snapshot_price(&snapshot);
-        // Upstream fixture turn: system prompt 11 + input 100, cache read 50, output 30 +
-        // reasoning 7, priced at input 1, cache read 0.2 and output 2 USD per million tokens.
+        // Input 111, cache read 50, output plus reasoning 37, priced at input 1, cache read 0.2
+        // and output 2 USD per million tokens.
         let expected = 111e-6 + 50.0 * 0.2e-6 + 37.0 * 2e-6;
 
         for model in [
@@ -434,6 +437,46 @@ mod pricing_alias_tests {
                 "{model}"
             );
         }
+    }
+
+    #[test]
+    fn safety_routed_gemini_flash_prices_from_gemini_3_7_flash() {
+        // Upstream 0.71.0 #4124: safety-routed turns record the same model enum ID as ordinary
+        // gemini-3.7-flash turns. Only pricing uses the alias; the recorded name stays.
+        assert_eq!(
+            pricing_base_model("gemini-3.7-flash-safety-le"),
+            Some("gemini-3.7-flash")
+        );
+        let snapshot = ModelsDevPricingSnapshot::from_catalog_json_for_tests(
+            r#"{
+                "google": {
+                    "id": "google",
+                    "models": {
+                        "gemini-3.7-flash": {
+                            "id": "gemini-3.7-flash",
+                            "cost": {"input": 0.5, "output": 3, "cache_read": 0.05}
+                        }
+                    }
+                }
+            }"#,
+        )
+        .unwrap();
+        let price = snapshot_price(&snapshot);
+        assert_close(
+            estimate_cost_usd_with(Some("gemini-3.7-flash-safety-le"), 100, 50, 0, 37, &price),
+            100.0 * 0.5e-6 + 50.0 * 0.05e-6 + 37.0 * 3e-6,
+            "gemini-3.7-flash-safety-le",
+        );
+
+        let mut estimate = LocalCostEstimate::default();
+        estimate.record_list_price(Some("gemini-3.7-flash-safety-le"), None);
+        assert_eq!(
+            refresh_targets(&estimate)["google"],
+            HashSet::from([
+                "gemini-3.7-flash-safety-le".to_string(),
+                "gemini-3.7-flash".to_string(),
+            ])
+        );
     }
 
     #[test]
