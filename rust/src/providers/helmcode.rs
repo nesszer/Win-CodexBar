@@ -891,4 +891,241 @@ mod tests {
         quota.assert_async().await;
         billing.assert_async().await;
     }
+
+    /// Upstream fixture `Tests/.../Helmcode/credits-usage.json` (upstream #5044).
+    const USAGE_CREDITS: &str = r#"{
+        "enabled": true,
+        "tier": "inference",
+        "periodStart": "2026-11-06T16:01:55Z",
+        "periodEnd": "2026-12-06T16:01:55Z",
+        "allowanceCredits": 7000,
+        "usedCredits": 10.6,
+        "remainingCredits": 6989.4,
+        "packCredits": 25,
+        "packExpiresAt": "2027-05-06T16:01:55Z",
+        "frontierPaused": false,
+        "frozen": false,
+        "models": [
+            {"model": "helm-credit-a", "displayName": "Helm Credit A", "description": "Fast general model",
+             "approxCreditsPerMTokens": 1.075, "rates": {"inputPerM": 10.5, "cachedInputPerM": 0.21, "outputPerM": 42},
+             "creditsThisMonth": 10.6, "tokensThisMonth": 4628477, "tags": ["ZDR"]},
+            {"model": "helm-credit-b", "displayName": "Helm Credit B", "description": "Larger reasoning model",
+             "approxCreditsPerMTokens": 11.45, "rates": {"inputPerM": 49, "cachedInputPerM": 1.05, "outputPerM": 154},
+             "creditsThisMonth": 0, "tokensThisMonth": 0, "tags": ["ZDR"]}
+        ]
+    }"#;
+
+    /// Serves the credit plan probe plus the legacy token-quota endpoints, and
+    /// asserts the probe ran once and each legacy endpoint ran `legacy_hits` times.
+    async fn credit_fetch(
+        credits_status: usize,
+        credits_body: &str,
+        workspace_id: Option<&str>,
+        legacy_hits: usize,
+    ) -> Result<ProviderFetchResult, ProviderError> {
+        let mut server = mockito::Server::new_async().await;
+        let probe = mock_response_expect(
+            &mut server,
+            "GET",
+            "/api/usage/credits",
+            credits_status,
+            credits_body,
+            1,
+        )
+        .await;
+        let quota = mock_response_expect(
+            &mut server,
+            "GET",
+            "/api/usage/quota",
+            200,
+            QUOTA_GOLDEN,
+            legacy_hits,
+        )
+        .await;
+        let billing = mock_response_expect(
+            &mut server,
+            "GET",
+            "/api/billing",
+            200,
+            BILLING_FREE,
+            legacy_hits,
+        )
+        .await;
+        let result = provider_at(&server.url())
+            .fetch_usage(&fetch_context(workspace_id))
+            .await;
+        probe.assert_async().await;
+        quota.assert_async().await;
+        billing.assert_async().await;
+        result
+    }
+
+    fn detail<'a>(result: &'a ProviderFetchResult, section: &str, title: &str) -> Option<&'a str> {
+        result
+            .display_details()
+            .iter()
+            .find(|row| row.section_title() == Some(section) && row.title() == title)
+            .map(|row| row.value())
+    }
+
+    #[tokio::test]
+    async fn nan_credit_plan_replaces_frozen_token_quotas() {
+        let result = credit_fetch(200, USAGE_CREDITS, Some("nanBuilders"), 0)
+            .await
+            .unwrap();
+        let usage = &result.usage;
+        assert_eq!(usage.primary_label.as_deref(), Some("Credits"));
+        assert!((usage.primary.used_percent - 10.6 / 7000.0 * 100.0).abs() < 1e-10);
+        assert_eq!(usage.primary.quota_limit, Some(7000.0));
+        assert_eq!(usage.primary.quota_unit.as_deref(), Some("credits"));
+        assert_eq!(
+            usage.primary.reset_description.as_deref(),
+            Some("10.6 / 7,000")
+        );
+        assert!(usage.primary.description_is_detail);
+        assert_eq!(usage.primary.window_minutes, Some(43_200));
+        assert_eq!(
+            usage.primary.resets_at,
+            Some(
+                DateTime::parse_from_rfc3339("2026-12-06T16:01:55Z")
+                    .unwrap()
+                    .into()
+            )
+        );
+        assert!(usage.extra_rate_windows.is_empty());
+        assert!(result.cost.is_none());
+        assert_eq!(usage.account_organization.as_deref(), Some("NaN Builders"));
+        assert_eq!(usage.login_method.as_deref(), Some("Dashboard session"));
+    }
+
+    #[tokio::test]
+    async fn credit_details_carry_per_model_usage_weights_and_pack() {
+        let result = credit_fetch(200, USAGE_CREDITS, Some("nanBuilders"), 0)
+            .await
+            .unwrap();
+        assert_eq!(
+            detail(&result, "Credits used", "helm-credit-a"),
+            Some("10.6")
+        );
+        assert_eq!(detail(&result, "Credits used", "helm-credit-b"), Some("0"));
+        assert_eq!(
+            detail(&result, "Credits per million tokens", "helm-credit-a"),
+            Some("1.075")
+        );
+        assert_eq!(
+            detail(&result, "Credits per million tokens", "helm-credit-b"),
+            Some("11.45")
+        );
+        assert_eq!(detail(&result, "Credits", "Top-up credits"), Some("25"));
+        assert_eq!(
+            detail(&result, "Credits", "Paused during grace period"),
+            None
+        );
+
+        // A missing per-model figure is shown as unknown, never as zero.
+        let missing = USAGE_CREDITS.replace(r#""creditsThisMonth": 10.6,"#, "");
+        let result = credit_fetch(200, &missing, Some("nanBuilders"), 0)
+            .await
+            .unwrap();
+        assert_eq!(detail(&result, "Credits used", "helm-credit-a"), Some("—"));
+
+        // Twenty models are listed; the rest collapse into one row. A frozen
+        // plan says so.
+        let models = (0..21)
+            .map(|index| json!({"model": format!("helm-{index:02}"), "creditsThisMonth": index, "approxCreditsPerMTokens": 1}))
+            .collect::<Vec<_>>();
+        let body = json!({"enabled": true, "allowanceCredits": 7000, "usedCredits": 1, "frozen": true, "models": models});
+        let result = credit_fetch(200, &body.to_string(), Some("nanBuilders"), 0)
+            .await
+            .unwrap();
+        assert_eq!(detail(&result, "Credits used", "helm-19"), Some("19"));
+        assert_eq!(detail(&result, "Credits used", "helm-20"), None);
+        assert_eq!(detail(&result, "Credits used", "Other models"), Some("—"));
+        assert_eq!(
+            detail(&result, "Credits per million tokens", "helm-20"),
+            None
+        );
+        assert_eq!(
+            detail(&result, "Credits", "Paused during grace period"),
+            Some("—")
+        );
+        assert_eq!(detail(&result, "Credits", "Top-up credits"), None);
+    }
+
+    #[tokio::test]
+    async fn tenants_without_a_credit_plan_keep_token_quotas() {
+        for workspace in [None, Some("nanBuilders")] {
+            for (status, body) in [(404, "{}"), (200, r#"{"enabled":false}"#)] {
+                let result = credit_fetch(status, body, workspace, 1)
+                    .await
+                    .unwrap_or_else(|error| panic!("{workspace:?} {status} {body}: {error}"));
+                assert_eq!(result.usage.primary_label, None);
+                assert_eq!(result.usage.primary.quota_unit, None);
+                assert_eq!(result.usage.extra_rate_windows.len(), 3);
+                assert!(result.display_details().is_empty());
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn reported_zero_credits_stay_zero_without_inventing_a_billing_period() {
+        let result = credit_fetch(
+            200,
+            r#"{"enabled":true,"allowanceCredits":7000,"usedCredits":0}"#,
+            Some("nanBuilders"),
+            0,
+        )
+        .await
+        .unwrap();
+        assert_eq!(result.usage.primary.used_percent, 0.0);
+        assert_eq!(result.usage.primary.resets_at, None);
+        assert_eq!(result.usage.primary.window_minutes, None);
+        assert_eq!(result.usage.primary_label.as_deref(), Some("Credits"));
+    }
+
+    #[tokio::test]
+    async fn malformed_credit_totals_fail_instead_of_reporting_an_empty_plan() {
+        for body in [
+            r#"{"enabled":true,"allowanceCredits":"7000","usedCredits":1}"#,
+            r#"{"enabled":true,"allowanceCredits":0,"usedCredits":1}"#,
+            r#"{"enabled":true,"allowanceCredits":7000,"usedCredits":-1}"#,
+            r#"{"enabled":true,"allowanceCredits":7000}"#,
+            r#"{"enabled":true,"allowanceCredits":7000,"usedCredits":1e400}"#,
+            r#"{"enabled":true,"allowanceCredits":true,"usedCredits":1}"#,
+            r#"{"enabled":true,"allowanceCredits":7000,"usedCredits":1,"models":[{"model":"a","creditsThisMonth":-1}]}"#,
+            r#"{"enabled":true,"allowanceCredits":7000,"usedCredits":1,"models":["a"]}"#,
+            r#"{"enabled":true,"allowanceCredits":7000,"usedCredits":1,"packCredits":"25"}"#,
+            "{}",
+            r#"{"enabled":null}"#,
+            r#"{"enabled":"true"}"#,
+            "[]",
+            "not JSON",
+        ] {
+            let result = credit_fetch(200, body, Some("nanBuilders"), 0).await;
+            assert!(
+                matches!(result, Err(ProviderError::Parse(_))),
+                "{body}: {result:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn failing_credit_probe_fails_instead_of_returning_frozen_token_quotas() {
+        for status in [429, 500, 403, 400] {
+            let result = credit_fetch(status, "{}", Some("nanBuilders"), 0).await;
+            match (status, &result) {
+                (429, Err(ProviderError::Other(message))) => {
+                    assert!(message.contains("rate limit"), "{message}");
+                }
+                (500, Err(ProviderError::Other(message))) => {
+                    assert!(message.contains("unavailable"), "{message}");
+                }
+                (403, Err(ProviderError::AuthRequired)) => {}
+                (400, Err(ProviderError::Other(message))) => {
+                    assert!(message.contains("HTTP 400"), "{message}");
+                }
+                _ => panic!("HTTP {status}: {result:?}"),
+            }
+        }
+    }
 }
