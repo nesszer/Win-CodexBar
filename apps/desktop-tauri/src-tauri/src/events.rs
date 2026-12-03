@@ -13,18 +13,42 @@ use crate::surface_target::SurfaceTarget;
 
 // ── Event name constants ─────────────────────────────────────────────
 
-pub const SURFACE_MODE_CHANGED: &str = "surface-mode-changed";
-pub const PROVIDER_UPDATED: &str = "provider-updated";
-pub const REFRESH_STARTED: &str = "refresh-started";
-pub const REFRESH_COMPLETE: &str = "refresh-complete";
-pub const UPDATE_STATE_CHANGED: &str = "update-state-changed";
-pub const LOCALE_CHANGED: &str = "locale-changed";
-pub const SETTINGS_CHANGED: &str = "settings-changed";
-pub const STAY_AWAKE_CHANGED: &str = "stay-awake-changed";
-pub const CODEX_ACCOUNTS_UPDATED: &str = "codex-accounts-updated";
-pub const API_KEYS_UPDATED: &str = "api-keys-updated";
-pub const LOGIN_PHASE: &str = "login-phase";
-pub const PROVIDER_STATUSES_UPDATED: &str = "provider-statuses-updated";
+/// Declares every event name the shell emits, once. Each entry becomes a
+/// `pub const`; tests also get `ALL`, which the `export_bindings` test writes
+/// to the frontend's generated `bridgeNames.ts`.
+macro_rules! event_names {
+    ($($(#[$meta:meta])* $name:ident = $value:literal;)*) => {
+        $($(#[$meta])* pub const $name: &str = $value;)*
+
+        /// `(constant name, event name)` for every event, in declaration order.
+        #[cfg(test)]
+        pub const ALL: &[(&str, &str)] = &[$((stringify!($name), $name)),*];
+    };
+}
+
+event_names! {
+    SURFACE_MODE_CHANGED = "surface-mode-changed";
+    PROVIDER_UPDATED = "provider-updated";
+    REFRESH_STARTED = "refresh-started";
+    REFRESH_COMPLETE = "refresh-complete";
+    UPDATE_STATE_CHANGED = "update-state-changed";
+    LOCALE_CHANGED = "locale-changed";
+    SETTINGS_CHANGED = "settings-changed";
+    STAY_AWAKE_CHANGED = "stay-awake-changed";
+    CODEX_ACCOUNTS_UPDATED = "codex-accounts-updated";
+    API_KEYS_UPDATED = "api-keys-updated";
+    LOGIN_PHASE = "login-phase";
+    PROVIDER_STATUSES_UPDATED = "provider-statuses-updated";
+    CLAUDE_ACCOUNTS_UPDATED = "claude-accounts-updated";
+    CLAUDE_RECONCILIATION_CHANGED = "claude-reconciliation-changed";
+    /// Emitted after the claude-swap usage cache changes so an open Overview reloads its rows.
+    CLAUDE_SWAP_USAGE_UPDATED = "claude-swap-usage-updated";
+    GROK_ACCOUNTS_UPDATED = "grok-accounts-updated";
+    GLOBAL_SHORTCUT_TRIGGERED = "global-shortcut-triggered";
+    FLOAT_BAR_CONFIG_CHANGED = "float-bar-config-changed";
+    /// Sent only to the Settings window when it is reopened on another tab.
+    SETTINGS_CHANGE_TAB = "settings-change-tab";
+}
 
 // ── Payloads ─────────────────────────────────────────────────────────
 

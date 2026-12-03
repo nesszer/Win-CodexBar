@@ -8,6 +8,7 @@ import type {
 } from "../types/bridge";
 import { getCurrentSurfaceState } from "../lib/tauri";
 import { isSurfaceMode, toSurfaceTarget } from "../lib/settingsWire";
+import { EVENTS } from "../types/generated/bridgeNames";
 
 export interface SurfaceSnapshot {
   mode: SurfaceMode;
@@ -110,7 +111,7 @@ function startSurfaceStore(): void {
 
   storeStarted = true;
 
-  void listen<SurfaceModePayload>("surface-mode-changed", (event) => {
+  void listen<SurfaceModePayload>(EVENTS.SURFACE_MODE_CHANGED, (event) => {
     // Every event is newer than an in-flight initial read, even when it
     // normalizes to the current snapshot and publishes nothing.
     snapshotVersion += 1;

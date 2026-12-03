@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrencyRates, getSettingsSnapshot } from "../lib/tauri";
 import { formatDisplayCurrency } from "../lib/currency";
+import { EVENTS } from "../types/generated/bridgeNames";
 
 interface CurrencyContextValue {
   preferredCode: string;
@@ -55,7 +56,7 @@ export function CurrencyProvider({ children }: { children: ReactNode }) {
       })
       .catch(() => {});
 
-    listen("settings-changed", () => {
+    listen(EVENTS.SETTINGS_CHANGED, () => {
       void getSettingsSnapshot()
         .then((settings) => {
           if (!cancelled) reloadForPreference(settings.preferredCurrencyCode ?? "AUTO");

@@ -3,8 +3,8 @@ import { listen } from "@tauri-apps/api/event";
 import type { ProviderStatusEntry, ProviderStatusEntryWire } from "../types/bridge";
 import { getProviderStatuses } from "../lib/tauri";
 import { toProviderStatusEntries } from "../lib/settingsWire";
+import { EVENTS } from "../types/generated/bridgeNames";
 
-export const PROVIDER_STATUSES_UPDATED = "provider-statuses-updated";
 
 /**
  * Provider service statuses from the shell's status poller. Empty while
@@ -24,7 +24,7 @@ export function useProviderStatuses(): ProviderStatusEntry[] {
     // lands while the read is in flight is newer than the read.
     const initialize = async () => {
       try {
-        unlisten = await listen<ProviderStatusEntryWire[]>(PROVIDER_STATUSES_UPDATED, (event) => {
+        unlisten = await listen<ProviderStatusEntryWire[]>(EVENTS.PROVIDER_STATUSES_UPDATED, (event) => {
           heard = true;
           if (active) setEntries(toProviderStatusEntries(event.payload));
         });

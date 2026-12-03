@@ -406,7 +406,7 @@ async fn run_copilot_device_login(app: &tauri::AppHandle) -> Result<(), String> 
         .map_err(|e| e.to_string())?;
 
     let _ = app.emit(
-        "provider-updated",
+        events::PROVIDER_UPDATED,
         serde_json::json!({ "providerId": "copilot" }),
     );
     Ok(())

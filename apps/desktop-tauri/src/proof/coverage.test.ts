@@ -4,7 +4,7 @@ import { buildProofScenario } from "./fixtures/scenarios";
 import { INERT_ACTIONS, createProofRouter } from "./router";
 
 const SRC = `${import.meta.dirname}/..`;
-const INVOKE_CALL = /\binvoke\s*(?:<[^>]*>)?\(\s*["']([A-Za-z0-9_]+)["']/g;
+const INVOKE_CALL = /\binvoke\s*(?:<[^>]*>)?\(\s*COMMANDS\.([A-Za-z0-9_]+)/g;
 
 function productionSources(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {

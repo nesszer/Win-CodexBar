@@ -33,6 +33,7 @@ import { CURRENCY_PICKER_OPTIONS } from "../../../lib/currency";
 import type { TabProps } from "../settingsTabs";
 import PreferencesTransferSection from "./PreferencesTransferSection";
 import SwitcherShortcutsDialog from "../SwitcherShortcutsDialog";
+import { COMMANDS } from "../../../types/generated/bridgeNames";
 
 /** Select value for Language "System" (follow the Windows display language). */
 const SYSTEM_LANGUAGE = "system";
@@ -169,7 +170,7 @@ export default function GeneralTab({
   );
 
   useEffect(() => {
-    invoke<LanguageOptionWire[]>("get_available_languages")
+    invoke<LanguageOptionWire[]>(COMMANDS.get_available_languages)
       .then((options) => {
         const known = toLanguageOptions(options);
         if (Array.isArray(known) && known.length > 0) setLanguageOptions(known);

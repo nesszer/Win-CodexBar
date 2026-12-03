@@ -34,8 +34,6 @@ use crate::state::AppState;
 
 const STORE_VERSION: u32 = 1;
 const STORE_RELATIVE_PATH: &str = "claude-swap-usage-v1.json";
-/// Emitted after the cache changes so an open Overview reloads its rows.
-pub const CLAUDE_SWAP_USAGE_UPDATED_EVENT: &str = "claude-swap-usage-updated";
 const FIVE_HOUR_MINUTES: u32 = 300;
 const SEVEN_DAY_MINUTES: u32 = 10_080;
 /// Shortest gap between background pool reads, so a burst of refreshes runs the
@@ -402,7 +400,7 @@ pub(crate) fn record_observation(
         claude_swap_snapshot_after_change(&mut state.claude_swap_usage)
     };
     persist_claude_swap_usage(&snapshot);
-    let _ = app.emit(CLAUDE_SWAP_USAGE_UPDATED_EVENT, ());
+    let _ = app.emit(crate::events::CLAUDE_SWAP_USAGE_UPDATED, ());
 }
 
 /// Build the observation for a successful list read. The projection is taken
