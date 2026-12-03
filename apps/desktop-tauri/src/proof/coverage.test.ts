@@ -14,7 +14,15 @@ function productionSources(dir: string): string[] {
   });
 }
 
+// Every test reads the same source scan, so run it once per file.
+let invoked: Map<string, string> | undefined;
+
 function invokedCommands(): Map<string, string> {
+  invoked ??= scanInvokedCommands();
+  return invoked;
+}
+
+function scanInvokedCommands(): Map<string, string> {
   const commands = new Map<string, string>();
   for (const file of productionSources(SRC)) {
     for (const match of readFileSync(file, "utf8").matchAll(INVOKE_CALL)) {
@@ -24,7 +32,9 @@ function invokedCommands(): Map<string, string> {
   return commands;
 }
 
-describe("proof router coverage", () => {
+// The cold import and the source scan run inside a loaded full-suite run, so
+// they can exceed the default 5 s per-test timeout. Scoped to this file only.
+describe("proof router coverage", { timeout: 60_000 }, () => {
   it("finds the frontend's invoke calls", () => {
     expect(invokedCommands().size).toBeGreaterThan(50);
   });

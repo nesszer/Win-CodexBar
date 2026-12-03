@@ -27,7 +27,7 @@ afterEach(async () => {
   window.history.replaceState({}, "", "/");
 });
 
-describe("proof build renders App over the mocked bridge", { timeout: 20_000 }, () => {
+describe("proof build renders App over the mocked bridge", { timeout: 60_000 }, () => {
   it("shows the tray panel with the default providers in the main window", async () => {
     const router = await renderProof("?window=main&fixture=default");
     expect((await screen.findAllByText("Codex")).length).toBeGreaterThan(0);
