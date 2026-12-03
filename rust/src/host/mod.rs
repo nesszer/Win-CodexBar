@@ -3,6 +3,7 @@
 pub mod clipboard;
 pub mod command_runner;
 pub mod console_launch;
+pub mod processes;
 pub mod session;
 
 // Re-exports for future CLI integration
