@@ -13,18 +13,42 @@ use crate::surface_target::SurfaceTarget;
 
 // ── Event name constants ─────────────────────────────────────────────
 
-pub const SURFACE_MODE_CHANGED: &str = "surface-mode-changed";
-pub const PROVIDER_UPDATED: &str = "provider-updated";
-pub const REFRESH_STARTED: &str = "refresh-started";
-pub const REFRESH_COMPLETE: &str = "refresh-complete";
-pub const UPDATE_STATE_CHANGED: &str = "update-state-changed";
-pub const LOCALE_CHANGED: &str = "locale-changed";
-pub const SETTINGS_CHANGED: &str = "settings-changed";
-pub const STAY_AWAKE_CHANGED: &str = "stay-awake-changed";
-pub const CODEX_ACCOUNTS_UPDATED: &str = "codex-accounts-updated";
-pub const API_KEYS_UPDATED: &str = "api-keys-updated";
-pub const LOGIN_PHASE: &str = "login-phase";
-pub const PROVIDER_STATUSES_UPDATED: &str = "provider-statuses-updated";
+/// Declares every event name the shell emits, once. Each entry becomes a
+/// `pub const`; tests also get `ALL`, which the `export_bindings` test writes
+/// to the frontend's generated `bridgeNames.ts`.
+macro_rules! event_names {
+    ($($(#[$meta:meta])* $name:ident = $value:literal;)*) => {
+        $($(#[$meta])* pub const $name: &str = $value;)*
+
+        /// `(constant name, event name)` for every event, in declaration order.
+        #[cfg(test)]
+        pub const ALL: &[(&str, &str)] = &[$((stringify!($name), $name)),*];
+    };
+}
+
+event_names! {
+    SURFACE_MODE_CHANGED = "surface-mode-changed";
+    PROVIDER_UPDATED = "provider-updated";
+    REFRESH_STARTED = "refresh-started";
+    REFRESH_COMPLETE = "refresh-complete";
+    UPDATE_STATE_CHANGED = "update-state-changed";
+    LOCALE_CHANGED = "locale-changed";
+    SETTINGS_CHANGED = "settings-changed";
+    STAY_AWAKE_CHANGED = "stay-awake-changed";
+    CODEX_ACCOUNTS_UPDATED = "codex-accounts-updated";
+    API_KEYS_UPDATED = "api-keys-updated";
+    LOGIN_PHASE = "login-phase";
+    PROVIDER_STATUSES_UPDATED = "provider-statuses-updated";
+    CLAUDE_ACCOUNTS_UPDATED = "claude-accounts-updated";
+    CLAUDE_RECONCILIATION_CHANGED = "claude-reconciliation-changed";
+    /// Emitted after the claude-swap usage cache changes so an open Overview reloads its rows.
+    CLAUDE_SWAP_USAGE_UPDATED = "claude-swap-usage-updated";
+    GROK_ACCOUNTS_UPDATED = "grok-accounts-updated";
+    GLOBAL_SHORTCUT_TRIGGERED = "global-shortcut-triggered";
+    FLOAT_BAR_CONFIG_CHANGED = "float-bar-config-changed";
+    /// Sent only to the Settings window when it is reopened on another tab.
+    SETTINGS_CHANGE_TAB = "settings-change-tab";
+}
 
 // ── Payloads ─────────────────────────────────────────────────────────
 
@@ -56,12 +80,45 @@ pub struct ApiKeysUpdatedPayload {
     pub provider_id: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+/// Where a provider sign-in started from Settings has got to. The wire
+/// strings are the kebab-case variant names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export, export_to = "../../src/types/generated/")]
+pub enum LoginPhase {
+    Idle,
+    Requesting,
+    WaitingBrowser,
+    Complete,
+}
+
+impl From<codexbar::login::LoginPhase> for LoginPhase {
+    fn from(phase: codexbar::login::LoginPhase) -> Self {
+        match phase {
+            codexbar::login::LoginPhase::Idle => Self::Idle,
+            codexbar::login::LoginPhase::Requesting => Self::Requesting,
+            codexbar::login::LoginPhase::WaitingBrowser => Self::WaitingBrowser,
+            codexbar::login::LoginPhase::Complete => Self::Complete,
+        }
+    }
+}
+
+/// `login-phase` payload. `authLink` is the page the user finishes signing in
+/// on, when the flow knows it; it is `null` otherwise.
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/types/generated/")]
 pub struct LoginPhasePayload {
     pub provider_id: String,
-    pub phase: String,
+    pub phase: LoginPhase,
     pub auth_link: Option<String>,
+    /// The one-time code a device login asks the user to type at `authLink`
+    /// (Copilot's `waiting-browser`). Left out of the JSON when there is none,
+    /// so every other payload keeps its bytes. Short-lived and public, but
+    /// still never logged.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub user_code: Option<String>,
 }
 
 // ── Emit helpers ─────────────────────────────────────────────────────
@@ -137,13 +194,20 @@ pub fn emit_stay_awake_changed(app: &AppHandle, held: bool) {
     let _emit_stay_awake = app.emit(STAY_AWAKE_CHANGED, held);
 }
 
-pub fn emit_login_phase(app: &AppHandle, provider_id: &str, phase: &str, auth_link: Option<&str>) {
+pub fn emit_login_phase(
+    app: &AppHandle,
+    provider_id: &str,
+    phase: LoginPhase,
+    auth_link: Option<&str>,
+    user_code: Option<&str>,
+) {
     let _emit_login_phase = app.emit(
         LOGIN_PHASE,
         LoginPhasePayload {
             provider_id: provider_id.to_string(),
-            phase: phase.to_string(),
+            phase,
             auth_link: auth_link.map(|s| s.to_string()),
+            user_code: user_code.map(|s| s.to_string()),
         },
     );
 }
@@ -160,5 +224,76 @@ mod tests {
         .expect("serialize");
         assert_eq!(json, serde_json::json!({ "providerId": "openrouter" }));
         assert_eq!(API_KEYS_UPDATED, "api-keys-updated");
+    }
+
+    #[test]
+    fn login_phase_payload_wire_bytes_are_unchanged_for_every_phase() {
+        let wire = |phase, auth_link: Option<&str>| {
+            serde_json::to_string(&LoginPhasePayload {
+                provider_id: "kiro".into(),
+                phase,
+                auth_link: auth_link.map(str::to_string),
+                user_code: None,
+            })
+            .expect("serialize")
+        };
+        assert_eq!(
+            wire(LoginPhase::Idle, None),
+            r#"{"providerId":"kiro","phase":"idle","authLink":null}"#
+        );
+        assert_eq!(
+            wire(LoginPhase::Requesting, None),
+            r#"{"providerId":"kiro","phase":"requesting","authLink":null}"#
+        );
+        assert_eq!(
+            wire(
+                LoginPhase::WaitingBrowser,
+                Some("https://github.com/login/device")
+            ),
+            r#"{"providerId":"kiro","phase":"waiting-browser","authLink":"https://github.com/login/device"}"#
+        );
+        assert_eq!(
+            wire(LoginPhase::Complete, None),
+            r#"{"providerId":"kiro","phase":"complete","authLink":null}"#
+        );
+        assert_eq!(LOGIN_PHASE, "login-phase");
+    }
+
+    #[test]
+    fn login_phase_payload_carries_a_device_code_only_when_set() {
+        let with_code = serde_json::to_string(&LoginPhasePayload {
+            provider_id: "copilot".into(),
+            phase: LoginPhase::WaitingBrowser,
+            auth_link: Some("https://github.com/login/device".into()),
+            user_code: Some("ABCD-1234".into()),
+        })
+        .expect("serialize");
+        assert_eq!(
+            with_code,
+            r#"{"providerId":"copilot","phase":"waiting-browser","authLink":"https://github.com/login/device","userCode":"ABCD-1234"}"#
+        );
+        let without_code = serde_json::to_string(&LoginPhasePayload {
+            provider_id: "copilot".into(),
+            phase: LoginPhase::WaitingBrowser,
+            auth_link: Some("https://github.com/login/device".into()),
+            user_code: None,
+        })
+        .expect("serialize");
+        assert_eq!(
+            without_code,
+            r#"{"providerId":"copilot","phase":"waiting-browser","authLink":"https://github.com/login/device"}"#
+        );
+    }
+
+    #[test]
+    fn core_login_phases_map_to_the_same_wire_phase() {
+        use codexbar::login::LoginPhase as Core;
+        assert_eq!(LoginPhase::from(Core::Idle), LoginPhase::Idle);
+        assert_eq!(LoginPhase::from(Core::Requesting), LoginPhase::Requesting);
+        assert_eq!(
+            LoginPhase::from(Core::WaitingBrowser),
+            LoginPhase::WaitingBrowser
+        );
+        assert_eq!(LoginPhase::from(Core::Complete), LoginPhase::Complete);
     }
 }

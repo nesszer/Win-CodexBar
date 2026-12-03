@@ -16,6 +16,7 @@ import type {
 } from "../types/bridge";
 import { ALL_LOCALE_KEYS, type LocaleKey } from "./keys";
 import { isLanguage } from "./language";
+import { EVENTS } from "../types/generated/bridgeNames";
 
 interface LocaleContextValue {
   /** Translate a key using the active language. Returns the key name as a
@@ -65,7 +66,7 @@ export function LocaleProvider({ children }: { children: ReactNode }) {
     };
   }, [load]);
 
-  useTauriEvent<LocaleChangedPayload>("locale-changed", (event) => {
+  useTauriEvent<LocaleChangedPayload>(EVENTS.LOCALE_CHANGED, (event) => {
     load(event.payload).catch(() => {
       // Best-effort refetch — the next manual reload will retry.
     });

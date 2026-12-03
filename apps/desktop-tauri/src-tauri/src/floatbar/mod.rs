@@ -11,7 +11,6 @@ mod topmost_guard;
 mod window;
 
 pub use commands::*;
-pub use window::FLOAT_BAR_CONFIG_CHANGED_EVENT;
 pub use window::FLOATBAR_LABEL;
 
 use codexbar::settings::Settings;
@@ -197,7 +196,7 @@ pub fn after_settings_saved(
 }
 
 pub fn notify_settings_changed(app: &tauri::AppHandle) {
-    let _ = app.emit(FLOAT_BAR_CONFIG_CHANGED_EVENT, ());
+    let _ = app.emit(crate::events::FLOAT_BAR_CONFIG_CHANGED, ());
 }
 
 #[cfg(test)]

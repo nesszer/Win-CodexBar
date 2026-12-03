@@ -10,6 +10,7 @@ import {
   getUpdateState,
 } from "../lib/tauri";
 import { useTauriEvent } from "./useTauriEvent";
+import { EVENTS } from "../types/generated/bridgeNames";
 
 export interface UseUpdateStateResult {
   /** Current update lifecycle state from the backend. */
@@ -85,7 +86,7 @@ export function useUpdateState(): UseUpdateStateResult {
     };
   }, []);
 
-  useTauriEvent<UpdateStatePayload>("update-state-changed", (event) => setUpdateState(toUpdateState(event.payload)), []);
+  useTauriEvent<UpdateStatePayload>(EVENTS.UPDATE_STATE_CHANGED, (event) => setUpdateState(toUpdateState(event.payload)), []);
 
   return { updateState, checkNow, download, apply, dismiss, openRelease };
 }
