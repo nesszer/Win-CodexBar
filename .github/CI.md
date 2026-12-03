@@ -23,6 +23,7 @@ The hosted PR check delegates to scripts/local-check.ps1 -Slice ci:
 ~~~powershell
 powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File scripts\circleci-pr.tests.ps1
 cargo fmt --all --check
+bash scripts/gh-safe.tests.sh   # Git Bash, located from git --exec-path
 node --test .github/scripts/interaction-guard.test.mjs
 pnpm --dir apps/desktop-tauri install --frozen-lockfile
 pnpm --dir apps/desktop-tauri run notices:check
