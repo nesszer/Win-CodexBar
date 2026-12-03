@@ -39,16 +39,22 @@ struct Billing {
 
 pub struct TypeSafeProvider {
     client: Client,
+    origin: String,
 }
 
 impl TypeSafeProvider {
     pub fn new() -> Self {
+        Self::with_origin(ORIGIN)
+    }
+
+    fn with_origin(origin: &str) -> Self {
         Self {
             client: crate::core::credentialed_http_client_builder()
                 .redirect(Policy::none())
                 .timeout(REQUEST_TIMEOUT)
                 .build()
                 .unwrap_or_else(|_| Client::new()),
+            origin: origin.to_string(),
         }
     }
 
@@ -74,12 +80,24 @@ impl TypeSafeProvider {
     }
 
     async fn fetch_with_cookie(&self, cookie: &str) -> Result<ProviderFetchResult, ProviderError> {
-        let page = self.get(BILLING_URL, cookie, "text/html").await?;
+        let page = self
+            .get(
+                &format!("{}/settings/billing", self.origin),
+                cookie,
+                "text/html",
+            )
+            .await?;
         let action_id = self.discover_action(cookie, &page).await?;
         let response = match self.post_action(cookie, &action_id).await? {
             Some(response) => response,
             None => {
-                let refreshed_page = self.get(BILLING_URL, cookie, "text/html").await?;
+                let refreshed_page = self
+                    .get(
+                        &format!("{}/settings/billing", self.origin),
+                        cookie,
+                        "text/html",
+                    )
+                    .await?;
                 let refreshed_action = self.discover_action(cookie, &refreshed_page).await?;
                 self.post_action(cookie, &refreshed_action)
                     .await?
@@ -135,7 +153,7 @@ impl TypeSafeProvider {
         tokio::time::timeout(REQUEST_TIMEOUT, async {
             let response = self
                 .client
-                .post(BILLING_URL)
+                .post(format!("{}/settings/billing", self.origin))
                 .header("Cookie", cookie)
                 .header("Origin", ORIGIN)
                 .header("Next-Action", action_id)
@@ -430,6 +448,200 @@ fn parse_failure(field: impl AsRef<str>) -> ProviderError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Recorded overview body shaped like upstream's TypeSafePluginTests fixture
+    // (upstream #4918, #4922, #5022); credit expiry moved to 2100 so it stays active.
+    const OVERVIEW: &str = r#"{"billing":{"plan":"free_plan","spent":0.01,"freeCreditsRemaining":4.98,"balance":4.98,"purchased":0,"resetsInDays":12,"cycleLabel":"September 2026","credits":[{"id":"00000000-0000-4000-8000-000000000001","amount":5,"remaining":4.98,"expiresAt":"2100-10-19T00:00:00Z"},{"id":"00000000-0000-4000-8000-000000000002","amount":2,"remaining":0,"expiresAt":"2100-10-19T00:00:00Z"}]},"payments":[],"credits":[],"hasMore":false}"#;
+    const OVERVIEW_PATH: &str = "/api/billing/overview";
+    const FIXTURE_COOKIE: &str = "session=fixture";
+
+    fn manual_cookie_context() -> FetchContext {
+        FetchContext {
+            source_mode: SourceMode::Web,
+            manual_cookie_header: Some(FIXTURE_COOKIE.into()),
+            ..FetchContext::default()
+        }
+    }
+
+    async fn fetch_overview(
+        status: usize,
+        headers: &[(&str, &str)],
+        body: &str,
+    ) -> Result<ProviderFetchResult, ProviderError> {
+        let mut server = mockito::Server::new_async().await;
+        let mut mock = server
+            .mock("GET", OVERVIEW_PATH)
+            .with_status(status)
+            .with_body(body);
+        for (name, value) in headers {
+            mock = mock.with_header(*name, value);
+        }
+        let _mock = mock.create_async().await;
+        TypeSafeProvider::with_origin(&server.url())
+            .fetch_usage(&manual_cookie_context())
+            .await
+    }
+
+    #[tokio::test]
+    async fn billing_overview_is_one_same_origin_get_mapped_to_spend_balance_and_credits() {
+        let mut server = mockito::Server::new_async().await;
+        let overview = server
+            .mock("GET", OVERVIEW_PATH)
+            .match_header("cookie", FIXTURE_COOKIE)
+            .match_header("accept", "application/json")
+            .match_header("origin", "https://console.typesafe.ai")
+            .match_header("referer", "https://console.typesafe.ai/billing")
+            .match_header("sec-fetch-site", "same-origin")
+            .match_header("sec-fetch-mode", "cors")
+            .match_header("sec-fetch-dest", "empty")
+            .match_header(
+                "user-agent",
+                "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36",
+            )
+            .with_header("content-type", "application/json")
+            .with_body(OVERVIEW)
+            .expect(1)
+            .create_async()
+            .await;
+
+        let result = TypeSafeProvider::with_origin(&server.url())
+            .fetch_usage(&manual_cookie_context())
+            .await
+            .expect("overview fetch");
+
+        overview.assert_async().await;
+        let cost = result.cost.as_ref().expect("cost");
+        assert_eq!(cost.used, 0.01);
+        assert_eq!(cost.balance, Some(4.98));
+        assert_eq!(cost.currency_code, "USD");
+        assert_eq!(cost.period, "September 2026");
+        assert_eq!(result.usage.login_method.as_deref(), Some("Balance $4.98"));
+        let details: Vec<(&str, &str)> = result
+            .display_details()
+            .iter()
+            .map(|detail| (detail.id(), detail.value()))
+            .collect();
+        assert_eq!(details.len(), 2, "plan plus the one non-empty credit");
+        assert_eq!(details[0], ("plan", "Free"));
+        assert_eq!(details[1].0, "credit-0");
+        assert!(details[1].1.starts_with("4.98 of 5"), "{}", details[1].1);
+    }
+
+    #[derive(Debug, PartialEq)]
+    enum Outcome {
+        Expired,
+        Parse,
+        Other(&'static str),
+    }
+
+    #[tokio::test]
+    async fn overview_failures_keep_expiry_integration_and_parse_classes() {
+        const INTEGRATION: &str = "https://console.typesafe.ai/billing";
+        let cases: [(&str, usize, &[(&str, &str)], &str, Outcome); 17] = [
+            ("401", 401, &[], "", Outcome::Expired),
+            ("403", 403, &[], "", Outcome::Expired),
+            (
+                "login redirect",
+                307,
+                &[(
+                    "location",
+                    "https://console.typesafe.ai/login?next=%2Fbilling",
+                )],
+                "",
+                Outcome::Expired,
+            ),
+            (
+                "relative sign-in redirect",
+                302,
+                &[("location", "/sign-in")],
+                "",
+                Outcome::Expired,
+            ),
+            (
+                "foreign host redirect",
+                302,
+                &[("location", "https://accounts.example.test/landing")],
+                "",
+                Outcome::Expired,
+            ),
+            (
+                "login landing page",
+                200,
+                &[],
+                "<html><title>TypeSafe</title><body>Sign in to continue</body></html>",
+                Outcome::Expired,
+            ),
+            (
+                "cross-origin refusal",
+                403,
+                &[],
+                r#"{"detail":"Cross-origin request refused"}"#,
+                Outcome::Other(INTEGRATION),
+            ),
+            (
+                "non-login redirect",
+                307,
+                &[("location", "https://console.typesafe.ai/billing/")],
+                "",
+                Outcome::Other(INTEGRATION),
+            ),
+            (
+                "non-login html",
+                200,
+                &[],
+                "<html>Billing moved</html>",
+                Outcome::Other(INTEGRATION),
+            ),
+            ("not found", 404, &[], "", Outcome::Other("HTTP 404")),
+            (
+                "rate limit",
+                429,
+                &[("retry-after", "30")],
+                "",
+                Outcome::Other("rate limit"),
+            ),
+            ("outage", 503, &[], "", Outcome::Other("unavailable")),
+            ("invalid json", 200, &[], "not json", Outcome::Parse),
+            (
+                "missing billing",
+                200,
+                &[],
+                r#"{"payments":[],"credits":[]}"#,
+                Outcome::Parse,
+            ),
+            (
+                "null balance",
+                200,
+                &[],
+                r#"{"billing":{"spent":0.01,"balance":null}}"#,
+                Outcome::Parse,
+            ),
+            (
+                "string spent",
+                200,
+                &[],
+                r#"{"billing":{"spent":"bad","balance":4.98}}"#,
+                Outcome::Parse,
+            ),
+            (
+                "negative balance",
+                200,
+                &[],
+                r#"{"billing":{"spent":0,"balance":-0.01}}"#,
+                Outcome::Parse,
+            ),
+        ];
+        for (name, status, headers, body, expected) in cases {
+            let error = fetch_overview(status, headers, body).await.expect_err(name);
+            let matched = match (&expected, &error) {
+                (Outcome::Expired, ProviderError::AuthRequired) => true,
+                (Outcome::Parse, ProviderError::Parse(message)) => message.contains(INTEGRATION),
+                (Outcome::Other(needle), ProviderError::Other(message)) => message.contains(needle),
+                _ => false,
+            };
+            assert!(matched, "{name}: expected {expected:?}, got {error:?}");
+        }
+    }
 
     #[test]
     fn discovers_only_same_origin_javascript_and_action_id() {
