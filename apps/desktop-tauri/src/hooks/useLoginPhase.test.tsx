@@ -38,12 +38,13 @@ describe("useLoginPhase", () => {
     const { result } = await mount("kiro");
 
     emit({ providerId: "kiro", phase: "requesting", authLink: null });
-    expect(result.current.progress).toEqual({ phase: "requesting", authLink: null });
+    expect(result.current.progress).toEqual({ phase: "requesting", authLink: null, userCode: null });
 
     emit({ providerId: "kiro", phase: "waiting-browser", authLink: "https://example.test/login" });
     expect(result.current.progress).toEqual({
       phase: "waiting-browser",
       authLink: "https://example.test/login",
+      userCode: null,
     });
 
     emit({ providerId: "kiro", phase: "complete", authLink: null });
@@ -83,6 +84,31 @@ describe("useLoginPhase", () => {
     expect(eventMocks.listeners.has("login-phase")).toBe(true);
     unmount();
     expect(eventMocks.listeners.has("login-phase")).toBe(false);
+  });
+
+  it("keeps a device code and copies it to the clipboard once", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    const { result } = await mount("copilot");
+
+    const waiting: LoginPhasePayload = {
+      providerId: "copilot",
+      phase: "waiting-browser",
+      authLink: "https://github.com/login/device",
+      userCode: "FIXT-0001",
+    };
+    emit(waiting);
+    emit(waiting);
+    expect(result.current.progress).toEqual({
+      phase: "waiting-browser",
+      authLink: "https://github.com/login/device",
+      userCode: "FIXT-0001",
+    });
+    expect(writeText).toHaveBeenCalledTimes(1);
+    expect(writeText).toHaveBeenCalledWith("FIXT-0001");
+
+    emit({ providerId: "copilot", phase: "complete", authLink: null });
+    expect(result.current.progress).toBeNull();
   });
 
   it("maps phases to the upstream wording keys", () => {

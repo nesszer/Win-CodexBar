@@ -4,7 +4,8 @@ import type {
   TokenAccountBridge,
 } from "../../../types/bridge";
 import { useLocale } from "../../../hooks/useLocale";
-import { loginPhaseLabelKey, useLoginPhase } from "../../../hooks/useLoginPhase";
+import { useLoginPhase } from "../../../hooks/useLoginPhase";
+import { LoginProgressNotice } from "../LoginProgressNotice";
 import {
   addTokenAccount,
   getTokenAccounts,
@@ -382,9 +383,12 @@ export function TokenAccountsPanel({ providerId, compact = false }: Props) {
         </button>
       )}
       {providerId === "copilot" && loginProgress && (
-        <p className="settings-section__hint" role="status">
-          {t(loginPhaseLabelKey(loginProgress.phase))}
-        </p>
+        <LoginProgressNotice
+          progress={loginProgress}
+          t={t}
+          textClassName="settings-section__hint"
+          buttonClassName="credential-btn"
+        />
       )}
       <div className="credential-add-form token-accounts-add">
         <input

@@ -1,5 +1,7 @@
 import type { ProviderDetail } from "../../../../types/bridge";
 import type { LocaleKey } from "../../../../i18n/keys";
+import type { LoginProgress } from "../../../../hooks/useLoginPhase";
+import { LoginProgressNotice } from "../../LoginProgressNotice";
 
 interface Props {
   provider: Pick<ProviderDetail, "dashboardUrl" | "statusPageUrl" | "buyCreditsUrl">;
@@ -9,7 +11,7 @@ interface Props {
   onOpenStatusPage: () => void;
   onBuyCredits: () => void;
   /** Sign-in progress for "Switch account…", shown under the link row. */
-  loginStatus?: string | null;
+  loginProgress?: LoginProgress | null;
   t: (key: LocaleKey) => string;
 }
 
@@ -25,7 +27,7 @@ export function QuickActionsSection({
   onOpenDashboard,
   onOpenStatusPage,
   onBuyCredits,
-  loginStatus = null,
+  loginProgress = null,
   t,
 }: Props) {
   const links: { key: string; label: LocaleKey; onClick: () => void; disabled?: boolean }[] = [];
@@ -57,10 +59,13 @@ export function QuickActionsSection({
         ))}
       </div>
       {/* Upstream shows the progress as the "Switch account" subtitle. */}
-      {loginStatus && (
-        <p className="provider-detail-helper" role="status">
-          {loginStatus}
-        </p>
+      {loginProgress && (
+        <LoginProgressNotice
+          progress={loginProgress}
+          t={t}
+          textClassName="provider-detail-helper"
+          buttonClassName="provider-detail-link-btn"
+        />
       )}
     </>
   );

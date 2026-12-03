@@ -10,7 +10,7 @@ import { formatRelativeUpdated } from "../../../lib/relativeTime";
 import { nextEnabledProviders } from "../settingsTabs";
 import { useLocale } from "../../../hooks/useLocale";
 import { useNow } from "../../../hooks/useNow";
-import { loginPhaseLabelKey, useLoginPhase } from "../../../hooks/useLoginPhase";
+import { useLoginPhase } from "../../../hooks/useLoginPhase";
 import { providerAllowsPace } from "../../../lib/providerPace";
 import { providerBarAccent } from "../../../components/providers/providerIcons";
 import {
@@ -421,7 +421,7 @@ export function ProviderDetailPane({
           onOpenDashboard={handleOpenDashboard}
           onOpenStatusPage={handleOpenStatusPage}
           onBuyCredits={handleBuyCredits}
-          loginStatus={loginProgress ? t(loginPhaseLabelKey(loginProgress.phase)) : null}
+          loginProgress={loginProgress}
           t={t}
         />
       </SettingsGroup>
