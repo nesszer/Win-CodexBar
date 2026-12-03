@@ -79,6 +79,30 @@ describe("useLoginPhase", () => {
     expect(result.current.progress).toBeNull();
   });
 
+  it("never shows the previous provider's progress, even for one render", async () => {
+    const seen: string[] = [];
+    const { rerender } = renderHook(
+      ({ id }) => {
+        const { progress } = useLoginPhase(id);
+        seen.push(`${id}:${progress?.phase ?? "none"}`);
+        return progress;
+      },
+      { initialProps: { id: "copilot" } },
+    );
+    await act(async () => {});
+    emit({ providerId: "copilot", phase: "waiting-browser", authLink: null });
+    seen.length = 0;
+
+    rerender({ id: "kiro" });
+    await act(async () => {});
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.every((entry) => entry === "kiro:none")).toBe(true);
+
+    rerender({ id: "copilot" });
+    await act(async () => {});
+    expect(seen[seen.length - 1]).toBe("copilot:none");
+  });
+
   it("stops listening on unmount", async () => {
     const { unmount } = await mount("kiro");
     expect(eventMocks.listeners.has("login-phase")).toBe(true);
