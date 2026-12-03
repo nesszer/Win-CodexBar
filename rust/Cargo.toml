@@ -107,6 +107,8 @@ windows = { version = "0.58", features = [
     "Win32_Storage_FileSystem",
     "Win32_System_DataExchange",
     "Win32_System_Memory",
+    "Data_Xml_Dom",
+    "UI_Notifications",
 ] }
 
 winreg = "0.55"
