@@ -77,28 +77,85 @@ fn versioned_binaries(root: &Path) -> Vec<PathBuf> {
     binaries
 }
 
+/// Codex's MSIX package family. Full names look like
+/// `OpenAI.Codex_<version>_<arch>__<publisherhash>`.
+#[cfg(any(windows, test))]
+const CODEX_PACKAGE_PREFIX: &str = "OpenAI.Codex_";
+
+/// Per-user AppModel registry key. Each subkey is a package full name with a
+/// `PackageRootFolder` string value holding its install folder.
+#[cfg(windows)]
+const APPMODEL_PACKAGES_KEY: &str = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages";
+
+/// Pick the newest Codex desktop package whose `app\resources\codex.exe` exists.
+/// `entries` holds `(package full name, package root folder)` pairs. Packages with
+/// a missing or malformed version are skipped; an older package is used when the
+/// newest one has no CLI.
+#[cfg(any(windows, test))]
+fn newest_codex_package_binary(
+    entries: impl IntoIterator<Item = (String, PathBuf)>,
+    exists: impl Fn(&Path) -> bool,
+) -> Option<PathBuf> {
+    let mut packages: Vec<(Vec<u64>, PathBuf)> = entries
+        .into_iter()
+        .filter_map(|(full_name, root)| {
+            let version = full_name
+                .strip_prefix(CODEX_PACKAGE_PREFIX)?
+                .split('_')
+                .next()?;
+            Some((parse_package_version(version)?, root))
+        })
+        .collect();
+    packages.sort_by(|a, b| b.0.cmp(&a.0));
+    packages
+        .iter()
+        .map(|(_, root)| codex_exe_in(root))
+        .find(|candidate| exists(candidate))
+}
+
+/// Parse a dot-separated version such as `26.10.1.0`. Each part is a number, so
+/// `26.10.1` sorts above `26.9.0`. Empty or non-numeric parts give None.
+#[cfg(any(windows, test))]
+fn parse_package_version(version: &str) -> Option<Vec<u64>> {
+    version
+        .split('.')
+        .map(|part| part.parse::<u64>().ok())
+        .collect()
+}
+
+#[cfg(any(windows, test))]
+fn codex_exe_in(package_root: &Path) -> PathBuf {
+    package_root.join("app").join("resources").join("codex.exe")
+}
+
+/// Read `(package full name, PackageRootFolder)` for every per-user package whose
+/// full name starts with `prefix`. Reads the registry only and starts no process.
+#[cfg(windows)]
+fn package_roots(prefix: &str) -> Vec<(String, PathBuf)> {
+    use winreg::RegKey;
+    use winreg::enums::HKEY_CURRENT_USER;
+
+    let Ok(packages) = RegKey::predef(HKEY_CURRENT_USER).open_subkey(APPMODEL_PACKAGES_KEY) else {
+        return Vec::new();
+    };
+    packages
+        .enum_keys()
+        .filter_map(Result::ok)
+        .filter(|name| name.starts_with(prefix))
+        .filter_map(|name| {
+            let root: String = packages
+                .open_subkey(&name)
+                .ok()?
+                .get_value("PackageRootFolder")
+                .ok()?;
+            Some((name, PathBuf::from(root)))
+        })
+        .collect()
+}
+
 #[cfg(windows)]
 fn desktop_package_binary() -> Option<PathBuf> {
-    use std::os::windows::process::CommandExt;
-    use std::process::Command;
-
-    let powershell = PathBuf::from(std::env::var_os("WINDIR")?)
-        .join("System32/WindowsPowerShell/v1.0/powershell.exe");
-    let output = Command::new(powershell)
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            "Get-AppxPackage -Name OpenAI.Codex | Sort-Object Version -Descending | ForEach-Object { Join-Path $_.InstallLocation 'app\\resources\\codex.exe' } | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1",
-        ])
-        .creation_flags(0x0800_0000)
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let path = PathBuf::from(String::from_utf8(output.stdout).ok()?.trim());
-    path.is_file().then_some(path)
+    newest_codex_package_binary(package_roots(CODEX_PACKAGE_PREFIX), |path| path.is_file())
 }
 
 #[cfg(not(windows))]
@@ -123,5 +180,111 @@ mod tests {
             vec![installed.join("codex.exe")]
         );
         assert!(versioned_binaries(&root.path().join("missing")).is_empty());
+    }
+
+    fn pkg(full_name: &str) -> (String, PathBuf) {
+        (full_name.to_string(), PathBuf::from("pkgs").join(full_name))
+    }
+
+    fn root_of(full_name: &str) -> PathBuf {
+        PathBuf::from("pkgs").join(full_name)
+    }
+
+    #[test]
+    fn newest_codex_package_orders_versions_numerically() {
+        let entries = vec![
+            pkg("OpenAI.Codex_26.9.0_x64__abc"),
+            pkg("OpenAI.Codex_26.10.1_x64__abc"),
+            pkg("OpenAI.Codex_26.2.0_x64__abc"),
+        ];
+        assert_eq!(
+            newest_codex_package_binary(entries, |_| true),
+            Some(codex_exe_in(&root_of("OpenAI.Codex_26.10.1_x64__abc")))
+        );
+    }
+
+    #[test]
+    fn newest_codex_package_ignores_other_packages() {
+        let entries = vec![
+            pkg("Microsoft.WindowsCalculator_11.2607.0.0_x64__8wekyb3d8bbwe"),
+            pkg("OpenAI.CodexHelper_99.0.0.0_x64__abc"),
+            pkg("OpenAI.Codex_26.9.0_x64__abc"),
+        ];
+        assert_eq!(
+            newest_codex_package_binary(entries, |_| true),
+            Some(codex_exe_in(&root_of("OpenAI.Codex_26.9.0_x64__abc")))
+        );
+        assert_eq!(
+            newest_codex_package_binary(
+                vec![pkg(
+                    "Microsoft.WindowsCalculator_11.2607.0.0_x64__8wekyb3d8bbwe"
+                )],
+                |_| true
+            ),
+            None
+        );
+        assert_eq!(newest_codex_package_binary(Vec::new(), |_| true), None);
+    }
+
+    #[test]
+    fn newest_codex_package_skips_missing_exe_for_older_package() {
+        let newer = codex_exe_in(&root_of("OpenAI.Codex_26.10.1_x64__abc"));
+        let older = root_of("OpenAI.Codex_26.9.0_x64__abc");
+        let entries = vec![
+            pkg("OpenAI.Codex_26.10.1_x64__abc"),
+            pkg("OpenAI.Codex_26.9.0_x64__abc"),
+        ];
+        let found = newest_codex_package_binary(entries, |path| path.starts_with(&older));
+        assert_eq!(found, Some(codex_exe_in(&older)));
+        assert_ne!(found, Some(newer));
+    }
+
+    #[test]
+    fn newest_codex_package_skips_malformed_versions_without_panicking() {
+        let entries = vec![
+            pkg("OpenAI.Codex_abc_x64__abc"),
+            pkg("OpenAI.Codex__x64__abc"),
+            pkg("OpenAI.Codex_26..1_x64__abc"),
+            pkg("OpenAI.Codex_99999999999999999999999.0_x64__abc"),
+            pkg("OpenAI.Codex_"),
+            pkg("OpenAI.Codex_26.9.0_x64__abc"),
+        ];
+        assert_eq!(
+            newest_codex_package_binary(entries, |_| true),
+            Some(codex_exe_in(&root_of("OpenAI.Codex_26.9.0_x64__abc")))
+        );
+        assert_eq!(
+            newest_codex_package_binary(vec![pkg("OpenAI.Codex_abc_x64__abc")], |_| true),
+            None
+        );
+    }
+
+    #[test]
+    fn parse_package_version_requires_numeric_dot_separated_parts() {
+        assert_eq!(parse_package_version("26.10.1.0"), Some(vec![26, 10, 1, 0]));
+        assert_eq!(parse_package_version(""), None);
+        assert_eq!(parse_package_version("26..1"), None);
+        assert_eq!(parse_package_version("26.x"), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn package_roots_returns_nothing_for_unknown_prefix() {
+        assert!(package_roots("NoSuchVendor.NoSuchPackage_").is_empty());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "needs an installed Store package"]
+    fn package_roots_reads_installed_store_package_from_registry() {
+        let roots = package_roots("Microsoft.DesktopAppInstaller_");
+        assert!(
+            !roots.is_empty(),
+            "no Microsoft.DesktopAppInstaller entry under the AppModel repository key"
+        );
+        for (name, root) in &roots {
+            assert!(name.starts_with("Microsoft.DesktopAppInstaller_"));
+            assert!(root.is_dir(), "{name} -> {}", root.display());
+        }
     }
 }
