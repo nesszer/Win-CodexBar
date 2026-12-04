@@ -688,7 +688,7 @@ async fn a_blank_session_email_without_the_logins_membership_supplies_no_teams_o
 
 #[tokio::test]
 async fn membership_binds_numeric_and_string_user_ids_with_normalized_email() {
-    for user_id in ["1001", r#""1001""#] {
+    for user_id in ["1001", r#""1001""#, "1001.0", "1.001e3"] {
         let me = format!(r#"{{"userId":{user_id},"email":" "}}"#);
         let api = FakeApi::new(move |_, path| match path {
             "/api/auth/me" => (200, me.clone()),
@@ -713,6 +713,8 @@ async fn invalid_session_user_ids_never_reach_team_membership() {
         "-1",
         "1.5",
         "9007199254740992",
+        "9007199254740992.0",
+        "-1.0",
         r#""bad/id""#,
     ] {
         let me = format!(r#"{{"userId":{user_id},"email":""}}"#);

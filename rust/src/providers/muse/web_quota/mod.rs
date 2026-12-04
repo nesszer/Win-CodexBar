@@ -371,13 +371,33 @@ struct MembersResponse {
 fn numeric_id(value: &Value) -> Option<String> {
     let id = match value {
         Value::String(text) => text.trim().to_string(),
-        Value::Number(number) => number
-            .as_u64()
-            .filter(|n| *n <= MAX_SAFE_INTEGER)?
-            .to_string(),
+        Value::Number(number) => safe_integer(number)?.to_string(),
         _ => return None,
     };
     (!id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit())).then_some(id)
+}
+
+/// A non-negative safe integer, including integral JSON numbers written as
+/// `1001.0` or `1e3`, which upstream's JS reads as integers.
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    clippy::cast_sign_loss,
+    reason = "the float is checked to be an integer within the safe range first"
+)]
+fn safe_integer(number: &serde_json::Number) -> Option<u64> {
+    let n = match number.as_u64() {
+        Some(n) => n,
+        None => {
+            let n = number.as_f64()?;
+            let integral = n.is_finite() && n.fract() == 0.0;
+            if !(integral && (0.0..=MAX_SAFE_INTEGER as f64).contains(&n)) {
+                return None;
+            }
+            n as u64
+        }
+    };
+    (n <= MAX_SAFE_INTEGER).then_some(n)
 }
 
 impl TeamEntry {
