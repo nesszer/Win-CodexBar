@@ -346,6 +346,25 @@ fn cli_v2_report_parses_plan_credits() {
 }
 
 #[test]
+fn estimated_usage_header_keeps_a_mixed_case_plan_whole() {
+    for (header, plan) in [
+        ("Estimated Usage | resets on 12/01 | KIRO Pro+", "KIRO Pro+"),
+        (
+            "Estimated Usage | resets on 2026-12-01 | KIRO PRO MAX   ",
+            "KIRO PRO MAX",
+        ),
+        (
+            "Estimated Usage | resets on 2026-12-01 | KIRO PRO MAX |",
+            "KIRO PRO MAX",
+        ),
+    ] {
+        let text = format!("{header}\nCredits (10.00 of 100 covered in plan), 10%\n");
+        let usage = parse(&text);
+        assert_eq!(usage.login_method.as_deref(), Some(plan), "{header:?}");
+    }
+}
+
+#[test]
 fn plan_names_preserve_the_plus_in_every_header_form() {
     for header in [
         "| KIRO PRO+                                          |",

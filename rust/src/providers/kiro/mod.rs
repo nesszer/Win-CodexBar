@@ -390,7 +390,7 @@ impl KiroProvider {
 
         let header = Self::capture_text(
             stripped,
-            r"Estimated Usage[ \t]*\|[^\n|]*\|[ \t]*([A-Z][A-Z0-9 +]+)",
+            r"(?m)Estimated Usage[ \t]*\|[^\n|]*\|[ \t]*([A-Z][A-Z0-9 +]+?)[ \t]*(?:\||$)",
         )
         .or_else(|| Self::capture_text(stripped, r"\|\s*(KIRO\s+[\w+]+)"))
         .unwrap_or_else(|| "Kiro".to_string());
