@@ -9,7 +9,7 @@
 
 ## [Windows] Unreleased
 
-- Muse: usage works again when muse.ai serves its scripts from `/_next/static/immutable/chunks/`. CodexBar now finds the subscription action in those chunks as well as in the older `static/chunks/` paths, instead of failing with "Could not find a working muse.ai subscription action". (upstream #5093, #1118)
+- Muse (muse.ai): usage works again when muse.ai serves its scripts from `/_next/static/immutable/chunks/`. CodexBar now finds the subscription action in those chunks as well as in the older `static/chunks/` paths, instead of failing with "Could not find a working muse.ai subscription action". (upstream #5093, #1118)
 - Codex accounts: removing a saved Codex account no longer deletes a managed credential folder that another saved account still uses. The folder is deleted with the last account that points at it. (upstream #4342, #1119)
 - Antigravity: local token history no longer counts a model ID as system-prompt tokens, which inflated each turn's total and input cost (in the test data, 1,485 tokens instead of 187). The safety-routed `gemini-3.7-flash-safety-le` model is priced as Gemini 3.7 Flash. (upstream #4124, #1120)
 - TypeSafe: billing is read from TypeSafe's billing overview API with same-origin headers and a browser User-Agent, replacing the old billing-page scrape that stopped working when TypeSafe moved the page. An expired session or a login redirect asks you to sign in again, and the dashboard link opens `/billing`. (upstream #4922, #5022, #4648, #1121)
