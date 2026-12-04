@@ -1,6 +1,6 @@
 use super::helpers::*;
 use super::request_ledger::{
-    CodexRequestLedgerState, LegacyObservation, TypedOutcome, is_ledger_candidate,
+    CodexRequestLedgerState, CountedRow, LegacyObservation, TypedOutcome, is_ledger_candidate,
 };
 use super::{
     CodexForkParseResume, CodexForkResumeState, CodexTotals, CodexUsageRecord, CostUsageDayRange,
@@ -20,6 +20,9 @@ pub(super) struct CodexParserState {
     /// Latched once any cumulative component drops below the watermark.
     saw_interleaved_totals: bool,
     pub(super) records: Vec<(CodexUsageRecord, i64)>,
+    /// Records an earlier pass counted that this pass retracted, with the
+    /// source end offsets of their rows.
+    pub(super) retracted: Vec<(CodexUsageRecord, i64)>,
     pub(super) previous_token_timestamp: Option<String>,
     /// First token timestamp seen by this parse. A fork uses it to prove that
     /// its inherited origin is still the counter state at a descendant's
@@ -314,6 +317,7 @@ impl CodexParserState {
             totals_watermark,
             saw_interleaved_totals,
             records: Vec::new(),
+            retracted: Vec::new(),
             previous_token_timestamp,
             first_token_timestamp: None,
             previous_token_timestamp_parsed,
@@ -877,8 +881,8 @@ impl CodexParserState {
         };
         let (request, twin) = match ledger.observe_typed(obj, current_turn.as_deref()) {
             TypedOutcome::Ignore => return,
-            TypedOutcome::RetractOnly(offset) => {
-                self.retract_record(offset);
+            TypedOutcome::RetractOnly(twin) => {
+                self.retract(twin.offset, twin.record);
                 return;
             }
             TypedOutcome::Count { request, retract } => (request, retract),
@@ -890,8 +894,11 @@ impl CodexParserState {
         if !CostUsageDayRange::is_in_range(&day_key, &range.since_key, &range.until_key) {
             return;
         }
-        // A twin missing from this pass was counted by an earlier pass.
-        if twin.is_some_and(|offset| !self.retract_record(offset)) {
+        // A twin an earlier pass counted stays counted unless its record is
+        // known; the typed record then yields to it.
+        if let Some(twin) = twin
+            && !self.retract(twin.offset, twin.record)
+        {
             return;
         }
         let model = request
@@ -911,12 +918,31 @@ impl CodexParserState {
             usage.cached,
             usage.output,
             usage.reasoning,
-            request.turn_id.or(current_turn),
+            request.turn_id,
             source_end_offset,
         );
-        if counted && let Some(ledger) = self.request_ledger.as_mut() {
-            ledger.note_typed_row(source_end_offset);
+        if counted
+            && let Some(ledger) = self.request_ledger.as_mut()
+            && let Some((record, _)) = self.records.last()
+        {
+            ledger.note_typed_row(CountedRow {
+                offset: source_end_offset,
+                record: record.clone(),
+            });
         }
+    }
+
+    /// Take back the counted record of the line ending at `offset`: from this
+    /// pass, or from an earlier pass when its `record` is known.
+    fn retract(&mut self, offset: i64, record: Option<CodexUsageRecord>) -> bool {
+        if self.retract_record(offset) {
+            return true;
+        }
+        let Some(record) = record else {
+            return false;
+        };
+        self.retracted.push((record, offset));
+        true
     }
 
     /// Remove the record produced by the line ending at `offset`, if this pass
@@ -937,7 +963,8 @@ impl CodexParserState {
     /// Pair a legacy observation with a typed twin. Counters have already
     /// advanced, so a mirrored observation only skips its row. A counted row
     /// right after an unmatched typed record is that record's twin and
-    /// replaces it, so the legacy counters alone account for the request.
+    /// replaces it, in this pass or an earlier one, so the legacy counters
+    /// alone account for the request.
     fn legacy_verdict(
         &mut self,
         event_turn: Option<&str>,
@@ -960,16 +987,18 @@ impl CodexParserState {
             output,
             reasoning,
         });
-        let observation = ledger.begin_legacy(turn.as_deref(), &usage, total.as_ref(), timestamp);
+        let mut observation =
+            ledger.begin_legacy(turn.as_deref(), &usage, total.as_ref(), timestamp);
         if ledger.is_mirrored(&observation) {
             return LegacyVerdict::Mirror;
         }
         let counts = input != 0 || cached != 0 || output != 0;
-        match observation.typed_twin() {
-            // The typed twin was counted by an earlier pass.
-            Some(offset) if counts && !self.retract_record(offset) => LegacyVerdict::Mirror,
-            // No later typed twin will claim this row.
-            Some(_) if counts => LegacyVerdict::Count(None),
+        match observation.take_typed_twin() {
+            Some(twin) if counts => {
+                self.retract(twin.offset, Some(twin.record));
+                // No later typed twin will claim this row.
+                LegacyVerdict::Count(None)
+            }
             _ => LegacyVerdict::Count(Some(observation)),
         }
     }
@@ -986,10 +1015,17 @@ impl CodexParserState {
         observation: Option<LegacyObservation>,
         source_end_offset: i64,
     ) {
-        if let (true, Some(ledger), Some(observation)) =
-            (counted, self.request_ledger.as_mut(), observation)
-        {
-            ledger.note_legacy_row(observation, source_end_offset);
+        if let (true, Some(ledger), Some(observation), Some((record, _))) = (
+            counted,
+            self.request_ledger.as_mut(),
+            observation,
+            self.records.last(),
+        ) {
+            let row = CountedRow {
+                offset: source_end_offset,
+                record: record.clone(),
+            };
+            ledger.note_legacy_row(observation, row);
         }
     }
 

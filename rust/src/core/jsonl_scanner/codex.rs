@@ -577,6 +577,7 @@ impl JsonlScanner {
         let request_ledger = parser.finish_request_ledger();
         Ok(CodexParseResult {
             records: parser.records,
+            retracted_records: parser.retracted,
             parsed_bytes,
             scan_target_size: if is_complete {
                 effective_target_size

@@ -175,6 +175,35 @@ pub(crate) fn merge_codex_records_into_days(
     }
 }
 
+/// Take records an earlier pass merged back out of a day→model map: the
+/// inverse of [`merge_codex_records_into_days`]. A bucket left empty is
+/// dropped.
+pub(crate) fn unmerge_codex_records_from_days(
+    days: &mut std::collections::HashMap<String, std::collections::HashMap<String, Vec<i64>>>,
+    records: &[(CodexUsageRecord, i64)],
+) {
+    for (record, _) in records {
+        let Some(models) = days.get_mut(&record.day_key) else {
+            continue;
+        };
+        let Some(packed) = models.get_mut(&record.model) else {
+            continue;
+        };
+        let output = record.output.max(0);
+        let reasoning = record.reasoning.unwrap_or(0).max(0).min(output);
+        let merged = [record.input.max(0), record.cached.max(0), output, reasoning];
+        for (slot, value) in packed.iter_mut().zip(merged) {
+            *slot = slot.saturating_sub(value).max(0);
+        }
+        if packed.iter().take(3).all(|value| *value == 0) {
+            models.remove(&record.model);
+        }
+        if models.is_empty() {
+            days.remove(&record.day_key);
+        }
+    }
+}
+
 /// Apply one packed `[input, cached, output]` triple to a summary.
 pub(crate) fn add_codex_packed_tokens_to_summary(
     summary: &mut CostSummary,

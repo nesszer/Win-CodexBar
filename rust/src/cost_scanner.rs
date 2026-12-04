@@ -22,7 +22,7 @@ use crate::agent_sessions::claude_desktop::{
 use crate::codex_costs::tests::scan_codex_file_cost;
 use crate::codex_costs::{
     add_codex_days_map_to_summary, add_codex_records_to_summary, codex_scan_dates,
-    merge_codex_records_into_days,
+    merge_codex_records_into_days, unmerge_codex_records_from_days,
 };
 use crate::codex_sessions::{codex_sessions_dir_candidates, default_wsl_roots};
 use crate::core::{

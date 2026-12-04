@@ -493,6 +493,9 @@ pub struct CodexParseResult {
     /// Individual token-count deltas used for per-request pricing, paired
     /// with the end offset of the source JSONL line that produced each.
     pub records: Vec<(CodexUsageRecord, i64)>,
+    /// Records an earlier pass counted that this append pass replaced with a
+    /// twin row; the caller takes them out of the cached day totals.
+    pub retracted_records: Vec<(CodexUsageRecord, i64)>,
     /// Bytes parsed
     pub parsed_bytes: i64,
     /// Stable logical target reached by this parse. This may be behind the
@@ -532,7 +535,7 @@ pub struct CodexParseResult {
 }
 
 /// A billable Codex token-count delta.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CodexUsageRecord {
     pub day_key: String,
     pub timestamp: Option<DateTime<Utc>>,

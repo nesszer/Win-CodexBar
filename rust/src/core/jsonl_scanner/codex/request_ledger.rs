@@ -12,11 +12,15 @@
 //! a twin the counter reset zeroes leaves the typed record counted. Legacy
 //! observations still advance the cumulative counters, keeping legacy-only
 //! requests and their replay protection unchanged.
+//!
+//! A retracted row an earlier pass counted is handed back to the caller, which
+//! takes it out of the cached day totals, so an append pass counts what a
+//! one-shot parse counts.
 
-use super::CodexTotals;
 use super::helpers::{
     codex_turn_id, model_evidence, nonempty_json_string, parse_codex_timestamp, session_meta_field,
 };
+use super::{CodexTotals, CodexUsageRecord};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -63,19 +67,33 @@ pub struct CodexRequestLedgerState {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum PendingTwin {
-    /// A typed response with no legacy twin yet, and the source end offset of
-    /// its record once counted.
+    /// A typed response with no legacy twin yet, and its record once counted.
     Typed {
         adjacent: Vec<u64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        counted_at: Option<i64>,
+        counted: Option<CountedRow>,
     },
     /// A counted legacy row with no typed twin yet.
     Legacy {
         snapshot: u64,
         adjacent: Vec<u64>,
-        offset: i64,
+        row: CountedRow,
     },
+}
+
+/// A counted record and the source end offset of its row, kept so a twin in
+/// a later pass can retract it from the cached day totals.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct CountedRow {
+    pub(super) offset: i64,
+    pub(super) record: CodexUsageRecord,
+}
+
+/// A counted twin row to retract. Its record is known when the twin is the
+/// adjacent row, so an append pass can retract it from an earlier pass too.
+pub(super) struct TwinRow {
+    pub(super) offset: i64,
+    pub(super) record: Option<CodexUsageRecord>,
 }
 
 /// A legacy `token_count` observation's mirror keys.
@@ -83,12 +101,12 @@ pub(super) struct LegacyObservation {
     snapshot: u64,
     adjacent: Vec<u64>,
     /// The counted typed record just before this row that no key matched.
-    typed_twin: Option<i64>,
+    typed_twin: Option<CountedRow>,
 }
 
 impl LegacyObservation {
-    pub(super) fn typed_twin(&self) -> Option<i64> {
-        self.typed_twin
+    pub(super) fn take_typed_twin(&mut self) -> Option<CountedRow> {
+        self.typed_twin.take()
     }
 }
 
@@ -100,10 +118,10 @@ pub(super) enum TypedOutcome {
     /// this pass when there is one.
     Count {
         request: TypedRequest,
-        retract: Option<i64>,
+        retract: Option<TwinRow>,
     },
-    /// The twin was already counted; retract only this pass's twin row.
-    RetractOnly(i64),
+    /// The twin was already counted; retract only the twin row.
+    RetractOnly(TwinRow),
 }
 
 /// A validated `token_usage_record`.
@@ -184,15 +202,11 @@ impl CodexRequestLedgerState {
             adjacent: adjacent_keys(turn, usage, total, timestamp),
             typed_twin: None,
         };
-        if let Some(PendingTwin::Typed {
-            adjacent,
-            counted_at,
-        }) = self.pending.take()
-        {
+        if let Some(PendingTwin::Typed { adjacent, counted }) = self.pending.take() {
             if shares_key(&adjacent, &observation.adjacent) {
                 self.mirrored.insert(observation.snapshot);
             } else {
-                observation.typed_twin = counted_at;
+                observation.typed_twin = counted;
             }
         }
         observation
@@ -207,24 +221,24 @@ impl CodexRequestLedgerState {
     }
 
     /// Remember a counted legacy row so a later typed twin replaces it.
-    pub(super) fn note_legacy_row(&mut self, observation: LegacyObservation, offset: i64) {
+    pub(super) fn note_legacy_row(&mut self, observation: LegacyObservation, row: CountedRow) {
         // Exact keys only matter once the rollout writes typed records;
         // legacy-only histories would otherwise grow the cache entry.
         if !self.response_ids.is_empty() {
-            self.legacy_rows.insert(observation.snapshot, offset);
+            self.legacy_rows.insert(observation.snapshot, row.offset);
         }
         self.pending = Some(PendingTwin::Legacy {
             snapshot: observation.snapshot,
             adjacent: observation.adjacent,
-            offset,
+            row,
         });
     }
 
-    /// Mark the unmatched typed response as counted by the record ending at
-    /// `offset`, so its legacy twin can retract it.
-    pub(super) fn note_typed_row(&mut self, offset: i64) {
-        if let Some(PendingTwin::Typed { counted_at, .. }) = &mut self.pending {
-            *counted_at = Some(offset);
+    /// Mark the unmatched typed response as counted by `row`, so its legacy
+    /// twin can retract it.
+    pub(super) fn note_typed_row(&mut self, row: CountedRow) {
+        if let Some(PendingTwin::Typed { counted, .. }) = &mut self.pending {
+            *counted = Some(row);
         }
     }
 
@@ -237,7 +251,10 @@ impl CodexRequestLedgerState {
             + text(&self.turn_id)
             + (self.response_ids.len() + self.mirrored.len()) * 22
             + self.legacy_rows.len() * 44
-            + self.pending.as_ref().map_or(0, |_| 160)
+            + self
+                .pending
+                .as_ref()
+                .map_or(0, PendingTwin::estimated_bytes)
             + self.counter_watermark.as_ref().map_or(0, |_| 120)
     }
 
@@ -280,38 +297,51 @@ impl CodexRequestLedgerState {
         let exact = keys
             .iter()
             .find_map(|key| self.legacy_rows.get(key).map(|offset| (*key, *offset)));
-        let twin = exact.or_else(|| match &self.pending {
+        let pending = match self.pending.take() {
             Some(PendingTwin::Legacy {
                 snapshot,
                 adjacent: legacy,
-                offset,
-            }) if shares_key(legacy, &adjacent) => Some((*snapshot, *offset)),
+                row,
+            }) => Some((snapshot, legacy, row)),
             _ => None,
+        };
+        let twin = exact.or_else(|| {
+            pending
+                .as_ref()
+                .filter(|(_, legacy, _)| shares_key(legacy, &adjacent))
+                .map(|(snapshot, _, row)| (*snapshot, row.offset))
+        });
+        let twin = twin.map(|(snapshot, offset)| {
+            let record = pending
+                .filter(|(_, _, row)| row.offset == offset)
+                .map(|(_, _, row)| row.record);
+            (snapshot, TwinRow { offset, record })
         });
         self.pending = twin.is_none().then_some(PendingTwin::Typed {
             adjacent,
-            counted_at: None,
+            counted: None,
         });
         self.mirrored.extend(keys);
         let replay = !self
             .response_ids
             .insert(digest(&[&record.thread_id, &record.response_id]));
-        if let Some((snapshot, offset)) = twin {
+        let turn_id = turn.map(str::to_string);
+        if let Some((snapshot, twin)) = twin {
             self.mirrored.insert(snapshot);
-            self.legacy_rows.retain(|_, row| *row != offset);
+            self.legacy_rows.retain(|_, row| *row != twin.offset);
             if replay {
-                return TypedOutcome::RetractOnly(offset);
+                return TypedOutcome::RetractOnly(twin);
             }
             return TypedOutcome::Count {
-                request: record.into_request(),
-                retract: Some(offset),
+                request: record.into_request(turn_id),
+                retract: Some(twin),
             };
         }
         if replay {
             return TypedOutcome::Ignore;
         }
         TypedOutcome::Count {
-            request: record.into_request(),
+            request: record.into_request(turn_id),
             retract: None,
         }
     }
@@ -364,13 +394,30 @@ impl TypedRecord {
         })
     }
 
-    fn into_request(self) -> TypedRequest {
+    /// The request, attributed to `turn_id`: the record's own turn, or the
+    /// open turn it was matched under.
+    fn into_request(self, turn_id: Option<String>) -> TypedRequest {
         TypedRequest {
             timestamp: self.timestamp,
-            turn_id: self.turn_id,
+            turn_id,
             model: self.model,
             usage: self.usage,
         }
+    }
+}
+
+impl PendingTwin {
+    fn estimated_bytes(&self) -> usize {
+        let row = match self {
+            Self::Typed { counted, .. } => counted.as_ref(),
+            Self::Legacy { row, .. } => Some(row),
+        };
+        160 + row.map_or(0, |row| {
+            let record = &row.record;
+            256 + record.day_key.len()
+                + record.model.len()
+                + record.turn_id.as_ref().map_or(0, String::len)
+        })
     }
 }
 

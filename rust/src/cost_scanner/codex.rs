@@ -685,12 +685,20 @@ impl CostScanner {
                     .token_timestamp_comparisons
                     .saturating_add(parse_result.token_timestamp_comparisons);
                 mark_included_records(&mut parse_result.records, has_creator_account);
+                mark_included_records(&mut parse_result.retracted_records, has_creator_account);
                 let mut days = entry.days.clone();
+                unmerge_codex_records_from_days(&mut days, &parse_result.retracted_records);
                 merge_codex_records_into_days(&mut days, &parse_result.records);
                 if codex_forked_from_id.is_some() {
                     // Only extend rows that already cover the parsed prefix;
                     // a partial row set could never match the day totals.
                     if let Some(rows) = cache.codex_fork_rows.get_mut(&path_key) {
+                        let retracted = &parse_result.retracted_records;
+                        rows.retain(|row| {
+                            !retracted
+                                .iter()
+                                .any(|(_, offset)| *offset == row.source_end_offset)
+                        });
                         rows.extend(codex_fork_rows_from_records(&parse_result.records));
                     }
                 } else {
