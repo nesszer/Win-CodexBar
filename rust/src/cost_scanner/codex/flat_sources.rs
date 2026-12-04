@@ -389,6 +389,7 @@ mod tests {
             codex_lineage: CodexSessionLineage::Root,
             codex_fork_timestamp: None,
             codex_unresolved_fork_parent: false,
+            codex_request_ledger: None,
         }
     }
 

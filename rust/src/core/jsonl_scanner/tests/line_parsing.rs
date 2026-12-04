@@ -186,6 +186,7 @@ fn codex_append_timestamp_state_is_output_equivalent_and_boundary_only() {
             initial_totals: prefix.last_totals.clone(),
             previous_token_timestamp: prefix.last_token_timestamp.clone(),
             token_timestamps_monotonic: prefix.token_timestamps_monotonic,
+            request_ledger: prefix.request_ledger.clone(),
         },
         None,
         None,
@@ -229,6 +230,7 @@ fn codex_bounded_parse_stops_one_record_past_the_cap() {
         initial_totals: None,
         previous_token_timestamp: None,
         token_timestamps_monotonic: None,
+        request_ledger: Some(CodexRequestLedgerState::default()),
     };
 
     let capped = JsonlScanner::parse_codex_bounded(
@@ -291,6 +293,7 @@ fn codex_parse_publishes_only_the_committed_prefix_before_an_incomplete_tail() {
             initial_totals: partial.last_totals,
             previous_token_timestamp: partial.last_token_timestamp,
             token_timestamps_monotonic: partial.token_timestamps_monotonic,
+            request_ledger: partial.request_ledger,
         },
         None,
         None,

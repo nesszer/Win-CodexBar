@@ -3,6 +3,7 @@ use super::*;
 mod helpers;
 mod parser;
 pub(crate) mod priority;
+mod request_ledger;
 pub(crate) mod source_rows;
 
 use helpers::{
@@ -11,6 +12,7 @@ use helpers::{
 };
 pub(crate) use parser::CodexParseMode;
 use parser::CodexParserState;
+pub use request_ledger::CodexRequestLedgerState;
 
 /// Saved cursor and parser state of an unfinished parent-baseline fork parse.
 /// Restoring all of it accounts the remaining bytes exactly as one
@@ -43,8 +45,10 @@ use crate::cost_reporting_period::cost_bucket_zone;
 /// Version 7 keys ChatGPT-plan Auto-review requests apart (upstream #4452) so
 /// cached day aggregates from older parsers, which priced them as unpriced,
 /// are rebuilt. Version 8 rebuilds model pricing corrupted by source-row recovery across
-/// different reporting partitions. Rebuild older artifacts.
-pub(crate) const CODEX_CACHE_SCHEMA_VERSION: u32 = 8;
+/// different reporting partitions. Version 9 counts owned typed request records
+/// after a resumed session's counter reset (upstream #4195), so day totals that
+/// older parsers left at zero are rebuilt. Rebuild older artifacts.
+pub(crate) const CODEX_CACHE_SCHEMA_VERSION: u32 = 9;
 
 /// Whether a persisted Codex cache artifact matches the current schema.
 /// A mismatched artifact (e.g. a pre-64-bit cache from an older release) is
@@ -409,6 +413,7 @@ impl JsonlScanner {
                 initial_totals,
                 previous_token_timestamp: None,
                 token_timestamps_monotonic: None,
+                request_ledger: Some(CodexRequestLedgerState::default()),
             },
             None,
             None,
@@ -569,8 +574,10 @@ impl JsonlScanner {
         } else {
             parser.fork_resume_state()
         };
+        let request_ledger = parser.finish_request_ledger();
         Ok(CodexParseResult {
             records: parser.records,
+            retracted_records: parser.retracted,
             parsed_bytes,
             scan_target_size: if is_complete {
                 effective_target_size
@@ -590,6 +597,7 @@ impl JsonlScanner {
             remaining_inherited_totals: parser.remaining_inherited_totals,
             fork_baseline_locally_resolved,
             fork_resume_state,
+            request_ledger,
         })
     }
 
