@@ -46,7 +46,8 @@ fn summarize_root(root: &Path, lookback_days: u32, now: DateTime<Local>) -> Summ
     let mut daily_models: HashMap<String, HashMap<String, u32>> = HashMap::new();
 
     for session in session_dirs(root) {
-        let turns: Vec<Turn> = signals_turn(&session)
+        let turns: Vec<Turn> = usage_turns(&session, first_day)
+            .unwrap_or_else(|| signals_turn(&session).into_iter().collect())
             .into_iter()
             .filter(|turn| (first_day..=last_day).contains(&turn.ended_at.date_naive()))
             .collect();
@@ -119,6 +120,54 @@ fn child_dirs(dir: &Path) -> impl Iterator<Item = PathBuf> + use<> {
         .flatten()
         .map(|entry| entry.path())
         .filter(|path| path.is_dir())
+}
+
+/// Every turn in `usage.json`, dated by its `endedAt`. `None` when the file is
+/// missing, last written before the window, or holds no readable turn.
+fn usage_turns(session: &Path, first_day: NaiveDate) -> Option<Vec<Turn>> {
+    let path = session.join("usage.json");
+    let modified: DateTime<Local> = fs::metadata(&path).ok()?.modified().ok()?.into();
+    if modified.date_naive() < first_day {
+        return None;
+    }
+    let json = serde_json::from_str::<Value>(&fs::read_to_string(&path).ok()?).ok()?;
+    let records = json.get("turns")?.as_array()?;
+    if !records.iter().all(Value::is_object) {
+        return None;
+    }
+    let turns: Vec<Turn> = records.iter().filter_map(usage_turn).collect();
+    (!turns.is_empty()).then_some(turns)
+}
+
+fn usage_turn(record: &Value) -> Option<Turn> {
+    let ended_at = DateTime::parse_from_rfc3339(record.get("endedAt")?.as_str()?)
+        .ok()?
+        .with_timezone(&Local);
+    let tokens = record.get("totalTokens").and_then(nonnegative_u64)?;
+    let usage_models: Vec<&str> = record
+        .get("modelUsage")
+        .and_then(Value::as_object)
+        .map(|models| models.keys().map(String::as_str).collect())
+        .unwrap_or_default();
+    let models = if usage_models.is_empty() {
+        record
+            .get("primaryModelId")
+            .and_then(Value::as_str)
+            .into_iter()
+            .collect()
+    } else {
+        usage_models
+    };
+    Some(Turn {
+        ended_at,
+        tokens,
+        models: models
+            .into_iter()
+            .map(str::trim)
+            .filter(|model| !model.is_empty())
+            .map(str::to_string)
+            .collect(),
+    })
 }
 
 /// The session-level figure in `signals.json`, dated by the file's modification time.
