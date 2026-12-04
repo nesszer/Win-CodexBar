@@ -47,8 +47,10 @@ pub(super) fn all_available_range() -> (String, String) {
 
 /// Daily Bedrock spend from `GetCostAndUsage` DAILY pages.
 ///
-/// Days without positive Bedrock spend are omitted and the same day across
-/// pages is summed, as upstream merges its daily reports.
+/// A day is kept when Cost Explorer measured at least one non-negative
+/// Bedrock amount for it, zero included (upstream #4948); days without one
+/// are omitted. The same day across pages is summed, as upstream merges its
+/// daily reports.
 pub(super) fn parse_daily_costs(pages: &[Value]) -> Vec<CostDailyPoint> {
     let mut by_day: BTreeMap<String, f64> = BTreeMap::new();
     for result in pages
@@ -64,11 +66,11 @@ pub(super) fn parse_daily_costs(pages: &[Value]) -> Vec<CostDailyPoint> {
         else {
             continue;
         };
-        let cost: f64 = bedrock_group_amounts(result)
-            .filter(|amount| amount.is_finite() && *amount > 0.0)
-            .sum();
-        if cost > 0.0 {
-            *by_day.entry(day.to_string()).or_default() += cost;
+        let mut amounts = bedrock_group_amounts(result)
+            .filter(|amount| amount.is_finite() && *amount >= 0.0)
+            .peekable();
+        if amounts.peek().is_some() {
+            *by_day.entry(day.to_string()).or_default() += amounts.sum::<f64>();
         }
     }
     by_day
