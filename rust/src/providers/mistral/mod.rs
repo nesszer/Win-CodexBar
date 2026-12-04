@@ -23,6 +23,10 @@ use crate::core::{
 
 const BASE_URL: &str = "https://admin.mistral.ai";
 const COOKIE_DOMAINS: [&str; 3] = ["admin.mistral.ai", "mistral.ai", "auth.mistral.ai"];
+/// Mistral answers a missing or expired `ory_session_*` cookie with a
+/// redirect to this login flow (upstream #5002).
+const LOGIN_HOST: &str = "auth.mistral.ai";
+const LOGIN_PATH: &str = "/self-service/login";
 const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
 const CLIENT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 /// Optional subscription-page enrichment joins on a fast deadline so a slow
@@ -248,13 +252,37 @@ impl MistralProvider {
         Ok(Self::build_result(summary, budgets))
     }
 
+    /// The shared client stops cross-origin redirects, so a redirect to the
+    /// login host arrives here as a 3xx and means the session is invalid.
+    fn is_login_redirect(
+        status: reqwest::StatusCode,
+        location: Option<&str>,
+        response_url: &reqwest::Url,
+    ) -> bool {
+        if !status.is_redirection() {
+            return false;
+        }
+        let Some(target) = location.and_then(|location| response_url.join(location).ok()) else {
+            return false;
+        };
+        target.scheme() == "https"
+            && target.host_str() == Some(LOGIN_HOST)
+            && target
+                .path()
+                .strip_prefix(LOGIN_PATH)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    }
+
     fn billing_error(
         status: reqwest::StatusCode,
-        _location: Option<&str>,
-        _response_url: &reqwest::Url,
+        location: Option<&str>,
+        response_url: &reqwest::Url,
         body: &str,
     ) -> ProviderError {
-        if status.as_u16() == 401 || status.as_u16() == 403 {
+        if status.as_u16() == 401
+            || status.as_u16() == 403
+            || Self::is_login_redirect(status, location, response_url)
+        {
             return ProviderError::AuthRequired;
         }
         ProviderError::Other(format!(
