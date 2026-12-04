@@ -645,87 +645,92 @@ impl OpenCodeGoProvider {
         )
     }
 
-    /// Local SQLite snapshot plus optional enrichment: API meters first, then
-    /// (when `overlay_session` is set) Console quota from a provided or
-    /// discovered browser session (upstream #4410 / #4445), and the bounded
-    /// Zen balance (upstream #2583). Enrichment failures degrade to the local
-    /// estimate, never to an error.
+    /// Local SQLite estimate plus the remote overlay, joined by
+    /// [`join_local_estimate`].
     async fn fetch_local_with_balance(
         &self,
         ctx: &FetchContext,
         overlay_session: bool,
     ) -> Result<ProviderFetchResult, ProviderError> {
-        let snap = local::fetch_local_usage(Utc::now())?;
-        let local = snap.to_fetch_result();
+        let scan = tokio::task::spawn_blocking(|| local::fetch_local_usage(Utc::now()));
+        join_local_estimate(
+            scan,
+            LOCAL_HISTORY_SCAN_BUDGET,
+            self.remote_overlay(ctx, overlay_session),
+        )
+        .await
+    }
+
+    /// Remote enrichment of the local estimate: API meters first, then (when
+    /// `overlay_session` is set) Console quota from a provided or discovered
+    /// browser session (upstream #4410 / #4445) and the CLI login, plus the
+    /// bounded Zen balance (upstream #2583). Failures degrade to the estimate,
+    /// never to an error.
+    async fn remote_overlay(&self, ctx: &FetchContext, overlay_session: bool) -> RemoteOverlay {
         let transport = Arc::new(HttpWebTransport::new(self.client.clone()));
         let session = session_overlay::SessionCookie::for_context(ctx);
 
         if let Some(api_key) = usage_api::resolve_api_key(ctx)
             && let Ok(api_result) = usage_api::fetch(&self.client, ctx, &api_key, "local+api").await
         {
-            return Ok(
-                Self::with_optional_session_balance(ctx, api_result, session, transport).await,
+            let balance = Self::optional_session_balance(ctx, session, transport).await;
+            return RemoteOverlay::Quota(Box::new(Self::with_session_balance(api_result, balance)));
+        }
+        if !overlay_session {
+            return RemoteOverlay::Estimate(
+                Self::optional_session_balance(ctx, session, transport).await,
             );
         }
-        if overlay_session {
-            let cookie_header = session.resolve(session_overlay::discover_browser_session);
-            let result =
-                Self::overlay_local_with_session(ctx, local, cookie_header, transport).await;
-            return Ok(self.overlay_local_with_cli_login(ctx, result).await);
+        let cookie_header = session.resolve(session_overlay::discover_browser_session);
+        match Self::session_quota(ctx, cookie_header, transport).await {
+            RemoteOverlay::Estimate(None) => self
+                .cli_login_quota(ctx)
+                .await
+                .map_or(RemoteOverlay::Estimate(None), |quota| {
+                    RemoteOverlay::Quota(Box::new(quota))
+                }),
+            overlay => overlay,
         }
-        Ok(Self::with_optional_session_balance(ctx, local, session, transport).await)
     }
 
-    /// Last overlay for the local estimate (upstream #4771): a configured key
-    /// or usable browser session already had its turn, so only a plain
-    /// estimate without a browser account's Zen balance borrows the CLI
-    /// login. Any failure keeps the estimate.
-    async fn overlay_local_with_cli_login(
-        &self,
-        ctx: &FetchContext,
-        fallback: ProviderFetchResult,
-    ) -> ProviderFetchResult {
-        if fallback.source_label != LOCAL_ESTIMATE_SOURCE_LABEL || fallback.cost.is_some() {
-            return fallback;
-        }
+    /// Last source for the estimate (upstream #4771): a configured key or
+    /// usable browser session already had its turn, so only a plain estimate
+    /// without a browser account's Zen balance borrows the CLI login. Any
+    /// failure keeps the estimate.
+    async fn cli_login_quota(&self, ctx: &FetchContext) -> Option<ProviderFetchResult> {
         let token = match usage_api::usage_credential(ctx, cli_credential::load_cli_credential) {
             Ok(Some((token, source))) if source == usage_api::CLI_SOURCE_LABEL => token,
-            Ok(_) => return fallback,
+            Ok(_) => return None,
             Err(e) => {
                 tracing::debug!(
                     "OpenCode Go CLI login unavailable; keeping estimate: {}",
                     crate::logging::safe_error_message(&e)
                 );
-                return fallback;
+                return None;
             }
         };
         match usage_api::fetch(&self.client, ctx, &token, LOCAL_CLI_SOURCE_LABEL).await {
-            Ok(result) => result,
+            Ok(result) => Some(result),
             Err(e) => {
                 tracing::debug!(
                     "OpenCode Go CLI quota unavailable; keeping estimate: {}",
                     crate::logging::safe_error_message(&e)
                 );
-                fallback
+                None
             }
         }
     }
 
-    async fn with_optional_session_balance(
+    async fn optional_session_balance(
         ctx: &FetchContext,
-        result: ProviderFetchResult,
         session: session_overlay::SessionCookie,
         transport: Arc<HttpWebTransport>,
-    ) -> ProviderFetchResult {
+    ) -> Option<f64> {
         if !ctx.include_credits {
-            return result;
+            return None;
         }
-        match session.resolve(session_overlay::discover_browser_session) {
-            Some(cookie_header) => {
-                Self::attach_zen_balance(ctx, result, &cookie_header, transport).await
-            }
-            None => result,
-        }
+        let cookie_header = session.resolve(session_overlay::discover_browser_session)?;
+        Self::session_zen_balance(ctx, &cookie_header, transport).await
     }
 
     async fn fetch_web(&self, ctx: &FetchContext) -> Result<ProviderFetchResult, ProviderError> {
@@ -750,6 +755,58 @@ impl OpenCodeGoProvider {
             ProviderError::NoCookies => Err(ProviderError::AuthRequired),
             error => Err(error),
         }
+    }
+}
+
+/// Upstream #5062: Auto waits at most this long for local history.
+const LOCAL_HISTORY_SCAN_BUDGET: Duration = Duration::from_secs(5);
+
+/// What the remote sources add to the local estimate.
+enum RemoteOverlay {
+    /// Server quota; it replaces the local estimate.
+    Quota(Box<ProviderFetchResult>),
+    /// No server quota: the estimate stands, with this optional Zen balance.
+    Estimate(Option<f64>),
+}
+
+impl RemoteOverlay {
+    fn over(self, local: ProviderFetchResult) -> ProviderFetchResult {
+        match self {
+            Self::Quota(quota) => *quota,
+            Self::Estimate(balance) => OpenCodeGoProvider::with_session_balance(local, balance),
+        }
+    }
+}
+
+type LocalScan = tokio::task::JoinHandle<Result<local::LocalUsageSnapshot, ProviderError>>;
+
+fn local_scan_result(
+    joined: Result<Result<local::LocalUsageSnapshot, ProviderError>, tokio::task::JoinError>,
+) -> Result<local::LocalUsageSnapshot, ProviderError> {
+    joined.map_err(|e| ProviderError::Other(format!("OpenCode Go local scan stopped: {e}")))?
+}
+
+/// Upstream #5062: wait at most `budget` for the local scan, then ask the
+/// remote sources. Server quota returns without the late scan, which keeps
+/// running and warms the shared scan cache; otherwise wait for that scan.
+async fn join_local_estimate(
+    mut scan: LocalScan,
+    budget: Duration,
+    remote: impl std::future::Future<Output = RemoteOverlay>,
+) -> Result<ProviderFetchResult, ProviderError> {
+    let early = match tokio::time::timeout(budget, &mut scan).await {
+        Ok(joined) => Some(local_scan_result(joined)?),
+        Err(_) => None,
+    };
+    match (early, remote.await) {
+        (None, RemoteOverlay::Quota(mut quota)) => {
+            if let Some(source) = quota.source_label.strip_prefix("local+") {
+                quota.source_label = source.to_string();
+            }
+            Ok(*quota)
+        }
+        (Some(local), remote) => Ok(remote.over(local.to_fetch_result())),
+        (None, remote) => Ok(remote.over(local_scan_result(scan.await)?.to_fetch_result())),
     }
 }
 
