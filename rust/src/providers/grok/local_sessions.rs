@@ -122,6 +122,7 @@ fn child_dirs(dir: &Path) -> impl Iterator<Item = PathBuf> + use<> {
         .into_iter()
         .flatten()
         .flatten()
+        .filter(|entry| !entry.file_name().to_string_lossy().starts_with('.'))
         .map(|entry| entry.path())
         .filter(|path| path.is_dir())
 }
@@ -329,6 +330,13 @@ mod tests {
         let now = fixture_now();
         write_signals(&session.join("signals.json"), 100, "example-model", now);
         write_signals(&nested.join("signals.json"), 900, "artifact-model", now);
+        for hidden in [
+            root.path().join(".hidden-project").join("session"),
+            root.path().join("project").join(".hidden-session"),
+        ] {
+            fs::create_dir_all(&hidden).unwrap();
+            write_signals(&hidden.join("signals.json"), 700, "hidden-model", now);
+        }
         fs::write(
             root.path().join("project").join("unrelated.txt"),
             "unrelated",
