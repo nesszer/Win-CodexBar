@@ -29,6 +29,23 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Request-ledger state of one rollout, persisted with its cache entry so an
 /// append pass reconciles twins split across the cached boundary. Keys and
 /// response ids are stored as stable SHA-256 prefixes.
+///
+/// The counting rule, under which each request counts exactly once:
+/// 1. A legacy `token_count` row that counts tokens from a cumulative total
+///    covers every request since the previous legacy row; the typed records
+///    it covers add nothing.
+/// 2. A typed record and a legacy row that share a pairing key (the same
+///    request size with the same timestamp or the same cumulative total) are
+///    one request. A counted legacy row stands: a typed twin after it adds
+///    nothing and retracts nothing. A legacy row without a cumulative total
+///    after its typed twin counts nothing.
+/// 3. Any other typed record adds its own usage: one whose legacy twin a
+///    counter reset zeroes, or one no legacy row covers.
+/// 4. A legacy row keyed to an already-seen response id is a replay and
+///    counts nothing.
+///
+/// Known limit: a legacy row followed by its typed twin with no shared key
+/// counts both, since nothing says they are one request.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CodexRequestLedgerState {
     /// Thread identity from the first `session_meta` row.
