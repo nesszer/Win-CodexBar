@@ -97,6 +97,26 @@ fn token_sum(summary: &CostSummary) -> u64 {
     summary.input_tokens + summary.output_tokens
 }
 
+/// An append pass must reproduce every total a one-shot scan reports.
+fn assert_same_totals(resumed: &CostSummary, one_shot: &CostSummary, context: &str) {
+    assert_eq!(token_sum(resumed), token_sum(one_shot), "{context}");
+    assert_eq!(resumed.cached_tokens, one_shot.cached_tokens, "{context}");
+    assert_eq!(
+        resumed.reasoning_tokens, one_shot.reasoning_tokens,
+        "{context}"
+    );
+    assert_eq!(
+        resumed.by_model_tokens, one_shot.by_model_tokens,
+        "{context}"
+    );
+    assert!(
+        (resumed.total_cost_usd - one_shot.total_cost_usd).abs() < 1e-12,
+        "{context}: cost {} vs {}",
+        resumed.total_cost_usd,
+        one_shot.total_cost_usd
+    );
+}
+
 fn scan_once(lines: &[String]) -> CostSummary {
     let (_root, sessions, cache_root) = codex_scan_dirs();
     let day_dir = partition_dir(
@@ -144,11 +164,7 @@ fn assert_resume_matches_one_shot(fixture: &[Value], expected: u64, case: &str) 
         drop(file);
         let (resumed, stats) = app_scanner(7, &cache_root, &sessions).scan_codex_detailed(None);
         assert_eq!(stats.files_resumed, 1, "{case} split={split}");
-        assert_eq!(token_sum(&resumed), expected, "{case} split={split}");
-        assert_eq!(
-            resumed.reasoning_tokens, one_shot.reasoning_tokens,
-            "{case} split={split}"
-        );
+        assert_same_totals(&resumed, &one_shot, &format!("{case} split={split}"));
     }
     one_shot
 }
@@ -229,4 +245,66 @@ fn typed_records_after_a_legacy_baseline_count_each_request_once() {
     }
     let one_shot = assert_resume_matches_one_shot(&fixture, 3630, "legacy baseline");
     assert_eq!(one_shot.reasoning_tokens, Some(42));
+}
+
+/// The cached prefix counted a typed record, and its legacy twin lands after
+/// the boundary with a different delta and no shared key. A one-shot scan lets
+/// the legacy row replace the typed record, so the append pass must too, on
+/// the typed record's own model bucket.
+#[test]
+fn resumed_appends_replace_a_cached_typed_record_with_its_legacy_twin() {
+    let usage = [100, 20, 10, 4];
+    let cases = [
+        (
+            "larger legacy delta",
+            None,
+            [150, 30, 15, 6],
+            [150, 30, 15, 6],
+            165,
+        ),
+        (
+            "smaller legacy delta",
+            None,
+            [50, 10, 5, 2],
+            [50, 10, 5, 2],
+            55,
+        ),
+        (
+            "equal usage, distinct totals",
+            None,
+            usage,
+            [200, 40, 20, 8],
+            220,
+        ),
+        (
+            "typed model differs",
+            Some("gpt-5-mini"),
+            [150, 30, 15, 6],
+            [150, 30, 15, 6],
+            165,
+        ),
+    ];
+    for (case, model, legacy_usage, legacy_total, expected) in cases {
+        let mut record = typed("first", &at(0), usage, usage, usage);
+        if let Some(model) = model {
+            record["payload"]["model"] = json!(model);
+        }
+        let mut fixture = header();
+        fixture.extend([record, counter(&at(60), legacy_usage, legacy_total)]);
+        assert_resume_matches_one_shot(&fixture, expected, case);
+    }
+}
+
+/// The mirror image: the cached prefix counted a legacy row, and the typed
+/// record keyed to it lands after the boundary. The legacy delta differs from
+/// the typed usage, and a one-shot scan keeps the typed usage.
+#[test]
+fn resumed_appends_replace_a_cached_legacy_row_with_its_typed_twin() {
+    let usage = [100, 20, 10, 4];
+    let mut fixture = header();
+    fixture.extend([
+        counter(&at(0), usage, [150, 30, 15, 6]),
+        typed("first", &at(0), usage, usage, usage),
+    ]);
+    assert_resume_matches_one_shot(&fixture, 110, "legacy first");
 }

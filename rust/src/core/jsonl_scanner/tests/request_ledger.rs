@@ -510,3 +510,56 @@ fn version_8_codex_cache_is_discarded_for_the_typed_request_rebuild() {
     );
     assert!(!codex_cache_schema_is_current(8));
 }
+
+/// A typed record without a turn of its own belongs to the open turn, also
+/// when an append pass resumes after the `task_started` row that opened it.
+#[test]
+fn typed_records_keep_the_open_turn_across_an_append_pass() {
+    let mut untagged = record("untagged", TIMESTAMP_B, [100, 20, 10, 4], [100, 20, 10, 4]);
+    untagged["payload"]
+        .as_object_mut()
+        .expect("payload object")
+        .remove("turn_id");
+    let lines = [
+        json!({"type": "session_meta", "timestamp": TIMESTAMP_A, "payload": {"id": "synthetic-thread"}}),
+        json!({"type": "event_msg", "timestamp": TIMESTAMP_A, "payload": {"type": "task_started", "turn_id": "open-turn"}}),
+        untagged,
+    ];
+    let turns = |records: &[(CodexUsageRecord, i64)]| -> Vec<Option<String>> {
+        records
+            .iter()
+            .map(|(record, _)| record.turn_id.clone())
+            .collect()
+    };
+    let one_shot = parse(&lines);
+    assert_eq!(
+        one_shot
+            .iter()
+            .map(|record| record.turn_id.clone())
+            .collect::<Vec<_>>(),
+        vec![Some("open-turn".to_string())]
+    );
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("synthetic.jsonl");
+    std::fs::write(&path, jsonl(&lines[..2])).unwrap();
+    let prefix = JsonlScanner::parse_codex_file(&path, &wide_range(), 0, None, None).unwrap();
+    std::fs::write(&path, jsonl(&lines)).unwrap();
+    let resumed = JsonlScanner::parse_codex(
+        &path,
+        &wide_range(),
+        CodexParseMode::Standard {
+            start_offset: prefix.parsed_bytes,
+            initial_model: prefix.last_model,
+            initial_totals: prefix.last_totals,
+            previous_token_timestamp: prefix.last_token_timestamp,
+            token_timestamps_monotonic: prefix.token_timestamps_monotonic,
+            request_ledger: prefix.request_ledger,
+        },
+        None,
+        None,
+        None,
+    )
+    .unwrap();
+    assert_eq!(turns(&resumed.records), vec![Some("open-turn".to_string())]);
+}
