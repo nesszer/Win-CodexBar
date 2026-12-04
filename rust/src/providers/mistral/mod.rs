@@ -217,16 +217,20 @@ impl MistralProvider {
 
         let response = request.send().await?;
         let status = response.status();
-        if status.as_u16() == 401 || status.as_u16() == 403 {
-            return Err(ProviderError::AuthRequired);
-        }
         if !status.is_success() {
+            let location = response
+                .headers()
+                .get(reqwest::header::LOCATION)
+                .and_then(|value| value.to_str().ok())
+                .map(str::to_owned);
+            let response_url = response.url().clone();
             let body = response.text().await.unwrap_or_default();
-            return Err(ProviderError::Other(format!(
-                "Mistral API returned {}: {}",
+            return Err(Self::billing_error(
                 status,
-                body.chars().take(200).collect::<String>()
-            )));
+                location.as_deref(),
+                &response_url,
+                &body,
+            ));
         }
 
         let body = response.text().await?;
@@ -242,6 +246,22 @@ impl MistralProvider {
             }
         };
         Ok(Self::build_result(summary, budgets))
+    }
+
+    fn billing_error(
+        status: reqwest::StatusCode,
+        _location: Option<&str>,
+        _response_url: &reqwest::Url,
+        body: &str,
+    ) -> ProviderError {
+        if status.as_u16() == 401 || status.as_u16() == 403 {
+            return ProviderError::AuthRequired;
+        }
+        ProviderError::Other(format!(
+            "Mistral API returned {}: {}",
+            status,
+            body.chars().take(200).collect::<String>()
+        ))
     }
 
     async fn fetch_subscription_budgets(
@@ -661,6 +681,66 @@ mod tests {
                 .reset_description
                 .as_deref(),
             Some("10.00 EUR / 20.00 EUR · 10.00 EUR remaining")
+        );
+    }
+
+    const LOGIN_LOCATION: &str = "https://auth.mistral.ai/self-service/login/browser?return_to=https%3A%2F%2Fadmin.mistral.ai%2Fapi";
+
+    fn billing_error(status: u16, location: Option<&str>) -> ProviderError {
+        let url =
+            reqwest::Url::parse("https://admin.mistral.ai/api/billing/v2/usage?month=12&year=2026")
+                .unwrap();
+        MistralProvider::billing_error(
+            reqwest::StatusCode::from_u16(status).unwrap(),
+            location,
+            &url,
+            "boom",
+        )
+    }
+
+    #[test]
+    fn login_redirect_from_billing_usage_is_auth_required() {
+        for status in [301, 302, 303, 307, 308] {
+            let error = billing_error(status, Some(LOGIN_LOCATION));
+            assert!(
+                matches!(error, ProviderError::AuthRequired),
+                "{status}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejected_session_status_is_auth_required() {
+        for status in [401, 403] {
+            assert!(matches!(
+                billing_error(status, None),
+                ProviderError::AuthRequired
+            ));
+        }
+    }
+
+    #[test]
+    fn other_redirects_and_server_errors_stay_api_errors() {
+        for location in [
+            None,
+            Some(""),
+            Some("not a url \u{0}"),
+            Some("/organization/usage"),
+            Some("https://admin.mistral.ai/self-service/login/browser"),
+            Some("https://auth.mistral.ai/self-service/registration/browser"),
+            Some("https://auth.mistral.ai/self-service/loginx"),
+            Some("http://auth.mistral.ai/self-service/login/browser"),
+            Some("https://auth.mistral.ai.example.com/self-service/login/browser"),
+        ] {
+            assert_eq!(
+                billing_error(302, location).to_string(),
+                "Mistral API returned 302 Found: boom",
+                "{location:?}"
+            );
+        }
+        assert_eq!(
+            billing_error(500, Some(LOGIN_LOCATION)).to_string(),
+            "Mistral API returned 500 Internal Server Error: boom"
         );
     }
 
