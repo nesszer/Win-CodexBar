@@ -410,17 +410,19 @@ fn adjacent_equal_usage_without_shared_timestamp_or_totals_remains_distinct() {
         } else {
             (&second, &first)
         };
-        // The legacy observation keeps this parser's cumulative accounting;
-        // the typed request is added on top because nothing pairs them.
+        // Nothing pairs them by key. A typed record followed by a counted
+        // legacy row is that row's twin, so the legacy counters stand alone;
+        // a typed record after the legacy row is added on top.
         let mut legacy_only = header();
         legacy_only.push(counter.clone());
         let legacy_tokens = tokens_of(&parse(&legacy_only));
+        let typed_tokens = if ledger_first { 0 } else { 110 };
         let mut lines = header();
         lines.extend([first.clone(), second.clone()]);
         let records = parse(&lines);
         assert_eq!(
             tokens_of(&records),
-            legacy_tokens + 110,
+            legacy_tokens + typed_tokens,
             "ledger_first={ledger_first} typed={typed}"
         );
     }

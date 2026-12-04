@@ -113,8 +113,9 @@ fn scan_once(lines: &[String]) -> CostSummary {
 }
 
 /// Splitting the rollout after any token row and resuming from the cached
-/// prefix must count exactly what a one-shot scan counts.
-fn assert_resume_matches_one_shot(fixture: &[Value], expected: u64, case: &str) {
+/// prefix must count exactly what a one-shot scan counts. Returns the one-shot
+/// summary.
+fn assert_resume_matches_one_shot(fixture: &[Value], expected: u64, case: &str) -> CostSummary {
     let lines: Vec<String> = fixture
         .iter()
         .map(|line| format!("{}\n", serde_json::to_string(line).unwrap()))
@@ -149,6 +150,7 @@ fn assert_resume_matches_one_shot(fixture: &[Value], expected: u64, case: &str) 
             "{case} split={split}"
         );
     }
+    one_shot
 }
 
 #[test]
@@ -186,4 +188,45 @@ fn resumed_appends_keep_legacy_only_requests_between_typed_requests() {
         ),
     ]);
     assert_resume_matches_one_shot(&fixture, 231, "legacy-only between typed");
+}
+
+/// A session recorded before Codex wrote typed records, then resumed: the
+/// legacy counter continues from its last total while the typed thread total
+/// restarts at zero, and each typed record lands a second before its legacy
+/// twin. The legacy counter never resets, so the totals must stay what the
+/// legacy rows alone count (measured on main: 3630 tokens, 42 reasoning).
+#[test]
+fn typed_records_after_a_legacy_baseline_count_each_request_once() {
+    let mut fixture = header();
+    for step in 1..=3 {
+        fixture.push(counter(
+            &at(step * 10),
+            [1000, 200, 100, 10],
+            [1000 * step, 200 * step, 100 * step, 10 * step],
+        ));
+    }
+    let usage = [100, 20, 10, 4];
+    for step in 1..=3 {
+        let seconds = 100 + step * 60;
+        let thread_total = [100 * step, 20 * step, 10 * step, 4 * step];
+        fixture.push(typed(
+            &format!("resumed-{step}"),
+            &at(seconds),
+            usage,
+            thread_total,
+            thread_total,
+        ));
+        fixture.push(counter(
+            &at(seconds + 1),
+            usage,
+            [
+                3000 + 100 * step,
+                600 + 20 * step,
+                300 + 10 * step,
+                30 + 4 * step,
+            ],
+        ));
+    }
+    let one_shot = assert_resume_matches_one_shot(&fixture, 3630, "legacy baseline");
+    assert_eq!(one_shot.reasoning_tokens, Some(42));
 }
