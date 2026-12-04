@@ -357,6 +357,10 @@ fn estimated_usage_header_keeps_a_mixed_case_plan_whole() {
             "Estimated Usage | resets on 2026-12-01 | KIRO PRO MAX |",
             "KIRO PRO MAX",
         ),
+        (
+            "Estimated Usage | resets on 2026-12-01 | KIRO PRO MAX\r",
+            "KIRO PRO MAX",
+        ),
     ] {
         let text = format!("{header}\nCredits (10.00 of 100 covered in plan), 10%\n");
         let usage = parse(&text);
