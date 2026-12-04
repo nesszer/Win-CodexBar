@@ -784,14 +784,28 @@ fn local_scan_result(
     joined.map_err(|e| ProviderError::Other(format!("OpenCode Go local scan stopped: {e}")))?
 }
 
-/// Behavior before upstream #5062: the scan finishes before any remote request.
+/// Upstream #5062: wait at most `budget` for the local scan, then ask the
+/// remote sources. Server quota returns without the late scan, which keeps
+/// running and warms the shared scan cache; otherwise wait for that scan.
 async fn join_local_estimate(
-    scan: LocalScan,
-    _budget: Duration,
+    mut scan: LocalScan,
+    budget: Duration,
     remote: impl std::future::Future<Output = RemoteOverlay>,
 ) -> Result<ProviderFetchResult, ProviderError> {
-    let local = local_scan_result(scan.await)?;
-    Ok(remote.await.over(local.to_fetch_result()))
+    let early = match tokio::time::timeout(budget, &mut scan).await {
+        Ok(joined) => Some(local_scan_result(joined)?),
+        Err(_) => None,
+    };
+    match (early, remote.await) {
+        (None, RemoteOverlay::Quota(mut quota)) => {
+            if let Some(source) = quota.source_label.strip_prefix("local+") {
+                quota.source_label = source.to_string();
+            }
+            Ok(quota)
+        }
+        (Some(local), remote) => Ok(remote.over(local.to_fetch_result())),
+        (None, remote) => Ok(remote.over(local_scan_result(scan.await)?.to_fetch_result())),
+    }
 }
 
 // ── F15 helpers ─────────────────────────────────────────────────────────────
