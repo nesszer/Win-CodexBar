@@ -345,6 +345,28 @@ fn cli_v2_report_parses_plan_credits() {
 }
 
 #[test]
+fn plan_names_preserve_the_plus_in_every_header_form() {
+    for header in [
+        "| KIRO PRO+                                          |",
+        "┃ | KIRO PRO+ ┃",
+        "Estimated Usage | resets on 2026-12-01 | KIRO PRO+",
+        "Plan: KIRO PRO+",
+        "Plan: KIRO PRO+ | 1 usage breakdowns",
+        "\u{1b}[1mEstimated Usage\u{1b}[0m | resets on 2026-12-01 | \u{1b}[32mKIRO PRO+\u{1b}[0m",
+    ] {
+        let usage = parse(&format!(
+            "{header}\nCredits (500 of 2000 covered in plan)\n"
+        ));
+
+        assert_eq!(
+            usage.login_method.as_deref(),
+            Some("KIRO PRO+"),
+            "{header:?}"
+        );
+    }
+}
+
+#[test]
 fn cli_v3_prose_answer_is_a_parse_error() {
     let error = KiroProvider::new()
         .parse_cli_output(CLI_V3_PROSE)
