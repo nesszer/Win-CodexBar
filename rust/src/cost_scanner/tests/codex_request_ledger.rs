@@ -301,10 +301,13 @@ fn resumed_appends_replace_a_cached_typed_record_with_its_legacy_twin() {
 #[test]
 fn resumed_appends_replace_a_cached_legacy_row_with_its_typed_twin() {
     let usage = [100, 20, 10, 4];
+    // Two `at` calls can straddle a millisecond, and these twins pair only
+    // on an equal timestamp, so both rows take one.
+    let twin_time = at(0);
     let mut fixture = header();
     fixture.extend([
-        counter(&at(0), usage, [150, 30, 15, 6]),
-        typed("first", &at(0), usage, usage, usage),
+        counter(&twin_time, usage, [150, 30, 15, 6]),
+        typed("first", &twin_time, usage, usage, usage),
     ]);
     assert_resume_matches_one_shot(&fixture, 110, "legacy first");
 }
