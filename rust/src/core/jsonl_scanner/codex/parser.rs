@@ -1,6 +1,7 @@
 use super::helpers::*;
 use super::request_ledger::{
-    CodexRequestLedgerState, CountedRow, LegacyObservation, TypedOutcome, is_ledger_candidate,
+    CodexRequestLedgerState, CountedRow, LegacyObservation, LegacyStep, TypedOutcome,
+    is_ledger_candidate,
 };
 use super::{
     CodexForkParseResume, CodexForkResumeState, CodexTotals, CodexUsageRecord, CostUsageDayRange,
@@ -867,8 +868,8 @@ impl CodexParserState {
         }
     }
 
-    /// Count an owned typed request once at its own timestamp, replacing a
-    /// legacy twin this pass already counted.
+    /// Count an owned typed request once at its own timestamp, unless a
+    /// counted legacy row already covers it.
     fn record_typed_request(
         &mut self,
         obj: &Value,
@@ -879,26 +880,19 @@ impl CodexParserState {
         let Some(ledger) = self.request_ledger.as_mut() else {
             return;
         };
-        let (request, twin) = match ledger.observe_typed(obj, current_turn.as_deref()) {
+        let request = match ledger.observe_typed(obj, current_turn.as_deref()) {
             TypedOutcome::Ignore => return,
             TypedOutcome::RetractOnly(twin) => {
                 self.retract(twin.offset, twin.record);
                 return;
             }
-            TypedOutcome::Count { request, retract } => (request, retract),
+            TypedOutcome::Count(request) => request,
         };
         let Some(timestamp) = parse_codex_timestamp(&request.timestamp) else {
             return;
         };
         let day_key = timestamp.day_key();
         if !CostUsageDayRange::is_in_range(&day_key, &range.since_key, &range.until_key) {
-            return;
-        }
-        // A twin an earlier pass counted stays counted unless its record is
-        // known; the typed record then yields to it.
-        if let Some(twin) = twin
-            && !self.retract(twin.offset, twin.record)
-        {
             return;
         }
         let model = request
@@ -960,11 +954,11 @@ impl CodexParserState {
         }
     }
 
-    /// Pair a legacy observation with a typed twin. Counters have already
-    /// advanced, so a mirrored observation only skips its row. A counted row
-    /// right after an unmatched typed record is that record's twin and
-    /// replaces it, in this pass or an earlier one, so the legacy counters
-    /// alone account for the request.
+    /// Settle a legacy observation against the typed records before it.
+    /// Counters have already advanced, so a mirrored observation only skips
+    /// its row. A row that counts from a cumulative total retracts the typed
+    /// records it covers, in this pass or an earlier one, so the legacy
+    /// counters alone account for them. Neither depends on the scanned range.
     fn legacy_verdict(
         &mut self,
         event_turn: Option<&str>,
@@ -987,19 +981,18 @@ impl CodexParserState {
             output,
             reasoning,
         });
-        let mut observation =
-            ledger.begin_legacy(turn.as_deref(), &usage, total.as_ref(), timestamp);
-        if ledger.is_mirrored(&observation) {
-            return LegacyVerdict::Mirror;
-        }
         let counts = input != 0 || cached != 0 || output != 0;
-        match observation.take_typed_twin() {
-            Some(twin) if counts => {
-                self.retract(twin.offset, Some(twin.record));
-                // No later typed twin will claim this row.
-                LegacyVerdict::Count(None)
+        match ledger.begin_legacy(turn.as_deref(), &usage, total.as_ref(), timestamp, counts) {
+            LegacyStep::Mirror => LegacyVerdict::Mirror,
+            LegacyStep::Count {
+                observation,
+                covered,
+            } => {
+                for row in covered {
+                    self.retract(row.offset, Some(row.record));
+                }
+                LegacyVerdict::Count(observation)
             }
-            _ => LegacyVerdict::Count(Some(observation)),
         }
     }
 
@@ -1009,23 +1002,21 @@ impl CodexParserState {
         }
     }
 
+    /// Remember a legacy row that counts tokens, in range or not, so the
+    /// typed twin after it adds nothing.
     fn note_legacy_row(
         &mut self,
         counted: bool,
         observation: Option<LegacyObservation>,
         source_end_offset: i64,
     ) {
-        if let (true, Some(ledger), Some(observation), Some((record, _))) = (
-            counted,
-            self.request_ledger.as_mut(),
-            observation,
-            self.records.last(),
-        ) {
-            let row = CountedRow {
-                offset: source_end_offset,
-                record: record.clone(),
-            };
-            ledger.note_legacy_row(observation, row);
+        let record = self
+            .records
+            .last()
+            .filter(|_| counted)
+            .map(|(record, _)| record.clone());
+        if let (Some(ledger), Some(observation)) = (self.request_ledger.as_mut(), observation) {
+            ledger.note_legacy_row(observation, source_end_offset, record);
         }
     }
 
@@ -1276,7 +1267,7 @@ impl CodexParserState {
 
 /// How a legacy `token_count` row relates to the typed records.
 enum LegacyVerdict {
-    /// Count the row; the observation lets a later typed twin replace it.
+    /// Count the row; the observation lets a later typed twin pair with it.
     Count(Option<LegacyObservation>),
     /// A typed response already counted this request.
     Mirror,
