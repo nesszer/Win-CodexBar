@@ -47,7 +47,11 @@ fn summarize_root(root: &Path, lookback_days: u32, now: DateTime<Local>) -> Summ
 
     for session in session_dirs(root) {
         let turns: Vec<Turn> = usage_turns(&session, first_day)
-            .unwrap_or_else(|| signals_turn(&session).into_iter().collect())
+            .unwrap_or_else(|| {
+                signals_turn(&session, first_day, last_day)
+                    .into_iter()
+                    .collect()
+            })
             .into_iter()
             .filter(|turn| (first_day..=last_day).contains(&turn.ended_at.date_naive()))
             .collect();
@@ -171,9 +175,12 @@ fn usage_turn(record: &Value) -> Option<Turn> {
 }
 
 /// The session-level figure in `signals.json`, dated by the file's modification time.
-fn signals_turn(session: &Path) -> Option<Turn> {
+fn signals_turn(session: &Path, first_day: NaiveDate, last_day: NaiveDate) -> Option<Turn> {
     let path = session.join("signals.json");
     let modified: DateTime<Local> = fs::metadata(&path).ok()?.modified().ok()?.into();
+    if !(first_day..=last_day).contains(&modified.date_naive()) {
+        return None;
+    }
     let json = serde_json::from_str::<Value>(&fs::read_to_string(&path).ok()?).ok()?;
     let before = json
         .get("totalTokensBeforeCompaction")
