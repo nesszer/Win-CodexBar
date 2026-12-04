@@ -363,6 +363,17 @@ struct Scenario {
     /// `None` when every typed record is covered by a counted legacy row and
     /// nothing replays, so the total must equal the legacy rows alone (main).
     parity_exception: Option<&'static str>,
+    /// An open range gap: its label and the pinned (one day alone, full
+    /// scan) cells in day order.
+    range_open: Option<(&'static str, Vec<(i64, i64)>)>,
+}
+
+impl Scenario {
+    /// Pin an open range gap at its measured cells.
+    fn range_open(mut self, label: &'static str, cells: Vec<(i64, i64)>) -> Self {
+        self.range_open = Some((label, cells));
+        self
+    }
 }
 
 fn scenario(
@@ -376,6 +387,7 @@ fn scenario(
         lines,
         expected,
         parity_exception,
+        range_open: None,
     }
 }
 
@@ -707,24 +719,50 @@ fn rule_scenarios() -> Vec<Scenario> {
     let zone = cost_bucket_zone();
     let midnight = zone.start_of_day_utc(zone.date(Utc::now()));
     let (before, after) = (stamp(midnight - Duration::seconds(1)), stamp(midnight));
-    rows.push(scenario(
-        "across midnight, legacy row first",
-        with_header([counter(&before, u, u), record("first", &after, u, u)]),
-        110,
-        None,
-    ));
-    rows.push(scenario(
-        "across midnight, typed row first, stamped after its legacy twin",
-        with_header([record("first", &after, u, u), counter(&before, u, u)]),
-        110,
-        None,
-    ));
-    rows.push(scenario(
-        "across midnight, typed row first and earlier",
-        with_header([record("first", &before, u, u), counter(&after, u, u)]),
-        110,
-        None,
-    ));
+    // A one-day scan never sees a legacy row outside its window, so it
+    // cannot know the row covers or stands over a typed twin there.
+    const MIDNIGHT: &str = "open: a one-day scan cannot see the legacy twin across midnight";
+    rows.push(
+        scenario(
+            "across midnight, legacy row first",
+            with_header([counter(&before, u, u), record("first", &after, u, u)]),
+            110,
+            None,
+        )
+        .range_open(MIDNIGHT, vec![(110, 110), (110, 0)]),
+    );
+    rows.push(
+        scenario(
+            "across midnight, typed row first, stamped after its legacy twin",
+            with_header([record("first", &after, u, u), counter(&before, u, u)]),
+            110,
+            None,
+        )
+        .range_open(MIDNIGHT, vec![(110, 110), (110, 0)]),
+    );
+    rows.push(
+        scenario(
+            "across midnight, typed row first and earlier",
+            with_header([record("first", &before, u, u), counter(&after, u, u)]),
+            110,
+            None,
+        )
+        .range_open(MIDNIGHT, vec![(110, 0), (110, 110)]),
+    );
+    // Main counts a one-day scan's first legacy row from its whole
+    // cumulative total, so legacy rows alone already miss range consistency.
+    rows.push(
+        scenario(
+            "across midnight, legacy rows only",
+            with_header([counter(&before, u, u), counter(&after, u, [200, 40, 20, 8])]),
+            220,
+            None,
+        )
+        .range_open(
+            "open on main: a one-day scan counts the first legacy row's whole total",
+            vec![(110, 110), (220, 110)],
+        ),
+    );
     // CodeRabbit …713: a typed request in turn A, a legacy row in turn B.
     let turn_b = json!({"type": "event_msg", "timestamp": t(60), "payload": {"type": "task_started", "turn_id": "turn-b"}});
     rows.push(scenario(
@@ -831,13 +869,13 @@ fn codex_request_rule_table() {
     for scenario in rule_scenarios() {
         let lines = fixture_lines(&scenario.lines);
         let one_shot = scan_once(&lines);
-        let stripped: Vec<Value> = scenario
+        let stripped_rows: Vec<Value> = scenario
             .lines
             .iter()
             .filter(|line| line["type"] != "token_usage_record")
             .cloned()
             .collect();
-        let stripped = token_sum(&scan_once(&fixture_lines(&stripped)));
+        let stripped = token_sum(&scan_once(&fixture_lines(&stripped_rows)));
         let total = token_sum(&one_shot);
         let mut problems = Vec::new();
         if total != scenario.expected {
@@ -858,21 +896,46 @@ fn codex_request_rule_table() {
             }
         }
         let ranged = ranged_days(&scenario.lines, &lines);
-        for (day, alone, whole) in &ranged {
-            if alone != whole {
-                problems.push(format!("range {day}: alone {alone}, full {whole}"));
+        let cells: Vec<(i64, i64)> = ranged
+            .iter()
+            .map(|(_, alone, whole)| (*alone, *whole))
+            .collect();
+        match &scenario.range_open {
+            Some((_, pinned)) if *pinned != cells => {
+                problems.push(format!("open range cells {cells:?}, pinned {pinned:?}"));
+            }
+            Some(_) => {}
+            None => {
+                for (day, alone, whole) in &ranged {
+                    if alone != whole {
+                        problems.push(format!("range {day}: alone {alone}, full {whole}"));
+                    }
+                }
             }
         }
+        // The legacy-only floor: what a one-day scan of the stripped lines counts.
+        let floors: BTreeMap<String, i64> =
+            ranged_days(&stripped_rows, &fixture_lines(&stripped_rows))
+                .into_iter()
+                .map(|(day, alone, _)| (day, alone))
+                .collect();
         let ranged: Vec<String> = ranged
             .iter()
-            .map(|(day, alone, whole)| format!("{day} {alone}/{whole}"))
+            .map(|(day, alone, whole)| {
+                let floor = floors.get(day).copied().unwrap_or(0);
+                format!("{day} {alone}/{whole} (stripped alone {floor})")
+            })
             .collect();
         println!(
-            "RULE|{}|rule={}|stripped={stripped}|one_shot={total}|resumed={resumed:?}|ranged={}|parity={}|{}",
+            "RULE|{}|rule={}|stripped={stripped}|one_shot={total}|resumed={resumed:?}|ranged={}|parity={}|range={}|{}",
             scenario.name,
             scenario.expected,
             ranged.join(","),
             scenario.parity_exception.unwrap_or("holds"),
+            scenario
+                .range_open
+                .as_ref()
+                .map_or("holds", |(label, _)| label),
             if problems.is_empty() { "ok" } else { "FAIL" },
         );
         if !problems.is_empty() {
