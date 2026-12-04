@@ -388,7 +388,7 @@ impl KiroProvider {
             return (plan_line.trim().to_string(), true, false);
         }
 
-        let legacy = Self::capture_text(stripped, r"\|\s*(KIRO\s+\w+)")
+        let legacy = Self::capture_text(stripped, r"\|\s*(KIRO\s+[\w+]+)")
             .unwrap_or_else(|| "Kiro".to_string());
         (legacy, false, false)
     }
