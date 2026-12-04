@@ -31,7 +31,8 @@ pub(super) struct KiroUsageLimits {
 #[derive(Debug)]
 struct KiroIdentity {
     access_token: String,
-    profile_arn: String,
+    /// `None` when the CLI stored no profile row, as Builder ID logins can.
+    profile_arn: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -96,14 +97,14 @@ pub(super) async fn fetch_usage_limits() -> Result<KiroUsageLimits, ProviderErro
 }
 
 /// The `GetUsageLimits` endpoint and JSON body for a CLI identity, or `None`
-/// when its stored profile names an unsupported region.
+/// when its stored profile names an unsupported region. Without a stored
+/// profile, an empty request goes to US East (upstream #4915).
 fn usage_request(identity: &KiroIdentity) -> Option<(&'static str, serde_json::Value)> {
-    endpoint_for_profile_arn(&identity.profile_arn).map(|endpoint| {
-        (
-            endpoint,
-            serde_json::json!({"profileArn": identity.profile_arn}),
-        )
-    })
+    match identity.profile_arn.as_deref() {
+        None => Some((US_EAST_ENDPOINT, serde_json::json!({}))),
+        Some(arn) => endpoint_for_profile_arn(arn)
+            .map(|endpoint| (endpoint, serde_json::json!({ "profileArn": arn }))),
+    }
 }
 
 impl KiroUsageLimits {
@@ -353,8 +354,9 @@ fn read_identity(path: &Path) -> Result<KiroIdentity, ProviderError> {
         .map_err(|error| ProviderError::Other(format!("Kiro profile lookup: {error}")))?;
     let access_token = json_string(token_json.as_deref(), "access_token", true)
         .ok_or(ProviderError::AuthRequired)?;
-    let profile_arn =
-        json_string(profile_json.as_deref(), "arn", false).ok_or(ProviderError::AuthRequired)?;
+    let profile_arn = profile_json
+        .map(|json| json_string(Some(&json), "arn", false).ok_or(ProviderError::AuthRequired))
+        .transpose()?;
     Ok(KiroIdentity {
         access_token,
         profile_arn,
