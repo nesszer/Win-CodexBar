@@ -31,7 +31,8 @@ pub(super) struct KiroUsageLimits {
 #[derive(Debug)]
 struct KiroIdentity {
     access_token: String,
-    profile_arn: String,
+    /// `None` when the CLI stored no profile row, as Builder ID logins can.
+    profile_arn: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -65,7 +66,7 @@ struct OverageConfiguration {
 
 pub(super) async fn fetch_usage_limits() -> Result<KiroUsageLimits, ProviderError> {
     let identity = read_identity(&state_database_path())?;
-    let endpoint = endpoint_for_profile_arn(&identity.profile_arn).ok_or_else(|| {
+    let (endpoint, body) = usage_request(&identity).ok_or_else(|| {
         ProviderError::Other("Kiro profile ARN is unsupported for usage enrichment".into())
     })?;
     let client = crate::core::credentialed_http_client_builder()
@@ -77,7 +78,7 @@ pub(super) async fn fetch_usage_limits() -> Result<KiroUsageLimits, ProviderErro
         .header("Content-Type", "application/x-amz-json-1.0")
         .header("X-Amz-Target", TARGET)
         .header("Authorization", format!("Bearer {}", identity.access_token))
-        .json(&serde_json::json!({"profileArn": identity.profile_arn}))
+        .json(&body)
         .send()
         .await?;
     if response.status() == reqwest::StatusCode::UNAUTHORIZED
@@ -93,6 +94,17 @@ pub(super) async fn fetch_usage_limits() -> Result<KiroUsageLimits, ProviderErro
     }
     let bytes = response.bytes().await?;
     parse_usage_limits(&bytes)
+}
+
+/// The `GetUsageLimits` endpoint and JSON body for a CLI identity, or `None`
+/// when its stored profile names an unsupported region. Without a stored
+/// profile, an empty request goes to US East (upstream #4915).
+fn usage_request(identity: &KiroIdentity) -> Option<(&'static str, serde_json::Value)> {
+    match identity.profile_arn.as_deref() {
+        None => Some((US_EAST_ENDPOINT, serde_json::json!({}))),
+        Some(arn) => endpoint_for_profile_arn(arn)
+            .map(|endpoint| (endpoint, serde_json::json!({ "profileArn": arn }))),
+    }
 }
 
 impl KiroUsageLimits {
@@ -342,8 +354,9 @@ fn read_identity(path: &Path) -> Result<KiroIdentity, ProviderError> {
         .map_err(|error| ProviderError::Other(format!("Kiro profile lookup: {error}")))?;
     let access_token = json_string(token_json.as_deref(), "access_token", true)
         .ok_or(ProviderError::AuthRequired)?;
-    let profile_arn =
-        json_string(profile_json.as_deref(), "arn", false).ok_or(ProviderError::AuthRequired)?;
+    let profile_arn = profile_json
+        .map(|json| json_string(Some(&json), "arn", false).ok_or(ProviderError::AuthRequired))
+        .transpose()?;
     Ok(KiroIdentity {
         access_token,
         profile_arn,
@@ -581,6 +594,114 @@ mod tests {
         let (_dir, path) =
             state_db_with_profile("arn:aws:codewhisperer:ap-southeast-1:123:profile/test");
         assert_eq!(reachability_endpoint(&path), US_EAST_ENDPOINT);
+    }
+
+    fn cli_state_db(
+        token: Option<&str>,
+        profile_json: Option<&str>,
+    ) -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("data.sqlite3");
+        let connection = rusqlite::Connection::open(&path).expect("open fixture database");
+        connection
+            .execute_batch(
+                "CREATE TABLE auth_kv (key TEXT PRIMARY KEY, value TEXT);
+                 CREATE TABLE state (key TEXT PRIMARY KEY, value TEXT);",
+            )
+            .expect("create tables");
+        let token = match token {
+            Some(token) => serde_json::json!({ "access_token": token }).to_string(),
+            None => "{}".to_string(),
+        };
+        connection
+            .execute(
+                "INSERT INTO auth_kv (key, value) VALUES (?1, ?2)",
+                [TOKEN_KEY, token.as_str()],
+            )
+            .expect("insert token");
+        if let Some(profile) = profile_json {
+            connection
+                .execute(
+                    "INSERT INTO state (key, value) VALUES (?1, ?2)",
+                    [PROFILE_KEY, profile],
+                )
+                .expect("insert profile");
+        }
+        (dir, path)
+    }
+
+    #[test]
+    fn missing_profile_requests_us_east_usage_with_an_empty_body() {
+        let (_dir, path) = cli_state_db(Some("synthetic-kiro-token"), None);
+        let original = std::fs::read(&path).expect("read fixture");
+
+        let identity = read_identity(&path).expect("a token without a profile is usable");
+        let (endpoint, body) = usage_request(&identity).expect("missing profile has a request");
+
+        assert_eq!(identity.access_token, "synthetic-kiro-token");
+        assert_eq!(endpoint, US_EAST_ENDPOINT);
+        assert_eq!(body, serde_json::json!({}));
+        assert_eq!(std::fs::read(&path).expect("read fixture"), original);
+    }
+
+    #[test]
+    fn stored_profile_keeps_its_region_and_arn_body() {
+        let arn = "arn:aws:codewhisperer:eu-central-1:123:profile/test";
+        let profile = serde_json::json!({ "arn": arn }).to_string();
+        let (_dir, path) = cli_state_db(Some("synthetic-kiro-token"), Some(&profile));
+
+        let identity = read_identity(&path).expect("stored profile identity");
+        let (endpoint, body) = usage_request(&identity).expect("supported region");
+
+        assert_eq!(endpoint, FRANKFURT_ENDPOINT);
+        assert_eq!(body, serde_json::json!({ "profileArn": arn }));
+    }
+
+    #[test]
+    fn unsupported_stored_profile_is_not_redirected_to_us_east() {
+        let profile =
+            serde_json::json!({ "arn": "arn:aws:codewhisperer:ap-southeast-1:123:profile/test" })
+                .to_string();
+        let (_dir, path) = cli_state_db(Some("synthetic-kiro-token"), Some(&profile));
+
+        let identity = read_identity(&path).expect("stored profile identity");
+
+        assert!(usage_request(&identity).is_none());
+    }
+
+    #[test]
+    fn present_malformed_profile_does_not_use_the_missing_profile_fallback() {
+        for profile in ["{", "null", "[]", "{}", r#"{"arn":null}"#, r#"{"arn":7}"#] {
+            let (_dir, path) = cli_state_db(Some("synthetic-kiro-token"), Some(profile));
+
+            assert!(read_identity(&path).is_err(), "{profile:?}");
+        }
+    }
+
+    #[test]
+    fn missing_profile_does_not_bypass_missing_token_rejection() {
+        let (_dir, path) = cli_state_db(None, None);
+
+        assert!(matches!(
+            read_identity(&path),
+            Err(ProviderError::AuthRequired)
+        ));
+    }
+
+    #[test]
+    fn unreadable_profile_storage_never_becomes_an_absent_profile() {
+        for mutation in [
+            "DROP TABLE state",
+            "INSERT INTO state VALUES ('api.codewhisperer.profile', NULL)",
+        ] {
+            let (_dir, path) = cli_state_db(Some("synthetic-kiro-token"), None);
+            rusqlite::Connection::open(&path)
+                .expect("open fixture database")
+                .execute_batch(mutation)
+                .expect("mutate fixture");
+
+            assert!(read_identity(&path).is_err(), "{mutation:?}");
+        }
     }
 
     #[tokio::test]
