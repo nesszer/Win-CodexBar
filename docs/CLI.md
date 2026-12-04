@@ -256,7 +256,7 @@ The desktop app can run the same server for you from Settings > Advanced > HTTP 
 | `/metrics` | Prometheus text, only with `--metrics`. Otherwise `404`. |
 | `/icons/<name>.svg` | Embedded provider icons. No auth. |
 
-`/usage` fetches the selected providers at the same time. Its error rows carry the same `errorKind` and `signInUrl` as `usage --json`.
+`/usage` fetches the selected providers at the same time. A successful row carries the same optional `pace` object as `usage --json` (`primary` and `secondary`, each with `stage`, `deltaPercent`, `expectedUsedPercent` and `willLastToReset`, following the weekly work-days setting). It is left out when neither window has a pace. Error rows carry the same `errorKind` and `signInUrl` as `usage --json`.
 
 `--refresh-interval` sets how many seconds the dashboard snapshot is cached. Default 60.
 
@@ -325,7 +325,7 @@ What the metrics export:
 
 The metrics leave out unknown, informational, non-finite and dynamic additional-limit values. They never guess a value or use a sentinel. They don't expose account identity, display labels, source names, free-form provider errors or version strings. Alert on provider health, snapshot age and quota values together.
 
-[Prometheus examples](prometheus/README.zh-CN.md) has a Grafana dashboard, scrape settings and alert rules (in Chinese).
+[Prometheus examples](prometheus/README.md) include English and Chinese Grafana dashboards, scrape settings, alert rules, and subscription-date metric documentation. A [Chinese guide](prometheus/README.zh-CN.md) is also available.
 
 ## Write a dashboard snapshot once
 
@@ -375,7 +375,7 @@ codexbar config validate
 
 `config providers`, `enable`, `disable`, `set-source`, `set-cookie`, `clear-credential` and `claude-code-credentials` accept `--format text|json`, `--json` and `--pretty`. Their JSON matches upstream:
 
-- `config providers` prints one `{provider, displayName, enabled, defaultEnabled}` object per provider. Retired providers (`kimik2`, `crossmodel`) are listed only while enabled, like in Settings. They still resolve by name, for example `--provider kimik2`.
+- `config providers` prints one `{provider, displayName, enabled, defaultEnabled, authentication}` object per provider. `authentication.supportsConfigAPIKey` is true for the providers `config set-api-key` accepts. Retired providers (`kimik2`, `crossmodel`) are listed only while enabled, like in Settings. They still resolve by name, for example `--provider kimik2`.
 - `config enable` and `config disable` print `{provider, displayName, enabled, configPath}`.
 - `config set-source` prints `{provider, displayName, enabled, source, configPath}`.
 - `config set-cookie` prints `{provider, enabled, configPath}`.

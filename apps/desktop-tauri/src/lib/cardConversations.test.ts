@@ -33,6 +33,7 @@ function summary(
 ): UsageSpendSummary {
   return {
     rows: [],
+    tokenActivity: [],
     contract: {
       providerId: "codex",
       reportingPeriod: "rolling:30",

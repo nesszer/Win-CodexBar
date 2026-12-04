@@ -39,6 +39,7 @@ import { UsageSpendProviderGroups } from "./UsageSpendProviderGroups";
 import { UsageSpendTrendPanel } from "./UsageSpendTrendPanel";
 import { TokenActivityGrid } from "./TokenActivityGrid";
 import { mergeTokenActivity, type TokenActivityPoint } from "../../../lib/tokenActivity";
+import { EVENTS } from "../../../types/generated/bridgeNames";
 
 type Translate = (key: LocaleKey) => string;
 type BreakdownView = "providers" | "projects" | "sessions";
@@ -102,7 +103,7 @@ export default function UsageSpendTab({ settings, set, saving }: TabProps) {
         if (!cancelled) void load(false, true);
       }, 200);
     };
-    for (const event of ["provider-updated", "settings-changed"]) {
+    for (const event of [EVENTS.PROVIDER_UPDATED, EVENTS.SETTINGS_CHANGED]) {
       void listen(event, schedule)
         .then((fn) => {
           if (cancelled) fn();

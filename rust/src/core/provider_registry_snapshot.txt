@@ -216,7 +216,7 @@ TinyApi cli=tinyapi display="TinyApi" cookie=Some("tinyapi.rest") color=#F97316 
   sources=[Auto, Web] oauth=false web=true cli=false
 TypeSafe cli=typesafe display="TypeSafe" cookie=Some("typesafe.ai") color=#111111 deprecated=false blocking=None
   map=["type-safe", "typesafe"]
-  metadata=ProviderMetadata { id: TypeSafe, display_name: "TypeSafe", session_label: "Balance", weekly_label: "Spend", supports_opus: false, supports_credits: true, default_enabled: false, is_primary: false, dashboard_url: Some("https://console.typesafe.ai/settings/billing"), status_page_url: None, tertiary_label_key: None }
+  metadata=ProviderMetadata { id: TypeSafe, display_name: "TypeSafe", session_label: "Balance", weekly_label: "Spend", supports_opus: false, supports_credits: true, default_enabled: false, is_primary: false, dashboard_url: Some("https://console.typesafe.ai/billing"), status_page_url: None, tertiary_label_key: None }
   sources=[Auto, Web] oauth=false web=true cli=false
 LLMProxy cli=llmproxy display="LLM Proxy" cookie=None color=#24B47E deprecated=false blocking=None
   map=["llm-proxy", "llmproxy"]

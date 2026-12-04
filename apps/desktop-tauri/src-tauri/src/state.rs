@@ -22,7 +22,8 @@ pub enum UpdateState {
 }
 
 /// Serializable update-state payload for the frontend bridge.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateStatePayload {
     pub status: &'static str,
@@ -34,6 +35,7 @@ pub struct UpdateStatePayload {
     pub can_apply: bool,
     /// Unix-ms timestamp of the last completed update check (success or failure).
     /// `None` means the app has never checked for updates during this session.
+    #[ts(type = "number | null")]
     pub last_checked_at_ms: Option<i64>,
 }
 

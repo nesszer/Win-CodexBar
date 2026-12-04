@@ -10,6 +10,7 @@ import {
   refreshProviders,
   refreshProvidersIfStale,
 } from "../lib/tauri";
+import { EVENTS } from "../types/generated/bridgeNames";
 
 /**
  * Longest delay `setTimeout` can hold: browsers, WebView2 included, store it
@@ -146,7 +147,7 @@ export function useProviders(options: UseProvidersOptions = {}): UseProvidersRes
 
     // Event listeners.
     const unlistenUpdated = listen<ProviderUsageSnapshot>(
-      "provider-updated",
+      EVENTS.PROVIDER_UPDATED,
       (event) => {
         if (!cancelled) {
           queueSnapshot(event.payload);
@@ -160,7 +161,7 @@ export function useProviders(options: UseProvidersOptions = {}): UseProvidersRes
       },
     );
 
-    const unlistenSettings = listen("settings-changed", () => {
+    const unlistenSettings = listen(EVENTS.SETTINGS_CHANGED, () => {
       const epoch = ++settingsReloadEpochRef.current;
       settingsReloadingRef.current = true;
       if (flushTimerRef.current !== undefined) {
@@ -184,7 +185,7 @@ export function useProviders(options: UseProvidersOptions = {}): UseProvidersRes
         });
     });
 
-    const unlistenStarted = listen<RefreshStartedPayload>("refresh-started", (event) => {
+    const unlistenStarted = listen<RefreshStartedPayload>(EVENTS.REFRESH_STARTED, (event) => {
       if (!cancelled) {
         refreshingRef.current = true;
         setRefreshingProviderIds(new Set(event.payload.providerIds));
@@ -192,7 +193,7 @@ export function useProviders(options: UseProvidersOptions = {}): UseProvidersRes
     });
 
     const unlistenComplete = listen<RefreshCompletePayload>(
-      "refresh-complete",
+      EVENTS.REFRESH_COMPLETE,
       (event) => {
         if (!cancelled) {
           if (!settingsReloadingRef.current) flushPendingSnapshots();
@@ -271,7 +272,7 @@ export function useProviders(options: UseProvidersOptions = {}): UseProvidersRes
         provider.secondary?.resetsAt,
         provider.modelSpecific?.resetsAt,
         provider.tertiary?.resetsAt,
-        ...(provider.extraRateWindows ?? []).map((extra) => extra.window.resetsAt),
+        ...provider.extraRateWindows.map((extra) => extra.window.resetsAt),
         provider.cost?.resetsAt,
       ];
       for (const value of candidates) {

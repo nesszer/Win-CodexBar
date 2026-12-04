@@ -25,7 +25,8 @@ pub fn claude_accounts_list() -> Result<Vec<ClaudeAccount>, String> {
 }
 
 /// External claude-swap accounts plus adapter status for the settings UI.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct ClaudeSwapAccountsState {
     pub enabled: bool,
@@ -389,7 +390,7 @@ pub async fn claude_swap_account_reauthenticate(
 }
 
 fn changed(app: &tauri::AppHandle) {
-    let _emit = app.emit("claude-accounts-updated", ());
+    let _emit = app.emit(crate::events::CLAUDE_ACCOUNTS_UPDATED, ());
     let handle = app.clone();
     let _dispatch = app.run_on_main_thread(move || crate::tray_bridge::rebuild_tray_menu(&handle));
 }

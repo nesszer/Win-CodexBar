@@ -1,0 +1,13 @@
+[
+  {
+    "status": "focused"
+  },
+  {
+    "status": "unsupported",
+    "message": "Remote sessions cannot be focused"
+  },
+  {
+    "status": "failed",
+    "message": "Window not found"
+  }
+]

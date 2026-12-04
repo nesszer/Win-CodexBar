@@ -6,7 +6,7 @@ use codexbar::core::{
     ProviderMetadata, RateWindow, SourceMode, TokenAccountStore, instantiate_provider,
 };
 use codexbar::locale;
-use codexbar::login::{self, LoginOutcome, LoginPhase};
+use codexbar::login::{self, LoginOutcome};
 use codexbar::providers::copilot::login::{finish_device_login, start_device_login};
 use codexbar::providers::copilot::{CopilotApi, device_flow::CopilotDeviceFlow};
 use codexbar::secure_file::{self, SecureFileStatus};
@@ -99,7 +99,11 @@ mod last_good_owner_tests;
 #[cfg(test)]
 mod openai_live_tests;
 #[cfg(test)]
+mod providers_wire_shape_tests;
+#[cfg(test)]
 mod session_cookie_scope_tests;
+#[cfg(test)]
+mod settings_wire_shape_tests;
 #[cfg(test)]
 mod tests;
 

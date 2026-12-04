@@ -83,12 +83,83 @@ mod tests {
 
         let account = make_account(first_home.clone(), "user@example.com", account_id);
         let manager = CodexAccountManager::new();
-        manager.remove_managed_files_if_owned(&account).unwrap();
+        manager
+            .remove_managed_files_if_owned(&account, &[])
+            .unwrap();
 
         assert!(!first_home.exists());
         assert!(!duplicate_home.exists());
         assert!(other_home.exists());
 
+        super::super::file_locations::clear_app_support_directory_override();
+    }
+
+    /// Save accounts through the real store and read them back, as the
+    /// removal command does before it deletes anything.
+    fn saved_accounts(accounts: &[CodexAccount]) -> Vec<CodexAccount> {
+        let store = super::super::stores::AccountStore::new();
+        store.save(accounts, None).unwrap();
+        store.load_accounts().unwrap()
+    }
+
+    /// Upstream #4342: removing one saved account keeps a managed home that
+    /// another saved account still references, and the last reference
+    /// releases it.
+    #[test]
+    fn removal_keeps_a_managed_home_another_saved_account_still_uses() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        super::super::file_locations::with_app_support_directory(root.to_path_buf());
+        let account_id = "acct-shared";
+        let shared_home = root.join("managed-homes").join("shared");
+        std::fs::create_dir_all(&shared_home).unwrap();
+        write_auth(&shared_home, "user@example.com", account_id);
+        let auth_before = std::fs::read(shared_home.join("auth.json")).unwrap();
+        let removed = make_account(shared_home.clone(), "user@example.com", account_id);
+        let sibling = make_account(shared_home.clone(), "user@example.com", account_id);
+        let saved = saved_accounts(&[removed.clone(), sibling.clone()]);
+        assert_eq!(saved.len(), 2);
+
+        let manager = CodexAccountManager::new();
+        manager
+            .remove_managed_files_if_owned(&removed, &saved)
+            .unwrap();
+        assert_eq!(
+            std::fs::read(shared_home.join("auth.json")).unwrap(),
+            auth_before
+        );
+
+        let remaining = saved_accounts(std::slice::from_ref(&sibling));
+        manager
+            .remove_managed_files_if_owned(&sibling, &remaining)
+            .unwrap();
+        assert!(!shared_home.exists());
+        super::super::file_locations::clear_app_support_directory_override();
+    }
+
+    /// A duplicate home matching the removed identity is still kept while
+    /// another saved account points at it.
+    #[test]
+    fn removal_keeps_a_matching_duplicate_home_another_saved_account_uses() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        super::super::file_locations::with_app_support_directory(root.to_path_buf());
+        let account_id = "acct-duplicate";
+        let removed_home = root.join("managed-homes").join("removed");
+        let kept_home = root.join("managed-homes").join("kept");
+        for home in [&removed_home, &kept_home] {
+            std::fs::create_dir_all(home).unwrap();
+            write_auth(home, "user@example.com", account_id);
+        }
+        let removed = make_account(removed_home.clone(), "user@example.com", account_id);
+        let kept = make_account(kept_home.clone(), "user@example.com", account_id);
+        let saved = saved_accounts(&[removed.clone(), kept]);
+
+        CodexAccountManager::new()
+            .remove_managed_files_if_owned(&removed, &saved)
+            .unwrap();
+        assert!(!removed_home.exists());
+        assert!(kept_home.join("auth.json").exists());
         super::super::file_locations::clear_app_support_directory_override();
     }
 
@@ -123,7 +194,7 @@ mod tests {
 
         let mut ambient = first.clone();
         ambient.codex_home_path = ambient_home;
-        manager.remove_managed_files_if_owned(&first).unwrap();
+        manager.remove_managed_files_if_owned(&first, &[]).unwrap();
         assert!(!first_home.exists());
         assert!(second_home.exists());
         let materialized = manager.materialize_as_managed(&ambient).unwrap();
@@ -377,7 +448,7 @@ mod tests {
         let before = std::fs::read(home.join("auth.json")).unwrap();
         assert!(
             CodexAccountManager::new()
-                .remove_managed_files_if_owned(&stale)
+                .remove_managed_files_if_owned(&stale, &[])
                 .is_err()
         );
         assert_eq!(std::fs::read(home.join("auth.json")).unwrap(), before);

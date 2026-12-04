@@ -241,25 +241,30 @@ pub(crate) fn row_cache_matches(
 /// A normal append keeps the native parser's model attribution. Recovery
 /// is reserved for a cached prefix whose pricing evidence no longer agrees
 /// with the current source; only that path leaves appended rows
-/// intentionally unattributed until their pricing is validated.
+/// intentionally unattributed until their pricing is validated. The caller
+/// has verified the prefix bytes, so a cached row the source no longer
+/// produces was replaced by a later twin row (upstream #4195) and needs no
+/// recovery.
 pub(crate) fn row_cache_needs_recovery(
     cached: &CodexSourceRowCache,
     source: &[CodexSourceUsageRow],
 ) -> bool {
-    let source_prefix: Vec<_> = source
+    let cached_rows: HashMap<i64, &CodexSourceUsageRow> = cached
+        .rows
+        .iter()
+        .map(|row| (row.source_end_offset, row))
+        .collect();
+    source
         .iter()
         .filter(|row| offset_is_within_cached_prefix(row.source_end_offset, cached.size))
-        .collect();
-    source_prefix.len() != cached.rows.len()
-        || cached
-            .rows
-            .iter()
-            .zip(source_prefix)
-            .any(|(cached_row, source_row)| {
-                cached_row.source_end_offset != source_row.source_end_offset
-                    || CodexSourceRowKey::from(cached_row) != CodexSourceRowKey::from(source_row)
-                    || cached_row.pricing != source_row.pricing
-            })
+        .any(|source_row| {
+            cached_rows
+                .get(&source_row.source_end_offset)
+                .is_none_or(|cached_row| {
+                    CodexSourceRowKey::from(*cached_row) != CodexSourceRowKey::from(source_row)
+                        || cached_row.pricing != source_row.pricing
+                })
+        })
 }
 
 fn offset_is_within_cached_prefix(offset: i64, cached_size: i64) -> bool {

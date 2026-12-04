@@ -1,0 +1,36 @@
+{
+  "sessionId": "019a0000-0000-7000-8000-000000000001",
+  "operations": [
+    {
+      "turnId": "turn-1",
+      "itemId": "item-1",
+      "kind": "command",
+      "name": "shell",
+      "preview": "cargo test",
+      "completedAt": "2026-11-20T09:00:00Z",
+      "outcome": "nonzeroExit",
+      "exitCode": 101,
+      "durationMilliseconds": 5400.0,
+      "timing": "native",
+      "needsAttention": true,
+      "isSlow": true
+    },
+    {
+      "turnId": "turn-1",
+      "itemId": "item-2",
+      "kind": "webSearch",
+      "name": "web_search",
+      "preview": null,
+      "completedAt": "2026-11-20T10:00:00Z",
+      "outcome": "completed",
+      "exitCode": null,
+      "durationMilliseconds": null,
+      "timing": null,
+      "needsAttention": false,
+      "isSlow": false
+    }
+  ],
+  "ignoredRecordCount": 3,
+  "isPartial": true,
+  "redacted": false
+}

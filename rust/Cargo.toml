@@ -14,17 +14,22 @@ path = "src/lib.rs"
 
 [features]
 default = []
+# TypeScript bindings for the types the desktop bridge sends to the webview.
+ts = ["dep:ts-rs"]
 
 [dependencies]
 # Async runtime
 tokio = { version = "1", features = ["full"] }
 
-# HTTP client
-reqwest = { version = "0.12", features = ["json", "cookies", "rustls-tls", "stream", "http2", "system-proxy"], default-features = false }
+# HTTP client. rustls trusts the bundled webpki roots plus the OS store
+# (Windows: CurrentUser\Root, which includes machine and Group Policy roots),
+# so TLS-inspecting corporate roots are accepted (#1081).
+reqwest = { version = "0.12", features = ["json", "cookies", "rustls-tls", "rustls-tls-native-roots", "stream", "http2", "system-proxy"], default-features = false }
 
 # Serialization
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+ts-rs = { version = "12.0.1", features = ["serde-compat"], optional = true }
 toml = "0.8"
 
 # CLI
@@ -100,6 +105,10 @@ windows = { version = "0.58", features = [
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_UI_WindowsAndMessaging",
     "Win32_Storage_FileSystem",
+    "Win32_System_DataExchange",
+    "Win32_System_Memory",
+    "Data_Xml_Dom",
+    "UI_Notifications",
 ] }
 
 winreg = "0.55"

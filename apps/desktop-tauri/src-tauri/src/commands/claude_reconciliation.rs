@@ -5,7 +5,8 @@ use tauri::Emitter;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ClaudeReconciliationToken(u64);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub enum ClaudeReconciliationStatus {
     Pending,
@@ -13,11 +14,14 @@ pub enum ClaudeReconciliationStatus {
     Failed,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct ClaudeReconciliationSnapshot {
+    #[ts(type = "number")]
     pub generation: u64,
     pub status: ClaudeReconciliationStatus,
+    #[ts(type = "number | null")]
     pub provider_refresh_generation: Option<u64>,
     pub detail: String,
 }
@@ -143,7 +147,7 @@ impl ClaudeReconciliationState {
 }
 
 pub(super) fn emit(app: &tauri::AppHandle, snapshot: &ClaudeReconciliationSnapshot) {
-    if let Err(error) = app.emit("claude-reconciliation-changed", snapshot) {
+    if let Err(error) = app.emit(crate::events::CLAUDE_RECONCILIATION_CHANGED, snapshot) {
         tracing::warn!(
             %error,
             generation = snapshot.generation,

@@ -12,6 +12,8 @@ use super::*;
 const ACTION_ID: &str = "40447f7d32b58c622904d92f8ac01a13f4798568bd";
 const STALE_ID: &str = "40aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const COOKIE: &str = "hatch_sess=fixture";
+/// The browser's server-action content type that muse.ai requires.
+const ACTION_CONTENT_TYPE: &str = "text/plain;charset=UTF-8";
 
 /// Upstream `MuseAIPluginTests.maximum`.
 const MAXIMUM: &str = concat!(
@@ -39,6 +41,21 @@ fn upstream_chunks(path: &str) -> Option<String> {
         _ => return None,
     };
     Some(body)
+}
+
+/// Upstream's immutable-chunk case: `upstream_chunks` with every
+/// `static/chunks/` path and reference moved under `static/immutable/chunks/`.
+fn immutable_chunks(path: &str) -> Option<String> {
+    const LEGACY: &str = "static/chunks/";
+    const IMMUTABLE: &str = "static/immutable/chunks/";
+    let path = if path == "/" {
+        path.to_owned()
+    } else {
+        path.strip_prefix("/_next/")?
+            .strip_prefix(IMMUTABLE)
+            .map(|file| format!("/_next/{LEGACY}{file}"))?
+    };
+    upstream_chunks(&path).map(|body| body.replace(LEGACY, IMMUTABLE))
 }
 
 fn at(seconds: i64) -> Option<DateTime<Utc>> {
@@ -247,6 +264,37 @@ fn chunk_paths_are_prefixed_and_deduplicated_in_page_order() {
 }
 
 #[test]
+fn chunk_paths_keep_legacy_and_immutable_paths_in_page_order() {
+    let page = concat!(
+        r#"<script src="/_next/static/immutable/chunks/b~1.js"></script>"#,
+        r#"<script src="/_next/static/chunks/a.js"></script>"#,
+        r#"<script src="/_next/static/immutable/chunks/b~1.js"></script>"#
+    );
+    assert_eq!(
+        chunk_paths(page),
+        vec![
+            "/_next/static/immutable/chunks/b~1.js".to_owned(),
+            "/_next/static/chunks/a.js".to_owned()
+        ]
+    );
+}
+
+#[test]
+fn the_settings_loader_lists_immutable_module_files() {
+    let text = format!(
+        "\n{}\n{}",
+        immutable_chunks("/_next/static/immutable/chunks/app.js").expect("app chunk"),
+        immutable_chunks("/_next/static/immutable/chunks/loader.js").expect("loader chunk")
+    );
+    assert_eq!(
+        settings_chunk_paths(&text),
+        Some(vec![
+            "/_next/static/immutable/chunks/settings.js".to_owned()
+        ])
+    );
+}
+
+#[test]
 fn the_settings_loader_lists_only_the_preloaded_module_files() {
     let text = format!(
         "\n{}\n{}",
@@ -407,6 +455,7 @@ struct Options {
     action: String,
     page_status: u16,
     action_status: u16,
+    stale_status: u16,
     chunks: fn(&str) -> Option<String>,
 }
 
@@ -417,6 +466,7 @@ impl Options {
             action: action.to_owned(),
             page_status: 200,
             action_status: 200,
+            stale_status: 404,
             chunks: upstream_chunks,
         }
     }
@@ -441,6 +491,7 @@ async fn fetch(options: Options) -> Run {
         action,
         page_status,
         action_status,
+        stale_status,
         chunks,
     } = options;
     let (base_url, log) = serve(move |seen| {
@@ -449,7 +500,7 @@ async fn fetch(options: Options) -> Run {
             return if seen.header("next-action") == Some(ACTION_ID) {
                 reply(action_status, action.clone())
             } else {
-                reply(404, "Server action not found.")
+                reply(stale_status, "Action unavailable.")
             };
         }
         if seen.path == "/" {
@@ -495,7 +546,7 @@ async fn a_stored_action_posts_once_with_browser_fetch_headers() {
     let post = &run.requests[0];
     assert_eq!(post.header("cookie"), Some(COOKIE));
     assert_eq!(post.header("accept"), Some("text/x-component"));
-    assert_eq!(post.header("content-type"), Some("application/json"));
+    assert_eq!(post.header("content-type"), Some(ACTION_CONTENT_TYPE));
     assert_eq!(post.header("origin"), Some("https://muse.ai"));
     assert_eq!(post.header("sec-fetch-mode"), Some("cors"));
     assert_eq!(post.header("sec-fetch-dest"), Some("empty"));
@@ -537,6 +588,24 @@ async fn missing_or_stale_actions_are_rediscovered_and_saved() {
 }
 
 #[tokio::test]
+async fn immutable_chunk_paths_discover_the_subscription_action() {
+    for stale_status in [None, Some(400), Some(404), Some(409)] {
+        let run = fetch(Options {
+            chunks: immutable_chunks,
+            stale_status: stale_status.unwrap_or(404),
+            ..Options::new(stale_status.map(|_| STALE_ID), FREE)
+        })
+        .await;
+        let result = run.result.as_ref().expect("free plan");
+        assert_eq!(result.usage.primary.used_percent, 28.0);
+        let lines = run.lines();
+        assert!(lines.contains(&"GET /_next/static/immutable/chunks/settings.js".to_owned()));
+        assert!(!lines.contains(&"GET /_next/static/immutable/chunks/other.js".to_owned()));
+        assert_eq!(run.stored.as_deref(), Some(ACTION_ID));
+    }
+}
+
+#[tokio::test]
 async fn sign_in_redirects_and_forbidden_actions_report_an_expired_session() {
     let provider = MuseAIProvider::new();
     for (page_status, action_status) in [(307, 200), (200, 403)] {
@@ -558,17 +627,59 @@ async fn sign_in_redirects_and_forbidden_actions_report_an_expired_session() {
 
 #[tokio::test]
 async fn a_signed_out_stored_action_keeps_the_id_and_expires() {
-    let run = fetch(Options {
-        action_status: 401,
-        ..Options::new(Some(ACTION_ID), FREE)
-    })
-    .await;
-    assert_eq!(
-        run.result.as_ref().expect_err("expired").to_string(),
-        SESSION_EXPIRED
-    );
-    assert_eq!(run.lines(), vec![format!("POST / {ACTION_ID}")]);
-    assert_eq!(run.stored.as_deref(), Some(ACTION_ID));
+    for action_status in [401, 403] {
+        let run = fetch(Options {
+            action_status,
+            ..Options::new(Some(ACTION_ID), FREE)
+        })
+        .await;
+        assert_eq!(
+            run.result.as_ref().expect_err("expired").to_string(),
+            SESSION_EXPIRED
+        );
+        assert_eq!(run.lines(), vec![format!("POST / {ACTION_ID}")]);
+        assert_eq!(run.stored.as_deref(), Some(ACTION_ID));
+    }
+}
+
+#[tokio::test]
+async fn a_stale_action_answered_with_an_unstructured_error_is_rediscovered() {
+    for stale_status in [400, 409] {
+        let run = fetch(Options {
+            stale_status,
+            ..Options::new(Some(STALE_ID), FREE)
+        })
+        .await;
+        let result = run.result.as_ref().expect("free plan");
+        assert_eq!(result.usage.primary.used_percent, 28.0);
+        let posts: Vec<&Seen> = run
+            .requests
+            .iter()
+            .filter(|seen| seen.method == "POST")
+            .collect();
+        assert_eq!(posts.len(), 2, "HTTP {stale_status}");
+        for post in posts {
+            assert_eq!(post.header("content-type"), Some(ACTION_CONTENT_TYPE));
+        }
+        assert_eq!(run.stored.as_deref(), Some(ACTION_ID));
+    }
+}
+
+#[tokio::test]
+async fn transient_action_failures_do_not_rediscover_or_discard_the_cached_action() {
+    for action_status in [408, 429, 500] {
+        let run = fetch(Options {
+            action_status,
+            ..Options::new(Some(ACTION_ID), "")
+        })
+        .await;
+        assert_eq!(
+            run.result.as_ref().expect_err("api failure").to_string(),
+            format!("muse.ai returned HTTP {action_status}.")
+        );
+        assert_eq!(run.lines(), vec![format!("POST / {ACTION_ID}")]);
+        assert_eq!(run.stored.as_deref(), Some(ACTION_ID));
+    }
 }
 
 fn many_page_chunks(path: &str) -> Option<String> {

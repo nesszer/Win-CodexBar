@@ -4,6 +4,8 @@ import type {
   TokenAccountBridge,
 } from "../../../types/bridge";
 import { useLocale } from "../../../hooks/useLocale";
+import { useLoginPhase } from "../../../hooks/useLoginPhase";
+import { LoginProgressNotice } from "../LoginProgressNotice";
 import {
   addTokenAccount,
   getTokenAccounts,
@@ -41,6 +43,11 @@ export function TokenAccountsPanel({ providerId, compact = false }: Props) {
   const { t } = useLocale();
   const [data, setData] = useState<ProviderTokenAccountsBridge | null>(null);
   const [busy, setBusy] = useState(false);
+  const {
+    progress: loginProgress,
+    clear: clearLoginProgress,
+    markCodeCopied: markLoginCodeCopied,
+  } = useLoginPhase(providerId);
   const [error, setError] = useState<string | null>(null);
   const [addLabel, setAddLabel] = useState("");
   const [addToken, setAddToken] = useState("");
@@ -195,8 +202,10 @@ export function TokenAccountsPanel({ providerId, compact = false }: Props) {
     setError(null);
     try {
       await triggerProviderLogin(providerId);
+      clearLoginProgress();
       await load();
     } catch (err: unknown) {
+      clearLoginProgress();
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
@@ -376,6 +385,15 @@ export function TokenAccountsPanel({ providerId, compact = false }: Props) {
         >
           {t("TokenAccountGithubLoginButton")}
         </button>
+      )}
+      {providerId === "copilot" && loginProgress && (
+        <LoginProgressNotice
+          progress={loginProgress}
+          t={t}
+          textClassName="settings-section__hint"
+          buttonClassName="credential-btn"
+          onCodeCopied={markLoginCodeCopied}
+        />
       )}
       <div className="credential-add-form token-accounts-add">
         <input

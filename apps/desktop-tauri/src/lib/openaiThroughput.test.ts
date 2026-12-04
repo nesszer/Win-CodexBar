@@ -79,8 +79,8 @@ describe("throughputLimitLine", () => {
       ],
     });
     const limits: ModelRateLimitSnapshot[] = [
-      { model: "gpt-5", tokensPerMinute: 10_000 },
-      { model: "gpt-4o", tokensPerMinute: 12_000 },
+      { model: "gpt-5", tokensPerMinute: 10_000, requestsPerMinute: null },
+      { model: "gpt-4o", tokensPerMinute: 12_000, requestsPerMinute: null },
     ];
     expect(throughputLimitLine(snapshot, limits)).toEqual({
       model: "gpt-4o",
@@ -93,7 +93,7 @@ describe("throughputLimitLine", () => {
   it("returns null without a matching limit", () => {
     const snapshot = throughput({ models: [model("gpt-5", { peakLimitCountedTokens: 1 })] });
     expect(throughputLimitLine(snapshot, [])).toBeNull();
-    expect(throughputLimitLine(snapshot, [{ model: "other", tokensPerMinute: 10 }])).toBeNull();
+    expect(throughputLimitLine(snapshot, [{ model: "other", tokensPerMinute: 10, requestsPerMinute: null }])).toBeNull();
   });
 
   it("never applies organization limits to a project-scoped snapshot", () => {
@@ -101,7 +101,7 @@ describe("throughputLimitLine", () => {
       projectId: "proj_1",
       models: [model("gpt-5", { peakLimitCountedTokens: 9_000 })],
     });
-    expect(throughputLimitLine(scoped, [{ model: "gpt-5", tokensPerMinute: 10_000 }])).toBeNull();
+    expect(throughputLimitLine(scoped, [{ model: "gpt-5", tokensPerMinute: 10_000, requestsPerMinute: null }])).toBeNull();
   });
 });
 

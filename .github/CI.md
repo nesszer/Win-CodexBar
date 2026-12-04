@@ -23,16 +23,28 @@ The hosted PR check delegates to scripts/local-check.ps1 -Slice ci:
 ~~~powershell
 powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File scripts\circleci-pr.tests.ps1
 cargo fmt --all --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+# Git Bash from Git's own install; a bare `bash` may be missing or start WSL.
+$gitBash = Join-Path (Split-Path (Split-Path (Split-Path (git --exec-path).Trim()))) 'bin\bash.exe'
+if (-not (Test-Path -LiteralPath $gitBash -PathType Leaf)) { throw "Git Bash not found at $gitBash" }
+& $gitBash scripts/gh-safe.tests.sh
+node --test .github/scripts/interaction-guard.test.mjs
 pnpm --dir apps/desktop-tauri install --frozen-lockfile
+pnpm --dir apps/desktop-tauri run notices:check
 pnpm --dir apps/desktop-tauri run lint
 pnpm --dir apps/desktop-tauri run check:anti-slop
 pnpm --dir apps/desktop-tauri run test:anti-slop
-pnpm --dir apps/desktop-tauri test
 pnpm --dir apps/desktop-tauri run build
-node --test .github/scripts/interaction-guard.test.mjs
+pnpm --dir apps/desktop-tauri test
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
 ~~~
+
+Fast checks run first, so a frontend or format mistake fails in about a
+minute instead of after the full Rust compile. CI builds use
+`CARGO_PROFILE_DEV_DEBUG=line-tables-only` and `CARGO_INCREMENTAL=0` to keep
+linking fast and the target cache small. Caches save only after a green run:
+keys are immutable, so a run that fails before the Rust compile must not
+claim the key with an empty `target`.
 
 CircleCI's GitHub App trigger and auto-cancel settings live outside the
 repository. Keep PR, default-branch, and budget rules there; do not add a
@@ -62,12 +74,47 @@ token). Validate a fork PR locally instead:
 
 ## Code review
 
-CodeRabbit reviews every PR, drafts included, with the settings in
-.coderabbit.yaml. It uses AGENTS.md as its guidelines and runs blocking
+CodeRabbit automatically reviews every non-draft PR into `main` with the
+settings in .coderabbit.yaml. PRs into other bases, such as micro PRs into
+`port/upstream-*`, get no automatic review; comment `@coderabbitai review`
+once the PR is ready if it needs one. It uses AGENTS.md as its guidelines and runs blocking
 pre-merge checks for provider data siloing, secret handling and new
 dependencies. It approves a PR once its comments are resolved; maintainers
 still merge. It does not build or test anything, and it does not replace UI
 proof on a fresh Windows build.
+
+OSS reviews are rate limited per author per repository: about 4 per
+rolling hour for this project's main author. Every PR open, push,
+ready-for-review and `@coderabbitai review` spends one; a push during a
+running review spends one and discards the earlier result. So drafts are
+skipped, a title containing WIP is skipped, and incremental reviews pause
+after 2 reviewed commits (one push can hold both); after that, comment
+`@coderabbitai review` for the final pass. Keep a PR in draft until the
+local check is green, push each round of fixes once, and don't push while
+the `CodeRabbit` check is pending. Comment `@coderabbitai rate limit` to see when the next review
+is free; it spends a chat message, not a review.
+
+A green `CodeRabbit` check doesn't mean the PR was reviewed: skipped and
+rate-limited reviews also end green or neutral. Before merging, confirm a
+review by `coderabbitai[bot]` exists on the head commit, it was submitted
+after the latest "Review limit reached" comment was last updated (that
+comment is edited in place), and no review thread is unresolved. A
+re-review that finds nothing new posts only a "Review finished" comment, not
+a review; that comment counts as the head-commit review when it is newer
+than the last push and the latest limit comment. To close an outdated
+thread CodeRabbit left open, reply `@coderabbitai resolve` in that thread; a
+top-level `@coderabbitai resolve` closes every CodeRabbit thread, so use it
+only once each finding is fixed or answered.
+
+Some PRs get no review even when asked: a PR that only changes files
+CodeRabbit excludes by default, such as `pnpm-lock.yaml`, ends with "No
+files to review". For those, and for non-`main` PRs nobody asked to review,
+the merge gate is a green `ci/circleci: pr-check` plus an explicit merge
+approval from a maintainer in that PR. A posted local-check result replaces
+the hosted check only where it doesn't run, as for fork PRs below.
+
+New issues get an automatic CodeRabbit context comment; comment
+`@coderabbitai plan` on an issue for an implementation plan.
 
 ## GitHub Actions release path
 

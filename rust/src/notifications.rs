@@ -614,73 +614,33 @@ impl NotificationManager {
         true
     }
 
-    /// Returns whether the toast was handed to the OS (a spawn failure is the
-    /// only failure the fire-and-forget PowerShell dispatch can observe).
+    /// Returns whether Windows accepted the toast. A failure logs a warning the
+    /// first time in this run and at debug level after that, so a persistent
+    /// failure (for example a broken notification registration) cannot fill the
+    /// log on every refresh. Callers that retry, such as credential alerts, still
+    /// see `false`.
     #[cfg(all(target_os = "windows", not(test)))]
     fn show_toast(&self, title: &str, body: &str) -> bool {
-        use std::os::windows::process::CommandExt;
-        use std::process::Command;
         use std::sync::Once;
+        use std::sync::atomic::{AtomicBool, Ordering};
 
         // Register our AUMID (App User Model ID) exactly once per process so that
-        // CreateToastNotifier("CodexBar") finds a valid registration rather than
-        // silently returning a null notifier.
+        // CreateToastNotifierWithId("CodexBar") finds a valid registration.
         static AUMID_INIT: Once = Once::new();
         AUMID_INIT.call_once(ensure_aumid_registered);
+        static FAILURE_WARNED: AtomicBool = AtomicBool::new(false);
 
-        // Escape for XML content to prevent injection
-        fn xml_escape(s: &str) -> String {
-            s.replace('&', "&amp;")
-                .replace('<', "&lt;")
-                .replace('>', "&gt;")
-                .replace('"', "&quot;")
-                .replace('\'', "&apos;")
-        }
-
-        let safe_title = xml_escape(title);
-        let safe_body = xml_escape(body);
-
-        // Uses ToastGeneric (Win 10+) and wraps in try/catch so PowerShell exits
-        // with code 1 on failure rather than swallowing the error silently.
-        // Single-quoted here-string (@'...'@) prevents variable expansion of the
-        // XML content by PowerShell.
-        let script = format!(
-            r#"try {{
-    [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
-    [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null
-    $template = @'
-<toast><visual><binding template="ToastGeneric"><text>{}</text><text>{}</text></binding></visual><audio silent="true"/></toast>
-'@
-    $xml = New-Object Windows.Data.Xml.Dom.XmlDocument
-    $xml.LoadXml($template)
-    $toast = [Windows.UI.Notifications.ToastNotification]::new($xml)
-    $notifier = [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier("CodexBar")
-    if ($null -eq $notifier) {{ throw "CreateToastNotifier returned null" }}
-    $notifier.Show($toast)
-}} catch {{
-    [System.Console]::Error.WriteLine("CodexBar toast failed: $_")
-    exit 1
-}}"#,
-            safe_title, safe_body
-        );
-
-        match Command::new("powershell")
-            .args([
-                "-NoProfile",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-Command",
-                &script,
-            ])
-            .creation_flags(0x08000000) // CREATE_NO_WINDOW
-            .spawn()
-        {
-            Ok(_) => {
-                tracing::debug!("Toast notification dispatched: {}", title);
+        match show_native_toast(&toast_xml(title, body)) {
+            Ok(()) => {
+                tracing::debug!("Toast notification shown: {}", title);
                 true
             }
-            Err(e) => {
-                tracing::warn!("Failed to dispatch toast notification '{}': {}", title, e);
+            Err(error) => {
+                if FAILURE_WARNED.swap(true, Ordering::Relaxed) {
+                    tracing::debug!(%error, "Toast notification '{}' failed", title);
+                } else {
+                    tracing::warn!(%error, "Toast notification '{}' failed", title);
+                }
                 false
             }
         }
@@ -736,11 +696,49 @@ impl Default for NotificationManager {
     }
 }
 
+/// Toast XML for a title and body: the Windows 10+ generic template with
+/// silent audio (CodexBar plays its own alert sounds).
+#[cfg(any(target_os = "windows", test))]
+fn toast_xml(title: &str, body: &str) -> String {
+    format!(
+        r#"<toast><visual><binding template="ToastGeneric"><text>{}</text><text>{}</text></binding></visual><audio silent="true"/></toast>"#,
+        xml_escape(title),
+        xml_escape(body)
+    )
+}
+
+/// Escape text for an XML element so a title or body cannot change the toast markup.
+#[cfg(any(target_os = "windows", test))]
+fn xml_escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
+}
+
+/// Show a toast through the WinRT notification API in-process. This replaces a
+/// PowerShell script that called the same API and could flash a console (#1079).
+/// windows-rs joins the process MTA itself when the calling thread has no COM
+/// apartment, so this works from any thread.
+#[cfg(target_os = "windows")]
+fn show_native_toast(xml: &str) -> windows::core::Result<()> {
+    use windows::Data::Xml::Dom::XmlDocument;
+    use windows::UI::Notifications::{ToastNotification, ToastNotificationManager};
+    use windows::core::HSTRING;
+
+    let document = XmlDocument::new()?;
+    document.LoadXml(&HSTRING::from(xml))?;
+    let toast = ToastNotification::CreateToastNotification(&document)?;
+    let notifier = ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from("CodexBar"))?;
+    notifier.Show(&toast)
+}
+
 /// Register the CodexBar App User Model ID (AUMID) in the Windows registry so that
 /// `CreateToastNotifier("CodexBar")` resolves to a valid notifier instead of returning
 /// null.  Must be called at least once before the first toast.  Safe to call multiple
 /// times (idempotent registry write).
-#[cfg(all(target_os = "windows", not(test)))]
+#[cfg(target_os = "windows")]
 fn ensure_aumid_registered() {
     use winreg::RegKey;
     use winreg::enums::*;

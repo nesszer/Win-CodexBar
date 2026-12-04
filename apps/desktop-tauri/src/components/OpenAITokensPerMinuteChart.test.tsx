@@ -91,7 +91,7 @@ describe("OpenAITokensPerMinuteChart", () => {
     const busy = throughput({
       models: [model("gpt-5", { peakLimitCountedTokens: 4_000 })],
     });
-    const limits: ModelRateLimitSnapshot[] = [{ model: "gpt-5", tokensPerMinute: 8_000 }];
+    const limits: ModelRateLimitSnapshot[] = [{ model: "gpt-5", tokensPerMinute: 8_000, requestsPerMinute: null }];
     const withLimit = render(
       <OpenAITokensPerMinuteChart throughput={busy} t={t} limits={limits} />,
     );
@@ -102,7 +102,7 @@ describe("OpenAITokensPerMinuteChart", () => {
       <OpenAITokensPerMinuteChart
         throughput={busy}
         t={t}
-        limits={[{ model: "gpt-4o", tokensPerMinute: 8_000 }]}
+        limits={[{ model: "gpt-4o", tokensPerMinute: 8_000, requestsPerMinute: null }]}
       />,
     );
     expect(unmatched.container.querySelector(".openai-tpm__limit")).toBeNull();

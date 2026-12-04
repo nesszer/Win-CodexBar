@@ -19,7 +19,7 @@ pub fn grok_accounts_list() -> Result<Vec<GrokAccount>, String> {
 }
 
 fn changed(app: &tauri::AppHandle) {
-    let _emit = app.emit("grok-accounts-updated", ());
+    let _emit = app.emit(crate::events::GROK_ACCOUNTS_UPDATED, ());
     let handle = app.clone();
     let _dispatch = app.run_on_main_thread(move || crate::tray_bridge::rebuild_tray_menu(&handle));
 }

@@ -1,5 +1,7 @@
 # Codex Prometheus 监控示例
 
+[English](README.md) | [简体中文](README.zh-CN.md)
+
 用同一 Windows 用户运行 Codex CLI 和发布包中的 `codexbar-cli.exe`，确保能读取该用户的 OAuth 凭据。将 `YOUR_RANDOM_TOKEN` 替换为长随机令牌、`YOUR_LAN_IP` 替换为节点实际局域网 IP 后启动：
 
 ```cmd
@@ -25,7 +27,7 @@ curl.exe -H "Authorization: Bearer %CODEXBAR_DASHBOARD_TOKEN%" http://YOUR_LAN_I
 
 | 订阅字段 | Prometheus 指标 | 含义 |
 | --- | --- | --- |
-| `startsAt` | `codexbar_subscription_start_timestamp_seconds{provider="codex"}` | 接口明确提供的订阅开始时间 |
+| `startsAt` | `codexbar_subscription_start_timestamp_seconds{provider="codex"}` | 接口明确提供的订阅开始时间；接口不可用时可使用符合下述条件的登录周期开始时间 |
 | `expiresAt` | `codexbar_subscription_expiry_timestamp_seconds{provider="codex"}` | 接口明确提供的订阅到期时间；已过期的日期仍保留 |
 | `renewsAt` | `codexbar_subscription_renewal_timestamp_seconds{provider="codex"}` | 自动续费账号下一次续费时间；独立于到期时间 |
 | 登录记录中的周期终点 | `codexbar_subscription_period_end_timestamp_seconds{provider="codex"}` | `id_token` 明确提供的 `chatgpt_subscription_active_until`；不等于确认的取消续费到期时间 |
@@ -44,7 +46,7 @@ curl.exe -H "Authorization: Bearer %CODEXBAR_DASHBOARD_TOKEN%" http://YOUR_LAN_I
 
 登录周期仅通过 `/metrics` 导出，不写入持久化或通用 `subscription.expiresAt` 字段，也不进入桌面订阅到期提示。未取得日期时省略对应样本，表格显示“未提供”；这不代表账号已过期。不要根据额度重置、重置卡有效期、JWT `exp` 或续费时间推算订阅到期时间。
 
-接口说明见 [OpenAPI 文档](openapi.yaml)。
+接口说明见 [OpenAPI 文档](openapi.yaml)。英文说明见 [English README](README.md)，英文面板见 [Grafana English dashboard](../grafana/codexbar-codex-en.json)。
 
 ## 面板查询校验
 

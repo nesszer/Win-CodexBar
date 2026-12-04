@@ -5,10 +5,10 @@
 //! personal agent at muse.ai, separate from Muse Code (`providers/muse`).
 //! muse.ai has no usage API: the settings dialog's Next.js server action
 //! `fetchSubscriptionAction` is posted with the session cookies. Its ID
-//! changes on every deploy, so a stale ID (`404 Server action not found.`)
-//! triggers a bounded scan of the page's chunks for the new one. Upstream
-//! keeps the ID in plugin storage; Windows keeps it in memory for the life of
-//! the app. Static chunks receive no cookies, and neither cookies nor
+//! changes on every deploy, so a stale ID (HTTP 400, 404 or 409, upstream
+//! #5051) triggers a bounded scan of the page's chunks for the new one.
+//! Upstream keeps the ID in plugin storage; Windows keeps it in memory for
+//! the life of the app. Static chunks receive no cookies, and neither cookies nor
 //! response bodies are logged or echoed in errors.
 
 mod model;
@@ -156,7 +156,7 @@ impl MuseAIProvider {
     ) -> Result<Option<(Reply, String)>, ProviderError> {
         if let Some(action_id) = self.stored_action_id() {
             let reply = site.post_action(cookie, &action_id).await?;
-            if !reply.is_stale_action() {
+            if !reply.needs_rediscovery() {
                 return Ok((!reply.is_signed_out()).then_some((reply, action_id)));
             }
         }
@@ -165,7 +165,7 @@ impl MuseAIProvider {
             return Ok(None);
         };
         let reply = site.post_action(cookie, &action_id).await?;
-        if reply.is_stale_action() {
+        if reply.needs_rediscovery() {
             return Err(model::discovery_failure());
         }
         Ok((!reply.is_signed_out()).then_some((reply, action_id)))
@@ -302,13 +302,10 @@ impl Reply {
                 .is_some_and(|location| location.starts_with(SIGN_IN_REDIRECT))
     }
 
-    /// Upstream `staleAction`: the deploy no longer knows this action ID.
-    fn is_stale_action(&self) -> bool {
-        self.status == 404
-            && self
-                .body
-                .to_ascii_lowercase()
-                .contains("server action not found")
+    /// Upstream `actionNeedsRediscovery`: a redeployed muse.ai answers a
+    /// stale action ID with 400, 404 or 409.
+    fn needs_rediscovery(&self) -> bool {
+        !self.is_signed_out() && matches!(self.status, 400 | 404 | 409)
     }
 }
 
@@ -325,7 +322,7 @@ impl Site<'_> {
             .post(format!("{}/", self.base_url))
             .header(COOKIE, cookie)
             .header(ACCEPT, "text/x-component")
-            .header(CONTENT_TYPE, "application/json")
+            .header(CONTENT_TYPE, "text/plain;charset=UTF-8")
             .header("Next-Action", action_id)
             .header(ORIGIN, ORIGIN_VALUE)
             // muse.ai answers 403 to server actions that do not look like

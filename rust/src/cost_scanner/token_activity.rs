@@ -29,11 +29,17 @@ const CODEX_ACTIVITY_CACHE_DIR: &str = "token-activity";
 pub const TOKEN_ACTIVITY_DAYS: u32 = 365;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub struct TokenActivityDay {
     pub day: String,
     /// `None` is unknown: the day was not scanned, or it was scanned and
     /// still cannot be totalled.
+    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
     pub total_tokens: Option<u64>,
     pub is_scanned: bool,
 }

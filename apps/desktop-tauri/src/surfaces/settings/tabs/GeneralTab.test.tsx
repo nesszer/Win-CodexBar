@@ -37,10 +37,11 @@ vi.mock("@tauri-apps/plugin-dialog", () => ({
 
 import GeneralTab from "./GeneralTab";
 import type { SettingsSnapshot } from "../../../types/bridge";
+import { makeSettings } from "../../../test/fixtures";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 
-const settings: SettingsSnapshot = {
+const settings: SettingsSnapshot = makeSettings({
   enabledProviders: [],
   preferredCurrencyCode: "AUTO",
   refreshIntervalSecs: 300,
@@ -127,7 +128,7 @@ const settings: SettingsSnapshot = {
     costSummaryDisplayStyle: "compact",
     providerAccentColors: {},
   showResetWhenExhausted: false,
-};
+});
 
 describe("GeneralTab running version", () => {
   it("shows the running app version on the general tab", async () => {
@@ -715,7 +716,7 @@ describe("GeneralTab notifications pane", () => {
     render(
       <GeneralTab
         mode="notifications"
-        settings={{ ...settings, limitResetNotificationsEnabled: undefined }}
+        settings={{ ...settings, limitResetNotificationsEnabled: undefined } as unknown as SettingsSnapshot}
         set={set}
         saving={false}
       />,
@@ -768,7 +769,7 @@ describe("GeneralTab notifications pane", () => {
           ...settings,
           sessionQuotaNotificationsEnabled: undefined,
           showNotifications: false,
-        }}
+        } as unknown as SettingsSnapshot}
         set={vi.fn()}
         saving={false}
       />,

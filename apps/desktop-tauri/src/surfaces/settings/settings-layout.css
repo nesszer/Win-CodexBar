@@ -1827,6 +1827,15 @@
   padding: 10px 0;
 }
 
+/* Device sign-in lines under the link row: one row in the Usage box. */
+.provider-detail-login-progress {
+  padding: 2px 0 8px;
+}
+
+.login-progress__copy {
+  margin-left: 8px;
+}
+
 /* The group title already says "Usage". */
 .provider-usage-group .provider-usage-main > h4 {
   display: none;
@@ -2112,4 +2121,14 @@
 .hooks-pane__icon-button:focus-visible {
   outline: 2px solid var(--accent, #0a84ff);
   outline-offset: 1px;
+}
+
+/* Advanced > Network proxy: password input, saved badge and Clear on one row. */
+.proxy-password-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
 }

@@ -14,20 +14,30 @@ use crate::spend_contract::CostProvenance;
 /// a reset is not evidence of a subscription boundary, and a missing date is
 /// kept missing rather than inferred.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub struct SubscriptionMetadata {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<String>", optional))]
     pub starts_at: Option<DateTime<Utc>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<String>", optional))]
     pub expires_at: Option<DateTime<Utc>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<String>", optional))]
     pub renews_at: Option<DateTime<Utc>>,
     /// The provider sent a calendar date (`YYYY-MM-DD`) for `renews_at`,
     /// stored as UTC midnight; display it in UTC so it stays on that day.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub renews_at_is_date_only: bool,
     /// Calendar-date precision for `expires_at`, as for `renews_at`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub expires_at_is_date_only: bool,
 }
 
@@ -64,6 +74,11 @@ impl SubscriptionMetadata {
 /// Serialized as camelCase because the frontend bridge (`WayfinderUsageSnapshot`
 /// in `bridge.ts`) reads it that way.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub struct WayfinderUsageSnapshot {
     pub gateway_status: String,
@@ -72,8 +87,11 @@ pub struct WayfinderUsageSnapshot {
     pub missing_keys: Vec<String>,
     pub model_count: usize,
     pub models: Vec<String>,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub requests: u64,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub estimated_requests: u64,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub tokens: u64,
     pub realized: f64,
     pub baseline: f64,
@@ -86,15 +104,23 @@ pub struct WayfinderUsageSnapshot {
     /// Mean router decision latency from `/metrics`, in milliseconds. `None`
     /// when the gateway exposes no latency histogram or has routed nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub avg_decision_ms: Option<f64>,
 }
 
 /// Per-route savings data reported by Wayfinder.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub struct WayfinderRouteSummary {
     pub name: String,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub requests: u64,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub tokens: u64,
     pub realized: f64,
     pub baseline: f64,
@@ -176,6 +202,11 @@ pub struct NamedRateWindow {
 
 /// Core lane of the tray icon that a provider-declared extra window may fill.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub enum IconLane {
     Primary,
@@ -496,6 +527,11 @@ mod internal_projection_tests {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 pub struct CostDailyPoint {
     pub day: String,
     pub amount: f64,
@@ -503,12 +539,18 @@ pub struct CostDailyPoint {
 
 /// Cost/credits snapshot for providers that support it
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 pub struct CostSnapshot {
     /// Amount used in the current period
     pub used: f64,
 
     /// Limit for the current period (if any)
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub limit: Option<f64>,
 
     /// Currency code (e.g., "USD")
@@ -518,6 +560,7 @@ pub struct CostSnapshot {
     /// surfaces carry it to the UI for localized currency rendering instead
     /// of deriving the symbol from the code.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub currency_symbol: Option<String>,
 
     /// Period description (e.g., "Monthly", "Daily")
@@ -525,32 +568,39 @@ pub struct CostSnapshot {
 
     /// When the period resets
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<String>", optional))]
     pub resets_at: Option<DateTime<Utc>>,
 
     /// When this snapshot was captured
+    #[cfg_attr(feature = "ts", ts(as = "String"))]
     pub updated_at: DateTime<Utc>,
 
     /// Remaining prepaid balance (currency units), separate from used/limit spend.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub balance: Option<f64>,
 
     /// When the prepaid balance was successfully observed. This is independent
     /// from `updated_at`, which belongs to the usage/limit observation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<String>", optional))]
     pub balance_updated_at: Option<DateTime<Utc>>,
 
     /// Provider account that owns this cost observation, when the provider
     /// exposes a stable account identifier.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub account_id: Option<String>,
 
     /// Exact daily spend points when the provider supplies them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub daily: Vec<CostDailyPoint>,
 
     /// Provider-owned presentation hint for spend that is itself a primary
     /// usage signal and must remain visible when optional local summaries are hidden.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub always_visible: bool,
 
     /// Input-plus-output token total for the same reporting window as `used`,

@@ -912,3 +912,53 @@ fn plan_name_fallback_skips_blank_names() {
         assert_eq!(resolve_plan_name(&status).as_deref(), Some(plan));
     }
 }
+
+#[cfg(windows)]
+#[tokio::test]
+async fn managed_launch_gate_keeps_the_cleanup_reserve_and_bounds_the_probe() {
+    let probes = std::cell::Cell::new(0_u32);
+    let counter = &probes;
+
+    // Less than the cleanup reserve is left: time out without probing.
+    let deadline = Instant::now() + AGY_CLEANUP_RESERVE - Duration::from_millis(1);
+    let error = AntigravityProvider::managed_launch_gate(deadline, move || async move {
+        counter.set(counter.get() + 1);
+        true
+    })
+    .await
+    .expect_err("an exhausted reserve must not launch agy");
+    assert_eq!(
+        error.to_string(),
+        AntigravityProvider::managed_agy_timeout().to_string()
+    );
+    assert_eq!(probes.get(), 0, "no probe may run without budget");
+
+    // A probe that never finishes is cut off at the budget as the managed timeout.
+    let deadline = Instant::now() + AGY_CLEANUP_RESERVE + Duration::from_millis(200);
+    let error = AntigravityProvider::managed_launch_gate(deadline, std::future::pending::<bool>)
+        .await
+        .expect_err("a probe past the budget must time out");
+    assert_eq!(
+        error.to_string(),
+        AntigravityProvider::managed_agy_timeout().to_string()
+    );
+
+    // Reachable with budget left: the launch is allowed and the probe ran once.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let allowed = AntigravityProvider::managed_launch_gate(deadline, move || async move {
+        counter.set(counter.get() + 1);
+        true
+    })
+    .await
+    .expect("a probe within budget reports its result");
+    assert!(allowed, "a reachable endpoint allows the launch");
+    assert_eq!(probes.get(), 1);
+
+    // Unreachable with budget left: reported as offline, not as an error, so
+    // the caller can skip the passive probe instead of probing again.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let allowed = AntigravityProvider::managed_launch_gate(deadline, || async { false })
+        .await
+        .expect("an unreachable endpoint is a result, not a timeout");
+    assert!(!allowed, "an unreachable endpoint must not launch agy");
+}

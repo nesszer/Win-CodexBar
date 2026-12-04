@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { claudeReconciliationState } from "../lib/tauri";
 import type { ClaudeReconciliationSnapshot } from "../types/bridge";
 import { useTauriEvent } from "./useTauriEvent";
+import { EVENTS } from "../types/generated/bridgeNames";
 
 const isTerminal = (snapshot: ClaudeReconciliationSnapshot) => snapshot.status !== "pending";
 
@@ -36,7 +37,7 @@ export function useClaudeReconciliation() {
   }, []);
 
   useTauriEvent<ClaudeReconciliationSnapshot>(
-    "claude-reconciliation-changed",
+    EVENTS.CLAUDE_RECONCILIATION_CHANGED,
     event => accept(event.payload),
     [accept],
   );

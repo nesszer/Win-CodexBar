@@ -82,15 +82,14 @@ pub(super) struct CodexFastTotals {
 pub(super) enum CodexFastEvent<'a> {
     TurnContext {
         model: Option<&'a str>,
+        turn_id: Option<&'a str>,
     },
     TokenCount {
         timestamp: &'a str,
         payload: CodexFastPayload<'a>,
     },
     /// A `task_started` event opens a turn; later token rows belong to it.
-    TaskStarted {
-        turn_id: Option<&'a str>,
-    },
+    TaskStarted { turn_id: Option<&'a str> },
 }
 
 pub(super) fn model_evidence(raw: &str) -> Option<&str> {
@@ -318,7 +317,12 @@ pub(super) fn parse_codex_fast_event(line: &str) -> Option<CodexFastEvent<'_>> {
                     })
                 })
                 .or(parsed.model);
-            Some(CodexFastEvent::TurnContext { model })
+            let turn_id = parsed.payload.as_ref().and_then(|payload| {
+                payload
+                    .turn_id
+                    .or_else(|| payload.info.as_ref().and_then(|info| info.turn_id))
+            });
+            Some(CodexFastEvent::TurnContext { model, turn_id })
         }
         "event_msg" => {
             let payload = parsed.payload.or(parsed.event_msg)?;
