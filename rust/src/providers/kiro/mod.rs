@@ -388,9 +388,13 @@ impl KiroProvider {
             return (plan_line.trim().to_string(), true, false);
         }
 
-        let legacy = Self::capture_text(stripped, r"\|\s*(KIRO\s+[\w+]+)")
-            .unwrap_or_else(|| "Kiro".to_string());
-        (legacy, false, false)
+        let header = Self::capture_text(
+            stripped,
+            r"(?m)Estimated Usage[ \t]*\|[^\n|]*\|[ \t]*([A-Z][A-Z0-9 +]+?)[ \t]*\r?(?:\||$)",
+        )
+        .or_else(|| Self::capture_text(stripped, r"\|\s*(KIRO\s+[\w+]+)"))
+        .unwrap_or_else(|| "Kiro".to_string());
+        (header, false, false)
     }
 
     fn parse_credit_usage(stripped: &str) -> (f64, bool, bool) {
