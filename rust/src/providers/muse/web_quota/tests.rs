@@ -450,13 +450,14 @@ async fn unusable_web_quotas_keep_the_login_response_result() {
 #[tokio::test]
 async fn a_browser_session_for_another_account_never_supplies_quotas() {
     for me in [
-        r#"{"email":"bob@example.com"}"#,
-        r#"{"userId":"1"}"#,
+        r#"{"userId":"1001","email":"bob@example.com"}"#,
+        r#"{"email":""}"#,
         r#"{"email":7}"#,
     ] {
         let api = FakeApi::new(move |_, path| match path {
             "/api/auth/me" => (200, me.to_string()),
             "/api/portal/teams" => (200, TEAMS.to_string()),
+            path if path == members_path() => (200, members("1001", "Ada@Example.com")),
             _ => (200, idle_quota()),
         });
         let reading = read(&api, TEAM_ID).await;
@@ -492,7 +493,7 @@ async fn a_login_without_an_email_never_matches_a_session() {
     )
     .await;
     assert!(reading.is_none());
-    assert!(!api.quota_requested());
+    assert!(api.paths().is_empty());
 }
 
 #[tokio::test]
@@ -565,6 +566,283 @@ async fn an_exhausted_budget_stops_before_the_quota_request() {
     assert!(reading.is_none());
     assert_eq!(api.paths().len(), 5);
     assert!(!api.quota_requested());
+}
+
+/// dev.meta.ai sessions can report a blank email; the session user's team
+/// membership then carries it.
+const BLANK_EMAIL_ME: &str = r#"{"userId":"1001","displayName":"1001","email":""}"#;
+const FIRST: &str = "llama_dev_sess=first";
+const SECOND: &str = "llama_dev_sess=second";
+
+fn members(user_id: &str, email: &str) -> String {
+    format!(
+        r#"{{"members":[{{"member_id":"9","user_id":"{user_id}","name":"Ada","email":"{email}","role":"owner"}}]}}"#
+    )
+}
+
+fn members_path() -> String {
+    format!("/api/portal/teams/{TEAM_ID}/members")
+}
+
+fn quota_path() -> String {
+    format!("/api/portal/teams/{TEAM_ID}/subscription-quota")
+}
+
+/// The upstream `web(quota:)` fixture for a session matched by email.
+fn web(path: &str) -> (u16, String) {
+    match path {
+        "/api/auth/me" => (200, ME.to_string()),
+        "/api/portal/teams" => (200, TEAMS.to_string()),
+        path if path == quota_path() => (200, idle_quota()),
+        _ => (404, "{}".to_string()),
+    }
+}
+
+/// A blank-email session whose member list answers with `members`.
+fn blank_email_web(members: (u16, String)) -> impl Fn(&str) -> (u16, String) + Send + Sync {
+    move |path| match path {
+        "/api/auth/me" => (200, BLANK_EMAIL_ME.to_string()),
+        path if path == members_path() => members.clone(),
+        path => web(path),
+    }
+}
+
+fn log(api: &FakeApi) -> Vec<(String, String)> {
+    api.log.lock().unwrap().clone()
+}
+
+async fn read_two(api: &FakeApi, team_id: &str) -> Option<WebReading> {
+    let sessions = [FIRST.to_string(), SECOND.to_string()];
+    read_team_quota(api, &sessions, &identity(), team_id, now()).await
+}
+
+#[tokio::test]
+async fn a_blank_session_email_is_resolved_from_the_session_users_team_membership() {
+    let web = blank_email_web((200, members("1001", "Ada@Example.com")));
+    let api = FakeApi::new(move |_, path| web(path));
+    let result = fallback_result(read(&api, TEAM_ID).await);
+    assert_eq!(result.source_label, "oauth+web");
+    assert!(result.usage.secondary.is_some());
+    assert_eq!(
+        api.paths(),
+        vec![
+            "/api/auth/me".to_string(),
+            "/api/portal/teams".to_string(),
+            members_path(),
+            quota_path(),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_blank_session_email_lists_teams_for_selection_once_membership_matches_the_login() {
+    let web = blank_email_web((200, members("1001", "Ada@Example.com")));
+    let api = FakeApi::new(move |_, path| web(path));
+    let result = fallback_result(read(&api, "").await);
+    assert_eq!(
+        detail(&result, &format!("browser-team-{TEAM_ID}")).title(),
+        "My Team"
+    );
+    assert!(!api.quota_requested());
+}
+
+#[tokio::test]
+async fn a_blank_session_email_without_the_logins_membership_supplies_no_teams_or_quota() {
+    for (status, body) in [
+        (200, members("1001", "bob@example.com")),
+        // The login's email belongs to another member, not to the session user.
+        (
+            200,
+            r#"{"members":[{"user_id":"2002","email":"ada@example.com"},{"user_id":"1001","email":"bob@example.com"}]}"#.to_string(),
+        ),
+        (200, members("2002", "Ada@Example.com")),
+        (401, "{}".to_string()),
+        (403, r#"{"error":"Forbidden"}"#.to_string()),
+        (404, "{}".to_string()),
+        (429, "{}".to_string()),
+        (500, "{}".to_string()),
+        (200, "<html>Unavailable</html>".to_string()),
+        (200, "null".to_string()),
+        (200, "[]".to_string()),
+        (200, r#"{"members":null}"#.to_string()),
+        (
+            200,
+            r#"{"members":[null,1,"member",{}, {"user_id":"1001","email":42}]}"#.to_string(),
+        ),
+    ] {
+        let case = format!("{status} {body}");
+        let web = blank_email_web((status, body));
+        let api = FakeApi::new(move |_, path| web(path));
+        let reading = read(&api, TEAM_ID).await;
+        assert!(reading.is_none(), "{case}");
+        assert!(!api.quota_requested(), "{case}");
+        let result = fallback_result(reading);
+        assert_eq!(
+            result.usage.account_email.as_deref(),
+            Some("ada@example.com"),
+            "{case}"
+        );
+        assert!(has_detail(&result, "quota"), "{case}");
+    }
+}
+
+#[tokio::test]
+async fn membership_binds_numeric_and_string_user_ids_with_normalized_email() {
+    for user_id in ["1001", r#""1001""#] {
+        let me = format!(r#"{{"userId":{user_id},"email":" "}}"#);
+        let api = FakeApi::new(move |_, path| match path {
+            "/api/auth/me" => (200, me.clone()),
+            path if path == members_path() => (
+                200,
+                r#"{"members":[null,{},"member",{"user_id":1001,"email":" ADA@Example.com "}]}"#
+                    .to_string(),
+            ),
+            path => web(path),
+        });
+        let result = fallback_result(read(&api, TEAM_ID).await);
+        assert_eq!(result.source_label, "oauth+web", "{user_id}");
+        assert!(result.usage.secondary.is_some(), "{user_id}");
+    }
+}
+
+#[tokio::test]
+async fn invalid_session_user_ids_never_reach_team_membership() {
+    for user_id in [
+        "null",
+        "true",
+        "-1",
+        "1.5",
+        "9007199254740992",
+        r#""bad/id""#,
+    ] {
+        let me = format!(r#"{{"userId":{user_id},"email":""}}"#);
+        let web = blank_email_web((200, members("1001", "Ada@Example.com")));
+        let api = FakeApi::new(move |_, path| {
+            if path == "/api/auth/me" {
+                (200, me.clone())
+            } else {
+                web(path)
+            }
+        });
+        let result = fallback_result(read(&api, TEAM_ID).await);
+        assert!(result.usage.secondary.is_none(), "{user_id}");
+        assert_eq!(api.paths().len(), 1, "{user_id}");
+    }
+}
+
+#[tokio::test]
+async fn two_blank_email_sessions_share_the_five_request_budget() {
+    for first_membership_status in [200_u16, 403] {
+        let first = blank_email_web((first_membership_status, members("1001", "Ada@Example.com")));
+        let second = blank_email_web((200, members("1001", "Ada@Example.com")));
+        let api = FakeApi::new(move |cookie, path| {
+            if cookie == FIRST {
+                first(path)
+            } else {
+                second(path)
+            }
+        });
+        let result = fallback_result(read_two(&api, TEAM_ID).await);
+        let last = if first_membership_status == 200 {
+            (FIRST.to_string(), quota_path())
+        } else {
+            (SECOND.to_string(), "/api/portal/teams".to_string())
+        };
+        assert_eq!(
+            log(&api),
+            vec![
+                (FIRST.to_string(), "/api/auth/me".to_string()),
+                (SECOND.to_string(), "/api/auth/me".to_string()),
+                (FIRST.to_string(), "/api/portal/teams".to_string()),
+                (FIRST.to_string(), members_path()),
+                last,
+            ],
+            "status {first_membership_status}"
+        );
+        let bound = first_membership_status == 200;
+        assert_eq!(
+            result.source_label,
+            if bound { "oauth+web" } else { "oauth" }
+        );
+        assert_eq!(result.usage.secondary.is_some(), bound);
+        assert_eq!(
+            has_detail(&result, &format!("browser-team-{TEAM_ID}")),
+            bound
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_blank_session_email_without_the_logins_membership_lists_no_teams_when_none_is_selected()
+{
+    let web = blank_email_web((200, members("1001", "bob@example.com")));
+    let api = FakeApi::new(move |_, path| web(path));
+    assert!(read(&api, "").await.is_none());
+    assert!(api.paths().contains(&members_path()));
+}
+
+#[tokio::test]
+async fn a_blank_session_email_binds_through_the_first_team_when_the_selected_team_is_not_visible()
+{
+    let web = blank_email_web((200, members("1001", "Ada@Example.com")));
+    let api = FakeApi::new(move |_, path| web(path));
+    let result = fallback_result(read(&api, "999").await);
+    assert_eq!(
+        detail(&result, "browser-teams-status").value(),
+        "The selected browser team is not visible to this session"
+    );
+    assert_eq!(
+        detail(&result, &format!("browser-team-{TEAM_ID}")).title(),
+        "My Team"
+    );
+    assert!(result.usage.secondary.is_none());
+    assert!(!api.quota_requested());
+    assert!(api.paths().contains(&members_path()));
+}
+
+#[tokio::test]
+async fn an_unbound_session_without_a_team_list_does_not_end_the_search() {
+    let second = blank_email_web((200, members("1001", "Ada@Example.com")));
+    let api = FakeApi::new(move |cookie, path| {
+        if cookie == SECOND {
+            second(path)
+        } else if path == "/api/auth/me" {
+            (200, BLANK_EMAIL_ME.to_string())
+        } else {
+            (200, "{}".to_string())
+        }
+    });
+    let result = fallback_result(read_two(&api, "").await);
+    assert_eq!(
+        detail(&result, &format!("browser-team-{TEAM_ID}")).title(),
+        "My Team"
+    );
+}
+
+#[tokio::test]
+async fn a_session_matched_by_email_is_tried_before_a_blank_email_membership_check() {
+    for members in [
+        (403_u16, members("1001", "Ada@Example.com")),
+        (200, members("1001", "bob@example.com")),
+    ] {
+        let first = blank_email_web(members);
+        let api = FakeApi::new(move |cookie, path| {
+            if cookie == FIRST {
+                first(path)
+            } else {
+                web(path)
+            }
+        });
+        let result = fallback_result(read_two(&api, TEAM_ID).await);
+        assert_eq!(result.source_label, "oauth+web");
+        assert!(result.usage.secondary.is_some());
+        let first_paths: Vec<String> = log(&api)
+            .into_iter()
+            .filter(|(cookie, _)| cookie == FIRST)
+            .map(|(_, path)| path)
+            .collect();
+        assert_eq!(first_paths, vec!["/api/auth/me".to_string()]);
+    }
 }
 
 #[tokio::test]
