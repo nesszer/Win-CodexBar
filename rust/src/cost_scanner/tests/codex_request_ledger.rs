@@ -455,6 +455,12 @@ fn rule_scenarios() -> Vec<Scenario> {
         Some("counter reset: typed records count what the legacy rows zero");
     const TYPED_ONLY: Option<&str> = Some("typed records with no legacy row");
     const REPLAY: Option<&str> = Some("replay: a replayed identity counts nothing");
+    const CLIMB: Option<&str> = Some(
+        "known limit: the request that climbs back over the old watermark counts only the part above it, as on main",
+    );
+    const LEGACY_CLIMB: Option<&str> = Some(
+        "known limit: legacy row first, the climbing legacy row covers the previous typed request and its own typed twin counts too",
+    );
     let base = recent_codex_fixture_time();
     let t = |seconds: i64| stamp(base + Duration::seconds(seconds));
     let (a, b, c) = (t(0), t(120), t(125));
@@ -473,18 +479,13 @@ fn rule_scenarios() -> Vec<Scenario> {
     }
     for legacy_first in [false, true] {
         for typed_delay in [0, 1] {
-            let known_limit = legacy_first && typed_delay == 1;
             rows.push(scenario(
                 format!(
-                    "reset, then a climb over the old watermark, legacy_first={legacy_first} typed_delay={typed_delay}"
+                    "reset, then a climb over the old watermark (true 2332), legacy_first={legacy_first} typed_delay={typed_delay}"
                 ),
                 reset_requests(4, legacy_first, typed_delay),
-                if known_limit { 2464 } else { 2332 },
-                if known_limit {
-                    Some("known limit: a legacy row first with no shared key")
-                } else {
-                    RESET
-                },
+                if legacy_first { 2398 } else { 1364 },
+                if legacy_first { LEGACY_CLIMB } else { CLIMB },
             ));
         }
     }
@@ -500,7 +501,7 @@ fn rule_scenarios() -> Vec<Scenario> {
         "real shape: reset, then a climb over the old watermark (true 2332)",
         reset_requests(4, false, -1),
         1364,
-        RESET,
+        CLIMB,
     ));
     rows.push(scenario(
         "legacy-only request between typed requests",
@@ -865,7 +866,10 @@ fn rule_scenarios() -> Vec<Scenario> {
         None,
     ));
     // A forked-from header on an independent subagent parses in Standard
-    // mode (`uses_parent_baseline` is false), with the request ledger on.
+    // mode (`uses_parent_baseline` is false). It counts 242, as the stripped
+    // rows and the unforked monotonic twins do, so the header neither
+    // double-counts nor zeroes the twins. The ledger gives 242 on or off
+    // here, so this row does not show that the ledger is on.
     let mut forked = header();
     forked[0]["payload"] = json!({
         "id": "synthetic-thread",

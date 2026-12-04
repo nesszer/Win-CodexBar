@@ -44,6 +44,12 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Known limit: a legacy row followed by its typed twin with no shared key
 /// counts both, since nothing says they are one request.
 ///
+/// Known limit: after a counter reset, the request whose legacy row climbs
+/// back over the old watermark counts only the part above it, as on main,
+/// since that row covers its typed twin (rule 1). With the legacy row first,
+/// the row covers the previous typed request instead, and its own typed twin
+/// counts in full.
+///
 /// Known limit: the pending slot keeps every counted typed record since the
 /// previous legacy row, so it grows in a rollout with typed records and no
 /// legacy rows.
