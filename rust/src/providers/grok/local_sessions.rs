@@ -1,6 +1,6 @@
 //! Local Grok CLI session-token activity for Usage & Spend (upstream 0.54 #3085).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -39,86 +39,39 @@ fn grok_home() -> PathBuf {
 
 fn summarize_root(root: &Path, lookback_days: u32, now: DateTime<Local>) -> Summary {
     let (first_day, last_day) = calendar_day_window(now, lookback_days);
-    let mut stack = vec![root.to_path_buf()];
     let mut session_count = 0u32;
     let mut total_tokens = 0u64;
     let mut daily_tokens: BTreeMap<String, u64> = BTreeMap::new();
     let mut daily_sessions: BTreeMap<String, u32> = BTreeMap::new();
     let mut daily_models: HashMap<String, HashMap<String, u32>> = HashMap::new();
 
-    while let Some(dir) = stack.pop() {
-        let Ok(entries) = fs::read_dir(dir) else {
+    for session in session_dirs(root) {
+        let turns: Vec<Turn> = signals_turn(&session)
+            .into_iter()
+            .filter(|turn| (first_day..=last_day).contains(&turn.ended_at.date_naive()))
+            .collect();
+        if turns.is_empty() {
             continue;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                stack.push(path);
-                continue;
-            }
-            if path.file_name().and_then(|name| name.to_str()) != Some("signals.json") {
-                continue;
-            }
-            let Ok(metadata) = entry.metadata() else {
-                continue;
-            };
-            let Ok(modified) = metadata.modified() else {
-                continue;
-            };
-            let modified: DateTime<Local> = modified.into();
-            let modified_day = modified.date_naive();
-            if modified_day < first_day || modified_day > last_day {
-                continue;
-            }
-            let Ok(text) = fs::read_to_string(&path) else {
-                continue;
-            };
-            let Ok(json) = serde_json::from_str::<Value>(&text) else {
-                continue;
-            };
-            let before = json
-                .get("totalTokensBeforeCompaction")
-                .and_then(nonnegative_u64)
-                .unwrap_or(0);
-            let context = json
-                .get("contextTokensUsed")
-                .and_then(nonnegative_u64)
-                .unwrap_or(0);
-            let tokens = before.saturating_add(context);
-            session_count = session_count.saturating_add(1);
-            total_tokens = total_tokens.saturating_add(tokens);
-            let day = modified.format("%Y-%m-%d").to_string();
+        }
+        session_count = session_count.saturating_add(1);
+        let mut session_days = BTreeSet::new();
+        for turn in turns {
+            total_tokens = total_tokens.saturating_add(turn.tokens);
+            let day = turn.ended_at.format("%Y-%m-%d").to_string();
             let day_total = daily_tokens.entry(day.clone()).or_default();
-            *day_total = day_total.saturating_add(tokens);
-            let day_sessions = daily_sessions.entry(day.clone()).or_default();
-            *day_sessions = day_sessions.saturating_add(1);
-
-            let mut models = Vec::new();
-            if let Some(model) = json
-                .get("primaryModelId")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-            {
-                models.push(model.to_string());
-            }
-            if let Some(extra) = json.get("modelsUsed").and_then(Value::as_array) {
-                models.extend(
-                    extra
-                        .iter()
-                        .filter_map(Value::as_str)
-                        .map(str::trim)
-                        .filter(|value| !value.is_empty())
-                        .map(str::to_string),
-                );
-            }
-            for model in models {
+            *day_total = day_total.saturating_add(turn.tokens);
+            for model in turn.models {
                 *daily_models
                     .entry(day.clone())
                     .or_default()
                     .entry(model)
                     .or_default() += 1;
             }
+            session_days.insert(day);
+        }
+        for day in session_days {
+            let day_sessions = daily_sessions.entry(day).or_default();
+            *day_sessions = day_sessions.saturating_add(1);
         }
     }
 
@@ -144,6 +97,63 @@ fn summarize_root(root: &Path, lookback_days: u32, now: DateTime<Local>) -> Summ
         total_tokens,
         daily,
     }
+}
+
+/// Token activity attributed to one local instant.
+struct Turn {
+    ended_at: DateTime<Local>,
+    tokens: u64,
+    models: Vec<String>,
+}
+
+/// Session directories at `sessions/<encoded_cwd>/<session_id>/`. Their subtrees
+/// (artifacts) are never walked, so nested files do not count as sessions.
+fn session_dirs(root: &Path) -> impl Iterator<Item = PathBuf> + use<> {
+    child_dirs(root).flat_map(|cwd| child_dirs(&cwd))
+}
+
+fn child_dirs(dir: &Path) -> impl Iterator<Item = PathBuf> + use<> {
+    fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.is_dir())
+}
+
+/// The session-level figure in `signals.json`, dated by the file's modification time.
+fn signals_turn(session: &Path) -> Option<Turn> {
+    let path = session.join("signals.json");
+    let modified: DateTime<Local> = fs::metadata(&path).ok()?.modified().ok()?.into();
+    let json = serde_json::from_str::<Value>(&fs::read_to_string(&path).ok()?).ok()?;
+    let before = json
+        .get("totalTokensBeforeCompaction")
+        .and_then(nonnegative_u64)
+        .unwrap_or(0);
+    let context = json
+        .get("contextTokensUsed")
+        .and_then(nonnegative_u64)
+        .unwrap_or(0);
+    let models = json
+        .get("primaryModelId")
+        .and_then(Value::as_str)
+        .into_iter()
+        .chain(
+            json.get("modelsUsed")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str),
+        )
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+        .collect();
+    Some(Turn {
+        ended_at: modified,
+        tokens: before.saturating_add(context),
+        models,
+    })
 }
 
 /// Inclusive local-date window covering `max(1, days)` days through today.
