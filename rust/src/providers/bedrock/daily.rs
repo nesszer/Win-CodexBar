@@ -35,14 +35,13 @@ fn utc_month_start(now: DateTime<Utc>) -> NaiveDate {
 }
 
 /// Current-month range: month to date through tomorrow (exclusive).
-pub(super) fn current_month_range() -> (String, String) {
-    let now = Utc::now();
+pub(super) fn current_month_range(now: DateTime<Utc>) -> (String, String) {
     daily_range(utc_month_start(now), now)
 }
 
 /// Every month Cost Explorer exposes, through tomorrow (exclusive).
-pub(super) fn all_available_range() -> (String, String) {
-    daily_range(NaiveDate::MIN, Utc::now())
+pub(super) fn all_available_range(now: DateTime<Utc>) -> (String, String) {
+    daily_range(NaiveDate::MIN, now)
 }
 
 /// Daily Bedrock spend from `GetCostAndUsage` DAILY pages.

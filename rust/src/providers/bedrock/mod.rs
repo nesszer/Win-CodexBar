@@ -3,18 +3,20 @@
 //! Fetches current-month Bedrock spend from AWS Cost Explorer using SigV4.
 
 use async_trait::async_trait;
-use chrono::{Datelike, Duration, TimeZone, Utc};
+use chrono::{DateTime, Datelike, Duration, TimeZone, Utc};
 use reqwest::Client;
 use serde_json::{Value, json};
 
 use crate::core::{
     CostDailyPoint, CostSnapshot, FetchContext, Provider, ProviderError, ProviderFetchResult,
-    ProviderId, RateWindow, SourceMode, UsageSnapshot, hex, hmac_sha256, sha256_hex,
+    ProviderId, RateWindow, RefreshInteraction, SourceMode, UsageSnapshot,
+    current_refresh_interaction, hex, hmac_sha256, sha256_hex,
 };
 
 mod cost_cache;
 mod daily;
 
+use cost_cache::{CostCacheKey, SHARED_COST_CACHE};
 use daily::{all_available_range, current_month_range, parse_daily_costs};
 
 const COST_EXPLORER_URL: &str = "https://ce.us-east-1.amazonaws.com";
@@ -286,28 +288,50 @@ impl BedrockProvider {
         })
     }
 
+    /// Month-to-date Bedrock spend and when it was measured. Background
+    /// refreshes reuse a measurement up to six hours old; user-initiated
+    /// refreshes and the CLI always measure (upstream #4874).
     async fn fetch_monthly_spend(
         &self,
         credentials: &AwsCredentials,
-    ) -> Result<f64, ProviderError> {
-        let (start_date, end_date) = current_month_range();
-        let pages = self
-            .fetch_cost_pages(credentials, &start_date, &end_date, "MONTHLY")
-            .await?;
-        Ok(pages.iter().map(parse_bedrock_cost).sum())
+        region: &str,
+        now: DateTime<Utc>,
+    ) -> Result<(f64, DateTime<Utc>), ProviderError> {
+        let (start_date, end_date) = current_month_range(now);
+        let key = cost_cache_key(credentials, region, &start_date, &end_date);
+        let reuse = current_refresh_interaction() == RefreshInteraction::Background;
+        SHARED_COST_CACHE
+            .monthly
+            .load_or_fetch(key, now, reuse, || async {
+                let pages = self
+                    .fetch_cost_pages(credentials, &start_date, &end_date, "MONTHLY")
+                    .await?;
+                Ok(pages.iter().map(parse_bedrock_cost).sum())
+            })
+            .await
     }
 
     /// Daily Bedrock spend over every month Cost Explorer exposes, so a
     /// month-to-date or all-available selection can be answered from it.
+    /// Reused for up to six hours within the process.
     async fn fetch_daily_spend(
         &self,
         credentials: &AwsCredentials,
+        region: &str,
+        now: DateTime<Utc>,
     ) -> Result<Vec<CostDailyPoint>, ProviderError> {
-        let (start_date, end_date) = all_available_range();
-        let pages = self
-            .fetch_cost_pages(credentials, &start_date, &end_date, "DAILY")
+        let (start_date, end_date) = all_available_range(now);
+        let key = cost_cache_key(credentials, region, &start_date, &end_date);
+        let (daily, _) = SHARED_COST_CACHE
+            .daily
+            .load_or_fetch(key, now, true, || async {
+                let pages = self
+                    .fetch_cost_pages(credentials, &start_date, &end_date, "DAILY")
+                    .await?;
+                Ok(parse_daily_costs(&pages))
+            })
             .await?;
-        Ok(parse_daily_costs(&pages))
+        Ok(daily)
     }
 
     async fn fetch_cost_pages(
@@ -452,7 +476,15 @@ impl BedrockProvider {
     ) -> Result<ProviderFetchResult, ProviderError> {
         let credentials = Self::resolve_credentials(ctx)?;
         let budget = Self::monthly_budget();
-        let spend = self.fetch_monthly_spend(&credentials).await?;
+        let env_region = cleaned_env("AWS_REGION");
+        let region = ctx
+            .api_region
+            .as_deref()
+            .or(env_region.as_deref())
+            .unwrap_or("us-east-1")
+            .to_string();
+        let now = Utc::now();
+        let (spend, measured_at) = self.fetch_monthly_spend(&credentials, &region, now).await?;
         let resets_at = end_of_current_month();
 
         let used_percent = budget
@@ -476,7 +508,8 @@ impl BedrockProvider {
         }
 
         let mut cost = CostSnapshot::new(spend, "USD", "Monthly");
-        match self.fetch_daily_spend(&credentials).await {
+        cost.updated_at = measured_at;
+        match self.fetch_daily_spend(&credentials, &region, now).await {
             Ok(daily) => cost = cost.with_daily(daily),
             Err(error) => tracing::debug!(%error, "Bedrock daily cost history unavailable"),
         }
@@ -493,13 +526,7 @@ impl BedrockProvider {
         }
 
         let mut usage = UsageSnapshot::new(primary).with_login_method(login_method);
-        let env_region = cleaned_env("AWS_REGION");
-        let region = ctx
-            .api_region
-            .as_deref()
-            .or(env_region.as_deref())
-            .unwrap_or("us-east-1")
-            .to_string();
+        usage.updated_at = measured_at;
         if let Ok(activity) = self.fetch_claude_activity(&credentials, &region).await
             && activity.request_count > 0.0
         {
@@ -590,6 +617,20 @@ fn extract_next_page_token(page: &Value) -> Option<String> {
         .and_then(|v| v.as_str())
         .map(str::to_string)
         .filter(|s| !s.trim().is_empty())
+}
+
+fn cost_cache_key(
+    credentials: &AwsCredentials,
+    region: &str,
+    start: &str,
+    end: &str,
+) -> CostCacheKey {
+    CostCacheKey {
+        access_key_id: credentials.access_key_id.clone(),
+        region: region.to_string(),
+        start: start.to_string(),
+        end: end.to_string(),
+    }
 }
 
 fn cleaned_env(key: &str) -> Option<String> {

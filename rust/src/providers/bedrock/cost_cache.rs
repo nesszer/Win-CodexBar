@@ -2,10 +2,27 @@
 //! `BedrockCostExplorerCache`).
 
 use std::future::Future;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Duration, Utc};
 
-use crate::core::ProviderError;
+use crate::core::{CostDailyPoint, ProviderError};
+
+/// How long a successful Cost Explorer result is reused.
+const COST_CACHE_TTL: Duration = Duration::hours(6);
+
+/// The process-wide cache. Each refresh builds a new provider, so the cache
+/// cannot live on it.
+pub(super) static SHARED_COST_CACHE: CostExplorerCache = CostExplorerCache {
+    monthly: CostSlot::new(),
+    daily: CostSlot::new(),
+};
+
+/// One monthly total and one daily history, in memory only.
+pub(super) struct CostExplorerCache {
+    pub(super) monthly: CostSlot<f64>,
+    pub(super) daily: CostSlot<Vec<CostDailyPoint>>,
+}
 
 /// What one Cost Explorer query was asked for: the resolved access key, the
 /// configured region and the requested UTC period.
@@ -17,32 +34,60 @@ pub(super) struct CostCacheKey {
     pub(super) end: String,
 }
 
-/// One Cost Explorer result.
+struct CostEntry<T> {
+    key: CostCacheKey,
+    value: T,
+    measured_at: DateTime<Utc>,
+}
+
+/// One Cost Explorer result. A query for another key replaces it.
 pub(super) struct CostSlot<T> {
-    _value: std::marker::PhantomData<T>,
+    entry: Mutex<Option<CostEntry<T>>>,
 }
 
 impl<T: Clone> CostSlot<T> {
     pub(super) const fn new() -> Self {
         Self {
-            _value: std::marker::PhantomData,
+            entry: Mutex::new(None),
         }
     }
 
     /// The result for `key` and when it was measured. `reuse` allows a
-    /// stored result; a fresh one is fetched otherwise.
+    /// result measured for the same key less than six hours before `now`;
+    /// otherwise Cost Explorer is called and a success replaces the entry.
+    /// Failures are never stored.
     pub(super) async fn load_or_fetch<F, Fut>(
         &self,
-        _key: CostCacheKey,
+        key: CostCacheKey,
         now: DateTime<Utc>,
-        _reuse: bool,
+        reuse: bool,
         fetch: F,
     ) -> Result<(T, DateTime<Utc>), ProviderError>
     where
         F: FnOnce() -> Fut,
         Fut: Future<Output = Result<T, ProviderError>>,
     {
-        Ok((fetch().await?, now))
+        if reuse && let Some(hit) = self.load(&key, now) {
+            return Ok(hit);
+        }
+        let value = fetch().await?;
+        *self.lock() = Some(CostEntry {
+            key,
+            value: value.clone(),
+            measured_at: now,
+        });
+        Ok((value, now))
+    }
+
+    fn load(&self, key: &CostCacheKey, now: DateTime<Utc>) -> Option<(T, DateTime<Utc>)> {
+        let entry = self.lock();
+        let entry = entry.as_ref()?;
+        (entry.key == *key && entry.measured_at <= now && now < entry.measured_at + COST_CACHE_TTL)
+            .then(|| (entry.value.clone(), entry.measured_at))
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Option<CostEntry<T>>> {
+        self.entry.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
