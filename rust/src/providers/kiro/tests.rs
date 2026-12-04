@@ -342,6 +342,7 @@ fn cli_v2_report_parses_plan_credits() {
 
     assert!(!usage.primary.is_informational);
     assert!((usage.primary.used_percent - 89.4954).abs() < 0.001);
+    assert_eq!(usage.login_method.as_deref(), Some("KIRO PRO MAX"));
 }
 
 #[test]
