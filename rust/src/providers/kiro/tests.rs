@@ -342,6 +342,74 @@ fn cli_v2_report_parses_plan_credits() {
 
     assert!(!usage.primary.is_informational);
     assert!((usage.primary.used_percent - 89.4954).abs() < 0.001);
+    assert_eq!(usage.login_method.as_deref(), Some("KIRO PRO MAX"));
+}
+
+#[test]
+fn cli_v2_report_reads_the_iso_reset_date() {
+    let usage = parse(CLI_V2_USAGE);
+
+    assert_eq!(
+        usage.primary.resets_at,
+        Utc.with_ymd_and_hms(2026, 12, 1, 0, 0, 0).single()
+    );
+}
+
+#[test]
+fn reset_date_with_extra_digits_gives_no_reset_date() {
+    for (valid, malformed) in [
+        ("resets on 2026-12-01", "resets on 2026-12-011"),
+        ("resets on 2026-12-01", "resets on 12/011"),
+    ] {
+        let report = CLI_V2_USAGE.replacen(valid, malformed, 1);
+        assert_ne!(report, CLI_V2_USAGE);
+        assert_eq!(parse(&report).primary.resets_at, None, "{malformed}");
+    }
+}
+
+#[test]
+fn estimated_usage_header_keeps_a_mixed_case_plan_whole() {
+    for (header, plan) in [
+        ("Estimated Usage | resets on 12/01 | KIRO Pro+", "KIRO Pro+"),
+        (
+            "Estimated Usage | resets on 2026-12-01 | KIRO PRO MAX   ",
+            "KIRO PRO MAX",
+        ),
+        (
+            "Estimated Usage | resets on 2026-12-01 | KIRO PRO MAX |",
+            "KIRO PRO MAX",
+        ),
+        (
+            "Estimated Usage | resets on 2026-12-01 | KIRO PRO MAX\r",
+            "KIRO PRO MAX",
+        ),
+    ] {
+        let text = format!("{header}\nCredits (10.00 of 100 covered in plan), 10%\n");
+        let usage = parse(&text);
+        assert_eq!(usage.login_method.as_deref(), Some(plan), "{header:?}");
+    }
+}
+
+#[test]
+fn plan_names_preserve_the_plus_in_every_header_form() {
+    for header in [
+        "| KIRO PRO+                                          |",
+        "┃ | KIRO PRO+ ┃",
+        "Estimated Usage | resets on 2026-12-01 | KIRO PRO+",
+        "Plan: KIRO PRO+",
+        "Plan: KIRO PRO+ | 1 usage breakdowns",
+        "\u{1b}[1mEstimated Usage\u{1b}[0m | resets on 2026-12-01 | \u{1b}[32mKIRO PRO+\u{1b}[0m",
+    ] {
+        let usage = parse(&format!(
+            "{header}\nCredits (500 of 2000 covered in plan)\n"
+        ));
+
+        assert_eq!(
+            usage.login_method.as_deref(),
+            Some("KIRO PRO+"),
+            "{header:?}"
+        );
+    }
 }
 
 #[test]

@@ -242,8 +242,8 @@ to `https://muse.ai/` with the session cookies and `Sec-Fetch-*` headers.
   under Browser Cookies (from the browser you choose) or pasted there. Without
   one, Automatic reads the `muse.ai` cookies from the first detected browser
   that has them and Manual fails closed. Off reads nothing.
-- The action ID changes on every deploy. A `404 Server action not found.`
-  starts a bounded discovery: the signed-in page's chunks (at most 96, eight
+- The action ID changes on every deploy. A stale ID answered with HTTP 400,
+  404 or 409 starts one bounded discovery: the signed-in page's chunks (at most 96, eight
   at a time, 8 MiB in total) lead to the lazy settings module, whose chunks
   (at most 32) hold the new ID. Static chunks receive no cookies. The ID is
   kept in memory after a successful response; upstream stores it on disk.

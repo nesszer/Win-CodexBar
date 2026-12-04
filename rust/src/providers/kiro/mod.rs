@@ -360,9 +360,12 @@ impl KiroProvider {
             is_summary,
             is_managed_plan: lowered.contains("managed by admin")
                 || lowered.contains("managed by organization"),
-            reset_date: Self::capture_text(stripped, r"resets on (\d{2}/\d{2})")
-                .as_deref()
-                .and_then(Self::parse_reset_date),
+            reset_date: Self::capture_text(
+                stripped,
+                r"resets on (\d{4}-\d{2}-\d{2}|\d{2}/\d{2})\b",
+            )
+            .as_deref()
+            .and_then(Self::parse_reset_date),
             credits_percent,
             matched_percent,
             matched_credits,
@@ -388,9 +391,13 @@ impl KiroProvider {
             return (plan_line.trim().to_string(), true, false);
         }
 
-        let legacy = Self::capture_text(stripped, r"\|\s*(KIRO\s+\w+)")
-            .unwrap_or_else(|| "Kiro".to_string());
-        (legacy, false, false)
+        let header = Self::capture_text(
+            stripped,
+            r"(?m)Estimated Usage[ \t]*\|[^\n|]*\|[ \t]*([A-Z][A-Z0-9 +]+?)[ \t]*\r?(?:\||$)",
+        )
+        .or_else(|| Self::capture_text(stripped, r"\|\s*(KIRO\s+[\w+]+)"))
+        .unwrap_or_else(|| "Kiro".to_string());
+        (header, false, false)
     }
 
     fn parse_credit_usage(stripped: &str) -> (f64, bool, bool) {
@@ -518,8 +525,12 @@ impl KiroProvider {
         result
     }
 
-    /// Parse reset date from MM/DD format
+    /// Parse reset date from YYYY-MM-DD or MM/DD format
     fn parse_reset_date(date_str: &str) -> Option<chrono::DateTime<chrono::Utc>> {
+        if let Ok(date) = chrono::NaiveDate::parse_from_str(date_str, "%Y-%m-%d") {
+            return Some(date.and_hms_opt(0, 0, 0)?.and_utc());
+        }
+
         let parts: Vec<&str> = date_str.split('/').collect();
         if parts.len() != 2 {
             return None;

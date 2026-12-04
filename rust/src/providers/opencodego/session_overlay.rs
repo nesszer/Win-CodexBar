@@ -9,7 +9,7 @@
 use std::sync::Arc;
 
 use super::transport::WebTransport;
-use super::{OpenCodeGoProvider, WebCookieSession};
+use super::{OpenCodeGoProvider, RemoteOverlay, WebCookieSession};
 use crate::core::{FetchContext, ProviderError, ProviderFetchResult};
 
 pub(super) const LOCAL_WEB_SOURCE_LABEL: &str = "local+web";
@@ -65,45 +65,43 @@ pub(super) fn discover_browser_session() -> Result<String, ProviderError> {
 }
 
 impl OpenCodeGoProvider {
-    /// Overlay authoritative Console quota onto the local estimate. Errors never
-    /// escape: a rejected session keeps the estimate, and any other failure
-    /// still tries the optional Zen balance with the same session.
-    pub(super) async fn overlay_local_with_session<T: WebTransport>(
+    /// Authoritative Console quota from a session. Errors never escape: a
+    /// rejected session adds nothing, and any other failure still tries the
+    /// optional Zen balance with the same session.
+    pub(super) async fn session_quota<T: WebTransport>(
         ctx: &FetchContext,
-        local: ProviderFetchResult,
         cookie_header: Option<String>,
         transport: Arc<T>,
-    ) -> ProviderFetchResult {
+    ) -> RemoteOverlay {
         let Some(cookie_header) = cookie_header else {
-            return local;
+            return RemoteOverlay::Estimate(None);
         };
         match Self::fetch_with_transport(ctx, &cookie_header, Arc::clone(&transport)).await {
             Ok(mut web) => {
                 web.source_label = LOCAL_WEB_SOURCE_LABEL.to_string();
-                web
+                RemoteOverlay::Quota(Box::new(web))
             }
-            Err(ProviderError::AuthRequired | ProviderError::NoCookies) => local,
+            Err(ProviderError::AuthRequired | ProviderError::NoCookies) => {
+                RemoteOverlay::Estimate(None)
+            }
             Err(error) => {
                 tracing::debug!(
                     "OpenCode Go session overlay unavailable; keeping estimate: {error}"
                 );
-                if ctx.include_credits {
-                    Self::attach_zen_balance(ctx, local, &cookie_header, transport).await
+                RemoteOverlay::Estimate(if ctx.include_credits {
+                    Self::session_zen_balance(ctx, &cookie_header, transport).await
                 } else {
-                    local
-                }
+                    None
+                })
             }
         }
     }
 
-    /// Attach the optional Zen balance without changing the result's source or
-    /// pace authority.
-    pub(super) async fn attach_zen_balance<T: WebTransport>(
+    pub(super) async fn session_zen_balance<T: WebTransport>(
         ctx: &FetchContext,
-        result: ProviderFetchResult,
         cookie_header: &str,
         transport: Arc<T>,
-    ) -> ProviderFetchResult {
+    ) -> Option<f64> {
         let cookies = WebCookieSession::new(cookie_header);
         let (task, started) = Self::spawn_zen_balance_task(
             Arc::clone(&transport),
@@ -111,7 +109,7 @@ impl OpenCodeGoProvider {
             ctx.workspace_id.as_deref(),
             ctx.web_timeout,
         );
-        let Some(balance) = Self::finish_zen_balance(
+        Self::finish_zen_balance(
             transport,
             &cookies,
             task,
@@ -119,13 +117,20 @@ impl OpenCodeGoProvider {
             ctx.requires_optional_usage_completeness,
         )
         .await
-        else {
+    }
+
+    /// Attach an optional Zen balance without changing the result's source or
+    /// pace authority.
+    pub(super) fn with_session_balance(
+        result: ProviderFetchResult,
+        balance: Option<f64>,
+    ) -> ProviderFetchResult {
+        if balance.is_none() {
             return result;
-        };
+        }
         let pace_authoritative = result.pace_authoritative;
         let quota_estimated = result.quota_estimated;
-        let mut enriched =
-            Self::with_zen_balance(result.usage, &result.source_label, Some(balance));
+        let mut enriched = Self::with_zen_balance(result.usage, &result.source_label, balance);
         enriched.pace_authoritative = pace_authoritative;
         enriched.quota_estimated = quota_estimated;
         enriched
@@ -308,13 +313,13 @@ mod tests {
     #[tokio::test]
     async fn discovered_session_overlays_authoritative_console_quota() {
         let transport = FakeConsole::new(UsageOutcome::Quota(42.0), Some(7.5));
-        let result = OpenCodeGoProvider::overlay_local_with_session(
+        let result = OpenCodeGoProvider::session_quota(
             &completeness_ctx(),
-            local_estimate(),
             Some(CONSOLE_COOKIE.to_string()),
             Arc::clone(&transport),
         )
-        .await;
+        .await
+        .over(local_estimate());
 
         assert_eq!(result.source_label, LOCAL_WEB_SOURCE_LABEL);
         assert!(result.pace_authoritative);
@@ -330,13 +335,13 @@ mod tests {
     #[tokio::test]
     async fn rejected_session_keeps_the_local_estimate() {
         let transport = FakeConsole::new(UsageOutcome::Rejected, Some(7.5));
-        let result = OpenCodeGoProvider::overlay_local_with_session(
+        let result = OpenCodeGoProvider::session_quota(
             &completeness_ctx(),
-            local_estimate(),
             Some(CONSOLE_COOKIE.to_string()),
             transport,
         )
-        .await;
+        .await
+        .over(local_estimate());
 
         assert_eq!(
             result.source_label,
@@ -351,13 +356,13 @@ mod tests {
     #[tokio::test]
     async fn unavailable_console_keeps_the_estimate_with_zen_balance() {
         let transport = FakeConsole::new(UsageOutcome::Unavailable, Some(7.5));
-        let result = OpenCodeGoProvider::overlay_local_with_session(
+        let result = OpenCodeGoProvider::session_quota(
             &completeness_ctx(),
-            local_estimate(),
             Some(CONSOLE_COOKIE.to_string()),
             transport,
         )
-        .await;
+        .await
+        .over(local_estimate());
 
         assert_eq!(
             result.source_label,
@@ -375,13 +380,10 @@ mod tests {
     #[tokio::test]
     async fn no_session_keeps_the_estimate_without_web_requests() {
         let transport = FakeConsole::new(UsageOutcome::Quota(42.0), Some(7.5));
-        let result = OpenCodeGoProvider::overlay_local_with_session(
-            &completeness_ctx(),
-            local_estimate(),
-            None,
-            Arc::clone(&transport),
-        )
-        .await;
+        let result =
+            OpenCodeGoProvider::session_quota(&completeness_ctx(), None, Arc::clone(&transport))
+                .await
+                .over(local_estimate());
 
         assert_eq!(
             result.source_label,
