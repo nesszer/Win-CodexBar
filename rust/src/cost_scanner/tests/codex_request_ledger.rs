@@ -70,6 +70,12 @@ fn counter(timestamp: &str, usage: [i64; 4], total: [i64; 4]) -> Value {
 /// first request while typed records keep their identities. `typed_delay`
 /// stamps each typed record that many seconds after its legacy twin.
 fn reset_session(legacy_first: bool, typed_delay: i64) -> Vec<Value> {
+    reset_requests(3, legacy_first, typed_delay)
+}
+
+/// The first `count` requests of the reset fixture. The fourth climbs the
+/// legacy counter back over its old watermark, which clips its delta to 132.
+fn reset_requests(count: usize, legacy_first: bool, typed_delay: i64) -> Vec<Value> {
     let requests = [
         (
             0,
@@ -79,10 +85,18 @@ fn reset_session(legacy_first: bool, typed_delay: i64) -> Vec<Value> {
         ),
         (120, [60, 20, 6, 3], [60, 20, 6, 3], [1060, 220, 106, 43]),
         (125, [60, 20, 6, 3], [120, 40, 12, 6], [1120, 240, 112, 46]),
+        (
+            130,
+            [1000, 200, 100, 40],
+            [1120, 240, 112, 46],
+            [2120, 440, 212, 86],
+        ),
     ];
     let base = recent_codex_fixture_time();
     let mut lines = header();
-    for (index, (seconds, usage, legacy_total, thread_total)) in requests.into_iter().enumerate() {
+    for (index, (seconds, usage, legacy_total, thread_total)) in
+        requests.into_iter().take(count).enumerate()
+    {
         let record = typed(
             &format!("response-{index}"),
             &stamp(base + Duration::seconds(seconds + typed_delay)),
@@ -165,6 +179,15 @@ fn scan_once(lines: &[String]) -> CostSummary {
 /// Returns the prefix summary, the appended summary, and whether the second
 /// scan resumed the file.
 fn scan_split(lines: &[String], split: usize) -> (CostSummary, CostSummary, bool) {
+    let (mut scans, resumed) = scan_cuts(lines, &[split]);
+    let appended = scans.pop().unwrap();
+    (scans.pop().unwrap(), appended, resumed)
+}
+
+/// Scan `lines` up to each cut, appending the next slice before each later
+/// scan, then append the rest and scan once more. Returns every scan's
+/// summary and whether each scan after the first resumed the file.
+fn scan_cuts(lines: &[String], cuts: &[usize]) -> (Vec<CostSummary>, bool) {
     let (_root, sessions, cache_root) = codex_scan_dirs();
     let day_dir = partition_dir(
         &sessions,
@@ -174,18 +197,27 @@ fn scan_split(lines: &[String], split: usize) -> (CostSummary, CostSummary, bool
     );
     std::fs::create_dir_all(&day_dir).unwrap();
     let path = day_dir.join("split.jsonl");
-    std::fs::write(&path, lines[..split].concat()).unwrap();
-    let prefix = app_scanner(7, &cache_root, &sessions)
-        .scan_codex_detailed(None)
-        .0;
-    let mut file = std::fs::OpenOptions::new()
-        .append(true)
-        .open(&path)
-        .unwrap();
-    file.write_all(lines[split..].concat().as_bytes()).unwrap();
-    drop(file);
-    let (resumed, stats) = app_scanner(7, &cache_root, &sessions).scan_codex_detailed(None);
-    (prefix, resumed, stats.files_resumed == 1)
+    std::fs::write(&path, lines[..cuts[0]].concat()).unwrap();
+    let mut scans = vec![
+        app_scanner(7, &cache_root, &sessions)
+            .scan_codex_detailed(None)
+            .0,
+    ];
+    let mut resumed = true;
+    let ends = cuts[1..].iter().copied().chain([lines.len()]);
+    for (start, end) in cuts.iter().copied().zip(ends) {
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap();
+        file.write_all(lines[start..end].concat().as_bytes())
+            .unwrap();
+        drop(file);
+        let (summary, stats) = app_scanner(7, &cache_root, &sessions).scan_codex_detailed(None);
+        resumed &= stats.files_resumed == 1;
+        scans.push(summary);
+    }
+    (scans, resumed)
 }
 
 /// Splitting the rollout after any token row and resuming from the cached
@@ -435,6 +467,23 @@ fn rule_scenarios() -> Vec<Scenario> {
                 reset_session(legacy_first, typed_delay),
                 1232,
                 RESET,
+            ));
+        }
+    }
+    for legacy_first in [false, true] {
+        for typed_delay in [0, 1] {
+            let known_limit = legacy_first && typed_delay == 1;
+            rows.push(scenario(
+                format!(
+                    "reset, then a climb over the old watermark, legacy_first={legacy_first} typed_delay={typed_delay}"
+                ),
+                reset_requests(4, legacy_first, typed_delay),
+                if known_limit { 2464 } else { 2332 },
+                if known_limit {
+                    Some("known limit: a legacy row first with no shared key")
+                } else {
+                    RESET
+                },
             ));
         }
     }
@@ -796,16 +845,60 @@ fn rule_scenarios() -> Vec<Scenario> {
     ));
     rows.push(scenario(
         "two typed records, then one cumulative legacy row",
-        with_header([
-            counter(&a, [1000, 200, 100, 40], [1000, 200, 100, 40]),
-            record("first", &t(60), u, u),
-            record("second", &b, u, [200, 40, 20, 8]),
-            counter(&t(180), u, [1200, 240, 120, 48]),
-        ]),
+        two_typed_one_legacy(),
         1320,
         None,
     ));
+    // A forked-from header on an independent subagent parses in Standard
+    // mode (`uses_parent_baseline` is false), with the request ledger on.
+    let mut forked = header();
+    forked[0]["payload"] = json!({
+        "id": "synthetic-thread",
+        "forked_from_id": "parent-thread",
+        "history_mode": "paginated",
+        "multi_agent_version": "v2",
+        "thread_source": "subagent",
+    });
+    for (index, (timestamp, usage, total)) in monotonic.iter().enumerate() {
+        forked.extend([
+            record(&format!("response-{index}"), timestamp, *usage, *total),
+            counter(timestamp, *usage, *total),
+        ]);
+    }
+    rows.push(scenario(
+        "forked-from header, Standard mode",
+        forked,
+        242,
+        None,
+    ));
     rows
+}
+
+/// A legacy row, two typed records, then a cumulative legacy row covering both.
+fn two_typed_one_legacy() -> Vec<Value> {
+    let base = recent_codex_fixture_time();
+    let t = |seconds: i64| stamp(base + Duration::seconds(seconds));
+    let u = [100, 20, 10, 4];
+    with_header([
+        counter(&t(0), [1000, 200, 100, 40], [1000, 200, 100, 40]),
+        record("first", &t(60), u, u),
+        record("second", &t(120), u, [200, 40, 20, 8]),
+        counter(&t(180), u, [1200, 240, 120, 48]),
+    ])
+}
+
+/// The cache cuts after each typed record, so the pending typed records
+/// cross two saves before the legacy row covers them.
+#[test]
+fn a_cumulative_legacy_row_covers_typed_records_across_two_cuts() {
+    let lines = fixture_lines(&two_typed_one_legacy());
+    let one_shot = scan_once(&lines);
+    assert_eq!(token_sum(&one_shot), 1320);
+    let (scans, resumed) = scan_cuts(&lines, &[4, 5]);
+    assert!(resumed);
+    let totals: Vec<u64> = scans.iter().map(token_sum).collect();
+    println!("TWO-CUTS|scans={totals:?}");
+    assert_same_totals(scans.last().unwrap(), &one_shot, "two cuts");
 }
 
 /// Tokens per bucket day of a parser pass over `lines` limited to the days
