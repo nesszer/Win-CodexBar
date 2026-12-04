@@ -346,6 +346,28 @@ fn cli_v2_report_parses_plan_credits() {
 }
 
 #[test]
+fn cli_v2_report_reads_the_iso_reset_date() {
+    let usage = parse(CLI_V2_USAGE);
+
+    assert_eq!(
+        usage.primary.resets_at,
+        Utc.with_ymd_and_hms(2026, 12, 1, 0, 0, 0).single()
+    );
+}
+
+#[test]
+fn reset_date_with_extra_digits_gives_no_reset_date() {
+    for (valid, malformed) in [
+        ("resets on 2026-12-01", "resets on 2026-12-011"),
+        ("resets on 2026-12-01", "resets on 12/011"),
+    ] {
+        let report = CLI_V2_USAGE.replacen(valid, malformed, 1);
+        assert_ne!(report, CLI_V2_USAGE);
+        assert_eq!(parse(&report).primary.resets_at, None, "{malformed}");
+    }
+}
+
+#[test]
 fn estimated_usage_header_keeps_a_mixed_case_plan_whole() {
     for (header, plan) in [
         ("Estimated Usage | resets on 12/01 | KIRO Pro+", "KIRO Pro+"),
