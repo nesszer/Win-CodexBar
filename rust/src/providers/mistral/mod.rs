@@ -274,10 +274,12 @@ impl MistralProvider {
     }
 
     /// Try each browser session in order (upstream #5002). Browsers without an
-    /// `ory_session_*` cookie hold no login and are skipped. Only a rejected
-    /// session (`AuthRequired`: 401/403 or a login redirect) moves on to the
-    /// next browser; any other failure stops the search. When every session is
-    /// rejected, the rejection is reported.
+    /// `ory_session_*` cookie hold no login and are skipped, and so is a
+    /// header whose `ory_session_*` cookies were all rejected already: one
+    /// browser yields a header per cookie domain, often carrying the same
+    /// session. Only a rejected session (`AuthRequired`: 401/403 or a login
+    /// redirect) moves on; any other failure stops the search. When every
+    /// session is rejected, the rejection is reported.
     async fn fetch_browser_sessions<S, F, Fut>(
         mut sessions: BrowserCookieSessions<S>,
         mut fetch: F,
@@ -287,23 +289,29 @@ impl MistralProvider {
         F: FnMut(String) -> Fut,
         Fut: Future<Output = Result<ProviderFetchResult, ProviderError>>,
     {
-        let mut rejected = false;
+        let mut rejected: Vec<String> = Vec::new();
         for header in sessions.by_ref() {
-            let has_session = header
+            let session_cookies: Vec<String> = header
                 .split(';')
-                .any(|part| part.trim_start().starts_with("ory_session_"));
-            if !has_session {
+                .map(str::trim)
+                .filter(|part| part.starts_with("ory_session_"))
+                .map(str::to_owned)
+                .collect();
+            if session_cookies
+                .iter()
+                .all(|cookie| rejected.contains(cookie))
+            {
                 continue;
             }
             match fetch(header).await {
-                Err(ProviderError::AuthRequired) => rejected = true,
+                Err(ProviderError::AuthRequired) => rejected.extend(session_cookies),
                 result => return result,
             }
         }
-        Err(if rejected {
-            ProviderError::AuthRequired
-        } else {
+        Err(if rejected.is_empty() {
             sessions.exhaustion_error()
+        } else {
+            ProviderError::AuthRequired
         })
     }
 
