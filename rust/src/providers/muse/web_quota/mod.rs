@@ -342,6 +342,8 @@ where
 struct MeResponse {
     #[serde(default, deserialize_with = "lenient")]
     email: Option<String>,
+    #[serde(default, rename = "userId")]
+    user_id: Value,
 }
 
 #[derive(Deserialize)]
@@ -352,30 +354,36 @@ struct TeamsResponse {
 
 #[derive(Deserialize, Default)]
 struct TeamEntry {
-    #[serde(default, deserialize_with = "lenient")]
-    team_id: Option<TeamId>,
+    #[serde(default)]
+    team_id: Value,
     #[serde(default, deserialize_with = "lenient")]
     team_name: Option<String>,
 }
 
 #[derive(Deserialize)]
-#[serde(untagged)]
-enum TeamId {
-    Text(String),
-    Number(u64),
+struct MembersResponse {
+    #[serde(default, deserialize_with = "lenient")]
+    members: Option<Vec<Value>>,
+}
+
+/// A digits-only id from a string or a non-negative safe integer, as upstream's
+/// `numericID` reads team and user ids.
+fn numeric_id(value: &Value) -> Option<String> {
+    let id = match value {
+        Value::String(text) => text.trim().to_string(),
+        Value::Number(number) => number
+            .as_u64()
+            .filter(|n| *n <= MAX_SAFE_INTEGER)?
+            .to_string(),
+        _ => return None,
+    };
+    (!id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit())).then_some(id)
 }
 
 impl TeamEntry {
     /// Entries without a digits-only id are ignored, as upstream does.
     fn into_team(self) -> Option<BrowserTeam> {
-        let id = match self.team_id? {
-            TeamId::Text(text) => text,
-            TeamId::Number(number) if number <= MAX_SAFE_INTEGER => number.to_string(),
-            TeamId::Number(_) => return None,
-        };
-        if id.is_empty() || !id.bytes().all(|byte| byte.is_ascii_digit()) {
-            return None;
-        }
+        let id = numeric_id(&self.team_id)?;
         let name = self
             .team_name
             .map(|name| name.trim().to_string())
@@ -422,7 +430,43 @@ async fn read_team_quota(
     team_id: &str,
     now: DateTime<Utc>,
 ) -> Option<WebReading> {
+    // The browser session must belong to the same Meta account as the CLI login.
+    let login_email = identity.email.as_deref()?.to_lowercase();
+    if login_email.is_empty() {
+        return None;
+    }
+    let account = Account {
+        email: &login_email,
+        plan: identity.plan.as_deref(),
+    };
+    match walk_sessions(api, sessions, account, team_id, now).await {
+        Ok(reading) => reading,
+        Err(Abort) => {
+            tracing::debug!("Muse browser team quota read stopped");
+            None
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Account<'a> {
+    /// Lowercased, never empty.
+    email: &'a str,
+    plan: Option<&'a str>,
+}
+
+/// dev.meta.ai can report a blank email; the session user's team membership
+/// then supplies it. Checking membership costs a request, so such sessions wait
+/// until no session matches the login by email (upstream #4228).
+async fn walk_sessions(
+    api: &dyn DevMetaApi,
+    sessions: &[String],
+    account: Account<'_>,
+    team_id: &str,
+    now: DateTime<Utc>,
+) -> Result<Option<WebReading>, Abort> {
     let mut budget = Budget(REQUEST_BUDGET);
+    let mut unverified: Vec<(&str, String)> = Vec::new();
     for cookie in sessions {
         if budget.0 == 0 {
             break;
@@ -433,16 +477,45 @@ async fn read_team_quota(
             budget: &mut budget,
             rejected: false,
         };
-        match read_session(&mut client, identity, team_id, now).await {
-            Ok(SessionOutcome::Next) => {}
-            Ok(SessionOutcome::Done(reading)) => return reading.map(|reading| *reading),
-            Err(Abort) => {
-                tracing::debug!("Muse browser team quota read stopped");
-                return None;
+        let Some(me) = client.get::<MeResponse>("/api/auth/me").await? else {
+            continue;
+        };
+        let web_email = me
+            .email
+            .map(|email| email.trim().to_lowercase())
+            .unwrap_or_default();
+        if web_email.is_empty() {
+            if let Some(user_id) = numeric_id(&me.user_id) {
+                unverified.push((cookie, user_id));
             }
+            continue;
+        }
+        if web_email != account.email {
+            continue;
+        }
+        if let SessionOutcome::Done(reading) =
+            read_session(&mut client, account, None, team_id, now).await?
+        {
+            return Ok(reading.map(|reading| *reading));
         }
     }
-    None
+    for (cookie, user_id) in unverified {
+        if budget.0 == 0 {
+            break;
+        }
+        let mut client = SessionClient {
+            api,
+            cookie,
+            budget: &mut budget,
+            rejected: false,
+        };
+        if let SessionOutcome::Done(reading) =
+            read_session(&mut client, account, Some(&user_id), team_id, now).await?
+        {
+            return Ok(reading.map(|reading| *reading));
+        }
+    }
+    Ok(None)
 }
 
 enum SessionOutcome {
@@ -451,28 +524,26 @@ enum SessionOutcome {
     Done(Option<Box<WebReading>>),
 }
 
+/// Read a session already matched by email, or, with `user_id`, one that is
+/// accepted only if a visible team lists that user with the login's email.
 async fn read_session(
     client: &mut SessionClient<'_>,
-    identity: &LoginIdentity,
+    account: Account<'_>,
+    user_id: Option<&str>,
     team_id: &str,
     now: DateTime<Utc>,
 ) -> Result<SessionOutcome, Abort> {
-    // The browser session must belong to the same Meta account as the CLI login.
-    let me: Option<MeResponse> = client.get("/api/auth/me").await?;
-    let web_email = me
-        .and_then(|me| me.email)
-        .map(|email| email.trim().to_lowercase());
-    let login_email = identity.email.as_deref().map(str::to_lowercase);
-    if login_email.is_none() || web_email != login_email {
-        return Ok(SessionOutcome::Next);
-    }
-
     let listed: Option<TeamsResponse> = client.get("/api/portal/teams").await?;
     if client.rejected {
         return Ok(SessionOutcome::Next);
     }
     let Some(entries) = listed.and_then(|listed| listed.teams) else {
-        return Ok(SessionOutcome::Done(None));
+        // A session not yet bound to the login must not end the search.
+        return Ok(if user_id.is_some() {
+            SessionOutcome::Next
+        } else {
+            SessionOutcome::Done(None)
+        });
     };
     let teams: Vec<BrowserTeam> = entries
         .into_iter()
@@ -482,6 +553,32 @@ async fn read_session(
                 .into_team()
         })
         .collect();
+    let selected = teams.iter().find(|team| team.id == team_id).cloned();
+
+    if let Some(user_id) = user_id {
+        let Some(probe) = selected.as_ref().or(teams.first()) else {
+            return Ok(SessionOutcome::Next);
+        };
+        let membership: Option<MembersResponse> = client
+            .get(&format!("/api/portal/teams/{}/members", probe.id))
+            .await?;
+        let own_email = membership
+            .and_then(|membership| membership.members)
+            .and_then(|members| {
+                members.into_iter().find(|member| {
+                    member.get("user_id").and_then(numeric_id).as_deref() == Some(user_id)
+                })
+            })
+            .and_then(|member| {
+                member
+                    .get("email")?
+                    .as_str()
+                    .map(|email| email.trim().to_lowercase())
+            });
+        if own_email.as_deref() != Some(account.email) {
+            return Ok(SessionOutcome::Next);
+        }
+    }
 
     let done = |teams: Vec<BrowserTeam>, note: Option<TeamNote>, quota: Option<TeamQuota>| {
         Ok(SessionOutcome::Done(Some(Box::new(WebReading {
@@ -493,7 +590,7 @@ async fn read_session(
     if team_id.is_empty() {
         return done(teams, Some(TeamNote::ChooseTeam), None);
     }
-    let Some(team) = teams.iter().find(|team| team.id == team_id).cloned() else {
+    let Some(team) = selected else {
         return done(teams, Some(TeamNote::TeamNotVisible), None);
     };
 
@@ -512,7 +609,7 @@ async fn read_session(
     };
     // The team's quota must be for the same plan the CLI login reports.
     let tier = record.tier.as_str().map(str::trim);
-    if identity.plan.is_none() || tier != identity.plan.as_deref() {
+    if account.plan.is_none() || tier != account.plan {
         return done(teams, Some(TeamNote::PlanDiffers), None);
     }
     let quota = parse_team_quota(&record, now).map(|(primary, secondary)| TeamQuota {
