@@ -68,7 +68,8 @@ fn counter(timestamp: &str, usage: [i64; 4], total: [i64; 4]) -> Value {
 
 /// Upstream's resumed-session fixture: the legacy counter resets after the
 /// first request while typed records keep their identities. `typed_delay`
-/// stamps each typed record that many seconds after its legacy twin.
+/// stamps each typed record that many seconds after its legacy twin; a
+/// negative delay stamps it before.
 fn reset_session(legacy_first: bool, typed_delay: i64) -> Vec<Value> {
     reset_requests(3, legacy_first, typed_delay)
 }
@@ -487,6 +488,20 @@ fn rule_scenarios() -> Vec<Scenario> {
             ));
         }
     }
+    // The shape Codex writes: the typed record comes first in the file and is
+    // stamped about a second before its legacy twin.
+    rows.push(scenario(
+        "real shape: reset, typed row first and a second earlier",
+        reset_session(false, -1),
+        1232,
+        RESET,
+    ));
+    rows.push(scenario(
+        "real shape: reset, then a climb over the old watermark (true 2332)",
+        reset_requests(4, false, -1),
+        1364,
+        RESET,
+    ));
     rows.push(scenario(
         "legacy-only request between typed requests",
         with_header([
