@@ -293,6 +293,167 @@ mod tests {
         );
     }
 
+    fn write_usage(
+        session: &Path,
+        turns: &[(DateTime<Local>, u64, &str)],
+        modified: DateTime<Local>,
+    ) {
+        let records: Vec<Value> = turns
+            .iter()
+            .enumerate()
+            .map(|(index, (ended_at, tokens, model))| {
+                serde_json::json!({
+                    "turnNumber": index + 1,
+                    "endedAt": ended_at
+                        .with_timezone(&chrono::Utc)
+                        .format("%Y-%m-%dT%H:%M:%S%.3f176+00:00")
+                        .to_string(),
+                    "totalTokens": tokens,
+                    "costUsdTicks": 10_000_000_000u64,
+                    "primaryModelId": model,
+                    "modelUsage": { *model: { "totalTokens": tokens, "costUsdTicks": 10_000_000_000u64 } },
+                })
+            })
+            .collect();
+        let path = session.join("usage.json");
+        fs::write(
+            &path,
+            serde_json::json!({ "sessionId": "session-a", "turns": records }).to_string(),
+        )
+        .unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(modified.into())
+            .unwrap();
+    }
+
+    fn session_a(root: &Path) -> PathBuf {
+        let session = root.join("project").join("session-a");
+        fs::create_dir_all(&session).unwrap();
+        session
+    }
+
+    #[test]
+    fn usage_file_turns_count_tokens_the_signals_file_has_compacted_away() {
+        let root = tempfile::tempdir().unwrap();
+        let session = session_a(root.path());
+        let now = fixture_now();
+        write_signals(
+            &session.join("signals.json"),
+            100,
+            "grok-fixture-primary",
+            now,
+        );
+        write_usage(
+            &session,
+            &[
+                (now, 4000, "grok-fixture-primary"),
+                (now, 1000, "grok-fixture-secondary"),
+            ],
+            now,
+        );
+
+        let summary = summarize_root(root.path(), 7, now);
+        assert_eq!(summary.session_count, 1);
+        assert_eq!(summary.total_tokens, 5000);
+        assert_eq!(
+            summary
+                .daily
+                .iter()
+                .map(|d| d.session_count)
+                .collect::<Vec<_>>(),
+            vec![1]
+        );
+        assert_eq!(
+            summary.daily[0].models,
+            vec!["grok-fixture-primary", "grok-fixture-secondary"]
+        );
+    }
+
+    #[test]
+    fn usage_file_turns_land_on_the_day_they_ended_and_respect_the_window() {
+        let root = tempfile::tempdir().unwrap();
+        let session = session_a(root.path());
+        let day = fixture_now().date_naive();
+        let now = local_at(day, 0, 12);
+        write_usage(
+            &session,
+            &[
+                (local_at(day, -7, 12), 9000, "grok-fixture-secondary"),
+                (local_at(day, -1, 12), 300, "grok-fixture-primary"),
+                (now, 200, "grok-fixture-primary"),
+            ],
+            now,
+        );
+
+        let summary = summarize_root(root.path(), 7, now);
+        assert_eq!(summary.total_tokens, 500);
+        assert_eq!(
+            summary
+                .daily
+                .iter()
+                .map(|d| d.total_tokens)
+                .collect::<Vec<_>>(),
+            vec![300, 200]
+        );
+        assert_eq!(
+            summary
+                .daily
+                .iter()
+                .map(|d| d.session_count)
+                .collect::<Vec<_>>(),
+            vec![1, 1]
+        );
+        assert_eq!(summary.session_count, 1);
+        assert!(
+            summary
+                .daily
+                .iter()
+                .all(|d| !d.models.iter().any(|m| m == "grok-fixture-secondary"))
+        );
+    }
+
+    #[test]
+    fn completed_turns_outside_the_window_do_not_count_a_fresh_signals_snapshot_again() {
+        let root = tempfile::tempdir().unwrap();
+        let session = session_a(root.path());
+        let now = fixture_now();
+        write_signals(&session.join("signals.json"), 100, "grok-test", now);
+        write_usage(&session, &[(now - Days::new(7), 5000, "grok-test")], now);
+
+        let summary = summarize_root(root.path(), 7, now);
+        assert_eq!(summary.total_tokens, 0);
+        assert_eq!(summary.session_count, 0);
+        assert!(summary.daily.is_empty());
+    }
+
+    #[test]
+    fn unusable_usage_file_falls_back_to_the_signals_file() {
+        for contents in [
+            "not json",
+            r#"{"session":{}}"#,
+            r#"{"turns":[]}"#,
+            r#"{"turns":[{"totalTokens":5}]}"#,
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let session = session_a(root.path());
+            let now = fixture_now();
+            write_signals(
+                &session.join("signals.json"),
+                100,
+                "grok-fixture-primary",
+                now,
+            );
+            fs::write(session.join("usage.json"), contents).unwrap();
+
+            let summary = summarize_root(root.path(), 7, now);
+            assert_eq!(summary.session_count, 1, "{contents}");
+            assert_eq!(summary.total_tokens, 100, "{contents}");
+        }
+    }
+
     #[test]
     fn calendar_day_window_covers_the_requested_local_dates() {
         let now = local_at(Local::now().date_naive(), 0, 11);
