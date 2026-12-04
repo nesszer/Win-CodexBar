@@ -37,10 +37,16 @@ use std::collections::{BTreeMap, BTreeSet};
 /// 3. Any other typed record adds its own usage: one whose legacy twin a
 ///    counter reset zeroes, or one no legacy row covers.
 /// 4. A legacy row keyed to an already-seen response id is a replay and
-///    counts nothing.
+///    counts nothing. The one exception to rule 2: a typed record replaying
+///    a seen response id retracts the legacy row already counted for that id
+///    (`replayed_identities_also_suppress_legacy_mirrors_with_changed_counters`).
 ///
 /// Known limit: a legacy row followed by its typed twin with no shared key
 /// counts both, since nothing says they are one request.
+///
+/// Known limit: the pending slot keeps every counted typed record since the
+/// previous legacy row, so it grows in a rollout with typed records and no
+/// legacy rows.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CodexRequestLedgerState {
     /// Thread identity from the first `session_meta` row.
