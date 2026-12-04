@@ -9,6 +9,9 @@
 
 ## [Windows] Unreleased
 
+- AWS Bedrock: daily cost history keeps days where Cost Explorer measured zero Bedrock spend instead of dropping them. Cost Explorer results (billed per request by AWS) are reused for up to six hours on automatic background refreshes; the Refresh button, the CLI and `serve` always fetch the monthly total fresh. A reused result shows the time it was measured. (upstream #4948, #4874, #1131)
+- OpenCode Go: in Auto, a refresh waits at most 5 seconds for the local history scan. When the server returns quota in that time it is shown right away (source `cli`, `api` or `web` instead of `local+…`), and the scan finishes in the background for the next refresh. Without server quota, Auto still waits for the local estimate. (upstream #5062, #1132)
+- Kiro: a multi-word plan in the CLI's "Estimated Usage" header keeps every word, so "KIRO PRO MAX" no longer shows as "KIRO PRO". (#1130)
 - Muse (muse.ai): after a muse.ai deploy, a saved subscription action answered with HTTP 400, 404 or 409 is looked up again once instead of failing the refresh with "muse.ai returned HTTP 409." The action request is sent as `text/plain;charset=UTF-8`, as upstream does. Checked with test fixtures, not against the live service. (upstream #5030, #1126)
 - Mistral: when an expired session redirects the billing request to Mistral's sign-in page, CodexBar now reports an expired session (the same error as a 401 or 403) instead of "Mistral API returned 302 Found". (upstream #5002, #1127)
 - Kiro: plan names keep the plus sign, so a Pro+ plan shows as "KIRO PRO+" instead of "KIRO PRO". When the Kiro CLI has a token but no stored profile, usage limits are read from the API (US East) instead of always falling back to the slower CLI probe; the card may then be labelled "Kiro". (upstream #4928, #4915, #1128)
