@@ -234,6 +234,55 @@ mod tests {
         }
     }
 
+    fn fixture_now() -> DateTime<Local> {
+        Local.timestamp_opt(1_787_079_600, 0).unwrap()
+    }
+
+    fn write_signals(path: &Path, tokens: u64, model: &str, modified: DateTime<Local>) {
+        fs::write(
+            path,
+            format!(
+                r#"{{"contextTokensUsed":{tokens},"totalTokensBeforeCompaction":0,"primaryModelId":"{model}","modelsUsed":["{model}"]}}"#
+            ),
+        )
+        .unwrap();
+        fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(modified.into())
+            .unwrap();
+    }
+
+    #[test]
+    fn only_session_root_signals_contribute_to_local_usage() {
+        let root = tempfile::tempdir().unwrap();
+        let session = root.path().join("project").join("session");
+        let nested = session.join("artifacts").join("nested-session");
+        fs::create_dir_all(&nested).unwrap();
+        let now = fixture_now();
+        write_signals(&session.join("signals.json"), 100, "example-model", now);
+        write_signals(&nested.join("signals.json"), 900, "artifact-model", now);
+        fs::write(
+            root.path().join("project").join("unrelated.txt"),
+            "unrelated",
+        )
+        .unwrap();
+
+        let summary = summarize_root(root.path(), 30, now);
+        assert_eq!(summary.session_count, 1);
+        assert_eq!(summary.total_tokens, 100);
+        assert_eq!(
+            summary.daily,
+            vec![DailyBucket {
+                day: now.format("%Y-%m-%d").to_string(),
+                total_tokens: 100,
+                session_count: 1,
+                models: vec!["example-model".to_string()],
+            }]
+        );
+    }
+
     #[test]
     fn calendar_day_window_covers_the_requested_local_dates() {
         let now = local_at(Local::now().date_naive(), 0, 11);
