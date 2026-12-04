@@ -139,7 +139,7 @@ mod tests {
     }
 
     #[test]
-    fn daily_costs_keep_only_positive_bedrock_days() {
+    fn daily_costs_keep_measured_bedrock_days_including_zero() {
         let page = json!({ "ResultsByTime": [
             day("2026-03-01", &[("Amazon Bedrock", "7.00"), ("Amazon S3", "99.00")]),
             day("2026-03-02", &[("Amazon Bedrock", "0.00")]),
@@ -154,10 +154,27 @@ mod tests {
                     amount: 7.0
                 },
                 CostDailyPoint {
+                    day: "2026-03-02".into(),
+                    amount: 0.0
+                },
+                CostDailyPoint {
                     day: "2026-03-04".into(),
                     amount: 2.0
                 },
             ]
+        );
+    }
+
+    #[test]
+    fn daily_costs_keep_a_measured_zero_day() {
+        let page =
+            json!({ "ResultsByTime": [day("2026-10-29", &[("Amazon Bedrock", "0.00000000")])]});
+        assert_eq!(
+            parse_daily_costs(&[page]),
+            vec![CostDailyPoint {
+                day: "2026-10-29".into(),
+                amount: 0.0
+            }]
         );
     }
 
