@@ -12,6 +12,7 @@ use crate::core::{
     ProviderId, RateWindow, SourceMode, UsageSnapshot, hex, hmac_sha256, sha256_hex,
 };
 
+mod cost_cache;
 mod daily;
 
 use daily::{all_available_range, current_month_range, parse_daily_costs};
