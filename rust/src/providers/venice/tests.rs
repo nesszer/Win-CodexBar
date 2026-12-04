@@ -31,6 +31,76 @@ fn venice_snapshot_uses_diem_allocation() {
     assert_eq!(snapshot.primary.used_percent, 75.0);
 }
 
+fn balance_snapshot(body: &str) -> UsageSnapshot {
+    snapshot_from_balance(&serde_json::from_str(body).unwrap())
+}
+
+#[test]
+fn blocked_api_calls_keep_the_known_balance_as_a_detail() {
+    let cases = [
+        (
+            r#"{"canConsume":false,"consumptionCurrency":"USD","balances":{"diem":null,"usd":100.0},"diemEpochAllocation":null}"#,
+            "$100.00",
+        ),
+        (
+            r#"{"canConsume":false,"consumptionCurrency":"USD","balances":{"diem":null,"usd":0.09549}}"#,
+            "$0.10",
+        ),
+        (
+            r#"{"canConsume":false,"consumptionCurrency":"USD","balances":{"usd":0.09549,"diem":3},"diemEpochAllocation":100}"#,
+            "$0.10",
+        ),
+        (
+            r#"{"canConsume":false,"consumptionCurrency":"USD","balances":{"usd":-0.25,"diem":3},"diemEpochAllocation":100}"#,
+            "-$0.25",
+        ),
+        (
+            r#"{"canConsume":false,"consumptionCurrency":"DIEM","balances":{"usd":0.5,"diem":0},"diemEpochAllocation":100}"#,
+            "DIEM 0.00",
+        ),
+        (
+            r#"{"canConsume":false,"consumptionCurrency":"DIEM","balances":{"usd":0.5,"diem":-2},"diemEpochAllocation":100}"#,
+            "DIEM -2.00",
+        ),
+        (
+            r#"{"canConsume":false,"consumptionCurrency":"DIEM","balances":{"usd":0.5,"diem":null},"diemEpochAllocation":100}"#,
+            "$0.50",
+        ),
+        (
+            r#"{"canConsume":false,"consumptionCurrency":"USD","balances":{"usd":null,"diem":3},"diemEpochAllocation":100}"#,
+            "DIEM 3.00",
+        ),
+        (
+            r#"{"canConsume":false,"consumptionCurrency":"USD","balances":{"usd":null,"diem":null},"diemEpochAllocation":100}"#,
+            "Balance unavailable for API calls",
+        ),
+    ];
+    for (body, expected) in cases {
+        let primary = balance_snapshot(body).primary;
+        assert_eq!(primary.used_percent, 100.0, "{body}");
+        assert_eq!(
+            primary.reset_description.as_deref(),
+            Some(expected),
+            "{body}"
+        );
+        assert!(primary.description_is_detail, "{body}");
+    }
+}
+
+#[test]
+fn consumable_balance_text_is_a_detail_not_reset_wording() {
+    let primary = balance_snapshot(
+        r#"{"canConsume":true,"consumptionCurrency":"USD","balances":{"diem":null,"usd":25.75},"diemEpochAllocation":null}"#,
+    )
+    .primary;
+    assert_eq!(primary.used_percent, 0.0);
+    assert_eq!(
+        primary.reset_description.as_deref(),
+        Some("$25.75 USD remaining")
+    );
+    assert!(primary.description_is_detail);
+}
+
 fn legacy(value: &str) -> Option<VeniceSessionCredential> {
     Some(VeniceSessionCredential::Legacy(value.to_string()))
 }
