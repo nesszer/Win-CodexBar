@@ -674,7 +674,7 @@ impl OpenCodeGoProvider {
             && let Ok(api_result) = usage_api::fetch(&self.client, ctx, &api_key, "local+api").await
         {
             let balance = Self::optional_session_balance(ctx, session, transport).await;
-            return RemoteOverlay::Quota(Self::with_session_balance(api_result, balance));
+            return RemoteOverlay::Quota(Box::new(Self::with_session_balance(api_result, balance)));
         }
         if !overlay_session {
             return RemoteOverlay::Estimate(
@@ -686,7 +686,9 @@ impl OpenCodeGoProvider {
             RemoteOverlay::Estimate(None) => self
                 .cli_login_quota(ctx)
                 .await
-                .map_or(RemoteOverlay::Estimate(None), RemoteOverlay::Quota),
+                .map_or(RemoteOverlay::Estimate(None), |quota| {
+                    RemoteOverlay::Quota(Box::new(quota))
+                }),
             overlay => overlay,
         }
     }
@@ -762,7 +764,7 @@ const LOCAL_HISTORY_SCAN_BUDGET: Duration = Duration::from_secs(5);
 /// What the remote sources add to the local estimate.
 enum RemoteOverlay {
     /// Server quota; it replaces the local estimate.
-    Quota(ProviderFetchResult),
+    Quota(Box<ProviderFetchResult>),
     /// No server quota: the estimate stands, with this optional Zen balance.
     Estimate(Option<f64>),
 }
@@ -770,7 +772,7 @@ enum RemoteOverlay {
 impl RemoteOverlay {
     fn over(self, local: ProviderFetchResult) -> ProviderFetchResult {
         match self {
-            Self::Quota(quota) => quota,
+            Self::Quota(quota) => *quota,
             Self::Estimate(balance) => OpenCodeGoProvider::with_session_balance(local, balance),
         }
     }
@@ -801,7 +803,7 @@ async fn join_local_estimate(
             if let Some(source) = quota.source_label.strip_prefix("local+") {
                 quota.source_label = source.to_string();
             }
-            Ok(quota)
+            Ok(*quota)
         }
         (Some(local), remote) => Ok(remote.over(local.to_fetch_result())),
         (None, remote) => Ok(remote.over(local_scan_result(scan.await)?.to_fetch_result())),

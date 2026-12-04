@@ -79,7 +79,7 @@ impl OpenCodeGoProvider {
         match Self::fetch_with_transport(ctx, &cookie_header, Arc::clone(&transport)).await {
             Ok(mut web) => {
                 web.source_label = LOCAL_WEB_SOURCE_LABEL.to_string();
-                RemoteOverlay::Quota(web)
+                RemoteOverlay::Quota(Box::new(web))
             }
             Err(ProviderError::AuthRequired | ProviderError::NoCookies) => {
                 RemoteOverlay::Estimate(None)

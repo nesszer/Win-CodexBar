@@ -406,8 +406,8 @@ fn gated_local_scan() -> (
     let (release, gate) = tokio::sync::oneshot::channel::<()>();
     let (done, finished) = tokio::sync::oneshot::channel::<()>();
     let scan = tokio::spawn(async move {
-        let _ = gate.await;
-        let _ = done.send(());
+        gate.await.ok();
+        done.send(()).ok();
         Ok(local_history_snapshot())
     });
     (release, finished, scan)
@@ -427,7 +427,7 @@ async fn late_local_history_does_not_hold_back_remote_quota() {
     let result = tokio::time::timeout(
         JOIN_LIMIT,
         join_local_estimate(scan, Duration::ZERO, async {
-            RemoteOverlay::Quota(cli_quota())
+            RemoteOverlay::Quota(Box::new(cli_quota()))
         }),
     )
     .await
@@ -471,7 +471,7 @@ async fn local_history_within_the_budget_keeps_the_combined_source() {
     let scan = tokio::spawn(async { Ok(local_history_snapshot()) });
 
     let result = join_local_estimate(scan, LOCAL_HISTORY_SCAN_BUDGET, async {
-        RemoteOverlay::Quota(cli_quota())
+        RemoteOverlay::Quota(Box::new(cli_quota()))
     })
     .await
     .unwrap();
