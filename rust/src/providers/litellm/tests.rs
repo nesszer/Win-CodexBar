@@ -4,8 +4,8 @@ use serde_json::{Value, json};
 use crate::core::RateWindow;
 
 use super::info::{
-    KeyBinding, KeyInfoResponse, TeamInfoResponse, UserInfoResponse, bind_key, result_from_team,
-    result_from_user,
+    KeyBinding, KeyInfoResponse, TeamInfoResponse, UserInfoResponse, bind_key, read_user,
+    result_from_team,
 };
 use super::*;
 
@@ -15,11 +15,12 @@ fn binding(info: Value) -> KeyBinding {
 
 fn user_result(key: &KeyBinding, body: Value) -> Result<ProviderFetchResult, ProviderError> {
     let user_id = key.user_id.clone().unwrap();
-    result_from_user(
+    read_user(
         key,
         &user_id,
         serde_json::from_value::<UserInfoResponse>(body).unwrap(),
     )
+    .map(|usage| usage.into_result(key))
 }
 
 fn team_result(key: &KeyBinding, body: Value) -> Result<ProviderFetchResult, ProviderError> {

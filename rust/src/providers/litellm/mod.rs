@@ -19,7 +19,7 @@ use endpoint::management_url;
 pub(crate) use endpoint::validated_base_url;
 use info::{
     KeyInfoResponse, MISSING_KEY_IDS, TeamInfoResponse, UserInfoResponse, bind_key, parse_error,
-    result_from_team, result_from_user,
+    read_user, result_from_team,
 };
 
 const CREDENTIAL_TARGET: &str = "codexbar-litellm";
@@ -110,7 +110,17 @@ where
     if let Some(user_id) = binding.user_id.as_deref() {
         let url = url_for("user/info", Some(("user_id", user_id)))?;
         let response: UserInfoResponse = get_json(client, url, key).await?;
-        let result = result_from_user(&binding, user_id, response)?;
+        let mut usage = read_user(&binding, user_id, response)?;
+        if let Some(team_id) = usage.member_team_to_read() {
+            // Upstream #4843: best effort, so any failure keeps the budgets
+            // already read.
+            let team_info = match url_for("team/info", Some(("team_id", team_id))) {
+                Ok(url) => get_json(client, url, key).await.ok(),
+                Err(_) => None,
+            };
+            usage.complete_member(team_info);
+        }
+        let result = usage.into_result(&binding);
         if !include_model_activity {
             return Ok(result);
         }
