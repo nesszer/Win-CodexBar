@@ -22,7 +22,9 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 
-use crate::core::{CostUsageDayRange, CostUsageFileUsage, CostUsagePricing, ProviderId};
+use crate::core::{
+    CodexRequestLedgerState, CostUsageDayRange, CostUsageFileUsage, CostUsagePricing, ProviderId,
+};
 
 /// Persistence budget for the Codex cost cache.
 ///
@@ -86,7 +88,11 @@ fn estimated_entry_bytes(entry: &CostUsageFileUsage) -> usize {
         + entry
             .codex_file_identity
             .as_ref()
-            .map_or(0, |identity| identity.len() + 32);
+            .map_or(0, |identity| identity.len() + 32)
+        + entry
+            .codex_request_ledger
+            .as_ref()
+            .map_or(0, CodexRequestLedgerState::estimated_bytes);
     for (day, models) in &entry.days {
         bytes += day.len() + 32;
         for (model, packed) in models {
@@ -348,6 +354,24 @@ mod tests {
             codex_unresolved_fork_parent: false,
             codex_request_ledger: None,
         }
+    }
+
+    #[test]
+    fn request_ledger_state_counts_toward_the_entry_estimate() {
+        let plain = entry(&["2026-08-29"], Some(10), 10);
+        let ledger: CodexRequestLedgerState = serde_json::from_value(serde_json::json!({
+            "thread_id": "synthetic-thread",
+            "response_ids": (0..200u64).map(|id| u64::MAX - id).collect::<Vec<_>>(),
+            "mirrored": (0..200u64).map(|id| u64::MAX - id).collect::<Vec<_>>(),
+            "legacy_rows": {"18446744073709551615": i64::MAX},
+        }))
+        .unwrap();
+        let ledger_bytes = serde_json::to_string(&ledger).unwrap().len();
+        let mut with_ledger = plain.clone();
+        with_ledger.codex_request_ledger = Some(ledger);
+        assert!(
+            estimated_entry_bytes(&with_ledger) - estimated_entry_bytes(&plain) >= ledger_bytes
+        );
     }
 
     type TestCache = (

@@ -5,9 +5,13 @@
 //! Typed request records carry a response identity instead, so an owned
 //! response counts once at its own timestamp. A legacy observation that
 //! mirrors a typed response is the same request: whichever arrives second is
-//! reconciled with the first, so the pair counts once. Legacy observations
-//! still advance the cumulative counters, keeping legacy-only requests and
-//! their replay protection unchanged.
+//! reconciled with the first, so the pair counts once. Codex writes a typed
+//! record before its legacy twin, so an unmatched typed response is still the
+//! twin of the next legacy row: when that row counts tokens, the legacy
+//! counters already cover the request and the typed record is retracted. Only
+//! a twin the counter reset zeroes leaves the typed record counted. Legacy
+//! observations still advance the cumulative counters, keeping legacy-only
+//! requests and their replay protection unchanged.
 
 use super::CodexTotals;
 use super::helpers::{
@@ -59,8 +63,13 @@ pub struct CodexRequestLedgerState {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum PendingTwin {
-    /// A typed response with no legacy twin yet.
-    Typed { adjacent: Vec<u64> },
+    /// A typed response with no legacy twin yet, and the source end offset of
+    /// its record once counted.
+    Typed {
+        adjacent: Vec<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        counted_at: Option<i64>,
+    },
     /// A counted legacy row with no typed twin yet.
     Legacy {
         snapshot: u64,
@@ -73,6 +82,14 @@ enum PendingTwin {
 pub(super) struct LegacyObservation {
     snapshot: u64,
     adjacent: Vec<u64>,
+    /// The counted typed record just before this row that no key matched.
+    typed_twin: Option<i64>,
+}
+
+impl LegacyObservation {
+    pub(super) fn typed_twin(&self) -> Option<i64> {
+        self.typed_twin
+    }
 }
 
 /// What a typed record contributes once ownership and replay are settled.
@@ -128,6 +145,12 @@ impl CodexRequestLedgerState {
     }
 
     /// Record the legacy counter state at the end of a pass.
+    ///
+    /// Gap: the state is kept only once the rollout has typed responses. A
+    /// counter reset before the first typed record, split from it by a cache
+    /// boundary, is lost: the append pass counts post-reset legacy growth that
+    /// a one-shot parse counts as zero, and each typed record then yields to
+    /// its counted legacy twin. No request counts twice.
     pub(super) fn save_counters(&mut self, watermark: Option<&CodexTotals>, reset: bool) {
         if self.response_ids.is_empty() {
             return;
@@ -156,14 +179,21 @@ impl CodexRequestLedgerState {
         total: Option<&CodexTotals>,
         timestamp: &str,
     ) -> LegacyObservation {
-        let observation = LegacyObservation {
+        let mut observation = LegacyObservation {
             snapshot: mirror_key(turn, usage, total, Some(timestamp)),
             adjacent: adjacent_keys(turn, usage, total, timestamp),
+            typed_twin: None,
         };
-        if let Some(PendingTwin::Typed { adjacent }) = self.pending.take()
-            && shares_key(&adjacent, &observation.adjacent)
+        if let Some(PendingTwin::Typed {
+            adjacent,
+            counted_at,
+        }) = self.pending.take()
         {
-            self.mirrored.insert(observation.snapshot);
+            if shares_key(&adjacent, &observation.adjacent) {
+                self.mirrored.insert(observation.snapshot);
+            } else {
+                observation.typed_twin = counted_at;
+            }
         }
         observation
     }
@@ -188,6 +218,27 @@ impl CodexRequestLedgerState {
             adjacent: observation.adjacent,
             offset,
         });
+    }
+
+    /// Mark the unmatched typed response as counted by the record ending at
+    /// `offset`, so its legacy twin can retract it.
+    pub(super) fn note_typed_row(&mut self, offset: i64) {
+        if let Some(PendingTwin::Typed { counted_at, .. }) = &mut self.pending {
+            *counted_at = Some(offset);
+        }
+    }
+
+    /// Conservative serialized size, for the cost cache byte budget.
+    pub(crate) fn estimated_bytes(&self) -> usize {
+        let text = |value: &Option<String>| value.as_ref().map_or(0, |value| value.len() + 32);
+        // A u64 key or i64 offset serializes to at most 20 digits.
+        128 + text(&self.thread_id)
+            + text(&self.execution_session_id)
+            + text(&self.turn_id)
+            + (self.response_ids.len() + self.mirrored.len()) * 22
+            + self.legacy_rows.len() * 44
+            + self.pending.as_ref().map_or(0, |_| 160)
+            + self.counter_watermark.as_ref().map_or(0, |_| 120)
     }
 
     /// Settle one `token_usage_record` row.
@@ -237,7 +288,10 @@ impl CodexRequestLedgerState {
             }) if shares_key(legacy, &adjacent) => Some((*snapshot, *offset)),
             _ => None,
         });
-        self.pending = twin.is_none().then_some(PendingTwin::Typed { adjacent });
+        self.pending = twin.is_none().then_some(PendingTwin::Typed {
+            adjacent,
+            counted_at: None,
+        });
         self.mirrored.extend(keys);
         let replay = !self
             .response_ids

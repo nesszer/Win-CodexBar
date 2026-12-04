@@ -902,7 +902,7 @@ impl CodexParserState {
             .unwrap_or(CostUsagePricing::CODEX_UNATTRIBUTED_MODEL)
             .to_string();
         let usage = request.usage;
-        self.record_usage(
+        let counted = self.record_usage(
             range,
             day_key,
             timestamp.parsed.map(|value| value.with_timezone(&Utc)),
@@ -914,6 +914,9 @@ impl CodexParserState {
             request.turn_id.or(current_turn),
             source_end_offset,
         );
+        if counted && let Some(ledger) = self.request_ledger.as_mut() {
+            ledger.note_typed_row(source_end_offset);
+        }
     }
 
     /// Remove the record produced by the line ending at `offset`, if this pass
@@ -932,7 +935,9 @@ impl CodexParserState {
     }
 
     /// Pair a legacy observation with a typed twin. Counters have already
-    /// advanced, so a mirrored observation only skips its row.
+    /// advanced, so a mirrored observation only skips its row. A counted row
+    /// right after an unmatched typed record is that record's twin and
+    /// replaces it, so the legacy counters alone account for the request.
     fn legacy_verdict(
         &mut self,
         event_turn: Option<&str>,
@@ -957,9 +962,15 @@ impl CodexParserState {
         });
         let observation = ledger.begin_legacy(turn.as_deref(), &usage, total.as_ref(), timestamp);
         if ledger.is_mirrored(&observation) {
-            LegacyVerdict::Mirror
-        } else {
-            LegacyVerdict::Count(Some(observation))
+            return LegacyVerdict::Mirror;
+        }
+        let counts = input != 0 || cached != 0 || output != 0;
+        match observation.typed_twin() {
+            // The typed twin was counted by an earlier pass.
+            Some(offset) if counts && !self.retract_record(offset) => LegacyVerdict::Mirror,
+            // No later typed twin will claim this row.
+            Some(_) if counts => LegacyVerdict::Count(None),
+            _ => LegacyVerdict::Count(Some(observation)),
         }
     }
 
