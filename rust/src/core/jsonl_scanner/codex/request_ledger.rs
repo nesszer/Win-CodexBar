@@ -37,7 +37,7 @@ use std::collections::{BTreeMap, BTreeSet};
 /// 3. Any other typed record adds its own usage: one whose legacy twin a
 ///    counter reset zeroes, or one no legacy row covers.
 /// 4. A legacy row keyed to an already-seen response id is a replay and
-///    counts nothing. The one exception to rule 2: a typed record replaying
+///    counts nothing. An exception to rule 2: a typed record replaying
 ///    a seen response id retracts the legacy row already counted for that id
 ///    (`replayed_identities_also_suppress_legacy_mirrors_with_changed_counters`).
 ///

@@ -721,7 +721,7 @@ fn rule_scenarios() -> Vec<Scenario> {
     let (before, after) = (stamp(midnight - Duration::seconds(1)), stamp(midnight));
     // A one-day scan never sees a legacy row outside its window, so it
     // cannot know the row covers or stands over a typed twin there.
-    const MIDNIGHT: &str = "open: a one-day scan cannot see the legacy twin across midnight";
+    const MIDNIGHT: &str = "known limit, new in this PR (main counts 0 on that day): a one-day scan cannot see the legacy twin across midnight";
     rows.push(
         scenario(
             "across midnight, legacy row first",
