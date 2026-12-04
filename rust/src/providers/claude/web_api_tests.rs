@@ -744,8 +744,8 @@ async fn session_without_last_active_org_reads_the_chat_organization_from_the_or
         "GET",
         "/organizations",
         200,
-        r#"[{"uuid": "chat-org", "capabilities": ["chat"]},
-            {"uuid": "api-org", "capabilities": ["api"]}]"#,
+        r#"[{"uuid": "api-org", "capabilities": ["api"]},
+            {"uuid": "chat-org", "capabilities": ["chat"]}]"#,
     )
     .await;
     // The account's own membership order (API organization first) is not consulted.
