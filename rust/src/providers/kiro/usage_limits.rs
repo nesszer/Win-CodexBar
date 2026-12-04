@@ -65,7 +65,7 @@ struct OverageConfiguration {
 
 pub(super) async fn fetch_usage_limits() -> Result<KiroUsageLimits, ProviderError> {
     let identity = read_identity(&state_database_path())?;
-    let endpoint = endpoint_for_profile_arn(&identity.profile_arn).ok_or_else(|| {
+    let (endpoint, body) = usage_request(&identity).ok_or_else(|| {
         ProviderError::Other("Kiro profile ARN is unsupported for usage enrichment".into())
     })?;
     let client = crate::core::credentialed_http_client_builder()
@@ -77,7 +77,7 @@ pub(super) async fn fetch_usage_limits() -> Result<KiroUsageLimits, ProviderErro
         .header("Content-Type", "application/x-amz-json-1.0")
         .header("X-Amz-Target", TARGET)
         .header("Authorization", format!("Bearer {}", identity.access_token))
-        .json(&serde_json::json!({"profileArn": identity.profile_arn}))
+        .json(&body)
         .send()
         .await?;
     if response.status() == reqwest::StatusCode::UNAUTHORIZED
@@ -93,6 +93,17 @@ pub(super) async fn fetch_usage_limits() -> Result<KiroUsageLimits, ProviderErro
     }
     let bytes = response.bytes().await?;
     parse_usage_limits(&bytes)
+}
+
+/// The `GetUsageLimits` endpoint and JSON body for a CLI identity, or `None`
+/// when its stored profile names an unsupported region.
+fn usage_request(identity: &KiroIdentity) -> Option<(&'static str, serde_json::Value)> {
+    endpoint_for_profile_arn(&identity.profile_arn).map(|endpoint| {
+        (
+            endpoint,
+            serde_json::json!({"profileArn": identity.profile_arn}),
+        )
+    })
 }
 
 impl KiroUsageLimits {
