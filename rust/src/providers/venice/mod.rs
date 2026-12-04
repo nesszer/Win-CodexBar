@@ -10,6 +10,8 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::future::Future;
 
+use crate::providers::format;
+
 use crate::core::{
     FetchContext, Provider, ProviderDisplayDetail, ProviderError, ProviderFetchResult, ProviderId,
     RateWindow, SourceMode, UsageSnapshot,
@@ -233,7 +235,13 @@ fn snapshot_from_balance(balance: &VeniceBalanceResponse) -> UsageSnapshot {
         .to_ascii_uppercase();
 
     let (used_percent, detail) = if !balance.can_consume {
-        (100.0, "Balance unavailable for API calls".to_string())
+        // Upstream #5050: keep the known balance, consumption currency first.
+        let detail = match (balance.balances.usd, balance.balances.diem) {
+            (Some(usd), diem) if active_currency == "USD" || diem.is_none() => format::usd(usd),
+            (_, Some(diem)) => format!("DIEM {}", format::to_fixed(diem, 2)),
+            _ => "Balance unavailable for API calls".to_string(),
+        };
+        (100.0, detail)
     } else if active_currency == "USD" && balance.balances.usd.unwrap_or(0.0) > 0.0 {
         (
             0.0,
@@ -264,7 +272,7 @@ fn snapshot_from_balance(balance: &VeniceBalanceResponse) -> UsageSnapshot {
         (100.0, "No Venice API balance available".to_string())
     };
 
-    let mut window = RateWindow::new(used_percent);
+    let mut window = RateWindow::new(used_percent).with_description_as_detail();
     window.reset_description = Some(detail.clone());
     UsageSnapshot::new(window).with_login_method(detail)
 }
