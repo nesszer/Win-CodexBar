@@ -254,6 +254,11 @@ impl MistralProvider {
         Ok(Self::build_result(summary, budgets))
     }
 
+    /// Try each browser session in order (upstream #5002). Browsers without an
+    /// `ory_session_*` cookie hold no login and are skipped. Only a rejected
+    /// session (`AuthRequired`: 401/403 or a login redirect) moves on to the
+    /// next browser; any other failure stops the search. When every session is
+    /// rejected, the rejection is reported.
     async fn fetch_browser_sessions<S, F, Fut>(
         mut sessions: BrowserCookieSessions<S>,
         mut fetch: F,
@@ -263,13 +268,24 @@ impl MistralProvider {
         F: FnMut(String) -> Fut,
         Fut: Future<Output = Result<ProviderFetchResult, ProviderError>>,
     {
-        match sessions.next() {
-            Some(header) => match fetch(header).await {
-                Err(ProviderError::AuthRequired) => Err(ProviderError::NoCookies),
-                result => result,
-            },
-            None => Err(sessions.exhaustion_error()),
+        let mut rejected = false;
+        for header in sessions.by_ref() {
+            let has_session = header
+                .split(';')
+                .any(|part| part.trim_start().starts_with("ory_session_"));
+            if !has_session {
+                continue;
+            }
+            match fetch(header).await {
+                Err(ProviderError::AuthRequired) => rejected = true,
+                result => return result,
+            }
         }
+        Err(if rejected {
+            ProviderError::AuthRequired
+        } else {
+            sessions.exhaustion_error()
+        })
     }
 
     /// The shared client stops cross-origin redirects, so a redirect to the
@@ -589,17 +605,11 @@ impl Provider for MistralProvider {
                     return self.fetch_with_cookies(cookie_header).await;
                 }
 
-                match crate::providers::browser_cookie_header(&COOKIE_DOMAINS) {
-                    Ok(header) => match self.fetch_with_cookies(&header).await {
-                        Ok(result) => return Ok(result),
-                        Err(ProviderError::AuthRequired) => {}
-                        Err(err) => return Err(err),
-                    },
-                    Err(ProviderError::NoCookies) => {}
-                    Err(err) => return Err(err),
-                }
-
-                Err(ProviderError::NoCookies)
+                let sessions = crate::providers::browser_cookie_sessions(ctx, &COOKIE_DOMAINS);
+                Self::fetch_browser_sessions(sessions, |header| async move {
+                    self.fetch_with_cookies(&header).await
+                })
+                .await
             }
             SourceMode::Cli => Err(ProviderError::UnsupportedSource(SourceMode::Cli)),
             SourceMode::OAuth => Err(ProviderError::UnsupportedSource(SourceMode::OAuth)),
@@ -608,6 +618,12 @@ impl Provider for MistralProvider {
 
     fn available_sources(&self) -> Vec<SourceMode> {
         vec![SourceMode::Auto, SourceMode::Web]
+    }
+
+    /// The browser session loop in `fetch_usage` needs every browser, not a
+    /// first-browser header resolved by the shell.
+    fn owns_browser_cookie_resolution(&self) -> bool {
+        true
     }
 
     fn monthly_plan_window_id(&self) -> Option<&'static str> {
@@ -897,6 +913,11 @@ mod tests {
                 .iter()
                 .all(|(browser, _)| *browser == BrowserType::Chrome)
         );
+    }
+
+    #[test]
+    fn the_provider_reads_browser_sessions_itself() {
+        assert!(MistralProvider::new().owns_browser_cookie_resolution());
     }
 
     #[test]
