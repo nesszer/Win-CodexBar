@@ -594,6 +594,114 @@ mod tests {
         assert_eq!(reachability_endpoint(&path), US_EAST_ENDPOINT);
     }
 
+    fn cli_state_db(
+        token: Option<&str>,
+        profile_json: Option<&str>,
+    ) -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("data.sqlite3");
+        let connection = rusqlite::Connection::open(&path).expect("open fixture database");
+        connection
+            .execute_batch(
+                "CREATE TABLE auth_kv (key TEXT PRIMARY KEY, value TEXT);
+                 CREATE TABLE state (key TEXT PRIMARY KEY, value TEXT);",
+            )
+            .expect("create tables");
+        let token = match token {
+            Some(token) => serde_json::json!({ "access_token": token }).to_string(),
+            None => "{}".to_string(),
+        };
+        connection
+            .execute(
+                "INSERT INTO auth_kv (key, value) VALUES (?1, ?2)",
+                [TOKEN_KEY, token.as_str()],
+            )
+            .expect("insert token");
+        if let Some(profile) = profile_json {
+            connection
+                .execute(
+                    "INSERT INTO state (key, value) VALUES (?1, ?2)",
+                    [PROFILE_KEY, profile],
+                )
+                .expect("insert profile");
+        }
+        (dir, path)
+    }
+
+    #[test]
+    fn missing_profile_requests_us_east_usage_with_an_empty_body() {
+        let (_dir, path) = cli_state_db(Some("synthetic-kiro-token"), None);
+        let original = std::fs::read(&path).expect("read fixture");
+
+        let identity = read_identity(&path).expect("a token without a profile is usable");
+        let (endpoint, body) = usage_request(&identity).expect("missing profile has a request");
+
+        assert_eq!(identity.access_token, "synthetic-kiro-token");
+        assert_eq!(endpoint, US_EAST_ENDPOINT);
+        assert_eq!(body, serde_json::json!({}));
+        assert_eq!(std::fs::read(&path).expect("read fixture"), original);
+    }
+
+    #[test]
+    fn stored_profile_keeps_its_region_and_arn_body() {
+        let arn = "arn:aws:codewhisperer:eu-central-1:123:profile/test";
+        let profile = serde_json::json!({ "arn": arn }).to_string();
+        let (_dir, path) = cli_state_db(Some("synthetic-kiro-token"), Some(&profile));
+
+        let identity = read_identity(&path).expect("stored profile identity");
+        let (endpoint, body) = usage_request(&identity).expect("supported region");
+
+        assert_eq!(endpoint, FRANKFURT_ENDPOINT);
+        assert_eq!(body, serde_json::json!({ "profileArn": arn }));
+    }
+
+    #[test]
+    fn unsupported_stored_profile_is_not_redirected_to_us_east() {
+        let profile =
+            serde_json::json!({ "arn": "arn:aws:codewhisperer:ap-southeast-1:123:profile/test" })
+                .to_string();
+        let (_dir, path) = cli_state_db(Some("synthetic-kiro-token"), Some(&profile));
+
+        let identity = read_identity(&path).expect("stored profile identity");
+
+        assert!(usage_request(&identity).is_none());
+    }
+
+    #[test]
+    fn present_malformed_profile_does_not_use_the_missing_profile_fallback() {
+        for profile in ["{", "null", "[]", "{}", r#"{"arn":null}"#, r#"{"arn":7}"#] {
+            let (_dir, path) = cli_state_db(Some("synthetic-kiro-token"), Some(profile));
+
+            assert!(read_identity(&path).is_err(), "{profile:?}");
+        }
+    }
+
+    #[test]
+    fn missing_profile_does_not_bypass_missing_token_rejection() {
+        let (_dir, path) = cli_state_db(None, None);
+
+        assert!(matches!(
+            read_identity(&path),
+            Err(ProviderError::AuthRequired)
+        ));
+    }
+
+    #[test]
+    fn unreadable_profile_storage_never_becomes_an_absent_profile() {
+        for mutation in [
+            "DROP TABLE state",
+            "INSERT INTO state VALUES ('api.codewhisperer.profile', NULL)",
+        ] {
+            let (_dir, path) = cli_state_db(Some("synthetic-kiro-token"), None);
+            rusqlite::Connection::open(&path)
+                .expect("open fixture database")
+                .execute_batch(mutation)
+                .expect("mutate fixture");
+
+            assert!(read_identity(&path).is_err(), "{mutation:?}");
+        }
+    }
+
     #[tokio::test]
     async fn transport_failure_is_a_transport_error_that_keeps_last_good() {
         // Bind and drop a listener to get a local port with nothing listening.
