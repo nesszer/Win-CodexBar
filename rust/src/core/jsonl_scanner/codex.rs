@@ -574,6 +574,7 @@ impl JsonlScanner {
         } else {
             parser.fork_resume_state()
         };
+        let request_ledger = parser.finish_request_ledger();
         Ok(CodexParseResult {
             records: parser.records,
             parsed_bytes,
@@ -595,7 +596,7 @@ impl JsonlScanner {
             remaining_inherited_totals: parser.remaining_inherited_totals,
             fork_baseline_locally_resolved,
             fork_resume_state,
-            request_ledger: parser.request_ledger,
+            request_ledger,
         })
     }
 

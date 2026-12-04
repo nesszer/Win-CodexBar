@@ -12,77 +12,118 @@ fn tokens(values: [i64; 4]) -> Value {
     })
 }
 
-fn stamp(time: DateTime<Utc>) -> String {
-    time.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()
+/// A fixture event time `seconds` after a recent base.
+fn at(seconds: i64) -> String {
+    (recent_codex_fixture_time() + Duration::seconds(seconds))
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string()
+}
+
+fn header() -> Vec<Value> {
+    vec![
+        json!({"type": "session_meta", "timestamp": at(0), "payload": {"id": "synthetic-thread"}}),
+        json!({"type": "turn_context", "timestamp": at(0), "payload": {"turn_id": "synthetic-turn", "model": "gpt-5"}}),
+    ]
+}
+
+fn typed(
+    id: &str,
+    timestamp: &str,
+    usage: [i64; 4],
+    thread_total: [i64; 4],
+    turn_total: [i64; 4],
+) -> Value {
+    json!({
+        "type": "token_usage_record",
+        "timestamp": timestamp,
+        "payload": {
+            "thread_id": "synthetic-thread",
+            "session_id": "synthetic-thread",
+            "turn_id": "synthetic-turn",
+            "response_id": id,
+            "usage": tokens(usage),
+            "thread_token_usage": tokens(thread_total),
+            "turn_token_usage": tokens(turn_total),
+        },
+    })
+}
+
+fn counter(timestamp: &str, usage: [i64; 4], total: [i64; 4]) -> Value {
+    json!({
+        "type": "event_msg",
+        "timestamp": timestamp,
+        "payload": {
+            "type": "token_count",
+            "turn_id": "synthetic-turn",
+            "info": {"last_token_usage": tokens(usage), "total_token_usage": tokens(total)},
+        },
+    })
 }
 
 /// Upstream's resumed-session fixture: the legacy counter resets after the
-/// first request while typed records keep their identities.
-fn reset_session_lines(legacy_first: bool) -> Vec<String> {
-    let base = recent_codex_fixture_time();
-    let a = stamp(base);
-    let b = stamp(base + Duration::minutes(2));
-    let c = stamp(base + Duration::minutes(2) + Duration::seconds(5));
-    let mut lines = vec![
-        json!({"type": "session_meta", "timestamp": a, "payload": {"id": "synthetic-thread"}}),
-        json!({"type": "turn_context", "timestamp": a, "payload": {"turn_id": "synthetic-turn", "model": "gpt-5"}}),
-    ];
+/// first request while typed records keep their identities. `typed_delay`
+/// stamps each typed record that many seconds after its legacy twin.
+fn reset_session(legacy_first: bool, typed_delay: i64) -> Vec<Value> {
     let requests = [
         (
-            &a,
+            0,
             [1000, 200, 100, 40],
             [1000, 200, 100, 40],
             [1000, 200, 100, 40],
         ),
-        (&b, [60, 20, 6, 3], [60, 20, 6, 3], [1060, 220, 106, 43]),
-        (&c, [60, 20, 6, 3], [120, 40, 12, 6], [1120, 240, 112, 46]),
+        (120, [60, 20, 6, 3], [60, 20, 6, 3], [1060, 220, 106, 43]),
+        (125, [60, 20, 6, 3], [120, 40, 12, 6], [1120, 240, 112, 46]),
     ];
-    for (index, (timestamp, usage, legacy_total, thread_total)) in requests.into_iter().enumerate()
-    {
-        let typed = json!({
-            "type": "token_usage_record",
-            "timestamp": timestamp,
-            "payload": {
-                "thread_id": "synthetic-thread",
-                "session_id": "synthetic-thread",
-                "turn_id": "synthetic-turn",
-                "response_id": format!("response-{index}"),
-                "usage": tokens(usage),
-                "thread_token_usage": tokens(thread_total),
-                "turn_token_usage": tokens(legacy_total),
-            },
-        });
-        let counter = json!({
-            "type": "event_msg",
-            "timestamp": timestamp,
-            "payload": {
-                "type": "token_count",
-                "turn_id": "synthetic-turn",
-                "info": {"last_token_usage": tokens(usage), "total_token_usage": tokens(legacy_total)},
-            },
-        });
+    let mut lines = header();
+    for (index, (seconds, usage, legacy_total, thread_total)) in requests.into_iter().enumerate() {
+        let record = typed(
+            &format!("response-{index}"),
+            &at(seconds + typed_delay),
+            usage,
+            thread_total,
+            legacy_total,
+        );
+        let legacy = counter(&at(seconds), usage, legacy_total);
         if legacy_first {
-            lines.extend([counter, typed]);
+            lines.extend([legacy, record]);
         } else {
-            lines.extend([typed, counter]);
+            lines.extend([record, legacy]);
         }
     }
     lines
-        .iter()
-        .map(|line| format!("{}\n", serde_json::to_string(line).unwrap()))
-        .collect()
 }
 
 fn token_sum(summary: &CostSummary) -> u64 {
     summary.input_tokens + summary.output_tokens
 }
 
-/// Splitting the rollout at any line and resuming from the cached prefix
-/// must count exactly what a one-shot parse counts.
-#[test]
-fn resumed_appends_count_typed_requests_once_at_every_split() {
-    for legacy_first in [false, true] {
-        let lines = reset_session_lines(legacy_first);
+fn scan_once(lines: &[String]) -> CostSummary {
+    let (_root, sessions, cache_root) = codex_scan_dirs();
+    let day_dir = partition_dir(
+        &sessions,
+        recent_codex_fixture_time()
+            .with_timezone(&Local)
+            .date_naive(),
+    );
+    std::fs::create_dir_all(&day_dir).unwrap();
+    std::fs::write(day_dir.join("one-shot.jsonl"), lines.concat()).unwrap();
+    app_scanner(7, &cache_root, &sessions)
+        .scan_codex_detailed(None)
+        .0
+}
+
+/// Splitting the rollout after any token row and resuming from the cached
+/// prefix must count exactly what a one-shot scan counts.
+fn assert_resume_matches_one_shot(fixture: &[Value], expected: u64, case: &str) {
+    let lines: Vec<String> = fixture
+        .iter()
+        .map(|line| format!("{}\n", serde_json::to_string(line).unwrap()))
+        .collect();
+    let one_shot = scan_once(&lines);
+    assert_eq!(token_sum(&one_shot), expected, "{case}");
+    // The two header rows hold no tokens; every later split leaves a counted
+    // prefix that the append pass must resume from.
+    for split in 3..lines.len() {
         let (_root, sessions, cache_root) = codex_scan_dirs();
         let day_dir = partition_dir(
             &sessions,
@@ -91,43 +132,58 @@ fn resumed_appends_count_typed_requests_once_at_every_split() {
                 .date_naive(),
         );
         std::fs::create_dir_all(&day_dir).unwrap();
-        let one_shot_path = day_dir.join("one-shot.jsonl");
-        std::fs::write(&one_shot_path, lines.concat()).unwrap();
-        let (one_shot, _) = app_scanner(7, &cache_root, &sessions).scan_codex_detailed(None);
-        assert_eq!(token_sum(&one_shot), 1232, "legacy_first={legacy_first}");
+        let path = day_dir.join("split.jsonl");
+        std::fs::write(&path, lines[..split].concat()).unwrap();
+        let _ = app_scanner(7, &cache_root, &sessions).scan_codex_detailed(None);
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap();
+        file.write_all(lines[split..].concat().as_bytes()).unwrap();
+        drop(file);
+        let (resumed, stats) = app_scanner(7, &cache_root, &sessions).scan_codex_detailed(None);
+        assert_eq!(stats.files_resumed, 1, "{case} split={split}");
+        assert_eq!(token_sum(&resumed), expected, "{case} split={split}");
+        assert_eq!(
+            resumed.reasoning_tokens, one_shot.reasoning_tokens,
+            "{case} split={split}"
+        );
+    }
+}
 
-        let mut resumed_splits = 0;
-        for split in 1..lines.len() {
-            let (_root, sessions, cache_root) = codex_scan_dirs();
-            let day_dir = partition_dir(
-                &sessions,
-                recent_codex_fixture_time()
-                    .with_timezone(&Local)
-                    .date_naive(),
-            );
-            std::fs::create_dir_all(&day_dir).unwrap();
-            let path = day_dir.join("split.jsonl");
-            std::fs::write(&path, lines[..split].concat()).unwrap();
-            let scanner = app_scanner(7, &cache_root, &sessions);
-            let _ = scanner.scan_codex_detailed(None);
-            let mut file = std::fs::OpenOptions::new()
-                .append(true)
-                .open(&path)
-                .unwrap();
-            file.write_all(lines[split..].concat().as_bytes()).unwrap();
-            drop(file);
-            let (resumed, stats) = app_scanner(7, &cache_root, &sessions).scan_codex_detailed(None);
-            resumed_splits += stats.files_resumed;
-            assert_eq!(
-                token_sum(&resumed),
-                token_sum(&one_shot),
-                "legacy_first={legacy_first} split={split}"
-            );
-            assert_eq!(
-                resumed.reasoning_tokens, one_shot.reasoning_tokens,
-                "legacy_first={legacy_first} split={split}"
+#[test]
+fn resumed_appends_count_typed_requests_once_at_every_split() {
+    for legacy_first in [false, true] {
+        for typed_delay in [0, 1] {
+            assert_resume_matches_one_shot(
+                &reset_session(legacy_first, typed_delay),
+                1232,
+                &format!("legacy_first={legacy_first} typed_delay={typed_delay}"),
             );
         }
-        assert!(resumed_splits > 0, "the append path was exercised");
     }
+}
+
+#[test]
+fn resumed_appends_keep_legacy_only_requests_between_typed_requests() {
+    let mut fixture = header();
+    fixture.extend([
+        typed(
+            "one",
+            &at(0),
+            [100, 20, 10, 4],
+            [100, 20, 10, 4],
+            [100, 20, 10, 4],
+        ),
+        counter(&at(0), [100, 20, 10, 4], [100, 20, 10, 4]),
+        counter(&at(120), [50, 10, 5, 2], [150, 30, 15, 6]),
+        typed(
+            "three",
+            &at(125),
+            [60, 20, 6, 3],
+            [210, 50, 21, 9],
+            [210, 50, 21, 9],
+        ),
+    ]);
+    assert_resume_matches_one_shot(&fixture, 231, "legacy-only between typed");
 }

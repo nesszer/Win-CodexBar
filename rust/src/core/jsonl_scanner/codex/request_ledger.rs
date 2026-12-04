@@ -45,6 +45,15 @@ pub struct CodexRequestLedgerState {
     /// The previous token observation, for adjacent twin matching.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pending: Option<PendingTwin>,
+    /// Legacy counter high watermark at the end of the pass. Kept once the
+    /// rollout has typed responses, so an append pass sees a counter reset
+    /// exactly as a one-shot parse does and cannot count a post-reset legacy
+    /// row next to its typed twin.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    counter_watermark: Option<CodexTotals>,
+    /// Whether the legacy counter had dropped below its watermark.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    counter_reset: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -116,6 +125,22 @@ impl CodexRequestLedgerState {
         if opens_context {
             self.pending = None;
         }
+    }
+
+    /// Record the legacy counter state at the end of a pass.
+    pub(super) fn save_counters(&mut self, watermark: Option<&CodexTotals>, reset: bool) {
+        if self.response_ids.is_empty() {
+            return;
+        }
+        self.counter_watermark = watermark.cloned();
+        self.counter_reset = reset;
+    }
+
+    /// Counter state an append pass continues from.
+    pub(super) fn saved_counters(&self) -> Option<(CodexTotals, bool)> {
+        self.counter_watermark
+            .clone()
+            .map(|watermark| (watermark, self.counter_reset))
     }
 
     pub(super) fn turn_id(&self) -> Option<&str> {

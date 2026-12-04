@@ -300,12 +300,19 @@ impl CodexParserState {
         let previous_token_timestamp_parsed = previous_token_timestamp
             .as_deref()
             .and_then(parse_rfc3339_timestamp);
+        let saved_counters = request_ledger
+            .as_ref()
+            .and_then(CodexRequestLedgerState::saved_counters);
+        let (totals_watermark, saw_interleaved_totals) = match saved_counters {
+            Some((watermark, reset)) => (Some(watermark), reset),
+            None => (initial_totals.clone(), false),
+        };
         Self {
             current_model: initial_model,
             current_turn_id: None,
-            previous_totals: initial_totals.clone(),
-            totals_watermark: initial_totals,
-            saw_interleaved_totals: false,
+            previous_totals: initial_totals,
+            totals_watermark,
+            saw_interleaved_totals,
             records: Vec::new(),
             previous_token_timestamp,
             first_token_timestamp: None,
@@ -368,6 +375,13 @@ impl CodexParserState {
             saw_interleaved_totals: self.saw_interleaved_totals,
             paginated_baseline_checked: self.paginated_baseline_checked,
         })
+    }
+
+    /// The typed-request state to persist after this pass.
+    pub(super) fn finish_request_ledger(&mut self) -> Option<CodexRequestLedgerState> {
+        let mut ledger = self.request_ledger.take()?;
+        ledger.save_counters(self.totals_watermark.as_ref(), self.saw_interleaved_totals);
+        Some(ledger)
     }
 
     pub(super) fn fork_baseline_locally_resolved(&self) -> bool {
