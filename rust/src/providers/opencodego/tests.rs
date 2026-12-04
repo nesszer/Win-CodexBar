@@ -385,3 +385,113 @@ fn manual_cookie_keeps_the_configured_opencode_go_source() {
     );
     assert_eq!(cursor.source_mode, SourceMode::Web);
 }
+
+fn local_history_snapshot() -> local::LocalUsageSnapshot {
+    local::LocalUsageSnapshot {
+        rolling_usage_percent: 25.0,
+        weekly_usage_percent: 10.0,
+        monthly_usage_percent: 5.0,
+        rolling_reset_in_sec: 3600,
+        weekly_reset_in_sec: 86_400,
+        monthly_reset_in_sec: 864_000,
+    }
+}
+
+/// A local scan that finishes only after `release`, then reports on `finished`.
+fn gated_local_scan() -> (
+    tokio::sync::oneshot::Sender<()>,
+    tokio::sync::oneshot::Receiver<()>,
+    LocalScan,
+) {
+    let (release, gate) = tokio::sync::oneshot::channel::<()>();
+    let (done, finished) = tokio::sync::oneshot::channel::<()>();
+    let scan = tokio::spawn(async move {
+        let _ = gate.await;
+        let _ = done.send(());
+        Ok(local_history_snapshot())
+    });
+    (release, finished, scan)
+}
+
+fn cli_quota() -> ProviderFetchResult {
+    let rolling = (40.0, Utc::now() + chrono::Duration::hours(1));
+    ProviderFetchResult::new(go_snapshot(rolling, None, None), LOCAL_CLI_SOURCE_LABEL)
+}
+
+const JOIN_LIMIT: Duration = Duration::from_millis(500);
+
+#[tokio::test]
+async fn late_local_history_does_not_hold_back_remote_quota() {
+    let (release, finished, scan) = gated_local_scan();
+
+    let result = tokio::time::timeout(
+        JOIN_LIMIT,
+        join_local_estimate(scan, Duration::ZERO, async {
+            RemoteOverlay::Quota(cli_quota())
+        }),
+    )
+    .await
+    .expect("Auto must not wait past the budget for local history")
+    .unwrap();
+
+    assert_eq!(result.source_label, "cli");
+    assert_eq!(result.usage.primary.used_percent, 40.0);
+    assert!(!result.quota_estimated);
+
+    release.send(()).unwrap();
+    tokio::time::timeout(JOIN_LIMIT, finished)
+        .await
+        .expect("the late scan keeps running to warm the scan cache")
+        .unwrap();
+}
+
+#[tokio::test]
+async fn without_remote_quota_auto_waits_for_the_same_scan() {
+    let (release, _finished, scan) = gated_local_scan();
+
+    let result = tokio::time::timeout(
+        JOIN_LIMIT,
+        join_local_estimate(scan, Duration::ZERO, async move {
+            release.send(()).unwrap();
+            RemoteOverlay::Estimate(None)
+        }),
+    )
+    .await
+    .expect("remote quota must be tried before late local history finishes")
+    .unwrap();
+
+    assert_eq!(result.source_label, LOCAL_ESTIMATE_SOURCE_LABEL);
+    assert!(result.quota_estimated);
+    assert_eq!(result.usage.primary.used_percent, 25.0);
+}
+
+#[tokio::test]
+async fn local_history_within_the_budget_keeps_the_combined_source() {
+    assert_eq!(LOCAL_HISTORY_SCAN_BUDGET, Duration::from_secs(5));
+    let scan = tokio::spawn(async { Ok(local_history_snapshot()) });
+
+    let result = join_local_estimate(scan, LOCAL_HISTORY_SCAN_BUDGET, async {
+        RemoteOverlay::Quota(cli_quota())
+    })
+    .await
+    .unwrap();
+
+    assert_eq!(result.source_label, LOCAL_CLI_SOURCE_LABEL);
+    assert_eq!(result.usage.primary.used_percent, 40.0);
+}
+
+#[tokio::test]
+async fn local_history_failure_within_the_budget_skips_remote_quota() {
+    let remote_ran = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let scan = tokio::spawn(async { Err(ProviderError::NotInstalled("no OpenCode".into())) });
+
+    let flag = Arc::clone(&remote_ran);
+    let result = join_local_estimate(scan, LOCAL_HISTORY_SCAN_BUDGET, async move {
+        flag.store(true, Ordering::SeqCst);
+        RemoteOverlay::Estimate(None)
+    })
+    .await;
+
+    assert!(matches!(result, Err(ProviderError::NotInstalled(_))));
+    assert!(!remote_ran.load(Ordering::SeqCst));
+}
