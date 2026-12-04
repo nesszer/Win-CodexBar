@@ -972,14 +972,16 @@ mod tests {
         assert!(tried.is_empty());
     }
 
-    /// One browser's cookie rows: a session cookie on `session_host` plus
-    /// cookies on admin.mistral.ai, .mistral.ai and auth.mistral.ai.
+    /// One browser's cookie rows: `ory_session_main=<session>` on
+    /// `session_host` plus cookies on admin.mistral.ai, .mistral.ai and
+    /// auth.mistral.ai.
     fn one_browser_rows(
         session_host: &'static str,
+        session: &'static str,
     ) -> [(&'static str, &'static str, &'static str); 4] {
         [
             ("admin.mistral.ai", "csrftoken", "c"),
-            (session_host, "ory_session_main", "valid"),
+            (session_host, "ory_session_main", session),
             (".mistral.ai", "_ga", "g"),
             ("auth.mistral.ai", "ory_kratos_continuity", "k"),
         ]
@@ -1014,9 +1016,9 @@ mod tests {
         with_browser(FakeCookieStore::default(), browser, rows)
     }
 
-    /// The header main's shell resolved for Mistral: the first browser's
-    /// cookies for the provider cookie domain.
-    fn main_shell_header(store: &FakeCookieStore) -> Option<String> {
+    /// The header a shell-resolved fetch sends for Mistral: the first
+    /// browser's cookies for the provider cookie domain.
+    fn provider_cookie_domain_header(store: &FakeCookieStore) -> Option<String> {
         let domain =
             crate::core::provider_cookie_domain(ProviderId::Mistral, &Settings::default())?;
         BrowserCookieScan::with_store(store, &[domain])
@@ -1041,28 +1043,37 @@ mod tests {
     }
 
     #[test]
-    fn a_session_on_the_admin_host_sends_the_header_main_sent() {
-        let store = browser_store(BrowserType::Chrome, &one_browser_rows("admin.mistral.ai"));
-        let main_header = main_shell_header(&store);
+    fn a_session_on_the_admin_host_sends_the_provider_cookie_domain_header() {
+        let store = browser_store(
+            BrowserType::Chrome,
+            &one_browser_rows("admin.mistral.ai", "valid"),
+        );
+        let domain_header = provider_cookie_domain_header(&store);
 
         let (result, tried) = fetch_sessions(&store, usage_unless_expired);
 
         assert!(result.is_ok());
         assert_eq!(
-            main_header.as_deref(),
+            domain_header.as_deref(),
             Some("csrftoken=c; ory_session_main=valid")
         );
-        assert_eq!(tried, [main_header.unwrap()]);
+        assert_eq!(tried, [domain_header.unwrap()]);
     }
 
     #[test]
     fn a_parent_domain_session_is_sent_from_the_mistral_ai_read() {
-        let store = browser_store(BrowserType::Chrome, &one_browser_rows(".mistral.ai"));
+        let store = browser_store(
+            BrowserType::Chrome,
+            &one_browser_rows(".mistral.ai", "valid"),
+        );
 
         let (result, tried) = fetch_sessions(&store, usage_unless_expired);
 
         assert!(result.is_ok());
-        assert_eq!(main_shell_header(&store).as_deref(), Some("csrftoken=c"));
+        assert_eq!(
+            provider_cookie_domain_header(&store).as_deref(),
+            Some("csrftoken=c")
+        );
         assert_eq!(
             tried,
             ["csrftoken=c; ory_session_main=valid; _ga=g; ory_kratos_continuity=k"]
@@ -1070,18 +1081,21 @@ mod tests {
     }
 
     #[test]
-    fn the_first_browser_is_tried_first_as_on_main() {
+    fn a_valid_first_browser_stops_before_later_browsers_are_read() {
         let store = with_browser(
-            browser_store(BrowserType::Chrome, &one_browser_rows("admin.mistral.ai")),
+            browser_store(
+                BrowserType::Chrome,
+                &one_browser_rows("admin.mistral.ai", "valid"),
+            ),
             BrowserType::Edge,
             &[("admin.mistral.ai", "ory_session_edge", "valid")],
         );
-        let main_header = main_shell_header(&store);
+        let domain_header = provider_cookie_domain_header(&store);
 
         let (result, tried) = fetch_sessions(&store, usage_unless_expired);
 
         assert!(result.is_ok());
-        assert_eq!(tried, [main_header.unwrap()]);
+        assert_eq!(tried, [domain_header.unwrap()]);
         assert!(
             store
                 .reads()
@@ -1091,10 +1105,65 @@ mod tests {
     }
 
     #[test]
+    fn an_expired_session_on_the_admin_host_costs_one_request() {
+        let store = browser_store(
+            BrowserType::Chrome,
+            &one_browser_rows("admin.mistral.ai", "expired"),
+        );
+
+        let (result, tried) = fetch_sessions(&store, usage_unless_expired);
+
+        assert!(matches!(result, Err(ProviderError::AuthRequired)));
+        assert_eq!(tried, ["csrftoken=c; ory_session_main=expired"]);
+    }
+
+    #[test]
+    fn an_expired_parent_domain_session_costs_one_request() {
+        let store = browser_store(
+            BrowserType::Chrome,
+            &one_browser_rows(".mistral.ai", "expired"),
+        );
+
+        let (result, tried) = fetch_sessions(&store, usage_unless_expired);
+
+        assert!(matches!(result, Err(ProviderError::AuthRequired)));
+        assert_eq!(
+            tried,
+            ["csrftoken=c; ory_session_main=expired; _ga=g; ory_kratos_continuity=k"]
+        );
+    }
+
+    #[test]
+    fn two_expired_browsers_cost_one_request_each() {
+        let store = with_browser(
+            browser_store(
+                BrowserType::Chrome,
+                &one_browser_rows("admin.mistral.ai", "expired-chrome"),
+            ),
+            BrowserType::Edge,
+            &one_browser_rows("admin.mistral.ai", "expired-edge"),
+        );
+
+        let (result, tried) = fetch_sessions(&store, usage_unless_expired);
+
+        assert!(matches!(result, Err(ProviderError::AuthRequired)));
+        assert_eq!(
+            tried,
+            [
+                "csrftoken=c; ory_session_main=expired-chrome",
+                "csrftoken=c; ory_session_main=expired-edge",
+            ]
+        );
+    }
+
+    #[test]
     fn a_pasted_cookie_is_the_only_session_tried() {
         let pasted = "ory_session_pasted=expired; csrftoken=p";
         let ctx = shell_context("manual", Some(pasted));
-        let store = browser_store(BrowserType::Chrome, &one_browser_rows("admin.mistral.ai"));
+        let store = browser_store(
+            BrowserType::Chrome,
+            &one_browser_rows("admin.mistral.ai", "valid"),
+        );
 
         let (result, tried) = fetch_web_with(&ctx, &store, usage_unless_expired);
 
@@ -1128,7 +1197,10 @@ mod tests {
         assert_eq!(ctx.source_mode, SourceMode::Web);
         assert!(ctx.manual_cookie_header.is_none());
         assert!(!ctx.manual_cookie_missing);
-        let store = browser_store(BrowserType::Chrome, &one_browser_rows("admin.mistral.ai"));
+        let store = browser_store(
+            BrowserType::Chrome,
+            &one_browser_rows("admin.mistral.ai", "valid"),
+        );
 
         let (result, tried) = fetch_web_with(&ctx, &store, usage_unless_expired);
 
