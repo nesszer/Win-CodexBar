@@ -31,8 +31,8 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use crate::core::{
-    FetchContext, LastGoodFailurePolicy, Provider, ProviderError, ProviderFetchResult, ProviderId,
-    RateWindow, SourceMode, UsageSnapshot,
+    FetchContext, LastGoodFailurePolicy, Provider, ProviderDisplayDetail, ProviderError,
+    ProviderFetchResult, ProviderId, RateWindow, SourceMode, UsageSnapshot,
 };
 
 use admin_api::ClaudeAdminApiFetcher;
@@ -49,7 +49,7 @@ use cli_text::{
     WEEKLY_LABELS, extract_email, extract_inline_reset_description, extract_login_method,
     extract_percent_near_label, extract_reset_description, has_plan_limit_section,
     is_cli_activity_stats_response, is_exhausted_short_form,
-    is_non_interactive_slash_command_response, split_usage_insights,
+    is_non_interactive_slash_command_response, model_breakdown_notice, split_usage_insights,
 };
 
 /// Limit reset detection (upstream `UsageStore+LimitResetCelebration.swift`):
@@ -753,7 +753,10 @@ impl ClaudeProvider {
             usage = usage.with_email(&email);
         }
 
-        Ok(ProviderFetchResult::new(usage, "cli"))
+        let breakdown_notice = model_breakdown_notice(&clean).and_then(|notice| {
+            ProviderDisplayDetail::new("claude-model-breakdown", "Status", notice)
+        });
+        Ok(ProviderFetchResult::new(usage, "cli").with_display_detail(breakdown_notice))
     }
 }
 

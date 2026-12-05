@@ -142,6 +142,28 @@ pub(super) fn extract_inline_reset_description(text: &str) -> Option<String> {
     Some(text[pos..].trim().to_string())
 }
 
+/// The latest `/usage` panel: the tail from the last "Settings:" header,
+/// when it carries usage data or a loading placeholder (upstream
+/// `trimToLatestUsagePanel`).
+fn latest_usage_panel(text: &str) -> Option<&str> {
+    let lower = text.to_ascii_lowercase();
+    let start = lower.rfind("settings:")?;
+    let tail = &lower[start..];
+    let has_usage_words = ["used", "left", "remaining", "available"]
+        .iter()
+        .any(|word| tail.contains(word));
+    let has_data = (tail.contains('%') && has_usage_words) || tail.contains("loading usage");
+    (tail.contains("usage") && has_data).then(|| &text[start..])
+}
+
+/// Claude Code's "Per-model breakdown unavailable (…)" notice from the latest
+/// panel, without the CLI's interactive retry shortcut.
+pub(super) fn model_breakdown_notice(text: &str) -> Option<String> {
+    let re = Regex::new(r"(?i)Per-model breakdown unavailable(?:[ \t]*\([^\r\n)]*\))?").ok()?;
+    let panel = latest_usage_panel(text).unwrap_or(text);
+    Some(re.find(panel)?.as_str().trim().to_string())
+}
+
 /// Clean up a plan name from rendered (escape-free) text: drop bracketed
 /// codes like `[22m` and trim.
 fn clean_plan_name(text: &str) -> String {
