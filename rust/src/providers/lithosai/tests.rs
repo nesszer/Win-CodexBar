@@ -233,6 +233,32 @@ async fn zero_debt_and_subcent_balances_are_not_invented_quotas() {
 }
 
 #[tokio::test]
+async fn the_declared_balance_row_carries_the_tray_balance() {
+    // Upstream #4240: the tray shows the card's formatted balance, including
+    // zero, debt and sub-cent amounts.
+    for (balance, shown) in [
+        ("2570000000", "$2.57"),
+        ("0", "$0.00"),
+        ("-1250000000", "-$1.25"),
+        ("1000000", "Less than $0.01"),
+    ] {
+        let (result, _) = fetch(ok_responses(balance, EMPTY_SPEND)).await;
+        let result = result.expect(balance);
+        let tray_balance = ProviderId::LithosAI
+            .balance_display_detail_ids()
+            .iter()
+            .find_map(|id| {
+                result
+                    .display_details
+                    .iter()
+                    .find(|detail| detail.id() == *id)
+            })
+            .map(|detail| detail.value());
+        assert_eq!(tray_balance, Some(shown), "{balance}");
+    }
+}
+
+#[tokio::test]
 async fn billing_flags_render_their_negative_labels() {
     let (result, _) = fetch(vec![
         (200, ME.to_owned()),
