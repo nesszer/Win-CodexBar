@@ -77,10 +77,12 @@ pub(super) fn parse_amp_display_text(
     let subscription = parse_amp_subscription_usage(&text, now);
     let individual_credits = parse_individual_credits(&text);
     let workspaces = parse_workspace_balances(&text);
+    let enterprise_workspaces = parse_enterprise_workspaces(&text);
     if free.is_none()
         && subscription.is_none()
         && individual_credits.is_none()
         && workspaces.is_empty()
+        && enterprise_workspaces.is_empty()
     {
         return Err(ProviderError::Parse("Missing Amp usage data".to_string()));
     }
@@ -100,7 +102,12 @@ pub(super) fn parse_amp_display_text(
         }
         (None, Some(window)) => UsageSnapshot::new(window).with_login_method("Amp Free"),
         (None, None) => {
-            UsageSnapshot::new(RateWindow::informational("Amp credits")).with_login_method("Amp")
+            let plan = if enterprise_workspaces.is_empty() {
+                "Amp"
+            } else {
+                "Enterprise"
+            };
+            UsageSnapshot::new(RateWindow::informational("Amp credits")).with_login_method(plan)
         }
     };
     if let Some(identity) = identity {
@@ -112,7 +119,11 @@ pub(super) fn parse_amp_display_text(
         }
     }
 
-    details.extend(credit_details(individual_credits, &workspaces));
+    details.extend(credit_details(
+        individual_credits,
+        &workspaces,
+        &enterprise_workspaces,
+    ));
     Ok(AmpDisplayUsage { usage, details })
 }
 
@@ -278,9 +289,26 @@ fn parse_workspace_balances(text: &str) -> Vec<(String, f64)> {
         .collect()
 }
 
+/// Enterprise workspaces report who pays instead of a balance, so there is
+/// no dollar amount to meter.
+fn parse_enterprise_workspaces(text: &str) -> Vec<String> {
+    let Ok(re) =
+        Regex::new(r"(?im)^\s*Workspace\s+(.+?):\s*usage\s+paid\s+by\s+your\s+enterprise\b")
+    else {
+        return Vec::new();
+    };
+    re.captures_iter(text)
+        .filter_map(|caps| {
+            let name = caps.get(1)?.as_str().trim();
+            (!name.is_empty()).then(|| name.to_string())
+        })
+        .collect()
+}
+
 fn credit_details(
     individual_credits: Option<f64>,
     workspaces: &[(String, f64)],
+    enterprise_workspaces: &[String],
 ) -> Vec<ProviderDisplayDetail> {
     let individual = individual_credits.and_then(|remaining| {
         ProviderDisplayDetail::new("amp-credits-individual", "Individual", usd(remaining))?
@@ -298,7 +326,22 @@ fn credit_details(
             )?
             .with_section_title(CREDITS_SECTION)
         });
-    individual.into_iter().chain(workspaces).collect()
+    let enterprise = enterprise_workspaces
+        .iter()
+        .enumerate()
+        .filter_map(|(index, name)| {
+            ProviderDisplayDetail::new(
+                format!("amp-credits-enterprise-{index}"),
+                format!("Workspace {name}"),
+                "Enterprise",
+            )?
+            .with_section_title(CREDITS_SECTION)
+        });
+    individual
+        .into_iter()
+        .chain(workspaces)
+        .chain(enterprise)
+        .collect()
 }
 
 fn looks_signed_out(text: &str) -> bool {
