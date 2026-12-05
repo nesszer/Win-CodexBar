@@ -5,6 +5,7 @@ use super::render::{
     render_brief_text, render_json_result, render_text_error, render_text_with_status,
 };
 use crate::cli::fetch_context::populate_api_region_from_settings;
+pub(super) use crate::cli::fetch_context::populate_saved_cookie;
 use crate::cli_usage_cache;
 use crate::core::{
     ProviderFetchResult, ProviderId, TokenAccountKind, TokenAccountOverride, TokenAccountStore,
@@ -165,13 +166,14 @@ pub async fn fetch_provider_result(
     let account_projected = project_cli_account(provider_id, command.account.as_deref(), &mut ctx)?;
     let settings = Settings::load();
     populate_api_region_from_settings(provider_id, &settings, &mut ctx);
-    if !account_projected && command.account.is_none() && !command.all_accounts {
-        populate_saved_cookie(provider_id, &settings, ManualCookies::load, &mut ctx);
-    }
     if !account_projected && ctx.api_key.is_none() {
         let (api_key, account_kind) = resolve_cli_api_key(provider_id, command.account.as_deref())?;
         ctx.api_key = api_key;
         ctx.token_account_kind = account_kind;
+    }
+    // After the account step, so a selected token account is known.
+    if !account_projected && command.account.is_none() && !command.all_accounts {
+        populate_saved_cookie(provider_id, &settings, ManualCookies::load, &mut ctx);
     }
     populate_saved_organization(provider_id, &settings, &mut ctx);
     let mut result = provider.fetch_usage(&ctx).await?;
@@ -182,35 +184,6 @@ pub async fn fetch_provider_result(
         None
     };
     Ok((result, status))
-}
-
-pub(super) fn populate_saved_cookie(
-    provider: ProviderId,
-    settings: &Settings,
-    load_cookies: impl FnOnce() -> ManualCookies,
-    ctx: &mut crate::core::FetchContext,
-) {
-    if settings.cookie_source(provider) != "manual"
-        || !matches!(
-            ctx.source_mode,
-            crate::core::SourceMode::Auto | crate::core::SourceMode::Web
-        )
-        || ctx.manual_cookie_header.is_some()
-        || ctx.manual_cookie_missing
-        || ctx.token_account_isolated
-    {
-        return;
-    }
-    ctx.manual_cookie_header = load_cookies()
-        .get(provider.cli_name())
-        .filter(|cookie| !cookie.trim().is_empty())
-        .map(str::to_owned);
-    // The User-Agent saved with manual cookies goes only with that saved cookie.
-    if ctx.manual_cookie_header.is_some() {
-        ctx.manual_user_agent = Some(settings.manual_user_agent(provider))
-            .filter(|agent| !agent.is_empty())
-            .map(str::to_owned);
-    }
 }
 
 /// The saved organization, trimmed, as the app sends it. A selected token

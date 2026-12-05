@@ -9,8 +9,8 @@ use clap::Args;
 use serde::Serialize;
 
 use crate::core::{
-    CostSnapshot, FetchContext, ManualEmptyCookiePolicy, ProviderError, ProviderFetchResult,
-    ProviderId, RateWindow, SourceMode, instantiate_provider,
+    CostSnapshot, FetchContext, ProviderError, ProviderFetchResult, ProviderId, RateWindow,
+    SourceMode, instantiate_provider, manual_cookie_fails_closed,
 };
 use crate::settings::{ApiKeys, ManualCookies, Settings};
 
@@ -170,14 +170,14 @@ fn diagnostic_fetch_context(
     let saved_manual_cookie = manual_cookie_header
         .as_deref()
         .is_some_and(|cookie| !cookie.trim().is_empty());
-    // As in the app: Manual with no saved cookie never falls back to browser
-    // cookies when the provider fails closed, unless its web lane is opt-in
-    // and not selected.
-    let manual_cookie_missing = manual_source && !saved_manual_cookie && {
-        let provider = instantiate_provider(provider_id);
-        provider.manual_empty_cookie_policy() == ManualEmptyCookiePolicy::FailClosedWeb
-            && !(provider.web_is_opt_in() && source_mode != SourceMode::Web)
-    };
+    let manual_cookie_missing = manual_source
+        && !saved_manual_cookie
+        && manual_cookie_fails_closed(
+            instantiate_provider(provider_id).as_ref(),
+            "manual",
+            None,
+            source_mode,
+        );
     FetchContext {
         source_mode,
         web_timeout,

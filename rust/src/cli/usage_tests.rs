@@ -484,6 +484,47 @@ fn usage_sends_the_saved_user_agent_only_with_the_saved_manual_cookie() {
 }
 
 #[test]
+fn usage_fails_closed_without_a_saved_manual_cookie() {
+    let context = |provider: ProviderId,
+                   cookie_source: &str,
+                   source_mode: SourceMode,
+                   token_account_kind: Option<TokenAccountKind>| {
+        let mut settings = Settings::default();
+        settings.set_cookie_source(provider, cookie_source);
+        let mut ctx = FetchContext {
+            source_mode,
+            token_account_kind,
+            ..FetchContext::default()
+        };
+        super::fetch_helpers::populate_saved_cookie(
+            provider,
+            &settings,
+            crate::settings::ManualCookies::default,
+            &mut ctx,
+        );
+        ctx
+    };
+
+    let manual = context(ProviderId::WorkBuddy, "manual", SourceMode::Auto, None);
+    assert!(manual.manual_cookie_missing);
+    assert_eq!(manual.manual_cookie_header, None);
+    assert!(!context(ProviderId::WorkBuddy, "auto", SourceMode::Auto, None).manual_cookie_missing);
+
+    // As in the app, an opt-in web provider fails closed only when Web is selected.
+    assert!(!context(ProviderId::Zed, "manual", SourceMode::Auto, None).manual_cookie_missing);
+    assert!(context(ProviderId::Zed, "manual", SourceMode::Web, None).manual_cookie_missing);
+
+    // A selected token account is the credential, so no saved cookie is needed.
+    let account = context(
+        ProviderId::Manus,
+        "manual",
+        SourceMode::Auto,
+        Some(TokenAccountKind::Cookie),
+    );
+    assert!(!account.manual_cookie_missing);
+}
+
+#[test]
 fn usage_sends_the_saved_openai_organization() {
     let mut settings = Settings::default();
     settings.set_organization_id(ProviderId::OpenAIApi, " org-fixture ");
