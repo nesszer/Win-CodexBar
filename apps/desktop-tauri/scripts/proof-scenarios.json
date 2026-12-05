@@ -619,6 +619,31 @@
       ]
     },
     {
+      "name": "tray-long-detail-rows",
+      "query": "window=main&fixture=long-detail-rows",
+      "size": [310, 1032],
+      "steps": [
+        { "click": { "selector": ".provider-grid__item", "label": "Claude" } },
+        { "expectText": ["Status", "Per-model breakdown unavailable (rate limited until 2:32pm)"] },
+        { "screenshot": "tray-long-detail-status", "clip": "panel" },
+        { "expectNoOverflow": ".card-kv__label" },
+        { "expectNoOverflow": ".card-kv__value" },
+        { "expectNoOverflow": ".card-kv__row" },
+        { "click": { "selector": ".provider-grid__item", "label": "Kimi" } },
+        { "expectText": ["Invite friends to earn credits", "75% left"] },
+        { "screenshot": "tray-long-detail-label", "clip": "panel" },
+        { "expectNoOverflow": ".card-kv__label" },
+        { "expectNoOverflow": ".card-kv__secondary" },
+        { "expectNoOverflow": ".card-kv__row" },
+        { "click": { "selector": ".provider-grid__item", "label": "z.ai" } },
+        { "expectText": ["Coding Plan usage", "Unavailable", "Check Usage Dashboard for complete plan usage."] },
+        { "screenshot": "tray-long-detail-hint", "clip": "panel" },
+        { "expectNoOverflow": ".card-kv__label" },
+        { "expectNoOverflow": ".card-kv__secondary" },
+        { "expectNoOverflow": ".card-kv__row" }
+      ]
+    },
+    {
       "name": "flyout-copilot-daily-target",
       "query": "window=flyout&fixture=copilot-daily-target&theme=dark",
       "size": [310, 1032],

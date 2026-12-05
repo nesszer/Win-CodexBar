@@ -64,6 +64,7 @@ export const PROOF_SCENARIO_NAMES = [
   "vercel",
   "vercel-team-id-invalid",
   "kimi-bonus-credits",
+  "long-detail-rows",
   "agent-sessions-hosts",
   "copilot-daily-target",
   "perplexity-org-credits",
@@ -1360,6 +1361,68 @@ function kimiBonusCreditsScenario(now: Date): ProofScenario {
   };
 }
 
+/**
+ * Default data plus Kimi and z.ai, with detail rows wider than the 310 px card:
+ * Claude's CLI "Status" notice (short label, long value), a Kimi gift with a
+ * long title and no expiry (long label, short value), and z.ai's unavailable
+ * quota row (medium label, short value, long hint under it).
+ */
+function longDetailRowsScenario(now: Date): ProofScenario {
+  const base = defaultScenario(now);
+  const status = {
+    id: "claude-model-breakdown",
+    sectionTitle: null,
+    title: "Status",
+    value: "Per-model breakdown unavailable (rate limited until 2:32pm)",
+    secondaryValue: null,
+    progress: null,
+  };
+  const kimi = kimiSnapshot(now);
+  const zai = providerSnapshot(
+    {
+      providerId: "zai",
+      displayName: "z.ai",
+      primary: { ...rateWindow(now, 0, null, null), isInformational: true, resetDescription: "¥8.66 available" },
+      primaryLabel: "Account balance",
+      updatedAt: isoBefore(now, 1),
+    },
+    {
+      sourceLabel: "api",
+      displayDetails: [
+        {
+          id: "coding-plan-usage",
+          sectionTitle: null,
+          title: "Coding Plan usage",
+          value: "Unavailable",
+          secondaryValue: "Check Usage Dashboard for complete plan usage.",
+          progress: null,
+        },
+      ],
+    },
+  );
+  return {
+    ...base,
+    name: "long-detail-rows",
+    settings: baseSettings({ enabledProviders: [...DEFAULT_ENABLED, "kimi", "zai"] }),
+    providers: [
+      ...base.providers.map((snapshot) =>
+        snapshot.providerId === "claude"
+          ? { ...snapshot, displayDetails: [...(snapshot.displayDetails ?? []), status] }
+          : snapshot,
+      ),
+      {
+        ...kimi,
+        displayDetails: (kimi.displayDetails ?? []).map((detail, index) =>
+          index === 0
+            ? { ...detail, title: "Invite friends to earn credits", secondaryValue: null }
+            : detail,
+        ),
+      },
+      zai,
+    ],
+  };
+}
+
 /** Perplexity with its organization pool, the only named menu bar metric it declares. */
 function perplexityOrgCreditsScenario(now: Date): ProofScenario {
   return {
@@ -1469,6 +1532,7 @@ const BUILDERS: Record<ProofScenarioName, (now: Date) => ProofScenario> = {
   vercel: vercelScenario,
   "vercel-team-id-invalid": vercelTeamIdInvalidScenario,
   "kimi-bonus-credits": kimiBonusCreditsScenario,
+  "long-detail-rows": longDetailRowsScenario,
   "agent-sessions-hosts": agentSessionsHostsScenario,
   "copilot-daily-target": copilotDailyTargetScenario,
   "perplexity-org-credits": perplexityOrgCreditsScenario,
