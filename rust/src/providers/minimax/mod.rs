@@ -57,6 +57,30 @@ fn is_auth_status(status: reqwest::StatusCode) -> bool {
     status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN
 }
 
+/// The usage page's client: it does not follow redirects, so a sign-in
+/// redirect reaches the quota-API fallback instead of the sign-in page's
+/// 401/403.
+fn page_http_client() -> Result<reqwest::Client, ProviderError> {
+    crate::core::credentialed_http_client_builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(30))
+        .build()
+        .map_err(|e| ProviderError::Other(e.to_string()))
+}
+
+/// On the current China console, 1016 "invalid api key" is a stale session.
+fn reject_stale_session(
+    endpoints: &WebEndpoints,
+    json: &serde_json::Value,
+) -> Result<(), ProviderError> {
+    if endpoints.invalid_key_is_stale_session
+        && coding_plan::base_resp_status_code(json) == Some(INVALID_API_KEY_STATUS)
+    {
+        return Err(ProviderError::AuthRequired);
+    }
+    Ok(())
+}
+
 /// 401/403 read as AuthRequired and other failures as
 /// "MiniMax {what} returned status {status}". With `unavailable_is_parse`,
 /// 302/404/405 read as Parse so the caller tries its next URL.
@@ -527,7 +551,7 @@ impl MiniMaxProvider {
         cookie_header: &str,
         endpoints: &WebEndpoints,
     ) -> Result<UsageSnapshot, ProviderError> {
-        let client = http_client()?;
+        let client = page_http_client()?;
 
         let response = console_get(
             &client,
@@ -564,6 +588,7 @@ impl MiniMaxProvider {
             let json: serde_json::Value = response.json().await.map_err(|e| {
                 ProviderError::Parse(format!("Failed to parse coding plan JSON: {e}"))
             })?;
+            reject_stale_session(endpoints, &json)?;
             match coding_plan::parse_coding_plan_value(&json, now) {
                 Ok(snapshot) => return coding_plan_html::to_usage_snapshot(&snapshot, now),
                 Err(ProviderError::Parse(msg)) => {
@@ -655,11 +680,7 @@ impl MiniMaxProvider {
                 .json()
                 .await
                 .map_err(|e| ProviderError::Parse(format!("Failed to parse remains JSON: {e}")))?;
-            if endpoints.invalid_key_is_stale_session
-                && coding_plan::base_resp_status_code(&json) == Some(INVALID_API_KEY_STATUS)
-            {
-                return Err(ProviderError::AuthRequired);
-            }
+            reject_stale_session(endpoints, &json)?;
             return coding_plan::parse_coding_plan_value(&json, now);
         }
 
@@ -739,8 +760,9 @@ impl MiniMaxProvider {
         {
             return Err(ProviderError::NoCookies);
         }
-        let mut scan =
-            BrowserCookieScan::with_store(store, region.cookie_search_domains()).browser_major();
+        let mut scan = BrowserCookieScan::with_store(store, region.cookie_search_domains())
+            .browser_major()
+            .per_domain_sessions();
         let mut failure: Option<ProviderError> = None;
         for candidate in scan.by_ref() {
             let endpoints = endpoints_for(&candidate.domain);

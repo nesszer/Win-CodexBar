@@ -802,3 +802,133 @@ async fn a_hanging_china_console_leaves_time_for_the_legacy_console() {
     );
     drop(hanging);
 }
+
+#[tokio::test]
+async fn a_sign_in_redirect_on_the_page_still_tries_the_quota_api() {
+    let mut server = mockito::Server::new_async().await;
+    let page = server
+        .mock("GET", "/page")
+        .with_status(302)
+        .with_header("location", &format!("{}/login", server.url()))
+        .expect(1)
+        .create_async()
+        .await;
+    let login = server
+        .mock("GET", "/login")
+        .with_status(401)
+        .expect(0)
+        .create_async()
+        .await;
+    let remains = json_mock(&mut server, "/remains", "session=fixture", REMAINS_OK)
+        .expect(1)
+        .create_async()
+        .await;
+    let endpoints = mock_endpoints(
+        &server.url(),
+        MiniMaxRegion::ChinaMainland,
+        "",
+        &["/remains"],
+    );
+
+    let result = MiniMaxProvider::new()
+        .fetch_coding_plan_with_cookie("session=fixture", &endpoints)
+        .await;
+
+    for mock in [page, login, remains] {
+        mock.assert_async().await;
+    }
+    let usage = result.expect("quota after the redirect");
+    assert!((usage.primary.used_percent - 8.0).abs() < 1e-9);
+}
+
+#[tokio::test]
+async fn the_china_consoles_invalid_key_page_reads_as_a_stale_session() {
+    for (stale_rule, expect_auth) in [(true, true), (false, false)] {
+        let mut server = mockito::Server::new_async().await;
+        let page = json_mock(&mut server, "/page", "session=fixture", INVALID_API_KEY)
+            .expect(1)
+            .create_async()
+            .await;
+        let mut endpoints = mock_endpoints(
+            &server.url(),
+            MiniMaxRegion::ChinaMainland,
+            "",
+            &["/remains"],
+        );
+        endpoints.invalid_key_is_stale_session = stale_rule;
+
+        let result = MiniMaxProvider::new()
+            .fetch_coding_plan_with_cookie("session=fixture", &endpoints)
+            .await;
+
+        page.assert_async().await;
+        if expect_auth {
+            assert!(
+                matches!(result, Err(ProviderError::AuthRequired)),
+                "{result:?}"
+            );
+        } else {
+            assert!(
+                matches!(&result, Err(ProviderError::Other(message)) if message == "invalid api key"),
+                "{result:?}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn one_header_on_both_domains_still_reaches_the_legacy_console() {
+    let mut server = mockito::Server::new_async().await;
+    let mut mocks = Vec::new();
+    for prefix in ["/cn", "/legacy"] {
+        mocks.push(
+            server
+                .mock("GET", format!("{prefix}/page").as_str())
+                .with_status(404)
+                .expect(1)
+                .create_async()
+                .await,
+        );
+    }
+    mocks.push(
+        server
+            .mock("GET", "/cn/remains")
+            .with_status(401)
+            .expect(1)
+            .create_async()
+            .await,
+    );
+    mocks.push(
+        json_mock(&mut server, "/legacy/remains", "s=shared", REMAINS_OK)
+            .expect(1)
+            .create_async()
+            .await,
+    );
+    let store = FakeCookieStore::default()
+        .with(
+            BrowserType::Chrome,
+            "minimax.cn",
+            FakeRead::Cookies(vec![("s", "shared")]),
+        )
+        .with(
+            BrowserType::Chrome,
+            "minimaxi.com",
+            FakeRead::Cookies(vec![("s", "shared")]),
+        );
+
+    let base = server.url();
+    let result = MiniMaxProvider::new()
+        .fetch_with_browser_cookies(
+            &FetchContext::default(),
+            &store,
+            MiniMaxRegion::ChinaMainland,
+            routed_endpoints(&base),
+        )
+        .await;
+
+    for mock in mocks {
+        mock.assert_async().await;
+    }
+    let result = result.expect("legacy session");
+    assert!((result.usage.primary.used_percent - 8.0).abs() < 1e-9);
+}
