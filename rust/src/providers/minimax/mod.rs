@@ -57,9 +57,9 @@ fn is_auth_status(status: reqwest::StatusCode) -> bool {
     status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN
 }
 
-/// The usage page's client: it does not follow redirects, so a sign-in
-/// redirect reaches the quota-API fallback instead of the sign-in page's
-/// 401/403.
+/// The current China console's usage-page client: it does not follow
+/// redirects, so a sign-in redirect reaches the quota-API fallback instead
+/// of the sign-in page's 401/403.
 fn page_http_client() -> Result<reqwest::Client, ProviderError> {
     crate::core::credentialed_http_client_builder()
         .redirect(reqwest::redirect::Policy::none())
@@ -149,6 +149,9 @@ pub(super) struct WebEndpoints {
     /// A quota reply of 1016 "invalid api key" means a stale session
     /// (`AuthRequired`), not an error to show.
     pub(super) invalid_key_is_stale_session: bool,
+    /// The usage page follows same-origin redirects (the legacy consoles).
+    /// When false, any redirect moves on to the quota API.
+    pub(super) page_follows_redirects: bool,
 }
 
 /// MiniMax API region
@@ -258,6 +261,7 @@ impl MiniMaxRegion {
             legacy_extras: true,
             request_timeout: None,
             invalid_key_is_stale_session: false,
+            page_follows_redirects: true,
         }
     }
 
@@ -281,6 +285,7 @@ impl MiniMaxRegion {
             legacy_extras: false,
             request_timeout: Some(CN_CONSOLE_TIMEOUT),
             invalid_key_is_stale_session: true,
+            page_follows_redirects: false,
         }
     }
 
@@ -551,7 +556,11 @@ impl MiniMaxProvider {
         cookie_header: &str,
         endpoints: &WebEndpoints,
     ) -> Result<UsageSnapshot, ProviderError> {
-        let client = page_http_client()?;
+        let client = if endpoints.page_follows_redirects {
+            http_client()?
+        } else {
+            page_http_client()?
+        };
 
         let response = console_get(
             &client,
@@ -564,6 +573,15 @@ impl MiniMaxProvider {
         .send()
         .await?;
         let now = Utc::now();
+        if !endpoints.page_follows_redirects && response.status().is_redirection() {
+            tracing::debug!(
+                "MiniMax coding plan redirected ({}); trying remains API",
+                response.status()
+            );
+            return self
+                .fetch_coding_plan_remains_fallback(cookie_header, endpoints, now)
+                .await;
+        }
         // Upstream #4832: a redirected or missing page moves on to the remains API.
         match check_status(response.status(), "coding plan", true) {
             Ok(()) => {}

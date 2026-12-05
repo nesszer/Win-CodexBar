@@ -166,6 +166,7 @@ fn mock_endpoints(
         legacy_extras: false,
         request_timeout: None,
         invalid_key_is_stale_session: false,
+        page_follows_redirects: true,
     }
 }
 
@@ -804,41 +805,81 @@ async fn a_hanging_china_console_leaves_time_for_the_legacy_console() {
 }
 
 #[tokio::test]
-async fn a_sign_in_redirect_on_the_page_still_tries_the_quota_api() {
-    let mut server = mockito::Server::new_async().await;
-    let page = server
-        .mock("GET", "/page")
-        .with_status(302)
-        .with_header("location", &format!("{}/login", server.url()))
-        .expect(1)
-        .create_async()
-        .await;
-    let login = server
-        .mock("GET", "/login")
-        .with_status(401)
-        .expect(0)
-        .create_async()
-        .await;
-    let remains = json_mock(&mut server, "/remains", "session=fixture", REMAINS_OK)
-        .expect(1)
-        .create_async()
-        .await;
-    let endpoints = mock_endpoints(
-        &server.url(),
-        MiniMaxRegion::ChinaMainland,
-        "",
-        &["/remains"],
-    );
+async fn a_sign_in_redirect_on_the_china_console_page_still_tries_the_quota_api() {
+    for status in [301, 302, 307] {
+        let mut server = mockito::Server::new_async().await;
+        let page = server
+            .mock("GET", "/page")
+            .with_status(status)
+            .with_header("location", &format!("{}/login", server.url()))
+            .expect(1)
+            .create_async()
+            .await;
+        let login = server
+            .mock("GET", "/login")
+            .with_status(401)
+            .expect(0)
+            .create_async()
+            .await;
+        let remains = json_mock(&mut server, "/remains", "session=fixture", REMAINS_OK)
+            .expect(1)
+            .create_async()
+            .await;
+        let mut endpoints = mock_endpoints(
+            &server.url(),
+            MiniMaxRegion::ChinaMainland,
+            "",
+            &["/remains"],
+        );
+        endpoints.page_follows_redirects = false;
 
-    let result = MiniMaxProvider::new()
-        .fetch_coding_plan_with_cookie("session=fixture", &endpoints)
-        .await;
+        let result = MiniMaxProvider::new()
+            .fetch_coding_plan_with_cookie("session=fixture", &endpoints)
+            .await;
 
-    for mock in [page, login, remains] {
-        mock.assert_async().await;
+        for mock in [page, login, remains] {
+            mock.assert_async().await;
+        }
+        let usage = result.unwrap_or_else(|error| panic!("{status}: {error}"));
+        assert!((usage.primary.used_percent - 8.0).abs() < 1e-9);
     }
-    let usage = result.expect("quota after the redirect");
-    assert!((usage.primary.used_percent - 8.0).abs() < 1e-9);
+}
+
+#[tokio::test]
+async fn a_legacy_page_still_follows_a_same_origin_redirect() {
+    for region in [MiniMaxRegion::Global, MiniMaxRegion::ChinaMainland] {
+        let mut server = mockito::Server::new_async().await;
+        let page = server
+            .mock("GET", "/page")
+            .with_status(301)
+            .with_header("location", &format!("{}/usage", server.url()))
+            .expect(1)
+            .create_async()
+            .await;
+        let usage_page = server
+            .mock("GET", "/usage")
+            .with_header("content-type", "application/json")
+            .with_body(REMAINS_OK)
+            .expect(1)
+            .create_async()
+            .await;
+        let remains = server
+            .mock("GET", "/remains")
+            .expect(0)
+            .create_async()
+            .await;
+        let endpoints = mock_endpoints(&server.url(), region, "", &["/remains"]);
+
+        let result = MiniMaxProvider::new()
+            .fetch_coding_plan_with_cookie("session=fixture", &endpoints)
+            .await;
+
+        for mock in [page, usage_page, remains] {
+            mock.assert_async().await;
+        }
+        let usage = result.unwrap_or_else(|error| panic!("{region:?}: {error}"));
+        assert!((usage.primary.used_percent - 8.0).abs() < 1e-9);
+    }
 }
 
 #[tokio::test]

@@ -136,10 +136,12 @@ fn only_the_current_china_console_gets_the_short_timeout_and_stale_key_rule() {
         Some(std::time::Duration::from_secs(8))
     );
     assert!(current.invalid_key_is_stale_session);
+    assert!(!current.page_follows_redirects);
     for region in [MiniMaxRegion::Global, MiniMaxRegion::ChinaMainland] {
         let legacy = region.legacy_endpoints();
         assert_eq!(legacy.request_timeout, None, "{region:?}");
         assert!(!legacy.invalid_key_is_stale_session, "{region:?}");
+        assert!(legacy.page_follows_redirects, "{region:?}");
     }
 }
 
