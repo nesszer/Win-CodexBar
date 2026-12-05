@@ -244,6 +244,7 @@
   color: var(--mac-text);
   font-weight: 500;
   overflow-wrap: anywhere;
+  text-wrap: pretty;
 }
 
 .menu-surface--tray .card-kv__secondary {
@@ -251,6 +252,7 @@
   font: var(--mac-text-caption2);
   color: var(--mac-text-2);
   overflow-wrap: anywhere;
+  text-wrap: pretty;
 }
 
 .menu-surface--tray .card-kv__track,

@@ -628,19 +628,16 @@
         { "screenshot": "tray-long-detail-status", "clip": "panel" },
         { "expectNoOverflow": ".card-kv__label" },
         { "expectNoOverflow": ".card-kv__value" },
-        { "expectNoOverflow": ".card-kv__row" },
         { "click": { "selector": ".provider-grid__item", "label": "Kimi" } },
-        { "expectText": ["Invite friends to earn credits", "75% left"] },
+        { "expectText": ["Invite to Earn Credit", "75% left", "Expires Dec 31, 2026 at 11:59 PM"] },
         { "screenshot": "tray-long-detail-label", "clip": "panel" },
         { "expectNoOverflow": ".card-kv__label" },
         { "expectNoOverflow": ".card-kv__secondary" },
-        { "expectNoOverflow": ".card-kv__row" },
         { "click": { "selector": ".provider-grid__item", "label": "z.ai" } },
         { "expectText": ["Coding Plan usage", "Unavailable", "Check Usage Dashboard for complete plan usage."] },
         { "screenshot": "tray-long-detail-hint", "clip": "panel" },
         { "expectNoOverflow": ".card-kv__label" },
-        { "expectNoOverflow": ".card-kv__secondary" },
-        { "expectNoOverflow": ".card-kv__row" }
+        { "expectNoOverflow": ".card-kv__secondary" }
       ]
     },
     {

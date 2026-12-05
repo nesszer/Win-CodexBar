@@ -1363,8 +1363,8 @@ function kimiBonusCreditsScenario(now: Date): ProofScenario {
 
 /**
  * Default data plus Kimi and z.ai, with detail rows wider than the 310 px card:
- * Claude's CLI "Status" notice (short label, long value), a Kimi gift with a
- * long title and no expiry (long label, short value), and z.ai's unavailable
+ * Claude's CLI "Status" notice (short label, long value), Kimi's gift rows
+ * (medium label, short value, long expiry under it), and z.ai's unavailable
  * quota row (medium label, short value, long hint under it).
  */
 function longDetailRowsScenario(now: Date): ProofScenario {
@@ -1377,7 +1377,6 @@ function longDetailRowsScenario(now: Date): ProofScenario {
     secondaryValue: null,
     progress: null,
   };
-  const kimi = kimiSnapshot(now);
   const zai = providerSnapshot(
     {
       providerId: "zai",
@@ -1410,14 +1409,7 @@ function longDetailRowsScenario(now: Date): ProofScenario {
           ? { ...snapshot, displayDetails: [...(snapshot.displayDetails ?? []), status] }
           : snapshot,
       ),
-      {
-        ...kimi,
-        displayDetails: (kimi.displayDetails ?? []).map((detail, index) =>
-          index === 0
-            ? { ...detail, title: "Invite friends to earn credits", secondaryValue: null }
-            : detail,
-        ),
-      },
+      kimiSnapshot(now),
       zai,
     ],
   };
