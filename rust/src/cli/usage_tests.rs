@@ -484,6 +484,64 @@ fn usage_sends_the_saved_user_agent_only_with_the_saved_manual_cookie() {
 }
 
 #[test]
+fn usage_sends_the_saved_openai_organization() {
+    let mut settings = Settings::default();
+    settings.set_organization_id(ProviderId::OpenAIApi, " org-fixture ");
+    let mut saved = FetchContext::default();
+    super::fetch_helpers::populate_saved_organization(ProviderId::OpenAIApi, &settings, &mut saved);
+    assert_eq!(saved.organization_id.as_deref(), Some("org-fixture"));
+
+    let mut unset = FetchContext::default();
+    super::fetch_helpers::populate_saved_organization(
+        ProviderId::OpenAIApi,
+        &Settings::default(),
+        &mut unset,
+    );
+    assert_eq!(unset.organization_id, None);
+}
+
+#[test]
+fn usage_drops_the_saved_organization_for_a_selected_token_account() {
+    let mut settings = Settings::default();
+    settings.set_organization_id(ProviderId::OpenRouter, "org-fixture");
+    let mut data = ProviderAccountData::new();
+    data.add_account(TokenAccount::new("Personal", "sk-or-v1-personal"));
+    data.add_account(TokenAccount::new("Work", "sk-or-v1-work"));
+    data.set_active(0);
+    let context = |account_ref: Option<&str>, accounts: Option<&ProviderAccountData>| {
+        let (api_key, token_account_kind) = super::fetch_helpers::cli_api_key(
+            ProviderId::OpenRouter,
+            accounts,
+            account_ref,
+            || Some("sk-or-v1-stored".to_string()),
+        )
+        .unwrap();
+        let mut ctx = FetchContext {
+            api_key,
+            token_account_kind,
+            ..FetchContext::default()
+        };
+        super::fetch_helpers::populate_saved_organization(
+            ProviderId::OpenRouter,
+            &settings,
+            &mut ctx,
+        );
+        ctx
+    };
+
+    let active = context(None, Some(&data));
+    assert_eq!(active.api_key.as_deref(), Some("sk-or-v1-personal"));
+    assert_eq!(active.organization_id, None);
+    let labeled = context(Some("work"), Some(&data));
+    assert_eq!(labeled.api_key.as_deref(), Some("sk-or-v1-work"));
+    assert_eq!(labeled.organization_id, None);
+
+    let stored = context(None, None);
+    assert_eq!(stored.api_key.as_deref(), Some("sk-or-v1-stored"));
+    assert_eq!(stored.organization_id.as_deref(), Some("org-fixture"));
+}
+
+#[test]
 fn openrouter_account_ref_resolves_labeled_key() {
     let mut data = ProviderAccountData::new();
     data.add_account(TokenAccount::new("Personal", "sk-or-v1-personal"));

@@ -169,8 +169,11 @@ pub async fn fetch_provider_result(
         populate_saved_cookie(provider_id, &settings, ManualCookies::load, &mut ctx);
     }
     if !account_projected && ctx.api_key.is_none() {
-        ctx.api_key = resolve_cli_api_key(provider_id, command.account.as_deref())?;
+        let (api_key, account_kind) = resolve_cli_api_key(provider_id, command.account.as_deref())?;
+        ctx.api_key = api_key;
+        ctx.token_account_kind = account_kind;
     }
+    populate_saved_organization(provider_id, &settings, &mut ctx);
     let mut result = provider.fetch_usage(&ctx).await?;
     result.source_label.push_str(source_label_suffix);
     let status = if let Some(fut) = status_future {
@@ -208,6 +211,18 @@ pub(super) fn populate_saved_cookie(
             .filter(|agent| !agent.is_empty())
             .map(str::to_owned);
     }
+}
+
+/// The saved organization, trimmed, as the app sends it. A selected token
+/// account clears it (upstream: an account never inherits an organization).
+pub(super) fn populate_saved_organization(
+    provider: ProviderId,
+    settings: &Settings,
+    ctx: &mut crate::core::FetchContext,
+) {
+    let organization = settings.organization_id(provider).trim();
+    ctx.organization_id = (ctx.token_account_kind.is_none() && !organization.is_empty())
+        .then(|| organization.to_owned());
 }
 
 /// Apply the selected labeled account to the same route used by the desktop
@@ -274,35 +289,45 @@ pub(super) fn project_token_account(
     }
 }
 
-/// Resolve an API key from token accounts (active or `--account`) then stored keys.
-///
-/// Token-account env injection takes precedence over `api_keys.json` so multi-key
-/// providers (OpenRouter, z.ai, ...) honor the selected labeled account.
 fn resolve_cli_api_key(
     provider_id: ProviderId,
     account_ref: Option<&str>,
-) -> anyhow::Result<Option<String>> {
-    if TokenAccountSupport::is_supported(provider_id)
-        && let Ok(data) = TokenAccountStore::new().load_provider(provider_id)
-        && !data.accounts.is_empty()
-    {
-        let account = if let Some(account_ref) = account_ref {
-            find_token_account(&data, account_ref)?
-        } else {
-            data.active_account().ok_or_else(|| {
-                anyhow::anyhow!("No active token account for {}", provider_id.display_name())
-            })?
-        };
-        if let Some(env) = TokenAccountSupport::env_override(provider_id, &account.token)
-            && let Some(key) = env.into_values().next()
-        {
-            return Ok(Some(key));
-        }
-    }
+) -> anyhow::Result<(Option<String>, Option<TokenAccountKind>)> {
+    let accounts = TokenAccountSupport::is_supported(provider_id)
+        .then(|| TokenAccountStore::new().load_provider(provider_id).ok())
+        .flatten();
+    cli_api_key(provider_id, accounts.as_ref(), account_ref, || {
+        ApiKeys::load()
+            .get(provider_id.cli_name())
+            .map(str::to_string)
+    })
+}
 
-    Ok(ApiKeys::load()
-        .get(provider_id.cli_name())
-        .map(|s| s.to_string()))
+/// Resolve an API key from token accounts (active or `--account`) then stored
+/// keys, with the selected account's kind.
+///
+/// Token-account env injection takes precedence over `api_keys.json` so multi-key
+/// providers (OpenRouter, z.ai, ...) honor the selected labeled account.
+pub(super) fn cli_api_key(
+    provider_id: ProviderId,
+    accounts: Option<&crate::core::ProviderAccountData>,
+    account_ref: Option<&str>,
+    stored_key: impl FnOnce() -> Option<String>,
+) -> anyhow::Result<(Option<String>, Option<TokenAccountKind>)> {
+    let Some(data) = accounts.filter(|data| !data.accounts.is_empty()) else {
+        return Ok((stored_key(), None));
+    };
+    let account = if let Some(account_ref) = account_ref {
+        find_token_account(data, account_ref)?
+    } else {
+        data.active_account().ok_or_else(|| {
+            anyhow::anyhow!("No active token account for {}", provider_id.display_name())
+        })?
+    };
+    let key = TokenAccountSupport::env_override(provider_id, &account.token)
+        .and_then(|env| env.into_values().next());
+    let kind = TokenAccountSupport::account_kind(provider_id, &account.token);
+    Ok((key.or_else(stored_key), Some(kind)))
 }
 
 pub(super) fn find_token_account<'a>(
