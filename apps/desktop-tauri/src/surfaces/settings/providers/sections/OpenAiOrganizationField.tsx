@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { LocaleKey } from "../../../../i18n/keys";
 import type { SettingsUpdate } from "../../../../types/bridge";
 
@@ -17,11 +17,22 @@ interface Props {
 export function OpenAiOrganizationField({ value, disabled, t, onSettingsChange }: Props) {
   const [draft, setDraft] = useState(value);
   const helpId = useId();
-  useEffect(() => setDraft(value), [value]);
+  // The trimmed draft last sent to the backend, until the saved value comes back.
+  const submitted = useRef<string | null>(null);
+  useEffect(() => {
+    const sent = submitted.current;
+    // An earlier save came back while a later one is still pending: wait for it.
+    if (sent !== null && value !== sent) return;
+    submitted.current = null;
+    // Keep edits typed while a save was in flight.
+    setDraft((current) => (sent === null || current.trim() === sent ? value : current));
+  }, [value]);
 
   const save = () => {
     const next = draft.trim();
-    if (next === value.trim()) return;
+    // Compare with the pending save, so restoring the old value while another is in flight still saves.
+    if (next === (submitted.current ?? value.trim())) return;
+    submitted.current = next;
     onSettingsChange({ openAiOrganizationId: next });
   };
 
