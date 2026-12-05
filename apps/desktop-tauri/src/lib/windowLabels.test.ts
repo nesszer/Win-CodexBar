@@ -19,6 +19,17 @@ describe("localizeWindowLabel", () => {
     expect(localizeWindowLabel("Organization", t)).toBe("t:DevinOrganizationLabel");
   });
 
+  it("translates the Notion credit rows and keeps Standard and Select as names", () => {
+    expect(localizeProviderLabel("Personal credits", t)).toBe("t:WindowLabelPersonalCredits");
+    expect(localizeProviderLabel("Standard remaining", t)).toBe("t:WindowLabelStandardRemaining");
+    expect(localizeProviderLabel("Select remaining", t)).toBe("t:WindowLabelSelectRemaining");
+    expect(localizeProviderLabel("Remaining credits", t)).toBe("t:WindowLabelRemainingCredits");
+    expect(localizeProviderLabel("Notion Credits", t)).toBe("t:WindowLabelNotionCredits");
+    // "Standard" already maps to the shared WindowLabelStandard key.
+    expect(localizeWindowLabel("Standard", t)).toBe("t:WindowLabelStandard");
+    expect(localizeWindowLabel("Select", t)).toBe("Select");
+  });
+
   it("fills the duration templates", () => {
     const ru = (key: LocaleKey) =>
       ({ WindowLabelHours: "{} ч", WindowLabelHourQuota: "Квота на {} ч", WindowLabelDays: "{} дн.", ProviderSessionLabel: "Сессия" })[
