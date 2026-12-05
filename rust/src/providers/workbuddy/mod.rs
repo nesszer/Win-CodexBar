@@ -45,7 +45,7 @@ const FREE_PATH: &str = "/billing/meter/get-user-resource-free-packages";
 const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
 /// Upstream clamps the web timeout to 1-30 seconds.
 const MAX_TIMEOUT_SECONDS: u64 = 30;
-/// The reset lookup shares five seconds across both package listings and
+/// The listing lookup shares five seconds across both package listings and
 /// stops when less than one second is left.
 const RESET_BUDGET: Duration = Duration::from_secs(5);
 const MIN_LISTING_BUDGET: Duration = Duration::from_secs(1);
@@ -171,12 +171,14 @@ impl WorkBuddyProvider {
                 continue;
             };
             let summary = model::parse_summary(&data)?;
-            let resets_at = if summary.total > 0.0 {
-                next_reset(&site, cookie, agent.as_deref(), (self.now)()).await
+            // Without a meter or rewards, nothing shows what the listings answer.
+            let wants_rewards = summary.rewards.is_some();
+            let ends = if summary.total > 0.0 || wants_rewards {
+                listing_ends(&site, cookie, agent.as_deref(), (self.now)(), wants_rewards).await
             } else {
-                None
+                model::ListingEnds::default()
             };
-            return Ok(model::result(&summary, resets_at));
+            return Ok(model::result(&summary, ends, &chrono::Local));
         }
         if rejected {
             // A browser that could not be read (e.g. Chrome behind App-Bound
@@ -349,23 +351,28 @@ async fn summary(
     Ok(None)
 }
 
-/// Upstream `nextReset` (#4767): the earliest future cycle end in the paid
-/// listing, else in the free listing. The paid subscription cycle is what
-/// refills the allowance, so a free grant that expires sooner must not shorten
-/// it; the free listing is only queried when the paid one has no future end.
-/// A failed listing never discards the balance.
-async fn next_reset(
+/// Upstream `listings` (#4767, #4799): the reset is the earliest future cycle
+/// end in the paid listing, else among the free listing's non-reward grants.
+/// The paid subscription cycle is what refills the allowance, so a free grant
+/// that expires sooner must not shorten it. The reward expiry lives only in
+/// the free listing, so that listing is queried when the paid one has no
+/// future end or when the account holds reward credits. A failed listing
+/// never discards the balance.
+async fn listing_ends(
     site: &Site<'_>,
     cookie: &str,
     agent: Option<&str>,
     now: DateTime<Utc>,
-) -> Option<DateTime<Utc>> {
+    wants_rewards: bool,
+) -> model::ListingEnds {
     let deadline = Instant::now() + RESET_BUDGET;
-    let listings: [(&str, &[&str]); 2] = [
-        (PAID_PATH, &PAID_PACKAGE_CODES),
-        (FREE_PATH, &FREE_PACKAGE_CODES),
+    let listings: [(&str, &[&str], bool); 2] = [
+        (PAID_PATH, &PAID_PACKAGE_CODES, false),
+        (FREE_PATH, &FREE_PACKAGE_CODES, true),
     ];
-    for (path, codes) in listings {
+    let mut paid_reset = None;
+    let mut free = model::ListingEnds::default();
+    for (path, codes, free_listing) in listings {
         let remaining = deadline.saturating_duration_since(Instant::now());
         let Some(timeout) = listing_timeout(site.timeout, remaining) else {
             break;
@@ -379,16 +386,28 @@ async fn next_reset(
         });
         match site.post(cookie, agent, path, &body, timeout).await {
             Ok(page) => {
-                if let Some(end) = model::earliest_reset(&page, now) {
-                    return Some(end);
+                let ends = model::listing_ends(&page, now, free_listing);
+                if free_listing {
+                    free = ends;
+                } else {
+                    paid_reset = ends.reset;
                 }
             }
             Err(_) => {
-                tracing::debug!(path, "WorkBuddy package listing failed; reset time omitted");
+                tracing::debug!(
+                    path,
+                    "WorkBuddy package listing failed; its dates are omitted"
+                );
             }
         }
+        if paid_reset.is_some() && !wants_rewards {
+            break;
+        }
     }
-    None
+    model::ListingEnds {
+        reset: paid_reset.or(free.reset),
+        reward_expiry: free.reward_expiry,
+    }
 }
 
 enum Failure {

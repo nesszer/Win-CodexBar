@@ -131,6 +131,8 @@ const PROVIDER_LABEL_KEYS: Record<string, LocaleKey> = {
   "professional voices": "ProviderLabelProfessionalVoices",
   "voucher balance": "ProviderLabelVoucherBalance",
   "cash balance": "ProviderLabelCashBalance",
+  rewards: "ProviderLabelRewards",
+  "reward expiry": "ProviderLabelRewardExpiry",
   "flex credits": "ProviderLabelFlexCredits",
   "event credits": "ProviderLabelEventCredits",
   "monthly plan": "ProviderLabelMonthlyPlan",

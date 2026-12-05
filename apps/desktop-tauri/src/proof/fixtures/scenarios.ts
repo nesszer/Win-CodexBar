@@ -68,6 +68,7 @@ export const PROOF_SCENARIO_NAMES = [
   "copilot-daily-target",
   "perplexity-org-credits",
   "workbuddy-manual-cookies",
+  "workbuddy-reward-credits",
 ] as const;
 
 export type ProofScenarioName = (typeof PROOF_SCENARIO_NAMES)[number];
@@ -1347,6 +1348,61 @@ function workBuddyManualCookiesScenario(now: Date): ProofScenario {
   };
 }
 
+/**
+ * WorkBuddy with platform reward credits (upstream #4799): the Credits meter
+ * keeps the whole allowance, the reward share has its own Rewards bar with the
+ * balance as its detail line, and the earliest reward grant still holding
+ * credits is a Reward expiry row. Amounts are upstream's live sample.
+ */
+function workBuddyRewardCreditsScenario(now: Date): ProofScenario {
+  const scenario = workBuddyManualCookiesScenario(now);
+  return {
+    ...scenario,
+    name: "workbuddy-reward-credits",
+    providers: [
+      providerSnapshot(
+        {
+          providerId: "workbuddy",
+          displayName: "WorkBuddy",
+          primary: {
+            ...rateWindow(now, ((6139 - 4100.09) / 6139) * 100, null, 27 * DAY_MINUTES),
+            resetDescription: "4,100.09 / 6,139 credits left",
+            descriptionIsDetail: true,
+          },
+          primaryLabel: "Credits",
+          updatedAt: isoBefore(now, 1),
+        },
+        {
+          extraRateWindows: [
+            {
+              fallbackLane: true,
+              id: "rewards",
+              title: "Rewards",
+              window: {
+                ...rateWindow(now, ((2139 - 621) / 2139) * 100, null, null),
+                resetDescription: "621 / 2,139 credits left",
+                descriptionIsDetail: true,
+              },
+            },
+          ],
+          planName: "标准版",
+          sourceLabel: "web",
+          displayDetails: [
+            {
+              id: "reward-expiry",
+              sectionTitle: "Credits",
+              title: "Reward expiry",
+              value: "Nov 11",
+              secondaryValue: null,
+              progress: null,
+            },
+          ],
+        },
+      ),
+    ],
+  };
+}
+
 /** Kimi on a lapsed plan, showing the "Bonus credits" rows beside the membership pool. */
 function kimiBonusCreditsScenario(now: Date): ProofScenario {
   return {
@@ -1473,6 +1529,7 @@ const BUILDERS: Record<ProofScenarioName, (now: Date) => ProofScenario> = {
   "copilot-daily-target": copilotDailyTargetScenario,
   "perplexity-org-credits": perplexityOrgCreditsScenario,
   "workbuddy-manual-cookies": workBuddyManualCookiesScenario,
+  "workbuddy-reward-credits": workBuddyRewardCreditsScenario,
 };
 
 export function isProofScenarioName(value: string): value is ProofScenarioName {

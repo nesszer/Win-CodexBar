@@ -619,6 +619,15 @@
       ]
     },
     {
+      "name": "flyout-workbuddy-reward-credits",
+      "query": "window=flyout&fixture=workbuddy-reward-credits&theme=dark",
+      "size": [310, 1032],
+      "steps": [
+        { "expectText": ["WorkBuddy", "4,100.09 / 6,139 credits left", "Rewards", "621 / 2,139 credits left", "Reward expiry", "Nov 11"] },
+        { "screenshot": "flyout-workbuddy-reward-credits", "clip": "panel" }
+      ]
+    },
+    {
       "name": "flyout-copilot-daily-target",
       "query": "window=flyout&fixture=copilot-daily-target&theme=dark",
       "size": [310, 1032],
