@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import type { LocaleKey } from "../../../../i18n/keys";
 import type { SettingsUpdate } from "../../../../types/bridge";
 
@@ -16,6 +16,7 @@ interface Props {
  */
 export function OpenAiOrganizationField({ value, disabled, t, onSettingsChange }: Props) {
   const [draft, setDraft] = useState(value);
+  const helpId = useId();
   useEffect(() => setDraft(value), [value]);
 
   const save = () => {
@@ -36,6 +37,7 @@ export function OpenAiOrganizationField({ value, disabled, t, onSettingsChange }
           disabled={disabled}
           spellCheck={false}
           aria-label={t("OpenAiOrganizationIdLabel")}
+          aria-describedby={helpId}
           placeholder={t("OpenAiOrganizationIdPlaceholder")}
           onChange={(e) => setDraft(e.target.value)}
           onBlur={save}
@@ -44,7 +46,9 @@ export function OpenAiOrganizationField({ value, disabled, t, onSettingsChange }
           }}
         />
       </label>
-      <div className="provider-detail-helper">{t("OpenAiOrganizationIdHelp")}</div>
+      <div id={helpId} className="provider-detail-helper">
+        {t("OpenAiOrganizationIdHelp")}
+      </div>
     </div>
   );
 }
