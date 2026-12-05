@@ -1353,7 +1353,7 @@ function workBuddyManualCookiesScenario(now: Date): ProofScenario {
  * WorkBuddy with platform reward credits (upstream #4799): the Credits meter
  * keeps the whole allowance, the reward share has its own Rewards bar with the
  * balance as its detail line, and the earliest reward grant still holding
- * credits is a Reward expiry row. Amounts are upstream's live sample.
+ * credits is a Reward expiry row. Amounts are invented for this proof.
  */
 function workBuddyRewardCreditsScenario(now: Date): ProofScenario {
   const scenario = workBuddyManualCookiesScenario(now);
@@ -1366,8 +1366,8 @@ function workBuddyRewardCreditsScenario(now: Date): ProofScenario {
           providerId: "workbuddy",
           displayName: "WorkBuddy",
           primary: {
-            ...rateWindow(now, ((6139 - 4100.09) / 6139) * 100, null, 27 * DAY_MINUTES),
-            resetDescription: "4,100.09 / 6,139 credits left",
+            ...rateWindow(now, ((5000 - 3250.5) / 5000) * 100, null, 27 * DAY_MINUTES),
+            resetDescription: "3,250.5 / 5,000 credits left",
             descriptionIsDetail: true,
           },
           primaryLabel: "Credits",
@@ -1380,8 +1380,8 @@ function workBuddyRewardCreditsScenario(now: Date): ProofScenario {
               id: "rewards",
               title: "Rewards",
               window: {
-                ...rateWindow(now, ((2139 - 621) / 2139) * 100, null, null),
-                resetDescription: "621 / 2,139 credits left",
+                ...rateWindow(now, ((1500 - 400) / 1500) * 100, null, null),
+                resetDescription: "400 / 1,500 credits left",
                 descriptionIsDetail: true,
               },
             },

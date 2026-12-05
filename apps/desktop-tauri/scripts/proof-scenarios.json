@@ -635,7 +635,7 @@
       "query": "window=flyout&fixture=workbuddy-reward-credits&theme=dark",
       "size": [310, 1032],
       "steps": [
-        { "expectText": ["WorkBuddy", "4,100.09 / 6,139 credits left", "Rewards", "621 / 2,139 credits left", "Reward expiry", "Nov 11"] },
+        { "expectText": ["WorkBuddy", "3,250.5 / 5,000 credits left", "Rewards", "400 / 1,500 credits left", "Reward expiry", "Nov 11"] },
         { "screenshot": "flyout-workbuddy-reward-credits", "clip": "panel" }
       ]
     },
