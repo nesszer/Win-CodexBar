@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import type { LocaleKey } from "../../../../i18n/keys";
 import type { SettingsUpdate } from "../../../../types/bridge";
-import { Field } from "../../../../components/FormControls";
 
 interface Props {
   /** Saved `openAiOrganizationId`. */
@@ -26,21 +25,26 @@ export function OpenAiOrganizationField({ value, disabled, t, onSettingsChange }
   };
 
   return (
-    <Field label={t("OpenAiOrganizationIdLabel")} description={t("OpenAiOrganizationIdHelp")}>
-      <input
-        type="text"
-        className="text-input"
-        value={draft}
-        disabled={disabled}
-        spellCheck={false}
-        aria-label={t("OpenAiOrganizationIdLabel")}
-        placeholder={t("OpenAiOrganizationIdPlaceholder")}
-        onChange={(e) => setDraft(e.target.value)}
-        onBlur={save}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") save();
-        }}
-      />
-    </Field>
+    // Stacked full-width field like Project ID: organization IDs run to about 28 characters.
+    <div>
+      <label className="provider-detail-field">
+        <span className="provider-detail-field__label">{t("OpenAiOrganizationIdLabel")}</span>
+        <input
+          type="text"
+          className="provider-detail-field__input"
+          value={draft}
+          disabled={disabled}
+          spellCheck={false}
+          aria-label={t("OpenAiOrganizationIdLabel")}
+          placeholder={t("OpenAiOrganizationIdPlaceholder")}
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={save}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") save();
+          }}
+        />
+      </label>
+      <div className="provider-detail-helper">{t("OpenAiOrganizationIdHelp")}</div>
+    </div>
   );
 }
