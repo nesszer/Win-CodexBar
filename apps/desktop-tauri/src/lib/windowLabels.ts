@@ -98,6 +98,7 @@ const PROVIDER_LABEL_KEYS: Record<string, LocaleKey> = {
   key: "WindowLabelKey",
   email: "WindowLabelEmail",
   account: "WindowLabelAccount",
+  organization: "DevinOrganizationLabel",
   "usage (last 7 days)": "WindowLabelUsageLast7Days",
   monthly: "ProviderLabelMonthly",
   hourly: "ProviderLabelHourly",

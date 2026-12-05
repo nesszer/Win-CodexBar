@@ -415,6 +415,21 @@
       ]
     },
     {
+      "name": "settings-perplexity-named-extra-metric",
+      "query": "window=settings&tab=providers:perplexity&fixture=perplexity-org-credits&theme=dark",
+      "size": [880, 620],
+      "steps": [
+        { "expectText": ["Perplexity", "Menu and floating bar metric", "Organization"] },
+        { "expectField": { "label": "Menu and floating bar metric", "value": "automatic", "options": ["Automatic", "Credits", "Bonus credits", "Tertiary", "Organization"] } },
+        { "expectNoText": "Extra usage" },
+        { "select": { "label": "Menu and floating bar metric", "value": "extra:org-credits" } },
+        { "expectCall": { "cmd": "update_settings", "args": { "patch": { "providerMetrics": { "perplexity": "extra:org-credits" } } } } },
+        { "expectField": { "label": "Menu and floating bar metric", "value": "extra:org-credits" } },
+        { "click": { "selector": ".settings-field__label", "label": "Menu and floating bar metric" } },
+        { "screenshot": "settings-perplexity-named-extra-metric" }
+      ]
+    },
+    {
       "name": "settings-claudeplatform-cookie-source",
       "query": "window=settings&tab=providers:claudeplatform&fixture=claudeplatform&theme=dark",
       "size": [880, 620],

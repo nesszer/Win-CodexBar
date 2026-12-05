@@ -466,6 +466,98 @@ Resets Apr 5, 2pm (America/Bogota)
     assert!(result.usage.model_specific.is_none());
 }
 
+fn model_breakdown_row(
+    result: &ProviderFetchResult,
+) -> Option<&crate::core::ProviderDisplayDetail> {
+    result
+        .display_details()
+        .iter()
+        .find(|row| row.id() == "claude-model-breakdown")
+}
+
+#[test]
+fn unavailable_model_breakdown_keeps_quotas_and_reports_its_cause() {
+    let output = "Settings  Status  Config  Usage  Stats
+Current session
+9% used
+Current week (all models)
+67% used
+Per-model breakdown unavailable (rate limited until 2:32pm)  r to retry
+";
+    assert!(claude_cli_error_from_output(output).is_none());
+
+    let result = parse_ok(output);
+
+    assert_eq!(result.usage.primary.used_percent, 9.0);
+    assert_eq!(
+        result.usage.secondary.as_ref().map(|w| w.used_percent),
+        Some(67.0)
+    );
+    assert!(result.usage.extra_rate_windows.is_empty());
+    let row = model_breakdown_row(&result).expect("breakdown notice row");
+    assert_eq!(row.title(), "Status");
+    assert_eq!(
+        row.value(),
+        "Per-model breakdown unavailable (rate limited until 2:32pm)"
+    );
+    assert_eq!(row.section_title(), None);
+}
+
+#[test]
+fn complete_latest_panel_clears_an_earlier_unavailable_breakdown_notice() {
+    let output = "Settings: Usage
+Current session
+9% used
+Per-model breakdown unavailable (rate limited until 2:32pm)  r to retry
+Settings: Usage
+Current session
+10% used
+Current week (Fable)
+42% used
+";
+    assert!(model_breakdown_row(&parse_ok(output)).is_none());
+}
+
+#[test]
+fn complete_colon_free_latest_panel_clears_an_earlier_breakdown_notice() {
+    let output = "Settings  Status  Config  Usage  Stats
+Current session
+9% used
+Per-model breakdown unavailable (rate limited until 2:32pm)  r to retry
+Settings  Status  Config  Usage  Stats
+Current session
+10% used
+Current week (Fable)
+42% used
+";
+    assert!(model_breakdown_row(&parse_ok(output)).is_none());
+}
+
+#[test]
+fn complete_panel_after_earlier_insights_clears_the_breakdown_notice() {
+    let output = "Settings: Usage
+Current session
+9% used
+Per-model breakdown unavailable (rate limited until 2:32pm)  r to retry
+What's contributing to your limits usage?
+Bash  40%
+Settings: Usage
+Current session
+10% used
+Current week (Fable)
+42% used
+";
+    assert!(model_breakdown_row(&parse_ok(output)).is_none());
+
+    let insight_only = "Settings: Usage
+Current session
+10% used
+What's contributing to your limits usage?
+Per-model breakdown unavailable (rate limited until 2:32pm)  40%
+";
+    assert!(model_breakdown_row(&parse_ok(insight_only)).is_none());
+}
+
 #[test]
 fn scoped_weekly_parser_handles_non_ascii_labels_and_reset_prefixes() {
     let now = "2026-04-02T18:00:00Z".parse::<DateTime<Utc>>().unwrap();

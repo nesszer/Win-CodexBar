@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex, PoisonError};
 
 use super::spec::{ALL, ProviderMetadata, ProviderSpec, SPECS};
 
@@ -198,15 +199,28 @@ impl ProviderId {
         matches!(self, ProviderId::OpenAIApi)
     }
 
-    /// Named extra allowances this provider publishes as extra rate windows
-    /// that may be chosen as the menu bar metric (upstream 0.73.0 #4269,
-    /// `menuBarMetrics.namedExtras`). Static so the picker can offer them
-    /// before the first refresh and shell code needs no provider instance.
+    /// Named extra allowances this provider declares as menu bar metrics
+    /// (see [`crate::core::Provider::named_extra_metrics`]). The declarations
+    /// are static, so each provider is built at most once for this lookup:
+    /// constructors build HTTP clients and read proxy settings from disk.
     pub fn named_extra_metrics(self) -> &'static [NamedExtraMetric] {
-        match self {
-            ProviderId::Cursor => crate::providers::cursor::NAMED_EXTRA_METRICS,
-            _ => &[],
+        static DECLARED: LazyLock<Mutex<HashMap<ProviderId, &'static [NamedExtraMetric]>>> =
+            LazyLock::new(Mutex::default);
+        let cached = DECLARED
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&self)
+            .copied();
+        if let Some(metrics) = cached {
+            return metrics;
         }
+        // Built outside the lock so a constructor never waits on this cache.
+        let metrics = crate::core::instantiate_provider(self).named_extra_metrics();
+        DECLARED
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(self, metrics);
+        metrics
     }
 
     /// The declared named extra allowance with this extra rate window id.
@@ -299,6 +313,26 @@ pub fn brand_color(id: ProviderId) -> &'static str {
 mod tests {
     use super::*;
     use crate::core::instantiate_provider;
+
+    #[test]
+    fn named_extra_metrics_are_the_provider_declarations_on_every_call() {
+        for id in ProviderId::all() {
+            let first = id.named_extra_metrics();
+            let second = id.named_extra_metrics();
+            assert!(std::ptr::eq(first, second), "{id:?}");
+            assert_eq!(
+                first,
+                instantiate_provider(*id).named_extra_metrics(),
+                "{id:?}"
+            );
+        }
+        assert_eq!(
+            ProviderId::Perplexity
+                .named_extra_metric("org-credits")
+                .map(|metric| metric.label),
+            Some("Organization")
+        );
+    }
 
     #[test]
     fn only_claude_offers_an_app_cookie_store() {
