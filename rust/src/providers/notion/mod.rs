@@ -4,9 +4,14 @@
 //! - `POST https://app.notion.com/api/v3/getSpaces`
 //! - `POST https://app.notion.com/api/v3/getCreditRateLimitStatus` body `{"spaceId":...}`
 //!
-//! Reports a rolling (session-shaped) primary window and a billing-period secondary
-//! window. Billing length uses the shared monthly sentinel so calendar-month pace
-//! can resolve the real cycle ending at `periodEndMs`.
+//! Reports the personal Standard and Select monthly allowances when the response
+//! carries them (upstream #5102, see `personal`), else the legacy rolling
+//! (session-shaped) primary window and billing-period secondary window. Billing
+//! length uses the shared monthly sentinel so calendar-month pace can resolve the
+//! real cycle ending at `periodEndMs`. A separate workspace Notion Credits balance
+//! is read from `POST https://app.notion.com/api/v3/getAIUsageEligibilityV2`.
+
+mod personal;
 
 use async_trait::async_trait;
 use chrono::{DateTime, TimeZone, Utc};
@@ -14,14 +19,18 @@ use reqwest::Client;
 use serde_json::Value;
 
 use crate::core::{
-    FetchContext, Provider, ProviderError, ProviderFetchResult, ProviderId, RateWindow, SourceMode,
-    UsageSnapshot,
+    FetchContext, Provider, ProviderDisplayDetail, ProviderError, ProviderFetchResult, ProviderId,
+    RateWindow, SourceMode, UsageSnapshot,
 };
 use crate::providers::browser_cookie_sessions;
+use personal::PersonalAllowances;
 
 const BASE_URL: &str = "https://app.notion.com";
 const GET_SPACES_URL: &str = "https://app.notion.com/api/v3/getSpaces";
 const RATE_LIMIT_URL: &str = "https://app.notion.com/api/v3/getCreditRateLimitStatus";
+const ELIGIBILITY_URL: &str = "https://app.notion.com/api/v3/getAIUsageEligibilityV2";
+/// Upstream #5102: the optional credits lookup has a three-second deadline.
+const ELIGIBILITY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 pub(crate) const DASHBOARD_URL: &str = "https://app.notion.com/";
 const SESSION_COOKIE_NAME: &str = "token_v2";
 const USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) \
@@ -122,6 +131,7 @@ struct CreditRateLimitStatus {
     window: Option<RollingWindow>,
     resets_in_seconds: Option<f64>,
     billing_period_window: Option<BillingPeriodWindow>,
+    personal: PersonalAllowances,
 }
 
 impl CreditRateLimitStatus {
@@ -139,7 +149,10 @@ impl NotionProvider {
 
     /// A usable pasted header is the only session tried. Otherwise each
     /// browser's session is tried in turn, moving on only after a 401.
-    async fn fetch_via_web(&self, ctx: &FetchContext) -> Result<UsageSnapshot, ProviderError> {
+    async fn fetch_via_web(
+        &self,
+        ctx: &FetchContext,
+    ) -> Result<ProviderFetchResult, ProviderError> {
         let client = crate::core::credentialed_http_client_builder()
             .timeout(std::time::Duration::from_secs(ctx.web_timeout.max(1)))
             .build()
@@ -167,7 +180,7 @@ impl NotionProvider {
         ctx: &FetchContext,
         client: &Client,
         cookie_header: &str,
-    ) -> Result<UsageSnapshot, ProviderError> {
+    ) -> Result<ProviderFetchResult, ProviderError> {
         let account = Self::fetch_account(client, cookie_header).await?;
         let workspace = account
             .resolve_workspace(ctx.workspace_id.as_deref())
@@ -177,16 +190,37 @@ impl NotionProvider {
             })?;
 
         let rate_limit = Self::fetch_rate_limit(client, cookie_header, &workspace.id).await?;
+        let usage =
+            build_usage_snapshot(&rate_limit, Some(&workspace), Some(&account), Utc::now())?;
+        let notion_credits = Self::fetch_notion_credits(client, cookie_header, &workspace.id).await;
+        Ok(ProviderFetchResult::new(usage, "web").with_display_details(
+            rate_limit
+                .personal
+                .remaining_rows()
+                .into_iter()
+                .chain(notion_credits),
+        ))
+    }
 
-        if rate_limit.is_not_applicable() {
-            let name = workspace.name.as_deref().unwrap_or("this workspace");
-            return Err(ProviderError::Other(format!(
-                "Notion AI usage allowance is not tracked for \"{name}\". \
-                 Allowances apply to Business and Enterprise workspaces."
-            )));
+    /// Workspace Notion Credits balance. Any failure (HTTP, 401/403, network,
+    /// timeout, JSON or shape) omits the row and keeps the allowance result.
+    async fn fetch_notion_credits(
+        client: &Client,
+        cookie_header: &str,
+        space_id: &str,
+    ) -> Option<ProviderDisplayDetail> {
+        let mut map = serde_json::Map::new();
+        map.insert("spaceId".into(), Value::String(space_id.to_string()));
+        let resp = Self::request(client, ELIGIBILITY_URL, cookie_header, &Value::Object(map))
+            .timeout(ELIGIBILITY_TIMEOUT)
+            .send()
+            .await
+            .ok()?;
+        if resp.status().as_u16() != 200 {
+            return None;
         }
-
-        build_usage_snapshot(&rate_limit, Some(&workspace), Some(&account), Utc::now())
+        let body: Value = resp.json().await.ok()?;
+        personal::notion_credits_row(&body)
     }
 
     async fn fetch_account(
@@ -221,19 +255,7 @@ impl NotionProvider {
         cookie_header: &str,
         body: &Value,
     ) -> Result<Value, ProviderError> {
-        let resp = client
-            .post(url)
-            .header("Cookie", cookie_header)
-            .header("Content-Type", "application/json")
-            .header("Accept", "*/*")
-            .header("Accept-Language", "en-US,en;q=0.9")
-            .header("User-Agent", USER_AGENT)
-            .header("Referer", DASHBOARD_URL)
-            .header("Origin", BASE_URL)
-            .header("Sec-Fetch-Dest", "empty")
-            .header("Sec-Fetch-Mode", "cors")
-            .header("Sec-Fetch-Site", "same-origin")
-            .json(body)
+        let resp = Self::request(client, url, cookie_header, body)
             .send()
             .await?;
 
@@ -251,6 +273,27 @@ impl NotionProvider {
         serde_json::from_str(&text)
             .map_err(|e| ProviderError::Parse(format!("Could not parse Notion usage: {e}")))
     }
+
+    fn request(
+        client: &Client,
+        url: &str,
+        cookie_header: &str,
+        body: &Value,
+    ) -> reqwest::RequestBuilder {
+        client
+            .post(url)
+            .header("Cookie", cookie_header)
+            .header("Content-Type", "application/json")
+            .header("Accept", "*/*")
+            .header("Accept-Language", "en-US,en;q=0.9")
+            .header("User-Agent", USER_AGENT)
+            .header("Referer", DASHBOARD_URL)
+            .header("Origin", BASE_URL)
+            .header("Sec-Fetch-Dest", "empty")
+            .header("Sec-Fetch-Mode", "cors")
+            .header("Sec-Fetch-Site", "same-origin")
+            .json(body)
+    }
 }
 
 #[async_trait]
@@ -262,10 +305,7 @@ impl Provider for NotionProvider {
     async fn fetch_usage(&self, ctx: &FetchContext) -> Result<ProviderFetchResult, ProviderError> {
         tracing::debug!("Fetching Notion AI usage");
         match ctx.source_mode {
-            SourceMode::Auto | SourceMode::Web => {
-                let usage = self.fetch_via_web(ctx).await?;
-                Ok(ProviderFetchResult::new(usage, "web"))
-            }
+            SourceMode::Auto | SourceMode::Web => self.fetch_via_web(ctx).await,
             SourceMode::Cli | SourceMode::OAuth => {
                 Err(ProviderError::UnsupportedSource(ctx.source_mode))
             }
@@ -289,6 +329,39 @@ fn build_usage_snapshot(
     account: Option<&NotionAccount>,
     now: DateTime<Utc>,
 ) -> Result<UsageSnapshot, ProviderError> {
+    let personal = &rate_limit.personal;
+    // Upstream #5102: resolved personal allowances take precedence over the
+    // legacy status. Select alone becomes the primary meter.
+    let personal_snapshot = match (&personal.standard, &personal.select) {
+        (Some(standard), select) => {
+            let snapshot = UsageSnapshot::new(standard.window.clone())
+                .with_primary_label(personal::STANDARD_TITLE);
+            Some(match select {
+                Some(select) => snapshot
+                    .with_secondary(select.window.clone())
+                    .with_secondary_label(personal::SELECT_TITLE),
+                None => snapshot,
+            })
+        }
+        (None, Some(select)) => Some(
+            UsageSnapshot::new(select.window.clone()).with_primary_label(personal::SELECT_TITLE),
+        ),
+        (None, None) => None,
+    };
+    if let Some(snapshot) = personal_snapshot {
+        return Ok(with_identity(snapshot, workspace, account, now));
+    }
+
+    if rate_limit.is_not_applicable() && !personal.has_personal_schema {
+        let name = workspace
+            .and_then(|w| w.name.as_deref())
+            .unwrap_or("this workspace");
+        return Err(ProviderError::Other(format!(
+            "Notion AI usage allowance is not tracked for \"{name}\". \
+             Allowances apply to Business and Enterprise workspaces."
+        )));
+    }
+
     // Upstream `NotionProvider` reports each allowance in credits (`quotaUnit`),
     // so a monthly billing window can show its per-day target.
     let rolling = rate_limit.window.as_ref().and_then(|window| {
@@ -323,6 +396,14 @@ fn build_usage_snapshot(
     let (primary, secondary) = match (rolling, billing) {
         (Some(primary), secondary) => (primary, secondary),
         (None, Some(primary)) => (primary, None),
+        // A personal-schema answer without a usable allowance or legacy window.
+        (None, None) if rate_limit.is_not_applicable() => {
+            return Err(ProviderError::Other(
+                "Notion did not provide usable personal AI allowances for this workspace. \
+                 Check AI usage for the selected workspace in Notion, then refresh CodexBar again."
+                    .into(),
+            ));
+        }
         (None, None) => {
             return Err(ProviderError::Parse(
                 "getCreditRateLimitStatus returned no measurable usage windows.".into(),
@@ -339,6 +420,15 @@ fn build_usage_snapshot(
             .with_secondary(secondary)
             .with_secondary_label_key(crate::locale::LocaleKey::ProviderLabelMonthly);
     }
+    Ok(with_identity(snapshot, workspace, account, now))
+}
+
+fn with_identity(
+    mut snapshot: UsageSnapshot,
+    workspace: Option<&NotionWorkspace>,
+    account: Option<&NotionAccount>,
+    now: DateTime<Utc>,
+) -> UsageSnapshot {
     snapshot.updated_at = now;
 
     if let Some(email) = account.and_then(|a| a.email.clone()) {
@@ -350,8 +440,7 @@ fn build_usage_snapshot(
     if let Some(tier) = workspace.and_then(|w| w.display_tier()) {
         snapshot = snapshot.with_login_method(tier);
     }
-
-    Ok(snapshot)
+    snapshot
 }
 
 fn parse_rate_limit_status(json: &Value) -> Result<CreditRateLimitStatus, ProviderError> {
@@ -386,9 +475,11 @@ fn parse_rate_limit_status(json: &Value) -> Result<CreditRateLimitStatus, Provid
         window,
         resets_in_seconds,
         billing_period_window,
+        personal: PersonalAllowances::parse(json.get("allowances")),
     };
 
     if !parsed.is_not_applicable()
+        && !parsed.personal.is_usable()
         && parsed.window.is_none()
         && parsed.billing_period_window.is_none()
     {
@@ -764,6 +855,107 @@ mod tests {
         assert_eq!(snap.account_email.as_deref(), Some("ada@example.com"));
         assert_eq!(snap.account_organization.as_deref(), Some("Acme Biz"));
         assert_eq!(snap.login_method.as_deref(), Some("Business"));
+    }
+
+    /// Upstream #5102 real post-migration response: personal Standard (`auto`) and
+    /// Select (`flex`) allowances beside a legacy `not_applicable` status.
+    #[test]
+    fn migrated_response_reports_standard_and_select_allowances() {
+        let json: Value = serde_json::from_str(include_str!(
+            "fixtures/get-credit-rate-limit-status-migrated.json"
+        ))
+        .unwrap();
+        let status = parse_rate_limit_status(&json).unwrap();
+        let now = Utc.with_ymd_and_hms(2026, 11, 13, 12, 0, 0).unwrap();
+        let snap = build_usage_snapshot(&status, None, None, now).expect("personal allowances");
+
+        let period_end = date_from_milliseconds(Some(1_795_874_400_000.0));
+        assert_eq!(snap.primary_label.as_deref(), Some("Standard"));
+        assert!((snap.primary.used_percent - 134.66869 / 1500.0 * 100.0).abs() < 1e-9);
+        assert_eq!(snap.primary.window_minutes, Some(31 * 24 * 60));
+        assert_eq!(snap.primary.resets_at, period_end);
+        assert_eq!(snap.primary.quota_limit, Some(1500.0));
+        assert_eq!(snap.primary.quota_unit.as_deref(), Some("credits"));
+
+        let select = snap.secondary.as_ref().expect("Select allowance");
+        assert_eq!(snap.secondary_label.as_deref(), Some("Select"));
+        assert_eq!(snap.secondary_label_key, None);
+        assert_eq!(select.used_percent, 0.0);
+        assert_eq!(select.window_minutes, Some(31 * 24 * 60));
+        assert_eq!(select.resets_at, period_end);
+        assert_eq!(select.quota_limit, Some(500.0));
+    }
+
+    /// The captured billing period is a calendar month, so both personal
+    /// windows get reset-window pace from the existing capability.
+    #[test]
+    fn personal_allowances_get_reset_window_pace() {
+        let json: Value = serde_json::from_str(include_str!(
+            "fixtures/get-credit-rate-limit-status-migrated.json"
+        ))
+        .unwrap();
+        let status = parse_rate_limit_status(&json).unwrap();
+        let now = Utc.with_ymd_and_hms(2026, 11, 13, 12, 0, 0).unwrap();
+        let snap = build_usage_snapshot(&status, None, None, now).unwrap();
+
+        assert!(PACE_CAPABILITY.supports_reset_window_pace(&snap.primary, now));
+        assert!(PACE_CAPABILITY.supports_reset_window_pace(snap.secondary.as_ref().unwrap(), now));
+    }
+
+    /// A personal-schema answer whose legacy window is present but unmeasurable
+    /// gets the personal-allowance guidance, as upstream does.
+    #[test]
+    fn unmeasurable_legacy_window_with_personal_schema_gets_guidance() {
+        let status = parse_rate_limit_status(&json!({
+            "status": "not_applicable",
+            "window": {"window": "6h", "used": 1.0, "limit": 0.0},
+            "allowances": [{"bucketId": "flex", "cadence": "billing_period", "state": "pending"}]
+        }))
+        .unwrap();
+        let err = build_usage_snapshot(&status, None, None, Utc::now()).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("did not provide usable personal AI allowances"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn select_alone_becomes_the_primary_meter() {
+        let status = parse_rate_limit_status(&json!({
+            "status": "not_applicable",
+            "allowances": [{
+                "bucketId": "flex", "cadence": "billing_period", "state": "resolved",
+                "used": 25, "limit": 100, "credits": {"used": 125, "limit": 500}
+            }]
+        }))
+        .unwrap();
+        let snap = build_usage_snapshot(&status, None, None, Utc::now()).unwrap();
+
+        assert_eq!(snap.primary_label.as_deref(), Some("Select"));
+        assert!((snap.primary.used_percent - 25.0).abs() < 1e-9);
+        assert!(snap.secondary.is_none());
+    }
+
+    /// Upstream #5102: the legacy error stays for workspaces without personal
+    /// buckets; unresolved personal buckets get the new guidance.
+    #[test]
+    fn not_applicable_errors_depend_on_the_personal_schema() {
+        let legacy = parse_rate_limit_status(&json!({"status": "not_applicable"})).unwrap();
+        let err = build_usage_snapshot(&legacy, None, None, Utc::now()).unwrap_err();
+        assert!(err.to_string().contains("not tracked"), "{err}");
+
+        let unresolved = parse_rate_limit_status(&json!({
+            "status": "not_applicable",
+            "allowances": [{"bucketId": "auto", "cadence": "billing_period", "state": "pending"}]
+        }))
+        .unwrap();
+        let err = build_usage_snapshot(&unresolved, None, None, Utc::now()).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("did not provide usable personal AI allowances"),
+            "{err}"
+        );
     }
 
     #[test]
