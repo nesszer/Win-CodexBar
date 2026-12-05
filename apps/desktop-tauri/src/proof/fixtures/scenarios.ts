@@ -1335,7 +1335,13 @@ function workBuddyManualCookiesScenario(now: Date): ProofScenario {
     }),
     catalog: [
       ...PROOF_PROVIDER_CATALOG,
-      { id: "workbuddy", displayName: "WorkBuddy", cookieDomain: "workbuddy.cn", cliAliases: [] },
+      {
+        id: "workbuddy",
+        displayName: "WorkBuddy",
+        cookieDomain: "workbuddy.cn",
+        cliAliases: [],
+        acceptsManualUserAgent: true,
+      },
     ],
     providers: [],
   };

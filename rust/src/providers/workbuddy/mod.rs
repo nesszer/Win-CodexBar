@@ -276,6 +276,11 @@ impl Provider for WorkBuddyProvider {
         ManualEmptyCookiePolicy::FailClosedWeb
     }
 
+    /// A pasted session may come from Edge or another browser (upstream #4940).
+    fn accepts_manual_user_agent(&self) -> bool {
+        true
+    }
+
     fn error_state_kind(&self, error: &ProviderError) -> ProviderStateKind {
         match error {
             ProviderError::Other(message) if message == SESSION_EXPIRED => {

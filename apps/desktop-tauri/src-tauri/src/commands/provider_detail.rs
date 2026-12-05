@@ -90,6 +90,9 @@ pub struct ProviderDetail {
     /// provider opted in to failing closed (`manual_empty_cookie_policy`).
     /// Drives the "No cookie header pasted." hint and the switch-to-Auto action.
     pub manual_cookie_missing: bool,
+    /// The provider sends a User-Agent saved with manual cookies (upstream
+    /// 0.84.0 #4940); offers the User-Agent field under the Cookie header.
+    pub accepts_manual_user_agent: bool,
 }
 
 /// A named extra allowance the settings metric picker can offer.
@@ -197,6 +200,7 @@ pub(crate) fn build_provider_detail(
         cookie_source: provider_cookie_source_lookup(&settings, id.cli_name()),
         region: provider_region_lookup(&settings, id.cli_name()),
         manual_cookie_missing: manual_cookie_missing_for(id, &settings),
+        accepts_manual_user_agent: provider.accepts_manual_user_agent(),
     };
 
     Ok((detail, settings, id))

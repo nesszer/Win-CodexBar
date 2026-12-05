@@ -543,7 +543,7 @@ export function ProviderDetailPane({
           cookieDomain={cookieDomain}
           onChanged={reload}
         />
-        {detail.id === "workbuddy" && (
+        {detail.acceptsManualUserAgent && (
           <WorkBuddyUserAgentField
             value={settings.workBuddyUserAgent ?? ""}
             cookieSource={detail.cookieSource}

@@ -187,5 +187,6 @@
   "usageSource": "oauth",
   "cookieSource": "manual",
   "region": "global",
-  "manualCookieMissing": true
+  "manualCookieMissing": true,
+  "acceptsManualUserAgent": true
 }
