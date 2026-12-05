@@ -161,14 +161,15 @@ fn diagnostic_fetch_context(
     source_mode: SourceMode,
     web_timeout: u64,
 ) -> FetchContext {
-    let manual_cookie_header = manual_cookies
-        .get(provider_id.cli_name())
-        .map(ToOwned::to_owned);
+    // As in `codexbar usage`, the saved cookie is used only under Manual.
     let manual_source = settings.cookie_source(provider_id) == "manual";
-    let saved_manual_cookie = manual_source
-        && manual_cookie_header
-            .as_deref()
-            .is_some_and(|cookie| !cookie.trim().is_empty());
+    let manual_cookie_header = manual_source
+        .then(|| manual_cookies.get(provider_id.cli_name()))
+        .flatten()
+        .map(ToOwned::to_owned);
+    let saved_manual_cookie = manual_cookie_header
+        .as_deref()
+        .is_some_and(|cookie| !cookie.trim().is_empty());
     // As in the app: Manual with no saved cookie never falls back to browser
     // cookies when the provider fails closed, unless its web lane is opt-in
     // and not selected.
@@ -541,6 +542,27 @@ mod tests {
             SourceMode::Web,
         );
         assert_eq!(automatic.manual_user_agent, None);
+    }
+
+    #[test]
+    fn diagnostic_context_passes_the_saved_cookie_only_under_manual() {
+        for (cookie_source, expected) in [
+            ("manual", Some("synthetic-workbuddy-cookie")),
+            ("auto", None),
+            ("off", None),
+        ] {
+            let ctx = manual_cookie_context(
+                ProviderId::WorkBuddy,
+                cookie_source,
+                Some("synthetic-workbuddy-cookie"),
+                SourceMode::Web,
+            );
+            assert_eq!(
+                ctx.manual_cookie_header.as_deref(),
+                expected,
+                "{cookie_source}"
+            );
+        }
     }
 
     #[test]
