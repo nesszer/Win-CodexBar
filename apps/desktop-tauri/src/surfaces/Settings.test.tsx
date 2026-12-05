@@ -174,6 +174,13 @@ describe("Settings sidebar", () => {
     expect(screen.getByText("SettingsSidebarNoMatches")).toBeInTheDocument();
   });
 
+  it("keeps the provider-only empty state for enabled-only with no search", () => {
+    render(<Settings state={makeState({ providersEnabledOnly: true, enabledProviders: [] })} />);
+    expect(providerNames()).toEqual([]);
+    expect(screen.getByText("ProviderSidebarNoMatches")).toBeInTheDocument();
+    expect(screen.queryByText("SettingsSidebarNoMatches")).not.toBeInTheDocument();
+  });
+
   it("sorts enabled providers first, alphabetically, without saving an order", () => {
     render(<Settings state={makeState({ providersSortedAlphabetically: true })} />);
     expect(providerNames()).toEqual(["codex", "grok", "zai", "claude", "cline"]);
