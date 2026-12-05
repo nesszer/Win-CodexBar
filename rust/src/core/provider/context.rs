@@ -72,6 +72,10 @@ pub struct FetchContext {
     /// Optional provider organization from persisted settings.
     pub organization_id: Option<String>,
 
+    /// User-Agent saved for a Manual cookie source, untrimmed; `None` for
+    /// every other cookie source.
+    pub manual_user_agent: Option<String>,
+
     /// Optional Copilot seat AI-credit allowance supplied by the app settings.
     /// The provider keeps the credit counter unknown when this is absent.
     pub seat_credit_entitlement: Option<f64>,
@@ -124,6 +128,7 @@ impl Default for FetchContext {
             token_account_isolated: false,
             workspace_id: None,
             organization_id: None,
+            manual_user_agent: None,
             seat_credit_entitlement: None,
             api_region: None,
             gateway_url: None,

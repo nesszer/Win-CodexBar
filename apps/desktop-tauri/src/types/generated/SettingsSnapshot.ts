@@ -28,7 +28,11 @@ openAiModelRateLimits: Array<ModelRateLimitSnapshot>,
 /**
  * OpenAI API organization for the legacy balance request, or `""`.
  */
-openAiOrganizationId: string, disableKeychainAccess: boolean, wayfinderGatewayUrl: string, providerMetrics: { [key in string]: string }, floatBarEnabled: boolean, floatBarOpacity: number, floatBarScale: number, floatBarOrientation: string, floatBarStyle: string, floatBarClickThrough: boolean, floatBarProviderIds: Array<string>, floatBarDarkText: boolean, floatBarShowResetInline: boolean, floatBarShowCost: boolean, floatBarShowWeekly: boolean, promoteTrayIcon: boolean, claudeDailyRoutinesUsageVisible: boolean, claudeAllowReadingClaudeCodeCredentials: boolean, alibabaTokenPlanRegion: string, copilotSeatCreditEntitlement: number | null, weeklyProgressWorkDays: number | null, costSummaryDisplayStyle: string, openCodexUsageLogsEnabled: boolean, hideNativeCodexCostWhenOpenCodexPresent: boolean, 
+openAiOrganizationId: string, 
+/**
+ * WorkBuddy User-Agent sent with manual cookies, as saved, or `""`.
+ */
+workBuddyUserAgent: string, disableKeychainAccess: boolean, wayfinderGatewayUrl: string, providerMetrics: { [key in string]: string }, floatBarEnabled: boolean, floatBarOpacity: number, floatBarScale: number, floatBarOrientation: string, floatBarStyle: string, floatBarClickThrough: boolean, floatBarProviderIds: Array<string>, floatBarDarkText: boolean, floatBarShowResetInline: boolean, floatBarShowCost: boolean, floatBarShowWeekly: boolean, promoteTrayIcon: boolean, claudeDailyRoutinesUsageVisible: boolean, claudeAllowReadingClaudeCodeCredentials: boolean, alibabaTokenPlanRegion: string, copilotSeatCreditEntitlement: number | null, weeklyProgressWorkDays: number | null, costSummaryDisplayStyle: string, openCodexUsageLogsEnabled: boolean, hideNativeCodexCostWhenOpenCodexPresent: boolean, 
 /**
  * History window as its persisted raw form (`rolling:N`,
  * `month-to-date`, `all`).

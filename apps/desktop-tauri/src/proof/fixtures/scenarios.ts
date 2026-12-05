@@ -26,6 +26,7 @@ import {
   type ProofCatalogEntry,
   PROOF_PROVIDER_CATALOG,
   baseSettings,
+  catalogOrder,
   isoAfter,
   isoBefore,
   providerSnapshot,
@@ -66,6 +67,7 @@ export const PROOF_SCENARIO_NAMES = [
   "agent-sessions-hosts",
   "copilot-daily-target",
   "perplexity-org-credits",
+  "workbuddy-manual-cookies",
 ] as const;
 
 export type ProofScenarioName = (typeof PROOF_SCENARIO_NAMES)[number];
@@ -1320,6 +1322,31 @@ function cookieNoBrowsersScenario(now: Date): ProofScenario {
   };
 }
 
+/** WorkBuddy with automatic cookies; switching to Manual shows its User-Agent field. */
+function workBuddyManualCookiesScenario(now: Date): ProofScenario {
+  const order = [...catalogOrder(), "workbuddy"];
+  return {
+    ...defaultScenario(now),
+    name: "workbuddy-manual-cookies",
+    settings: baseSettings({
+      enabledProviders: ["workbuddy"],
+      providerOrder: order,
+      providerDefaultOrder: order,
+    }),
+    catalog: [
+      ...PROOF_PROVIDER_CATALOG,
+      {
+        id: "workbuddy",
+        displayName: "WorkBuddy",
+        cookieDomain: "workbuddy.cn",
+        cliAliases: [],
+        acceptsManualUserAgent: true,
+      },
+    ],
+    providers: [],
+  };
+}
+
 /** Kimi on a lapsed plan, showing the "Bonus credits" rows beside the membership pool. */
 function kimiBonusCreditsScenario(now: Date): ProofScenario {
   return {
@@ -1445,6 +1472,7 @@ const BUILDERS: Record<ProofScenarioName, (now: Date) => ProofScenario> = {
   "agent-sessions-hosts": agentSessionsHostsScenario,
   "copilot-daily-target": copilotDailyTargetScenario,
   "perplexity-org-credits": perplexityOrgCreditsScenario,
+  "workbuddy-manual-cookies": workBuddyManualCookiesScenario,
 };
 
 export function isProofScenarioName(value: string): value is ProofScenarioName {

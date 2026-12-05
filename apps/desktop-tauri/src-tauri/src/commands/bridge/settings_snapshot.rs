@@ -167,6 +167,9 @@ pub struct SettingsSnapshot {
     /// OpenAI API organization for the legacy balance request, or `""`.
     #[serde(rename = "openAiOrganizationId")]
     openai_organization_id: String,
+    /// WorkBuddy User-Agent sent with manual cookies, as saved, or `""`.
+    #[serde(rename = "workBuddyUserAgent")]
+    workbuddy_user_agent: String,
     disable_keychain_access: bool,
     wayfinder_gateway_url: String,
     provider_metrics: std::collections::HashMap<String, String>,
@@ -238,6 +241,9 @@ impl From<Settings> for SettingsSnapshot {
             .map(ModelRateLimitSnapshot::from)
             .collect();
         let openai_organization_id = settings.organization_id(ProviderId::OpenAIApi).to_string();
+        let workbuddy_user_agent = settings
+            .manual_user_agent(ProviderId::WorkBuddy)
+            .to_string();
         let codex_openai_web_extras = settings.codex_openai_web_extras();
         let codex_historical_tracking = settings.codex_historical_tracking();
         let codex_local_session_cost_ledger_enabled =
@@ -340,6 +346,7 @@ impl From<Settings> for SettingsSnapshot {
             openai_live_usage_enabled,
             openai_model_rate_limits,
             openai_organization_id,
+            workbuddy_user_agent,
             http_proxy_enabled: settings.http_proxy_enabled,
             http_proxy_url: settings.http_proxy_url,
             http_proxy_username: settings.http_proxy_username,

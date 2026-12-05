@@ -127,6 +127,7 @@ export function providerDetail(
     cookieSource: entry?.cookieDomain ? "auto" : null,
     region: null,
     manualCookieMissing: false,
+    acceptsManualUserAgent: entry?.acceptsManualUserAgent ?? false,
   };
 }
 

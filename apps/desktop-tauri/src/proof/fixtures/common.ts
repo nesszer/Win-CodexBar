@@ -95,6 +95,8 @@ export function providerSnapshot(
 export interface ProofCatalogEntry extends ProviderCatalogEntry {
   /** Mirrors `Provider::named_extra_metrics`; absent means none. */
   namedExtraMetrics?: NamedExtraMetricOption[];
+  /** Mirrors `Provider::accepts_manual_user_agent`; absent means false. */
+  acceptsManualUserAgent?: boolean;
 }
 
 /** A subset of the shipped catalog: enough for sidebars without listing every provider. */
@@ -239,6 +241,7 @@ export function baseSettings(overrides: Partial<SettingsSnapshot> = {}): Setting
     openAiLiveUsageEnabled: true,
     openAiModelRateLimits: [],
     openAiOrganizationId: "",
+    workBuddyUserAgent: "",
     disableKeychainAccess: false,
     wayfinderGatewayUrl: "",
     providerMetrics: {},

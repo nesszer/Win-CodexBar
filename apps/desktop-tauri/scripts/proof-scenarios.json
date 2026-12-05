@@ -397,6 +397,22 @@
       ]
     },
     {
+      "name": "settings-workbuddy-manual-user-agent",
+      "query": "window=settings&tab=providers:workbuddy&fixture=workbuddy-manual-cookies&theme=dark",
+      "size": [880, 620],
+      "steps": [
+        { "expectText": ["WorkBuddy", "Cookie source", "Automatic", "Manual", "Off"] },
+        { "expectNoText": "User-Agent" },
+        { "click": { "selector": "button", "label": "Manual", "near": "Cookie source" } },
+        { "expectCall": { "cmd": "set_provider_cookie_source", "args": { "providerId": "workbuddy", "source": "manual" } } },
+        { "expectText": ["User-Agent", "Optional. Paste the User-Agent value from the same request as the Cookie."] },
+        { "type": { "selector": "input", "label": "User-Agent", "text": "Mozilla/5.0 Edge fixture" } },
+        { "click": { "selector": ".provider-detail-helper", "label": "Optional. Paste the User-Agent value from the same request as the Cookie." } },
+        { "expectCall": { "cmd": "update_settings", "args": { "patch": { "workBuddyUserAgent": "Mozilla/5.0 Edge fixture" } } } },
+        { "screenshot": "settings-workbuddy-manual-user-agent" }
+      ]
+    },
+    {
       "name": "settings-cursor-named-extra-metric",
       "query": "window=settings&tab=providers:cursor&theme=dark",
       "size": [880, 620],

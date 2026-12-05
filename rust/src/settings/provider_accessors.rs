@@ -147,6 +147,20 @@ impl Settings {
         self.provider_config_mut(id).organization_id = (!trimmed.is_empty()).then_some(trimmed);
     }
 
+    /// Manual User-Agent for `id` as saved, or `""` if unset.
+    pub fn manual_user_agent(&self, id: ProviderId) -> &str {
+        self.provider_configs
+            .get(&id)
+            .and_then(|c| c.manual_user_agent.as_deref())
+            .unwrap_or("")
+    }
+
+    /// Stores the value as typed; empty clears it.
+    pub fn set_manual_user_agent(&mut self, id: ProviderId, value: impl Into<String>) {
+        let value = value.into();
+        self.provider_config_mut(id).manual_user_agent = (!value.is_empty()).then_some(value);
+    }
+
     /// Optional user-entered allowance for Copilot seat AI credits.
     ///
     /// GitHub reports the absolute `credits_used` counter but does not expose

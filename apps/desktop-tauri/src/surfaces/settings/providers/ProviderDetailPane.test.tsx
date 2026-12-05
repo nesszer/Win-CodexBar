@@ -137,6 +137,7 @@ function detail(id: string, extra: Partial<ProviderDetail> = {}): ProviderDetail
     cookieSource: null,
     region: null,
     manualCookieMissing: false,
+    acceptsManualUserAgent: false,
     ...extra,
   };
 }
@@ -227,6 +228,18 @@ describe("ProviderDetailPane", () => {
     const accounts = container.querySelector(".provider-accounts-group")!;
     expect(within(accounts as HTMLElement).getByTestId("codex-accounts")).toBeTruthy();
   });
+
+  it.each([false, true])(
+    "offers the manual User-Agent field from the provider capability (%s)",
+    async (accepts) => {
+      tauri.getProviderDetail.mockResolvedValue(
+        detail("codex", { cookieSource: "manual", acceptsManualUserAgent: accepts }),
+      );
+      await renderPane("codex");
+      const field = screen.queryByRole("textbox", { name: "WorkBuddyUserAgentLabel" });
+      expect(field !== null).toBe(accepts);
+    },
+  );
 
   it("leaves out the error group when the last fetch recorded no error", async () => {
     tauri.getProviderDetail.mockResolvedValue(detail("codex", { errorState: "ready" }));

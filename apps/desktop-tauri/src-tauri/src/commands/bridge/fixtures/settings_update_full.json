@@ -130,6 +130,7 @@
     }
   ],
   "openAiOrganizationId": "org-fixture",
+  "workBuddyUserAgent": "Mozilla/5.0 Edge fixture",
   "disableKeychainAccess": true,
   "providerMetrics": {
     "codex": "weekly"
