@@ -470,6 +470,22 @@
       ]
     },
     {
+      "name": "settings-menu-floatbar-provider-order",
+      "query": "window=settings&tab=menu&theme=dark",
+      "size": [880, 900],
+      "steps": [
+        { "expectText": ["Keep Provider Order", "Shows providers in your provider order instead of sorting them by usage."] },
+        { "expectOrder": { "selector": ".settings-section:has(input[aria-label=\"Floating bar opacity\"]) .settings-field:has(input.toggle:disabled) .settings-field__label", "texts": [] } },
+        { "click": { "selector": ".settings-field__label", "label": "Keep Provider Order" } },
+        { "screenshot": "settings-menu-floatbar-provider-order-enabled" },
+        { "click": { "selector": "input.toggle", "label": "", "near": "Show Floating Bar" } },
+        { "expectCall": { "cmd": "update_settings", "args": { "patch": { "floatBarEnabled": false } } } },
+        { "expectOrder": { "selector": ".settings-section:has(input[aria-label=\"Floating bar opacity\"]) .settings-field:has(input.toggle:disabled) .settings-field__label", "texts": ["Show Local Cost", "Show Reset Time Inline", "Show Session and Weekly", "Keep Provider Order", "Invert Colors", "Click-Through"] } },
+        { "click": { "selector": ".settings-field__label", "label": "Keep Provider Order" } },
+        { "screenshot": "settings-menu-floatbar-provider-order-disabled" }
+      ]
+    },
+    {
       "name": "tray-openai-live-spend",
       "query": "window=main&fixture=openai-live-spend",
       "size": [310, 1032],
