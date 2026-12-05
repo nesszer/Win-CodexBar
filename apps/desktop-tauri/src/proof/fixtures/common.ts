@@ -111,6 +111,7 @@ export const PROOF_PROVIDER_CATALOG: ProviderCatalogEntry[] = [
   { id: "openaiapi", displayName: "OpenAI API", cookieDomain: null, cliAliases: [] },
   { id: "vercel", displayName: "Vercel", cookieDomain: null, cliAliases: [] },
   { id: "kimi", displayName: "Kimi", cookieDomain: "kimi.com", cliAliases: [] },
+  { id: "perplexity", displayName: "Perplexity", cookieDomain: "perplexity.ai", cliAliases: [] },
 ];
 
 export function catalogOrder(): string[] {

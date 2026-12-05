@@ -75,6 +75,11 @@ export function providerSummaries(scenario: ProofScenario): ProviderSummary[] {
   }));
 }
 
+const NAMED_EXTRA_METRICS: Record<string, ProviderDetail["namedExtraMetrics"]> = {
+  cursor: [{ id: "cursor-grok-bot", label: "Grok Bot" }],
+  perplexity: [{ id: "org-credits", label: "Organization" }],
+};
+
 export function providerDetail(
   scenario: ProofScenario,
   providerId: string,
@@ -107,9 +112,9 @@ export function providerDetail(
     monthlyPlanWindowId: null,
     // Mirrors `Provider::reports_tokens_per_minute`: only OpenAI API reports throughput.
     tokensPerMinuteMetric: providerId === "openaiapi",
-    // Mirrors `Provider::named_extra_metrics`: Cursor declares Grok Bot.
-    namedExtraMetrics:
-      providerId === "cursor" ? [{ id: "cursor-grok-bot", label: "Grok Bot" }] : [],
+    // Mirrors `Provider::named_extra_metrics`: Cursor declares Grok Bot,
+    // Perplexity its organization pool.
+    namedExtraMetrics: NAMED_EXTRA_METRICS[providerId] ?? [],
     primaryMetricLabel: null,
     extraRateWindows: snapshot?.extraRateWindows ?? [],
     inventory: snapshot?.inventory ?? [],
