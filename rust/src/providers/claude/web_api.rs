@@ -799,6 +799,7 @@ impl ClaudeWebApiFetcher {
                 .as_ref()
                 .map(|w| self.to_rate_window(w, Some(10080))),
         );
+        super::weekly_only::hide_missing_session_row(&mut snapshot);
 
         let mut cost = web_extra_cost(extra_usage);
         if let Some(cost) = cost.as_mut() {
@@ -934,6 +935,9 @@ fn mark_limits_unavailable_without_quota(usage: &mut UsageSnapshot, cost: Option
     usage.primary = RateWindow::informational(LIMITS_NOT_AVAILABLE);
 }
 
+/// Web keeps `seven_day_oauth_apps` as its own lane; upstream folds it into weekly.
+pub(super) const OAUTH_APPS_WINDOW_ID: &str = "claude-oauth-apps";
+
 /// Push extras in upstream order: oauth-apps → scoped weekly → routines when present.
 fn append_web_extra_windows(
     snapshot: &mut UsageSnapshot,
@@ -943,7 +947,7 @@ fn append_web_extra_windows(
 ) {
     if let Some(window) = oauth_apps {
         snapshot.extra_rate_windows.push(NamedRateWindow::new(
-            "claude-oauth-apps",
+            OAUTH_APPS_WINDOW_ID,
             "OAuth apps",
             window,
         ));

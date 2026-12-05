@@ -507,6 +507,30 @@ fn web_response_without_valid_cloud_credits_yields_no_row() {
     assert!(super::cloud_credits_row(&malformed, chrono::Utc::now()).is_none());
 }
 
+/// Upstream #4914: a weekly-only web answer shows only its weekly rows.
+#[test]
+fn weekly_only_web_response_hides_the_missing_session_row() {
+    let fetcher = ClaudeWebApiFetcher::new();
+    for json in [
+        r#"{"five_hour": null, "seven_day": {"utilization": 30}}"#,
+        r#"{"five_hour": null, "seven_day_oauth_apps": {"utilization": 30}}"#,
+        r#"{"five_hour": null, "seven_day_opus": {"utilization": 30}}"#,
+        r#"{"five_hour": null, "limits": [{"kind": "weekly_scoped", "group": "weekly",
+            "percent": 30, "scope": {"model": {"id": "fable", "display_name": "Fable"}}}]}"#,
+    ] {
+        let usage: super::UsageResponse = serde_json::from_str(json).unwrap();
+        let (snapshot, _) = fetcher.build_usage_and_cost(&usage, None);
+        assert!(snapshot.primary.is_informational, "{json}");
+        assert!(snapshot.primary.hidden_on_card, "{json}");
+    }
+
+    let routines_only: super::UsageResponse =
+        serde_json::from_str(r#"{"seven_day_routines": {"utilization": 30}}"#).unwrap();
+    let (snapshot, _) = fetcher.build_usage_and_cost(&routines_only, None);
+    assert!(snapshot.primary.is_informational);
+    assert!(!snapshot.primary.hidden_on_card);
+}
+
 #[test]
 fn spend_only_web_response_projects_capped_spend_into_one_meter() {
     let usage: super::UsageResponse = serde_json::from_str(
