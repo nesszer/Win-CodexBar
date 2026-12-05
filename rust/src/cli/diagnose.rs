@@ -161,21 +161,19 @@ fn diagnostic_fetch_context(
     source_mode: SourceMode,
     web_timeout: u64,
 ) -> FetchContext {
-    // As in the app, the saved cookie is used under every cookie source except
-    // off, which fails closed like an empty Manual source.
-    let cookie_source = settings.cookie_source(provider_id);
-    let cookies_off = cookie_source == "off";
-    let manual_cookie_header = (!cookies_off)
-        .then(|| manual_cookies.get(provider_id.cli_name()))
-        .flatten()
+    // The saved cookie is passed under every cookie source. Without one, Manual
+    // and off fail closed by the provider's rule, so neither scans browsers.
+    let manual_cookie_header = manual_cookies
+        .get(provider_id.cli_name())
         .map(ToOwned::to_owned);
+    let saved_cookie = manual_cookie_header
+        .as_deref()
+        .is_some_and(|cookie| !cookie.trim().is_empty());
+    let cookie_source = settings.cookie_source(provider_id);
     let manual_source = cookie_source == "manual";
-    let saved_manual_cookie = manual_source
-        && manual_cookie_header
-            .as_deref()
-            .is_some_and(|cookie| !cookie.trim().is_empty());
-    let manual_cookie_missing = (manual_source || cookies_off)
-        && !saved_manual_cookie
+    let saved_manual_cookie = manual_source && saved_cookie;
+    let manual_cookie_missing = (manual_source || cookie_source == "off")
+        && !saved_cookie
         && manual_cookie_fails_closed(
             instantiate_provider(provider_id).as_ref(),
             "manual",
@@ -524,15 +522,16 @@ mod tests {
         )
     }
 
-    /// Cookies off: diagnose keeps the requested source, sends no saved cookie
-    /// or User-Agent, and fails closed like an empty Manual source, so WorkBuddy
-    /// never scans browsers.
+    /// Cookies off: diagnose keeps the requested source and sends no saved
+    /// User-Agent. A saved cookie is passed, so WorkBuddy reads only that
+    /// header; without one the gate is set. Either way it never scans browsers.
     fn assert_workbuddy_cookies_off_reads_no_browser(saved: Option<&str>, requested: SourceMode) {
         let ctx = manual_cookie_context(ProviderId::WorkBuddy, "off", saved, requested);
         assert_eq!(ctx.source_mode, requested);
-        assert_eq!(ctx.manual_cookie_header, None);
         assert_eq!(ctx.manual_user_agent, None);
-        assert!(ctx.manual_cookie_missing);
+        assert_eq!(ctx.manual_cookie_header.as_deref(), saved);
+        assert_eq!(ctx.manual_cookie_missing, saved.is_none());
+        assert!(ctx.manual_cookie_header.is_some() || ctx.manual_cookie_missing);
     }
 
     #[test]
@@ -610,13 +609,13 @@ mod tests {
     }
 
     #[test]
-    fn diagnostic_context_passes_the_saved_cookie_unless_cookies_are_off() {
+    fn diagnostic_context_passes_the_saved_cookie_under_every_source() {
         for (cookie_source, expected) in [
             ("manual", Some("synthetic-workbuddy-cookie")),
             ("auto", Some("synthetic-workbuddy-cookie")),
             ("browser", Some("synthetic-workbuddy-cookie")),
             ("web", Some("synthetic-workbuddy-cookie")),
-            ("off", None),
+            ("off", Some("synthetic-workbuddy-cookie")),
         ] {
             let ctx = manual_cookie_context(
                 ProviderId::WorkBuddy,

@@ -618,13 +618,19 @@ fn usage_sends_the_saved_openai_organization() {
     let mut settings = Settings::default();
     settings.set_organization_id(ProviderId::OpenAIApi, " org-fixture ");
     let mut saved = FetchContext::default();
-    super::fetch_helpers::populate_saved_organization(ProviderId::OpenAIApi, &settings, &mut saved);
+    super::fetch_helpers::populate_saved_organization(
+        ProviderId::OpenAIApi,
+        &settings,
+        false,
+        &mut saved,
+    );
     assert_eq!(saved.organization_id.as_deref(), Some("org-fixture"));
 
     let mut unset = FetchContext::default();
     super::fetch_helpers::populate_saved_organization(
         ProviderId::OpenAIApi,
         &Settings::default(),
+        false,
         &mut unset,
     );
     assert_eq!(unset.organization_id, None);
@@ -648,12 +654,12 @@ fn usage_drops_the_saved_organization_for_a_selected_token_account() {
         .unwrap();
         let mut ctx = FetchContext {
             api_key,
-            token_account_kind,
             ..FetchContext::default()
         };
         super::fetch_helpers::populate_saved_organization(
             ProviderId::OpenRouter,
             &settings,
+            token_account_kind.is_some(),
             &mut ctx,
         );
         ctx

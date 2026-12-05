@@ -201,10 +201,11 @@ pub(super) fn usage_fetch_context(
     let account_ref = command.account.as_deref();
     let account_projected = project_cli_account(provider_id, accounts, account_ref, &mut ctx)?;
     populate_api_region_from_settings(provider_id, settings, &mut ctx);
+    let mut account_supplied_key = false;
     if !account_projected && ctx.api_key.is_none() {
         let (api_key, account_kind) = cli_api_key(provider_id, accounts, account_ref, stored_key)?;
         ctx.api_key = api_key;
-        ctx.token_account_kind = account_kind;
+        account_supplied_key = account_kind.is_some();
     }
     // After the account step, so a selected account's credential is known.
     // Every selection runs the same cookie step; only a plain fetch may use
@@ -223,7 +224,12 @@ pub(super) fn usage_fetch_context(
         },
         &mut ctx,
     );
-    populate_saved_organization(provider_id, settings, &mut ctx);
+    populate_saved_organization(
+        provider_id,
+        settings,
+        account_projected || account_supplied_key,
+        &mut ctx,
+    );
     Ok(ctx)
 }
 
@@ -248,11 +254,12 @@ fn load_cli_accounts(
 pub(super) fn populate_saved_organization(
     provider: ProviderId,
     settings: &Settings,
+    account_selected: bool,
     ctx: &mut crate::core::FetchContext,
 ) {
     let organization = settings.organization_id(provider).trim();
-    ctx.organization_id = (ctx.token_account_kind.is_none() && !organization.is_empty())
-        .then(|| organization.to_owned());
+    ctx.organization_id =
+        (!account_selected && !organization.is_empty()).then(|| organization.to_owned());
 }
 
 /// Apply the selected labeled account to the same route used by the desktop
