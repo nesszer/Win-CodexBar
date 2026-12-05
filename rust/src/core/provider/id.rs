@@ -198,16 +198,10 @@ impl ProviderId {
         matches!(self, ProviderId::OpenAIApi)
     }
 
-    /// Named extra allowances this provider publishes as extra rate windows
-    /// that may be chosen as the menu bar metric (upstream 0.73.0 #4269,
-    /// `menuBarMetrics.namedExtras`). Static so the picker can offer them
-    /// before the first refresh and shell code needs no provider instance.
+    /// Named extra allowances this provider declares as menu bar metrics
+    /// (see [`crate::core::Provider::named_extra_metrics`]).
     pub fn named_extra_metrics(self) -> &'static [NamedExtraMetric] {
-        match self {
-            ProviderId::Cursor => crate::providers::cursor::NAMED_EXTRA_METRICS,
-            ProviderId::Perplexity => crate::providers::perplexity::NAMED_EXTRA_METRICS,
-            _ => &[],
-        }
+        crate::core::instantiate_provider(self).named_extra_metrics()
     }
 
     /// The declared named extra allowance with this extra rate window id.

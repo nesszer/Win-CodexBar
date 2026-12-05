@@ -397,6 +397,10 @@ impl Provider for PerplexityProvider {
         true
     }
 
+    fn named_extra_metrics(&self) -> &'static [crate::core::NamedExtraMetric] {
+        NAMED_EXTRA_METRICS
+    }
+
     fn id(&self) -> ProviderId {
         ProviderId::Perplexity
     }

@@ -1,4 +1,5 @@
 import type {
+  NamedExtraMetricOption,
   ProviderCatalogEntry,
   ProviderUsageSnapshot,
   RateWindowSnapshot,
@@ -90,8 +91,14 @@ export function providerSnapshot(
   };
 }
 
+/** A catalog entry plus the provider's own fixture declarations. */
+export interface ProofCatalogEntry extends ProviderCatalogEntry {
+  /** Mirrors `Provider::named_extra_metrics`; absent means none. */
+  namedExtraMetrics?: NamedExtraMetricOption[];
+}
+
 /** A subset of the shipped catalog: enough for sidebars without listing every provider. */
-export const PROOF_PROVIDER_CATALOG: ProviderCatalogEntry[] = [
+export const PROOF_PROVIDER_CATALOG: ProofCatalogEntry[] = [
   { id: "codex", displayName: "Codex", cookieDomain: "chatgpt.com", cliAliases: ["openai"] },
   { id: "claude", displayName: "Claude", cookieDomain: "claude.ai", cliAliases: [] },
   {
@@ -100,7 +107,13 @@ export const PROOF_PROVIDER_CATALOG: ProviderCatalogEntry[] = [
     cookieDomain: "platform.claude.com",
     cliAliases: ["claude-platform"],
   },
-  { id: "cursor", displayName: "Cursor", cookieDomain: "cursor.com", cliAliases: [] },
+  {
+    id: "cursor",
+    displayName: "Cursor",
+    cookieDomain: "cursor.com",
+    cliAliases: [],
+    namedExtraMetrics: [{ id: "cursor-grok-bot", label: "Grok Bot" }],
+  },
   { id: "gemini", displayName: "Gemini", cookieDomain: "gemini.google.com", cliAliases: [] },
   { id: "copilot", displayName: "Copilot", cookieDomain: null, cliAliases: [] },
   { id: "openrouter", displayName: "OpenRouter", cookieDomain: null, cliAliases: [] },
@@ -111,7 +124,13 @@ export const PROOF_PROVIDER_CATALOG: ProviderCatalogEntry[] = [
   { id: "openaiapi", displayName: "OpenAI API", cookieDomain: null, cliAliases: [] },
   { id: "vercel", displayName: "Vercel", cookieDomain: null, cliAliases: [] },
   { id: "kimi", displayName: "Kimi", cookieDomain: "kimi.com", cliAliases: [] },
-  { id: "perplexity", displayName: "Perplexity", cookieDomain: "perplexity.ai", cliAliases: [] },
+  {
+    id: "perplexity",
+    displayName: "Perplexity",
+    cookieDomain: "perplexity.ai",
+    cliAliases: [],
+    namedExtraMetrics: [{ id: "org-credits", label: "Organization" }],
+  },
 ];
 
 export function catalogOrder(): string[] {

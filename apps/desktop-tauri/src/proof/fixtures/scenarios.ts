@@ -15,7 +15,6 @@ import type {
   CodexToolOperation,
   CodexWorkspacesSessionUsage,
   DetectedBrowserBridge,
-  ProviderCatalogEntry,
   ProviderUsageSnapshot,
   QuotaWindowHistoryBridge,
   SettingsSnapshot,
@@ -24,6 +23,7 @@ import type {
 } from "../../types/bridge";
 import { ukLocaleOverrides } from "../locale";
 import {
+  type ProofCatalogEntry,
   PROOF_PROVIDER_CATALOG,
   baseSettings,
   isoAfter,
@@ -74,7 +74,7 @@ export type ProofScenarioName = (typeof PROOF_SCENARIO_NAMES)[number];
 export interface ProofScenario {
   name: ProofScenarioName;
   settings: SettingsSnapshot;
-  catalog: ProviderCatalogEntry[];
+  catalog: ProofCatalogEntry[];
   providers: ProviderUsageSnapshot[];
   codexAccounts: CodexAccountsStateBridge;
   claudeAccounts: ClaudeAccount[];
