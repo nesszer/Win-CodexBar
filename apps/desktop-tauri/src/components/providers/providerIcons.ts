@@ -16,6 +16,7 @@ import chatbox from "./icons/ProviderIcon-chatbox.svg?raw";
 import claude from "./icons/ProviderIcon-claude.svg?raw";
 import claudeplatform from "./icons/ProviderIcon-claudeplatform.svg?raw";
 import traecn from "./icons/ProviderIcon-traecn.svg?raw";
+import trustedrouter from "./icons/ProviderIcon-trustedrouter.svg?raw";
 import codebuff from "./icons/ProviderIcon-codebuff.svg?raw";
 import coderabbit from "./icons/ProviderIcon-coderabbit.svg?raw";
 import codex from "./icons/ProviderIcon-codex.svg?raw";
@@ -137,6 +138,7 @@ const RAW: Record<string, string> = {
   claude: tint(claude),
   claudeplatform: tint(claudeplatform),
   traecn: tint(traecn),
+  trustedrouter: tint(trustedrouter),
   chatbox: tint(chatbox),
   codebuff: tint(codebuff),
   coderabbit: tint(coderabbit),
@@ -238,6 +240,7 @@ export const PROVIDER_ICON_REGISTRY: Record<string, ProviderIcon> = {
   claude:      { id: "claude",      brandColor: "#cc7c5e", fallbackLetter: "◈", svgPath: RAW.claude },
   claudeplatform: { id: "claudeplatform", brandColor: "#cc7c5e", fallbackLetter: "◈", svgPath: RAW.claudeplatform },
   traecn:       { id: "traecn",       brandColor: "#4D7CFE", fallbackLetter: "T", svgPath: RAW.traecn },
+  trustedrouter: { id: "trustedrouter", brandColor: "#A9CDB9", fallbackLetter: "T", svgPath: RAW.trustedrouter },
   chatbox:     { id: "chatbox",     brandColor: "#228BE6", fallbackLetter: "C", svgPath: RAW.chatbox },
   abliteration: { id: "abliteration", brandColor: "#1B1B1B", fallbackLetter: "A", svgPath: RAW.abliteration },
   pi:          { id: "pi",          brandColor: "#4d9abf", fallbackLetter: "P", svgPath: RAW.pi },
@@ -452,10 +455,11 @@ function normalize(id: string): string {
 /**
  * Providers whose card bars use the label color instead of the brand color,
  * as Mac `progressColorStyle: .label` (ElevenLabs and abliteration.ai, whose
- * brand colors are near-black). `--text-primary` is themed on every surface
- * (Settings and the menu); `--mac-text` exists only inside the menu popover.
+ * brand colors are near-black; TrustedRouter follows the same Mac setting).
+ * `--text-primary` is themed on every surface (Settings and the menu);
+ * `--mac-text` exists only inside the menu popover.
  */
-const LABEL_COLORED_BARS = new Set(["elevenlabs", "abliteration"]);
+const LABEL_COLORED_BARS = new Set(["elevenlabs", "abliteration", "trustedrouter"]);
 const LABEL_BAR_COLOR = "var(--text-primary, rgba(0, 0, 0, 0.85))";
 
 /**

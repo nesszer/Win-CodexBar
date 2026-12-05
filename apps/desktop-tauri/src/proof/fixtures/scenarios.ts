@@ -60,6 +60,7 @@ export const PROOF_SCENARIO_NAMES = [
   "kpi-long-titles",
   "uk-regen-countdown",
   "claudeplatform",
+  "trustedrouter",
   "cookie-no-browsers",
   "vercel",
   "vercel-team-id-invalid",
@@ -343,6 +344,47 @@ function vercelSnapshot(now: Date): ProviderUsageSnapshot {
           secondaryValue: null,
           progress: null,
         },
+      ],
+    },
+  );
+}
+
+/**
+ * Synthetic TrustedRouter key with a spending limit (upstream example values):
+ * a limit meter with the dollar text in the detail slot, and spend rows.
+ */
+function trustedRouterSnapshot(now: Date): ProviderUsageSnapshot {
+  const row = (id: string, title: string, value: string) => ({
+    id: `trustedrouter-${id}`,
+    sectionTitle: "Usage",
+    title,
+    value,
+    secondaryValue: null,
+    progress: null,
+  });
+  return providerSnapshot(
+    {
+      providerId: "trustedrouter",
+      displayName: "TrustedRouter",
+      primary: {
+        ...rateWindow(now, 34, null, null),
+        resetDescription: "$3.40 / $10.00",
+        descriptionIsDetail: true,
+      },
+      primaryLabel: "Limit",
+      updatedAt: isoBefore(now, 2),
+    },
+    {
+      secondary: null,
+      sourceLabel: "api",
+      paceAuthoritative: false,
+      displayDetails: [
+        row("remaining", "Remaining", "$6.60"),
+        row("spending-limit", "Spending limit", "$10.00"),
+        row("today", "Today", "$0.40"),
+        row("this-week", "This week", "$1.10"),
+        row("this-month", "This month", "$3.25"),
+        row("total-usage", "Total usage", "$3.25"),
       ],
     },
   );
@@ -1289,6 +1331,19 @@ function claudePlatformScenario(now: Date): ProofScenario {
   };
 }
 
+/** Synthetic TrustedRouter card with a spending limit. */
+function trustedRouterScenario(now: Date): ProofScenario {
+  return {
+    name: "trustedrouter",
+    settings: baseSettings({ enabledProviders: ["trustedrouter"] }),
+    catalog: PROOF_PROVIDER_CATALOG,
+    providers: [trustedRouterSnapshot(now)],
+    codexAccounts: emptyCodexAccounts(),
+    claudeAccounts: [],
+    localSpend: [],
+  };
+}
+
 /** Synthetic personal-budget card and settings pane for the opt-in Vercel budget. */
 function vercelScenario(now: Date): ProofScenario {
   return {
@@ -1541,6 +1596,7 @@ const BUILDERS: Record<ProofScenarioName, (now: Date) => ProofScenario> = {
   "kpi-long-titles": kpiLongTitlesScenario,
   "uk-regen-countdown": ukRegenCountdownScenario,
   claudeplatform: claudePlatformScenario,
+  trustedrouter: trustedRouterScenario,
   "cookie-no-browsers": cookieNoBrowsersScenario,
   vercel: vercelScenario,
   "vercel-team-id-invalid": vercelTeamIdInvalidScenario,

@@ -169,6 +169,12 @@ describe("provider icon registry", () => {
     expect(PROVIDER_ICON_REGISTRY.abliteration.svgPath).toContain('fill="currentColor"');
   });
 
+  it("paints TrustedRouter bars in the label color and keeps its brand color", () => {
+    expect(providerBarAccent("trustedrouter")).toBe("var(--text-primary, rgba(0, 0, 0, 0.85))");
+    expect(PROVIDER_ICON_REGISTRY.trustedrouter.brandColor.toLowerCase()).toBe("#a9cdb9");
+    expect(PROVIDER_ICON_REGISTRY.trustedrouter.svgPath).toContain('fill="currentColor"');
+  });
+
   it("uses the user's override, else the brand color, for card bars", () => {
     expect(providerBarAccent("claude")).toBe("#cc7c5e");
     expect(providerBarAccent("claude", "#123456")).toBe("#123456");

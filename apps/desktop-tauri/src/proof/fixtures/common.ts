@@ -109,6 +109,7 @@ export const PROOF_PROVIDER_CATALOG: ProofCatalogEntry[] = [
     cookieDomain: "platform.claude.com",
     cliAliases: ["claude-platform"],
   },
+  { id: "trustedrouter", displayName: "TrustedRouter", cookieDomain: null, cliAliases: [] },
   {
     id: "cursor",
     displayName: "Cursor",
