@@ -110,6 +110,7 @@ async fn unlimited_key_shows_spend_only() {
     .await;
     assert!(result.usage.primary.is_informational);
     assert!(result.usage.primary.hidden_on_card);
+    assert_eq!(result.usage.primary_label.as_deref(), Some("Spend"));
     assert_eq!(
         result.usage.primary.reset_description.as_deref(),
         Some("$3.25 spent")
@@ -195,6 +196,36 @@ async fn http_errors_use_friendly_guidance_and_never_echo_the_body() {
         assert!(message.contains(expected), "{status}: {message}");
         assert!(!message.contains("private-response-marker"));
     }
+}
+
+#[tokio::test]
+async fn does_not_follow_key_endpoint_redirects() {
+    let mut server = Server::new_async().await;
+    let redirect = server
+        .mock("GET", KEY_PATH)
+        .match_header("authorization", format!("Bearer {KEY}").as_str())
+        .with_status(302)
+        .with_header("location", &format!("{}/redirected", server.url()))
+        .expect(1)
+        .create_async()
+        .await;
+    let target = server
+        .mock("GET", "/redirected")
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(LIMITED)
+        .expect(0)
+        .create_async()
+        .await;
+
+    let error = TrustedRouterProvider::with_base_url(&server.url())
+        .fetch_usage(&context(SourceMode::Auto))
+        .await
+        .unwrap_err();
+
+    redirect.assert_async().await;
+    target.assert_async().await;
+    assert!(error.to_string().contains(REQUEST_FAILED), "{error}");
 }
 
 #[tokio::test]

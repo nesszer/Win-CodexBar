@@ -985,7 +985,8 @@ Only the `*_microdollars` fields of the response are read.
   named **Limit**, so it does not share a name with the meter in Settings →
   Visible usage items.
 - Every key also lists **Today**, **This week**, **This month** and **Total
-  usage**. A key without a limit shows only these spend rows.
+  usage**. A key without a limit shows only these spend rows on the card. The CLI and
+  tray read its meter as "Spend $X spent" (for example "Spend $3.25 spent").
 - Card bars use the label color, as on the Mac (`progressColorStyle: .label`).
 - Missing, negative, fractional or non-numeric amounts fail parsing, and so does
   a limit without a remaining amount (or the reverse). 401 and 403 ask you to

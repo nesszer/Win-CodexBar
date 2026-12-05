@@ -631,7 +631,8 @@ mod tests {
         let metadata = ProviderId::TrustedRouter.metadata();
         let usage = UsageSnapshot::new(
             RateWindow::informational("$3.25 spent".to_string()).hidden_on_card(),
-        );
+        )
+        .with_primary_label("Spend");
         let mut lines = Vec::new();
         append_usage_window_lines(
             &mut lines,
@@ -641,6 +642,6 @@ mod tests {
             false,
             None,
         );
-        assert_eq!(lines, vec!["  Limit:   $3.25 spent".to_string()]);
+        assert_eq!(lines, vec!["  Spend:   $3.25 spent".to_string()]);
     }
 }

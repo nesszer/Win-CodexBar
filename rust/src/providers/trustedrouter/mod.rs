@@ -197,7 +197,7 @@ fn build_result(key: KeyUsage) -> ProviderFetchResult {
     } = key;
     // No reset date or pace is inferred: `limit_reset` is not read, and
     // `remaining` comes straight from the endpoint, not from the spend.
-    let (primary, limit_rows) = match (limit, remaining) {
+    let (primary, limit_rows, primary_label) = match (limit, remaining) {
         (Some(limit), Some(remaining)) => {
             let spent = (limit - remaining).max(0.0);
             let primary = if limit > 0.0 {
@@ -222,16 +222,24 @@ fn build_result(key: KeyUsage) -> ProviderFetchResult {
                 row("remaining", "Remaining", format::usd(remaining)),
                 row("spending-limit", "Spending limit", format::usd(limit)),
             ];
-            (primary, rows.into_iter().flatten().collect::<Vec<_>>())
+            (
+                primary,
+                rows.into_iter().flatten().collect::<Vec<_>>(),
+                None,
+            )
         }
         // No limit: the card hides this row, but the CLI and tray print it, so
         // it states spend rather than a limit.
         _ => (
             RateWindow::informational(format!("{} spent", format::usd(total))).hidden_on_card(),
             Vec::new(),
+            Some("Spend"),
         ),
     };
-    let usage = UsageSnapshot::new(primary);
+    let mut usage = UsageSnapshot::new(primary);
+    if let Some(label) = primary_label {
+        usage = usage.with_primary_label(label);
+    }
     let mut rows = limit_rows;
     rows.extend(
         [
