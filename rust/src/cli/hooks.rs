@@ -14,7 +14,7 @@ use crate::core::{
     HookTransitionDetector, HooksConfig, ProviderError, ProviderId, RateWindow, SourceMode,
     instantiate_provider,
 };
-use crate::settings::{ApiKeys, Settings};
+use crate::settings::{ApiKeys, ManualCookies, Settings};
 use crate::status::{StatusIndicator, fetch_provider_status};
 
 #[derive(Args, Debug, Clone)]
@@ -277,13 +277,14 @@ fn hooks_fetch_context(
     source_mode: SourceMode,
     web_timeout: u64,
     verbose: bool,
+    load_cookies: impl FnOnce() -> ManualCookies,
 ) -> FetchContext {
     let workspace = settings.workspace_id(provider_id);
     let organization = settings.organization_id(provider_id);
     let region = settings.api_region(provider_id);
     let gateway = settings.gateway_url(provider_id);
 
-    FetchContext {
+    let mut ctx = FetchContext {
         source_mode,
         include_credits: false,
         web_timeout,
@@ -298,7 +299,9 @@ fn hooks_fetch_context(
         requires_optional_usage_completeness: false,
         optional_details_enabled: settings.optional_details_enabled(provider_id),
         ..FetchContext::default()
-    }
+    };
+    super::fetch_context::populate_saved_cookie(provider_id, settings, load_cookies, &mut ctx);
+    ctx
 }
 
 async fn hooks_watch_observation(
@@ -323,6 +326,7 @@ async fn hooks_watch_observation(
         source_mode,
         web_timeout,
         verbose,
+        ManualCookies::load,
     );
 
     let provider = instantiate_provider(provider_id);
@@ -685,6 +689,7 @@ mod tests {
             SourceMode::Auto,
             30,
             false,
+            ManualCookies::default,
         );
         assert_eq!(ctx.organization_id.as_deref(), Some("org-fixture"));
 
@@ -695,8 +700,49 @@ mod tests {
             SourceMode::Auto,
             30,
             false,
+            ManualCookies::default,
         );
         assert_eq!(unset.organization_id, None);
+    }
+
+    #[test]
+    fn hooks_context_sends_the_saved_manual_cookie_and_fails_closed_without_one() {
+        let mut settings = Settings::default();
+        settings.set_cookie_source(ProviderId::WorkBuddy, "manual");
+        settings.set_manual_user_agent(ProviderId::WorkBuddy, "Mozilla/5.0 Edge fixture");
+        let context = |cookie: Option<&str>| {
+            hooks_fetch_context(
+                ProviderId::WorkBuddy,
+                &settings,
+                None,
+                SourceMode::Auto,
+                30,
+                false,
+                || {
+                    let mut cookies = ManualCookies::default();
+                    if let Some(cookie) = cookie {
+                        cookies.set("workbuddy", cookie);
+                    }
+                    cookies
+                },
+            )
+        };
+
+        let saved = context(Some("synthetic-workbuddy-cookie"));
+        assert_eq!(
+            saved.manual_cookie_header.as_deref(),
+            Some("synthetic-workbuddy-cookie")
+        );
+        assert_eq!(
+            saved.manual_user_agent.as_deref(),
+            Some("Mozilla/5.0 Edge fixture")
+        );
+        assert!(!saved.manual_cookie_missing);
+
+        let missing = context(None);
+        assert_eq!(missing.manual_cookie_header, None);
+        assert_eq!(missing.manual_user_agent, None);
+        assert!(missing.manual_cookie_missing);
     }
 
     /// `hooks <sub> --help` exactly as printed, so arg refactors keep the CLI text.
