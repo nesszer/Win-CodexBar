@@ -103,6 +103,24 @@ export function filterProvidersByQuery<T extends NamedProvider>(providers: T[], 
 }
 
 /**
+ * Search the app panes by their localized title (macOS `SettingsSearch.filteredPanes`).
+ * Every word of the query must match the title, ignoring case and accents. A blank
+ * query keeps every pane, in order.
+ */
+export function filterSidebarPanes(
+  panes: SidebarPane[],
+  query: string,
+  label: (key: LocaleKey) => string,
+): SidebarPane[] {
+  const words = query.trim().split(/\s+/).filter(Boolean).map(searchKey);
+  if (words.length === 0) return panes;
+  return panes.filter((pane) => {
+    const title = searchKey(label(pane.labelKey));
+    return words.every((word) => title.includes(word));
+  });
+}
+
+/**
  * Enabled providers first, then by display name ignoring case, then by id
  * (macOS `CodexBarConfig.alphabeticalProviderOrder`). Display only: the saved
  * provider order is never rewritten.
