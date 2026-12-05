@@ -8,6 +8,7 @@ import {
   canReorderProviders,
   canUndoProviderOrder,
   filterProvidersByQuery,
+  filterSidebarPanes,
   isSettingsTab,
   parseSettingsTabRequest,
   providersTabRequest,
@@ -253,5 +254,44 @@ describe("nextEnabledProviders", () => {
     expect(nextEnabledProviders(catalog, ["codex", "gone", "cursor"], "codex", false)).toEqual([
       "cursor",
     ]);
+  });
+});
+
+describe("filterSidebarPanes", () => {
+  const titles: Record<string, string> = {
+    TabGeneral: "General",
+    TabMenuBar: "Menu Bar",
+    TabMenu: "Menu",
+    TabHooks: "Hooks",
+    TabAbout: "About",
+    TabNotifications: "Café login",
+  };
+  const label = (key: string) => titles[key] ?? key;
+  const pane = (id: string) => {
+    const found = SIDEBAR_PANES.find((p) => p.id === id);
+    if (!found) throw new Error(`no pane ${id}`);
+    return found;
+  };
+  const panes = ["general", "menuBar", "menu", "hooks", "about"].map(pane);
+  const ids = (list: { id: string }[]) => list.map((p) => p.id);
+
+  it("keeps every pane in order for a blank query", () => {
+    expect(filterSidebarPanes(panes, "  ", label)).toEqual(panes);
+  });
+
+  it("matches pane titles case insensitively", () => {
+    expect(ids(filterSidebarPanes(panes, "HOOK", label))).toEqual(["hooks"]);
+  });
+
+  it("requires every query word to match the same title", () => {
+    expect(ids(filterSidebarPanes(panes, "menu", label))).toEqual(["menuBar", "menu"]);
+    expect(ids(filterSidebarPanes(panes, "menu bar", label))).toEqual(["menuBar"]);
+    expect(filterSidebarPanes(panes, "menu general", label)).toEqual([]);
+  });
+
+  it("ignores diacritics in titles", () => {
+    const notifications = [pane("notifications")];
+    expect(ids(filterSidebarPanes(notifications, "CAFE lo", label))).toEqual(["notifications"]);
+    expect(filterSidebarPanes(notifications, "cafe missing", label)).toEqual([]);
   });
 });
