@@ -115,6 +115,16 @@
       ]
     },
     {
+      "name": "tray-claude-enterprise-compact",
+      "query": "window=main&fixture=claude-enterprise-compact",
+      "size": [310, 1032],
+      "steps": [
+        { "expectText": ["Claude", "Enterprise", "$9.95", "Limit Reset Credits", "2 available", "Plan renews: Dec 1, 2026"] },
+        { "expectSelector": ".menu-card .card-extra" },
+        { "screenshot": "tray-claude-enterprise-compact", "clip": "panel" }
+      ]
+    },
+    {
       "name": "tray-claude-reset-credits-hidden",
       "query": "window=main&fixture=claude-reset-credits-hidden",
       "size": [310, 1032],
@@ -425,6 +435,18 @@
       ]
     },
     {
+      "name": "settings-pi-block-logo",
+      "query": "window=settings&tab=providers:pi&fixture=pi-icon&theme=dark",
+      "size": [880, 620],
+      "steps": [
+        { "expectText": "Pi" },
+        { "expectSelector": "[data-provider-id=\"pi\"] .provider-icon--svg svg path[d=\"M420 280H280V140H0V0H420V280Z\"]" },
+        { "click": { "selector": "[data-provider-id=\"pi\"] .providers-sidebar__name", "label": "Pi" } },
+        { "expectInView": { "selector": "[data-provider-id=\"pi\"]", "container": ".settings-sidebar__scroll" } },
+        { "screenshot": "settings-pi-block-logo" }
+      ]
+    },
+    {
       "name": "settings-cursor-named-extra-metric",
       "query": "window=settings&tab=providers:cursor&theme=dark",
       "size": [880, 620],
@@ -628,6 +650,37 @@
         { "expectText": ["Kimi", "Total usage", "Bonus credits", "Invite to Earn Credit", "75% left", "Expires Dec 31, 2026", "Welcome Credit", "40% left"] },
         { "expectNoText": ["Reservation Bonus", "Expired grant"] },
         { "screenshot": "flyout-kimi-bonus-credits", "clip": "panel" }
+      ]
+    },
+    {
+      "name": "tray-long-detail-rows",
+      "query": "window=main&fixture=long-detail-rows",
+      "size": [310, 1032],
+      "steps": [
+        { "click": { "selector": ".provider-grid__item", "label": "Claude" } },
+        { "expectText": ["Status", "Per-model breakdown unavailable (rate limited until 2:32pm)"] },
+        { "screenshot": "tray-long-detail-status", "clip": "panel" },
+        { "expectNoOverflow": ".card-kv__label" },
+        { "expectNoOverflow": ".card-kv__value" },
+        { "click": { "selector": ".provider-grid__item", "label": "Kimi" } },
+        { "expectText": ["Invite to Earn Credit", "75% left", "Expires Dec 31, 2026 at 11:59 PM"] },
+        { "screenshot": "tray-long-detail-label", "clip": "panel" },
+        { "expectNoOverflow": ".card-kv__label" },
+        { "expectNoOverflow": ".card-kv__secondary" },
+        { "click": { "selector": ".provider-grid__item", "label": "z.ai" } },
+        { "expectText": ["Coding Plan usage", "Unavailable", "Check Usage Dashboard for complete plan usage."] },
+        { "screenshot": "tray-long-detail-hint", "clip": "panel" },
+        { "expectNoOverflow": ".card-kv__label" },
+        { "expectNoOverflow": ".card-kv__secondary" }
+      ]
+    },
+    {
+      "name": "flyout-workbuddy-reward-credits",
+      "query": "window=flyout&fixture=workbuddy-reward-credits&theme=dark",
+      "size": [310, 1032],
+      "steps": [
+        { "expectText": ["WorkBuddy", "3,250.5 / 5,000 credits left", "Rewards", "400 / 1,500 credits left", "Reward expiry", "Nov 11"] },
+        { "screenshot": "flyout-workbuddy-reward-credits", "clip": "panel" }
       ]
     },
     {

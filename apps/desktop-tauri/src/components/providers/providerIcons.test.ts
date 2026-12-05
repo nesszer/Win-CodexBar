@@ -120,6 +120,20 @@ describe("provider icon registry", () => {
     expect(PROVIDER_ICON_REGISTRY.workbuddy.brandColor.toLowerCase()).toBe("#0dc8a6");
   });
 
+  it("ships Pi's block logo instead of a letter", () => {
+    // Upstream #4378: three block paths on a 560x560 viewBox, tinted by currentColor.
+    const svg = PROVIDER_ICON_REGISTRY.pi.svgPath;
+    expect(svg).toContain('viewBox="0 0 560 560"');
+    expect(svg).toContain('fill="currentColor"');
+    for (const d of [
+      "M420 280H280V140H0V0H420V280Z",
+      "M560 560H420V280H560V560Z",
+      "M140 560H0V140H140V280H280V420H140V560Z",
+    ]) {
+      expect(svg).toContain(`d="${d}"`);
+    }
+  });
+
   it("does not expose the retired Crof provider", () => {
     expect(PROVIDER_ICON_REGISTRY).not.toHaveProperty("crof");
   });

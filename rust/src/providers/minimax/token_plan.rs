@@ -94,7 +94,7 @@ async fn token_plan_get(
         &http_client()?,
         url,
         cookie_header,
-        region,
+        &region.legacy_endpoints(),
         JSON_ACCEPT,
         true,
     )

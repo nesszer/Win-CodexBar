@@ -661,6 +661,7 @@ fn null_quota_web_answer_reports_limits_unavailable() {
 
     assert!(cost.is_none());
     assert!(snapshot.primary.is_informational);
+    assert!(snapshot.primary.is_placeholder);
     assert_eq!(
         snapshot.primary.reset_description.as_deref(),
         Some("Limits not available")

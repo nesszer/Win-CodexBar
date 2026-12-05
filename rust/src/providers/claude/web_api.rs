@@ -932,7 +932,7 @@ fn mark_limits_unavailable_without_quota(usage: &mut UsageSnapshot, cost: Option
     if has_measured_quota || cost.is_some() {
         return;
     }
-    usage.primary = RateWindow::informational(LIMITS_NOT_AVAILABLE);
+    usage.primary = RateWindow::informational(LIMITS_NOT_AVAILABLE).placeholder();
 }
 
 /// Web keeps `seven_day_oauth_apps` as its own lane; upstream folds it into weekly.
