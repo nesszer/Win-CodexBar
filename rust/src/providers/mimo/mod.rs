@@ -1,6 +1,9 @@
 //! Xiaomi MiMo provider implementation.
 //!
-//! Uses browser cookies to read balance and token-plan usage.
+//! Reads Token Plan quota with a Token Plan API key (`token_plan`, upstream
+//! #5138), or balance and token-plan usage with browser cookies.
+
+mod token_plan;
 
 use async_trait::async_trait;
 use chrono::{DateTime, NaiveDateTime, TimeZone, Utc};
@@ -8,8 +11,9 @@ use reqwest::Client;
 use serde::Deserialize;
 
 use crate::core::{
-    FetchContext, Provider, ProviderDisplayDetail, ProviderError, ProviderFetchResult, ProviderId,
-    ProviderMetadata, RateWindow, SourceMode, UsageSnapshot,
+    ApiRegionOption, FetchContext, Provider, ProviderDisplayDetail, ProviderError,
+    ProviderFetchResult, ProviderId, ProviderMetadata, ProviderStateKind, RateWindow, SourceMode,
+    UsageSnapshot,
 };
 
 const MIMO_API_BASE: &str = "https://platform.xiaomimimo.com/api/v1";
@@ -129,6 +133,46 @@ impl MiMoProvider {
             self.get_json("tokenPlan/usage", &cookie).await.ok();
         let snapshot = snapshot_from_parts(detail, usage);
         Ok(ProviderFetchResult::new(snapshot, "web").with_display_detail(balance_row))
+    }
+
+    /// Token Plan quota over the API key. Errors stay visible; this lane never
+    /// falls back to browser cookies.
+    async fn fetch_api(
+        &self,
+        api_key: &str,
+        region: Option<&str>,
+    ) -> Result<ProviderFetchResult, ProviderError> {
+        let region = token_plan::resolve_region(region)?;
+        let response = self
+            .client
+            .get(token_plan::token_plan_url(region))
+            .bearer_auth(api_key)
+            .header("Accept", "application/json")
+            .send()
+            .await?;
+        let status = response.status().as_u16();
+        if status != 200 {
+            return Err(token_plan::status_error(status));
+        }
+        let body: serde_json::Value = response
+            .json()
+            .await
+            .map_err(|_| token_plan::unrecognized())?;
+        let snapshot = token_plan::snapshot_from_token_plan(&body)?;
+        Ok(ProviderFetchResult::new(snapshot, "api"))
+    }
+
+    /// Cookie lane for Auto without a key and for Web: the manual header,
+    /// otherwise the browser session.
+    async fn fetch_cookie_lane(
+        &self,
+        ctx: &FetchContext,
+    ) -> Result<ProviderFetchResult, ProviderError> {
+        if let Some(cookie) = ctx.manual_cookie_header.as_deref() {
+            return self.fetch_web(cookie).await;
+        }
+        let cookie = crate::providers::browser_cookie_header(&["platform.xiaomimimo.com"])?;
+        self.fetch_web(&cookie).await
     }
 
     async fn get_json<T: for<'de> Deserialize<'de>>(
@@ -403,22 +447,47 @@ impl Provider for MiMoProvider {
     }
 
     async fn fetch_usage(&self, ctx: &FetchContext) -> Result<ProviderFetchResult, ProviderError> {
+        let api_key = || {
+            crate::providers::resolve_api_key(
+                ctx.api_key.as_deref(),
+                token_plan::CREDENTIAL_TARGET,
+                &[token_plan::API_KEY_ENV],
+            )
+            .map(|key| key.trim().to_string())
+        };
+        let region = ctx.api_region.as_deref();
         match ctx.source_mode {
-            SourceMode::Auto | SourceMode::Web => {
-                let cookie = match ctx.manual_cookie_header.as_deref() {
-                    Some(cookie) => cookie.to_string(),
-                    None => crate::providers::browser_cookie_header(&["platform.xiaomimimo.com"])?,
-                };
-                self.fetch_web(&cookie).await
-            }
-            SourceMode::OAuth | SourceMode::Cli => {
-                Err(ProviderError::UnsupportedSource(ctx.source_mode))
-            }
+            // Upstream #5138: a configured key is used before any cookie.
+            SourceMode::Auto => match api_key() {
+                Ok(key) => self.fetch_api(&key, region).await,
+                Err(_) => self.fetch_cookie_lane(ctx).await,
+            },
+            // The API source is the key lane and never reads cookies.
+            SourceMode::OAuth => self.fetch_api(&api_key()?, region).await,
+            SourceMode::Web => self.fetch_cookie_lane(ctx).await,
+            SourceMode::Cli => Err(ProviderError::UnsupportedSource(ctx.source_mode)),
         }
     }
 
     fn available_sources(&self) -> Vec<SourceMode> {
-        vec![SourceMode::Auto, SourceMode::Web]
+        vec![SourceMode::Auto, SourceMode::OAuth, SourceMode::Web]
+    }
+
+    fn api_key_lane_precedes_cookies(&self) -> bool {
+        true
+    }
+
+    fn api_region_options(&self) -> &'static [ApiRegionOption] {
+        token_plan::REGIONS
+    }
+
+    fn error_state_kind(&self, error: &ProviderError) -> ProviderStateKind {
+        match error {
+            ProviderError::Other(message) if message == token_plan::KEY_REJECTED => {
+                ProviderStateKind::ExpiredSession
+            }
+            _ => error.state_kind(),
+        }
     }
 
     fn supports_web(&self) -> bool {
@@ -429,6 +498,105 @@ impl Provider for MiMoProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The fetch context the app builds for MiMo from saved settings.
+    fn context(
+        usage_source: &str,
+        cookie_source: &str,
+        cookie: Option<&str>,
+        key: Option<&str>,
+    ) -> FetchContext {
+        let provider_key = serde_json::to_value(ProviderId::MiMo).unwrap();
+        let mut configs = serde_json::Map::new();
+        configs.insert(
+            provider_key.as_str().unwrap().to_owned(),
+            serde_json::json!({ "usage_source": usage_source, "cookie_source": cookie_source }),
+        );
+        let settings: crate::settings::Settings =
+            serde_json::from_value(serde_json::json!({ "provider_configs": configs })).unwrap();
+        let mut cookies = crate::settings::ManualCookies::default();
+        if let Some(cookie) = cookie {
+            cookies.set(ProviderId::MiMo.cli_name(), cookie);
+        }
+        let mut api_keys = crate::settings::ApiKeys::default();
+        if let Some(key) = key {
+            api_keys.set(ProviderId::MiMo.cli_name(), key, None);
+        }
+        crate::core::build_fetch_context(ProviderId::MiMo, &settings, &cookies, &api_keys, None)
+    }
+
+    /// Upstream #5138: a stored key keeps Auto even beside a pasted cookie
+    /// (which used to force Web), and the API source never carries a cookie.
+    #[test]
+    fn stored_key_keeps_auto_and_api_off_the_cookie_lane() {
+        for cookie_source in ["manual", "auto", "off"] {
+            let ctx = context(
+                "auto",
+                cookie_source,
+                Some("serviceToken=fixture"),
+                Some("tp-fixture"),
+            );
+            assert_eq!(ctx.source_mode, SourceMode::Auto, "{cookie_source}");
+            assert_eq!(ctx.api_key.as_deref(), Some("tp-fixture"));
+            assert_eq!(ctx.manual_cookie_header, None, "{cookie_source}");
+
+            let ctx = context("oauth", cookie_source, Some("serviceToken=fixture"), None);
+            assert_eq!(ctx.source_mode, SourceMode::OAuth, "{cookie_source}");
+            assert_eq!(ctx.manual_cookie_header, None, "{cookie_source}");
+        }
+        // An unsaved region reaches the provider unset, so MIMO_TOKEN_PLAN_REGION
+        // and then China mainland apply.
+        assert_eq!(
+            context("auto", "manual", None, Some("tp-fixture")).api_region,
+            None
+        );
+    }
+
+    /// Without a stored key, Auto and Web keep the existing cookie routing.
+    #[test]
+    fn cookie_routing_is_unchanged_without_a_key() {
+        let ctx = context("auto", "manual", Some("serviceToken=fixture"), None);
+        assert_eq!(ctx.source_mode, SourceMode::Web);
+        assert_eq!(
+            ctx.manual_cookie_header.as_deref(),
+            Some("serviceToken=fixture")
+        );
+
+        let ctx = context(
+            "web",
+            "manual",
+            Some("serviceToken=fixture"),
+            Some("tp-fixture"),
+        );
+        assert_eq!(ctx.source_mode, SourceMode::Web);
+        assert_eq!(
+            ctx.manual_cookie_header.as_deref(),
+            Some("serviceToken=fixture")
+        );
+    }
+
+    /// Upstream #5138: MiMo accepts a Token Plan API key with a China or
+    /// Singapore region, defaulting to China, and offers an API source.
+    #[test]
+    fn mimo_declares_token_plan_key_region_and_api_source() {
+        assert!(
+            crate::settings::get_api_key_providers()
+                .iter()
+                .any(|info| info.id == ProviderId::MiMo
+                    && info.api_key_env_var == Some("MIMO_API_KEY"))
+        );
+        let regions: Vec<_> = MiMoProvider::new()
+            .api_region_options()
+            .iter()
+            .map(|option| option.value)
+            .collect();
+        assert_eq!(regions, ["cn", "sgp"]);
+        let sources = MiMoProvider::new().available_sources();
+        assert_eq!(
+            sources,
+            vec![SourceMode::Auto, SourceMode::OAuth, SourceMode::Web]
+        );
+    }
 
     #[test]
     fn mimo_cookie_requires_service_token_and_user_id() {

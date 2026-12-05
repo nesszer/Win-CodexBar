@@ -163,6 +163,31 @@ const POLICIES: Readonly<Record<string, UsageSourcePolicy>> = {
       },
     ],
   },
+  // Upstream #5138: a Token Plan API key wins in Auto; Web keeps the console session.
+  mimo: {
+    options: [
+      {
+        value: "auto",
+        label: "Auto",
+        description: "Uses the configured Token Plan API key; browser cookies are read only when no key is set.",
+        descriptionKey: "ProviderMiMoUsageSourceAutoHelp",
+      },
+      {
+        value: "oauth",
+        label: "API",
+        description: "Uses the configured Token Plan API key only; browser cookies are never read.",
+        descriptionKey: "ProviderMiMoUsageSourceApiHelp",
+      },
+      {
+        value: "web",
+        label: "Browser cookies",
+        labelKey: "ProviderMiMoBrowserCookies",
+        description: "Uses the platform.xiaomimimo.com browser session or manual cookie header only.",
+        descriptionKey: "ProviderMiMoUsageSourceWebHelp",
+      },
+    ],
+    hideCookieSourceValues: ["oauth"],
+  },
   commandcode: {
     options: [
       {
