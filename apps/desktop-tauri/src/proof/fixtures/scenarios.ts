@@ -402,6 +402,13 @@ function perplexitySnapshot(now: Date): ProviderUsageSnapshot {
     isInformational: true,
     resetDescription,
   });
+  // Automatic spends pools in order: recurring credits are spent, so the
+  // backend selects the Organization pool.
+  const organization = {
+    ...rateWindow(now, (24371 / 27713.28) * 100, null, null),
+    resetDescription: "24371/27713 credits",
+    descriptionIsDetail: true,
+  };
   return providerSnapshot(
     {
       providerId: "perplexity",
@@ -419,13 +426,10 @@ function perplexitySnapshot(now: Date): ProviderUsageSnapshot {
           fallbackLane: false,
           id: "org-credits",
           title: "Organization",
-          window: {
-            ...rateWindow(now, (24371 / 27713.28) * 100, null, null),
-            resetDescription: "24371/27713 credits",
-            descriptionIsDetail: true,
-          },
+          window: organization,
         },
       ],
+      selectedMetric: organization,
       accountEmail: null,
       planName: "Pro",
       sourceLabel: "web",
