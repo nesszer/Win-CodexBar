@@ -45,7 +45,7 @@ providerMetrics?: { [key in string]: string },
 /**
  * Map of provider CLI name → stable raw usage-item IDs hidden in the UI.
  */
-providerHiddenUsageItemIds?: { [key in string]: Array<string> }, floatBarEnabled?: boolean, floatBarOpacity?: number, floatBarScale?: number, floatBarOrientation?: string, floatBarStyle?: string, floatBarClickThrough?: boolean, floatBarProviderIds?: Array<string>, floatBarDarkText?: boolean, floatBarShowResetInline?: boolean, floatBarShowCost?: boolean, floatBarShowWeekly?: boolean, promoteTrayIcon?: boolean, claudeDailyRoutinesUsageVisible?: boolean, alibabaTokenPlanRegion?: string, 
+providerHiddenUsageItemIds?: { [key in string]: Array<string> }, floatBarEnabled?: boolean, floatBarOpacity?: number, floatBarScale?: number, floatBarOrientation?: string, floatBarStyle?: string, floatBarClickThrough?: boolean, floatBarProviderIds?: Array<string>, floatBarDarkText?: boolean, floatBarShowResetInline?: boolean, floatBarShowCost?: boolean, floatBarShowWeekly?: boolean, floatBarUseProviderOrder?: boolean, promoteTrayIcon?: boolean, claudeDailyRoutinesUsageVisible?: boolean, alibabaTokenPlanRegion?: string, 
 /**
  * Optional user-entered Copilot seat AI-credit allowance; `null` clears it.
  */

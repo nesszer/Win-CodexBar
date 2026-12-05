@@ -88,6 +88,7 @@ export function makeSettings(overrides: Partial<SettingsSnapshot> = {}): Setting
     floatBarShowResetInline: false,
     floatBarShowCost: false,
     floatBarShowWeekly: false,
+    floatBarUseProviderOrder: false,
     claudeDailyRoutinesUsageVisible: true,
     claudeAllowReadingClaudeCodeCredentials: false,
     alibabaTokenPlanRegion: "cn",
