@@ -413,6 +413,16 @@
       ]
     },
     {
+      "name": "settings-pi-block-logo",
+      "query": "window=settings&tab=providers:pi&fixture=pi-icon&theme=dark",
+      "size": [880, 620],
+      "steps": [
+        { "expectText": "Pi" },
+        { "expectSelector": "[data-provider-id=\"pi\"] .provider-icon--svg svg path[d=\"M420 280H280V140H0V0H420V280Z\"]" },
+        { "screenshot": "settings-pi-block-logo" }
+      ]
+    },
+    {
       "name": "settings-cursor-named-extra-metric",
       "query": "window=settings&tab=providers:cursor&theme=dark",
       "size": [880, 620],
