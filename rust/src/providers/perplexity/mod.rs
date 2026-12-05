@@ -391,6 +391,12 @@ impl Provider for PerplexityProvider {
         false
     }
 
+    /// Recurring credits are spent first, then purchased, bonus and finally
+    /// organization credits (upstream `orderedPerplexityDisplayWindows`).
+    fn automatic_metric_spends_pools_in_order(&self) -> bool {
+        true
+    }
+
     fn id(&self) -> ProviderId {
         ProviderId::Perplexity
     }
