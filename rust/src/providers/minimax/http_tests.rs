@@ -742,7 +742,6 @@ async fn a_hanging_china_console_leaves_time_for_the_legacy_console() {
         hanging.push(
             slow.mock("GET", path)
                 .with_chunked_body(|body| {
-                    use std::io::Write;
                     std::thread::sleep(std::time::Duration::from_secs(3));
                     body.write_all(b"{}")
                 })
