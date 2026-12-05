@@ -432,6 +432,58 @@ fn usage_respects_cookie_off_and_explicit_or_selected_credentials() {
 }
 
 #[test]
+fn usage_sends_the_saved_user_agent_only_with_the_saved_manual_cookie() {
+    let mut settings = Settings::default();
+    settings.set_manual_user_agent(ProviderId::WorkBuddy, " Mozilla/5.0 Edge fixture ");
+    let mut cookies = crate::settings::ManualCookies::default();
+    cookies.set("workbuddy", "synthetic-workbuddy-cookie");
+
+    settings.set_cookie_source(ProviderId::WorkBuddy, "manual");
+    let mut manual = FetchContext::default();
+    super::fetch_helpers::populate_saved_cookie(
+        ProviderId::WorkBuddy,
+        &settings,
+        || cookies.clone(),
+        &mut manual,
+    );
+    assert_eq!(
+        manual.manual_user_agent.as_deref(),
+        Some(" Mozilla/5.0 Edge fixture ")
+    );
+
+    let mut no_saved_cookie = FetchContext::default();
+    super::fetch_helpers::populate_saved_cookie(
+        ProviderId::WorkBuddy,
+        &settings,
+        crate::settings::ManualCookies::default,
+        &mut no_saved_cookie,
+    );
+    assert_eq!(no_saved_cookie.manual_user_agent, None);
+
+    let mut isolated = FetchContext {
+        token_account_isolated: true,
+        ..FetchContext::default()
+    };
+    super::fetch_helpers::populate_saved_cookie(
+        ProviderId::WorkBuddy,
+        &settings,
+        || panic!("selected account"),
+        &mut isolated,
+    );
+    assert_eq!(isolated.manual_user_agent, None);
+
+    settings.set_cookie_source(ProviderId::WorkBuddy, "auto");
+    let mut automatic = FetchContext::default();
+    super::fetch_helpers::populate_saved_cookie(
+        ProviderId::WorkBuddy,
+        &settings,
+        || cookies.clone(),
+        &mut automatic,
+    );
+    assert_eq!(automatic.manual_user_agent, None);
+}
+
+#[test]
 fn openrouter_account_ref_resolves_labeled_key() {
     let mut data = ProviderAccountData::new();
     data.add_account(TokenAccount::new("Personal", "sk-or-v1-personal"));
