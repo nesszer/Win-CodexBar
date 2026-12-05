@@ -525,6 +525,37 @@ fn usage_fails_closed_without_a_saved_manual_cookie() {
 }
 
 #[test]
+fn usage_never_reads_browser_cookies_when_cookies_are_off() {
+    let mut settings = Settings::default();
+    settings.set_cookie_source(ProviderId::WorkBuddy, "off");
+    settings.set_manual_user_agent(ProviderId::WorkBuddy, "Mozilla/5.0 Edge fixture");
+    for saved in [Some("synthetic-workbuddy-cookie"), None] {
+        for requested in [SourceMode::Auto, SourceMode::Web] {
+            let mut ctx = FetchContext {
+                source_mode: requested,
+                ..FetchContext::default()
+            };
+            super::fetch_helpers::populate_saved_cookie(
+                ProviderId::WorkBuddy,
+                &settings,
+                || {
+                    let mut cookies = crate::settings::ManualCookies::default();
+                    if let Some(cookie) = saved {
+                        cookies.set("workbuddy", cookie);
+                    }
+                    cookies
+                },
+                &mut ctx,
+            );
+            assert_eq!(ctx.source_mode, SourceMode::Cli, "{saved:?} {requested:?}");
+            assert_eq!(ctx.manual_cookie_header, None);
+            assert_eq!(ctx.manual_user_agent, None);
+            assert!(!ctx.browser_cookie_import);
+        }
+    }
+}
+
+#[test]
 fn usage_sends_the_saved_openai_organization() {
     let mut settings = Settings::default();
     settings.set_organization_id(ProviderId::OpenAIApi, " org-fixture ");

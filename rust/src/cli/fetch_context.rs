@@ -1,5 +1,5 @@
 use crate::core::{FetchContext, ProviderId, SourceMode, instantiate_provider};
-use crate::settings::{ManualCookies, Settings};
+use crate::settings::{ApiKeys, ManualCookies, Settings};
 
 /// Fill a missing API region from the saved provider settings.
 ///
@@ -26,6 +26,10 @@ pub(crate) fn populate_saved_cookie(
     ctx: &mut FetchContext,
 ) {
     let cookie_source = settings.cookie_source(provider);
+    if cookie_source == "off" {
+        apply_cookie_source_off(provider, settings, ctx);
+        return;
+    }
     if cookie_source != "manual"
         || !matches!(ctx.source_mode, SourceMode::Auto | SourceMode::Web)
         || ctx.manual_cookie_header.is_some()
@@ -51,6 +55,38 @@ pub(crate) fn populate_saved_cookie(
             ctx.source_mode,
         );
     }
+}
+
+/// Cookie source off, mapped by the app's own `build_fetch_context`, which
+/// reads no saved or browser cookie under off: its source mode and
+/// missing-cookie gate keep every provider away from browser cookies. A
+/// selected token account is the credential and keeps the CLI's routing.
+pub(crate) fn apply_cookie_source_off(
+    provider: ProviderId,
+    settings: &Settings,
+    ctx: &mut FetchContext,
+) {
+    if settings.cookie_source(provider) != "off" || ctx.token_account_kind.is_some() {
+        return;
+    }
+    let mut app_settings = settings.clone();
+    app_settings.set_usage_source(provider, super::diagnose::source_mode_name(ctx.source_mode));
+    let mut api_keys = ApiKeys::default();
+    if let Some(key) = ctx.api_key.as_deref() {
+        api_keys.set(provider.cli_name(), key, None);
+    }
+    let app = crate::core::build_fetch_context(
+        provider,
+        &app_settings,
+        &ManualCookies::default(),
+        &api_keys,
+        None,
+    );
+    ctx.source_mode = app.source_mode;
+    ctx.manual_cookie_header = None;
+    ctx.manual_user_agent = None;
+    ctx.manual_cookie_missing = app.manual_cookie_missing;
+    ctx.browser_cookie_import = app.browser_cookie_import;
 }
 
 #[cfg(test)]

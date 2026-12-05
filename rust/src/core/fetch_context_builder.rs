@@ -339,11 +339,6 @@ pub fn build_fetch_context(
     }
 }
 
-/// Whether a selected token account's saved session is inactive for `id` under
-/// the current settings. A provider that owns its credential lane (Command
-/// Code) uses the saved session only under the `manual` cookie source with a
-/// non-API usage source. Elsewhere every account resolves to the same ambient
-/// credential, so per-account listings must not fetch those rows.
 /// Whether a Manual cookie source without a usable cookie fails closed
 /// instead of reading browser cookies: the provider's policy says so, and its
 /// web lane is not an opt-in that `source_mode` leaves unselected. Every
@@ -360,6 +355,11 @@ pub fn manual_cookie_fails_closed(
         && !(provider.web_is_opt_in() && source_mode != SourceMode::Web)
 }
 
+/// Whether a selected token account's saved session is inactive for `id` under
+/// the current settings. A provider that owns its credential lane (Command
+/// Code) uses the saved session only under the `manual` cookie source with a
+/// non-API usage source. Elsewhere every account resolves to the same ambient
+/// credential, so per-account listings must not fetch those rows.
 pub fn token_account_session_is_passive(id: ProviderId, settings: &Settings) -> bool {
     if !instantiate_provider(id).owns_credential_lane_routing() {
         return false;

@@ -4,8 +4,8 @@ use super::UsageCommand;
 use super::render::{
     render_brief_text, render_json_result, render_text_error, render_text_with_status,
 };
-use crate::cli::fetch_context::populate_api_region_from_settings;
 pub(super) use crate::cli::fetch_context::populate_saved_cookie;
+use crate::cli::fetch_context::{apply_cookie_source_off, populate_api_region_from_settings};
 use crate::cli_usage_cache;
 use crate::core::{
     ProviderFetchResult, ProviderId, TokenAccountKind, TokenAccountOverride, TokenAccountStore,
@@ -174,6 +174,8 @@ pub async fn fetch_provider_result(
     // After the account step, so a selected token account is known.
     if !account_projected && command.account.is_none() && !command.all_accounts {
         populate_saved_cookie(provider_id, &settings, ManualCookies::load, &mut ctx);
+    } else {
+        apply_cookie_source_off(provider_id, &settings, &mut ctx);
     }
     populate_saved_organization(provider_id, &settings, &mut ctx);
     let mut result = provider.fetch_usage(&ctx).await?;

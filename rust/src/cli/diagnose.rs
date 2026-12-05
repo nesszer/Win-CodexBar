@@ -181,7 +181,7 @@ fn diagnostic_fetch_context(
             None,
             source_mode,
         );
-    FetchContext {
+    let mut ctx = FetchContext {
         source_mode,
         web_timeout,
         manual_cookie_header,
@@ -208,7 +208,9 @@ fn diagnostic_fetch_context(
         requires_optional_usage_completeness: false,
         optional_details_enabled: settings.optional_details_enabled(provider_id),
         ..FetchContext::default()
-    }
+    };
+    super::fetch_context::apply_cookie_source_off(provider_id, settings, &mut ctx);
+    ctx
 }
 
 async fn collect_provider_diagnostic(
@@ -420,7 +422,7 @@ fn final_strategy_outcome(provider_id: ProviderId, succeeded: bool) -> Option<St
         .then(|| if succeeded { "success" } else { "error" }.to_string())
 }
 
-fn source_mode_name(mode: SourceMode) -> &'static str {
+pub(crate) fn source_mode_name(mode: SourceMode) -> &'static str {
     match mode {
         SourceMode::Auto => "auto",
         SourceMode::OAuth => "oauth",
@@ -568,6 +570,24 @@ mod tests {
                 "{cookie_source}"
             );
         }
+    }
+
+    #[test]
+    fn diagnostic_context_never_reads_browser_cookies_when_cookies_are_off() {
+        for saved in [Some("synthetic-workbuddy-cookie"), None] {
+            for requested in [SourceMode::Auto, SourceMode::Web] {
+                let ctx = manual_cookie_context(ProviderId::WorkBuddy, "off", saved, requested);
+                assert_eq!(ctx.source_mode, SourceMode::Cli, "{saved:?} {requested:?}");
+                assert_eq!(ctx.manual_cookie_header, None);
+                assert_eq!(ctx.manual_user_agent, None);
+                assert!(!ctx.browser_cookie_import);
+            }
+        }
+        // The app's own off mapping applies, including the missing-cookie gate
+        // for a Cli lane that would otherwise scan browsers.
+        let cursor = manual_cookie_context(ProviderId::Cursor, "off", None, SourceMode::Auto);
+        assert_eq!(cursor.source_mode, SourceMode::Cli);
+        assert!(cursor.manual_cookie_missing);
     }
 
     #[test]
