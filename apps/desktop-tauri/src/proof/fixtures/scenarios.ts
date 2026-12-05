@@ -802,19 +802,28 @@ function claudeWeeklyOnlyScenario(now: Date): ProofScenario {
   return {
     ...base,
     name: "claude-weekly-only",
-    providers: base.providers.map((snapshot) => {
-      if (snapshot.providerId !== "claude" || !snapshot.secondary) return snapshot;
-      return {
-        ...snapshot,
-        primary: {
-          ...rateWindow(now, 0, SESSION_MINUTES, null),
-          resetDescription: "No active 5h session",
-          isInformational: true,
-          hiddenOnCard: true,
-        },
-        selectedMetric: snapshot.secondary,
-      };
-    }),
+    providers: [
+      codexSnapshot(now, "dev@example.com"),
+      weeklyOnlySnapshot(now, claudeSnapshot(now)),
+      cursorSnapshot(now),
+      geminiSnapshot(now),
+      copilotSnapshot(now),
+    ],
+  };
+}
+
+/** A snapshot whose session lane is the hidden "No active 5h session" placeholder. */
+function weeklyOnlySnapshot(now: Date, snapshot: ProviderUsageSnapshot): ProviderUsageSnapshot {
+  if (!snapshot.secondary) return snapshot;
+  return {
+    ...snapshot,
+    primary: {
+      ...rateWindow(now, 0, SESSION_MINUTES, null),
+      resetDescription: "No active 5h session",
+      isInformational: true,
+      hiddenOnCard: true,
+    },
+    selectedMetric: snapshot.secondary,
   };
 }
 
