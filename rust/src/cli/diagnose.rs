@@ -231,6 +231,8 @@ async fn collect_provider_diagnostic(
         source_mode,
         web_timeout,
     );
+    // Report the source the fetch ran with (cookie source off can change it).
+    let source_mode = ctx.source_mode;
 
     let fetch_result = provider.fetch_usage(&ctx).await;
     let (usage, source, error, fetch_attempts) = match fetch_result {
@@ -588,6 +590,23 @@ mod tests {
         let cursor = manual_cookie_context(ProviderId::Cursor, "off", None, SourceMode::Auto);
         assert_eq!(cursor.source_mode, SourceMode::Cli);
         assert!(cursor.manual_cookie_missing);
+    }
+
+    #[tokio::test]
+    async fn diagnostics_report_the_source_they_ran() {
+        let mut settings = Settings::default();
+        settings.set_cookie_source(ProviderId::WorkBuddy, "off");
+        let export = collect_provider_diagnostic(
+            ProviderId::WorkBuddy,
+            &settings,
+            &ApiKeys::default(),
+            &ManualCookies::default(),
+            SourceMode::Auto,
+            30,
+        )
+        .await;
+        assert_eq!(export.source_mode, "cli");
+        assert_eq!(export.fetch_attempts[0].kind, "cli");
     }
 
     #[test]

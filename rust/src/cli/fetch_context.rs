@@ -17,8 +17,8 @@ pub(crate) fn populate_api_region_from_settings(
 
 /// The saved manual cookie, under a Manual cookie source, for Auto or Web
 /// fetches without another credential. With none saved, the provider's
-/// fail-closed rule (shared with the app) applies unless a token account is
-/// selected.
+/// fail-closed rule (shared with the app) applies, also next to a token
+/// account's key, so no fallback reads a browser.
 pub(crate) fn populate_saved_cookie(
     provider: ProviderId,
     settings: &Settings,
@@ -47,7 +47,7 @@ pub(crate) fn populate_saved_cookie(
         ctx.manual_user_agent = Some(settings.manual_user_agent(provider))
             .filter(|agent| !agent.is_empty())
             .map(str::to_owned);
-    } else if ctx.token_account_kind.is_none() {
+    } else {
         ctx.manual_cookie_missing = crate::core::manual_cookie_fails_closed(
             instantiate_provider(provider).as_ref(),
             cookie_source,
@@ -58,15 +58,22 @@ pub(crate) fn populate_saved_cookie(
 }
 
 /// Cookie source off, mapped by the app's own `build_fetch_context`, which
-/// reads no saved or browser cookie under off: its source mode and
-/// missing-cookie gate keep every provider away from browser cookies. A
-/// selected token account is the credential and keeps the CLI's routing.
+/// reads no saved or browser cookie under off: its missing-cookie gate, and
+/// for Auto and Web its source mode, keep every provider away from browser
+/// cookies. An explicit OAuth or Cli source stays as typed. A token account
+/// whose key or cookie reached the context keeps the CLI's routing, gated.
 pub(crate) fn apply_cookie_source_off(
     provider: ProviderId,
     settings: &Settings,
     ctx: &mut FetchContext,
 ) {
-    if settings.cookie_source(provider) != "off" || ctx.token_account_kind.is_some() {
+    if settings.cookie_source(provider) != "off" {
+        return;
+    }
+    if ctx.token_account_kind.is_some()
+        && (ctx.api_key.is_some() || ctx.manual_cookie_header.is_some())
+    {
+        ctx.manual_cookie_missing |= ctx.manual_cookie_header.is_none();
         return;
     }
     let mut app_settings = settings.clone();
@@ -82,7 +89,9 @@ pub(crate) fn apply_cookie_source_off(
         &api_keys,
         None,
     );
-    ctx.source_mode = app.source_mode;
+    if matches!(ctx.source_mode, SourceMode::Auto | SourceMode::Web) {
+        ctx.source_mode = app.source_mode;
+    }
     ctx.manual_cookie_header = None;
     ctx.manual_user_agent = None;
     ctx.manual_cookie_missing = app.manual_cookie_missing;
