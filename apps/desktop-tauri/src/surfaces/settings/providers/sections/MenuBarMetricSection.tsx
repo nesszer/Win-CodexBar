@@ -109,10 +109,11 @@ function metricOptions(
       ),
     });
   }
-  // The monthly plan window has its own choice below, so it does not make
-  // Extra usage available on its own.
+  // The monthly plan window and named allowances have their own choices
+  // below, so they do not make Extra usage available on their own.
+  const namedIds = new Set((provider.namedExtraMetrics ?? []).map((named) => named.id));
   const extraWindows = provider.extraRateWindows.filter(
-    (extra) => extra.id !== provider.monthlyPlanWindowId,
+    (extra) => extra.id !== provider.monthlyPlanWindowId && !namedIds.has(extra.id),
   );
   if (provider.id === "cursor" || extraWindows.length > 0) {
     options.push({ value: "extraUsage", label: t("ExtraUsage") });

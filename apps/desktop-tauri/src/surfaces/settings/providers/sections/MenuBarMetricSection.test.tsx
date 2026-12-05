@@ -297,6 +297,53 @@ describe("MenuBarMetricSection", () => {
     );
   });
 
+  it("offers a live named allowance by name instead of as Extra usage", () => {
+    const perplexity: ProviderDetail = {
+      ...provider(false),
+      id: "perplexity",
+      displayName: "Perplexity",
+      namedExtraMetrics: [{ id: "org-credits", label: "Organization" }],
+      extraRateWindows: [
+        { id: "org-credits", title: "Organization", window: makeRateWindow(88), fallbackLane: false },
+      ],
+    };
+    render(
+      <MenuBarMetricSection
+        provider={perplexity}
+        providerMetrics={{}}
+        disabled={false}
+        t={(key) => key}
+        onChange={vi.fn()}
+      />,
+    );
+
+    expect(optionNames()).toEqual(["Automatic", "ProviderSessionLabel", "DevinOrganizationLabel"]);
+  });
+
+  it("keeps Extra usage for Cursor next to its live named allowance", () => {
+    const cursor: ProviderDetail = {
+      ...provider(false),
+      id: "cursor",
+      displayName: "Cursor",
+      namedExtraMetrics: [{ id: "cursor-grok-bot", label: "Grok Bot" }],
+      extraRateWindows: [
+        { id: "cursor-grok-bot", title: "Grok Bot", window: makeRateWindow(30), fallbackLane: false },
+        { id: "cursor-on-demand", title: "On-Demand", window: makeRateWindow(10), fallbackLane: false },
+      ],
+    };
+    render(
+      <MenuBarMetricSection
+        provider={cursor}
+        providerMetrics={{}}
+        disabled={false}
+        t={(key) => key}
+        onChange={vi.fn()}
+      />,
+    );
+
+    expect(optionNames()).toEqual(["Automatic", "ProviderSessionLabel", "ExtraUsage", "Grok Bot"]);
+  });
+
   it("selects a saved named allowance and keeps a retired one readable", () => {
     const cursor: ProviderDetail = {
       ...provider(false),
