@@ -931,7 +931,7 @@ fn mark_limits_unavailable_without_quota(usage: &mut UsageSnapshot, cost: Option
     if has_measured_quota || cost.is_some() {
         return;
     }
-    usage.primary = RateWindow::informational(LIMITS_NOT_AVAILABLE);
+    usage.primary = RateWindow::informational(LIMITS_NOT_AVAILABLE).placeholder();
 }
 
 /// Push extras in upstream order: oauth-apps → scoped weekly → routines when present.

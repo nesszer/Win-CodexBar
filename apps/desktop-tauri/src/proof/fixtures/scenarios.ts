@@ -69,6 +69,7 @@ export const PROOF_SCENARIO_NAMES = [
   "copilot-daily-target",
   "perplexity-org-credits",
   "workbuddy-manual-cookies",
+  "claude-enterprise-compact",
   "workbuddy-reward-credits",
   "pi-icon",
 ] as const;
@@ -1569,6 +1570,65 @@ function agentSessionsHostsScenario(now: Date): ProofScenario {
   };
 }
 
+/**
+ * Compact Overview with a Claude Enterprise seat that reports uncapped monthly
+ * Extra usage and no quota window, only the session placeholder (upstream
+ * #4332). The card draws in full: Limit Reset Credits, the plan date and the
+ * Extra usage block. Amounts are synthetic.
+ */
+function claudeEnterpriseCompactScenario(now: Date): ProofScenario {
+  const base = defaultScenario(now);
+  return {
+    ...base,
+    name: "claude-enterprise-compact",
+    settings: { ...base.settings, overviewLayout: "compact" },
+    providers: base.providers.map((snapshot) =>
+      snapshot.providerId === "claude"
+        ? {
+            ...snapshot,
+            primary: {
+              ...snapshot.primary,
+              usedPercent: 0,
+              remainingPercent: 100,
+              resetsAt: null,
+              resetDescription: "No active 5h session",
+              isInformational: true,
+              isPlaceholder: true,
+            },
+            secondary: null,
+            secondaryLabel: null,
+            planName: "Enterprise",
+            sourceLabel: "web",
+            inventory: [
+              {
+                id: "reset-credits",
+                title: "Limit Reset Credits",
+                availableCount: 2,
+                nextExpiresAt: isoAfter(now, 3 * DAY_MINUTES),
+              },
+            ],
+            cost: {
+              balance: null,
+              balanceUpdatedAt: null,
+              accountId: null,
+              formattedBalance: null,
+              daily: [],
+              alwaysVisible: false,
+              used: 9.95,
+              limit: null,
+              remaining: null,
+              currencyCode: "USD",
+              period: "Monthly",
+              resetsAt: null,
+              formattedUsed: "$9.95",
+              formattedLimit: null,
+            },
+          }
+        : snapshot,
+    ),
+  };
+}
+
 const BUILDERS: Record<ProofScenarioName, (now: Date) => ProofScenario> = {
   default: defaultScenario,
   "two-codex-accounts": twoCodexAccountsScenario,
@@ -1605,6 +1665,7 @@ const BUILDERS: Record<ProofScenarioName, (now: Date) => ProofScenario> = {
   "copilot-daily-target": copilotDailyTargetScenario,
   "perplexity-org-credits": perplexityOrgCreditsScenario,
   "workbuddy-manual-cookies": workBuddyManualCookiesScenario,
+  "claude-enterprise-compact": claudeEnterpriseCompactScenario,
   "workbuddy-reward-credits": workBuddyRewardCreditsScenario,
   "pi-icon": piIconScenario,
 };

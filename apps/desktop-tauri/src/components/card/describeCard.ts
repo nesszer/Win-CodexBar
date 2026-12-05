@@ -13,12 +13,16 @@ export interface MenuCardPresence {
   /** Inventory rows or provider key-value details. */
   hasDetailSections: boolean;
   /**
-   * Draw the detail sections: always on the full card, and on the compact
-   * Overview only when it has no metric rows (upstream
-   * `showsOverviewSupplementalContent`: `!compact || metrics.isEmpty`).
+   * The compact Overview draws the full card: no row other than a synthetic
+   * placeholder (upstream #4332 `usesFullCard`: `compact && metrics.isEmpty`,
+   * where a placeholder primary is not a metric).
    */
+  usesFullCard: boolean;
+  /** Draw the detail sections: on the full card, or when `usesFullCard`. */
   showsDetailSections: boolean;
   hasCost: boolean;
+  /** Draw the cost block: on the full card, or when `usesFullCard`. */
+  showsCost: boolean;
   localUsage: ProviderChartData["localUsage"] | null;
   wayfinderUsage: ProviderUsageSnapshot["wayfinderUsage"] | null;
   /** Last-hour Tokens/min grid (OpenAI API Live Usage); full card only. */
@@ -28,7 +32,7 @@ export interface MenuCardPresence {
   hasDetails: boolean;
   /**
    * Plan renewal / expiry line under the quota rows. The compact Overview
-   * drops it when quota bars are present (upstream 0.75.0 #4484).
+   * drops it unless `usesFullCard` (upstream 0.75.0 #4484).
    */
   planDateNote: string | null;
 }
@@ -73,11 +77,15 @@ export function describeCard(
   const hasDetailSections =
     !hasError &&
     ((provider.inventory?.length ?? 0) > 0 || (provider.displayDetails?.length ?? 0) > 0);
-  const showsDetailSections = hasDetailSections && (!compactOverview || !hasMetrics);
+  const hasMeasuredMetrics = hasMetrics && visibleMetrics.some((metric) => !metric.snap.isPlaceholder);
+  const usesFullCard = compactOverview && !hasMeasuredMetrics;
+  const fullSections = !compactOverview || usesFullCard;
+  const showsDetailSections = hasDetailSections && fullSections;
+  const showsCost = hasCost && fullSections;
   const localUsage = hasError ? null : chartData?.localUsage ?? null;
   const wayfinderUsage =
     !hasError && provider.providerId === "wayfinder" ? provider.wayfinderUsage : null;
-  const planDateNote = !hasError && planNote && (!compactOverview || !hasMetrics) ? planNote : null;
+  const planDateNote = !hasError && planNote && fullSections ? planNote : null;
   // The Tokens/min grid is a full-card section; the compact Overview leaves it out.
   const openAiThroughput =
     !hasError && !compactOverview && provider.providerId === "openaiapi"
@@ -85,7 +93,7 @@ export function describeCard(
       : null;
   const conversations = !hasError && !compactOverview ? conversationList : null;
   const hasDetails = compactOverview
-    ? hasMetrics || showsDetailSections || !!wayfinderUsage || !!planDateNote
+    ? hasMetrics || showsDetailSections || showsCost || !!wayfinderUsage || !!planDateNote
     : hasMetrics ||
       hasDetailSections ||
       hasCost ||
@@ -96,9 +104,11 @@ export function describeCard(
       !!planDateNote;
   return {
     hasMetrics,
+    usesFullCard,
     hasDetailSections,
     showsDetailSections,
     hasCost,
+    showsCost,
     localUsage,
     wayfinderUsage,
     openAiThroughput,
