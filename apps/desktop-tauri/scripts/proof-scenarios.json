@@ -589,6 +589,16 @@
       ]
     },
     {
+      "name": "flyout-trustedrouter-unlimited",
+      "query": "window=flyout&fixture=trustedrouter-unlimited&theme=dark",
+      "size": [310, 1032],
+      "steps": [
+        { "expectText": ["TrustedRouter", "Today", "This week", "Total usage"] },
+        { "expectNoText": ["Remaining", "Spending limit", "$3.40 / $10.00"] },
+        { "screenshot": "flyout-trustedrouter-unlimited", "clip": "panel" }
+      ]
+    },
+    {
       "name": "settings-trustedrouter",
       "query": "window=settings&tab=providers:trustedrouter&fixture=trustedrouter&theme=dark",
       "size": [880, 1400],

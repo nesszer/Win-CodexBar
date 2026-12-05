@@ -61,6 +61,7 @@ export const PROOF_SCENARIO_NAMES = [
   "uk-regen-countdown",
   "claudeplatform",
   "trustedrouter",
+  "trustedrouter-unlimited",
   "cookie-no-browsers",
   "vercel",
   "vercel-team-id-invalid",
@@ -356,7 +357,7 @@ function vercelSnapshot(now: Date): ProviderUsageSnapshot {
  */
 function trustedRouterSnapshot(now: Date): ProviderUsageSnapshot {
   const row = (id: string, title: string, value: string) => ({
-    id: `trustedrouter-${id}`,
+    id,
     sectionTitle: "Usage",
     title,
     value,
@@ -1332,6 +1333,55 @@ function claudePlatformScenario(now: Date): ProofScenario {
   };
 }
 
+/**
+ * Synthetic TrustedRouter key without a spending limit. The informational
+ * headline is hidden on the card, so only the spend rows show.
+ */
+function trustedRouterUnlimitedSnapshot(now: Date): ProviderUsageSnapshot {
+  const row = (id: string, title: string, value: string) => ({
+    id,
+    sectionTitle: "Usage",
+    title,
+    value,
+    secondaryValue: null,
+    progress: null,
+  });
+  return providerSnapshot(
+    {
+      providerId: "trustedrouter",
+      displayName: "TrustedRouter",
+      primary: {
+        ...rateWindow(now, 0, null, null),
+        isInformational: true,
+        hiddenOnCard: true,
+        resetDescription: "$3.25 spent",
+      },
+      primaryLabel: "Limit",
+      updatedAt: isoBefore(now, 2),
+    },
+    {
+      secondary: null,
+      sourceLabel: "api",
+      paceAuthoritative: false,
+      displayDetails: [
+        row("today", "Today", "$0.40"),
+        row("this-week", "This week", "$1.10"),
+        row("this-month", "This month", "$3.25"),
+        row("total-usage", "Total usage", "$3.25"),
+      ],
+    },
+  );
+}
+
+/** Synthetic TrustedRouter card for a key without a spending limit. */
+function trustedRouterUnlimitedScenario(now: Date): ProofScenario {
+  return {
+    ...trustedRouterScenario(now),
+    name: "trustedrouter-unlimited",
+    providers: [trustedRouterUnlimitedSnapshot(now)],
+  };
+}
+
 /** Synthetic TrustedRouter card with a spending limit. */
 function trustedRouterScenario(now: Date): ProofScenario {
   return {
@@ -1598,6 +1648,7 @@ const BUILDERS: Record<ProofScenarioName, (now: Date) => ProofScenario> = {
   "uk-regen-countdown": ukRegenCountdownScenario,
   claudeplatform: claudePlatformScenario,
   trustedrouter: trustedRouterScenario,
+  "trustedrouter-unlimited": trustedRouterUnlimitedScenario,
   "cookie-no-browsers": cookieNoBrowsersScenario,
   vercel: vercelScenario,
   "vercel-team-id-invalid": vercelTeamIdInvalidScenario,
