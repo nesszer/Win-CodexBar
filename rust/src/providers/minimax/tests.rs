@@ -62,27 +62,75 @@ fn minimax_region_cookie_search_domains_and_www_base_url() {
 }
 
 #[test]
-fn china_tries_the_current_quota_endpoint_before_the_legacy_ones() {
-    // Upstream #4832: the current China console's endpoint comes first.
+fn a_browser_cookie_stays_on_the_console_of_its_domain() {
+    // Upstream #4832: a minimax.cn session uses the current China console only.
+    let cn = MiniMaxRegion::ChinaMainland;
+    let console = cn.browser_cookie_endpoints("minimax.cn");
     assert_eq!(
-        MiniMaxRegion::ChinaMainland.web_remains_urls(),
+        console.coding_plan_url,
+        "https://platform.minimax.cn/console/usage"
+    );
+    assert_eq!(
+        console.remains_urls,
+        ["https://www.minimax.cn/backend/account/token_plan/remains_percent"]
+    );
+    assert_eq!(console.referer, "https://platform.minimax.cn/console/usage");
+    assert!(!console.legacy_extras);
+
+    // A minimaxi.com session keeps the legacy console exactly as before.
+    let legacy = cn.browser_cookie_endpoints("minimaxi.com");
+    assert_eq!(
+        legacy.coding_plan_url,
+        "https://platform.minimaxi.com/user-center/payment/coding-plan?cycle_type=3"
+    );
+    assert_eq!(
+        legacy.remains_urls,
+        [
+            "https://platform.minimaxi.com/v1/api/openplatform/coding_plan/remains",
+            "https://www.minimaxi.com/v1/api/openplatform/coding_plan/remains",
+        ]
+    );
+    assert_eq!(
+        legacy.referer,
+        "https://platform.minimaxi.com/user-center/payment/coding-plan"
+    );
+    assert!(legacy.legacy_extras);
+
+    let global = MiniMaxRegion::Global;
+    assert_eq!(
+        global.browser_cookie_endpoints("minimax.io"),
+        global.legacy_endpoints()
+    );
+    assert_eq!(
+        global.legacy_endpoints().coding_plan_url,
+        "https://platform.minimax.io/user-center/payment/coding-plan?cycle_type=3"
+    );
+}
+
+#[test]
+fn a_stored_cookie_keeps_upstreams_full_order() {
+    let stored = MiniMaxRegion::ChinaMainland.stored_cookie_endpoints();
+    assert_eq!(
+        stored.coding_plan_url,
+        "https://platform.minimax.cn/console/usage"
+    );
+    assert_eq!(
+        stored.remains_urls,
         [
             "https://www.minimax.cn/backend/account/token_plan/remains_percent",
             "https://platform.minimaxi.com/v1/api/openplatform/coding_plan/remains",
             "https://www.minimaxi.com/v1/api/openplatform/coding_plan/remains",
         ]
     );
+    assert_eq!(stored.referer, "https://platform.minimax.cn/console/usage");
     assert_eq!(
-        MiniMaxRegion::Global.web_remains_urls(),
-        [
-            "https://platform.minimax.io/v1/api/openplatform/coding_plan/remains",
-            "https://www.minimax.io/v1/api/openplatform/coding_plan/remains",
-        ]
+        MiniMaxRegion::Global.stored_cookie_endpoints(),
+        MiniMaxRegion::Global.legacy_endpoints()
     );
 }
 
 #[test]
-fn china_requests_carry_the_current_console_origin_and_referer() {
+fn the_current_china_console_is_its_own_origin() {
     let cn = MiniMaxRegion::ChinaMainland;
     let current = "https://www.minimax.cn/backend/account/token_plan/remains_percent";
     assert_eq!(cn.request_origin(current), "https://platform.minimax.cn");
@@ -94,14 +142,12 @@ fn china_requests_carry_the_current_console_origin_and_referer() {
         cn.request_origin("https://platform.minimaxi.com/v1/api/openplatform/coding_plan/remains"),
         "https://platform.minimaxi.com"
     );
-    assert_eq!(
-        cn.coding_plan_referer(),
-        "https://platform.minimax.cn/console/usage"
-    );
-    assert_eq!(
-        MiniMaxRegion::Global.coding_plan_referer(),
-        "https://platform.minimax.io/user-center/payment/coding-plan"
-    );
+}
+
+#[test]
+fn minimax_resolves_its_own_browser_cookies() {
+    // The shell's single-domain pre-read would bypass the per-domain routing.
+    assert!(MiniMaxProvider::new().owns_browser_cookie_resolution());
 }
 
 /// A dated billing record with every other field absent.

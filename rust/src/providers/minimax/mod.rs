@@ -21,6 +21,7 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use std::path::PathBuf;
 
+use crate::browser::session_scan::{BrowserCookieScan, BrowserCookieStore, SystemCookieStore};
 use crate::core::{
     FetchContext, Provider, ProviderError, ProviderFetchResult, ProviderId, RateWindow, SourceMode,
     UsageSnapshot,
@@ -34,6 +35,8 @@ const CN_CONSOLE_ORIGIN: &str = "https://platform.minimax.cn";
 const CN_CODING_PLAN_URL: &str = "https://platform.minimax.cn/console/usage";
 const CN_REMAINS_PERCENT_URL: &str =
     "https://www.minimax.cn/backend/account/token_plan/remains_percent";
+/// The cookie domain of the current China console.
+const CN_COOKIE_DOMAIN: &str = "minimax.cn";
 const JSON_ACCEPT: &str = "application/json, text/plain, */*";
 const HTML_ACCEPT: &str = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
 
@@ -74,12 +77,12 @@ fn check_status(
 }
 
 /// Browser-shaped console GET: cookie, `accept`, the optional XHR marker,
-/// then the Chrome UA, language, origin and coding-plan referer.
+/// then the Chrome UA, language, origin and the endpoints' coding-plan referer.
 fn console_get(
     client: &reqwest::Client,
     url: &str,
     cookie_header: &str,
-    region: MiniMaxRegion,
+    endpoints: &WebEndpoints,
     accept: &str,
     xhr: bool,
 ) -> reqwest::RequestBuilder {
@@ -93,8 +96,21 @@ fn console_get(
     request
         .header("User-Agent", MiniMaxProvider::WEB_USER_AGENT)
         .header("Accept-Language", "en-US,en;q=0.9")
-        .header("Origin", region.request_origin(url))
-        .header("Referer", region.coding_plan_referer())
+        .header("Origin", endpoints.region.request_origin(url))
+        .header("Referer", endpoints.referer.as_str())
+}
+
+/// The console hosts one cookie session is sent to, in the order tried.
+/// Upstream #4832 added the current China console; a browser cookie is never
+/// sent to the other console's hosts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct WebEndpoints {
+    pub(super) region: MiniMaxRegion,
+    pub(super) coding_plan_url: String,
+    pub(super) remains_urls: Vec<String>,
+    pub(super) referer: String,
+    /// Billing and the Token Plan fallback, which live on the legacy hosts.
+    pub(super) legacy_extras: bool,
 }
 
 /// MiniMax API region
@@ -162,7 +178,7 @@ impl MiniMaxRegion {
     pub fn cookie_search_domains(self) -> &'static [&'static str] {
         match self {
             Self::Global => &["minimax.io"],
-            Self::ChinaMainland => &["minimax.cn", "minimaxi.com"],
+            Self::ChinaMainland => &[CN_COOKIE_DOMAIN, "minimaxi.com"],
         }
     }
 
@@ -193,14 +209,46 @@ impl MiniMaxRegion {
         )
     }
 
-    /// Cookie-session remains URLs in the order tried: China's current
-    /// endpoint first, then the platform and www legacy endpoints.
-    pub(super) fn web_remains_urls(self) -> Vec<String> {
-        let current = (self == Self::ChinaMainland).then(|| CN_REMAINS_PERCENT_URL.to_string());
-        current
-            .into_iter()
-            .chain([self.coding_plan_remains_url(), self.www_remains_url()])
-            .collect()
+    /// The region's legacy console, the only hosts before upstream #4832.
+    pub(super) fn legacy_endpoints(self) -> WebEndpoints {
+        let page = format!("{}{}", self.base_url(), CODING_PLAN_PATH);
+        WebEndpoints {
+            region: self,
+            coding_plan_url: format!("{page}?{CODING_PLAN_QUERY}"),
+            remains_urls: vec![self.coding_plan_remains_url(), self.www_remains_url()],
+            referer: page,
+            legacy_extras: true,
+        }
+    }
+
+    /// Hosts for a browser cookie read from `domain`: a `minimax.cn` session
+    /// stays on the current China console, any other on the legacy console.
+    pub(super) fn browser_cookie_endpoints(self, domain: &str) -> WebEndpoints {
+        if self == Self::ChinaMainland && domain == CN_COOKIE_DOMAIN {
+            WebEndpoints {
+                region: self,
+                coding_plan_url: CN_CODING_PLAN_URL.to_string(),
+                remains_urls: vec![CN_REMAINS_PERCENT_URL.to_string()],
+                referer: CN_CODING_PLAN_URL.to_string(),
+                legacy_extras: false,
+            }
+        } else {
+            self.legacy_endpoints()
+        }
+    }
+
+    /// Hosts for a pasted or stored header, whose domain is unknown:
+    /// upstream's order, the current China console before the legacy one.
+    pub(super) fn stored_cookie_endpoints(self) -> WebEndpoints {
+        let mut endpoints = self.legacy_endpoints();
+        if self == Self::ChinaMainland {
+            endpoints.coding_plan_url = CN_CODING_PLAN_URL.to_string();
+            endpoints.referer = CN_CODING_PLAN_URL.to_string();
+            endpoints
+                .remains_urls
+                .insert(0, CN_REMAINS_PERCENT_URL.to_string());
+        }
+        endpoints
     }
 
     /// `Origin` for a console request: the current China console for its
@@ -210,14 +258,6 @@ impl MiniMaxRegion {
             CN_CONSOLE_ORIGIN
         } else {
             self.base_url()
-        }
-    }
-
-    /// The coding-plan page without its query, sent as `Referer`.
-    pub(super) fn coding_plan_referer(self) -> String {
-        match self {
-            Self::Global => format!("{}{}", self.base_url(), CODING_PLAN_PATH),
-            Self::ChinaMainland => CN_CODING_PLAN_URL.to_string(),
         }
     }
 
@@ -461,15 +501,15 @@ impl MiniMaxProvider {
     async fn fetch_coding_plan_with_cookie(
         &self,
         cookie_header: &str,
-        region: MiniMaxRegion,
+        endpoints: &WebEndpoints,
     ) -> Result<UsageSnapshot, ProviderError> {
         let client = http_client()?;
 
         let response = console_get(
             &client,
-            &region.coding_plan_url(),
+            &endpoints.coding_plan_url,
             cookie_header,
-            region,
+            endpoints,
             HTML_ACCEPT,
             false,
         )
@@ -482,7 +522,7 @@ impl MiniMaxProvider {
             Err(ProviderError::Parse(msg)) => {
                 tracing::debug!("{msg}; trying remains API");
                 return self
-                    .fetch_coding_plan_remains_fallback(cookie_header, region, now)
+                    .fetch_coding_plan_remains_fallback(cookie_header, endpoints, now)
                     .await;
             }
             Err(err) => return Err(err),
@@ -511,7 +551,7 @@ impl MiniMaxProvider {
             }
             // JSON Parse-error fall-through → remains fallback (response consumed)
             return self
-                .fetch_coding_plan_remains_fallback(cookie_header, region, now)
+                .fetch_coding_plan_remains_fallback(cookie_header, endpoints, now)
                 .await;
         }
 
@@ -532,23 +572,23 @@ impl MiniMaxProvider {
             Err(e) => return Err(e),
         }
         // remains fallback (response already consumed by .text())
-        self.fetch_coding_plan_remains_fallback(cookie_header, region, now)
+        self.fetch_coding_plan_remains_fallback(cookie_header, endpoints, now)
             .await
     }
 
-    /// Remains-API fallback over [`MiniMaxRegion::web_remains_urls`]. Move to
+    /// Remains-API fallback over `endpoints.remains_urls`. Move to
     /// the next URL only on HTTP 302/404/405, network error, or parse failure;
     /// AuthRequired and other statuses stop the chain.
     async fn fetch_coding_plan_remains_fallback(
         &self,
         cookie_header: &str,
-        region: MiniMaxRegion,
+        endpoints: &WebEndpoints,
         now: DateTime<Utc>,
     ) -> Result<UsageSnapshot, ProviderError> {
         let mut last_err: Option<ProviderError> = None;
-        for url in &region.web_remains_urls() {
+        for url in &endpoints.remains_urls {
             match self
-                .fetch_remains_once(cookie_header, url, region, now)
+                .fetch_remains_once(cookie_header, url, endpoints, now)
                 .await
             {
                 Ok(snapshot) => return coding_plan_html::to_usage_snapshot(&snapshot, now),
@@ -570,12 +610,12 @@ impl MiniMaxProvider {
         &self,
         cookie_header: &str,
         url: &str,
-        region: MiniMaxRegion,
+        endpoints: &WebEndpoints,
         now: DateTime<Utc>,
     ) -> Result<coding_plan::MiniMaxCodingPlanSnapshot, ProviderError> {
         let client = http_client()?;
 
-        let response = console_get(&client, url, cookie_header, region, JSON_ACCEPT, true)
+        let response = console_get(&client, url, cookie_header, endpoints, JSON_ACCEPT, true)
             .send()
             .await?;
         check_status(response.status(), "remains", true)?;
@@ -606,14 +646,18 @@ impl MiniMaxProvider {
     async fn fetch_with_cookie(
         &self,
         cookie_header: &str,
-        region: MiniMaxRegion,
+        endpoints: &WebEndpoints,
     ) -> Result<ProviderFetchResult, ProviderError> {
+        let region = endpoints.region;
         let snapshot = match self
-            .fetch_coding_plan_with_cookie(cookie_header, region)
+            .fetch_coding_plan_with_cookie(cookie_header, endpoints)
             .await
         {
             Ok(snapshot) => snapshot,
-            Err(err) if coding_plan::is_token_plan_without_coding_plan(&err) => {
+            Err(err)
+                if endpoints.legacy_extras
+                    && coding_plan::is_token_plan_without_coding_plan(&err) =>
+            {
                 // Token Plan accounts have no coding-plan subscription: the
                 // legacy remains endpoint answers base_resp 2062 ("no active
                 // token plan subscription"). Fall back to the console
@@ -635,6 +679,9 @@ impl MiniMaxProvider {
             Err(err) => return Err(err),
         };
         let mut result = ProviderFetchResult::new(snapshot, "web");
+        if !endpoints.legacy_extras {
+            return Ok(result);
+        }
 
         // Best-effort billing enrichment — never kills the fetch.
         if let Ok(summary) = self.fetch_billing_summary(cookie_header, region).await {
@@ -645,22 +692,46 @@ impl MiniMaxProvider {
         Ok(result)
     }
 
-    /// Resolve the web cookie: manual cookie takes priority, then browser cookies.
-    fn resolve_web_cookie(
+    /// Browser sessions, one browser at a time: each cookie goes only to the
+    /// console of the domain it was read from (`endpoints_for`), and a
+    /// rejected session moves on to the next. `NoCookies` when the cookie
+    /// source forbids browser import or no browser holds a session.
+    async fn fetch_with_browser_cookies<S: BrowserCookieStore>(
+        &self,
+        ctx: &FetchContext,
+        store: S,
+        region: MiniMaxRegion,
+        endpoints_for: impl Fn(&str) -> WebEndpoints,
+    ) -> Result<ProviderFetchResult, ProviderError> {
+        if ctx.manual_cookie_missing {
+            return Err(ProviderError::NoCookies);
+        }
+        let mut scan =
+            BrowserCookieScan::with_store(store, region.cookie_search_domains()).browser_major();
+        let mut rejected = None;
+        for candidate in scan.by_ref() {
+            let endpoints = endpoints_for(&candidate.domain);
+            match self
+                .fetch_with_cookie(&candidate.header(), &endpoints)
+                .await
+            {
+                Err(ProviderError::AuthRequired) => rejected = Some(ProviderError::AuthRequired),
+                other => return other,
+            }
+        }
+        Err(rejected
+            .unwrap_or_else(|| crate::providers::map_browser_cookie_error(scan.exhaustion_error())))
+    }
+
+    async fn fetch_with_system_browser_cookies(
         &self,
         ctx: &FetchContext,
         region: MiniMaxRegion,
-    ) -> Result<Option<String>, ProviderError> {
-        if let Some(cookie) = ctx.manual_cookie_header.as_deref()
-            && !cookie.trim().is_empty()
-        {
-            return Ok(Some(cookie.to_string()));
-        }
-        match crate::providers::browser_cookie_header(region.cookie_search_domains()) {
-            Ok(header) => Ok(Some(header)),
-            Err(ProviderError::NoCookies) => Ok(None),
-            Err(e) => Err(e),
-        }
+    ) -> Result<ProviderFetchResult, ProviderError> {
+        self.fetch_with_browser_cookies(ctx, SystemCookieStore, region, |domain| {
+            region.browser_cookie_endpoints(domain)
+        })
+        .await
     }
     fn result_with_optional_billing(
         &self,
@@ -739,17 +810,15 @@ impl Provider for MiniMaxProvider {
 
         match ctx.source_mode {
             SourceMode::Auto => {
-                // Manual cookie → try fetch_with_cookie first.
-                if let Some(cookie_header) = ctx.manual_cookie_header.as_deref()
-                    && !cookie_header.trim().is_empty()
-                    && let Ok(result) = self.fetch_with_cookie(cookie_header, region).await
+                // A pasted or stored cookie first, then browser sessions.
+                if let Some(cookie_header) = stored_cookie(ctx)
+                    && let Ok(result) = self
+                        .fetch_with_cookie(cookie_header, &region.stored_cookie_endpoints())
+                        .await
                 {
                     return Ok(result);
                 }
-                // Browser cookie (no manual) → same fetch_with_cookie.
-                if let Ok(Some(cookie)) = self.resolve_web_cookie(ctx, region)
-                    && let Ok(result) = self.fetch_with_cookie(&cookie, region).await
-                {
+                if let Ok(result) = self.fetch_with_system_browser_cookies(ctx, region).await {
                     return Ok(result);
                 }
                 // Fall through to API keys.
@@ -759,10 +828,17 @@ impl Provider for MiniMaxProvider {
                 let usage = self.probe_cli().await?;
                 Ok(ProviderFetchResult::new(usage, "cli"))
             }
-            SourceMode::Web => match self.resolve_web_cookie(ctx, region)? {
-                Some(cookie) => self.fetch_with_cookie(&cookie, region).await,
-                None => self.fetch_via_web(ctx, region).await,
-            },
+            SourceMode::Web => {
+                if let Some(cookie_header) = stored_cookie(ctx) {
+                    return self
+                        .fetch_with_cookie(cookie_header, &region.stored_cookie_endpoints())
+                        .await;
+                }
+                match self.fetch_with_system_browser_cookies(ctx, region).await {
+                    Err(ProviderError::NoCookies) => self.fetch_via_web(ctx, region).await,
+                    other => other,
+                }
+            }
             SourceMode::Cli => {
                 let usage = self.probe_cli().await?;
                 Ok(ProviderFetchResult::new(usage, "cli"))
@@ -774,6 +850,20 @@ impl Provider for MiniMaxProvider {
     fn available_sources(&self) -> Vec<SourceMode> {
         vec![SourceMode::Auto, SourceMode::Web, SourceMode::Cli]
     }
+
+    /// The shell would hand in one browser's cookies for one domain; the
+    /// provider routes each browser cookie by its domain and moves on after a
+    /// rejected session (upstream #4832).
+    fn owns_browser_cookie_resolution(&self) -> bool {
+        true
+    }
+}
+
+/// The pasted or stored cookie header, when there is one.
+fn stored_cookie(ctx: &FetchContext) -> Option<&str> {
+    ctx.manual_cookie_header
+        .as_deref()
+        .filter(|cookie| !cookie.trim().is_empty())
 }
 
 #[cfg(test)]
