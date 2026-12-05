@@ -205,6 +205,7 @@ impl ProviderId {
     pub fn named_extra_metrics(self) -> &'static [NamedExtraMetric] {
         match self {
             ProviderId::Cursor => crate::providers::cursor::NAMED_EXTRA_METRICS,
+            ProviderId::Perplexity => crate::providers::perplexity::NAMED_EXTRA_METRICS,
             _ => &[],
         }
     }

@@ -131,12 +131,13 @@ function metricOptions(
     options.push({ value: "tokensPerMinute", label: t("MetricTokensPerMinute") });
   }
   // Upstream 0.73.0 (#4269): provider-declared named allowances, offered
-  // before the first refresh. The live window title wins over the declared one.
+  // before the first refresh. The live window title wins over the declared one;
+  // generic titles are localized, brand names pass through (upstream 0.83.0).
   for (const named of provider.namedExtraMetrics ?? []) {
     const live = provider.extraRateWindows.find((extra) => extra.id === named.id);
     options.push({
       value: `extra:${named.id}`,
-      label: live?.title.trim() || named.label,
+      label: localizeWindowLabel(live?.title.trim() || named.label, t),
     });
   }
   if (!options.some((option) => option.value === selected)) {

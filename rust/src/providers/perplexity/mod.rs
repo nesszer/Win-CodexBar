@@ -37,13 +37,27 @@ const MAX_PLAN_MIN_RECURRING_CENTS: f64 = 5000.0;
 /// exist. `UsageSnapshot` always carries a primary window, so this stands in
 /// for upstream's absent lane and is skipped by Automatic metric selection.
 const NO_RECURRING_CREDITS: &str = "No recurring credits";
+/// Extra lane for the organization credit pool an org member draws on after
+/// their own credits (upstream 0.83.0, upstream #4828).
+const ORG_CREDITS_WINDOW_ID: &str = "org-credits";
+const ORG_CREDITS_TITLE: &str = "Organization";
+
+/// The organization pool can be chosen as the menu bar metric, published
+/// through [`ProviderId::named_extra_metrics`].
+pub const NAMED_EXTRA_METRICS: &[crate::core::NamedExtraMetric] =
+    &[crate::core::NamedExtraMetric {
+        id: ORG_CREDITS_WINDOW_ID,
+        label: ORG_CREDITS_TITLE,
+        promoted_primary_label: None,
+    }];
 
 /// Every numeric field is required and finite (JSON cannot carry NaN), as in
-/// upstream's validation. The camelCase aliases are accepted there too.
+/// upstream's validation. The camelCase aliases are accepted there too. The
+/// organization pool fields are optional but must have the right type.
 #[derive(Debug, Deserialize)]
 struct CreditsResponse {
-    #[serde(rename = "balance_cents", alias = "balanceCents")]
-    _balance_cents: f64,
+    #[serde(alias = "balanceCents")]
+    balance_cents: f64,
     #[serde(alias = "renewalDateTs")]
     renewal_date_ts: f64,
     #[serde(alias = "currentPeriodPurchasedCents")]
@@ -52,6 +66,12 @@ struct CreditsResponse {
     credit_grants: Vec<CreditGrant>,
     #[serde(alias = "totalUsageCents")]
     total_usage_cents: f64,
+    #[serde(default, alias = "orgPoolDrawsCents")]
+    org_pool_draws_cents: Option<f64>,
+    #[serde(default, alias = "orgUserCapCents")]
+    org_user_cap_cents: Option<f64>,
+    #[serde(default, alias = "isOrgPoolDepleted")]
+    is_org_pool_depleted: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -184,6 +204,35 @@ impl PerplexityProvider {
         let mut snapshot = UsageSnapshot::new(primary)
             .with_secondary(secondary)
             .with_tertiary(tertiary);
+        if resp.org_pool_draws_cents.is_some() || resp.org_user_cap_cents.is_some() {
+            // `balance_cents` is all credits the member can still spend, so the
+            // organization share is whatever their own pools do not cover.
+            let personal_left =
+                (recurring - recurring_used) + (purchased - purchased_used) + (promo - promo_used);
+            let org_used = resp.org_pool_draws_cents.unwrap_or(0.0).max(0.0);
+            let org_available = if resp.is_org_pool_depleted == Some(true) {
+                0.0
+            } else {
+                (resp.balance_cents - personal_left).max(0.0)
+            };
+            let org_total = org_used + org_available;
+            let percent = if org_total > 0.0 {
+                (org_used / org_total * 100.0).clamp(0.0, 100.0)
+            } else {
+                100.0
+            };
+            snapshot = snapshot.with_extra_rate_window(
+                ORG_CREDITS_WINDOW_ID,
+                ORG_CREDITS_TITLE,
+                RateWindow::with_details(
+                    percent,
+                    None,
+                    None,
+                    Self::credit_description(org_used, org_total, "credits"),
+                )
+                .with_description_as_detail(),
+            );
+        }
         if recurring > 0.0 {
             let plan = if recurring < MAX_PLAN_MIN_RECURRING_CENTS {
                 "Pro"
