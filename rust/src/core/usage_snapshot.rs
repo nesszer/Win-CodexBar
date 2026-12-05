@@ -617,6 +617,12 @@ pub struct CostSnapshot {
     /// with no bar even when a limit is set. Presentation only; not serialized.
     #[serde(skip)]
     pub pay_as_you_go: bool,
+
+    /// Provider-owned presentation hint: `balance` is exported data (the
+    /// JSON `cost.balance`) that the card does not draw, as with upstream's
+    /// generic cost style. Presentation only; not serialized.
+    #[serde(skip)]
+    pub balance_off_card: bool,
 }
 
 impl CostSnapshot {
@@ -640,7 +646,25 @@ impl CostSnapshot {
             card_title_key: None,
             folded_into_primary: false,
             pay_as_you_go: false,
+            balance_off_card: false,
         }
+    }
+
+    /// Builder pattern: export the balance as data only, off the card.
+    pub fn balance_off_card(mut self) -> Self {
+        self.balance_off_card = true;
+        self
+    }
+
+    /// This cost as the card reads it: a balance the provider keeps off the
+    /// card is dropped, so the card draws no balance line for it.
+    pub fn for_card(&self) -> Self {
+        let mut card = self.clone();
+        if card.balance_off_card {
+            card.balance = None;
+            card.balance_updated_at = None;
+        }
+        card
     }
 
     /// Builder pattern: present this cost as pay-as-you-go spend plus balance.
@@ -1238,6 +1262,20 @@ mod tests {
         assert_eq!(resolved.used, 0.0);
         assert_eq!(resolved.limit, None);
         assert_eq!(resolved.balance, Some(7.0));
+    }
+
+    #[test]
+    fn card_view_drops_only_a_balance_kept_off_the_card() {
+        let cost = CostSnapshot::new(25.0, "USD", "API credits")
+            .with_limit(100.0)
+            .with_balance(75.0);
+        assert_eq!(cost.for_card().balance, Some(75.0));
+
+        let data_only = cost.balance_off_card();
+        let card = data_only.for_card();
+        assert_eq!((card.balance, card.balance_updated_at), (None, None));
+        assert_eq!((card.used, card.limit), (25.0, Some(100.0)));
+        assert_eq!(serde_json::to_value(&data_only).unwrap()["balance"], 75.0);
     }
 
     #[test]

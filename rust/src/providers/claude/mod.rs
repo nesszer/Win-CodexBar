@@ -425,12 +425,12 @@ impl Provider for ClaudeProvider {
             SourceMode::Web => self.fetch_via_web(ctx).await,
             SourceMode::Cli => match self.fetch_via_cli(ctx, started).await {
                 Ok(result) => Ok(result),
-                Err(error) if should_fallback_from_claude_cli_error(&error) => {
+                Err(cli_error) if should_fallback_from_claude_cli_error(&cli_error) => {
                     tracing::debug!(
-                        error = %error,
+                        error = %cli_error,
                         "Claude CLI usage probe failed with a fallback-safe error; trying OAuth"
                     );
-                    self.fetch_via_oauth(ctx).await
+                    oauth_fallback_result(cli_error, self.fetch_via_oauth(ctx).await)
                 }
                 Err(error) => Err(error),
             },
@@ -864,6 +864,21 @@ fn should_fallback_from_claude_cli_error(error: &ProviderError) -> bool {
         }
         _ => false,
     }
+}
+
+/// Upstream #4332 (issue #4083): the CLI source keeps its own error when the
+/// OAuth fallback fails too; the OAuth error only goes to the debug log.
+fn oauth_fallback_result(
+    cli_error: ProviderError,
+    fallback: Result<ProviderFetchResult, ProviderError>,
+) -> Result<ProviderFetchResult, ProviderError> {
+    fallback.map_err(|oauth_error| {
+        tracing::debug!(
+            error = %oauth_error,
+            "Claude OAuth fallback failed; keeping the CLI error"
+        );
+        cli_error
+    })
 }
 
 #[cfg(test)]
