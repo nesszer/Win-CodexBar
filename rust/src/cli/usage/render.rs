@@ -637,7 +637,7 @@ mod tests {
             &mut lines,
             ProviderId::TrustedRouter,
             &usage,
-            &metadata,
+            metadata,
             false,
             None,
         );

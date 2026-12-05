@@ -1493,7 +1493,10 @@ fn trustedrouter_status_row_reads_remaining_for_zero_limit_keys() {
     let plan = TrayPresentationPlan::resolve(&settings, &zero, None);
     assert_eq!(
         plan.status_labels(Language::English),
-        vec![("trustedrouter".to_string(), "TrustedRouter $0.00".to_string())]
+        vec![(
+            "trustedrouter".to_string(),
+            "TrustedRouter $0.00".to_string()
+        )]
     );
 
     let mut metered = fake_snapshot("trustedrouter", "TrustedRouter", 25.0);
@@ -1502,7 +1505,10 @@ fn trustedrouter_status_row_reads_remaining_for_zero_limit_keys() {
     let plan = TrayPresentationPlan::resolve(&settings, &metered, None);
     assert_eq!(
         plan.status_labels(Language::English),
-        vec![("trustedrouter".to_string(), "TrustedRouter 25% used".to_string())]
+        vec![(
+            "trustedrouter".to_string(),
+            "TrustedRouter 25% used".to_string()
+        )]
     );
 }
 
