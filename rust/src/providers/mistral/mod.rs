@@ -1165,6 +1165,52 @@ mod tests {
     }
 
     #[test]
+    fn a_rejected_session_is_not_resent_beside_a_new_one() {
+        let store = browser_store(
+            BrowserType::Chrome,
+            &[
+                ("admin.mistral.ai", "csrftoken", "c"),
+                ("admin.mistral.ai", "ory_session_a", "expired"),
+                (".mistral.ai", "ory_session_b", "valid"),
+            ],
+        );
+
+        let (result, tried) = fetch_sessions(&store, usage_unless_expired);
+
+        assert!(result.is_ok());
+        assert_eq!(
+            tried,
+            [
+                "csrftoken=c; ory_session_a=expired",
+                "csrftoken=c; ory_session_b=valid",
+            ]
+        );
+    }
+
+    #[test]
+    fn two_sessions_in_one_browser_are_each_sent_once() {
+        let store = browser_store(
+            BrowserType::Chrome,
+            &[
+                ("admin.mistral.ai", "csrftoken", "c"),
+                ("admin.mistral.ai", "ory_session_a", "expired"),
+                (".mistral.ai", "ory_session_b", "expired-too"),
+            ],
+        );
+
+        let (result, tried) = fetch_sessions(&store, usage_unless_expired);
+
+        assert!(matches!(result, Err(ProviderError::AuthRequired)));
+        assert_eq!(
+            tried,
+            [
+                "csrftoken=c; ory_session_a=expired",
+                "csrftoken=c; ory_session_b=expired-too",
+            ]
+        );
+    }
+
+    #[test]
     fn a_pasted_cookie_is_the_only_session_tried() {
         let pasted = "ory_session_pasted=expired; csrftoken=p";
         let ctx = shell_context("manual", Some(pasted));
