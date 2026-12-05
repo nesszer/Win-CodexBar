@@ -127,7 +127,7 @@ export function makeSettings(overrides: Partial<SettingsSnapshot> = {}): Setting
     codexOpenaiWebBatterySaverEnabled: false,
     openAiLiveUsageEnabled: true,
     openAiModelRateLimits: [],
-  openAiOrganizationId: "",
+    openAiOrganizationId: "",
     workBuddyUserAgent: "",
     wayfinderGatewayUrl: "http://127.0.0.1:8088",
     promoteTrayIcon: false,
