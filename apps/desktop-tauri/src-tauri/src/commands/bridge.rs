@@ -330,6 +330,7 @@ pub struct SubscriptionMetadataSnapshot {
 
 /// The core cost snapshot as the webview reads it.
 pub(crate) fn cost_snapshot_bridge(c: &codexbar::core::CostSnapshot) -> CostSnapshotBridge {
+    let c = &c.for_card();
     CostSnapshotBridge {
         used: c.used,
         limit: c.limit,
