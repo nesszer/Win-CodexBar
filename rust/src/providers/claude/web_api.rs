@@ -940,7 +940,6 @@ fn mark_limits_unavailable_without_quota(usage: &mut UsageSnapshot, cost: Option
 /// Web keeps `seven_day_oauth_apps` as its own lane; upstream folds it into weekly.
 pub(super) const OAUTH_APPS_WINDOW_ID: &str = "claude-oauth-apps";
 
-/// Push extras in upstream order: oauth-apps → scoped weekly → routines when present.
 /// The snapshot as the weekly-only rule sees it: a legacy lane whose
 /// `utilization` is absent converts to 0% but reports nothing, so it is
 /// marked unknown here. An explicit 0 still counts. The snapshot itself keeps
@@ -973,6 +972,7 @@ fn reported_lanes(snapshot: &UsageSnapshot, usage: &UsageResponse) -> UsageSnaps
     view
 }
 
+/// Push extras in upstream order: oauth-apps → scoped weekly → routines when present.
 fn append_web_extra_windows(
     snapshot: &mut UsageSnapshot,
     oauth_apps: Option<RateWindow>,
