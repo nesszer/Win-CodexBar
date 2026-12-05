@@ -750,7 +750,7 @@ async fn openai_unscoped_key_falls_back_to_balance_on_admin_auth_failure() {
     let grants = mock_response_expect(&mut server, "GET", GRANTS_PATH, 200, GRANTS_BODY, 1).await;
 
     let result = provider(&server)
-        .fetch_admin_or_balance(&admin_credential(), None, fixed_now(3_600))
+        .fetch_admin_or_balance(&admin_credential(), None, None, fixed_now(3_600))
         .await
         .unwrap();
 
@@ -771,7 +771,7 @@ async fn openai_unscoped_key_falls_back_to_balance_during_admin_outage() {
     let grants = mock_response_expect(&mut server, "GET", GRANTS_PATH, 200, GRANTS_BODY, 1).await;
 
     let result = provider(&server)
-        .fetch_admin_or_balance(&admin_credential(), None, fixed_now(3_600))
+        .fetch_admin_or_balance(&admin_credential(), None, None, fixed_now(3_600))
         .await
         .unwrap();
 
@@ -787,7 +787,12 @@ async fn openai_project_scoped_admin_key_never_uses_the_unfiltered_balance() {
     let grants = mock_response_expect(&mut server, "GET", GRANTS_PATH, 200, GRANTS_BODY, 0).await;
 
     let error = provider(&server)
-        .fetch_admin_or_balance(&admin_credential(), Some("proj_abc"), fixed_now(3_600))
+        .fetch_admin_or_balance(
+            &admin_credential(),
+            Some("proj_abc"),
+            None,
+            fixed_now(3_600),
+        )
         .await
         .expect_err("a project-scoped admin failure should not fall back");
 
@@ -806,7 +811,7 @@ async fn openai_project_scoped_plain_key_keeps_the_balance_fallback() {
     };
 
     let result = provider(&server)
-        .fetch_admin_or_balance(&credential, Some("proj_abc"), fixed_now(3_600))
+        .fetch_admin_or_balance(&credential, Some("proj_abc"), None, fixed_now(3_600))
         .await
         .unwrap();
 
@@ -821,7 +826,7 @@ async fn openai_balance_failure_keeps_the_admin_outage_error() {
     let _grants = mock_status(&mut server, "GET", GRANTS_PATH, 404).await;
 
     let error = provider(&server)
-        .fetch_admin_or_balance(&admin_credential(), None, fixed_now(3_600))
+        .fetch_admin_or_balance(&admin_credential(), None, None, fixed_now(3_600))
         .await
         .expect_err("both endpoints failed");
 
@@ -872,6 +877,89 @@ async fn openai_saved_organization_scopes_only_the_balance_request() {
     let result = provider(&server).fetch_usage(&ctx).await.unwrap();
 
     costs.assert_async().await;
+    grants.assert_async().await;
+    assert_eq!(result.source_label, "billing-api");
+}
+
+fn organization_for(
+    saved: Option<&str>,
+    token_account: bool,
+    env: &[(&str, &str)],
+) -> Option<String> {
+    let ctx = FetchContext {
+        organization_id: saved.map(str::to_string),
+        token_account_kind: token_account.then_some(crate::core::TokenAccountKind::ApiKey),
+        ..FetchContext::default()
+    };
+    organization_id(&ctx, |key| {
+        env.iter()
+            .find(|(name, _)| *name == key)
+            .map(|(_, value)| value.to_string())
+    })
+}
+
+/// Upstream #5135 `HostResultProviderTests`: the saved setting wins, then
+/// `OPENAI_ORGANIZATION_ID`, then the SDK alias `OPENAI_ORG_ID`; blanks are skipped.
+#[test]
+fn openai_organization_resolves_saved_setting_then_environment_aliases() {
+    let both = [
+        ("OPENAI_ORGANIZATION_ID", " org-fixture "),
+        ("OPENAI_ORG_ID", "org-other"),
+    ];
+    assert_eq!(
+        organization_for(None, false, &both).as_deref(),
+        Some("org-fixture")
+    );
+    let alias = [("OPENAI_ORG_ID", "org-fixture")];
+    assert_eq!(
+        organization_for(None, false, &alias).as_deref(),
+        Some("org-fixture")
+    );
+    let env = [("OPENAI_ORGANIZATION_ID", "org-environment")];
+    assert_eq!(
+        organization_for(Some("org-config"), false, &env).as_deref(),
+        Some("org-config")
+    );
+    assert_eq!(
+        organization_for(Some(" "), false, &env).as_deref(),
+        Some("org-environment")
+    );
+    let quoted = [("OPENAI_ORGANIZATION_ID", " \"org-quoted\" ")];
+    assert_eq!(
+        organization_for(None, false, &quoted).as_deref(),
+        Some("org-quoted")
+    );
+    assert_eq!(organization_for(None, false, &[]), None);
+}
+
+/// Upstream #5135: a selected token account inherits no organization, saved or ambient.
+#[test]
+fn openai_token_account_clears_every_organization_source() {
+    let env = [
+        ("OPENAI_ORGANIZATION_ID", "org-environment"),
+        ("OPENAI_ORG_ID", "org-alias"),
+    ];
+    assert_eq!(organization_for(Some("org-saved"), true, &env), None);
+}
+
+#[tokio::test]
+async fn openai_balance_without_organization_sends_no_organization_header() {
+    let mut server = Server::new_async().await;
+    let _costs = mock_admin_status(&mut server, 403).await;
+    let grants = server
+        .mock("GET", GRANTS_PATH)
+        .match_header("OpenAI-Organization", Matcher::Missing)
+        .with_status(200)
+        .with_body(GRANTS_BODY)
+        .expect(1)
+        .create_async()
+        .await;
+
+    let result = provider(&server)
+        .fetch_admin_or_balance(&admin_credential(), None, None, fixed_now(3_600))
+        .await
+        .unwrap();
+
     grants.assert_async().await;
     assert_eq!(result.source_label, "billing-api");
 }

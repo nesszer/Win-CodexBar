@@ -385,6 +385,18 @@
       ]
     },
     {
+      "name": "settings-openaiapi-organization-id",
+      "query": "window=settings&tab=providers:openaiapi&theme=dark",
+      "size": [880, 620],
+      "steps": [
+        { "expectText": ["OpenAI API", "Organization ID", "Sent as OpenAI-Organization on the legacy credit balance request only."] },
+        { "type": { "selector": "input", "label": "Organization ID", "text": " org-proof " } },
+        { "click": { "selector": ".settings-field__label", "label": "Organization ID" } },
+        { "expectCall": { "cmd": "update_settings", "args": { "patch": { "openAiOrganizationId": "org-proof" } } } },
+        { "screenshot": "settings-openaiapi-organization-id" }
+      ]
+    },
+    {
       "name": "settings-cursor-named-extra-metric",
       "query": "window=settings&tab=providers:cursor&theme=dark",
       "size": [880, 620],

@@ -135,6 +135,7 @@
       "requestsPerMinute": 500
     }
   ],
+  "openAiOrganizationId": "org-fixture",
   "disableKeychainAccess": true,
   "wayfinderGatewayUrl": "https://gateway.example.test",
   "providerMetrics": {

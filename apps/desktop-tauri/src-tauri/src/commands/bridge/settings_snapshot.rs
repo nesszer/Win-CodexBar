@@ -164,6 +164,9 @@ pub struct SettingsSnapshot {
     /// Manual per-model organization limits, read by the card's limit line and the editor.
     #[serde(rename = "openAiModelRateLimits")]
     openai_model_rate_limits: Vec<ModelRateLimitSnapshot>,
+    /// OpenAI API organization for the legacy balance request, or `""`.
+    #[serde(rename = "openAiOrganizationId")]
+    openai_organization_id: String,
     disable_keychain_access: bool,
     wayfinder_gateway_url: String,
     provider_metrics: std::collections::HashMap<String, String>,
@@ -234,6 +237,7 @@ impl From<Settings> for SettingsSnapshot {
             .iter()
             .map(ModelRateLimitSnapshot::from)
             .collect();
+        let openai_organization_id = settings.organization_id(ProviderId::OpenAIApi).to_string();
         let codex_openai_web_extras = settings.codex_openai_web_extras();
         let codex_historical_tracking = settings.codex_historical_tracking();
         let codex_local_session_cost_ledger_enabled =
@@ -335,6 +339,7 @@ impl From<Settings> for SettingsSnapshot {
             hooks_enabled: settings.hooks_enabled,
             openai_live_usage_enabled,
             openai_model_rate_limits,
+            openai_organization_id,
             http_proxy_enabled: settings.http_proxy_enabled,
             http_proxy_url: settings.http_proxy_url,
             http_proxy_username: settings.http_proxy_username,

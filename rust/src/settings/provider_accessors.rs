@@ -133,6 +133,20 @@ impl Settings {
         self.provider_config_mut(id).workspace_id = Some(value.into());
     }
 
+    /// Organization ID for `id`, or `""` if unset.
+    pub fn organization_id(&self, id: ProviderId) -> &str {
+        self.provider_configs
+            .get(&id)
+            .and_then(|c| c.organization_id.as_deref())
+            .unwrap_or("")
+    }
+
+    /// Stores the trimmed value; blank clears it.
+    pub fn set_organization_id(&mut self, id: ProviderId, value: impl Into<String>) {
+        let trimmed = value.into().trim().to_string();
+        self.provider_config_mut(id).organization_id = (!trimmed.is_empty()).then_some(trimmed);
+    }
+
     /// Optional user-entered allowance for Copilot seat AI credits.
     ///
     /// GitHub reports the absolute `credits_used` counter but does not expose

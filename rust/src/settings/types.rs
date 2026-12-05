@@ -664,6 +664,10 @@ pub struct ProviderConfig {
     pub management_api_token: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub workspace_id: Option<String>,
+    /// OpenAI API-only: organization sent as `OpenAI-Organization` on the legacy
+    /// balance request (upstream `OPENAI_ORGANIZATION_ID`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub organization_id: Option<String>,
     /// Wayfinder gateway URL override.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gateway_url: Option<String>,
