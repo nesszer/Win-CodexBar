@@ -799,6 +799,9 @@ impl ClaudeWebApiFetcher {
                 .as_ref()
                 .map(|w| self.to_rate_window(w, Some(10080))),
         );
+        if super::weekly_only::has_measured_weekly_quota(&reported_lanes(&snapshot, usage)) {
+            super::weekly_only::hide_session_placeholder(&mut snapshot);
+        }
 
         let mut cost = web_extra_cost(extra_usage);
         if let Some(cost) = cost.as_mut() {
@@ -934,6 +937,41 @@ fn mark_limits_unavailable_without_quota(usage: &mut UsageSnapshot, cost: Option
     usage.primary = RateWindow::informational(LIMITS_NOT_AVAILABLE).placeholder();
 }
 
+/// Web keeps `seven_day_oauth_apps` as its own lane; upstream folds it into weekly.
+pub(super) const OAUTH_APPS_WINDOW_ID: &str = "claude-oauth-apps";
+
+/// The snapshot as the weekly-only rule sees it: a legacy lane whose
+/// `utilization` is absent converts to 0% but reports nothing, so it is
+/// marked unknown here. An explicit 0 still counts. The snapshot itself keeps
+/// its lanes unchanged for every other consumer.
+fn reported_lanes(snapshot: &UsageSnapshot, usage: &UsageResponse) -> UsageSnapshot {
+    let unreported = |window: Option<&UsageWindow>| window.is_some_and(|w| w.utilization.is_none());
+    let mut view = snapshot.clone();
+    if super::scoped_weekly::weekly_all_window(&usage.limits).is_none()
+        && unreported(usage.seven_day.as_ref())
+        && let Some(secondary) = view.secondary.as_mut()
+    {
+        secondary.usage_known = false;
+    }
+    if unreported(
+        usage
+            .seven_day_opus
+            .as_ref()
+            .or(usage.seven_day_sonnet.as_ref()),
+    ) && let Some(model) = view.model_specific.as_mut()
+    {
+        model.usage_known = false;
+    }
+    if unreported(usage.seven_day_oauth_apps.as_ref()) {
+        for extra in &mut view.extra_rate_windows {
+            if extra.id == OAUTH_APPS_WINDOW_ID {
+                extra.window.usage_known = false;
+            }
+        }
+    }
+    view
+}
+
 /// Push extras in upstream order: oauth-apps → scoped weekly → routines when present.
 fn append_web_extra_windows(
     snapshot: &mut UsageSnapshot,
@@ -943,7 +981,7 @@ fn append_web_extra_windows(
 ) {
     if let Some(window) = oauth_apps {
         snapshot.extra_rate_windows.push(NamedRateWindow::new(
-            "claude-oauth-apps",
+            OAUTH_APPS_WINDOW_ID,
             "OAuth apps",
             window,
         ));

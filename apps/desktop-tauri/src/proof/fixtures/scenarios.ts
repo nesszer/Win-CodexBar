@@ -43,6 +43,7 @@ export const PROOF_SCENARIO_NAMES = [
   "cursor-weekly",
   "openai-live-spend",
   "claude-plan-hidden",
+  "claude-weekly-only",
   "classic-look",
   "codex-tool-activity",
   "usage-spend-unknown-tokens",
@@ -788,6 +789,41 @@ function claudePlanHiddenScenario(now: Date): ProofScenario {
         ? { ...snapshot, hiddenUsageItemIds: ["section:subscription"] }
         : snapshot,
     ),
+  };
+}
+
+/**
+ * Weekly-only Claude plan (upstream #4914): `five_hour` is null, so the backend
+ * sends its missing-session placeholder hidden on the card and the card shows
+ * only the Weekly row.
+ */
+function claudeWeeklyOnlyScenario(now: Date): ProofScenario {
+  const base = defaultScenario(now);
+  return {
+    ...base,
+    name: "claude-weekly-only",
+    providers: [
+      codexSnapshot(now, "dev@example.com"),
+      weeklyOnlySnapshot(now, claudeSnapshot(now)),
+      cursorSnapshot(now),
+      geminiSnapshot(now),
+      copilotSnapshot(now),
+    ],
+  };
+}
+
+/** A snapshot whose session lane is the hidden "No active 5h session" placeholder. */
+function weeklyOnlySnapshot(now: Date, snapshot: ProviderUsageSnapshot): ProviderUsageSnapshot {
+  if (!snapshot.secondary) return snapshot;
+  return {
+    ...snapshot,
+    primary: {
+      ...rateWindow(now, 0, SESSION_MINUTES, null),
+      resetDescription: "No active 5h session",
+      isInformational: true,
+      hiddenOnCard: true,
+    },
+    selectedMetric: snapshot.secondary,
   };
 }
 
@@ -1639,6 +1675,7 @@ const BUILDERS: Record<ProofScenarioName, (now: Date) => ProofScenario> = {
   "cursor-weekly": cursorWeeklyScenario,
   "openai-live-spend": openAiLiveSpendScenario,
   "claude-plan-hidden": claudePlanHiddenScenario,
+  "claude-weekly-only": claudeWeeklyOnlyScenario,
   "classic-look": classicLookScenario,
   "codex-tool-activity": codexToolActivityScenario,
   "usage-spend-unknown-tokens": usageSpendUnknownTokensScenario,
