@@ -192,6 +192,12 @@ fn provider_card_wording_crosses_the_bridge() {
     assert_eq!(regen_json["resetRegenerates"], true);
     assert!(regen_json.get("hiddenOnCard").is_none());
     assert_eq!(hidden_json["hiddenOnCard"], true);
+    assert!(hidden_json.get("isPlaceholder").is_none());
+    let placeholder = serde_json::to_value(RateWindowSnapshot::from_rate_window(
+        &RateWindow::no_active_session(),
+    ))
+    .unwrap();
+    assert_eq!(placeholder["isPlaceholder"], true);
     assert!(hidden_json.get("resetRegenerates").is_none());
 
     let metadata = codexbar::core::instantiate_provider(ProviderId::LithosAI)
