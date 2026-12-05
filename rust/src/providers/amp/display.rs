@@ -107,7 +107,11 @@ pub(super) fn parse_amp_display_text(
             } else {
                 "Enterprise"
             };
-            UsageSnapshot::new(RateWindow::informational("Amp credits")).with_login_method(plan)
+            // No Free line or subscription: the top row holds only credits, so it
+            // must not inherit Amp's default "Amp Free" label.
+            UsageSnapshot::new(RateWindow::informational("Amp credits"))
+                .with_login_method(plan)
+                .with_primary_label("Credits")
         }
     };
     if let Some(identity) = identity {
@@ -558,6 +562,7 @@ Amp Free: 61% remaining today (resets daily)\n",
             at(1_700_000_000),
         );
         assert!(parsed.usage.primary.is_informational);
+        assert_eq!(parsed.usage.primary_label.as_deref(), Some("Credits"));
         assert!(parsed.usage.secondary.is_none());
         assert_eq!(parsed.usage.login_method.as_deref(), Some("Amp"));
         assert_eq!(detail_value(&parsed, "Individual"), Some("$25.64"));
@@ -586,6 +591,7 @@ Workspace Beta: $7 remaining\n",
         )
         .expect("enterprise workspace parses");
         assert!(parsed.usage.primary.is_informational);
+        assert_eq!(parsed.usage.primary_label.as_deref(), Some("Credits"));
         assert!(parsed.usage.secondary.is_none());
         assert_eq!(parsed.usage.login_method.as_deref(), Some("Enterprise"));
         assert_eq!(
