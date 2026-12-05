@@ -161,14 +161,10 @@ fn diagnostic_fetch_context(
     source_mode: SourceMode,
     web_timeout: u64,
 ) -> FetchContext {
-    // As in the app (`build_fetch_context`), the saved cookie is used under
-    // every cookie source except off.
-    let cookie_source = settings.cookie_source(provider_id);
-    let manual_source = cookie_source == "manual";
-    let manual_cookie_header = (cookie_source != "off")
-        .then(|| manual_cookies.get(provider_id.cli_name()))
-        .flatten()
+    let manual_cookie_header = manual_cookies
+        .get(provider_id.cli_name())
         .map(ToOwned::to_owned);
+    let manual_source = settings.cookie_source(provider_id) == "manual";
     let saved_manual_cookie = manual_source
         && manual_cookie_header
             .as_deref()
@@ -181,7 +177,7 @@ fn diagnostic_fetch_context(
             None,
             source_mode,
         );
-    let mut ctx = FetchContext {
+    FetchContext {
         source_mode,
         web_timeout,
         manual_cookie_header,
@@ -208,9 +204,7 @@ fn diagnostic_fetch_context(
         requires_optional_usage_completeness: false,
         optional_details_enabled: settings.optional_details_enabled(provider_id),
         ..FetchContext::default()
-    };
-    super::fetch_context::apply_cookie_source_off(provider_id, settings, &mut ctx);
-    ctx
+    }
 }
 
 async fn collect_provider_diagnostic(
@@ -231,9 +225,6 @@ async fn collect_provider_diagnostic(
         source_mode,
         web_timeout,
     );
-    // Report the source the fetch ran with (cookie source off can change it).
-    let source_mode = ctx.source_mode;
-
     let fetch_result = provider.fetch_usage(&ctx).await;
     let (usage, source, error, fetch_attempts) = match fetch_result {
         Ok(result) => {
@@ -424,7 +415,7 @@ fn final_strategy_outcome(provider_id: ProviderId, succeeded: bool) -> Option<St
         .then(|| if succeeded { "success" } else { "error" }.to_string())
 }
 
-pub(crate) fn source_mode_name(mode: SourceMode) -> &'static str {
+fn source_mode_name(mode: SourceMode) -> &'static str {
     match mode {
         SourceMode::Auto => "auto",
         SourceMode::OAuth => "oauth",
@@ -552,13 +543,13 @@ mod tests {
     }
 
     #[test]
-    fn diagnostic_context_passes_the_saved_cookie_unless_cookies_are_off() {
+    fn diagnostic_context_passes_the_saved_cookie_under_every_source() {
         for (cookie_source, expected) in [
             ("manual", Some("synthetic-workbuddy-cookie")),
             ("auto", Some("synthetic-workbuddy-cookie")),
             ("browser", Some("synthetic-workbuddy-cookie")),
             ("web", Some("synthetic-workbuddy-cookie")),
-            ("off", None),
+            ("off", Some("synthetic-workbuddy-cookie")),
         ] {
             let ctx = manual_cookie_context(
                 ProviderId::WorkBuddy,
@@ -572,41 +563,6 @@ mod tests {
                 "{cookie_source}"
             );
         }
-    }
-
-    #[test]
-    fn diagnostic_context_never_reads_browser_cookies_when_cookies_are_off() {
-        for saved in [Some("synthetic-workbuddy-cookie"), None] {
-            for requested in [SourceMode::Auto, SourceMode::Web] {
-                let ctx = manual_cookie_context(ProviderId::WorkBuddy, "off", saved, requested);
-                assert_eq!(ctx.source_mode, SourceMode::Cli, "{saved:?} {requested:?}");
-                assert_eq!(ctx.manual_cookie_header, None);
-                assert_eq!(ctx.manual_user_agent, None);
-                assert!(!ctx.browser_cookie_import);
-            }
-        }
-        // The app's own off mapping applies, including the missing-cookie gate
-        // for a Cli lane that would otherwise scan browsers.
-        let cursor = manual_cookie_context(ProviderId::Cursor, "off", None, SourceMode::Auto);
-        assert_eq!(cursor.source_mode, SourceMode::Cli);
-        assert!(cursor.manual_cookie_missing);
-    }
-
-    #[tokio::test]
-    async fn diagnostics_report_the_source_they_ran() {
-        let mut settings = Settings::default();
-        settings.set_cookie_source(ProviderId::WorkBuddy, "off");
-        let export = collect_provider_diagnostic(
-            ProviderId::WorkBuddy,
-            &settings,
-            &ApiKeys::default(),
-            &ManualCookies::default(),
-            SourceMode::Auto,
-            30,
-        )
-        .await;
-        assert_eq!(export.source_mode, "cli");
-        assert_eq!(export.fetch_attempts[0].kind, "cli");
     }
 
     #[test]

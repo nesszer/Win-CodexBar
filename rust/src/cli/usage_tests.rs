@@ -525,37 +525,6 @@ fn usage_fails_closed_without_a_saved_manual_cookie() {
     assert!(account.manual_cookie_missing);
 }
 
-#[test]
-fn usage_never_reads_browser_cookies_when_cookies_are_off() {
-    let mut settings = Settings::default();
-    settings.set_cookie_source(ProviderId::WorkBuddy, "off");
-    settings.set_manual_user_agent(ProviderId::WorkBuddy, "Mozilla/5.0 Edge fixture");
-    for saved in [Some("synthetic-workbuddy-cookie"), None] {
-        for requested in [SourceMode::Auto, SourceMode::Web] {
-            let mut ctx = FetchContext {
-                source_mode: requested,
-                ..FetchContext::default()
-            };
-            super::fetch_helpers::populate_saved_cookie(
-                ProviderId::WorkBuddy,
-                &settings,
-                || {
-                    let mut cookies = crate::settings::ManualCookies::default();
-                    if let Some(cookie) = saved {
-                        cookies.set("workbuddy", cookie);
-                    }
-                    cookies
-                },
-                &mut ctx,
-            );
-            assert_eq!(ctx.source_mode, SourceMode::Cli, "{saved:?} {requested:?}");
-            assert_eq!(ctx.manual_cookie_header, None);
-            assert_eq!(ctx.manual_user_agent, None);
-            assert!(!ctx.browser_cookie_import);
-        }
-    }
-}
-
 fn usage_command(
     provider: ProviderId,
     source: SourceMode,
@@ -572,11 +541,12 @@ fn usage_command(
     UsageCommand::from_args_with(args, Vec::new).unwrap()
 }
 
-/// Every context `fetch_provider_result` builds under cookie source off, or
-/// Manual without a saved cookie: none can reach a browser cookie read, that
-/// is, none is Auto or Web with no cookie header and the gate unset.
+/// Every context `fetch_provider_result` builds under cookie source Manual
+/// without a saved cookie: none of a fail-closed provider can reach a browser
+/// cookie read, that is, none is Auto or Web with no cookie header and the
+/// gate unset.
 #[test]
-fn usage_context_never_reaches_a_browser_read_when_cookies_are_off_or_missing() {
+fn usage_context_never_reaches_a_browser_read_without_a_saved_manual_cookie() {
     let mut manus = ProviderAccountData::new();
     manus.add_account(TokenAccount::new("Work", "session_id=synthetic-manus"));
     manus.set_active(0);
@@ -591,7 +561,7 @@ fn usage_context_never_reaches_a_browser_read_when_cookies_are_off_or_missing() 
     let mut rows = Vec::new();
     for (provider, accounts) in providers {
         for (account, all) in [(None, false), (Some("1"), false), (None, true)] {
-            for cookie_source in ["off", "manual"] {
+            for cookie_source in ["manual"] {
                 for source in [SourceMode::Auto, SourceMode::Web] {
                     let mut settings = Settings::default();
                     settings.set_cookie_source(provider, cookie_source);
@@ -601,14 +571,7 @@ fn usage_context_never_reaches_a_browser_read_when_cookies_are_off_or_missing() 
                         &settings,
                         accounts,
                         || None,
-                        || {
-                            // Off must ignore a saved cookie; Manual has none.
-                            let mut cookies = crate::settings::ManualCookies::default();
-                            if cookie_source == "off" {
-                                cookies.set(provider.cli_name(), "synthetic-saved-cookie");
-                            }
-                            cookies
-                        },
+                        crate::settings::ManualCookies::default,
                     )
                     .unwrap();
                     // A provider without a cookie domain has no browser lane.
@@ -648,52 +611,6 @@ fn usage_context_never_reaches_a_browser_read_when_cookies_are_off_or_missing() 
     .unwrap();
     assert_eq!(cursor.source_mode, SourceMode::Auto);
     assert!(cursor.manual_cookie_header.is_none() && !cursor.manual_cookie_missing);
-}
-
-#[test]
-fn usage_cookies_off_with_a_saved_key_follows_the_app_for_ollama() {
-    let mut settings = Settings::default();
-    settings.set_cookie_source(ProviderId::Ollama, "off");
-    let mut ctx = FetchContext {
-        source_mode: SourceMode::Auto,
-        api_key: Some("ollama-key-fixture".to_string()),
-        ..FetchContext::default()
-    };
-    super::fetch_helpers::populate_saved_cookie(
-        ProviderId::Ollama,
-        &settings,
-        crate::settings::ManualCookies::default,
-        &mut ctx,
-    );
-    let mut keys = crate::settings::ApiKeys::default();
-    keys.set("ollama", "ollama-key-fixture", None);
-    let app = crate::core::build_fetch_context(
-        ProviderId::Ollama,
-        &settings,
-        &crate::settings::ManualCookies::default(),
-        &keys,
-        None,
-    );
-    // The app maps this to Cli, which Ollama rejects (UnsupportedSource).
-    assert_eq!(app.source_mode, SourceMode::Cli);
-    assert_eq!(ctx.source_mode, app.source_mode);
-}
-
-#[test]
-fn usage_cookies_off_keeps_an_explicit_oauth_source() {
-    let mut settings = Settings::default();
-    settings.set_cookie_source(ProviderId::Codex, "off");
-    let mut ctx = FetchContext {
-        source_mode: SourceMode::OAuth,
-        ..FetchContext::default()
-    };
-    super::fetch_helpers::populate_saved_cookie(
-        ProviderId::Codex,
-        &settings,
-        crate::settings::ManualCookies::default,
-        &mut ctx,
-    );
-    assert_eq!(ctx.source_mode, SourceMode::OAuth);
 }
 
 #[test]

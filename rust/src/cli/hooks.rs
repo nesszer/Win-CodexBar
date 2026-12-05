@@ -745,36 +745,6 @@ mod tests {
         assert!(missing.manual_cookie_missing);
     }
 
-    #[test]
-    fn hooks_context_never_reads_browser_cookies_when_cookies_are_off() {
-        let mut settings = Settings::default();
-        settings.set_cookie_source(ProviderId::WorkBuddy, "off");
-        settings.set_manual_user_agent(ProviderId::WorkBuddy, "Mozilla/5.0 Edge fixture");
-        for saved in [Some("synthetic-workbuddy-cookie"), None] {
-            for requested in [SourceMode::Auto, SourceMode::Web] {
-                let ctx = hooks_fetch_context(
-                    ProviderId::WorkBuddy,
-                    &settings,
-                    None,
-                    requested,
-                    30,
-                    false,
-                    || {
-                        let mut cookies = ManualCookies::default();
-                        if let Some(cookie) = saved {
-                            cookies.set("workbuddy", cookie);
-                        }
-                        cookies
-                    },
-                );
-                assert_eq!(ctx.source_mode, SourceMode::Cli, "{saved:?} {requested:?}");
-                assert_eq!(ctx.manual_cookie_header, None);
-                assert_eq!(ctx.manual_user_agent, None);
-                assert!(!ctx.browser_cookie_import);
-            }
-        }
-    }
-
     /// `hooks <sub> --help` exactly as printed, so arg refactors keep the CLI text.
     const EXPECTED_HOOKS_HELP: &str = r#"@@list
 Print configured hook rules

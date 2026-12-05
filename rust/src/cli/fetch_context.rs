@@ -1,5 +1,5 @@
 use crate::core::{FetchContext, ProviderId, SourceMode, instantiate_provider};
-use crate::settings::{ApiKeys, ManualCookies, Settings};
+use crate::settings::{ManualCookies, Settings};
 
 /// Fill a missing API region from the saved provider settings.
 ///
@@ -26,10 +26,6 @@ pub(crate) fn populate_saved_cookie(
     ctx: &mut FetchContext,
 ) {
     let cookie_source = settings.cookie_source(provider);
-    if cookie_source == "off" {
-        apply_cookie_source_off(provider, settings, ctx);
-        return;
-    }
     if cookie_source != "manual"
         || !matches!(ctx.source_mode, SourceMode::Auto | SourceMode::Web)
         || ctx.manual_cookie_header.is_some()
@@ -55,47 +51,6 @@ pub(crate) fn populate_saved_cookie(
             ctx.source_mode,
         );
     }
-}
-
-/// Cookie source off, mapped by the app's own `build_fetch_context`, which
-/// reads no saved or browser cookie under off: its missing-cookie gate, and
-/// for Auto and Web its source mode, keep every provider away from browser
-/// cookies. An explicit OAuth or Cli source stays as typed. A token account
-/// whose key or cookie reached the context keeps the CLI's routing, gated.
-pub(crate) fn apply_cookie_source_off(
-    provider: ProviderId,
-    settings: &Settings,
-    ctx: &mut FetchContext,
-) {
-    if settings.cookie_source(provider) != "off" {
-        return;
-    }
-    if ctx.token_account_kind.is_some()
-        && (ctx.api_key.is_some() || ctx.manual_cookie_header.is_some())
-    {
-        ctx.manual_cookie_missing |= ctx.manual_cookie_header.is_none();
-        return;
-    }
-    let mut app_settings = settings.clone();
-    app_settings.set_usage_source(provider, super::diagnose::source_mode_name(ctx.source_mode));
-    let mut api_keys = ApiKeys::default();
-    if let Some(key) = ctx.api_key.as_deref() {
-        api_keys.set(provider.cli_name(), key, None);
-    }
-    let app = crate::core::build_fetch_context(
-        provider,
-        &app_settings,
-        &ManualCookies::default(),
-        &api_keys,
-        None,
-    );
-    if matches!(ctx.source_mode, SourceMode::Auto | SourceMode::Web) {
-        ctx.source_mode = app.source_mode;
-    }
-    ctx.manual_cookie_header = None;
-    ctx.manual_user_agent = None;
-    ctx.manual_cookie_missing = app.manual_cookie_missing;
-    ctx.browser_cookie_import = app.browser_cookie_import;
 }
 
 #[cfg(test)]
