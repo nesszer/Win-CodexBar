@@ -1405,9 +1405,10 @@ locale_keys! {
     BannerRetry,
 
     // Tauri desktop shell — providers sidebar (Phase 6a)
-    ProviderSidebarSearch,
     ProviderSidebarClearSearch,
     ProviderSidebarNoMatches,
+    SettingsSidebarSearch,
+    SettingsSidebarNoMatches,
     ProviderSidebarReorderHint,
     ProviderSidebarMoveUp,
     ProviderSidebarMoveDown,
