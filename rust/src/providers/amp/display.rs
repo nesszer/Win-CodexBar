@@ -534,6 +534,41 @@ Workspace Beta: $7 remaining\n",
     }
 
     #[test]
+    fn enterprise_paid_workspace_loads_without_balance_or_quota() {
+        let now = at(1_700_000_000);
+        let parsed = super::super::cli::usage_from_amp_cli_output(
+            "Signed in as member@example.test (member)\n\
+**Workspace example:** usage paid by your enterprise - https://ampcode.com/workspaces/example",
+            now,
+        )
+        .expect("enterprise workspace parses");
+        assert!(parsed.usage.primary.is_informational);
+        assert!(parsed.usage.secondary.is_none());
+        assert_eq!(parsed.usage.login_method.as_deref(), Some("Enterprise"));
+        assert_eq!(
+            parsed.usage.account_email.as_deref(),
+            Some("member@example.test")
+        );
+        let row = detail(&parsed, "Workspace example").expect("enterprise row");
+        assert_eq!(row.value(), "Enterprise");
+        assert_eq!(row.section_title(), Some("Credits"));
+        assert!(parsed.into_fetch_result("cli").cost.is_none());
+
+        let mixed = parse(
+            "Signed in as member@example.test (member)\n\
+Amp Free: 75% remaining today (resets daily)\n\
+Workspace example: usage paid by your enterprise\n",
+            now,
+        );
+        assert_eq!(mixed.usage.primary.used_percent, 25.0);
+        assert_eq!(mixed.usage.login_method.as_deref(), Some("Amp Free"));
+        assert_eq!(
+            detail_value(&mixed, "Workspace example"),
+            Some("Enterprise")
+        );
+    }
+
+    #[test]
     fn identity_containing_login_is_not_signed_out() {
         let parsed = parse(
             "Signed in as login@example.com (login-team)\n\
