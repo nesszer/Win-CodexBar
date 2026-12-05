@@ -69,6 +69,7 @@ export const PROOF_SCENARIO_NAMES = [
   "perplexity-org-credits",
   "workbuddy-manual-cookies",
   "workbuddy-reward-credits",
+  "pi-icon",
 ] as const;
 
 export type ProofScenarioName = (typeof PROOF_SCENARIO_NAMES)[number];
@@ -1403,6 +1404,25 @@ function workBuddyRewardCreditsScenario(now: Date): ProofScenario {
   };
 }
 
+/** Pi in the Providers list, showing its block logo instead of a letter. */
+function piIconScenario(now: Date): ProofScenario {
+  const order = [...catalogOrder(), "pi"];
+  return {
+    ...defaultScenario(now),
+    name: "pi-icon",
+    settings: baseSettings({
+      enabledProviders: ["pi"],
+      providerOrder: order,
+      providerDefaultOrder: order,
+    }),
+    catalog: [
+      ...PROOF_PROVIDER_CATALOG,
+      { id: "pi", displayName: "Pi", cookieDomain: null, cliAliases: [] },
+    ],
+    providers: [],
+  };
+}
+
 /** Kimi on a lapsed plan, showing the "Bonus credits" rows beside the membership pool. */
 function kimiBonusCreditsScenario(now: Date): ProofScenario {
   return {
@@ -1530,6 +1550,7 @@ const BUILDERS: Record<ProofScenarioName, (now: Date) => ProofScenario> = {
   "perplexity-org-credits": perplexityOrgCreditsScenario,
   "workbuddy-manual-cookies": workBuddyManualCookiesScenario,
   "workbuddy-reward-credits": workBuddyRewardCreditsScenario,
+  "pi-icon": piIconScenario,
 };
 
 export function isProofScenarioName(value: string): value is ProofScenarioName {
