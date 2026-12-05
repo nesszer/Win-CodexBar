@@ -40,6 +40,12 @@ const CN_COOKIE_DOMAIN: &str = "minimax.cn";
 const JSON_ACCEPT: &str = "application/json, text/plain, */*";
 const HTML_ACCEPT: &str = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
 
+/// Per-request timeout on the current China console, so a hanging console
+/// leaves time for the legacy console and the API-key fallback.
+const CN_CONSOLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
+/// The current China console's `base_resp` code for a session it does not know.
+const INVALID_API_KEY_STATUS: i64 = 1016;
+
 fn http_client() -> Result<reqwest::Client, ProviderError> {
     crate::core::credentialed_http_client_builder()
         .timeout(std::time::Duration::from_secs(30))
@@ -93,6 +99,9 @@ fn console_get(
     if xhr {
         request = request.header("X-Requested-With", "XMLHttpRequest");
     }
+    if let Some(timeout) = endpoints.request_timeout {
+        request = request.timeout(timeout);
+    }
     request
         .header("User-Agent", MiniMaxProvider::WEB_USER_AGENT)
         .header("Accept-Language", "en-US,en;q=0.9")
@@ -111,6 +120,11 @@ pub(super) struct WebEndpoints {
     pub(super) referer: String,
     /// Billing and the Token Plan fallback, which live on the legacy hosts.
     pub(super) legacy_extras: bool,
+    /// Overrides the client's 30 s per-request timeout.
+    pub(super) request_timeout: Option<std::time::Duration>,
+    /// A quota reply of 1016 "invalid api key" means a stale session
+    /// (`AuthRequired`), not an error to show.
+    pub(super) invalid_key_is_stale_session: bool,
 }
 
 /// MiniMax API region
@@ -218,6 +232,8 @@ impl MiniMaxRegion {
             remains_urls: vec![self.coding_plan_remains_url(), self.www_remains_url()],
             referer: page,
             legacy_extras: true,
+            request_timeout: None,
+            invalid_key_is_stale_session: false,
         }
     }
 
@@ -239,6 +255,8 @@ impl MiniMaxRegion {
             remains_urls: vec![CN_REMAINS_PERCENT_URL.to_string()],
             referer: CN_CODING_PLAN_URL.to_string(),
             legacy_extras: false,
+            request_timeout: Some(CN_CONSOLE_TIMEOUT),
+            invalid_key_is_stale_session: true,
         }
     }
 
@@ -637,6 +655,11 @@ impl MiniMaxProvider {
                 .json()
                 .await
                 .map_err(|e| ProviderError::Parse(format!("Failed to parse remains JSON: {e}")))?;
+            if endpoints.invalid_key_is_stale_session
+                && coding_plan::base_resp_status_code(&json) == Some(INVALID_API_KEY_STATUS)
+            {
+                return Err(ProviderError::AuthRequired);
+            }
             return coding_plan::parse_coding_plan_value(&json, now);
         }
 

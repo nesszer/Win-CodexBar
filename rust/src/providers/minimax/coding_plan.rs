@@ -658,21 +658,27 @@ fn parse_plan_name_from_data(data: &Value) -> Option<String> {
     None
 }
 
+/// `base_resp` from data first, then root.
+fn base_resp(json: &Value) -> Option<&Value> {
+    json.get("data")
+        .and_then(|d| d.get("base_resp"))
+        .or_else(|| json.get("base_resp"))
+        .or_else(|| json.get("baseResp"))
+        .or_else(|| json.get("data").and_then(|d| d.get("baseResp")))
+}
+
+/// The reply's `base_resp.status_code`, when it has one.
+pub(super) fn base_resp_status_code(json: &Value) -> Option<i64> {
+    base_resp(json).and_then(|base| value_i64(base.get("status_code")))
+}
+
 /// The single-service `model_remains[]` parser (upstream
 /// `parseCodingPlanRemains(payload:now:)`).
 fn parse_remains(
     json: &Value,
     now: DateTime<Utc>,
 ) -> Result<MiniMaxCodingPlanSnapshot, ProviderError> {
-    // base_resp from data first, then root
-    let base_resp = json
-        .get("data")
-        .and_then(|d| d.get("base_resp"))
-        .or_else(|| json.get("base_resp"))
-        .or_else(|| json.get("baseResp"))
-        .or_else(|| json.get("data").and_then(|d| d.get("baseResp")));
-
-    if let Some(base) = base_resp
+    if let Some(base) = base_resp(json)
         && let Some(status_code) = value_i64(base.get("status_code"))
         && status_code != 0
     {

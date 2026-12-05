@@ -164,6 +164,8 @@ fn mock_endpoints(
             .collect(),
         referer: "https://referer.test/page".to_string(),
         legacy_extras: false,
+        request_timeout: None,
+        invalid_key_is_stale_session: false,
     }
 }
 
@@ -690,4 +692,114 @@ async fn a_token_account_context_never_scans_browsers() {
         );
         assert!(store.read_log.borrow().is_empty(), "{kind:?} {isolated}");
     }
+}
+
+#[tokio::test]
+async fn the_china_consoles_invalid_key_reads_as_a_stale_session() {
+    for (stale_rule, expect_auth) in [(true, true), (false, false)] {
+        let mut server = mockito::Server::new_async().await;
+        let _page = server
+            .mock("GET", "/page")
+            .with_status(404)
+            .create_async()
+            .await;
+        let remains = json_mock(&mut server, "/remains", "session=fixture", INVALID_API_KEY)
+            .expect(1)
+            .create_async()
+            .await;
+        let mut endpoints = mock_endpoints(
+            &server.url(),
+            MiniMaxRegion::ChinaMainland,
+            "",
+            &["/remains"],
+        );
+        endpoints.invalid_key_is_stale_session = stale_rule;
+
+        let result = MiniMaxProvider::new()
+            .fetch_coding_plan_with_cookie("session=fixture", &endpoints)
+            .await;
+
+        remains.assert_async().await;
+        if expect_auth {
+            assert!(
+                matches!(result, Err(ProviderError::AuthRequired)),
+                "{result:?}"
+            );
+        } else {
+            assert!(
+                matches!(&result, Err(ProviderError::Other(message)) if message == "invalid api key"),
+                "{result:?}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_hanging_china_console_leaves_time_for_the_legacy_console() {
+    let mut slow = mockito::Server::new_async().await;
+    let mut hanging = Vec::new();
+    for path in ["/cn/page", "/cn/remains"] {
+        hanging.push(
+            slow.mock("GET", path)
+                .with_chunked_body(|body| {
+                    use std::io::Write;
+                    std::thread::sleep(std::time::Duration::from_secs(3));
+                    body.write_all(b"{}")
+                })
+                .expect_at_most(1)
+                .create_async()
+                .await,
+        );
+    }
+    let mut fast = mockito::Server::new_async().await;
+    let _legacy_page = fast
+        .mock("GET", "/legacy/page")
+        .with_status(404)
+        .create_async()
+        .await;
+    let legacy = json_mock(&mut fast, "/legacy/remains", "session=fixture", REMAINS_OK)
+        .expect(1)
+        .create_async()
+        .await;
+    let mut cn = mock_endpoints(
+        &slow.url(),
+        MiniMaxRegion::ChinaMainland,
+        "/cn",
+        &["/remains"],
+    );
+    cn.request_timeout = Some(std::time::Duration::from_millis(300));
+    let legs = [
+        cn,
+        mock_endpoints(
+            &fast.url(),
+            MiniMaxRegion::ChinaMainland,
+            "/legacy",
+            &["/remains"],
+        ),
+    ];
+    let ctx = FetchContext {
+        manual_cookie_header: Some("session=fixture".into()),
+        ..FetchContext::default()
+    };
+
+    let started = std::time::Instant::now();
+    let result = MiniMaxProvider::new()
+        .fetch_with_web_session(
+            &ctx,
+            &FakeCookieStore::default(),
+            MiniMaxRegion::ChinaMainland,
+            &legs,
+            |_| panic!("a saved header reads no browser"),
+        )
+        .await;
+    let elapsed = started.elapsed();
+
+    legacy.assert_async().await;
+    let result = result.expect("legacy quota");
+    assert!((result.usage.primary.used_percent - 8.0).abs() < 1e-9);
+    assert!(
+        elapsed < std::time::Duration::from_millis(2500),
+        "{elapsed:?}"
+    );
+    drop(hanging);
 }

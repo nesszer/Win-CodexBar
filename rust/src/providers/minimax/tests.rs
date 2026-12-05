@@ -129,6 +129,21 @@ fn a_stored_cookie_tries_the_china_console_then_the_legacy_one() {
 }
 
 #[test]
+fn only_the_current_china_console_gets_the_short_timeout_and_stale_key_rule() {
+    let current = MiniMaxRegion::ChinaMainland.browser_cookie_endpoints("minimax.cn");
+    assert_eq!(
+        current.request_timeout,
+        Some(std::time::Duration::from_secs(8))
+    );
+    assert!(current.invalid_key_is_stale_session);
+    for region in [MiniMaxRegion::Global, MiniMaxRegion::ChinaMainland] {
+        let legacy = region.legacy_endpoints();
+        assert_eq!(legacy.request_timeout, None, "{region:?}");
+        assert!(!legacy.invalid_key_is_stale_session, "{region:?}");
+    }
+}
+
+#[test]
 fn the_current_china_console_is_its_own_origin() {
     let cn = MiniMaxRegion::ChinaMainland;
     let current = "https://www.minimax.cn/backend/account/token_plan/remains_percent";
