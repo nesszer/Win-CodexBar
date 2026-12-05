@@ -350,7 +350,8 @@ function vercelSnapshot(now: Date): ProviderUsageSnapshot {
 }
 
 /**
- * Synthetic TrustedRouter key with a spending limit (upstream example values):
+ * Synthetic TrustedRouter key with a spending limit. Not real account data:
+ * the amounts are the upstream test values, invented for this proof fixture.
  * a limit meter with the dollar text in the detail slot, and spend rows.
  */
 function trustedRouterSnapshot(now: Date): ProviderUsageSnapshot {

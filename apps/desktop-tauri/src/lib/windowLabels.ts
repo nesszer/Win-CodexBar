@@ -106,7 +106,6 @@ const PROVIDER_LABEL_KEYS: Record<string, LocaleKey> = {
   yearly: "ProviderLabelYearly",
   lifetime: "ProviderLabelLifetime",
   today: "ProviderLabelToday",
-  remaining: "DetailCostRemaining",
   "this month": "ProviderTextThisMonth",
   "this week": "ProviderLabelThisWeek",
   total: "ProviderLabelTotal",
