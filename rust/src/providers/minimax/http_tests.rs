@@ -33,9 +33,11 @@ fn browser_mock(
 
 #[tokio::test]
 async fn cookie_remains_request_maps_statuses() {
-    let cases: [(usize, Option<&str>); 5] = [
+    let cases: [(usize, Option<&str>); 6] = [
         (401, None),
         (403, None),
+        // Upstream #4832: a redirect (to sign-in) moves on to the next endpoint.
+        (302, Some("Parse:MiniMax remains returned status 302 Found")),
         (
             404,
             Some("Parse:MiniMax remains returned status 404 Not Found"),

@@ -79,6 +79,9 @@ struct LaneKeys {
     total: [&'static str; 2],
     usage: [&'static str; 2],
     remaining_percent: [&'static str; 2],
+    /// The current China console's used and total percentages (upstream #4832).
+    used_percent: [&'static str; 2],
+    total_percent: [&'static str; 2],
     status: [&'static str; 2],
     start: [&'static str; 2],
     end: [&'static str; 2],
@@ -91,6 +94,14 @@ const INTERVAL_LANE: LaneKeys = LaneKeys {
     remaining_percent: [
         "current_interval_remaining_percent",
         "currentIntervalRemainingPercent",
+    ],
+    used_percent: [
+        "current_interval_used_percent",
+        "currentIntervalUsedPercent",
+    ],
+    total_percent: [
+        "current_interval_total_percent",
+        "currentIntervalTotalPercent",
     ],
     status: ["current_interval_status", "currentIntervalStatus"],
     start: ["start_time", "startTime"],
@@ -105,6 +116,8 @@ const WEEKLY_LANE: LaneKeys = LaneKeys {
         "current_weekly_remaining_percent",
         "currentWeeklyRemainingPercent",
     ],
+    used_percent: ["current_weekly_used_percent", "currentWeeklyUsedPercent"],
+    total_percent: ["current_weekly_total_percent", "currentWeeklyTotalPercent"],
     status: ["current_weekly_status", "currentWeeklyStatus"],
     start: ["weekly_start_time", "weeklyStartTime"],
     end: ["weekly_end_time", "weeklyEndTime"],
@@ -117,6 +130,8 @@ struct LaneFields {
     total: Option<i64>,
     remaining: Option<i64>,
     remaining_percent: Option<f64>,
+    /// The lane uses the current console's used/total percent schema.
+    web_percent: bool,
     status: Option<i64>,
     start: Option<i64>,
     end: Option<i64>,
@@ -126,16 +141,48 @@ struct LaneFields {
 impl LaneKeys {
     fn read(&self, entry: &Value) -> LaneFields {
         let field = |[snake, camel]: [&str; 2]| get_field(entry, snake, camel);
+        let used_percent = percent_value(field(self.used_percent));
         LaneFields {
             total: value_i64(field(self.total)),
             remaining: value_i64(field(self.usage)),
-            remaining_percent: json::lenient_f64(field(self.remaining_percent)),
+            remaining_percent: json::lenient_f64(field(self.remaining_percent)).or_else(|| {
+                remaining_from_used_percent(used_percent, percent_value(field(self.total_percent)))
+            }),
+            web_percent: used_percent.is_some(),
             status: value_i64(field(self.status)),
             start: value_i64(field(self.start)),
             end: value_i64(field(self.end)),
             remains: value_i64(field(self.remains)),
         }
     }
+}
+
+/// Upstream `percentValue`: a finite number, or a string such as `"8%"`.
+fn percent_value(value: Option<&Value>) -> Option<f64> {
+    let value = value?;
+    json::lenient_f64(Some(value))
+        .or_else(|| {
+            value
+                .as_str()?
+                .trim()
+                .strip_suffix('%')?
+                .trim()
+                .parse()
+                .ok()
+        })
+        .filter(|percent| percent.is_finite())
+}
+
+/// Upstream `remainingPercent(used:total:)`: used over a total that defaults
+/// to 100% (also for 0%) and may exceed it when boosted.
+fn remaining_from_used_percent(used: Option<f64>, total: Option<f64>) -> Option<f64> {
+    let used = used.filter(|used| *used >= 0.0)?;
+    let total = total.unwrap_or(100.0);
+    if total < 0.0 {
+        return None;
+    }
+    let total = if total == 0.0 { 100.0 } else { total };
+    Some((100.0 - used / total * 100.0).clamp(0.0, 100.0))
 }
 
 /// The next `time` today in `tz`, or a day from now once it has passed.
@@ -295,14 +342,18 @@ fn should_render_weekly_window(model_name: &str) -> bool {
 fn is_unavailable_quota_placeholder(
     service_type: &str,
     window_type_override: Option<&str>,
-    status: Option<i64>,
-    total: Option<i64>,
-    remaining: Option<i64>,
-    remaining_percent: Option<f64>,
+    lane: &LaneFields,
 ) -> bool {
+    let LaneFields {
+        status,
+        total,
+        remaining,
+        remaining_percent,
+        ..
+    } = *lane;
     // The unlimited-weekly exception is NOT a placeholder.
     if let Some(window) = window_type_override
-        && is_unlimited_quota_window(service_type, window, status, remaining_percent)
+        && is_unlimited_quota_window(service_type, window, lane)
     {
         return false;
     }
@@ -312,19 +363,17 @@ fn is_unavailable_quota_placeholder(
         && remaining_percent.map(|p| p >= 100.0).unwrap_or(false)
 }
 
-/// Upstream `isUnlimitedQuotaWindow`.
-fn is_unlimited_quota_window(
-    service_type: &str,
-    window_type: &str,
-    status: Option<i64>,
-    remaining_percent: Option<f64>,
-) -> bool {
+/// Upstream `isUnlimitedQuotaWindow`: status 3 on a text-generation lane is
+/// unlimited in any window of the current console's percent schema, else
+/// only on a full weekly window.
+fn is_unlimited_quota_window(service_type: &str, window_type: &str, lane: &LaneFields) -> bool {
     let normalized_service = service_type.trim().to_lowercase();
     let normalized_window = window_type.trim().to_lowercase();
-    status == Some(3)
+    lane.status == Some(3)
         && matches!(normalized_service.as_str(), "text generation" | "general")
-        && normalized_window == "weekly"
-        && remaining_percent.map(|p| p >= 100.0).unwrap_or(false)
+        && (lane.web_percent
+            || (normalized_window == "weekly"
+                && lane.remaining_percent.map(|p| p >= 100.0).unwrap_or(false)))
 }
 
 /// Window type from duration start→end (upstream `parseWindowInfo`).
@@ -416,19 +465,15 @@ fn make_remains_row(
         total,
         remaining,
         remaining_percent,
-        status,
         start,
         end,
         remains: remains_time,
+        ..
     } = *lane;
-    if is_unavailable_quota_placeholder(
-        service_type,
-        window_type_override,
-        status,
-        total,
-        remaining,
-        remaining_percent,
-    ) {
+    // The current console's five-hour lane carries no start time.
+    let window_type_override =
+        window_type_override.or_else(|| (lane.web_percent && start.is_none()).then_some("5 hours"));
+    if is_unavailable_quota_placeholder(service_type, window_type_override, lane) {
         return None;
     }
 
@@ -446,8 +491,7 @@ fn make_remains_row(
         time_range = weekly_range;
     }
 
-    let is_unlimited =
-        is_unlimited_quota_window(service_type, &window_type, status, remaining_percent);
+    let is_unlimited = is_unlimited_quota_window(service_type, &window_type, lane);
     let resets = if is_unlimited {
         None
     } else {
@@ -459,10 +503,11 @@ fn make_remains_row(
         reset_description(&window_type, &time_range, now, resets)
     };
 
-    // Upstream `MiniMaxUsageSnapshot.windowMinutes(for:)` gives every weekly
-    // row 7 days from its window type, even when the payload has no weekly
-    // start and end. Other rows keep their payload span.
-    let win_minutes = if window_type.eq_ignore_ascii_case("weekly") {
+    // Upstream `MiniMaxUsageSnapshot.windowMinutes(for:)` gives a row with a
+    // fixed window type (weekly, or the current console's five hours) its
+    // length, even when the payload has no start and end. Other rows keep
+    // their payload span.
+    let win_minutes = if window_type_override.is_some() {
         window_minutes_for_window_type(&window_type)
     } else {
         window_minutes(start_dt, end_dt)
@@ -604,15 +649,7 @@ fn parse_plan_name_from_data(data: &Value) -> Option<String> {
                 .map(|n| n.trim().to_lowercase())
                 .unwrap_or_default();
             let lane = INTERVAL_LANE.read(e);
-            name == "video"
-                && is_unavailable_quota_placeholder(
-                    "Text to Video",
-                    None,
-                    lane.status,
-                    lane.total,
-                    lane.remaining,
-                    lane.remaining_percent,
-                )
+            name == "video" && is_unavailable_quota_placeholder("Text to Video", None, &lane)
         });
         if has_text_generation && has_unavailable_video {
             return Some("Plus".to_string());

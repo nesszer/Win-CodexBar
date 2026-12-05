@@ -29,6 +29,11 @@ use billing::{MiniMaxBillingSummary, attach_billing_summary, parse_billing_summa
 
 const CODING_PLAN_PATH: &str = "/user-center/payment/coding-plan";
 const CODING_PLAN_QUERY: &str = "cycle_type=3";
+/// Upstream #4832: the current China console and its quota endpoint.
+const CN_CONSOLE_ORIGIN: &str = "https://platform.minimax.cn";
+const CN_CODING_PLAN_URL: &str = "https://platform.minimax.cn/console/usage";
+const CN_REMAINS_PERCENT_URL: &str =
+    "https://www.minimax.cn/backend/account/token_plan/remains_percent";
 const JSON_ACCEPT: &str = "application/json, text/plain, */*";
 const HTML_ACCEPT: &str = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
 
@@ -44,12 +49,12 @@ fn is_auth_status(status: reqwest::StatusCode) -> bool {
 }
 
 /// 401/403 read as AuthRequired and other failures as
-/// "MiniMax {what} returned status {status}". With `not_found_is_parse`,
-/// 404/405 read as Parse so the caller tries its next URL.
+/// "MiniMax {what} returned status {status}". With `unavailable_is_parse`,
+/// 302/404/405 read as Parse so the caller tries its next URL.
 fn check_status(
     status: reqwest::StatusCode,
     what: &str,
-    not_found_is_parse: bool,
+    unavailable_is_parse: bool,
 ) -> Result<(), ProviderError> {
     if is_auth_status(status) {
         return Err(ProviderError::AuthRequired);
@@ -58,8 +63,9 @@ fn check_status(
         return Ok(());
     }
     let message = format!("MiniMax {what} returned status {status}");
-    if not_found_is_parse
-        && (status == reqwest::StatusCode::NOT_FOUND
+    if unavailable_is_parse
+        && (status == reqwest::StatusCode::FOUND
+            || status == reqwest::StatusCode::NOT_FOUND
             || status == reqwest::StatusCode::METHOD_NOT_ALLOWED)
     {
         return Err(ProviderError::Parse(message));
@@ -77,7 +83,6 @@ fn console_get(
     accept: &str,
     xhr: bool,
 ) -> reqwest::RequestBuilder {
-    let base = region.base_url();
     let mut request = client
         .get(url)
         .header("Cookie", cookie_header)
@@ -88,8 +93,8 @@ fn console_get(
     request
         .header("User-Agent", MiniMaxProvider::WEB_USER_AGENT)
         .header("Accept-Language", "en-US,en;q=0.9")
-        .header("Origin", base)
-        .header("Referer", format!("{base}/user-center/payment/coding-plan"))
+        .header("Origin", region.request_origin(url))
+        .header("Referer", region.coding_plan_referer())
 }
 
 /// MiniMax API region
@@ -154,10 +159,10 @@ impl MiniMaxRegion {
 
     /// Cookie search domains — apex so `cookies.rs::domain_matches` suffix-matches
     /// `platform.`/`www.` subdomains and parent-scoped session cookies.
-    pub fn cookie_search_domains(self) -> [&'static str; 1] {
+    pub fn cookie_search_domains(self) -> &'static [&'static str] {
         match self {
-            Self::Global => ["minimax.io"],
-            Self::ChinaMainland => ["minimaxi.com"],
+            Self::Global => &["minimax.io"],
+            Self::ChinaMainland => &["minimax.cn", "minimaxi.com"],
         }
     }
 
@@ -177,12 +182,43 @@ impl MiniMaxRegion {
     }
 
     pub fn coding_plan_url(self) -> String {
+        if self == Self::ChinaMainland {
+            return CN_CODING_PLAN_URL.to_string();
+        }
         format!(
             "{}{}?{}",
             self.base_url(),
             CODING_PLAN_PATH,
             CODING_PLAN_QUERY
         )
+    }
+
+    /// Cookie-session remains URLs in the order tried: China's current
+    /// endpoint first, then the platform and www legacy endpoints.
+    pub(super) fn web_remains_urls(self) -> Vec<String> {
+        let current = (self == Self::ChinaMainland).then(|| CN_REMAINS_PERCENT_URL.to_string());
+        current
+            .into_iter()
+            .chain([self.coding_plan_remains_url(), self.www_remains_url()])
+            .collect()
+    }
+
+    /// `Origin` for a console request: the current China console for its
+    /// own URLs, else the region's platform host.
+    pub(super) fn request_origin(self, url: &str) -> &'static str {
+        if url.starts_with(CN_CONSOLE_ORIGIN) || url.starts_with(CN_REMAINS_PERCENT_URL) {
+            CN_CONSOLE_ORIGIN
+        } else {
+            self.base_url()
+        }
+    }
+
+    /// The coding-plan page without its query, sent as `Referer`.
+    pub(super) fn coding_plan_referer(self) -> String {
+        match self {
+            Self::Global => format!("{}{}", self.base_url(), CODING_PLAN_PATH),
+            Self::ChinaMainland => CN_CODING_PLAN_URL.to_string(),
+        }
     }
 
     fn billing_history_url(self) -> String {
@@ -439,7 +475,18 @@ impl MiniMaxProvider {
         )
         .send()
         .await?;
-        check_status(response.status(), "coding plan", false)?;
+        let now = Utc::now();
+        // Upstream #4832: a redirected or missing page moves on to the remains API.
+        match check_status(response.status(), "coding plan", true) {
+            Ok(()) => {}
+            Err(ProviderError::Parse(msg)) => {
+                tracing::debug!("{msg}; trying remains API");
+                return self
+                    .fetch_coding_plan_remains_fallback(cookie_header, region, now)
+                    .await;
+            }
+            Err(err) => return Err(err),
+        }
 
         let content_type = response
             .headers()
@@ -447,7 +494,6 @@ impl MiniMaxProvider {
             .and_then(|v| v.to_str().ok())
             .unwrap_or("")
             .to_lowercase();
-        let now = Utc::now();
 
         // 200 with JSON content-type → parse_coding_plan_value
         if content_type.contains("application/json") {
@@ -490,18 +536,17 @@ impl MiniMaxProvider {
             .await
     }
 
-    /// Remains-API fallback: try the platform-host remains URL, then the www-host
-    /// remains URL. Move to the second URL only on HTTP 404/405, network error, or
-    /// parse failure; AuthRequired and other statuses stop the chain.
+    /// Remains-API fallback over [`MiniMaxRegion::web_remains_urls`]. Move to
+    /// the next URL only on HTTP 302/404/405, network error, or parse failure;
+    /// AuthRequired and other statuses stop the chain.
     async fn fetch_coding_plan_remains_fallback(
         &self,
         cookie_header: &str,
         region: MiniMaxRegion,
         now: DateTime<Utc>,
     ) -> Result<UsageSnapshot, ProviderError> {
-        let urls = [region.coding_plan_remains_url(), region.www_remains_url()];
         let mut last_err: Option<ProviderError> = None;
-        for url in &urls {
+        for url in &region.web_remains_urls() {
             match self
                 .fetch_remains_once(cookie_header, url, region, now)
                 .await
@@ -611,7 +656,7 @@ impl MiniMaxProvider {
         {
             return Ok(Some(cookie.to_string()));
         }
-        match crate::providers::browser_cookie_header(&region.cookie_search_domains()) {
+        match crate::providers::browser_cookie_header(region.cookie_search_domains()) {
             Ok(header) => Ok(Some(header)),
             Err(ProviderError::NoCookies) => Ok(None),
             Err(e) => Err(e),
