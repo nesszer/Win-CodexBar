@@ -209,7 +209,14 @@ fn build_result(key: KeyUsage) -> ProviderFetchResult {
                 )
                 .with_description_as_detail()
             } else {
-                RateWindow::informational(format::usd(total)).hidden_on_card()
+                // Zero limit: the meter is hidden, so the text says what the
+                // limit and spend are instead of repeating the total.
+                RateWindow::informational(format!(
+                    "{} / {}",
+                    format::usd(spent),
+                    format::usd(limit)
+                ))
+                .hidden_on_card()
             };
             let rows = [
                 row("remaining", "Remaining", format::usd(remaining)),
@@ -217,8 +224,10 @@ fn build_result(key: KeyUsage) -> ProviderFetchResult {
             ];
             (primary, rows.into_iter().flatten().collect::<Vec<_>>())
         }
+        // No limit: the card hides this row, but the CLI and tray print it, so
+        // it states spend rather than a limit.
         _ => (
-            RateWindow::informational(format::usd(total)).hidden_on_card(),
+            RateWindow::informational(format!("{} spent", format::usd(total))).hidden_on_card(),
             Vec::new(),
         ),
     };

@@ -42,6 +42,7 @@ export function localizeWindowLabel(
 const PROVIDER_LABEL_KEYS: Record<string, LocaleKey> = {
   credits: "CreditsLabel",
   balance: "DetailCostBalance",
+  remaining: "DetailCostRemaining",
   spend: "UsageSpendSpend",
   usage: "ProviderUsage",
   requests: "OpenAIChartRequests",

@@ -110,6 +110,10 @@ async fn unlimited_key_shows_spend_only() {
     .await;
     assert!(result.usage.primary.is_informational);
     assert!(result.usage.primary.hidden_on_card);
+    assert_eq!(
+        result.usage.primary.reset_description.as_deref(),
+        Some("$3.25 spent")
+    );
     assert_eq!(detail(&result, "Remaining"), None);
     assert_eq!(detail(&result, "Spending limit"), None);
     assert_eq!(detail(&result, "Today").as_deref(), Some("$0.40"));
@@ -135,6 +139,10 @@ async fn zero_limit_hides_the_meter_but_keeps_the_limit_rows() {
     ))
     .await;
     assert!(result.usage.primary.hidden_on_card);
+    assert_eq!(
+        result.usage.primary.reset_description.as_deref(),
+        Some("$0.00 / $0.00")
+    );
     assert_eq!(detail(&result, "Remaining").as_deref(), Some("$0.00"));
     assert_eq!(detail(&result, "Spending limit").as_deref(), Some("$0.00"));
 }
@@ -152,6 +160,7 @@ async fn malformed_responses_fail_closed_without_disclosing_the_response() {
         data(r#""limit_microdollars":10000000,"limit_remaining_microdollars":null"#),
         data(r#""limit_microdollars":null,"limit_remaining_microdollars":6600000"#),
         data(r#""limit_remaining_microdollars":6600000"#),
+        data(r#""limit_remaining_microdollars":null"#),
         data(r#""limit_microdollars":"10000000","limit_remaining_microdollars":6600000"#),
         data(r#""limit_microdollars":10000000,"limit_remaining_microdollars":-1"#),
         data(r#""limit_microdollars":10000000,"limit_remaining_microdollars":6600000.5"#),

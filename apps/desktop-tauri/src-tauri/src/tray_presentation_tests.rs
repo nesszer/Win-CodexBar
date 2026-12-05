@@ -1478,6 +1478,35 @@ fn lithosai_status_row_reads_its_prepaid_balance() {
 }
 
 #[test]
+fn trustedrouter_status_row_reads_remaining_for_zero_limit_keys() {
+    // A zero-limit key has an informational headline, so the tray shows its
+    // Remaining balance. A key with a real limit keeps its meter percentage.
+    let settings = Settings {
+        tray_icon_mode: TrayIconMode::PerProvider,
+        ..Settings::default()
+    };
+    let mut zero = fake_snapshot("trustedrouter", "TrustedRouter", 0.0);
+    zero.primary.is_informational = true;
+    zero.primary.reset_description = Some("$0.00 / $0.00".to_string());
+    zero.display_details = vec![balance_detail("remaining", "$0.00")];
+    let zero = vec![zero];
+    let plan = TrayPresentationPlan::resolve(&settings, &zero, None);
+    assert_eq!(
+        plan.status_labels(Language::English),
+        vec![("trustedrouter".to_string(), "TrustedRouter $0.00".to_string())]
+    );
+
+    let mut metered = fake_snapshot("trustedrouter", "TrustedRouter", 25.0);
+    metered.display_details = vec![balance_detail("remaining", "$7.50")];
+    let metered = vec![metered];
+    let plan = TrayPresentationPlan::resolve(&settings, &metered, None);
+    assert_eq!(
+        plan.status_labels(Language::English),
+        vec![("trustedrouter".to_string(), "TrustedRouter 25% used".to_string())]
+    );
+}
+
+#[test]
 fn tokens_per_minute_metric_without_reported_minutes_is_unavailable() {
     let mut settings = Settings::default();
     settings.set_provider_metric(ProviderId::OpenAIApi, MetricPreference::TokensPerMinute);

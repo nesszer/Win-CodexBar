@@ -621,3 +621,26 @@ fn render_progress_bar(percent: f64, width: usize, use_color: bool) -> String {
         bar
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn trustedrouter_unlimited_key_prints_spend_not_a_limit() {
+        let metadata = ProviderId::TrustedRouter.metadata();
+        let usage = UsageSnapshot::new(
+            RateWindow::informational("$3.25 spent".to_string()).hidden_on_card(),
+        );
+        let mut lines = Vec::new();
+        append_usage_window_lines(
+            &mut lines,
+            ProviderId::TrustedRouter,
+            &usage,
+            &metadata,
+            false,
+            None,
+        );
+        assert_eq!(lines, vec!["  Limit:   $3.25 spent".to_string()]);
+    }
+}

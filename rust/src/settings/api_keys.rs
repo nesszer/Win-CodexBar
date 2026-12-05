@@ -801,7 +801,7 @@ pub fn get_api_key_providers() -> Vec<ProviderConfigInfo> {
             api_key_help: Some(
                 "API key from your TrustedRouter console (trustedrouter.com/console/api-keys). Or set TRUSTEDROUTER_API_KEY. Refresh only reads the key's limit and spend and never sends inference requests.",
             ),
-            dashboard_url: Some("https://trustedrouter.com/console"),
+            dashboard_url: Some("https://trustedrouter.com/console/api-keys"),
         },
         ProviderConfigInfo {
             id: ProviderId::Cosmic,
