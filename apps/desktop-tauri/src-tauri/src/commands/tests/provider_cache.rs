@@ -580,3 +580,34 @@ fn surfaced_failure_on_retained_snapshot_keeps_quota_refresh_failed() {
     assert!(surfaced.quota_refresh_failed);
     assert_eq!(surfaced.primary.used_percent, 42.0);
 }
+
+#[test]
+fn replace_policy_failure_with_cached_snapshot_surfaces_error_without_quota_failed_flag() {
+    let metadata = instantiate_provider(ProviderId::Codex).metadata().clone();
+    let result = ProviderFetchResult::new(
+        codexbar::core::UsageSnapshot::new(codexbar::core::RateWindow::new(42.0)),
+        "OAuth",
+    );
+    let good =
+        ProviderUsageSnapshot::from_fetch_result(ProviderId::Codex, &metadata, &result, None, None);
+    let snapshot = ProviderUsageSnapshot::from_error(
+        ProviderId::Codex,
+        &metadata,
+        "Unauthorized".to_string(),
+        codexbar::core::ProviderStateKind::NeedsAuthentication,
+    );
+    let mut state = crate::state::AppState::new();
+    state.provider_cache.push(good);
+
+    // Codex AuthRequired is a Replace failure (codex/mod.rs last_good_failure_policy_for_error),
+    // so the cached snapshot is not retained and the error is surfaced.
+    let surfaced = crate::commands::providers::preserve_last_good_transient_failure(
+        &mut state,
+        ProviderId::Codex,
+        snapshot,
+        &ProviderError::AuthRequired,
+    );
+
+    assert!(surfaced.error.is_some());
+    assert!(!surfaced.quota_refresh_failed);
+}
