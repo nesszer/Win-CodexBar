@@ -519,6 +519,46 @@ Current week (Fable)
 }
 
 #[test]
+fn complete_colon_free_latest_panel_clears_an_earlier_breakdown_notice() {
+    let output = "Settings  Status  Config  Usage  Stats
+Current session
+9% used
+Per-model breakdown unavailable (rate limited until 2:32pm)  r to retry
+Settings  Status  Config  Usage  Stats
+Current session
+10% used
+Current week (Fable)
+42% used
+";
+    assert!(model_breakdown_row(&parse_ok(output)).is_none());
+}
+
+#[test]
+fn complete_panel_after_earlier_insights_clears_the_breakdown_notice() {
+    let output = "Settings: Usage
+Current session
+9% used
+Per-model breakdown unavailable (rate limited until 2:32pm)  r to retry
+What's contributing to your limits usage?
+Bash  40%
+Settings: Usage
+Current session
+10% used
+Current week (Fable)
+42% used
+";
+    assert!(model_breakdown_row(&parse_ok(output)).is_none());
+
+    let insight_only = "Settings: Usage
+Current session
+10% used
+What's contributing to your limits usage?
+Per-model breakdown unavailable (rate limited until 2:32pm)  40%
+";
+    assert!(model_breakdown_row(&parse_ok(insight_only)).is_none());
+}
+
+#[test]
 fn scoped_weekly_parser_handles_non_ascii_labels_and_reset_prefixes() {
     let now = "2026-04-02T18:00:00Z".parse::<DateTime<Utc>>().unwrap();
     let limits = extract_cli_scoped_weekly_limits(

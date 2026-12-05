@@ -636,6 +636,7 @@ impl ClaudeProvider {
     /// Parse Claude CLI /usage output
     fn parse_cli_output(&self, output: &str) -> Result<ProviderFetchResult, ProviderError> {
         let rendered = cli_screen::render(output, true);
+        let breakdown_notice = model_breakdown_notice(&rendered);
         // Insights carry arbitrary tool names and usage shares, never quota or
         // account fields, so nothing below the heading may feed the parsers.
         let (clean, has_insights) = split_usage_insights(rendered);
@@ -753,7 +754,7 @@ impl ClaudeProvider {
             usage = usage.with_email(&email);
         }
 
-        let breakdown_notice = model_breakdown_notice(&clean).and_then(|notice| {
+        let breakdown_notice = breakdown_notice.and_then(|notice| {
             ProviderDisplayDetail::new("claude-model-breakdown", "Status", notice)
         });
         Ok(ProviderFetchResult::new(usage, "cli").with_display_detail(breakdown_notice))
