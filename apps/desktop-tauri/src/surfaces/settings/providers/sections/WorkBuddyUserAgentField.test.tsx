@@ -30,6 +30,7 @@ describe("WorkBuddyUserAgentField", () => {
     renderField("manual");
     expect(input()).toHaveValue("");
     expect(screen.getByText("WorkBuddyUserAgentHelp")).toBeInTheDocument();
+    expect(input()).toHaveAccessibleDescription("WorkBuddyUserAgentHelp");
   });
 
   it("saves the value as typed on blur", () => {

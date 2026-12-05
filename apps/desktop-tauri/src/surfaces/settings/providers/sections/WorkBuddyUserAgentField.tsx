@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import type { LocaleKey } from "../../../../i18n/keys";
 import type { SettingsUpdate } from "../../../../types/bridge";
 
@@ -19,6 +19,7 @@ interface Props {
  */
 export function WorkBuddyUserAgentField({ value, cookieSource, disabled, t, onSettingsChange }: Props) {
   const [draft, setDraft] = useState(value);
+  const helpId = useId();
   useEffect(() => setDraft(value), [value]);
 
   if (cookieSource !== "manual") return null;
@@ -40,6 +41,7 @@ export function WorkBuddyUserAgentField({ value, cookieSource, disabled, t, onSe
           disabled={disabled}
           spellCheck={false}
           aria-label={t("WorkBuddyUserAgentLabel")}
+          aria-describedby={helpId}
           onChange={(e) => setDraft(e.target.value)}
           onBlur={save}
           onKeyDown={(e) => {
@@ -47,7 +49,9 @@ export function WorkBuddyUserAgentField({ value, cookieSource, disabled, t, onSe
           }}
         />
       </label>
-      <div className="provider-detail-helper">{t("WorkBuddyUserAgentHelp")}</div>
+      <div id={helpId} className="provider-detail-helper">
+        {t("WorkBuddyUserAgentHelp")}
+      </div>
     </div>
   );
 }
