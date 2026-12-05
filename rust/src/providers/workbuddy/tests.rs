@@ -1166,3 +1166,126 @@ fn metadata_matches_upstream() {
         Some(ProviderId::WorkBuddy)
     );
 }
+
+// ------------------------------------------------- manual User-Agent
+
+const EDGE_AGENT: &str = "Mozilla/5.0 Edge fixture";
+const INVALID_AGENT: &str = "Paste the WorkBuddy User-Agent as a single request header value.";
+
+/// The fetch context the app builds from a saved WorkBuddy cookie source,
+/// manual User-Agent and pasted Cookie header.
+fn saved(cookie_source: &str, user_agent: &str, cookie: Option<&str>) -> FetchContext {
+    let key = serde_json::to_value(ProviderId::WorkBuddy).expect("provider key");
+    let mut configs = Map::new();
+    configs.insert(
+        key.as_str().expect("provider key string").to_owned(),
+        json!({ "cookie_source": cookie_source, "manual_user_agent": user_agent }),
+    );
+    let settings: crate::settings::Settings =
+        serde_json::from_value(json!({ "provider_configs": configs })).expect("settings");
+    let mut cookies = crate::settings::ManualCookies::default();
+    if let Some(cookie) = cookie {
+        cookies.set(ProviderId::WorkBuddy.cli_name(), cookie);
+    }
+    crate::core::build_fetch_context(
+        ProviderId::WorkBuddy,
+        &settings,
+        &cookies,
+        &Default::default(),
+        None,
+    )
+}
+
+fn fixture_session() -> BrowserSessions {
+    sessions(&[FIXTURE_COOKIE])
+}
+
+fn user_agents_seen(log: &Log) -> Vec<Option<String>> {
+    log.lock()
+        .expect("request log")
+        .iter()
+        .map(|seen| seen.header("user-agent").map(str::to_owned))
+        .collect()
+}
+
+/// Upstream #4940: a manual User-Agent replaces both Chrome attempts on every
+/// billing request; a blank one keeps the installed Chrome's.
+#[tokio::test]
+async fn manual_cookies_send_the_saved_user_agent_to_every_billing_request() {
+    for (configured, expected) in [
+        (EDGE_AGENT, EDGE_AGENT.to_owned()),
+        ("  Mozilla/5.0 Edge fixture  ", EDGE_AGENT.to_owned()),
+        ("   ", windows_agent(154)),
+    ] {
+        let (base_url, log) = serve(|seen| default_route(&seen.path));
+        let result = provider(&base_url, chrome_154, no_browser_sessions)
+            .fetch_usage(&saved("manual", configured, Some(FIXTURE_COOKIE)))
+            .await
+            .expect("fetch");
+        assert_eq!(result.usage.primary.resets_at, at(OCTOBER_RESET));
+        assert_eq!(
+            paths(&log),
+            vec![SUMMARY_FIXTURE_PATH, PAID_FIXTURE_PATH, FREE_FIXTURE_PATH],
+            "{configured:?}"
+        );
+        assert_eq!(
+            user_agents_seen(&log),
+            vec![Some(expected); 3],
+            "{configured:?}"
+        );
+    }
+}
+
+/// Upstream #4940: a manual User-Agent is the only attempt, so a rejection is
+/// an expired session without the Chrome retry.
+#[tokio::test]
+async fn a_rejected_manual_user_agent_is_not_retried_with_chrome() {
+    let (base_url, log) = serve(|_| (401, "{}".to_owned()));
+    let error = provider(&base_url, chrome_154, no_browser_sessions)
+        .fetch_usage(&saved("manual", EDGE_AGENT, Some(FIXTURE_COOKIE)))
+        .await
+        .expect_err("expired");
+    assert_eq!(error.to_string(), SESSION_EXPIRED);
+    assert_eq!(user_agents_seen(&log), vec![Some(EDGE_AGENT.to_owned())]);
+}
+
+/// Upstream #4940: only printable ASCII is a single header value; anything
+/// else fails before the cookies are read or a request is sent.
+#[tokio::test]
+async fn a_manual_user_agent_with_invalid_characters_fails_before_cookie_access() {
+    for configured in [
+        "fixture\nInjected: yes",
+        "fixture\r\nInjected: yes",
+        "fixture\u{7F}",
+        "fixture\tUA",
+        "fixture\u{e9}",
+    ] {
+        for cookie in [Some(FIXTURE_COOKIE), None] {
+            let (base_url, log) = serve(|seen| default_route(&seen.path));
+            let error = provider(&base_url, chrome_154, no_browser_sessions)
+                .fetch_usage(&saved("manual", configured, cookie))
+                .await
+                .expect_err("invalid User-Agent");
+            assert_eq!(error.to_string(), INVALID_AGENT, "{configured:?}");
+            assert!(paths(&log).is_empty(), "{configured:?}");
+        }
+    }
+}
+
+/// Upstream #4940: Automatic cookies keep the Chrome User-Agent, and an
+/// invalid saved value does not block them.
+#[tokio::test]
+async fn automatic_cookies_ignore_the_saved_user_agent() {
+    for configured in [EDGE_AGENT, "fixture\nInjected: yes"] {
+        let (base_url, log) = serve(|seen| default_route(&seen.path));
+        provider(&base_url, chrome_154, fixture_session)
+            .fetch_usage(&saved("auto", configured, None))
+            .await
+            .expect("fetch");
+        assert_eq!(
+            user_agents_seen(&log),
+            vec![Some(windows_agent(154)); 3],
+            "{configured:?}"
+        );
+    }
+}
