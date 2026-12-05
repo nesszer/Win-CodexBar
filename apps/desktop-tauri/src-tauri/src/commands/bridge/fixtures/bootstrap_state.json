@@ -116,6 +116,7 @@
     "codexOpenaiWebBatterySaverEnabled": false,
     "openAiLiveUsageEnabled": false,
     "openAiModelRateLimits": [],
+    "openAiOrganizationId": "",
     "disableKeychainAccess": false,
     "wayfinderGatewayUrl": "",
     "providerMetrics": {},

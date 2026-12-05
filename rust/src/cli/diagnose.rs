@@ -152,17 +152,16 @@ fn select_providers(provider: &str, settings: &Settings) -> anyhow::Result<Vec<P
     Ok(vec![id])
 }
 
-async fn collect_provider_diagnostic(
+/// The diagnostic's fetch settings, read from saved settings the same way as the app.
+fn diagnostic_fetch_context(
     provider_id: ProviderId,
     settings: &Settings,
     api_keys: &ApiKeys,
     manual_cookies: &ManualCookies,
     source_mode: SourceMode,
     web_timeout: u64,
-) -> ProviderDiagnosticExport {
-    let provider = instantiate_provider(provider_id);
-    let source_mode = configured_source_mode(provider_id, settings, source_mode);
-    let ctx = FetchContext {
+) -> FetchContext {
+    FetchContext {
         source_mode,
         web_timeout,
         manual_cookie_header: manual_cookies
@@ -172,6 +171,9 @@ async fn collect_provider_diagnostic(
         workspace_id: settings
             .provider_config(provider_id)
             .and_then(|config| config.workspace_id.clone()),
+        organization_id: Some(settings.organization_id(provider_id))
+            .filter(|id| !id.is_empty())
+            .map(str::to_string),
         seat_credit_entitlement: settings.seat_credit_entitlement(provider_id),
         api_region: settings
             .provider_config(provider_id)
@@ -183,7 +185,27 @@ async fn collect_provider_diagnostic(
         requires_optional_usage_completeness: false,
         optional_details_enabled: settings.optional_details_enabled(provider_id),
         ..FetchContext::default()
-    };
+    }
+}
+
+async fn collect_provider_diagnostic(
+    provider_id: ProviderId,
+    settings: &Settings,
+    api_keys: &ApiKeys,
+    manual_cookies: &ManualCookies,
+    source_mode: SourceMode,
+    web_timeout: u64,
+) -> ProviderDiagnosticExport {
+    let provider = instantiate_provider(provider_id);
+    let source_mode = configured_source_mode(provider_id, settings, source_mode);
+    let ctx = diagnostic_fetch_context(
+        provider_id,
+        settings,
+        api_keys,
+        manual_cookies,
+        source_mode,
+        web_timeout,
+    );
 
     let fetch_result = provider.fetch_usage(&ctx).await;
     let (usage, source, error, fetch_attempts) = match fetch_result {
@@ -429,6 +451,31 @@ mod tests {
             sign_in_url: "https://example.test/login".to_string(),
         };
         assert_eq!(error_category(&error), "auth");
+    }
+
+    #[test]
+    fn diagnostic_context_carries_the_saved_openai_organization() {
+        let mut settings = Settings::default();
+        settings.set_organization_id(ProviderId::OpenAIApi, " org-fixture ");
+        let ctx = diagnostic_fetch_context(
+            ProviderId::OpenAIApi,
+            &settings,
+            &ApiKeys::default(),
+            &ManualCookies::default(),
+            SourceMode::Auto,
+            30,
+        );
+        assert_eq!(ctx.organization_id.as_deref(), Some("org-fixture"));
+
+        let unset = diagnostic_fetch_context(
+            ProviderId::OpenAIApi,
+            &Settings::default(),
+            &ApiKeys::default(),
+            &ManualCookies::default(),
+            SourceMode::Auto,
+            30,
+        );
+        assert_eq!(unset.organization_id, None);
     }
 
     #[test]

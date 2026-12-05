@@ -37,7 +37,11 @@ openAiLiveUsageEnabled?: boolean,
  * OpenAI API: manual per-model organization limits; replaces the stored list, and an
  * empty list clears it.
  */
-openAiModelRateLimits?: Array<ModelRateLimitSnapshot>, disableKeychainAccess?: boolean, 
+openAiModelRateLimits?: Array<ModelRateLimitSnapshot>, 
+/**
+ * OpenAI API: organization for the legacy balance request; `""` clears it.
+ */
+openAiOrganizationId?: string, disableKeychainAccess?: boolean, 
 /**
  * Map of provider CLI name → metric preference label.
  */

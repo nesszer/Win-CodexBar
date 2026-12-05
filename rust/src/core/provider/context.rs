@@ -69,6 +69,9 @@ pub struct FetchContext {
     /// Optional provider workspace/project scope from persisted settings.
     pub workspace_id: Option<String>,
 
+    /// Optional provider organization from persisted settings.
+    pub organization_id: Option<String>,
+
     /// Optional Copilot seat AI-credit allowance supplied by the app settings.
     /// The provider keeps the credit counter unknown when this is absent.
     pub seat_credit_entitlement: Option<f64>,
@@ -120,6 +123,7 @@ impl Default for FetchContext {
             token_account_kind: None,
             token_account_isolated: false,
             workspace_id: None,
+            organization_id: None,
             seat_credit_entitlement: None,
             api_region: None,
             gateway_url: None,

@@ -129,6 +129,7 @@
       "requestsPerMinute": 500
     }
   ],
+  "openAiOrganizationId": "org-fixture",
   "disableKeychainAccess": true,
   "providerMetrics": {
     "codex": "weekly"
