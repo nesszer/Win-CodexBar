@@ -592,8 +592,9 @@ pub(crate) fn tokens_per_minute_status(
 /// Balance text for a balance-carrying provider whose headline window is
 /// informational (no monthly meter), such as `$6.76` for Nous Portal or the
 /// LithosAI prepaid balance. It is the first reported `display_details` row in
-/// the provider's declared order (upstream #4319, #4240). `None` when the headline is a real meter, which keeps its
-/// percentage, or when the provider declares or reports no balance.
+/// the provider's declared order (upstream #4319, #4240). `None` when the
+/// headline is a real meter, which keeps its percentage, or when the provider
+/// declares or reports no balance.
 pub(crate) fn balance_status_label(snapshot: &ProviderUsageSnapshot) -> Option<String> {
     let provider = ProviderId::from_cli_name(&snapshot.provider_id)?;
     let ids = provider.balance_display_detail_ids();
