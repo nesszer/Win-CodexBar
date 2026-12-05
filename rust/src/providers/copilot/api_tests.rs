@@ -29,6 +29,29 @@ fn assert_used(window: &RateWindow, expected: f64) {
 }
 
 #[test]
+fn ended_subscription_reports_subscription_ended() {
+    let err = parse_snapshot_result(
+        r#"{"login":"fixture-user","access_type_sku":"subscription_ended","copilot_plan":"individual",
+            "chat_enabled":false,"cli_enabled":false,"can_signup_for_limited":true}"#,
+    )
+    .unwrap_err();
+
+    assert_eq!(err.to_string(), "Copilot subscription ended");
+}
+
+#[test]
+fn unknown_access_type_without_quotas_keeps_no_quota_row() {
+    let usage =
+        parse_snapshot(r#"{"copilot_plan":"individual","access_type_sku":"future-entitlement"}"#);
+
+    assert!(usage.primary.is_informational);
+    assert_eq!(
+        usage.primary.reset_description.as_deref(),
+        Some("No Copilot quota reported")
+    );
+}
+
+#[test]
 fn paid_plan_parses_premium_and_chat_quotas() {
     let usage = parse_snapshot(
         r#"{

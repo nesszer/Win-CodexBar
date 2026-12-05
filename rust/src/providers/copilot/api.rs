@@ -253,6 +253,8 @@ struct CopilotUsageResponse {
     #[serde(default = "unknown_plan")]
     copilot_plan: String,
     #[serde(default)]
+    access_type_sku: Option<String>,
+    #[serde(default)]
     token_based_billing: bool,
     #[serde(default)]
     quota_reset_date: Option<String>,
@@ -297,6 +299,11 @@ fn snapshot_from_response_with_seat_entitlement(
     response: CopilotUsageResponse,
     seat_credit_entitlement: Option<f64>,
 ) -> Result<UsageSnapshot, ProviderError> {
+    if response.access_type_sku.as_deref() == Some("subscription_ended") {
+        return Err(ProviderError::Other(
+            "Copilot subscription ended".to_string(),
+        ));
+    }
     let reset = response
         .quota_reset_date
         .as_deref()

@@ -4,8 +4,8 @@ use serde_json::{Value, json};
 use crate::core::RateWindow;
 
 use super::info::{
-    KeyBinding, KeyInfoResponse, TeamInfoResponse, UserInfoResponse, bind_key, result_from_team,
-    result_from_user,
+    KeyBinding, KeyInfoResponse, TeamInfoResponse, UserInfoResponse, bind_key, read_user,
+    result_from_team,
 };
 use super::*;
 
@@ -15,11 +15,12 @@ fn binding(info: Value) -> KeyBinding {
 
 fn user_result(key: &KeyBinding, body: Value) -> Result<ProviderFetchResult, ProviderError> {
     let user_id = key.user_id.clone().unwrap();
-    result_from_user(
+    read_user(
         key,
         &user_id,
         serde_json::from_value::<UserInfoResponse>(body).unwrap(),
     )
+    .map(|usage| usage.into_result(key))
 }
 
 fn team_result(key: &KeyBinding, body: Value) -> Result<ProviderFetchResult, ProviderError> {
@@ -1092,4 +1093,260 @@ async fn model_activity_is_requested_only_for_opted_in_user_keys() {
     let result = run_with(&server, sept_21(), true).await.unwrap();
     activity.assert_async().await;
     assert!(result.display_details().is_empty());
+}
+
+// Upstream #4843: a team key without a personal budget shows the member's
+// team budget (own override, else the team default) against team spend.
+const MEMBER_KEY: &str =
+    r#"{"info":{"user_id":"user-1","team_id":"team-1","spend":96.0,"max_budget":null}}"#;
+const TEAM_DEFAULT: &str =
+    r#"{"max_budget": 250.0, "budget_duration": "30d", "budget_reset_at": "2026-11-01T00:00:00Z"}"#;
+const TEAM_DETAIL: &str = "Team Platform: $1,200.00 / $5,000.00";
+
+fn own_rows(max_budget: &str, spend: &str) -> String {
+    format!(
+        r#"[{{"user_id": "user-1", "spend": {spend},
+        "litellm_budget_table": {{"max_budget": {max_budget}, "budget_reset_at": "2026-11-20T00:00:00Z"}}}}]"#
+    )
+}
+
+fn member_user(user_budget: &str, rows: &str) -> String {
+    format!(
+        r#"{{"user_id": "user-1",
+        "user_info": {{"user_id": "user-1", "max_budget": {user_budget}, "spend": 140.0}},
+        "teams": [{{"team_id": "team-1", "team_alias": "Platform", "max_budget": 5000.0,
+            "spend": 1200.0, "budget_reset_at": "2026-11-15T00:00:00Z",
+            "team_memberships": {rows}}}]}}"#
+    )
+}
+
+fn default_member_user() -> String {
+    member_user("null", &own_rows("null", "96.0"))
+}
+
+fn member_team(member_budget: &str, team_id: &str, rows: &str) -> String {
+    format!(
+        r#"{{"team_id": "{team_id}",
+        "team_info": {{"team_id": "{team_id}", "team_alias": "Platform", "max_budget": 5000.0,
+            "spend": 1200.0, "team_member_budget_table": {member_budget}}},
+        "team_memberships": {rows}}}"#
+    )
+}
+
+/// Fetch a key through key, user and team info. `/team/info` answers with
+/// `team_status` and `team` and must be requested exactly `team_hits` times.
+async fn member_fetch(
+    key: &str,
+    user: &str,
+    team_status: usize,
+    team: &str,
+    team_hits: usize,
+) -> ProviderFetchResult {
+    let mut server = mockito::Server::new_async().await;
+    let mocks = [
+        stub(&mut server, "/proxy/key/info", 200, key, 1).await,
+        stub(&mut server, "/proxy/user/info", 200, user, 1).await,
+        stub(
+            &mut server,
+            "/proxy/team/info",
+            team_status,
+            team,
+            team_hits,
+        )
+        .await,
+    ];
+    let result = run(&server, sept_21()).await.unwrap();
+    for mock in mocks {
+        mock.assert_async().await;
+    }
+    result
+}
+
+/// The member budget fills the personal lane; the team stays secondary.
+fn assert_member_budget(
+    result: &ProviderFetchResult,
+    percent: f64,
+    detail: &str,
+    used: f64,
+    limit: f64,
+) {
+    let primary = &result.usage.primary;
+    assert!(
+        (primary.used_percent - percent).abs() < 1e-9,
+        "{}",
+        primary.used_percent
+    );
+    assert_eq!(primary.reset_description.as_deref(), Some(detail));
+    assert_eq!(result.usage.primary_label, None);
+    let team = result.usage.secondary.as_ref().expect("team lane");
+    assert_eq!(team.reset_description.as_deref(), Some(TEAM_DETAIL));
+    let cost = result.cost.as_ref().expect("personal cost");
+    assert_eq!(
+        (cost.used, cost.limit, cost.period.as_str()),
+        (used, Some(limit), "Personal budget")
+    );
+}
+
+/// No member budget: the team budget keeps the primary lane and the cost
+/// stays the user-wide personal spend.
+fn assert_spend_only(result: &ProviderFetchResult) {
+    let primary = &result.usage.primary;
+    assert_eq!(primary.reset_description.as_deref(), Some(TEAM_DETAIL));
+    assert_eq!(result.usage.primary_label.as_deref(), Some("Team budget"));
+    assert!(result.usage.secondary.is_none());
+    let cost = result.cost.as_ref().expect("spend-only cost");
+    assert_eq!(
+        (cost.used, cost.limit, cost.period.as_str()),
+        (140.0, None, "Personal spend")
+    );
+}
+
+fn utc(raw: &str) -> Option<DateTime<Utc>> {
+    Some(
+        DateTime::parse_from_rfc3339(raw)
+            .unwrap()
+            .with_timezone(&Utc),
+    )
+}
+
+#[tokio::test]
+async fn member_team_default_budget_becomes_the_personal_budget() {
+    let team = member_team(TEAM_DEFAULT, "team-1", "[]");
+    let result = member_fetch(MEMBER_KEY, &default_member_user(), 200, &team, 1).await;
+    assert_member_budget(&result, 38.4, "$96.00 / $250.00", 96.0, 250.0);
+    assert_eq!(result.usage.primary.resets_at, utc("2026-11-01T00:00:00Z"));
+}
+
+#[tokio::test]
+async fn member_own_team_budget_wins_without_a_team_request() {
+    let user = member_user("null", &own_rows("40.0", "10.0"));
+    let team = member_team(TEAM_DEFAULT, "team-1", "[]");
+    let result = member_fetch(MEMBER_KEY, &user, 200, &team, 0).await;
+    assert_member_budget(&result, 25.0, "$10.00 / $40.00", 10.0, 40.0);
+    assert_eq!(result.usage.primary.resets_at, utc("2026-11-20T00:00:00Z"));
+}
+
+#[tokio::test]
+async fn member_lookup_leaves_a_configured_personal_budget_untouched() {
+    let user = member_user("300.0", &own_rows("null", "96.0"));
+    let team = member_team(TEAM_DEFAULT, "team-1", "[]");
+    let result = member_fetch(MEMBER_KEY, &user, 200, &team, 0).await;
+    assert_member_budget(
+        &result,
+        140.0 / 300.0 * 100.0,
+        "$140.00 / $300.00",
+        140.0,
+        300.0,
+    );
+}
+
+#[tokio::test]
+async fn member_without_a_positive_budget_keeps_spend_only() {
+    for team in [
+        member_team("null", "team-1", "[]"),
+        member_team(r#"{"max_budget": null}"#, "team-1", "[]"),
+        member_team(r#"{"max_budget": 0}"#, "team-1", "[]"),
+        member_team(TEAM_DEFAULT, "team-other", "[]"),
+        r#"{"team_id":"team-1"}"#.to_string(),
+    ] {
+        let result = member_fetch(MEMBER_KEY, &default_member_user(), 200, &team, 1).await;
+        assert_spend_only(&result);
+    }
+}
+
+#[tokio::test]
+async fn member_zero_override_is_not_replaced_by_the_team_default() {
+    let user = member_user("null", &own_rows("0", "10.0"));
+    let team = member_team(TEAM_DEFAULT, "team-1", "[]");
+    let result = member_fetch(MEMBER_KEY, &user, 200, &team, 0).await;
+    assert_spend_only(&result);
+}
+
+#[tokio::test]
+async fn member_team_info_failures_keep_the_budgets_already_read() {
+    for status in [401, 403, 404, 429, 500, 503] {
+        let result = member_fetch(
+            MEMBER_KEY,
+            &default_member_user(),
+            status,
+            r#"{"detail":"nope"}"#,
+            1,
+        )
+        .await;
+        assert_spend_only(&result);
+    }
+}
+
+#[tokio::test]
+async fn member_lookup_needs_a_key_team() {
+    let key = r#"{"info":{"user_id":"user-1","spend":96.0}}"#;
+    let team = member_team(TEAM_DEFAULT, "team-1", "[]");
+    let result = member_fetch(key, &default_member_user(), 200, &team, 0).await;
+    assert_no_budget(&result.usage.primary);
+    assert_eq!(result.cost.as_ref().map(|cost| cost.used), Some(140.0));
+}
+
+#[tokio::test]
+async fn member_budget_never_uses_user_wide_spend() {
+    let team = member_team(TEAM_DEFAULT, "team-1", "[]");
+    let result = member_fetch(MEMBER_KEY, &member_user("null", "[]"), 200, &team, 1).await;
+    assert_spend_only(&result);
+}
+
+#[tokio::test]
+async fn member_spend_is_read_from_team_info_memberships() {
+    let rows = r#"[{"user_id": "someone-else", "spend": 999.0, "team_id": "team-1"},
+        {"user_id": "user-1", "spend": 10.0, "team_id": "team-1"}]"#;
+    let team = member_team(TEAM_DEFAULT, "team-1", rows);
+    let result = member_fetch(MEMBER_KEY, &member_user("null", "[]"), 200, &team, 1).await;
+    assert_member_budget(&result, 4.0, "$10.00 / $250.00", 10.0, 250.0);
+}
+
+#[tokio::test]
+async fn member_rows_for_other_users_or_teams_are_ignored() {
+    let rows = r#"[{"user_id": "user-1", "spend": 10.0, "team_id": "team-other"},
+        {"user_id": "someone-else", "spend": 20.0, "team_id": "team-1"}]"#;
+    let team = member_team(TEAM_DEFAULT, "team-1", rows);
+    let result = member_fetch(MEMBER_KEY, &member_user("null", "[]"), 200, &team, 1).await;
+    assert_spend_only(&result);
+
+    let user_rows = r#"[{"user_id": "user-1", "team_id": "team-other", "spend": 90.0,
+        "litellm_budget_table": {"max_budget": 100.0}}]"#;
+    let fallback = r#"[{"user_id":"user-1","team_id":"team-1","spend":10.0}]"#;
+    let team = member_team(TEAM_DEFAULT, "team-1", fallback);
+    let result = member_fetch(MEMBER_KEY, &member_user("null", user_rows), 200, &team, 1).await;
+    assert_member_budget(&result, 4.0, "$10.00 / $250.00", 10.0, 250.0);
+}
+
+#[tokio::test]
+async fn member_team_info_override_precedes_the_default_but_not_the_user_override() {
+    let rows = r#"[{"user_id":"user-1","team_id":"team-1","spend":10.0,
+        "litellm_budget_table":{"max_budget":40.0,"budget_reset_at":"2026-11-09T00:00:00Z"}}]"#;
+    let team = member_team(TEAM_DEFAULT, "team-1", rows);
+    let fallback = member_fetch(MEMBER_KEY, &member_user("null", "[]"), 200, &team, 1).await;
+    assert_member_budget(&fallback, 25.0, "$10.00 / $40.00", 10.0, 40.0);
+    assert_eq!(
+        fallback.usage.primary.resets_at,
+        utc("2026-11-09T00:00:00Z")
+    );
+
+    let user = member_user("null", &own_rows("20.0", "null"));
+    let own = member_fetch(MEMBER_KEY, &user, 200, &team, 1).await;
+    assert_member_budget(&own, 50.0, "$10.00 / $20.00", 10.0, 20.0);
+}
+
+#[tokio::test]
+async fn malformed_memberships_never_fail_the_budget_fetch() {
+    let team = member_team(TEAM_DEFAULT, "team-1", "[]");
+    for rows in [r#"[1]"#, r#"[{"user_id": 7}]"#] {
+        let result = member_fetch(MEMBER_KEY, &member_user("null", rows), 200, &team, 0).await;
+        assert_spend_only(&result);
+    }
+    let team = member_team(
+        TEAM_DEFAULT,
+        "team-1",
+        r#"[{"user_id": "user-1", "spend": "10.0"}]"#,
+    );
+    let result = member_fetch(MEMBER_KEY, &member_user("null", "[]"), 200, &team, 1).await;
+    assert_spend_only(&result);
 }
