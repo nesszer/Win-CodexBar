@@ -274,6 +274,29 @@ describe("MenuBarMetricSection", () => {
     });
   });
 
+  it("localizes a generic named allowance title", () => {
+    const perplexity: ProviderDetail = {
+      ...provider(false),
+      id: "perplexity",
+      displayName: "Perplexity",
+      hasSnapshot: false,
+      namedExtraMetrics: [{ id: "org-credits", label: "Organization" }],
+    };
+    render(
+      <MenuBarMetricSection
+        provider={perplexity}
+        providerMetrics={{}}
+        disabled={false}
+        t={(key) => key}
+        onChange={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole("option", { name: "DevinOrganizationLabel" })).toHaveValue(
+      "extra:org-credits",
+    );
+  });
+
   it("selects a saved named allowance and keeps a retired one readable", () => {
     const cursor: ProviderDetail = {
       ...provider(false),
