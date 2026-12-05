@@ -718,7 +718,8 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
     spec(P::LithosAI, "lithosai", "LithosAI", "#6B7280")
         .labels("Balance", "Spend")
         .cookie("console.lithosai.cloud")
-        .dashboard("https://console.lithosai.cloud"),
+        .dashboard("https://console.lithosai.cloud")
+        .balance_details(&["balance"]),
     spec(P::Linkup, "linkup", "Linkup", "#202020")
         .labels("Balance", "Balance")
         .dashboard("https://app.linkup.so/organization/billing"),

@@ -1413,7 +1413,7 @@ fn tokens_per_minute_metric_labels_status_with_the_latest_rate() {
     );
 }
 
-fn nous_balance_detail(id: &str, value: &str) -> crate::commands::ProviderDisplayDetailSnapshot {
+fn balance_detail(id: &str, value: &str) -> crate::commands::ProviderDisplayDetailSnapshot {
     crate::commands::ProviderDisplayDetailSnapshot {
         id: id.to_string(),
         section_title: None,
@@ -1435,10 +1435,10 @@ fn balance_only_nous_status_row_reads_its_balance() {
     let mut nous = fake_snapshot("nous", "Nous Portal", 0.0);
     nous.primary.is_informational = true;
     nous.primary.reset_description = Some("Nous Portal credits".to_string());
-    nous.display_details = vec![nous_balance_detail("top-up-credits", "$6.76")];
+    nous.display_details = vec![balance_detail("top-up-credits", "$6.76")];
     // A monthly meter keeps its percentage even when a balance row exists.
     let mut metered = fake_snapshot("nous", "Nous Portal", 25.0);
-    metered.display_details = vec![nous_balance_detail("total-usable", "$74.25")];
+    metered.display_details = vec![balance_detail("total-usable", "$74.25")];
 
     let balance_only = vec![nous];
     let plan = TrayPresentationPlan::resolve(&settings, &balance_only, None);
@@ -1453,6 +1453,28 @@ fn balance_only_nous_status_row_reads_its_balance() {
         plan.status_labels(Language::English),
         vec![("nous".to_string(), "Nous Portal 25% used".to_string())]
     );
+}
+
+#[test]
+fn lithosai_status_row_reads_its_prepaid_balance() {
+    // Upstream #4240: the tray shows the bare balance, not the
+    // "Balance: $2.57" headline, for zero, debt and sub-cent amounts too.
+    let settings = Settings {
+        tray_icon_mode: TrayIconMode::PerProvider,
+        ..Settings::default()
+    };
+    for amount in ["$2.57", "$0.00", "-$1.25", "Less than $0.01"] {
+        let mut lithos = fake_snapshot("lithosai", "LithosAI", 0.0);
+        lithos.primary.is_informational = true;
+        lithos.primary.reset_description = Some(format!("Balance: {amount}"));
+        lithos.display_details = vec![balance_detail("balance", amount)];
+        let snapshots = vec![lithos];
+        let plan = TrayPresentationPlan::resolve(&settings, &snapshots, None);
+        assert_eq!(
+            plan.status_labels(Language::English),
+            vec![("lithosai".to_string(), format!("LithosAI {amount}"))]
+        );
+    }
 }
 
 #[test]
