@@ -92,7 +92,10 @@ pub struct BrowserCookieScan<S: BrowserCookieStore = SystemCookieStore> {
     order: ScanOrder,
     outer_index: usize,
     inner_index: usize,
-    yielded: Vec<(BrowserType, String)>,
+    /// (browser, domain, header) of every candidate yielded so far.
+    yielded: Vec<(BrowserType, String, String)>,
+    /// A header repeated under another domain is a new session.
+    per_domain_sessions: bool,
     /// Browsers App-Bound Encryption blocked, in scan order without repeats.
     app_bound_encryption_blocked: Vec<BrowserType>,
 }
@@ -117,6 +120,7 @@ impl<S: BrowserCookieStore> BrowserCookieScan<S> {
             outer_index: 0,
             inner_index: 0,
             yielded: Vec::new(),
+            per_domain_sessions: false,
             app_bound_encryption_blocked: Vec::new(),
         }
     }
@@ -125,6 +129,13 @@ impl<S: BrowserCookieStore> BrowserCookieScan<S> {
     /// callers that validate each session and must prefer earlier browsers.
     pub fn browser_major(mut self) -> Self {
         self.order = ScanOrder::BrowserMajor;
+        self
+    }
+
+    /// Yield a header again under another domain, for callers that send each
+    /// domain's cookies to a different host. By default it is skipped.
+    pub fn per_domain_sessions(mut self) -> Self {
+        self.per_domain_sessions = true;
         self
     }
 
@@ -219,8 +230,10 @@ impl<S: BrowserCookieStore> Iterator for BrowserCookieScan<S> {
                     };
                     let header = candidate.header();
                     if header.trim().is_empty()
-                        || self.yielded.iter().any(|(seen, seen_header)| {
-                            *seen == candidate.browser && *seen_header == header
+                        || self.yielded.iter().any(|(seen, seen_domain, seen_header)| {
+                            *seen == candidate.browser
+                                && *seen_header == header
+                                && (!self.per_domain_sessions || *seen_domain == candidate.domain)
                         })
                     {
                         continue;
@@ -231,7 +244,8 @@ impl<S: BrowserCookieStore> Iterator for BrowserCookieScan<S> {
                         count = candidate.cookies.len(),
                         "Found browser cookie candidate"
                     );
-                    self.yielded.push((candidate.browser, header));
+                    self.yielded
+                        .push((candidate.browser, candidate.domain.clone(), header));
                     return Some(candidate);
                 }
                 Ok(_) => {}
@@ -391,6 +405,22 @@ mod tests {
     fn headers<S: BrowserCookieStore>(scan: BrowserCookieScan<S>) -> Vec<(BrowserType, String)> {
         scan.map(|candidate| (candidate.browser, candidate.header()))
             .collect()
+    }
+
+    #[test]
+    fn per_domain_sessions_keeps_a_header_repeated_under_another_domain() {
+        let store = FakeCookieStore::default()
+            .cookies(BrowserType::Chrome, "a.test", &[("s", "shared")])
+            .cookies(BrowserType::Chrome, "b.test", &[("s", "shared")]);
+        let domains = |scan: BrowserCookieScan<&FakeCookieStore>| {
+            scan.map(|candidate| candidate.domain).collect::<Vec<_>>()
+        };
+
+        let default_scan = BrowserCookieScan::with_store(&store, &["a.test", "b.test"]);
+        assert_eq!(domains(default_scan), ["a.test"]);
+        let per_domain =
+            BrowserCookieScan::with_store(&store, &["a.test", "b.test"]).per_domain_sessions();
+        assert_eq!(domains(per_domain), ["a.test", "b.test"]);
     }
 
     #[test]

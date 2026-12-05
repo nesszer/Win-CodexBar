@@ -1609,10 +1609,92 @@ describe("MenuCard", () => {
       expect(container.querySelector(".card-extra")).not.toBeNull();
     });
 
+    // Upstream #4332 `usesFullCard`: a placeholder primary is not a metric, so a
+    // compact Overview card with only the placeholder draws the full card.
+    it("draws the full card on the compact Overview when only a placeholder row remains", async () => {
+      const placeholderOnly = claude();
+      placeholderOnly.primary = {
+        ...placeholderOnly.primary,
+        isInformational: true,
+        isPlaceholder: true,
+        resetDescription: "No active 5h session",
+      };
+      const { container, unmount } = renderCard(placeholderOnly, { compactOverview: true });
+      expect(await screen.findByText("2 available")).toBeInTheDocument();
+      expect(screen.getByText("Plan renews: Dec 1, 2026")).toBeInTheDocument();
+      expect(container.querySelector(".card-extra")).not.toBeNull();
+      unmount();
+
+      const quota = renderCard(claude(), { compactOverview: true });
+      await waitFor(() => expect(quota.container.querySelector(".menu-metric__title")).not.toBeNull());
+      expect(quota.container.querySelector(".card-extra")).toBeNull();
+      expect(screen.queryByText("2 available")).not.toBeInTheDocument();
+    });
+
+    it("keeps the compact Overview when a placeholder sits beside a measured row", async () => {
+      const mixed = claude();
+      mixed.primary = { ...mixed.primary, isInformational: true, isPlaceholder: true };
+      mixed.secondary = rateWindow(41, { windowMinutes: 7 * 24 * 60 });
+      mixed.secondaryLabel = "Weekly";
+      const { container } = renderCard(mixed, { compactOverview: true });
+      await waitFor(() => expect(container.querySelectorAll(".menu-metric")).toHaveLength(2));
+      expect(container.querySelector(".card-extra")).toBeNull();
+      expect(screen.queryByText("2 available")).not.toBeInTheDocument();
+      expect(screen.queryByText(/Plan renews:/)).not.toBeInTheDocument();
+    });
+
     it("keeps the plan date off the compact Overview when quota bars are present", async () => {
       const { container } = renderCard(claude(), { compactOverview: true });
       await waitFor(() => expect(container.querySelector(".menu-metric__title")).not.toBeNull());
       expect(screen.queryByText(/Plan renews:/)).not.toBeInTheDocument();
+    });
+  });
+
+  describe("compact Overview full card (upstream #4332)", () => {
+    function spend(used: number): NonNullable<ProviderUsageSnapshot["cost"]> {
+      return {
+        balance: null,
+        balanceUpdatedAt: null,
+        accountId: null,
+        formattedBalance: null,
+        daily: [],
+        alwaysVisible: false,
+        used,
+        limit: null,
+        remaining: null,
+        currencyCode: "USD",
+        period: "Monthly",
+        resetsAt: null,
+        formattedUsed: `${used.toFixed(2)}`,
+        formattedLimit: null,
+      };
+    }
+
+    it("applies to any provider whose only row is a placeholder", async () => {
+      const snapshot = provider(null, 0);
+      snapshot.providerId = "zai";
+      snapshot.displayName = "z.ai";
+      snapshot.primary = { ...snapshot.primary, isInformational: true, isPlaceholder: true };
+      snapshot.displayDetails = [
+        { id: "zai-tier", sectionTitle: null, title: "Plan tier", value: "Pro", secondaryValue: null, progress: null },
+      ];
+      snapshot.cost = spend(3.5);
+      const { container } = renderCard(snapshot, { compactOverview: true });
+      expect(await screen.findByText("Plan tier")).toBeInTheDocument();
+      expect(container.querySelector(".card-extra")).not.toBeNull();
+    });
+
+    it("keeps an informational spend row compact, without repeating the spend", async () => {
+      // Groq console: an informational "Spend" row plus a cost of the same spend.
+      const snapshot = provider(null, 0, { resetDescription: "Spend $5.00" });
+      snapshot.providerId = "groq";
+      snapshot.displayName = "Groq";
+      snapshot.primary = { ...snapshot.primary, isInformational: true };
+      snapshot.cost = spend(5);
+      const { container } = renderCard(snapshot, { compactOverview: true });
+      await waitFor(() => expect(container.querySelector(".menu-metric")).not.toBeNull());
+      expect(container.querySelector(".card-extra")).toBeNull();
+      expect(screen.getAllByText(/5\.00/)).toHaveLength(1);
     });
   });
 
@@ -1677,18 +1759,17 @@ describe("MenuCard", () => {
       expect(screen.queryByText("Extra usage")).not.toBeInTheDocument();
     });
 
-    // Upstream compact Overview rows draw the provider details when a card has no
-    // metrics (MenuCardView+ModelHelpers.swift:378-380) and never the cost block.
-    it("once on the compact Overview, in the Billing rows", async () => {
+    // Upstream #4332: a compact Overview row without metrics draws the full card
+    // (`usesFullCard`), so the Billing row and the Credits block both stay.
+    it("twice on the compact Overview, as on the full card", async () => {
       const { container } = renderCard(lithos(42.37, "$42.37"), { compactOverview: true });
 
       expect(await screen.findByText("Payment card")).toBeInTheDocument();
       const shown = screen.getAllByText(/42\.37/);
-      expect(shown).toHaveLength(1);
-      expect(shown[0]).toHaveTextContent(/^\$42\.37$/);
+      expect(shown).toHaveLength(2);
       expect(shown[0]).toHaveClass("card-kv__value");
+      expect(shown[1]).toHaveClass("card-extra__inline-value");
       expect(container.querySelector(".menu-metric")).toBeNull();
-      expect(container.querySelector(".card-extra")).toBeNull();
       expect(container.querySelector(".menu-card--header-only")).toBeNull();
     });
 

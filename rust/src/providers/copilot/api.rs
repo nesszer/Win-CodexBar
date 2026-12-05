@@ -509,6 +509,7 @@ impl UsableQuota {
             description_is_detail: false,
             reset_regenerates: false,
             hidden_on_card: false,
+            is_placeholder: false,
             usage_known: true,
             quota_limit: None,
             quota_unit: None,
