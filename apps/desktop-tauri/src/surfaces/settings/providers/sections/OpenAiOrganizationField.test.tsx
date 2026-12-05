@@ -13,6 +13,11 @@ function renderField(value = "") {
 }
 
 describe("OpenAiOrganizationField", () => {
+  it("describes the input with its help text", () => {
+    const { input } = renderField();
+    expect(input).toHaveAccessibleDescription("OpenAiOrganizationIdHelp");
+  });
+
   it("saves the trimmed organization on blur", () => {
     const { input, onSettingsChange } = renderField();
     fireEvent.change(input, { target: { value: " org-fixture " } });

@@ -391,7 +391,7 @@
       "steps": [
         { "expectText": ["OpenAI API", "Organization ID", "Sent as OpenAI-Organization on the legacy credit balance request only."] },
         { "type": { "selector": "input", "label": "Organization ID", "text": " org-proof " } },
-        { "click": { "selector": ".provider-detail-helper", "label": "Optional. Sent as OpenAI-Organization on the legacy credit balance request only. Leave blank to use the key's default organization." } },
+        { "click": { "selector": ".provider-detail-helper", "label": "Optional. Sent as OpenAI-Organization on the legacy credit balance request only. Leave blank to use OPENAI_ORGANIZATION_ID or OPENAI_ORG_ID if set, otherwise the key's default organization." } },
         { "expectCall": { "cmd": "update_settings", "args": { "patch": { "openAiOrganizationId": "org-proof" } } } },
         { "screenshot": "settings-openaiapi-organization-id" }
       ]
