@@ -68,6 +68,7 @@ export const PROOF_SCENARIO_NAMES = [
   "copilot-daily-target",
   "perplexity-org-credits",
   "workbuddy-manual-cookies",
+  "workbuddy-reward-credits",
   "pi-icon",
 ] as const;
 
@@ -1348,6 +1349,61 @@ function workBuddyManualCookiesScenario(now: Date): ProofScenario {
   };
 }
 
+/**
+ * WorkBuddy with platform reward credits (upstream #4799): the Credits meter
+ * keeps the whole allowance, the reward share has its own Rewards bar with the
+ * balance as its detail line, and the earliest reward grant still holding
+ * credits is a Reward expiry row. Amounts are invented for this proof.
+ */
+function workBuddyRewardCreditsScenario(now: Date): ProofScenario {
+  const scenario = workBuddyManualCookiesScenario(now);
+  return {
+    ...scenario,
+    name: "workbuddy-reward-credits",
+    providers: [
+      providerSnapshot(
+        {
+          providerId: "workbuddy",
+          displayName: "WorkBuddy",
+          primary: {
+            ...rateWindow(now, ((5000 - 3250.5) / 5000) * 100, null, 27 * DAY_MINUTES),
+            resetDescription: "3,250.5 / 5,000 credits left",
+            descriptionIsDetail: true,
+          },
+          primaryLabel: "Credits",
+          updatedAt: isoBefore(now, 1),
+        },
+        {
+          extraRateWindows: [
+            {
+              fallbackLane: true,
+              id: "rewards",
+              title: "Rewards",
+              window: {
+                ...rateWindow(now, ((1500 - 400) / 1500) * 100, null, null),
+                resetDescription: "400 / 1,500 credits left",
+                descriptionIsDetail: true,
+              },
+            },
+          ],
+          planName: "标准版",
+          sourceLabel: "web",
+          displayDetails: [
+            {
+              id: "reward-expiry",
+              sectionTitle: "Credits",
+              title: "Reward expiry",
+              value: "Nov 11",
+              secondaryValue: null,
+              progress: null,
+            },
+          ],
+        },
+      ),
+    ],
+  };
+}
+
 /** Pi in the Providers list, showing its block logo instead of a letter. */
 function piIconScenario(now: Date): ProofScenario {
   const order = [...catalogOrder(), "pi"];
@@ -1493,6 +1549,7 @@ const BUILDERS: Record<ProofScenarioName, (now: Date) => ProofScenario> = {
   "copilot-daily-target": copilotDailyTargetScenario,
   "perplexity-org-credits": perplexityOrgCreditsScenario,
   "workbuddy-manual-cookies": workBuddyManualCookiesScenario,
+  "workbuddy-reward-credits": workBuddyRewardCreditsScenario,
   "pi-icon": piIconScenario,
 };
 
