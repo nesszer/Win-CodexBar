@@ -64,6 +64,7 @@ export const PROOF_SCENARIO_NAMES = [
   "vercel",
   "vercel-team-id-invalid",
   "kimi-bonus-credits",
+  "notion-personal-allowances",
   "agent-sessions-hosts",
   "copilot-daily-target",
   "perplexity-org-credits",
@@ -1360,6 +1361,53 @@ function kimiBonusCreditsScenario(now: Date): ProofScenario {
   };
 }
 
+/**
+ * Notion personal allowances (upstream #5102), shaped like its sanitized real
+ * capture: Standard 134.669 of 1,500 credits, Select 0 of 500, and the separate
+ * workspace Notion Credits balance of 300.
+ */
+function notionPersonalAllowancesScenario(now: Date): ProofScenario {
+  const detail = (id: string, sectionTitle: string, title: string, value: string, secondaryValue: string | null) => ({
+    id,
+    sectionTitle,
+    title,
+    value,
+    secondaryValue,
+    progress: null,
+  });
+  const notion = providerSnapshot(
+    {
+      providerId: "notion",
+      displayName: "Notion AI",
+      primary: rateWindow(now, (134.66869 / 1500) * 100, 31 * DAY_MINUTES, 15 * DAY_MINUTES),
+      primaryLabel: "Standard",
+      updatedAt: isoBefore(now, 2),
+    },
+    {
+      secondary: rateWindow(now, 0, 31 * DAY_MINUTES, 15 * DAY_MINUTES),
+      secondaryLabel: "Select",
+      planName: "Business",
+      accountEmail: "notion.user@example.com",
+      accountOrganization: "Example Workspace",
+      sourceLabel: "web",
+      displayDetails: [
+        detail("notion-standard-remaining", "Personal credits", "Standard remaining", "1,365.331 credits", "134.669 / 1,500 used"),
+        detail("notion-select-remaining", "Personal credits", "Select remaining", "500 credits", "0 / 500 used"),
+        detail("notion-credits", "Notion Credits", "Remaining credits", "300", null),
+      ],
+    },
+  );
+  return {
+    name: "notion-personal-allowances",
+    settings: baseSettings({ enabledProviders: ["notion"] }),
+    catalog: PROOF_PROVIDER_CATALOG,
+    providers: [notion],
+    codexAccounts: emptyCodexAccounts(),
+    claudeAccounts: [],
+    localSpend: [],
+  };
+}
+
 /** Perplexity with its organization pool, the only named menu bar metric it declares. */
 function perplexityOrgCreditsScenario(now: Date): ProofScenario {
   return {
@@ -1469,6 +1517,7 @@ const BUILDERS: Record<ProofScenarioName, (now: Date) => ProofScenario> = {
   vercel: vercelScenario,
   "vercel-team-id-invalid": vercelTeamIdInvalidScenario,
   "kimi-bonus-credits": kimiBonusCreditsScenario,
+  "notion-personal-allowances": notionPersonalAllowancesScenario,
   "agent-sessions-hosts": agentSessionsHostsScenario,
   "copilot-daily-target": copilotDailyTargetScenario,
   "perplexity-org-credits": perplexityOrgCreditsScenario,
