@@ -161,15 +161,20 @@ fn diagnostic_fetch_context(
     source_mode: SourceMode,
     web_timeout: u64,
 ) -> FetchContext {
-    let manual_cookie_header = manual_cookies
-        .get(provider_id.cli_name())
+    // As in the app, the saved cookie is used under every cookie source except
+    // off, which fails closed like an empty Manual source.
+    let cookie_source = settings.cookie_source(provider_id);
+    let cookies_off = cookie_source == "off";
+    let manual_cookie_header = (!cookies_off)
+        .then(|| manual_cookies.get(provider_id.cli_name()))
+        .flatten()
         .map(ToOwned::to_owned);
-    let manual_source = settings.cookie_source(provider_id) == "manual";
+    let manual_source = cookie_source == "manual";
     let saved_manual_cookie = manual_source
         && manual_cookie_header
             .as_deref()
             .is_some_and(|cookie| !cookie.trim().is_empty());
-    let manual_cookie_missing = manual_source
+    let manual_cookie_missing = (manual_source || cookies_off)
         && !saved_manual_cookie
         && manual_cookie_fails_closed(
             instantiate_provider(provider_id).as_ref(),
@@ -519,6 +524,68 @@ mod tests {
         )
     }
 
+    /// Cookies off: diagnose keeps the requested source, sends no saved cookie
+    /// or User-Agent, and fails closed like an empty Manual source, so WorkBuddy
+    /// never scans browsers.
+    fn assert_workbuddy_cookies_off_reads_no_browser(saved: Option<&str>, requested: SourceMode) {
+        let ctx = manual_cookie_context(ProviderId::WorkBuddy, "off", saved, requested);
+        assert_eq!(ctx.source_mode, requested);
+        assert_eq!(ctx.manual_cookie_header, None);
+        assert_eq!(ctx.manual_user_agent, None);
+        assert!(ctx.manual_cookie_missing);
+    }
+
+    #[test]
+    fn diagnose_workbuddy_cookies_off_auto_with_a_saved_cookie_reads_no_browser() {
+        assert_workbuddy_cookies_off_reads_no_browser(
+            Some("synthetic-workbuddy-cookie"),
+            SourceMode::Auto,
+        );
+    }
+
+    #[test]
+    fn diagnose_workbuddy_cookies_off_auto_without_a_saved_cookie_reads_no_browser() {
+        assert_workbuddy_cookies_off_reads_no_browser(None, SourceMode::Auto);
+    }
+
+    #[test]
+    fn diagnose_workbuddy_cookies_off_web_with_a_saved_cookie_reads_no_browser() {
+        assert_workbuddy_cookies_off_reads_no_browser(
+            Some("synthetic-workbuddy-cookie"),
+            SourceMode::Web,
+        );
+    }
+
+    #[test]
+    fn diagnose_workbuddy_cookies_off_web_without_a_saved_cookie_reads_no_browser() {
+        assert_workbuddy_cookies_off_reads_no_browser(None, SourceMode::Web);
+    }
+
+    #[test]
+    fn diagnose_cookies_off_keeps_kimi_and_codex_key_lanes() {
+        for provider in [ProviderId::Kimi, ProviderId::Codex] {
+            let mut settings = Settings::default();
+            settings.set_cookie_source(provider, "off");
+            let mut keys = ApiKeys::default();
+            keys.set(provider.cli_name(), "synthetic-key", None);
+            let ctx = diagnostic_fetch_context(
+                provider,
+                &settings,
+                &keys,
+                &ManualCookies::default(),
+                SourceMode::Auto,
+                30,
+            );
+            assert_eq!(ctx.source_mode, SourceMode::Auto, "{provider:?}");
+            assert_eq!(
+                ctx.api_key.as_deref(),
+                Some("synthetic-key"),
+                "{provider:?}"
+            );
+            assert!(!ctx.manual_cookie_missing, "{provider:?}");
+        }
+    }
+
     #[test]
     fn diagnostic_context_sends_the_user_agent_only_with_the_saved_manual_cookie() {
         let manual = manual_cookie_context(
@@ -543,13 +610,13 @@ mod tests {
     }
 
     #[test]
-    fn diagnostic_context_passes_the_saved_cookie_under_every_source() {
+    fn diagnostic_context_passes_the_saved_cookie_unless_cookies_are_off() {
         for (cookie_source, expected) in [
             ("manual", Some("synthetic-workbuddy-cookie")),
             ("auto", Some("synthetic-workbuddy-cookie")),
             ("browser", Some("synthetic-workbuddy-cookie")),
             ("web", Some("synthetic-workbuddy-cookie")),
-            ("off", Some("synthetic-workbuddy-cookie")),
+            ("off", None),
         ] {
             let ctx = manual_cookie_context(
                 ProviderId::WorkBuddy,

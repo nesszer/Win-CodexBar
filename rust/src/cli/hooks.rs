@@ -745,6 +745,60 @@ mod tests {
         assert!(missing.manual_cookie_missing);
     }
 
+    #[test]
+    fn hooks_workbuddy_cookies_off_reads_no_browser() {
+        let mut settings = Settings::default();
+        settings.set_cookie_source(ProviderId::WorkBuddy, "off");
+        settings.set_manual_user_agent(ProviderId::WorkBuddy, "Mozilla/5.0 Edge fixture");
+        for saved in [Some("synthetic-workbuddy-cookie"), None] {
+            for requested in [SourceMode::Auto, SourceMode::Web] {
+                let ctx = hooks_fetch_context(
+                    ProviderId::WorkBuddy,
+                    &settings,
+                    None,
+                    requested,
+                    30,
+                    false,
+                    || {
+                        let mut cookies = ManualCookies::default();
+                        if let Some(cookie) = saved {
+                            cookies.set("workbuddy", cookie);
+                        }
+                        cookies
+                    },
+                );
+                assert_eq!(ctx.source_mode, requested, "{saved:?}");
+                assert_eq!(ctx.manual_cookie_header, None, "{saved:?} {requested:?}");
+                assert_eq!(ctx.manual_user_agent, None, "{saved:?} {requested:?}");
+                assert!(ctx.manual_cookie_missing, "{saved:?} {requested:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn hooks_cookies_off_keeps_kimi_and_codex_key_lanes() {
+        for provider in [ProviderId::Kimi, ProviderId::Codex] {
+            let mut settings = Settings::default();
+            settings.set_cookie_source(provider, "off");
+            let ctx = hooks_fetch_context(
+                provider,
+                &settings,
+                Some("synthetic-key".to_string()),
+                SourceMode::Auto,
+                30,
+                false,
+                ManualCookies::default,
+            );
+            assert_eq!(ctx.source_mode, SourceMode::Auto, "{provider:?}");
+            assert_eq!(
+                ctx.api_key.as_deref(),
+                Some("synthetic-key"),
+                "{provider:?}"
+            );
+            assert!(!ctx.manual_cookie_missing, "{provider:?}");
+        }
+    }
+
     /// `hooks <sub> --help` exactly as printed, so arg refactors keep the CLI text.
     const EXPECTED_HOOKS_HELP: &str = r#"@@list
 Print configured hook rules
