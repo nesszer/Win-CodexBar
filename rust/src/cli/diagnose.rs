@@ -174,6 +174,9 @@ fn diagnostic_fetch_context(
         organization_id: Some(settings.organization_id(provider_id))
             .filter(|id| !id.is_empty())
             .map(str::to_string),
+        manual_user_agent: Some(settings.manual_user_agent(provider_id))
+            .filter(|agent| settings.cookie_source(provider_id) == "manual" && !agent.is_empty())
+            .map(str::to_string),
         seat_credit_entitlement: settings.seat_credit_entitlement(provider_id),
         api_region: settings
             .provider_config(provider_id)
@@ -476,6 +479,30 @@ mod tests {
             30,
         );
         assert_eq!(unset.organization_id, None);
+    }
+
+    #[test]
+    fn diagnostic_context_carries_the_workbuddy_user_agent_only_for_manual_cookies() {
+        let context = |cookie_source: &str| {
+            let mut settings = Settings::default();
+            settings.set_manual_user_agent(ProviderId::WorkBuddy, " Mozilla/5.0 Edge fixture ");
+            settings
+                .provider_config_mut(ProviderId::WorkBuddy)
+                .cookie_source = Some(cookie_source.to_string());
+            diagnostic_fetch_context(
+                ProviderId::WorkBuddy,
+                &settings,
+                &ApiKeys::default(),
+                &ManualCookies::default(),
+                SourceMode::Web,
+                30,
+            )
+        };
+        assert_eq!(
+            context("manual").manual_user_agent.as_deref(),
+            Some(" Mozilla/5.0 Edge fixture ")
+        );
+        assert_eq!(context("auto").manual_user_agent, None);
     }
 
     #[test]

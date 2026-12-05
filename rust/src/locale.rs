@@ -1649,6 +1649,8 @@ locale_keys! {
     OpenAiOrganizationIdLabel,
     OpenAiOrganizationIdPlaceholder,
     OpenAiOrganizationIdHelp,
+    WorkBuddyUserAgentLabel,
+    WorkBuddyUserAgentHelp,
     LiteLlmApiTitle,
     LiteLlmBaseUrlLabel,
     LiteLlmBaseUrlPlaceholder,

@@ -128,6 +128,7 @@ export function makeSettings(overrides: Partial<SettingsSnapshot> = {}): Setting
     openAiLiveUsageEnabled: true,
     openAiModelRateLimits: [],
   openAiOrganizationId: "",
+    workBuddyUserAgent: "",
     wayfinderGatewayUrl: "http://127.0.0.1:8088",
     promoteTrayIcon: false,
     copilotSeatCreditEntitlement: null,

@@ -1272,6 +1272,26 @@ async fn a_manual_user_agent_with_invalid_characters_fails_before_cookie_access(
     }
 }
 
+/// Upstream #4940: the field stays in WorkBuddy's config as typed, and
+/// clearing it removes the value.
+#[test]
+fn the_saved_user_agent_stays_in_the_workbuddy_config() {
+    let mut settings = crate::settings::Settings::default();
+    settings.set_manual_user_agent(ProviderId::WorkBuddy, EDGE_AGENT);
+    assert_eq!(
+        settings.manual_user_agent(ProviderId::WorkBuddy),
+        EDGE_AGENT
+    );
+    assert_eq!(settings.manual_user_agent(ProviderId::Cursor), "");
+    settings.set_manual_user_agent(ProviderId::WorkBuddy, "");
+    assert_eq!(
+        settings
+            .provider_config(ProviderId::WorkBuddy)
+            .and_then(|config| config.manual_user_agent.as_deref()),
+        None
+    );
+}
+
 /// Upstream #4940: Automatic cookies keep the Chrome User-Agent, and an
 /// invalid saved value does not block them.
 #[tokio::test]

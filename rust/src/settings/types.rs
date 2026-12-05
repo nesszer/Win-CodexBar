@@ -668,6 +668,10 @@ pub struct ProviderConfig {
     /// balance request (upstream `OPENAI_ORGANIZATION_ID`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub organization_id: Option<String>,
+    /// WorkBuddy-only: User-Agent sent with a manual Cookie header (upstream
+    /// `workBuddyUserAgent`), kept as typed; the provider validates and trims it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub manual_user_agent: Option<String>,
     /// Wayfinder gateway URL override.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gateway_url: Option<String>,

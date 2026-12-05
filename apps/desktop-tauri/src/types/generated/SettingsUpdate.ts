@@ -41,7 +41,11 @@ openAiModelRateLimits?: Array<ModelRateLimitSnapshot>,
 /**
  * OpenAI API: organization for the legacy balance request; `""` clears it.
  */
-openAiOrganizationId?: string, disableKeychainAccess?: boolean, 
+openAiOrganizationId?: string, 
+/**
+ * WorkBuddy: User-Agent sent with manual cookies, saved as typed; `""` clears it.
+ */
+workBuddyUserAgent?: string, disableKeychainAccess?: boolean, 
 /**
  * Map of provider CLI name → metric preference label.
  */

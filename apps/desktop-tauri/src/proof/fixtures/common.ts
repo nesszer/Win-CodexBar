@@ -219,6 +219,7 @@ export function baseSettings(overrides: Partial<SettingsSnapshot> = {}): Setting
     openAiLiveUsageEnabled: true,
     openAiModelRateLimits: [],
   openAiOrganizationId: "",
+    workBuddyUserAgent: "",
     disableKeychainAccess: false,
     wayfinderGatewayUrl: "",
     providerMetrics: {},

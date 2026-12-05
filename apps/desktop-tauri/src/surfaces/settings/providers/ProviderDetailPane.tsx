@@ -51,6 +51,7 @@ import { GrokAccountsSection } from "./sections/credentials/GrokAccountsSection"
 import { TokenAccountsPanel } from "../tokens/TokenAccountsPanel";
 import { ApiKeySection } from "./ApiKeySection";
 import { CookieSection } from "./CookieSection";
+import { WorkBuddyUserAgentField } from "./sections/WorkBuddyUserAgentField";
 import { MenuBarMetricSection } from "./sections/MenuBarMetricSection";
 import { AccentColorSection } from "./sections/AccentColorSection";
 import { ProviderIssueNotice } from "./sections/ProviderIssueNotice";
@@ -542,6 +543,15 @@ export function ProviderDetailPane({
           cookieDomain={cookieDomain}
           onChanged={reload}
         />
+        {detail.id === "workbuddy" && (
+          <WorkBuddyUserAgentField
+            value={settings.workBuddyUserAgent ?? ""}
+            cookieSource={detail.cookieSource}
+            disabled={settingsDisabled}
+            t={t}
+            onSettingsChange={onSettingsChange}
+          />
+        )}
       </SettingsGroup>
 
       <SettingsGroup className="provider-detail-group provider-accounts-group">

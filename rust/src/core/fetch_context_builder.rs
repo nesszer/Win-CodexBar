@@ -275,6 +275,9 @@ pub fn build_fetch_context(
 
     let workspace_id = settings.workspace_id(id).trim().to_string();
     let organization_id = settings.organization_id(id).trim().to_string();
+    let manual_user_agent = Some(settings.manual_user_agent(id))
+        .filter(|agent| cookie_source == "manual" && !agent.is_empty())
+        .map(str::to_owned);
     let api_region = settings.api_region(id).trim().to_string();
     // Every gateway-style provider (Wayfinder, Bifrost, Aixy) stores its base
     // URL here; providers without one report an empty string.
@@ -321,6 +324,7 @@ pub fn build_fetch_context(
         token_account_isolated,
         workspace_id: (!workspace_id.is_empty()).then_some(workspace_id),
         organization_id: (!organization_id.is_empty()).then_some(organization_id),
+        manual_user_agent,
         seat_credit_entitlement: settings.seat_credit_entitlement(id),
         api_region: (!api_region.is_empty()).then_some(api_region),
         gateway_url,

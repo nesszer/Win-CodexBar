@@ -187,6 +187,8 @@ export const SHELL_LOCALE_KEYS = [
   "OpenAiOrganizationIdLabel",
   "OpenAiOrganizationIdPlaceholder",
   "OpenAiOrganizationIdHelp",
+  "WorkBuddyUserAgentLabel",
+  "WorkBuddyUserAgentHelp",
   "LiteLlmApiTitle",
   "LiteLlmBaseUrlLabel",
   "LiteLlmBaseUrlPlaceholder",

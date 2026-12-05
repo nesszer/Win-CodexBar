@@ -117,6 +117,7 @@
     "openAiLiveUsageEnabled": false,
     "openAiModelRateLimits": [],
     "openAiOrganizationId": "",
+    "workBuddyUserAgent": "",
     "disableKeychainAccess": false,
     "wayfinderGatewayUrl": "",
     "providerMetrics": {},
