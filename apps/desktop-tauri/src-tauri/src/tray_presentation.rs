@@ -505,7 +505,68 @@ pub(crate) fn metric_status_label(
     named_extra_status(snapshot, &preference, settings.show_as_used, language)
         .or_else(|| tokens_per_minute_status(snapshot, settings, language))
         .or_else(|| balance_status_label(snapshot))
+        .or_else(|| hidden_primary_status_label(snapshot, settings, language))
         .unwrap_or_else(|| headline_status_label(snapshot, settings.show_as_used, language))
+}
+
+/// Status text when the primary is an informational placeholder the card
+/// hides (a weekly-only Claude plan's "No active 5h session"): the measured
+/// lane the tray icon draws, led by its lane title ("Weekly 60% left").
+/// `None` for a visible informational primary (balances), which keeps its
+/// own text, and when no measured lane is selected.
+fn hidden_primary_status_label(
+    snapshot: &ProviderUsageSnapshot,
+    settings: &Settings,
+    language: Language,
+) -> Option<String> {
+    if !(snapshot.primary.is_informational && snapshot.primary.hidden_on_card) {
+        return None;
+    }
+    let window = crate::usage_metric::selected_usage_window(snapshot, settings);
+    if window.is_informational {
+        return None;
+    }
+    let label =
+        crate::commands::compact_tray_status_label(&window, language, settings.show_as_used);
+    let label = if snapshot.quota_estimated {
+        format!("~{label}")
+    } else {
+        label
+    };
+    Some(match lane_title(snapshot, &window) {
+        Some(title) => format!("{title} {label}"),
+        None => label,
+    })
+}
+
+/// Title of the snapshot lane `window` was selected from, when it has one.
+fn lane_title<'a>(
+    snapshot: &'a ProviderUsageSnapshot,
+    window: &RateWindowSnapshot,
+) -> Option<&'a str> {
+    let same = |lane: &RateWindowSnapshot| {
+        lane.used_percent == window.used_percent
+            && lane.window_minutes == window.window_minutes
+            && lane.resets_at == window.resets_at
+            && lane.reset_description == window.reset_description
+    };
+    let named = |lane: Option<&RateWindowSnapshot>, title: Option<&'a String>| {
+        lane.filter(|lane| same(*lane))
+            .and(title.map(String::as_str))
+    };
+    named(
+        snapshot.secondary.as_ref(),
+        snapshot.secondary_label.as_ref(),
+    )
+    .or_else(|| named(snapshot.tertiary.as_ref(), snapshot.tertiary_label.as_ref()))
+    .or_else(|| {
+        snapshot
+            .extra_rate_windows
+            .iter()
+            .find(|extra| same(&extra.window))
+            .map(|extra| extra.title.as_str())
+    })
+    .filter(|title| !title.trim().is_empty())
 }
 
 /// Compact status text for [`headline_window`]. A locally estimated quota

@@ -1353,6 +1353,48 @@ fn estimated_quota_draws_a_tilde_percent_icon_and_status_label() {
     );
 }
 
+/// A weekly-only Claude plan: the hidden "No active 5h session" placeholder
+/// over a measured weekly lane.
+fn weekly_only_claude() -> ProviderUsageSnapshot {
+    let mut snapshot = fake_snapshot_with("claude", "Claude", 0.0, Some(40.0), None, None);
+    snapshot.primary.is_informational = true;
+    snapshot.primary.hidden_on_card = true;
+    snapshot.primary.reset_description = Some("No active 5h session".to_string());
+    snapshot.secondary_label = Some("Weekly".to_string());
+    snapshot
+}
+
+#[test]
+fn hidden_placeholder_status_names_the_measured_weekly_lane() {
+    let snapshot = weekly_only_claude();
+
+    assert_eq!(
+        metric_status_label(&snapshot, &Settings::default(), Language::English),
+        "Weekly 60% left"
+    );
+    assert_eq!(
+        metric_status_label(&snapshot, &used_view_settings(), Language::English),
+        "Weekly 40% used"
+    );
+    // The icon draws the same lane.
+    assert_eq!(
+        selected_tray_percents(&snapshot, &used_view_settings()).0,
+        40.0
+    );
+}
+
+#[test]
+fn visible_informational_primary_keeps_its_own_status() {
+    let mut snapshot = weekly_only_claude();
+    snapshot.primary.hidden_on_card = false;
+    snapshot.primary.reset_description = Some("Balance: $5.00".to_string());
+
+    assert_eq!(
+        metric_status_label(&snapshot, &Settings::default(), Language::English),
+        "Balance: $5.00"
+    );
+}
+
 #[test]
 fn estimated_marker_skips_an_informational_headline() {
     let mut snapshot = fake_snapshot("opencodego", "OpenCode Go", 0.0);
