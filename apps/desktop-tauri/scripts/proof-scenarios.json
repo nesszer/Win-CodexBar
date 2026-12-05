@@ -334,6 +334,7 @@
       "steps": [
         { "type": { "selector": "input", "label": "Search settings", "text": "menu bar" } },
         { "expectOrder": { "selector": ".settings-sidebar__pane .settings-sidebar__label", "texts": ["Menu Bar"] } },
+        { "expectNoText": ["No matching settings or providers", "No matching providers"] },
         { "screenshot": "settings-sidebar-search-pane-titles" },
         { "click": { "selector": "button", "label": "Menu Bar" } },
         { "expectSelector": "[data-pane-id=menuBar][aria-current=page]" },
