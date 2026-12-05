@@ -107,9 +107,7 @@ export function providerDetail(
     monthlyPlanWindowId: null,
     // Mirrors `Provider::reports_tokens_per_minute`: only OpenAI API reports throughput.
     tokensPerMinuteMetric: providerId === "openaiapi",
-    // Mirrors `Provider::named_extra_metrics`: Cursor declares Grok Bot.
-    namedExtraMetrics:
-      providerId === "cursor" ? [{ id: "cursor-grok-bot", label: "Grok Bot" }] : [],
+    namedExtraMetrics: entry?.namedExtraMetrics ?? [],
     primaryMetricLabel: null,
     extraRateWindows: snapshot?.extraRateWindows ?? [],
     inventory: snapshot?.inventory ?? [],

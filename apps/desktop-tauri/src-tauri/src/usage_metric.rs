@@ -358,6 +358,31 @@ fn automatic_window(
         }
     }
 
+    if policy.spends_pools_in_order {
+        let primary = non_informational(Some(&snapshot.primary));
+        let fallbacks = || {
+            snapshot
+                .tertiary
+                .iter()
+                .chain(snapshot.secondary.iter())
+                .chain(
+                    snapshot
+                        .extra_rate_windows
+                        .iter()
+                        .map(|extra| &extra.window),
+                )
+                .filter(|window| !window.is_informational)
+        };
+        let spending = primary
+            .filter(|window| !automatic_window_is_exhausted(window))
+            .or_else(|| fallbacks().find(|window| !automatic_window_is_exhausted(window)))
+            .or_else(|| fallbacks().next())
+            .or(primary);
+        if let Some(window) = spending {
+            return Some(window.clone());
+        }
+    }
+
     let mut windows = Vec::with_capacity(4 + snapshot.extra_rate_windows.len());
     windows.push(&snapshot.primary);
     windows.extend(snapshot.secondary.iter());
@@ -530,6 +555,9 @@ struct AutomaticMetricPolicy {
     /// Whether the core lanes are ordered by importance: the first exhausted
     /// lane wins, otherwise the first reported lane (upstream's Gemini tiers).
     follows_lane_order: bool,
+    /// Whether Automatic shows the pool currently being spent (upstream's
+    /// Perplexity credit pools).
+    spends_pools_in_order: bool,
 }
 
 /// The most constrained provider-declared extra window that stands in for a
@@ -572,6 +600,9 @@ fn automatic_metric_policy(provider: Option<ProviderId>) -> AutomaticMetricPolic
     let follows_lane_order = |id: ProviderId| {
         codexbar::core::instantiate_provider(id).automatic_metric_follows_lane_order()
     };
+    let spends_pools_in_order = |id: ProviderId| {
+        codexbar::core::instantiate_provider(id).automatic_metric_spends_pools_in_order()
+    };
     match provider {
         Some(ProviderId::Antigravity) => AutomaticMetricPolicy {
             prefers_available_window: true,
@@ -581,6 +612,7 @@ fn automatic_metric_policy(provider: Option<ProviderId>) -> AutomaticMetricPolic
             prefers_secondary_window: false,
             absent_core_window_prefix: None,
             follows_lane_order: false,
+            spends_pools_in_order: false,
         },
         // Cursor's monthly Auto lane is the semantic weekly pace. Grok Bot is
         // a named extra allowance and must stay available through the explicit
@@ -593,6 +625,7 @@ fn automatic_metric_policy(provider: Option<ProviderId>) -> AutomaticMetricPolic
             prefers_secondary_window: false,
             absent_core_window_prefix: None,
             follows_lane_order: false,
+            spends_pools_in_order: false,
         },
         Some(id) => AutomaticMetricPolicy {
             prefers_available_window: false,
@@ -602,6 +635,7 @@ fn automatic_metric_policy(provider: Option<ProviderId>) -> AutomaticMetricPolic
             prefers_secondary_window: prefers_secondary(id),
             absent_core_window_prefix: absent_core_window_prefix(id),
             follows_lane_order: follows_lane_order(id),
+            spends_pools_in_order: spends_pools_in_order(id),
         },
         None => AutomaticMetricPolicy {
             prefers_available_window: false,
@@ -611,6 +645,7 @@ fn automatic_metric_policy(provider: Option<ProviderId>) -> AutomaticMetricPolic
             prefers_secondary_window: false,
             absent_core_window_prefix: None,
             follows_lane_order: false,
+            spends_pools_in_order: false,
         },
     }
 }

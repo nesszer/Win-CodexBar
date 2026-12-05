@@ -1051,3 +1051,94 @@ fn highest_usage_rank_forecasts_only_an_automatic_metric() {
             .outranks(&highest_usage_rank(&depleting, &explicit, now))
     );
 }
+
+fn perplexity_snapshot(
+    primary: f64,
+    bonus: Option<f64>,
+    purchased: Option<f64>,
+    org: Option<f64>,
+) -> ProviderUsageSnapshot {
+    // An empty bonus or purchased pool is an informational lane.
+    let pool = |used: Option<f64>| match used {
+        Some(used) => window(used),
+        None => RateWindowSnapshot {
+            is_informational: true,
+            ..window(0.0)
+        },
+    };
+    ProviderUsageSnapshot {
+        provider_id: "perplexity".to_string(),
+        display_name: "Perplexity".to_string(),
+        primary: window(primary),
+        secondary: Some(pool(bonus)),
+        tertiary: Some(pool(purchased)),
+        extra_rate_windows: org
+            .map(|used| crate::commands::NamedRateWindowSnapshot {
+                id: "org-credits".to_string(),
+                title: "Organization".to_string(),
+                window: window(used),
+                fallback_lane: false,
+                icon_fallback: None,
+            })
+            .into_iter()
+            .collect(),
+        source_label: "web".to_string(),
+        updated_at: "2026-08-16T00:00:00Z".to_string(),
+        ..Default::default()
+    }
+}
+
+fn perplexity_automatic(snapshot: &ProviderUsageSnapshot) -> f64 {
+    selected_usage_window(snapshot, &Settings::default()).used_percent
+}
+
+#[test]
+fn perplexity_automatic_moves_to_org_credits_after_seat_credits_run_out() {
+    let org = 24371.0 / (24371.0 + 3342.28) * 100.0;
+    let snapshot = perplexity_snapshot(100.0, None, None, Some(org));
+    assert_eq!(perplexity_automatic(&snapshot), org);
+}
+
+#[test]
+fn perplexity_automatic_keeps_seat_credits_while_any_are_left() {
+    assert_eq!(
+        perplexity_automatic(&perplexity_snapshot(40.0, None, None, Some(0.0))),
+        40.0
+    );
+    assert_eq!(
+        perplexity_automatic(&perplexity_snapshot(40.0, Some(90.0), Some(80.0), None)),
+        40.0
+    );
+}
+
+#[test]
+fn perplexity_automatic_draws_purchased_then_bonus_then_org_credits() {
+    let purchased_left = perplexity_snapshot(100.0, Some(50.0), Some(30.0), Some(10.0));
+    assert_eq!(perplexity_automatic(&purchased_left), 30.0);
+    let bonus_left = perplexity_snapshot(100.0, Some(50.0), Some(100.0), Some(10.0));
+    assert_eq!(perplexity_automatic(&bonus_left), 50.0);
+    let org_left = perplexity_snapshot(100.0, Some(100.0), Some(100.0), Some(10.0));
+    assert_eq!(perplexity_automatic(&org_left), 10.0);
+}
+
+#[test]
+fn perplexity_automatic_reads_exhausted_when_every_pool_is_spent() {
+    let snapshot = perplexity_snapshot(100.0, None, None, Some(100.0));
+    let selected = selected_usage_window(&snapshot, &Settings::default());
+    assert_eq!(selected.used_percent, 100.0);
+    assert_eq!(selected.remaining_percent, 0.0);
+}
+
+#[test]
+fn perplexity_org_credits_is_a_selectable_menu_bar_metric() {
+    let mut settings = Settings::default();
+    settings.set_provider_metric(
+        ProviderId::Perplexity,
+        MetricPreference::NamedExtra("org-credits".to_string()),
+    );
+    let snapshot = perplexity_snapshot(40.0, None, None, Some(12.0));
+    assert_eq!(
+        selected_usage_window(&snapshot, &settings).used_percent,
+        12.0
+    );
+}

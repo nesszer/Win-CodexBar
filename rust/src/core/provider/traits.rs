@@ -150,6 +150,23 @@ pub trait Provider: Send + Sync {
         false
     }
 
+    /// Whether Automatic metric selection follows the order the provider
+    /// spends its credit pools: the primary lane while it has credits left,
+    /// then the first tertiary, secondary or extra lane with credits left, in
+    /// that order, then the first spent one of those. For providers whose
+    /// lanes are pools drawn down one after another.
+    fn automatic_metric_spends_pools_in_order(&self) -> bool {
+        false
+    }
+
+    /// Named extra allowances this provider publishes as extra rate windows
+    /// that may be chosen as the menu bar metric (upstream 0.73.0 #4269,
+    /// `menuBarMetrics.namedExtras`). Static so the picker can offer them
+    /// before the first refresh.
+    fn named_extra_metrics(&self) -> &'static [crate::core::NamedExtraMetric] {
+        &[]
+    }
+
     /// Id of the extra rate window that holds this provider's monthly plan
     /// allowance. The `MonthlyPlan` menu bar metric selects that window
     /// (upstream 0.70.0 #4072). `None` means the provider offers no Monthly
