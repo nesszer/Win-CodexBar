@@ -15,6 +15,9 @@ use crate::core::{CostSnapshot, ProviderPaceCapability, RateWindow, UsageSnapsho
 pub(crate) const PACE_CAPABILITY: ProviderPaceCapability =
     ProviderPaceCapability::CALENDAR_MONTH_RESET_WINDOW;
 
+/// The Daily Routines carve-out, the one extra lane that never outranks the cap.
+const ROUTINES_WINDOW_ID: &str = "claude-routines";
+
 /// Primary label for the projected meter; the shell localizes "Monthly".
 pub(crate) const METER_LABEL: &str = "Monthly";
 
@@ -57,13 +60,21 @@ pub(crate) fn monthly_cap_meter(cost: &CostSnapshot) -> Option<RateWindow> {
 ///
 /// Returns `true` when the projection applied. Quota accounts (a session,
 /// weekly, model, or scoped-weekly lane present) and uncapped balances return
-/// `false` and are left untouched.
+/// `false` and are left untouched. Upstream #4989: the Daily Routines
+/// carve-out is not an account quota, so it never blocks the cap. The Web
+/// OAuth-apps lane does: upstream maps `seven_day_oauth_apps` into the weekly
+/// lane, and a weekly lane blocks its spend-limit guard
+/// (`claudeSpendLimitWindow`). Here it stays an extra lane, so it is counted
+/// as the weekly quota it stands for.
 pub(crate) fn project_spend_only(usage: &mut UsageSnapshot, cost: &mut CostSnapshot) -> bool {
     let has_quota_lane = !usage.primary.is_informational
         || usage.secondary.is_some()
         || usage.model_specific.is_some()
         || usage.tertiary.is_some()
-        || !usage.extra_rate_windows.is_empty();
+        || usage
+            .extra_rate_windows
+            .iter()
+            .any(|window| window.id != ROUTINES_WINDOW_ID);
     if has_quota_lane {
         return false;
     }
@@ -206,6 +217,41 @@ mod tests {
             RateWindow::new(7.0),
         ));
         let mut cost = capped_cost(250.0, 1000.0, at(2026, 12, 15, 10));
+
+        assert!(!project_spend_only(&mut usage, &mut cost));
+        assert!(usage.primary.is_informational);
+    }
+
+    /// Upstream #4989: only real quota lanes outrank the cap, so the switcher
+    /// shows it next to the Daily Routines carve-out.
+    #[test]
+    fn routines_lane_does_not_block_the_projection() {
+        let mut usage = spend_only_usage();
+        usage.extra_rate_windows.push(NamedRateWindow::new(
+            ROUTINES_WINDOW_ID,
+            "Daily Routines",
+            RateWindow::new(30.0),
+        ));
+        let mut cost = capped_cost(480.0, 1000.0, at(2026, 12, 15, 10));
+
+        assert!(project_spend_only(&mut usage, &mut cost));
+
+        assert!((usage.primary.used_percent - 48.0).abs() < f64::EPSILON);
+        assert_eq!(usage.extra_rate_windows.len(), 1);
+        assert!(cost.folded_into_primary);
+    }
+
+    /// The Web OAuth-apps lane stands for upstream's weekly fallback
+    /// (`seven_day_oauth_apps`), a weekly quota that outranks the cap.
+    #[test]
+    fn oauth_apps_lane_blocks_the_projection() {
+        let mut usage = spend_only_usage();
+        usage.extra_rate_windows.push(NamedRateWindow::new(
+            "claude-oauth-apps",
+            "OAuth apps",
+            RateWindow::with_details(30.0, Some(10080), None, None),
+        ));
+        let mut cost = capped_cost(480.0, 1000.0, at(2026, 12, 15, 10));
 
         assert!(!project_spend_only(&mut usage, &mut cost));
         assert!(usage.primary.is_informational);
