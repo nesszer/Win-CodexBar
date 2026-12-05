@@ -65,6 +65,18 @@
       ]
     },
     {
+      "name": "tray-claude-weekly-only",
+      "query": "window=main&fixture=claude-weekly-only",
+      "size": [310, 1032],
+      "steps": [
+        { "expectNoText": "No active 5h session" },
+        { "click": { "selector": ".provider-grid__item", "label": "Claude" } },
+        { "expectText": ["claude.user@example.com", "Weekly"] },
+        { "expectNoText": ["Session (5h)", "No active 5h session"] },
+        { "screenshot": "tray-claude-weekly-only", "clip": "panel" }
+      ]
+    },
+    {
       "name": "tray-codex-conversations",
       "query": "window=main&fixture=codex-conversations",
       "size": [310, 1032],
