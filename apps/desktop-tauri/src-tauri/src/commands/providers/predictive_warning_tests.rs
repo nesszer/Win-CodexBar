@@ -17,6 +17,7 @@ fn limit_reset_snapshot() -> ProviderUsageSnapshot {
         has_successful_claude_cli_quota: false,
         pace_authoritative: true,
         quota_estimated: false,
+        quota_refresh_failed: false,
         account_identity: None,
         last_good_owner: None,
     };

@@ -247,6 +247,7 @@
   },
   "paceAuthoritative": false,
   "quotaEstimated": true,
+  "quotaRefreshFailed": true,
   "accountOrganization": "Acme",
   "trayStatusLabel": "25% used",
   "fetchDurationMs": 1234,

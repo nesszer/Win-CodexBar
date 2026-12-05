@@ -136,6 +136,7 @@ fn full_snapshot() -> ProviderUsageSnapshot {
         }),
         pace_authoritative: false,
         quota_estimated: true,
+        quota_refresh_failed: true,
         account_organization: Some("Acme".to_string()),
         tray_status_label: Some("25% used".to_string()),
         fetch_duration_ms: Some(1234),

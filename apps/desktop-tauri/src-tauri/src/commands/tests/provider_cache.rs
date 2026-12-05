@@ -478,3 +478,59 @@ fn non_claude_error_message_is_preserved() {
         "OAuth error: Claude OAuth credentials not found. Run `claude` to authenticate."
     );
 }
+
+#[test]
+fn transient_failure_that_keeps_last_good_marks_quota_refresh_failed() {
+    let metadata = instantiate_provider(ProviderId::Codex).metadata().clone();
+    let result = ProviderFetchResult::new(
+        codexbar::core::UsageSnapshot::new(codexbar::core::RateWindow::new(42.0)),
+        "OAuth",
+    );
+    let good =
+        ProviderUsageSnapshot::from_fetch_result(ProviderId::Codex, &metadata, &result, None, None);
+    let snapshot = ProviderUsageSnapshot::from_error(
+        ProviderId::Codex,
+        &metadata,
+        "Timeout".to_string(),
+        codexbar::core::ProviderStateKind::Unknown,
+    );
+    let mut state = crate::state::AppState::new();
+    state.provider_cache.push(good);
+
+    let preserved = crate::commands::providers::preserve_last_good_transient_failure(
+        &mut state,
+        ProviderId::Codex,
+        snapshot,
+        &ProviderError::Timeout,
+    );
+
+    assert_eq!(preserved.error, None);
+    assert!(preserved.quota_refresh_failed);
+    assert_eq!(preserved.primary.used_percent, 42.0);
+    let encoded = serde_json::to_value(&preserved).unwrap();
+    assert_eq!(encoded["quotaRefreshFailed"], true);
+}
+
+#[test]
+fn failure_without_last_good_snapshot_does_not_mark_quota_refresh_failed() {
+    let metadata = instantiate_provider(ProviderId::Claude).metadata().clone();
+    let snapshot = ProviderUsageSnapshot::from_error(
+        ProviderId::Claude,
+        &metadata,
+        "Unauthorized".to_string(),
+        codexbar::core::ProviderStateKind::NeedsAuthentication,
+    );
+    let mut state = crate::state::AppState::new();
+
+    let surfaced = crate::commands::providers::preserve_last_good_transient_failure(
+        &mut state,
+        ProviderId::Claude,
+        snapshot,
+        &ProviderError::AuthRequired,
+    );
+
+    assert!(surfaced.error.is_some());
+    assert!(!surfaced.quota_refresh_failed);
+    let encoded = serde_json::to_value(&surfaced).unwrap();
+    assert!(encoded.get("quotaRefreshFailed").is_none());
+}
