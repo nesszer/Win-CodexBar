@@ -362,6 +362,8 @@ pub(super) struct RawSettings {
     float_bar_show_cost: bool,
     #[serde(default)]
     float_bar_show_weekly: bool,
+    #[serde(default)]
+    float_bar_use_provider_order: bool,
     #[serde(default = "default_true")]
     promote_tray_icon: bool,
     #[serde(default = "default_true")]
@@ -520,6 +522,7 @@ impl Default for RawSettings {
             float_bar_show_reset_inline: s.float_bar_show_reset_inline,
             float_bar_show_cost: s.float_bar_show_cost,
             float_bar_show_weekly: s.float_bar_show_weekly,
+            float_bar_use_provider_order: s.float_bar_use_provider_order,
             promote_tray_icon: s.promote_tray_icon,
             claude_daily_routines_usage_visible: s.claude_daily_routines_usage_visible,
             claude_allow_reading_claude_code_credentials: s
@@ -889,6 +892,7 @@ impl From<RawSettings> for Settings {
             float_bar_show_reset_inline: raw.float_bar_show_reset_inline,
             float_bar_show_cost: raw.float_bar_show_cost,
             float_bar_show_weekly: raw.float_bar_show_weekly,
+            float_bar_use_provider_order: raw.float_bar_use_provider_order,
             promote_tray_icon: raw.promote_tray_icon,
             claude_daily_routines_usage_visible: raw.claude_daily_routines_usage_visible,
             claude_allow_reading_claude_code_credentials: raw

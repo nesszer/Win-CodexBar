@@ -543,6 +543,7 @@ fn float_bar_settings_round_trip_through_raw() {
         float_bar_show_reset_inline: true,
         float_bar_show_cost: true,
         float_bar_show_weekly: true,
+        float_bar_use_provider_order: true,
         ..Settings::default()
     };
 
@@ -558,6 +559,7 @@ fn float_bar_settings_round_trip_through_raw() {
     assert!(back.float_bar_show_reset_inline);
     assert!(back.float_bar_show_cost);
     assert!(back.float_bar_show_weekly);
+    assert!(back.float_bar_use_provider_order);
 }
 
 #[test]

@@ -252,6 +252,7 @@ export function baseSettings(overrides: Partial<SettingsSnapshot> = {}): Setting
     floatBarShowResetInline: true,
     floatBarShowCost: false,
     floatBarShowWeekly: false,
+    floatBarUseProviderOrder: false,
     promoteTrayIcon: false,
     claudeDailyRoutinesUsageVisible: true,
     claudeAllowReadingClaudeCodeCredentials: true,

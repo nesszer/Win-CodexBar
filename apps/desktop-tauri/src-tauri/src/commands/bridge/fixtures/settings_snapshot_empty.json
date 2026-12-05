@@ -112,6 +112,7 @@
   "floatBarShowResetInline": false,
   "floatBarShowCost": false,
   "floatBarShowWeekly": false,
+  "floatBarUseProviderOrder": false,
   "promoteTrayIcon": false,
   "claudeDailyRoutinesUsageVisible": false,
   "claudeAllowReadingClaudeCodeCredentials": false,

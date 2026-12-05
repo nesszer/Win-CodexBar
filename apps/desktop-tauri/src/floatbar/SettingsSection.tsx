@@ -113,6 +113,13 @@ export default function FloatBarSettingsSection({ settings, saving, set }: Setti
         />
         <SettingToggle
           ctl={ctl}
+          field="floatBarUseProviderOrder"
+          label={t("FloatBarUseProviderOrder")}
+          description={t("FloatBarUseProviderOrderHelper")}
+          disabled={saving || !settings.floatBarEnabled}
+        />
+        <SettingToggle
+          ctl={ctl}
           field="floatBarDarkText"
           label={t("FloatBarInvertColors")}
           description={t("FloatBarInvertColorsHelper")}

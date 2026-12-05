@@ -151,6 +151,7 @@
   "floatBarShowResetInline": true,
   "floatBarShowCost": true,
   "floatBarShowWeekly": true,
+  "floatBarUseProviderOrder": true,
   "promoteTrayIcon": true,
   "claudeDailyRoutinesUsageVisible": true,
   "alibabaTokenPlanRegion": "intl",
