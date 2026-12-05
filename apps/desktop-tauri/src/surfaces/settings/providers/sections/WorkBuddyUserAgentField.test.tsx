@@ -48,6 +48,26 @@ describe("WorkBuddyUserAgentField", () => {
     expect(onSettingsChange).toHaveBeenCalledWith({ workBuddyUserAgent: "" });
   });
 
+  it("keeps an edit typed while a save was in flight", () => {
+    const onSettingsChange = vi.fn();
+    const field = (value: string) => (
+      <WorkBuddyUserAgentField
+        value={value}
+        cookieSource="manual"
+        disabled={false}
+        t={t}
+        onSettingsChange={onSettingsChange}
+      />
+    );
+    const { rerender } = render(field(""));
+    fireEvent.change(input(), { target: { value: "Mozilla/5.0 B" } });
+    fireEvent.blur(input());
+    expect(onSettingsChange).toHaveBeenCalledWith({ workBuddyUserAgent: "Mozilla/5.0 B" });
+    fireEvent.change(input(), { target: { value: "Mozilla/5.0 C" } });
+    rerender(field("Mozilla/5.0 B"));
+    expect(input()).toHaveValue("Mozilla/5.0 C");
+  });
+
   it("does not save an unchanged value", () => {
     const { onSettingsChange } = renderField("manual", "Mozilla/5.0 Edge fixture");
     fireEvent.blur(input());

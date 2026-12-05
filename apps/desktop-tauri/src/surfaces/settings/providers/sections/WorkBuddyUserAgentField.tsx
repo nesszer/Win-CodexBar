@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { LocaleKey } from "../../../../i18n/keys";
 import type { SettingsUpdate } from "../../../../types/bridge";
 
@@ -20,12 +20,20 @@ interface Props {
 export function WorkBuddyUserAgentField({ value, cookieSource, disabled, t, onSettingsChange }: Props) {
   const [draft, setDraft] = useState(value);
   const helpId = useId();
-  useEffect(() => setDraft(value), [value]);
+  // The draft last sent to the backend, until the saved value comes back.
+  const submitted = useRef<string | null>(null);
+  useEffect(() => {
+    const sent = submitted.current;
+    submitted.current = null;
+    // Keep edits typed while a save was in flight.
+    setDraft((current) => (sent === null || current === sent ? value : current));
+  }, [value]);
 
   if (cookieSource !== "manual") return null;
 
   const save = () => {
     if (draft === value) return;
+    submitted.current = draft;
     onSettingsChange({ workBuddyUserAgent: draft });
   };
 
