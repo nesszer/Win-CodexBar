@@ -1000,13 +1000,17 @@ mod tests {
     }
 
     #[test]
-    fn only_nous_declares_balance_detail_ids_in_preference_order() {
+    fn only_nous_and_lithosai_declare_balance_detail_ids_in_preference_order() {
         assert_eq!(
             ProviderId::Nous.balance_display_detail_ids(),
             &["total-usable", "top-up-credits"]
         );
+        assert_eq!(
+            ProviderId::LithosAI.balance_display_detail_ids(),
+            &["balance"]
+        );
         for &id in ProviderId::all() {
-            if id != ProviderId::Nous {
+            if id != ProviderId::Nous && id != ProviderId::LithosAI {
                 assert!(id.balance_display_detail_ids().is_empty(), "{id:?}");
             }
         }

@@ -413,6 +413,18 @@
       ]
     },
     {
+      "name": "settings-pi-block-logo",
+      "query": "window=settings&tab=providers:pi&fixture=pi-icon&theme=dark",
+      "size": [880, 620],
+      "steps": [
+        { "expectText": "Pi" },
+        { "expectSelector": "[data-provider-id=\"pi\"] .provider-icon--svg svg path[d=\"M420 280H280V140H0V0H420V280Z\"]" },
+        { "click": { "selector": "[data-provider-id=\"pi\"] .providers-sidebar__name", "label": "Pi" } },
+        { "expectInView": { "selector": "[data-provider-id=\"pi\"]", "container": ".settings-sidebar__scroll" } },
+        { "screenshot": "settings-pi-block-logo" }
+      ]
+    },
+    {
       "name": "settings-cursor-named-extra-metric",
       "query": "window=settings&tab=providers:cursor&theme=dark",
       "size": [880, 620],
@@ -638,6 +650,15 @@
         { "screenshot": "tray-long-detail-hint", "clip": "panel" },
         { "expectNoOverflow": ".card-kv__label" },
         { "expectNoOverflow": ".card-kv__secondary" }
+      ]
+    },
+    {
+      "name": "flyout-workbuddy-reward-credits",
+      "query": "window=flyout&fixture=workbuddy-reward-credits&theme=dark",
+      "size": [310, 1032],
+      "steps": [
+        { "expectText": ["WorkBuddy", "3,250.5 / 5,000 credits left", "Rewards", "400 / 1,500 credits left", "Reward expiry", "Nov 11"] },
+        { "screenshot": "flyout-workbuddy-reward-credits", "clip": "panel" }
       ]
     },
     {
