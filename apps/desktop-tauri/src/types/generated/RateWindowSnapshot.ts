@@ -19,7 +19,11 @@ resetRegenerates?: boolean,
 /**
  * The window feeds the tray and float bar only; the card draws no row for it.
  */
-hiddenOnCard?: boolean, reservePercent: number | null, reserveDescription: string | null, reserveWillLastToReset: boolean, reserveEtaSeconds: number | null, pace: WindowPaceSnapshot | null, 
+hiddenOnCard?: boolean, 
+/**
+ * A synthetic stand-in for an unmeasured lane; the compact Overview does not count it as a quota row.
+ */
+isPlaceholder?: boolean, reservePercent: number | null, reserveDescription: string | null, reserveWillLastToReset: boolean, reserveEtaSeconds: number | null, pace: WindowPaceSnapshot | null, 
 /**
  * Per-day share of a monthly allowance (upstream `monthlyTargetMetrics`).
  * Set under the same pace gate as `pace`, but also when the lane has no

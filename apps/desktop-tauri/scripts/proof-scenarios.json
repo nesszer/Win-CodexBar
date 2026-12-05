@@ -103,6 +103,16 @@
       ]
     },
     {
+      "name": "tray-claude-enterprise-compact",
+      "query": "window=main&fixture=claude-enterprise-compact",
+      "size": [310, 1032],
+      "steps": [
+        { "expectText": ["Claude", "Enterprise", "$9.95", "Limit Reset Credits", "2 available", "Plan renews: Dec 1, 2026"] },
+        { "expectSelector": ".menu-card .card-extra" },
+        { "screenshot": "tray-claude-enterprise-compact", "clip": "panel" }
+      ]
+    },
+    {
       "name": "tray-claude-reset-credits-hidden",
       "query": "window=main&fixture=claude-reset-credits-hidden",
       "size": [310, 1032],
@@ -657,6 +667,28 @@
         { "expectText": ["Kimi", "Total usage", "Bonus credits", "Invite to Earn Credit", "75% left", "Expires Dec 31, 2026", "Welcome Credit", "40% left"] },
         { "expectNoText": ["Reservation Bonus", "Expired grant"] },
         { "screenshot": "flyout-kimi-bonus-credits", "clip": "panel" }
+      ]
+    },
+    {
+      "name": "tray-long-detail-rows",
+      "query": "window=main&fixture=long-detail-rows",
+      "size": [310, 1032],
+      "steps": [
+        { "click": { "selector": ".provider-grid__item", "label": "Claude" } },
+        { "expectText": ["Status", "Per-model breakdown unavailable (rate limited until 2:32pm)"] },
+        { "screenshot": "tray-long-detail-status", "clip": "panel" },
+        { "expectNoOverflow": ".card-kv__label" },
+        { "expectNoOverflow": ".card-kv__value" },
+        { "click": { "selector": ".provider-grid__item", "label": "Kimi" } },
+        { "expectText": ["Invite to Earn Credit", "75% left", "Expires Dec 31, 2026 at 11:59 PM"] },
+        { "screenshot": "tray-long-detail-label", "clip": "panel" },
+        { "expectNoOverflow": ".card-kv__label" },
+        { "expectNoOverflow": ".card-kv__secondary" },
+        { "click": { "selector": ".provider-grid__item", "label": "z.ai" } },
+        { "expectText": ["Coding Plan usage", "Unavailable", "Check Usage Dashboard for complete plan usage."] },
+        { "screenshot": "tray-long-detail-hint", "clip": "panel" },
+        { "expectNoOverflow": ".card-kv__label" },
+        { "expectNoOverflow": ".card-kv__secondary" }
       ]
     },
     {

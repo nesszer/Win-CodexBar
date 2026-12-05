@@ -498,7 +498,7 @@ pub(crate) fn browser_cookies_from_browser(
         .map_err(map_browser_cookie_error)
 }
 
-fn map_browser_cookie_error(
+pub(crate) fn map_browser_cookie_error(
     error: crate::browser::cookies::CookieError,
 ) -> crate::core::ProviderError {
     match error {
