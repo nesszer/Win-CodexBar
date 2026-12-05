@@ -2,6 +2,7 @@ import type {
   AccountUsageEntryBridge,
   AgentSession,
   AgentSessionDiscoveryResult,
+  ApiKeyProviderInfoBridge,
   ClaudeAccount,
   ClaudeSwapAccount,
   ClaudeSwapAccountsState,
@@ -17,6 +18,7 @@ import type {
   DetectedBrowserBridge,
   ProviderUsageSnapshot,
   QuotaWindowHistoryBridge,
+  RegionOption,
   SettingsSnapshot,
   SpendModelRow,
   TokenAccountBridge,
@@ -68,6 +70,7 @@ export const PROOF_SCENARIO_NAMES = [
   "copilot-daily-target",
   "perplexity-org-credits",
   "workbuddy-manual-cookies",
+  "mimo-token-plan-key",
   "pi-icon",
 ] as const;
 
@@ -111,6 +114,10 @@ export interface ProofScenario {
   workspaceIds?: Record<string, string>;
   /** Error a workspace-value save rejects with, by provider id; absent means saves succeed. */
   workspaceIdSaveErrors?: Record<string, string>;
+  /** API-region picker options by provider id; absent means none. */
+  regionOptions?: Record<string, RegionOption[]>;
+  /** Providers the API-key section serves; absent means none. */
+  apiKeyProviders?: ApiKeyProviderInfoBridge[];
   /** Agent-session discovery served by `list_agent_sessions`; absent means disabled. */
   agentSessions?: AgentSessionDiscoveryResult;
 }
@@ -1348,6 +1355,45 @@ function workBuddyManualCookiesScenario(now: Date): ProofScenario {
   };
 }
 
+/** MiMo with its Token Plan API key field, API region and usage sources (upstream #5138). */
+function mimoTokenPlanKeyScenario(now: Date): ProofScenario {
+  const order = [...catalogOrder(), "mimo"];
+  return {
+    ...defaultScenario(now),
+    name: "mimo-token-plan-key",
+    settings: baseSettings({
+      enabledProviders: ["mimo"],
+      providerOrder: order,
+      providerDefaultOrder: order,
+    }),
+    catalog: [
+      ...PROOF_PROVIDER_CATALOG,
+      {
+        id: "mimo",
+        displayName: "Xiaomi MiMo",
+        cookieDomain: "platform.xiaomimimo.com",
+        cliAliases: [],
+      },
+    ],
+    providers: [],
+    regionOptions: {
+      mimo: [
+        { value: "cn", label: "China mainland" },
+        { value: "sgp", label: "Singapore" },
+      ],
+    },
+    apiKeyProviders: [
+      {
+        id: "mimo",
+        displayName: "Xiaomi MiMo",
+        envVar: "MIMO_API_KEY",
+        help: "Optional: a Token Plan API key (tp-…) reads Token Plan quota without browser cookies. Pick the API region that matches your Token Plan base URL.",
+        dashboardUrl: "https://mimo.mi.com/docs/en-US/api/asset/credits-get",
+      },
+    ],
+  };
+}
+
 /** Pi in the Providers list, showing its block logo instead of a letter. */
 function piIconScenario(now: Date): ProofScenario {
   const order = [...catalogOrder(), "pi"];
@@ -1493,6 +1539,7 @@ const BUILDERS: Record<ProofScenarioName, (now: Date) => ProofScenario> = {
   "copilot-daily-target": copilotDailyTargetScenario,
   "perplexity-org-credits": perplexityOrgCreditsScenario,
   "workbuddy-manual-cookies": workBuddyManualCookiesScenario,
+  "mimo-token-plan-key": mimoTokenPlanKeyScenario,
   "pi-icon": piIconScenario,
 };
 
