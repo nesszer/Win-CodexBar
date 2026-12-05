@@ -403,6 +403,29 @@ describe("MenuCard", () => {
     }
   });
 
+  it("draws no quota bars on an error card, so a retained flag has nothing to dim", async () => {
+    // describeCard.ts sets hasMetrics = !hasError && ..., so an error line hides every bar.
+    // Upstream keeps the bars next to the error; this port does not, so this pins the current layout.
+    const snapshot = provider("Refresh failed", 35);
+    snapshot.quotaRefreshFailed = true;
+
+    renderCard(snapshot, { showAsUsed: true });
+
+    expect((await screen.findAllByText("Refresh failed")).length).toBeGreaterThan(0);
+    expect(document.querySelector(".menu-metric__progress-fill")).toBeNull();
+  });
+
+  it("draws no retained fill for a retained reading at zero percent", async () => {
+    const snapshot = provider(null, 0);
+    snapshot.quotaRefreshFailed = true;
+
+    renderCard(snapshot, { showAsUsed: true });
+
+    await waitFor(() => expect(document.querySelector(".menu-metric__progress-track")).not.toBeNull());
+    expect(document.querySelector(".menu-metric__progress-fill")).toBeNull();
+    expect(document.querySelector(".menu-metric__progress-fill--retained")).toBeNull();
+  });
+
   it("shows an additional balance description below the meter and reset time", async () => {
     const snapshot = provider(null, 25, {
       resetDescription: "750 / 1000 credits left",
