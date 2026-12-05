@@ -69,6 +69,20 @@ describe("tray card stylesheet", () => {
     expect(ruleBlock(tray, ".menu-surface--tray .card-kv__value")).toContain("font-weight: 500");
   });
 
+  it("lets key-value labels and values share the row and wraps long values", () => {
+    for (const side of [".card-kv__label", ".card-kv__values"]) {
+      const block = ruleBlock(tray, `.menu-surface--tray ${side}`);
+      expect(block).toContain("flex: 1 0 0");
+      expect(block).toContain("max-width: max-content");
+    }
+    for (const line of [".card-kv__value", ".card-kv__secondary"]) {
+      const block = ruleBlock(tray, `.menu-surface--tray ${line}`);
+      expect(block).toContain("overflow-wrap: anywhere");
+      expect(block).toContain("text-wrap: pretty");
+      expect(block).not.toContain("nowrap");
+    }
+  });
+
   it("draws the inline dashboard as a two-column KPI grid over a 58px chart", () => {
     expect(ruleBlock(tray, ".menu-surface--tray .card-dash__kpis")).toContain(
       "grid-template-columns: minmax(118px, 1fr) minmax(100px, 1fr)",

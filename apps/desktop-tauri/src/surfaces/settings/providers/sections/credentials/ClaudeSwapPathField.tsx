@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { LocaleKey } from "../../../../../i18n/keys";
 import type { ClaudeSwapAccountSource, SettingsUpdate } from "../../../../../types/bridge";
 import { Field } from "../../../../../components/FormControls";
@@ -31,18 +31,29 @@ const SOURCE_TEXT: Record<
 
 /**
  * claude-swap executable path (macOS inline field of the claude-swap toggle),
- * shown directly under "Read accounts from claude-swap" only while it is on. Saves on blur or Enter. A failed save
- * leaves the saved value unchanged, so the same draft stays retryable. The copy
+ * shown directly under "Read accounts from claude-swap" only while it is on. Saves the trimmed
+ * path on blur or Enter. A failed save puts the saved value back in the field. The copy
  * names the selected source's executable, which runs with that source's list arguments.
  */
 export function ClaudeSwapPathField({ value, source, disabled, t, onSettingsChange }: Props) {
   const [draft, setDraft] = useState(value);
-  useEffect(() => setDraft(value), [value]);
+  // The trimmed draft last sent to the backend, until the saved value comes back.
+  const submitted = useRef<string | null>(null);
+  useEffect(() => {
+    const sent = submitted.current;
+    // An earlier save came back while a later one is still pending: wait for it.
+    if (sent !== null && value !== sent) return;
+    submitted.current = null;
+    // Keep edits typed while a save was in flight.
+    setDraft((current) => (sent === null || current.trim() === sent ? value : current));
+  }, [value]);
   const text = SOURCE_TEXT[source] ?? SOURCE_TEXT["claude-swap"];
 
   const save = () => {
     const next = draft.trim();
-    if (next === value.trim()) return;
+    // Compare with the pending save, so restoring the old value while another is in flight still saves.
+    if (next === (submitted.current ?? value.trim())) return;
+    submitted.current = next;
     onSettingsChange({ claudeSwapExecutablePath: next });
   };
 
