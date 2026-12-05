@@ -1249,8 +1249,23 @@ async fn a_rejected_manual_user_agent_is_not_retried_with_chrome() {
     assert_eq!(user_agents_seen(&log), vec![Some(EDGE_AGENT.to_owned())]);
 }
 
+/// Browser session reads by `counted_sessions`; only the invalid
+/// User-Agent test uses that source.
+static SESSION_READS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+fn counted_sessions() -> BrowserSessions {
+    SESSION_READS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    sessions(&[FIXTURE_COOKIE])
+}
+
+fn session_reads() -> usize {
+    SESSION_READS.load(std::sync::atomic::Ordering::SeqCst)
+}
+
 /// Upstream #4940: only printable ASCII is a single header value; anything
-/// else fails before the cookies are read or a request is sent.
+/// else fails before any cookie is read (`sessions.consumed == 0`) or a
+/// request is sent. A pasted header read first would fail as a missing
+/// session, and a browser read would count.
 #[tokio::test]
 async fn a_manual_user_agent_with_invalid_characters_fails_before_cookie_access() {
     for configured in [
@@ -1260,16 +1275,35 @@ async fn a_manual_user_agent_with_invalid_characters_fails_before_cookie_access(
         "fixture\tUA",
         "fixture\u{e9}",
     ] {
-        for cookie in [Some(FIXTURE_COOKIE), None] {
+        let with_agent = |ctx: FetchContext| FetchContext {
+            manual_user_agent: Some(configured.to_owned()),
+            ..ctx
+        };
+        let contexts = [
+            saved("manual", configured, Some(FIXTURE_COOKIE)),
+            saved("manual", configured, None),
+            with_agent(manual("   ")),
+            with_agent(automatic()),
+        ];
+        for ctx in contexts {
             let (base_url, log) = serve(|seen| default_route(&seen.path));
-            let error = provider(&base_url, chrome_154, no_browser_sessions)
-                .fetch_usage(&saved("manual", configured, cookie))
+            let error = provider(&base_url, chrome_154, counted_sessions)
+                .fetch_usage(&ctx)
                 .await
                 .expect_err("invalid User-Agent");
             assert_eq!(error.to_string(), INVALID_AGENT, "{configured:?}");
             assert!(paths(&log).is_empty(), "{configured:?}");
         }
     }
+    assert_eq!(session_reads(), 0);
+
+    // The counter does see a browser read once the User-Agent is valid.
+    let (base_url, _log) = serve(|seen| default_route(&seen.path));
+    provider(&base_url, chrome_154, counted_sessions)
+        .fetch_usage(&automatic())
+        .await
+        .expect("fetch");
+    assert_eq!(session_reads(), 1);
 }
 
 /// Upstream #4940: the field stays in WorkBuddy's config as typed, and
