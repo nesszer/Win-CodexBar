@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import type { LocaleKey } from "../../../../i18n/keys";
 import type { SettingsUpdate } from "../../../../types/bridge";
-import { Field } from "../../../../components/FormControls";
 
 interface Props {
   /** Saved `workBuddyUserAgent`. */
@@ -30,20 +29,25 @@ export function WorkBuddyUserAgentField({ value, cookieSource, disabled, t, onSe
   };
 
   return (
-    <Field label={t("WorkBuddyUserAgentLabel")} description={t("WorkBuddyUserAgentHelp")}>
-      <input
-        type="text"
-        className="text-input"
-        value={draft}
-        disabled={disabled}
-        spellCheck={false}
-        aria-label={t("WorkBuddyUserAgentLabel")}
-        onChange={(e) => setDraft(e.target.value)}
-        onBlur={save}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") save();
-        }}
-      />
-    </Field>
+    // Stacked full-width field, like the Cookie header above it: a User-Agent runs past 100 characters.
+    <div>
+      <label className="provider-detail-field">
+        <span className="provider-detail-field__label">{t("WorkBuddyUserAgentLabel")}</span>
+        <input
+          type="text"
+          className="provider-detail-field__input"
+          value={draft}
+          disabled={disabled}
+          spellCheck={false}
+          aria-label={t("WorkBuddyUserAgentLabel")}
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={save}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") save();
+          }}
+        />
+      </label>
+      <div className="provider-detail-helper">{t("WorkBuddyUserAgentHelp")}</div>
+    </div>
   );
 }
