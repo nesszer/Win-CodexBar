@@ -464,7 +464,8 @@ fn result_from_grants(grants: &CreditGrantsResponse) -> ProviderFetchResult {
         grants.total_available.max(0.0)
     ));
     let cost = CostSnapshot::new(grants.total_used.max(0.0), "USD", "API credits")
-        .with_limit(grants.total_granted.max(0.0));
+        .with_limit(grants.total_granted.max(0.0))
+        .with_balance(grants.total_available);
     let cost = if let Some(expiry) = next_expiry {
         cost.with_resets_at(expiry)
     } else {
