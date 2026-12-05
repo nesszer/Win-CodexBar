@@ -9,8 +9,8 @@ use clap::Args;
 use serde::Serialize;
 
 use crate::core::{
-    CostSnapshot, FetchContext, ProviderError, ProviderFetchResult, ProviderId, RateWindow,
-    SourceMode, instantiate_provider,
+    CostSnapshot, FetchContext, ManualEmptyCookiePolicy, ProviderError, ProviderFetchResult,
+    ProviderId, RateWindow, SourceMode, instantiate_provider,
 };
 use crate::settings::{ApiKeys, ManualCookies, Settings};
 
@@ -161,12 +161,27 @@ fn diagnostic_fetch_context(
     source_mode: SourceMode,
     web_timeout: u64,
 ) -> FetchContext {
+    let manual_cookie_header = manual_cookies
+        .get(provider_id.cli_name())
+        .map(ToOwned::to_owned);
+    let manual_source = settings.cookie_source(provider_id) == "manual";
+    let saved_manual_cookie = manual_source
+        && manual_cookie_header
+            .as_deref()
+            .is_some_and(|cookie| !cookie.trim().is_empty());
+    // As in the app: Manual with no saved cookie never falls back to browser
+    // cookies when the provider fails closed, unless its web lane is opt-in
+    // and not selected.
+    let manual_cookie_missing = manual_source && !saved_manual_cookie && {
+        let provider = instantiate_provider(provider_id);
+        provider.manual_empty_cookie_policy() == ManualEmptyCookiePolicy::FailClosedWeb
+            && !(provider.web_is_opt_in() && source_mode != SourceMode::Web)
+    };
     FetchContext {
         source_mode,
         web_timeout,
-        manual_cookie_header: manual_cookies
-            .get(provider_id.cli_name())
-            .map(ToOwned::to_owned),
+        manual_cookie_header,
+        manual_cookie_missing,
         api_key: api_keys.get(provider_id.cli_name()).map(ToOwned::to_owned),
         workspace_id: settings
             .provider_config(provider_id)
@@ -174,8 +189,9 @@ fn diagnostic_fetch_context(
         organization_id: Some(settings.organization_id(provider_id))
             .filter(|id| !id.is_empty())
             .map(str::to_string),
+        // The User-Agent saved with manual cookies goes only with that saved cookie.
         manual_user_agent: Some(settings.manual_user_agent(provider_id))
-            .filter(|agent| settings.cookie_source(provider_id) == "manual" && !agent.is_empty())
+            .filter(|agent| saved_manual_cookie && !agent.is_empty())
             .map(str::to_string),
         seat_credit_entitlement: settings.seat_credit_entitlement(provider_id),
         api_region: settings
@@ -481,28 +497,67 @@ mod tests {
         assert_eq!(unset.organization_id, None);
     }
 
+    fn manual_cookie_context(
+        provider_id: ProviderId,
+        cookie_source: &str,
+        saved_cookie: Option<&str>,
+        source_mode: SourceMode,
+    ) -> FetchContext {
+        let mut settings = Settings::default();
+        settings.set_manual_user_agent(provider_id, " Mozilla/5.0 Edge fixture ");
+        settings.set_cookie_source(provider_id, cookie_source);
+        let mut cookies = ManualCookies::default();
+        if let Some(cookie) = saved_cookie {
+            cookies.set(provider_id.cli_name(), cookie);
+        }
+        diagnostic_fetch_context(
+            provider_id,
+            &settings,
+            &ApiKeys::default(),
+            &cookies,
+            source_mode,
+            30,
+        )
+    }
+
     #[test]
-    fn diagnostic_context_carries_the_workbuddy_user_agent_only_for_manual_cookies() {
-        let context = |cookie_source: &str| {
-            let mut settings = Settings::default();
-            settings.set_manual_user_agent(ProviderId::WorkBuddy, " Mozilla/5.0 Edge fixture ");
-            settings
-                .provider_config_mut(ProviderId::WorkBuddy)
-                .cookie_source = Some(cookie_source.to_string());
-            diagnostic_fetch_context(
-                ProviderId::WorkBuddy,
-                &settings,
-                &ApiKeys::default(),
-                &ManualCookies::default(),
-                SourceMode::Web,
-                30,
-            )
-        };
+    fn diagnostic_context_sends_the_user_agent_only_with_the_saved_manual_cookie() {
+        let manual = manual_cookie_context(
+            ProviderId::WorkBuddy,
+            "manual",
+            Some("synthetic-workbuddy-cookie"),
+            SourceMode::Web,
+        );
         assert_eq!(
-            context("manual").manual_user_agent.as_deref(),
+            manual.manual_user_agent.as_deref(),
             Some(" Mozilla/5.0 Edge fixture ")
         );
-        assert_eq!(context("auto").manual_user_agent, None);
+        assert!(!manual.manual_cookie_missing);
+
+        let automatic = manual_cookie_context(
+            ProviderId::WorkBuddy,
+            "auto",
+            Some("synthetic-workbuddy-cookie"),
+            SourceMode::Web,
+        );
+        assert_eq!(automatic.manual_user_agent, None);
+    }
+
+    #[test]
+    fn diagnostic_context_fails_closed_without_a_saved_manual_cookie() {
+        let missing = manual_cookie_context(ProviderId::WorkBuddy, "manual", None, SourceMode::Web);
+        assert!(missing.manual_cookie_missing);
+        assert_eq!(missing.manual_user_agent, None);
+
+        // Automatic keeps its browser fallback.
+        let automatic = manual_cookie_context(ProviderId::WorkBuddy, "auto", None, SourceMode::Web);
+        assert!(!automatic.manual_cookie_missing);
+
+        // As in the app, an opt-in web provider fails closed only when Web is selected.
+        let opt_in_auto = manual_cookie_context(ProviderId::Zed, "manual", None, SourceMode::Auto);
+        assert!(!opt_in_auto.manual_cookie_missing);
+        let opt_in_web = manual_cookie_context(ProviderId::Zed, "manual", None, SourceMode::Web);
+        assert!(opt_in_web.manual_cookie_missing);
     }
 
     #[test]
