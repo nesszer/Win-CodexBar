@@ -509,17 +509,22 @@ pub(crate) fn metric_status_label(
         .unwrap_or_else(|| headline_status_label(snapshot, settings.show_as_used, language))
 }
 
-/// Status text when the primary is an informational placeholder the card
-/// hides (a weekly-only Claude plan's "No active 5h session"): the measured
-/// lane the tray icon draws, led by its lane title ("Weekly 60% left").
-/// `None` for a visible informational primary (balances), which keeps its
-/// own text, and when no measured lane is selected.
+/// Status text when the primary is a hidden placeholder for an unmeasured
+/// timed lane (a weekly-only Claude plan's "No active 5h session"): the
+/// measured lane the tray icon draws, led by its lane title when exactly one
+/// lane matches ("Weekly 60% left").
+///
+/// Only a hidden informational row that still carries a window length is such
+/// a notice. Hidden rows without one hold the provider's value or label
+/// ("Balance: $12.00", "Spend: $3.10", "Account plan") and keep today's
+/// headline text, as do visible informational rows.
 fn hidden_primary_status_label(
     snapshot: &ProviderUsageSnapshot,
     settings: &Settings,
     language: Language,
 ) -> Option<String> {
-    if !(snapshot.primary.is_informational && snapshot.primary.hidden_on_card) {
+    let primary = &snapshot.primary;
+    if !(primary.is_informational && primary.hidden_on_card && primary.window_minutes.is_some()) {
         return None;
     }
     let window = crate::usage_metric::selected_usage_window(snapshot, settings);
@@ -539,34 +544,38 @@ fn hidden_primary_status_label(
     })
 }
 
-/// Title of the snapshot lane `window` was selected from, when it has one.
+/// Title of the one snapshot lane `window` was selected from. `None` when
+/// no lane or more than one lane matches (a Sonnet lane equal to Weekly), or
+/// when the matching lane has no title (the model-specific lane).
 fn lane_title<'a>(
     snapshot: &'a ProviderUsageSnapshot,
     window: &RateWindowSnapshot,
 ) -> Option<&'a str> {
-    let same = |lane: &RateWindowSnapshot| {
-        lane.used_percent == window.used_percent
-            && lane.window_minutes == window.window_minutes
-            && lane.resets_at == window.resets_at
-            && lane.reset_description == window.reset_description
-    };
-    let named = |lane: Option<&RateWindowSnapshot>, title: Option<&'a String>| {
-        lane.filter(|lane| same(*lane))
-            .and(title.map(String::as_str))
-    };
-    named(
-        snapshot.secondary.as_ref(),
-        snapshot.secondary_label.as_ref(),
-    )
-    .or_else(|| named(snapshot.tertiary.as_ref(), snapshot.tertiary_label.as_ref()))
-    .or_else(|| {
+    let lanes = [
+        (
+            snapshot.secondary.as_ref(),
+            snapshot.secondary_label.as_deref(),
+        ),
+        (snapshot.model_specific.as_ref(), None),
+        (
+            snapshot.tertiary.as_ref(),
+            snapshot.tertiary_label.as_deref(),
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(lane, title)| lane.map(|lane| (lane, title)))
+    .chain(
         snapshot
             .extra_rate_windows
             .iter()
-            .find(|extra| same(&extra.window))
-            .map(|extra| extra.title.as_str())
-    })
-    .filter(|title| !title.trim().is_empty())
+            .map(|extra| (&extra.window, Some(extra.title.as_str()))),
+    );
+    let mut matches = lanes.filter(|(lane, _)| crate::usage_metric::same_window(lane, window));
+    let (_, title) = matches.next()?;
+    if matches.next().is_some() {
+        return None;
+    }
+    title.filter(|title| !title.trim().is_empty())
 }
 
 /// Compact status text for [`headline_window`]. A locally estimated quota

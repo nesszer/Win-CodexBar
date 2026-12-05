@@ -1360,6 +1360,7 @@ fn weekly_only_claude() -> ProviderUsageSnapshot {
     snapshot.primary.is_informational = true;
     snapshot.primary.hidden_on_card = true;
     snapshot.primary.reset_description = Some("No active 5h session".to_string());
+    snapshot.primary.window_minutes = Some(300);
     snapshot.secondary_label = Some("Weekly".to_string());
     snapshot
 }
@@ -1392,6 +1393,58 @@ fn visible_informational_primary_keeps_its_own_status() {
     assert_eq!(
         metric_status_label(&snapshot, &Settings::default(), Language::English),
         "Balance: $5.00"
+    );
+}
+
+/// Claude Platform without a subscription grant: the hidden primary holds the
+/// balance (no window length) beside a measured purchased-credit lane.
+#[test]
+fn hidden_balance_primary_keeps_its_balance_text() {
+    let mut snapshot = fake_snapshot_with(
+        "claudeplatform",
+        "Claude Platform",
+        0.0,
+        Some(30.0),
+        None,
+        None,
+    );
+    snapshot.primary.is_informational = true;
+    snapshot.primary.hidden_on_card = true;
+    snapshot.primary.reset_description = Some("Balance: $12.00".to_string());
+    snapshot.secondary_label = Some("Purchased credit".to_string());
+
+    assert_eq!(
+        metric_status_label(&snapshot, &Settings::default(), Language::English),
+        "Balance: $12.00"
+    );
+}
+
+/// Any provider whose hidden primary is a timed-lane notice reads its
+/// measured lane, not the notice.
+#[test]
+fn hidden_timed_notice_reads_the_measured_lane_for_any_provider() {
+    let mut snapshot = fake_snapshot_with("langdock", "Langdock", 0.0, Some(25.0), None, None);
+    snapshot.primary.is_informational = true;
+    snapshot.primary.hidden_on_card = true;
+    snapshot.primary.window_minutes = Some(300);
+    snapshot.primary.reset_description = Some("No active session".to_string());
+    snapshot.secondary_label = Some("Weekly".to_string());
+
+    assert_eq!(
+        metric_status_label(&snapshot, &Settings::default(), Language::English),
+        "Weekly 75% left"
+    );
+}
+
+/// A Sonnet lane equal to Weekly matches two lanes, so no title is guessed.
+#[test]
+fn tied_lanes_name_no_lane() {
+    let mut snapshot = weekly_only_claude();
+    snapshot.model_specific = snapshot.secondary.clone();
+
+    assert_eq!(
+        metric_status_label(&snapshot, &Settings::default(), Language::English),
+        "60% left"
     );
 }
 

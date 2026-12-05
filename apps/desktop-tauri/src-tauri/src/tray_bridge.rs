@@ -884,6 +884,7 @@ mod tests {
         claude.primary.is_informational = true;
         claude.primary.hidden_on_card = true;
         claude.primary.reset_description = Some("No active 5h session".to_string());
+        claude.primary.window_minutes = Some(300);
         claude.secondary_label = Some("Weekly".to_string());
 
         assert_eq!(
