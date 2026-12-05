@@ -77,10 +77,12 @@ pub(super) fn parse_amp_display_text(
     let subscription = parse_amp_subscription_usage(&text, now);
     let individual_credits = parse_individual_credits(&text);
     let workspaces = parse_workspace_balances(&text);
+    let enterprise_workspaces = parse_enterprise_workspaces(&text);
     if free.is_none()
         && subscription.is_none()
         && individual_credits.is_none()
         && workspaces.is_empty()
+        && enterprise_workspaces.is_empty()
     {
         return Err(ProviderError::Parse("Missing Amp usage data".to_string()));
     }
@@ -100,7 +102,16 @@ pub(super) fn parse_amp_display_text(
         }
         (None, Some(window)) => UsageSnapshot::new(window).with_login_method("Amp Free"),
         (None, None) => {
-            UsageSnapshot::new(RateWindow::informational("Amp credits")).with_login_method("Amp")
+            let plan = if enterprise_workspaces.is_empty() {
+                "Amp"
+            } else {
+                "Enterprise"
+            };
+            // No Free line or subscription: the top row holds only credits, so it
+            // must not inherit Amp's default "Amp Free" label.
+            UsageSnapshot::new(RateWindow::informational("Amp credits"))
+                .with_login_method(plan)
+                .with_primary_label("Credits")
         }
     };
     if let Some(identity) = identity {
@@ -112,7 +123,11 @@ pub(super) fn parse_amp_display_text(
         }
     }
 
-    details.extend(credit_details(individual_credits, &workspaces));
+    details.extend(credit_details(
+        individual_credits,
+        &workspaces,
+        &enterprise_workspaces,
+    ));
     Ok(AmpDisplayUsage { usage, details })
 }
 
@@ -278,9 +293,26 @@ fn parse_workspace_balances(text: &str) -> Vec<(String, f64)> {
         .collect()
 }
 
+/// Enterprise workspaces report who pays instead of a balance, so there is
+/// no dollar amount to meter.
+fn parse_enterprise_workspaces(text: &str) -> Vec<String> {
+    let Ok(re) =
+        Regex::new(r"(?im)^\s*Workspace\s+(.+?):\s*usage\s+paid\s+by\s+your\s+enterprise\b")
+    else {
+        return Vec::new();
+    };
+    re.captures_iter(text)
+        .filter_map(|caps| {
+            let name = caps.get(1)?.as_str().trim();
+            (!name.is_empty()).then(|| name.to_string())
+        })
+        .collect()
+}
+
 fn credit_details(
     individual_credits: Option<f64>,
     workspaces: &[(String, f64)],
+    enterprise_workspaces: &[String],
 ) -> Vec<ProviderDisplayDetail> {
     let individual = individual_credits.and_then(|remaining| {
         ProviderDisplayDetail::new("amp-credits-individual", "Individual", usd(remaining))?
@@ -298,7 +330,22 @@ fn credit_details(
             )?
             .with_section_title(CREDITS_SECTION)
         });
-    individual.into_iter().chain(workspaces).collect()
+    let enterprise = enterprise_workspaces
+        .iter()
+        .enumerate()
+        .filter_map(|(index, name)| {
+            ProviderDisplayDetail::new(
+                format!("amp-credits-enterprise-{index}"),
+                format!("Workspace {name}"),
+                "Enterprise",
+            )?
+            .with_section_title(CREDITS_SECTION)
+        });
+    individual
+        .into_iter()
+        .chain(workspaces)
+        .chain(enterprise)
+        .collect()
 }
 
 fn looks_signed_out(text: &str) -> bool {
@@ -515,6 +562,7 @@ Amp Free: 61% remaining today (resets daily)\n",
             at(1_700_000_000),
         );
         assert!(parsed.usage.primary.is_informational);
+        assert_eq!(parsed.usage.primary_label.as_deref(), Some("Credits"));
         assert!(parsed.usage.secondary.is_none());
         assert_eq!(parsed.usage.login_method.as_deref(), Some("Amp"));
         assert_eq!(detail_value(&parsed, "Individual"), Some("$25.64"));
@@ -531,6 +579,42 @@ Workspace Beta: $7 remaining\n",
             Some("$1,234.56")
         );
         assert_eq!(detail_value(&workspaces, "Workspace Beta"), Some("$7.00"));
+    }
+
+    #[test]
+    fn enterprise_paid_workspace_loads_without_balance_or_quota() {
+        let now = at(1_700_000_000);
+        let parsed = super::super::cli::usage_from_amp_cli_output(
+            "Signed in as member@example.test (member)\n\
+**Workspace example:** usage paid by your enterprise - https://ampcode.com/workspaces/example",
+            now,
+        )
+        .expect("enterprise workspace parses");
+        assert!(parsed.usage.primary.is_informational);
+        assert_eq!(parsed.usage.primary_label.as_deref(), Some("Credits"));
+        assert!(parsed.usage.secondary.is_none());
+        assert_eq!(parsed.usage.login_method.as_deref(), Some("Enterprise"));
+        assert_eq!(
+            parsed.usage.account_email.as_deref(),
+            Some("member@example.test")
+        );
+        let row = detail(&parsed, "Workspace example").expect("enterprise row");
+        assert_eq!(row.value(), "Enterprise");
+        assert_eq!(row.section_title(), Some("Credits"));
+        assert!(parsed.into_fetch_result("cli").cost.is_none());
+
+        let mixed = parse(
+            "Signed in as member@example.test (member)\n\
+Amp Free: 75% remaining today (resets daily)\n\
+Workspace example: usage paid by your enterprise\n",
+            now,
+        );
+        assert_eq!(mixed.usage.primary.used_percent, 25.0);
+        assert_eq!(mixed.usage.login_method.as_deref(), Some("Amp Free"));
+        assert_eq!(
+            detail_value(&mixed, "Workspace example"),
+            Some("Enterprise")
+        );
     }
 
     #[test]
