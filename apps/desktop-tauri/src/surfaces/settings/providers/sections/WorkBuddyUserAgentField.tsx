@@ -24,6 +24,8 @@ export function WorkBuddyUserAgentField({ value, cookieSource, disabled, t, onSe
   const submitted = useRef<string | null>(null);
   useEffect(() => {
     const sent = submitted.current;
+    // An earlier save came back while a later one is still pending: wait for it.
+    if (sent !== null && value !== sent) return;
     submitted.current = null;
     // Keep edits typed while a save was in flight.
     setDraft((current) => (sent === null || current === sent ? value : current));
@@ -32,7 +34,8 @@ export function WorkBuddyUserAgentField({ value, cookieSource, disabled, t, onSe
   if (cookieSource !== "manual") return null;
 
   const save = () => {
-    if (draft === value) return;
+    // Compare with the pending save, so restoring the old value while another is in flight still saves.
+    if (draft === (submitted.current ?? value)) return;
     submitted.current = draft;
     onSettingsChange({ workBuddyUserAgent: draft });
   };
