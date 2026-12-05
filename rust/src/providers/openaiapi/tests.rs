@@ -89,6 +89,19 @@ fn openai_api_credit_snapshot_formats_available_balance() {
 }
 
 #[test]
+fn openai_api_credit_snapshot_exports_available_balance() {
+    let result = result_from_grants(&CreditGrantsResponse {
+        total_granted: 100.0,
+        total_used: 25.0,
+        total_available: 75.0,
+        grants: None,
+    });
+    let cost = result.cost.expect("credit grants produce a cost snapshot");
+    assert_eq!(cost.balance, Some(75.0));
+    assert_eq!(cost.format_balance().as_deref(), Some("$75.00"));
+}
+
+#[test]
 fn openai_admin_usage_accepts_numeric_string_cost_amounts() {
     let costs = [cost_bucket(serde_json::json!("12.50"))];
     let completions = [CompletionsUsageBucket {
