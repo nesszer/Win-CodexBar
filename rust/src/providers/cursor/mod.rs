@@ -246,6 +246,10 @@ impl Provider for CursorProvider {
         false
     }
 
+    fn named_extra_metrics(&self) -> &'static [crate::core::NamedExtraMetric] {
+        NAMED_EXTRA_METRICS
+    }
+
     fn id(&self) -> ProviderId {
         ProviderId::Cursor
     }

@@ -16,6 +16,7 @@ describe("localizeWindowLabel", () => {
     expect(localizeWindowLabel("Personal budget", t)).toBe("t:WindowLabelPersonalBudget");
     expect(localizeWindowLabel("5-hour", t)).toBe("t:WindowLabelHours".replace("{}", "5"));
     expect(localizeProviderLabel("API key limit", t)).toBe("t:WindowLabelApiKeyLimit");
+    expect(localizeWindowLabel("Organization", t)).toBe("t:DevinOrganizationLabel");
   });
 
   it("fills the duration templates", () => {

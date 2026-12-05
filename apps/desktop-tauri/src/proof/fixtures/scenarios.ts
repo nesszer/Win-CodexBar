@@ -15,7 +15,6 @@ import type {
   CodexToolOperation,
   CodexWorkspacesSessionUsage,
   DetectedBrowserBridge,
-  ProviderCatalogEntry,
   ProviderUsageSnapshot,
   QuotaWindowHistoryBridge,
   SettingsSnapshot,
@@ -24,6 +23,7 @@ import type {
 } from "../../types/bridge";
 import { ukLocaleOverrides } from "../locale";
 import {
+  type ProofCatalogEntry,
   PROOF_PROVIDER_CATALOG,
   baseSettings,
   catalogOrder,
@@ -66,6 +66,7 @@ export const PROOF_SCENARIO_NAMES = [
   "kimi-bonus-credits",
   "agent-sessions-hosts",
   "copilot-daily-target",
+  "perplexity-org-credits",
   "workbuddy-manual-cookies",
 ] as const;
 
@@ -75,7 +76,7 @@ export type ProofScenarioName = (typeof PROOF_SCENARIO_NAMES)[number];
 export interface ProofScenario {
   name: ProofScenarioName;
   settings: SettingsSnapshot;
-  catalog: ProviderCatalogEntry[];
+  catalog: ProofCatalogEntry[];
   providers: ProviderUsageSnapshot[];
   codexAccounts: CodexAccountsStateBridge;
   claudeAccounts: ClaudeAccount[];
@@ -388,6 +389,52 @@ function kimiSnapshot(now: Date): ProviderUsageSnapshot {
           progress: { used: 0.6, total: 1 },
         },
       ],
+    },
+  );
+}
+
+/**
+ * A Perplexity organization member whose own credits are spent: the recurring
+ * lane is full, the bonus and purchased pools are empty, and the organization
+ * pool (upstream 0.83.0) has 3342 of 27713 credits left.
+ */
+function perplexitySnapshot(now: Date): ProviderUsageSnapshot {
+  const emptyPool = (resetDescription: string) => ({
+    ...rateWindow(now, 0, null, null),
+    isInformational: true,
+    resetDescription,
+  });
+  // Automatic spends pools in order: recurring credits are spent, so the
+  // backend selects the Organization pool.
+  const organization = {
+    ...rateWindow(now, (24371 / 27713.28) * 100, null, null),
+    resetDescription: "24371/27713 credits",
+    descriptionIsDetail: true,
+  };
+  return providerSnapshot(
+    {
+      providerId: "perplexity",
+      displayName: "Perplexity",
+      primary: { ...rateWindow(now, 100, null, 20 * DAY_MINUTES), resetDescription: "500/500 credits" },
+      primaryLabel: "Credits",
+      updatedAt: isoBefore(now, 1),
+    },
+    {
+      secondaryLabel: "Bonus credits",
+      secondary: emptyPool("0/0 bonus"),
+      tertiary: emptyPool("0/0 credits"),
+      extraRateWindows: [
+        {
+          fallbackLane: false,
+          id: "org-credits",
+          title: "Organization",
+          window: organization,
+        },
+      ],
+      selectedMetric: organization,
+      accountEmail: null,
+      planName: "Pro",
+      sourceLabel: "web",
     },
   );
 }
@@ -1307,6 +1354,19 @@ function kimiBonusCreditsScenario(now: Date): ProofScenario {
   };
 }
 
+/** Perplexity with its organization pool, the only named menu bar metric it declares. */
+function perplexityOrgCreditsScenario(now: Date): ProofScenario {
+  return {
+    name: "perplexity-org-credits",
+    settings: baseSettings({ enabledProviders: ["perplexity"] }),
+    catalog: PROOF_PROVIDER_CATALOG,
+    providers: [perplexitySnapshot(now)],
+    codexAccounts: emptyCodexAccounts(),
+    claudeAccounts: [],
+    localSpend: [],
+  };
+}
+
 /** A monthly allowance with a daily target and no pace: 52% left over 18 days. */
 function copilotDailyTargetScenario(now: Date): ProofScenario {
   const snapshot = copilotSnapshot(now);
@@ -1405,6 +1465,7 @@ const BUILDERS: Record<ProofScenarioName, (now: Date) => ProofScenario> = {
   "kimi-bonus-credits": kimiBonusCreditsScenario,
   "agent-sessions-hosts": agentSessionsHostsScenario,
   "copilot-daily-target": copilotDailyTargetScenario,
+  "perplexity-org-credits": perplexityOrgCreditsScenario,
   "workbuddy-manual-cookies": workBuddyManualCookiesScenario,
 };
 

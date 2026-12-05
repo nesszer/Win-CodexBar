@@ -29,12 +29,16 @@ const USAGE_INSIGHTS_HEADING: &str = "what's contributing to your limits usage?"
 /// quota text and whether an insights list was present. ASCII lowercasing
 /// keeps byte offsets aligned with `rendered`.
 pub(super) fn split_usage_insights(mut rendered: String) -> (String, bool) {
-    match rendered.to_ascii_lowercase().find(USAGE_INSIGHTS_HEADING) {
-        Some(index) => {
-            rendered.truncate(index);
-            (rendered, true)
-        }
-        None => (rendered, false),
+    let quota_len = without_usage_insights(&rendered).len();
+    let has_insights = quota_len < rendered.len();
+    rendered.truncate(quota_len);
+    (rendered, has_insights)
+}
+
+fn without_usage_insights(text: &str) -> &str {
+    match text.to_ascii_lowercase().find(USAGE_INSIGHTS_HEADING) {
+        Some(index) => &text[..index],
+        None => text,
     }
 }
 
@@ -140,6 +144,29 @@ pub(super) fn extract_reset_description(text: &str, label: &str) -> Option<Strin
 pub(super) fn extract_inline_reset_description(text: &str) -> Option<String> {
     let pos = text.to_ascii_lowercase().find("resets")?;
     Some(text[pos..].trim().to_string())
+}
+
+/// The latest `/usage` panel without its insights: the tail from the last
+/// settings header ("Settings:" or the colon-free tab bar), when it carries
+/// usage data or a loading placeholder (upstream `trimToLatestUsagePanel`).
+fn latest_usage_panel(text: &str) -> Option<&str> {
+    let header = Regex::new(r"(?i)settings(?::|\s+status\s+config\s+usage)").ok()?;
+    let start = header.find_iter(text).last()?.start();
+    let panel = without_usage_insights(&text[start..]);
+    let lower = panel.to_ascii_lowercase();
+    let has_usage_words = ["used", "left", "remaining", "available"]
+        .iter()
+        .any(|word| lower.contains(word));
+    let has_data = (lower.contains('%') && has_usage_words) || lower.contains("loading usage");
+    (lower.contains("usage") && has_data).then_some(panel)
+}
+
+/// Claude Code's "Per-model breakdown unavailable (…)" notice from the latest
+/// panel of the uncut capture, without the CLI's interactive retry shortcut.
+pub(super) fn model_breakdown_notice(rendered: &str) -> Option<String> {
+    let re = Regex::new(r"(?i)Per-model breakdown unavailable(?:[ \t]*\([^\r\n)]*\))?").ok()?;
+    let panel = latest_usage_panel(rendered).unwrap_or_else(|| without_usage_insights(rendered));
+    Some(re.find(panel)?.as_str().trim().to_string())
 }
 
 /// Clean up a plan name from rendered (escape-free) text: drop bracketed
