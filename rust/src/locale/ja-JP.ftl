@@ -1554,6 +1554,7 @@ ProviderLabelScope = スコープ
 ProviderLabelSubscriptionCreditsAvailable = 利用可能なサブスクリプションクレジット
 ProviderLabelTotalCreditsAvailable = 利用可能なクレジット合計
 ProviderLabelTotalCredits = クレジット合計
+ProviderLabelThisWeek = 今週
 ProviderLabelUsedThisCycle = このサイクルの使用量
 ProviderLabelBankCap = 繰越上限
 ProviderLabelNextRefill = 次回の補充

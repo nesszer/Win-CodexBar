@@ -1972,6 +1972,7 @@ locale_keys! {
     ProviderLabelSubscriptionCreditsAvailable,
     ProviderLabelTotalCreditsAvailable,
     ProviderLabelTotalCredits,
+    ProviderLabelThisWeek,
     ProviderLabelUsedThisCycle,
     ProviderLabelBankCap,
     ProviderLabelNextRefill,
