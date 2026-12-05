@@ -830,3 +830,48 @@ async fn openai_balance_failure_keeps_the_admin_outage_error() {
         "{error}"
     );
 }
+
+/// Upstream #5135: a saved organization goes on the legacy balance request only.
+#[tokio::test]
+async fn openai_saved_organization_scopes_only_the_balance_request() {
+    let mut server = Server::new_async().await;
+    let costs = server
+        .mock("GET", COSTS_PATH)
+        .match_query(Matcher::Any)
+        .match_header("OpenAI-Organization", Matcher::Missing)
+        .with_status(403)
+        .expect(1)
+        .create_async()
+        .await;
+    let grants = server
+        .mock("GET", GRANTS_PATH)
+        .match_header("OpenAI-Organization", "org-fixture")
+        .with_status(200)
+        .with_body(GRANTS_BODY)
+        .expect(1)
+        .create_async()
+        .await;
+    let provider_key = serde_json::to_value(ProviderId::OpenAIApi).unwrap();
+    let mut configs = serde_json::Map::new();
+    configs.insert(
+        provider_key.as_str().unwrap().to_string(),
+        serde_json::json!({ "organization_id": " org-fixture " }),
+    );
+    let settings: crate::settings::Settings =
+        serde_json::from_value(serde_json::json!({ "provider_configs": configs })).unwrap();
+    let mut ctx = crate::core::build_fetch_context(
+        ProviderId::OpenAIApi,
+        &settings,
+        &Default::default(),
+        &Default::default(),
+        None,
+    );
+    ctx.api_key = Some("sk-test".to_string());
+    ctx.live_usage_enabled = false;
+
+    let result = provider(&server).fetch_usage(&ctx).await.unwrap();
+
+    costs.assert_async().await;
+    grants.assert_async().await;
+    assert_eq!(result.source_label, "billing-api");
+}
