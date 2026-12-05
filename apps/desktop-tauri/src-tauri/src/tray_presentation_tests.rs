@@ -1483,6 +1483,7 @@ fn trustedrouter_status_row_reads_remaining_for_zero_limit_keys() {
     // Remaining balance. A key with a real limit keeps its meter percentage.
     let settings = Settings {
         tray_icon_mode: TrayIconMode::PerProvider,
+        show_as_used: true,
         ..Settings::default()
     };
     let mut zero = fake_snapshot("trustedrouter", "TrustedRouter", 0.0);
@@ -1508,6 +1509,29 @@ fn trustedrouter_status_row_reads_remaining_for_zero_limit_keys() {
         vec![(
             "trustedrouter".to_string(),
             "TrustedRouter 25% used".to_string()
+        )]
+    );
+}
+
+#[test]
+fn trustedrouter_status_row_reads_spend_for_unlimited_keys() {
+    // A key without a limit has no Remaining row. Its hidden informational
+    // headline states spend, so the tray shows that instead of a percentage.
+    let settings = Settings {
+        tray_icon_mode: TrayIconMode::PerProvider,
+        show_as_used: true,
+        ..Settings::default()
+    };
+    let mut unlimited = fake_snapshot("trustedrouter", "TrustedRouter", 0.0);
+    unlimited.primary.is_informational = true;
+    unlimited.primary.reset_description = Some("$3.25 spent".to_string());
+    let unlimited = vec![unlimited];
+    let plan = TrayPresentationPlan::resolve(&settings, &unlimited, None);
+    assert_eq!(
+        plan.status_labels(Language::English),
+        vec![(
+            "trustedrouter".to_string(),
+            "TrustedRouter $3.25 spent".to_string()
         )]
     );
 }

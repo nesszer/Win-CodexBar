@@ -594,7 +594,7 @@
       "size": [310, 1032],
       "steps": [
         { "expectText": ["TrustedRouter", "Today", "This week", "Total usage"] },
-        { "expectNoText": ["Remaining", "Spending limit", "$3.40 / $10.00"] },
+        { "expectNoText": ["Remaining", "Spending limit", "$3.40 / $10.00", "$3.25 spent"] },
         { "screenshot": "flyout-trustedrouter-unlimited", "clip": "panel" }
       ]
     },
