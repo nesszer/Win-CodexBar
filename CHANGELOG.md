@@ -9,6 +9,7 @@
 
 ## [Windows] Unreleased
 
+- Antigravity: live usage works again with Antigravity 2.x, which starts its language server in hub mode without a `--csrf_token` flag. CodexBar now reads the token and API port from the hub's `~/.gemini/antigravity/daemon/hub_<port>.json` file whose `pid` matches the running server, instead of reporting "Antigravity is not running". (upstream #5164, #1134)
 - AWS Bedrock: daily cost history keeps days where Cost Explorer measured zero Bedrock spend instead of dropping them. Cost Explorer results (billed per request by AWS) are reused for up to six hours: the monthly total on automatic background refreshes only (the Refresh button, the CLI and `serve` fetch it fresh), and the daily history on every refresh. A reused result shows the time it was measured. (upstream #4948, #4874, #1131)
 - OpenCode Go: in Auto, a slow local history scan no longer holds back server quota. If the scan is still running after 5 seconds, the remote sources are asked, and quota they return is shown without waiting for the scan (its source reads `cli`, `api` or `web` instead of `local+cli`, `local+api` or `local+web`). Without server quota, the refresh still waits for the scan to finish. A scan that finishes within 5 seconds gives the same result as before. (upstream #5062, #1132)
 - Kiro: a multi-word plan in the CLI's "Estimated Usage" header keeps every word, so "KIRO PRO MAX" no longer shows as "KIRO PRO". (#1130)
