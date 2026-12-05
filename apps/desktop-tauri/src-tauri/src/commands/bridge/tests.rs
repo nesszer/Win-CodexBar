@@ -230,3 +230,17 @@ fn provider_card_wording_crosses_the_bridge() {
     .unwrap();
     assert!(json["cost"].get("titleKey").is_none());
 }
+
+#[test]
+fn card_cost_drops_a_balance_the_provider_keeps_off_the_card() {
+    let cost = codexbar::core::CostSnapshot::new(25.0, "USD", "API credits")
+        .with_limit(100.0)
+        .with_balance(75.0);
+    assert_eq!(cost_snapshot_bridge(&cost).balance, Some(75.0));
+
+    let card = cost_snapshot_bridge(&cost.balance_off_card());
+    assert_eq!(card.balance, None);
+    assert_eq!(card.formatted_balance, None);
+    assert_eq!(card.balance_updated_at, None);
+    assert_eq!((card.limit, card.remaining), (Some(100.0), Some(75.0)));
+}

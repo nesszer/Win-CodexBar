@@ -1241,6 +1241,20 @@ mod tests {
     }
 
     #[test]
+    fn card_view_drops_only_a_balance_kept_off_the_card() {
+        let cost = CostSnapshot::new(25.0, "USD", "API credits")
+            .with_limit(100.0)
+            .with_balance(75.0);
+        assert_eq!(cost.for_card().balance, Some(75.0));
+
+        let data_only = cost.balance_off_card();
+        let card = data_only.for_card();
+        assert_eq!((card.balance, card.balance_updated_at), (None, None));
+        assert_eq!((card.used, card.limit), (25.0, Some(100.0)));
+        assert_eq!(serde_json::to_value(&data_only).unwrap()["balance"], 75.0);
+    }
+
+    #[test]
     fn cost_provenance_survives_persistence_roundtrip() {
         let observed_at = DateTime::<Utc>::from_timestamp(123, 0).unwrap();
         let cost = CostSnapshot::new(2.0, "Credits", "Extra usage")
