@@ -885,6 +885,42 @@ async fn only_reward_grants_with_known_remaining_credits_bound_the_expiry() {
     assert_eq!(expiries, vec![expiry.as_str()]);
 }
 
+/// A failed free listing keeps the reward balance and the paid reset; only
+/// the expiry, which lives in that listing, is missing.
+#[tokio::test]
+async fn a_failed_free_listing_keeps_the_reward_window_and_the_paid_reset() {
+    const SUMMARY: &str = r#"{"code":0,"msg":"OK","data":{"Packages":[
+      {"CycleTotalCapacity":"2000","CycleRemainCapacity":"1500","CapacityUnit":"credits"}
+    ],"CreditGroups":[
+      {"Kind":"benefit","CycleTotalCapacity":"2139","CycleRemainCapacity":"621","CapacityUnit":"credits"}
+    ]}}"#;
+    const PAID: &str = r#"{"code":0,"msg":"OK","data":{"Accounts":[
+      {"PackageCode":"TCACA_code_002_AkiJS3ZHF5","CapacityUnit":"credits","CycleEndTime":"2026-11-24 12:44:13"}
+    ]}}"#;
+    let (base_url, log) = serve(|seen| match seen.path.as_str() {
+        SUMMARY_FIXTURE_PATH => (200, SUMMARY.to_owned()),
+        PAID_FIXTURE_PATH => (200, PAID.to_owned()),
+        FREE_FIXTURE_PATH => (500, "{}".to_owned()),
+        path => default_route(path),
+    });
+    let result = provider(&base_url, chrome_154, no_browser_sessions)
+        .fetch_usage(&manual(FIXTURE_COOKIE))
+        .await
+        .expect("balance survives");
+    assert_eq!(
+        paths(&log),
+        vec![SUMMARY_FIXTURE_PATH, PAID_FIXTURE_PATH, FREE_FIXTURE_PATH]
+    );
+    // 2026-11-24 12:44:13 +08:00, plus one second.
+    assert_eq!(result.usage.primary.resets_at, at(1_795_495_454));
+    let rewards = rewards_window(&result).expect("reward window");
+    assert_eq!(
+        rewards.window.reset_description.as_deref(),
+        Some("621 / 2,139 credits left")
+    );
+    assert!(result.display_details.is_empty());
+}
+
 /// Upstream #4799 `reward expiries never stand in for allowance resets`.
 #[tokio::test]
 async fn reward_expiries_never_stand_in_for_allowance_resets() {

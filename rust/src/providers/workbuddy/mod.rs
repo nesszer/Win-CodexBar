@@ -171,7 +171,9 @@ impl WorkBuddyProvider {
                 continue;
             };
             let summary = model::parse_summary(&data)?;
-            // Without a meter or rewards, nothing shows what the listings answer.
+            // Deliberate difference from upstream #4799, whose `listings()` runs
+            // on every refresh: with a zero allowance and no reward credits,
+            // nothing displays the reset or expiry, so the listings are skipped.
             let wants_rewards = summary.rewards.is_some();
             let ends = if summary.total > 0.0 || wants_rewards {
                 listing_ends(&site, cookie, agent.as_deref(), (self.now)(), wants_rewards).await
