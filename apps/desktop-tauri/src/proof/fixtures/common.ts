@@ -218,7 +218,7 @@ export function baseSettings(overrides: Partial<SettingsSnapshot> = {}): Setting
     codexOpenaiWebBatterySaverEnabled: false,
     openAiLiveUsageEnabled: true,
     openAiModelRateLimits: [],
-  openAiOrganizationId: "",
+    openAiOrganizationId: "",
     disableKeychainAccess: false,
     wayfinderGatewayUrl: "",
     providerMetrics: {},
