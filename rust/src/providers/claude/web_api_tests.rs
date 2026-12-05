@@ -531,6 +531,43 @@ fn weekly_only_web_response_hides_the_missing_session_row() {
     assert!(!snapshot.primary.hidden_on_card);
 }
 
+/// A weekly lane without `utilization` converts to 0% but reports nothing, so
+/// it does not stand in for the missing session; an explicit 0 does.
+#[test]
+fn unreported_weekly_utilization_keeps_the_session_row() {
+    let fetcher = ClaudeWebApiFetcher::new();
+    for (json, hidden) in [
+        (r#"{"five_hour": null, "seven_day": {}}"#, false),
+        (
+            r#"{"five_hour": null, "seven_day": {"utilization": 0}}"#,
+            true,
+        ),
+        (r#"{"five_hour": null, "seven_day_opus": {}}"#, false),
+        (
+            r#"{"five_hour": null, "seven_day_opus": {"utilization": 0}}"#,
+            true,
+        ),
+        (r#"{"five_hour": null, "seven_day_oauth_apps": {}}"#, false),
+        (
+            r#"{"five_hour": null, "seven_day_oauth_apps": {"utilization": 0}}"#,
+            true,
+        ),
+        (
+            r#"{"five_hour": null, "seven_day": {}, "seven_day_opus": {"utilization": 0}}"#,
+            true,
+        ),
+    ] {
+        let usage: super::UsageResponse = serde_json::from_str(json).unwrap();
+        let (snapshot, _) = fetcher.build_usage_and_cost(&usage, None);
+        assert!(snapshot.primary.is_informational, "{json}");
+        assert_eq!(snapshot.primary.hidden_on_card, hidden, "{json}");
+        // Other consumers still see the converted lanes as before.
+        if let Some(secondary) = snapshot.secondary.as_ref() {
+            assert!(secondary.usage_known(), "{json}");
+        }
+    }
+}
+
 #[test]
 fn spend_only_web_response_projects_capped_spend_into_one_meter() {
     let usage: super::UsageResponse = serde_json::from_str(
