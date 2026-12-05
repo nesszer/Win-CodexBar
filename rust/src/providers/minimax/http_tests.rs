@@ -143,6 +143,10 @@ pub(super) fn assert_status_error(
 /// One five-hour row at 8% used, in the current China console's schema.
 const REMAINS_OK: &str = r#"{"base_resp":{"status_code":0},"model_remains":[{"model_name":"general","current_interval_used_percent":"8%","current_interval_total_percent":"100%"}]}"#;
 
+/// The current China console's answer to a session it does not know.
+const INVALID_API_KEY: &str =
+    r#"{"base_resp":{"status_code":1016,"status_msg":"invalid api key"}}"#;
+
 /// Endpoints on the mock server: the page at `{prefix}/page`, then each
 /// remains path. Billing and the Token Plan fallback stay off.
 fn mock_endpoints(
@@ -289,10 +293,7 @@ async fn a_stale_china_console_session_does_not_hide_a_legacy_session() {
         .expect(1)
         .create_async()
         .await;
-    let cn_remains = server
-        .mock("GET", "/cn/remains")
-        .match_header("cookie", "s=stale")
-        .with_status(401)
+    let cn_remains = json_mock(&mut server, "/cn/remains", "s=stale", INVALID_API_KEY)
         .expect(1)
         .create_async()
         .await;
@@ -402,4 +403,291 @@ async fn a_cookie_source_without_browser_import_reads_no_browser() {
         "{result:?}"
     );
     assert!(store.read_log.borrow().is_empty());
+}
+
+#[tokio::test]
+async fn a_rejected_session_outranks_other_browser_failures() {
+    let mut server = mockito::Server::new_async().await;
+    let mut mocks = Vec::new();
+    for prefix in ["/cn", "/legacy"] {
+        mocks.push(
+            server
+                .mock("GET", format!("{prefix}/page").as_str())
+                .with_status(404)
+                .expect(1)
+                .create_async()
+                .await,
+        );
+    }
+    mocks.push(
+        server
+            .mock("GET", "/cn/remains")
+            .with_status(401)
+            .expect(1)
+            .create_async()
+            .await,
+    );
+    mocks.push(
+        json_mock(&mut server, "/legacy/remains", "s=legacy", INVALID_API_KEY)
+            .expect(1)
+            .create_async()
+            .await,
+    );
+    let store = FakeCookieStore::default()
+        .with(
+            BrowserType::Chrome,
+            "minimax.cn",
+            FakeRead::Cookies(vec![("s", "stale")]),
+        )
+        .with(
+            BrowserType::Chrome,
+            "minimaxi.com",
+            FakeRead::Cookies(vec![("s", "legacy")]),
+        );
+
+    let base = server.url();
+    let result = MiniMaxProvider::new()
+        .fetch_with_browser_cookies(
+            &FetchContext::default(),
+            &store,
+            MiniMaxRegion::ChinaMainland,
+            routed_endpoints(&base),
+        )
+        .await;
+
+    for mock in mocks {
+        mock.assert_async().await;
+    }
+    assert!(
+        matches!(result, Err(ProviderError::AuthRequired)),
+        "{result:?}"
+    );
+}
+
+/// A saved header through the `/cn` console, then the `/legacy` one, each
+/// with its page unavailable and quota at `{prefix}/remains`.
+async fn saved_header_through_both_consoles(
+    server: &mut mockito::Server,
+) -> Result<ProviderFetchResult, ProviderError> {
+    let base = server.url();
+    let legs = ["/cn", "/legacy"]
+        .map(|prefix| mock_endpoints(&base, MiniMaxRegion::ChinaMainland, prefix, &["/remains"]));
+    let ctx = FetchContext {
+        manual_cookie_header: Some("session=fixture".into()),
+        ..FetchContext::default()
+    };
+    MiniMaxProvider::new()
+        .fetch_with_web_session(
+            &ctx,
+            &FakeCookieStore::default(),
+            MiniMaxRegion::ChinaMainland,
+            &legs,
+            |_| panic!("a saved header reads no browser"),
+        )
+        .await
+}
+
+async fn unavailable_pages(server: &mut mockito::Server) -> Vec<mockito::Mock> {
+    let mut pages = Vec::new();
+    for path in ["/cn/page", "/legacy/page"] {
+        pages.push(
+            server
+                .mock("GET", path)
+                .with_status(404)
+                .expect(1)
+                .create_async()
+                .await,
+        );
+    }
+    pages
+}
+
+#[tokio::test]
+async fn a_saved_header_reaches_the_legacy_console_after_any_china_failure() {
+    for (status, body) in [(401, ""), (200, INVALID_API_KEY), (500, "")] {
+        let mut server = mockito::Server::new_async().await;
+        let pages = unavailable_pages(&mut server).await;
+        let cn = server
+            .mock("GET", "/cn/remains")
+            .match_header("cookie", "session=fixture")
+            .with_status(status)
+            .with_header("content-type", "application/json")
+            .with_body(body)
+            .expect(1)
+            .create_async()
+            .await;
+        let legacy = json_mock(
+            &mut server,
+            "/legacy/remains",
+            "session=fixture",
+            REMAINS_OK,
+        )
+        .expect(1)
+        .create_async()
+        .await;
+
+        let result = saved_header_through_both_consoles(&mut server).await;
+
+        for mock in pages.into_iter().chain([cn, legacy]) {
+            mock.assert_async().await;
+        }
+        let result = result.unwrap_or_else(|error| panic!("{status}: {error}"));
+        assert!((result.usage.primary.used_percent - 8.0).abs() < 1e-9);
+    }
+}
+
+#[tokio::test]
+async fn the_legacy_console_decides_a_saved_header() {
+    let mut server = mockito::Server::new_async().await;
+    let pages = unavailable_pages(&mut server).await;
+    let cn = server
+        .mock("GET", "/cn/remains")
+        .with_status(500)
+        .expect(1)
+        .create_async()
+        .await;
+    let legacy = server
+        .mock("GET", "/legacy/remains")
+        .match_header("cookie", "session=fixture")
+        .with_status(401)
+        .expect(1)
+        .create_async()
+        .await;
+
+    let result = saved_header_through_both_consoles(&mut server).await;
+
+    for mock in pages.into_iter().chain([cn, legacy]) {
+        mock.assert_async().await;
+    }
+    assert!(
+        matches!(result, Err(ProviderError::AuthRequired)),
+        "{result:?}"
+    );
+}
+
+#[tokio::test]
+async fn invalid_api_key_on_a_legacy_quota_url_still_stops_the_chain() {
+    let mut server = mockito::Server::new_async().await;
+    let page = server
+        .mock("GET", "/page")
+        .with_status(404)
+        .expect(1)
+        .create_async()
+        .await;
+    let first = json_mock(&mut server, "/first", "session=fixture", INVALID_API_KEY)
+        .expect(1)
+        .create_async()
+        .await;
+    let second = json_mock(&mut server, "/second", "session=fixture", REMAINS_OK)
+        .expect(0)
+        .create_async()
+        .await;
+    let base = server.url();
+    let endpoints = mock_endpoints(
+        &base,
+        MiniMaxRegion::ChinaMainland,
+        "",
+        &["/first", "/second"],
+    );
+
+    let result = MiniMaxProvider::new()
+        .fetch_coding_plan_with_cookie("session=fixture", &endpoints)
+        .await;
+
+    for mock in [page, first, second] {
+        mock.assert_async().await;
+    }
+    assert!(
+        matches!(&result, Err(ProviderError::Other(message)) if message == "invalid api key"),
+        "{result:?}"
+    );
+}
+
+/// A browser holding a China console session, behind endpoints that answer
+/// nothing useful, so only `read_log` tells whether the scan ran.
+fn browser_session_store() -> FakeCookieStore {
+    FakeCookieStore::default().with(
+        BrowserType::Chrome,
+        "minimax.cn",
+        FakeRead::Cookies(vec![("s", "browser")]),
+    )
+}
+
+#[tokio::test]
+async fn a_failed_saved_header_never_falls_back_to_browsers() {
+    let mut server = mockito::Server::new_async().await;
+    let page = server
+        .mock("GET", "/page")
+        .match_header("cookie", "session=fixture")
+        .with_status(401)
+        .expect(1)
+        .create_async()
+        .await;
+    let base = server.url();
+    let store = browser_session_store();
+    let ctx = FetchContext {
+        manual_cookie_header: Some("session=fixture".into()),
+        ..FetchContext::default()
+    };
+
+    let result = MiniMaxProvider::new()
+        .fetch_with_web_session(
+            &ctx,
+            &store,
+            MiniMaxRegion::ChinaMainland,
+            &[mock_endpoints(
+                &base,
+                MiniMaxRegion::ChinaMainland,
+                "",
+                &["/remains"],
+            )],
+            routed_endpoints(&base),
+        )
+        .await;
+
+    page.assert_async().await;
+    assert!(
+        matches!(result, Err(ProviderError::AuthRequired)),
+        "{result:?}"
+    );
+    assert!(store.read_log.borrow().is_empty());
+}
+
+#[tokio::test]
+async fn a_token_account_context_never_scans_browsers() {
+    let server = mockito::Server::new_async().await;
+    let base = server.url();
+    for (kind, isolated) in [
+        (Some(crate::core::TokenAccountKind::ApiKey), false),
+        (Some(crate::core::TokenAccountKind::Cookie), false),
+        (None, true),
+    ] {
+        let store = browser_session_store();
+        let ctx = FetchContext {
+            token_account_kind: kind,
+            token_account_isolated: isolated,
+            ..FetchContext::default()
+        };
+
+        let result = MiniMaxProvider::new()
+            .fetch_with_web_session(
+                &ctx,
+                &store,
+                MiniMaxRegion::ChinaMainland,
+                &[mock_endpoints(
+                    &base,
+                    MiniMaxRegion::ChinaMainland,
+                    "",
+                    &["/remains"],
+                )],
+                routed_endpoints(&base),
+            )
+            .await;
+
+        assert!(
+            matches!(result, Err(ProviderError::NoCookies)),
+            "{kind:?} {isolated}: {result:?}"
+        );
+        assert!(store.read_log.borrow().is_empty(), "{kind:?} {isolated}");
+    }
 }

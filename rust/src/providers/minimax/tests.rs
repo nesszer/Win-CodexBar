@@ -108,24 +108,23 @@ fn a_browser_cookie_stays_on_the_console_of_its_domain() {
 }
 
 #[test]
-fn a_stored_cookie_keeps_upstreams_full_order() {
-    let stored = MiniMaxRegion::ChinaMainland.stored_cookie_endpoints();
+fn a_stored_cookie_tries_the_china_console_then_the_legacy_one() {
+    let cn = MiniMaxRegion::ChinaMainland;
+    let legs = cn.stored_cookie_legs();
     assert_eq!(
-        stored.coding_plan_url,
-        "https://platform.minimax.cn/console/usage"
-    );
-    assert_eq!(
-        stored.remains_urls,
+        legs,
         [
-            "https://www.minimax.cn/backend/account/token_plan/remains_percent",
-            "https://platform.minimaxi.com/v1/api/openplatform/coding_plan/remains",
-            "https://www.minimaxi.com/v1/api/openplatform/coding_plan/remains",
+            cn.browser_cookie_endpoints("minimax.cn"),
+            cn.legacy_endpoints()
         ]
     );
-    assert_eq!(stored.referer, "https://platform.minimax.cn/console/usage");
     assert_eq!(
-        MiniMaxRegion::Global.stored_cookie_endpoints(),
-        MiniMaxRegion::Global.legacy_endpoints()
+        legs[0].remains_urls,
+        ["https://www.minimax.cn/backend/account/token_plan/remains_percent"]
+    );
+    assert_eq!(
+        MiniMaxRegion::Global.stored_cookie_legs(),
+        [MiniMaxRegion::Global.legacy_endpoints()]
     );
 }
 
@@ -148,6 +147,23 @@ fn the_current_china_console_is_its_own_origin() {
 fn minimax_resolves_its_own_browser_cookies() {
     // The shell's single-domain pre-read would bypass the per-domain routing.
     assert!(MiniMaxProvider::new().owns_browser_cookie_resolution());
+}
+
+#[test]
+fn automatic_cookies_reach_minimax_without_a_shell_pre_read() {
+    let mut settings = crate::settings::Settings::default();
+    settings.set_cookie_source(ProviderId::MiniMax, "auto");
+    settings.set_usage_source(ProviderId::MiniMax, "auto");
+    let ctx = crate::core::build_fetch_context(
+        ProviderId::MiniMax,
+        &settings,
+        &crate::settings::ManualCookies::default(),
+        &crate::settings::ApiKeys::default(),
+        None,
+    );
+    assert_eq!(ctx.source_mode, SourceMode::Auto);
+    assert_eq!(ctx.manual_cookie_header, None);
+    assert!(!ctx.manual_cookie_missing);
 }
 
 /// A dated billing record with every other field absent.

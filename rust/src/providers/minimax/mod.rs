@@ -225,30 +225,36 @@ impl MiniMaxRegion {
     /// stays on the current China console, any other on the legacy console.
     pub(super) fn browser_cookie_endpoints(self, domain: &str) -> WebEndpoints {
         if self == Self::ChinaMainland && domain == CN_COOKIE_DOMAIN {
-            WebEndpoints {
-                region: self,
-                coding_plan_url: CN_CODING_PLAN_URL.to_string(),
-                remains_urls: vec![CN_REMAINS_PERCENT_URL.to_string()],
-                referer: CN_CODING_PLAN_URL.to_string(),
-                legacy_extras: false,
-            }
+            self.current_china_console_endpoints()
         } else {
             self.legacy_endpoints()
         }
     }
 
-    /// Hosts for a pasted or stored header, whose domain is unknown:
-    /// upstream's order, the current China console before the legacy one.
-    pub(super) fn stored_cookie_endpoints(self) -> WebEndpoints {
-        let mut endpoints = self.legacy_endpoints();
-        if self == Self::ChinaMainland {
-            endpoints.coding_plan_url = CN_CODING_PLAN_URL.to_string();
-            endpoints.referer = CN_CODING_PLAN_URL.to_string();
-            endpoints
-                .remains_urls
-                .insert(0, CN_REMAINS_PERCENT_URL.to_string());
+    /// The current China console (upstream #4832).
+    fn current_china_console_endpoints(self) -> WebEndpoints {
+        WebEndpoints {
+            region: self,
+            coding_plan_url: CN_CODING_PLAN_URL.to_string(),
+            remains_urls: vec![CN_REMAINS_PERCENT_URL.to_string()],
+            referer: CN_CODING_PLAN_URL.to_string(),
+            legacy_extras: false,
         }
-        endpoints
+    }
+
+    /// Consoles for a pasted or stored header, whose domain is unknown, in
+    /// order: in China the current console, then the legacy console with
+    /// the same header. Only a success skips a later console; the last
+    /// console's own answer is the result.
+    pub(super) fn stored_cookie_legs(self) -> Vec<WebEndpoints> {
+        if self == Self::ChinaMainland {
+            vec![
+                self.current_china_console_endpoints(),
+                self.legacy_endpoints(),
+            ]
+        } else {
+            vec![self.legacy_endpoints()]
+        }
     }
 
     /// `Origin` for a console request: the current China console for its
@@ -694,8 +700,9 @@ impl MiniMaxProvider {
 
     /// Browser sessions, one browser at a time: each cookie goes only to the
     /// console of the domain it was read from (`endpoints_for`), and a
-    /// rejected session moves on to the next. `NoCookies` when the cookie
-    /// source forbids browser import or no browser holds a session.
+    /// failed session moves on to the next. `NoCookies` when the cookie
+    /// source forbids browser import, the context belongs to a token
+    /// account, or no browser holds a session.
     async fn fetch_with_browser_cookies<S: BrowserCookieStore>(
         &self,
         ctx: &FetchContext,
@@ -703,34 +710,70 @@ impl MiniMaxProvider {
         region: MiniMaxRegion,
         endpoints_for: impl Fn(&str) -> WebEndpoints,
     ) -> Result<ProviderFetchResult, ProviderError> {
-        if ctx.manual_cookie_missing {
+        if ctx.manual_cookie_missing
+            || ctx.token_account_kind.is_some()
+            || ctx.token_account_isolated
+        {
             return Err(ProviderError::NoCookies);
         }
         let mut scan =
             BrowserCookieScan::with_store(store, region.cookie_search_domains()).browser_major();
-        let mut rejected = None;
+        let mut failure: Option<ProviderError> = None;
         for candidate in scan.by_ref() {
             let endpoints = endpoints_for(&candidate.domain);
             match self
                 .fetch_with_cookie(&candidate.header(), &endpoints)
                 .await
             {
-                Err(ProviderError::AuthRequired) => rejected = Some(ProviderError::AuthRequired),
-                other => return other,
+                Ok(result) => return Ok(result),
+                // A rejected session says more than a transport or schema error.
+                Err(error) => {
+                    if failure.is_none() || matches!(error, ProviderError::AuthRequired) {
+                        failure = Some(error);
+                    }
+                }
             }
         }
-        Err(rejected
+        Err(failure
             .unwrap_or_else(|| crate::providers::map_browser_cookie_error(scan.exhaustion_error())))
     }
 
-    async fn fetch_with_system_browser_cookies(
+    /// The cookie stage of Auto and Web: a given header (saved, pasted or a
+    /// token account's) is the only session tried; without one, browsers.
+    async fn fetch_with_web_session<S: BrowserCookieStore>(
+        &self,
+        ctx: &FetchContext,
+        store: S,
+        region: MiniMaxRegion,
+        stored_legs: &[WebEndpoints],
+        endpoints_for: impl Fn(&str) -> WebEndpoints,
+    ) -> Result<ProviderFetchResult, ProviderError> {
+        if let Some(cookie_header) = stored_cookie(ctx) {
+            let mut failure = ProviderError::NoCookies;
+            for endpoints in stored_legs {
+                match self.fetch_with_cookie(cookie_header, endpoints).await {
+                    Ok(result) => return Ok(result),
+                    Err(error) => failure = error,
+                }
+            }
+            return Err(failure);
+        }
+        self.fetch_with_browser_cookies(ctx, store, region, endpoints_for)
+            .await
+    }
+
+    async fn fetch_with_system_web_session(
         &self,
         ctx: &FetchContext,
         region: MiniMaxRegion,
     ) -> Result<ProviderFetchResult, ProviderError> {
-        self.fetch_with_browser_cookies(ctx, SystemCookieStore, region, |domain| {
-            region.browser_cookie_endpoints(domain)
-        })
+        self.fetch_with_web_session(
+            ctx,
+            SystemCookieStore,
+            region,
+            &region.stored_cookie_legs(),
+            |domain| region.browser_cookie_endpoints(domain),
+        )
         .await
     }
     fn result_with_optional_billing(
@@ -810,15 +853,8 @@ impl Provider for MiniMaxProvider {
 
         match ctx.source_mode {
             SourceMode::Auto => {
-                // A pasted or stored cookie first, then browser sessions.
-                if let Some(cookie_header) = stored_cookie(ctx)
-                    && let Ok(result) = self
-                        .fetch_with_cookie(cookie_header, &region.stored_cookie_endpoints())
-                        .await
-                {
-                    return Ok(result);
-                }
-                if let Ok(result) = self.fetch_with_system_browser_cookies(ctx, region).await {
+                // A given cookie header, else browser sessions.
+                if let Ok(result) = self.fetch_with_system_web_session(ctx, region).await {
                     return Ok(result);
                 }
                 // Fall through to API keys.
@@ -828,17 +864,10 @@ impl Provider for MiniMaxProvider {
                 let usage = self.probe_cli().await?;
                 Ok(ProviderFetchResult::new(usage, "cli"))
             }
-            SourceMode::Web => {
-                if let Some(cookie_header) = stored_cookie(ctx) {
-                    return self
-                        .fetch_with_cookie(cookie_header, &region.stored_cookie_endpoints())
-                        .await;
-                }
-                match self.fetch_with_system_browser_cookies(ctx, region).await {
-                    Err(ProviderError::NoCookies) => self.fetch_via_web(ctx, region).await,
-                    other => other,
-                }
-            }
+            SourceMode::Web => match self.fetch_with_system_web_session(ctx, region).await {
+                Err(ProviderError::NoCookies) => self.fetch_via_web(ctx, region).await,
+                other => other,
+            },
             SourceMode::Cli => {
                 let usage = self.probe_cli().await?;
                 Ok(ProviderFetchResult::new(usage, "cli"))
