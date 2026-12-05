@@ -161,15 +161,18 @@ fn diagnostic_fetch_context(
     source_mode: SourceMode,
     web_timeout: u64,
 ) -> FetchContext {
-    // As in `codexbar usage`, the saved cookie is used only under Manual.
-    let manual_source = settings.cookie_source(provider_id) == "manual";
-    let manual_cookie_header = manual_source
+    // As in the app (`build_fetch_context`), the saved cookie is used under
+    // every cookie source except off.
+    let cookie_source = settings.cookie_source(provider_id);
+    let manual_source = cookie_source == "manual";
+    let manual_cookie_header = (cookie_source != "off")
         .then(|| manual_cookies.get(provider_id.cli_name()))
         .flatten()
         .map(ToOwned::to_owned);
-    let saved_manual_cookie = manual_cookie_header
-        .as_deref()
-        .is_some_and(|cookie| !cookie.trim().is_empty());
+    let saved_manual_cookie = manual_source
+        && manual_cookie_header
+            .as_deref()
+            .is_some_and(|cookie| !cookie.trim().is_empty());
     let manual_cookie_missing = manual_source
         && !saved_manual_cookie
         && manual_cookie_fails_closed(
@@ -545,10 +548,12 @@ mod tests {
     }
 
     #[test]
-    fn diagnostic_context_passes_the_saved_cookie_only_under_manual() {
+    fn diagnostic_context_passes_the_saved_cookie_unless_cookies_are_off() {
         for (cookie_source, expected) in [
             ("manual", Some("synthetic-workbuddy-cookie")),
-            ("auto", None),
+            ("auto", Some("synthetic-workbuddy-cookie")),
+            ("browser", Some("synthetic-workbuddy-cookie")),
+            ("web", Some("synthetic-workbuddy-cookie")),
             ("off", None),
         ] {
             let ctx = manual_cookie_context(
