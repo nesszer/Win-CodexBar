@@ -1361,6 +1361,7 @@ fn weekly_only_claude() -> ProviderUsageSnapshot {
     snapshot.primary.hidden_on_card = true;
     snapshot.primary.reset_description = Some("No active 5h session".to_string());
     snapshot.primary.window_minutes = Some(300);
+    snapshot.primary.is_placeholder = true;
     snapshot.secondary_label = Some("Weekly".to_string());
     snapshot
 }
@@ -1419,14 +1420,14 @@ fn hidden_balance_primary_keeps_its_balance_text() {
     );
 }
 
-/// Any provider whose hidden primary is a timed-lane notice reads its
-/// measured lane, not the notice.
+/// Any provider whose hidden primary is a synthetic placeholder reads its
+/// measured lane, not the placeholder.
 #[test]
 fn hidden_timed_notice_reads_the_measured_lane_for_any_provider() {
     let mut snapshot = fake_snapshot_with("langdock", "Langdock", 0.0, Some(25.0), None, None);
     snapshot.primary.is_informational = true;
     snapshot.primary.hidden_on_card = true;
-    snapshot.primary.window_minutes = Some(300);
+    snapshot.primary.is_placeholder = true;
     snapshot.primary.reset_description = Some("No active session".to_string());
     snapshot.secondary_label = Some("Weekly".to_string());
 

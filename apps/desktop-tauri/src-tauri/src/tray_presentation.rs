@@ -510,21 +510,22 @@ pub(crate) fn metric_status_label(
 }
 
 /// Status text when the primary is a hidden placeholder for an unmeasured
-/// timed lane (a weekly-only Claude plan's "No active 5h session"): the
+/// lane (a weekly-only Claude plan's "No active 5h session"): the
 /// measured lane the tray icon draws, led by its lane title when exactly one
 /// lane matches ("Weekly 60% left").
 ///
-/// Only a hidden informational row that still carries a window length is such
-/// a notice. Hidden rows without one hold the provider's value or label
-/// ("Balance: $12.00", "Spend: $3.10", "Account plan") and keep today's
-/// headline text, as do visible informational rows.
+/// Only a hidden synthetic placeholder (`is_placeholder`, set by
+/// `RateWindow::no_active_session()`) is such a notice. Other hidden
+/// informational rows hold the provider's value or label ("Balance: $12.00",
+/// "Spend: $3.10", "Account plan") and keep today's headline text, as do
+/// visible informational rows.
 fn hidden_primary_status_label(
     snapshot: &ProviderUsageSnapshot,
     settings: &Settings,
     language: Language,
 ) -> Option<String> {
     let primary = &snapshot.primary;
-    if !(primary.is_informational && primary.hidden_on_card && primary.window_minutes.is_some()) {
+    if !(primary.is_informational && primary.hidden_on_card && primary.is_placeholder) {
         return None;
     }
     let window = crate::usage_metric::selected_usage_window(snapshot, settings);
