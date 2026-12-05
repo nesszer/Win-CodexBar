@@ -385,7 +385,7 @@ fn provider_dashboard_url_uses_selected_regional_console() {
 
     assert_eq!(
         super::provider_dashboard_url(ProviderId::MiniMax, &settings, None).as_deref(),
-        Some("https://platform.minimaxi.com/user-center/payment/coding-plan?cycle_type=3")
+        Some("https://platform.minimax.cn/console/usage")
     );
     assert_eq!(
         super::provider_dashboard_url(ProviderId::Kimi, &settings, None).as_deref(),

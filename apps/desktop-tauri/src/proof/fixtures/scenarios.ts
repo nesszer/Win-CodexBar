@@ -64,11 +64,14 @@ export const PROOF_SCENARIO_NAMES = [
   "vercel",
   "vercel-team-id-invalid",
   "kimi-bonus-credits",
+  "long-detail-rows",
   "agent-sessions-hosts",
   "copilot-daily-target",
   "perplexity-org-credits",
   "workbuddy-manual-cookies",
   "claude-enterprise-compact",
+  "workbuddy-reward-credits",
+  "pi-icon",
 ] as const;
 
 export type ProofScenarioName = (typeof PROOF_SCENARIO_NAMES)[number];
@@ -1348,6 +1351,80 @@ function workBuddyManualCookiesScenario(now: Date): ProofScenario {
   };
 }
 
+/**
+ * WorkBuddy with platform reward credits (upstream #4799): the Credits meter
+ * keeps the whole allowance, the reward share has its own Rewards bar with the
+ * balance as its detail line, and the earliest reward grant still holding
+ * credits is a Reward expiry row. Amounts are invented for this proof.
+ */
+function workBuddyRewardCreditsScenario(now: Date): ProofScenario {
+  const scenario = workBuddyManualCookiesScenario(now);
+  return {
+    ...scenario,
+    name: "workbuddy-reward-credits",
+    providers: [
+      providerSnapshot(
+        {
+          providerId: "workbuddy",
+          displayName: "WorkBuddy",
+          primary: {
+            ...rateWindow(now, ((5000 - 3250.5) / 5000) * 100, null, 27 * DAY_MINUTES),
+            resetDescription: "3,250.5 / 5,000 credits left",
+            descriptionIsDetail: true,
+          },
+          primaryLabel: "Credits",
+          updatedAt: isoBefore(now, 1),
+        },
+        {
+          extraRateWindows: [
+            {
+              fallbackLane: true,
+              id: "rewards",
+              title: "Rewards",
+              window: {
+                ...rateWindow(now, ((1500 - 400) / 1500) * 100, null, null),
+                resetDescription: "400 / 1,500 credits left",
+                descriptionIsDetail: true,
+              },
+            },
+          ],
+          planName: "标准版",
+          sourceLabel: "web",
+          displayDetails: [
+            {
+              id: "reward-expiry",
+              sectionTitle: "Credits",
+              title: "Reward expiry",
+              value: "Nov 11",
+              secondaryValue: null,
+              progress: null,
+            },
+          ],
+        },
+      ),
+    ],
+  };
+}
+
+/** Pi in the Providers list, showing its block logo instead of a letter. */
+function piIconScenario(now: Date): ProofScenario {
+  const order = [...catalogOrder(), "pi"];
+  return {
+    ...defaultScenario(now),
+    name: "pi-icon",
+    settings: baseSettings({
+      enabledProviders: ["pi"],
+      providerOrder: order,
+      providerDefaultOrder: order,
+    }),
+    catalog: [
+      ...PROOF_PROVIDER_CATALOG,
+      { id: "pi", displayName: "Pi", cookieDomain: null, cliAliases: [] },
+    ],
+    providers: [],
+  };
+}
+
 /** Kimi on a lapsed plan, showing the "Bonus credits" rows beside the membership pool. */
 function kimiBonusCreditsScenario(now: Date): ProofScenario {
   return {
@@ -1358,6 +1435,60 @@ function kimiBonusCreditsScenario(now: Date): ProofScenario {
     codexAccounts: emptyCodexAccounts(),
     claudeAccounts: [],
     localSpend: [],
+  };
+}
+
+/**
+ * Default data plus Kimi and z.ai, with detail rows wider than the 310 px card:
+ * Claude's CLI "Status" notice (short label, long value), Kimi's gift rows
+ * (medium label, short value, long expiry under it), and z.ai's unavailable
+ * quota row (medium label, short value, long hint under it).
+ */
+function longDetailRowsScenario(now: Date): ProofScenario {
+  const base = defaultScenario(now);
+  const status = {
+    id: "claude-model-breakdown",
+    sectionTitle: null,
+    title: "Status",
+    value: "Per-model breakdown unavailable (rate limited until 2:32pm)",
+    secondaryValue: null,
+    progress: null,
+  };
+  const zai = providerSnapshot(
+    {
+      providerId: "zai",
+      displayName: "z.ai",
+      primary: { ...rateWindow(now, 0, null, null), isInformational: true, resetDescription: "¥8.66 available" },
+      primaryLabel: "Account balance",
+      updatedAt: isoBefore(now, 1),
+    },
+    {
+      sourceLabel: "api",
+      displayDetails: [
+        {
+          id: "coding-plan-usage",
+          sectionTitle: null,
+          title: "Coding Plan usage",
+          value: "Unavailable",
+          secondaryValue: "Check Usage Dashboard for complete plan usage.",
+          progress: null,
+        },
+      ],
+    },
+  );
+  return {
+    ...base,
+    name: "long-detail-rows",
+    settings: baseSettings({ enabledProviders: [...DEFAULT_ENABLED, "kimi", "zai"] }),
+    providers: [
+      ...base.providers.map((snapshot) =>
+        snapshot.providerId === "claude"
+          ? { ...snapshot, displayDetails: [...(snapshot.displayDetails ?? []), status] }
+          : snapshot,
+      ),
+      kimiSnapshot(now),
+      zai,
+    ],
   };
 }
 
@@ -1529,11 +1660,14 @@ const BUILDERS: Record<ProofScenarioName, (now: Date) => ProofScenario> = {
   vercel: vercelScenario,
   "vercel-team-id-invalid": vercelTeamIdInvalidScenario,
   "kimi-bonus-credits": kimiBonusCreditsScenario,
+  "long-detail-rows": longDetailRowsScenario,
   "agent-sessions-hosts": agentSessionsHostsScenario,
   "copilot-daily-target": copilotDailyTargetScenario,
   "perplexity-org-credits": perplexityOrgCreditsScenario,
   "workbuddy-manual-cookies": workBuddyManualCookiesScenario,
   "claude-enterprise-compact": claudeEnterpriseCompactScenario,
+  "workbuddy-reward-credits": workBuddyRewardCreditsScenario,
+  "pi-icon": piIconScenario,
 };
 
 export function isProofScenarioName(value: string): value is ProofScenarioName {

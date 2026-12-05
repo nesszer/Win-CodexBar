@@ -172,6 +172,8 @@ export const PROVIDER_TEXT_LOCALE_KEYS = [
   "ProviderLabelProfessionalVoices",
   "ProviderLabelVoucherBalance",
   "ProviderLabelCashBalance",
+  "ProviderLabelRewards",
+  "ProviderLabelRewardExpiry",
   "ProviderLabelFlexCredits",
   "ProviderLabelEventCredits",
   "ProviderLabelMonthlyPlan",

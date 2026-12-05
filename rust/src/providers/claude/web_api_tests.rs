@@ -535,6 +535,39 @@ fn spend_only_web_response_projects_capped_spend_into_one_meter() {
     assert!((cost.used - 12.34).abs() < f64::EPSILON);
 }
 
+/// Upstream #4989: a Daily Routines lane does not keep a capped spend-only
+/// account off the monthly meter.
+#[test]
+fn spend_only_web_response_with_routines_projects_the_cap() {
+    let usage: super::UsageResponse = serde_json::from_str(
+        r#"{
+            "seven_day_routines": { "utilization": 30 },
+            "extra_usage": {
+                "is_enabled": true,
+                "monthly_credit_limit": 5000,
+                "used_credits": 2400,
+                "currency": "USD"
+            }
+        }"#,
+    )
+    .unwrap();
+
+    let fetcher = ClaudeWebApiFetcher::new();
+    let (snapshot, cost) = fetcher.build_usage_and_cost(&usage, usage.extra_usage.clone());
+    let cost = cost.expect("capped spend cost");
+
+    assert!(!snapshot.primary.is_informational);
+    assert!((snapshot.primary.used_percent - 48.0).abs() < 0.01);
+    assert_eq!(snapshot.primary_label.as_deref(), Some("Monthly"));
+    let ids: Vec<_> = snapshot
+        .extra_rate_windows
+        .iter()
+        .map(|window| window.id.as_str())
+        .collect();
+    assert_eq!(ids, ["claude-routines"]);
+    assert!(cost.folded_into_primary);
+}
+
 #[test]
 fn quota_web_response_keeps_session_and_unfolded_cost() {
     let usage: super::UsageResponse = serde_json::from_str(

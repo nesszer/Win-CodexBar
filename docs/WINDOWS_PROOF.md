@@ -338,6 +338,7 @@ exception, or an unhandled backend command.
 | --- | --- |
 | `expectText` / `expectNoText` | page text (string or list), polled up to 8 s |
 | `expectSelector` | an element exists |
+| `expectInView` | the first match of `selector` lies inside the box of its closest `container` ancestor, such as a scroll container; prints both boxes |
 | `expectNoOverflow` | a selector's matches fit their boxes horizontally, so no text is clipped (wrapped text passes, `nowrap` + ellipsis fails) |
 | `expectTheme` | `<html data-theme>` |
 | `expectStyle` | `{ selector, property, value }`: the first match's computed style, polled |

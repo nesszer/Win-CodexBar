@@ -215,8 +215,12 @@
   font: var(--mac-text-caption);
 }
 
+/* Label and value start at zero and grow equally, each up to its own width: a
+   short side keeps its full text and two long sides share the row. The label
+   ellipsizes; the value and its secondary line wrap. */
 .menu-surface--tray .card-kv__label {
-  flex: 0 1 auto;
+  flex: 1 0 0;
+  max-width: max-content;
   min-width: 0;
   color: var(--mac-text-2);
   white-space: nowrap;
@@ -229,7 +233,8 @@
   flex-direction: column;
   align-items: flex-end;
   gap: var(--mac-kv-value);
-  flex: 0 1 auto;
+  flex: 1 0 0;
+  max-width: max-content;
   min-width: 0;
   text-align: right;
 }
@@ -238,18 +243,16 @@
   max-width: 100%;
   color: var(--mac-text);
   font-weight: 500;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
 }
 
 .menu-surface--tray .card-kv__secondary {
   max-width: 100%;
   font: var(--mac-text-caption2);
   color: var(--mac-text-2);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
 }
 
 .menu-surface--tray .card-kv__track,
