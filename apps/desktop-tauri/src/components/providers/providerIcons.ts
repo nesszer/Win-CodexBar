@@ -78,6 +78,7 @@ import opencodego from "./icons/ProviderIcon-opencodego.svg?raw";
 import openrouter from "./icons/ProviderIcon-openrouter.svg?raw";
 import parallel from "./icons/ProviderIcon-parallel.svg?raw";
 import perplexity from "./icons/ProviderIcon-perplexity.svg?raw";
+import pi from "./icons/ProviderIcon-pi.svg?raw";
 import qoder from "./icons/ProviderIcon-qoder.svg?raw";
 import raycast from "./icons/ProviderIcon-raycast.svg?raw";
 import replicate from "./icons/ProviderIcon-replicate.svg?raw";
@@ -199,6 +200,7 @@ const RAW: Record<string, string> = {
   openrouter: tint(openrouter),
   parallel: tint(parallel),
   perplexity: tint(perplexity),
+  pi: tint(pi),
   qoder: tint(qoder),
   raycast: tint(raycast),
   replicate: tint(replicate),
@@ -238,7 +240,7 @@ export const PROVIDER_ICON_REGISTRY: Record<string, ProviderIcon> = {
   traecn:       { id: "traecn",       brandColor: "#4D7CFE", fallbackLetter: "T", svgPath: RAW.traecn },
   chatbox:     { id: "chatbox",     brandColor: "#228BE6", fallbackLetter: "C", svgPath: RAW.chatbox },
   abliteration: { id: "abliteration", brandColor: "#1B1B1B", fallbackLetter: "A", svgPath: RAW.abliteration },
-  pi:          { id: "pi",          brandColor: "#4d9abf", fallbackLetter: "P" },
+  pi:          { id: "pi",          brandColor: "#4d9abf", fallbackLetter: "P", svgPath: RAW.pi },
   codebuff:    { id: "codebuff",    brandColor: "#00ff95", fallbackLetter: "B", svgPath: RAW.codebuff },
   coderabbit:  { id: "coderabbit",  brandColor: "#ff5c35", fallbackLetter: "C", svgPath: RAW.coderabbit },
   codex:       { id: "codex",       brandColor: "#49a3b0", fallbackLetter: "◆", svgPath: RAW.codex },
