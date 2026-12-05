@@ -385,6 +385,34 @@
       ]
     },
     {
+      "name": "settings-openaiapi-organization-id",
+      "query": "window=settings&tab=providers:openaiapi&theme=dark",
+      "size": [880, 620],
+      "steps": [
+        { "expectText": ["OpenAI API", "Organization ID", "Sent as OpenAI-Organization on the legacy credit balance request only."] },
+        { "type": { "selector": "input", "label": "Organization ID", "text": " org-proof " } },
+        { "click": { "selector": ".provider-detail-helper", "label": "Optional. Sent as OpenAI-Organization on the legacy credit balance request only. Leave blank to use OPENAI_ORGANIZATION_ID if set, then OPENAI_ORG_ID, otherwise the key's default organization." } },
+        { "expectCall": { "cmd": "update_settings", "args": { "patch": { "openAiOrganizationId": "org-proof" } } } },
+        { "screenshot": "settings-openaiapi-organization-id" }
+      ]
+    },
+    {
+      "name": "settings-workbuddy-manual-user-agent",
+      "query": "window=settings&tab=providers:workbuddy&fixture=workbuddy-manual-cookies&theme=dark",
+      "size": [880, 620],
+      "steps": [
+        { "expectText": ["WorkBuddy", "Cookie source", "Automatic", "Manual", "Off"] },
+        { "expectNoText": "User-Agent" },
+        { "click": { "selector": "button", "label": "Manual", "near": "Cookie source" } },
+        { "expectCall": { "cmd": "set_provider_cookie_source", "args": { "providerId": "workbuddy", "source": "manual" } } },
+        { "expectText": ["User-Agent", "Optional. Paste the User-Agent value from the same request as the Cookie."] },
+        { "type": { "selector": "input", "label": "User-Agent", "text": "Mozilla/5.0 Edge fixture" } },
+        { "click": { "selector": ".provider-detail-helper", "label": "Optional. Paste the User-Agent value from the same request as the Cookie." } },
+        { "expectCall": { "cmd": "update_settings", "args": { "patch": { "workBuddyUserAgent": "Mozilla/5.0 Edge fixture" } } } },
+        { "screenshot": "settings-workbuddy-manual-user-agent" }
+      ]
+    },
+    {
       "name": "settings-cursor-named-extra-metric",
       "query": "window=settings&tab=providers:cursor&theme=dark",
       "size": [880, 620],
@@ -400,6 +428,21 @@
         { "expectText": "dev@example.com" },
         { "expectNoText": "Grok Bot" },
         { "screenshot": "settings-codex-no-named-extra-metric" }
+      ]
+    },
+    {
+      "name": "settings-perplexity-named-extra-metric",
+      "query": "window=settings&tab=providers:perplexity&fixture=perplexity-org-credits&theme=dark",
+      "size": [880, 620],
+      "steps": [
+        { "expectText": ["Perplexity", "Menu and floating bar metric", "Organization"] },
+        { "expectField": { "label": "Menu and floating bar metric", "value": "automatic", "options": ["Automatic", "Credits", "Bonus credits", "Tertiary", "Organization"] } },
+        { "expectNoText": "Extra usage" },
+        { "select": { "label": "Menu and floating bar metric", "value": "extra:org-credits" } },
+        { "expectCall": { "cmd": "update_settings", "args": { "patch": { "providerMetrics": { "perplexity": "extra:org-credits" } } } } },
+        { "expectField": { "label": "Menu and floating bar metric", "value": "extra:org-credits" } },
+        { "click": { "selector": ".settings-field__label", "label": "Menu and floating bar metric" } },
+        { "screenshot": "settings-perplexity-named-extra-metric" }
       ]
     },
     {

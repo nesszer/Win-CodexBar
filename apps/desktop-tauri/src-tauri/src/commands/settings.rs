@@ -111,6 +111,12 @@ pub struct SettingsUpdate {
     /// empty list clears it.
     #[serde(rename = "openAiModelRateLimits")]
     pub openai_model_rate_limits: Option<Vec<ModelRateLimitSnapshot>>,
+    /// OpenAI API: organization for the legacy balance request; `""` clears it.
+    #[serde(rename = "openAiOrganizationId")]
+    pub openai_organization_id: Option<String>,
+    /// WorkBuddy: User-Agent sent with manual cookies, saved as typed; `""` clears it.
+    #[serde(rename = "workBuddyUserAgent")]
+    pub workbuddy_user_agent: Option<String>,
     pub disable_keychain_access: Option<bool>,
     /// Map of provider CLI name → metric preference label.
     pub provider_metrics: Option<std::collections::HashMap<String, String>>,
@@ -155,6 +161,8 @@ impl SettingsUpdate {
             || self.claude_allow_reading_claude_code_credentials.is_some()
             || self.codex_openai_web_extras.is_some()
             || self.openai_live_usage_enabled.is_some()
+            || self.openai_organization_id.is_some()
+            || self.workbuddy_user_agent.is_some()
             || self.codex_external_oauth_sources_allowed.is_some()
             || self.alibaba_token_plan_region.is_some()
             || self.copilot_seat_credit_entitlement.is_some()
@@ -255,6 +263,12 @@ impl SettingsUpdate {
     ) -> Result<Self, String> {
         if let Some(v) = self.openai_live_usage_enabled {
             settings.set_live_usage_enabled(ProviderId::OpenAIApi, v);
+        }
+        if let Some(v) = self.openai_organization_id.as_deref() {
+            settings.set_organization_id(ProviderId::OpenAIApi, v);
+        }
+        if let Some(v) = self.workbuddy_user_agent.as_deref() {
+            settings.set_manual_user_agent(ProviderId::WorkBuddy, v);
         }
         if let Some(rows) = self.openai_model_rate_limits.as_deref() {
             let limits = super::openai_live::validated_model_rate_limits(rows)?;

@@ -59,6 +59,7 @@ function baseDetail(id = "claude"): ProviderDetail {
     cookieSource: null,
     region: null,
     manualCookieMissing: false,
+    acceptsManualUserAgent: false,
   };
 }
 

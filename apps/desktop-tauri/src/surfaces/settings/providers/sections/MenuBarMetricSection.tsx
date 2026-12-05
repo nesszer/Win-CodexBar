@@ -109,10 +109,11 @@ function metricOptions(
       ),
     });
   }
-  // The monthly plan window has its own choice below, so it does not make
-  // Extra usage available on its own.
+  // The monthly plan window and named allowances have their own choices
+  // below, so they do not make Extra usage available on their own.
+  const namedIds = new Set((provider.namedExtraMetrics ?? []).map((named) => named.id));
   const extraWindows = provider.extraRateWindows.filter(
-    (extra) => extra.id !== provider.monthlyPlanWindowId,
+    (extra) => extra.id !== provider.monthlyPlanWindowId && !namedIds.has(extra.id),
   );
   if (provider.id === "cursor" || extraWindows.length > 0) {
     options.push({ value: "extraUsage", label: t("ExtraUsage") });
@@ -131,12 +132,13 @@ function metricOptions(
     options.push({ value: "tokensPerMinute", label: t("MetricTokensPerMinute") });
   }
   // Upstream 0.73.0 (#4269): provider-declared named allowances, offered
-  // before the first refresh. The live window title wins over the declared one.
+  // before the first refresh. The live window title wins over the declared one;
+  // generic titles are localized, brand names pass through (upstream 0.83.0).
   for (const named of provider.namedExtraMetrics ?? []) {
     const live = provider.extraRateWindows.find((extra) => extra.id === named.id);
     options.push({
       value: `extra:${named.id}`,
-      label: live?.title.trim() || named.label,
+      label: localizeWindowLabel(live?.title.trim() || named.label, t),
     });
   }
   if (!options.some((option) => option.value === selected)) {

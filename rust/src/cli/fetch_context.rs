@@ -32,6 +32,8 @@ mod tests {
             token_account_kind: None,
             token_account_isolated: false,
             workspace_id: None,
+            organization_id: None,
+            manual_user_agent: None,
             seat_credit_entitlement: None,
             api_region: api_region.map(str::to_string),
             gateway_url: None,

@@ -202,6 +202,12 @@ pub(super) fn populate_saved_cookie(
         .get(provider.cli_name())
         .filter(|cookie| !cookie.trim().is_empty())
         .map(str::to_owned);
+    // The User-Agent saved with manual cookies goes only with that saved cookie.
+    if ctx.manual_cookie_header.is_some() {
+        ctx.manual_user_agent = Some(settings.manual_user_agent(provider))
+            .filter(|agent| !agent.is_empty())
+            .map(str::to_owned);
+    }
 }
 
 /// Apply the selected labeled account to the same route used by the desktop

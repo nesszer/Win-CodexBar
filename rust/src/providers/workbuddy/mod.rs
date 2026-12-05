@@ -6,7 +6,8 @@
 //! `/billing/meter/get-user-resource-summary` with the session cookies.
 //! WorkBuddy binds the session to the browser User-Agent, so requests carry
 //! the installed Chrome's reduced User-Agent (and the previous major as a
-//! retry). Neither cookies nor response bodies are logged or echoed in
+//! retry), or the User-Agent saved with manual cookies (upstream #4940).
+//! Neither cookies, User-Agents nor response bodies are logged or echoed in
 //! errors.
 
 mod model;
@@ -82,6 +83,7 @@ const SESSION_EXPIRED: &str =
 /// User-Agent, so only a Chrome sign-in is expected to work.
 const MISSING_SESSION: &str = "No WorkBuddy session cookies found. Sign in at www.workbuddy.cn in Chrome (WorkBuddy binds the session to Chrome's User-Agent) or paste a Cookie header.";
 const COOKIES_OFF: &str = "WorkBuddy cookies are disabled.";
+const INVALID_USER_AGENT: &str = "Paste the WorkBuddy User-Agent as a single request header value.";
 
 /// Reads every detected browser's WorkBuddy cookies.
 type SessionSource = fn() -> BrowserSessions;
@@ -147,13 +149,17 @@ impl WorkBuddyProvider {
         let client = self.client.as_ref().ok_or_else(|| {
             ProviderError::Other("Could not create a secure WorkBuddy HTTP client.".into())
         })?;
+        let manual_agent = manual_user_agent(ctx)?;
         let (sessions, manual) = self.sessions(ctx)?;
         let site = Site {
             client,
             base_url: &self.base_url,
             timeout: request_timeout(ctx.web_timeout),
         };
-        let agents = model::user_agents((self.chrome_major)());
+        let agents = match manual_agent {
+            Some(agent) => vec![Some(agent)],
+            None => model::user_agents((self.chrome_major)()),
+        };
         let mut rejected = false;
         for cookie in &sessions.cookies {
             let Some((data, agent)) = summary(&site, cookie, &agents).await? else {
@@ -270,6 +276,11 @@ impl Provider for WorkBuddyProvider {
         ManualEmptyCookiePolicy::FailClosedWeb
     }
 
+    /// A pasted session may come from Edge or another browser (upstream #4940).
+    fn accepts_manual_user_agent(&self) -> bool {
+        true
+    }
+
     fn error_state_kind(&self, error: &ProviderError) -> ProviderStateKind {
         match error {
             ProviderError::Other(message) if message == SESSION_EXPIRED => {
@@ -285,6 +296,20 @@ fn missing_session() -> ProviderError {
         message: MISSING_SESSION.into(),
         sign_in_url: DASHBOARD_URL.into(),
     }
+}
+
+/// The User-Agent saved with manual cookies, checked before any cookie is
+/// read. Only printable ASCII is a single header value; a blank one keeps the
+/// Chrome User-Agent.
+fn manual_user_agent(ctx: &FetchContext) -> Result<Option<String>, ProviderError> {
+    let Some(saved) = ctx.manual_user_agent.as_deref() else {
+        return Ok(None);
+    };
+    if !saved.bytes().all(|byte| (0x20..=0x7e).contains(&byte)) {
+        return Err(ProviderError::Other(INVALID_USER_AGENT.into()));
+    }
+    let agent = saved.trim();
+    Ok((!agent.is_empty()).then(|| agent.to_owned()))
 }
 
 /// Upstream clamps `webTimeoutSeconds` to 1-30.

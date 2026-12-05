@@ -40,5 +40,6 @@
   "usageSource": null,
   "cookieSource": null,
   "region": null,
-  "manualCookieMissing": false
+  "manualCookieMissing": false,
+  "acceptsManualUserAgent": false
 }

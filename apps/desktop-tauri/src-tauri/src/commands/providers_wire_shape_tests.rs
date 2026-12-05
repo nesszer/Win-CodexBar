@@ -96,6 +96,7 @@ fn empty_provider_detail() -> ProviderDetail {
         cookie_source: None,
         region: None,
         manual_cookie_missing: false,
+        accepts_manual_user_agent: false,
     }
 }
 
@@ -207,6 +208,7 @@ fn full_provider_detail() -> ProviderDetail {
         cookie_source: Some("manual".to_string()),
         region: Some("global".to_string()),
         manual_cookie_missing: true,
+        accepts_manual_user_agent: true,
     }
 }
 
