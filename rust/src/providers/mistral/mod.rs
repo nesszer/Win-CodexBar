@@ -274,10 +274,10 @@ impl MistralProvider {
     }
 
     /// Try each browser session in order (upstream #5002). Browsers without an
-    /// `ory_session_*` cookie hold no login and are skipped, and so is a
-    /// header whose `ory_session_*` cookies were all rejected already: one
-    /// browser yields a header per cookie domain, often carrying the same
-    /// session. Only a rejected session (`AuthRequired`: 401/403 or a login
+    /// `ory_session_*` cookie hold no login and are skipped. One browser
+    /// yields a header per cookie domain, often carrying the same session, so
+    /// a session already rejected in this refresh is removed from later
+    /// headers, and a header left with no new session is not sent. Only a rejected session (`AuthRequired`: 401/403 or a login
     /// redirect) moves on; any other failure stops the search. When every
     /// session is rejected, the rejection is reported.
     async fn fetch_browser_sessions<S, F, Fut>(
@@ -291,20 +291,21 @@ impl MistralProvider {
     {
         let mut rejected: Vec<String> = Vec::new();
         for header in sessions.by_ref() {
-            let session_cookies: Vec<String> = header
+            let cookies: Vec<&str> = header
                 .split(';')
                 .map(str::trim)
-                .filter(|part| part.starts_with("ory_session_"))
-                .map(str::to_owned)
+                .filter(|cookie| !cookie.is_empty() && !rejected.iter().any(|seen| seen == cookie))
                 .collect();
-            if session_cookies
+            let new_sessions: Vec<String> = cookies
                 .iter()
-                .all(|cookie| rejected.contains(cookie))
-            {
+                .filter(|cookie| cookie.starts_with("ory_session_"))
+                .map(|cookie| (*cookie).to_owned())
+                .collect();
+            if new_sessions.is_empty() {
                 continue;
             }
-            match fetch(header).await {
-                Err(ProviderError::AuthRequired) => rejected.extend(session_cookies),
+            match fetch(cookies.join("; ")).await {
+                Err(ProviderError::AuthRequired) => rejected.extend(new_sessions),
                 result => return result,
             }
         }
