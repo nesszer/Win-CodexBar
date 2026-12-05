@@ -15,6 +15,8 @@
 // Scenario steps (scripts/proof-scenarios.json), run in order:
 //   expectText / expectNoText   page text includes / excludes each string
 //   expectSelector              a DOM selector matches
+//   expectInView                the first match of `selector` lies inside the box of
+//                               its closest `container` ancestor (prints both boxes)
 //   expectTheme                 documentElement dataset.theme (waits for the value)
 //   expectStyle                 computed style of the first match: { selector,
 //                               property, value } (waits for the value)
@@ -374,6 +376,25 @@ async function runStep(page, step, ctx) {
     if (!(await page.poll(`!!document.querySelector(${js(step.expectSelector)})`))) {
       throw new Error(`selector not found: ${step.expectSelector}`);
     }
+  } else if (step.expectInView !== undefined) {
+    // A scroll container clips what lies outside its box; expectSelector only sees the DOM.
+    const { selector, container } = step.expectInView;
+    const boxes = `(() => {
+      const el = document.querySelector(${js(selector)});
+      const box = el?.closest(${js(container)});
+      if (!el || !box) return null;
+      const r = el.getBoundingClientRect();
+      const c = box.getBoundingClientRect();
+      const rect = (b) => ({ top: Math.round(b.top), bottom: Math.round(b.bottom), left: Math.round(b.left), right: Math.round(b.right) });
+      const inside = r.top >= c.top && r.bottom <= c.bottom && r.left >= c.left && r.right <= c.right;
+      return { inside, element: rect(r), container: rect(c) };
+    })()`;
+    const inView = await page.poll(`${boxes}?.inside === true`);
+    const result = await page.eval(boxes);
+    if (!result) throw new Error(`selector not found: ${selector} inside ${container}`);
+    const detail = `${selector} ${js(result.element)} in ${container} ${js(result.container)}`;
+    if (!inView) throw new Error(`not in view: ${detail}`);
+    console.log(`      in view: ${detail}`);
   } else if (step.expectNoOverflow !== undefined) {
     // Each match must fit its box horizontally: wrapped text never overflows,
     // while text cut by `white-space: nowrap` + `text-overflow` does.
