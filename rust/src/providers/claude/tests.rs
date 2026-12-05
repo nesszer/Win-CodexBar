@@ -931,6 +931,54 @@ fn cli_parse_usage_error_can_fallback_to_oauth() {
     assert!(should_fallback_from_claude_cli_error(&err));
 }
 
+/// Upstream #4332 (issue #4083): when the OAuth fallback also fails, the
+/// CLI source keeps its own error instead of surfacing the OAuth one, so the
+/// card keeps last-good data and raises no sign-in state.
+#[test]
+fn failed_oauth_fallback_keeps_the_cli_error() {
+    use crate::core::ProviderStateKind;
+    let provider = ClaudeProvider::new();
+    let cli_errors = || {
+        [
+            ProviderError::Parse("Claude CLI did not return usage data".to_string()),
+            ProviderError::Parse("Empty output from Claude CLI".to_string()),
+            ProviderError::Other(
+                "Claude CLI /usage opened, but this Claude version returned local activity stats instead of plan limit percentages.".to_string(),
+            ),
+            ProviderError::Other(
+                "Claude CLI treated /usage as a normal prompt instead of opening the interactive usage screen.".to_string(),
+            ),
+        ]
+    };
+    for (cli_error, expected) in cli_errors().into_iter().zip(cli_errors()) {
+        assert!(
+            should_fallback_from_claude_cli_error(&cli_error),
+            "{cli_error}"
+        );
+        let oauth_error = ProviderError::OAuth(
+            "Claude OAuth credentials not found. Run `claude` to authenticate.".to_string(),
+        );
+
+        let error = oauth_fallback_result(cli_error, Err(oauth_error)).unwrap_err();
+        assert_eq!(error.to_string(), expected.to_string());
+        assert_ne!(
+            provider.error_state_kind(&error),
+            ProviderStateKind::NeedsAuthentication,
+            "{error}"
+        );
+        assert_eq!(
+            provider.last_good_failure_policy_for_error(&error),
+            LastGoodFailurePolicy::Preserve,
+            "{error}"
+        );
+    }
+
+    let cli_error = ProviderError::Parse("Claude CLI did not return usage data".to_string());
+    let fallback = ProviderFetchResult::new(UsageSnapshot::new(RateWindow::new(12.0)), "oauth");
+    let result = oauth_fallback_result(cli_error, Ok(fallback)).unwrap();
+    assert_eq!(result.source_label, "oauth");
+}
+
 #[test]
 fn cli_auth_error_does_not_fallback_to_oauth() {
     assert!(!should_fallback_from_claude_cli_error(
