@@ -560,6 +560,47 @@ mod tests {
         assert_workbuddy_cookies_off_reads_no_browser(None, SourceMode::Web);
     }
 
+    /// Under cookies off, both CLI fetch contexts (diagnose, and usage/hooks via
+    /// populate_saved_cookie) leave WorkBuddy no browser session to read, with
+    /// or without a saved cookie, for Auto and Web.
+    #[tokio::test]
+    async fn cookies_off_cli_contexts_read_no_workbuddy_browser_session() {
+        for requested in [SourceMode::Auto, SourceMode::Web] {
+            for saved in [None, Some("synthetic-workbuddy-cookie")] {
+                let ctx = manual_cookie_context(ProviderId::WorkBuddy, "off", saved, requested);
+                assert_eq!(
+                    crate::providers::workbuddy::tests::browser_session_reads(&ctx).await,
+                    0,
+                    "diagnose {requested:?} saved={}",
+                    saved.is_some()
+                );
+
+                let mut settings = Settings::default();
+                settings.set_cookie_source(ProviderId::WorkBuddy, "off");
+                let mut cookies = ManualCookies::default();
+                if let Some(cookie) = saved {
+                    cookies.set(ProviderId::WorkBuddy.cli_name(), cookie);
+                }
+                let mut usage_ctx = FetchContext {
+                    source_mode: requested,
+                    ..FetchContext::default()
+                };
+                crate::cli::fetch_context::populate_saved_cookie(
+                    ProviderId::WorkBuddy,
+                    &settings,
+                    || cookies,
+                    &mut usage_ctx,
+                );
+                assert_eq!(
+                    crate::providers::workbuddy::tests::browser_session_reads(&usage_ctx).await,
+                    0,
+                    "usage {requested:?} saved={}",
+                    saved.is_some()
+                );
+            }
+        }
+    }
+
     #[test]
     fn diagnose_cookies_off_keeps_kimi_and_codex_key_lanes() {
         for provider in [ProviderId::Kimi, ProviderId::Codex] {
