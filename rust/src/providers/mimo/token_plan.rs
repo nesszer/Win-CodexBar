@@ -62,8 +62,11 @@ pub(super) fn resolve_region(configured: Option<&str>) -> Result<&'static str, P
         .ok_or_else(unrecognized)
 }
 
-pub(super) fn token_plan_url(region: &'static str) -> String {
-    format!("https://token-plan-{region}.xiaomimimo.com/v1/platform/token_plan")
+pub(super) const TOKEN_PLAN_PATH: &str = "/v1/platform/token_plan";
+
+/// The fixed regional host; no other host ever receives the key.
+pub(super) fn regional_origin(region: &'static str) -> String {
+    format!("https://token-plan-{region}.xiaomimimo.com")
 }
 
 /// Error for a non-200 status, as upstream maps it.
@@ -150,7 +153,8 @@ pub(super) fn snapshot_from_token_plan(body: &Value) -> Result<UsageSnapshot, Pr
         .with_description_as_detail()
         .with_quota(total, "credits")
     } else {
-        RateWindow::with_details(0.0, window_minutes, end, Some("No token-plan usage".into()))
+        // Upstream reports an empty plan: no meter and no plan label.
+        RateWindow::informational("No token-plan usage")
     };
 
     let snapshot = UsageSnapshot::new(primary);
@@ -158,7 +162,7 @@ pub(super) fn snapshot_from_token_plan(body: &Value) -> Result<UsageSnapshot, Pr
         .get("plan_code")
         .and_then(Value::as_str)
         .map(capitalize_words)
-        .filter(|plan| !plan.trim().is_empty());
+        .filter(|plan| total > 0.0 && !plan.trim().is_empty());
     Ok(match plan {
         Some(plan) => snapshot.with_login_method(plan),
         None => snapshot,

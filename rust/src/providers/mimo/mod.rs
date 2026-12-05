@@ -27,6 +27,10 @@ pub(crate) const PACE_CAPABILITY: crate::core::ProviderPaceCapability =
 pub struct MiMoProvider {
     metadata: ProviderMetadata,
     client: Client,
+    /// Console API base for the cookie lane.
+    web_base: String,
+    /// Test-only Token Plan origin; production uses the regional host.
+    token_plan_origin: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -107,6 +111,19 @@ impl MiMoProvider {
                 .timeout(std::time::Duration::from_secs(15))
                 .build()
                 .unwrap_or_else(|_| Client::new()),
+            web_base: MIMO_API_BASE.to_string(),
+            token_plan_origin: None,
+        }
+    }
+
+    /// Both lanes against one local server: the console API under
+    /// `/api/v1` and the Token Plan endpoint at its real path.
+    #[cfg(test)]
+    fn with_origin(origin: &str) -> Self {
+        Self {
+            web_base: format!("{origin}/api/v1"),
+            token_plan_origin: Some(origin.to_string()),
+            ..Self::new()
         }
     }
 
@@ -143,9 +160,13 @@ impl MiMoProvider {
         region: Option<&str>,
     ) -> Result<ProviderFetchResult, ProviderError> {
         let region = token_plan::resolve_region(region)?;
+        let origin = self
+            .token_plan_origin
+            .clone()
+            .unwrap_or_else(|| token_plan::regional_origin(region));
         let response = self
             .client
-            .get(token_plan::token_plan_url(region))
+            .get(format!("{origin}{}", token_plan::TOKEN_PLAN_PATH))
             .bearer_auth(api_key)
             .header("Accept", "application/json")
             .send()
@@ -182,7 +203,7 @@ impl MiMoProvider {
     ) -> Result<T, ProviderError> {
         let response = self
             .client
-            .get(format!("{MIMO_API_BASE}/{path}"))
+            .get(format!("{}/{path}", self.web_base))
             .header("Cookie", cookie)
             .header("Accept", "application/json, text/plain, */*")
             .header("Origin", "https://platform.xiaomimimo.com")
@@ -496,6 +517,10 @@ impl Provider for MiMoProvider {
 }
 
 #[cfg(test)]
+#[path = "api_tests.rs"]
+mod api_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -573,6 +598,22 @@ mod tests {
             ctx.manual_cookie_header.as_deref(),
             Some("serviceToken=fixture")
         );
+    }
+
+    /// Without a key, Auto keeps today's routing for every cookie source:
+    /// automatic stays Auto, off stays Cli, and an empty Manual source is
+    /// remapped to Web.
+    #[test]
+    fn auto_without_a_key_keeps_cookie_source_routing() {
+        for (cookie_source, expected) in [
+            ("auto", SourceMode::Auto),
+            ("off", SourceMode::Cli),
+            ("manual", SourceMode::Web),
+        ] {
+            let ctx = context("auto", cookie_source, None, None);
+            assert_eq!(ctx.source_mode, expected, "{cookie_source}");
+            assert_eq!(ctx.api_key, None, "{cookie_source}");
+        }
     }
 
     /// Upstream #5138: MiMo accepts a Token Plan API key with a China or

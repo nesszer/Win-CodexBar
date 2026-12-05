@@ -64,8 +64,10 @@ fn zero_total_has_no_meter_and_no_quota() {
     let mut body = issue_sample();
     body["quota"] = json!({ "total_credits": 0, "used_credits": 0, "remaining_credits": 0 });
     let usage = snapshot_from_token_plan(&body).unwrap();
-    assert_eq!(usage.primary.used_percent, 0.0);
+    assert!(usage.primary.is_informational);
+    assert!(!usage.primary.usage_known);
     assert_eq!(usage.primary.quota_limit, None);
+    assert_eq!(usage.login_method, None);
     assert_eq!(
         usage.primary.reset_description.as_deref(),
         Some("No token-plan usage")
@@ -135,7 +137,7 @@ fn regions_and_statuses_follow_upstream() {
     assert_eq!(resolve_region(Some(" cn ")).unwrap(), "cn");
     assert!(resolve_region(Some("global")).is_err());
     assert_eq!(
-        token_plan_url("sgp"),
+        format!("{}{TOKEN_PLAN_PATH}", regional_origin("sgp")),
         "https://token-plan-sgp.xiaomimimo.com/v1/platform/token_plan"
     );
 
