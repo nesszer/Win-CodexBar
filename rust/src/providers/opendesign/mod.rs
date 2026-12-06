@@ -249,6 +249,7 @@ fn parse_workspace(body: &Value) -> Result<Workspace, ProviderError> {
     let id = body
         .get("workspaceId")
         .and_then(Value::as_str)
+        .map(str::trim)
         .filter(|id| WORKSPACE_ID.is_match(id))
         .ok_or_else(format_changed)?;
     Ok(Workspace {
@@ -264,6 +265,10 @@ fn parse_usage(body: &Value, workspace_id: &str) -> Result<Usage, ProviderError>
     if body.get("workspaceId").and_then(Value::as_str) != Some(workspace_id) {
         return Err(format_changed());
     }
+    let windows = body
+        .get("windows")
+        .and_then(Value::as_array)
+        .ok_or_else(format_changed)?;
     let eligible = body
         .get("eligible")
         .and_then(Value::as_bool)
@@ -271,10 +276,6 @@ fn parse_usage(body: &Value, workspace_id: &str) -> Result<Usage, ProviderError>
     if !eligible {
         return Err(ProviderError::Other(UNAVAILABLE.into()));
     }
-    let windows = body
-        .get("windows")
-        .and_then(Value::as_array)
-        .ok_or_else(format_changed)?;
 
     let mut five_hour = None;
     let mut weekly = None;
@@ -301,6 +302,7 @@ fn parse_usage(body: &Value, workspace_id: &str) -> Result<Usage, ProviderError>
         let resets_at = window
             .get("resetsAt")
             .and_then(Value::as_str)
+            .map(str::trim)
             .filter(|raw| RESETS_AT_PREFIX.is_match(raw))
             .and_then(|raw| DateTime::parse_from_rfc3339(raw).ok())
             .map(|date| date.with_timezone(&Utc));

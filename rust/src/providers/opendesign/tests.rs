@@ -274,9 +274,9 @@ async fn a_rejected_session_moves_on_to_the_next_browser() {
     let first = "__Secure-better-auth.session_token=rejected";
     let second = "__Secure-better-auth.session_token=accepted";
     let mut server = Server::new_async().await;
-    let _rejected = mock_current(&mut server, first, 401, "", 1).await;
-    let _current = mock_current(&mut server, second, 200, CURRENT_BODY, 1).await;
-    let _usage = mock_usage(&mut server, second, 200, &usage_body(&[FIVE_HOUR]), 1).await;
+    let rejected = mock_current(&mut server, first, 401, "", 1).await;
+    let current = mock_current(&mut server, second, 200, CURRENT_BODY, 1).await;
+    let usage = mock_usage(&mut server, second, 200, &usage_body(&[FIVE_HOUR]), 1).await;
     let store = FakeCookieStore::default()
         .host_cookies(
             BrowserType::Chrome,
@@ -291,13 +291,16 @@ async fn a_rejected_session_moves_on_to_the_next_browser() {
     let result = fetch(&server, &FetchContext::default(), &store)
         .await
         .expect("second browser session succeeds");
+    rejected.assert_async().await;
+    current.assert_async().await;
+    usage.assert_async().await;
     assert_eq!(result.usage.primary.used_percent, 1.0);
 }
 
 #[tokio::test]
 async fn every_rejected_session_reports_an_expired_sign_in() {
     let mut server = Server::new_async().await;
-    let _first = mock_current(
+    let first = mock_current(
         &mut server,
         "__Secure-better-auth.session_token=one",
         401,
@@ -305,7 +308,7 @@ async fn every_rejected_session_reports_an_expired_sign_in() {
         1,
     )
     .await;
-    let _second = mock_current(
+    let second = mock_current(
         &mut server,
         "__Secure-better-auth.session_token=two",
         401,
@@ -327,6 +330,8 @@ async fn every_rejected_session_reports_an_expired_sign_in() {
     let error = fetch(&server, &FetchContext::default(), &store)
         .await
         .expect_err("all sessions rejected");
+    first.assert_async().await;
+    second.assert_async().await;
     assert!(
         matches!(error, ProviderError::AuthRequired),
         "unexpected error: {error}"
@@ -364,7 +369,7 @@ async fn usage_failures_map_to_fixed_messages_and_hide_the_body() {
 #[tokio::test]
 async fn off_or_empty_cookie_source_sends_nothing_and_reads_no_browser() {
     let mut server = Server::new_async().await;
-    let _none = mock_status_expect(&mut server, "GET", Matcher::Any, 200, 0).await;
+    let none = mock_status_expect(&mut server, "GET", Matcher::Any, 200, 0).await;
     let store = FakeCookieStore::default().host_cookies(
         BrowserType::Chrome,
         "open-design.ai",
@@ -380,6 +385,7 @@ async fn off_or_empty_cookie_source_sends_nothing_and_reads_no_browser() {
         .expect_err("off must fail closed");
     assert!(matches!(error, ProviderError::NotInstalled(ref m) if m == MISSING_CREDENTIAL));
     assert!(store.reads().is_empty(), "off must not read a browser");
+    none.assert_async().await;
 }
 
 #[tokio::test]
@@ -529,4 +535,35 @@ fn session_only_routing_keeps_the_usage_source_and_fails_closed_when_off() {
     assert_eq!(off.source_mode, SourceMode::Auto);
     assert!(off.manual_cookie_header.is_none());
     assert!(off.manual_cookie_missing);
+}
+
+#[test]
+fn padded_workspace_id_is_trimmed_before_validation() {
+    let body: Value =
+        serde_json::from_str(r#"{"workspaceId":"  workspace-fixture  "}"#).expect("json");
+    let workspace = parse_workspace(&body).expect("padded id is trimmed, then accepted");
+    assert_eq!(workspace.id, "workspace-fixture");
+}
+
+#[test]
+fn padded_resets_at_is_trimmed_before_parsing() {
+    let body: Value = serde_json::from_str(
+        r#"{"workspaceId":"workspace-fixture","eligible":true,"windows":[{"durationSeconds":18000,"usedCredits":"5","limitCredits":"50","resetsAt":" 2026-10-22T04:29:30Z "}]}"#,
+    )
+    .expect("json");
+    let usage = parse_usage(&body, "workspace-fixture").expect("usage parses");
+    let five_hour = usage.five_hour.expect("five-hour window");
+    assert!(five_hour.resets_at.is_some(), "padded resetsAt must parse");
+}
+
+#[test]
+fn ineligible_usage_without_a_windows_array_is_a_format_change() {
+    let body: Value =
+        serde_json::from_str(r#"{"workspaceId":"workspace-fixture","eligible":false}"#)
+            .expect("json");
+    let error = parse_usage(&body, "workspace-fixture").expect_err("malformed usage");
+    assert!(
+        matches!(error, ProviderError::Parse(_)),
+        "unexpected error: {error}"
+    );
 }
