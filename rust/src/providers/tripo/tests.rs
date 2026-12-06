@@ -163,3 +163,20 @@ async fn web_and_cli_sources_are_unsupported() {
         ));
     }
 }
+
+#[tokio::test]
+async fn integral_float_envelope_code_counts_as_an_integer() {
+    let result = fetch(r#"{"code":0.0,"data":{"balance":125.75,"frozen":20.25}}"#).await;
+    assert_eq!(detail(&result, "Balance").as_deref(), Some("125.75"));
+    assert_eq!(detail(&result, "Reserved").as_deref(), Some("20.25"));
+    let failed = fetch_with(200, r#"{"code":1.0,"message":"private-response-marker"}"#).await;
+    assert!(matches!(failed, Err(ProviderError::Other(ref message)) if message == REQUEST_FAILED));
+}
+
+#[test]
+fn missing_key_maps_to_the_settings_guidance() {
+    assert!(matches!(
+        missing_key(()),
+        ProviderError::NotInstalled(message) if message == CHECK_KEY
+    ));
+}

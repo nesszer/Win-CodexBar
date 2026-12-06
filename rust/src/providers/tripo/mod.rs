@@ -58,7 +58,7 @@ impl TripoProvider {
 
     async fn fetch_api(&self, ctx: &FetchContext) -> Result<ProviderFetchResult, ProviderError> {
         let key = resolve_api_key(ctx.api_key.as_deref(), CREDENTIAL_TARGET, &[API_KEY_ENV])
-            .map_err(|_| ProviderError::NotInstalled(CHECK_KEY.into()))?;
+            .map_err(missing_key)?;
         let response = self
             .client
             .get(format!("{}{BALANCE_PATH}", self.base_url))
@@ -107,6 +107,10 @@ impl Provider for TripoProvider {
     }
 }
 
+fn missing_key<E>(_: E) -> ProviderError {
+    ProviderError::NotInstalled(CHECK_KEY.into())
+}
+
 fn status_error(status: StatusCode) -> ProviderError {
     match status.as_u16() {
         401 | 403 => ProviderError::Other(CHECK_KEY.into()),
@@ -133,9 +137,9 @@ fn parse_balance(body: &[u8]) -> Result<Balance, ProviderError> {
     let envelope = value.as_object().ok_or_else(unrecognized)?;
     let code = envelope
         .get("code")
-        .and_then(Value::as_i64)
+        .filter(|value| is_integer(value))
         .ok_or_else(unrecognized)?;
-    if code != 0 {
+    if code.as_f64() != Some(0.0) {
         return Err(ProviderError::Other(REQUEST_FAILED.into()));
     }
     let data = envelope
@@ -144,7 +148,6 @@ fn parse_balance(body: &[u8]) -> Result<Balance, ProviderError> {
         .ok_or_else(unrecognized)?;
     let credits = |field: &str| {
         data.get(field)
-            .filter(|value| value.is_number())
             .and_then(Value::as_f64)
             .filter(|value| value.is_finite() && *value >= 0.0)
             .ok_or_else(unrecognized)
@@ -153,6 +156,14 @@ fn parse_balance(body: &[u8]) -> Result<Balance, ProviderError> {
         available: credits("balance")?,
         reserved: credits("frozen")?,
     })
+}
+
+/// JSON integers, including integral floats such as `0.0`, which upstream's
+/// `Number.isInteger` accepts.
+fn is_integer(value: &Value) -> bool {
+    value.as_i64().is_some()
+        || value.as_u64().is_some()
+        || value.as_f64().is_some_and(|number| number.fract() == 0.0)
 }
 
 fn row(id: &str, title: &str, value: String) -> Option<ProviderDisplayDetail> {
