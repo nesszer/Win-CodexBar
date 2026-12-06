@@ -1,10 +1,7 @@
 //! Loading and saving the per-provider cost cache artifact.
 
-use super::codex::home_scope::{
-    CodexHomeScope, LegacyOwners, comparable_root, legacy_stamp, read_sidecar, write_sidecar,
-};
+use super::codex::home_scope::{CodexHomeScope, resolve_owner};
 use super::*;
-use std::time::SystemTime;
 
 #[derive(Deserialize, Default)]
 struct CachedCostReadStatusProjection {
@@ -73,7 +70,6 @@ impl JsonlScanner {
         cache_root: Option<&Path>,
         home: Option<&CodexHomeScope>,
     ) -> CostUsageCache {
-        Self::adopt_legacy_codex_cache(provider, cache_root, home);
         let cache_path = Self::cache_path_for_home(provider, cache_root, home);
 
         if crate::core::is_bounded_provider(provider) {
@@ -129,7 +125,6 @@ impl JsonlScanner {
         cache_root: Option<&Path>,
         home: Option<&CodexHomeScope>,
     ) -> CachedCostReadStatus {
-        Self::adopt_legacy_codex_cache(provider, cache_root, home);
         let cache_path = Self::cache_path_for_home(provider, cache_root, home);
         if crate::core::is_bounded_provider(provider) {
             #[allow(
@@ -357,89 +352,24 @@ impl JsonlScanner {
             .join(format!("{}-v1.json", provider.cli_name()))
     }
 
-    /// Artifact path for one Codex home. Codex homes each get their own file; other
+    /// Artifact path for one Codex home. The owning home keeps the legacy
+    /// `codex-v1.json` in place; every other home gets its own hashed artifact. Other
     /// providers and unscoped callers keep `cache_path`.
     pub(super) fn cache_path_for_home(
         provider: ProviderId,
         cache_root: Option<&Path>,
         home: Option<&CodexHomeScope>,
     ) -> PathBuf {
+        let legacy = Self::cache_path(provider, cache_root);
         match home {
             Some(scope) if provider == ProviderId::Codex => {
-                let root = cache_root
-                    .map(|p| p.to_path_buf())
-                    .or_else(Self::default_cache_root)
-                    .unwrap_or_else(|| PathBuf::from("."));
-                root.join("cost-usage").join(scope.cache_file_name())
-            }
-            _ => Self::cache_path(provider, cache_root),
-        }
-    }
-
-    /// Adopt the legacy unscoped Codex artifact into one home. Only entries whose
-    /// sessions root is this home are copied; the legacy file stays in place. A
-    /// failure leaves no target and is retried on the next load. A home that owns
-    /// no legacy entry records that decision beside its sidecar, keyed on the legacy
-    /// file's length and mtime, so later loads skip the parse.
-    fn adopt_legacy_codex_cache(
-        provider: ProviderId,
-        cache_root: Option<&Path>,
-        home: Option<&CodexHomeScope>,
-    ) {
-        let Some(scope) = home else {
-            return;
-        };
-        if provider != ProviderId::Codex {
-            return;
-        }
-        let target = Self::cache_path_for_home(provider, cache_root, home);
-        if target.exists() {
-            return;
-        }
-        let legacy = Self::cache_path(provider, cache_root);
-        // Size comes from metadata first, so an oversized or absent legacy file is never read.
-        let Ok(metadata) = fs::metadata(&legacy) else {
-            return;
-        };
-        let max_bytes =
-            u64::try_from(crate::core::CostUsageCacheBudget::MAX_LOAD_BYTES).unwrap_or(u64::MAX);
-        if metadata.len() > max_bytes {
-            return;
-        }
-        let Some(dir) = target.parent() else {
-            return;
-        };
-        let stamp = legacy_stamp(&metadata);
-        let sidecar_path = dir.join(scope.sidecar_file_name());
-        let mut sidecar = read_sidecar(&sidecar_path).unwrap_or_default();
-        if sidecar.legacy_not_owner == Some(stamp) {
-            return;
-        }
-        let Ok(bytes) = fs::read(&legacy) else {
-            return;
-        };
-        let legacy_cache = match serde_json::from_slice::<CostUsageCache>(&bytes) {
-            Ok(cache) => cache,
-            Err(error) => {
-                tracing::debug!(%error, "legacy Codex cache is unreadable; this home starts empty");
-                return;
-            }
-        };
-        drop(bytes);
-        match partition_legacy_cache(legacy_cache, scope) {
-            Some(adopted) => match write_cache_atomically(&target, &adopted, || {}) {
-                Ok(()) => {
-                    sidecar.legacy_not_owner = None;
-                    write_sidecar(&sidecar_path, &sidecar);
+                if resolve_owner(&legacy, scope) == scope.key() {
+                    legacy
+                } else {
+                    legacy.with_file_name(scope.cache_file_name())
                 }
-                Err(error) => {
-                    tracing::debug!(%error, "legacy Codex cache adoption failed; this home starts empty");
-                }
-            },
-            None => {
-                sidecar.legacy_not_owner = Some(stamp);
-                write_sidecar(&sidecar_path, &sidecar);
             }
+            _ => legacy,
         }
     }
 
@@ -447,89 +377,5 @@ impl JsonlScanner {
         fs::read(cache_path)
             .ok()
             .map(|contents| CacheStamp::from_bytes(&contents))
-    }
-}
-
-/// The part of a legacy cache that `scope` owns, or `None` when it owns no file.
-/// A cache with nothing owned by another home is kept verbatim. Otherwise the
-/// cross-home state (coverage, pending cycle, priority cursor, previous report) is
-/// dropped so the home rescans, and its day totals are rebuilt from the kept files.
-fn partition_legacy_cache(
-    mut cache: CostUsageCache,
-    scope: &CodexHomeScope,
-) -> Option<CostUsageCache> {
-    let mut owners = LegacyOwners::default();
-    let mut dropped = false;
-    let mut keep = |key: &str| {
-        let owned = scope.owns_entry(owners.owner_of(key).as_deref());
-        dropped |= !owned;
-        owned
-    };
-    cache.files.retain(|key, _| keep(key));
-    cache.codex_source_rows.retain(|key, _| keep(key));
-    cache.codex_fork_rows.retain(|key, _| keep(key));
-    cache.codex_pending_paths.retain(|key| keep(key));
-    dropped |= cache
-        .codex_pending_scan_root_paths
-        .iter()
-        .any(|root| comparable_root(root) != scope.key());
-    if cache.files.is_empty() {
-        return None;
-    }
-    if dropped {
-        cache.scan_since_key = None;
-        cache.scan_until_key = None;
-        cache.previous_report = None;
-        cache.codex_scan_incomplete = false;
-        cache.codex_pending_paths.clear();
-        cache.codex_pending_scan_since_key = None;
-        cache.codex_pending_scan_until_key = None;
-        cache.codex_pending_scan_root_paths.clear();
-        cache.codex_pending_scan_timezone = None;
-        cache.codex_scan_pause_reason = None;
-        cache.codex_priority_turns_cursor = None;
-        cache.codex_priority_metadata_key = None;
-        crate::cost_scanner::codex::cache_days::rebuild_cache_days(&mut cache);
-    }
-    Some(cache)
-}
-
-/// Publishes an adopted home cache without replacing a target that already exists. The
-/// payload goes to a temp sibling first. `hard_link` then fails when a save has landed at
-/// `target` since the caller's check, and that artifact is kept. The temp file is removed in
-/// every case. `before_publish` runs between the write and the link: production passes a
-/// no-op, and the test seam creates a competing target.
-pub(super) fn write_cache_atomically(
-    target: &Path,
-    cache: &CostUsageCache,
-    before_publish: impl FnOnce(),
-) -> std::io::Result<()> {
-    let dir = target
-        .parent()
-        .ok_or_else(|| std::io::Error::other("cache target has no folder"))?;
-    fs::create_dir_all(dir)?;
-    let json = serde_json::to_vec(cache).map_err(std::io::Error::other)?;
-    let file_name = target
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("codex-home.json");
-    let nanos = SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_nanos())
-        .unwrap_or(0);
-    let tmp = dir.join(format!(".{file_name}.{}-{nanos}.tmp", std::process::id()));
-    if let Err(error) = fs::write(&tmp, &json) {
-        let _removed_tmp = fs::remove_file(&tmp);
-        return Err(error);
-    }
-    before_publish();
-    let published = fs::hard_link(&tmp, target);
-    let _removed_tmp = fs::remove_file(&tmp);
-    match published {
-        Ok(()) => Ok(()),
-        // The link is refused because the target exists. Keep that artifact: the caller
-        // loads it, and it is never replaced.
-        Err(_) if target.exists() => Ok(()),
-        Err(error) => Err(error),
     }
 }

@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 type DayModels = HashMap<String, HashMap<String, Vec<i64>>>;
 
-pub(crate) fn rebuild_cache_days(cache: &mut CostUsageCache) {
+pub(super) fn rebuild_cache_days(cache: &mut CostUsageCache) {
     cache.days.clear();
     let files = &cache.files;
     cache.codex_fork_rows.retain(|path, _| {

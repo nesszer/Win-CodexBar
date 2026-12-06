@@ -39,7 +39,7 @@ mod claude_pricing;
 mod claude_roots;
 mod claude_scan;
 mod claude_usage;
-pub(crate) mod codex;
+mod codex;
 mod daily_history;
 mod hourly;
 mod read_receipt;
@@ -466,9 +466,9 @@ impl CostScanner {
         if self.sessions_dirs_override.is_some() && !self.codex_home_scoped {
             return None;
         }
-        sessions_dirs.first().map(|dir| {
-            crate::core::CodexHomeScope::new(dir, &crate::core::CodexHomeScope::default_home_key())
-        })
+        sessions_dirs
+            .first()
+            .map(|dir| crate::core::CodexHomeScope::new(dir))
     }
 
     /// Override the Codex Priority trace database (primarily for tests).

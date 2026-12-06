@@ -5,7 +5,7 @@ use crate::core::{
     CodexSessionMetadata,
 };
 
-pub(crate) mod cache_days;
+mod cache_days;
 mod flat_sources;
 mod fork_resume;
 mod logical_target;
