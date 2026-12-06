@@ -497,3 +497,57 @@ fn weekly_row_without_start_and_end_is_seven_days() {
     assert_eq!(rows[1].window_minutes, Some(10_080));
     assert!((rows[1].percent - 10.0).abs() < 0.01);
 }
+
+fn remains_rows(json: serde_json::Value) -> Vec<RemainsRow> {
+    match parse_coding_plan_value(&json, now()).expect("remains snapshot") {
+        MiniMaxCodingPlanSnapshot::Remains { rows, .. } => rows,
+        other => panic!("expected remains rows, got {other:?}"),
+    }
+}
+
+#[test]
+fn current_china_console_percent_strings_map_to_used_over_total() {
+    // Upstream #4832: used and total percentages, with a boosted weekly total.
+    let rows = remains_rows(serde_json::json!({
+        "base_resp": {"status_code": 0},
+        "model_remains": [{
+            "model_name": "general",
+            "current_interval_used_percent": "8%",
+            "current_interval_total_percent": "100%",
+            "remains_time": 3_600_000,
+            "current_weekly_used_percent": "45%",
+            "current_weekly_total_percent": "150%",
+            "weekly_remains_time": 7_200_000
+        }]
+    }));
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].window_type, "5 hours");
+    assert_eq!(rows[0].window_minutes, Some(300));
+    assert!((rows[0].percent - 8.0).abs() < 1e-9);
+    assert_eq!(rows[0].resets_at, Some(now() + Duration::seconds(3_600)));
+    assert_eq!(rows[1].window_type, "Weekly");
+    assert!((rows[1].percent - 30.0).abs() < 1e-9);
+    assert!(!rows[0].is_unlimited && !rows[1].is_unlimited);
+}
+
+#[test]
+fn current_china_console_unlimited_status_marks_both_windows() {
+    let rows = remains_rows(serde_json::json!({
+        "base_resp": {"status_code": 0},
+        "model_remains": [{
+            "model_name": "general",
+            "current_interval_used_percent": "0%",
+            "current_interval_total_percent": "0%",
+            "current_interval_status": 3,
+            "current_weekly_used_percent": "0%",
+            "current_weekly_total_percent": "100%",
+            "current_weekly_status": 3
+        }]
+    }));
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().all(|row| row.is_unlimited), "{rows:?}");
+    assert!(
+        rows.iter()
+            .all(|row| row.reset_description.as_deref() == Some("Unlimited"))
+    );
+}
