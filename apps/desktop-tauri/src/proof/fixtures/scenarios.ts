@@ -1,4 +1,3 @@
-import type { RegionOption } from "../../types/generated/RegionOption";
 import type {
   AccountUsageEntryBridge,
   AgentSession,
@@ -128,10 +127,6 @@ export interface ProofScenario {
   apiKeyProviders?: ApiKeyProviderInfoBridge[];
   /** Agent-session discovery served by `list_agent_sessions`; absent means disabled. */
   agentSessions?: AgentSessionDiscoveryResult;
-  /** API-key provider rows served by `get_api_key_providers`; absent means none. */
-  apiKeyProviders?: ApiKeyProviderInfoBridge[];
-  /** Region picker options by provider id; a provider without an entry has none. */
-  regionOptions?: Record<string, RegionOption[]>;
 }
 
 export interface LocalSpendFixture {
