@@ -533,7 +533,7 @@
       "query": "window=flyout&fixture=googledeveloper&theme=dark",
       "size": [310, 1032],
       "steps": [
-        { "expectText": ["Google Developer Program", "Cloud credits", "$12.50 of $20.00 left"] },
+        { "expectText": ["Google Developer Program", "Cloud credits", "Credits", "$12.50 of $20.00 left", "Expires 2027-11-07"] },
         { "screenshot": "flyout-googledeveloper-credit", "clip": "panel" }
       ]
     },

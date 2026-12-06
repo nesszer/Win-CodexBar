@@ -355,6 +355,7 @@ function googleDeveloperSnapshot(now: Date): ProviderUsageSnapshot {
       ],
       sourceLabel: "web",
       cost: {
+        titleKey: "CreditsTitle",
         balance: 12.5,
         balanceUpdatedAt: isoBefore(now, 2),
         accountId: null,
