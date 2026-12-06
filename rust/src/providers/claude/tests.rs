@@ -326,6 +326,49 @@ fn parse_err(output: &str) -> ProviderError {
         .expect_err("should reject")
 }
 
+/// Upstream #4914: a weekly-only plan's `/usage` panel has no "Current session"
+/// row. The weekly percent stays in the weekly lane instead of being copied into
+/// a session meter, and the card hides the missing-session placeholder.
+#[test]
+fn cli_usage_panel_without_session_row_is_weekly_only() {
+    let output = r#"
+Status   Config   Usage
+
+  Current week (all models)
+  █                                                  2% used
+  Resets Nov 9, 4pm (Europe/Berlin)
+"#;
+
+    let usage = parse_ok(output).usage;
+
+    assert!(
+        usage.primary.is_informational,
+        "no session row, no session window"
+    );
+    assert!(usage.primary.hidden_on_card);
+    assert_eq!(usage.secondary.expect("weekly lane").used_percent, 2.0);
+}
+
+/// The order-based fallback still recovers a garbled TUI session label.
+#[test]
+fn garbled_session_label_keeps_order_based_session_fallback() {
+    let output = r#"
+  Curretsession
+  ██████                                             12% used
+  Resets 8pm
+
+  Current week (all models)
+  ████████████████████                               40% used
+"#;
+
+    let usage = parse_ok(output).usage;
+
+    assert!(!usage.primary.is_informational);
+    assert!(!usage.primary.hidden_on_card);
+    assert_eq!(usage.primary.used_percent, 12.0);
+    assert_eq!(usage.secondary.expect("weekly lane").used_percent, 40.0);
+}
+
 #[test]
 fn parses_current_cli_usage_screen() {
     let output = r#"

@@ -879,6 +879,27 @@ mod tests {
     }
 
     #[test]
+    fn tooltip_reads_the_weekly_lane_behind_a_hidden_session_placeholder() {
+        let mut claude = fake_snapshot_with("claude", "Claude", 0.0, Some(40.0), None, None);
+        claude.primary.is_informational = true;
+        claude.primary.hidden_on_card = true;
+        claude.primary.reset_description = Some("No active 5h session".to_string());
+        claude.primary.window_minutes = Some(300);
+        claude.primary.is_placeholder = true;
+        claude.secondary_label = Some("Weekly".to_string());
+
+        assert_eq!(
+            build_tooltip(
+                &[claude],
+                &Settings::default(),
+                codexbar::settings::Language::English,
+                false
+            ),
+            "CodexBar\nClaude: Weekly 60% left"
+        );
+    }
+
+    #[test]
     fn tooltip_names_used_or_remaining_percent_from_settings() {
         let mut claude = fake_snapshot("claude", "Claude", 13.0);
         claude.primary.reset_description = Some("2h 05m".to_string());
