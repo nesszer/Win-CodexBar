@@ -173,6 +173,8 @@ describe("provider icon registry", () => {
     expect(PROVIDER_ICON_REGISTRY.siliconflow.brandColor.toLowerCase()).toBe("#6e29f5");
     expect(PROVIDER_ICON_REGISTRY.siliconflow.svgPath).toContain('fill="currentColor"');
     expect(PROVIDER_ICON_REGISTRY.siliconflow.svgPath).toContain("M50.7172 0H27.6622");
+  });
+
   it("keeps the Tripo brand color and a currentColor glyph", () => {
     expect(PROVIDER_ICON_REGISTRY.tripo.brandColor.toLowerCase()).toBe("#f8cf00");
     expect(PROVIDER_ICON_REGISTRY.tripo.svgPath).toContain('fill="currentColor"');
