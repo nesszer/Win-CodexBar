@@ -795,6 +795,15 @@ pub fn get_api_key_providers() -> Vec<ProviderConfigInfo> {
             dashboard_url: Some("https://abliteration.ai"),
         },
         ProviderConfigInfo {
+            id: ProviderId::SiliconFlow,
+            name: "SiliconFlow",
+            api_key_env_var: Some("SILICONFLOW_API_KEY"),
+            api_key_help: Some(
+                "API key from your SiliconFlow account. Or set SILICONFLOW_API_KEY. Refresh only reads the balance.",
+            ),
+            dashboard_url: Some("https://cloud.siliconflow.cn/account/ak"),
+        },
+        ProviderConfigInfo {
             id: ProviderId::Cosmic,
             name: "Cosmic AI",
             api_key_env_var: Some("COSMIC_TOKEN"),

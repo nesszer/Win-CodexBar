@@ -794,6 +794,7 @@ fn default_api_region(id: ProviderId) -> &'static str {
     match id {
         ProviderId::Alibaba => crate::providers::AlibabaRegion::Singapore.settings_value(),
         ProviderId::AlibabaTokenPlan => "cn",
+        ProviderId::SiliconFlow => "cn",
         ProviderId::Zai | ProviderId::MiniMax => "global",
         _ => "",
     }
