@@ -3,6 +3,7 @@
 //! browser or account.
 
 use super::*;
+use crate::browser::detection::BrowserType;
 use crate::browser::session_scan::test_support::FakeCookieStore;
 use mockito::{Matcher, Mock, Server, ServerGuard};
 use serde_json::json;
@@ -107,6 +108,70 @@ async fn rpc_mock(
         .with_body(body)
         .expect(hits)
         .create_async()
+        .await
+}
+
+/// A page mock for one cookie header. `page_mock` is the `COOKIE` case.
+async fn page_mock_with(
+    server: &mut ServerGuard,
+    cookie: &str,
+    authuser: u32,
+    status: usize,
+    body: &str,
+    hits: usize,
+) -> Mock {
+    server
+        .mock("GET", BENEFITS_PATH)
+        .match_query(Matcher::UrlEncoded("authuser".into(), authuser.to_string()))
+        .match_header("cookie", cookie)
+        .with_status(status)
+        .with_body(body)
+        .expect(hits)
+        .create_async()
+        .await
+}
+
+async fn rpc_mock_with(
+    server: &mut ServerGuard,
+    cookie: &str,
+    authuser: u32,
+    status: usize,
+    body: &str,
+    hits: usize,
+) -> Mock {
+    server
+        .mock("POST", RPC_PATH)
+        .match_query(Matcher::UrlEncoded("authuser".into(), authuser.to_string()))
+        .match_header("cookie", cookie)
+        .match_body(Matcher::Regex("at=fixture-at-token".into()))
+        .with_status(status)
+        .with_body(body)
+        .expect(hits)
+        .create_async()
+        .await
+}
+
+/// Chrome and Edge each hold one Google session cookie.
+fn two_browser_store(first: &'static str, second: &'static str) -> FakeCookieStore {
+    FakeCookieStore::default()
+        .host_cookies(
+            BrowserType::Chrome,
+            "google.com",
+            &[(".google.com", "SID", first)],
+        )
+        .host_cookies(
+            BrowserType::Edge,
+            "google.com",
+            &[(".google.com", "SID", second)],
+        )
+}
+
+async fn fetch_web_with(
+    server: &ServerGuard,
+    store: &FakeCookieStore,
+) -> Result<ProviderFetchResult, ProviderError> {
+    provider(server)
+        .fetch_web(&FetchContext::default(), store)
         .await
 }
 
@@ -252,17 +317,21 @@ async fn unapplied_credit_reports_status_and_stops_the_profile() {
 
 #[tokio::test]
 async fn signed_in_without_a_credit_is_a_visible_error() {
-    let mut server = Server::new_async().await;
-    let mocks = vec![
-        page_mock(&mut server, 0, 200, &page(SOMEONE), 1).await,
-        rpc_mock(&mut server, 0, 200, &envelope(Some(payload(&[other()]))), 1).await,
-        page_mock(&mut server, 1, 302, "", 1).await,
-    ];
-    let error = walk(&server).await.unwrap_err();
-    for mock in &mocks {
-        mock.assert_async().await;
+    // An empty or null benefit list is no credit, not a parse failure, so the
+    // walk reaches the next account (upstream `array(list ?? [])`).
+    for benefits in [payload(&[other()]), "[]".to_owned(), "[null]".to_owned()] {
+        let mut server = Server::new_async().await;
+        let mocks = vec![
+            page_mock(&mut server, 0, 200, &page(SOMEONE), 1).await,
+            rpc_mock(&mut server, 0, 200, &envelope(Some(benefits.clone())), 1).await,
+            page_mock(&mut server, 1, 302, "", 1).await,
+        ];
+        let error = walk(&server).await.unwrap_err();
+        for mock in &mocks {
+            mock.assert_async().await;
+        }
+        assert_eq!(message(error), NO_CREDIT, "{benefits}");
     }
-    assert_eq!(message(error), NO_CREDIT);
 }
 
 #[tokio::test]
@@ -449,18 +518,179 @@ async fn cookie_policy_fails_closed_without_a_browser_read() {
         COOKIES_OFF
     );
 
-    let store = FakeCookieStore::default();
+    // Google cookies are present, so a browser read would find a session.
+    let store = FakeCookieStore::default().host_cookies(
+        BrowserType::Chrome,
+        "google.com",
+        &[(".google.com", "SID", "synthetic-1")],
+    );
     let empty = FetchContext {
         source_mode: SourceMode::Auto,
         manual_cookie_missing: true,
         ..FetchContext::default()
     };
     let error = provider.fetch_web(&empty, &store).await.unwrap_err();
-    assert!(matches!(error, ProviderError::BrowserSignInRequired { .. }));
+    assert!(matches!(
+        &error,
+        ProviderError::BrowserSignInRequired { sign_in_url, .. } if sign_in_url == SIGN_IN_URL
+    ));
+    assert!(store.reads().is_empty(), "no browser may be read");
     assert_eq!(
         provider.manual_empty_cookie_policy(),
         ManualEmptyCookiePolicy::FailClosedWeb
     );
+}
+
+#[tokio::test]
+async fn denied_account_after_a_signed_in_one_keeps_the_no_credit_result() {
+    let mut server = Server::new_async().await;
+    let mocks = vec![
+        page_mock(&mut server, 0, 200, &page(SOMEONE), 1).await,
+        rpc_mock(&mut server, 0, 200, &envelope(Some(payload(&[other()]))), 1).await,
+        page_mock(&mut server, 1, 200, &page("\"second@example.com\""), 1).await,
+        rpc_mock(&mut server, 1, 403, "", 1).await,
+    ];
+    let error = walk(&server).await.unwrap_err();
+    for mock in &mocks {
+        mock.assert_async().await;
+    }
+    assert_eq!(message(error), NO_CREDIT);
+}
+
+#[tokio::test]
+async fn denied_account_after_an_unapplied_one_keeps_the_status_row() {
+    let mut server = Server::new_async().await;
+    let mocks = vec![
+        page_mock(&mut server, 0, 200, &page(SOMEONE), 1).await,
+        rpc_mock(
+            &mut server,
+            0,
+            200,
+            &envelope(Some(payload(&[unapplied()]))),
+            1,
+        )
+        .await,
+        page_mock(&mut server, 1, 200, &page("\"second@example.com\""), 1).await,
+        rpc_mock(&mut server, 1, 403, "", 1).await,
+    ];
+    let result = walk(&server).await.unwrap();
+    for mock in &mocks {
+        mock.assert_async().await;
+    }
+    assert_eq!(
+        result.usage.account_email.as_deref(),
+        Some("someone@example.com")
+    );
+    assert_eq!(
+        row(&result, "Status").expect("status row").value(),
+        "Not applied"
+    );
+}
+
+#[tokio::test]
+async fn drifted_benefit_shapes_fail_closed() {
+    let string_offer = json!([19, 2, null, null, null, null, null, null, [1], "drift"]);
+    let payloads = [
+        payload(&[string_offer]),
+        payload(&[other(), json!("drift")]),
+        json!([["drift"]]).to_string(),
+        json!({"benefits": []}).to_string(),
+        json!("drift").to_string(),
+    ];
+    for payload_text in payloads {
+        let mut server = Server::new_async().await;
+        let mocks = vec![
+            page_mock(&mut server, 0, 200, &page(SOMEONE), 1).await,
+            rpc_mock(
+                &mut server,
+                0,
+                200,
+                &envelope(Some(payload_text.clone())),
+                1,
+            )
+            .await,
+        ];
+        let error = walk(&server).await.unwrap_err();
+        for mock in &mocks {
+            mock.assert_async().await;
+        }
+        assert!(matches!(error, ProviderError::Parse(_)), "{payload_text}");
+    }
+}
+
+#[tokio::test]
+async fn fetch_web_moves_past_a_signed_out_profile() {
+    let mut server = Server::new_async().await;
+    let mocks = vec![
+        page_mock_with(&mut server, "SID=synthetic-1", 0, 302, "", 1).await,
+        page_mock_with(&mut server, "SID=synthetic-2", 0, 200, &page(SOMEONE), 1).await,
+        rpc_mock_with(
+            &mut server,
+            "SID=synthetic-2",
+            0,
+            200,
+            &envelope(Some(payload(&[applied()]))),
+            1,
+        )
+        .await,
+    ];
+    let store = two_browser_store("synthetic-1", "synthetic-2");
+    let result = fetch_web_with(&server, &store).await.unwrap();
+    for mock in &mocks {
+        mock.assert_async().await;
+    }
+    assert_eq!(result.cost.as_ref().unwrap().balance, Some(87.5));
+    assert_eq!(store.reads().len(), 2);
+}
+
+#[tokio::test]
+async fn fetch_web_reports_expired_only_after_every_profile_is_rejected() {
+    let mut server = Server::new_async().await;
+    let mocks = vec![
+        page_mock_with(&mut server, "SID=synthetic-1", 0, 302, "", 1).await,
+        page_mock_with(&mut server, "SID=synthetic-2", 0, 401, "", 1).await,
+    ];
+    let store = two_browser_store("synthetic-1", "synthetic-2");
+    let subject = provider(&server);
+    let error = subject
+        .fetch_web(&FetchContext::default(), &store)
+        .await
+        .unwrap_err();
+    for mock in &mocks {
+        mock.assert_async().await;
+    }
+    assert!(matches!(
+        subject.error_state_kind(&error),
+        ProviderStateKind::ExpiredSession
+    ));
+    assert_eq!(message(error), SESSION_EXPIRED);
+    assert_eq!(store.reads().len(), 2);
+}
+
+#[tokio::test]
+async fn fetch_web_stops_at_the_first_profile_with_no_credit() {
+    let mut server = Server::new_async().await;
+    let mocks = vec![
+        page_mock_with(&mut server, "SID=synthetic-1", 0, 200, &page(SOMEONE), 1).await,
+        rpc_mock_with(
+            &mut server,
+            "SID=synthetic-1",
+            0,
+            200,
+            &envelope(Some(payload(&[other()]))),
+            1,
+        )
+        .await,
+        page_mock_with(&mut server, "SID=synthetic-1", 1, 302, "", 1).await,
+        page_mock_with(&mut server, "SID=synthetic-2", 0, 200, &page(SOMEONE), 0).await,
+    ];
+    let store = two_browser_store("synthetic-1", "synthetic-2");
+    let error = fetch_web_with(&server, &store).await.unwrap_err();
+    for mock in &mocks {
+        mock.assert_async().await;
+    }
+    assert_eq!(message(error), NO_CREDIT);
+    assert_eq!(store.reads().len(), 1);
 }
 
 #[test]

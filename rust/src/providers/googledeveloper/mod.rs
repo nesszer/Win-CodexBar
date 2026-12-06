@@ -210,12 +210,16 @@ impl GoogleDeveloperProvider {
             if seen.contains(&email) {
                 break;
             }
+            let rpc = self.benefits_rpc(client, cookie, authuser, &token).await?;
+            if matches!(rpc, Rpc::Denied) {
+                // A rejected account ends this profile's walk. Accounts already
+                // signed in keep their result, as upstream's `break` does.
+                break;
+            }
             seen.push(email.clone());
             signed_in = true;
-            let payload = match self.benefits_rpc(client, cookie, authuser, &token).await? {
-                Rpc::Denied => return Ok(SessionOutcome::Rejected),
-                Rpc::Failed => continue,
-                Rpc::Payload(payload) => payload,
+            let Rpc::Payload(payload) = rpc else {
+                continue;
             };
             match parse_credit(&payload)? {
                 Credit::Applied(credit) => {
@@ -447,17 +451,29 @@ fn rpc_payload(body: &str) -> Result<Option<String>, ProviderError> {
 
 fn parse_credit(payload: &str) -> Result<Credit, ProviderError> {
     let value: Value = serde_json::from_str(payload).map_err(|_| parse_failed())?;
-    let benefits = value
-        .get(0)
-        .and_then(Value::as_array)
-        .ok_or_else(parse_failed)?;
+    let top = value.as_array().ok_or_else(parse_failed)?;
+    // A missing or null benefit list is an empty one, as upstream reads it.
+    let benefits = match top.first() {
+        None | Some(Value::Null) => return Ok(Credit::Absent),
+        Some(list) => list.as_array().ok_or_else(parse_failed)?,
+    };
+    // Upstream maps every benefit entry through array(), so a non-array entry
+    // is drift, not a row to skip.
+    if benefits.iter().any(|benefit| !benefit.is_array()) {
+        return Err(parse_failed());
+    }
     let Some(benefit) = benefits
         .iter()
         .find(|benefit| benefit.get(0).and_then(Value::as_i64) == Some(CREDIT_BENEFIT_TYPE))
     else {
         return Ok(Credit::Absent);
     };
-    let offer = benefit.get(9).filter(|offer| !offer.is_null());
+    // A non-array offer is drift; upstream reads it through array() too.
+    let offer = match benefit.get(9) {
+        None | Some(Value::Null) => None,
+        Some(offer) if offer.is_array() => Some(offer),
+        Some(_) => return Err(parse_failed()),
+    };
     let Some(billing) = offer
         .and_then(|offer| offer.get(6))
         .filter(|billing| !billing.is_null())
