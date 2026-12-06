@@ -5,7 +5,6 @@
 import { contrastRatio, mixWithWhite } from "../../lib/color";
 import abacus from "./icons/ProviderIcon-abacus.svg?raw";
 import abliteration from "./icons/ProviderIcon-abliteration.svg?raw";
-import opendesign from "./icons/ProviderIcon-opendesign.svg?raw";
 import aerostack from "./icons/ProviderIcon-aerostack.svg?raw";
 import alibaba from "./icons/ProviderIcon-alibaba.svg?raw";
 import amp from "./icons/ProviderIcon-amp.svg?raw";
@@ -76,6 +75,7 @@ import xkiro from "./icons/ProviderIcon-xkiro.svg?raw";
 import ollama from "./icons/ProviderIcon-ollama.svg?raw";
 import opencode from "./icons/ProviderIcon-opencode.svg?raw";
 import opencodego from "./icons/ProviderIcon-opencodego.svg?raw";
+import opendesign from "./icons/ProviderIcon-opendesign.svg?raw";
 import openrouter from "./icons/ProviderIcon-openrouter.svg?raw";
 import parallel from "./icons/ProviderIcon-parallel.svg?raw";
 import perplexity from "./icons/ProviderIcon-perplexity.svg?raw";
@@ -128,7 +128,6 @@ export interface ProviderIcon {
 const RAW: Record<string, string> = {
   abacus: tint(abacus),
   abliteration: tint(abliteration),
-  opendesign: tint(opendesign),
   aerostack: tint(aerostack),
   alibaba: tint(alibaba),
   amp: tint(amp),
@@ -199,6 +198,7 @@ const RAW: Record<string, string> = {
   ollama: tint(ollama),
   opencode: tint(opencode),
   opencodego: tint(opencodego),
+  opendesign: tint(opendesign),
   openrouter: tint(openrouter),
   parallel: tint(parallel),
   perplexity: tint(perplexity),
@@ -459,7 +459,7 @@ function normalize(id: string): string {
  * brand colors are near-black). `--text-primary` is themed on every surface
  * (Settings and the menu); `--mac-text` exists only inside the menu popover.
  */
-const LABEL_COLORED_BARS = new Set(["elevenlabs", "abliteration"]);
+const LABEL_COLORED_BARS = new Set(["elevenlabs", "abliteration", "opendesign"]);
 const LABEL_BAR_COLOR = "var(--text-primary, rgba(0, 0, 0, 0.85))";
 
 /**

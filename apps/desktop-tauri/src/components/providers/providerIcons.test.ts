@@ -174,6 +174,12 @@ describe("provider icon registry", () => {
     expect(PROVIDER_ICON_REGISTRY.abliteration.svgPath).toContain('fill="currentColor"');
   });
 
+  it("paints OpenDesign bars in the label color, not its near-black brand color", () => {
+    expect(providerBarAccent("opendesign")).toBe("var(--text-primary, rgba(0, 0, 0, 0.85))");
+    expect(providerBarAccent("open-design")).toBe("var(--text-primary, rgba(0, 0, 0, 0.85))");
+    expect(PROVIDER_ICON_REGISTRY.opendesign.brandColor.toLowerCase()).toBe("#202020");
+  });
+
   it("uses the user's override, else the brand color, for card bars", () => {
     expect(providerBarAccent("claude")).toBe("#cc7c5e");
     expect(providerBarAccent("claude", "#123456")).toBe("#123456");
