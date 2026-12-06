@@ -803,3 +803,64 @@ fn cli_off_or_empty_manual_source_never_reaches_a_browser_read() {
         assert!(ctx.manual_cookie_missing, "{source} must fail closed");
     }
 }
+
+fn single_browser_store(cookie: &'static str) -> FakeCookieStore {
+    FakeCookieStore::default().host_cookies(
+        BrowserType::Chrome,
+        "google.com",
+        &[(".google.com", "SID", cookie)],
+    )
+}
+
+#[tokio::test]
+async fn brief_cli_prints_the_unapplied_credit_without_unavailable() {
+    let mut server = Server::new_async().await;
+    let mocks = vec![
+        page_mock_with(&mut server, "SID=synthetic-1", 0, 200, &page(SOMEONE), 1).await,
+        rpc_mock_with(
+            &mut server,
+            "SID=synthetic-1",
+            0,
+            200,
+            &envelope(Some(payload(&[unapplied()]))),
+            1,
+        )
+        .await,
+    ];
+    let store = single_browser_store("synthetic-1");
+    let result = fetch_web_with(&server, &store).await.unwrap();
+    for mock in &mocks {
+        mock.assert_async().await;
+    }
+    let brief = crate::cli::usage::render_brief_text(ProviderId::GoogleDeveloper, &result);
+    assert_eq!(
+        brief,
+        "Google Developer Program: Cloud credits Not applied, resets n/a, Browser session"
+    );
+    assert!(!brief.contains("unavailable"), "{brief}");
+}
+
+#[tokio::test]
+async fn brief_cli_applied_credit_has_no_unavailable() {
+    let mut server = Server::new_async().await;
+    let mocks = vec![
+        page_mock_with(&mut server, "SID=synthetic-1", 0, 200, &page(SOMEONE), 1).await,
+        rpc_mock_with(
+            &mut server,
+            "SID=synthetic-1",
+            0,
+            200,
+            &envelope(Some(payload(&[applied()]))),
+            1,
+        )
+        .await,
+    ];
+    let store = single_browser_store("synthetic-1");
+    let result = fetch_web_with(&server, &store).await.unwrap();
+    for mock in &mocks {
+        mock.assert_async().await;
+    }
+    let brief = crate::cli::usage::render_brief_text(ProviderId::GoogleDeveloper, &result);
+    assert!(brief.starts_with("Google Developer Program:"), "{brief}");
+    assert!(!brief.contains("unavailable"), "{brief}");
+}
