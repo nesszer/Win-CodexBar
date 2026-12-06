@@ -208,6 +208,15 @@ fn origin_accepts_only_the_two_hosts_with_root_or_v1_paths() {
         parse_origin("https://api.siliconflow.cn"),
         Some(Region::China)
     );
+    // Upstream trims every "/" from the path before comparing it with "v1".
+    assert_eq!(
+        parse_origin("https://api.siliconflow.cn//v1//"),
+        Some(Region::China)
+    );
+    assert_eq!(
+        parse_origin("https://api.siliconflow.com/"),
+        Some(Region::Global)
+    );
     for raw in [
         "http://api.siliconflow.cn",
         "https://user@api.siliconflow.cn",

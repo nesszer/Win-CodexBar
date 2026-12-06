@@ -94,8 +94,8 @@ pub fn dashboard_url_for_region(value: Option<&str>) -> &'static str {
 }
 
 /// Upstream `normalizedOrigin`: https only, one of the two hosts, no port,
-/// userinfo, query or fragment, and a path of none, `/`, `/v1` or `/v1/`.
-/// A scheme-less value is read as https.
+/// userinfo, query or fragment, and a path that is empty or `v1` once every
+/// surrounding `/` is trimmed. A scheme-less value is read as https.
 fn parse_origin(raw: &str) -> Option<Region> {
     let raw = raw.trim();
     let rest = if raw
@@ -112,7 +112,7 @@ fn parse_origin(raw: &str) -> Option<Region> {
         Some(index) => rest.split_at(index),
         None => (rest, ""),
     };
-    if !matches!(path, "" | "/" | "/v1" | "/v1/") {
+    if !matches!(path.trim_matches('/'), "" | "v1") {
         return None;
     }
     match host.to_ascii_lowercase().as_str() {
