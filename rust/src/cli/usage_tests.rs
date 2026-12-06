@@ -863,6 +863,28 @@ fn ordinary_costs_keep_the_existing_cost_line() {
 }
 
 #[test]
+fn balance_only_cost_prints_balance_instead_of_zero_cost() {
+    let result = fetch_result(UsageSnapshot::new(RateWindow::new(0.0)))
+        .with_cost(CostSnapshot::new(0.0, "USD", "Prepaid credits").with_balance(187.25));
+
+    let output = render_text_with_status(ProviderId::ClaudePlatform, &result, None, false, None);
+
+    assert!(output.contains("Balance: $187.25 (Prepaid credits)"));
+    assert!(!output.contains("Cost:"));
+}
+
+#[test]
+fn spend_with_a_balance_keeps_the_cost_line() {
+    let result = fetch_result(UsageSnapshot::new(RateWindow::new(0.0)))
+        .with_cost(CostSnapshot::new(2.5, "USD", "Prepaid credits").with_balance(10.0));
+
+    let output = render_text_with_status(ProviderId::ClaudePlatform, &result, None, false, None);
+
+    assert!(output.contains("Cost:    $2.50 (Prepaid credits)"));
+    assert!(!output.contains("Balance:"));
+}
+
+#[test]
 fn inventory_is_rendered_in_full_text_but_not_brief_text() {
     let result = fetch_result(UsageSnapshot::new(RateWindow::new(10.0))).with_inventory_item(
         ProviderInventoryItem {

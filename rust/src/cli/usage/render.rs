@@ -551,6 +551,17 @@ fn append_cost_line(lines: &mut Vec<String>, cost: Option<&CostSnapshot>) {
         return;
     }
 
+    // A balance-only cost (prepaid balance, no cap, no spend) shows the balance
+    // instead of "Cost: $0.00". Mirrors the Settings `balanceOnly` rule in
+    // CostSection.tsx.
+    if let Some(balance) = cost
+        .format_balance()
+        .filter(|_| cost.limit.is_none() && cost.used == 0.0 && cost.daily.is_empty())
+    {
+        lines.push(format!("  Balance: {} ({})", balance, cost.period));
+        return;
+    }
+
     if let Some(limit) = cost.format_limit() {
         lines.push(format!(
             "  Cost:    {} / {} ({})",
