@@ -159,6 +159,17 @@ async fn error_statuses_map_to_fixed_messages_without_echoing_the_body() {
 }
 
 #[test]
+fn default_region_is_cn_through_settings_and_the_provider_hook() {
+    let settings = crate::settings::Settings::default();
+    assert_eq!(settings.api_region(ProviderId::SiliconFlow), "cn");
+    assert_eq!(SiliconFlowProvider::new().default_api_region(), Some("cn"));
+    assert_eq!(
+        dashboard_url_for_region(Some(settings.api_region(ProviderId::SiliconFlow))),
+        "https://cloud.siliconflow.cn"
+    );
+}
+
+#[test]
 fn invalid_env_origin_is_rejected_before_any_request() {
     match resolve_origin(Some("https://evil.example"), None) {
         Err(ProviderError::Other(message)) => assert_eq!(message, ORIGIN_INVALID),

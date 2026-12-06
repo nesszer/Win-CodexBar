@@ -28,6 +28,9 @@ const API_KEY_ENV: &str = "SILICONFLOW_API_KEY";
 const BASE_URL_ENV: &str = "SILICONFLOW_BASE_URL";
 const CREDENTIAL_TARGET: &str = "codexbar-siliconflow";
 const MAX_RESPONSE_BYTES: usize = 64 * 1024;
+/// Region used when Settings holds none: the China host. The provider spec
+/// row reads this too, so Settings and the region picker share one default.
+pub const DEFAULT_REGION: &str = "cn";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 const LOGIN_METHOD: &str = "API key";
 const SECTION: &str = "Balance";
@@ -207,6 +210,10 @@ impl Default for SiliconFlowProvider {
 impl Provider for SiliconFlowProvider {
     fn id(&self) -> ProviderId {
         ProviderId::SiliconFlow
+    }
+
+    fn default_api_region(&self) -> Option<&'static str> {
+        Some(DEFAULT_REGION)
     }
 
     async fn fetch_usage(&self, ctx: &FetchContext) -> Result<ProviderFetchResult, ProviderError> {
