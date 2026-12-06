@@ -3,7 +3,7 @@
 
 use super::codex::home_scope::{
     LEGACY_READS, OWNER_MARKER_ASIDE, OWNER_MARKER_FILE, comparable_path, forget_legacy_claim,
-    owns_legacy_artifact,
+    home_key_in, owns_legacy_artifact,
 };
 use super::*;
 use crate::codex_sessions::codex_sessions_dir_candidates;
@@ -736,6 +736,66 @@ fn a_marker_that_cannot_be_read_is_not_replaced() {
         !cost_usage_dir(&cache).join(OWNER_MARKER_ASIDE).exists(),
         "nothing is moved aside"
     );
+}
+
+#[test]
+fn a_cached_root_claim_yields_to_a_marker_published_later() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = root.path().join("cache");
+    let legacy = legacy_artifact(&cache);
+    let sessions_a = root.path().join("home-a").join("sessions");
+    let sessions_b = root.path().join("home-b").join("sessions");
+    write_legacy_with_roots(&legacy, &[sessions_a.to_string_lossy().to_string()]);
+    let scope_b = CodexHomeScope::new(&sessions_b);
+    assert!(
+        !owns_legacy_artifact(&legacy, &scope_b),
+        "B is not named, so it is rejected"
+    );
+
+    // Another process records B as owner after this process cached the roots.
+    let marker = cost_usage_dir(&cache).join(OWNER_MARKER_FILE);
+    fs::write(
+        &marker,
+        serde_json::to_vec(&serde_json::json!({ "owner": scope_b.key() })).unwrap(),
+    )
+    .unwrap();
+    assert!(
+        owns_legacy_artifact(&legacy, &scope_b),
+        "the marker published later decides"
+    );
+}
+
+#[test]
+fn a_relative_home_keys_the_same_before_and_after_its_directory_exists() {
+    let root = tempfile::tempdir().unwrap();
+    let relative = Path::new("newhome").join("sessions");
+    let before = home_key_in(&relative, root.path());
+    fs::create_dir_all(root.path().join(&relative)).unwrap();
+    let after = home_key_in(&relative, root.path());
+    assert_eq!(before, after);
+    assert_eq!(
+        before,
+        home_key_in(&root.path().join(&relative), root.path()),
+        "relative and absolute agree"
+    );
+}
+
+#[test]
+fn ambient_scopes_share_one_walk_snapshot_and_injected_scopes_do_not() {
+    let root = tempfile::tempdir().unwrap();
+    let sessions_a = root.path().join("home-a").join("sessions");
+    let sessions_b = root.path().join("home-b").join("sessions");
+    let ambient_a = CodexHomeScope::ambient(&sessions_a);
+    let ambient_b = CodexHomeScope::ambient(&sessions_b);
+    assert!(
+        ambient_a.shares_walk_with(&ambient_b),
+        "ambient scans and readers use one snapshot"
+    );
+    assert!(
+        !ambient_a.shares_walk_with(&CodexHomeScope::new(&sessions_a)),
+        "injected roots do not"
+    );
+    assert_eq!(ambient_a.key(), CodexHomeScope::new(&sessions_a).key());
 }
 
 #[test]

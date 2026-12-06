@@ -465,7 +465,14 @@ impl CostScanner {
         if self.sessions_dirs_override.is_some() && !self.codex_home_scoped {
             return None;
         }
-        crate::core::CodexHomeScope::for_walk(sessions_dirs)
+        if self.sessions_dirs_override.is_some() {
+            crate::core::CodexHomeScope::for_walk(sessions_dirs)
+        } else {
+            // Ambient scans share the process-wide walk snapshot that the readers use.
+            sessions_dirs
+                .first()
+                .map(|primary| crate::core::CodexHomeScope::ambient(primary))
+        }
     }
 
     /// Override the Codex Priority trace database (primarily for tests).

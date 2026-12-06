@@ -115,13 +115,30 @@ impl CodexHomeScope {
         )
         .into_iter()
         .next()?;
-        Some(Self {
-            key: home_key(&primary),
+        Some(Self::ambient(&primary))
+    }
+
+    /// Ambient scope with `primary` as its primary. Its walk is the process-wide snapshot that
+    /// every ambient reader shares, so a scan and the readers agree even after a Settings change.
+    pub(crate) fn ambient(primary: &Path) -> Self {
+        Self {
+            key: home_key(primary),
             walked: Walked::Lazy {
                 provider: Arc::new(ambient_codex_sessions_dirs),
                 resolved: ambient_walk(),
             },
-        })
+        }
+    }
+
+    /// Whether both scopes resolve their walk from the same snapshot, for tests.
+    #[cfg(test)]
+    pub(crate) fn shares_walk_with(&self, other: &Self) -> bool {
+        match (&self.walked, &other.walked) {
+            (Walked::Lazy { resolved: a, .. }, Walked::Lazy { resolved: b, .. }) => {
+                Arc::ptr_eq(a, b)
+            }
+            _ => false,
+        }
     }
 
     /// Scope with a walk provider, for tests. The provider runs only when a claim needs it.
@@ -229,8 +246,16 @@ fn cached_or_read_claim(legacy_path: &Path) -> LegacyClaim {
                 MarkerRead::Absent | MarkerRead::Corrupt => LegacyClaim::Pending(seen),
             };
         }
-        Some(LegacyClaim::Pending(_)) | None => {}
-        Some(claim) => return claim,
+        Some(LegacyClaim::Roots(roots)) => {
+            // A marker published since the roots were cached decides the owner.
+            return match read_owner_marker(&marker) {
+                MarkerRead::Owner(owner) => cache_claim(legacy_path, LegacyClaim::Owner(owner)),
+                MarkerRead::Unavailable => LegacyClaim::Undecided,
+                MarkerRead::Absent | MarkerRead::Corrupt => LegacyClaim::Roots(roots),
+            };
+        }
+        Some(LegacyClaim::Owner(owner)) => return LegacyClaim::Owner(owner),
+        Some(LegacyClaim::Pending(_)) | Some(LegacyClaim::Undecided) | None => {}
     }
     let claim = match read_owner_marker(&marker) {
         MarkerRead::Owner(owner) => LegacyClaim::Owner(owner),
@@ -431,7 +456,18 @@ pub(crate) fn comparable_root(root: &str) -> String {
 /// ancestor with the missing tail appended, so a root that is not on disk yet
 /// still compares the same way as one that is.
 fn home_key(path: &Path) -> String {
-    comparable_path(&resolve_path(path).to_string_lossy(), cfg!(windows))
+    home_key_in(path, &std::env::current_dir().unwrap_or_default())
+}
+
+/// Comparable key of `path`. A relative path is resolved against `cwd` first, so it keys the
+/// same before and after its directory exists.
+pub(crate) fn home_key_in(path: &Path, cwd: &Path) -> String {
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        cwd.join(path)
+    };
+    comparable_path(&resolve_path(&absolute).to_string_lossy(), cfg!(windows))
 }
 
 fn resolve_path(path: &Path) -> PathBuf {
