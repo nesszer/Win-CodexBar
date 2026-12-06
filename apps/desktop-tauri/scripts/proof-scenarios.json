@@ -361,6 +361,22 @@
       ]
     },
     {
+      "name": "settings-sidebar-search-pane-titles",
+      "query": "window=settings&tab=general&theme=dark",
+      "size": [880, 620],
+      "steps": [
+        { "type": { "selector": "input", "label": "Search settings", "text": "menu bar" } },
+        { "expectOrder": { "selector": ".settings-sidebar__pane .settings-sidebar__label", "texts": ["Menu Bar"] } },
+        { "expectNoText": ["No matching settings or providers", "No matching providers"] },
+        { "screenshot": "settings-sidebar-search-pane-titles" },
+        { "click": { "selector": "button", "label": "Menu Bar" } },
+        { "expectSelector": "[data-pane-id=menuBar][aria-current=page]" },
+        { "type": { "selector": "input", "label": "Search settings", "text": "no such setting" } },
+        { "expectText": ["No matching settings or providers"] },
+        { "screenshot": "settings-sidebar-search-no-match" }
+      ]
+    },
+    {
       "name": "settings-codex-light-usage-bars",
       "query": "window=settings&tab=providers:codex&theme=light",
       "size": [880, 620],

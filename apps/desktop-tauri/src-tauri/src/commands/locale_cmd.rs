@@ -105,10 +105,10 @@ mod locale_tests {
         assert_eq!(
             bundle
                 .entries
-                .get("ProviderSidebarSearch")
+                .get("SettingsSidebarSearch")
                 .map(String::as_str),
-            Some("Search providers"),
-            "ProviderSidebarSearch should resolve instead of leaking the key"
+            Some("Search settings"),
+            "SettingsSidebarSearch should resolve instead of leaking the key"
         );
         assert_eq!(bundle.entries.len(), locale::LocaleKey::ALL.len());
     }
