@@ -175,6 +175,16 @@ describe("provider icon registry", () => {
     expect(PROVIDER_ICON_REGISTRY.trustedrouter.svgPath).toContain('fill="currentColor"');
   });
 
+  it("reads label-colored bars from the provider icon entry", () => {
+    for (const id of ["elevenlabs", "abliteration", "trustedrouter"]) {
+      expect(PROVIDER_ICON_REGISTRY[id].barColor).toBe("label");
+      expect(providerBarAccent(id)).toBe("var(--text-primary, rgba(0, 0, 0, 0.85))");
+    }
+    expect(PROVIDER_ICON_REGISTRY.claude.barColor).toBeUndefined();
+    expect(providerBarAccent("claude")).toBe(PROVIDER_ICON_REGISTRY.claude.brandColor);
+    expect(providerBarAccent("elevenlabs", "#ff0000")).toBe("#ff0000");
+  });
+
   it("uses the user's override, else the brand color, for card bars", () => {
     expect(providerBarAccent("claude")).toBe("#cc7c5e");
     expect(providerBarAccent("claude", "#123456")).toBe("#123456");
