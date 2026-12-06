@@ -863,6 +863,9 @@ async fn brief_cli_applied_credit_has_no_unavailable() {
         mock.assert_async().await;
     }
     let brief = crate::cli::usage::render_brief_text(ProviderId::GoogleDeveloper, &result);
-    assert!(brief.starts_with("Google Developer Program:"), "{brief}");
+    assert_eq!(
+        brief,
+        "Google Developer Program: Cloud credits 18%, resets n/a, Browser session"
+    );
     assert!(!brief.contains("unavailable"), "{brief}");
 }

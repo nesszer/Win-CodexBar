@@ -197,8 +197,8 @@ impl GoogleDeveloperProvider {
     }
 
     /// Walks the account indexes of one browser profile. The first account
-    /// with a Cloud credit wins. An unapplied credit ends the walk for this
-    /// profile; a signed-out profile is rejected.
+    /// with an applied Cloud credit wins. An unapplied credit is used only if
+    /// no later account has an applied one. A signed-out profile is rejected.
     async fn fetch_session(&self, cookie: &str) -> Result<SessionOutcome, ProviderError> {
         let client = self.client()?;
         let mut seen: Vec<String> = Vec::new();

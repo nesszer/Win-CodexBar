@@ -865,7 +865,6 @@ not applied to a billing account yet shows **Status: Not applied**; it is not an
 error. The endpoints are undocumented and may change without notice. The grant covers
 only the current monthly credit shown on the benefits page, not every valid Cloud grant.
 
-
 ### Trae CN
 
 Trae CN is disabled by default and shows the credit allowance of a Trae CN
