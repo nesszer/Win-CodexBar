@@ -23,8 +23,8 @@ use std::time::Duration;
 use crate::browser::cookies::CookieRequestScope;
 use crate::browser::session_scan::{BrowserCookieStore, SystemCookieStore};
 use crate::core::{
-    FetchContext, Provider, ProviderError, ProviderFetchResult, ProviderId, RateWindow, SourceMode,
-    UsageSnapshot,
+    FetchContext, ManualEmptyCookiePolicy, Provider, ProviderError, ProviderFetchResult,
+    ProviderId, RateWindow, SourceMode, UsageSnapshot,
 };
 use crate::providers::{
     BoundedBodyError, browser_cookie_request_sessions_from, normalize_cookie_header,
@@ -242,6 +242,12 @@ impl Provider for OpenDesignProvider {
     /// Settings "Import from browser" uses the same parent-domain scope.
     fn cookie_request_scope(&self) -> Option<CookieRequestScope> {
         Some(COOKIE_SCOPE)
+    }
+
+    /// Off and an empty Manual source send no cookie and read no browser, in
+    /// the app and the CLI alike.
+    fn manual_empty_cookie_policy(&self) -> ManualEmptyCookiePolicy {
+        ManualEmptyCookiePolicy::FailClosedWeb
     }
 }
 

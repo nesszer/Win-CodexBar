@@ -584,3 +584,25 @@ fn cookie_source_values_are_auto_manual_off_and_auto_is_the_default() {
     assert_eq!(settings.cookie_source(ProviderId::Kimi), "auto");
     assert_eq!(settings.cookie_source(ProviderId::Codex), "manual");
 }
+
+/// The CLI's populate step must not reach a browser for OpenDesign when the
+/// cookie source is Off or Manual with no saved cookie (fail-closed policy).
+#[test]
+fn cli_off_or_empty_manual_source_never_reaches_a_browser_read() {
+    for source in ["off", "manual"] {
+        let mut settings = crate::settings::Settings::default();
+        settings.set_cookie_source(ProviderId::OpenDesign, source);
+        let mut ctx = FetchContext {
+            source_mode: SourceMode::Auto,
+            ..FetchContext::default()
+        };
+        crate::cli::fetch_context::populate_saved_cookie(
+            ProviderId::OpenDesign,
+            &settings,
+            crate::settings::ManualCookies::default,
+            &mut ctx,
+        );
+        assert!(ctx.manual_cookie_header.is_none(), "{source}");
+        assert!(ctx.manual_cookie_missing, "{source} must fail closed");
+    }
+}
