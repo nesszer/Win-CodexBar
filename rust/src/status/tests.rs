@@ -178,6 +178,9 @@ fn status_sources_match_upstream_descriptors() {
         Some(StatusSource::Statuspage("https://tripo3d.statuspage.io"))
     );
     assert_eq!(status_source(ProviderId::Zai), None);
+    // Kiro sets a status_page_url in its spec but does not opt into polling.
+    assert!(ProviderId::Kiro.metadata().status_page_url.is_some());
+    assert_eq!(status_source(ProviderId::Kiro), None);
     let polled = ProviderId::all()
         .iter()
         .filter(|id| status_source(**id).is_some())

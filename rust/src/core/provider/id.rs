@@ -153,6 +153,11 @@ impl ProviderId {
         &SPECS[self as usize]
     }
 
+    /// Whether the status module polls this provider's status page.
+    pub(crate) fn status_page_polled(self) -> bool {
+        self.spec().status_page_polled
+    }
+
     /// Static metadata for this provider.
     pub fn metadata(self) -> &'static ProviderMetadata {
         &self.spec().metadata

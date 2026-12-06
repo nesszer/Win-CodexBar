@@ -41,6 +41,9 @@ pub(crate) struct ProviderSpec {
     /// when the headline window is informational, so a balance-only account
     /// never reads as a generic label. Empty for providers without a balance.
     pub(crate) balance_detail_ids: &'static [&'static str],
+    /// Whether the status-page URL in `metadata` is polled by the status
+    /// module. Off by default: a `status(...)` URL alone is only a UI link.
+    pub(crate) status_page_polled: bool,
 }
 
 impl ProviderSpec {
@@ -115,6 +118,12 @@ impl ProviderSpec {
         self.balance_detail_ids = ids;
         self
     }
+
+    /// Opt this provider's `status_page_url` into status polling.
+    const fn poll_status_page(mut self) -> Self {
+        self.status_page_polled = true;
+        self
+    }
 }
 
 const fn spec(
@@ -145,6 +154,7 @@ const fn spec(
         aliases: &[],
         parse_aliases: &[],
         balance_detail_ids: &[],
+        status_page_polled: false,
     }
 }
 
@@ -806,5 +816,6 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
         .labels("Credits", "Credits")
         .dashboard("https://developers.tripo3d.ai/en/billing")
         .status("https://tripo3d.statuspage.io")
+        .poll_status_page()
         .balance_details(&["balance"]),
 ];
