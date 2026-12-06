@@ -110,7 +110,18 @@ fn configured_program() -> Result<String, ProviderError> {
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
     {
-        return Ok(value);
+        // A value with a path separator is used as given. A bare name goes through the same
+        // absolute-PATH lookup as the default, never the working directory.
+        if value.contains(['/', '\\']) {
+            return Ok(value);
+        }
+        return crate::host::helper_lookup::find_helper(&value)
+            .map(|path| path.to_string_lossy().into_owned())
+            .ok_or_else(|| {
+                ProviderError::NotInstalled(format!(
+                    "CodeRabbit CLI `{value}` was not found on PATH. Install it or set CODERABBIT_CLI_PATH to its full path."
+                ))
+            });
     }
     // An absolute path, never the bare name: a bare name lets the OS search the
     // working directory before PATH.
