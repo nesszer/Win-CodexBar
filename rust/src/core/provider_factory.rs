@@ -29,8 +29,8 @@ use crate::providers::ParallelProvider;
 use crate::providers::SyntheticProvider;
 use crate::providers::TavilyProvider;
 use crate::providers::TraeCnProvider;
-use crate::providers::TrustedRouterProvider;
 use crate::providers::TripoProvider;
+use crate::providers::TrustedRouterProvider;
 use crate::providers::WorkBuddyProvider;
 use crate::providers::{
     AbacusProvider, AiAndProvider, AixyProvider, AlibabaProvider, AlibabaTokenPlanProvider,
