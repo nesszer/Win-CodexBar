@@ -170,11 +170,11 @@ const fn spec(
     }
 }
 
-const COUNT: usize = 119;
+const COUNT: usize = 120;
 
 pub(crate) static ALL: [ProviderId; COUNT] = {
     // Indexing SPECS by discriminant relies on rows following declaration order.
-    assert!(P::OpenDesign as usize + 1 == COUNT);
+    assert!(P::GoogleDeveloper as usize + 1 == COUNT);
     let mut ids = [P::Codex; COUNT];
     let mut i = 0;
     while i < COUNT {
@@ -849,4 +849,16 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
         .dashboard("https://open-design.ai/cloud/dashboard")
         .cookie_sources(&["auto", "manual", "off"])
         .aliases(&["open-design"]),
+    spec(
+        P::GoogleDeveloper,
+        "googledeveloper",
+        "Google Developer Program",
+        "#5B8DEF",
+    )
+    .labels("Cloud credits", "Balance")
+    .cookie("me.developers.google.com")
+    .dashboard("https://me.developers.google.com/benefits")
+    .cookie_sources(&["auto", "manual", "off"])
+    .aliases(&["google-developer"])
+    .parse_aliases(&["google developer program"]),
 ];

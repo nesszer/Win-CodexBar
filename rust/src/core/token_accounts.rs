@@ -394,7 +394,8 @@ impl TokenAccountSupport {
             | ProviderId::SiliconFlow
             | ProviderId::TrustedRouter
             | ProviderId::Tripo
-            | ProviderId::OpenDesign => None,
+            | ProviderId::OpenDesign
+            | ProviderId::GoogleDeveloper => None,
         }
     }
 

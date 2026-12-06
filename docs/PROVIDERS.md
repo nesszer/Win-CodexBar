@@ -839,6 +839,42 @@ GET https://platform.claude.com/api/organizations/<uuid>/current_spend
   showing $0. 429 reports rate limiting and 5xx reports the Console as
   unavailable. Response bodies are never echoed in errors.
 
+### Google Developer Program
+
+Google Developer Program is disabled by default and shows the current monthly Gen AI and
+Cloud credit that Google AI Pro and Ultra include, read from the
+me.developers.google.com benefits page. It is separate from the Gemini provider.
+Sign in at https://me.developers.google.com/benefits in your browser, and CodexBar
+reads that session's Google cookies for me.developers.google.com and google.com.
+
+- **Automatic:** CodexBar tries the detected browsers in its default order. Each
+  browser can hold several signed-in Google accounts; CodexBar walks them in order
+  and uses the first account whose credit is applied to a billing account.
+- **Manual:** Paste a Cookie header from a signed-in me.developers.google.com
+  request. Manual mode does not fall back to browser sessions.
+- **Off:** Cookies are disabled.
+
+In the CLI, Automatic reads browser cookies as the app does. Off (disabled) and an
+empty Manual source read no browser and fail closed.
+
+Within one browser profile, CodexBar checks at most eight accounts (indexes 0 to 7)
+in order, and stops earlier at the first account index that is signed out, repeats an earlier account, or
+whose benefits request is denied (401 or 403); later accounts in that profile are not
+checked, as upstream does. If that stop happens at account 0, so no account in the
+profile was read, the profile counts as rejected and CodexBar moves on to the next
+browser. A credit in a later account behind a denied one can therefore be missed.
+Once any account in a profile has been read, that profile ends the search: CodexBar
+reports its applied credit, else Not applied when an account has an unapplied credit,
+else no Cloud credit, and does not try the next browser. When every candidate is rejected, the error asks you
+to sign in again at me.developers.google.com/benefits.
+
+The menu card shows the remaining part of the monthly grant as a used-percent bar
+with its expiry (`$87.50 of $100.00 left · Expires 2027-11-07`), the remaining
+monthly amount, and the billing account the credit is applied to. A credit that is
+not applied to a billing account yet shows **Status: Not applied**; it is not an
+error. The endpoints are undocumented and may change without notice. The grant covers
+only the current monthly credit shown on the benefits page, not every valid Cloud grant.
+
 ### Trae CN
 
 Trae CN is disabled by default and shows the credit allowance of a Trae CN

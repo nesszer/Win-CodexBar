@@ -538,6 +538,33 @@
       ]
     },
     {
+      "name": "settings-googledeveloper-cookie-source",
+      "query": "window=settings&tab=providers:googledeveloper&fixture=googledeveloper&theme=dark",
+      "size": [880, 620],
+      "steps": [
+        { "expectText": ["Google Developer Program", "Cookie source", "Automatic", "Manual", "Off"] },
+        { "expectSelector": "[data-provider-id=\"googledeveloper\"] .provider-icon--svg svg" },
+        { "screenshot": "settings-googledeveloper" },
+        { "click": { "selector": "button", "label": "Manual", "near": "Cookie source" } },
+        { "expectCall": { "cmd": "set_provider_cookie_source", "args": { "providerId": "googledeveloper", "source": "manual" } } },
+        { "click": { "selector": "button", "label": "Off", "near": "Cookie source" } },
+        { "expectCall": { "cmd": "set_provider_cookie_source", "args": { "providerId": "googledeveloper", "source": "off" } } },
+        { "click": { "selector": "button", "label": "Automatic", "near": "Cookie source" } },
+        { "expectCall": { "cmd": "set_provider_cookie_source", "args": { "providerId": "googledeveloper", "source": "auto" } } },
+        { "expectSelector": ".provider-detail-cookie-source .provider-detail-segmented__option.is-active" },
+        { "screenshot": "settings-googledeveloper-cookie-source" }
+      ]
+    },
+    {
+      "name": "flyout-googledeveloper-credit",
+      "query": "window=flyout&fixture=googledeveloper&theme=dark",
+      "size": [310, 1032],
+      "steps": [
+        { "expectText": ["Google Developer Program", "Cloud credits", "Credits", "$12.50 of $20.00 left", "Expires 2027-11-07"] },
+        { "screenshot": "flyout-googledeveloper-credit", "clip": "panel" }
+      ]
+    },
+    {
       "name": "settings-menu-work-days",
       "query": "window=settings&tab=menu&theme=dark",
       "size": [880, 620],

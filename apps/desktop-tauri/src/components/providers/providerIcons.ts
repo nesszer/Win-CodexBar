@@ -16,6 +16,7 @@ import bedrock from "./icons/ProviderIcon-bedrock.svg?raw";
 import chatbox from "./icons/ProviderIcon-chatbox.svg?raw";
 import claude from "./icons/ProviderIcon-claude.svg?raw";
 import claudeplatform from "./icons/ProviderIcon-claudeplatform.svg?raw";
+import googledeveloper from "./icons/ProviderIcon-googledeveloper.svg?raw";
 import traecn from "./icons/ProviderIcon-traecn.svg?raw";
 import trustedrouter from "./icons/ProviderIcon-trustedrouter.svg?raw";
 import tripo from "./icons/ProviderIcon-tripo.svg?raw";
@@ -149,6 +150,7 @@ const RAW: Record<string, string> = {
   claude: tint(claude),
   claudeplatform: tint(claudeplatform),
   siliconflow: tint(siliconflow),
+  googledeveloper: tint(googledeveloper),
   traecn: tint(traecn),
   trustedrouter: tint(trustedrouter),
   tripo: tint(tripo),
@@ -254,6 +256,7 @@ export const PROVIDER_ICON_REGISTRY: Record<string, ProviderIcon> = {
   claude:      { id: "claude",      brandColor: "#cc7c5e", fallbackLetter: "◈", svgPath: RAW.claude },
   claudeplatform: { id: "claudeplatform", brandColor: "#cc7c5e", fallbackLetter: "◈", svgPath: RAW.claudeplatform },
   siliconflow: { id: "siliconflow", brandColor: "#6E29F5", fallbackLetter: "S", svgPath: RAW.siliconflow },
+  googledeveloper: { id: "googledeveloper", brandColor: "#5B8DEF", fallbackLetter: "G", svgPath: RAW.googledeveloper },
   traecn:       { id: "traecn",       brandColor: "#4D7CFE", fallbackLetter: "T", svgPath: RAW.traecn },
   trustedrouter: { id: "trustedrouter", brandColor: "#A9CDB9", fallbackLetter: "T", svgPath: RAW.trustedrouter, barColor: "label" },
   chatbox:     { id: "chatbox",     brandColor: "#228BE6", fallbackLetter: "C", svgPath: RAW.chatbox },
@@ -449,6 +452,7 @@ const ALIASES: Record<string, string> = {
   "abliteration.ai": "abliteration",
   "abliteration ai": "abliteration",
   "open-design": "opendesign",
+  "google-developer": "googledeveloper",
   "chutes ai": "chutes",
   "chutes-ai": "chutes",
   "lite llm": "litellm",

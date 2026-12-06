@@ -64,6 +64,7 @@ export const PROOF_SCENARIO_NAMES = [
   "kpi-long-titles",
   "uk-regen-countdown",
   "claudeplatform",
+  "googledeveloper",
   "trustedrouter",
   "trustedrouter-unlimited",
   "cookie-no-browsers",
@@ -313,6 +314,69 @@ function claudePlatformSnapshot(now: Date): ProviderUsageSnapshot {
       secondaryLabel: "Purchased credit",
       accountOrganization: "Example Studio",
       sourceLabel: "web",
+    },
+  );
+}
+
+/**
+ * Google Developer Program prepaid Gen AI credit (synthetic: invented amounts,
+ * $20.00 granted and $12.50 left, not real billing). Mirrors the fields the Rust
+ * fetch sets: "Browser session" login method as the plan label, the credit as
+ * the primary meter with its description as a detail line, and the monthly cost.
+ * The email is a placeholder.
+ */
+function googleDeveloperSnapshot(now: Date): ProviderUsageSnapshot {
+  return providerSnapshot(
+    {
+      providerId: "googledeveloper",
+      displayName: "Google Developer Program",
+      primary: {
+        ...rateWindow(now, 37.5, null, null),
+        resetDescription: "$12.50 of $20.00 left \u00b7 Expires 2027-11-07",
+        descriptionIsDetail: true,
+      },
+      primaryLabel: "Cloud credits",
+      updatedAt: isoBefore(now, 2),
+    },
+    {
+      planName: "Browser session",
+      accountEmail: "google.user@example.com",
+      displayDetails: [
+        {
+          id: "billing-account",
+          sectionTitle: "Billing",
+          title: "Billing account",
+          value: "000000-AAAAAA-BBBBBB",
+          secondaryValue: null,
+          progress: null,
+        },
+        {
+          id: "granted",
+          sectionTitle: "Billing",
+          title: "Granted",
+          value: "2026-11-07",
+          secondaryValue: null,
+          progress: null,
+        },
+      ],
+      sourceLabel: "web",
+      cost: {
+        titleKey: "CreditsTitle",
+        balance: 12.5,
+        balanceUpdatedAt: isoBefore(now, 2),
+        accountId: null,
+        formattedBalance: "$12.50",
+        daily: [],
+        alwaysVisible: false,
+        used: 12.5,
+        limit: null,
+        remaining: null,
+        currencyCode: "USD",
+        period: "Monthly credits",
+        resetsAt: null,
+        formattedUsed: "$12.50",
+        formattedLimit: null,
+      },
     },
   );
 }
@@ -1478,6 +1542,19 @@ function trustedRouterScenario(now: Date): ProofScenario {
   };
 }
 
+/** Synthetic Google Developer Program credit card and settings pane (invented amounts). */
+function googleDeveloperScenario(now: Date): ProofScenario {
+  return {
+    name: "googledeveloper",
+    settings: baseSettings({ enabledProviders: ["googledeveloper"] }),
+    catalog: PROOF_PROVIDER_CATALOG,
+    providers: [googleDeveloperSnapshot(now)],
+    codexAccounts: emptyCodexAccounts(),
+    claudeAccounts: [],
+    localSpend: [],
+  };
+}
+
 /** Synthetic personal-budget card and settings pane for the opt-in Vercel budget. */
 function vercelScenario(now: Date): ProofScenario {
   return {
@@ -2047,6 +2124,7 @@ const BUILDERS: Record<ProofScenarioName, (now: Date) => ProofScenario> = {
   claudeplatform: claudePlatformScenario,
   trustedrouter: trustedRouterScenario,
   "trustedrouter-unlimited": trustedRouterUnlimitedScenario,
+  googledeveloper: googleDeveloperScenario,
   "cookie-no-browsers": cookieNoBrowsersScenario,
   vercel: vercelScenario,
   "vercel-team-id-invalid": vercelTeamIdInvalidScenario,
