@@ -1434,6 +1434,7 @@ function trustedRouterUnlimitedSnapshot(now: Date): ProviderUsageSnapshot {
         isInformational: true,
         hiddenOnCard: true,
         resetDescription: "$3.25 spent",
+        descriptionIsDetail: true,
       },
       primaryLabel: "Spend",
       updatedAt: isoBefore(now, 2),
