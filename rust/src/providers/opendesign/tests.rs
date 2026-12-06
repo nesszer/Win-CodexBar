@@ -1,12 +1,16 @@
 //! Translations of the upstream `OpenDesignPluginTests` cases, run through the
-//! real fetch against a local mock server. Every session is a synthetic
-//! cookie; no test reads a browser. Fixtures are synthetic, not captured pages.
+//! real fetch against a local mock server. Pasted headers and in-memory browser
+//! stores stand in for real browsers; no test reads a browser or an account.
+//! Fixtures are synthetic, not captured pages.
 
 use super::*;
+use crate::browser::detection::BrowserType;
+use crate::browser::session_scan::test_support::{FakeCookieStore, FakeRead};
 use crate::providers::test_support::mock_status_expect;
 use mockito::{Matcher, Mock, Server, ServerGuard};
 
 const SENTINEL: &str = "private-response-sentinel";
+const COOKIE_NAME: &str = "__Secure-better-auth.session_token";
 const COOKIE: &str = "__Secure-better-auth.session_token=synthetic-session";
 const CURRENT_PATH: &str = "/api/v1/workspaces/current";
 const USAGE_PATH: &str = "/api/v1/workspaces/workspace-fixture/billing/coding-plan-usage";
@@ -14,6 +18,8 @@ const USAGE_PATH: &str = "/api/v1/workspaces/workspace-fixture/billing/coding-pl
 const CURRENT_BODY: &str = r#"{"workspaceId":"workspace-fixture","workspaceName":"Synthetic workspace","personalMembershipTier":"free"}"#;
 const FIVE_HOUR: &str = r#"{"durationSeconds":18000,"usedCredits":"500","limitCredits":"50000","remainingCredits":"49500","resetsAt":"2026-10-22T04:29:30Z"}"#;
 const WEEKLY: &str = r#"{"durationSeconds":604800,"usedCredits":"10451","limitCredits":"150000","remainingCredits":"139549","resetsAt":"2026-10-28T18:29:30Z"}"#;
+const MONTHLY_EXTRA: &str =
+    r#"{"durationSeconds":2592000,"usedCredits":"1","limitCredits":"9","remainingCredits":"8"}"#;
 
 fn usage_body(windows: &[&str]) -> String {
     format!(
@@ -24,6 +30,23 @@ fn usage_body(windows: &[&str]) -> String {
 
 fn provider(server: &ServerGuard) -> OpenDesignProvider {
     OpenDesignProvider::with_base_url(server.url())
+}
+
+/// A context whose only session is a pasted header (no browser is read).
+fn manual(header: &str) -> FetchContext {
+    FetchContext {
+        manual_cookie_header: Some(header.to_string()),
+        ..FetchContext::default()
+    }
+}
+
+/// Runs the real fetch routing with an in-memory browser store.
+async fn fetch(
+    server: &ServerGuard,
+    ctx: &FetchContext,
+    store: &FakeCookieStore,
+) -> Result<ProviderFetchResult, ProviderError> {
+    provider(server).fetch_web(ctx, store).await
 }
 
 async fn mock_current(
@@ -66,8 +89,8 @@ async fn mock_usage(
         .await
 }
 
-/// Runs one session against a server whose `current` answers 200 and whose
-/// usage call answers with `usage_status` and `usage_body`.
+/// Runs one pasted session against a server whose `current` answers 200 and
+/// whose usage call answers with `usage_status` and `usage_body`.
 async fn run_single_session(
     usage_status: usize,
     usage_body: &str,
@@ -75,9 +98,15 @@ async fn run_single_session(
     let mut server = Server::new_async().await;
     let _current = mock_current(&mut server, COOKIE, 200, CURRENT_BODY, 1).await;
     let _usage = mock_usage(&mut server, COOKIE, usage_status, usage_body, 1).await;
-    provider(&server)
-        .fetch_with_sessions(|| vec![COOKIE.to_string()].into_iter())
-        .await
+    fetch(&server, &manual(COOKIE), &FakeCookieStore::default()).await
+}
+
+fn cookie_value(
+    name: &'static str,
+    value: &'static str,
+) -> (&'static str, &'static str, &'static str) {
+    // A domain cookie (`.open-design.ai`), which a browser sends to the API host.
+    (".open-design.ai", name, value)
 }
 
 #[test]
@@ -99,6 +128,9 @@ fn identity_and_capabilities_match_the_upstream_descriptor() {
     );
     assert!(provider.owns_browser_cookie_resolution());
     assert!(provider.cookie_source_scopes_session_only());
+    assert_eq!(provider.cookie_request_scope(), Some(COOKIE_SCOPE));
+    assert_eq!(COOKIE_SCOPE.scan_domain, "open-design.ai");
+    assert_eq!(COOKIE_SCOPE.host, "amr-api.open-design.ai");
 }
 
 #[tokio::test]
@@ -113,8 +145,7 @@ async fn windows_are_matched_by_duration_not_array_order() {
         1,
     )
     .await;
-    let result = provider(&server)
-        .fetch_with_sessions(|| vec![COOKIE.to_string()].into_iter())
+    let result = fetch(&server, &manual(COOKIE), &FakeCookieStore::default())
         .await
         .expect("usage parses");
 
@@ -145,6 +176,37 @@ async fn windows_are_matched_by_duration_not_array_order() {
     );
     assert_eq!(result.usage.login_method.as_deref(), Some("go"));
     assert_eq!(result.account_identity(), Some("workspace-fixture"));
+}
+
+#[tokio::test]
+async fn weekly_only_usage_uses_a_placeholder_primary_and_keeps_weekly_secondary() {
+    let result = run_single_session(200, &usage_body(&[WEEKLY]))
+        .await
+        .expect("a missing five-hour window is still valid");
+    assert!(result.usage.primary.is_placeholder);
+    let weekly = result.usage.secondary.as_ref().expect("weekly secondary");
+    assert_eq!(weekly.window_minutes, Some(10_080));
+    assert_eq!(weekly.quota_limit, Some(150_000.0));
+    assert!(!weekly.is_placeholder);
+}
+
+#[tokio::test]
+async fn unrecognised_windows_are_ignored_not_fatal() {
+    let string_duration = r#"{"durationSeconds":"18000","usedCredits":"1","limitCredits":"1"}"#;
+    let null_duration = r#"{"durationSeconds":null,"usedCredits":"invalid","limitCredits":"0"}"#;
+    let body = usage_body(&[
+        FIVE_HOUR,
+        MONTHLY_EXTRA,
+        string_duration,
+        null_duration,
+        "\"junk\"",
+    ]);
+    let result = run_single_session(200, &body)
+        .await
+        .expect("unknown durations are skipped");
+    assert_eq!(result.usage.primary.window_minutes, Some(300));
+    assert_eq!(result.usage.primary.used_percent, 1.0);
+    assert!(result.usage.secondary.is_none());
 }
 
 #[tokio::test]
@@ -192,7 +254,11 @@ async fn ineligible_or_windowless_usage_reports_unavailable() {
         r#"{"workspaceId":"workspace-fixture","eligible":false,"tier":"go","windows":[]}"#;
     let eligible_empty =
         r#"{"workspaceId":"workspace-fixture","eligible":true,"tier":"go","windows":[]}"#;
-    for body in [ineligible, eligible_empty] {
+    // Ineligible usage is reported as unavailable before its windows are read.
+    let ineligible_malformed = usage_body(&[FIVE_HOUR])
+        .replace("\"eligible\":true", "\"eligible\":false")
+        .replace("\"500\"", "\"invalid\"");
+    for body in [ineligible, eligible_empty, ineligible_malformed.as_str()] {
         let error = run_single_session(200, body)
             .await
             .expect_err("unavailable usage must fail");
@@ -204,29 +270,61 @@ async fn ineligible_or_windowless_usage_reports_unavailable() {
 }
 
 #[tokio::test]
-async fn a_rejected_session_moves_on_to_the_next_session() {
-    let first = "session=rejected";
-    let second = "session=accepted";
+async fn a_rejected_session_moves_on_to_the_next_browser() {
+    let first = "__Secure-better-auth.session_token=rejected";
+    let second = "__Secure-better-auth.session_token=accepted";
     let mut server = Server::new_async().await;
     let _rejected = mock_current(&mut server, first, 401, "", 1).await;
     let _current = mock_current(&mut server, second, 200, CURRENT_BODY, 1).await;
     let _usage = mock_usage(&mut server, second, 200, &usage_body(&[FIVE_HOUR]), 1).await;
-    let result = provider(&server)
-        .fetch_with_sessions(|| vec![first.to_string(), second.to_string()].into_iter())
+    let store = FakeCookieStore::default()
+        .host_cookies(
+            BrowserType::Chrome,
+            "open-design.ai",
+            &[cookie_value(COOKIE_NAME, "rejected")],
+        )
+        .host_cookies(
+            BrowserType::Edge,
+            "open-design.ai",
+            &[cookie_value(COOKIE_NAME, "accepted")],
+        );
+    let result = fetch(&server, &FetchContext::default(), &store)
         .await
-        .expect("second session succeeds");
+        .expect("second browser session succeeds");
     assert_eq!(result.usage.primary.used_percent, 1.0);
 }
 
 #[tokio::test]
 async fn every_rejected_session_reports_an_expired_sign_in() {
     let mut server = Server::new_async().await;
-    let _first = mock_current(&mut server, "session=one", 401, "", 1).await;
-    let _second = mock_current(&mut server, "session=two", 401, "", 1).await;
-    let error = provider(&server)
-        .fetch_with_sessions(|| {
-            vec!["session=one".to_string(), "session=two".to_string()].into_iter()
-        })
+    let _first = mock_current(
+        &mut server,
+        "__Secure-better-auth.session_token=one",
+        401,
+        "",
+        1,
+    )
+    .await;
+    let _second = mock_current(
+        &mut server,
+        "__Secure-better-auth.session_token=two",
+        401,
+        "",
+        1,
+    )
+    .await;
+    let store = FakeCookieStore::default()
+        .host_cookies(
+            BrowserType::Chrome,
+            "open-design.ai",
+            &[cookie_value(COOKIE_NAME, "one")],
+        )
+        .host_cookies(
+            BrowserType::Edge,
+            "open-design.ai",
+            &[cookie_value(COOKIE_NAME, "two")],
+        );
+    let error = fetch(&server, &FetchContext::default(), &store)
         .await
         .expect_err("all sessions rejected");
     assert!(
@@ -236,15 +334,15 @@ async fn every_rejected_session_reports_an_expired_sign_in() {
 }
 
 #[tokio::test]
-async fn billing_failures_keep_their_class_and_hide_the_body() {
-    let cases: [(usize, &str, bool); 5] = [
-        (403, ACCESS_DENIED, true),
-        (429, REQUEST_FAILED, true),
-        (503, REQUEST_FAILED, true),
-        (500, REQUEST_FAILED, true),
-        (200, FORMAT_CHANGED, false),
+async fn usage_failures_map_to_fixed_messages_and_hide_the_body() {
+    let cases: [(usize, &str); 5] = [
+        (403, ACCESS_DENIED),
+        (429, REQUEST_FAILED),
+        (503, REQUEST_FAILED),
+        (500, REQUEST_FAILED),
+        (200, FORMAT_CHANGED),
     ];
-    for (status, expected, _) in cases {
+    for (status, expected) in cases {
         let body = format!("<html>{SENTINEL} {COOKIE}</html>");
         let error = run_single_session(status, &body)
             .await
@@ -264,26 +362,115 @@ async fn billing_failures_keep_their_class_and_hide_the_body() {
 }
 
 #[tokio::test]
-async fn off_or_empty_cookie_source_sends_nothing() {
+async fn off_or_empty_cookie_source_sends_nothing_and_reads_no_browser() {
     let mut server = Server::new_async().await;
     let _none = mock_status_expect(&mut server, "GET", Matcher::Any, 200, 0).await;
-    let provider = provider(&server);
+    let store = FakeCookieStore::default().host_cookies(
+        BrowserType::Chrome,
+        "open-design.ai",
+        &[cookie_value(COOKIE_NAME, "stored")],
+    );
     let off = FetchContext {
         source_mode: SourceMode::Auto,
         manual_cookie_missing: true,
         ..FetchContext::default()
     };
-    let error = provider
-        .fetch_usage(&off)
+    let error = fetch(&server, &off, &store)
         .await
         .expect_err("off must fail closed");
     assert!(matches!(error, ProviderError::NotInstalled(ref m) if m == MISSING_CREDENTIAL));
+    assert!(store.reads().is_empty(), "off must not read a browser");
+}
 
-    let no_session = provider
-        .fetch_with_sessions(std::iter::empty::<String>)
+#[tokio::test]
+async fn pasted_header_is_the_only_session_and_is_normalized() {
+    let mut server = Server::new_async().await;
+    let _current = mock_current(&mut server, COOKIE, 200, CURRENT_BODY, 1).await;
+    let _usage = mock_usage(&mut server, COOKIE, 200, &usage_body(&[FIVE_HOUR]), 1).await;
+    let store = FakeCookieStore::default().host_cookies(
+        BrowserType::Chrome,
+        "open-design.ai",
+        &[cookie_value(COOKIE_NAME, "other")],
+    );
+    let prefixed = format!("Cookie: {COOKIE}");
+    let result = fetch(&server, &manual(&prefixed), &store)
         .await
-        .expect_err("no session");
-    assert!(matches!(no_session, ProviderError::NotInstalled(ref m) if m == MISSING_CREDENTIAL));
+        .expect("pasted header succeeds");
+    assert_eq!(result.usage.primary.used_percent, 1.0);
+    assert!(
+        store.reads().is_empty(),
+        "a pasted header must not read a browser"
+    );
+}
+
+#[tokio::test]
+async fn invalid_pasted_header_fails_closed_without_a_browser_read() {
+    let server = Server::new_async().await;
+    let store = FakeCookieStore::default().host_cookies(
+        BrowserType::Chrome,
+        "open-design.ai",
+        &[cookie_value(COOKIE_NAME, "stored")],
+    );
+    let error = fetch(&server, &manual("Cookie:"), &store)
+        .await
+        .expect_err("an empty pasted header is not a session");
+    assert!(matches!(error, ProviderError::NotInstalled(ref m) if m == MISSING_CREDENTIAL));
+    assert!(store.reads().is_empty());
+}
+
+#[tokio::test]
+async fn automatic_scan_reads_the_parent_domain_and_keeps_only_api_bound_cookies() {
+    let mut server = Server::new_async().await;
+    let _current = mock_current(&mut server, COOKIE, 200, CURRENT_BODY, 1).await;
+    let _usage = mock_usage(&mut server, COOKIE, 200, &usage_body(&[FIVE_HOUR]), 1).await;
+    // The host-only parent cookie is not sent to amr-api; the dotted parent
+    // cookie is. Chrome comes first, so a wrong scope would send its value.
+    let store = FakeCookieStore::default()
+        .host_cookies(
+            BrowserType::Chrome,
+            "open-design.ai",
+            &[("open-design.ai", COOKIE_NAME, "host-only")],
+        )
+        .host_cookies(
+            BrowserType::Edge,
+            "open-design.ai",
+            &[cookie_value(COOKIE_NAME, "synthetic-session")],
+        );
+    let result = fetch(&server, &FetchContext::default(), &store)
+        .await
+        .expect("parent-domain session is sent to the API host");
+    assert_eq!(result.usage.primary.used_percent, 1.0);
+}
+
+#[tokio::test]
+async fn host_only_parent_cookie_alone_is_not_a_session() {
+    let server = Server::new_async().await;
+    let store = FakeCookieStore::default().host_cookies(
+        BrowserType::Chrome,
+        "open-design.ai",
+        &[("open-design.ai", COOKIE_NAME, "host-only")],
+    );
+    let error = fetch(&server, &FetchContext::default(), &store)
+        .await
+        .expect_err("no session reaches the API host");
+    assert!(matches!(error, ProviderError::NotInstalled(ref m) if m == MISSING_CREDENTIAL));
+}
+
+#[tokio::test]
+async fn browser_read_failures_are_not_reported_as_a_missing_sign_in() {
+    let server = Server::new_async().await;
+    let store = FakeCookieStore::default().with(
+        BrowserType::Chrome,
+        "open-design.ai",
+        FakeRead::AppBoundEncryption,
+    );
+    let error = fetch(&server, &FetchContext::default(), &store)
+        .await
+        .expect_err("an unreadable browser has no session");
+    assert!(
+        !matches!(&error, ProviderError::NotInstalled(m) if m == MISSING_CREDENTIAL),
+        "unexpected error: {error}"
+    );
 }
 
 #[tokio::test]
@@ -302,4 +489,44 @@ async fn unsupported_sources_are_rejected_without_a_request() {
         error,
         ProviderError::UnsupportedSource(SourceMode::Cli)
     ));
+}
+
+fn routed(cookie_source: Option<&str>, cookie: Option<&str>) -> FetchContext {
+    let mut settings = crate::settings::Settings::default();
+    if let Some(source) = cookie_source {
+        settings.set_cookie_source(ProviderId::OpenDesign, source);
+    }
+    let mut cookies = crate::settings::ManualCookies::default();
+    if let Some(cookie) = cookie {
+        cookies.set(ProviderId::OpenDesign.cli_name(), cookie);
+    }
+    crate::core::build_fetch_context(
+        ProviderId::OpenDesign,
+        &settings,
+        &cookies,
+        &crate::settings::ApiKeys::default(),
+        None,
+    )
+}
+
+#[test]
+fn session_only_routing_keeps_the_usage_source_and_fails_closed_when_off() {
+    let cookie = "__Secure-better-auth.session_token=fixture";
+    let auto = routed(None, None);
+    assert_eq!(auto.source_mode, SourceMode::Auto);
+    assert!(auto.manual_cookie_header.is_none());
+    assert!(!auto.manual_cookie_missing);
+
+    let pasted = routed(Some("manual"), Some(cookie));
+    assert_eq!(pasted.manual_cookie_header.as_deref(), Some(cookie));
+    assert!(!pasted.manual_cookie_missing);
+
+    let empty_manual = routed(Some("manual"), None);
+    assert!(empty_manual.manual_cookie_header.is_none());
+    assert!(empty_manual.manual_cookie_missing);
+
+    let off = routed(Some("off"), Some(cookie));
+    assert_eq!(off.source_mode, SourceMode::Auto);
+    assert!(off.manual_cookie_header.is_none());
+    assert!(off.manual_cookie_missing);
 }

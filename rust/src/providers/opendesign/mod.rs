@@ -20,14 +20,25 @@ use serde_json::Value;
 use std::sync::LazyLock;
 use std::time::Duration;
 
+use crate::browser::cookies::CookieRequestScope;
+use crate::browser::session_scan::{BrowserCookieStore, SystemCookieStore};
 use crate::core::{
     FetchContext, Provider, ProviderError, ProviderFetchResult, ProviderId, RateWindow, SourceMode,
     UsageSnapshot,
 };
-use crate::providers::{BoundedBodyError, read_bounded_response};
+use crate::providers::{
+    BoundedBodyError, browser_cookie_request_sessions_from, normalize_cookie_header,
+    read_bounded_response,
+};
 
 const DEFAULT_BASE_URL: &str = "https://amr-api.open-design.ai";
-const COOKIE_DOMAIN: &str = "amr-api.open-design.ai";
+/// Automatic browser sessions. The better-auth session cookie is read from the
+/// `open-design.ai` parent domain, and only the cookies a browser sends to the
+/// API host are kept. Settings "Import from browser" uses the same scope.
+const COOKIE_SCOPE: CookieRequestScope = CookieRequestScope {
+    scan_domain: "open-design.ai",
+    host: "amr-api.open-design.ai",
+};
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_RESPONSE_BYTES: usize = 512 * 1024;
 const FIVE_HOUR_SECONDS: f64 = 18_000.0;
@@ -92,36 +103,54 @@ impl OpenDesignProvider {
         }
     }
 
-    /// Tries each session in turn. Only a rejected session (401) moves on to
-    /// the next one; every other outcome is final. `sessions` is called only
-    /// on paths that may read a browser.
-    async fn fetch_with_sessions<I>(
+    /// Pasted header first, then each browser's session for the API host.
+    /// Only a rejected session (401) moves on to the next one; every other
+    /// outcome is final. Browsers are read only when `ctx` allows it.
+    async fn fetch_web<S: BrowserCookieStore>(
         &self,
-        sessions: impl FnOnce() -> I + Send,
-    ) -> Result<ProviderFetchResult, ProviderError>
-    where
-        I: Iterator<Item = String> + Send,
-    {
+        ctx: &FetchContext,
+        store: S,
+    ) -> Result<ProviderFetchResult, ProviderError> {
+        let timeout = Duration::from_secs(ctx.web_timeout.max(1)).min(REQUEST_TIMEOUT);
+        if let Some(raw) = ctx.manual_cookie_header.as_deref() {
+            let cookie = normalize_cookie_header(raw).ok_or_else(missing_credential)?;
+            return self.fetch_with_cookie(&cookie, timeout).await;
+        }
+        if ctx.manual_cookie_missing {
+            return Err(missing_credential());
+        }
+
+        let mut sessions = browser_cookie_request_sessions_from(store, ctx, COOKIE_SCOPE);
         let mut rejected = false;
-        for cookie in sessions() {
-            match self.fetch_with_cookie(&cookie).await {
+        for header in sessions.by_ref() {
+            let Some(cookie) = normalize_cookie_header(&header) else {
+                continue;
+            };
+            match self.fetch_with_cookie(&cookie, timeout).await {
                 Err(ProviderError::AuthRequired) => rejected = true,
                 result => return result,
             }
         }
         if rejected {
-            Err(ProviderError::AuthRequired)
-        } else {
-            Err(missing_credential())
+            return Err(ProviderError::AuthRequired);
+        }
+        match sessions.exhaustion_error() {
+            ProviderError::NoCookies => Err(missing_credential()),
+            error => Err(error),
         }
     }
 
-    async fn fetch_with_cookie(&self, cookie: &str) -> Result<ProviderFetchResult, ProviderError> {
+    async fn fetch_with_cookie(
+        &self,
+        cookie: &str,
+        timeout: Duration,
+    ) -> Result<ProviderFetchResult, ProviderError> {
         let current = self
             .get_json(
                 &format!("{}/api/v1/workspaces/current", self.base_url),
                 cookie,
                 None,
+                timeout,
             )
             .await?;
         let workspace = parse_workspace(&current)?;
@@ -130,7 +159,7 @@ impl OpenDesignProvider {
             self.base_url, workspace.id
         );
         let body = self
-            .get_json(&usage_url, cookie, Some(&workspace.id))
+            .get_json(&usage_url, cookie, Some(&workspace.id), timeout)
             .await?;
         let usage = parse_usage(&body, &workspace.id)?;
         build_result(&usage, &workspace)
@@ -143,10 +172,12 @@ impl OpenDesignProvider {
         url: &str,
         cookie: &str,
         workspace_id: Option<&str>,
+        timeout: Duration,
     ) -> Result<Value, ProviderError> {
         let mut request = self
             .client
             .get(url)
+            .timeout(timeout)
             .header(ACCEPT, "application/json")
             .header(COOKIE, cookie);
         if let Some(id) = workspace_id {
@@ -185,9 +216,7 @@ impl Provider for OpenDesignProvider {
     async fn fetch_usage(&self, ctx: &FetchContext) -> Result<ProviderFetchResult, ProviderError> {
         tracing::debug!("Fetching OpenDesign subscription usage");
         match ctx.source_mode {
-            SourceMode::Auto | SourceMode::Web => {
-                self.fetch_with_sessions(|| session_cookies(ctx)).await
-            }
+            SourceMode::Auto | SourceMode::Web => self.fetch_web(ctx, SystemCookieStore).await,
             SourceMode::Cli | SourceMode::OAuth => {
                 Err(ProviderError::UnsupportedSource(ctx.source_mode))
             }
@@ -209,22 +238,11 @@ impl Provider for OpenDesignProvider {
     fn owns_browser_cookie_resolution(&self) -> bool {
         true
     }
-}
 
-/// A pasted header is the only session. Otherwise each browser's
-/// amr-api.open-design.ai session, in browser order. Nothing when the cookie
-/// source is Off or an empty manual source (`manual_cookie_missing`).
-fn session_cookies(ctx: &FetchContext) -> Box<dyn Iterator<Item = String> + Send> {
-    if ctx.manual_cookie_missing {
-        return Box::new(std::iter::empty());
+    /// Settings "Import from browser" uses the same parent-domain scope.
+    fn cookie_request_scope(&self) -> Option<CookieRequestScope> {
+        Some(COOKIE_SCOPE)
     }
-    if let Some(header) = ctx.manual_cookie_header.as_deref() {
-        return Box::new(crate::providers::normalize_cookie_header(header).into_iter());
-    }
-    Box::new(
-        crate::providers::browser_cookie_sessions(ctx, &[COOKIE_DOMAIN])
-            .filter_map(|header| crate::providers::normalize_cookie_header(&header)),
-    )
 }
 
 fn parse_workspace(body: &Value) -> Result<Workspace, ProviderError> {
@@ -250,6 +268,9 @@ fn parse_usage(body: &Value, workspace_id: &str) -> Result<Usage, ProviderError>
         .get("eligible")
         .and_then(Value::as_bool)
         .ok_or_else(format_changed)?;
+    if !eligible {
+        return Err(ProviderError::Other(UNAVAILABLE.into()));
+    }
     let windows = body
         .get("windows")
         .and_then(Value::as_array)
@@ -258,7 +279,10 @@ fn parse_usage(body: &Value, workspace_id: &str) -> Result<Usage, ProviderError>
     let mut five_hour = None;
     let mut weekly = None;
     for window in windows {
-        let duration = non_negative_amount(window.get("durationSeconds"))?;
+        // Only a numeric duration can match; anything else is an unrecognised window.
+        let Some(duration) = window.get("durationSeconds").and_then(Value::as_f64) else {
+            continue;
+        };
         let slot = if duration == FIVE_HOUR_SECONDS {
             &mut five_hour
         } else if duration == WEEKLY_SECONDS {
@@ -287,7 +311,7 @@ fn parse_usage(body: &Value, workspace_id: &str) -> Result<Usage, ProviderError>
         });
     }
 
-    if !eligible || (five_hour.is_none() && weekly.is_none()) {
+    if five_hour.is_none() && weekly.is_none() {
         return Err(ProviderError::Other(UNAVAILABLE.into()));
     }
     Ok(Usage {
@@ -309,11 +333,12 @@ fn build_result(
         .weekly
         .as_ref()
         .map(|allowance| window(allowance, 10_080));
-    // `UsageSnapshot` needs a primary window. With only the weekly allowance
-    // present it becomes the primary and there is no secondary.
+    // The bridge labels the primary window from the session label, so a
+    // weekly-only workspace gets the shared "no active session" placeholder and
+    // keeps its weekly allowance as the secondary window.
     let (primary, secondary) = match (five_hour, weekly) {
         (Some(primary), secondary) => (primary, secondary),
-        (None, Some(primary)) => (primary, None),
+        (None, Some(weekly)) => (RateWindow::no_active_session(), Some(weekly)),
         (None, None) => return Err(ProviderError::Other(UNAVAILABLE.into())),
     };
     let mut snapshot = UsageSnapshot::new(primary);

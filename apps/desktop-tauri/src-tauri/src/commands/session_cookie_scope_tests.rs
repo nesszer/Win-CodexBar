@@ -497,3 +497,29 @@ fn claude_platform_exposes_a_cookie_source_picker_and_routes_each_choice() {
     assert_eq!(ctx.source_mode, SourceMode::Cli);
     assert!(ctx.manual_cookie_header.is_none());
 }
+
+/// OpenDesign is session-only (`cookie_source_scopes_session_only`): the usage
+/// source keeps routing, a pasted header is the only manual session, and Off
+/// or an empty manual source never hands the provider a browser session.
+#[test]
+fn opendesign_is_session_only_and_routes_each_cookie_source() {
+    let cookie = "__Secure-better-auth.session_token=fixture";
+    let auto = session_context(ProviderId::OpenDesign, None, "auto", None);
+    assert_eq!(auto.source_mode, SourceMode::Auto);
+    assert!(auto.manual_cookie_header.is_none());
+    assert!(!auto.manual_cookie_missing);
+
+    let pasted = session_context(ProviderId::OpenDesign, Some("manual"), "auto", Some(cookie));
+    assert_eq!(pasted.source_mode, SourceMode::Auto);
+    assert_eq!(pasted.manual_cookie_header.as_deref(), Some(cookie));
+    assert!(!pasted.manual_cookie_missing);
+
+    let empty = session_context(ProviderId::OpenDesign, Some("manual"), "auto", None);
+    assert!(empty.manual_cookie_header.is_none());
+    assert!(empty.manual_cookie_missing);
+
+    let off = session_context(ProviderId::OpenDesign, Some("off"), "auto", Some(cookie));
+    assert_eq!(off.source_mode, SourceMode::Auto);
+    assert!(off.manual_cookie_header.is_none());
+    assert!(off.manual_cookie_missing);
+}
