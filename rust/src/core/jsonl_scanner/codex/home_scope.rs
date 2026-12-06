@@ -218,7 +218,9 @@ pub(crate) fn owns_legacy_artifact(legacy_path: &Path, scope: &CodexHomeScope) -
 fn cached_or_read_claim(legacy_path: &Path) -> LegacyClaim {
     let marker = legacy_path.with_file_name(OWNER_MARKER_FILE);
     let stamp = file_stamp(legacy_path);
-    match lock_claims().get(legacy_path).cloned() {
+    // Release the claims lock before `cache_claim` takes it again.
+    let cached = lock_claims().get(legacy_path).cloned();
+    match cached {
         Some(LegacyClaim::Pending(seen)) if stamp == Some(seen) => {
             // The file is unchanged and still unreadable. Only the marker can change the answer.
             return match read_owner_marker(&marker) {

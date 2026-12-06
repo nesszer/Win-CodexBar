@@ -691,6 +691,31 @@ fn an_unchanged_unreadable_legacy_file_is_parsed_once() {
 }
 
 #[test]
+fn a_marker_written_while_the_legacy_file_is_pending_is_honoured() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = root.path().join("cache");
+    let legacy = legacy_artifact(&cache);
+    let sessions_a = root.path().join("home-a").join("sessions");
+    fs::create_dir_all(cost_usage_dir(&cache)).unwrap();
+    fs::write(&legacy, b"half-written").unwrap();
+    let scope_a = CodexHomeScope::new(&sessions_a);
+
+    // The unreadable file is cached as pending.
+    assert!(!owns_legacy_artifact(&legacy, &scope_a));
+    // Another process records A as owner while the file is unchanged.
+    let marker = cost_usage_dir(&cache).join(OWNER_MARKER_FILE);
+    fs::write(
+        &marker,
+        serde_json::to_vec(&serde_json::json!({ "owner": scope_a.key() })).unwrap(),
+    )
+    .unwrap();
+    assert!(
+        owns_legacy_artifact(&legacy, &scope_a),
+        "the marker decides a pending file without deadlocking on the claims lock"
+    );
+}
+
+#[test]
 fn a_marker_that_cannot_be_read_is_not_replaced() {
     let root = tempfile::tempdir().unwrap();
     let cache = root.path().join("cache");
