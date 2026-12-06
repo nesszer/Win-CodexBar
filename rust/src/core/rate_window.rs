@@ -111,6 +111,13 @@ pub struct RateWindow {
     #[serde(default, skip_serializing)]
     pub hidden_on_card: bool,
 
+    /// A synthetic stand-in for a lane the provider did not measure (upstream
+    /// `RateWindow.isSyntheticPlaceholder`), such as "No active 5h session".
+    /// It is not a quota row, so a compact Overview card with only
+    /// placeholders draws the full card. Provider-owned; not serialized.
+    #[serde(default, skip_serializing)]
+    pub is_placeholder: bool,
+
     /// Whether the provider explicitly supplied the usage percentage.
     /// Internal-only metadata prevents a missing value normalized to zero from
     /// becoming an exported quota measurement.
@@ -145,6 +152,7 @@ impl RateWindow {
             description_is_detail: false,
             reset_regenerates: false,
             hidden_on_card: false,
+            is_placeholder: false,
             usage_known: true,
             quota_limit: None,
             quota_unit: None,
@@ -170,8 +178,14 @@ impl RateWindow {
     pub fn no_active_session() -> Self {
         Self {
             window_minutes: Some(SESSION_WINDOW_MINUTES),
-            ..Self::informational("No active 5h session")
+            ..Self::informational("No active 5h session").placeholder()
         }
+    }
+
+    /// Mark this row as a synthetic placeholder (see [`Self::is_placeholder`]).
+    pub fn placeholder(mut self) -> Self {
+        self.is_placeholder = true;
+        self
     }
 
     /// Create a rate window with full details
@@ -190,6 +204,7 @@ impl RateWindow {
             description_is_detail: false,
             reset_regenerates: false,
             hidden_on_card: false,
+            is_placeholder: false,
             usage_known: true,
             quota_limit: None,
             quota_unit: None,
@@ -347,6 +362,8 @@ mod tests {
 
     #[test]
     fn no_active_session_is_informational_five_hour_placeholder() {
+        assert!(RateWindow::no_active_session().is_placeholder);
+        assert!(!RateWindow::informational("Spend $5.00").is_placeholder);
         let window = RateWindow::no_active_session();
 
         assert!(window.is_informational);

@@ -30,6 +30,11 @@ describe("localizeWindowLabel", () => {
     expect(localizeWindowLabel("Select", t)).toBe("Select");
   });
 
+  it("translates the WorkBuddy reward credit window and expiry row", () => {
+    expect(localizeWindowLabel("Rewards", t, "english", null, "rewards")).toBe("t:ProviderLabelRewards");
+    expect(localizeProviderLabel("Reward expiry", t)).toBe("t:ProviderLabelRewardExpiry");
+  });
+
   it("fills the duration templates", () => {
     const ru = (key: LocaleKey) =>
       ({ WindowLabelHours: "{} ч", WindowLabelHourQuota: "Квота на {} ч", WindowLabelDays: "{} дн.", ProviderSessionLabel: "Сессия" })[

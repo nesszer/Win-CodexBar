@@ -1919,6 +1919,8 @@ locale_keys! {
     ProviderLabelProfessionalVoices,
     ProviderLabelVoucherBalance,
     ProviderLabelCashBalance,
+    ProviderLabelRewards,
+    ProviderLabelRewardExpiry,
     ProviderLabelFlexCredits,
     ProviderLabelEventCredits,
     ProviderLabelMonthlyPlan,

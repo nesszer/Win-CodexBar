@@ -156,7 +156,7 @@ fn icon_metric_is_automatic(snapshot: &ProviderUsageSnapshot, settings: &Setting
         == MetricPreference::Automatic
 }
 
-fn same_window(left: &RateWindowSnapshot, right: &RateWindowSnapshot) -> bool {
+pub(crate) fn same_window(left: &RateWindowSnapshot, right: &RateWindowSnapshot) -> bool {
     left.used_percent.to_bits() == right.used_percent.to_bits()
         && left.window_minutes == right.window_minutes
         && left.resets_at == right.resets_at
