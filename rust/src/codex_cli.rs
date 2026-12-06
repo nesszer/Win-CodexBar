@@ -37,26 +37,71 @@ fn first_usable_candidate(candidates: impl IntoIterator<Item = PathBuf>) -> Opti
     })
 }
 
-/// npm's launcher line in `codex.cmd`, lowercased with `\` separators, as
+/// npm's launcher line in `codex.cmd`, lowercased with `` separators, as
 /// `is_broken_npm_shim` compares it.
 const NPM_SHIM_LAUNCHER_LINE: &str = r#""%dp0%\node_modules\@openai\codex\bin\codex.js""#;
 
-/// The platform package and native payload triple for the host architecture. npm's
-/// `codex.js` picks the same pair from `process.arch`, so another architecture's payload
-/// cannot run on this host.
-fn host_npm_codex_target() -> (&'static str, &'static str) {
-    if cfg!(target_arch = "aarch64") {
-        ("@openai/codex-win32-arm64", "aarch64-pc-windows-msvc")
-    } else {
-        ("@openai/codex-win32-x64", "x86_64-pc-windows-msvc")
+/// The architecture of the operating system, not of this app build. On ARM64 Windows an x64 app
+/// can run beside a native ARM64 Node, so the app's own target is not enough to judge a shim.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HostArch {
+    X64,
+    Arm64,
+    Unknown,
+}
+
+/// Reads the OS architecture from the environment. PROCESSOR_ARCHITEW6432 holds the native
+/// architecture of a WOW64 process; otherwise PROCESSOR_ARCHITECTURE is read.
+fn host_os_arch() -> HostArch {
+    host_arch_from_env(|key| std::env::var(key).ok())
+}
+
+fn host_arch_from_env(var: impl Fn(&str) -> Option<String>) -> HostArch {
+    let value = var("PROCESSOR_ARCHITEW6432").or_else(|| var("PROCESSOR_ARCHITECTURE"));
+    match value.map(|value| value.to_ascii_uppercase()).as_deref() {
+        Some("AMD64") => HostArch::X64,
+        Some("ARM64") => HostArch::Arm64,
+        _ => HostArch::Unknown,
     }
 }
 
-/// True when `path` is npm's own `codex.cmd` shim and its `codex.js` launcher or host
-/// native payload is missing. Only npm's exact launcher line is judged. pnpm, Yarn, Volta and
-/// custom shims are never reported as broken, whatever they point at. Only the filesystem is
-/// read; no process is started.
+/// The platform package and native payload triple for each Windows architecture npm ships.
+const NPM_CODEX_TARGETS: [(&str, &str, HostArch); 2] = [
+    (
+        "@openai/codex-win32-x64",
+        "x86_64-pc-windows-msvc",
+        HostArch::X64,
+    ),
+    (
+        "@openai/codex-win32-arm64",
+        "aarch64-pc-windows-msvc",
+        HostArch::Arm64,
+    ),
+];
+
+/// The targets whose payload can satisfy a shim on an OS of this architecture. Node follows
+/// `process.arch`, and an ARM64 OS also runs x64 Node; an x64 OS runs only x64 Node. An unknown
+/// OS architecture accepts every known target.
+fn npm_targets_for(os: HostArch) -> Vec<(&'static str, &'static str)> {
+    NPM_CODEX_TARGETS
+        .iter()
+        .filter(|(_, _, arch)| match os {
+            HostArch::X64 => *arch == HostArch::X64,
+            HostArch::Arm64 | HostArch::Unknown => true,
+        })
+        .map(|(package, triple, _)| (*package, *triple))
+        .collect()
+}
+
+/// True when `path` is npm's own `codex.cmd` shim and its `codex.js` launcher or native payload
+/// is missing. Only npm's exact launcher line is judged. pnpm, Yarn, Volta and custom shims are
+/// never reported as broken, whatever they point at. Only the filesystem is read; no process is
+/// started.
 fn is_broken_npm_shim(path: &Path) -> bool {
+    is_broken_npm_shim_on(path, host_os_arch())
+}
+
+fn is_broken_npm_shim_on(path: &Path, os: HostArch) -> bool {
     let is_cmd = path
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("cmd"));
@@ -85,56 +130,76 @@ fn is_broken_npm_shim(path: &Path) -> bool {
     !npm_native_payload_present(
         shim_dir,
         &package,
-        host_npm_codex_target(),
-        npm_payload_dirs(&launcher_text),
+        &npm_targets_for(os),
+        npm_layout(&launcher_text),
     )
 }
 
-/// The folder names under `vendor/<triple>` that hold `codex.exe`, as the launcher names them.
-/// npm's launcher can split its `path.join(...)` over several lines, so whitespace is removed
-/// before matching. A launcher that builds `<triple>/bin/codex.exe` accepts `bin`; one that also
-/// sets `legacyPath = legacyBinaryPath(vendorRoot)` accepts `codex` too. Any other launcher is
-/// the legacy layout, `<triple>/codex/codex.exe`.
-fn npm_payload_dirs(launcher_text: &str) -> &'static [&'static str] {
+/// How npm's `codex.js` lays out the payload, read from the launcher with whitespace removed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NpmLayout {
+    /// `<triple>/bin/codex.exe`, found through the platform package. `legacy_fallback` also
+    /// accepts `<triple>/codex/codex.exe` when the launcher keeps a legacy path.
+    Current { legacy_fallback: bool },
+    /// The monolithic launcher: `<package>/vendor/<triple>/codex/codex.exe` only.
+    Legacy,
+}
+
+fn npm_layout(launcher_text: &str) -> NpmLayout {
+    // npm splits its path.join(...) over several lines, so whitespace is removed before matching.
     let compact: String = launcher_text
         .chars()
         .filter(|c| !c.is_whitespace())
         .collect();
     let current =
         compact.contains("targetTriple,\"bin\"") || compact.contains("targetTriple,'bin'");
-    if !current {
-        &["codex"]
-    } else if compact.contains("constlegacyPath=legacyBinaryPath(vendorRoot);") {
-        &["bin", "codex"]
+    if current {
+        NpmLayout::Current {
+            legacy_fallback: compact.contains("constlegacyPath=legacyBinaryPath(vendorRoot);"),
+        }
     } else {
-        &["bin"]
+        NpmLayout::Legacy
     }
 }
 
-/// Whether the host-architecture payload exists where `codex.js` looks for it. `codex.js`
-/// resolves `<platform package>/package.json` from its own folder: first under the Codex
-/// package, then in the shim's `node_modules` (hoisted). The payload is
-/// `vendor/<triple>/<dir>/codex.exe` for a `dir` the launcher names, in the resolved package.
-/// When neither resolves, `codex.js` reads the Codex package's own `vendor` folder. Other
-/// architectures do not count.
+/// Whether a payload for one of `targets` exists where `codex.js` looks for it.
+/// A legacy launcher reads only its own package's vendor folder. A current launcher resolves
+/// `<platform package>/package.json` from its own folder: first under the Codex package, then in
+/// the shim's `node_modules` (hoisted), and reads `vendor/<triple>/bin/codex.exe` there. When
+/// neither resolves, it reads the Codex package's own `vendor` folder.
 fn npm_native_payload_present(
     shim_dir: &Path,
     package: &Path,
-    target: (&str, &str),
-    dirs: &[&str],
+    targets: &[(&str, &str)],
+    layout: NpmLayout,
 ) -> bool {
-    let (platform_package, triple) = target;
-    let resolved = [
-        package.join("node_modules").join(platform_package),
-        shim_dir.join("node_modules").join(platform_package),
-    ]
-    .into_iter()
-    .find(|root| root.join("package.json").is_file());
-    let vendor = resolved
-        .unwrap_or_else(|| package.to_path_buf())
-        .join("vendor");
-    dirs.iter()
-        .any(|dir| vendor.join(triple).join(dir).join("codex.exe").is_file())
+    targets
+        .iter()
+        .any(|&(platform_package, triple)| match layout {
+            NpmLayout::Legacy => package
+                .join("vendor")
+                .join(triple)
+                .join("codex")
+                .join("codex.exe")
+                .is_file(),
+            NpmLayout::Current { legacy_fallback } => {
+                let resolved = [
+                    package.join("node_modules").join(platform_package),
+                    shim_dir.join("node_modules").join(platform_package),
+                ]
+                .into_iter()
+                .find(|root| root.join("package.json").is_file());
+                let vendor = resolved
+                    .unwrap_or_else(|| package.to_path_buf())
+                    .join("vendor");
+                let mut dirs = vec!["bin"];
+                if legacy_fallback {
+                    dirs.push("codex");
+                }
+                dirs.iter()
+                    .any(|dir| vendor.join(triple).join(dir).join("codex.exe").is_file())
+            }
+        })
 }
 
 fn known_candidates() -> Vec<PathBuf> {
@@ -438,25 +503,35 @@ mod npm_shim_tests {
     use super::*;
 
     const NPM_SHIM_TEXT: &str = "@ECHO off\r\nSET dp0=%~dp0\r\n\"%_prog%\"  \"%dp0%\\node_modules\\@openai\\codex\\bin\\codex.js\" %*\r\n";
-    const X64: (&str, &str) = ("@openai/codex-win32-x64", "x86_64-pc-windows-msvc");
-    const ARM64: (&str, &str) = ("@openai/codex-win32-arm64", "aarch64-pc-windows-msvc");
+    const X64_PACKAGE: &str = "@openai/codex-win32-x64";
+    const X64_TRIPLE: &str = "x86_64-pc-windows-msvc";
+    const ARM64_PACKAGE: &str = "@openai/codex-win32-arm64";
+    const ARM64_TRIPLE: &str = "aarch64-pc-windows-msvc";
 
-    /// The target this host runs.
-    fn host() -> (&'static str, &'static str) {
-        host_npm_codex_target()
-    }
-
-    /// The target this host never runs. Its payload alone must not satisfy the shim.
-    fn other() -> (&'static str, &'static str) {
-        if host() == X64 { ARM64 } else { X64 }
-    }
+    /// The current launcher, split over lines as npm 0.163 ships it. It builds
+    /// vendor/<triple>/bin/codex.exe.
+    const CURRENT_JS: &str = r#"const codexExecutable = path.join(
+    vendorRoot,
+    targetTriple,
+    "bin",
+    codexBinaryName,
+);
+"#;
+    /// The legacy launcher, which builds vendor/<triple>/codex/codex.exe.
+    const LEGACY_JS: &str = r#"const codexExecutable = path.join(
+    vendorRoot,
+    targetTriple,
+    "codex",
+    codexBinaryName,
+);
+"#;
 
     fn write_file(path: &Path) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, b"fixture").unwrap();
     }
 
-    /// A platform package root with `package.json` and `vendor/<triple>/bin/codex.exe`.
+    /// A platform package root with package.json and vendor/<triple>/bin/codex.exe.
     fn write_platform_package(root: &Path, triple: &str) {
         write_file(&root.join("package.json"));
         write_file(
@@ -467,24 +542,6 @@ mod npm_shim_tests {
                 .join("codex.exe"),
         );
     }
-
-    /// The current launcher, split over lines as npm 0.163 ships it. It builds
-    /// `vendor/<triple>/bin/codex.exe`.
-    const CURRENT_JS: &str = r#"const codexExecutable = path.join(
-    vendorRoot,
-    targetTriple,
-    "bin",
-    codexBinaryName,
-);
-"#;
-    /// The legacy launcher, which builds `vendor/<triple>/codex/codex.exe`.
-    const LEGACY_JS: &str = r#"const codexExecutable = path.join(
-    vendorRoot,
-    targetTriple,
-    "codex",
-    codexBinaryName,
-);
-"#;
 
     fn write_launcher_text(shim_dir: &Path, text: &str) {
         let launcher = shim_dir
@@ -508,11 +565,15 @@ mod npm_shim_tests {
         shim
     }
 
+    fn package_dir(shim_dir: &Path) -> PathBuf {
+        shim_dir.join("node_modules").join("@openai").join("codex")
+    }
+
     #[test]
     fn npm_shim_without_any_package_is_broken() {
         let root = tempfile::tempdir().unwrap();
         let shim = write_npm_shim(&root.path().join("npm"));
-        assert!(is_broken_npm_shim(&shim));
+        assert!(is_broken_npm_shim_on(&shim, HostArch::X64));
     }
 
     #[test]
@@ -521,42 +582,127 @@ mod npm_shim_tests {
         let dir = root.path().join("npm");
         let shim = write_npm_shim(&dir);
         write_launcher(&dir);
-        assert!(is_broken_npm_shim(&shim));
+        assert!(is_broken_npm_shim_on(&shim, HostArch::X64));
     }
 
     #[test]
-    fn complete_hoisted_npm_shim_for_host_arch_is_accepted() {
+    fn complete_hoisted_npm_shim_for_x64_is_accepted() {
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().join("npm");
         let shim = write_npm_shim(&dir);
         write_launcher(&dir);
-        write_platform_package(&dir.join("node_modules").join(host().0), host().1);
-        assert!(!is_broken_npm_shim(&shim));
+        write_platform_package(&dir.join("node_modules").join(X64_PACKAGE), X64_TRIPLE);
+        assert!(!is_broken_npm_shim_on(&shim, HostArch::X64));
     }
 
     #[test]
-    fn complete_nested_npm_shim_for_host_arch_is_accepted() {
+    fn complete_nested_npm_shim_for_x64_is_accepted() {
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().join("nested");
         let shim = write_npm_shim(&dir);
         write_launcher(&dir);
-        let package = dir.join("node_modules").join("@openai").join("codex");
-        write_platform_package(&package.join("node_modules").join(host().0), host().1);
-        assert!(!is_broken_npm_shim(&shim));
+        write_platform_package(
+            &package_dir(&dir).join("node_modules").join(X64_PACKAGE),
+            X64_TRIPLE,
+        );
+        assert!(!is_broken_npm_shim_on(&shim, HostArch::X64));
     }
 
     #[test]
-    fn other_architecture_payload_alone_is_broken() {
+    fn arm64_only_payload_is_healthy_on_an_arm64_os() {
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().join("npm");
         let shim = write_npm_shim(&dir);
         write_launcher(&dir);
-        write_platform_package(&dir.join("node_modules").join(other().0), other().1);
-        assert!(is_broken_npm_shim(&shim));
+        write_platform_package(&dir.join("node_modules").join(ARM64_PACKAGE), ARM64_TRIPLE);
+        assert!(!is_broken_npm_shim_on(&shim, HostArch::Arm64));
     }
 
-    /// npm's older layout: a legacy launcher and the `vendor/<triple>/codex` payload, with no
-    /// platform package. The launcher builds that path, so the install works and is not broken.
+    #[test]
+    fn arm64_only_payload_is_broken_on_an_x64_os() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("npm");
+        let shim = write_npm_shim(&dir);
+        write_launcher(&dir);
+        write_platform_package(&dir.join("node_modules").join(ARM64_PACKAGE), ARM64_TRIPLE);
+        assert!(is_broken_npm_shim_on(&shim, HostArch::X64));
+    }
+
+    #[test]
+    fn x64_node_payload_is_healthy_on_an_arm64_os() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("npm");
+        let shim = write_npm_shim(&dir);
+        write_launcher(&dir);
+        write_platform_package(&dir.join("node_modules").join(X64_PACKAGE), X64_TRIPLE);
+        assert!(!is_broken_npm_shim_on(&shim, HostArch::Arm64));
+    }
+
+    #[test]
+    fn unknown_os_architecture_accepts_any_known_payload() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("npm");
+        let shim = write_npm_shim(&dir);
+        write_launcher(&dir);
+        write_platform_package(&dir.join("node_modules").join(ARM64_PACKAGE), ARM64_TRIPLE);
+        assert!(!is_broken_npm_shim_on(&shim, HostArch::Unknown));
+    }
+
+    #[test]
+    fn os_architecture_is_read_from_the_environment() {
+        let env = |pairs: &'static [(&'static str, &'static str)]| {
+            move |key: &str| {
+                pairs
+                    .iter()
+                    .find(|(name, _)| *name == key)
+                    .map(|(_, value)| value.to_string())
+            }
+        };
+        assert_eq!(
+            host_arch_from_env(env(&[("PROCESSOR_ARCHITECTURE", "ARM64")])),
+            HostArch::Arm64
+        );
+        assert_eq!(
+            host_arch_from_env(env(&[
+                ("PROCESSOR_ARCHITECTURE", "x86"),
+                ("PROCESSOR_ARCHITEW6432", "AMD64")
+            ])),
+            HostArch::X64
+        );
+        assert_eq!(host_arch_from_env(env(&[])), HostArch::Unknown);
+    }
+
+    /// The legacy layout, with the platform package present next to the shim, does not count
+    /// that package. The package's own vendor codex payload is what Node runs.
+    #[test]
+    fn legacy_launcher_with_its_own_payload_is_healthy_even_with_a_platform_package() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("npm");
+        let shim = write_npm_shim(&dir);
+        write_launcher_text(&dir, LEGACY_JS);
+        write_platform_package(&dir.join("node_modules").join(X64_PACKAGE), X64_TRIPLE);
+        write_file(
+            &package_dir(&dir)
+                .join("vendor")
+                .join(X64_TRIPLE)
+                .join("codex")
+                .join("codex.exe"),
+        );
+        assert!(!is_broken_npm_shim_on(&shim, HostArch::X64));
+    }
+
+    #[test]
+    fn legacy_launcher_ignores_a_platform_package_without_its_own_payload() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("npm");
+        let shim = write_npm_shim(&dir);
+        write_launcher_text(&dir, LEGACY_JS);
+        write_platform_package(&dir.join("node_modules").join(X64_PACKAGE), X64_TRIPLE);
+        assert!(is_broken_npm_shim_on(&shim, HostArch::X64));
+    }
+
+    /// npm's older layout: a legacy launcher and the vendor/<triple>/codex payload, no platform
+    /// package. The launcher builds that path, so the install works and is not broken.
     #[test]
     fn legacy_codex_js_with_legacy_payload_is_healthy() {
         let root = tempfile::tempdir().unwrap();
@@ -564,15 +710,16 @@ mod npm_shim_tests {
         let shim = write_npm_shim(&dir);
         write_launcher_text(&dir, LEGACY_JS);
         write_file(
-            &dir.join("node_modules/@openai/codex/vendor")
-                .join(host().1)
+            &package_dir(&dir)
+                .join("vendor")
+                .join(X64_TRIPLE)
                 .join("codex")
                 .join("codex.exe"),
         );
-        assert!(!is_broken_npm_shim(&shim));
+        assert!(!is_broken_npm_shim_on(&shim, HostArch::X64));
     }
 
-    /// The current launcher builds `bin/codex.exe`, so a legacy folder alone is broken.
+    /// The current launcher builds bin/codex.exe, so a legacy folder alone is broken.
     #[test]
     fn current_codex_js_with_only_legacy_payload_is_broken() {
         let root = tempfile::tempdir().unwrap();
@@ -580,15 +727,16 @@ mod npm_shim_tests {
         let shim = write_npm_shim(&dir);
         write_launcher(&dir);
         write_file(
-            &dir.join("node_modules/@openai/codex/vendor")
-                .join(host().1)
+            &package_dir(&dir)
+                .join("vendor")
+                .join(X64_TRIPLE)
                 .join("codex")
                 .join("codex.exe"),
         );
-        assert!(is_broken_npm_shim(&shim));
+        assert!(is_broken_npm_shim_on(&shim, HostArch::X64));
     }
 
-    /// A launcher that keeps a `legacyBinaryPath` fallback accepts the legacy folder too.
+    /// A current launcher that keeps a legacyPath fallback accepts the legacy folder too.
     #[test]
     fn current_codex_js_with_legacy_fallback_accepts_legacy_payload() {
         let root = tempfile::tempdir().unwrap();
@@ -599,12 +747,13 @@ mod npm_shim_tests {
             &format!("{CURRENT_JS}\nconst legacyPath = legacyBinaryPath(vendorRoot);"),
         );
         write_file(
-            &dir.join("node_modules/@openai/codex/vendor")
-                .join(host().1)
+            &package_dir(&dir)
+                .join("vendor")
+                .join(X64_TRIPLE)
                 .join("codex")
                 .join("codex.exe"),
         );
-        assert!(!is_broken_npm_shim(&shim));
+        assert!(!is_broken_npm_shim_on(&shim, HostArch::X64));
     }
 
     /// The multi-line launcher with the platform package installed next to the shim.
@@ -614,8 +763,8 @@ mod npm_shim_tests {
         let dir = root.path().join("npm");
         let shim = write_npm_shim(&dir);
         write_launcher(&dir);
-        write_platform_package(&dir.join("node_modules").join(host().0), host().1);
-        assert!(!is_broken_npm_shim(&shim));
+        write_platform_package(&dir.join("node_modules").join(X64_PACKAGE), X64_TRIPLE);
+        assert!(!is_broken_npm_shim_on(&shim, HostArch::X64));
     }
 
     /// A launcher that exists but cannot be read is not judged broken.
@@ -625,7 +774,7 @@ mod npm_shim_tests {
         let dir = root.path().join("npm");
         let shim = write_npm_shim(&dir);
         std::fs::create_dir_all(dir.join("node_modules/@openai/codex/bin/codex.js")).unwrap();
-        assert!(!is_broken_npm_shim(&shim));
+        assert!(!is_broken_npm_shim_on(&shim, HostArch::X64));
     }
 
     #[test]
@@ -639,9 +788,9 @@ mod npm_shim_tests {
             "@ECHO off\r\n\"%~dp0\\..\\.pnpm\\@openai+codex@1.0.0\\node_modules\\@openai\\codex\\bin\\codex.js\" %*\r\n",
         )
         .unwrap();
-        assert!(!is_broken_npm_shim(&shim));
+        assert!(!is_broken_npm_shim_on(&shim, HostArch::X64));
         std::fs::write(&shim, "@ECHO off\r\n\"%~dp0\\..\\other\\codex.exe\" %*\r\n").unwrap();
-        assert!(!is_broken_npm_shim(&shim));
+        assert!(!is_broken_npm_shim_on(&shim, HostArch::X64));
     }
 
     #[test]
