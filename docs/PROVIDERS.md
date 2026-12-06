@@ -960,6 +960,41 @@ both counters are USD.
   403 ask you to check the API key in Settings, 429 reports rate limiting, and
   any other status reports a failed request. Response bodies are never echoed
   in errors.
+
+### TrustedRouter
+
+TrustedRouter is disabled by default. In Settings → Providers →
+TrustedRouter, enter your **API key**, or set `TRUSTEDROUTER_API_KEY`; the
+saved key wins. The key is stored with the other API keys and is never written
+to logs or errors.
+
+The provider makes one request per refresh. It never sends inference requests,
+imports browser cookies, or starts a login flow:
+
+```text
+GET https://api.trustedrouter.com/v1/key
+Authorization: Bearer <API key>
+```
+
+Only the `*_microdollars` fields of the response are read.
+
+- A key with a spending limit shows the **Limit** meter: spend over the limit in
+  dollars (for example `$3.40 / $10.00`), capped at 100%. It has no reset date
+  and no pace. Its detail rows are **Remaining** (taken from the endpoint, which
+  already excludes in-flight reservations) and **Spending limit**. The row is not
+  named **Limit**, so it does not share a name with the meter in Settings →
+  Visible usage items.
+- Every key also lists **Today**, **This week**, **This month** and **Total
+  usage**. A key without a limit shows only these spend rows on the card.
+  The CLI prints its meter as "Spend:   $X spent" (for example "Spend:
+  $3.25 spent"). The tray status row reads "TrustedRouter $X spent" (for
+  example "TrustedRouter $3.25 spent").
+- Card bars use the label color, as on the Mac (`progressColorStyle: .label`).
+- Missing, negative, fractional or non-numeric amounts fail parsing, and so does
+  a limit without a remaining amount (or the reverse). 401 and 403 ask you to
+  check the API key in Settings, 429 reports rate limiting, and any other status
+  reports a failed request. Response bodies are never echoed in errors.
+
 ### Aerostack
 
 Aerostack is disabled by default. In Settings → Providers → Aerostack, enter an

@@ -1564,6 +1564,7 @@ ProviderLabelScope = Область
 ProviderLabelSubscriptionCreditsAvailable = Доступно кредитів підписки
 ProviderLabelTotalCreditsAvailable = Усього доступно кредитів
 ProviderLabelTotalCredits = Усього кредитів
+ProviderLabelThisWeek = За тиждень
 ProviderLabelUsedThisCycle = Використано за цикл
 ProviderLabelBankCap = Ліміт накопичення
 ProviderLabelNextRefill = Наступне поповнення

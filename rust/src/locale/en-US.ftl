@@ -1568,6 +1568,7 @@ ProviderLabelScope = Scope
 ProviderLabelSubscriptionCreditsAvailable = Subscription credits available
 ProviderLabelTotalCreditsAvailable = Total credits available
 ProviderLabelTotalCredits = Total credits
+ProviderLabelThisWeek = This week
 ProviderLabelUsedThisCycle = Used this cycle
 ProviderLabelBankCap = Bank cap
 ProviderLabelNextRefill = Next refill

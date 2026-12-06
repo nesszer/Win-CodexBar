@@ -458,3 +458,7 @@ Abliteration cli=abliteration display="abliteration.ai" cookie=None color=#1B1B1
   map=["abliteration"]
   metadata=ProviderMetadata { id: Abliteration, display_name: "abliteration.ai", session_label: "Credits", weekly_label: "Usage", supports_opus: false, supports_credits: false, default_enabled: false, is_primary: false, dashboard_url: Some("https://abliteration.ai"), status_page_url: None, tertiary_label_key: None }
   sources=[Auto, OAuth] oauth=false web=false cli=false
+TrustedRouter cli=trustedrouter display="TrustedRouter" cookie=None color=#A9CDB9 deprecated=false blocking=None
+  map=["trustedrouter"]
+  metadata=ProviderMetadata { id: TrustedRouter, display_name: "TrustedRouter", session_label: "Limit", weekly_label: "Usage", supports_opus: false, supports_credits: false, default_enabled: false, is_primary: false, dashboard_url: Some("https://trustedrouter.com/console"), status_page_url: None, tertiary_label_key: None }
+  sources=[Auto, OAuth] oauth=false web=false cli=false

@@ -641,6 +641,35 @@
       ]
     },
     {
+      "name": "flyout-trustedrouter-limit",
+      "query": "window=flyout&fixture=trustedrouter&theme=dark",
+      "size": [310, 1032],
+      "steps": [
+        { "expectText": ["TrustedRouter", "Limit", "$3.40 / $10.00", "Remaining", "$6.60", "Spending limit", "$10.00"] },
+        { "expectNoText": ["Lasts until reset", "Available balance"] },
+        { "screenshot": "flyout-trustedrouter-limit", "clip": "panel" }
+      ]
+    },
+    {
+      "name": "flyout-trustedrouter-unlimited",
+      "query": "window=flyout&fixture=trustedrouter-unlimited&theme=dark",
+      "size": [310, 1032],
+      "steps": [
+        { "expectText": ["TrustedRouter", "Today", "This week", "Total usage"] },
+        { "expectNoText": ["Remaining", "Spending limit", "$3.40 / $10.00", "$3.25 spent"] },
+        { "screenshot": "flyout-trustedrouter-unlimited", "clip": "panel" }
+      ]
+    },
+    {
+      "name": "settings-trustedrouter",
+      "query": "window=settings&tab=providers:trustedrouter&fixture=trustedrouter&theme=dark",
+      "size": [880, 1400],
+      "steps": [
+        { "expectText": ["TrustedRouter", "Remaining", "$6.60", "Total usage"] },
+        { "screenshot": "settings-trustedrouter" }
+      ]
+    },
+    {
       "name": "flyout-vercel-budget",
       "query": "window=flyout&fixture=vercel&theme=dark",
       "size": [310, 1032],
