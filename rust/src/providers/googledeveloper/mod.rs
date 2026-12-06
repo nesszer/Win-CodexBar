@@ -429,6 +429,10 @@ fn page_value(html: &str, key: &str) -> Result<Option<String>, ProviderError> {
         }
         end += 1;
     }
+    // An unclosed literal matches nothing upstream's pattern, so it is absent.
+    if end >= bytes.len() {
+        return Ok(None);
+    }
     let literal = html.get(start..=end).ok_or_else(parse_failed)?;
     let value = serde_json::from_str::<String>(literal).map_err(|_| parse_failed())?;
     let value = value.trim();

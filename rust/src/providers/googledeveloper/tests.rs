@@ -745,3 +745,17 @@ async fn undecodable_page_literal_is_a_parse_failure() {
     }
     assert!(matches!(error, ProviderError::Parse(_)), "{error:?}");
 }
+
+#[tokio::test]
+async fn unclosed_page_marker_is_signed_out() {
+    let mut server = Server::new_async().await;
+    // The oPEP7c literal never closes, so the page has no usable email and the
+    // account counts as signed out, not as a parse failure.
+    let html = r#"<html><script>WIZ_global_data = {"SNlM0e":"fixture-at-token:+/=","oPEP7c":"someone@example.com</script></html>"#;
+    let mocks = vec![page_mock(&mut server, 0, 200, html, 1).await];
+    let error = walk(&server).await.unwrap_err();
+    for mock in &mocks {
+        mock.assert_async().await;
+    }
+    assert_eq!(message(error), SESSION_EXPIRED);
+}
