@@ -145,6 +145,7 @@ pub fn status_source(provider: ProviderId) -> Option<StatusSource> {
         ProviderId::Factory => Statuspage("https://status.factory.ai"),
         ProviderId::Augment => Statuspage("https://status.augmentcode.com"),
         ProviderId::HuggingFace => Statuspage("https://status.huggingface.co"),
+        ProviderId::Tripo => Statuspage("https://tripo3d.statuspage.io"),
         ProviderId::ZoomMate => Statuspage("https://www.zoomstatus.com"),
         ProviderId::Gemini | ProviderId::Antigravity => {
             GoogleWorkspace(GEMINI_WORKSPACE_PRODUCT_ID)

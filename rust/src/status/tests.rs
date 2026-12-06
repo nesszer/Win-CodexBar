@@ -173,12 +173,16 @@ fn status_sources_match_upstream_descriptors() {
         status_source(ProviderId::Antigravity),
         Some(StatusSource::GoogleWorkspace("npdyhgECDJ6tB66MxXyo"))
     );
+    assert_eq!(
+        status_source(ProviderId::Tripo),
+        Some(StatusSource::Statuspage("https://tripo3d.statuspage.io"))
+    );
     assert_eq!(status_source(ProviderId::Zai), None);
     let polled = ProviderId::all()
         .iter()
         .filter(|id| status_source(**id).is_some())
         .count();
-    assert_eq!(polled, 12);
+    assert_eq!(polled, 13);
 }
 
 #[test]
