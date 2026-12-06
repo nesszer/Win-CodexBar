@@ -92,9 +92,13 @@ fn period_date(value: Option<&Value>) -> Result<Option<DateTime<Utc>>, ProviderE
     match value {
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(text)) if text.len() == 19 => {
-            NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M:%S")
-                .map(|date| Some(Utc.from_utc_datetime(&date)))
-                .map_err(|_| unrecognized())
+            let date = NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M:%S")
+                .map_err(|_| unrecognized())?;
+            // chrono also takes unpadded fields such as "2026-1-01"; keep only the exact form.
+            if date.format("%Y-%m-%d %H:%M:%S").to_string() != *text {
+                return Err(unrecognized());
+            }
+            Ok(Some(Utc.from_utc_datetime(&date)))
         }
         Some(_) => Err(unrecognized()),
     }

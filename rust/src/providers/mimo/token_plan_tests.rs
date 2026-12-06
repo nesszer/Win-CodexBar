@@ -132,6 +132,28 @@ fn malformed_or_inconsistent_answers_are_rejected() {
 }
 
 #[test]
+fn period_dates_must_use_the_canonical_format() {
+    // chrono accepts unpadded month and day fields, so the parse alone is not
+    // enough: the date must format back to the exact documented text.
+    for end in ["2026-1-01  00:00:00", "2026-01-01T00:00:00"] {
+        let mut body = issue_sample();
+        body["period"] = json!({ "start_at": "2025-01-01 00:00:00", "end_at": end });
+        let err = snapshot_from_token_plan(&body).expect_err(end);
+        assert!(
+            err.to_string().contains("unrecognized response"),
+            "{end}: {err}"
+        );
+    }
+    let mut body = issue_sample();
+    body["period"] = json!({ "start_at": "2025-01-01 00:00:00", "end_at": "2026-01-01 00:00:00" });
+    let usage = snapshot_from_token_plan(&body).unwrap();
+    assert_eq!(
+        usage.primary.resets_at,
+        Some(Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap())
+    );
+}
+
+#[test]
 fn regions_and_statuses_follow_upstream() {
     assert_eq!(resolve_region(Some("sgp")).unwrap(), "sgp");
     assert_eq!(resolve_region(Some(" cn ")).unwrap(), "cn");
