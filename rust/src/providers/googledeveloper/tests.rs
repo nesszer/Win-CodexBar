@@ -827,6 +827,8 @@ async fn brief_cli_prints_the_unapplied_credit_without_unavailable() {
         )
         .await,
     ];
+    let mut mocks = mocks;
+    mocks.push(page_mock_with(&mut server, "SID=synthetic-1", 1, 302, "", 1).await);
     let store = single_browser_store("synthetic-1");
     let result = fetch_web_with(&server, &store).await.unwrap();
     for mock in &mocks {
