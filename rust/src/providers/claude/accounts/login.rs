@@ -49,7 +49,7 @@ pub fn executable() -> io::Result<PathBuf> {
             return Ok(native);
         }
     }
-    let path = which::which("claude").map_err(|_| {
+    let path = crate::host::helper_lookup::find_helper("claude").ok_or_else(|| {
         io::Error::other("Claude Code was not found. Install the Claude Code CLI, then try again.")
     })?;
     if cfg!(windows)

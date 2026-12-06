@@ -67,7 +67,7 @@ impl Provider for CodeRabbitProvider {
     async fn fetch_usage(&self, ctx: &FetchContext) -> Result<ProviderFetchResult, ProviderError> {
         match ctx.source_mode {
             SourceMode::Auto | SourceMode::Cli => {
-                let output = run_cli(&configured_program()).await?;
+                let output = run_cli(&configured_program()?).await?;
                 let mut combined = output.stdout;
                 combined.push(b'\n');
                 combined.extend_from_slice(&output.stderr);
@@ -104,16 +104,22 @@ impl Provider for CodeRabbitProvider {
     }
 }
 
-fn configured_program() -> String {
-    std::env::var(PROGRAM_OVERRIDE_ENV)
+fn configured_program() -> Result<String, ProviderError> {
+    if let Some(value) = std::env::var(PROGRAM_OVERRIDE_ENV)
         .ok()
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| {
-            which::which(DEFAULT_PROGRAM)
-                .ok()
-                .map(|path| path.to_string_lossy().into_owned())
-                .unwrap_or_else(|| DEFAULT_PROGRAM.to_string())
+    {
+        return Ok(value);
+    }
+    // An absolute path, never the bare name: a bare name lets the OS search the
+    // working directory before PATH.
+    crate::host::helper_lookup::find_helper(DEFAULT_PROGRAM)
+        .map(|path| path.to_string_lossy().into_owned())
+        .ok_or_else(|| {
+            ProviderError::NotInstalled(
+                "CodeRabbit CLI not found. Install it or set CODERABBIT_CLI_PATH.".to_string(),
+            )
         })
 }
 

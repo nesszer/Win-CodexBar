@@ -4,15 +4,12 @@
 //! Provides PTY-like functionality for capturing output from interactive TUI programs.
 
 use super::tty_responder::{ResponderState, ScreenResponder};
+use crate::host::helper_lookup::{absolute_path_entries, find_helper, join_absolute_path};
 use crate::process_environment::ProcessEnvironment;
 use regex_lite::Regex;
 use std::collections::HashMap;
 use std::io::{Read, Write};
-#[cfg(windows)]
-use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
-#[cfg(windows)]
-use std::process::{Command, Stdio};
 use std::sync::{LazyLock, mpsc};
 use std::time::{Duration, Instant};
 use thiserror::Error;
@@ -70,55 +67,17 @@ impl TtyCommandRunner {
         Self
     }
 
-    /// Locate a binary using the system PATH
+    /// Locate a binary on the PATH. Codex and Claude use their own locators; a
+    /// result those locators reject stays rejected, with no generic lookup after it.
     pub fn which(tool: &str) -> Option<PathBuf> {
-        // Check for specific tool overrides
-        if tool == "codex"
-            && let Some(path) = crate::codex_cli::locate_codex_binary()
-        {
-            return Some(path);
+        if tool == "codex" {
+            return crate::codex_cli::locate_codex_binary();
         }
-        if tool == "claude"
-            && let Some(path) = crate::providers::claude::locate_claude_binary()
-        {
-            return Some(path);
+        if tool == "claude" {
+            return crate::providers::claude::locate_claude_binary();
         }
-
-        // Use `where` on Windows (equivalent to `which` on Unix)
-        Self::run_where(tool)
-    }
-
-    /// Find a binary in PATH.
-    fn run_where(tool: &str) -> Option<PathBuf> {
-        #[cfg(windows)]
-        {
-            const CREATE_NO_WINDOW: u32 = 0x08000000;
-
-            let mut command = Command::new("where");
-            command
-                .arg(tool)
-                .stdout(Stdio::piped())
-                .stderr(Stdio::null())
-                .creation_flags(CREATE_NO_WINDOW);
-            let output = command.output().ok()?;
-
-            if !output.status.success() {
-                return None;
-            }
-
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            let first_line = stdout.lines().next()?.trim();
-            if first_line.is_empty() {
-                return None;
-            }
-
-            Some(PathBuf::from(first_line))
-        }
-
-        #[cfg(not(windows))]
-        {
-            which::which(tool).ok()
-        }
+        // Absolute PATH entries only; `where` would search the working directory first.
+        find_helper(tool)
     }
 
     fn is_explicit_binary_path(binary: &str) -> bool {
@@ -483,7 +442,10 @@ impl TtyCommandRunner {
         })
     }
 
-    /// Get enriched PATH for finding CLI tools
+    /// Get enriched PATH for finding CLI tools.
+    ///
+    /// Only absolute entries survive. A relative or empty entry resolves against
+    /// the working directory, so a helper planted in a project folder could win.
     pub fn enriched_path() -> String {
         let mut paths = Vec::new();
 
@@ -505,12 +467,10 @@ impl TtyCommandRunner {
         let mut all_paths: Vec<PathBuf> = paths.into_iter().filter(|p| p.exists()).collect();
 
         if let Some(current_path) = std::env::var_os("PATH") {
-            all_paths.extend(std::env::split_paths(&current_path));
+            all_paths.extend(absolute_path_entries(&current_path));
         }
 
-        std::env::join_paths(all_paths)
-            .map(|path| path.to_string_lossy().to_string())
-            .unwrap_or_else(|_| std::env::var("PATH").unwrap_or_default())
+        join_absolute_path(all_paths)
     }
 
     /// Get enriched environment for CLI commands

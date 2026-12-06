@@ -243,14 +243,20 @@ fn session_end_terminates_processes_started_by_the_child() {
 fn test_enriched_path() {
     let path = TtyCommandRunner::enriched_path();
     assert!(!path.is_empty());
-    // Enrichment must keep every entry already on PATH.
+    // Enrichment keeps every absolute entry already on PATH and nothing relative or empty.
+    let enriched: Vec<PathBuf> = std::env::split_paths(&path).collect();
+    assert!(
+        enriched
+            .iter()
+            .all(|entry| !entry.as_os_str().is_empty() && entry.is_absolute()),
+        "enriched PATH has a relative or empty entry: {path}"
+    );
     if let Some(current) = std::env::var_os("PATH") {
-        let enriched = path.as_str();
-        for entry in std::env::split_paths(&current) {
-            let entry = entry.to_string_lossy();
+        for entry in crate::host::helper_lookup::absolute_path_entries(&current) {
             assert!(
-                enriched.contains(entry.as_ref()),
-                "enriched PATH dropped {entry}"
+                enriched.contains(&entry),
+                "enriched PATH dropped {}",
+                entry.display()
             );
         }
     }

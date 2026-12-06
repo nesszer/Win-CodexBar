@@ -700,7 +700,9 @@ fn load_gh_cli_token(github_host: Option<&str>) -> Option<String> {
         .map(str::trim)
         .filter(|host| !host.is_empty())
         .unwrap_or(DEFAULT_GITHUB_HOST);
-    let mut command = Command::new("gh");
+    // Resolved to an absolute path: a bare `gh` would let the OS search the working directory first.
+    let gh = crate::host::helper_lookup::find_helper("gh")?;
+    let mut command = Command::new(gh);
     command.args(["auth", "token", "--hostname", host]);
     hide_windows_console(&mut command);
     let output = command.output().ok()?;

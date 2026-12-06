@@ -51,7 +51,7 @@ pub(super) fn resolve_arkcli_binary() -> Option<PathBuf> {
             return Some(p);
         }
     }
-    which::which("arkcli").ok()
+    crate::host::helper_lookup::find_helper("arkcli")
 }
 
 fn is_arkcli_auth_error(message: &str) -> bool {

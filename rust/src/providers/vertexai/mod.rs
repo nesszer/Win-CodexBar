@@ -57,7 +57,7 @@ impl VertexAIProvider {
     /// Find gcloud CLI
     fn which_gcloud() -> Option<PathBuf> {
         let possible_paths = [
-            which::which("gcloud").ok(),
+            crate::host::helper_lookup::find_helper("gcloud"),
             #[cfg(target_os = "windows")]
             Some(PathBuf::from(
                 "C:\\Program Files (x86)\\Google\\Cloud SDK\\google-cloud-sdk\\bin\\gcloud.cmd",
