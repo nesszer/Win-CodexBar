@@ -858,6 +858,7 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
     .labels("Cloud credits", "Balance")
     .cookie("me.developers.google.com")
     .dashboard("https://me.developers.google.com/benefits")
+    .cookie_sources(&["auto", "manual", "off"])
     .aliases(&["google-developer"])
     .parse_aliases(&["google developer program"]),
 ];
