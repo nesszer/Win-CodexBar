@@ -185,7 +185,10 @@ fn unsaved_region_uses_the_first_declared_option_and_the_china_origin() {
     let provider = SiliconFlowProvider::new();
     // The picker's effective region is the first declared option.
     assert_eq!(
-        provider.api_region_options().first().map(|option| option.value),
+        provider
+            .api_region_options()
+            .first()
+            .map(|option| option.value),
         Some("cn")
     );
     assert_eq!(
