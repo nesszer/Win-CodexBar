@@ -806,6 +806,26 @@ fn cli_off_or_empty_manual_source_never_reaches_a_browser_read() {
     }
 }
 
+/// Automatic is the CLI default and, like the app, may read browser cookies,
+/// so the fail-closed gate must not trip for it.
+#[test]
+fn cli_automatic_source_leaves_the_browser_read_allowed() {
+    let mut settings = crate::settings::Settings::default();
+    settings.set_cookie_source(ProviderId::GoogleDeveloper, "auto");
+    let mut ctx = FetchContext {
+        source_mode: SourceMode::Auto,
+        ..FetchContext::default()
+    };
+    crate::cli::fetch_context::populate_saved_cookie(
+        ProviderId::GoogleDeveloper,
+        &settings,
+        crate::settings::ManualCookies::default,
+        &mut ctx,
+    );
+    assert!(ctx.manual_cookie_header.is_none());
+    assert!(!ctx.manual_cookie_missing, "Automatic may read browsers");
+}
+
 fn single_browser_store(cookie: &'static str) -> FakeCookieStore {
     FakeCookieStore::default().host_cookies(
         BrowserType::Chrome,

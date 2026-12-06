@@ -854,6 +854,9 @@ reads that session's Google cookies for me.developers.google.com and google.com.
   request. Manual mode does not fall back to browser sessions.
 - **Off:** Cookies are disabled.
 
+In the CLI, Automatic reads browser cookies as the app does. Off (disabled) and an
+empty Manual source read no browser and fail closed.
+
 A browser profile moves on to the next browser only when every account in it is
 rejected: each one redirects to sign-in, returns 401 or 403, or is signed out. A
 profile with a signed-in account but no applied credit ends the search there. CodexBar
