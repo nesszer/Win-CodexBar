@@ -361,8 +361,11 @@ fn row(id: &str, title: &str, value: String) -> Option<ProviderDisplayDetail> {
 
 fn build_result(balance: &Balance, region: Region) -> ProviderFetchResult {
     // A balance has no quota window, so the primary carries no percentage and is
-    // hidden on the card. The amount is the "balance" detail row that the tray reads.
-    let primary = RateWindow::informational(region.money(balance.total)).hidden_on_card();
+    // hidden on the card. The amount is the primary's detail line, which the brief
+    // CLI prints, and also the "balance" detail row that the tray reads.
+    let primary = RateWindow::informational(region.money(balance.total))
+        .hidden_on_card()
+        .with_description_as_detail();
     let usage = UsageSnapshot::new(primary).with_login_method(LOGIN_METHOD);
     let mut rows: Vec<ProviderDisplayDetail> = Vec::new();
     rows.extend(row("balance", "Balance", region.money(balance.total)));

@@ -1541,6 +1541,7 @@ function siliconflowSnapshot(now: Date): ProviderUsageSnapshot {
         ...rateWindow(now, 0, null, null),
         isInformational: true,
         hiddenOnCard: true,
+        descriptionIsDetail: true,
         resetDescription: "CN¥42.50",
       },
       primaryLabel: "Balance",
