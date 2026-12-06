@@ -381,7 +381,7 @@ impl CostUsagePricing {
     /// cost × multiplier. Returns `None` for models without a Fast lane.
     ///
     /// Multipliers: gpt-5.4, gpt-5.4-mini, gpt-5.6-sol, gpt-5.6-terra,
-    /// gpt-5.6-luna → 2.0; gpt-5.5 → 2.5; else nil.
+    /// gpt-5.6-luna, gpt-6-astra, gpt-6.1-sol → 2.0; gpt-5.5 → 2.5; else nil.
     pub fn codex_api_fast_multiplier(model: &str) -> Option<f64> {
         let base = Self::codex_fast_base_model(model);
         match base.as_str() {
