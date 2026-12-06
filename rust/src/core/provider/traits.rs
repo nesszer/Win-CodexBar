@@ -167,6 +167,13 @@ pub trait Provider: Send + Sync {
         &[]
     }
 
+    /// Whether the provider sends a User-Agent saved with its manual Cookie
+    /// header (`FetchContext::manual_user_agent`, upstream 0.84.0 #4940). Offers
+    /// the User-Agent field under the Cookie header in Settings.
+    fn accepts_manual_user_agent(&self) -> bool {
+        false
+    }
+
     /// Id of the extra rate window that holds this provider's monthly plan
     /// allowance. The `MonthlyPlan` menu bar metric selects that window
     /// (upstream 0.70.0 #4072). `None` means the provider offers no Monthly

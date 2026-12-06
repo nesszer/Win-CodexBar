@@ -6,12 +6,13 @@
 //! `/billing/meter/get-user-resource-summary` with the session cookies.
 //! WorkBuddy binds the session to the browser User-Agent, so requests carry
 //! the installed Chrome's reduced User-Agent (and the previous major as a
-//! retry). Neither cookies nor response bodies are logged or echoed in
+//! retry), or the User-Agent saved with manual cookies (upstream #4940).
+//! Neither cookies, User-Agents nor response bodies are logged or echoed in
 //! errors.
 
 mod model;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::time::{Duration, Instant};
 
@@ -44,7 +45,7 @@ const FREE_PATH: &str = "/billing/meter/get-user-resource-free-packages";
 const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
 /// Upstream clamps the web timeout to 1-30 seconds.
 const MAX_TIMEOUT_SECONDS: u64 = 30;
-/// The reset lookup shares five seconds across both package listings and
+/// The listing lookup shares five seconds across both package listings and
 /// stops when less than one second is left.
 const RESET_BUDGET: Duration = Duration::from_secs(5);
 const MIN_LISTING_BUDGET: Duration = Duration::from_secs(1);
@@ -82,6 +83,7 @@ const SESSION_EXPIRED: &str =
 /// User-Agent, so only a Chrome sign-in is expected to work.
 const MISSING_SESSION: &str = "No WorkBuddy session cookies found. Sign in at www.workbuddy.cn in Chrome (WorkBuddy binds the session to Chrome's User-Agent) or paste a Cookie header.";
 const COOKIES_OFF: &str = "WorkBuddy cookies are disabled.";
+const INVALID_USER_AGENT: &str = "Paste the WorkBuddy User-Agent as a single request header value.";
 
 /// Reads every detected browser's WorkBuddy cookies.
 type SessionSource = fn() -> BrowserSessions;
@@ -147,13 +149,17 @@ impl WorkBuddyProvider {
         let client = self.client.as_ref().ok_or_else(|| {
             ProviderError::Other("Could not create a secure WorkBuddy HTTP client.".into())
         })?;
+        let manual_agent = manual_user_agent(ctx)?;
         let (sessions, manual) = self.sessions(ctx)?;
         let site = Site {
             client,
             base_url: &self.base_url,
             timeout: request_timeout(ctx.web_timeout),
         };
-        let agents = model::user_agents((self.chrome_major)());
+        let agents = match manual_agent {
+            Some(agent) => vec![Some(agent)],
+            None => model::user_agents((self.chrome_major)()),
+        };
         let mut rejected = false;
         for cookie in &sessions.cookies {
             let Some((data, agent)) = summary(&site, cookie, &agents).await? else {
@@ -165,12 +171,16 @@ impl WorkBuddyProvider {
                 continue;
             };
             let summary = model::parse_summary(&data)?;
-            let resets_at = if summary.total > 0.0 {
-                next_reset(&site, cookie, agent.as_deref(), (self.now)()).await
+            // Deliberate difference from upstream #4799, whose `listings()` runs
+            // on every refresh: with a zero allowance and no reward credits,
+            // nothing displays the reset or expiry, so the listings are skipped.
+            let wants_rewards = summary.rewards.is_some();
+            let ends = if summary.total > 0.0 || wants_rewards {
+                listing_ends(&site, cookie, agent.as_deref(), (self.now)(), wants_rewards).await
             } else {
-                None
+                model::ListingEnds::default()
             };
-            return Ok(model::result(&summary, resets_at));
+            return Ok(model::result(&summary, ends, &chrono::Local));
         }
         if rejected {
             // A browser that could not be read (e.g. Chrome behind App-Bound
@@ -270,6 +280,11 @@ impl Provider for WorkBuddyProvider {
         ManualEmptyCookiePolicy::FailClosedWeb
     }
 
+    /// A pasted session may come from Edge or another browser (upstream #4940).
+    fn accepts_manual_user_agent(&self) -> bool {
+        true
+    }
+
     fn error_state_kind(&self, error: &ProviderError) -> ProviderStateKind {
         match error {
             ProviderError::Other(message) if message == SESSION_EXPIRED => {
@@ -285,6 +300,20 @@ fn missing_session() -> ProviderError {
         message: MISSING_SESSION.into(),
         sign_in_url: DASHBOARD_URL.into(),
     }
+}
+
+/// The User-Agent saved with manual cookies, checked before any cookie is
+/// read. Only printable ASCII is a single header value; a blank one keeps the
+/// Chrome User-Agent.
+fn manual_user_agent(ctx: &FetchContext) -> Result<Option<String>, ProviderError> {
+    let Some(saved) = ctx.manual_user_agent.as_deref() else {
+        return Ok(None);
+    };
+    if !saved.bytes().all(|byte| (0x20..=0x7e).contains(&byte)) {
+        return Err(ProviderError::Other(INVALID_USER_AGENT.into()));
+    }
+    let agent = saved.trim();
+    Ok((!agent.is_empty()).then(|| agent.to_owned()))
 }
 
 /// Upstream clamps `webTimeoutSeconds` to 1-30.
@@ -324,23 +353,28 @@ async fn summary(
     Ok(None)
 }
 
-/// Upstream `nextReset` (#4767): the earliest future cycle end in the paid
-/// listing, else in the free listing. The paid subscription cycle is what
-/// refills the allowance, so a free grant that expires sooner must not shorten
-/// it; the free listing is only queried when the paid one has no future end.
-/// A failed listing never discards the balance.
-async fn next_reset(
+/// Upstream `listings` (#4767, #4799): the reset is the earliest future cycle
+/// end in the paid listing, else among the free listing's non-reward grants.
+/// The paid subscription cycle is what refills the allowance, so a free grant
+/// that expires sooner must not shorten it. The reward expiry lives only in
+/// the free listing, so that listing is queried when the paid one has no
+/// future end or when the account holds reward credits. A failed listing
+/// never discards the balance.
+async fn listing_ends(
     site: &Site<'_>,
     cookie: &str,
     agent: Option<&str>,
     now: DateTime<Utc>,
-) -> Option<DateTime<Utc>> {
+    wants_rewards: bool,
+) -> model::ListingEnds {
     let deadline = Instant::now() + RESET_BUDGET;
-    let listings: [(&str, &[&str]); 2] = [
-        (PAID_PATH, &PAID_PACKAGE_CODES),
-        (FREE_PATH, &FREE_PACKAGE_CODES),
+    let listings: [(&str, &[&str], bool); 2] = [
+        (PAID_PATH, &PAID_PACKAGE_CODES, false),
+        (FREE_PATH, &FREE_PACKAGE_CODES, true),
     ];
-    for (path, codes) in listings {
+    let mut paid_reset = None;
+    let mut free = model::ListingEnds::default();
+    for (path, codes, free_listing) in listings {
         let remaining = deadline.saturating_duration_since(Instant::now());
         let Some(timeout) = listing_timeout(site.timeout, remaining) else {
             break;
@@ -354,16 +388,28 @@ async fn next_reset(
         });
         match site.post(cookie, agent, path, &body, timeout).await {
             Ok(page) => {
-                if let Some(end) = model::earliest_reset(&page, now) {
-                    return Some(end);
+                let ends = model::listing_ends(&page, now, free_listing);
+                if free_listing {
+                    free = ends;
+                } else {
+                    paid_reset = ends.reset;
                 }
             }
             Err(_) => {
-                tracing::debug!(path, "WorkBuddy package listing failed; reset time omitted");
+                tracing::debug!(
+                    path,
+                    "WorkBuddy package listing failed; its dates are omitted"
+                );
             }
         }
+        if paid_reset.is_some() && !wants_rewards {
+            break;
+        }
     }
-    None
+    model::ListingEnds {
+        reset: paid_reset.or(free.reset),
+        reward_expiry: free.reward_expiry,
+    }
 }
 
 enum Failure {

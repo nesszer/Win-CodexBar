@@ -507,6 +507,67 @@ fn web_response_without_valid_cloud_credits_yields_no_row() {
     assert!(super::cloud_credits_row(&malformed, chrono::Utc::now()).is_none());
 }
 
+/// Upstream #4914: a weekly-only web answer shows only its weekly rows.
+#[test]
+fn weekly_only_web_response_hides_the_missing_session_row() {
+    let fetcher = ClaudeWebApiFetcher::new();
+    for json in [
+        r#"{"five_hour": null, "seven_day": {"utilization": 30}}"#,
+        r#"{"five_hour": null, "seven_day_oauth_apps": {"utilization": 30}}"#,
+        r#"{"five_hour": null, "seven_day_opus": {"utilization": 30}}"#,
+        r#"{"five_hour": null, "limits": [{"kind": "weekly_scoped", "group": "weekly",
+            "percent": 30, "scope": {"model": {"id": "fable", "display_name": "Fable"}}}]}"#,
+    ] {
+        let usage: super::UsageResponse = serde_json::from_str(json).unwrap();
+        let (snapshot, _) = fetcher.build_usage_and_cost(&usage, None);
+        assert!(snapshot.primary.is_informational, "{json}");
+        assert!(snapshot.primary.hidden_on_card, "{json}");
+    }
+
+    let routines_only: super::UsageResponse =
+        serde_json::from_str(r#"{"seven_day_routines": {"utilization": 30}}"#).unwrap();
+    let (snapshot, _) = fetcher.build_usage_and_cost(&routines_only, None);
+    assert!(snapshot.primary.is_informational);
+    assert!(!snapshot.primary.hidden_on_card);
+}
+
+/// A weekly lane without `utilization` converts to 0% but reports nothing, so
+/// it does not stand in for the missing session; an explicit 0 does.
+#[test]
+fn unreported_weekly_utilization_keeps_the_session_row() {
+    let fetcher = ClaudeWebApiFetcher::new();
+    for (json, hidden) in [
+        (r#"{"five_hour": null, "seven_day": {}}"#, false),
+        (
+            r#"{"five_hour": null, "seven_day": {"utilization": 0}}"#,
+            true,
+        ),
+        (r#"{"five_hour": null, "seven_day_opus": {}}"#, false),
+        (
+            r#"{"five_hour": null, "seven_day_opus": {"utilization": 0}}"#,
+            true,
+        ),
+        (r#"{"five_hour": null, "seven_day_oauth_apps": {}}"#, false),
+        (
+            r#"{"five_hour": null, "seven_day_oauth_apps": {"utilization": 0}}"#,
+            true,
+        ),
+        (
+            r#"{"five_hour": null, "seven_day": {}, "seven_day_opus": {"utilization": 0}}"#,
+            true,
+        ),
+    ] {
+        let usage: super::UsageResponse = serde_json::from_str(json).unwrap();
+        let (snapshot, _) = fetcher.build_usage_and_cost(&usage, None);
+        assert!(snapshot.primary.is_informational, "{json}");
+        assert_eq!(snapshot.primary.hidden_on_card, hidden, "{json}");
+        // Other consumers still see the converted lanes as before.
+        if let Some(secondary) = snapshot.secondary.as_ref() {
+            assert!(secondary.usage_known(), "{json}");
+        }
+    }
+}
+
 #[test]
 fn spend_only_web_response_projects_capped_spend_into_one_meter() {
     let usage: super::UsageResponse = serde_json::from_str(
@@ -533,6 +594,39 @@ fn spend_only_web_response_projects_capped_spend_into_one_meter() {
     assert!(cost.folded_into_primary);
     assert_eq!(cost.limit, Some(50.0));
     assert!((cost.used - 12.34).abs() < f64::EPSILON);
+}
+
+/// Upstream #4989: a Daily Routines lane does not keep a capped spend-only
+/// account off the monthly meter.
+#[test]
+fn spend_only_web_response_with_routines_projects_the_cap() {
+    let usage: super::UsageResponse = serde_json::from_str(
+        r#"{
+            "seven_day_routines": { "utilization": 30 },
+            "extra_usage": {
+                "is_enabled": true,
+                "monthly_credit_limit": 5000,
+                "used_credits": 2400,
+                "currency": "USD"
+            }
+        }"#,
+    )
+    .unwrap();
+
+    let fetcher = ClaudeWebApiFetcher::new();
+    let (snapshot, cost) = fetcher.build_usage_and_cost(&usage, usage.extra_usage.clone());
+    let cost = cost.expect("capped spend cost");
+
+    assert!(!snapshot.primary.is_informational);
+    assert!((snapshot.primary.used_percent - 48.0).abs() < 0.01);
+    assert_eq!(snapshot.primary_label.as_deref(), Some("Monthly"));
+    let ids: Vec<_> = snapshot
+        .extra_rate_windows
+        .iter()
+        .map(|window| window.id.as_str())
+        .collect();
+    assert_eq!(ids, ["claude-routines"]);
+    assert!(cost.folded_into_primary);
 }
 
 #[test]
@@ -604,6 +698,7 @@ fn null_quota_web_answer_reports_limits_unavailable() {
 
     assert!(cost.is_none());
     assert!(snapshot.primary.is_informational);
+    assert!(snapshot.primary.is_placeholder);
     assert_eq!(
         snapshot.primary.reset_description.as_deref(),
         Some("Limits not available")

@@ -326,6 +326,49 @@ fn parse_err(output: &str) -> ProviderError {
         .expect_err("should reject")
 }
 
+/// Upstream #4914: a weekly-only plan's `/usage` panel has no "Current session"
+/// row. The weekly percent stays in the weekly lane instead of being copied into
+/// a session meter, and the card hides the missing-session placeholder.
+#[test]
+fn cli_usage_panel_without_session_row_is_weekly_only() {
+    let output = r#"
+Status   Config   Usage
+
+  Current week (all models)
+  █                                                  2% used
+  Resets Nov 9, 4pm (Europe/Berlin)
+"#;
+
+    let usage = parse_ok(output).usage;
+
+    assert!(
+        usage.primary.is_informational,
+        "no session row, no session window"
+    );
+    assert!(usage.primary.hidden_on_card);
+    assert_eq!(usage.secondary.expect("weekly lane").used_percent, 2.0);
+}
+
+/// The order-based fallback still recovers a garbled TUI session label.
+#[test]
+fn garbled_session_label_keeps_order_based_session_fallback() {
+    let output = r#"
+  Curretsession
+  ██████                                             12% used
+  Resets 8pm
+
+  Current week (all models)
+  ████████████████████                               40% used
+"#;
+
+    let usage = parse_ok(output).usage;
+
+    assert!(!usage.primary.is_informational);
+    assert!(!usage.primary.hidden_on_card);
+    assert_eq!(usage.primary.used_percent, 12.0);
+    assert_eq!(usage.secondary.expect("weekly lane").used_percent, 40.0);
+}
+
 #[test]
 fn parses_current_cli_usage_screen() {
     let output = r#"
@@ -929,6 +972,54 @@ fn cli_parse_usage_error_can_fallback_to_oauth() {
     let err = ProviderError::Parse("Claude CLI did not return usage data".to_string());
 
     assert!(should_fallback_from_claude_cli_error(&err));
+}
+
+/// Upstream #4332 (issue #4083): when the OAuth fallback also fails, the
+/// CLI source keeps its own error instead of surfacing the OAuth one, so the
+/// card keeps last-good data and raises no sign-in state.
+#[test]
+fn failed_oauth_fallback_keeps_the_cli_error() {
+    use crate::core::ProviderStateKind;
+    let provider = ClaudeProvider::new();
+    let cli_errors = || {
+        [
+            ProviderError::Parse("Claude CLI did not return usage data".to_string()),
+            ProviderError::Parse("Empty output from Claude CLI".to_string()),
+            ProviderError::Other(
+                "Claude CLI /usage opened, but this Claude version returned local activity stats instead of plan limit percentages.".to_string(),
+            ),
+            ProviderError::Other(
+                "Claude CLI treated /usage as a normal prompt instead of opening the interactive usage screen.".to_string(),
+            ),
+        ]
+    };
+    for (cli_error, expected) in cli_errors().into_iter().zip(cli_errors()) {
+        assert!(
+            should_fallback_from_claude_cli_error(&cli_error),
+            "{cli_error}"
+        );
+        let oauth_error = ProviderError::OAuth(
+            "Claude OAuth credentials not found. Run `claude` to authenticate.".to_string(),
+        );
+
+        let error = oauth_fallback_result(cli_error, Err(oauth_error)).unwrap_err();
+        assert_eq!(error.to_string(), expected.to_string());
+        assert_ne!(
+            provider.error_state_kind(&error),
+            ProviderStateKind::NeedsAuthentication,
+            "{error}"
+        );
+        assert_eq!(
+            provider.last_good_failure_policy_for_error(&error),
+            LastGoodFailurePolicy::Preserve,
+            "{error}"
+        );
+    }
+
+    let cli_error = ProviderError::Parse("Claude CLI did not return usage data".to_string());
+    let fallback = ProviderFetchResult::new(UsageSnapshot::new(RateWindow::new(12.0)), "oauth");
+    let result = oauth_fallback_result(cli_error, Ok(fallback)).unwrap();
+    assert_eq!(result.source_label, "oauth");
 }
 
 #[test]

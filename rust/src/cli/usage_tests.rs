@@ -432,6 +432,252 @@ fn usage_respects_cookie_off_and_explicit_or_selected_credentials() {
 }
 
 #[test]
+fn usage_sends_the_saved_user_agent_only_with_the_saved_manual_cookie() {
+    let mut settings = Settings::default();
+    settings.set_manual_user_agent(ProviderId::WorkBuddy, " Mozilla/5.0 Edge fixture ");
+    let mut cookies = crate::settings::ManualCookies::default();
+    cookies.set("workbuddy", "synthetic-workbuddy-cookie");
+
+    settings.set_cookie_source(ProviderId::WorkBuddy, "manual");
+    let mut manual = FetchContext::default();
+    super::fetch_helpers::populate_saved_cookie(
+        ProviderId::WorkBuddy,
+        &settings,
+        || cookies.clone(),
+        &mut manual,
+    );
+    assert_eq!(
+        manual.manual_user_agent.as_deref(),
+        Some(" Mozilla/5.0 Edge fixture ")
+    );
+
+    let mut no_saved_cookie = FetchContext::default();
+    super::fetch_helpers::populate_saved_cookie(
+        ProviderId::WorkBuddy,
+        &settings,
+        crate::settings::ManualCookies::default,
+        &mut no_saved_cookie,
+    );
+    assert_eq!(no_saved_cookie.manual_user_agent, None);
+
+    let mut isolated = FetchContext {
+        token_account_isolated: true,
+        ..FetchContext::default()
+    };
+    super::fetch_helpers::populate_saved_cookie(
+        ProviderId::WorkBuddy,
+        &settings,
+        || panic!("selected account"),
+        &mut isolated,
+    );
+    assert_eq!(isolated.manual_user_agent, None);
+
+    settings.set_cookie_source(ProviderId::WorkBuddy, "auto");
+    let mut automatic = FetchContext::default();
+    super::fetch_helpers::populate_saved_cookie(
+        ProviderId::WorkBuddy,
+        &settings,
+        || cookies.clone(),
+        &mut automatic,
+    );
+    assert_eq!(automatic.manual_user_agent, None);
+}
+
+#[test]
+fn usage_fails_closed_without_a_saved_manual_cookie() {
+    let context = |provider: ProviderId,
+                   cookie_source: &str,
+                   source_mode: SourceMode,
+                   token_account_kind: Option<TokenAccountKind>| {
+        let mut settings = Settings::default();
+        settings.set_cookie_source(provider, cookie_source);
+        let mut ctx = FetchContext {
+            source_mode,
+            token_account_kind,
+            ..FetchContext::default()
+        };
+        super::fetch_helpers::populate_saved_cookie(
+            provider,
+            &settings,
+            crate::settings::ManualCookies::default,
+            &mut ctx,
+        );
+        ctx
+    };
+
+    let manual = context(ProviderId::WorkBuddy, "manual", SourceMode::Auto, None);
+    assert!(manual.manual_cookie_missing);
+    assert_eq!(manual.manual_cookie_header, None);
+    assert!(!context(ProviderId::WorkBuddy, "auto", SourceMode::Auto, None).manual_cookie_missing);
+
+    // As in the app, an opt-in web provider fails closed only when Web is selected.
+    assert!(!context(ProviderId::Zed, "manual", SourceMode::Auto, None).manual_cookie_missing);
+    assert!(context(ProviderId::Zed, "manual", SourceMode::Web, None).manual_cookie_missing);
+
+    // A selected account whose credential never reached the context does not
+    // exempt the fetch from the gate.
+    let account = context(
+        ProviderId::Manus,
+        "manual",
+        SourceMode::Auto,
+        Some(TokenAccountKind::Cookie),
+    );
+    assert!(account.manual_cookie_missing);
+}
+
+fn usage_command(
+    provider: ProviderId,
+    source: SourceMode,
+    account: Option<&str>,
+    all: bool,
+) -> UsageCommand {
+    let args = UsageArgs {
+        provider: Some(provider.cli_name().to_string()),
+        source: format!("{source:?}").to_lowercase(),
+        account: account.map(str::to_string),
+        all_accounts: all,
+        ..UsageArgs::default()
+    };
+    UsageCommand::from_args_with(args, Vec::new).unwrap()
+}
+
+/// Every context `fetch_provider_result` builds under cookie source Manual
+/// without a saved cookie: none of a fail-closed provider can reach a browser
+/// cookie read, that is, none is Auto or Web with no cookie header and the
+/// gate unset.
+#[test]
+fn usage_context_never_reaches_a_browser_read_without_a_saved_manual_cookie() {
+    let mut manus = ProviderAccountData::new();
+    manus.add_account(TokenAccount::new("Work", "session_id=synthetic-manus"));
+    manus.set_active(0);
+    let mut openrouter = ProviderAccountData::new();
+    openrouter.add_account(TokenAccount::new("Work", "sk-or-v1-work"));
+    openrouter.set_active(0);
+    let providers = [
+        (ProviderId::WorkBuddy, None),
+        (ProviderId::Manus, Some(&manus)),
+        (ProviderId::OpenRouter, Some(&openrouter)),
+    ];
+    let mut rows = Vec::new();
+    for (provider, accounts) in providers {
+        for (account, all) in [(None, false), (Some("1"), false), (None, true)] {
+            for cookie_source in ["manual"] {
+                for source in [SourceMode::Auto, SourceMode::Web] {
+                    let mut settings = Settings::default();
+                    settings.set_cookie_source(provider, cookie_source);
+                    let ctx = super::fetch_helpers::usage_fetch_context(
+                        provider,
+                        &usage_command(provider, source, account, all),
+                        &settings,
+                        accounts,
+                        || None,
+                        crate::settings::ManualCookies::default,
+                    )
+                    .unwrap();
+                    // A provider without a cookie domain has no browser lane.
+                    let browser_read = crate::core::provider_cookie_domain(provider, &settings)
+                        .is_some()
+                        && matches!(ctx.source_mode, SourceMode::Auto | SourceMode::Web)
+                        && ctx.manual_cookie_header.is_none()
+                        && !ctx.manual_cookie_missing;
+                    rows.push(format!(
+                        "{provider:?} account={account:?} all={all} {cookie_source} {source:?} -> {:?} header={} gate={} {}",
+                        ctx.source_mode,
+                        ctx.manual_cookie_header.is_some(),
+                        ctx.manual_cookie_missing,
+                        if browser_read { "BROWSER-READ" } else { "ok" }
+                    ));
+                }
+            }
+        }
+    }
+    let failing: Vec<_> = rows
+        .iter()
+        .filter(|row| row.ends_with("BROWSER-READ"))
+        .collect();
+    assert!(failing.is_empty(), "{failing:#?}\nall rows: {rows:#?}");
+
+    // Not fail-closed: Manual without a cookie keeps the browser fallback, as in the app.
+    let mut settings = Settings::default();
+    settings.set_cookie_source(ProviderId::Cursor, "manual");
+    let cursor = super::fetch_helpers::usage_fetch_context(
+        ProviderId::Cursor,
+        &usage_command(ProviderId::Cursor, SourceMode::Auto, None, false),
+        &settings,
+        None,
+        || None,
+        crate::settings::ManualCookies::default,
+    )
+    .unwrap();
+    assert_eq!(cursor.source_mode, SourceMode::Auto);
+    assert!(cursor.manual_cookie_header.is_none() && !cursor.manual_cookie_missing);
+}
+
+#[test]
+fn usage_sends_the_saved_openai_organization() {
+    let mut settings = Settings::default();
+    settings.set_organization_id(ProviderId::OpenAIApi, " org-fixture ");
+    let mut saved = FetchContext::default();
+    super::fetch_helpers::populate_saved_organization(
+        ProviderId::OpenAIApi,
+        &settings,
+        false,
+        &mut saved,
+    );
+    assert_eq!(saved.organization_id.as_deref(), Some("org-fixture"));
+
+    let mut unset = FetchContext::default();
+    super::fetch_helpers::populate_saved_organization(
+        ProviderId::OpenAIApi,
+        &Settings::default(),
+        false,
+        &mut unset,
+    );
+    assert_eq!(unset.organization_id, None);
+}
+
+#[test]
+fn usage_drops_the_saved_organization_for_a_selected_token_account() {
+    let mut settings = Settings::default();
+    settings.set_organization_id(ProviderId::OpenRouter, "org-fixture");
+    let mut data = ProviderAccountData::new();
+    data.add_account(TokenAccount::new("Personal", "sk-or-v1-personal"));
+    data.add_account(TokenAccount::new("Work", "sk-or-v1-work"));
+    data.set_active(0);
+    let context = |account_ref: Option<&str>, accounts: Option<&ProviderAccountData>| {
+        let (api_key, token_account_kind) = super::fetch_helpers::cli_api_key(
+            ProviderId::OpenRouter,
+            accounts,
+            account_ref,
+            || Some("sk-or-v1-stored".to_string()),
+        )
+        .unwrap();
+        let mut ctx = FetchContext {
+            api_key,
+            ..FetchContext::default()
+        };
+        super::fetch_helpers::populate_saved_organization(
+            ProviderId::OpenRouter,
+            &settings,
+            token_account_kind.is_some(),
+            &mut ctx,
+        );
+        ctx
+    };
+
+    let active = context(None, Some(&data));
+    assert_eq!(active.api_key.as_deref(), Some("sk-or-v1-personal"));
+    assert_eq!(active.organization_id, None);
+    let labeled = context(Some("work"), Some(&data));
+    assert_eq!(labeled.api_key.as_deref(), Some("sk-or-v1-work"));
+    assert_eq!(labeled.organization_id, None);
+
+    let stored = context(None, None);
+    assert_eq!(stored.api_key.as_deref(), Some("sk-or-v1-stored"));
+    assert_eq!(stored.organization_id.as_deref(), Some("org-fixture"));
+}
+
+#[test]
 fn openrouter_account_ref_resolves_labeled_key() {
     let mut data = ProviderAccountData::new();
     data.add_account(TokenAccount::new("Personal", "sk-or-v1-personal"));
@@ -1039,6 +1285,48 @@ fn json_pace_follows_weekly_work_days() {
     assert!(expected(Some(5)) > linear);
 }
 
+#[test]
+fn cli_json_pace_shows_notion_month_end_billing_period() {
+    use chrono::{Duration, TimeZone};
+    // Measured Notion personal period 2027-01-31 to 2027-02-28: 40_320 minutes
+    // (28 days), partially used. At a fixed Feb 14 clock, 14 of 28 days have
+    // elapsed, so 50% is expected.
+    let reset = Utc.with_ymd_and_hms(2027, 2, 28, 0, 0, 0).unwrap();
+    let now = Utc.with_ymd_and_hms(2027, 2, 14, 0, 0, 0).unwrap();
+    let window = RateWindow::with_details(35.0, Some(40_320), Some(reset), None);
+
+    let pace = render::lane_pace_at(ProviderId::Notion, &window, now, None, || {
+        panic!("Notion's 28-day billing period must use the reset-window rule")
+    })
+    .expect("notion month-end pace");
+    assert!((pace.expected_used_percent - 50.0).abs() < 1e-9);
+    assert!((pace.delta_percent - (35.0 - 50.0)).abs() < 1e-9);
+
+    // Negative twin: the old calendar-month rule resolves this window to
+    // Jan 28..Feb 28 (44_640 minutes), so it does not accept a 40_320 window.
+    let calendar_month = crate::core::ProviderPaceCapability::reset_window(
+        crate::core::PaceWindowRule::CalendarMonth,
+    );
+    assert!(!calendar_month.supports_reset_window_pace(&window, now));
+
+    // Full CLI JSON path on the real clock: the reset is 10 days ahead in a
+    // 28-day window, so 18 of 28 days have elapsed.
+    let reset = Utc::now() + Duration::days(10);
+    let usage = UsageSnapshot::new(RateWindow::with_details(
+        35.0,
+        Some(40_320),
+        Some(reset),
+        None,
+    ));
+    let json = render_json_result(ProviderId::Notion, fetch_result(usage), None, None);
+    let primary = &json["pace"]["primary"];
+    assert!(!primary.is_null(), "{json}");
+    let expected = primary["expectedUsedPercent"]
+        .as_f64()
+        .expect("notion primary expectedUsedPercent");
+    assert!((expected - 100.0 * 18.0 / 28.0).abs() < 0.01, "{expected}");
+}
+
 mod app_cache_fallback {
     use super::super::fetch_helpers::{
         AppCacheFallback, app_cache_fallback, render_app_cache_json, render_app_cache_text,
@@ -1190,5 +1478,62 @@ mod app_cache_fallback {
                 .await
                 .is_none()
         );
+    }
+}
+
+#[test]
+fn usage_workbuddy_cookies_off_reads_no_browser() {
+    let mut settings = Settings::default();
+    settings.set_cookie_source(ProviderId::WorkBuddy, "off");
+    settings.set_manual_user_agent(ProviderId::WorkBuddy, "Mozilla/5.0 Edge fixture");
+    for saved in [Some("synthetic-workbuddy-cookie"), None] {
+        for requested in [SourceMode::Auto, SourceMode::Web] {
+            for (account, all) in [(None, false), (Some("1"), false), (None, true)] {
+                let ctx = super::fetch_helpers::usage_fetch_context(
+                    ProviderId::WorkBuddy,
+                    &usage_command(ProviderId::WorkBuddy, requested, account, all),
+                    &settings,
+                    None,
+                    || None,
+                    || {
+                        let mut cookies = crate::settings::ManualCookies::default();
+                        if let Some(cookie) = saved {
+                            cookies.set("workbuddy", cookie);
+                        }
+                        cookies
+                    },
+                )
+                .unwrap();
+                let row = format!("{saved:?} {requested:?} {account:?} {all}");
+                assert_eq!(ctx.source_mode, requested, "{row}");
+                assert_eq!(ctx.manual_cookie_header, None, "{row}");
+                assert_eq!(ctx.manual_user_agent, None, "{row}");
+                assert!(ctx.manual_cookie_missing, "{row}");
+            }
+        }
+    }
+}
+
+#[test]
+fn usage_cookies_off_keeps_kimi_and_codex_key_lanes() {
+    for provider in [ProviderId::Kimi, ProviderId::Codex] {
+        let mut settings = Settings::default();
+        settings.set_cookie_source(provider, "off");
+        let ctx = super::fetch_helpers::usage_fetch_context(
+            provider,
+            &usage_command(provider, SourceMode::Auto, None, false),
+            &settings,
+            None,
+            || Some("synthetic-key".to_string()),
+            crate::settings::ManualCookies::default,
+        )
+        .unwrap();
+        assert_eq!(ctx.source_mode, SourceMode::Auto, "{provider:?}");
+        assert_eq!(
+            ctx.api_key.as_deref(),
+            Some("synthetic-key"),
+            "{provider:?}"
+        );
+        assert!(!ctx.manual_cookie_missing, "{provider:?}");
     }
 }

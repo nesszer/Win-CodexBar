@@ -3,7 +3,7 @@
 //! serve --all-accounts` passes each configured account in turn.
 
 use crate::core::{
-    FetchContext, ManualEmptyCookiePolicy, ProviderId, SourceMode, TokenAccount,
+    FetchContext, ManualEmptyCookiePolicy, Provider, ProviderId, SourceMode, TokenAccount,
     TokenAccountOverride, instantiate_provider,
 };
 use crate::settings::{ApiKeys, ManualCookies, Settings};
@@ -177,11 +177,12 @@ pub fn build_fetch_context(
             "off" => (SourceMode::Cli, None, false),
             "manual" => {
                 let cookie_header = active_token_cookie.clone().or(stored_cookie);
-                let fails_closed_without_cookie = cookie_header
-                    .as_deref()
-                    .is_none_or(|header| header.trim().is_empty())
-                    && provider.manual_empty_cookie_policy()
-                        == ManualEmptyCookiePolicy::FailClosedWeb;
+                let fails_closed_without_cookie = manual_cookie_fails_closed(
+                    provider.as_ref(),
+                    cookie_source,
+                    cookie_header.as_deref(),
+                    usage_source,
+                );
                 let source_mode = if (has_kimi_code_api_key || has_opencodego_api_key)
                     && usage_source == SourceMode::Auto
                 {
@@ -274,6 +275,10 @@ pub fn build_fetch_context(
     }
 
     let workspace_id = settings.workspace_id(id).trim().to_string();
+    let organization_id = settings.organization_id(id).trim().to_string();
+    let manual_user_agent = Some(settings.manual_user_agent(id))
+        .filter(|agent| cookie_source == "manual" && !agent.is_empty())
+        .map(str::to_owned);
     let api_region = settings.api_region(id).trim().to_string();
     // Every gateway-style provider (Wayfinder, Bifrost, Aixy) stores its base
     // URL here; providers without one report an empty string.
@@ -319,6 +324,8 @@ pub fn build_fetch_context(
         token_account_kind,
         token_account_isolated,
         workspace_id: (!workspace_id.is_empty()).then_some(workspace_id),
+        organization_id: (!organization_id.is_empty()).then_some(organization_id),
+        manual_user_agent,
         seat_credit_entitlement: settings.seat_credit_entitlement(id),
         api_region: (!api_region.is_empty()).then_some(api_region),
         gateway_url,
@@ -330,6 +337,22 @@ pub fn build_fetch_context(
         live_usage_enabled: settings.live_usage_enabled(id),
         ..FetchContext::default()
     }
+}
+
+/// Whether a Manual cookie source without a usable cookie fails closed
+/// instead of reading browser cookies: the provider's policy says so, and its
+/// web lane is not an opt-in that `source_mode` leaves unselected. Every
+/// fetch-context builder (app, `diagnose`, `usage`, `hooks`) uses this rule.
+pub fn manual_cookie_fails_closed(
+    provider: &dyn Provider,
+    cookie_source: &str,
+    cookie_header: Option<&str>,
+    source_mode: SourceMode,
+) -> bool {
+    cookie_source == "manual"
+        && cookie_header.is_none_or(|header| header.trim().is_empty())
+        && provider.manual_empty_cookie_policy() == ManualEmptyCookiePolicy::FailClosedWeb
+        && !(provider.web_is_opt_in() && source_mode != SourceMode::Web)
 }
 
 /// Whether a selected token account's saved session is inactive for `id` under

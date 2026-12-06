@@ -971,7 +971,7 @@ async fn refresh_server(live_status: usize, live_body: &str) -> RefreshServer {
 
 async fn refresh(server: &RefreshServer, project: Option<&str>, live: bool) -> ProviderFetchResult {
     provider(&server.server)
-        .fetch_refresh(&admin(), project, at(REFRESH_NOW), live)
+        .fetch_refresh(&admin(), project, None, at(REFRESH_NOW), live)
         .await
         .expect("the daily admin usage should succeed")
 }
@@ -1007,6 +1007,7 @@ async fn refresh_requests_one_scoped_minute_page_and_maps_lagging_throughput() {
         .fetch_refresh(
             &admin(),
             Some("proj_fixture & scope"),
+            None,
             at(REFRESH_NOW),
             true,
         )
@@ -1103,7 +1104,7 @@ async fn refresh_balance_fallback_never_requests_live_minutes() {
     .expect(0);
 
     let result = provider(&server)
-        .fetch_refresh(&admin(), None, at(REFRESH_NOW), true)
+        .fetch_refresh(&admin(), None, None, at(REFRESH_NOW), true)
         .await
         .unwrap();
 

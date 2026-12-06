@@ -2,12 +2,12 @@ use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Datelike, Utc};
 use reqwest::redirect::Policy;
 
 use super::model::{
-    chrome_major, credits, cycle_end, earliest_reset, parse_summary, response_data, result,
-    user_agents,
+    ListingEnds, chrome_major, credits, cycle_end, listing_ends, month_day, parse_summary,
+    response_data, result, user_agents,
 };
 use super::*;
 
@@ -100,7 +100,7 @@ fn data(body: &str) -> Map<String, Value> {
 
 fn summary_result(body: &str) -> Result<ProviderFetchResult, ProviderError> {
     let summary = parse_summary(&response_data(body.as_bytes())?)?;
-    Ok(result(&summary, None))
+    Ok(result(&summary, ListingEnds::default(), &Utc))
 }
 
 fn rows(result: &ProviderFetchResult) -> Vec<(&str, &str, &str)> {
@@ -287,20 +287,24 @@ fn cycle_ends_are_china_standard_time_plus_one_second() {
 
 #[test]
 fn the_earliest_future_credits_cycle_end_is_the_reset() {
+    let reset = |body: &str, free_listing: bool| {
+        listing_ends(&data(body), fixture_now(), free_listing).reset
+    };
     // Skips a past end, the requests unit and a date-only end.
-    assert_eq!(
-        earliest_reset(&data(PAID_PACKAGES), fixture_now()),
-        at(1_792_512_000)
-    );
-    assert_eq!(
-        earliest_reset(&data(FREE_PACKAGES), fixture_now()),
-        at(OCTOBER_RESET)
-    );
-    assert_eq!(earliest_reset(&data(EMPTY_PACKAGES), fixture_now()), None);
-    assert_eq!(
-        earliest_reset(&data(r#"{"code":0,"data":{"Accounts":{}}}"#), fixture_now()),
-        None
-    );
+    assert_eq!(reset(PAID_PACKAGES, false), at(1_792_512_000));
+    assert_eq!(reset(FREE_PACKAGES, true), at(OCTOBER_RESET));
+    assert_eq!(reset(EMPTY_PACKAGES, true), None);
+    assert_eq!(reset(r#"{"code":0,"data":{"Accounts":{}}}"#, false), None);
+}
+
+/// Upstream `ctx.format.monthDay` reads the host's local date, so a cycle
+/// end late on Nov 11 in China is Nov 12 east of it.
+#[test]
+fn reward_expiry_dates_are_the_local_month_and_day() {
+    let end = at(1_794_409_762).expect("fixture time");
+    assert_eq!(month_day(end, &Utc), "Nov 11");
+    let tokyo = chrono::FixedOffset::east_opt(9 * 60 * 60).expect("offset");
+    assert_eq!(month_day(end, &tokyo), "Nov 12");
 }
 
 // ---------------------------------------------------------------- user agent
@@ -703,18 +707,26 @@ async fn a_future_paid_reset_is_used_without_querying_free_grants() {
     assert_eq!(paths(&log), vec![SUMMARY_FIXTURE_PATH, PAID_FIXTURE_PATH]);
 }
 
-/// Upstream #4767 `the paid cycle outranks an earlier free grant`.
+/// Upstream #4767 `the paid cycle outranks an earlier free grant`, as
+/// #4799 changed it: reward credits keep the free listing in play, so both
+/// listings answer this refresh.
 #[tokio::test]
 async fn the_paid_cycle_outranks_an_earlier_free_grant() {
+    const SUMMARY: &str = r#"{"code":0,"msg":"OK","data":{"SubscriptionPackageName":"标准版","Packages":[
+      {"CycleTotalCapacity":"2000","CycleRemainCapacity":"1500","CapacityUnit":"credits"}
+    ],"CreditGroups":[
+      {"Kind":"benefit","Name":"平台奖励积分","CycleTotalCapacity":"2139","CycleRemainCapacity":"621","CapacityUnit":"credits","TotalCount":1}
+    ]}}"#;
     const PAID: &str = r#"{"code":0,"msg":"OK","data":{"Accounts":[
       {"CapacityUnit":"credits","CycleEndTime":"2026-11-24 12:44:13"}
     ]}}"#;
     // The trial grant closes with the calendar month and the reward grants end piecewise.
     const FREE: &str = r#"{"code":0,"msg":"OK","data":{"Accounts":[
       {"CapacityUnit":"credits","CycleEndTime":"2026-10-31 23:59:59"},
-      {"CapacityUnit":"credits","CycleEndTime":"2026-11-11 23:09:21"}
+      {"CapacityUnit":"credits","CycleEndTime":"2026-11-11 23:09:21","CycleCapacityRemain":"21"}
     ]}}"#;
     let (base_url, _) = serve(|seen| match seen.path.as_str() {
+        SUMMARY_FIXTURE_PATH => (200, SUMMARY.to_owned()),
         PAID_FIXTURE_PATH => (200, PAID.to_owned()),
         FREE_FIXTURE_PATH => (200, FREE.to_owned()),
         path => default_route(path),
@@ -725,6 +737,269 @@ async fn the_paid_cycle_outranks_an_earlier_free_grant() {
         .expect("fetch");
     // 2026-11-24 12:44:13 +08:00, plus one second.
     assert_eq!(result.usage.primary.resets_at, at(1_795_495_454));
+}
+
+/// The month and day a WorkBuddy cycle end shows in this machine's time zone
+/// (upstream `ctx.format.monthDay` reads the host's local date).
+fn local_month_day(seconds: i64) -> String {
+    let end = at(seconds).expect("fixture time");
+    format!(
+        "{} {}",
+        end.with_timezone(&chrono::Local).format("%b"),
+        end.with_timezone(&chrono::Local).day()
+    )
+}
+
+/// The reward window of a fetch result.
+fn rewards_window(result: &ProviderFetchResult) -> Option<&crate::core::NamedRateWindow> {
+    result
+        .usage
+        .extra_rate_windows
+        .iter()
+        .find(|extra| extra.id == "rewards")
+}
+
+/// Upstream #4799 `platform reward credits become their own window`.
+#[tokio::test]
+async fn platform_reward_credits_become_their_own_window() {
+    const SUMMARY: &str = r#"{"code":0,"msg":"OK","data":{"SubscriptionPackageName":"标准版","Packages":[
+      {"CycleTotalCapacity":"2000","CycleRemainCapacity":"1479.09","CapacityUnit":"credits"},
+      {"CycleTotalCapacity":"2000","CycleRemainCapacity":"2000","CapacityUnit":"credits"},
+      {"CycleTotalCapacity":"2139","CycleRemainCapacity":"621","CapacityUnit":"credits"}
+    ],"CreditGroups":[
+      {"Kind":"plan_base","Name":"套餐基础积分","CycleTotalCapacity":"2000","CycleRemainCapacity":"1479.09","CapacityUnit":"credits","TotalCount":1},
+      {"Kind":"plan_bonus","Name":"套餐赠送积分","CycleTotalCapacity":"2000","CycleRemainCapacity":"2000","CapacityUnit":"credits","TotalCount":1},
+      {"Kind":"addon","Name":"购买积分","CycleTotalCapacity":"0","CycleRemainCapacity":"0","CapacityUnit":"credits","TotalCount":0},
+      {"Kind":"benefit","Name":"平台奖励积分","CycleTotalCapacity":"2139","CycleRemainCapacity":"621","CapacityUnit":"credits","TotalCount":24}
+    ]}}"#;
+    let (base_url, _) = serve(|seen| match seen.path.as_str() {
+        SUMMARY_FIXTURE_PATH => (200, SUMMARY.to_owned()),
+        path => default_route(path),
+    });
+    let result = provider(&base_url, chrome_154, no_browser_sessions)
+        .fetch_usage(&manual(FIXTURE_COOKIE))
+        .await
+        .expect("fetch");
+    assert_eq!(result.usage.extra_rate_windows.len(), 1);
+    let rewards = rewards_window(&result).expect("reward window");
+    assert_eq!(rewards.title, "Rewards");
+    assert!((rewards.window.used_percent - (2139.0 - 621.0) / 2139.0 * 100.0).abs() < 0.001);
+    assert_eq!(
+        rewards.window.reset_description.as_deref(),
+        Some("621 / 2,139 credits left")
+    );
+    // Reward credits lapse grant by grant instead of resetting: no countdown,
+    // and the balance is the window's detail line.
+    assert_eq!(rewards.window.resets_at, None);
+    assert!(rewards.window.description_is_detail);
+    // The rewards ride inside the primary allowance, so a spent reward pool
+    // must not stand in for the Credits meter in Automatic metric selection.
+    assert!(rewards.fallback_lane);
+    let primary = &result.usage.primary;
+    assert_eq!(
+        primary.reset_description.as_deref(),
+        Some("4,100.09 / 6,139 credits left")
+    );
+    assert!((primary.used_percent - (6139.0 - 4100.09) / 6139.0 * 100.0).abs() < 0.001);
+}
+
+/// Upstream #4799 `reward grants bound the window while the paid cycle keeps the reset`.
+#[tokio::test]
+async fn reward_grants_bound_the_window_while_the_paid_cycle_keeps_the_reset() {
+    const SUMMARY: &str = r#"{"code":0,"msg":"OK","data":{"SubscriptionPackageName":"标准版","Packages":[
+      {"CycleTotalCapacity":"2000","CycleRemainCapacity":"1500","CapacityUnit":"credits"},
+      {"CycleTotalCapacity":"2139","CycleRemainCapacity":"621","CapacityUnit":"credits"}
+    ],"CreditGroups":[
+      {"Kind":"benefit","Name":"平台奖励积分","CycleTotalCapacity":"2139","CycleRemainCapacity":"621","CapacityUnit":"credits","TotalCount":2}
+    ]}}"#;
+    const PAID: &str = r#"{"code":0,"msg":"OK","data":{"Accounts":[
+      {"PackageCode":"TCACA_code_002_AkiJS3ZHF5","CapacityUnit":"credits","CycleEndTime":"2026-11-24 12:44:13"}
+    ]}}"#;
+    // The trial grant lapses before any reward grant, so it must not bound the reward window.
+    const FREE: &str = r#"{"code":0,"msg":"OK","data":{"Accounts":[
+      {"PackageCode":"TCACA_code_008_cfWoLwvjU4","CapacityUnit":"credits","CycleEndTime":"2026-10-31 23:59:59"},
+      {"PackageCode":"TCACA_code_007_nzdH5h4Nl0","CapacityUnit":"credits","CycleEndTime":"2026-11-18 17:11:10","CycleCapacityRemain":"600"},
+      {"PackageCode":"TCACA_code_007_nzdH5h4Nl0","CapacityUnit":"credits","CycleEndTime":"2026-11-11 23:09:21","CycleCapacityRemain":"21"}
+    ]}}"#;
+    let (base_url, log) = serve(|seen| match seen.path.as_str() {
+        SUMMARY_FIXTURE_PATH => (200, SUMMARY.to_owned()),
+        PAID_FIXTURE_PATH => (200, PAID.to_owned()),
+        FREE_FIXTURE_PATH => (200, FREE.to_owned()),
+        path => default_route(path),
+    });
+    let result = provider(&base_url, chrome_154, no_browser_sessions)
+        .fetch_usage(&manual(FIXTURE_COOKIE))
+        .await
+        .expect("fetch");
+    // 2026-11-24 12:44:13 +08:00, plus one second.
+    assert_eq!(result.usage.primary.resets_at, at(1_795_495_454));
+    // The paid cycle answered, but the per-grant expiries live only in the free listing.
+    assert_eq!(
+        paths(&log),
+        vec![SUMMARY_FIXTURE_PATH, PAID_FIXTURE_PATH, FREE_FIXTURE_PATH]
+    );
+    // 2026-11-11 23:09:21 +08:00, plus one second. The window carries the
+    // balance, so the row only carries what a window cannot: the expiry date.
+    let expiry = local_month_day(1_794_409_762);
+    assert_eq!(
+        rows(&result),
+        vec![("Credits", "Reward expiry", expiry.as_str())]
+    );
+}
+
+/// Upstream #4799 `only reward grants with known remaining credits bound the expiry`.
+#[tokio::test]
+async fn only_reward_grants_with_known_remaining_credits_bound_the_expiry() {
+    const SUMMARY: &str = r#"{"code":0,"msg":"OK","data":{"SubscriptionPackageName":"标准版","Packages":[
+      {"CycleTotalCapacity":"2000","CycleRemainCapacity":"1500","CapacityUnit":"credits"}
+    ],"CreditGroups":[
+      {"Kind":"benefit","Name":"平台奖励积分","CycleTotalCapacity":"2139","CycleRemainCapacity":"621","CapacityUnit":"credits","TotalCount":2}
+    ]}}"#;
+    const PAID: &str = r#"{"code":0,"msg":"OK","data":{"Accounts":[
+      {"PackageCode":"TCACA_code_002_AkiJS3ZHF5","CapacityUnit":"credits","CycleEndTime":"2026-11-24 12:44:13"}
+    ]}}"#;
+    // Spent grants stay in the listing until their cycle ends. The dashboard reports the lapse of the
+    // grant that still carries credits, so the earlier emptied one must not pull the window forward.
+    const FREE: &str = r#"{"code":0,"msg":"OK","data":{"Accounts":[
+      {"PackageCode":"TCACA_code_007_nzdH5h4Nl0","CapacityUnit":"credits","CycleEndTime":"2026-11-10 23:09:21"},
+      {"PackageCode":"TCACA_code_007_nzdH5h4Nl0","CapacityUnit":"credits","CycleEndTime":"2026-11-11 23:09:21","CycleCapacityRemain":"0"},
+      {"PackageCode":"TCACA_code_007_nzdH5h4Nl0","CapacityUnit":"credits","CycleEndTime":"2026-11-24 21:16:43","CycleCapacityRemain":"6"}
+    ]}}"#;
+    let (base_url, _) = serve(|seen| match seen.path.as_str() {
+        SUMMARY_FIXTURE_PATH => (200, SUMMARY.to_owned()),
+        PAID_FIXTURE_PATH => (200, PAID.to_owned()),
+        FREE_FIXTURE_PATH => (200, FREE.to_owned()),
+        path => default_route(path),
+    });
+    let result = provider(&base_url, chrome_154, no_browser_sessions)
+        .fetch_usage(&manual(FIXTURE_COOKIE))
+        .await
+        .expect("fetch");
+    // 2026-11-24 21:16:43 +08:00, plus one second.
+    let expiry = local_month_day(1_795_526_204);
+    let expiries: Vec<&str> = rows(&result)
+        .into_iter()
+        .filter(|(_, title, _)| *title == "Reward expiry")
+        .map(|(_, _, value)| value)
+        .collect();
+    assert_eq!(expiries, vec![expiry.as_str()]);
+}
+
+/// A failed free listing keeps the reward balance and the paid reset; only
+/// the expiry, which lives in that listing, is missing.
+#[tokio::test]
+async fn a_failed_free_listing_keeps_the_reward_window_and_the_paid_reset() {
+    const SUMMARY: &str = r#"{"code":0,"msg":"OK","data":{"Packages":[
+      {"CycleTotalCapacity":"2000","CycleRemainCapacity":"1500","CapacityUnit":"credits"}
+    ],"CreditGroups":[
+      {"Kind":"benefit","CycleTotalCapacity":"2139","CycleRemainCapacity":"621","CapacityUnit":"credits"}
+    ]}}"#;
+    const PAID: &str = r#"{"code":0,"msg":"OK","data":{"Accounts":[
+      {"PackageCode":"TCACA_code_002_AkiJS3ZHF5","CapacityUnit":"credits","CycleEndTime":"2026-11-24 12:44:13"}
+    ]}}"#;
+    let (base_url, log) = serve(|seen| match seen.path.as_str() {
+        SUMMARY_FIXTURE_PATH => (200, SUMMARY.to_owned()),
+        PAID_FIXTURE_PATH => (200, PAID.to_owned()),
+        FREE_FIXTURE_PATH => (500, "{}".to_owned()),
+        path => default_route(path),
+    });
+    let result = provider(&base_url, chrome_154, no_browser_sessions)
+        .fetch_usage(&manual(FIXTURE_COOKIE))
+        .await
+        .expect("balance survives");
+    assert_eq!(
+        paths(&log),
+        vec![SUMMARY_FIXTURE_PATH, PAID_FIXTURE_PATH, FREE_FIXTURE_PATH]
+    );
+    // 2026-11-24 12:44:13 +08:00, plus one second.
+    assert_eq!(result.usage.primary.resets_at, at(1_795_495_454));
+    let rewards = rewards_window(&result).expect("reward window");
+    assert_eq!(
+        rewards.window.reset_description.as_deref(),
+        Some("621 / 2,139 credits left")
+    );
+    assert!(result.display_details.is_empty());
+}
+
+/// Upstream #4799 `reward expiries never stand in for allowance resets`.
+#[tokio::test]
+async fn reward_expiries_never_stand_in_for_allowance_resets() {
+    const SUMMARY: &str = r#"{"code":0,"data":{"Packages":[
+      {"CycleTotalCapacity":"2139","CycleRemainCapacity":"621","CapacityUnit":"credits"}
+    ],"CreditGroups":[
+      {"Kind":"benefit","CycleTotalCapacity":"2139","CycleRemainCapacity":"621","CapacityUnit":"credits"}
+    ]}}"#;
+    const FREE: &str = r#"{"code":0,"data":{"Accounts":[
+      {"PackageCode":"TCACA_code_007_nzdH5h4Nl0","CapacityUnit":"credits","CycleEndTime":"2026-11-11 23:09:21","CycleCapacityRemain":"621"}
+    ]}}"#;
+    let (base_url, _) = serve(|seen| match seen.path.as_str() {
+        SUMMARY_FIXTURE_PATH => (200, SUMMARY.to_owned()),
+        PAID_FIXTURE_PATH => (200, EMPTY_PACKAGES.to_owned()),
+        FREE_FIXTURE_PATH => (200, FREE.to_owned()),
+        path => default_route(path),
+    });
+    let result = provider(&base_url, chrome_154, no_browser_sessions)
+        .fetch_usage(&manual(FIXTURE_COOKIE))
+        .await
+        .expect("fetch");
+    let primary = &result.usage.primary;
+    assert_eq!(
+        primary.reset_description.as_deref(),
+        Some("621 / 2,139 credits left")
+    );
+    assert_eq!(primary.resets_at, None);
+}
+
+/// Upstream #4799 `an empty reward group adds no window and no expiry row`.
+#[tokio::test]
+async fn an_empty_reward_group_adds_no_window_and_no_expiry_row() {
+    const SUMMARY: &str = r#"{"code":0,"msg":"OK","data":{"SubscriptionPackageName":"体验版","Packages":[
+      {"CycleTotalCapacity":"500","CycleRemainCapacity":"450","CapacityUnit":"credits"}
+    ],"CreditGroups":[
+      {"Kind":"benefit","Name":"平台奖励积分","CycleTotalCapacity":"0","CycleRemainCapacity":"0","CapacityUnit":"credits","TotalCount":0}
+    ]}}"#;
+    let (base_url, _) = serve(|seen| match seen.path.as_str() {
+        SUMMARY_FIXTURE_PATH => (200, SUMMARY.to_owned()),
+        path => default_route(path),
+    });
+    let result = provider(&base_url, chrome_154, no_browser_sessions)
+        .fetch_usage(&manual(FIXTURE_COOKIE))
+        .await
+        .expect("fetch");
+    assert!(result.usage.extra_rate_windows.is_empty());
+    assert!(result.display_details.is_empty());
+}
+
+/// Upstream #4799 docs: an unexpected credit group shape is ignored rather
+/// than failing the balance.
+#[tokio::test]
+async fn an_unreadable_reward_group_keeps_the_balance() {
+    const SUMMARY: &str = r#"{"code":0,"msg":"OK","data":{"Packages":[
+      {"CycleTotalCapacity":"500","CycleRemainCapacity":"450","CapacityUnit":"credits"}
+    ],"CreditGroups":[
+      "benefit",
+      {"Kind":"benefit","CycleTotalCapacity":"2139","CycleRemainCapacity":"lots","CapacityUnit":"credits"},
+      {"Kind":"benefit","CycleTotalCapacity":"2139","CycleRemainCapacity":"621","CapacityUnit":"requests"},
+      {"Kind":"benefit","CycleTotalCapacity":"100","CycleRemainCapacity":"40","CapacityUnit":"credits"}
+    ]}}"#;
+    let (base_url, _) = serve(|seen| match seen.path.as_str() {
+        SUMMARY_FIXTURE_PATH => (200, SUMMARY.to_owned()),
+        path => default_route(path),
+    });
+    let result = provider(&base_url, chrome_154, no_browser_sessions)
+        .fetch_usage(&manual(FIXTURE_COOKIE))
+        .await
+        .expect("balance survives");
+    assert_eq!(
+        result.usage.primary.reset_description.as_deref(),
+        Some("450 / 500 credits left")
+    );
+    // Only the readable credits group counts.
+    let rewards = rewards_window(&result).expect("reward window");
+    assert_eq!(
+        rewards.window.reset_description.as_deref(),
+        Some("40 / 100 credits left")
+    );
 }
 
 /// Upstream #4767 `an exhausted paid cycle falls back to the free grants`.
@@ -1165,4 +1440,204 @@ fn metadata_matches_upstream() {
         ProviderId::from_cli_name("workbuddy"),
         Some(ProviderId::WorkBuddy)
     );
+}
+
+// ------------------------------------------------- manual User-Agent
+
+const EDGE_AGENT: &str = "Mozilla/5.0 Edge fixture";
+const INVALID_AGENT: &str = "Paste the WorkBuddy User-Agent as a single request header value.";
+
+/// The fetch context the app builds from a saved WorkBuddy cookie source,
+/// manual User-Agent and pasted Cookie header.
+fn saved(cookie_source: &str, user_agent: &str, cookie: Option<&str>) -> FetchContext {
+    let key = serde_json::to_value(ProviderId::WorkBuddy).expect("provider key");
+    let mut configs = Map::new();
+    configs.insert(
+        key.as_str().expect("provider key string").to_owned(),
+        json!({ "cookie_source": cookie_source, "manual_user_agent": user_agent }),
+    );
+    let settings: crate::settings::Settings =
+        serde_json::from_value(json!({ "provider_configs": configs })).expect("settings");
+    let mut cookies = crate::settings::ManualCookies::default();
+    if let Some(cookie) = cookie {
+        cookies.set(ProviderId::WorkBuddy.cli_name(), cookie);
+    }
+    crate::core::build_fetch_context(
+        ProviderId::WorkBuddy,
+        &settings,
+        &cookies,
+        &Default::default(),
+        None,
+    )
+}
+
+fn fixture_session() -> BrowserSessions {
+    sessions(&[FIXTURE_COOKIE])
+}
+
+fn user_agents_seen(log: &Log) -> Vec<Option<String>> {
+    log.lock()
+        .expect("request log")
+        .iter()
+        .map(|seen| seen.header("user-agent").map(str::to_owned))
+        .collect()
+}
+
+/// Upstream #4940: a manual User-Agent replaces both Chrome attempts on every
+/// billing request; a blank one keeps the installed Chrome's.
+#[tokio::test]
+async fn manual_cookies_send_the_saved_user_agent_to_every_billing_request() {
+    for (configured, expected) in [
+        (EDGE_AGENT, EDGE_AGENT.to_owned()),
+        ("  Mozilla/5.0 Edge fixture  ", EDGE_AGENT.to_owned()),
+        ("   ", windows_agent(154)),
+    ] {
+        let (base_url, log) = serve(|seen| default_route(&seen.path));
+        let result = provider(&base_url, chrome_154, no_browser_sessions)
+            .fetch_usage(&saved("manual", configured, Some(FIXTURE_COOKIE)))
+            .await
+            .expect("fetch");
+        assert_eq!(result.usage.primary.resets_at, at(OCTOBER_RESET));
+        assert_eq!(
+            paths(&log),
+            vec![SUMMARY_FIXTURE_PATH, PAID_FIXTURE_PATH, FREE_FIXTURE_PATH],
+            "{configured:?}"
+        );
+        assert_eq!(
+            user_agents_seen(&log),
+            vec![Some(expected); 3],
+            "{configured:?}"
+        );
+    }
+}
+
+/// Upstream #4940: a manual User-Agent is the only attempt, so a rejection is
+/// an expired session without the Chrome retry.
+#[tokio::test]
+async fn a_rejected_manual_user_agent_is_not_retried_with_chrome() {
+    let (base_url, log) = serve(|_| (401, "{}".to_owned()));
+    let error = provider(&base_url, chrome_154, no_browser_sessions)
+        .fetch_usage(&saved("manual", EDGE_AGENT, Some(FIXTURE_COOKIE)))
+        .await
+        .expect_err("expired");
+    assert_eq!(error.to_string(), SESSION_EXPIRED);
+    assert_eq!(user_agents_seen(&log), vec![Some(EDGE_AGENT.to_owned())]);
+}
+
+/// Browser session reads by `counted_sessions`; only the invalid
+/// User-Agent test uses that source.
+static SESSION_READS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+fn counted_sessions() -> BrowserSessions {
+    SESSION_READS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    sessions(&[FIXTURE_COOKIE])
+}
+
+fn session_reads() -> usize {
+    SESSION_READS.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// Upstream #4940: only printable ASCII is a single header value; anything
+/// else fails before any cookie is read (`sessions.consumed == 0`) or a
+/// request is sent. A pasted header read first would fail as a missing
+/// session, and a browser read would count.
+#[tokio::test]
+async fn a_manual_user_agent_with_invalid_characters_fails_before_cookie_access() {
+    for configured in [
+        "fixture\nInjected: yes",
+        "fixture\r\nInjected: yes",
+        "fixture\u{7F}",
+        "fixture\tUA",
+        "fixture\u{e9}",
+    ] {
+        let with_agent = |ctx: FetchContext| FetchContext {
+            manual_user_agent: Some(configured.to_owned()),
+            ..ctx
+        };
+        let contexts = [
+            saved("manual", configured, Some(FIXTURE_COOKIE)),
+            saved("manual", configured, None),
+            with_agent(manual("   ")),
+            with_agent(automatic()),
+        ];
+        for ctx in contexts {
+            let (base_url, log) = serve(|seen| default_route(&seen.path));
+            let error = provider(&base_url, chrome_154, counted_sessions)
+                .fetch_usage(&ctx)
+                .await
+                .expect_err("invalid User-Agent");
+            assert_eq!(error.to_string(), INVALID_AGENT, "{configured:?}");
+            assert!(paths(&log).is_empty(), "{configured:?}");
+        }
+    }
+    assert_eq!(session_reads(), 0);
+
+    // The counter does see a browser read once the User-Agent is valid.
+    let (base_url, _log) = serve(|seen| default_route(&seen.path));
+    provider(&base_url, chrome_154, counted_sessions)
+        .fetch_usage(&automatic())
+        .await
+        .expect("fetch");
+    assert_eq!(session_reads(), 1);
+}
+
+/// Upstream #4940: the field stays in WorkBuddy's config as typed, and
+/// clearing it removes the value.
+#[test]
+fn the_saved_user_agent_stays_in_the_workbuddy_config() {
+    let mut settings = crate::settings::Settings::default();
+    settings.set_manual_user_agent(ProviderId::WorkBuddy, EDGE_AGENT);
+    assert_eq!(
+        settings.manual_user_agent(ProviderId::WorkBuddy),
+        EDGE_AGENT
+    );
+    assert_eq!(settings.manual_user_agent(ProviderId::Cursor), "");
+    settings.set_manual_user_agent(ProviderId::WorkBuddy, "");
+    assert_eq!(
+        settings
+            .provider_config(ProviderId::WorkBuddy)
+            .and_then(|config| config.manual_user_agent.as_deref()),
+        None
+    );
+}
+
+/// Upstream #4940: Automatic cookies keep the Chrome User-Agent, and an
+/// invalid saved value does not block them.
+#[tokio::test]
+async fn automatic_cookies_ignore_the_saved_user_agent() {
+    for configured in [EDGE_AGENT, "fixture\nInjected: yes"] {
+        let (base_url, log) = serve(|seen| default_route(&seen.path));
+        provider(&base_url, chrome_154, fixture_session)
+            .fetch_usage(&saved("auto", configured, None))
+            .await
+            .expect("fetch");
+        assert_eq!(
+            user_agents_seen(&log),
+            vec![Some(windows_agent(154)); 3],
+            "{configured:?}"
+        );
+    }
+}
+
+/// Runs the real `fetch_usage` for `ctx` with a counting browser-session
+/// source and a local stand-in server, and returns how many times that source
+/// was read. Callers assert only the read count.
+pub(crate) async fn browser_session_reads(ctx: &FetchContext) -> usize {
+    thread_local! {
+        static READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+    fn counting_sessions() -> BrowserSessions {
+        READS.with(|reads| reads.set(reads.get() + 1));
+        BrowserSessions::default()
+    }
+    READS.with(|reads| reads.set(0));
+    let (base_url, _log) = serve(|_| (401, String::new()));
+    let client = Client::builder()
+        .redirect(Policy::none())
+        .build()
+        .expect("test HTTP client");
+    let provider =
+        WorkBuddyProvider::with_parts(&base_url, client, no_chrome, fixture_now, counting_sessions);
+    drop(provider.fetch_usage(ctx).await);
+    READS.with(|reads| reads.get())
 }

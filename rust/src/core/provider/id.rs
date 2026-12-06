@@ -335,6 +335,17 @@ mod tests {
     }
 
     #[test]
+    fn only_workbuddy_accepts_a_manual_user_agent() {
+        for id in ProviderId::all() {
+            assert_eq!(
+                instantiate_provider(*id).accepts_manual_user_agent(),
+                *id == ProviderId::WorkBuddy,
+                "{id:?}"
+            );
+        }
+    }
+
+    #[test]
     fn only_claude_offers_an_app_cookie_store() {
         for id in ProviderId::all() {
             let expected = (*id == ProviderId::Claude)
@@ -989,13 +1000,17 @@ mod tests {
     }
 
     #[test]
-    fn only_nous_declares_balance_detail_ids_in_preference_order() {
+    fn only_nous_and_lithosai_declare_balance_detail_ids_in_preference_order() {
         assert_eq!(
             ProviderId::Nous.balance_display_detail_ids(),
             &["total-usable", "top-up-credits"]
         );
+        assert_eq!(
+            ProviderId::LithosAI.balance_display_detail_ids(),
+            &["balance"]
+        );
         for &id in ProviderId::all() {
-            if id != ProviderId::Nous {
+            if id != ProviderId::Nous && id != ProviderId::LithosAI {
                 assert!(id.balance_display_detail_ids().is_empty(), "{id:?}");
             }
         }

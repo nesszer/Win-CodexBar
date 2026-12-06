@@ -37,7 +37,15 @@ openAiLiveUsageEnabled?: boolean,
  * OpenAI API: manual per-model organization limits; replaces the stored list, and an
  * empty list clears it.
  */
-openAiModelRateLimits?: Array<ModelRateLimitSnapshot>, disableKeychainAccess?: boolean, 
+openAiModelRateLimits?: Array<ModelRateLimitSnapshot>, 
+/**
+ * OpenAI API: organization for the legacy balance request; `""` clears it.
+ */
+openAiOrganizationId?: string, 
+/**
+ * WorkBuddy: User-Agent sent with manual cookies, saved as typed; `""` clears it.
+ */
+workBuddyUserAgent?: string, disableKeychainAccess?: boolean, 
 /**
  * Map of provider CLI name → metric preference label.
  */

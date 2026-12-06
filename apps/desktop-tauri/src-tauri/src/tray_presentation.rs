@@ -505,7 +505,78 @@ pub(crate) fn metric_status_label(
     named_extra_status(snapshot, &preference, settings.show_as_used, language)
         .or_else(|| tokens_per_minute_status(snapshot, settings, language))
         .or_else(|| balance_status_label(snapshot))
+        .or_else(|| hidden_primary_status_label(snapshot, settings, language))
         .unwrap_or_else(|| headline_status_label(snapshot, settings.show_as_used, language))
+}
+
+/// Status text when the primary is a hidden placeholder for an unmeasured
+/// lane (a weekly-only Claude plan's "No active 5h session"): the
+/// measured lane the tray icon draws, led by its lane title when exactly one
+/// lane matches ("Weekly 60% left").
+///
+/// Only a hidden synthetic placeholder (`is_placeholder`, set by
+/// `RateWindow::no_active_session()`) is such a notice. Other hidden
+/// informational rows hold the provider's value or label ("Balance: $12.00",
+/// "Spend: $3.10", "Account plan") and keep today's headline text, as do
+/// visible informational rows.
+fn hidden_primary_status_label(
+    snapshot: &ProviderUsageSnapshot,
+    settings: &Settings,
+    language: Language,
+) -> Option<String> {
+    let primary = &snapshot.primary;
+    if !(primary.is_informational && primary.hidden_on_card && primary.is_placeholder) {
+        return None;
+    }
+    let window = crate::usage_metric::selected_usage_window(snapshot, settings);
+    if window.is_informational {
+        return None;
+    }
+    let label =
+        crate::commands::compact_tray_status_label(&window, language, settings.show_as_used);
+    let label = if snapshot.quota_estimated {
+        format!("~{label}")
+    } else {
+        label
+    };
+    Some(match lane_title(snapshot, &window) {
+        Some(title) => format!("{title} {label}"),
+        None => label,
+    })
+}
+
+/// Title of the one snapshot lane `window` was selected from. `None` when
+/// no lane or more than one lane matches (a Sonnet lane equal to Weekly), or
+/// when the matching lane has no title (the model-specific lane).
+fn lane_title<'a>(
+    snapshot: &'a ProviderUsageSnapshot,
+    window: &RateWindowSnapshot,
+) -> Option<&'a str> {
+    let lanes = [
+        (
+            snapshot.secondary.as_ref(),
+            snapshot.secondary_label.as_deref(),
+        ),
+        (snapshot.model_specific.as_ref(), None),
+        (
+            snapshot.tertiary.as_ref(),
+            snapshot.tertiary_label.as_deref(),
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(lane, title)| lane.map(|lane| (lane, title)))
+    .chain(
+        snapshot
+            .extra_rate_windows
+            .iter()
+            .map(|extra| (&extra.window, Some(extra.title.as_str()))),
+    );
+    let mut matches = lanes.filter(|(lane, _)| crate::usage_metric::same_window(lane, window));
+    let (_, title) = matches.next()?;
+    if matches.next().is_some() {
+        return None;
+    }
+    title.filter(|title| !title.trim().is_empty())
 }
 
 /// Compact status text for [`headline_window`]. A locally estimated quota
@@ -590,10 +661,11 @@ pub(crate) fn tokens_per_minute_status(
 }
 
 /// Balance text for a balance-carrying provider whose headline window is
-/// informational (no monthly meter), such as `$6.76` for Nous Portal. It is the
-/// first reported `display_details` row in the provider's declared order
-/// (upstream #4319). `None` when the headline is a real meter, which keeps its
-/// percentage, or when the provider declares or reports no balance.
+/// informational (no monthly meter), such as `$6.76` for Nous Portal or the
+/// LithosAI prepaid balance. It is the first reported `display_details` row in
+/// the provider's declared order (upstream #4319, #4240). `None` when the
+/// headline is a real meter, which keeps its percentage, or when the provider
+/// declares or reports no balance.
 pub(crate) fn balance_status_label(snapshot: &ProviderUsageSnapshot) -> Option<String> {
     let provider = ProviderId::from_cli_name(&snapshot.provider_id)?;
     let ids = provider.balance_display_detail_ids();

@@ -72,4 +72,9 @@ errorState: ProviderStateKind | null, dashboardUrl: string | null, statusPageUrl
  * provider opted in to failing closed (`manual_empty_cookie_policy`).
  * Drives the "No cookie header pasted." hint and the switch-to-Auto action.
  */
-manualCookieMissing: boolean, };
+manualCookieMissing: boolean, 
+/**
+ * The provider sends a User-Agent saved with manual cookies (upstream
+ * 0.84.0 #4940); offers the User-Agent field under the Cookie header.
+ */
+acceptsManualUserAgent: boolean, };

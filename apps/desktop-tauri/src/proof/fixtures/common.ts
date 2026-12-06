@@ -95,6 +95,8 @@ export function providerSnapshot(
 export interface ProofCatalogEntry extends ProviderCatalogEntry {
   /** Mirrors `Provider::named_extra_metrics`; absent means none. */
   namedExtraMetrics?: NamedExtraMetricOption[];
+  /** Mirrors `Provider::accepts_manual_user_agent`; absent means false. */
+  acceptsManualUserAgent?: boolean;
 }
 
 /** A subset of the shipped catalog: enough for sidebars without listing every provider. */
@@ -124,6 +126,7 @@ export const PROOF_PROVIDER_CATALOG: ProofCatalogEntry[] = [
   { id: "openaiapi", displayName: "OpenAI API", cookieDomain: null, cliAliases: [] },
   { id: "vercel", displayName: "Vercel", cookieDomain: null, cliAliases: [] },
   { id: "kimi", displayName: "Kimi", cookieDomain: "kimi.com", cliAliases: [] },
+  { id: "notion", displayName: "Notion AI", cookieDomain: "app.notion.com", cliAliases: [] },
   {
     id: "perplexity",
     displayName: "Perplexity",
@@ -238,6 +241,8 @@ export function baseSettings(overrides: Partial<SettingsSnapshot> = {}): Setting
     codexOpenaiWebBatterySaverEnabled: false,
     openAiLiveUsageEnabled: true,
     openAiModelRateLimits: [],
+    openAiOrganizationId: "",
+    workBuddyUserAgent: "",
     disableKeychainAccess: false,
     wayfinderGatewayUrl: "",
     providerMetrics: {},
