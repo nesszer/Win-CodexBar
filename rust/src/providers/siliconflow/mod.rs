@@ -17,7 +17,7 @@ use serde_json::{Map, Value};
 
 use crate::core::{
     ApiRegionOption, FetchContext, Provider, ProviderDisplayDetail, ProviderError,
-    ProviderFetchResult, ProviderId, RateWindow, SourceMode, UsageSnapshot,
+    ProviderFetchResult, ProviderId, ProviderStateKind, RateWindow, SourceMode, UsageSnapshot,
 };
 use crate::locale::LocaleKey;
 use crate::providers::{BoundedBodyError, format, read_bounded_response, resolve_api_key};
@@ -228,6 +228,16 @@ impl Provider for SiliconFlowProvider {
 
     fn api_region_options(&self) -> &'static [ApiRegionOption] {
         REGIONS
+    }
+
+    fn error_state_kind(&self, error: &ProviderError) -> ProviderStateKind {
+        match error {
+            // A rejected key (401, 403 or code 30014) needs a new key, as an expired session does.
+            ProviderError::Other(message) if message == CHECK_KEY => {
+                ProviderStateKind::ExpiredSession
+            }
+            _ => error.state_kind(),
+        }
     }
 
     fn dashboard_url_for_region(&self, region: &str) -> Option<String> {

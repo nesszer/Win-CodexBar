@@ -207,6 +207,32 @@ fn api_region_options_list_china_first_then_global() {
     assert_eq!(values, ["cn", "global"]);
 }
 
+#[tokio::test]
+async fn rejected_key_is_an_expired_session_and_rate_limits_stay_unknown() {
+    let provider = SiliconFlowProvider::new();
+    let rejected = error_of(fetch_with(401, PRIVATE_MARKER, None).await);
+    assert_eq!(
+        provider.error_state_kind(&rejected),
+        ProviderStateKind::ExpiredSession
+    );
+    let code_rejected = error_of(fetch_with(200, r#"{"code":30014,"status":false}"#, None).await);
+    assert_eq!(
+        provider.error_state_kind(&code_rejected),
+        ProviderStateKind::ExpiredSession
+    );
+    // No rate-limited state exists, so a 429 keeps the generic Unknown state.
+    let limited = error_of(fetch_with(429, PRIVATE_MARKER, None).await);
+    assert_eq!(
+        provider.error_state_kind(&limited),
+        ProviderStateKind::Unknown
+    );
+    // A missing key still asks for sign-in through the default mapping.
+    assert_eq!(
+        provider.error_state_kind(&ProviderError::NotInstalled(CHECK_KEY.into())),
+        ProviderStateKind::NeedsAuthentication
+    );
+}
+
 #[test]
 fn dashboard_hook_follows_the_region() {
     let provider = SiliconFlowProvider::new();
