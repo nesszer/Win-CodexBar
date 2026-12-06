@@ -1536,6 +1536,9 @@ function trustedRouterScenario(now: Date): ProofScenario {
     settings: baseSettings({ enabledProviders: ["trustedrouter"] }),
     catalog: PROOF_PROVIDER_CATALOG,
     providers: [trustedRouterSnapshot(now)],
+    codexAccounts: emptyCodexAccounts(),
+    claudeAccounts: [],
+    localSpend: [],
   };
 }
 
