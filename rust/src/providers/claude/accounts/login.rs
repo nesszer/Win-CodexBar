@@ -343,7 +343,7 @@ pub fn require_cli_closed() -> io::Result<()> {
     {
         use std::os::windows::process::CommandExt;
         let exe = executable()?.canonicalize()?;
-        let output = Command::new("powershell.exe")
+        let output = Command::new(crate::updater::windows_powershell_path())
             .env(
                 "CODEXBAR_CLAUDE_EXE",
                 exe.to_string_lossy().trim_start_matches(r"\\?\"),
@@ -419,7 +419,7 @@ mod tests {
     #[cfg(windows)]
     fn make_junction(link: &Path, target: &Path, failure: &str) {
         use std::os::windows::process::CommandExt;
-        let output = Command::new("powershell.exe")
+        let output = Command::new(crate::updater::windows_powershell_path())
             .args(["-NoProfile", "-NonInteractive", "-Command", "New-Item -ItemType Junction -Path $env:CODEXBAR_TEST_LINK -Target $env:CODEXBAR_TEST_TARGET | Out-Null"])
             .env("CODEXBAR_TEST_LINK", link).env("CODEXBAR_TEST_TARGET", target)
             .creation_flags(0x0800_0000).output().unwrap();
@@ -525,7 +525,7 @@ mod tests {
             let script = format!(
                 "function Get-Process {{ [pscustomobject]@{{ ProcessName='claude'; Path='C:\\fixture\\claude.exe'; MainModule=[pscustomobject]@{{FileVersionInfo=[pscustomobject]@{{ProductName='{product}'}}}} }} }}; {CLI_PROCESS_COUNT_SCRIPT}"
             );
-            let output = Command::new("powershell.exe")
+            let output = Command::new(crate::updater::windows_powershell_path())
                 .args(["-NoProfile", "-NonInteractive", "-Command", &script])
                 .env("CODEXBAR_CLAUDE_EXE", "C:\\different\\claude.exe")
                 .creation_flags(0x0800_0000)
@@ -538,10 +538,7 @@ mod tests {
 
     fn child(dir: &Path, sleep: bool, exit: u32) -> LoginChild {
         #[cfg(windows)]
-        let mut process = command(
-            &crate::host::helper_lookup::find_helper("powershell.exe").unwrap(),
-            dir,
-        );
+        let mut process = command(&crate::updater::windows_powershell_path(), dir);
         #[cfg(windows)]
         process.args([
             "-NoProfile",

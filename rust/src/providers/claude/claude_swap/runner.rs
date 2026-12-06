@@ -83,11 +83,16 @@ pub fn resolve_executable_path(configured: &str) -> Result<PathBuf, ClaudeSwapEr
             .map(|home| home.join(rest))
             .ok_or_else(|| ClaudeSwapError::Process("Home directory not found.".to_string()));
     }
+    // A bare name is looked up on the absolute PATH entries only, so a copy in the working
+    // directory never runs. A value with a path separator is used as given.
+    if !trimmed.contains(['/', '\\']) {
+        return crate::host::helper_lookup::find_helper(trimmed)
+            .ok_or(ClaudeSwapError::ExecutableNotFound);
+    }
     Ok(PathBuf::from(trimmed))
 }
 
-/// A configured bare command name is resolved on `PATH` by the OS; an explicit
-/// path must exist so a typo fails with a clear message instead of a spawn error.
+/// An explicit path must exist so a typo fails with a clear message instead of a spawn error.
 fn validate_executable_path(path: &Path) -> Result<(), ClaudeSwapError> {
     let looks_like_path = path.is_absolute()
         || path
@@ -561,6 +566,10 @@ mod tests {
         assert!(!expanded.to_string_lossy().starts_with('~'));
         let explicit = resolve_executable_path("C:/tools/cswap.exe").unwrap();
         assert_eq!(explicit, PathBuf::from("C:/tools/cswap.exe"));
+        assert!(matches!(
+            resolve_executable_path("codexbar-no-such-cswap"),
+            Err(ClaudeSwapError::ExecutableNotFound)
+        ));
     }
 
     #[test]
@@ -579,8 +588,9 @@ mod tests {
     /// Absolute Windows PowerShell path, so `start /B` under `cmd /C` never searches the working directory.
     #[cfg(windows)]
     fn absolute_powershell() -> String {
-        let system = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string());
-        format!(r"{system}\System32\WindowsPowerShell\v1.0\powershell.exe")
+        crate::updater::windows_powershell_path()
+            .to_string_lossy()
+            .into_owned()
     }
 
     #[cfg(windows)]
@@ -636,7 +646,7 @@ mod tests {
         // past the deadline. EOF alone must not be treated as a completed run,
         // so the runner waits for an actual exit status or times out.
         let result = run_bounded(
-            Path::new("powershell.exe"),
+            &crate::updater::windows_powershell_path(),
             &[
                 "-NoProfile".to_string(),
                 "-Command".to_string(),

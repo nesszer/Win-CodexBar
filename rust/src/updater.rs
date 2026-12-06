@@ -553,18 +553,24 @@ fn powershell_single_quoted(value: &str) -> String {
     format!("'{}'", value.replace('\'', "''"))
 }
 
-#[cfg(target_os = "windows")]
-fn windows_powershell_path() -> PathBuf {
-    std::env::var_os("SystemRoot")
-        .map(PathBuf::from)
-        .map(|root| {
-            root.join("System32")
-                .join("WindowsPowerShell")
-                .join("v1.0")
-                .join("powershell.exe")
-        })
-        .filter(|path| path.exists())
-        .unwrap_or_else(|| PathBuf::from("powershell.exe"))
+/// Absolute path to Windows PowerShell. Never a bare name: a bare name is searched on the
+/// parent PATH, which can hold `.`, so a copy in the working directory could run.
+/// Hosts other than Windows have no such binary, so the bare name is returned there unchanged.
+pub(crate) fn windows_powershell_path() -> PathBuf {
+    #[cfg(windows)]
+    {
+        let root = std::env::var_os("SystemRoot")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+        root.join("System32")
+            .join("WindowsPowerShell")
+            .join("v1.0")
+            .join("powershell.exe")
+    }
+    #[cfg(not(windows))]
+    {
+        PathBuf::from("powershell.exe")
+    }
 }
 
 #[cfg(test)]
