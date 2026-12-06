@@ -1285,6 +1285,48 @@ fn json_pace_follows_weekly_work_days() {
     assert!(expected(Some(5)) > linear);
 }
 
+#[test]
+fn cli_json_pace_shows_notion_month_end_billing_period() {
+    use chrono::{Duration, TimeZone};
+    // Measured Notion personal period 2027-01-31 to 2027-02-28: 40_320 minutes
+    // (28 days), partially used. At a fixed Feb 14 clock, 14 of 28 days have
+    // elapsed, so 50% is expected.
+    let reset = Utc.with_ymd_and_hms(2027, 2, 28, 0, 0, 0).unwrap();
+    let now = Utc.with_ymd_and_hms(2027, 2, 14, 0, 0, 0).unwrap();
+    let window = RateWindow::with_details(35.0, Some(40_320), Some(reset), None);
+
+    let pace = render::lane_pace_at(ProviderId::Notion, &window, now, None, || {
+        panic!("Notion's 28-day billing period must use the reset-window rule")
+    })
+    .expect("notion month-end pace");
+    assert!((pace.expected_used_percent - 50.0).abs() < 1e-9);
+    assert!((pace.delta_percent - (35.0 - 50.0)).abs() < 1e-9);
+
+    // Negative twin: the old calendar-month rule resolves this window to
+    // Jan 28..Feb 28 (44_640 minutes), so it does not accept a 40_320 window.
+    let calendar_month = crate::core::ProviderPaceCapability::reset_window(
+        crate::core::PaceWindowRule::CalendarMonth,
+    );
+    assert!(!calendar_month.supports_reset_window_pace(&window, now));
+
+    // Full CLI JSON path on the real clock: the reset is 10 days ahead in a
+    // 28-day window, so 18 of 28 days have elapsed.
+    let reset = Utc::now() + Duration::days(10);
+    let usage = UsageSnapshot::new(RateWindow::with_details(
+        35.0,
+        Some(40_320),
+        Some(reset),
+        None,
+    ));
+    let json = render_json_result(ProviderId::Notion, fetch_result(usage), None, None);
+    let primary = &json["pace"]["primary"];
+    assert!(!primary.is_null(), "{json}");
+    let expected = primary["expectedUsedPercent"]
+        .as_f64()
+        .expect("notion primary expectedUsedPercent");
+    assert!((expected - 100.0 * 18.0 / 28.0).abs() < 0.01, "{expected}");
+}
+
 mod app_cache_fallback {
     use super::super::fetch_helpers::{
         AppCacheFallback, app_cache_fallback, render_app_cache_json, render_app_cache_text,

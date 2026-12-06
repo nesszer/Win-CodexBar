@@ -19,6 +19,7 @@ import type {
   DetectedBrowserBridge,
   ProviderUsageSnapshot,
   QuotaWindowHistoryBridge,
+  RegionOption,
   SettingsSnapshot,
   SpendModelRow,
   TokenAccountBridge,
@@ -41,6 +42,7 @@ export const PROOF_SCENARIO_NAMES = [
   "overview-all-accounts",
   "overview-all-accounts-private",
   "errors",
+  "retained-quota-failed",
   "empty",
   "cursor-weekly",
   "openai-live-spend",
@@ -67,11 +69,13 @@ export const PROOF_SCENARIO_NAMES = [
   "vercel",
   "vercel-team-id-invalid",
   "kimi-bonus-credits",
+  "notion-personal-allowances",
   "long-detail-rows",
   "agent-sessions-hosts",
   "copilot-daily-target",
   "perplexity-org-credits",
   "workbuddy-manual-cookies",
+  "mimo-token-plan-key",
   "claude-enterprise-compact",
   "workbuddy-reward-credits",
   "pi-icon",
@@ -118,6 +122,10 @@ export interface ProofScenario {
   workspaceIds?: Record<string, string>;
   /** Error a workspace-value save rejects with, by provider id; absent means saves succeed. */
   workspaceIdSaveErrors?: Record<string, string>;
+  /** API-region picker options by provider id; absent means none. */
+  regionOptions?: Record<string, RegionOption[]>;
+  /** Providers the API-key section serves; absent means none. */
+  apiKeyProviders?: ApiKeyProviderInfoBridge[];
   /** Agent-session discovery served by `list_agent_sessions`; absent means disabled. */
   agentSessions?: AgentSessionDiscoveryResult;
   /** API-key provider rows served by `get_api_key_providers`; absent means none. */
@@ -634,6 +642,38 @@ function overviewAllAccountsScenario(now: Date, hidePersonalInfo: boolean): Proo
         updatedAt: isoBefore(now, 2),
       },
     },
+  };
+}
+
+/**
+ * Claude keeps its last good reading after a failed quota refresh (the port
+ * clears the error on this path, so the card shows bars), so its quota bars go
+ * neutral. Codex is a fresh reading and keeps the provider tint.
+ */
+function retainedQuotaFailedScenario(now: Date): ProofScenario {
+  const claude = providerSnapshot(
+    {
+      providerId: "claude",
+      displayName: "Claude",
+      primary: rateWindow(now, 34, SESSION_MINUTES, null),
+      primaryLabel: "Session (5h)",
+      updatedAt: isoBefore(now, 25),
+    },
+    {
+      secondary: rateWindow(now, 61, 10_080, null),
+      secondaryLabel: "Weekly",
+      quotaRefreshFailed: true,
+      sourceLabel: "oauth",
+    },
+  );
+  return {
+    name: "retained-quota-failed",
+    settings: baseSettings({ enabledProviders: ["codex", "claude"] }),
+    catalog: PROOF_PROVIDER_CATALOG,
+    providers: [codexSnapshot(now, "dev@example.com"), claude],
+    codexAccounts: singleCodexAccount(now),
+    claudeAccounts: [],
+    localSpend: [codexSpend(), claudeSpend()],
   };
 }
 
@@ -1394,6 +1434,45 @@ function workBuddyManualCookiesScenario(now: Date): ProofScenario {
   };
 }
 
+/** MiMo with its Token Plan API key field, API region and usage sources (upstream #5138). */
+function mimoTokenPlanKeyScenario(now: Date): ProofScenario {
+  const order = [...catalogOrder(), "mimo"];
+  return {
+    ...defaultScenario(now),
+    name: "mimo-token-plan-key",
+    settings: baseSettings({
+      enabledProviders: ["mimo"],
+      providerOrder: order,
+      providerDefaultOrder: order,
+    }),
+    catalog: [
+      ...PROOF_PROVIDER_CATALOG,
+      {
+        id: "mimo",
+        displayName: "Xiaomi MiMo",
+        cookieDomain: "platform.xiaomimimo.com",
+        cliAliases: [],
+      },
+    ],
+    providers: [],
+    regionOptions: {
+      mimo: [
+        { value: "cn", label: "China mainland" },
+        { value: "sgp", label: "Singapore" },
+      ],
+    },
+    apiKeyProviders: [
+      {
+        id: "mimo",
+        displayName: "Xiaomi MiMo",
+        envVar: "MIMO_API_KEY",
+        help: "Optional: a Token Plan API key (tp-…) reads Token Plan quota without browser cookies. Pick the API region that matches your Token Plan base URL.",
+        dashboardUrl: "https://mimo.mi.com/docs/en-US/api/asset/credits-get",
+      },
+    ],
+  };
+}
+
 /**
  * WorkBuddy with platform reward credits (upstream #4799): the Credits meter
  * keeps the whole allowance, the reward share has its own Rewards bar with the
@@ -1546,6 +1625,53 @@ function kimiBonusCreditsScenario(now: Date): ProofScenario {
     settings: baseSettings({ enabledProviders: ["kimi"] }),
     catalog: PROOF_PROVIDER_CATALOG,
     providers: [kimiSnapshot(now)],
+    codexAccounts: emptyCodexAccounts(),
+    claudeAccounts: [],
+    localSpend: [],
+  };
+}
+
+/**
+ * Notion personal allowances (upstream #5102), shaped like its sanitized real
+ * capture: Standard 134.669 of 1,500 credits, Select 0 of 500, and the separate
+ * workspace Notion Credits balance of 300.
+ */
+function notionPersonalAllowancesScenario(now: Date): ProofScenario {
+  const detail = (id: string, sectionTitle: string, title: string, value: string, secondaryValue: string | null) => ({
+    id,
+    sectionTitle,
+    title,
+    value,
+    secondaryValue,
+    progress: null,
+  });
+  const notion = providerSnapshot(
+    {
+      providerId: "notion",
+      displayName: "Notion AI",
+      primary: rateWindow(now, (134.66869 / 1500) * 100, 31 * DAY_MINUTES, 15 * DAY_MINUTES),
+      primaryLabel: "Standard",
+      updatedAt: isoBefore(now, 2),
+    },
+    {
+      secondary: rateWindow(now, 0, 31 * DAY_MINUTES, 15 * DAY_MINUTES),
+      secondaryLabel: "Select",
+      planName: "Business",
+      accountEmail: "notion.user@example.com",
+      accountOrganization: "Example Workspace",
+      sourceLabel: "web",
+      displayDetails: [
+        detail("notion-standard-remaining", "Personal credits", "Standard remaining", "1,365.331 credits", "134.669 / 1,500 used"),
+        detail("notion-select-remaining", "Personal credits", "Select remaining", "500 credits", "0 / 500 used"),
+        detail("notion-credits", "Notion Credits", "Remaining credits", "300", null),
+      ],
+    },
+  );
+  return {
+    name: "notion-personal-allowances",
+    settings: baseSettings({ enabledProviders: ["notion"] }),
+    catalog: PROOF_PROVIDER_CATALOG,
+    providers: [notion],
     codexAccounts: emptyCodexAccounts(),
     claudeAccounts: [],
     localSpend: [],
@@ -1749,6 +1875,7 @@ const BUILDERS: Record<ProofScenarioName, (now: Date) => ProofScenario> = {
   "overview-all-accounts": (now) => overviewAllAccountsScenario(now, false),
   "overview-all-accounts-private": (now) => overviewAllAccountsScenario(now, true),
   errors: errorsScenario,
+  "retained-quota-failed": retainedQuotaFailedScenario,
   empty: emptyScenario,
   "cursor-weekly": cursorWeeklyScenario,
   "openai-live-spend": openAiLiveSpendScenario,
@@ -1775,11 +1902,13 @@ const BUILDERS: Record<ProofScenarioName, (now: Date) => ProofScenario> = {
   vercel: vercelScenario,
   "vercel-team-id-invalid": vercelTeamIdInvalidScenario,
   "kimi-bonus-credits": kimiBonusCreditsScenario,
+  "notion-personal-allowances": notionPersonalAllowancesScenario,
   "long-detail-rows": longDetailRowsScenario,
   "agent-sessions-hosts": agentSessionsHostsScenario,
   "copilot-daily-target": copilotDailyTargetScenario,
   "perplexity-org-credits": perplexityOrgCreditsScenario,
   "workbuddy-manual-cookies": workBuddyManualCookiesScenario,
+  "mimo-token-plan-key": mimoTokenPlanKeyScenario,
   "claude-enterprise-compact": claudeEnterpriseCompactScenario,
   "workbuddy-reward-credits": workBuddyRewardCreditsScenario,
   "pi-icon": piIconScenario,

@@ -257,6 +257,15 @@ pub fn get_api_key_providers() -> Vec<ProviderConfigInfo> {
             ),
         },
         ProviderConfigInfo {
+            id: ProviderId::MiMo,
+            name: "Xiaomi MiMo",
+            api_key_env_var: Some("MIMO_API_KEY"),
+            api_key_help: Some(
+                "Optional: a Token Plan API key (tp-…) reads Token Plan quota without browser cookies. Pick the API region that matches your Token Plan base URL.",
+            ),
+            dashboard_url: Some("https://mimo.mi.com/docs/en-US/api/asset/credits-get"),
+        },
+        ProviderConfigInfo {
             id: ProviderId::AzureOpenAI,
             name: "Azure OpenAI",
             api_key_env_var: Some(

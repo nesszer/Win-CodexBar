@@ -179,6 +179,17 @@
       ]
     },
     {
+      "name": "tray-retained-quota-failed",
+      "query": "window=main&fixture=retained-quota-failed",
+      "size": [310, 1032],
+      "steps": [
+        { "expectSelector": ".menu-metric__progress-fill--retained" },
+        { "expectSelector": ".menu-metric__progress-fill:not(.menu-metric__progress-fill--retained)" },
+        { "expectStyle": { "selector": ".menu-metric__progress-fill--retained", "property": "fill", "value": "rgba(40, 40, 84, 0.6)" } },
+        { "screenshot": "tray-retained-quota-failed", "clip": "panel" }
+      ]
+    },
+    {
       "name": "tray-empty",
       "query": "window=main&fixture=empty",
       "size": [310, 1032],
@@ -350,6 +361,22 @@
       ]
     },
     {
+      "name": "settings-sidebar-search-pane-titles",
+      "query": "window=settings&tab=general&theme=dark",
+      "size": [880, 620],
+      "steps": [
+        { "type": { "selector": "input", "label": "Search settings", "text": "menu bar" } },
+        { "expectOrder": { "selector": ".settings-sidebar__pane .settings-sidebar__label", "texts": ["Menu Bar"] } },
+        { "expectNoText": ["No matching settings or providers", "No matching providers"] },
+        { "screenshot": "settings-sidebar-search-pane-titles" },
+        { "click": { "selector": "button", "label": "Menu Bar" } },
+        { "expectSelector": "[data-pane-id=menuBar][aria-current=page]" },
+        { "type": { "selector": "input", "label": "Search settings", "text": "no such setting" } },
+        { "expectText": ["No matching settings or providers"] },
+        { "screenshot": "settings-sidebar-search-no-match" }
+      ]
+    },
+    {
       "name": "settings-codex-light-usage-bars",
       "query": "window=settings&tab=providers:codex&theme=light",
       "size": [880, 620],
@@ -432,6 +459,19 @@
         { "click": { "selector": ".provider-detail-helper", "label": "Optional. Paste the User-Agent value from the same request as the Cookie." } },
         { "expectCall": { "cmd": "update_settings", "args": { "patch": { "workBuddyUserAgent": "Mozilla/5.0 Edge fixture" } } } },
         { "screenshot": "settings-workbuddy-manual-user-agent" }
+      ]
+    },
+    {
+      "name": "settings-mimo-token-plan-key",
+      "query": "window=settings&tab=providers:mimo&fixture=mimo-token-plan-key&theme=dark",
+      "size": [880, 760],
+      "steps": [
+        { "expectText": ["Xiaomi MiMo", "Usage source", "Auto", "API", "Browser cookies", "Uses the configured Token Plan API key; browser cookies are read only when no key is saved in Settings."] },
+        { "expectText": ["Region", "China mainland", "Singapore", "API Key", "Optional: a Token Plan API key (tp-…) reads Token Plan quota without browser cookies. Pick the API region that matches your Token Plan base URL."] },
+        { "expectSelector": ".provider-detail-region select[aria-label=\"Region\"] option[value=\"sgp\"]" },
+        { "click": { "selector": "button", "label": "API", "near": "Usage source" } },
+        { "expectCall": { "cmd": "set_provider_usage_source", "args": { "providerId": "mimo", "source": "oauth" } } },
+        { "screenshot": "settings-mimo-token-plan-key" }
       ]
     },
     {
@@ -650,6 +690,16 @@
         { "expectText": ["Kimi", "Total usage", "Bonus credits", "Invite to Earn Credit", "75% left", "Expires Dec 31, 2026", "Welcome Credit", "40% left"] },
         { "expectNoText": ["Reservation Bonus", "Expired grant"] },
         { "screenshot": "flyout-kimi-bonus-credits", "clip": "panel" }
+      ]
+    },
+    {
+      "name": "flyout-notion-personal-allowances",
+      "query": "window=flyout&fixture=notion-personal-allowances&theme=dark",
+      "size": [310, 1032],
+      "steps": [
+        { "expectText": ["Notion AI", "Standard", "Select", "Personal credits", "Standard remaining", "1,365.331 credits", "134.669 / 1,500 used", "Select remaining", "500 credits", "Notion Credits", "Remaining credits", "300"] },
+        { "expectNoText": ["Rolling", "Monthly"] },
+        { "screenshot": "flyout-notion-personal-allowances", "clip": "panel" }
       ]
     },
     {
