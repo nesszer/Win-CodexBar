@@ -368,6 +368,57 @@ async fn expired_grants_drop_out_and_exhausted_subscription_credit_leaves_no_api
     assert_eq!(labels, vec!["API credit (Pro)"]);
 }
 
+/// The CLI text a user sees for a fetched Claude Platform result.
+fn cli_text(result: &ProviderFetchResult) -> String {
+    crate::cli::usage::render_text_with_status(
+        ProviderId::ClaudePlatform,
+        result,
+        None,
+        false,
+        None,
+    )
+}
+
+#[tokio::test]
+async fn no_subscription_lane_shows_the_balance_once_and_no_cost_line() {
+    // No subscription grant: the balance is the hidden informational primary.
+    let credits = credits_with(2, 18725, &[], &[]);
+    let mut server = Server::new_async().await;
+    let _mocks = console(&mut server, &credits, (200, SPEND)).await;
+    let result = fetch(&server, &manual(COOKIE_1)).await.unwrap();
+
+    assert!(result.cost.as_ref().unwrap().hides_cli_cost_line);
+    let text = cli_text(&result);
+    assert_eq!(text.matches("Balance: $187.25").count(), 1, "{text}");
+    assert!(!text.contains("Cost:"), "{text}");
+    assert!(!text.contains("Balance: $0.00"), "{text}");
+}
+
+#[tokio::test]
+async fn subscription_lane_keeps_its_lines_and_no_cost_line() {
+    let credits = credits_with(
+        2,
+        18725,
+        &[grant(
+            Some("API credit (Max 20x)"),
+            SUBSCRIPTION_PROGRAM,
+            15000,
+            20000,
+            Some("2026-11-12T00:00:00Z"),
+        )],
+        &[grant(None, "api_credits", 2500, 5000, None)],
+    );
+    let mut server = Server::new_async().await;
+    let _mocks = console(&mut server, &credits, (200, SPEND)).await;
+    let result = fetch(&server, &manual(COOKIE_1)).await.unwrap();
+
+    assert!(result.cost.as_ref().unwrap().hides_cli_cost_line);
+    let text = cli_text(&result);
+    assert!(text.contains("$150.00 of $200.00 left"), "{text}");
+    assert!(text.contains("$25.00 of $50.00 left"), "{text}");
+    assert!(!text.contains("Cost:"), "{text}");
+}
+
 #[tokio::test]
 async fn amounts_use_the_reported_credit_exponent() {
     let credits = credits_with(
