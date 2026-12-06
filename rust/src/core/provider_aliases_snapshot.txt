@@ -239,3 +239,4 @@ vercel-ai-gateway => Vercel
 vercel ai gateway => Vercel
 ai-gateway => Vercel
 ai gateway => Vercel
+open-design => OpenDesign

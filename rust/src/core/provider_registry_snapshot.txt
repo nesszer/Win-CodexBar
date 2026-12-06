@@ -458,3 +458,7 @@ Abliteration cli=abliteration display="abliteration.ai" cookie=None color=#1B1B1
   map=["abliteration"]
   metadata=ProviderMetadata { id: Abliteration, display_name: "abliteration.ai", session_label: "Credits", weekly_label: "Usage", supports_opus: false, supports_credits: false, default_enabled: false, is_primary: false, dashboard_url: Some("https://abliteration.ai"), status_page_url: None, tertiary_label_key: None }
   sources=[Auto, OAuth] oauth=false web=false cli=false
+OpenDesign cli=opendesign display="OpenDesign" cookie=Some("amr-api.open-design.ai") color=#202020 deprecated=false blocking=None
+  map=["open-design", "opendesign"]
+  metadata=ProviderMetadata { id: OpenDesign, display_name: "OpenDesign", session_label: "Session", weekly_label: "Weekly", supports_opus: false, supports_credits: false, default_enabled: false, is_primary: false, dashboard_url: Some("https://open-design.ai/cloud/dashboard"), status_page_url: None, tertiary_label_key: None }
+  sources=[Auto, Web] oauth=false web=true cli=false
