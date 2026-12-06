@@ -854,8 +854,11 @@ reads that session's Google cookies for me.developers.google.com and google.com.
   request. Manual mode does not fall back to browser sessions.
 - **Off:** Cookies are disabled.
 
-A session that Google redirects to sign-in, or that the benefits page rejects,
-moves on to the next browser. When every candidate is rejected, the error asks you
+A browser profile moves on to the next browser only when every account in it is
+rejected: each one redirects to sign-in, returns 401 or 403, or is signed out. A
+profile with a signed-in account but no applied credit ends the search there. CodexBar
+reports no Cloud credit (or Not applied, when an account has an unapplied credit) and
+does not try the next browser. When every candidate is rejected, the error asks you
 to sign in again at me.developers.google.com/benefits.
 
 The menu card shows the remaining part of the monthly grant as a used-percent bar
