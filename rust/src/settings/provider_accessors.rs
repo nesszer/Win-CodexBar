@@ -42,6 +42,7 @@ impl Settings {
                 | ProviderId::Xapi
                 | ProviderId::Parallel
                 | ProviderId::ClaudePlatform
+                | ProviderId::GoogleDeveloper
                 | ProviderId::TraeCn => "auto",
                 _ => DEFAULT_COOKIE_SOURCE,
             })

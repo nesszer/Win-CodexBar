@@ -148,11 +148,11 @@ const fn spec(
     }
 }
 
-const COUNT: usize = 115;
+const COUNT: usize = 116;
 
 pub(crate) static ALL: [ProviderId; COUNT] = {
     // Indexing SPECS by discriminant relies on rows following declaration order.
-    assert!(P::Abliteration as usize + 1 == COUNT);
+    assert!(P::GoogleDeveloper as usize + 1 == COUNT);
     let mut ids = [P::Codex; COUNT];
     let mut i = 0;
     while i < COUNT {
@@ -802,4 +802,15 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
     .labels("Credits", "Usage")
     .dashboard("https://abliteration.ai")
     .parse_aliases(&["abliteration.ai"]),
+    spec(
+        P::GoogleDeveloper,
+        "googledeveloper",
+        "Google Developer Program",
+        "#5B8DEF",
+    )
+    .labels("Cloud credits", "Balance")
+    .cookie("me.developers.google.com")
+    .dashboard("https://me.developers.google.com/benefits")
+    .aliases(&["google-developer"])
+    .parse_aliases(&["google developer program"]),
 ];

@@ -19,6 +19,7 @@ use crate::providers::ExaProvider;
 use crate::providers::FalProvider;
 use crate::providers::FloraProvider;
 use crate::providers::FutureAgiProvider;
+use crate::providers::GoogleDeveloperProvider;
 use crate::providers::IBMBobProvider;
 use crate::providers::LangdockProvider;
 use crate::providers::LinkupProvider;
@@ -172,6 +173,7 @@ pub fn instantiate(id: ProviderId) -> Box<dyn Provider> {
         ProviderId::TraeCn => Box::new(TraeCnProvider::new()),
         ProviderId::Chatbox => Box::new(ChatboxProvider::new()),
         ProviderId::Abliteration => Box::new(AbliterationProvider::new()),
+        ProviderId::GoogleDeveloper => Box::new(GoogleDeveloperProvider::new()),
     }
 }
 
@@ -296,6 +298,7 @@ pub fn pace_capability(id: ProviderId) -> ProviderPaceCapability {
         | ProviderId::ClaudePlatform
         | ProviderId::TraeCn
         | ProviderId::Chatbox
+        | ProviderId::GoogleDeveloper
         | ProviderId::Abliteration => ProviderPaceCapability::UNSUPPORTED,
     }
 }
@@ -421,6 +424,7 @@ pub fn limit_reset_policy(id: ProviderId) -> ProviderLimitResetPolicy {
         | ProviderId::ClaudePlatform
         | ProviderId::TraeCn
         | ProviderId::Chatbox
+        | ProviderId::GoogleDeveloper
         | ProviderId::Abliteration => ProviderLimitResetPolicy::DEFAULT,
     }
 }
@@ -546,6 +550,7 @@ pub(crate) fn cost_cli_extension_for(id: ProviderId) -> Option<&'static dyn Cost
         | ProviderId::ClaudePlatform
         | ProviderId::TraeCn
         | ProviderId::Chatbox
+        | ProviderId::GoogleDeveloper
         | ProviderId::Abliteration => None,
     }
 }
