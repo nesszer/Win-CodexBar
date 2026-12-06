@@ -118,6 +118,18 @@ impl CodexHomeScope {
         Some(Self::ambient(&primary))
     }
 
+    /// Artifact this home reads and writes under `cache_root`. The owning home keeps the
+    /// legacy `codex-v1.json`; every other home gets its hashed artifact beside it.
+    pub fn artifact_path(&self, cache_root: Option<&Path>) -> PathBuf {
+        let legacy =
+            crate::core::JsonlScanner::cache_path(crate::core::ProviderId::Codex, cache_root);
+        if owns_legacy_artifact(&legacy, self) {
+            legacy
+        } else {
+            legacy.with_file_name(self.cache_file_name())
+        }
+    }
+
     /// Ambient scope with `primary` as its primary. Its walk is the process-wide snapshot that
     /// every ambient reader shares, so a scan and the readers agree even after a Settings change.
     pub(crate) fn ambient(primary: &Path) -> Self {

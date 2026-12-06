@@ -59,12 +59,46 @@ fn cost_usage_dir(cache_root: &Path) -> PathBuf {
 }
 
 fn home_artifact(cache_root: &Path, scope: &CodexHomeScope) -> PathBuf {
-    JsonlScanner::cache_path_for_home(ProviderId::Codex, Some(cache_root), Some(scope))
+    scope.artifact_path(Some(cache_root))
+}
+
+/// Loads the artifact a home reads (`None` reads the unscoped legacy file).
+fn load_for_home(cache_root: Option<&Path>, scope: Option<&CodexHomeScope>) -> CostUsageCache {
+    JsonlScanner::load_cache_at(ProviderId::Codex, &artifact_for(cache_root, scope))
+}
+
+/// Saves the artifact a home writes, with the production byte budget.
+fn save_for_home(
+    cache: &mut CostUsageCache,
+    cache_root: Option<&Path>,
+    scope: Option<&CodexHomeScope>,
+) {
+    JsonlScanner::save_cache_at(
+        ProviderId::Codex,
+        cache,
+        &artifact_for(cache_root, scope),
+        crate::core::CostUsageCacheBudget::MAX_LOAD_BYTES,
+    );
+}
+
+/// Status metadata of the artifact a home reads.
+fn status_for_home(
+    cache_root: Option<&Path>,
+    scope: Option<&CodexHomeScope>,
+) -> CachedCostReadStatus {
+    JsonlScanner::load_cache_status_at(ProviderId::Codex, &artifact_for(cache_root, scope))
+}
+
+fn artifact_for(cache_root: Option<&Path>, scope: Option<&CodexHomeScope>) -> PathBuf {
+    match scope {
+        Some(scope) => scope.artifact_path(cache_root),
+        None => JsonlScanner::cache_path(ProviderId::Codex, cache_root),
+    }
 }
 
 /// Sorted entry keys of the artifact a home reads (`None` reads the legacy file).
 fn keys(cache_root: &Path, scope: Option<&CodexHomeScope>) -> Vec<String> {
-    let cache = JsonlScanner::load_cache_for_home(ProviderId::Codex, Some(cache_root), scope);
+    let cache = load_for_home(Some(cache_root), scope);
     let mut keys: Vec<String> = cache.files.keys().cloned().collect();
     keys.sort();
     keys
@@ -149,14 +183,8 @@ fn single_home_upgrade_keeps_every_legacy_entry_in_place() {
 
     // Full scan through the production scope path, then an explicit save.
     scan(&cache, &sessions_a, true);
-    let mut cache_value =
-        JsonlScanner::load_cache_for_home(ProviderId::Codex, Some(&cache), Some(&scope_a));
-    JsonlScanner::save_cache_for_home(
-        ProviderId::Codex,
-        &mut cache_value,
-        Some(&cache),
-        Some(&scope_a),
-    );
+    let mut cache_value = load_for_home(Some(&cache), Some(&scope_a));
+    save_for_home(&mut cache_value, Some(&cache), Some(&scope_a));
 
     let after = keys(&cache, None);
     assert!(after.contains(&sentinel), "sentinel survives scan and save");
@@ -186,21 +214,15 @@ fn non_owning_home_leaves_legacy_byte_identical_and_writes_only_its_hashed_file(
 
     // Home A is the first home to ask, so it owns the legacy artifact.
     let scope_a = CodexHomeScope::new(&sessions_a);
-    JsonlScanner::load_cache_status_for_home(ProviderId::Codex, Some(&cache), Some(&scope_a));
+    status_for_home(Some(&cache), Some(&scope_a));
     let legacy = legacy_artifact(&cache);
     let before = fs::read(&legacy).unwrap();
 
     let scope_b = CodexHomeScope::new(&sessions_b);
-    JsonlScanner::load_cache_status_for_home(ProviderId::Codex, Some(&cache), Some(&scope_b));
+    status_for_home(Some(&cache), Some(&scope_b));
     assert_eq!(scan(&cache, &sessions_b, true).input_tokens, 10);
-    let mut cache_b =
-        JsonlScanner::load_cache_for_home(ProviderId::Codex, Some(&cache), Some(&scope_b));
-    JsonlScanner::save_cache_for_home(
-        ProviderId::Codex,
-        &mut cache_b,
-        Some(&cache),
-        Some(&scope_b),
-    );
+    let mut cache_b = load_for_home(Some(&cache), Some(&scope_b));
+    save_for_home(&mut cache_b, Some(&cache), Some(&scope_b));
 
     assert_eq!(
         fs::read(&legacy).unwrap(),
@@ -398,8 +420,7 @@ fn owner_flip_between_load_and_save_is_refused_by_the_loaded_stamp_guard() {
     let scope_b = CodexHomeScope::new(&sessions_b);
 
     // Home A loads the legacy file it owns.
-    let mut loaded =
-        JsonlScanner::load_cache_for_home(ProviderId::Codex, Some(&cache), Some(&scope_a));
+    let mut loaded = load_for_home(Some(&cache), Some(&scope_a));
     let before = fs::read(&legacy).unwrap();
 
     // Another process records home B as owner before A saves.
@@ -411,7 +432,7 @@ fn owner_flip_between_load_and_save_is_refused_by_the_loaded_stamp_guard() {
     .unwrap();
     forget_legacy_claim(&legacy);
     loaded.last_scan_unix_ms += 1;
-    JsonlScanner::save_cache_for_home(ProviderId::Codex, &mut loaded, Some(&cache), Some(&scope_a));
+    save_for_home(&mut loaded, Some(&cache), Some(&scope_a));
 
     assert_eq!(
         fs::read(&legacy).unwrap(),
