@@ -167,6 +167,9 @@ describe("provider icon registry", () => {
     expect(providerBarAccent("abliteration.ai")).toBe("var(--text-primary, rgba(0, 0, 0, 0.85))");
     expect(PROVIDER_ICON_REGISTRY.abliteration.brandColor.toLowerCase()).toBe("#1b1b1b");
     expect(PROVIDER_ICON_REGISTRY.abliteration.svgPath).toContain('fill="currentColor"');
+  });
+
+  it("keeps the Tripo brand color and a currentColor glyph", () => {
     expect(PROVIDER_ICON_REGISTRY.tripo.brandColor.toLowerCase()).toBe("#f8cf00");
     expect(PROVIDER_ICON_REGISTRY.tripo.svgPath).toContain('fill="currentColor"');
   });
