@@ -390,8 +390,12 @@ impl TokenAccountSupport {
             | ProviderId::ClaudePlatform
             | ProviderId::TraeCn
             | ProviderId::Chatbox
-            | ProviderId::GoogleDeveloper
-            | ProviderId::Abliteration => None,
+            | ProviderId::Abliteration
+            | ProviderId::SiliconFlow
+            | ProviderId::TrustedRouter
+            | ProviderId::Tripo
+            | ProviderId::OpenDesign
+        | ProviderId::GoogleDeveloper => None,
         }
     }
 

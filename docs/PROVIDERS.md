@@ -955,6 +955,41 @@ rejected before any request.
   only for a loopback host (`127.0.0.1`, `localhost`, `[::1]`), with no
   credentials, query, or fragment. Any other value is ignored with a warning.
 
+### OpenDesign
+
+OpenDesign is the Open Design cloud workspace. CodexBar shows the five-hour and
+weekly subscription allowance of the active workspace: credits used against the
+limit, with the reset time when the server reports one. The dashboard is
+`https://open-design.ai/cloud/dashboard`.
+
+- The cookie source in Settings → Providers → OpenDesign picks the session.
+  Automatic reads the browser cookies that `amr-api.open-design.ai` would
+  receive and tries each browser's session in turn, moving on only after the
+  server rejects one (401). In the app, a stored or imported cookie header is
+  sent alone, and a 401 on it does not fall through to the browsers. Manual uses
+  a pasted Cookie header. Off, and Manual with no saved header, read no browser
+  in both the app and the CLI.
+- Which CLI commands send the stored cookie:
+  - `codexbar usage` sends it only when the cookie source is Manual. Under
+    Automatic it reads browsers and ignores the stored cookie.
+  - `codexbar hooks watch` follows the same rule as `usage`.
+  - `codexbar diagnose -p opendesign --source auto` sends the saved header
+    under any cookie source, Automatic included, even when the source is Off.
+    It reads no browser while a header is saved, and a 401 on that header is
+    reported without trying another session.
+- There is no API key fallback. A request sends every cookie a browser would
+  send to `amr-api.open-design.ai`, with no name filter.
+- Refresh makes two GET requests: `/api/v1/workspaces/current` for the active
+  workspace, then `/api/v1/workspaces/{workspaceId}/billing/coding-plan-usage`
+  with the `X-Vela-Workspace-Id` header.
+- Windows are matched by duration (18000 seconds for the five-hour window,
+  604800 seconds for the weekly one), not by their order in the response. A
+  window that is absent is left out, except that a weekly-only workspace keeps
+  a hidden session placeholder (the brief prints `Session unavailable`) so the
+  weekly window stays the secondary. A malformed response, or a workspace that
+  is not eligible for subscription usage, fails with a message that says so; no
+  value is guessed. A measured zero stays zero.
+
 ### abliteration.ai
 
 abliteration.ai is disabled by default. In Settings → Providers →
@@ -987,6 +1022,97 @@ both counters are USD.
   403 ask you to check the API key in Settings, 429 reports rate limiting, and
   any other status reports a failed request. Response bodies are never echoed
   in errors.
+
+### SiliconFlow
+
+SiliconFlow is disabled by default. In Settings → Providers → SiliconFlow, enter
+your **API key**, or set `SILICONFLOW_API_KEY`; the saved key wins. The region
+picker in the same pane chooses **China (siliconflow.cn, CNY)**, the default, or
+**International (siliconflow.com, USD)**. The key is stored with the other API
+keys and is never written to logs or errors.
+
+The provider makes one non-billable request per refresh. It never sends
+inference requests, imports browser cookies, or starts a login flow:
+
+```text
+GET https://api.siliconflow.cn/v1/user/info
+Authorization: Bearer <API key>
+```
+
+The international region uses `https://api.siliconflow.com` instead. A region saved in the picker always wins, and `SILICONFLOW_BASE_URL` is then ignored, even when it is invalid. With no saved region, `SILICONFLOW_BASE_URL` picks the host when set and must be one of those two origins (a trailing `/v1` is allowed); any other value fails the refresh with an error and sends no request. While nothing is saved, the picker and the dashboard link follow a valid `SILICONFLOW_BASE_URL`; with neither, they use the China host.
+
+- The **Balance** row is the total balance and the tray value. **Purchased** and
+  **Bonus** rows appear when the account reports them. A **Status** row appears
+  when the account status is not `normal`.
+- Amounts use CNY for the China region and USD for the international region.
+- The provider has no quota window, so it shows no reset time.
+- The dashboard link follows the region picker: `https://cloud.siliconflow.cn`
+  for China and `https://cloud.siliconflow.com` for international. The API-key
+  link stays on `https://cloud.siliconflow.cn/account/ak` in both regions, so an
+  international user creates the key on the international console instead.
+
+### TrustedRouter
+
+TrustedRouter is disabled by default. In Settings → Providers →
+TrustedRouter, enter your **API key**, or set `TRUSTEDROUTER_API_KEY`; the
+saved key wins. The key is stored with the other API keys and is never written
+to logs or errors.
+
+The provider makes one request per refresh. It never sends inference requests,
+imports browser cookies, or starts a login flow:
+
+```text
+GET https://api.trustedrouter.com/v1/key
+Authorization: Bearer <API key>
+```
+
+Only the `*_microdollars` fields of the response are read.
+
+- A key with a spending limit shows the **Limit** meter: spend over the limit in
+  dollars (for example `$3.40 / $10.00`), capped at 100%. It has no reset date
+  and no pace. Its detail rows are **Remaining** (taken from the endpoint, which
+  already excludes in-flight reservations) and **Spending limit**. The row is not
+  named **Limit**, so it does not share a name with the meter in Settings →
+  Visible usage items.
+- Every key also lists **Today**, **This week**, **This month** and **Total
+  usage**. A key without a limit shows only these spend rows on the card.
+  The CLI prints its meter as "Spend:   $X spent" (for example "Spend:
+  $3.25 spent"). The tray status row reads "TrustedRouter $X spent" (for
+  example "TrustedRouter $3.25 spent").
+- Card bars use the label color, as on the Mac (`progressColorStyle: .label`).
+- Missing, negative, fractional or non-numeric amounts fail parsing, and so does
+  a limit without a remaining amount (or the reverse). 401 and 403 ask you to
+  check the API key in Settings, 429 reports rate limiting, and any other status
+  reports a failed request. Response bodies are never echoed in errors.
+
+### Tripo
+
+Tripo is disabled by default. In Settings → Providers → Tripo, enter your
+**API key**, or set `TRIPO_API_KEY`; the saved key wins. The key is stored with
+the other API keys and is never written to logs or errors.
+
+The provider makes one non-billable request per refresh. It never sends
+generation requests, imports browser cookies, or starts a login flow:
+
+```text
+GET https://openapi.tripo3d.ai/v3/account/balance
+Authorization: Bearer <API key>
+```
+
+The response contract is `{"code":0,"data":{"balance":125.75,"frozen":20.25}}`.
+`balance` is the available credit balance and `frozen` is the reserved credit
+balance. Both are credits, not dollars, so no currency symbol is shown.
+
+- The **Credits** section shows **Balance** (`balance`) and **Reserved**
+  (`frozen`). Reserved credits are not subtracted from Balance again.
+- There is no meter, reset date, pace, cost or history, because the endpoint
+  reports no quota.
+- Missing, negative, non-numeric or non-finite values fail parsing, and a
+  non-zero `code` reports a failed request. 401 and 403 ask you to check the
+  API key in Settings, 429 reports rate limiting, and other HTTP statuses report
+  that the request failed. A connection or DNS failure shows a network error
+  instead. Response bodies are never echoed in errors.
+
 ### Aerostack
 
 Aerostack is disabled by default. In Settings → Providers → Aerostack, enter an

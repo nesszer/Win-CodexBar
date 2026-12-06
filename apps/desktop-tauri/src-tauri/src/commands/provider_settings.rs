@@ -331,7 +331,7 @@ fn cookie_source_provider(provider_id: &str) -> Option<codexbar::core::ProviderI
         "claudeplatform" => ProviderId::ClaudePlatform,
         "googledeveloper" => ProviderId::GoogleDeveloper,
         "traecn" => ProviderId::TraeCn,
-        _ => return None,
+        _ => return declared_cookie_source_provider(provider_id),
     })
 }
 
@@ -1062,7 +1062,14 @@ pub fn cookie_source_options_for(provider_id: &str, lang: Language) -> Vec<Cooki
             cookie_option(lang, "manual", None),
             cookie_option(lang, "off", None),
         ],
-        _ => Vec::new(),
+        _ => declared_cookie_source_provider(provider_id)
+            .map(|id| {
+                id.cookie_source_values()
+                    .iter()
+                    .map(|value| cookie_option(lang, value, None))
+                    .collect()
+            })
+            .unwrap_or_default(),
     }
 }
 
@@ -1134,6 +1141,12 @@ pub fn region_options_for(provider_id: &str, lang: Language) -> Vec<RegionOption
             })
             .unwrap_or_default(),
     }
+}
+
+/// A provider whose cookie-source choices are declared on its registry spec.
+fn declared_cookie_source_provider(provider_id: &str) -> Option<codexbar::core::ProviderId> {
+    let id = codexbar::core::ProviderId::from_cli_name(provider_id)?;
+    (!id.cookie_source_values().is_empty()).then_some(id)
 }
 
 /// A provider whose region picker comes from its `api_region_options` hook.

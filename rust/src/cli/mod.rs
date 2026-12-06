@@ -14,7 +14,7 @@ pub(crate) mod cost_period;
 pub mod dashboard;
 pub mod diagnose;
 mod error_kind;
-mod fetch_context;
+pub(crate) mod fetch_context;
 pub mod guard;
 pub mod hooks;
 pub mod serve;

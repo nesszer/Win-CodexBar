@@ -30,21 +30,23 @@ impl Settings {
         self.provider_configs
             .get(&id)
             .and_then(|c| c.cookie_source.as_deref())
-            .unwrap_or(match id {
-                ProviderId::Kimi
-                | ProviderId::Hyper
-                | ProviderId::Groq
-                | ProviderId::Langdock
-                | ProviderId::LithosAI
-                | ProviderId::MuseAI
-                | ProviderId::WorkBuddy
-                | ProviderId::TinyApi
-                | ProviderId::Xapi
-                | ProviderId::Parallel
-                | ProviderId::ClaudePlatform
-                | ProviderId::GoogleDeveloper
-                | ProviderId::TraeCn => "auto",
-                _ => DEFAULT_COOKIE_SOURCE,
+            .unwrap_or_else(|| {
+                provider_default_cookie_source(id).unwrap_or(match id {
+                    ProviderId::Kimi
+                    | ProviderId::Hyper
+                    | ProviderId::Groq
+                    | ProviderId::Langdock
+                    | ProviderId::LithosAI
+                    | ProviderId::MuseAI
+                    | ProviderId::WorkBuddy
+                    | ProviderId::TinyApi
+                    | ProviderId::Xapi
+                    | ProviderId::Parallel
+                    | ProviderId::ClaudePlatform
+                    | ProviderId::GoogleDeveloper
+                    | ProviderId::TraeCn => "auto",
+                    _ => DEFAULT_COOKIE_SOURCE,
+                })
             })
     }
 
@@ -563,4 +565,10 @@ impl Settings {
         }
         crate::core::brand_color(id).to_string()
     }
+}
+
+/// A provider's own default cookie source: the first value of its
+/// `cookie_source_values`, if it declares any.
+fn provider_default_cookie_source(id: ProviderId) -> Option<&'static str> {
+    id.cookie_source_values().first().copied()
 }

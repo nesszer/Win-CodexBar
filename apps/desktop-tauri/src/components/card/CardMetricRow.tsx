@@ -66,6 +66,7 @@ export default function CardMetricRow({
   display,
   resetFormatMode,
   barHeight = DEFAULT_BAR_HEIGHT,
+  retained = false,
 }: {
   title: string;
   snap: RateWindowSnapshot;
@@ -74,6 +75,8 @@ export default function CardMetricRow({
   display: MetricRowDisplay;
   resetFormatMode?: ResetTimeFormatMode;
   barHeight?: number;
+  /** The reading is retained after a failed quota refresh; the fill goes neutral. */
+  retained?: boolean;
 }) {
   const { t } = useLocale();
   const {
@@ -168,7 +171,7 @@ export default function CardMetricRow({
           </span>
           {row.resetText && <span className="menu-metric__reset">{row.resetText}</span>}
         </div>
-        <UsageProgressBar bar={row.bar} label={title} />
+        <UsageProgressBar bar={row.bar} label={title} retained={retained} />
         {row.metaText && <div className="menu-metric__meta">{row.metaText}</div>}
         {!compactOverview && detailText && (
           <div className="menu-metric__detail">{detailText}</div>
@@ -182,7 +185,7 @@ export default function CardMetricRow({
   return (
     <div className="menu-metric">
       <span className="menu-metric__title">{title}</span>
-      <UsageProgressBar bar={row.bar} label={title} height={barHeight} />
+      <UsageProgressBar bar={row.bar} label={title} height={barHeight} retained={retained} />
       {(row.percentText || row.resetText) && (
         <div className="menu-metric__head">
           {row.percentText && <span className="menu-metric__percent">{row.percentText}</span>}

@@ -156,6 +156,10 @@ For Claude, browser cookies (the `sessionKey`) are preferred, because they match
 | Trae CN | Browser cookies / manual Cookie header | Credit allowance used against total, remaining credits, plan name |
 | Chatbox AI | License key | Remaining plan, reward, top-up and image quotas, plan name, plan reset and expiry |
 | abliteration.ai | API Key | Prepaid USD credits: remaining balance, used against total |
+| SiliconFlow | API Key | Prepaid balance in CNY (China) or USD (international) |
+| TrustedRouter | API Key | Key spending limit: remaining balance and daily, weekly, monthly and total spend |
+| Tripo | API Key | Available credit balance and reserved (frozen) credits |
+| OpenDesign | Browser cookies / manual Cookie header | Five-hour and weekly subscription allowance for the active workspace |
 
 </details>
 

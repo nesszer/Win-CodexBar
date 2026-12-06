@@ -458,6 +458,21 @@ Abliteration cli=abliteration display="abliteration.ai" cookie=None color=#1B1B1
   map=["abliteration"]
   metadata=ProviderMetadata { id: Abliteration, display_name: "abliteration.ai", session_label: "Credits", weekly_label: "Usage", supports_opus: false, supports_credits: false, default_enabled: false, is_primary: false, dashboard_url: Some("https://abliteration.ai"), status_page_url: None, tertiary_label_key: None }
   sources=[Auto, OAuth] oauth=false web=false cli=false
+TrustedRouter cli=trustedrouter display="TrustedRouter" cookie=None color=#A9CDB9 deprecated=false blocking=None
+  map=["trustedrouter"]
+  metadata=ProviderMetadata { id: TrustedRouter, display_name: "TrustedRouter", session_label: "Limit", weekly_label: "Usage", supports_opus: false, supports_credits: false, default_enabled: false, is_primary: false, dashboard_url: Some("https://trustedrouter.com/console"), status_page_url: None, tertiary_label_key: None }
+  sources=[Auto, OAuth] oauth=false web=false cli=false
+Tripo cli=tripo display="Tripo" cookie=None color=#F8CF00 deprecated=false blocking=None
+  map=["tripo"]
+  metadata=ProviderMetadata { id: Tripo, display_name: "Tripo", session_label: "Credits", weekly_label: "Credits", supports_opus: false, supports_credits: false, default_enabled: false, is_primary: false, dashboard_url: Some("https://developers.tripo3d.ai/en/billing"), status_page_url: Some("https://tripo3d.statuspage.io"), tertiary_label_key: None }
+  sources=[Auto, OAuth] oauth=false web=false cli=false
+SiliconFlow cli=siliconflow display="SiliconFlow" cookie=None color=#6E29F5 deprecated=false blocking=None
+  map=["siliconflow"]
+  metadata=ProviderMetadata { id: SiliconFlow, display_name: "SiliconFlow", session_label: "Balance", weekly_label: "Balance", supports_opus: false, supports_credits: false, default_enabled: false, is_primary: false, dashboard_url: Some("https://cloud.siliconflow.cn"), status_page_url: None, tertiary_label_key: None }
+  sources=[Auto, OAuth] oauth=false web=false cli=false
+OpenDesign cli=opendesign display="OpenDesign" cookie=Some("amr-api.open-design.ai") color=#202020 deprecated=false blocking=None
+  map=["open-design", "opendesign"]
+  metadata=ProviderMetadata { id: OpenDesign, display_name: "OpenDesign", session_label: "Session", weekly_label: "Weekly", supports_opus: false, supports_credits: false, default_enabled: false, is_primary: false, dashboard_url: Some("https://open-design.ai/cloud/dashboard"), status_page_url: None, tertiary_label_key: None }
 GoogleDeveloper cli=googledeveloper display="Google Developer Program" cookie=Some("me.developers.google.com") color=#5B8DEF deprecated=false blocking=None
   map=["google-developer", "googledeveloper"]
   metadata=ProviderMetadata { id: GoogleDeveloper, display_name: "Google Developer Program", session_label: "Cloud credits", weekly_label: "Balance", supports_opus: false, supports_credits: false, default_enabled: false, is_primary: false, dashboard_url: Some("https://me.developers.google.com/benefits"), status_page_url: None, tertiary_label_key: None }

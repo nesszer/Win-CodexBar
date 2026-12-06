@@ -804,6 +804,33 @@ pub fn get_api_key_providers() -> Vec<ProviderConfigInfo> {
             dashboard_url: Some("https://abliteration.ai"),
         },
         ProviderConfigInfo {
+            id: ProviderId::SiliconFlow,
+            name: "SiliconFlow",
+            api_key_env_var: Some("SILICONFLOW_API_KEY"),
+            api_key_help: Some(
+                "API key from your SiliconFlow account. Or set SILICONFLOW_API_KEY. Refresh only reads the balance.",
+            ),
+            dashboard_url: Some("https://cloud.siliconflow.cn/account/ak"),
+        },
+        ProviderConfigInfo {
+            id: ProviderId::TrustedRouter,
+            name: "TrustedRouter",
+            api_key_env_var: Some("TRUSTEDROUTER_API_KEY"),
+            api_key_help: Some(
+                "API key from your TrustedRouter console (trustedrouter.com/console/api-keys). Or set TRUSTEDROUTER_API_KEY. Refresh only reads the key's limit and spend and never sends inference requests.",
+            ),
+            dashboard_url: Some("https://trustedrouter.com/console"),
+        },
+        ProviderConfigInfo {
+            id: ProviderId::Tripo,
+            name: "Tripo",
+            api_key_env_var: Some("TRIPO_API_KEY"),
+            api_key_help: Some(
+                "API key from your Tripo account. Or set TRIPO_API_KEY. Refresh only reads your credit balance.",
+            ),
+            dashboard_url: Some("https://developers.tripo3d.ai/en/keys"),
+        },
+        ProviderConfigInfo {
             id: ProviderId::Cosmic,
             name: "Cosmic AI",
             api_key_env_var: Some("COSMIC_TOKEN"),

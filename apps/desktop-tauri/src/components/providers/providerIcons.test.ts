@@ -162,11 +162,48 @@ describe("provider icon registry", () => {
     expect(PROVIDER_ICON_REGISTRY.elevenlabs.brandColor.toLowerCase()).toBe("#111827");
   });
 
+  it("uses the OpenDesign icon in its brand color", () => {
+    expect(PROVIDER_ICON_REGISTRY.opendesign.brandColor.toLowerCase()).toBe("#202020");
+    expect(PROVIDER_ICON_REGISTRY.opendesign.svgPath).toContain('fill="currentColor"');
+  });
+
   it("paints abliteration.ai bars in the label color and resolves its display name", () => {
     expect(providerBarAccent("abliteration")).toBe("var(--text-primary, rgba(0, 0, 0, 0.85))");
     expect(providerBarAccent("abliteration.ai")).toBe("var(--text-primary, rgba(0, 0, 0, 0.85))");
     expect(PROVIDER_ICON_REGISTRY.abliteration.brandColor.toLowerCase()).toBe("#1b1b1b");
     expect(PROVIDER_ICON_REGISTRY.abliteration.svgPath).toContain('fill="currentColor"');
+  });
+
+  it("paints OpenDesign bars in the label color, not its near-black brand color", () => {
+    expect(providerBarAccent("opendesign")).toBe("var(--text-primary, rgba(0, 0, 0, 0.85))");
+    expect(providerBarAccent("open-design")).toBe("var(--text-primary, rgba(0, 0, 0, 0.85))");
+  });
+
+  it("paints SiliconFlow with its brand color and icon", () => {
+    expect(PROVIDER_ICON_REGISTRY.siliconflow.brandColor.toLowerCase()).toBe("#6e29f5");
+    expect(PROVIDER_ICON_REGISTRY.siliconflow.svgPath).toContain('fill="currentColor"');
+    expect(PROVIDER_ICON_REGISTRY.siliconflow.svgPath).toContain("M50.7172 0H27.6622");
+  });
+
+  it("keeps the Tripo brand color and a currentColor glyph", () => {
+    expect(PROVIDER_ICON_REGISTRY.tripo.brandColor.toLowerCase()).toBe("#f8cf00");
+    expect(PROVIDER_ICON_REGISTRY.tripo.svgPath).toContain('fill="currentColor"');
+  });
+
+  it("paints TrustedRouter bars in the label color and keeps its brand color", () => {
+    expect(providerBarAccent("trustedrouter")).toBe("var(--text-primary, rgba(0, 0, 0, 0.85))");
+    expect(PROVIDER_ICON_REGISTRY.trustedrouter.brandColor.toLowerCase()).toBe("#a9cdb9");
+    expect(PROVIDER_ICON_REGISTRY.trustedrouter.svgPath).toContain('fill="currentColor"');
+  });
+
+  it("reads label-colored bars from the provider icon entry", () => {
+    for (const id of ["elevenlabs", "abliteration", "trustedrouter"]) {
+      expect(PROVIDER_ICON_REGISTRY[id].barColor).toBe("label");
+      expect(providerBarAccent(id)).toBe("var(--text-primary, rgba(0, 0, 0, 0.85))");
+    }
+    expect(PROVIDER_ICON_REGISTRY.claude.barColor).toBeUndefined();
+    expect(providerBarAccent("claude")).toBe(PROVIDER_ICON_REGISTRY.claude.brandColor);
+    expect(providerBarAccent("elevenlabs", "#ff0000")).toBe("#ff0000");
   });
 
   it("uses the user's override, else the brand color, for card bars", () => {
@@ -200,6 +237,7 @@ describe("provider icon registry", () => {
       "flora",
       "linkup",
       "manus",
+      "opendesign",
       "parallel",
       "replicate",
       "soniox",

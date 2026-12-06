@@ -691,6 +691,8 @@ locale_keys! {
     RegionMiMoSingapore,
     RegionZaiGlobal,
     RegionZaiChinaMainland,
+    RegionSiliconFlowChina,
+    RegionSiliconFlowGlobal,
     ProviderManualCookieMissing,
     ProviderUseAutomaticCookies,
     ProviderRegion,
@@ -1411,9 +1413,10 @@ locale_keys! {
     BannerRetry,
 
     // Tauri desktop shell — providers sidebar (Phase 6a)
-    ProviderSidebarSearch,
     ProviderSidebarClearSearch,
     ProviderSidebarNoMatches,
+    SettingsSidebarSearch,
+    SettingsSidebarNoMatches,
     ProviderSidebarReorderHint,
     ProviderSidebarMoveUp,
     ProviderSidebarMoveDown,
@@ -1983,6 +1986,7 @@ locale_keys! {
     ProviderLabelSubscriptionCreditsAvailable,
     ProviderLabelTotalCreditsAvailable,
     ProviderLabelTotalCredits,
+    ProviderLabelThisWeek,
     ProviderLabelUsedThisCycle,
     ProviderLabelBankCap,
     ProviderLabelNextRefill,

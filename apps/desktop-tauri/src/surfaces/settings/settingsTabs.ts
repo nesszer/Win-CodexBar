@@ -83,7 +83,7 @@ interface NamedProvider {
 
 /** Lowercase with diacritics removed, so "Zâi" and "zai" compare equal. */
 function searchKey(text: string): string {
-  return text.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase();
+  return text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 }
 
 /**
@@ -92,14 +92,37 @@ function searchKey(text: string): string {
  * case and accents. A blank query keeps every provider.
  */
 export function filterProvidersByQuery<T extends NamedProvider>(providers: T[], query: string): T[] {
-  const words = query.trim().split(/\s+/).filter(Boolean).map(searchKey);
+  const words = queryWords(query);
   if (words.length === 0) return providers;
-  return providers.filter((provider) => {
-    const fields = [provider.displayName, provider.id, ...(provider.cliAliases ?? [])].map(
-      searchKey,
-    );
-    return words.every((word) => fields.some((field) => field.includes(word)));
-  });
+  return providers.filter((provider) =>
+    matchesWords(words, [provider.displayName, provider.id, ...(provider.cliAliases ?? [])]),
+  );
+}
+
+/** Lowercased query words with accents removed; empty for a blank query. */
+function queryWords(query: string): string[] {
+  return query.trim().split(/\s+/).filter(Boolean).map(searchKey);
+}
+
+/** True when every query word is found in at least one of the fields (ignoring case and accents). */
+function matchesWords(words: string[], fields: string[]): boolean {
+  const keys = fields.map(searchKey);
+  return words.every((word) => keys.some((field) => field.includes(word)));
+}
+
+/**
+ * Search the app panes by their localized title (macOS `SettingsSearch.filteredPanes`).
+ * Every word of the query must match the title, ignoring case and accents. A blank
+ * query keeps every pane, in order.
+ */
+export function filterSidebarPanes(
+  panes: SidebarPane[],
+  query: string,
+  label: (key: LocaleKey) => string,
+): SidebarPane[] {
+  const words = queryWords(query);
+  if (words.length === 0) return panes;
+  return panes.filter((pane) => matchesWords(words, [label(pane.labelKey)]));
 }
 
 /**
