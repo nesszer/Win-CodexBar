@@ -46,6 +46,7 @@ const WEEKLY_SECONDS: f64 = 604_800.0;
 const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
 
 const MISSING_CREDENTIAL: &str = "Sign in to OpenDesign, then refresh CodexBar.";
+const SIGN_IN_URL: &str = "https://open-design.ai/cloud/login";
 const REQUEST_FAILED: &str = "OpenDesign request failed. Try again later.";
 const ACCESS_DENIED: &str = "OpenDesign billing access was denied.";
 const FORMAT_CHANGED: &str = "OpenDesign usage response format changed.";
@@ -132,7 +133,7 @@ impl OpenDesignProvider {
             }
         }
         if rejected {
-            return Err(ProviderError::AuthRequired);
+            return Err(missing_credential());
         }
         match sessions.exhaustion_error() {
             ProviderError::NoCookies => Err(missing_credential()),
@@ -392,7 +393,10 @@ fn optional_text(body: &Value, key: &str) -> Option<String> {
 }
 
 fn missing_credential() -> ProviderError {
-    ProviderError::NotInstalled(MISSING_CREDENTIAL.into())
+    ProviderError::BrowserSignInRequired {
+        message: MISSING_CREDENTIAL.into(),
+        sign_in_url: SIGN_IN_URL.into(),
+    }
 }
 
 fn format_changed() -> ProviderError {

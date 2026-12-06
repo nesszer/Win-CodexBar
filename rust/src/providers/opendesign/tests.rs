@@ -21,6 +21,16 @@ const WEEKLY: &str = r#"{"durationSeconds":604800,"usedCredits":"10451","limitCr
 const MONTHLY_EXTRA: &str =
     r#"{"durationSeconds":2592000,"usedCredits":"1","limitCredits":"9","remainingCredits":"8"}"#;
 
+/// The sign-in prompt a missing or rejected browser session produces: the
+/// upstream message and the Open Design login page (Swift descriptor loginURL).
+fn is_sign_in_prompt(error: &ProviderError) -> bool {
+    matches!(
+        error,
+        ProviderError::BrowserSignInRequired { message, sign_in_url }
+            if message == MISSING_CREDENTIAL && sign_in_url == "https://open-design.ai/cloud/login"
+    )
+}
+
 fn usage_body(windows: &[&str]) -> String {
     format!(
         r#"{{"workspaceId":"workspace-fixture","eligible":true,"tier":"go","windows":[{}]}}"#,
@@ -332,10 +342,7 @@ async fn every_rejected_session_reports_an_expired_sign_in() {
         .expect_err("all sessions rejected");
     first.assert_async().await;
     second.assert_async().await;
-    assert!(
-        matches!(error, ProviderError::AuthRequired),
-        "unexpected error: {error}"
-    );
+    assert!(is_sign_in_prompt(&error), "unexpected error: {error}");
 }
 
 #[tokio::test]
@@ -383,7 +390,7 @@ async fn off_or_empty_cookie_source_sends_nothing_and_reads_no_browser() {
     let error = fetch(&server, &off, &store)
         .await
         .expect_err("off must fail closed");
-    assert!(matches!(error, ProviderError::NotInstalled(ref m) if m == MISSING_CREDENTIAL));
+    assert!(is_sign_in_prompt(&error), "unexpected error: {error}");
     assert!(store.reads().is_empty(), "off must not read a browser");
     none.assert_async().await;
 }
@@ -420,7 +427,7 @@ async fn invalid_pasted_header_fails_closed_without_a_browser_read() {
     let error = fetch(&server, &manual("Cookie:"), &store)
         .await
         .expect_err("an empty pasted header is not a session");
-    assert!(matches!(error, ProviderError::NotInstalled(ref m) if m == MISSING_CREDENTIAL));
+    assert!(is_sign_in_prompt(&error), "unexpected error: {error}");
     assert!(store.reads().is_empty());
 }
 
@@ -459,7 +466,7 @@ async fn host_only_parent_cookie_alone_is_not_a_session() {
     let error = fetch(&server, &FetchContext::default(), &store)
         .await
         .expect_err("no session reaches the API host");
-    assert!(matches!(error, ProviderError::NotInstalled(ref m) if m == MISSING_CREDENTIAL));
+    assert!(is_sign_in_prompt(&error), "unexpected error: {error}");
 }
 
 #[tokio::test]
@@ -473,10 +480,7 @@ async fn browser_read_failures_are_not_reported_as_a_missing_sign_in() {
     let error = fetch(&server, &FetchContext::default(), &store)
         .await
         .expect_err("an unreadable browser has no session");
-    assert!(
-        !matches!(&error, ProviderError::NotInstalled(m) if m == MISSING_CREDENTIAL),
-        "unexpected error: {error}"
-    );
+    assert!(!is_sign_in_prompt(&error), "unexpected error: {error}");
 }
 
 #[tokio::test]
