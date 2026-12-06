@@ -1,3 +1,4 @@
+import type { RegionOption } from "../../types/generated/RegionOption";
 import type {
   AccountUsageEntryBridge,
   AgentSession,
@@ -121,7 +122,8 @@ export interface ProofScenario {
   agentSessions?: AgentSessionDiscoveryResult;
   /** API-key provider rows served by `get_api_key_providers`; absent means none. */
   apiKeyProviders?: ApiKeyProviderInfoBridge[];
-  regionOptions?: { value: string; label: string }[];
+  /** Region picker options by provider id; a provider without an entry has none. */
+  regionOptions?: Record<string, RegionOption[]>;
 }
 
 export interface LocalSpendFixture {
@@ -1509,10 +1511,12 @@ function siliconflowBalanceScenario(now: Date): ProofScenario {
         dashboardUrl: "https://cloud.siliconflow.cn/account/ak",
       },
     ],
-    regionOptions: [
-      { value: "cn", label: "China (siliconflow.cn, CNY)" },
-      { value: "global", label: "International (siliconflow.com, USD)" },
-    ],
+    regionOptions: {
+      siliconflow: [
+        { value: "cn", label: "China (siliconflow.cn, CNY)" },
+        { value: "global", label: "International (siliconflow.com, USD)" },
+      ],
+    },
   };
 }
 
