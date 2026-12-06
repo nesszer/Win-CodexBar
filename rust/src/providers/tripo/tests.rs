@@ -180,3 +180,59 @@ fn missing_key_maps_to_the_settings_guidance() {
         ProviderError::NotInstalled(message) if message == CHECK_KEY
     ));
 }
+
+#[tokio::test]
+async fn balance_row_is_the_declared_tray_balance_detail() {
+    let result = fetch(CONTRACT).await;
+    let tray_balance = ProviderId::Tripo
+        .balance_display_detail_ids()
+        .iter()
+        .find_map(|id| {
+            result
+                .display_details()
+                .iter()
+                .find(|detail| detail.id() == *id)
+        })
+        .map(|detail| detail.value());
+    assert_eq!(tray_balance, Some("125.75"));
+}
+
+#[test]
+fn api_key_settings_expose_the_tripo_key_field() {
+    let info = crate::settings::get_api_key_providers()
+        .into_iter()
+        .find(|info| info.id == ProviderId::Tripo)
+        .expect("Tripo api key metadata");
+    assert_eq!(info.name, "Tripo");
+    assert_eq!(info.api_key_env_var, Some(API_KEY_ENV));
+    assert_eq!(
+        info.dashboard_url,
+        Some("https://developers.tripo3d.ai/en/keys")
+    );
+}
+
+#[tokio::test]
+async fn redirects_are_not_followed_with_the_api_key() {
+    let mut server = Server::new_async().await;
+    let base = server.url();
+    let redirected = server
+        .mock("GET", "/redirected")
+        .expect(0)
+        .create_async()
+        .await;
+    let location = format!("{base}/redirected");
+    let first = server
+        .mock("GET", BALANCE_PATH)
+        .match_header("authorization", format!("Bearer {KEY}").as_str())
+        .with_status(302)
+        .with_header("location", location.as_str())
+        .expect(1)
+        .create_async()
+        .await;
+    let result = TripoProvider::with_base_url(&base)
+        .fetch_usage(&context(SourceMode::Auto))
+        .await;
+    first.assert_async().await;
+    redirected.assert_async().await;
+    assert!(matches!(result, Err(ProviderError::Other(ref message)) if message == REQUEST_FAILED));
+}

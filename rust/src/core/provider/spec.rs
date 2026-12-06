@@ -805,5 +805,6 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
     spec(P::Tripo, "tripo", "Tripo", "#F8CF00")
         .labels("Credits", "Credits")
         .dashboard("https://developers.tripo3d.ai/en/billing")
-        .status("https://tripo3d.statuspage.io"),
+        .status("https://tripo3d.statuspage.io")
+        .balance_details(&["balance"]),
 ];
