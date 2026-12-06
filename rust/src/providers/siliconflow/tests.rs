@@ -152,6 +152,22 @@ async fn malformed_success_bodies_fail_closed() {
 }
 
 #[tokio::test]
+async fn non_finite_string_amounts_fail_closed() {
+    // 400 nines pass the plain-decimal check but parse to infinity.
+    let huge = "9".repeat(400);
+    let bodies = [
+        format!(r#"{{"code":20000,"status":true,"data":{{"totalBalance":"{huge}"}}}}"#),
+        format!(
+            r#"{{"code":20000,"status":true,"data":{{"totalBalance":"1","chargeBalance":"{huge}"}}}}"#
+        ),
+    ];
+    for body in bodies {
+        let error = error_of(fetch_with(200, &body, None).await);
+        assert!(matches!(error, ProviderError::Parse(_)), "{error:?}");
+    }
+}
+
+#[tokio::test]
 async fn error_statuses_map_to_fixed_messages_without_echoing_the_body() {
     let cases: [(usize, &str, &str); 8] = [
         (401, PRIVATE_MARKER, CHECK_KEY),

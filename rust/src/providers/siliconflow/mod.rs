@@ -365,7 +365,7 @@ fn money_value(value: &Value) -> Option<f64> {
     match value {
         Value::Number(number) => number.as_f64().filter(|value| value.is_finite()),
         Value::String(text) => is_plain_decimal(text)
-            .then(|| text.parse::<f64>().ok())
+            .then(|| text.parse::<f64>().ok().filter(|value| value.is_finite()))
             .flatten(),
         _ => None,
     }
