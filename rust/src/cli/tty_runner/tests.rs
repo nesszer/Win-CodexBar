@@ -268,3 +268,16 @@ fn test_enriched_path() {
         }
     }
 }
+
+#[test]
+fn which_does_not_fall_back_when_a_tool_locator_rejects() {
+    let generic_hit = std::env::temp_dir().join("codexbar-generic-hit.exe");
+    for tool in ["codex", "claude"] {
+        let found = super::which_with(tool, || None, || None, |_| Some(generic_hit.clone()));
+        assert_eq!(found, None, "{tool} fell back to the generic lookup");
+    }
+    assert_eq!(
+        super::which_with("other", || None, || None, |_| Some(generic_hit.clone())),
+        Some(generic_hit.clone())
+    );
+}

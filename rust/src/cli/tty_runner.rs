@@ -70,14 +70,12 @@ impl TtyCommandRunner {
     /// Locate a binary on the PATH. Codex and Claude use their own locators; a
     /// result those locators reject stays rejected, with no generic lookup after it.
     pub fn which(tool: &str) -> Option<PathBuf> {
-        if tool == "codex" {
-            return crate::codex_cli::locate_codex_binary();
-        }
-        if tool == "claude" {
-            return crate::providers::claude::locate_claude_binary();
-        }
-        // Absolute PATH entries only; `where` would search the working directory first.
-        find_helper(tool)
+        which_with(
+            tool,
+            crate::codex_cli::locate_codex_binary,
+            crate::providers::claude::locate_claude_binary,
+            find_helper,
+        )
     }
 
     fn is_explicit_binary_path(binary: &str) -> bool {
@@ -501,6 +499,21 @@ impl Default for TtyCommandRunner {
 }
 
 /// Milliseconds since `start`, saturating, for trace fields.
+/// Routes `which` to the tool's own locator. A locator's answer, None included, is final; the
+/// generic PATH lookup runs only for other tools.
+fn which_with(
+    tool: &str,
+    codex: impl FnOnce() -> Option<PathBuf>,
+    claude: impl FnOnce() -> Option<PathBuf>,
+    generic: impl FnOnce(&str) -> Option<PathBuf>,
+) -> Option<PathBuf> {
+    match tool {
+        "codex" => codex(),
+        "claude" => claude(),
+        _ => generic(tool),
+    }
+}
+
 fn elapsed_ms(start: Instant) -> u64 {
     u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
