@@ -299,7 +299,11 @@ function copilotSnapshot(now: Date): ProviderUsageSnapshot {
   );
 }
 
-/** Console prepaid credits; siloed from Claude: no plan or email, ever. */
+/**
+ * Console prepaid credits (synthetic: invented amounts, not real billing);
+ * siloed from Claude: no plan or email, ever. The cost is balance-only, as the
+ * Rust fetch sets it: used 0, the $187.25 balance in `balance`.
+ */
 function claudePlatformSnapshot(now: Date): ProviderUsageSnapshot {
   return providerSnapshot(
     {
@@ -314,6 +318,23 @@ function claudePlatformSnapshot(now: Date): ProviderUsageSnapshot {
       secondaryLabel: "Purchased credit",
       accountOrganization: "Example Studio",
       sourceLabel: "web",
+      cost: {
+        titleKey: "CreditsTitle",
+        balance: 187.25,
+        balanceUpdatedAt: isoBefore(now, 2),
+        accountId: null,
+        formattedBalance: "$187.25",
+        daily: [],
+        alwaysVisible: false,
+        used: 0,
+        limit: null,
+        remaining: null,
+        currencyCode: "USD",
+        period: "Prepaid credits",
+        resetsAt: null,
+        formattedUsed: "$0.00",
+        formattedLimit: null,
+      },
     },
   );
 }
