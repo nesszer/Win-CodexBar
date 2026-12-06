@@ -616,9 +616,13 @@ fn applied_result(credit: &AppliedCredit, email: &str) -> ProviderFetchResult {
                 .and_then(|row| row.with_section_title(BILLING_SECTION)),
         );
     }
+    // Windows labels `used` as spend ("Used" in Settings, "Cost" in the CLI), so
+    // it carries the consumed part of the grant; the remaining part is the balance.
+    // Upstream puts the remaining amount in both.
+    let used_amount = major_units((credit.granted.nanos - left).max(0));
     ProviderFetchResult::new(usage, "web")
         .with_cost(
-            CostSnapshot::new(left_amount, currency.to_owned(), "Monthly credits")
+            CostSnapshot::new(used_amount, currency.to_owned(), "Monthly credits")
                 .with_balance(left_amount)
                 .with_card_title(LocaleKey::CreditsTitle),
         )

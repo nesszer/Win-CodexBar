@@ -242,7 +242,11 @@ async fn applied_credit_builds_balance_billing_and_details() {
     );
     let cost = result.cost.as_ref().expect("monthly cost");
     assert_eq!(cost.balance, Some(81.7));
-    assert_eq!(cost.used, 81.7);
+    assert!(
+        (cost.used - 18.3).abs() < 1e-9,
+        "used is the consumed part: {}",
+        cost.used
+    );
     assert_eq!(cost.currency_code, "USD");
     assert_eq!(cost.period, "Monthly credits");
     assert_eq!(cost.card_title_key, Some(LocaleKey::CreditsTitle));
