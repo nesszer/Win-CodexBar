@@ -52,6 +52,9 @@ pub struct RateWindowSnapshot {
     /// The window feeds the tray and float bar only; the card draws no row for it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hidden_on_card: bool,
+    /// A synthetic stand-in for an unmeasured lane; the compact Overview does not count it as a quota row.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_placeholder: bool,
     #[serde(default)]
     pub reserve_percent: Option<f64>,
     #[serde(default)]
@@ -127,6 +130,7 @@ impl RateWindowSnapshot {
             description_is_detail: rw.description_is_detail,
             reset_regenerates: rw.reset_regenerates,
             hidden_on_card: rw.hidden_on_card,
+            is_placeholder: rw.is_placeholder,
         }
     }
 
@@ -478,6 +482,10 @@ pub struct ProviderUsageSnapshot {
     /// `dataConfidence == .estimated`); percent surfaces prefix them with `~`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub quota_estimated: bool,
+    /// The card shows a cached reading because the latest quota refresh failed.
+    /// Sent only when true, so fresh snapshots keep the same wire shape.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub quota_refresh_failed: bool,
     #[serde(default)]
     pub account_organization: Option<String>,
     #[serde(default)]
@@ -534,6 +542,7 @@ impl Default for ProviderUsageSnapshot {
             pace: None,
             pace_authoritative: default_pace_authoritative(),
             quota_estimated: false,
+            quota_refresh_failed: false,
             account_organization: None,
             tray_status_label: None,
             fetch_duration_ms: None,
@@ -845,6 +854,7 @@ impl ProviderUsageSnapshot {
             pace,
             pace_authoritative: allows_pace,
             quota_estimated: result.quota_estimated,
+            quota_refresh_failed: false,
             account_organization: usage.account_organization.clone(),
             tray_status_label: None,
             fetch_duration_ms: None,

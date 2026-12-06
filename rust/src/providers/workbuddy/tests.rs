@@ -1618,3 +1618,26 @@ async fn automatic_cookies_ignore_the_saved_user_agent() {
         );
     }
 }
+
+/// Runs the real `fetch_usage` for `ctx` with a counting browser-session
+/// source and a local stand-in server, and returns how many times that source
+/// was read. Callers assert only the read count.
+pub(crate) async fn browser_session_reads(ctx: &FetchContext) -> usize {
+    thread_local! {
+        static READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+    fn counting_sessions() -> BrowserSessions {
+        READS.with(|reads| reads.set(reads.get() + 1));
+        BrowserSessions::default()
+    }
+    READS.with(|reads| reads.set(0));
+    let (base_url, _log) = serve(|_| (401, String::new()));
+    let client = Client::builder()
+        .redirect(Policy::none())
+        .build()
+        .expect("test HTTP client");
+    let provider =
+        WorkBuddyProvider::with_parts(&base_url, client, no_chrome, fixture_now, counting_sessions);
+    drop(provider.fetch_usage(ctx).await);
+    READS.with(|reads| reads.get())
+}

@@ -2,6 +2,7 @@ import type {
   AccountUsageEntryBridge,
   AgentSession,
   AgentSessionDiscoveryResult,
+  ApiKeyProviderInfoBridge,
   ClaudeAccount,
   ClaudeSwapAccount,
   ClaudeSwapAccountsState,
@@ -17,6 +18,7 @@ import type {
   DetectedBrowserBridge,
   ProviderUsageSnapshot,
   QuotaWindowHistoryBridge,
+  RegionOption,
   SettingsSnapshot,
   SpendModelRow,
   TokenAccountBridge,
@@ -39,10 +41,12 @@ export const PROOF_SCENARIO_NAMES = [
   "overview-all-accounts",
   "overview-all-accounts-private",
   "errors",
+  "retained-quota-failed",
   "empty",
   "cursor-weekly",
   "openai-live-spend",
   "claude-plan-hidden",
+  "claude-weekly-only",
   "classic-look",
   "codex-tool-activity",
   "usage-spend-unknown-tokens",
@@ -64,10 +68,14 @@ export const PROOF_SCENARIO_NAMES = [
   "vercel",
   "vercel-team-id-invalid",
   "kimi-bonus-credits",
+  "notion-personal-allowances",
+  "long-detail-rows",
   "agent-sessions-hosts",
   "copilot-daily-target",
   "perplexity-org-credits",
   "workbuddy-manual-cookies",
+  "mimo-token-plan-key",
+  "claude-enterprise-compact",
   "workbuddy-reward-credits",
   "pi-icon",
 ] as const;
@@ -112,6 +120,10 @@ export interface ProofScenario {
   workspaceIds?: Record<string, string>;
   /** Error a workspace-value save rejects with, by provider id; absent means saves succeed. */
   workspaceIdSaveErrors?: Record<string, string>;
+  /** API-region picker options by provider id; absent means none. */
+  regionOptions?: Record<string, RegionOption[]>;
+  /** Providers the API-key section serves; absent means none. */
+  apiKeyProviders?: ApiKeyProviderInfoBridge[];
   /** Agent-session discovery served by `list_agent_sessions`; absent means disabled. */
   agentSessions?: AgentSessionDiscoveryResult;
 }
@@ -627,6 +639,38 @@ function overviewAllAccountsScenario(now: Date, hidePersonalInfo: boolean): Proo
   };
 }
 
+/**
+ * Claude keeps its last good reading after a failed quota refresh (the port
+ * clears the error on this path, so the card shows bars), so its quota bars go
+ * neutral. Codex is a fresh reading and keeps the provider tint.
+ */
+function retainedQuotaFailedScenario(now: Date): ProofScenario {
+  const claude = providerSnapshot(
+    {
+      providerId: "claude",
+      displayName: "Claude",
+      primary: rateWindow(now, 34, SESSION_MINUTES, null),
+      primaryLabel: "Session (5h)",
+      updatedAt: isoBefore(now, 25),
+    },
+    {
+      secondary: rateWindow(now, 61, 10_080, null),
+      secondaryLabel: "Weekly",
+      quotaRefreshFailed: true,
+      sourceLabel: "oauth",
+    },
+  );
+  return {
+    name: "retained-quota-failed",
+    settings: baseSettings({ enabledProviders: ["codex", "claude"] }),
+    catalog: PROOF_PROVIDER_CATALOG,
+    providers: [codexSnapshot(now, "dev@example.com"), claude],
+    codexAccounts: singleCodexAccount(now),
+    claudeAccounts: [],
+    localSpend: [codexSpend(), claudeSpend()],
+  };
+}
+
 function errorsScenario(now: Date): ProofScenario {
   const claude = providerSnapshot(
     {
@@ -786,6 +830,41 @@ function claudePlanHiddenScenario(now: Date): ProofScenario {
         ? { ...snapshot, hiddenUsageItemIds: ["section:subscription"] }
         : snapshot,
     ),
+  };
+}
+
+/**
+ * Weekly-only Claude plan (upstream #4914): `five_hour` is null, so the backend
+ * sends its missing-session placeholder hidden on the card and the card shows
+ * only the Weekly row.
+ */
+function claudeWeeklyOnlyScenario(now: Date): ProofScenario {
+  const base = defaultScenario(now);
+  return {
+    ...base,
+    name: "claude-weekly-only",
+    providers: [
+      codexSnapshot(now, "dev@example.com"),
+      weeklyOnlySnapshot(now, claudeSnapshot(now)),
+      cursorSnapshot(now),
+      geminiSnapshot(now),
+      copilotSnapshot(now),
+    ],
+  };
+}
+
+/** A snapshot whose session lane is the hidden "No active 5h session" placeholder. */
+function weeklyOnlySnapshot(now: Date, snapshot: ProviderUsageSnapshot): ProviderUsageSnapshot {
+  if (!snapshot.secondary) return snapshot;
+  return {
+    ...snapshot,
+    primary: {
+      ...rateWindow(now, 0, SESSION_MINUTES, null),
+      resetDescription: "No active 5h session",
+      isInformational: true,
+      hiddenOnCard: true,
+    },
+    selectedMetric: snapshot.secondary,
   };
 }
 
@@ -1349,6 +1428,45 @@ function workBuddyManualCookiesScenario(now: Date): ProofScenario {
   };
 }
 
+/** MiMo with its Token Plan API key field, API region and usage sources (upstream #5138). */
+function mimoTokenPlanKeyScenario(now: Date): ProofScenario {
+  const order = [...catalogOrder(), "mimo"];
+  return {
+    ...defaultScenario(now),
+    name: "mimo-token-plan-key",
+    settings: baseSettings({
+      enabledProviders: ["mimo"],
+      providerOrder: order,
+      providerDefaultOrder: order,
+    }),
+    catalog: [
+      ...PROOF_PROVIDER_CATALOG,
+      {
+        id: "mimo",
+        displayName: "Xiaomi MiMo",
+        cookieDomain: "platform.xiaomimimo.com",
+        cliAliases: [],
+      },
+    ],
+    providers: [],
+    regionOptions: {
+      mimo: [
+        { value: "cn", label: "China mainland" },
+        { value: "sgp", label: "Singapore" },
+      ],
+    },
+    apiKeyProviders: [
+      {
+        id: "mimo",
+        displayName: "Xiaomi MiMo",
+        envVar: "MIMO_API_KEY",
+        help: "Optional: a Token Plan API key (tp-…) reads Token Plan quota without browser cookies. Pick the API region that matches your Token Plan base URL.",
+        dashboardUrl: "https://mimo.mi.com/docs/en-US/api/asset/credits-get",
+      },
+    ],
+  };
+}
+
 /**
  * WorkBuddy with platform reward credits (upstream #4799): the Credits meter
  * keeps the whole allowance, the reward share has its own Rewards bar with the
@@ -1436,6 +1554,107 @@ function kimiBonusCreditsScenario(now: Date): ProofScenario {
   };
 }
 
+/**
+ * Notion personal allowances (upstream #5102), shaped like its sanitized real
+ * capture: Standard 134.669 of 1,500 credits, Select 0 of 500, and the separate
+ * workspace Notion Credits balance of 300.
+ */
+function notionPersonalAllowancesScenario(now: Date): ProofScenario {
+  const detail = (id: string, sectionTitle: string, title: string, value: string, secondaryValue: string | null) => ({
+    id,
+    sectionTitle,
+    title,
+    value,
+    secondaryValue,
+    progress: null,
+  });
+  const notion = providerSnapshot(
+    {
+      providerId: "notion",
+      displayName: "Notion AI",
+      primary: rateWindow(now, (134.66869 / 1500) * 100, 31 * DAY_MINUTES, 15 * DAY_MINUTES),
+      primaryLabel: "Standard",
+      updatedAt: isoBefore(now, 2),
+    },
+    {
+      secondary: rateWindow(now, 0, 31 * DAY_MINUTES, 15 * DAY_MINUTES),
+      secondaryLabel: "Select",
+      planName: "Business",
+      accountEmail: "notion.user@example.com",
+      accountOrganization: "Example Workspace",
+      sourceLabel: "web",
+      displayDetails: [
+        detail("notion-standard-remaining", "Personal credits", "Standard remaining", "1,365.331 credits", "134.669 / 1,500 used"),
+        detail("notion-select-remaining", "Personal credits", "Select remaining", "500 credits", "0 / 500 used"),
+        detail("notion-credits", "Notion Credits", "Remaining credits", "300", null),
+      ],
+    },
+  );
+  return {
+    name: "notion-personal-allowances",
+    settings: baseSettings({ enabledProviders: ["notion"] }),
+    catalog: PROOF_PROVIDER_CATALOG,
+    providers: [notion],
+    codexAccounts: emptyCodexAccounts(),
+    claudeAccounts: [],
+    localSpend: [],
+  };
+}
+
+/**
+ * Default data plus Kimi and z.ai, with detail rows wider than the 310 px card:
+ * Claude's CLI "Status" notice (short label, long value), Kimi's gift rows
+ * (medium label, short value, long expiry under it), and z.ai's unavailable
+ * quota row (medium label, short value, long hint under it).
+ */
+function longDetailRowsScenario(now: Date): ProofScenario {
+  const base = defaultScenario(now);
+  const status = {
+    id: "claude-model-breakdown",
+    sectionTitle: null,
+    title: "Status",
+    value: "Per-model breakdown unavailable (rate limited until 2:32pm)",
+    secondaryValue: null,
+    progress: null,
+  };
+  const zai = providerSnapshot(
+    {
+      providerId: "zai",
+      displayName: "z.ai",
+      primary: { ...rateWindow(now, 0, null, null), isInformational: true, resetDescription: "¥8.66 available" },
+      primaryLabel: "Account balance",
+      updatedAt: isoBefore(now, 1),
+    },
+    {
+      sourceLabel: "api",
+      displayDetails: [
+        {
+          id: "coding-plan-usage",
+          sectionTitle: null,
+          title: "Coding Plan usage",
+          value: "Unavailable",
+          secondaryValue: "Check Usage Dashboard for complete plan usage.",
+          progress: null,
+        },
+      ],
+    },
+  );
+  return {
+    ...base,
+    name: "long-detail-rows",
+    settings: baseSettings({ enabledProviders: [...DEFAULT_ENABLED, "kimi", "zai"] }),
+    providers: [
+      ...base.providers.map((snapshot) =>
+        snapshot.providerId === "claude"
+          ? { ...snapshot, displayDetails: [...(snapshot.displayDetails ?? []), status] }
+          : snapshot,
+      ),
+      kimiSnapshot(now),
+      zai,
+    ],
+  };
+}
+
 /** Perplexity with its organization pool, the only named menu bar metric it declares. */
 function perplexityOrgCreditsScenario(now: Date): ProofScenario {
   return {
@@ -1514,16 +1733,77 @@ function agentSessionsHostsScenario(now: Date): ProofScenario {
   };
 }
 
+/**
+ * Compact Overview with a Claude Enterprise seat that reports uncapped monthly
+ * Extra usage and no quota window, only the session placeholder (upstream
+ * #4332). The card draws in full: Limit Reset Credits, the plan date and the
+ * Extra usage block. Amounts are synthetic.
+ */
+function claudeEnterpriseCompactScenario(now: Date): ProofScenario {
+  const base = defaultScenario(now);
+  return {
+    ...base,
+    name: "claude-enterprise-compact",
+    settings: { ...base.settings, overviewLayout: "compact" },
+    providers: base.providers.map((snapshot) =>
+      snapshot.providerId === "claude"
+        ? {
+            ...snapshot,
+            primary: {
+              ...snapshot.primary,
+              usedPercent: 0,
+              remainingPercent: 100,
+              resetsAt: null,
+              resetDescription: "No active 5h session",
+              isInformational: true,
+              isPlaceholder: true,
+            },
+            secondary: null,
+            secondaryLabel: null,
+            planName: "Enterprise",
+            sourceLabel: "web",
+            inventory: [
+              {
+                id: "reset-credits",
+                title: "Limit Reset Credits",
+                availableCount: 2,
+                nextExpiresAt: isoAfter(now, 3 * DAY_MINUTES),
+              },
+            ],
+            cost: {
+              balance: null,
+              balanceUpdatedAt: null,
+              accountId: null,
+              formattedBalance: null,
+              daily: [],
+              alwaysVisible: false,
+              used: 9.95,
+              limit: null,
+              remaining: null,
+              currencyCode: "USD",
+              period: "Monthly",
+              resetsAt: null,
+              formattedUsed: "$9.95",
+              formattedLimit: null,
+            },
+          }
+        : snapshot,
+    ),
+  };
+}
+
 const BUILDERS: Record<ProofScenarioName, (now: Date) => ProofScenario> = {
   default: defaultScenario,
   "two-codex-accounts": twoCodexAccountsScenario,
   "overview-all-accounts": (now) => overviewAllAccountsScenario(now, false),
   "overview-all-accounts-private": (now) => overviewAllAccountsScenario(now, true),
   errors: errorsScenario,
+  "retained-quota-failed": retainedQuotaFailedScenario,
   empty: emptyScenario,
   "cursor-weekly": cursorWeeklyScenario,
   "openai-live-spend": openAiLiveSpendScenario,
   "claude-plan-hidden": claudePlanHiddenScenario,
+  "claude-weekly-only": claudeWeeklyOnlyScenario,
   "classic-look": classicLookScenario,
   "codex-tool-activity": codexToolActivityScenario,
   "usage-spend-unknown-tokens": usageSpendUnknownTokensScenario,
@@ -1545,10 +1825,14 @@ const BUILDERS: Record<ProofScenarioName, (now: Date) => ProofScenario> = {
   vercel: vercelScenario,
   "vercel-team-id-invalid": vercelTeamIdInvalidScenario,
   "kimi-bonus-credits": kimiBonusCreditsScenario,
+  "notion-personal-allowances": notionPersonalAllowancesScenario,
+  "long-detail-rows": longDetailRowsScenario,
   "agent-sessions-hosts": agentSessionsHostsScenario,
   "copilot-daily-target": copilotDailyTargetScenario,
   "perplexity-org-credits": perplexityOrgCreditsScenario,
   "workbuddy-manual-cookies": workBuddyManualCookiesScenario,
+  "mimo-token-plan-key": mimoTokenPlanKeyScenario,
+  "claude-enterprise-compact": claudeEnterpriseCompactScenario,
   "workbuddy-reward-credits": workBuddyRewardCreditsScenario,
   "pi-icon": piIconScenario,
 };

@@ -292,7 +292,7 @@ export default function MenuCard({
         })
       : null;
   const showDetailSections = presence.showsDetailSections;
-  const showCost = !compactOverview && presence.hasCost && !!provider.cost;
+  const showCost = presence.showsCost && !!provider.cost;
   const metricDisplay = {
     resetTimeRelative,
     showResetWhenExhausted,
@@ -331,6 +331,7 @@ export default function MenuCard({
                   display={metricDisplay}
                   resetFormatMode={metric.resetFormatMode}
                   barHeight={TRAY_BAR_HEIGHT}
+                  retained={provider.quotaRefreshFailed === true}
                 />
               ))}
             </section>
