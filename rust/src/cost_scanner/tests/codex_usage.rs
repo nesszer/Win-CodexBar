@@ -1,6 +1,8 @@
 //! Codex token payloads, reasoning tokens and cached day rebuilds.
 
 use super::*;
+use crate::codex_costs::add_codex_days_map_to_summary_split;
+use crate::core::{CodexSourcePricingEvidence, CodexSourceRowCache, CodexSourceUsageRow};
 
 #[test]
 fn parses_current_codex_payload_token_count_events() {
@@ -325,5 +327,132 @@ fn reasoning_survives_scan_rebuild_and_cache_reload() {
     assert!(
         (summary.total_cost_usd - legacy_summary.total_cost_usd).abs() < 1e-12,
         "reasoning metadata must not change cost"
+    );
+}
+
+// Per-request long-context pricing. gpt-6-astra: 1e-5 per short input token,
+// 2e-5 per long input token (whole request above 272,000), Fast = 2x.
+const SPLIT_DAY: &str = "2026-09-08";
+
+/// One file per request. `with_rows` stores request rows the way a scan does.
+fn astra_requests_cache(requests: &[(i64, bool)], with_rows: bool) -> CostUsageCache {
+    let mut cache = CostUsageCache::default();
+    for (index, (input, priority)) in requests.iter().enumerate() {
+        let path = format!("request-{index}");
+        let key = if *priority {
+            "gpt-6-astra-priority"
+        } else {
+            "gpt-6-astra"
+        };
+        cache.files.insert(
+            path.clone(),
+            cached_usage_with_packed(SPLIT_DAY, key, vec![*input, 0, 0]),
+        );
+        if with_rows {
+            let row = CodexSourceUsageRow {
+                day_key: SPLIT_DAY.to_string(),
+                timestamp: None,
+                model: "gpt-6-astra".to_string(),
+                input: *input,
+                cached: 0,
+                output: 0,
+                reasoning: None,
+                source_end_offset: 1,
+                pricing: CodexSourcePricingEvidence {
+                    pricing_model: Some("gpt-6-astra".to_string()),
+                    pricing_mode: priority.then(|| "priority".to_string()),
+                },
+                turn_id: None,
+            };
+            cache.codex_source_rows.insert(
+                path,
+                CodexSourceRowCache {
+                    file_identity: format!("identity-{index}"),
+                    size: 1,
+                    mtime_unix_ms: 1,
+                    prefix_hash: 0,
+                    rows: vec![row],
+                    scan_since_key: None,
+                    scan_until_key: None,
+                },
+            );
+        }
+    }
+    rebuild_cache_days(&mut cache);
+    cache
+}
+
+fn astra_day_cost(cache: &CostUsageCache) -> f64 {
+    let day = chrono::NaiveDate::from_ymd_opt(2026, 9, 8).unwrap();
+    JsonlScanner::cached_cost_report_for_range(cache, &CostUsageDayRange::new(day, day))
+        .total_cost_usd
+}
+
+#[test]
+fn same_key_200k_astra_requests_price_per_request_not_as_one_long_day() {
+    // Each request is short: 200,000 x 1e-5 = $2.00, so two are $4.00 Standard.
+    // Fast is 2x, so two are $8.00.
+    let standard = astra_day_cost(&astra_requests_cache(
+        &[(200_000, false), (200_000, false)],
+        true,
+    ));
+    assert!(
+        (standard - 4.0).abs() < 1e-9,
+        "Standard: expected 4.00, got {standard}"
+    );
+    let fast = astra_day_cost(&astra_requests_cache(
+        &[(200_000, true), (200_000, true)],
+        true,
+    ));
+    assert!((fast - 8.0).abs() < 1e-9, "Fast: expected 8.00, got {fast}");
+}
+
+#[test]
+fn one_300k_astra_request_stays_at_long_context_rates() {
+    // 300,000 x 2e-5 = $6.00
+    let cost = astra_day_cost(&astra_requests_cache(&[(300_000, false)], true));
+    assert!((cost - 6.0).abs() < 1e-9, "expected 6.00, got {cost}");
+}
+
+#[test]
+fn astra_300k_plus_100k_price_at_their_own_tiers() {
+    // 300,000 x 2e-5 = $6.00 long, plus 100,000 x 1e-5 = $1.00 short: $7.00.
+    let cost = astra_day_cost(&astra_requests_cache(
+        &[(300_000, false), (100_000, false)],
+        true,
+    ));
+    assert!((cost - 7.0).abs() < 1e-9, "expected 7.00, got {cost}");
+}
+
+#[test]
+fn astra_bucket_without_request_rows_keeps_the_aggregate_price() {
+    // No rows, so no split: today's whole-aggregate rule prices 400,000 at long rates.
+    let cost = astra_day_cost(&astra_requests_cache(
+        &[(200_000, false), (200_000, false)],
+        false,
+    ));
+    assert!((cost - 8.0).abs() < 1e-9, "expected 8.00, got {cost}");
+}
+
+#[test]
+fn cached_report_and_summary_agree_on_a_split_day() {
+    let cache = astra_requests_cache(&[(200_000, false), (200_000, false)], true);
+    let day = chrono::NaiveDate::from_ymd_opt(2026, 9, 8).unwrap();
+    let range = CostUsageDayRange::new(day, day);
+    let mut summary = CostSummary::default();
+    let (summary_cost, _) = add_codex_days_map_to_summary_split(
+        &mut summary,
+        &cache.days,
+        &cache.codex_request_splits,
+        &range,
+    );
+    let report_cost = astra_day_cost(&cache);
+    assert!(
+        (summary_cost - 4.0).abs() < 1e-9,
+        "summary: expected 4.00, got {summary_cost}"
+    );
+    assert!(
+        (summary_cost - report_cost).abs() < 1e-9,
+        "summary {summary_cost} and cached report {report_cost} disagree"
     );
 }

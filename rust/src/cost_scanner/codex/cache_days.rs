@@ -1,6 +1,7 @@
 use super::*;
 use crate::core::{
-    CodexPriorityOverlay, CodexSourceUsageRow, CodexUsageRecord, CostUsagePricing, row_priced_model,
+    CodexPriorityOverlay, CodexRequestSplit, CodexRequestSplits, CodexSourceUsageRow,
+    CodexUsageRecord, CostUsagePricing, row_priced_model,
 };
 use std::collections::BTreeMap;
 
@@ -8,6 +9,7 @@ type DayModels = HashMap<String, HashMap<String, Vec<i64>>>;
 
 pub(super) fn rebuild_cache_days(cache: &mut CostUsageCache) {
     cache.days.clear();
+    let mut split_acc: HashMap<String, HashMap<String, Option<CodexRequestSplit>>> = HashMap::new();
     let files = &cache.files;
     cache.codex_fork_rows.retain(|path, _| {
         files.get(path).is_some_and(|usage| {
@@ -22,11 +24,40 @@ pub(super) fn rebuild_cache_days(cache: &mut CostUsageCache) {
             .get(path)
             .map(|source| source.rows.as_slice())
             .or_else(|| cache.codex_fork_rows.get(path).map(Vec::as_slice));
-        let overlaid = cursor
-            .and_then(|cursor| cursor.overlay_for_file(Path::new(path)))
+        let overlay = cursor.and_then(|cursor| cursor.overlay_for_file(Path::new(path)));
+        let overlaid = overlay
+            .as_ref()
             .zip(rows)
-            .and_then(|(overlay, rows)| priority_days(rows, &usage.days, &overlay));
+            .and_then(|(overlay, rows)| priority_days(rows, &usage.days, overlay));
         let file_days = overlaid.as_ref().unwrap_or(&usage.days);
+        // Request-level split: only rows that reproduce a bucket exactly are
+        // trusted. Any bucket this file cannot verify poisons its day/model
+        // total, which then keeps the whole-aggregate rule.
+        let split_overlay = overlaid.as_ref().and(overlay.as_ref());
+        let file_splits = rows
+            .map(|rows| request_splits_by_bucket(rows, split_overlay))
+            .unwrap_or_default();
+        for (day, models) in file_days {
+            for (model, packed) in models {
+                let verified = file_splits
+                    .get(day)
+                    .and_then(|models| models.get(model))
+                    .filter(|split| split.matches_packed(packed));
+                let slot = split_acc
+                    .entry(day.clone())
+                    .or_default()
+                    .entry(model.clone())
+                    .or_insert_with(|| Some(CodexRequestSplit::default()));
+                match (slot.is_some(), verified) {
+                    (true, Some(split)) => {
+                        if let Some(total) = slot.as_mut() {
+                            total.add(split);
+                        }
+                    }
+                    _ => *slot = None,
+                }
+            }
+        }
         for (day, models) in file_days {
             let day_entry = cache.days.entry(day.clone()).or_default();
             for (model, packed) in models {
@@ -80,6 +111,45 @@ pub(super) fn rebuild_cache_days(cache: &mut CostUsageCache) {
             }
         }
     }
+    cache.codex_request_splits = split_acc
+        .into_iter()
+        .filter_map(|(day, models)| {
+            let models: HashMap<String, CodexRequestSplit> = models
+                .into_iter()
+                .filter_map(|(model, split)| split.map(|split| (model, split)))
+                .collect();
+            (!models.is_empty()).then_some((day, models))
+        })
+        .collect();
+}
+
+/// Request-level long-context split of one file's rows, keyed day -> model with
+/// the same priced-model keys that `days_from_codex_source_rows` uses.
+fn request_splits_by_bucket(
+    rows: &[CodexSourceUsageRow],
+    overlay: Option<&CodexPriorityOverlay<'_>>,
+) -> CodexRequestSplits {
+    let mut splits: CodexRequestSplits = HashMap::new();
+    for row in rows {
+        let model = row_priced_model(row, overlay)
+            .unwrap_or_else(|| CostUsagePricing::CODEX_UNATTRIBUTED_MODEL.to_string());
+        let input = row.input.max(0);
+        let values = [input, row.cached.max(0), row.output.max(0)];
+        let split = splits
+            .entry(row.day_key.clone())
+            .or_default()
+            .entry(model)
+            .or_default();
+        let target = if CostUsagePricing::codex_request_is_long_context(input.unsigned_abs()) {
+            &mut split.long
+        } else {
+            &mut split.short
+        };
+        for (slot, value) in target.iter_mut().zip(values) {
+            *slot = slot.saturating_add(value);
+        }
+    }
+    splits
 }
 
 /// Day totals for one file with Priority trace evidence applied, or `None`
