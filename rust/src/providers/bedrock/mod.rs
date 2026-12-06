@@ -6,6 +6,7 @@ use async_trait::async_trait;
 use chrono::{DateTime, Datelike, Duration, TimeZone, Utc};
 use reqwest::Client;
 use serde_json::{Value, json};
+use std::path::PathBuf;
 
 use crate::core::{
     CostDailyPoint, CostSnapshot, FetchContext, Provider, ProviderError, ProviderFetchResult,
@@ -240,7 +241,7 @@ impl BedrockProvider {
     /// Runs `export-credentials` with the resolved AWS CLI path (`None` when not installed).
     fn credentials_from_profile_using(
         profile: &str,
-        aws: Option<String>,
+        aws: Option<PathBuf>,
     ) -> Result<AwsCredentials, ProviderError> {
         let aws = aws.ok_or_else(|| {
             ProviderError::NotInstalled(
@@ -674,22 +675,19 @@ fn json_profile_name(json: &Value) -> Option<String> {
 }
 
 /// Path to the AWS CLI. `None` when it is not installed.
-fn aws_cli_path() -> Option<String> {
+fn aws_cli_path() -> Option<PathBuf> {
     let configured = cleaned_env("CODEXBAR_AWS_CLI_PATH").or_else(|| cleaned_env("AWS_CLI_PATH"));
-    aws_cli_from(configured, |name| {
-        crate::host::helper_lookup::find_helper(name)
-            .and_then(|path| path.to_str().map(str::to_owned))
-    })
+    aws_cli_from(configured, crate::host::helper_lookup::find_helper)
 }
 
 /// A configured path with a directory part is used as given. A bare name (configured, or the
 /// default `aws`) goes through `find`, which must ignore the working directory.
 fn aws_cli_from(
     configured: Option<String>,
-    find: impl Fn(&str) -> Option<String>,
-) -> Option<String> {
+    find: impl Fn(&str) -> Option<PathBuf>,
+) -> Option<PathBuf> {
     match configured {
-        Some(path) if path.contains(['/', '\\']) => Some(path),
+        Some(path) if path.contains(['/', '\\']) => Some(PathBuf::from(path)),
         Some(name) => find(&name),
         None => find("aws"),
     }
@@ -846,13 +844,14 @@ mod tests;
 #[cfg(test)]
 mod aws_cli_path_tests {
     use super::aws_cli_from;
+    use std::path::PathBuf;
 
     #[test]
     fn default_name_is_looked_up_and_a_missing_cli_is_none() {
         assert_eq!(aws_cli_from(None, |_| None), None);
         assert_eq!(
-            aws_cli_from(None, |name| Some(format!("/opt/bin/{name}"))),
-            Some("/opt/bin/aws".to_string())
+            aws_cli_from(None, |name| Some(PathBuf::from(format!("/opt/bin/{name}")))),
+            Some(PathBuf::from("/opt/bin/aws"))
         );
     }
 
@@ -860,16 +859,16 @@ mod aws_cli_path_tests {
     fn configured_path_with_a_directory_is_used_as_given() {
         assert_eq!(
             aws_cli_from(Some("/custom/aws".to_string()), |_| None),
-            Some("/custom/aws".to_string())
+            Some(PathBuf::from("/custom/aws"))
         );
     }
 
     #[test]
     fn configured_bare_name_is_looked_up() {
         let found = aws_cli_from(Some("aws2".to_string()), |name| {
-            (name == "aws2").then(|| "/bin/aws2".to_string())
+            (name == "aws2").then(|| PathBuf::from("/bin/aws2"))
         });
-        assert_eq!(found, Some("/bin/aws2".to_string()));
+        assert_eq!(found, Some(PathBuf::from("/bin/aws2")));
     }
 
     #[test]
