@@ -74,17 +74,51 @@ fn is_broken_npm_shim(path: &Path) -> bool {
         return false;
     };
     let package = shim_dir.join("node_modules").join("@openai").join("codex");
-    let launcher_present = package.join("bin").join("codex.js").is_file();
-    !(launcher_present && npm_native_payload_present(shim_dir, &package, host_npm_codex_target()))
+    let launcher = package.join("bin").join("codex.js");
+    if !launcher.exists() {
+        return true;
+    }
+    // A launcher that exists but cannot be read is not judged broken.
+    let Ok(launcher_text) = std::fs::read_to_string(&launcher) else {
+        return false;
+    };
+    !npm_native_payload_present(
+        shim_dir,
+        &package,
+        host_npm_codex_target(),
+        npm_payload_dirs(&launcher_text),
+    )
 }
+
+/// The folder names under `vendor/<triple>` that hold `codex.exe`, as the launcher names them.
+/// A launcher that builds `<triple>/bin/codex.exe` accepts `bin`; one that keeps a
+/// `legacyBinaryPath` fallback also accepts `codex`. Any other launcher is the legacy layout,
+/// `<triple>/codex/codex.exe`.
+fn npm_payload_dirs(launcher_text: &str) -> &'static [&'static str] {
+    if !launcher_text.contains(CURRENT_LAUNCHER_PATH) {
+        &["codex"]
+    } else if launcher_text.contains("legacyBinaryPath") {
+        &["bin", "codex"]
+    } else {
+        &["bin"]
+    }
+}
+
+/// The launcher's current payload expression, `path.join(vendorRoot, targetTriple, "bin", ...)`.
+const CURRENT_LAUNCHER_PATH: &str = r#"targetTriple, "bin""#;
 
 /// Whether the host-architecture payload exists where `codex.js` looks for it. `codex.js`
 /// resolves `<platform package>/package.json` from its own folder: first under the Codex
 /// package, then in the shim's `node_modules` (hoisted). The payload is
-/// `vendor/<triple>/bin/codex.exe` in the resolved package. When neither resolves, `codex.js`
-/// reads the Codex package's own `vendor` folder. A legacy `vendor/<triple>/codex` folder and
-/// other architectures do not count.
-fn npm_native_payload_present(shim_dir: &Path, package: &Path, target: (&str, &str)) -> bool {
+/// `vendor/<triple>/<dir>/codex.exe` for a `dir` the launcher names, in the resolved package.
+/// When neither resolves, `codex.js` reads the Codex package's own `vendor` folder. Other
+/// architectures do not count.
+fn npm_native_payload_present(
+    shim_dir: &Path,
+    package: &Path,
+    target: (&str, &str),
+    dirs: &[&str],
+) -> bool {
     let (platform_package, triple) = target;
     let resolved = [
         package.join("node_modules").join(platform_package),
@@ -95,7 +129,8 @@ fn npm_native_payload_present(shim_dir: &Path, package: &Path, target: (&str, &s
     let vendor = resolved
         .unwrap_or_else(|| package.to_path_buf())
         .join("vendor");
-    vendor.join(triple).join("bin").join("codex.exe").is_file()
+    dirs.iter()
+        .any(|dir| vendor.join(triple).join(dir).join("codex.exe").is_file())
 }
 
 fn known_candidates() -> Vec<PathBuf> {
@@ -429,15 +464,26 @@ mod npm_shim_tests {
         );
     }
 
+    /// A launcher text in the current layout, which builds `vendor/<triple>/bin/codex.exe`.
+    const CURRENT_JS: &str =
+        r#"const binaryPath = path.join(vendorRoot, targetTriple, "bin", codexBinaryName);"#;
+    /// A launcher text in the legacy layout, which builds `vendor/<triple>/codex/codex.exe`.
+    const LEGACY_JS: &str =
+        r#"const binaryPath = path.join(vendorRoot, targetTriple, "codex", codexBinaryName);"#;
+
+    fn write_launcher_text(shim_dir: &Path, text: &str) {
+        let launcher = shim_dir
+            .join("node_modules")
+            .join("@openai")
+            .join("codex")
+            .join("bin")
+            .join("codex.js");
+        std::fs::create_dir_all(launcher.parent().unwrap()).unwrap();
+        std::fs::write(launcher, text).unwrap();
+    }
+
     fn write_launcher(shim_dir: &Path) {
-        write_file(
-            &shim_dir
-                .join("node_modules")
-                .join("@openai")
-                .join("codex")
-                .join("bin")
-                .join("codex.js"),
-        );
+        write_launcher_text(shim_dir, CURRENT_JS);
     }
 
     fn write_npm_shim(dir: &Path) -> PathBuf {
@@ -494,8 +540,26 @@ mod npm_shim_tests {
         assert!(is_broken_npm_shim(&shim));
     }
 
+    /// npm's older layout: a legacy launcher and the `vendor/<triple>/codex` payload, with no
+    /// platform package. The launcher builds that path, so the install works and is not broken.
     #[test]
-    fn legacy_vendor_folder_does_not_count() {
+    fn legacy_codex_js_with_legacy_payload_is_healthy() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("npm");
+        let shim = write_npm_shim(&dir);
+        write_launcher_text(&dir, LEGACY_JS);
+        write_file(
+            &dir.join("node_modules/@openai/codex/vendor")
+                .join(host().1)
+                .join("codex")
+                .join("codex.exe"),
+        );
+        assert!(!is_broken_npm_shim(&shim));
+    }
+
+    /// The current launcher builds `bin/codex.exe`, so a legacy folder alone is broken.
+    #[test]
+    fn current_codex_js_with_only_legacy_payload_is_broken() {
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().join("npm");
         let shim = write_npm_shim(&dir);
@@ -507,6 +571,35 @@ mod npm_shim_tests {
                 .join("codex.exe"),
         );
         assert!(is_broken_npm_shim(&shim));
+    }
+
+    /// A launcher that keeps a `legacyBinaryPath` fallback accepts the legacy folder too.
+    #[test]
+    fn current_codex_js_with_legacy_fallback_accepts_legacy_payload() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("npm");
+        let shim = write_npm_shim(&dir);
+        write_launcher_text(
+            &dir,
+            &format!("{CURRENT_JS}\nconst legacyBinaryPath = 1; // legacyBinaryPath"),
+        );
+        write_file(
+            &dir.join("node_modules/@openai/codex/vendor")
+                .join(host().1)
+                .join("codex")
+                .join("codex.exe"),
+        );
+        assert!(!is_broken_npm_shim(&shim));
+    }
+
+    /// A launcher that exists but cannot be read is not judged broken.
+    #[test]
+    fn unreadable_codex_js_is_not_broken() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("npm");
+        let shim = write_npm_shim(&dir);
+        std::fs::create_dir_all(dir.join("node_modules/@openai/codex/bin/codex.js")).unwrap();
+        assert!(!is_broken_npm_shim(&shim));
     }
 
     #[test]
