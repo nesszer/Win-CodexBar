@@ -14,18 +14,19 @@ pub(crate) fn derive_request_splits(cache: &CostUsageCache) -> CodexRequestSplit
     let mut split_acc: HashMap<String, HashMap<String, Option<CodexRequestSplit>>> = HashMap::new();
     let cursor = cache.codex_priority_turns_cursor.as_ref();
     for (path, usage) in &cache.files {
-        let rows = cache
-            .codex_source_rows
-            .get(path)
-            .map(|source| source.rows.as_slice())
-            .or_else(|| {
-                let forked = (usage.codex_forked_from_id.is_some()
-                    || usage.codex_lineage.uses_parent_baseline())
-                    && !usage.codex_unresolved_fork_parent;
-                forked
-                    .then(|| cache.codex_fork_rows.get(path).map(Vec::as_slice))
-                    .flatten()
-            });
+        // Forks never split. A last-only row's input is net of the inherited parent
+        // baseline, so its size is not the real context. Their buckets stay
+        // unverified and keep the whole-aggregate rule, which is never below main.
+        let forked =
+            usage.codex_forked_from_id.is_some() || usage.codex_lineage.uses_parent_baseline();
+        let rows = if forked {
+            None
+        } else {
+            cache
+                .codex_source_rows
+                .get(path)
+                .map(|source| source.rows.as_slice())
+        };
         let overlay = cursor.and_then(|cursor| cursor.overlay_for_file(Path::new(path)));
         let overlaid = overlay
             .as_ref()

@@ -279,3 +279,63 @@ fn days_without_files_survive_hydration_and_price_as_before() {
     let cost = day_cost(&cache);
     assert!((cost - 8.0).abs() < 1e-9, "expected 8.00, got {cost}");
 }
+
+#[test]
+fn fork_files_keep_the_aggregate_rule() {
+    // A forked session's last-only row carries input net of the inherited 100K
+    // baseline. Its file must never contribute a split, so the bucket keeps the
+    // whole-aggregate rule: 300,000 at long rates, exactly as main prices it.
+    let model = "gpt-6-astra";
+    let mut usage = cached_usage_with_packed(DAY, model, vec![300_000, 0, 0]);
+    usage.codex_forked_from_id = Some("parent-session".to_string());
+    let mut cache = CostUsageCache::default();
+    cache.files.insert("fork.jsonl".to_string(), usage);
+    cache.codex_source_rows.insert(
+        "fork.jsonl".to_string(),
+        CodexSourceRowCache {
+            file_identity: "identity-fork".to_string(),
+            size: 1,
+            mtime_unix_ms: 1,
+            prefix_hash: 0,
+            rows: vec![CodexSourceUsageRow {
+                day_key: DAY.to_string(),
+                timestamp: None,
+                model: model.to_string(),
+                input: 300_000,
+                cached: 0,
+                output: 0,
+                reasoning: None,
+                source_end_offset: 1,
+                pricing: CodexSourcePricingEvidence {
+                    pricing_model: Some(model.to_string()),
+                    pricing_mode: None,
+                },
+                turn_id: None,
+            }],
+            scan_since_key: None,
+            scan_until_key: None,
+        },
+    );
+    rebuild_cache_days(&mut cache);
+    assert!(
+        cache
+            .codex_request_splits
+            .get(DAY)
+            .and_then(|models| models.get(model))
+            .is_none(),
+        "a forked bucket gets no request split"
+    );
+    let day = chrono::NaiveDate::from_ymd_opt(2026, 9, 8);
+    let aggregate =
+        crate::core::CostUsagePricing::codex_day_aggregate_cost_usd(model, 300_000, 0, 0, day)
+            .expect("gpt-6-astra is priced");
+    assert!(
+        (aggregate - 6.0).abs() < 1e-9,
+        "aggregate expected 6.00, got {aggregate}"
+    );
+    let cost = day_cost(&cache);
+    assert!(
+        (cost - aggregate).abs() < 1e-9,
+        "expected {aggregate}, got {cost}"
+    );
+}
