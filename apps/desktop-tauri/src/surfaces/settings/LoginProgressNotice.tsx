@@ -114,11 +114,13 @@ function CopyCodeButton({
     } catch {
       return;
     }
-    // The clipboard write can finish after the button unmounted (the login
-    // ended); a timer started then would outlive the unmount cleanup.
+    // The parent records the copy even if this button is gone by now
+    // (`settleCopy` ignores a copy for an obsolete code).
+    onCopied?.(code);
+    // The clipboard write can finish after the button unmounted; a timer
+    // started then would outlive the unmount cleanup.
     if (!mounted.current) return;
     setCopied(true);
-    onCopied?.(code);
     if (timer.current != null) window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => setCopied(false), 900);
   }, [code, onCopied]);
