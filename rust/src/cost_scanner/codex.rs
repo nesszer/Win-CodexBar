@@ -576,6 +576,7 @@ impl CostScanner {
                     codex_fork_timestamp: codex_fork_timestamp.clone(),
                     codex_unresolved_fork_parent: true,
                     codex_request_ledger: None,
+                    codex_archived: None,
                 },
             );
             stats.files_parsed = stats.files_parsed.saturating_add(1);
@@ -731,6 +732,7 @@ impl CostScanner {
                         codex_fork_timestamp: codex_fork_timestamp.clone(),
                         codex_unresolved_fork_parent: false,
                         codex_request_ledger: persisted_request_ledger(parse_result.request_ledger),
+                        codex_archived: None,
                     },
                 );
                 stats.files_resumed = stats.files_resumed.saturating_add(1);
@@ -888,6 +890,7 @@ impl CostScanner {
                 codex_fork_timestamp,
                 codex_unresolved_fork_parent: false,
                 codex_request_ledger: persisted_request_ledger(parse_result.request_ledger),
+                codex_archived: None,
             },
         );
         if resumed {

@@ -390,6 +390,7 @@ mod tests {
             codex_fork_timestamp: None,
             codex_unresolved_fork_parent: false,
             codex_request_ledger: None,
+            codex_archived: None,
         }
     }
 

@@ -60,9 +60,12 @@ impl CostUsageCacheBudget {
 /// that a later append-only resume still needs (upstream #2648). Upstream also
 /// protects fork-parent lineages; the Windows port has no fork lineage state.
 fn is_protected(entry: &CostUsageFileUsage) -> bool {
-    entry
-        .parsed_bytes
-        .is_some_and(|parsed| parsed > 0 && parsed < entry.size)
+    // An archived rollout has no plain file left to re-read, so its cached
+    // usage is the only copy of its cost (upstream keeps archived rows).
+    entry.codex_archived == Some(true)
+        || entry
+            .parsed_bytes
+            .is_some_and(|parsed| parsed > 0 && parsed < entry.size)
 }
 
 /// Whether any of `entry`'s usage days fall inside the active scan window.
@@ -353,6 +356,7 @@ mod tests {
             codex_fork_timestamp: None,
             codex_unresolved_fork_parent: false,
             codex_request_ledger: None,
+            codex_archived: None,
         }
     }
 

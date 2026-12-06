@@ -373,6 +373,10 @@ pub struct CostUsageFileUsage {
     /// across the cached boundary (upstream #4195).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub codex_request_ledger: Option<CodexRequestLedgerState>,
+    /// Set while the plain rollout is gone and its `.jsonl.zst` twin exists.
+    /// The cached usage is kept as parsed, and a restored plain file clears it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codex_archived: Option<bool>,
 }
 
 /// Billing-relevant Codex session lineage.
@@ -586,6 +590,7 @@ pub struct JsonlScanner;
 pub(crate) mod codex;
 pub use codex::CodexRequestLedgerState;
 pub use codex::home_scope::CodexHomeScope;
+pub(crate) use codex::is_archived_codex_rollout;
 pub(crate) use codex::priority::CodexPriorityOverlay;
 pub use codex::priority::{
     CODEX_PRIORITY_COMPLETED_MODEL_RETENTION_LIMIT, CodexPriorityCursorAnchor,

@@ -472,13 +472,14 @@ pub(super) fn scan_codex_detailed_with_cache(
     }
     pending_next.extend(incomplete_processed);
 
+    refresh_codex_archived_markers(&mut cache);
     let mut pruned_paths_pending = Vec::new();
     if discovery_complete && !is_cancelled(cancel) {
         pruned_paths_pending = missing_codex_cache_paths(&cache, &sessions_dirs, scan_range);
         if scanner.options.is_app_driven() {
             reconcile_missing_codex_cache_files(&mut cache, &sessions_dirs, scan_range);
             for path in &pending_paths_before_pass {
-                if !Path::new(path).exists() {
+                if !codex_cache_path_present(path) {
                     cache.files.remove(path);
                 }
             }
@@ -576,7 +577,7 @@ pub(super) fn scan_codex_detailed_with_cache(
     if is_cancelled(cancel) {
         summary_cache
             .files
-            .retain(|path, _| Path::new(path).exists());
+            .retain(|path, _| codex_cache_path_present(path));
         rebuild_cache_days(&mut summary_cache);
     }
     let mut rebuilt = CostSummary {
@@ -590,8 +591,11 @@ pub(super) fn scan_codex_detailed_with_cache(
     {
         rebuilt.sessions_count = codex_cache_sessions_in_range(&summary_cache, &range) as u32;
     }
-    let cancelled_with_missing_cache_rows =
-        is_cancelled(cancel) && cache.files.keys().any(|path| !Path::new(path).exists());
+    let cancelled_with_missing_cache_rows = is_cancelled(cancel)
+        && cache
+            .files
+            .keys()
+            .any(|path| !codex_cache_path_present(path));
     let preserving_previous_report = cache.codex_scan_incomplete
         && cache.previous_report.is_some()
         && !cancelled_with_missing_cache_rows;

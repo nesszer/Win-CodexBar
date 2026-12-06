@@ -1,4 +1,5 @@
 use super::*;
+use crate::core::is_archived_codex_rollout;
 #[cfg(test)]
 use std::cell::Cell;
 use std::collections::VecDeque;
@@ -496,18 +497,25 @@ impl CodexLineagePlanner {
             None
         };
 
-        let metadata = fs::metadata(&node.path).ok()?;
-        let expected_identity = usage.codex_file_identity.as_ref()?;
-        let actual_identity = JsonlScanner::codex_file_identity(Path::new(&node.path), &metadata)?;
-        if expected_identity != &actual_identity {
-            return None;
-        }
-        let size = file_len_i64(&metadata);
-        if usage.mtime_unix_ms != system_time_to_unix_ms(metadata.modified().ok())
-            || usage.size != size
-            || usage.parsed_bytes.unwrap_or(0) < size
-        {
-            return None;
+        // An archived parent has no plain file to stat. Its cached usage stays
+        // the baseline, as upstream keeps it; the `.jsonl.zst` twin is not read.
+        let archived =
+            usage.codex_archived == Some(true) || is_archived_codex_rollout(Path::new(&node.path));
+        if !archived {
+            let metadata = fs::metadata(&node.path).ok()?;
+            let expected_identity = usage.codex_file_identity.as_ref()?;
+            let actual_identity =
+                JsonlScanner::codex_file_identity(Path::new(&node.path), &metadata)?;
+            if expected_identity != &actual_identity {
+                return None;
+            }
+            let size = file_len_i64(&metadata);
+            if usage.mtime_unix_ms != system_time_to_unix_ms(metadata.modified().ok())
+                || usage.size != size
+                || usage.parsed_bytes.unwrap_or(0) < size
+            {
+                return None;
+            }
         }
 
         let child_fork_timestamp = child_fork_timestamp?;

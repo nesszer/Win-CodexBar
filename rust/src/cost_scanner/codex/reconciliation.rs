@@ -1,4 +1,5 @@
 use super::*;
+use crate::core::is_archived_codex_rollout;
 
 pub(super) fn paused_codex_summary(
     cache: &CostUsageCache,
@@ -150,7 +151,8 @@ pub(super) fn missing_codex_cache_paths(
                 .iter()
                 .any(|date_dir| path.starts_with(date_dir));
             let in_scanned_flat_dir = is_flat_codex_path_in_scan_window(path, sessions_dirs, range);
-            ((in_scanned_root && in_scanned_date) || in_scanned_flat_dir) && !path.exists()
+            ((in_scanned_root && in_scanned_date) || in_scanned_flat_dir)
+                && !codex_cache_path_present(path_key)
         })
         .cloned()
         .collect()
@@ -170,7 +172,23 @@ pub(super) fn reconcile_missing_codex_cache_files(
         .retain(|path| Path::new(path).exists());
     cache
         .codex_source_rows
-        .retain(|path, _| Path::new(path).exists());
+        .retain(|path, _| codex_cache_path_present(path));
+}
+
+/// Keep the archived marker in step with disk. A cached rollout whose plain
+/// file is gone but whose `.jsonl.zst` twin exists is archived. A restored
+/// plain file clears the marker. Nothing is reparsed or decompressed.
+pub(super) fn refresh_codex_archived_markers(cache: &mut CostUsageCache) {
+    for (path, usage) in &mut cache.files {
+        usage.codex_archived = is_archived_codex_rollout(Path::new(path)).then_some(true);
+    }
+}
+
+/// Whether a cached entry's file still exists: the plain rollout, or the
+/// archived twin that keeps its usage.
+pub(super) fn codex_cache_path_present(path: &str) -> bool {
+    let path = Path::new(path);
+    path.exists() || is_archived_codex_rollout(path)
 }
 
 /// Whether the cache contains a path that depends on this source partition.
@@ -211,6 +229,7 @@ mod tests {
             codex_fork_timestamp: None,
             codex_unresolved_fork_parent: false,
             codex_request_ledger: None,
+            codex_archived: None,
         }
     }
 
