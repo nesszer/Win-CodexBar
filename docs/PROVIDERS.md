@@ -960,6 +960,7 @@ both counters are USD.
   403 ask you to check the API key in Settings, 429 reports rate limiting, and
   any other status reports a failed request. Response bodies are never echoed
   in errors.
+
 ### Tripo
 
 Tripo is disabled by default. In Settings → Providers → Tripo, enter your

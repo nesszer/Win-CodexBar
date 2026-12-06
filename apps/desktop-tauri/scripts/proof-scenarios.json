@@ -1003,6 +1003,9 @@
       "size": [880, 620],
       "steps": [
         { "expectText": "Tripo" },
+        { "expectSelector": "[data-provider-id=\"tripo\"] .provider-icon--svg svg path[d^=\"M91.473\"]" },
+        { "click": { "selector": "[data-provider-id=\"tripo\"] .providers-sidebar__name", "label": "Tripo" } },
+        { "expectInView": { "selector": "[data-provider-id=\"tripo\"]", "container": ".settings-sidebar__scroll" } },
         { "screenshot": "settings-tripo-credits" }
       ]
     }
