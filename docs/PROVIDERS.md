@@ -857,11 +857,15 @@ reads that session's Google cookies for me.developers.google.com and google.com.
 In the CLI, Automatic reads browser cookies as the app does. Off (disabled) and an
 empty Manual source read no browser and fail closed.
 
-A browser profile moves on to the next browser only when every account in it is
-rejected: each one redirects to sign-in, returns 401 or 403, or is signed out. A
-profile with a signed-in account but no applied credit ends the search there. CodexBar
-reports no Cloud credit (or Not applied, when an account has an unapplied credit) and
-does not try the next browser. When every candidate is rejected, the error asks you
+Within one browser profile, CodexBar checks accounts 0, 1, 2 and so on, and
+stops at the first account index that is signed out, repeats an earlier account, or
+whose benefits request is denied (401 or 403); later accounts in that profile are not
+checked, as upstream does. If that stop happens at account 0, so no account in the
+profile was read, the profile counts as rejected and CodexBar moves on to the next
+browser. A credit in a later account behind a denied one can therefore be missed.
+Once any account in a profile has been read, that profile ends the search: CodexBar
+reports its applied credit, else Not applied when an account has an unapplied credit,
+else no Cloud credit, and does not try the next browser. When every candidate is rejected, the error asks you
 to sign in again at me.developers.google.com/benefits.
 
 The menu card shows the remaining part of the monthly grant as a used-percent bar
