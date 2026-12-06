@@ -211,6 +211,15 @@ static CODEX_PRICING: LazyLock<HashMap<&'static str, CodexPricing>> = LazyLock::
                 .with_cache_write(1.25e-5)
                 .with_long_context(2e-5, 7.5e-5, 2e-6, Some(2.5e-5)),
         ),
+        // GPT-6.1 Sol pricing (OpenAI model card). Above 272K input tokens the
+        // whole request bills 2x input and cache rates and 1.5x output; cache
+        // writes bill at 1.25x uncached input in both tiers.
+        (
+            "gpt-6.1-sol",
+            CodexPricing::new(2e-6, 1e-5, 1e-7)
+                .with_cache_write(2.5e-6)
+                .with_long_context(4e-6, 1.5e-5, 2e-7, Some(5e-6)),
+        ),
     ])
 });
 
@@ -377,7 +386,7 @@ impl CostUsagePricing {
         let base = Self::codex_fast_base_model(model);
         match base.as_str() {
             "gpt-5.4" | "gpt-5.4-mini" | "gpt-5.6-sol" | "gpt-5.6-terra" | "gpt-5.6-luna"
-            | "gpt-6-astra" => Some(2.0),
+            | "gpt-6-astra" | "gpt-6.1-sol" => Some(2.0),
             "gpt-5.5" => Some(2.5),
             _ => None,
         }
