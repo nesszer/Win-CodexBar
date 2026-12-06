@@ -473,6 +473,7 @@ SiliconFlow cli=siliconflow display="SiliconFlow" cookie=None color=#6E29F5 depr
 OpenDesign cli=opendesign display="OpenDesign" cookie=Some("amr-api.open-design.ai") color=#202020 deprecated=false blocking=None
   map=["open-design", "opendesign"]
   metadata=ProviderMetadata { id: OpenDesign, display_name: "OpenDesign", session_label: "Session", weekly_label: "Weekly", supports_opus: false, supports_credits: false, default_enabled: false, is_primary: false, dashboard_url: Some("https://open-design.ai/cloud/dashboard"), status_page_url: None, tertiary_label_key: None }
+  sources=[Auto, Web] oauth=false web=true cli=false
 GoogleDeveloper cli=googledeveloper display="Google Developer Program" cookie=Some("me.developers.google.com") color=#5B8DEF deprecated=false blocking=None
   map=["google-developer", "googledeveloper"]
   metadata=ProviderMetadata { id: GoogleDeveloper, display_name: "Google Developer Program", session_label: "Cloud credits", weekly_label: "Balance", supports_opus: false, supports_credits: false, default_enabled: false, is_primary: false, dashboard_url: Some("https://me.developers.google.com/benefits"), status_page_url: None, tertiary_label_key: None }
