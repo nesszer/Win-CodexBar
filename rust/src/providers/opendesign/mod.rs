@@ -305,6 +305,9 @@ fn parse_usage(body: &Value, workspace_id: &str) -> Result<Usage, ProviderError>
         if limit <= 0.0 {
             return Err(format_changed());
         }
+        // A malformed or absent reset time is dropped, as upstream does
+        // (opendesign.js, steipete/CodexBar PR #4859): the window keeps its
+        // usage and has no reset time.
         let resets_at = window
             .get("resetsAt")
             .and_then(Value::as_str)

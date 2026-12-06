@@ -219,6 +219,23 @@ async fn unrecognised_windows_are_ignored_not_fatal() {
 }
 
 #[tokio::test]
+async fn a_malformed_or_absent_reset_keeps_usage_and_drops_the_reset() {
+    // Upstream keeps the window and drops an unparseable resetsAt (PR #4859).
+    let malformed = FIVE_HOUR.replace("2026-10-22T04:29:30Z", "not-a-date");
+    let null_reset =
+        FIVE_HOUR.replace(r#""resetsAt":"2026-10-22T04:29:30Z""#, r#""resetsAt":null"#);
+    let absent = FIVE_HOUR.replace(r#","resetsAt":"2026-10-22T04:29:30Z""#, "");
+    for window in [malformed, null_reset, absent] {
+        let result = run_single_session(200, &usage_body(&[window.as_str()]))
+            .await
+            .expect("a bad reset time does not fail the window");
+        assert_eq!(result.usage.primary.window_minutes, Some(300));
+        assert_eq!(result.usage.primary.used_percent, 1.0);
+        assert_eq!(result.usage.primary.resets_at, None);
+    }
+}
+
+#[tokio::test]
 async fn a_measured_zero_stays_zero_and_missing_reset_stays_absent() {
     let zero = r#"{"durationSeconds":18000,"usedCredits":"0","limitCredits":"50000","remainingCredits":"50000","resetsAt":"not-a-date"}"#;
     let result = run_single_session(200, &usage_body(&[zero]))
