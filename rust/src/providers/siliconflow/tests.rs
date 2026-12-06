@@ -178,14 +178,23 @@ async fn error_statuses_map_to_fixed_messages_without_echoing_the_body() {
 }
 
 #[test]
-fn default_region_is_cn_through_settings_and_the_provider_hook() {
+fn unsaved_region_uses_the_first_declared_option_and_the_china_origin() {
     let settings = crate::settings::Settings::default();
-    assert_eq!(settings.api_region(ProviderId::SiliconFlow), "cn");
-    assert_eq!(SiliconFlowProvider::new().default_api_region(), Some("cn"));
+    // Nothing saved: the setting is empty, and every consumer reads "" as China.
+    assert_eq!(settings.api_region(ProviderId::SiliconFlow), "");
+    let provider = SiliconFlowProvider::new();
+    // The picker's effective region is the first declared option.
+    assert_eq!(
+        provider.api_region_options().first().map(|option| option.value),
+        Some("cn")
+    );
     assert_eq!(
         dashboard_url_for_region(Some(settings.api_region(ProviderId::SiliconFlow))),
         "https://cloud.siliconflow.cn"
     );
+    // The fetch path with nothing saved and no environment origin uses the .cn origin.
+    assert_eq!(resolve_origin(None, Some("")).unwrap(), Region::China);
+    assert_eq!(Region::from_setting(Some("")).origin(), ORIGIN_CN);
 }
 
 #[test]

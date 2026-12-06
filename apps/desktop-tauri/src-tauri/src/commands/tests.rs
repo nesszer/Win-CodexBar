@@ -307,6 +307,20 @@ fn provider_region_lookup_roundtrips_known_providers() {
 }
 
 #[test]
+fn siliconflow_region_lookup_defaults_to_china_from_the_declared_list() {
+    let mut settings = Settings::default();
+    assert_eq!(
+        provider_region_lookup(&settings, "siliconflow").as_deref(),
+        Some("cn")
+    );
+    super::provider_region_set(&mut settings, "siliconflow", "global".to_string()).unwrap();
+    assert_eq!(
+        provider_region_lookup(&settings, "siliconflow").as_deref(),
+        Some("global")
+    );
+}
+
+#[test]
 fn minimax_region_lookup_normalizes_legacy_china_value() {
     let mut s = Settings::default();
     super::provider_region_set(&mut s, "minimax", "china".to_string()).unwrap();

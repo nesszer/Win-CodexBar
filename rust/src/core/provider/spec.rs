@@ -41,8 +41,6 @@ pub(crate) struct ProviderSpec {
     /// when the headline window is informational, so a balance-only account
     /// never reads as a generic label. Empty for providers without a balance.
     pub(crate) balance_detail_ids: &'static [&'static str],
-    /// Region used when Settings holds none, for providers that expose one.
-    pub(crate) default_api_region: Option<&'static str>,
 }
 
 impl ProviderSpec {
@@ -117,11 +115,6 @@ impl ProviderSpec {
         self.balance_detail_ids = ids;
         self
     }
-
-    const fn api_region_default(mut self, region: &'static str) -> Self {
-        self.default_api_region = Some(region);
-        self
-    }
 }
 
 const fn spec(
@@ -152,7 +145,6 @@ const fn spec(
         aliases: &[],
         parse_aliases: &[],
         balance_detail_ids: &[],
-        default_api_region: None,
     }
 }
 
@@ -813,6 +805,5 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
     spec(P::SiliconFlow, "siliconflow", "SiliconFlow", "#6E29F5")
         .labels("Balance", "Balance")
         .dashboard("https://cloud.siliconflow.cn")
-        .balance_details(&["balance"])
-        .api_region_default(crate::providers::siliconflow::DEFAULT_REGION),
+        .balance_details(&["balance"]),
 ];
