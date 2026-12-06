@@ -135,15 +135,19 @@ fn parse_origin(raw: &str) -> Option<Region> {
     }
 }
 
-/// `SILICONFLOW_BASE_URL` wins when set, and must then be valid. Otherwise the
-/// stored region decides the host.
+/// A region saved in Settings wins, as upstream does. Otherwise
+/// `SILICONFLOW_BASE_URL` is used when set, and must then be valid. With neither,
+/// the China host.
 fn resolve_origin(
     env_origin: Option<&str>,
     setting: Option<&str>,
 ) -> Result<Region, ProviderError> {
+    if setting.is_some_and(|value| !value.trim().is_empty()) {
+        return Ok(Region::from_setting(setting));
+    }
     match env_origin.map(str::trim).filter(|value| !value.is_empty()) {
         Some(raw) => parse_origin(raw).ok_or_else(|| ProviderError::Other(ORIGIN_INVALID.into())),
-        None => Ok(Region::from_setting(setting)),
+        None => Ok(Region::China),
     }
 }
 

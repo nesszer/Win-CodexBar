@@ -228,6 +228,27 @@ fn invalid_env_origin_is_rejected_before_any_request() {
     }
 }
 
+#[tokio::test]
+async fn invalid_env_origin_fails_in_the_production_fetch_path() {
+    // No mock server: the origin check must fail before any request is sent.
+    let result = SiliconFlowProvider::new()
+        .fetch_api(&context(None), Some("https://evil.example"))
+        .await;
+    match error_of(result) {
+        ProviderError::Other(message) => assert_eq!(message, ORIGIN_INVALID),
+        other => panic!("unexpected error: {other:?}"),
+    }
+}
+
+#[test]
+fn saved_region_is_used_even_when_the_env_origin_is_invalid() {
+    // A saved region skips the env origin, so the invalid value is never parsed.
+    assert_eq!(
+        resolve_origin(Some("https://evil.example"), Some("global")).unwrap(),
+        Region::Global
+    );
+}
+
 #[test]
 fn dashboard_follows_the_stored_region() {
     assert_eq!(
@@ -295,14 +316,30 @@ fn origin_accepts_only_the_two_hosts_with_root_or_v1_paths() {
 }
 
 #[test]
-fn env_origin_overrides_the_stored_region_and_sets_the_currency() {
+fn saved_region_beats_the_environment_origin() {
     assert_eq!(
         resolve_origin(Some("https://api.siliconflow.com/v1/"), Some("cn")).unwrap(),
+        Region::China
+    );
+    assert_eq!(
+        resolve_origin(Some("https://api.siliconflow.cn"), Some("global")).unwrap(),
         Region::Global
     );
     assert_eq!(
-        resolve_origin(Some("   "), Some("global")).unwrap(),
+        resolve_origin(Some("https://api.siliconflow.com/v1/"), Some("  ")).unwrap(),
         Region::Global
+    );
+}
+
+#[test]
+fn environment_origin_applies_when_no_region_is_saved() {
+    assert_eq!(
+        resolve_origin(Some("https://api.siliconflow.com/v1/"), None).unwrap(),
+        Region::Global
+    );
+    assert_eq!(
+        resolve_origin(Some("   "), Some("")).unwrap(),
+        Region::China
     );
     assert_eq!(resolve_origin(None, None).unwrap(), Region::China);
 }
