@@ -1022,7 +1022,10 @@ mod tests {
             ProviderId::TrustedRouter.balance_display_detail_ids(),
             &["remaining"]
         );
-        assert_eq!(ProviderId::SiliconFlow.balance_display_detail_ids(), &["balance"]);
+        assert_eq!(
+            ProviderId::SiliconFlow.balance_display_detail_ids(),
+            &["balance"]
+        );
         assert_eq!(ProviderId::Tripo.balance_display_detail_ids(), &["balance"]);
         for &id in ProviderId::all() {
             if id != ProviderId::Nous
