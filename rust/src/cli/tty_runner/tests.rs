@@ -118,6 +118,13 @@ fn test_run_sends_script_through_pty() {
     assert!(result.text.contains("CODEXBAR_PTY_OK"), "{}", result.text);
 }
 
+/// Absolute path to a System32 tool, so `cmd /c` never resolves it against the working directory.
+#[cfg(windows)]
+fn system_tool(file: &str) -> String {
+    let system = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string());
+    format!(r"{system}\System32\{file}")
+}
+
 /// A retry is input like the first attempt: a child that stays silent
 /// (here `ping` with its output discarded, which never reads or echoes
 /// the typed text) must not hit the idle timeout before the last retry.
@@ -129,11 +136,11 @@ fn script_retry_restarts_the_idle_window() {
         .with_timeout(8.0)
         .with_idle_timeout(1.5)
         .with_initial_delay(0.3)
-        .with_extra_args(
-            ["/d", "/c", "ping -n 10 127.0.0.1 >nul"]
-                .map(String::from)
-                .to_vec(),
-        )
+        .with_extra_args(vec![
+            "/d".to_string(),
+            "/c".to_string(),
+            format!("{} -n 10 127.0.0.1 >nul", system_tool("PING.EXE")),
+        ])
         .with_script_retries(
             vec![0.8, 1.4],
             vec!["marker that never appears".to_string()],

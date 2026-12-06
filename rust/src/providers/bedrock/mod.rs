@@ -234,7 +234,12 @@ impl BedrockProvider {
     }
 
     fn credentials_from_profile(profile: &str) -> Result<AwsCredentials, ProviderError> {
-        let aws = aws_cli_path();
+        let aws = aws_cli_path().ok_or_else(|| {
+            ProviderError::NotInstalled(
+                "AWS CLI is not installed or not on PATH. Install it or set CODEXBAR_AWS_CLI_PATH."
+                    .to_string(),
+            )
+        })?;
         let mut command = std::process::Command::new(&aws);
         command
             .args([
@@ -660,10 +665,26 @@ fn json_profile_name(json: &Value) -> Option<String> {
     json_str(json, &["profile", "aws_profile", "AWS_PROFILE"]).map(str::to_string)
 }
 
-fn aws_cli_path() -> String {
-    cleaned_env("CODEXBAR_AWS_CLI_PATH")
-        .or_else(|| cleaned_env("AWS_CLI_PATH"))
-        .unwrap_or_else(|| "aws".to_string())
+/// Path to the AWS CLI. `None` when it is not installed.
+fn aws_cli_path() -> Option<String> {
+    let configured = cleaned_env("CODEXBAR_AWS_CLI_PATH").or_else(|| cleaned_env("AWS_CLI_PATH"));
+    aws_cli_from(configured, |name| {
+        crate::host::helper_lookup::find_helper(name)
+            .and_then(|path| path.to_str().map(str::to_owned))
+    })
+}
+
+/// A configured path with a directory part is used as given. A bare name (configured, or the
+/// default `aws`) goes through `find`, which must ignore the working directory.
+fn aws_cli_from(
+    configured: Option<String>,
+    find: impl Fn(&str) -> Option<String>,
+) -> Option<String> {
+    match configured {
+        Some(path) if path.contains(['/', '\\']) => Some(path),
+        Some(name) => find(&name),
+        None => find("aws"),
+    }
 }
 
 fn map_aws_profile_error(profile: &str, stderr: &str) -> ProviderError {
@@ -813,3 +834,33 @@ fn sanitized_body(body: &str) -> String {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod aws_cli_path_tests {
+    use super::aws_cli_from;
+
+    #[test]
+    fn default_name_is_looked_up_and_a_missing_cli_is_none() {
+        assert_eq!(aws_cli_from(None, |_| None), None);
+        assert_eq!(
+            aws_cli_from(None, |name| Some(format!("/opt/bin/{name}"))),
+            Some("/opt/bin/aws".to_string())
+        );
+    }
+
+    #[test]
+    fn configured_path_with_a_directory_is_used_as_given() {
+        assert_eq!(
+            aws_cli_from(Some("/custom/aws".to_string()), |_| None),
+            Some("/custom/aws".to_string())
+        );
+    }
+
+    #[test]
+    fn configured_bare_name_is_looked_up() {
+        let found = aws_cli_from(Some("aws2".to_string()), |name| {
+            (name == "aws2").then(|| "/bin/aws2".to_string())
+        });
+        assert_eq!(found, Some("/bin/aws2".to_string()));
+    }
+}

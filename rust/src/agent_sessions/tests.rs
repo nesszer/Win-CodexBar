@@ -1071,4 +1071,22 @@ bad line
             None
         );
     }
+
+    #[test]
+    fn tailscale_cli_resolution_ignores_relative_path_entries() {
+        let cli_dir = tempfile::tempdir().unwrap();
+        let cli = cli_dir.path().join(super::remote::TAILSCALE_CLI_FILE_NAME);
+        fs::write(&cli, b"MZ\x90\x00").unwrap();
+        let path_var = std::env::join_paths([
+            std::path::PathBuf::from("relative-tailscale-dir"),
+            std::path::PathBuf::from("."),
+            cli_dir.path().to_path_buf(),
+        ])
+        .unwrap();
+
+        assert_eq!(
+            super::remote::tailscale_cli_path(Some(path_var.as_os_str())).as_deref(),
+            cli.to_str()
+        );
+    }
 }

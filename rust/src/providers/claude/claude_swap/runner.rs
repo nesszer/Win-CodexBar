@@ -576,6 +576,13 @@ mod tests {
         ));
     }
 
+    /// Absolute Windows PowerShell path, so `start /B` under `cmd /C` never searches the working directory.
+    #[cfg(windows)]
+    fn absolute_powershell() -> String {
+        let system = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string());
+        format!(r"{system}\System32\WindowsPowerShell\v1.0\powershell.exe")
+    }
+
     #[cfg(windows)]
     #[test]
     fn captures_stdout_from_a_completed_process() {
@@ -607,7 +614,10 @@ mod tests {
             Path::new("cmd.exe"),
             &[
                 "/C".to_string(),
-                "start /B powershell -NoProfile -Command Start-Sleep -Seconds 60".to_string(),
+                format!(
+                    "start /B {} -NoProfile -Command Start-Sleep -Seconds 60",
+                    absolute_powershell()
+                ),
             ],
             Duration::from_millis(500),
         );
@@ -664,7 +674,10 @@ mod tests {
             utf16.extend_from_slice(&unit.to_le_bytes());
         }
         let encoded = base64::engine::general_purpose::STANDARD.encode(&utf16);
-        let command = format!("start /B powershell -NoProfile -EncodedCommand {encoded}");
+        let command = format!(
+            "start /B {} -NoProfile -EncodedCommand {encoded}",
+            absolute_powershell()
+        );
 
         let result = run_bounded(
             Path::new("cmd.exe"),

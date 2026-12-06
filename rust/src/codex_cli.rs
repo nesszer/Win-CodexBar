@@ -26,7 +26,14 @@ pub fn locate_codex_binary() -> Option<PathBuf> {
 /// The first candidate that is an absolute, existing file and not a broken npm shim.
 fn first_usable_candidate(candidates: impl IntoIterator<Item = PathBuf>) -> Option<PathBuf> {
     candidates.into_iter().find(|candidate| {
-        candidate.is_absolute() && candidate.is_file() && !is_broken_npm_shim(candidate)
+        if !candidate.is_absolute() || !candidate.is_file() {
+            return false;
+        }
+        if is_broken_npm_shim(candidate) {
+            tracing::debug!(path = %candidate.display(), "Skipping broken npm codex.cmd shim");
+            return false;
+        }
+        true
     })
 }
 

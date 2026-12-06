@@ -46,17 +46,70 @@ pub fn find_all_helpers_in(name: &str, path_var: Option<&OsStr>) -> Vec<PathBuf>
         return Vec::new();
     };
     // Relative and empty entries are dropped before `which` sees them, so no
-    // candidate can be joined onto the working directory.
-    let entries = absolute_path_entries(path_var);
-    if entries.is_empty() {
-        return Vec::new();
+    // candidate can be joined onto the working directory. Each directory is
+    // searched on its own so the results stay in PATH order.
+    let mut found: Vec<PathBuf> = Vec::new();
+    for dir in absolute_path_entries(path_var) {
+        let Ok(single) = std::env::join_paths([&dir]) else {
+            continue;
+        };
+        let matches: Vec<PathBuf> = which::which_in_global(name, Some(single))
+            .map(|matches| matches.filter(|path| path.is_absolute()).collect())
+            .unwrap_or_default();
+        let matches = if matches.is_empty() {
+            alias_candidates(&dir, name)
+        } else {
+            matches
+        };
+        for path in matches {
+            if !found.contains(&path) {
+                found.push(path);
+            }
+        }
     }
-    let Ok(joined) = std::env::join_paths(&entries) else {
-        return Vec::new();
-    };
-    which::which_in_global(name, Some(joined))
-        .map(|matches| matches.filter(|path| path.is_absolute()).collect())
-        .unwrap_or_default()
+    found
+}
+
+/// Windows file names a bare helper name can take: the name with each PATHEXT extension.
+#[cfg(windows)]
+fn executable_file_names(name: &str) -> Vec<String> {
+    let pathext = std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".to_string());
+    pathext
+        .split(';')
+        .map(str::trim)
+        .filter(|ext| ext.starts_with('.'))
+        .map(|ext| format!("{name}{ext}"))
+        .collect()
+}
+
+/// Alias fallback for one absolute PATH directory, used only where `which` found nothing
+/// there. App Execution Aliases in `%LOCALAPPDATA%\Microsoft\WindowsApps` are zero-byte
+/// reparse points. which 7.0.3 checks existence with `symlink_metadata` on Windows, so this
+/// fallback normally adds nothing; it keeps the alias rule explicit. Off Windows it is skipped,
+/// because which checks the execute bit there and a plain file must not pass.
+#[cfg(windows)]
+fn alias_candidates(dir: &Path, name: &str) -> Vec<PathBuf> {
+    existing_entries(dir, &executable_file_names(name))
+}
+
+#[cfg(not(windows))]
+fn alias_candidates(_dir: &Path, _name: &str) -> Vec<PathBuf> {
+    Vec::new()
+}
+
+/// Entries in `dir` named by `names` that `symlink_metadata` can read and that are not
+/// directories. Symlinks are not followed, so a dangling link still counts.
+#[cfg(any(windows, test))]
+fn existing_entries(dir: &Path, names: &[String]) -> Vec<PathBuf> {
+    names
+        .iter()
+        .map(|file| dir.join(file))
+        .filter(|path| {
+            std::fs::symlink_metadata(path)
+                .map(|metadata| !metadata.is_dir())
+                .unwrap_or(false)
+        })
+        .collect()
 }
 
 fn is_bare_name(name: &str) -> bool {
@@ -103,6 +156,53 @@ mod tests {
             find_all_helpers_in(PROBE_NAME, Some(&joined)),
             vec![planted]
         );
+    }
+
+    #[cfg(any(unix, windows))]
+    fn make_dangling_link(path: &Path) -> bool {
+        let target = path.with_file_name("codexbar-no-such-target");
+        #[cfg(unix)]
+        let made = std::os::unix::fs::symlink(&target, path);
+        #[cfg(windows)]
+        let made = std::os::windows::fs::symlink_file(&target, path);
+        made.is_ok()
+    }
+
+    /// An alias stand-in: a link whose target is missing, like a zero-byte App Execution Alias.
+    /// `metadata` fails on it, `symlink_metadata` succeeds, so it must still be listed.
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn dangling_alias_entry_is_listed_without_following_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let link = dir.path().join(probe_file_name());
+        if !make_dangling_link(&link) {
+            eprintln!("skipped: this session cannot create symlinks");
+            return;
+        }
+        assert_eq!(
+            existing_entries(dir.path(), &[probe_file_name()]),
+            vec![link]
+        );
+    }
+
+    #[test]
+    fn directory_named_like_a_helper_is_not_an_alias() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join(PROBE_NAME)).unwrap();
+        assert!(existing_entries(dir.path(), &[PROBE_NAME.to_string()]).is_empty());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn dangling_alias_is_found_by_the_helper_search() {
+        let dir = tempfile::tempdir().unwrap();
+        let link = dir.path().join(probe_file_name());
+        if !make_dangling_link(&link) {
+            eprintln!("skipped: this session cannot create symlinks");
+            return;
+        }
+        let joined = std::env::join_paths([dir.path()]).unwrap();
+        assert_eq!(find_all_helpers_in(PROBE_NAME, Some(&joined)), vec![link]);
     }
 
     #[test]
