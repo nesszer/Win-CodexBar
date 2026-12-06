@@ -227,28 +227,55 @@ fn astra_fast_request_over_272k_is_twice_the_long_context_rate() {
 
 #[test]
 fn catalog_priced_model_keeps_the_aggregate_rule_at_250k() {
-    // Not in the bundled table, so the catalog's own threshold applies and the
-    // split never runs. The cost must equal the whole-aggregate price.
+    // Not in the bundled table, so the catalog's own threshold (200,000 here)
+    // applies and the split never runs. The 250K request is long for the
+    // catalog: 250,000 x $4 per million = $1.00, not the $0.50 short rate.
     let model = "gpt-catalog-only-test";
+    let catalog = r#"{"openai":{"models":{"gpt-catalog-only-test":{"id":"gpt-catalog-only-test","cost":{"input":2,"output":8,"context_over_200k":{"input":4,"output":16}}}}}}"#;
     assert!(!crate::core::CostUsagePricing::has_bundled_codex_pricing(
         model
     ));
-    let cache = cache_from_requests(model, &[req(250_000)]);
-    assert!(
-        cache
-            .codex_request_splits
-            .get(DAY)
-            .and_then(|models| models.get(model))
-            .is_none(),
-        "catalog-priced model gets no request split"
-    );
-    let day = chrono::NaiveDate::from_ymd_opt(2026, 9, 8);
-    let aggregate =
-        crate::core::CostUsagePricing::codex_day_aggregate_cost_usd(model, 250_000, 0, 0, day)
-            .unwrap_or(0.0);
+    crate::core::with_catalog_json_for_tests(catalog, || {
+        let cache = cache_from_requests(model, &[req(250_000)]);
+        assert!(
+            cache
+                .codex_request_splits
+                .get(DAY)
+                .and_then(|models| models.get(model))
+                .is_none(),
+            "catalog-priced model gets no request split"
+        );
+        let day = chrono::NaiveDate::from_ymd_opt(2026, 9, 8);
+        let aggregate =
+            crate::core::CostUsagePricing::codex_day_aggregate_cost_usd(model, 250_000, 0, 0, day)
+                .expect("catalog prices the model");
+        assert!(
+            (aggregate - 1.0).abs() < 1e-9,
+            "aggregate expected 1.00, got {aggregate}"
+        );
+        let cost = day_cost(&cache);
+        assert!(
+            (cost - aggregate).abs() < 1e-9,
+            "expected {aggregate}, got {cost}"
+        );
+    });
+}
+
+#[test]
+fn days_without_files_survive_hydration_and_price_as_before() {
+    // A loaded cache can hold days without files. Hydration derives splits only,
+    // so the days stay and the bucket keeps the whole-aggregate price (8.00).
+    let mut cache = CostUsageCache {
+        days: std::collections::HashMap::from([(
+            DAY.to_string(),
+            std::collections::HashMap::from([("gpt-6-astra".to_string(), vec![400_000, 0, 0])]),
+        )]),
+        ..Default::default()
+    };
+    let before = cache.days.clone();
+    crate::cost_scanner::hydrate_codex_request_splits(&mut cache);
+    assert_eq!(cache.days, before, "hydration leaves days unchanged");
+    assert!(cache.codex_request_splits.is_empty());
     let cost = day_cost(&cache);
-    assert!(
-        (cost - aggregate).abs() < 1e-9,
-        "expected {aggregate}, got {cost}"
-    );
+    assert!((cost - 8.0).abs() < 1e-9, "expected 8.00, got {cost}");
 }
