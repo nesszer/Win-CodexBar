@@ -179,6 +179,17 @@
       ]
     },
     {
+      "name": "tray-retained-quota-failed",
+      "query": "window=main&fixture=retained-quota-failed",
+      "size": [310, 1032],
+      "steps": [
+        { "expectSelector": ".menu-metric__progress-fill--retained" },
+        { "expectSelector": ".menu-metric__progress-fill:not(.menu-metric__progress-fill--retained)" },
+        { "expectStyle": { "selector": ".menu-metric__progress-fill--retained", "property": "fill", "value": "rgba(40, 40, 84, 0.6)" } },
+        { "screenshot": "tray-retained-quota-failed", "clip": "panel" }
+      ]
+    },
+    {
       "name": "tray-empty",
       "query": "window=main&fixture=empty",
       "size": [310, 1032],

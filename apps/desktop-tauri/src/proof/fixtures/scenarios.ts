@@ -41,6 +41,7 @@ export const PROOF_SCENARIO_NAMES = [
   "overview-all-accounts",
   "overview-all-accounts-private",
   "errors",
+  "retained-quota-failed",
   "empty",
   "cursor-weekly",
   "openai-live-spend",
@@ -635,6 +636,38 @@ function overviewAllAccountsScenario(now: Date, hidePersonalInfo: boolean): Proo
         updatedAt: isoBefore(now, 2),
       },
     },
+  };
+}
+
+/**
+ * Claude keeps its last good reading after a failed quota refresh (the port
+ * clears the error on this path, so the card shows bars), so its quota bars go
+ * neutral. Codex is a fresh reading and keeps the provider tint.
+ */
+function retainedQuotaFailedScenario(now: Date): ProofScenario {
+  const claude = providerSnapshot(
+    {
+      providerId: "claude",
+      displayName: "Claude",
+      primary: rateWindow(now, 34, SESSION_MINUTES, null),
+      primaryLabel: "Session (5h)",
+      updatedAt: isoBefore(now, 25),
+    },
+    {
+      secondary: rateWindow(now, 61, 10_080, null),
+      secondaryLabel: "Weekly",
+      quotaRefreshFailed: true,
+      sourceLabel: "oauth",
+    },
+  );
+  return {
+    name: "retained-quota-failed",
+    settings: baseSettings({ enabledProviders: ["codex", "claude"] }),
+    catalog: PROOF_PROVIDER_CATALOG,
+    providers: [codexSnapshot(now, "dev@example.com"), claude],
+    codexAccounts: singleCodexAccount(now),
+    claudeAccounts: [],
+    localSpend: [codexSpend(), claudeSpend()],
   };
 }
 
@@ -1765,6 +1798,7 @@ const BUILDERS: Record<ProofScenarioName, (now: Date) => ProofScenario> = {
   "overview-all-accounts": (now) => overviewAllAccountsScenario(now, false),
   "overview-all-accounts-private": (now) => overviewAllAccountsScenario(now, true),
   errors: errorsScenario,
+  "retained-quota-failed": retainedQuotaFailedScenario,
   empty: emptyScenario,
   "cursor-weekly": cursorWeeklyScenario,
   "openai-live-spend": openAiLiveSpendScenario,
