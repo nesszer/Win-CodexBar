@@ -29,6 +29,7 @@ use crate::providers::ParallelProvider;
 use crate::providers::SyntheticProvider;
 use crate::providers::TavilyProvider;
 use crate::providers::TraeCnProvider;
+use crate::providers::TripoProvider;
 use crate::providers::TrustedRouterProvider;
 use crate::providers::WorkBuddyProvider;
 use crate::providers::{
@@ -174,6 +175,7 @@ pub fn instantiate(id: ProviderId) -> Box<dyn Provider> {
         ProviderId::Chatbox => Box::new(ChatboxProvider::new()),
         ProviderId::Abliteration => Box::new(AbliterationProvider::new()),
         ProviderId::TrustedRouter => Box::new(TrustedRouterProvider::new()),
+        ProviderId::Tripo => Box::new(TripoProvider::new()),
     }
 }
 
@@ -299,7 +301,8 @@ pub fn pace_capability(id: ProviderId) -> ProviderPaceCapability {
         | ProviderId::TraeCn
         | ProviderId::Chatbox
         | ProviderId::Abliteration
-        | ProviderId::TrustedRouter => ProviderPaceCapability::UNSUPPORTED,
+        | ProviderId::TrustedRouter
+        | ProviderId::Tripo => ProviderPaceCapability::UNSUPPORTED,
     }
 }
 
@@ -425,7 +428,8 @@ pub fn limit_reset_policy(id: ProviderId) -> ProviderLimitResetPolicy {
         | ProviderId::TraeCn
         | ProviderId::Chatbox
         | ProviderId::Abliteration
-        | ProviderId::TrustedRouter => ProviderLimitResetPolicy::DEFAULT,
+        | ProviderId::TrustedRouter
+        | ProviderId::Tripo => ProviderLimitResetPolicy::DEFAULT,
     }
 }
 
@@ -551,7 +555,8 @@ pub(crate) fn cost_cli_extension_for(id: ProviderId) -> Option<&'static dyn Cost
         | ProviderId::TraeCn
         | ProviderId::Chatbox
         | ProviderId::Abliteration
-        | ProviderId::TrustedRouter => None,
+        | ProviderId::TrustedRouter
+        | ProviderId::Tripo => None,
     }
 }
 

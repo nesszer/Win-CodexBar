@@ -169,6 +169,11 @@ describe("provider icon registry", () => {
     expect(PROVIDER_ICON_REGISTRY.abliteration.svgPath).toContain('fill="currentColor"');
   });
 
+  it("keeps the Tripo brand color and a currentColor glyph", () => {
+    expect(PROVIDER_ICON_REGISTRY.tripo.brandColor.toLowerCase()).toBe("#f8cf00");
+    expect(PROVIDER_ICON_REGISTRY.tripo.svgPath).toContain('fill="currentColor"');
+  });
+
   it("paints TrustedRouter bars in the label color and keeps its brand color", () => {
     expect(providerBarAccent("trustedrouter")).toBe("var(--text-primary, rgba(0, 0, 0, 0.85))");
     expect(PROVIDER_ICON_REGISTRY.trustedrouter.brandColor.toLowerCase()).toBe("#a9cdb9");

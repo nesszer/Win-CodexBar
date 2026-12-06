@@ -17,6 +17,7 @@ import claude from "./icons/ProviderIcon-claude.svg?raw";
 import claudeplatform from "./icons/ProviderIcon-claudeplatform.svg?raw";
 import traecn from "./icons/ProviderIcon-traecn.svg?raw";
 import trustedrouter from "./icons/ProviderIcon-trustedrouter.svg?raw";
+import tripo from "./icons/ProviderIcon-tripo.svg?raw";
 import codebuff from "./icons/ProviderIcon-codebuff.svg?raw";
 import coderabbit from "./icons/ProviderIcon-coderabbit.svg?raw";
 import codex from "./icons/ProviderIcon-codex.svg?raw";
@@ -147,6 +148,7 @@ const RAW: Record<string, string> = {
   claudeplatform: tint(claudeplatform),
   traecn: tint(traecn),
   trustedrouter: tint(trustedrouter),
+  tripo: tint(tripo),
   chatbox: tint(chatbox),
   codebuff: tint(codebuff),
   coderabbit: tint(coderabbit),
@@ -251,6 +253,7 @@ export const PROVIDER_ICON_REGISTRY: Record<string, ProviderIcon> = {
   trustedrouter: { id: "trustedrouter", brandColor: "#A9CDB9", fallbackLetter: "T", svgPath: RAW.trustedrouter, barColor: "label" },
   chatbox:     { id: "chatbox",     brandColor: "#228BE6", fallbackLetter: "C", svgPath: RAW.chatbox },
   abliteration: { id: "abliteration", brandColor: "#1B1B1B", fallbackLetter: "A", svgPath: RAW.abliteration, barColor: "label" },
+  tripo:       { id: "tripo",       brandColor: "#F8CF00", fallbackLetter: "T", svgPath: RAW.tripo },
   pi:          { id: "pi",          brandColor: "#4d9abf", fallbackLetter: "P", svgPath: RAW.pi },
   codebuff:    { id: "codebuff",    brandColor: "#00ff95", fallbackLetter: "B", svgPath: RAW.codebuff },
   coderabbit:  { id: "coderabbit",  brandColor: "#ff5c35", fallbackLetter: "C", svgPath: RAW.coderabbit },
