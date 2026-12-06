@@ -75,9 +75,13 @@ pub(super) fn build_usage_spend_summary(
     let codex_stale = !codex_30_summary.history_coverage_established;
     let codex_stale_updated_at = codex_stale
         .then(|| {
-            codexbar::core::JsonlScanner::load_cache_status(codexbar::core::ProviderId::Codex, None)
-                .previous_report
-                .and_then(|report| report.updated_at)
+            codexbar::core::JsonlScanner::load_cache_status_for_home(
+                codexbar::core::ProviderId::Codex,
+                None,
+                codexbar::core::CodexHomeScope::current().as_ref(),
+            )
+            .previous_report
+            .and_then(|report| report.updated_at)
         })
         .flatten();
 

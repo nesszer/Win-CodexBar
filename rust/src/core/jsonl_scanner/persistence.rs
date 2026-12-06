@@ -1,6 +1,16 @@
 //! Loading and saving the per-provider cost cache artifact.
 
+use super::codex::home_scope::{CodexHomeScope, legacy_recorded_roots};
 use super::*;
+
+/// Ownership fields of a legacy unscoped artifact; file values are skipped.
+#[derive(Deserialize, Default)]
+struct LegacyCodexOwnershipProjection {
+    #[serde(default)]
+    codex_pending_scan_root_paths: Vec<String>,
+    #[serde(default)]
+    files: HashMap<String, serde::de::IgnoredAny>,
+}
 
 #[derive(Deserialize, Default)]
 struct CachedCostReadStatusProjection {
@@ -59,7 +69,18 @@ impl JsonlScanner {
     /// gets a fresh empty cache instead (upstream 0.48.0 overshoot contract).
     /// Only Codex persistence is bounded; other providers load unbounded.
     pub fn load_cache(provider: ProviderId, cache_root: Option<&Path>) -> CostUsageCache {
-        let cache_path = Self::cache_path(provider, cache_root);
+        Self::load_cache_for_home(provider, cache_root, None)
+    }
+
+    /// Load one Codex home's cache, or the unscoped artifact when `home` is `None`.
+    /// Other providers ignore `home`.
+    pub fn load_cache_for_home(
+        provider: ProviderId,
+        cache_root: Option<&Path>,
+        home: Option<&CodexHomeScope>,
+    ) -> CostUsageCache {
+        Self::adopt_legacy_codex_cache(provider, cache_root, home);
+        let cache_path = Self::cache_path_for_home(provider, cache_root, home);
 
         if crate::core::is_bounded_provider(provider) {
             // Artifacts are bounded by MAX_LOAD_BYTES (320 MiB), fitting usize on
@@ -105,7 +126,17 @@ impl JsonlScanner {
         provider: ProviderId,
         cache_root: Option<&Path>,
     ) -> CachedCostReadStatus {
-        let cache_path = Self::cache_path(provider, cache_root);
+        Self::load_cache_status_for_home(provider, cache_root, None)
+    }
+
+    /// Per-home form of `load_cache_status`; `None` reads the unscoped artifact.
+    pub fn load_cache_status_for_home(
+        provider: ProviderId,
+        cache_root: Option<&Path>,
+        home: Option<&CodexHomeScope>,
+    ) -> CachedCostReadStatus {
+        Self::adopt_legacy_codex_cache(provider, cache_root, home);
+        let cache_path = Self::cache_path_for_home(provider, cache_root, home);
         if crate::core::is_bounded_provider(provider) {
             #[allow(
                 clippy::cast_possible_truncation,
@@ -167,13 +198,41 @@ impl JsonlScanner {
         cache_root: Option<&Path>,
         max_load_bytes: usize,
     ) {
-        let cache_path = Self::cache_path(provider, cache_root);
+        Self::save_cache_at(
+            provider,
+            cache,
+            &Self::cache_path(provider, cache_root),
+            max_load_bytes,
+        );
+    }
 
+    /// Save one Codex home's cache, or the unscoped artifact when `home` is `None`.
+    pub fn save_cache_for_home(
+        provider: ProviderId,
+        cache: &mut CostUsageCache,
+        cache_root: Option<&Path>,
+        home: Option<&CodexHomeScope>,
+    ) {
+        Self::save_cache_at(
+            provider,
+            cache,
+            &Self::cache_path_for_home(provider, cache_root, home),
+            crate::core::CostUsageCacheBudget::MAX_LOAD_BYTES,
+        );
+    }
+
+    /// Shared writer for the unscoped and per-home artifacts.
+    fn save_cache_at(
+        provider: ProviderId,
+        cache: &mut CostUsageCache,
+        cache_path: &Path,
+        max_load_bytes: usize,
+    ) {
         // A decoded baseline is only valid for the file contents that produced
         // it. Refuse a stale writer before pruning or creating directories so a
         // concurrent scan remains authoritative.
         if let Some(expected) = cache.loaded_stamp.as_ref()
-            && Self::cache_stamp(&cache_path).as_ref() != expected.as_ref()
+            && Self::cache_stamp(cache_path).as_ref() != expected.as_ref()
         {
             return;
         }
@@ -244,10 +303,10 @@ impl JsonlScanner {
             )
         {
             // Best-effort removal; ignore errors (file may not exist).
-            let _cleared = fs::remove_file(&cache_path);
+            let _cleared = fs::remove_file(cache_path);
             return;
         }
-        if save_skip::skip_unchanged_save(&cache_path, cache, &json) {
+        if save_skip::skip_unchanged_save(cache_path, cache, &json) {
             return;
         }
 
@@ -267,17 +326,17 @@ impl JsonlScanner {
         // Recheck after encoding/pruning: another scan may have replaced the
         // destination while this writer was preparing its payload.
         if let Some(expected) = cache.loaded_stamp.as_ref()
-            && Self::cache_stamp(&cache_path).as_ref() != expected.as_ref()
+            && Self::cache_stamp(cache_path).as_ref() != expected.as_ref()
         {
             let _removed_tmp = fs::remove_file(&tmp_path);
             return;
         }
         // `copy` replaces an existing target on Windows; prefer it over rename.
-        let wrote = if fs::copy(&tmp_path, &cache_path).is_ok() {
+        let wrote = if fs::copy(&tmp_path, cache_path).is_ok() {
             true
         } else {
             // Fallback direct write when copy fails; the copy error already surfaced.
-            fs::write(&cache_path, json.as_bytes()).is_ok()
+            fs::write(cache_path, json.as_bytes()).is_ok()
         };
         if wrote {
             cache.loaded_stamp = Some(Some(CacheStamp::from_bytes(json.as_bytes())));
@@ -301,6 +360,67 @@ impl JsonlScanner {
         // Mirror upstream layout: {cacheRoot}/cost-usage/{provider}-v1.json
         root.join("cost-usage")
             .join(format!("{}-v1.json", provider.cli_name()))
+    }
+
+    /// Artifact path for one Codex home. Codex homes each get their own file; other
+    /// providers and unscoped callers keep `cache_path`.
+    pub(super) fn cache_path_for_home(
+        provider: ProviderId,
+        cache_root: Option<&Path>,
+        home: Option<&CodexHomeScope>,
+    ) -> PathBuf {
+        match home {
+            Some(scope) if provider == ProviderId::Codex => {
+                let root = cache_root
+                    .map(|p| p.to_path_buf())
+                    .or_else(Self::default_cache_root)
+                    .unwrap_or_else(|| PathBuf::from("."));
+                root.join("cost-usage").join(scope.cache_file_name())
+            }
+            _ => Self::cache_path(provider, cache_root),
+        }
+    }
+
+    /// Copy the legacy unscoped Codex artifact into the home that recorded it. The legacy
+    /// file stays in place. Runs only while the home's own artifact does not exist yet.
+    fn adopt_legacy_codex_cache(
+        provider: ProviderId,
+        cache_root: Option<&Path>,
+        home: Option<&CodexHomeScope>,
+    ) {
+        let Some(scope) = home else {
+            return;
+        };
+        if provider != ProviderId::Codex {
+            return;
+        }
+        let target = Self::cache_path_for_home(provider, cache_root, home);
+        if target.exists() {
+            return;
+        }
+        let legacy = Self::cache_path(provider, cache_root);
+        let Ok(bytes) = fs::read(&legacy) else {
+            return;
+        };
+        if bytes.len() > crate::core::CostUsageCacheBudget::MAX_LOAD_BYTES {
+            return;
+        }
+        let Ok(projection) = serde_json::from_slice::<LegacyCodexOwnershipProjection>(&bytes)
+        else {
+            return;
+        };
+        let recorded = legacy_recorded_roots(
+            &projection.codex_pending_scan_root_paths,
+            projection.files.keys().map(String::as_str),
+        );
+        if !scope.owns_legacy(&recorded) {
+            return;
+        }
+        if let Some(parent) = target.parent() {
+            let _created = fs::create_dir_all(parent);
+        }
+        // Copy, not move: the legacy artifact stays readable for the other homes.
+        let _copied = fs::copy(&legacy, &target);
     }
 
     pub(super) fn cache_stamp(cache_path: &Path) -> Option<CacheStamp> {

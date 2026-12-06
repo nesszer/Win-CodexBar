@@ -374,9 +374,12 @@ fn build_usage_spend_summary_cached(
     };
     let summary = build_usage_spend_summary(cached, period, &settings, force_refresh);
     let refreshing = summary_is_refreshing(&summary);
-    let codex_scan_pause_reason =
-        codexbar::core::JsonlScanner::load_cache_status(codexbar::core::ProviderId::Codex, None)
-            .codex_scan_pause_reason;
+    let codex_scan_pause_reason = codexbar::core::JsonlScanner::load_cache_status_for_home(
+        codexbar::core::ProviderId::Codex,
+        None,
+        codexbar::core::CodexHomeScope::current().as_ref(),
+    )
+    .codex_scan_pause_reason;
 
     let mut coordinator = usage_spend_coordinator()
         .lock()

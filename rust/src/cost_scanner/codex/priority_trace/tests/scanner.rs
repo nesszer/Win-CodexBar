@@ -780,7 +780,7 @@ fn budget_pruning_rebuilds_priority_days_from_retained_files() {
     cache.scan_until_key = Some("2026-09-30".to_string());
     let cache_root = home.join("cache");
 
-    save_codex_cache(&mut cache, Some(&cache_root));
+    save_codex_cache(&mut cache, Some(&cache_root), None);
 
     // Pruning drops the fillers and the out-of-window file; subtracting the
     // old file's plain totals cannot undo its overlay, so the aggregate is

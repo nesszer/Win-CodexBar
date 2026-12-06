@@ -350,6 +350,8 @@ pub struct CostScanner {
     period: CostReportingPeriod,
     options: CostScanOptions,
     cache_root: Option<PathBuf>,
+    /// Scope the Codex cache to the home of injected sessions roots as well (tests).
+    codex_home_scoped: bool,
     /// When set, bypass normal sessions-dir discovery (tests / inject roots).
     sessions_dirs_override: Option<Vec<PathBuf>>,
     /// Explicit Codex trace database (tests / inject roots). Without it the
@@ -416,6 +418,7 @@ impl CostScanner {
             period,
             options: CostScanOptions::default(),
             cache_root: None,
+            codex_home_scoped: false,
             sessions_dirs_override: None,
             codex_trace_database_override: None,
             claude_account_directory: ClaudeAccountDirectory::default(),
@@ -444,6 +447,28 @@ impl CostScanner {
     pub fn with_sessions_dirs(mut self, dirs: Vec<PathBuf>) -> Self {
         self.sessions_dirs_override = Some(dirs);
         self
+    }
+
+    /// Scope the Codex cache to the home of injected sessions roots, as production scans
+    /// already do for the ambient home (upstream #4773).
+    pub fn with_codex_home_scope(mut self) -> Self {
+        self.codex_home_scoped = true;
+        self
+    }
+
+    /// Codex cache scope for a scan of `sessions_dirs` (the first is the primary home).
+    /// Injected roots keep the unscoped artifact unless they opt in with
+    /// `with_codex_home_scope`.
+    pub(crate) fn codex_home_scope(
+        &self,
+        sessions_dirs: &[PathBuf],
+    ) -> Option<crate::core::CodexHomeScope> {
+        if self.sessions_dirs_override.is_some() && !self.codex_home_scoped {
+            return None;
+        }
+        sessions_dirs.first().map(|dir| {
+            crate::core::CodexHomeScope::new(dir, &crate::core::CodexHomeScope::default_home_key())
+        })
     }
 
     /// Override the Codex Priority trace database (primarily for tests).
