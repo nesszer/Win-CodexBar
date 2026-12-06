@@ -167,6 +167,16 @@ fn invalid_env_origin_is_rejected_before_any_request() {
 }
 
 #[test]
+fn dashboard_follows_the_stored_region() {
+    assert_eq!(dashboard_url_for_region(None), "https://cloud.siliconflow.cn");
+    assert_eq!(dashboard_url_for_region(Some("cn")), "https://cloud.siliconflow.cn");
+    assert_eq!(
+        dashboard_url_for_region(Some("global")),
+        "https://cloud.siliconflow.com"
+    );
+}
+
+#[test]
 fn region_setting_selects_the_regional_origin() {
     assert_eq!(Region::from_setting(Some("global")).origin(), ORIGIN_GLOBAL);
     assert_eq!(Region::from_setting(Some("intl")).origin(), ORIGIN_GLOBAL);

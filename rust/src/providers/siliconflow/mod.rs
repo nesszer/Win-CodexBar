@@ -32,6 +32,8 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 const LOGIN_METHOD: &str = "API key";
 const SECTION: &str = "Balance";
 const NORMAL_STATUS: &str = "normal";
+const DASHBOARD_CN: &str = "https://cloud.siliconflow.cn";
+const DASHBOARD_GLOBAL: &str = "https://cloud.siliconflow.com";
 
 const SUCCESS_CODE: i64 = 20000;
 const EXPIRED_KEY_CODE: i64 = 30014;
@@ -80,6 +82,14 @@ impl Region {
             Region::Global => text,
             Region::China => text.replacen('$', "CN¥", 1),
         }
+    }
+}
+
+/// Console link for the stored region: the international console for the global plane.
+pub fn dashboard_url_for_region(value: Option<&str>) -> &'static str {
+    match Region::from_setting(value) {
+        Region::China => DASHBOARD_CN,
+        Region::Global => DASHBOARD_GLOBAL,
     }
 }
 
@@ -248,7 +258,7 @@ fn parse_balance(body: &[u8]) -> Result<Balance, ProviderError> {
     let root = value.as_object().ok_or_else(unrecognized)?;
     let code = root
         .get("code")
-        .and_then(Value::as_i64)
+        .and_then(code_value)
         .ok_or_else(unrecognized)?;
     match code {
         SUCCESS_CODE => {}
@@ -272,6 +282,19 @@ fn parse_balance(body: &[u8]) -> Result<Balance, ProviderError> {
         bonus: optional_money(data, "balance")?,
         status: optional_status(data)?,
     })
+}
+
+/// Upstream compares `code` as a number, so an integer-valued float such as `20000.0` counts.
+fn code_value(value: &Value) -> Option<i64> {
+    match value {
+        Value::Number(number) => number.as_i64().or_else(|| {
+            number
+                .as_f64()
+                .filter(|value| value.fract() == 0.0 && value.abs() <= 9_007_199_254_740_992.0)
+                .map(|value| value as i64)
+        }),
+        _ => None,
+    }
 }
 
 fn money_value(value: &Value) -> Option<f64> {
