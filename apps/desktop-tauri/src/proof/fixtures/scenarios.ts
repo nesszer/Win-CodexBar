@@ -1794,7 +1794,7 @@ function openDesignSubscriptionScenario(now: Date): ProofScenario {
         {
           secondary: rateWindow(now, 58, WEEK_MINUTES, 3 * DAY_MINUTES + 190),
           secondaryLabel: "Weekly",
-          planName: "Team",
+          planName: "go",
           accountOrganization: "Example Workspace",
           sourceLabel: "web",
         },
