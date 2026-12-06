@@ -322,7 +322,8 @@ function claudePlatformSnapshot(now: Date): ProviderUsageSnapshot {
  * Google Developer Program prepaid Gen AI credit (synthetic: invented amounts,
  * $20.00 granted and $12.50 left, not real billing). Mirrors the fields the Rust
  * fetch sets: "Browser session" login method as the plan label, the credit as
- * the primary meter with its description as a detail line, and the monthly cost.
+ * the primary meter with its description as a detail line, and the monthly cost
+ * (used is the consumed $7.50; the $12.50 left is the balance).
  * The email is a placeholder.
  */
 function googleDeveloperSnapshot(now: Date): ProviderUsageSnapshot {
@@ -368,13 +369,13 @@ function googleDeveloperSnapshot(now: Date): ProviderUsageSnapshot {
         formattedBalance: "$12.50",
         daily: [],
         alwaysVisible: false,
-        used: 12.5,
+        used: 7.5,
         limit: null,
         remaining: null,
         currencyCode: "USD",
         period: "Monthly credits",
         resetsAt: null,
-        formattedUsed: "$12.50",
+        formattedUsed: "$7.50",
         formattedLimit: null,
       },
     },

@@ -191,7 +191,7 @@ async fn console_credits_map_balance_spend_and_expiring_grants() {
 
     let cost = result.cost.as_ref().expect("prepaid cost");
     assert_eq!(cost.balance, Some(187.25));
-    assert_eq!(cost.used, 187.25);
+    assert_eq!(cost.used, 0.0);
     assert_eq!(cost.currency_code, "USD");
     assert_eq!(cost.period, "Prepaid credits");
     assert!(cost.resets_at.is_none());
@@ -548,7 +548,7 @@ async fn unavailable_spend_keeps_the_prepaid_balance() {
         let result = fetch(&server, &manual(COOKIE_1)).await.unwrap();
         let cost = result.cost.as_ref().unwrap();
         assert_eq!(cost.balance, Some(187.25));
-        assert_eq!(cost.used, 187.25);
+        assert_eq!(cost.used, 0.0);
         assert_eq!(cost.period, "Prepaid credits");
         assert!(!result.usage.primary.is_informational);
         assert_eq!(row(&result, "Spend").unwrap().value(), "Unavailable");
