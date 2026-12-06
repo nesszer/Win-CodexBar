@@ -392,6 +392,8 @@ impl TokenAccountSupport {
             | ProviderId::Chatbox
             | ProviderId::Abliteration
             | ProviderId::SiliconFlow => None,
+            | ProviderId::TrustedRouter
+            | ProviderId::Tripo => None,
         }
     }
 

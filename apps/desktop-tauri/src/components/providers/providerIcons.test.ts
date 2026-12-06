@@ -173,6 +173,25 @@ describe("provider icon registry", () => {
     expect(PROVIDER_ICON_REGISTRY.siliconflow.brandColor.toLowerCase()).toBe("#6e29f5");
     expect(PROVIDER_ICON_REGISTRY.siliconflow.svgPath).toContain('fill="currentColor"');
     expect(PROVIDER_ICON_REGISTRY.siliconflow.svgPath).toContain("M50.7172 0H27.6622");
+  it("keeps the Tripo brand color and a currentColor glyph", () => {
+    expect(PROVIDER_ICON_REGISTRY.tripo.brandColor.toLowerCase()).toBe("#f8cf00");
+    expect(PROVIDER_ICON_REGISTRY.tripo.svgPath).toContain('fill="currentColor"');
+  });
+
+  it("paints TrustedRouter bars in the label color and keeps its brand color", () => {
+    expect(providerBarAccent("trustedrouter")).toBe("var(--text-primary, rgba(0, 0, 0, 0.85))");
+    expect(PROVIDER_ICON_REGISTRY.trustedrouter.brandColor.toLowerCase()).toBe("#a9cdb9");
+    expect(PROVIDER_ICON_REGISTRY.trustedrouter.svgPath).toContain('fill="currentColor"');
+  });
+
+  it("reads label-colored bars from the provider icon entry", () => {
+    for (const id of ["elevenlabs", "abliteration", "trustedrouter"]) {
+      expect(PROVIDER_ICON_REGISTRY[id].barColor).toBe("label");
+      expect(providerBarAccent(id)).toBe("var(--text-primary, rgba(0, 0, 0, 0.85))");
+    }
+    expect(PROVIDER_ICON_REGISTRY.claude.barColor).toBeUndefined();
+    expect(providerBarAccent("claude")).toBe(PROVIDER_ICON_REGISTRY.claude.brandColor);
+    expect(providerBarAccent("elevenlabs", "#ff0000")).toBe("#ff0000");
   });
 
   it("uses the user's override, else the brand color, for card bars", () => {

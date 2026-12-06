@@ -1568,6 +1568,7 @@ ProviderLabelScope = Kapsam
 ProviderLabelSubscriptionCreditsAvailable = Kullanılabilir abonelik kredileri
 ProviderLabelTotalCreditsAvailable = Kullanılabilir toplam kredi
 ProviderLabelTotalCredits = Toplam kredi
+ProviderLabelThisWeek = Bu hafta
 ProviderLabelUsedThisCycle = Bu döngüde kullanılan
 ProviderLabelBankCap = Biriktirme limiti
 ProviderLabelNextRefill = Sonraki yenileme

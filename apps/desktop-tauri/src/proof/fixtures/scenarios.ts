@@ -64,6 +64,8 @@ export const PROOF_SCENARIO_NAMES = [
   "kpi-long-titles",
   "uk-regen-countdown",
   "claudeplatform",
+  "trustedrouter",
+  "trustedrouter-unlimited",
   "cookie-no-browsers",
   "vercel",
   "vercel-team-id-invalid",
@@ -79,6 +81,7 @@ export const PROOF_SCENARIO_NAMES = [
   "workbuddy-reward-credits",
   "pi-icon",
   "siliconflow-balance",
+  "tripo-credits",
 ] as const;
 
 export type ProofScenarioName = (typeof PROOF_SCENARIO_NAMES)[number];
@@ -356,6 +359,48 @@ function vercelSnapshot(now: Date): ProviderUsageSnapshot {
           secondaryValue: null,
           progress: null,
         },
+      ],
+    },
+  );
+}
+
+/**
+ * Synthetic TrustedRouter key with a spending limit. Not real account data:
+ * the amounts are the upstream test values, invented for this proof fixture.
+ * a limit meter with the dollar text in the detail slot, and spend rows.
+ */
+function trustedRouterSnapshot(now: Date): ProviderUsageSnapshot {
+  const row = (id: string, title: string, value: string) => ({
+    id,
+    sectionTitle: "Usage",
+    title,
+    value,
+    secondaryValue: null,
+    progress: null,
+  });
+  return providerSnapshot(
+    {
+      providerId: "trustedrouter",
+      displayName: "TrustedRouter",
+      primary: {
+        ...rateWindow(now, 34, null, null),
+        resetDescription: "$3.40 / $10.00",
+        descriptionIsDetail: true,
+      },
+      primaryLabel: "Limit",
+      updatedAt: isoBefore(now, 2),
+    },
+    {
+      secondary: null,
+      sourceLabel: "api",
+      paceAuthoritative: false,
+      displayDetails: [
+        row("remaining", "Remaining", "$6.60"),
+        row("spending-limit", "Spending limit", "$10.00"),
+        row("today", "Today", "$0.40"),
+        row("this-week", "This week", "$1.10"),
+        row("this-month", "This month", "$3.25"),
+        row("total-usage", "Total usage", "$3.25"),
       ],
     },
   );
@@ -1369,6 +1414,69 @@ function claudePlatformScenario(now: Date): ProofScenario {
   };
 }
 
+/**
+ * Synthetic TrustedRouter key without a spending limit. The informational
+ * headline is hidden on the card, so only the spend rows show.
+ */
+function trustedRouterUnlimitedSnapshot(now: Date): ProviderUsageSnapshot {
+  const row = (id: string, title: string, value: string) => ({
+    id,
+    sectionTitle: "Usage",
+    title,
+    value,
+    secondaryValue: null,
+    progress: null,
+  });
+  return providerSnapshot(
+    {
+      providerId: "trustedrouter",
+      displayName: "TrustedRouter",
+      primary: {
+        ...rateWindow(now, 0, null, null),
+        isInformational: true,
+        hiddenOnCard: true,
+        resetDescription: "$3.25 spent",
+        descriptionIsDetail: true,
+      },
+      primaryLabel: "Spend",
+      updatedAt: isoBefore(now, 2),
+    },
+    {
+      secondary: null,
+      sourceLabel: "api",
+      paceAuthoritative: false,
+      displayDetails: [
+        row("today", "Today", "$0.40"),
+        row("this-week", "This week", "$1.10"),
+        row("this-month", "This month", "$3.25"),
+        row("total-usage", "Total usage", "$3.25"),
+      ],
+    },
+  );
+}
+
+/** Synthetic TrustedRouter card for a key without a spending limit. */
+function trustedRouterUnlimitedScenario(now: Date): ProofScenario {
+  return {
+    ...trustedRouterScenario(now),
+    name: "trustedrouter-unlimited",
+    providers: [trustedRouterUnlimitedSnapshot(now)],
+  };
+}
+
+/** Synthetic TrustedRouter card with a spending limit. */
+function trustedRouterScenario(now: Date): ProofScenario {
+  return {
+    name: "trustedrouter",
+    settings: baseSettings({ enabledProviders: ["trustedrouter"] }),
+    catalog: PROOF_PROVIDER_CATALOG,
+    providers: [trustedRouterSnapshot(now)],
+    codexAccounts: emptyCodexAccounts(),
+    claudeAccounts: [],
+    localSpend: [],
+  };
+}
+
 /** Synthetic personal-budget card and settings pane for the opt-in Vercel budget. */
 function vercelScenario(now: Date): ProofScenario {
   return {
@@ -1865,6 +1973,48 @@ function claudeEnterpriseCompactScenario(now: Date): ProofScenario {
   };
 }
 
+/**
+ * Tripo credits. The amounts are invented for the proof, not account data:
+ * 842.75 available and 60.25 reserved. The headline value is the balance (an
+ * informational primary, hidden on the card); the balance rows carry both.
+ */
+function tripoSnapshot(now: Date): ProviderUsageSnapshot {
+  return providerSnapshot(
+    {
+      providerId: "tripo",
+      displayName: "Tripo",
+      primary: {
+        ...rateWindow(now, 0, null, null),
+        isInformational: true,
+        hiddenOnCard: true,
+        resetDescription: "842.75",
+        descriptionIsDetail: true,
+      },
+      primaryLabel: "Balance",
+      updatedAt: isoBefore(now, 1),
+    },
+    {
+      sourceLabel: "api",
+      displayDetails: [
+        { id: "balance", sectionTitle: "Credits", title: "Balance", value: "842.75", secondaryValue: null, progress: null },
+        { id: "reserved", sectionTitle: "Credits", title: "Reserved", value: "60.25", secondaryValue: null, progress: null },
+      ],
+    },
+  );
+}
+
+function tripoCreditsScenario(now: Date): ProofScenario {
+  return {
+    name: "tripo-credits",
+    settings: baseSettings({ enabledProviders: ["tripo"] }),
+    catalog: PROOF_PROVIDER_CATALOG,
+    providers: [tripoSnapshot(now)],
+    codexAccounts: emptyCodexAccounts(),
+    claudeAccounts: [],
+    localSpend: [],
+  };
+}
+
 const BUILDERS: Record<ProofScenarioName, (now: Date) => ProofScenario> = {
   default: defaultScenario,
   "two-codex-accounts": twoCodexAccountsScenario,
@@ -1894,6 +2044,8 @@ const BUILDERS: Record<ProofScenarioName, (now: Date) => ProofScenario> = {
   "kpi-long-titles": kpiLongTitlesScenario,
   "uk-regen-countdown": ukRegenCountdownScenario,
   claudeplatform: claudePlatformScenario,
+  trustedrouter: trustedRouterScenario,
+  "trustedrouter-unlimited": trustedRouterUnlimitedScenario,
   "cookie-no-browsers": cookieNoBrowsersScenario,
   vercel: vercelScenario,
   "vercel-team-id-invalid": vercelTeamIdInvalidScenario,
@@ -1909,6 +2061,7 @@ const BUILDERS: Record<ProofScenarioName, (now: Date) => ProofScenario> = {
   "workbuddy-reward-credits": workBuddyRewardCreditsScenario,
   "pi-icon": piIconScenario,
   "siliconflow-balance": siliconflowBalanceScenario,
+  "tripo-credits": tripoCreditsScenario,
 };
 
 export function isProofScenarioName(value: string): value is ProofScenarioName {

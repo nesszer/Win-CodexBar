@@ -139,6 +139,8 @@ pub enum ProviderId {
     TraeCn,
     Chatbox,
     Abliteration,
+    TrustedRouter,
+    Tripo,
     SiliconFlow,
 }
 
@@ -151,6 +153,11 @@ impl ProviderId {
     /// The registry row for this provider.
     pub(crate) fn spec(self) -> &'static ProviderSpec {
         &SPECS[self as usize]
+    }
+
+    /// Whether the status module polls this provider's status page.
+    pub(crate) fn status_page_polled(self) -> bool {
+        self.spec().status_page_polled
     }
 
     /// Static metadata for this provider.
@@ -358,7 +365,7 @@ mod tests {
     #[test]
     fn test_provider_id_all() {
         let all = ProviderId::all();
-        assert_eq!(all.len(), 116);
+        assert_eq!(all.len(), 118);
         assert!(all.contains(&ProviderId::SiliconFlow));
         assert!(all.contains(&ProviderId::Claude));
         assert!(all.contains(&ProviderId::Codex));
@@ -1002,7 +1009,7 @@ mod tests {
     }
 
     #[test]
-    fn only_nous_lithosai_and_siliconflow_declare_balance_detail_ids() {
+    fn balance_detail_ids_are_declared_only_by_nous_lithosai_trustedrouter_siliconflow_and_tripo() {
         assert_eq!(
             ProviderId::Nous.balance_display_detail_ids(),
             &["total-usable", "top-up-credits"]
@@ -1012,11 +1019,17 @@ mod tests {
             &["balance"]
         );
         assert_eq!(
-            ProviderId::SiliconFlow.balance_display_detail_ids(),
-            &["balance"]
+            ProviderId::TrustedRouter.balance_display_detail_ids(),
+            &["remaining"]
         );
+        assert_eq!(ProviderId::SiliconFlow.balance_display_detail_ids(), &["balance"]);
+        assert_eq!(ProviderId::Tripo.balance_display_detail_ids(), &["balance"]);
         for &id in ProviderId::all() {
-            if id != ProviderId::Nous && id != ProviderId::LithosAI && id != ProviderId::SiliconFlow
+            if id != ProviderId::Nous
+                && id != ProviderId::LithosAI
+                && id != ProviderId::TrustedRouter
+                && id != ProviderId::SiliconFlow
+                && id != ProviderId::Tripo
             {
                 assert!(id.balance_display_detail_ids().is_empty(), "{id:?}");
             }

@@ -1567,6 +1567,7 @@ ProviderLabelScope = Alcance
 ProviderLabelSubscriptionCreditsAvailable = Créditos de suscripción disponibles
 ProviderLabelTotalCreditsAvailable = Total de créditos disponibles
 ProviderLabelTotalCredits = Total de créditos
+ProviderLabelThisWeek = Esta semana
 ProviderLabelUsedThisCycle = Usado en este ciclo
 ProviderLabelBankCap = Límite acumulable
 ProviderLabelNextRefill = Próxima recarga

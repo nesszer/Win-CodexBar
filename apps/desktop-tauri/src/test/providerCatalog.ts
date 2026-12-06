@@ -113,4 +113,6 @@ export const TEST_PROVIDER_CATALOG: Array<[string, string]> = [
   ["chatbox", "Chatbox AI"],
   ["abliteration", "abliteration.ai"],
   ["siliconflow", "SiliconFlow"],
+  ["trustedrouter", "TrustedRouter"],
+  ["tripo", "Tripo"],
 ];

@@ -412,7 +412,7 @@ describe("UsageSection", () => {
     expect(Array.from(grid?.querySelectorAll("dt") ?? []).map((dt) => dt.textContent)).toEqual([
       "Spend",
       "Limit",
-      "Remaining",
+      "DetailCostRemaining",
     ]);
     expect(Array.from(grid?.querySelectorAll("dd") ?? []).map((dd) => dd.textContent)).toEqual([
       "$42.00",
