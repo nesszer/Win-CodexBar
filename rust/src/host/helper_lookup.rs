@@ -109,6 +109,7 @@ mod tests {
     const PROBE_CHILD_DONE: &str = "CODEXBAR_HELPER_LOOKUP_PROBE_DONE";
     const PROBE_CHILD_ENV: &str = "CODEXBAR_HELPER_LOOKUP_PROBE_CHILD";
     const EMPTY_PATH_PROBE_CHILD_ENV: &str = "CODEXBAR_HELPER_LOOKUP_EMPTY_PATH_PROBE_CHILD";
+    #[cfg(windows)]
     const PS_PROBE_CHILD_ENV: &str = "CODEXBAR_HELPER_LOOKUP_PS_PROBE_CHILD";
 
     fn probe_file_name() -> String {
