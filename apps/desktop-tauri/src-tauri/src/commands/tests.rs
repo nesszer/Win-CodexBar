@@ -324,10 +324,11 @@ fn googledeveloper_cookie_sources_come_from_its_spec() {
         ProviderId::GoogleDeveloper.cookie_source_values(),
         ["auto", "manual", "off"]
     );
-    let values: Vec<String> = super::cookie_source_options_for("googledeveloper", Language::English)
-        .into_iter()
-        .map(|option| option.value)
-        .collect();
+    let values: Vec<String> =
+        super::cookie_source_options_for("googledeveloper", Language::English)
+            .into_iter()
+            .map(|option| option.value)
+            .collect();
     assert_eq!(values, ["auto", "manual", "off"]);
 
     let mut settings = Settings::default();
