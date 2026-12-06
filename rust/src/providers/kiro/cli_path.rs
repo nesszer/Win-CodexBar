@@ -53,12 +53,12 @@ pub fn find_kiro_cli() -> Option<PathBuf> {
 
             // 2. Hardened PATH lookup - use which but validate the result
             //    (avoids CWD hijacking by not executing bare command names)
-            if let Ok(path) = which::which("kiro-cli")
+            if let Some(path) = crate::host::helper_lookup::find_helper("kiro-cli")
                 && is_allowed_kiro_binary(&path)
             {
                 return Some(path);
             }
-            if let Ok(path) = which::which("kiro")
+            if let Some(path) = crate::host::helper_lookup::find_helper("kiro")
                 && is_allowed_kiro_binary(&path)
             {
                 return Some(path);

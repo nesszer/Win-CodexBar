@@ -474,22 +474,26 @@ async fn bounded_line_reader_rejects_a_line_over_the_limit() {
 
 /// A child that stays alive and never speaks ACP.
 #[cfg(windows)]
-const SILENT_CHILD: (&str, &[&str]) = (
-    "powershell",
-    &[
-        "-NoProfile",
-        "-NonInteractive",
-        "-Command",
-        "Start-Sleep -Seconds 120",
-    ],
-);
+fn silent_child() -> (std::path::PathBuf, &'static [&'static str]) {
+    (
+        crate::updater::windows_powershell_path(),
+        &[
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "Start-Sleep -Seconds 120",
+        ],
+    )
+}
 #[cfg(not(windows))]
-const SILENT_CHILD: (&str, &[&str]) = ("sleep", &["120"]);
+fn silent_child() -> (std::path::PathBuf, &'static [&'static str]) {
+    (std::path::PathBuf::from("sleep"), &["120"])
+}
 
 #[tokio::test]
 async fn timed_out_child_is_stopped_and_reaped() {
-    let (program, args) = SILENT_CHILD;
-    let mut child = spawn_child(std::path::Path::new(program), args).expect("silent child starts");
+    let (program, args) = silent_child();
+    let mut child = spawn_child(&program, args).expect("silent child starts");
 
     let outcome = run_child(&mut child, short_timeouts(), now()).await;
     // `fetch_billing` runs exactly this sequence.

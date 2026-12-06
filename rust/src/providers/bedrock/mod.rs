@@ -6,6 +6,7 @@ use async_trait::async_trait;
 use chrono::{DateTime, Datelike, Duration, TimeZone, Utc};
 use reqwest::Client;
 use serde_json::{Value, json};
+use std::path::PathBuf;
 
 use crate::core::{
     CostDailyPoint, CostSnapshot, FetchContext, Provider, ProviderError, ProviderFetchResult,
@@ -234,7 +235,20 @@ impl BedrockProvider {
     }
 
     fn credentials_from_profile(profile: &str) -> Result<AwsCredentials, ProviderError> {
-        let aws = aws_cli_path();
+        Self::credentials_from_profile_using(profile, aws_cli_path())
+    }
+
+    /// Runs `export-credentials` with the resolved AWS CLI path (`None` when not installed).
+    fn credentials_from_profile_using(
+        profile: &str,
+        aws: Option<PathBuf>,
+    ) -> Result<AwsCredentials, ProviderError> {
+        let aws = aws.ok_or_else(|| {
+            ProviderError::NotInstalled(
+                "AWS CLI is not installed or not on PATH. Install it or set CODEXBAR_AWS_CLI_PATH."
+                    .to_string(),
+            )
+        })?;
         let mut command = std::process::Command::new(&aws);
         command
             .args([
@@ -660,10 +674,23 @@ fn json_profile_name(json: &Value) -> Option<String> {
     json_str(json, &["profile", "aws_profile", "AWS_PROFILE"]).map(str::to_string)
 }
 
-fn aws_cli_path() -> String {
-    cleaned_env("CODEXBAR_AWS_CLI_PATH")
-        .or_else(|| cleaned_env("AWS_CLI_PATH"))
-        .unwrap_or_else(|| "aws".to_string())
+/// Path to the AWS CLI. `None` when it is not installed.
+fn aws_cli_path() -> Option<PathBuf> {
+    let configured = cleaned_env("CODEXBAR_AWS_CLI_PATH").or_else(|| cleaned_env("AWS_CLI_PATH"));
+    aws_cli_from(configured, crate::host::helper_lookup::find_helper)
+}
+
+/// A configured path with a directory part is used as given. A bare name (configured, or the
+/// default `aws`) goes through `find`, which must ignore the working directory.
+fn aws_cli_from(
+    configured: Option<String>,
+    find: impl Fn(&str) -> Option<PathBuf>,
+) -> Option<PathBuf> {
+    match configured {
+        Some(path) if path.contains(['/', '\\']) => Some(PathBuf::from(path)),
+        Some(name) => find(&name),
+        None => find("aws"),
+    }
 }
 
 fn map_aws_profile_error(profile: &str, stderr: &str) -> ProviderError {
@@ -813,3 +840,47 @@ fn sanitized_body(body: &str) -> String {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod aws_cli_path_tests {
+    use super::aws_cli_from;
+    use std::path::PathBuf;
+
+    #[test]
+    fn default_name_is_looked_up_and_a_missing_cli_is_none() {
+        assert_eq!(aws_cli_from(None, |_| None), None);
+        assert_eq!(
+            aws_cli_from(None, |name| Some(PathBuf::from(format!("/opt/bin/{name}")))),
+            Some(PathBuf::from("/opt/bin/aws"))
+        );
+    }
+
+    #[test]
+    fn configured_path_with_a_directory_is_used_as_given() {
+        assert_eq!(
+            aws_cli_from(Some("/custom/aws".to_string()), |_| None),
+            Some(PathBuf::from("/custom/aws"))
+        );
+    }
+
+    #[test]
+    fn configured_bare_name_is_looked_up() {
+        let found = aws_cli_from(Some("aws2".to_string()), |name| {
+            (name == "aws2").then(|| PathBuf::from("/bin/aws2"))
+        });
+        assert_eq!(found, Some(PathBuf::from("/bin/aws2")));
+    }
+
+    #[test]
+    fn missing_cli_resolution_returns_not_installed() {
+        // The real resolution (`aws_cli_from` with the default name) with a lookup that finds
+        // nothing. A bare "aws" fallback in that resolution would hand a name to the spawn
+        // below, and the test would then not see NotInstalled.
+        let aws = aws_cli_from(None, |_| None);
+        let error = super::BedrockProvider::credentials_from_profile_using("default", aws).err();
+        assert!(matches!(
+            error,
+            Some(crate::core::ProviderError::NotInstalled(_))
+        ));
+    }
+}

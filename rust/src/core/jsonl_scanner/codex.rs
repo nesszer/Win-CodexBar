@@ -1,6 +1,7 @@
 use super::*;
 
 mod helpers;
+pub(crate) mod home_scope;
 mod parser;
 pub(crate) mod priority;
 mod request_ledger;

@@ -75,9 +75,21 @@ pub(super) fn build_usage_spend_summary(
     let codex_stale = !codex_30_summary.history_coverage_established;
     let codex_stale_updated_at = codex_stale
         .then(|| {
-            codexbar::core::JsonlScanner::load_cache_status(codexbar::core::ProviderId::Codex, None)
-                .previous_report
-                .and_then(|report| report.updated_at)
+            // The owner claim may write codex-v1.owner.json beside the legacy artifact.
+            codexbar::core::JsonlScanner::load_cache_status_at(
+                codexbar::core::ProviderId::Codex,
+                &codexbar::core::CodexHomeScope::current().map_or_else(
+                    || {
+                        codexbar::core::JsonlScanner::cache_path(
+                            codexbar::core::ProviderId::Codex,
+                            None,
+                        )
+                    },
+                    |scope| scope.artifact_path(None),
+                ),
+            )
+            .previous_report
+            .and_then(|report| report.updated_at)
         })
         .flatten();
 

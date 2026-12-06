@@ -14,7 +14,7 @@ pub(super) fn locate_agy_binary() -> Result<Option<PathBuf>, ProviderError> {
         std::env::var_os("ANTIGRAVITY_CLI_PATH").map(PathBuf::from),
         || {
             agy_binary_candidates(
-                which::which("agy").ok(),
+                crate::host::helper_lookup::find_helper("agy"),
                 std::env::var_os("LOCALAPPDATA").map(PathBuf::from),
                 dirs::home_dir(),
             )

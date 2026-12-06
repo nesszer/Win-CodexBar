@@ -173,11 +173,23 @@ fn reasoning_unknown_is_sticky_for_summary_and_model() {
 fn packed_reasoning_slot_distinguishes_known_from_unknown() {
     let target = NaiveDate::from_ymd_opt(2026, 5, 31).unwrap();
     let mut known = CostSummary::default();
-    add_codex_packed_tokens_to_summary(&mut known, "gpt-5.6-sol", &[100, 0, 20, 7], Some(target));
+    add_codex_packed_tokens_split(
+        &mut known,
+        "gpt-5.6-sol",
+        &[100, 0, 20, 7],
+        Some(target),
+        None,
+    );
     assert_eq!(known.reasoning_tokens, Some(7));
 
     let mut unknown = CostSummary::default();
-    add_codex_packed_tokens_to_summary(&mut unknown, "gpt-5.6-sol", &[100, 0, 20], Some(target));
+    add_codex_packed_tokens_split(
+        &mut unknown,
+        "gpt-5.6-sol",
+        &[100, 0, 20],
+        Some(target),
+        None,
+    );
     assert_eq!(unknown.reasoning_tokens, None);
 }
 

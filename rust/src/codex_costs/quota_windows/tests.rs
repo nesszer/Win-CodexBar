@@ -312,3 +312,31 @@ fn fills_multiple_missing_weeks_between_past_observations() {
             .all(|pair| pair[1] - pair[0] == Duration::days(7))
     );
 }
+
+#[test]
+fn legacy_slices_price_two_200k_astra_requests_per_request_with_same_tokens() {
+    // Two 200,000-token requests: $2.00 each at short-context rates, $4.00 in total.
+    let day = "2026-09-08";
+    let cache = crate::core::CostUsageCache {
+        days: std::collections::HashMap::from([(
+            day.to_string(),
+            std::collections::HashMap::from([("gpt-6-astra".to_string(), vec![400_000, 0, 0])]),
+        )]),
+        codex_request_splits: std::collections::HashMap::from([(
+            day.to_string(),
+            std::collections::HashMap::from([(
+                "gpt-6-astra".to_string(),
+                crate::core::CodexRequestSplit {
+                    short: [400_000, 0, 0],
+                    long: [0, 0, 0],
+                },
+            )]),
+        )]),
+        ..Default::default()
+    };
+    let slices = legacy_day_slices(&cache);
+    assert_eq!(slices.len(), 1);
+    assert_eq!(slices[0].tokens, Some(400_000));
+    let cost = slices[0].cost_usd.expect("gpt-6-astra is priced");
+    assert!((cost - 4.0).abs() < 1e-9, "expected 4.00, got {cost}");
+}

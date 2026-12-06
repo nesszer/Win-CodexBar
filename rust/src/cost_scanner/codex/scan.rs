@@ -1,6 +1,6 @@
 use super::cache_days::days_from_codex_source_rows;
 use super::*;
-use crate::codex_costs::codex_cache_sessions_in_range;
+use crate::codex_costs::{add_codex_days_map_to_summary_split, codex_cache_sessions_in_range};
 use crate::core::{
     CodexSourceRowCache, CodexSourceUsageRow, read_source_rows, recover_rows, row_cache,
     row_cache_matches, row_cache_needs_recovery,
@@ -101,17 +101,43 @@ fn key_path(key: &str) -> PathBuf {
     PathBuf::from(key)
 }
 
+/// Artifact one Codex home reads and writes: its own when it has a scope, else the
+/// unscoped legacy file.
+fn codex_artifact_path(
+    cache_root: Option<&Path>,
+    home: Option<&crate::core::CodexHomeScope>,
+) -> std::path::PathBuf {
+    match home {
+        Some(scope) => scope.artifact_path(cache_root),
+        None => JsonlScanner::cache_path(ProviderId::Codex, cache_root),
+    }
+}
+
 /// Persist the Codex cache. Budget pruning subtracts each dropped file's
 /// plain day totals from `days`, which cannot undo a Priority overlay and
 /// would leave stale `-priority` totals beside negative base totals. When
 /// pruning dropped a file, rebuild the aggregate from the retained files and
 /// persist that instead.
-pub(super) fn save_codex_cache(cache: &mut CostUsageCache, cache_root: Option<&Path>) {
+pub(super) fn save_codex_cache(
+    cache: &mut CostUsageCache,
+    cache_root: Option<&Path>,
+    home: Option<&crate::core::CodexHomeScope>,
+) {
     let files_before = cache.files.len();
-    JsonlScanner::save_cache(ProviderId::Codex, cache, cache_root);
+    JsonlScanner::save_cache_at(
+        ProviderId::Codex,
+        cache,
+        &codex_artifact_path(cache_root, home),
+        crate::core::CostUsageCacheBudget::MAX_LOAD_BYTES,
+    );
     if cache.files.len() != files_before {
         rebuild_cache_days(cache);
-        JsonlScanner::save_cache(ProviderId::Codex, cache, cache_root);
+        JsonlScanner::save_cache_at(
+            ProviderId::Codex,
+            cache,
+            &codex_artifact_path(cache_root, home),
+            crate::core::CostUsageCacheBudget::MAX_LOAD_BYTES,
+        );
     }
 }
 
@@ -211,7 +237,16 @@ pub(super) fn scan_codex_detailed_with_cache(
     summary.period_end = Some(today);
 
     let cache_root = scanner.cache_root.as_deref();
-    let mut cache = JsonlScanner::load_cache(ProviderId::Codex, cache_root);
+    let home = scanner.codex_home_scope(&sessions_dirs);
+    let mut cache = JsonlScanner::load_cache_at(
+        ProviderId::Codex,
+        &codex_artifact_path(cache_root, home.as_ref()),
+    );
+    // Derive the request-level long-context splits before the debounce gate,
+    // which can return before the scan's own rebuild.
+    // Splits only: a loaded cache can hold days without files, and the debounce
+    // path reads `days` as loaded. A real scan rebuilds days at its end.
+    super::cache_days::hydrate_request_splits(&mut cache);
     let priority_metadata_key = codex_priority_metadata_key(scanner);
     let pending_scan = CodexPendingScanContext::new(
         &cache,
@@ -258,7 +293,12 @@ pub(super) fn scan_codex_detailed_with_cache(
         let cached_history_coverage_established = !cache.codex_scan_incomplete
             && cache.previous_report.is_none()
             && JsonlScanner::cache_covers_range(&cache, &range);
-        let (cost, _) = add_codex_days_map_to_summary(&mut summary, &cache.days, &range);
+        let (cost, _) = add_codex_days_map_to_summary_split(
+            &mut summary,
+            &cache.days,
+            &cache.codex_request_splits,
+            &range,
+        );
         summary.total_cost_usd += cost;
         // Session count is a display field; the cache holds far fewer files than u32::MAX.
         #[allow(clippy::cast_possible_truncation, reason = "cache file counts fit u32")]
@@ -536,7 +576,7 @@ pub(super) fn scan_codex_detailed_with_cache(
         cache.previous_report = None;
         cache.codex_scan_pause_reason = None;
     }
-    save_codex_cache(&mut cache, cache_root);
+    save_codex_cache(&mut cache, cache_root, home.as_ref());
 
     // Build the current native summary from the complete decoded cache view,
     // including prior cached files that were not reread in this bounded pass.
@@ -554,7 +594,12 @@ pub(super) fn scan_codex_detailed_with_cache(
         period_end: Some(today),
         ..CostSummary::default()
     };
-    let (native_cost, _) = add_codex_days_map_to_summary(&mut rebuilt, &summary_cache.days, &range);
+    let (native_cost, _) = add_codex_days_map_to_summary_split(
+        &mut rebuilt,
+        &summary_cache.days,
+        &summary_cache.codex_request_splits,
+        &range,
+    );
     rebuilt.total_cost_usd += native_cost;
     #[allow(clippy::cast_possible_truncation, reason = "cache file counts fit u32")]
     {

@@ -3,7 +3,7 @@ use std::time::Instant;
 
 fn test_config() -> ManagedProcessConfig {
     ManagedProcessConfig {
-        program: PathBuf::from("powershell.exe"),
+        program: crate::updater::windows_powershell_path(),
         args: vec![
             OsString::from("-NoLogo"),
             OsString::from("-NoProfile"),
@@ -125,7 +125,7 @@ fn managed_job_terminates_its_owned_process() {
     use std::os::windows::process::CommandExt as _;
 
     const CREATE_NO_WINDOW: u32 = 0x08000000;
-    let mut command = std::process::Command::new("powershell.exe");
+    let mut command = std::process::Command::new(crate::updater::windows_powershell_path());
     command
         .args([
             "-NoLogo",
@@ -243,7 +243,7 @@ async fn managed_process_contains_descendants_of_the_pty_child() {
         marker.display()
     );
     let config = ManagedProcessConfig {
-        program: PathBuf::from("powershell.exe"),
+        program: crate::updater::windows_powershell_path(),
         args: vec![
             OsString::from("-NoLogo"),
             OsString::from("-NoProfile"),

@@ -45,7 +45,7 @@ pub fn executable() -> io::Result<PathBuf> {
             return Ok(native);
         }
     }
-    which::which("grok").map_err(|_| {
+    crate::host::helper_lookup::find_helper("grok").ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::NotFound,
             "Grok CLI was not found. Install Grok Build, then try again.",

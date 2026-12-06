@@ -6,6 +6,7 @@ use crate::core::{
 };
 
 mod cache_days;
+pub(crate) use cache_days::hydrate_request_splits;
 mod flat_sources;
 mod fork_resume;
 mod logical_target;
@@ -228,14 +229,7 @@ impl CostScanner {
         if let Some(dirs) = &self.sessions_dirs_override {
             return dirs.clone();
         }
-        let settings = Settings::load();
-        let codex_home = std::env::var("CODEX_HOME").ok();
-        codex_sessions_dir_candidates(
-            dirs::home_dir(),
-            codex_home,
-            &settings.codex_custom_sessions_dirs,
-            &default_wsl_roots(),
-        )
+        crate::codex_sessions::ambient_codex_sessions_dirs()
     }
 
     /// The Codex trace database that supplies Priority evidence.

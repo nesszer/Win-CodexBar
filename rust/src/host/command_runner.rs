@@ -141,7 +141,7 @@ impl CommandRunner {
 
     /// Find a binary in PATH
     pub fn which(binary: &str) -> Option<PathBuf> {
-        which::which(binary).ok()
+        crate::host::helper_lookup::find_helper(binary)
     }
 
     fn is_explicit_binary_path(binary: &str) -> bool {
