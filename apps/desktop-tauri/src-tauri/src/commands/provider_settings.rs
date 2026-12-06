@@ -377,7 +377,6 @@ fn region_provider(provider_id: &str) -> Option<codexbar::core::ProviderId> {
         "zai" => ProviderId::Zai,
         "minimax" => ProviderId::MiniMax,
         "kimi" => ProviderId::Kimi,
-        "siliconflow" => ProviderId::SiliconFlow,
         _ => return declared_region_provider(provider_id),
     })
 }
@@ -1089,10 +1088,6 @@ pub fn region_options_for(provider_id: &str, lang: Language) -> Vec<RegionOption
         "minimax" => vec![
             option("global", K::RegionMiniMaxGlobal),
             option("cn", K::RegionMiniMaxChinaMainland),
-        ],
-        "siliconflow" => vec![
-            option("cn", K::RegionSiliconFlowChina),
-            option("global", K::RegionSiliconFlowGlobal),
         ],
         "kimi" => KimiRegion::ALL
             .iter()

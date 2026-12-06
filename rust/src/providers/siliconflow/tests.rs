@@ -189,6 +189,16 @@ fn default_region_is_cn_through_settings_and_the_provider_hook() {
 }
 
 #[test]
+fn api_region_options_list_china_first_then_global() {
+    let values: Vec<_> = SiliconFlowProvider::new()
+        .api_region_options()
+        .iter()
+        .map(|option| option.value)
+        .collect();
+    assert_eq!(values, ["cn", "global"]);
+}
+
+#[test]
 fn dashboard_hook_follows_the_region() {
     let provider = SiliconFlowProvider::new();
     assert_eq!(

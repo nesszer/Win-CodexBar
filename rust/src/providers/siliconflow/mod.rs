@@ -16,9 +16,10 @@ use reqwest::{Client, StatusCode, header::ACCEPT};
 use serde_json::{Map, Value};
 
 use crate::core::{
-    FetchContext, Provider, ProviderDisplayDetail, ProviderError, ProviderFetchResult, ProviderId,
-    RateWindow, SourceMode, UsageSnapshot,
+    ApiRegionOption, FetchContext, Provider, ProviderDisplayDetail, ProviderError,
+    ProviderFetchResult, ProviderId, RateWindow, SourceMode, UsageSnapshot,
 };
+use crate::locale::LocaleKey;
 use crate::providers::{BoundedBodyError, format, read_bounded_response, resolve_api_key};
 
 const ORIGIN_CN: &str = "https://api.siliconflow.cn";
@@ -87,6 +88,18 @@ impl Region {
         }
     }
 }
+
+/// Settings region picker: China first, the default when nothing is saved.
+const REGIONS: &[ApiRegionOption] = &[
+    ApiRegionOption {
+        value: "cn",
+        label_key: LocaleKey::RegionSiliconFlowChina,
+    },
+    ApiRegionOption {
+        value: "global",
+        label_key: LocaleKey::RegionSiliconFlowGlobal,
+    },
+];
 
 /// Console link for the stored region: the international console for the global plane.
 pub fn dashboard_url_for_region(value: Option<&str>) -> &'static str {
@@ -210,6 +223,10 @@ impl Default for SiliconFlowProvider {
 impl Provider for SiliconFlowProvider {
     fn id(&self) -> ProviderId {
         ProviderId::SiliconFlow
+    }
+
+    fn api_region_options(&self) -> &'static [ApiRegionOption] {
+        REGIONS
     }
 
     fn default_api_region(&self) -> Option<&'static str> {
