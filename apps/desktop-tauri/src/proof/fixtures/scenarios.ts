@@ -299,7 +299,11 @@ function copilotSnapshot(now: Date): ProviderUsageSnapshot {
   );
 }
 
-/** Console prepaid credits; siloed from Claude: no plan or email, ever. */
+/**
+ * Console prepaid credits (synthetic: invented amounts, not real billing);
+ * siloed from Claude: no plan or email, ever. The cost is balance-only, as the
+ * Rust fetch sets it: used 0, the $187.25 balance in `balance`.
+ */
 function claudePlatformSnapshot(now: Date): ProviderUsageSnapshot {
   return providerSnapshot(
     {
@@ -314,6 +318,23 @@ function claudePlatformSnapshot(now: Date): ProviderUsageSnapshot {
       secondaryLabel: "Purchased credit",
       accountOrganization: "Example Studio",
       sourceLabel: "web",
+      cost: {
+        titleKey: "CreditsTitle",
+        balance: 187.25,
+        balanceUpdatedAt: isoBefore(now, 2),
+        accountId: null,
+        formattedBalance: "$187.25",
+        daily: [],
+        alwaysVisible: false,
+        used: 0,
+        limit: null,
+        remaining: null,
+        currencyCode: "USD",
+        period: "Prepaid credits",
+        resetsAt: null,
+        formattedUsed: "$0.00",
+        formattedLimit: null,
+      },
     },
   );
 }
@@ -322,7 +343,8 @@ function claudePlatformSnapshot(now: Date): ProviderUsageSnapshot {
  * Google Developer Program prepaid Gen AI credit (synthetic: invented amounts,
  * $20.00 granted and $12.50 left, not real billing). Mirrors the fields the Rust
  * fetch sets: "Browser session" login method as the plan label, the credit as
- * the primary meter with its description as a detail line, and the monthly cost.
+ * the primary meter with its description as a detail line, and the monthly cost
+ * (used is the consumed $7.50; the $12.50 left is the balance).
  * The email is a placeholder.
  */
 function googleDeveloperSnapshot(now: Date): ProviderUsageSnapshot {
@@ -368,13 +390,13 @@ function googleDeveloperSnapshot(now: Date): ProviderUsageSnapshot {
         formattedBalance: "$12.50",
         daily: [],
         alwaysVisible: false,
-        used: 12.5,
+        used: 7.5,
         limit: null,
         remaining: null,
         currencyCode: "USD",
         period: "Monthly credits",
         resetsAt: null,
-        formattedUsed: "$12.50",
+        formattedUsed: "$7.50",
         formattedLimit: null,
       },
     },

@@ -623,6 +623,13 @@ pub struct CostSnapshot {
     /// generic cost style. Presentation only; not serialized.
     #[serde(skip)]
     pub balance_off_card: bool,
+
+    /// Provider-owned text hint (upstream's per-provider descriptor switch that
+    /// turns off the generic cost line): the CLI text output prints no `Cost:`
+    /// line for this snapshot, because the provider reports the amount another
+    /// way. Text rendering only; not serialized.
+    #[serde(skip)]
+    pub hides_cli_cost_line: bool,
 }
 
 impl CostSnapshot {
@@ -647,12 +654,19 @@ impl CostSnapshot {
             folded_into_primary: false,
             pay_as_you_go: false,
             balance_off_card: false,
+            hides_cli_cost_line: false,
         }
     }
 
     /// Builder pattern: export the balance as data only, off the card.
     pub fn balance_off_card(mut self) -> Self {
         self.balance_off_card = true;
+        self
+    }
+
+    /// Builder pattern: the CLI text output omits this cost's `Cost:` line.
+    pub fn without_cli_cost_line(mut self) -> Self {
+        self.hides_cli_cost_line = true;
         self
     }
 
