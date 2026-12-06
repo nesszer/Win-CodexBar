@@ -303,8 +303,9 @@ pub fn pace_capability(id: ProviderId) -> ProviderPaceCapability {
         | ProviderId::TraeCn
         | ProviderId::Chatbox
         | ProviderId::Abliteration
-        | ProviderId::SiliconFlow => ProviderPaceCapability::UNSUPPORTED,
-        ProviderId::TrustedRouter | ProviderId::Tripo => ProviderPaceCapability::UNSUPPORTED,
+        | ProviderId::SiliconFlow
+        | ProviderId::TrustedRouter
+        | ProviderId::Tripo => ProviderPaceCapability::UNSUPPORTED,
     }
 }
 
@@ -430,8 +431,9 @@ pub fn limit_reset_policy(id: ProviderId) -> ProviderLimitResetPolicy {
         | ProviderId::TraeCn
         | ProviderId::Chatbox
         | ProviderId::Abliteration
-        | ProviderId::SiliconFlow => ProviderLimitResetPolicy::DEFAULT,
-        ProviderId::TrustedRouter | ProviderId::Tripo => ProviderLimitResetPolicy::DEFAULT,
+        | ProviderId::SiliconFlow
+        | ProviderId::TrustedRouter
+        | ProviderId::Tripo => ProviderLimitResetPolicy::DEFAULT,
     }
 }
 
@@ -557,8 +559,9 @@ pub(crate) fn cost_cli_extension_for(id: ProviderId) -> Option<&'static dyn Cost
         | ProviderId::TraeCn
         | ProviderId::Chatbox
         | ProviderId::Abliteration
-        | ProviderId::SiliconFlow => None,
-        ProviderId::TrustedRouter | ProviderId::Tripo => None,
+        | ProviderId::SiliconFlow
+        | ProviderId::TrustedRouter
+        | ProviderId::Tripo => None,
     }
 }
 

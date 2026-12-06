@@ -1,5 +1,5 @@
-//! Fixture tests ported from upstream \`TestsPlugin/SiliconFlowPluginTests.swift\`
-//! and \`Tests/CodexBarTests/SiliconFlowProviderTests.swift\`. Fetches use an
+//! Fixture tests ported from upstream `TestsPlugin/SiliconFlowPluginTests.swift`
+//! and `Tests/CodexBarTests/SiliconFlowProviderTests.swift`. Fetches use an
 //! injected API key and a local mock server, so no test reads the keyring, the
 //! environment, or the real SiliconFlow API.
 
@@ -110,9 +110,6 @@ async fn balance_amount_is_the_primary_detail_line() {
     assert_eq!(primary.reset_description.as_deref(), Some("CN¥88.88"));
 }
 
-// Needs the brief renderer that prints an informational primary's detail line
-// (main's render.rs). On the older renderer in this worktree this fails until
-// the next origin/main merge.
 #[tokio::test]
 async fn brief_cli_prints_the_balance_without_unavailable() {
     let result = fetch(CN_CONTRACT, None).await;
