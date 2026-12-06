@@ -685,6 +685,8 @@ locale_keys! {
     RegionMiniMaxChinaMainland,
     RegionZaiGlobal,
     RegionZaiChinaMainland,
+    RegionSiliconFlowChina,
+    RegionSiliconFlowGlobal,
     ProviderManualCookieMissing,
     ProviderUseAutomaticCookies,
     ProviderRegion,

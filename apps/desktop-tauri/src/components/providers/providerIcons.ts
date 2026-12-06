@@ -5,6 +5,7 @@
 import { contrastRatio, mixWithWhite } from "../../lib/color";
 import abacus from "./icons/ProviderIcon-abacus.svg?raw";
 import abliteration from "./icons/ProviderIcon-abliteration.svg?raw";
+import siliconflow from "./icons/ProviderIcon-siliconflow.svg?raw";
 import aerostack from "./icons/ProviderIcon-aerostack.svg?raw";
 import alibaba from "./icons/ProviderIcon-alibaba.svg?raw";
 import amp from "./icons/ProviderIcon-amp.svg?raw";
@@ -136,6 +137,7 @@ const RAW: Record<string, string> = {
   bedrock: tint(bedrock),
   claude: tint(claude),
   claudeplatform: tint(claudeplatform),
+  siliconflow: tint(siliconflow),
   traecn: tint(traecn),
   chatbox: tint(chatbox),
   codebuff: tint(codebuff),
@@ -237,6 +239,7 @@ export const PROVIDER_ICON_REGISTRY: Record<string, ProviderIcon> = {
   augment:     { id: "augment",     brandColor: "#1aa049", fallbackLetter: "A", svgPath: RAW.augment },
   claude:      { id: "claude",      brandColor: "#cc7c5e", fallbackLetter: "◈", svgPath: RAW.claude },
   claudeplatform: { id: "claudeplatform", brandColor: "#cc7c5e", fallbackLetter: "◈", svgPath: RAW.claudeplatform },
+  siliconflow: { id: "siliconflow", brandColor: "#6E29F5", fallbackLetter: "S", svgPath: RAW.siliconflow },
   traecn:       { id: "traecn",       brandColor: "#4D7CFE", fallbackLetter: "T", svgPath: RAW.traecn },
   chatbox:     { id: "chatbox",     brandColor: "#228BE6", fallbackLetter: "C", svgPath: RAW.chatbox },
   abliteration: { id: "abliteration", brandColor: "#1B1B1B", fallbackLetter: "A", svgPath: RAW.abliteration },
