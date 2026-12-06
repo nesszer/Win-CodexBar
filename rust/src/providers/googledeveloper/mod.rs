@@ -28,6 +28,7 @@ use crate::core::{
     ProviderError, ProviderFetchResult, ProviderId, ProviderMetadata, ProviderStateKind,
     RateWindow, SourceMode, UsageSnapshot,
 };
+use crate::locale::LocaleKey;
 use crate::providers::{
     BoundedBodyError, BrowserCookieSessions, browser_cookie_request_sessions_from, format,
     normalize_cookie_header, read_bounded_response,
@@ -265,7 +266,9 @@ impl GoogleDeveloperProvider {
             return Ok(None);
         }
         let html = read_text(response).await?;
-        Ok(page_value(&html, TOKEN_KEY).zip(page_value(&html, EMAIL_KEY)))
+        let token = page_value(&html, TOKEN_KEY)?;
+        let email = page_value(&html, EMAIL_KEY)?;
+        Ok(token.zip(email))
     }
 
     async fn benefits_rpc(
@@ -405,10 +408,15 @@ async fn read_text(response: reqwest::Response) -> Result<String, ProviderError>
     Ok(String::from_utf8_lossy(&body).into_owned())
 }
 
-/// A JSON string stored as `"key":"..."` in the benefits page, decoded.
-fn page_value(html: &str, key: &str) -> Option<String> {
+/// A JSON string stored as "key":"..." in the benefits page, decoded. A missing
+/// marker is Ok(None). A matched literal that does not decode is a parse
+/// failure, as upstream's json() treats it.
+fn page_value(html: &str, key: &str) -> Result<Option<String>, ProviderError> {
     let marker = format!("\"{key}\":\"");
-    let start = html.find(&marker)? + marker.len() - 1;
+    let Some(found) = html.find(&marker) else {
+        return Ok(None);
+    };
+    let start = found + marker.len() - 1;
     let bytes = html.as_bytes();
     let mut end = start + 1;
     let mut escaped = false;
@@ -421,11 +429,10 @@ fn page_value(html: &str, key: &str) -> Option<String> {
         }
         end += 1;
     }
-    let literal = html.get(start..=end)?;
-    serde_json::from_str::<String>(literal)
-        .ok()
-        .map(|value| value.trim().to_owned())
-        .filter(|value| !value.is_empty())
+    let literal = html.get(start..=end).ok_or_else(parse_failed)?;
+    let value = serde_json::from_str::<String>(literal).map_err(|_| parse_failed())?;
+    let value = value.trim();
+    Ok((!value.is_empty()).then(|| value.to_owned()))
 }
 
 /// The RPC entry's payload string. `Ok(None)` when the entry carries an error
@@ -604,7 +611,8 @@ fn applied_result(credit: &AppliedCredit, email: &str) -> ProviderFetchResult {
     ProviderFetchResult::new(usage, "web")
         .with_cost(
             CostSnapshot::new(left_amount, currency.to_owned(), "Monthly credits")
-                .with_balance(left_amount),
+                .with_balance(left_amount)
+                .with_card_title(LocaleKey::CreditsTitle),
         )
         .with_display_details(rows.into_iter().flatten())
 }

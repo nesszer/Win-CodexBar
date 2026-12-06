@@ -11,6 +11,8 @@ use serde_json::json;
 const COOKIE: &str = "SID=synthetic-1";
 const RPC_PATH: &str = "/_/GoogleDeveloperProfile/data/batchexecute";
 const SOMEONE: &str = "\"someone@example.com\"";
+const RPC_TOKEN: &str = "fixture-at-token:+/=";
+const RPC_REQUEST: &str = r#"[[["Ro0AYc","[]",null,"generic"]]]"#;
 
 fn page(email_literal: &str) -> String {
     format!(
@@ -99,16 +101,7 @@ async fn rpc_mock(
     body: &str,
     hits: usize,
 ) -> Mock {
-    server
-        .mock("POST", RPC_PATH)
-        .match_query(Matcher::UrlEncoded("authuser".into(), authuser.to_string()))
-        .match_header("cookie", COOKIE)
-        .match_body(Matcher::Regex("at=fixture-at-token".into()))
-        .with_status(status)
-        .with_body(body)
-        .expect(hits)
-        .create_async()
-        .await
+    rpc_mock_with(server, COOKIE, authuser, status, body, hits).await
 }
 
 /// A page mock for one cookie header. `page_mock` is the `COOKIE` case.
@@ -141,9 +134,20 @@ async fn rpc_mock_with(
 ) -> Mock {
     server
         .mock("POST", RPC_PATH)
-        .match_query(Matcher::UrlEncoded("authuser".into(), authuser.to_string()))
+        .match_query(Matcher::AllOf(vec![
+            Matcher::UrlEncoded("rpcids".into(), RPC_ID.into()),
+            Matcher::UrlEncoded("source-path".into(), "/benefits".into()),
+            Matcher::UrlEncoded("hl".into(), "en".into()),
+            Matcher::UrlEncoded("authuser".into(), authuser.to_string()),
+            Matcher::UrlEncoded("rt".into(), "c".into()),
+        ]))
         .match_header("cookie", cookie)
-        .match_body(Matcher::Regex("at=fixture-at-token".into()))
+        .match_header("origin", "https://me.developers.google.com")
+        .match_header("referer", "https://me.developers.google.com/benefits")
+        .match_body(Matcher::AllOf(vec![
+            Matcher::UrlEncoded("f.req".into(), RPC_REQUEST.into()),
+            Matcher::UrlEncoded("at".into(), RPC_TOKEN.into()),
+        ]))
         .with_status(status)
         .with_body(body)
         .expect(hits)
@@ -237,6 +241,7 @@ async fn applied_credit_builds_balance_billing_and_details() {
     assert_eq!(cost.used, 87.5);
     assert_eq!(cost.currency_code, "USD");
     assert_eq!(cost.period, "Monthly credits");
+    assert_eq!(cost.card_title_key, Some(LocaleKey::CreditsTitle));
     assert_eq!(
         row(&result, "Billing account").unwrap().value(),
         "000000-AAAAAA-BBBBBB"
@@ -543,18 +548,20 @@ async fn cookie_policy_fails_closed_without_a_browser_read() {
 
 #[tokio::test]
 async fn denied_account_after_a_signed_in_one_keeps_the_no_credit_result() {
-    let mut server = Server::new_async().await;
-    let mocks = vec![
-        page_mock(&mut server, 0, 200, &page(SOMEONE), 1).await,
-        rpc_mock(&mut server, 0, 200, &envelope(Some(payload(&[other()]))), 1).await,
-        page_mock(&mut server, 1, 200, &page("\"second@example.com\""), 1).await,
-        rpc_mock(&mut server, 1, 403, "", 1).await,
-    ];
-    let error = walk(&server).await.unwrap_err();
-    for mock in &mocks {
-        mock.assert_async().await;
+    for status in [403, 401] {
+        let mut server = Server::new_async().await;
+        let mocks = vec![
+            page_mock(&mut server, 0, 200, &page(SOMEONE), 1).await,
+            rpc_mock(&mut server, 0, 200, &envelope(Some(payload(&[other()]))), 1).await,
+            page_mock(&mut server, 1, 200, &page("\"second@example.com\""), 1).await,
+            rpc_mock(&mut server, 1, status, "", 1).await,
+        ];
+        let error = walk(&server).await.unwrap_err();
+        for mock in &mocks {
+            mock.assert_async().await;
+        }
+        assert_eq!(message(error), NO_CREDIT, "status {status}");
     }
-    assert_eq!(message(error), NO_CREDIT);
 }
 
 #[tokio::test]
@@ -708,4 +715,33 @@ fn metadata_matches_the_upstream_descriptor() {
         ProviderId::from_cli_name("googledeveloper"),
         Some(ProviderId::GoogleDeveloper)
     );
+}
+
+#[tokio::test]
+async fn missing_email_on_a_later_account_ends_the_walk() {
+    let mut server = Server::new_async().await;
+    let no_email =
+        r#"<html><script>WIZ_global_data = {"SNlM0e":"fixture-at-token:+/="};</script></html>"#;
+    let mocks = vec![
+        page_mock(&mut server, 0, 200, &page(SOMEONE), 1).await,
+        rpc_mock(&mut server, 0, 200, &envelope(Some(payload(&[other()]))), 1).await,
+        page_mock(&mut server, 1, 200, no_email, 1).await,
+    ];
+    let error = walk(&server).await.unwrap_err();
+    for mock in &mocks {
+        mock.assert_async().await;
+    }
+    assert_eq!(message(error), NO_CREDIT);
+}
+
+#[tokio::test]
+async fn undecodable_page_literal_is_a_parse_failure() {
+    let mut server = Server::new_async().await;
+    let html = r#"<html>"SNlM0e":"bad\q","oPEP7c":"someone@example.com"</html>"#;
+    let mocks = vec![page_mock(&mut server, 0, 200, html, 1).await];
+    let error = walk(&server).await.unwrap_err();
+    for mock in &mocks {
+        mock.assert_async().await;
+    }
+    assert!(matches!(error, ProviderError::Parse(_)), "{error:?}");
 }
