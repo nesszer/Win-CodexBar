@@ -3,7 +3,7 @@
 //! serve --all-accounts` passes each configured account in turn.
 
 use crate::core::{
-    FetchContext, ManualEmptyCookiePolicy, ProviderId, SourceMode, TokenAccount,
+    FetchContext, ManualEmptyCookiePolicy, Provider, ProviderId, SourceMode, TokenAccount,
     TokenAccountOverride, instantiate_provider,
 };
 use crate::settings::{ApiKeys, ManualCookies, Settings};
@@ -95,6 +95,16 @@ pub fn build_fetch_context(
         match cookie_source {
             _ if manual_cookie_wins => (SourceMode::Web, stored_cookie.clone(), false),
             _ if active_token_env.is_some() => (SourceMode::OAuth, None, false),
+            // A provider whose API-key lane wins in Auto (MiMo) keeps Auto
+            // when a key is stored, and its API source always, so neither
+            // reads a browser or becomes Web because of a cookie.
+            _ if provider.api_key_lane_precedes_cookies()
+                && (usage_source == SourceMode::OAuth
+                    || (usage_source == SourceMode::Auto
+                        && api_key.as_deref().is_some_and(|key| !key.trim().is_empty()))) =>
+            {
+                (usage_source, None, false)
+            }
             // Providers that pick their own API-key or cookie lane (Command
             // Code) keep Auto and API for every cookie source, so a configured
             // key is used without touching a browser. `off` marks the cookie
@@ -177,11 +187,12 @@ pub fn build_fetch_context(
             "off" => (SourceMode::Cli, None, false),
             "manual" => {
                 let cookie_header = active_token_cookie.clone().or(stored_cookie);
-                let fails_closed_without_cookie = cookie_header
-                    .as_deref()
-                    .is_none_or(|header| header.trim().is_empty())
-                    && provider.manual_empty_cookie_policy()
-                        == ManualEmptyCookiePolicy::FailClosedWeb;
+                let fails_closed_without_cookie = manual_cookie_fails_closed(
+                    provider.as_ref(),
+                    cookie_source,
+                    cookie_header.as_deref(),
+                    usage_source,
+                );
                 let source_mode = if (has_kimi_code_api_key || has_opencodego_api_key)
                     && usage_source == SourceMode::Auto
                 {
@@ -336,6 +347,22 @@ pub fn build_fetch_context(
         live_usage_enabled: settings.live_usage_enabled(id),
         ..FetchContext::default()
     }
+}
+
+/// Whether a Manual cookie source without a usable cookie fails closed
+/// instead of reading browser cookies: the provider's policy says so, and its
+/// web lane is not an opt-in that `source_mode` leaves unselected. Every
+/// fetch-context builder (app, `diagnose`, `usage`, `hooks`) uses this rule.
+pub fn manual_cookie_fails_closed(
+    provider: &dyn Provider,
+    cookie_source: &str,
+    cookie_header: Option<&str>,
+    source_mode: SourceMode,
+) -> bool {
+    cookie_source == "manual"
+        && cookie_header.is_none_or(|header| header.trim().is_empty())
+        && provider.manual_empty_cookie_policy() == ManualEmptyCookiePolicy::FailClosedWeb
+        && !(provider.web_is_opt_in() && source_mode != SourceMode::Web)
 }
 
 /// Whether a selected token account's saved session is inactive for `id` under

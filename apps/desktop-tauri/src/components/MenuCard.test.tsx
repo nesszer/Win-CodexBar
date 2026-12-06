@@ -363,6 +363,69 @@ describe("MenuCard", () => {
     expect(fill?.getAttribute("width")).toBe("35%");
   });
 
+  it("tints retained quota bars neutral after a failed quota refresh", async () => {
+    // The retained path clears the error (providers.rs keeps the last good snapshot with error None).
+    const snapshot = provider(null, 35);
+    snapshot.quotaRefreshFailed = true;
+
+    renderCard(snapshot, { showAsUsed: true });
+
+    expect(await screen.findByText("35% used")).toBeInTheDocument();
+    const fill = document.querySelector(".menu-metric__progress-fill");
+    expect(fill?.getAttribute("width")).toBe("35%");
+    expect(fill).toHaveClass("menu-metric__progress-fill--retained");
+  });
+
+  it("keeps the provider tint after a successful refresh", async () => {
+    const snapshot = provider(null, 35);
+    snapshot.quotaRefreshFailed = false;
+
+    renderCard(snapshot, { showAsUsed: true });
+
+    expect(await screen.findByText("35% used")).toBeInTheDocument();
+    const fill = document.querySelector(".menu-metric__progress-fill");
+    expect(fill).not.toBeNull();
+    expect(fill).not.toHaveClass("menu-metric__progress-fill--retained");
+  });
+
+  it("dims the Code Review bar with the quota bars when the quota refresh failed", async () => {
+    const snapshot = provider(null, 35);
+    snapshot.quotaRefreshFailed = true;
+    snapshot.modelSpecific = rateWindow(20);
+
+    renderCard(snapshot, { showAsUsed: true });
+
+    await screen.findByText("35% used");
+    const fills = [...document.querySelectorAll(".menu-metric__progress-fill")];
+    expect(fills.length).toBeGreaterThanOrEqual(2);
+    for (const fill of fills) {
+      expect(fill).toHaveClass("menu-metric__progress-fill--retained");
+    }
+  });
+
+  it("draws no quota bars on an error card, so a retained flag has nothing to dim", async () => {
+    // describeCard.ts sets hasMetrics = !hasError && ..., so an error line hides every bar.
+    // Upstream keeps the bars next to the error; this port does not, so this pins the current layout.
+    const snapshot = provider("Refresh failed", 35);
+    snapshot.quotaRefreshFailed = true;
+
+    renderCard(snapshot, { showAsUsed: true });
+
+    expect((await screen.findAllByText("Refresh failed")).length).toBeGreaterThan(0);
+    expect(document.querySelector(".menu-metric__progress-fill")).toBeNull();
+  });
+
+  it("draws no retained fill for a retained reading at zero percent", async () => {
+    const snapshot = provider(null, 0);
+    snapshot.quotaRefreshFailed = true;
+
+    renderCard(snapshot, { showAsUsed: true });
+
+    await waitFor(() => expect(document.querySelector(".menu-metric__progress-track")).not.toBeNull());
+    expect(document.querySelector(".menu-metric__progress-fill")).toBeNull();
+    expect(document.querySelector(".menu-metric__progress-fill--retained")).toBeNull();
+  });
+
   it("shows an additional balance description below the meter and reset time", async () => {
     const snapshot = provider(null, 25, {
       resetDescription: "750 / 1000 credits left",

@@ -75,6 +75,12 @@ const PROVIDER_LABEL_KEYS: Record<string, LocaleKey> = {
   "plan credits": "WindowLabelPlanCredits",
   "monthly credits": "WindowLabelMonthlyCredits",
   "bonus credits": "WindowLabelBonusCredits",
+  // Notion detail rows (upstream #5102); "Select" stays a name.
+  "personal credits": "WindowLabelPersonalCredits",
+  "standard remaining": "WindowLabelStandardRemaining",
+  "select remaining": "WindowLabelSelectRemaining",
+  "remaining credits": "WindowLabelRemainingCredits",
+  "notion credits": "WindowLabelNotionCredits",
   "add-on credits": "WindowLabelAddOnCredits",
   savings: "WindowLabelSavings",
   rolling: "WindowLabelRolling",

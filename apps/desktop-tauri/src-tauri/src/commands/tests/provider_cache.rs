@@ -277,6 +277,7 @@ fn claude_cloudflare_challenge_retains_prior_usage_while_surfaceing_guidance() {
 
     assert_eq!(surfaced.error, None);
     assert_eq!(surfaced.primary.used_percent, 42.0);
+    assert!(surfaced.quota_refresh_failed);
     assert_eq!(
         crate::commands::providers::preserve_last_good_transient_failure(
             &mut state,
@@ -477,4 +478,138 @@ fn non_claude_error_message_is_preserved() {
         message,
         "OAuth error: Claude OAuth credentials not found. Run `claude` to authenticate."
     );
+}
+
+#[test]
+fn transient_failure_that_keeps_last_good_marks_quota_refresh_failed() {
+    let metadata = instantiate_provider(ProviderId::Codex).metadata().clone();
+    let result = ProviderFetchResult::new(
+        codexbar::core::UsageSnapshot::new(codexbar::core::RateWindow::new(42.0)),
+        "OAuth",
+    );
+    let good =
+        ProviderUsageSnapshot::from_fetch_result(ProviderId::Codex, &metadata, &result, None, None);
+    let snapshot = ProviderUsageSnapshot::from_error(
+        ProviderId::Codex,
+        &metadata,
+        "Timeout".to_string(),
+        codexbar::core::ProviderStateKind::Unknown,
+    );
+    let mut state = crate::state::AppState::new();
+    state.provider_cache.push(good);
+
+    let preserved = crate::commands::providers::preserve_last_good_transient_failure(
+        &mut state,
+        ProviderId::Codex,
+        snapshot,
+        &ProviderError::Timeout,
+    );
+
+    assert_eq!(preserved.error, None);
+    assert!(preserved.quota_refresh_failed);
+    assert_eq!(preserved.primary.used_percent, 42.0);
+    let encoded = serde_json::to_value(&preserved).unwrap();
+    assert_eq!(encoded["quotaRefreshFailed"], true);
+}
+
+#[test]
+fn failure_without_last_good_snapshot_does_not_mark_quota_refresh_failed() {
+    let metadata = instantiate_provider(ProviderId::Claude).metadata().clone();
+    let snapshot = ProviderUsageSnapshot::from_error(
+        ProviderId::Claude,
+        &metadata,
+        "Unauthorized".to_string(),
+        codexbar::core::ProviderStateKind::NeedsAuthentication,
+    );
+    let mut state = crate::state::AppState::new();
+
+    let surfaced = crate::commands::providers::preserve_last_good_transient_failure(
+        &mut state,
+        ProviderId::Claude,
+        snapshot,
+        &ProviderError::AuthRequired,
+    );
+
+    assert!(surfaced.error.is_some());
+    assert!(!surfaced.quota_refresh_failed);
+    let encoded = serde_json::to_value(&surfaced).unwrap();
+    assert!(encoded.get("quotaRefreshFailed").is_none());
+}
+
+#[test]
+fn surfaced_failure_on_retained_snapshot_keeps_quota_refresh_failed() {
+    let metadata = instantiate_provider(ProviderId::Claude).metadata().clone();
+    let result = ProviderFetchResult::new(
+        codexbar::core::UsageSnapshot::new(codexbar::core::RateWindow::new(42.0)),
+        "OAuth",
+    );
+    let good = ProviderUsageSnapshot::from_fetch_result(
+        ProviderId::Claude,
+        &metadata,
+        &result,
+        None,
+        None,
+    );
+    let challenge = codexbar::providers::claude::CLOUDFLARE_CHALLENGE_MESSAGE;
+    let failed = || {
+        ProviderUsageSnapshot::from_error(
+            ProviderId::Claude,
+            &metadata,
+            challenge.to_string(),
+            codexbar::core::ProviderStateKind::Unknown,
+        )
+    };
+    let failure = ProviderError::Other(challenge.to_string());
+    let mut state = crate::state::AppState::new();
+    state.provider_cache.push(good);
+
+    let _ = crate::commands::providers::preserve_last_good_transient_failure(
+        &mut state,
+        ProviderId::Claude,
+        failed(),
+        &failure,
+    );
+    let surfaced = crate::commands::providers::preserve_last_good_transient_failure(
+        &mut state,
+        ProviderId::Claude,
+        failed(),
+        &failure,
+    );
+
+    assert!(surfaced.error.is_some());
+    assert!(surfaced.quota_refresh_failed);
+    assert_eq!(surfaced.primary.used_percent, 42.0);
+}
+
+#[test]
+fn replace_policy_failure_with_cached_snapshot_surfaces_error_without_quota_failed_flag() {
+    let metadata = instantiate_provider(ProviderId::Codex).metadata().clone();
+    let result = ProviderFetchResult::new(
+        codexbar::core::UsageSnapshot::new(codexbar::core::RateWindow::new(42.0)),
+        "OAuth",
+    );
+    let good =
+        ProviderUsageSnapshot::from_fetch_result(ProviderId::Codex, &metadata, &result, None, None);
+    let snapshot = ProviderUsageSnapshot::from_error(
+        ProviderId::Codex,
+        &metadata,
+        "Unauthorized".to_string(),
+        codexbar::core::ProviderStateKind::NeedsAuthentication,
+    );
+    let mut state = crate::state::AppState::new();
+    state.provider_cache.push(good);
+
+    // Codex AuthRequired is a Replace failure via the trait default
+    // Provider::last_good_failure_policy_for_error (rust/src/core/provider/traits.rs); Codex
+    // does not override it (see codex/mod.rs transport_failures_retain_but_authentication_failures_replace),
+    // so the cached snapshot is not retained and the error is surfaced.
+    let surfaced = crate::commands::providers::preserve_last_good_transient_failure(
+        &mut state,
+        ProviderId::Codex,
+        snapshot,
+        &ProviderError::AuthRequired,
+    );
+
+    assert!(surfaced.error.is_some());
+    assert!(!surfaced.quota_refresh_failed);
 }

@@ -1,4 +1,5 @@
 import { useMemo, useState, type ReactElement, type ReactNode } from "react";
+import type { LocaleKey } from "../../i18n/keys";
 import type {
   BootstrapState,
   ProviderCatalogEntry,
@@ -15,6 +16,7 @@ import {
   canReorderProviders,
   canUndoProviderOrder,
   filterProvidersByQuery,
+  filterSidebarPanes,
   nextEnabledProviders,
   sameIds,
   sortProvidersAlphabetically,
@@ -181,6 +183,19 @@ export function SettingsSidebar({
     sameIds(ordered.map((p) => p.id), settings.providerDefaultOrder);
   const canRestoreOrder = sorted || !orderIsDefault;
 
+  const paneMatches = useMemo(
+    () => filterSidebarPanes(SIDEBAR_PANES, searchText, t),
+    [searchText, t],
+  );
+  // With a query, the empty state covers providers and panes together; without one
+  // (the enabled-only filter), it stays the provider-specific message.
+  const providersEmptyLabelKey: LocaleKey | null =
+    searchText.trim() === ""
+      ? "ProviderSidebarNoMatches"
+      : paneMatches.length === 0
+        ? "SettingsSidebarNoMatches"
+        : null;
+
   const rows: ProviderSidebarRow[] = useMemo(() => {
     const snapshotMap = new Map(snapshots.map((s) => [s.providerId, s]));
     const serviceMap = new Map(
@@ -284,8 +299,8 @@ export function SettingsSidebar({
           <input
             type="search"
             className="settings-sidebar__search-input"
-            placeholder={t("ProviderSidebarSearch")}
-            aria-label={t("ProviderSidebarSearch")}
+            placeholder={t("SettingsSidebarSearch")}
+            aria-label={t("SettingsSidebarSearch")}
             value={searchText}
             onChange={(e) => onSearchTextChange(e.target.value)}
             onKeyDown={(e) => {
@@ -373,7 +388,7 @@ export function SettingsSidebar({
 
       <div className="settings-sidebar__scroll">
         <ul className="settings-sidebar__panes">
-          {SIDEBAR_PANES.map((pane) => {
+          {paneMatches.map((pane) => {
             const active = activeTab === pane.id;
             return (
               <li key={pane.id}>
@@ -402,6 +417,7 @@ export function SettingsSidebar({
           providers={rows}
           selectedId={activeTab === "providers" ? selectedProviderId : null}
           canReorder={canReorderProviders(sorted, searchText, enabledOnly)}
+          emptyLabelKey={providersEmptyLabelKey}
           onSelect={onSelectProvider}
           onReorder={handleReorder}
           onToggleEnabled={toggleEnabled}
