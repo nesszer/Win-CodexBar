@@ -663,6 +663,6 @@ mod tests {
         );
         let joined = lines.join("\n");
         assert!(joined.contains("$3.40 / $10.00"), "{joined}");
-        assert!(!joined.contains("Resets $"), "{joined}");
+        assert!(!joined.to_lowercase().contains("reset"), "{joined}");
     }
 }
