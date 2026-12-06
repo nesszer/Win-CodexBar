@@ -309,8 +309,12 @@ fn provider_region_lookup_roundtrips_known_providers() {
 #[test]
 fn siliconflow_region_lookup_defaults_to_china_from_the_declared_list() {
     let mut settings = Settings::default();
+    // The unsaved fallback is the first declared option. The environment is not read here.
     assert_eq!(
-        provider_region_lookup(&settings, "siliconflow").as_deref(),
+        codexbar::core::instantiate_provider(ProviderId::SiliconFlow)
+            .api_region_options()
+            .first()
+            .map(|option| option.value),
         Some("cn")
     );
     super::provider_region_set(&mut settings, "siliconflow", "global".to_string()).unwrap();
@@ -394,9 +398,17 @@ fn provider_cookie_source_set_rejects_unknown_provider() {
 #[test]
 fn siliconflow_dashboard_follows_the_selected_region() {
     let mut settings = Settings::default();
+    // Unsaved: the environment origin decides, so both cases are passed in, not read.
     assert_eq!(
-        super::provider_dashboard_url(ProviderId::SiliconFlow, &settings, None).as_deref(),
-        Some("https://cloud.siliconflow.cn")
+        codexbar::providers::siliconflow::dashboard_url_with_env("", None),
+        "https://cloud.siliconflow.cn"
+    );
+    assert_eq!(
+        codexbar::providers::siliconflow::dashboard_url_with_env(
+            "",
+            Some("https://api.siliconflow.com/v1/")
+        ),
+        "https://cloud.siliconflow.com"
     );
     settings.set_api_region(ProviderId::SiliconFlow, "global");
     assert_eq!(
