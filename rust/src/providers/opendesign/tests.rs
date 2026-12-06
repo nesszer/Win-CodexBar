@@ -194,6 +194,7 @@ async fn weekly_only_usage_uses_a_placeholder_primary_and_keeps_weekly_secondary
         .await
         .expect("a missing five-hour window is still valid");
     assert!(result.usage.primary.is_placeholder);
+    assert!(result.usage.primary.hidden_on_card);
     let weekly = result.usage.secondary.as_ref().expect("weekly secondary");
     assert_eq!(weekly.window_minutes, Some(10_080));
     assert_eq!(weekly.quota_limit, Some(150_000.0));

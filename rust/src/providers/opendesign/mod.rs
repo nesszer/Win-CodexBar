@@ -346,7 +346,10 @@ fn build_result(
     // keeps its weekly allowance as the secondary window.
     let (primary, secondary) = match (five_hour, weekly) {
         (Some(primary), secondary) => (primary, secondary),
-        (None, Some(weekly)) => (RateWindow::no_active_session(), Some(weekly)),
+        (None, Some(weekly)) => (
+            RateWindow::no_active_session().hidden_on_card(),
+            Some(weekly),
+        ),
         (None, None) => return Err(ProviderError::Other(UNAVAILABLE.into())),
     };
     let mut snapshot = UsageSnapshot::new(primary);
