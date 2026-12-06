@@ -331,6 +331,7 @@ export default function MenuCard({
                   display={metricDisplay}
                   resetFormatMode={metric.resetFormatMode}
                   barHeight={TRAY_BAR_HEIGHT}
+                  retained={provider.quotaRefreshFailed === true}
                 />
               ))}
             </section>

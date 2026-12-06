@@ -257,6 +257,15 @@ pub fn get_api_key_providers() -> Vec<ProviderConfigInfo> {
             ),
         },
         ProviderConfigInfo {
+            id: ProviderId::MiMo,
+            name: "Xiaomi MiMo",
+            api_key_env_var: Some("MIMO_API_KEY"),
+            api_key_help: Some(
+                "Optional: a Token Plan API key (tp-…) reads Token Plan quota without browser cookies. Pick the API region that matches your Token Plan base URL.",
+            ),
+            dashboard_url: Some("https://mimo.mi.com/docs/en-US/api/asset/credits-get"),
+        },
+        ProviderConfigInfo {
             id: ProviderId::AzureOpenAI,
             name: "Azure OpenAI",
             api_key_env_var: Some(
@@ -793,6 +802,15 @@ pub fn get_api_key_providers() -> Vec<ProviderConfigInfo> {
                 "API key from your abliteration.ai account. Or set ABLITERATION_API_KEY. Refresh only reads credits and never sends inference requests.",
             ),
             dashboard_url: Some("https://abliteration.ai"),
+        },
+        ProviderConfigInfo {
+            id: ProviderId::TrustedRouter,
+            name: "TrustedRouter",
+            api_key_env_var: Some("TRUSTEDROUTER_API_KEY"),
+            api_key_help: Some(
+                "API key from your TrustedRouter console (trustedrouter.com/console/api-keys). Or set TRUSTEDROUTER_API_KEY. Refresh only reads the key's limit and spend and never sends inference requests.",
+            ),
+            dashboard_url: Some("https://trustedrouter.com/console"),
         },
         ProviderConfigInfo {
             id: ProviderId::Tripo,

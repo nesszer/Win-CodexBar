@@ -482,6 +482,10 @@ pub struct ProviderUsageSnapshot {
     /// `dataConfidence == .estimated`); percent surfaces prefix them with `~`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub quota_estimated: bool,
+    /// The card shows a cached reading because the latest quota refresh failed.
+    /// Sent only when true, so fresh snapshots keep the same wire shape.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub quota_refresh_failed: bool,
     #[serde(default)]
     pub account_organization: Option<String>,
     #[serde(default)]
@@ -538,6 +542,7 @@ impl Default for ProviderUsageSnapshot {
             pace: None,
             pace_authoritative: default_pace_authoritative(),
             quota_estimated: false,
+            quota_refresh_failed: false,
             account_organization: None,
             tray_status_label: None,
             fetch_duration_ms: None,
@@ -849,6 +854,7 @@ impl ProviderUsageSnapshot {
             pace,
             pace_authoritative: allows_pace,
             quota_estimated: result.quota_estimated,
+            quota_refresh_failed: false,
             account_organization: usage.account_organization.clone(),
             tray_status_label: None,
             fetch_duration_ms: None,

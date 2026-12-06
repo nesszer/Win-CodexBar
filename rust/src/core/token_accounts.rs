@@ -391,6 +391,7 @@ impl TokenAccountSupport {
             | ProviderId::TraeCn
             | ProviderId::Chatbox
             | ProviderId::Abliteration
+            | ProviderId::TrustedRouter
             | ProviderId::Tripo => None,
         }
     }

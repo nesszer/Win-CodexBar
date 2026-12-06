@@ -139,6 +139,7 @@ pub enum ProviderId {
     TraeCn,
     Chatbox,
     Abliteration,
+    TrustedRouter,
     Tripo,
 }
 
@@ -363,7 +364,7 @@ mod tests {
     #[test]
     fn test_provider_id_all() {
         let all = ProviderId::all();
-        assert_eq!(all.len(), 116);
+        assert_eq!(all.len(), 117);
         assert!(all.contains(&ProviderId::Claude));
         assert!(all.contains(&ProviderId::Codex));
         assert!(all.contains(&ProviderId::Pi));
@@ -1015,9 +1016,17 @@ mod tests {
             ProviderId::LithosAI.balance_display_detail_ids(),
             &["balance"]
         );
+        assert_eq!(
+            ProviderId::TrustedRouter.balance_display_detail_ids(),
+            &["remaining"]
+        );
         assert_eq!(ProviderId::Tripo.balance_display_detail_ids(), &["balance"]);
         for &id in ProviderId::all() {
-            if id != ProviderId::Nous && id != ProviderId::LithosAI && id != ProviderId::Tripo {
+            if id != ProviderId::Nous
+                && id != ProviderId::LithosAI
+                && id != ProviderId::TrustedRouter
+                && id != ProviderId::Tripo
+            {
                 assert!(id.balance_display_detail_ids().is_empty(), "{id:?}");
             }
         }

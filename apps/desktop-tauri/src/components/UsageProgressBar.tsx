@@ -56,10 +56,13 @@ export default function UsageProgressBar({
   bar,
   label,
   height = DEFAULT_HEIGHT,
+  retained = false,
 }: {
   bar: UsageBarModel;
   label: string;
   height?: number;
+  /** Set while the shown reading is retained after a failed quota refresh. */
+  retained?: boolean;
 }) {
   const radius = height / 2;
   const id = useId().replace(/:/g, "");
@@ -86,7 +89,11 @@ export default function UsageProgressBar({
           <rect className="menu-metric__progress-track" width="100%" height={height} rx={radius} />
           {bar.fillPercent > 0 && (
             <rect
-              className="menu-metric__progress-fill"
+              className={
+                retained
+                  ? "menu-metric__progress-fill menu-metric__progress-fill--retained"
+                  : "menu-metric__progress-fill"
+              }
               width={`${bar.fillPercent}%`}
               height={height}
               rx={radius}

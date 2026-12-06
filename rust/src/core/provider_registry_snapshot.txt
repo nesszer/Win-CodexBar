@@ -161,7 +161,7 @@ Manus cli=manus display="Manus" cookie=Some("manus.im") color=#34322D deprecated
 MiMo cli=mimo display="Xiaomi MiMo" cookie=Some("platform.xiaomimimo.com") color=#FF6900 deprecated=false blocking=None
   map=["mimo", "xiaomi-mimo", "xiaomimimo"]
   metadata=ProviderMetadata { id: MiMo, display_name: "Xiaomi MiMo", session_label: "Credits", weekly_label: "Window", supports_opus: false, supports_credits: true, default_enabled: false, is_primary: false, dashboard_url: Some("https://platform.xiaomimimo.com/#/console/balance"), status_page_url: None, tertiary_label_key: None }
-  sources=[Auto, Web] oauth=false web=true cli=false
+  sources=[Auto, OAuth, Web] oauth=false web=true cli=false
 Doubao cli=doubao display="Doubao" cookie=None color=#3370FF deprecated=false blocking=None
   map=["ark", "doubao", "volcengine"]
   metadata=ProviderMetadata { id: Doubao, display_name: "Doubao", session_label: "Requests", weekly_label: "Usage", supports_opus: false, supports_credits: false, default_enabled: false, is_primary: false, dashboard_url: Some("https://console.volcengine.com/ark/region:ark+cn-beijing/usage"), status_page_url: None, tertiary_label_key: None }
@@ -457,6 +457,10 @@ Chatbox cli=chatbox display="Chatbox AI" cookie=None color=#228BE6 deprecated=fa
 Abliteration cli=abliteration display="abliteration.ai" cookie=None color=#1B1B1B deprecated=false blocking=None
   map=["abliteration"]
   metadata=ProviderMetadata { id: Abliteration, display_name: "abliteration.ai", session_label: "Credits", weekly_label: "Usage", supports_opus: false, supports_credits: false, default_enabled: false, is_primary: false, dashboard_url: Some("https://abliteration.ai"), status_page_url: None, tertiary_label_key: None }
+  sources=[Auto, OAuth] oauth=false web=false cli=false
+TrustedRouter cli=trustedrouter display="TrustedRouter" cookie=None color=#A9CDB9 deprecated=false blocking=None
+  map=["trustedrouter"]
+  metadata=ProviderMetadata { id: TrustedRouter, display_name: "TrustedRouter", session_label: "Limit", weekly_label: "Usage", supports_opus: false, supports_credits: false, default_enabled: false, is_primary: false, dashboard_url: Some("https://trustedrouter.com/console"), status_page_url: None, tertiary_label_key: None }
   sources=[Auto, OAuth] oauth=false web=false cli=false
 Tripo cli=tripo display="Tripo" cookie=None color=#F8CF00 deprecated=false blocking=None
   map=["tripo"]

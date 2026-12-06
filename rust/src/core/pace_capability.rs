@@ -466,8 +466,7 @@ mod tests {
         let now = at(2026, 2, 28, 12);
         let raw = window(1.0, Some(43_200), at(2026, 3, 31, 0));
         assert!(UsagePace::weekly(&raw, Some(now), 10_080, None).is_none());
-        let pace = ProviderId::Notion
-            .pace_capability()
+        let pace = ProviderPaceCapability::CALENDAR_MONTH_RESET_WINDOW
             .reset_window_pace(&raw, now, None)
             .expect("resolved 31-day pace");
         // 0.5 of 31 days elapsed.
@@ -479,14 +478,13 @@ mod tests {
     }
 
     #[test]
-    fn notion_sentinel_pace_uses_the_real_month_not_30_days() {
+    fn sentinel_pace_uses_the_real_month_not_30_days() {
         let now = at(2026, 2, 15, 0);
         let raw = window(50.0, Some(43_200), at(2026, 3, 1, 0));
         let flat = UsagePace::weekly(&raw, Some(now), 10_080, None).expect("flat");
         // A flat 30-day window: 16 of 30 days elapsed.
         assert!((flat.expected_used_percent - 53.333_333_333).abs() < 1e-6);
-        let pace = ProviderId::Notion
-            .pace_capability()
+        let pace = ProviderPaceCapability::CALENDAR_MONTH_RESET_WINDOW
             .reset_window_pace(&raw, now, None)
             .expect("resolved");
         assert!((pace.expected_used_percent - 50.0).abs() < 1e-9);
@@ -548,6 +546,7 @@ mod tests {
         let now = at(2026, 2, 15, 0);
         let sentinel = window(10.0, Some(43_200), at(2026, 3, 1, 0));
         let weekly = window(10.0, Some(10_080), at(2026, 2, 20, 0));
+        // Notion carries the real month length in window_minutes; upstream opts it into calendar-month inference.
         for provider in [
             ProviderId::Alibaba,
             ProviderId::AlibabaTokenPlan,
@@ -555,7 +554,6 @@ mod tests {
             ProviderId::Doubao,
             ProviderId::MiMo,
             ProviderId::StepFun,
-            ProviderId::Notion,
             ProviderId::Ollama,
             ProviderId::OpenCodeGo,
         ] {
@@ -705,6 +703,7 @@ mod tests {
             | ProviderId::StepFun => calendar_month(window),
             _ => false,
         };
+        // Notion carries the real month length in window_minutes; upstream opts it into calendar-month inference.
         let expected_monthly_inference = |provider: ProviderId, window: &RateWindow| match provider
         {
             ProviderId::Copilot => window.window_minutes.is_none(),
@@ -719,7 +718,6 @@ mod tests {
             | ProviderId::Doubao
             | ProviderId::Kiro
             | ProviderId::MiMo
-            | ProviderId::Notion
             | ProviderId::Ollama
             | ProviderId::OpenCodeGo
             | ProviderId::StepFun => calendar_month(window),

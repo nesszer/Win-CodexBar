@@ -158,7 +158,7 @@ const fn spec(
     }
 }
 
-const COUNT: usize = 116;
+const COUNT: usize = 117;
 
 pub(crate) static ALL: [ProviderId; COUNT] = {
     // Indexing SPECS by discriminant relies on rows following declaration order.
@@ -812,6 +812,15 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
     .labels("Credits", "Usage")
     .dashboard("https://abliteration.ai")
     .parse_aliases(&["abliteration.ai"]),
+    spec(
+        P::TrustedRouter,
+        "trustedrouter",
+        "TrustedRouter",
+        "#A9CDB9",
+    )
+    .labels("Limit", "Usage")
+    .dashboard("https://trustedrouter.com/console")
+    .balance_details(&["remaining"]),
     spec(P::Tripo, "tripo", "Tripo", "#F8CF00")
         .labels("Credits", "Credits")
         .dashboard("https://developers.tripo3d.ai/en/billing")
