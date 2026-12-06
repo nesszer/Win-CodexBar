@@ -1072,21 +1072,46 @@ bad line
         );
     }
 
+    /// Re-runs this test in a child whose working directory holds a fake Tailscale CLI with an
+    /// MZ header, and whose PATH has only `.` and a relative directory. Resolution must return
+    /// None: relative entries are dropped, so nothing is joined onto the working directory.
     #[test]
-    fn tailscale_cli_resolution_ignores_relative_path_entries() {
-        let cli_dir = tempfile::tempdir().unwrap();
-        let cli = cli_dir.path().join(super::remote::TAILSCALE_CLI_FILE_NAME);
-        fs::write(&cli, b"MZ\x90\x00").unwrap();
-        let path_var = std::env::join_paths([
-            std::path::PathBuf::from("relative-tailscale-dir"),
-            std::path::PathBuf::from("."),
-            cli_dir.path().to_path_buf(),
-        ])
+    fn tailscale_cli_resolution_ignores_planted_cli_in_working_directory() {
+        const CHILD_ENV: &str = "CODEXBAR_TAILSCALE_RELATIVE_PATH_PROBE_CHILD";
+        const CHILD_DONE: &str = "CODEXBAR_TAILSCALE_RELATIVE_PATH_PROBE_DONE";
+        if std::env::var_os(CHILD_ENV).is_some() {
+            assert_eq!(
+                super::remote::tailscale_cli_path(std::env::var_os("PATH").as_deref()),
+                None,
+                "a relative PATH entry resolved a CLI in the working directory"
+            );
+            println!("{CHILD_DONE}");
+            return;
+        }
+        let working_dir = tempfile::tempdir().unwrap();
+        fs::write(
+            working_dir.path().join(super::remote::TAILSCALE_CLI_FILE_NAME),
+            b"MZ\x90\x00",
+        )
         .unwrap();
-
-        assert_eq!(
-            super::remote::tailscale_cli_path(Some(path_var.as_os_str())).as_deref(),
-            cli.to_str()
+        let path_var = std::env::join_paths([".", "relative-tailscale-dir"]).unwrap();
+        let test_name = std::thread::current()
+            .name()
+            .expect("test harness names this thread")
+            .to_string();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &test_name, "--nocapture", "--test-threads=1"])
+            .current_dir(working_dir.path())
+            .env(CHILD_ENV, "1")
+            .env("PATH", &path_var)
+            .output()
+            .expect("spawn probe child");
+        assert!(
+            output.status.success()
+                && String::from_utf8_lossy(&output.stdout).contains(CHILD_DONE),
+            "probe child failed\nstdout:\n{}\nstderr:\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
         );
     }
 }

@@ -234,7 +234,15 @@ impl BedrockProvider {
     }
 
     fn credentials_from_profile(profile: &str) -> Result<AwsCredentials, ProviderError> {
-        let aws = aws_cli_path().ok_or_else(|| {
+        Self::credentials_from_profile_using(profile, aws_cli_path())
+    }
+
+    /// Runs `export-credentials` with the resolved AWS CLI path (`None` when not installed).
+    fn credentials_from_profile_using(
+        profile: &str,
+        aws: Option<String>,
+    ) -> Result<AwsCredentials, ProviderError> {
+        let aws = aws.ok_or_else(|| {
             ProviderError::NotInstalled(
                 "AWS CLI is not installed or not on PATH. Install it or set CODEXBAR_AWS_CLI_PATH."
                     .to_string(),
@@ -862,5 +870,18 @@ mod aws_cli_path_tests {
             (name == "aws2").then(|| "/bin/aws2".to_string())
         });
         assert_eq!(found, Some("/bin/aws2".to_string()));
+    }
+
+    #[test]
+    fn missing_cli_resolution_returns_not_installed() {
+        // The real resolution (`aws_cli_from` with the default name) with a lookup that finds
+        // nothing. A bare "aws" fallback in that resolution would hand a name to the spawn
+        // below, and the test would then not see NotInstalled.
+        let aws = aws_cli_from(None, |_| None);
+        let error = super::BedrockProvider::credentials_from_profile_using("default", aws).err();
+        assert!(matches!(
+            error,
+            Some(crate::core::ProviderError::NotInstalled(_))
+        ));
     }
 }
