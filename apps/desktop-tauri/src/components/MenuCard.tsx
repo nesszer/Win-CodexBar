@@ -292,7 +292,7 @@ export default function MenuCard({
         })
       : null;
   const showDetailSections = presence.showsDetailSections;
-  const showCost = !compactOverview && presence.hasCost && !!provider.cost;
+  const showCost = presence.showsCost && !!provider.cost;
   const metricDisplay = {
     resetTimeRelative,
     showResetWhenExhausted,

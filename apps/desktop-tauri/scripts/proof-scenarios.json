@@ -65,6 +65,18 @@
       ]
     },
     {
+      "name": "tray-claude-weekly-only",
+      "query": "window=main&fixture=claude-weekly-only",
+      "size": [310, 1032],
+      "steps": [
+        { "expectNoText": "No active 5h session" },
+        { "click": { "selector": ".provider-grid__item", "label": "Claude" } },
+        { "expectText": ["claude.user@example.com", "Weekly"] },
+        { "expectNoText": ["Session (5h)", "No active 5h session"] },
+        { "screenshot": "tray-claude-weekly-only", "clip": "panel" }
+      ]
+    },
+    {
       "name": "tray-codex-conversations",
       "query": "window=main&fixture=codex-conversations",
       "size": [310, 1032],
@@ -100,6 +112,16 @@
         { "click": { "selector": ".provider-grid__item", "label": "Claude" } },
         { "expectText": ["claude.user@example.com", "Limit Reset Credits", "2 available"] },
         { "screenshot": "tray-claude-reset-credits", "clip": "panel" }
+      ]
+    },
+    {
+      "name": "tray-claude-enterprise-compact",
+      "query": "window=main&fixture=claude-enterprise-compact",
+      "size": [310, 1032],
+      "steps": [
+        { "expectText": ["Claude", "Enterprise", "$9.95", "Limit Reset Credits", "2 available", "Plan renews: Dec 1, 2026"] },
+        { "expectSelector": ".menu-card .card-extra" },
+        { "screenshot": "tray-claude-enterprise-compact", "clip": "panel" }
       ]
     },
     {
@@ -424,6 +446,19 @@
       ]
     },
     {
+      "name": "settings-mimo-token-plan-key",
+      "query": "window=settings&tab=providers:mimo&fixture=mimo-token-plan-key&theme=dark",
+      "size": [880, 760],
+      "steps": [
+        { "expectText": ["Xiaomi MiMo", "Usage source", "Auto", "API", "Browser cookies", "Uses the configured Token Plan API key; browser cookies are read only when no key is saved in Settings."] },
+        { "expectText": ["Region", "China mainland", "Singapore", "API Key", "Optional: a Token Plan API key (tp-…) reads Token Plan quota without browser cookies. Pick the API region that matches your Token Plan base URL."] },
+        { "expectSelector": ".provider-detail-region select[aria-label=\"Region\"] option[value=\"sgp\"]" },
+        { "click": { "selector": "button", "label": "API", "near": "Usage source" } },
+        { "expectCall": { "cmd": "set_provider_usage_source", "args": { "providerId": "mimo", "source": "oauth" } } },
+        { "screenshot": "settings-mimo-token-plan-key" }
+      ]
+    },
+    {
       "name": "settings-pi-block-logo",
       "query": "window=settings&tab=providers:pi&fixture=pi-icon&theme=dark",
       "size": [880, 620],
@@ -639,6 +674,47 @@
         { "expectText": ["Kimi", "Total usage", "Bonus credits", "Invite to Earn Credit", "75% left", "Expires Dec 31, 2026", "Welcome Credit", "40% left"] },
         { "expectNoText": ["Reservation Bonus", "Expired grant"] },
         { "screenshot": "flyout-kimi-bonus-credits", "clip": "panel" }
+      ]
+    },
+    {
+      "name": "flyout-notion-personal-allowances",
+      "query": "window=flyout&fixture=notion-personal-allowances&theme=dark",
+      "size": [310, 1032],
+      "steps": [
+        { "expectText": ["Notion AI", "Standard", "Select", "Personal credits", "Standard remaining", "1,365.331 credits", "134.669 / 1,500 used", "Select remaining", "500 credits", "Notion Credits", "Remaining credits", "300"] },
+        { "expectNoText": ["Rolling", "Monthly"] },
+        { "screenshot": "flyout-notion-personal-allowances", "clip": "panel" }
+      ]
+    },
+    {
+      "name": "tray-long-detail-rows",
+      "query": "window=main&fixture=long-detail-rows",
+      "size": [310, 1032],
+      "steps": [
+        { "click": { "selector": ".provider-grid__item", "label": "Claude" } },
+        { "expectText": ["Status", "Per-model breakdown unavailable (rate limited until 2:32pm)"] },
+        { "screenshot": "tray-long-detail-status", "clip": "panel" },
+        { "expectNoOverflow": ".card-kv__label" },
+        { "expectNoOverflow": ".card-kv__value" },
+        { "click": { "selector": ".provider-grid__item", "label": "Kimi" } },
+        { "expectText": ["Invite to Earn Credit", "75% left", "Expires Dec 31, 2026 at 11:59 PM"] },
+        { "screenshot": "tray-long-detail-label", "clip": "panel" },
+        { "expectNoOverflow": ".card-kv__label" },
+        { "expectNoOverflow": ".card-kv__secondary" },
+        { "click": { "selector": ".provider-grid__item", "label": "z.ai" } },
+        { "expectText": ["Coding Plan usage", "Unavailable", "Check Usage Dashboard for complete plan usage."] },
+        { "screenshot": "tray-long-detail-hint", "clip": "panel" },
+        { "expectNoOverflow": ".card-kv__label" },
+        { "expectNoOverflow": ".card-kv__secondary" }
+      ]
+    },
+    {
+      "name": "flyout-workbuddy-reward-credits",
+      "query": "window=flyout&fixture=workbuddy-reward-credits&theme=dark",
+      "size": [310, 1032],
+      "steps": [
+        { "expectText": ["WorkBuddy", "3,250.5 / 5,000 credits left", "Rewards", "400 / 1,500 credits left", "Reward expiry", "Nov 11"] },
+        { "screenshot": "flyout-workbuddy-reward-credits", "clip": "panel" }
       ]
     },
     {

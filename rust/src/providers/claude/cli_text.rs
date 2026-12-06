@@ -78,6 +78,34 @@ fn find_near_label<T>(
         })
 }
 
+/// Whether a "Current session" heading is on screen, allowing one garbled
+/// character from a TUI redraw ("Curretsession"). Upstream #4914: without it
+/// the panel is weekly-only.
+pub(super) fn has_session_label(text: &str) -> bool {
+    text.lines()
+        .any(|line| edit_distance(&normalized_for_label_search(line), "currentsession") <= 1)
+}
+
+/// Levenshtein distance over chars; inputs are short normalized labels.
+fn edit_distance(lhs: &str, rhs: &str) -> usize {
+    let rhs: Vec<char> = rhs.chars().collect();
+    let mut row: Vec<usize> = (0..=rhs.len()).collect();
+    for (i, left) in lhs.chars().enumerate() {
+        let mut diagonal = row[0];
+        row[0] = i + 1;
+        for (j, right) in rhs.iter().enumerate() {
+            let above = row[j + 1];
+            row[j + 1] = if left == *right {
+                diagonal
+            } else {
+                1 + diagonal.min(above).min(row[j])
+            };
+            diagonal = above;
+        }
+    }
+    row[rhs.len()]
+}
+
 /// Percentage near a label (e.g. "Current session"), as "used".
 pub(super) fn extract_percent_near_label(text: &str, label: &str) -> Option<f64> {
     find_near_label(text, label, 12, parse_percent_line)

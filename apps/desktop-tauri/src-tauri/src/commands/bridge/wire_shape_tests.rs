@@ -30,6 +30,7 @@ fn full_window(used_percent: f64) -> RateWindowSnapshot {
         description_is_detail: true,
         reset_regenerates: true,
         hidden_on_card: true,
+        is_placeholder: true,
         reserve_percent: Some(12.0),
         reserve_description: Some("12% in reserve".to_string()),
         reserve_will_last_to_reset: true,

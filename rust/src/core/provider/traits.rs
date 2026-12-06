@@ -6,6 +6,14 @@ use super::{FetchContext, ProviderError, ProviderId, ProviderMetadata, SourceMod
 use crate::core::ProviderFetchResult;
 use crate::core::ProviderStateKind;
 
+/// One API region a provider offers in Settings: the saved value and its
+/// localized label.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ApiRegionOption {
+    pub value: &'static str,
+    pub label_key: crate::locale::LocaleKey,
+}
+
 /// How the shell should treat a failed refresh when a prior good snapshot exists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LastGoodFailurePolicy {
@@ -229,6 +237,28 @@ pub trait Provider: Send + Sync {
     /// the API source leaves it passive.
     fn owns_credential_lane_routing(&self) -> bool {
         false
+    }
+
+    /// Whether a stored API key selects the provider's API lane in Auto.
+    ///
+    /// When true, the shell keeps Auto when a key is stored and keeps the API
+    /// (OAuth) source always, with no cookie header and no browser read. Auto
+    /// without a stored key and Web follow the normal cookie routing.
+    fn api_key_lane_precedes_cookies(&self) -> bool {
+        false
+    }
+
+    /// API regions for the Settings region picker; the first is the default.
+    /// Empty means the provider declares none here.
+    fn api_region_options(&self) -> &'static [ApiRegionOption] {
+        &[]
+    }
+
+    /// The region used when none is saved in Settings, for a provider whose
+    /// default depends on its environment. `None` keeps the first
+    /// `api_region_options()` entry as the default.
+    fn default_api_region(&self) -> Option<&'static str> {
+        None
     }
 
     /// Whether the web lane is used only when the usage source is explicitly

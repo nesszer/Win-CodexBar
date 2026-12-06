@@ -100,6 +100,71 @@ fn missing_oauth_session_is_informational_and_keeps_weekly_lane() {
         Some("No active 5h session")
     );
     assert_eq!(usage.secondary.expect("weekly lane").used_percent, 51.0);
+    // Upstream #4914: a weekly-only plan shows only its Weekly row.
+    assert!(usage.primary.hidden_on_card);
+}
+
+/// Upstream #4914: the weekly lane falls back to `seven_day_oauth_apps`.
+#[test]
+fn missing_seven_day_falls_back_to_oauth_apps_weekly_lane() {
+    let usage = snapshot(
+        r#"{
+            "five_hour": null,
+            "seven_day_oauth_apps": {"utilization": 6.0, "resets_at": "2026-11-09T16:59:59Z"}
+        }"#,
+        &test_credentials("token"),
+    );
+
+    assert!(usage.primary.is_informational);
+    assert!(usage.primary.hidden_on_card);
+    let weekly = usage.secondary.expect("weekly lane from OAuth apps");
+    assert_eq!(weekly.used_percent, 6.0);
+    assert_eq!(weekly.window_minutes, Some(10080));
+}
+
+/// Upstream #4914 `hasUsageWindow`: an OAuth-apps weekly lane is a usage
+/// window, so a capped spend beside it is not projected into the primary meter.
+#[test]
+fn oauth_apps_weekly_lane_blocks_the_spend_only_projection() {
+    let response: OAuthUsageResponse = serde_json::from_str(
+        r#"{
+            "seven_day_oauth_apps": {"utilization": 6.0},
+            "extra_usage": {"is_enabled": true, "used_credits": 1234, "monthly_limit": 5000, "currency": "USD"}
+        }"#,
+    )
+    .expect("OAuth usage body");
+    let mut usage =
+        ClaudeOAuthFetcher::new().build_usage_snapshot(&response, &test_credentials("token"));
+
+    assert!(super::apply_spend_only_extra_usage(&mut usage, &response).is_none());
+    assert!(usage.primary.is_informational);
+    assert!(usage.primary.hidden_on_card);
+    assert_eq!(usage.secondary.expect("weekly lane").used_percent, 6.0);
+}
+
+/// A placeholder with no quota lane beside it keeps its row, and Daily
+/// Routines is not an account quota that could stand in for the session.
+#[test]
+fn missing_session_without_weekly_quota_keeps_its_row() {
+    for json in [r#"{}"#, r#"{"seven_day_routines": {"utilization": 3.0}}"#] {
+        let usage = snapshot(json, &test_credentials("token"));
+        assert!(usage.primary.is_informational, "{json}");
+        assert!(!usage.primary.hidden_on_card, "{json}");
+    }
+}
+
+#[test]
+fn measured_session_is_never_hidden() {
+    let usage = snapshot(
+        r#"{
+            "five_hour": {"utilization": 10.0},
+            "seven_day": {"utilization": 20.0}
+        }"#,
+        &test_credentials("token"),
+    );
+
+    assert!(!usage.primary.is_informational);
+    assert!(!usage.primary.hidden_on_card);
 }
 
 #[test]

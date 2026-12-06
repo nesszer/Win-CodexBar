@@ -52,6 +52,9 @@ pub struct RateWindowSnapshot {
     /// The window feeds the tray and float bar only; the card draws no row for it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hidden_on_card: bool,
+    /// A synthetic stand-in for an unmeasured lane; the compact Overview does not count it as a quota row.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_placeholder: bool,
     #[serde(default)]
     pub reserve_percent: Option<f64>,
     #[serde(default)]
@@ -127,6 +130,7 @@ impl RateWindowSnapshot {
             description_is_detail: rw.description_is_detail,
             reset_regenerates: rw.reset_regenerates,
             hidden_on_card: rw.hidden_on_card,
+            is_placeholder: rw.is_placeholder,
         }
     }
 
