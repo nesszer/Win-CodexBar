@@ -539,6 +539,12 @@ fn append_cost_line(lines: &mut Vec<String>, cost: Option<&CostSnapshot>) {
     let Some(cost) = cost else {
         return;
     };
+    // Mirrors upstream CLIRenderer's per-provider descriptor switch: a provider
+    // that reports its amount elsewhere (Claude Platform's balance line) turns
+    // off the generic Cost line.
+    if cost.hides_cli_cost_line {
+        return;
+    }
 
     // Provider-supplied Activity history is a completed reporting window,
     // rather than the ordinary current-cost meter. Providers mark such

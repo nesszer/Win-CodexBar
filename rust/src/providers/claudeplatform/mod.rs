@@ -689,7 +689,8 @@ fn build_result(
             // fills both fields.
             CostSnapshot::new(0.0, credits.currency.clone(), "Prepaid credits")
                 .with_balance(credits.balance)
-                .with_card_title(LocaleKey::CreditsTitle),
+                .with_card_title(LocaleKey::CreditsTitle)
+                .without_cli_cost_line(),
         )
         .with_display_details(rows.into_iter().flatten())
 }
