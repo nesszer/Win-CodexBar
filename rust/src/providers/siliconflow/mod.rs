@@ -216,6 +216,10 @@ impl Provider for SiliconFlowProvider {
         Some(DEFAULT_REGION)
     }
 
+    fn dashboard_url_for_region(&self, region: &str) -> Option<String> {
+        Some(dashboard_url_for_region(Some(region)).to_string())
+    }
+
     async fn fetch_usage(&self, ctx: &FetchContext) -> Result<ProviderFetchResult, ProviderError> {
         match ctx.source_mode {
             SourceMode::Auto | SourceMode::OAuth => {

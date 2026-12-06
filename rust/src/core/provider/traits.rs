@@ -55,6 +55,13 @@ pub trait Provider: Send + Sync {
         self.metadata().dashboard_url
     }
 
+    /// Dashboard link for the region saved in Settings, for providers whose
+    /// console depends on region. `None` (the default) falls through to
+    /// `dashboard_url_for_login_method`.
+    fn dashboard_url_for_region(&self, _region: &str) -> Option<String> {
+        None
+    }
+
     /// Fetch usage data from this provider
     async fn fetch_usage(&self, ctx: &FetchContext) -> Result<ProviderFetchResult, ProviderError>;
 

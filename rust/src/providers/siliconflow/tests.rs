@@ -170,6 +170,19 @@ fn default_region_is_cn_through_settings_and_the_provider_hook() {
 }
 
 #[test]
+fn dashboard_hook_follows_the_region() {
+    let provider = SiliconFlowProvider::new();
+    assert_eq!(
+        provider.dashboard_url_for_region("cn").as_deref(),
+        Some("https://cloud.siliconflow.cn")
+    );
+    assert_eq!(
+        provider.dashboard_url_for_region("global").as_deref(),
+        Some("https://cloud.siliconflow.com")
+    );
+}
+
+#[test]
 fn invalid_env_origin_is_rejected_before_any_request() {
     match resolve_origin(Some("https://evil.example"), None) {
         Err(ProviderError::Other(message)) => assert_eq!(message, ORIGIN_INVALID),

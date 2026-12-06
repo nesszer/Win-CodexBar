@@ -151,12 +151,6 @@ fn provider_dashboard_url(
                 settings.api_region(id),
             )),
         ),
-        ProviderId::SiliconFlow => Some(
-            codexbar::providers::siliconflow::dashboard_url_for_region(Some(
-                settings.api_region(id),
-            ))
-            .to_string(),
-        ),
         ProviderId::Kimi => Some(
             codexbar::providers::KimiRegion::from_settings(Some(settings.api_region(id)))
                 .console_url()
@@ -166,9 +160,16 @@ fn provider_dashboard_url(
         ProviderId::LLMMan => Some(codexbar::providers::llmman::dashboard_url(Some(
             settings.workspace_id(id),
         ))),
-        _ => instantiate_provider(id)
-            .dashboard_url_for_login_method(login_method)
-            .map(str::to_string),
+        _ => {
+            let provider = instantiate_provider(id);
+            provider
+                .dashboard_url_for_region(settings.api_region(id))
+                .or_else(|| {
+                    provider
+                        .dashboard_url_for_login_method(login_method)
+                        .map(str::to_string)
+                })
+        }
     }
 }
 
