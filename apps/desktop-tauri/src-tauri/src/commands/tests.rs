@@ -295,6 +295,30 @@ fn provider_cookie_source_lookup_roundtrips_known_providers() {
 }
 
 #[test]
+fn opendesign_cookie_sources_come_from_its_spec() {
+    assert_eq!(
+        ProviderId::OpenDesign.cookie_source_values(),
+        ["auto", "manual", "off"]
+    );
+    let values: Vec<String> = super::cookie_source_options_for("opendesign", Language::English)
+        .into_iter()
+        .map(|option| option.value)
+        .collect();
+    assert_eq!(values, ["auto", "manual", "off"]);
+
+    let mut settings = Settings::default();
+    assert_eq!(
+        provider_cookie_source_lookup(&settings, "opendesign").as_deref(),
+        Some("auto")
+    );
+    super::provider_cookie_source_set(&mut settings, "opendesign", "manual".to_string()).unwrap();
+    assert_eq!(
+        provider_cookie_source_lookup(&settings, "opendesign").as_deref(),
+        Some("manual")
+    );
+}
+
+#[test]
 fn provider_region_lookup_roundtrips_known_providers() {
     let mut s = Settings::default();
     super::provider_region_set(&mut s, "alibaba", "china".to_string()).unwrap();

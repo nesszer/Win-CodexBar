@@ -72,7 +72,7 @@ fn alias_rows() -> Vec<(&'static str, &'static str)> {
 #[test]
 fn every_snapshot_alias_resolves_to_its_provider() {
     let rows = alias_rows();
-    assert_eq!(rows.len(), 241);
+    assert_eq!(rows.len(), 242);
     for (alias, id) in rows {
         let resolved = ProviderId::from_cli_name(alias).map(|id| format!("{id:?}"));
         assert_eq!(resolved.as_deref(), Some(id), "alias {alias:?}");

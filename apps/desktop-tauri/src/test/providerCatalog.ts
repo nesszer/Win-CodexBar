@@ -115,4 +115,5 @@ export const TEST_PROVIDER_CATALOG: Array<[string, string]> = [
   ["siliconflow", "SiliconFlow"],
   ["trustedrouter", "TrustedRouter"],
   ["tripo", "Tripo"],
+  ["opendesign", "OpenDesign"],
 ];

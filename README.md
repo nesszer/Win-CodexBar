@@ -158,6 +158,7 @@ For Claude, browser cookies (the `sessionKey`) are preferred, because they match
 | SiliconFlow | API Key | Prepaid balance in CNY (China) or USD (international) |
 | TrustedRouter | API Key | Key spending limit: remaining balance and daily, weekly, monthly and total spend |
 | Tripo | API Key | Available credit balance and reserved (frozen) credits |
+| OpenDesign | Browser cookies / manual Cookie header | Five-hour and weekly subscription allowance for the active workspace |
 
 </details>
 

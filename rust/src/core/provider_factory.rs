@@ -25,6 +25,7 @@ use crate::providers::LinkupProvider;
 use crate::providers::LithosAIProvider;
 use crate::providers::MunitoProvider;
 use crate::providers::MuseAIProvider;
+use crate::providers::OpenDesignProvider;
 use crate::providers::ParallelProvider;
 use crate::providers::SiliconFlowProvider;
 use crate::providers::SyntheticProvider;
@@ -178,6 +179,7 @@ pub fn instantiate(id: ProviderId) -> Box<dyn Provider> {
         ProviderId::SiliconFlow => Box::new(SiliconFlowProvider::new()),
         ProviderId::TrustedRouter => Box::new(TrustedRouterProvider::new()),
         ProviderId::Tripo => Box::new(TripoProvider::new()),
+        ProviderId::OpenDesign => Box::new(OpenDesignProvider::new()),
     }
 }
 
@@ -305,7 +307,8 @@ pub fn pace_capability(id: ProviderId) -> ProviderPaceCapability {
         | ProviderId::Abliteration
         | ProviderId::SiliconFlow
         | ProviderId::TrustedRouter
-        | ProviderId::Tripo => ProviderPaceCapability::UNSUPPORTED,
+        | ProviderId::Tripo
+        | ProviderId::OpenDesign => ProviderPaceCapability::UNSUPPORTED,
     }
 }
 
@@ -433,7 +436,8 @@ pub fn limit_reset_policy(id: ProviderId) -> ProviderLimitResetPolicy {
         | ProviderId::Abliteration
         | ProviderId::SiliconFlow
         | ProviderId::TrustedRouter
-        | ProviderId::Tripo => ProviderLimitResetPolicy::DEFAULT,
+        | ProviderId::Tripo
+        | ProviderId::OpenDesign => ProviderLimitResetPolicy::DEFAULT,
     }
 }
 
@@ -561,7 +565,8 @@ pub(crate) fn cost_cli_extension_for(id: ProviderId) -> Option<&'static dyn Cost
         | ProviderId::Abliteration
         | ProviderId::SiliconFlow
         | ProviderId::TrustedRouter
-        | ProviderId::Tripo => None,
+        | ProviderId::Tripo
+        | ProviderId::OpenDesign => None,
     }
 }
 

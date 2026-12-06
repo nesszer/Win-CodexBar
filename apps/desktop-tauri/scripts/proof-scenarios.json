@@ -754,6 +754,15 @@
       ]
     },
     {
+      "name": "flyout-opendesign-subscription",
+      "query": "window=flyout&fixture=opendesign-subscription&theme=dark",
+      "size": [310, 1032],
+      "steps": [
+        { "expectText": ["OpenDesign", "Session", "Weekly", "35% used", "58% used"] },
+        { "screenshot": "flyout-opendesign-subscription", "clip": "panel" }
+      ]
+    },
+    {
       "name": "flyout-workbuddy-reward-credits",
       "query": "window=flyout&fixture=workbuddy-reward-credits&theme=dark",
       "size": [310, 1032],

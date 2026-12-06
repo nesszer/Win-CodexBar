@@ -142,6 +142,7 @@ pub enum ProviderId {
     TrustedRouter,
     Tripo,
     SiliconFlow,
+    OpenDesign,
 }
 
 impl ProviderId {
@@ -158,6 +159,12 @@ impl ProviderId {
     /// Whether the status module polls this provider's status page.
     pub(crate) fn status_page_polled(self) -> bool {
         self.spec().status_page_polled
+    }
+
+    /// Cookie sources for this provider's Settings picker, in display order.
+    /// The first is the default. Empty when the provider declares no list here (its picker, if any, is still in the shell's per-id table).
+    pub fn cookie_source_values(self) -> &'static [&'static str] {
+        self.spec().cookie_source_values
     }
 
     /// Static metadata for this provider.
@@ -365,8 +372,9 @@ mod tests {
     #[test]
     fn test_provider_id_all() {
         let all = ProviderId::all();
-        assert_eq!(all.len(), 118);
+        assert_eq!(all.len(), 119);
         assert!(all.contains(&ProviderId::SiliconFlow));
+        assert!(all.contains(&ProviderId::OpenDesign));
         assert!(all.contains(&ProviderId::Claude));
         assert!(all.contains(&ProviderId::Codex));
         assert!(all.contains(&ProviderId::Pi));

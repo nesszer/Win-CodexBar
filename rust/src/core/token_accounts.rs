@@ -393,7 +393,8 @@ impl TokenAccountSupport {
             | ProviderId::Abliteration
             | ProviderId::SiliconFlow
             | ProviderId::TrustedRouter
-            | ProviderId::Tripo => None,
+            | ProviderId::Tripo
+            | ProviderId::OpenDesign => None,
         }
     }
 

@@ -78,6 +78,7 @@ import xkiro from "./icons/ProviderIcon-xkiro.svg?raw";
 import ollama from "./icons/ProviderIcon-ollama.svg?raw";
 import opencode from "./icons/ProviderIcon-opencode.svg?raw";
 import opencodego from "./icons/ProviderIcon-opencodego.svg?raw";
+import opendesign from "./icons/ProviderIcon-opendesign.svg?raw";
 import openrouter from "./icons/ProviderIcon-openrouter.svg?raw";
 import parallel from "./icons/ProviderIcon-parallel.svg?raw";
 import perplexity from "./icons/ProviderIcon-perplexity.svg?raw";
@@ -211,6 +212,7 @@ const RAW: Record<string, string> = {
   ollama: tint(ollama),
   opencode: tint(opencode),
   opencodego: tint(opencodego),
+  opendesign: tint(opendesign),
   openrouter: tint(openrouter),
   parallel: tint(parallel),
   perplexity: tint(perplexity),
@@ -257,6 +259,7 @@ export const PROVIDER_ICON_REGISTRY: Record<string, ProviderIcon> = {
   chatbox:     { id: "chatbox",     brandColor: "#228BE6", fallbackLetter: "C", svgPath: RAW.chatbox },
   abliteration: { id: "abliteration", brandColor: "#1B1B1B", fallbackLetter: "A", svgPath: RAW.abliteration, barColor: "label" },
   tripo:       { id: "tripo",       brandColor: "#F8CF00", fallbackLetter: "T", svgPath: RAW.tripo },
+  opendesign: { id: "opendesign", brandColor: "#202020", fallbackLetter: "O", svgPath: RAW.opendesign, barColor: "label" },
   pi:          { id: "pi",          brandColor: "#4d9abf", fallbackLetter: "P", svgPath: RAW.pi },
   codebuff:    { id: "codebuff",    brandColor: "#00ff95", fallbackLetter: "B", svgPath: RAW.codebuff },
   coderabbit:  { id: "coderabbit",  brandColor: "#ff5c35", fallbackLetter: "C", svgPath: RAW.coderabbit },
@@ -445,6 +448,7 @@ const ALIASES: Record<string, string> = {
   "chatbox-ai": "chatbox",
   "abliteration.ai": "abliteration",
   "abliteration ai": "abliteration",
+  "open-design": "opendesign",
   "chutes ai": "chutes",
   "chutes-ai": "chutes",
   "lite llm": "litellm",
