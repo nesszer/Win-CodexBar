@@ -157,9 +157,26 @@ fn period_dates_must_use_the_canonical_format() {
 
 static REGION_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+/// Restores `MIMO_TOKEN_PLAN_REGION` to its value from before the test, on
+/// success and on panic. Create it while `REGION_ENV_LOCK` is held.
+struct RegionEnvGuard(Option<std::ffi::OsString>);
+
+impl Drop for RegionEnvGuard {
+    fn drop(&mut self) {
+        // SAFETY: the caller holds REGION_ENV_LOCK for the guard's lifetime.
+        unsafe {
+            match self.0.take() {
+                Some(value) => std::env::set_var(REGION_ENV, value),
+                None => std::env::remove_var(REGION_ENV),
+            }
+        }
+    }
+}
+
 #[test]
 fn default_region_follows_the_env_or_cn() {
     let _guard = REGION_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _env = RegionEnvGuard(std::env::var_os(REGION_ENV));
     let cases = [
         (None, "cn"),
         (Some("sgp"), "sgp"),
@@ -183,8 +200,6 @@ fn default_region_follows_the_env_or_cn() {
             "env {env:?}"
         );
     }
-    // SAFETY: REGION_ENV_LOCK is still held.
-    unsafe { std::env::remove_var(REGION_ENV) };
 }
 
 #[test]
