@@ -96,12 +96,14 @@ function CopyCodeButton({
 }) {
   const [copied, setCopied] = useState(false);
   const timer = useRef<number | null>(null);
-  useEffect(
-    () => () => {
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
       if (timer.current != null) window.clearTimeout(timer.current);
-    },
-    [],
-  );
+    };
+  }, []);
   // "Copied" only after the clipboard took the code; a failure leaves the
   // button as it was so it can be tried again.
   const handleCopy = useCallback(async () => {
@@ -112,6 +114,9 @@ function CopyCodeButton({
     } catch {
       return;
     }
+    // The clipboard write can finish after the button unmounted (the login
+    // ended); a timer started then would outlive the unmount cleanup.
+    if (!mounted.current) return;
     setCopied(true);
     onCopied?.(code);
     if (timer.current != null) window.clearTimeout(timer.current);
