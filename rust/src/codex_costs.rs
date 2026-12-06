@@ -211,17 +211,7 @@ pub(crate) fn unmerge_codex_records_from_days(
     }
 }
 
-/// Apply one packed `[input, cached, output]` triple to a summary.
-pub(crate) fn add_codex_packed_tokens_to_summary(
-    summary: &mut CostSummary,
-    model: &str,
-    packed: &[i64],
-    pricing_day: Option<NaiveDate>,
-) -> Option<f64> {
-    add_codex_packed_tokens_split(summary, model, packed, pricing_day, None)
-}
-
-/// [`add_codex_packed_tokens_to_summary`] with an optional request-level split.
+/// Apply one packed `[input, cached, output]` triple with an optional request-level split.
 /// A split that does not reproduce `packed` exactly is ignored.
 pub(crate) fn add_codex_packed_tokens_split(
     summary: &mut CostSummary,

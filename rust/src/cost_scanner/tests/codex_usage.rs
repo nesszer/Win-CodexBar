@@ -456,3 +456,23 @@ fn cached_report_and_summary_agree_on_a_split_day() {
         "summary {summary_cost} and cached report {report_cost} disagree"
     );
 }
+
+#[test]
+fn codex_day_summary_prices_split_requests_per_request_with_same_tokens() {
+    let models =
+        std::collections::HashMap::from([("gpt-6-astra".to_string(), vec![400_000, 0, 0])]);
+    let splits = std::collections::HashMap::from([(
+        SPLIT_DAY.to_string(),
+        std::collections::HashMap::from([(
+            "gpt-6-astra".to_string(),
+            crate::core::CodexRequestSplit {
+                short: [400_000, 0, 0],
+                long: [0, 0, 0],
+            },
+        )]),
+    )]);
+    let (summary, cost) =
+        daily_history::codex_day_summary(SPLIT_DAY, &models, &splits).expect("valid day key");
+    assert!((cost - 4.0).abs() < 1e-9, "expected 4.00, got {cost}");
+    assert_eq!(summary.total_tokens_for_provider("codex"), 400_000);
+}
