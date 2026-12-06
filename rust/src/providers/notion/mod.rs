@@ -50,9 +50,11 @@ const COOKIE_DOMAINS: &[&str] = &[
 const MONTHLY_WINDOW_SENTINEL_MINUTES: u32 = 30 * 24 * 60;
 
 /// Reset-window pace (upstream `NotionProviderDescriptor.pace`, v0.70.0):
-/// `.calendarMonthResetWindow`.
+/// `.calendarMonthResetWindow`. The legacy window already carries the real
+/// calendar-month length in `window_minutes`, and measured personal periods
+/// keep theirs, so the duration is not inferred again here.
 pub(crate) const PACE_CAPABILITY: crate::core::ProviderPaceCapability =
-    crate::core::ProviderPaceCapability::CALENDAR_MONTH_RESET_WINDOW;
+    crate::core::ProviderPaceCapability::reset_window(crate::core::PaceWindowRule::CalendarMonth);
 
 #[derive(Default)]
 pub struct NotionProvider;
@@ -383,10 +385,12 @@ fn build_usage_snapshot(
         .and_then(|billing| {
             let limit = billing.limit?;
             percent(billing.used, billing.limit).map(|used_percent| {
+                let resets_at = date_from_milliseconds(billing.period_end_ms);
                 RateWindow::with_details(
                     used_percent,
-                    Some(MONTHLY_WINDOW_SENTINEL_MINUTES),
-                    date_from_milliseconds(billing.period_end_ms),
+                    RateWindow::monthly_window_minutes(resets_at)
+                        .or(Some(MONTHLY_WINDOW_SENTINEL_MINUTES)),
+                    resets_at,
                     None,
                 )
                 .with_quota(limit, "credits")
@@ -833,10 +837,7 @@ mod tests {
 
         let secondary = snap.secondary.expect("billing secondary");
         assert!((secondary.used_percent - 25.0).abs() < f64::EPSILON);
-        assert_eq!(
-            secondary.window_minutes,
-            Some(MONTHLY_WINDOW_SENTINEL_MINUTES)
-        );
+        assert_eq!(secondary.window_minutes, Some(44_640));
         assert_eq!(
             secondary.resets_at,
             date_from_milliseconds(Some(1_735_689_600_000.0))
@@ -972,10 +973,7 @@ mod tests {
         let now = Utc::now();
         let snap = build_usage_snapshot(&status, None, None, now).unwrap();
         assert!((snap.primary.used_percent - 25.0).abs() < f64::EPSILON);
-        assert_eq!(
-            snap.primary.window_minutes,
-            Some(MONTHLY_WINDOW_SENTINEL_MINUTES)
-        );
+        assert_eq!(snap.primary.window_minutes, Some(44_640));
         assert!(snap.secondary.is_none());
         assert_eq!(snap.secondary_label_key, None);
     }

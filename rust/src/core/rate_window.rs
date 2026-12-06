@@ -134,12 +134,6 @@ pub struct RateWindow {
     /// code. Upstream `RateWindow.quotaUnit`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quota_unit: Option<String>,
-
-    /// `window_minutes` is the provider's own billing period, not the 30-day
-    /// monthly sentinel, so calendar-month pace must keep that length.
-    /// Provider-owned; not serialized.
-    #[serde(default, skip_serializing)]
-    pub(crate) duration_measured: bool,
 }
 
 fn rate_window_usage_known_default() -> bool {
@@ -162,7 +156,6 @@ impl RateWindow {
             usage_known: true,
             quota_limit: None,
             quota_unit: None,
-            duration_measured: false,
         }
     }
 
@@ -215,19 +208,12 @@ impl RateWindow {
             usage_known: true,
             quota_limit: None,
             quota_unit: None,
-            duration_measured: false,
         }
     }
 
     /// Mark `reset_description` as a detail line instead of reset wording.
     pub fn with_description_as_detail(mut self) -> Self {
         self.description_is_detail = true;
-        self
-    }
-
-    /// Mark `window_minutes` as measured from the provider's billing period.
-    pub fn with_measured_duration(mut self) -> Self {
-        self.duration_measured = true;
         self
     }
 

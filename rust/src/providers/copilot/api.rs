@@ -513,7 +513,6 @@ impl UsableQuota {
             usage_known: true,
             quota_limit: None,
             quota_unit: None,
-            duration_measured: false,
         }
     }
 }

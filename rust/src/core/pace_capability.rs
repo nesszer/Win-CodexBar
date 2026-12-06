@@ -92,9 +92,7 @@ impl PaceDurationRule {
             Self::Unsupported => false,
             Self::WindowDurationMissing => window.window_minutes.is_none(),
             Self::WindowDuration(minutes) => window.window_minutes == Some(*minutes),
-            // A measured period keeps its own length; only sentinel or
-            // unmeasured legacy windows take the calendar month.
-            Self::CalendarMonth => !window.duration_measured && is_calendar_month_window(window),
+            Self::CalendarMonth => is_calendar_month_window(window),
             Self::Custom(predicate) => predicate(window),
         }
     }

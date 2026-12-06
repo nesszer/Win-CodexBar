@@ -111,47 +111,113 @@ fn credits_format_groups_and_keeps_three_decimals() {
     assert_eq!(format_credits(1_234_567.5), "1,234,567.5");
 }
 
-#[test]
-fn measured_month_end_period_keeps_its_thirty_days() {
-    use chrono::TimeZone;
-    // 2027-03-31T00:00Z to 2027-04-30T00:00Z is a measured 30-day period,
-    // not a calendar month: it must not resolve to the 31-day March 30 span.
+/// A measured personal period (`billing_period` with its own start and end)
+/// stays at its own length and still gets reset-window pace.
+fn measured_personal_standard(start_ms: i64, end_ms: i64) -> RateWindow {
     let allowances = PersonalAllowances::parse(Some(&json!([{
         "bucketId": "auto",
         "cadence": "billing_period",
         "state": "resolved",
         "used": 10,
         "limit": 100,
-        "periodStartMs": 1806451200000_i64,
-        "periodEndMs": 1809043200000_i64,
+        "periodStartMs": start_ms,
+        "periodEndMs": end_ms,
     }])));
-    let standard = allowances.standard.as_ref().expect("Standard");
+    allowances.standard.expect("Standard").window
+}
+
+#[test]
+fn measured_month_end_period_keeps_its_thirty_days() {
+    use chrono::TimeZone;
+    // 2027-03-31T00:00Z to 2027-04-30T00:00Z is a measured 30-day period,
+    // not a calendar month: it must not resolve to the 31-day March 30 span.
+    let window = measured_personal_standard(1806451200000, 1809043200000);
     let now = Utc.with_ymd_and_hms(2027, 4, 10, 0, 0, 0).unwrap();
     let pace = crate::providers::notion::PACE_CAPABILITY;
 
-    assert_eq!(standard.window.window_minutes, Some(43_200));
-    assert!(pace.supports_reset_window_pace(&standard.window, now));
+    assert_eq!(window.window_minutes, Some(43_200));
+    assert!(pace.supports_reset_window_pace(&window, now));
     assert_eq!(
-        pace.resolved_reset_window_for_pace(&standard.window)
-            .window_minutes,
+        pace.resolved_reset_window_for_pace(&window).window_minutes,
         Some(43_200)
     );
 }
 
 #[test]
+fn measured_periods_of_28_30_and_31_days_keep_their_own_length() {
+    use chrono::TimeZone;
+    let pace = crate::providers::notion::PACE_CAPABILITY;
+    // (start_ms, end_ms, expected minutes): 2027-02-01..03-01, 2027-03-31..04-30,
+    // 2027-01-01..02-01.
+    let cases = [
+        (1801440000000_i64, 1803859200000_i64, 40_320_u32),
+        (1806451200000_i64, 1809043200000_i64, 43_200_u32),
+        (1798761600000_i64, 1801440000000_i64, 44_640_u32),
+    ];
+    for (start_ms, end_ms, minutes) in cases {
+        let window = measured_personal_standard(start_ms, end_ms);
+        let now = Utc.with_ymd_and_hms(2027, 4, 10, 0, 0, 0).unwrap();
+        assert_eq!(window.window_minutes, Some(minutes));
+        assert!(
+            pace.supports_reset_window_pace(&window, now),
+            "{minutes} min"
+        );
+        assert_eq!(
+            pace.resolved_reset_window_for_pace(&window).window_minutes,
+            Some(minutes),
+            "{minutes} min"
+        );
+    }
+}
+
+#[test]
 fn legacy_sentinel_window_still_infers_the_calendar_month() {
     use chrono::TimeZone;
-    let resets = Utc.with_ymd_and_hms(2027, 4, 30, 0, 0, 0).unwrap();
-    let legacy = RateWindow::with_details(
-        10.0,
-        Some(crate::core::MONTHLY_WINDOW_SENTINEL_MINUTES),
-        Some(resets),
-        None,
-    );
+    // The legacy billing window now carries the real month ending at its reset:
+    // 2027-03-31..2027-04-30 is 30 days by the sentinel, but the calendar month
+    // ending 2027-04-30 is 31 days, so the legacy window reports 44_640.
+    let status = crate::providers::notion::parse_rate_limit_status(&json!({
+        "status": "ok",
+        "billingPeriodWindow": {
+            "used": 10.0,
+            "limit": 40.0,
+            "periodEndMs": 1809043200000_i64
+        }
+    }))
+    .unwrap();
+    let now = Utc.with_ymd_and_hms(2027, 4, 10, 0, 0, 0).unwrap();
+    let snap = crate::providers::notion::build_usage_snapshot(&status, None, None, now).unwrap();
+    let pace = crate::providers::notion::PACE_CAPABILITY;
+
+    assert_eq!(snap.primary.window_minutes, Some(44_640));
+    assert!(pace.supports_reset_window_pace(&snap.primary, now));
     assert_eq!(
-        crate::providers::notion::PACE_CAPABILITY
-            .resolved_reset_window_for_pace(&legacy)
+        pace.resolved_reset_window_for_pace(&snap.primary)
             .window_minutes,
         Some(44_640)
+    );
+}
+
+#[test]
+fn legacy_window_without_reset_date_keeps_the_sentinel() {
+    use chrono::TimeZone;
+    // No reset date: the sentinel stays, pace is still supported (sentinel rule),
+    // and nothing can be inferred, so the resolved window is unchanged.
+    let status = crate::providers::notion::parse_rate_limit_status(&json!({
+        "status": "ok",
+        "billingPeriodWindow": { "used": 10.0, "limit": 40.0 }
+    }))
+    .unwrap();
+    let now = Utc.with_ymd_and_hms(2027, 4, 10, 0, 0, 0).unwrap();
+    let snap = crate::providers::notion::build_usage_snapshot(&status, None, None, now).unwrap();
+    let pace = crate::providers::notion::PACE_CAPABILITY;
+
+    assert_eq!(snap.primary.window_minutes, Some(43_200));
+    assert!(snap.primary.resets_at.is_none());
+    assert!(pace.supports_reset_window_pace(&snap.primary, now));
+    assert_eq!(
+        pace.resolved_reset_window_for_pace(&snap.primary)
+            .window_minutes,
+        Some(43_200)
     );
 }
