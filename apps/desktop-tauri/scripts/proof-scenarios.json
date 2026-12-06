@@ -1014,7 +1014,7 @@
       "query": "window=settings&tab=providers:siliconflow&fixture=siliconflow-balance&theme=dark",
       "size": [880, 620],
       "steps": [
-        { "expectText": ["SiliconFlow", "API Key", "Not set"] },
+        { "expectText": ["SiliconFlow", "API Key", "Not set", "China (siliconflow.cn, CNY)", "International (siliconflow.com, USD)"] },
         { "screenshot": "settings-siliconflow-api-key" }
       ]
     }

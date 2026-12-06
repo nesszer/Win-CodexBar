@@ -121,6 +121,7 @@ export interface ProofScenario {
   agentSessions?: AgentSessionDiscoveryResult;
   /** API-key provider rows served by `get_api_key_providers`; absent means none. */
   apiKeyProviders?: ApiKeyProviderInfoBridge[];
+  regionOptions?: { value: string; label: string }[];
 }
 
 export interface LocalSpendFixture {
@@ -1507,6 +1508,10 @@ function siliconflowBalanceScenario(now: Date): ProofScenario {
         help: "API key from your SiliconFlow account. Or set SILICONFLOW_API_KEY. Refresh only reads the balance.",
         dashboardUrl: "https://cloud.siliconflow.cn/account/ak",
       },
+    ],
+    regionOptions: [
+      { value: "cn", label: "China (siliconflow.cn, CNY)" },
+      { value: "global", label: "International (siliconflow.com, USD)" },
     ],
   };
 }

@@ -320,7 +320,7 @@ export function createProofRouter(
           ]
         : [];
     },
-    get_provider_region_options: () => [],
+    get_provider_region_options: () => scenario.regionOptions ?? [],
     get_provider_workspace_id: (args) => workspaceIds.get(stringArg(args, "providerId")) ?? null,
     // The shell rejects with a plain string, which the UI shows as-is.
     set_provider_workspace_id: (args) => {
