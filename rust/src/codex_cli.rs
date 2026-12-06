@@ -79,22 +79,23 @@ fn is_broken_npm_shim(path: &Path) -> bool {
     let Ok(launcher_text) = std::fs::read_to_string(&launcher) else {
         return false;
     };
-    !npm_native_payload_present(
-        shim_dir,
-        &package,
-        &NPM_CODEX_TARGETS,
-        npm_layout(&launcher_text),
-    )
+    let layout = npm_layout(&launcher_text);
+    if layout == NpmLayout::Unknown {
+        return false;
+    }
+    !npm_native_payload_present(shim_dir, &package, &NPM_CODEX_TARGETS, layout)
 }
 
-/// How npm's `codex.js` lays out the payload, read from the launcher with whitespace removed.
+/// How npm's codex.js lays out the payload, read from the launcher with whitespace removed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum NpmLayout {
-    /// `<triple>/bin/codex.exe`, found through the platform package. `legacy_fallback` also
-    /// accepts `<triple>/codex/codex.exe` when the launcher keeps a legacy path.
+    /// <triple>/bin/codex.exe, found through the platform package. legacy_fallback also accepts
+    /// <triple>/codex/codex.exe when the launcher keeps a legacy path.
     Current { legacy_fallback: bool },
-    /// The monolithic launcher: `<package>/vendor/<triple>/codex/codex.exe` only.
+    /// The monolithic launcher: <package>/vendor/<triple>/codex/codex.exe only.
     Legacy,
+    /// A launcher text this code does not recognise. The shim is not judged broken.
+    Unknown,
 }
 
 fn npm_layout(launcher_text: &str) -> NpmLayout {
@@ -103,14 +104,14 @@ fn npm_layout(launcher_text: &str) -> NpmLayout {
         .chars()
         .filter(|c| !c.is_whitespace())
         .collect();
-    let current =
-        compact.contains("targetTriple,\"bin\"") || compact.contains("targetTriple,'bin'");
-    if current {
+    if compact.contains("targetTriple,\"bin\"") || compact.contains("targetTriple,'bin'") {
         NpmLayout::Current {
             legacy_fallback: compact.contains("constlegacyPath=legacyBinaryPath(vendorRoot);"),
         }
-    } else {
+    } else if compact.contains("archRoot,\"codex\"") || compact.contains("archRoot,'codex'") {
         NpmLayout::Legacy
+    } else {
+        NpmLayout::Unknown
     }
 }
 
@@ -128,6 +129,7 @@ fn npm_native_payload_present(
     targets
         .iter()
         .any(|&(platform_package, triple)| match layout {
+            NpmLayout::Unknown => false,
             NpmLayout::Legacy => package
                 .join("vendor")
                 .join(triple)
@@ -469,10 +471,9 @@ mod npm_shim_tests {
     codexBinaryName,
 );
 "#;
-    /// The legacy launcher, which builds vendor/<triple>/codex/codex.exe.
+    /// The legacy launcher, shaped like npm 0.80.0: it builds vendor/<triple>/codex/codex.exe.
     const LEGACY_JS: &str = r#"const codexExecutable = path.join(
-    vendorRoot,
-    targetTriple,
+    archRoot,
     "codex",
     codexBinaryName,
 );
@@ -672,6 +673,19 @@ mod npm_shim_tests {
         let dir = root.path().join("npm");
         let shim = write_npm_shim(&dir);
         std::fs::create_dir_all(dir.join("node_modules/@openai/codex/bin/codex.js")).unwrap();
+        assert!(!is_broken_npm_shim(&shim));
+    }
+
+    /// A launcher this code does not recognise is not judged broken, even with no payload.
+    #[test]
+    fn unrecognised_launcher_is_healthy_without_a_payload() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("npm");
+        let shim = write_npm_shim(&dir);
+        write_launcher_text(
+            &dir,
+            "const binaryPath = path.join(root, \"bin\", \"codex.exe\");\n",
+        );
         assert!(!is_broken_npm_shim(&shim));
     }
 
