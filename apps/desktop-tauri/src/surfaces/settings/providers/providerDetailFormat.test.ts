@@ -146,7 +146,6 @@ describe("providerSourceHintShort", () => {
     ["langdock", "ProviderSourceWebShort"],
     ["lithosai", "ProviderSourceWebShort"],
     ["museai", "ProviderSourceWebShort"],
-    ["opendesign", "ProviderSourceWebShort"],
     ["workbuddy", "ProviderSourceWebShort"],
   ])("labels %s by the source its fetcher reports", (id, key) => {
     expect(providerSourceHintShort(id, t)).toBe(key);
@@ -158,5 +157,6 @@ describe("providerSourceHintShort", () => {
     expect(providerSourceHintShort("copilot", t)).toBe("ProviderSourceOauthShort");
     expect(providerSourceHintShort("kiro", t)).toBe("ProviderSourceKiroEnvShort");
     expect(providerSourceHintShort("codex", t)).toBe("ProviderSourceAutoShort");
+    expect(providerSourceHintShort("opendesign", t)).toBe("ProviderSourceAutoShort");
   });
 });

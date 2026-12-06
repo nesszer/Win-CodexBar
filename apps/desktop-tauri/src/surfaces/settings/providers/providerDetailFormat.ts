@@ -43,7 +43,6 @@ export function providerSourceHintShort(
     case "langdock":
     case "lithosai":
     case "museai":
-    case "opendesign":
     case "workbuddy":
       return t("ProviderSourceWebShort");
     case "gemini":
