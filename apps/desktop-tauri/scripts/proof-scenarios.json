@@ -1012,7 +1012,7 @@
     {
       "name": "settings-siliconflow-api-key",
       "query": "window=settings&tab=providers:siliconflow&fixture=siliconflow-balance&theme=dark",
-      "size": [880, 620],
+      "size": [880, 1040],
       "steps": [
         { "expectText": ["SiliconFlow", "API Key", "Not set", "China (siliconflow.cn, CNY)", "International (siliconflow.com, USD)"] },
         { "screenshot": "settings-siliconflow-api-key" }
