@@ -813,18 +813,20 @@ mod gh_lookup_tests {
 
     const MODE_ENV: &str = "CODEXBAR_COPILOT_GH_PROBE_MODE";
     const DONE: &str = "CODEXBAR_COPILOT_GH_PROBE_DONE";
+    const HOST: &str = "ghe.example.test";
 
-    /// A fake gh that prints `token` for any arguments.
-    fn plant_fake_gh(dir: &Path, token: &str) {
+    /// A fake gh that prints token-for-<hostname>, taken from the fourth argument of
+    /// "auth token --hostname <host>".
+    fn plant_fake_gh(dir: &Path) {
         #[cfg(windows)]
         {
-            std::fs::write(dir.join("gh.cmd"), format!("@echo off\r\necho {token}\r\n")).unwrap();
+            std::fs::write(dir.join("gh.cmd"), "@echo off\r\necho token-for-%4\r\n").unwrap();
         }
         #[cfg(not(windows))]
         {
             use std::os::unix::fs::PermissionsExt;
             let file = dir.join("gh");
-            std::fs::write(&file, format!("#!/bin/sh\necho {token}\n")).unwrap();
+            std::fs::write(&file, "#!/bin/sh\necho \"token-for-$4\"\n").unwrap();
             std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
     }
@@ -852,15 +854,23 @@ mod gh_lookup_tests {
     }
 
     #[test]
-    fn gh_token_comes_from_an_absolute_path_dir_and_a_relative_gh_is_ignored() {
+    fn gh_token_comes_from_an_absolute_path_dir_with_the_hostname_and_a_relative_gh_is_ignored() {
         match std::env::var(MODE_ENV).as_deref() {
             Ok("absolute") => {
-                assert_eq!(load_gh_cli_token(None).as_deref(), Some("absolute-token"));
+                assert_eq!(
+                    load_gh_cli_token(Some(HOST)).as_deref(),
+                    Some("token-for-ghe.example.test"),
+                    "the hostname was not forwarded to gh"
+                );
                 println!("{DONE}");
                 return;
             }
             Ok("relative") => {
-                assert_eq!(load_gh_cli_token(None), None, "a relative PATH gh was run");
+                assert_eq!(
+                    load_gh_cli_token(Some(HOST)),
+                    None,
+                    "a relative PATH gh was run"
+                );
                 println!("{DONE}");
                 return;
             }
@@ -868,12 +878,12 @@ mod gh_lookup_tests {
         }
         // The fake gh sits in an absolute PATH directory; the working directory is empty.
         let gh_dir = tempfile::tempdir().unwrap();
-        plant_fake_gh(gh_dir.path(), "absolute-token");
+        plant_fake_gh(gh_dir.path());
         let empty_cwd = tempfile::tempdir().unwrap();
         run_probe_child("absolute", empty_cwd.path(), gh_dir.path().as_os_str());
         // A relative PATH entry (".") with a fake gh in the working directory must not run it.
         let relative_cwd = tempfile::tempdir().unwrap();
-        plant_fake_gh(relative_cwd.path(), "relative-token");
+        plant_fake_gh(relative_cwd.path());
         run_probe_child("relative", relative_cwd.path(), OsStr::new("."));
     }
 }
