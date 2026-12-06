@@ -231,7 +231,9 @@ fn build_result(key: KeyUsage) -> ProviderFetchResult {
         // No limit: the card hides this row, but the CLI and tray print it, so
         // it states spend rather than a limit.
         _ => (
-            RateWindow::informational(format!("{} spent", format::usd(total))).hidden_on_card(),
+            RateWindow::informational(format!("{} spent", format::usd(total)))
+                .hidden_on_card()
+                .with_description_as_detail(),
             Vec::new(),
             Some("Spend"),
         ),

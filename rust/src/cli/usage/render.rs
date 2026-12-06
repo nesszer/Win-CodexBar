@@ -487,7 +487,16 @@ pub fn render_brief_text(provider: ProviderId, result: &ProviderFetchResult) -> 
         .unwrap_or(metadata.session_label);
     let mut parts = Vec::new();
     let reset = if usage.primary.is_informational {
-        parts.push(format!("{primary_label} unavailable"));
+        // A detail line (for example a spend amount) is a value; any other
+        // informational text is a status, so it keeps the unavailable fallback.
+        let value = usage
+            .primary
+            .reset_description
+            .as_deref()
+            .filter(|_| usage.primary.description_is_detail)
+            .filter(|text| !text.trim().is_empty())
+            .unwrap_or("unavailable");
+        parts.push(format!("{primary_label} {value}"));
         usage.secondary.as_ref().unwrap_or(&usage.primary)
     } else {
         parts.push(format!(
@@ -664,5 +673,29 @@ mod tests {
         let joined = lines.join("\n");
         assert!(joined.contains("$3.40 / $10.00"), "{joined}");
         assert!(!joined.to_lowercase().contains("reset"), "{joined}");
+    }
+
+    #[test]
+    fn trustedrouter_unlimited_key_brief_prints_spend() {
+        let usage = UsageSnapshot::new(
+            RateWindow::informational("$3.25 spent".to_string())
+                .hidden_on_card()
+                .with_description_as_detail(),
+        )
+        .with_primary_label("Spend");
+        let result = ProviderFetchResult::new(usage, "api");
+        let line = render_brief_text(ProviderId::TrustedRouter, &result);
+        assert!(line.contains("Spend $3.25 spent"), "{line}");
+        assert!(!line.contains("unavailable"), "{line}");
+    }
+
+    #[test]
+    fn informational_status_text_keeps_unavailable_in_brief() {
+        let usage = UsageSnapshot::new(RateWindow::informational("No quota reported".to_string()))
+            .with_primary_label("Session");
+        let result = ProviderFetchResult::new(usage, "api");
+        let line = render_brief_text(ProviderId::TrustedRouter, &result);
+        assert!(line.contains("Session unavailable"), "{line}");
+        assert!(!line.contains("No quota reported"), "{line}");
     }
 }
