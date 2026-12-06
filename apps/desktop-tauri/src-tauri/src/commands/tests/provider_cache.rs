@@ -599,7 +599,9 @@ fn replace_policy_failure_with_cached_snapshot_surfaces_error_without_quota_fail
     let mut state = crate::state::AppState::new();
     state.provider_cache.push(good);
 
-    // Codex AuthRequired is a Replace failure (codex/mod.rs last_good_failure_policy_for_error),
+    // Codex AuthRequired is a Replace failure via the trait default
+    // Provider::last_good_failure_policy_for_error (rust/src/core/provider/traits.rs); Codex
+    // does not override it (see codex/mod.rs transport_failures_retain_but_authentication_failures_replace),
     // so the cached snapshot is not retained and the error is surfaced.
     let surfaced = crate::commands::providers::preserve_last_good_transient_failure(
         &mut state,
