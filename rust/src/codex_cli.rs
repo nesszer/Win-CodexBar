@@ -41,67 +41,19 @@ fn first_usable_candidate(candidates: impl IntoIterator<Item = PathBuf>) -> Opti
 /// `is_broken_npm_shim` compares it.
 const NPM_SHIM_LAUNCHER_LINE: &str = r#""%dp0%\node_modules\@openai\codex\bin\codex.js""#;
 
-/// The architecture of the operating system, not of this app build. On ARM64 Windows an x64 app
-/// can run beside a native ARM64 Node, so the app's own target is not enough to judge a shim.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum HostArch {
-    X64,
-    Arm64,
-    Unknown,
-}
-
-/// Reads the OS architecture from the environment. PROCESSOR_ARCHITEW6432 holds the native
-/// architecture of a WOW64 process; otherwise PROCESSOR_ARCHITECTURE is read.
-fn host_os_arch() -> HostArch {
-    host_arch_from_env(|key| std::env::var(key).ok())
-}
-
-fn host_arch_from_env(var: impl Fn(&str) -> Option<String>) -> HostArch {
-    let value = var("PROCESSOR_ARCHITEW6432").or_else(|| var("PROCESSOR_ARCHITECTURE"));
-    match value.map(|value| value.to_ascii_uppercase()).as_deref() {
-        Some("AMD64") => HostArch::X64,
-        Some("ARM64") => HostArch::Arm64,
-        _ => HostArch::Unknown,
-    }
-}
-
 /// The platform package and native payload triple for each Windows architecture npm ships.
-const NPM_CODEX_TARGETS: [(&str, &str, HostArch); 2] = [
-    (
-        "@openai/codex-win32-x64",
-        "x86_64-pc-windows-msvc",
-        HostArch::X64,
-    ),
-    (
-        "@openai/codex-win32-arm64",
-        "aarch64-pc-windows-msvc",
-        HostArch::Arm64,
-    ),
+/// The app cannot know Node's process.arch without running Node, so a shim is judged against
+/// either triple: it fails open across architectures and is broken only when no payload exists.
+const NPM_CODEX_TARGETS: [(&str, &str); 2] = [
+    ("@openai/codex-win32-x64", "x86_64-pc-windows-msvc"),
+    ("@openai/codex-win32-arm64", "aarch64-pc-windows-msvc"),
 ];
-
-/// The targets whose payload can satisfy a shim on an OS of this architecture. Node follows
-/// `process.arch`, and an ARM64 OS also runs x64 Node; an x64 OS runs only x64 Node. An unknown
-/// OS architecture accepts every known target.
-fn npm_targets_for(os: HostArch) -> Vec<(&'static str, &'static str)> {
-    NPM_CODEX_TARGETS
-        .iter()
-        .filter(|(_, _, arch)| match os {
-            HostArch::X64 => *arch == HostArch::X64,
-            HostArch::Arm64 | HostArch::Unknown => true,
-        })
-        .map(|(package, triple, _)| (*package, *triple))
-        .collect()
-}
 
 /// True when `path` is npm's own `codex.cmd` shim and its `codex.js` launcher or native payload
 /// is missing. Only npm's exact launcher line is judged. pnpm, Yarn, Volta and custom shims are
 /// never reported as broken, whatever they point at. Only the filesystem is read; no process is
 /// started.
 fn is_broken_npm_shim(path: &Path) -> bool {
-    is_broken_npm_shim_on(path, host_os_arch())
-}
-
-fn is_broken_npm_shim_on(path: &Path, os: HostArch) -> bool {
     let is_cmd = path
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("cmd"));
@@ -130,7 +82,7 @@ fn is_broken_npm_shim_on(path: &Path, os: HostArch) -> bool {
     !npm_native_payload_present(
         shim_dir,
         &package,
-        &npm_targets_for(os),
+        &NPM_CODEX_TARGETS,
         npm_layout(&launcher_text),
     )
 }
@@ -573,7 +525,7 @@ mod npm_shim_tests {
     fn npm_shim_without_any_package_is_broken() {
         let root = tempfile::tempdir().unwrap();
         let shim = write_npm_shim(&root.path().join("npm"));
-        assert!(is_broken_npm_shim_on(&shim, HostArch::X64));
+        assert!(is_broken_npm_shim(&shim));
     }
 
     #[test]
@@ -582,17 +534,17 @@ mod npm_shim_tests {
         let dir = root.path().join("npm");
         let shim = write_npm_shim(&dir);
         write_launcher(&dir);
-        assert!(is_broken_npm_shim_on(&shim, HostArch::X64));
+        assert!(is_broken_npm_shim(&shim));
     }
 
     #[test]
-    fn complete_hoisted_npm_shim_for_x64_is_accepted() {
+    fn x64_only_payload_is_healthy() {
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().join("npm");
         let shim = write_npm_shim(&dir);
         write_launcher(&dir);
         write_platform_package(&dir.join("node_modules").join(X64_PACKAGE), X64_TRIPLE);
-        assert!(!is_broken_npm_shim_on(&shim, HostArch::X64));
+        assert!(!is_broken_npm_shim(&shim));
     }
 
     #[test]
@@ -605,71 +557,17 @@ mod npm_shim_tests {
             &package_dir(&dir).join("node_modules").join(X64_PACKAGE),
             X64_TRIPLE,
         );
-        assert!(!is_broken_npm_shim_on(&shim, HostArch::X64));
+        assert!(!is_broken_npm_shim(&shim));
     }
 
     #[test]
-    fn arm64_only_payload_is_healthy_on_an_arm64_os() {
+    fn arm64_only_payload_is_healthy() {
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().join("npm");
         let shim = write_npm_shim(&dir);
         write_launcher(&dir);
         write_platform_package(&dir.join("node_modules").join(ARM64_PACKAGE), ARM64_TRIPLE);
-        assert!(!is_broken_npm_shim_on(&shim, HostArch::Arm64));
-    }
-
-    #[test]
-    fn arm64_only_payload_is_broken_on_an_x64_os() {
-        let root = tempfile::tempdir().unwrap();
-        let dir = root.path().join("npm");
-        let shim = write_npm_shim(&dir);
-        write_launcher(&dir);
-        write_platform_package(&dir.join("node_modules").join(ARM64_PACKAGE), ARM64_TRIPLE);
-        assert!(is_broken_npm_shim_on(&shim, HostArch::X64));
-    }
-
-    #[test]
-    fn x64_node_payload_is_healthy_on_an_arm64_os() {
-        let root = tempfile::tempdir().unwrap();
-        let dir = root.path().join("npm");
-        let shim = write_npm_shim(&dir);
-        write_launcher(&dir);
-        write_platform_package(&dir.join("node_modules").join(X64_PACKAGE), X64_TRIPLE);
-        assert!(!is_broken_npm_shim_on(&shim, HostArch::Arm64));
-    }
-
-    #[test]
-    fn unknown_os_architecture_accepts_any_known_payload() {
-        let root = tempfile::tempdir().unwrap();
-        let dir = root.path().join("npm");
-        let shim = write_npm_shim(&dir);
-        write_launcher(&dir);
-        write_platform_package(&dir.join("node_modules").join(ARM64_PACKAGE), ARM64_TRIPLE);
-        assert!(!is_broken_npm_shim_on(&shim, HostArch::Unknown));
-    }
-
-    #[test]
-    fn os_architecture_is_read_from_the_environment() {
-        let env = |pairs: &'static [(&'static str, &'static str)]| {
-            move |key: &str| {
-                pairs
-                    .iter()
-                    .find(|(name, _)| *name == key)
-                    .map(|(_, value)| value.to_string())
-            }
-        };
-        assert_eq!(
-            host_arch_from_env(env(&[("PROCESSOR_ARCHITECTURE", "ARM64")])),
-            HostArch::Arm64
-        );
-        assert_eq!(
-            host_arch_from_env(env(&[
-                ("PROCESSOR_ARCHITECTURE", "x86"),
-                ("PROCESSOR_ARCHITEW6432", "AMD64")
-            ])),
-            HostArch::X64
-        );
-        assert_eq!(host_arch_from_env(env(&[])), HostArch::Unknown);
+        assert!(!is_broken_npm_shim(&shim));
     }
 
     /// The legacy layout, with the platform package present next to the shim, does not count
@@ -688,7 +586,7 @@ mod npm_shim_tests {
                 .join("codex")
                 .join("codex.exe"),
         );
-        assert!(!is_broken_npm_shim_on(&shim, HostArch::X64));
+        assert!(!is_broken_npm_shim(&shim));
     }
 
     #[test]
@@ -698,7 +596,7 @@ mod npm_shim_tests {
         let shim = write_npm_shim(&dir);
         write_launcher_text(&dir, LEGACY_JS);
         write_platform_package(&dir.join("node_modules").join(X64_PACKAGE), X64_TRIPLE);
-        assert!(is_broken_npm_shim_on(&shim, HostArch::X64));
+        assert!(is_broken_npm_shim(&shim));
     }
 
     /// npm's older layout: a legacy launcher and the vendor/<triple>/codex payload, no platform
@@ -716,7 +614,7 @@ mod npm_shim_tests {
                 .join("codex")
                 .join("codex.exe"),
         );
-        assert!(!is_broken_npm_shim_on(&shim, HostArch::X64));
+        assert!(!is_broken_npm_shim(&shim));
     }
 
     /// The current launcher builds bin/codex.exe, so a legacy folder alone is broken.
@@ -733,7 +631,7 @@ mod npm_shim_tests {
                 .join("codex")
                 .join("codex.exe"),
         );
-        assert!(is_broken_npm_shim_on(&shim, HostArch::X64));
+        assert!(is_broken_npm_shim(&shim));
     }
 
     /// A current launcher that keeps a legacyPath fallback accepts the legacy folder too.
@@ -753,7 +651,7 @@ mod npm_shim_tests {
                 .join("codex")
                 .join("codex.exe"),
         );
-        assert!(!is_broken_npm_shim_on(&shim, HostArch::X64));
+        assert!(!is_broken_npm_shim(&shim));
     }
 
     /// The multi-line launcher with the platform package installed next to the shim.
@@ -764,7 +662,7 @@ mod npm_shim_tests {
         let shim = write_npm_shim(&dir);
         write_launcher(&dir);
         write_platform_package(&dir.join("node_modules").join(X64_PACKAGE), X64_TRIPLE);
-        assert!(!is_broken_npm_shim_on(&shim, HostArch::X64));
+        assert!(!is_broken_npm_shim(&shim));
     }
 
     /// A launcher that exists but cannot be read is not judged broken.
@@ -774,7 +672,7 @@ mod npm_shim_tests {
         let dir = root.path().join("npm");
         let shim = write_npm_shim(&dir);
         std::fs::create_dir_all(dir.join("node_modules/@openai/codex/bin/codex.js")).unwrap();
-        assert!(!is_broken_npm_shim_on(&shim, HostArch::X64));
+        assert!(!is_broken_npm_shim(&shim));
     }
 
     #[test]
@@ -788,9 +686,9 @@ mod npm_shim_tests {
             "@ECHO off\r\n\"%~dp0\\..\\.pnpm\\@openai+codex@1.0.0\\node_modules\\@openai\\codex\\bin\\codex.js\" %*\r\n",
         )
         .unwrap();
-        assert!(!is_broken_npm_shim_on(&shim, HostArch::X64));
+        assert!(!is_broken_npm_shim(&shim));
         std::fs::write(&shim, "@ECHO off\r\n\"%~dp0\\..\\other\\codex.exe\" %*\r\n").unwrap();
-        assert!(!is_broken_npm_shim_on(&shim, HostArch::X64));
+        assert!(!is_broken_npm_shim(&shim));
     }
 
     #[test]
