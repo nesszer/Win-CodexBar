@@ -2090,3 +2090,14 @@ fn antigravity_additional_profile_homes_default_empty_and_round_trip() {
         vec!["D:\\gemini-work"]
     );
 }
+
+#[test]
+fn google_developer_cookie_source_defaults_to_automatic_session_import() {
+    let mut settings = Settings::default();
+    assert_eq!(settings.cookie_source(ProviderId::GoogleDeveloper), "auto");
+    settings.set_cookie_source(ProviderId::GoogleDeveloper, "manual");
+    assert_eq!(
+        settings.cookie_source(ProviderId::GoogleDeveloper),
+        "manual"
+    );
+}

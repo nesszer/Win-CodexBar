@@ -143,6 +143,7 @@ pub enum ProviderId {
     Tripo,
     SiliconFlow,
     OpenDesign,
+    GoogleDeveloper,
 }
 
 impl ProviderId {
@@ -372,9 +373,10 @@ mod tests {
     #[test]
     fn test_provider_id_all() {
         let all = ProviderId::all();
-        assert_eq!(all.len(), 119);
+        assert_eq!(all.len(), 120);
         assert!(all.contains(&ProviderId::SiliconFlow));
         assert!(all.contains(&ProviderId::OpenDesign));
+        assert!(all.contains(&ProviderId::GoogleDeveloper));
         assert!(all.contains(&ProviderId::Claude));
         assert!(all.contains(&ProviderId::Codex));
         assert!(all.contains(&ProviderId::Pi));

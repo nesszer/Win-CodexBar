@@ -111,6 +111,12 @@ export const PROOF_PROVIDER_CATALOG: ProofCatalogEntry[] = [
   },
   { id: "trustedrouter", displayName: "TrustedRouter", cookieDomain: null, cliAliases: [] },
   {
+    id: "googledeveloper",
+    displayName: "Google Developer Program",
+    cookieDomain: "me.developers.google.com",
+    cliAliases: ["google-developer"],
+  },
+  {
     id: "cursor",
     displayName: "Cursor",
     cookieDomain: "cursor.com",
