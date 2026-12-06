@@ -6,6 +6,7 @@ use crate::core::{
 };
 
 mod cache_days;
+pub(crate) use cache_days::hydrate_request_splits;
 mod flat_sources;
 mod fork_resume;
 mod logical_target;

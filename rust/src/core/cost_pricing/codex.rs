@@ -251,6 +251,56 @@ impl CostUsagePricing {
         Some((cost(1, 0, 0)?, cost(1, 1, 0)?, cost(0, 0, 1)?))
     }
 
+    /// Whether request-level splitting applies to `model`. Only models the bundled
+    /// Codex table prices qualify: a catalog-priced model uses its own long-context
+    /// threshold (200,000 when a long tier exists), so it keeps the aggregate rule.
+    pub fn codex_request_split_applies(model: &str) -> bool {
+        Self::has_bundled_codex_pricing(&Self::codex_fast_base_model(model))
+    }
+
+    /// Whether one request's own input is above the whole-request long-context threshold.
+    pub fn codex_request_is_long_context(input_tokens: u64) -> bool {
+        input_tokens > CODEX_LONG_CONTEXT_THRESHOLD
+    }
+
+    /// Cost in USD of one day/model bucket priced per request. Requests at or
+    /// below the threshold (`short`) use forced short-context rates, so their sum
+    /// never switches to the long tier. Requests above it (`long`) use the
+    /// whole-request long-context rates. Fast keys multiply the short part by the
+    /// Fast multiplier and price the long part through the Fast lane. `None` when
+    /// the model has no rate or no Fast lane.
+    pub fn codex_split_cost_usd(
+        model: &str,
+        short: [u64; 3],
+        long: [u64; 3],
+        pricing_date: Option<NaiveDate>,
+    ) -> Option<f64> {
+        let mut total = 0.0;
+        if short.iter().any(|value| *value > 0) {
+            let base = Self::codex_fast_base_model(model);
+            let multiplier = if base == Self::normalize_codex_model(model) {
+                1.0
+            } else {
+                Self::codex_api_fast_multiplier(model)?
+            };
+            let (input_rate, cache_read_rate, output_rate) =
+                Self::codex_short_context_rates(&base, pricing_date)?;
+            total += codex_cost_from_rates(
+                short[0],
+                short[1],
+                short[2],
+                input_rate,
+                cache_read_rate,
+                output_rate,
+            ) * multiplier;
+        }
+        if long.iter().any(|value| *value > 0) {
+            total +=
+                Self::codex_day_aggregate_cost_usd(model, long[0], long[1], long[2], pricing_date)?;
+        }
+        Some(total)
+    }
+
     /// Calculate Codex cost in USD when input includes cache-write tokens.
     pub fn codex_cost_usd_with_cache_write(
         model: &str,

@@ -204,13 +204,15 @@ fn build_codex_quota_history(
 ) -> Option<QuotaWindowHistorySnapshot> {
     let live_window = live_window?;
     // The owner claim may write codex-v1.owner.json beside the legacy artifact.
-    let cache = JsonlScanner::load_cache_at(
+    let mut cache = JsonlScanner::load_cache_at(
         ProviderId::Codex,
         &crate::core::CodexHomeScope::current().map_or_else(
             || JsonlScanner::cache_path(ProviderId::Codex, None),
             |scope| scope.artifact_path(None),
         ),
     );
+    // The quota windows price per request, which needs the splits the scan derives.
+    crate::cost_scanner::hydrate_codex_request_splits(&mut cache);
     let now = Utc::now();
     let observed_next_resets = load_and_persist_codex_reset_observations(live_window, now);
     let windows =

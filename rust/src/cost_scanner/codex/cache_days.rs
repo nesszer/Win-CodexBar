@@ -1,10 +1,84 @@
 use super::*;
 use crate::core::{
-    CodexPriorityOverlay, CodexSourceUsageRow, CodexUsageRecord, CostUsagePricing, row_priced_model,
+    CodexPriorityOverlay, CodexRequestSplit, CodexRequestSplits, CodexSourceUsageRow,
+    CodexUsageRecord, CostUsagePricing, row_priced_model,
 };
 use std::collections::BTreeMap;
 
 type DayModels = HashMap<String, HashMap<String, Vec<i64>>>;
+
+/// Derives the request-level long-context splits of every day/model bucket from
+/// `files`, their source rows and the priority overlay. It reads neither
+/// `days` nor writes it, so a cache loaded with days but without files keeps them.
+pub(crate) fn derive_request_splits(cache: &CostUsageCache) -> CodexRequestSplits {
+    let mut split_acc: HashMap<String, HashMap<String, Option<CodexRequestSplit>>> = HashMap::new();
+    let cursor = cache.codex_priority_turns_cursor.as_ref();
+    for (path, usage) in &cache.files {
+        // Forks never split. A last-only row's input is net of the inherited parent
+        // baseline, so its size is not the real context. Their buckets stay
+        // unverified and keep the whole-aggregate rule, which is never below main.
+        let forked =
+            usage.codex_forked_from_id.is_some() || usage.codex_lineage.uses_parent_baseline();
+        let rows = if forked {
+            None
+        } else {
+            cache
+                .codex_source_rows
+                .get(path)
+                .map(|source| source.rows.as_slice())
+        };
+        let overlay = cursor.and_then(|cursor| cursor.overlay_for_file(Path::new(path)));
+        let overlaid = overlay
+            .as_ref()
+            .zip(rows)
+            .and_then(|(overlay, rows)| priority_days(rows, &usage.days, overlay));
+        let file_days = overlaid.as_ref().unwrap_or(&usage.days);
+        // Only rows that reproduce a bucket exactly are trusted. A bucket this
+        // file cannot verify poisons its day/model total, which then keeps the
+        // whole-aggregate rule.
+        let split_overlay = overlaid.as_ref().and(overlay.as_ref());
+        let file_splits = rows
+            .map(|rows| request_splits_by_bucket(rows, split_overlay))
+            .unwrap_or_default();
+        for (day, models) in file_days {
+            for (model, packed) in models {
+                let verified = file_splits
+                    .get(day)
+                    .and_then(|models| models.get(model))
+                    .filter(|split| split.matches_packed(packed));
+                let slot = split_acc
+                    .entry(day.clone())
+                    .or_default()
+                    .entry(model.clone())
+                    .or_insert_with(|| Some(CodexRequestSplit::default()));
+                match (slot.is_some(), verified) {
+                    (true, Some(split)) => {
+                        if let Some(total) = slot.as_mut() {
+                            total.add(split);
+                        }
+                    }
+                    _ => *slot = None,
+                }
+            }
+        }
+    }
+    split_acc
+        .into_iter()
+        .filter_map(|(day, models)| {
+            let models: HashMap<String, CodexRequestSplit> = models
+                .into_iter()
+                .filter_map(|(model, split)| split.map(|split| (model, split)))
+                .collect();
+            (!models.is_empty()).then_some((day, models))
+        })
+        .collect()
+}
+
+/// Derives the splits of a cache loaded from disk. Only `codex_request_splits`
+/// is written; `days` is left exactly as loaded.
+pub(crate) fn hydrate_request_splits(cache: &mut CostUsageCache) {
+    cache.codex_request_splits = derive_request_splits(cache);
+}
 
 pub(super) fn rebuild_cache_days(cache: &mut CostUsageCache) {
     cache.days.clear();
@@ -15,6 +89,7 @@ pub(super) fn rebuild_cache_days(cache: &mut CostUsageCache) {
                 && !usage.codex_unresolved_fork_parent
         })
     });
+    cache.codex_request_splits = derive_request_splits(cache);
     let cursor = cache.codex_priority_turns_cursor.as_ref();
     for (path, usage) in &cache.files {
         let rows = cache
@@ -22,10 +97,11 @@ pub(super) fn rebuild_cache_days(cache: &mut CostUsageCache) {
             .get(path)
             .map(|source| source.rows.as_slice())
             .or_else(|| cache.codex_fork_rows.get(path).map(Vec::as_slice));
-        let overlaid = cursor
-            .and_then(|cursor| cursor.overlay_for_file(Path::new(path)))
+        let overlay = cursor.and_then(|cursor| cursor.overlay_for_file(Path::new(path)));
+        let overlaid = overlay
+            .as_ref()
             .zip(rows)
-            .and_then(|(overlay, rows)| priority_days(rows, &usage.days, &overlay));
+            .and_then(|(overlay, rows)| priority_days(rows, &usage.days, overlay));
         let file_days = overlaid.as_ref().unwrap_or(&usage.days);
         for (day, models) in file_days {
             let day_entry = cache.days.entry(day.clone()).or_default();
@@ -80,6 +156,38 @@ pub(super) fn rebuild_cache_days(cache: &mut CostUsageCache) {
             }
         }
     }
+}
+
+/// Request-level long-context split of one file's rows, keyed day -> model with
+/// the same priced-model keys that `days_from_codex_source_rows` uses.
+fn request_splits_by_bucket(
+    rows: &[CodexSourceUsageRow],
+    overlay: Option<&CodexPriorityOverlay<'_>>,
+) -> CodexRequestSplits {
+    let mut splits: CodexRequestSplits = HashMap::new();
+    for row in rows {
+        let model = row_priced_model(row, overlay)
+            .unwrap_or_else(|| CostUsagePricing::CODEX_UNATTRIBUTED_MODEL.to_string());
+        if !CostUsagePricing::codex_request_split_applies(&model) {
+            continue;
+        }
+        let input = row.input.max(0);
+        let values = [input, row.cached.max(0), row.output.max(0)];
+        let split = splits
+            .entry(row.day_key.clone())
+            .or_default()
+            .entry(model)
+            .or_default();
+        let target = if CostUsagePricing::codex_request_is_long_context(input.unsigned_abs()) {
+            &mut split.long
+        } else {
+            &mut split.short
+        };
+        for (slot, value) in target.iter_mut().zip(values) {
+            *slot = slot.saturating_add(value);
+        }
+    }
+    splits
 }
 
 /// Day totals for one file with Priority trace evidence applied, or `None`

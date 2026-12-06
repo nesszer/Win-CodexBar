@@ -164,6 +164,46 @@ pub enum CodexScanPauseReason {
     Error(String),
 }
 
+/// Request-level long-context split of one day/model bucket, derived from the
+/// stored request rows and never persisted. `short` holds the requests whose
+/// own input is at most the Codex long-context threshold, `long` the rest. Each
+/// is `[input, cached, output]`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CodexRequestSplit {
+    pub short: [i64; 3],
+    pub long: [i64; 3],
+}
+
+impl CodexRequestSplit {
+    /// Whether the split accounts for exactly the bucket's `[input, cached, output]`.
+    pub fn matches_packed(&self, packed: &[i64]) -> bool {
+        (0..3).all(|slot| {
+            self.short[slot].saturating_add(self.long[slot])
+                == packed.get(slot).copied().unwrap_or(0)
+        })
+    }
+
+    pub(crate) fn add(&mut self, other: &Self) {
+        for slot in 0..3 {
+            self.short[slot] = self.short[slot].saturating_add(other.short[slot]);
+            self.long[slot] = self.long[slot].saturating_add(other.long[slot]);
+        }
+    }
+
+    pub fn short_unsigned(&self) -> [u64; 3] {
+        self.short
+            .map(|value| u64::try_from(value.max(0)).unwrap_or(0))
+    }
+
+    pub fn long_unsigned(&self) -> [u64; 3] {
+        self.long
+            .map(|value| u64::try_from(value.max(0)).unwrap_or(0))
+    }
+}
+
+/// Derived request splits keyed day -> model (see [`CodexRequestSplit`]).
+pub type CodexRequestSplits = HashMap<String, HashMap<String, CodexRequestSplit>>;
+
 /// Cache for scanned file data
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct CostUsageCache {
@@ -257,6 +297,10 @@ pub struct CostUsageCache {
     /// This is separate from `loaded_stamp`, which still protects stale writes.
     #[serde(skip)]
     pub(crate) loaded_payload_stamp: Option<CacheStamp>,
+    /// Derived request-level long-context splits, rebuilt from the stored source
+    /// rows on load and in `rebuild_cache_days`. Never persisted.
+    #[serde(skip)]
+    pub codex_request_splits: CodexRequestSplits,
 }
 
 /// Pricing evidence attached to one cached Codex request row.
@@ -683,13 +727,26 @@ impl JsonlScanner {
                 if !CostUsagePricing::counts_toward_codex_subscription(model) {
                     continue;
                 }
-                let priced = CostUsagePricing::codex_day_aggregate_cost_usd(
-                    model,
-                    u64::try_from(input).unwrap_or(0),
-                    u64::try_from(cached).unwrap_or(0),
-                    u64::try_from(output).unwrap_or(0),
-                    pricing_day,
-                );
+                let split = cache
+                    .codex_request_splits
+                    .get(day_key)
+                    .and_then(|models| models.get(model))
+                    .filter(|split| split.matches_packed(&[input, cached, output]));
+                let priced = match split {
+                    Some(split) => CostUsagePricing::codex_split_cost_usd(
+                        model,
+                        split.short_unsigned(),
+                        split.long_unsigned(),
+                        pricing_day,
+                    ),
+                    None => CostUsagePricing::codex_day_aggregate_cost_usd(
+                        model,
+                        u64::try_from(input).unwrap_or(0),
+                        u64::try_from(cached).unwrap_or(0),
+                        u64::try_from(output).unwrap_or(0),
+                        pricing_day,
+                    ),
+                };
                 if let Some(cost) = priced {
                     total_cost_usd += cost;
                 } else {
