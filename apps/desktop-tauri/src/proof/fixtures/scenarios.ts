@@ -1644,6 +1644,7 @@ function tripoSnapshot(now: Date): ProviderUsageSnapshot {
         ...rateWindow(now, 0, null, null),
         isInformational: true,
         hiddenOnCard: true,
+        resetDescription: "Credits",
       },
       primaryLabel: "Credits",
       updatedAt: isoBefore(now, 1),
