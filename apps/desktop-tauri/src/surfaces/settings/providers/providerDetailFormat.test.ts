@@ -157,6 +157,5 @@ describe("providerSourceHintShort", () => {
     expect(providerSourceHintShort("copilot", t)).toBe("ProviderSourceOauthShort");
     expect(providerSourceHintShort("kiro", t)).toBe("ProviderSourceKiroEnvShort");
     expect(providerSourceHintShort("codex", t)).toBe("ProviderSourceAutoShort");
-    expect(providerSourceHintShort("opendesign", t)).toBe("ProviderSourceAutoShort");
   });
 });

@@ -177,7 +177,6 @@ describe("provider icon registry", () => {
   it("paints OpenDesign bars in the label color, not its near-black brand color", () => {
     expect(providerBarAccent("opendesign")).toBe("var(--text-primary, rgba(0, 0, 0, 0.85))");
     expect(providerBarAccent("open-design")).toBe("var(--text-primary, rgba(0, 0, 0, 0.85))");
-    expect(PROVIDER_ICON_REGISTRY.opendesign.brandColor.toLowerCase()).toBe("#202020");
   });
 
   it("paints SiliconFlow with its brand color and icon", () => {

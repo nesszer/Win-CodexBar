@@ -296,7 +296,6 @@ fn provider_cookie_source_lookup_roundtrips_known_providers() {
 
 #[test]
 fn opendesign_cookie_sources_come_from_its_spec() {
-    use codexbar::settings::Language;
     assert_eq!(
         ProviderId::OpenDesign.cookie_source_values(),
         ["auto", "manual", "off"]

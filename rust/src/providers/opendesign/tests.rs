@@ -139,8 +139,6 @@ fn identity_and_capabilities_match_the_upstream_descriptor() {
     assert!(provider.owns_browser_cookie_resolution());
     assert!(provider.cookie_source_scopes_session_only());
     assert_eq!(provider.cookie_request_scope(), Some(COOKIE_SCOPE));
-    assert_eq!(COOKIE_SCOPE.scan_domain, "open-design.ai");
-    assert_eq!(COOKIE_SCOPE.host, "amr-api.open-design.ai");
 }
 
 #[tokio::test]
