@@ -330,8 +330,7 @@ fn cookie_source_provider(provider_id: &str) -> Option<codexbar::core::ProviderI
         "parallel" => ProviderId::Parallel,
         "claudeplatform" => ProviderId::ClaudePlatform,
         "traecn" => ProviderId::TraeCn,
-        "opendesign" => ProviderId::OpenDesign,
-        _ => return None,
+        _ => return declared_cookie_source_provider(provider_id),
     })
 }
 
@@ -1013,13 +1012,6 @@ pub fn cookie_source_options_for(provider_id: &str, lang: Language) -> Vec<Cooki
             cookie_option(lang, "manual", None),
             cookie_option(lang, "off", None),
         ],
-        // Upstream's OpenDesign cookie source: automatic browser import,
-        // a pasted header, or off.
-        "opendesign" => vec![
-            cookie_option(lang, "auto", None),
-            cookie_option(lang, "manual", None),
-            cookie_option(lang, "off", None),
-        ],
         // Upstream's WorkBuddy cookie source: automatic browser import,
         // a pasted header, or off.
         "workbuddy" => vec![
@@ -1062,7 +1054,15 @@ pub fn cookie_source_options_for(provider_id: &str, lang: Language) -> Vec<Cooki
             cookie_option(lang, "manual", None),
             cookie_option(lang, "off", None),
         ],
-        _ => Vec::new(),
+        _ => declared_cookie_source_provider(provider_id)
+            .map(|id| {
+                codexbar::core::instantiate_provider(id)
+                    .cookie_source_values()
+                    .iter()
+                    .map(|value| cookie_option(lang, value, None))
+                    .collect()
+            })
+            .unwrap_or_default(),
     }
 }
 
@@ -1134,6 +1134,15 @@ pub fn region_options_for(provider_id: &str, lang: Language) -> Vec<RegionOption
             })
             .unwrap_or_default(),
     }
+}
+
+/// A provider whose cookie-source choices come from its `cookie_source_values` hook.
+fn declared_cookie_source_provider(provider_id: &str) -> Option<codexbar::core::ProviderId> {
+    let id = codexbar::core::ProviderId::from_cli_name(provider_id)?;
+    (!codexbar::core::instantiate_provider(id)
+        .cookie_source_values()
+        .is_empty())
+    .then_some(id)
 }
 
 /// A provider whose region picker comes from its `api_region_options` hook.
