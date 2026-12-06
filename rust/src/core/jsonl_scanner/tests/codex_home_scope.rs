@@ -1,10 +1,14 @@
 //! Per-home Codex cost cache (upstream #4773). Switching homes keeps each home's
 //! coverage apart, and the legacy unscoped artifact moves only to the home that recorded it.
 
-use super::codex::home_scope::legacy_recorded_roots;
+use super::codex::home_scope::{
+    LegacyOwners, comparable_path, prune_stale_home_stores, read_sidecar, unix_ms,
+};
 use super::*;
 use crate::cost_scanner::{CostScanner, CostSummary};
 use chrono::{Duration, Local, Utc};
+use std::path::PathBuf;
+use std::time::SystemTime;
 
 /// One recent Codex token_count row in today's partition (synthetic).
 fn write_session(sessions: &Path, name: &str, input_tokens: u64) {
@@ -121,31 +125,265 @@ fn legacy_cache_recorded_for_the_scanned_home_is_adopted_in_place() {
     assert_eq!(cached_files(&cache, &scope_a).len(), 1);
 }
 
+/// Unscoped scan over one or more sessions roots; writes the legacy artifact.
+fn scan_unscoped(cache_root: &Path, sessions_dirs: Vec<PathBuf>) -> CostSummary {
+    CostScanner::new(7)
+        .with_options(CostScanOptions::app_driven())
+        .with_cache_root(cache_root)
+        .with_sessions_dirs(sessions_dirs)
+        .scan_codex_detailed(None)
+        .0
+}
+
+fn legacy_artifact(cache_root: &Path) -> PathBuf {
+    JsonlScanner::cache_path(ProviderId::Codex, Some(cache_root))
+}
+
+fn cost_usage_dir(cache_root: &Path) -> PathBuf {
+    cache_root.join("cost-usage")
+}
+
+fn home_artifact(cache_root: &Path, scope: &CodexHomeScope) -> PathBuf {
+    JsonlScanner::cache_path_for_home(ProviderId::Codex, Some(cache_root), Some(scope))
+}
+
+/// Copy of one existing legacy entry planted under a key whose file is not on disk.
+fn plant_sentinel(cache_root: &Path, sentinel_key: &str) {
+    let path = legacy_artifact(cache_root);
+    let mut value: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let files = value["files"].as_object_mut().unwrap();
+    let template = files.values().next().unwrap().clone();
+    files.insert(sentinel_key.to_string(), template);
+    fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
+}
+
+/// Temp siblings of a per-home artifact (the legacy scan's own temp files are not ours).
+fn leftover_temp_files(cache_root: &Path) -> Vec<String> {
+    let Ok(entries) = fs::read_dir(cost_usage_dir(cache_root)) else {
+        return Vec::new();
+    };
+    entries
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().to_string())
+        .filter(|name| name.starts_with(".codex-h"))
+        .collect()
+}
+
 #[test]
-fn legacy_artifact_without_a_recorded_root_belongs_to_the_default_home_only() {
+fn adopted_legacy_entries_survive_the_load_even_without_a_file_on_disk() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = root.path().join("cache");
+    let sessions_a = root.path().join("home-a").join("sessions");
+    write_session(&sessions_a, "a.jsonl", 100);
+    scan_unscoped(&cache, vec![sessions_a.clone()]);
+
+    let sentinel = sessions_a
+        .join("2026")
+        .join("01")
+        .join("01")
+        .join("sentinel.jsonl")
+        .to_string_lossy()
+        .to_string();
+    plant_sentinel(&cache, &sentinel);
+
+    let scope_a = CodexHomeScope::new(&sessions_a, "");
+    assert!(
+        cached_files(&cache, &scope_a).contains(&sentinel),
+        "adoption must copy the legacy entry, sentinel included"
+    );
+}
+
+#[test]
+fn mixed_legacy_artifact_gives_each_home_only_its_own_keys() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = root.path().join("cache");
+    let sessions_a = root.path().join("home-a").join("sessions");
+    let sessions_b = root.path().join("home-b").join("sessions");
+    write_session(&sessions_a, "a.jsonl", 100);
+    write_session(&sessions_b, "b.jsonl", 10);
+
+    let both = scan_unscoped(&cache, vec![sessions_a.clone(), sessions_b.clone()]);
+    assert_eq!(both.input_tokens, 110);
+
+    let scope_a = CodexHomeScope::new(&sessions_a, "");
+    let scope_b = CodexHomeScope::new(&sessions_b, "");
+    let keys_a = cached_files(&cache, &scope_a);
+    let keys_b = cached_files(&cache, &scope_b);
+    assert_eq!(keys_a.len(), 1, "home A keeps only its own entry");
+    assert!(keys_a[0].ends_with("a.jsonl"));
+    assert_eq!(keys_b.len(), 1, "home B keeps only its own entry");
+    assert!(keys_b[0].ends_with("b.jsonl"));
+
+    assert_eq!(scan(&cache, &sessions_a, true).input_tokens, 100);
+    assert_eq!(scan(&cache, &sessions_b, true).input_tokens, 10);
+}
+
+#[test]
+fn a_to_b_to_a_keeps_home_a_key_set_and_totals() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = root.path().join("cache");
+    let sessions_a = root.path().join("home-a").join("sessions");
+    let sessions_b = root.path().join("home-b").join("sessions");
+    write_session(&sessions_a, "a.jsonl", 100);
+    write_session(&sessions_b, "b.jsonl", 10);
+    let scope_a = CodexHomeScope::new(&sessions_a, "");
+
+    let first = scan(&cache, &sessions_a, true);
+    let keys_before = cached_files(&cache, &scope_a);
+    scan(&cache, &sessions_b, true);
+    let again = scan(&cache, &sessions_a, true);
+
+    assert_eq!(again.input_tokens, first.input_tokens);
+    assert_eq!(again.input_tokens, 100);
+    assert_eq!(cached_files(&cache, &scope_a), keys_before);
+}
+
+#[test]
+fn failed_adoption_leaves_no_target_and_the_next_load_adopts() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = root.path().join("cache");
+    let sessions_a = root.path().join("home-a").join("sessions");
+    write_session(&sessions_a, "a.jsonl", 100);
+    scan_unscoped(&cache, vec![sessions_a.clone()]);
+
+    let legacy = legacy_artifact(&cache);
+    let valid = fs::read(&legacy).unwrap();
+    fs::write(&legacy, &valid[..valid.len() / 2]).unwrap();
+
+    let scope_a = CodexHomeScope::new(&sessions_a, "");
+    let loaded = JsonlScanner::load_cache_for_home(ProviderId::Codex, Some(&cache), Some(&scope_a));
+    assert!(
+        loaded.files.is_empty(),
+        "an unreadable legacy starts the home empty"
+    );
+    assert!(!home_artifact(&cache, &scope_a).exists());
+    assert!(
+        leftover_temp_files(&cache).is_empty(),
+        "no temp file may remain"
+    );
+
+    fs::write(&legacy, &valid).unwrap();
+    assert_eq!(cached_files(&cache, &scope_a).len(), 1);
+    assert!(home_artifact(&cache, &scope_a).exists());
+}
+
+#[test]
+fn a_home_that_owns_no_legacy_entries_records_that_once() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = root.path().join("cache");
+    let sessions_a = root.path().join("home-a").join("sessions");
+    let sessions_b = root.path().join("home-b").join("sessions");
+    write_session(&sessions_b, "b.jsonl", 10);
+    scan_unscoped(&cache, vec![sessions_b.clone()]);
+
+    let scope_a = CodexHomeScope::new(&sessions_a, "");
+    assert!(cached_files(&cache, &scope_a).is_empty());
+    assert!(!home_artifact(&cache, &scope_a).exists());
+    let sidecar = read_sidecar(&cost_usage_dir(&cache).join(scope_a.sidecar_file_name()))
+        .expect("the not-owner decision is recorded");
+    assert!(sidecar.legacy_not_owner.is_some());
+
+    assert!(cached_files(&cache, &scope_a).is_empty());
+    assert!(!home_artifact(&cache, &scope_a).exists());
+}
+
+#[test]
+fn rootless_legacy_entries_belong_to_the_default_home_only() {
     let dir = Path::new("codex-home-scope-test").join("sessions");
     let default_key = CodexHomeScope::new(&dir, "").key().to_string();
     let default_home = CodexHomeScope::new(&dir, &default_key);
     let other_home = CodexHomeScope::new(&dir, "some-other-default");
-    assert!(default_home.owns_legacy(&[]));
-    assert!(!other_home.owns_legacy(&[]));
-    assert!(other_home.owns_legacy(std::slice::from_ref(&default_key)));
+    assert!(default_home.owns_entry(None));
+    assert!(!other_home.owns_entry(None));
+    assert!(other_home.owns_entry(Some(other_home.key())));
+    assert!(!default_home.owns_entry(Some("/elsewhere/sessions")));
 }
 
 #[test]
-fn legacy_roots_come_from_pending_roots_or_the_sessions_dir_above_each_file() {
-    let from_files = legacy_recorded_roots(
-        &[],
-        ["/work/home-b/sessions/2026/12/07/rollout.jsonl"].into_iter(),
+fn legacy_entries_resolve_to_the_sessions_root_above_them() {
+    let mut owners = LegacyOwners::default();
+    let root = owners
+        .owner_of("/work/home-b/sessions/2026/12/07/rollout.jsonl")
+        .expect("entry under a sessions root");
+    assert!(root.ends_with("home-b/sessions"));
+    assert_eq!(
+        owners.owner_of("/work/home-b/sessions/rollout.jsonl"),
+        Some(root.clone())
     );
-    assert_eq!(from_files.len(), 1);
-    assert!(from_files[0].ends_with("home-b/sessions"));
+    assert_eq!(owners.owner_of("/work/rollout.jsonl"), None);
 
-    let pending = legacy_recorded_roots(
-        &["/work/home-c/sessions".to_string()],
-        ["/work/home-b/sessions/rollout.jsonl"].into_iter(),
+    let scope_a = CodexHomeScope::new(Path::new("/work/home-a/sessions"), "");
+    let other = owners.owner_of("/work/home-ab/sessions/x.jsonl");
+    assert!(
+        !scope_a.owns_entry(other.as_deref()),
+        "a sibling prefix is not a match"
     );
-    assert_eq!(pending, vec!["/work/home-c/sessions".to_string()]);
+}
+
+#[test]
+fn comparable_paths_fold_case_and_separators_only_on_windows() {
+    assert_eq!(
+        comparable_path(r"C:\Users\X\.codex\sessions\", true),
+        comparable_path("c:/users/x/.codex/sessions", true)
+    );
+    assert_eq!(comparable_path(r"\\?\C:\Users\X", true), "c:/users/x");
+    assert_ne!(
+        comparable_path("/Work/Home", false),
+        comparable_path("/work/home", false)
+    );
+}
+
+#[test]
+fn per_home_store_is_pruned_once_its_home_folder_has_been_missing_for_seven_days() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = root.path().join("cache");
+    let dir = cost_usage_dir(&cache);
+    fs::create_dir_all(&dir).unwrap();
+    let legacy_file = dir.join("codex-v1.json");
+    fs::write(&legacy_file, "{}").unwrap();
+    let live_sessions = root.path().join("home-live").join("sessions");
+    fs::create_dir_all(&live_sessions).unwrap();
+    let gone = CodexHomeScope::new(&root.path().join("home-gone").join("sessions"), "");
+    let live = CodexHomeScope::new(&live_sessions, "");
+
+    let t0 = unix_ms(SystemTime::now());
+    let mut first = CostUsageCache::default();
+    JsonlScanner::save_cache_for_home(ProviderId::Codex, &mut first, Some(&cache), Some(&gone));
+    let mut second = CostUsageCache::default();
+    JsonlScanner::save_cache_for_home(ProviderId::Codex, &mut second, Some(&cache), Some(&live));
+    let gone_artifact = home_artifact(&cache, &gone);
+    let live_artifact = home_artifact(&cache, &live);
+    assert!(gone_artifact.exists() && live_artifact.exists());
+
+    let keep = root.path().join("unrelated");
+    let day = 24 * 60 * 60 * 1000;
+    prune_stale_home_stores(&dir, &keep, t0 + 6 * day);
+    assert!(
+        gone_artifact.exists(),
+        "six days missing is inside the grace period"
+    );
+
+    prune_stale_home_stores(&dir, &keep, t0 + 8 * day);
+    assert!(
+        !gone_artifact.exists(),
+        "a home missing past seven days is pruned"
+    );
+    assert!(live_artifact.exists(), "a home whose folder exists is kept");
+    assert!(legacy_file.exists(), "the legacy artifact is never pruned");
+}
+
+#[test]
+fn legacy_artifact_survives_load_and_status_reads() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = root.path().join("cache");
+    let sessions_a = root.path().join("home-a").join("sessions");
+    write_session(&sessions_a, "a.jsonl", 100);
+    scan_unscoped(&cache, vec![sessions_a.clone()]);
+    let before = fs::read(legacy_artifact(&cache)).unwrap();
+    let scope_a = CodexHomeScope::new(&sessions_a, "");
+    JsonlScanner::load_cache_status_for_home(ProviderId::Codex, Some(&cache), Some(&scope_a));
+    assert_eq!(cached_files(&cache, &scope_a).len(), 1);
+    assert_eq!(fs::read(legacy_artifact(&cache)).unwrap(), before);
+    assert!(home_artifact(&cache, &scope_a).exists());
 }
 
 #[test]

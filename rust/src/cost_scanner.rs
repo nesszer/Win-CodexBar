@@ -39,7 +39,7 @@ mod claude_pricing;
 mod claude_roots;
 mod claude_scan;
 mod claude_usage;
-mod codex;
+pub(crate) mod codex;
 mod daily_history;
 mod hourly;
 mod read_receipt;

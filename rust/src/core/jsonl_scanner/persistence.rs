@@ -1,16 +1,11 @@
 //! Loading and saving the per-provider cost cache artifact.
 
-use super::codex::home_scope::{CodexHomeScope, legacy_recorded_roots};
+use super::codex::home_scope::{
+    CodexHomeScope, HomeSidecar, LegacyOwners, comparable_root, legacy_stamp,
+    prune_stale_home_stores, read_sidecar, unix_ms, write_sidecar,
+};
 use super::*;
-
-/// Ownership fields of a legacy unscoped artifact; file values are skipped.
-#[derive(Deserialize, Default)]
-struct LegacyCodexOwnershipProjection {
-    #[serde(default)]
-    codex_pending_scan_root_paths: Vec<String>,
-    #[serde(default)]
-    files: HashMap<String, serde::de::IgnoredAny>,
-}
+use std::time::SystemTime;
 
 #[derive(Deserialize, Default)]
 struct CachedCostReadStatusProjection {
@@ -207,18 +202,29 @@ impl JsonlScanner {
     }
 
     /// Save one Codex home's cache, or the unscoped artifact when `home` is `None`.
+    /// A home save also records the home's sidecar and prunes per-home artifacts whose
+    /// home folder has been missing past the grace period.
     pub fn save_cache_for_home(
         provider: ProviderId,
         cache: &mut CostUsageCache,
         cache_root: Option<&Path>,
         home: Option<&CodexHomeScope>,
     ) {
+        let cache_path = Self::cache_path_for_home(provider, cache_root, home);
         Self::save_cache_at(
             provider,
             cache,
-            &Self::cache_path_for_home(provider, cache_root, home),
+            &cache_path,
             crate::core::CostUsageCacheBudget::MAX_LOAD_BYTES,
         );
+        if let Some(scope) = home
+            && provider == ProviderId::Codex
+        {
+            record_home_key(&cache_path, scope);
+            if let Some(dir) = cache_path.parent() {
+                prune_stale_home_stores(dir, &cache_path, unix_ms(SystemTime::now()));
+            }
+        }
     }
 
     /// Shared writer for the unscoped and per-home artifacts.
@@ -381,8 +387,11 @@ impl JsonlScanner {
         }
     }
 
-    /// Copy the legacy unscoped Codex artifact into the home that recorded it. The legacy
-    /// file stays in place. Runs only while the home's own artifact does not exist yet.
+    /// Adopt the legacy unscoped Codex artifact into one home. Only entries whose
+    /// sessions root is this home are copied; the legacy file stays in place. A
+    /// failure leaves no target and is retried on the next load. A home that owns
+    /// no legacy entry records that decision beside its sidecar, keyed on the legacy
+    /// file's length and mtime, so later loads skip the parse.
     fn adopt_legacy_codex_cache(
         provider: ProviderId,
         cache_root: Option<&Path>,
@@ -399,28 +408,51 @@ impl JsonlScanner {
             return;
         }
         let legacy = Self::cache_path(provider, cache_root);
+        // Size comes from metadata first, so an oversized or absent legacy file is never read.
+        let Ok(metadata) = fs::metadata(&legacy) else {
+            return;
+        };
+        let max_bytes =
+            u64::try_from(crate::core::CostUsageCacheBudget::MAX_LOAD_BYTES).unwrap_or(u64::MAX);
+        if metadata.len() > max_bytes {
+            return;
+        }
+        let Some(dir) = target.parent() else {
+            return;
+        };
+        let stamp = legacy_stamp(&metadata);
+        let sidecar_path = dir.join(scope.sidecar_file_name());
+        let mut sidecar = read_sidecar(&sidecar_path).unwrap_or_default();
+        if sidecar.legacy_not_owner == Some(stamp) {
+            return;
+        }
         let Ok(bytes) = fs::read(&legacy) else {
             return;
         };
-        if bytes.len() > crate::core::CostUsageCacheBudget::MAX_LOAD_BYTES {
-            return;
-        }
-        let Ok(projection) = serde_json::from_slice::<LegacyCodexOwnershipProjection>(&bytes)
-        else {
-            return;
+        let legacy_cache = match serde_json::from_slice::<CostUsageCache>(&bytes) {
+            Ok(cache) => cache,
+            Err(error) => {
+                tracing::debug!(%error, "legacy Codex cache is unreadable; this home starts empty");
+                return;
+            }
         };
-        let recorded = legacy_recorded_roots(
-            &projection.codex_pending_scan_root_paths,
-            projection.files.keys().map(String::as_str),
-        );
-        if !scope.owns_legacy(&recorded) {
-            return;
+        drop(bytes);
+        sidecar.home_key = Some(scope.key().to_string());
+        match partition_legacy_cache(legacy_cache, scope) {
+            Some(adopted) => match write_cache_atomically(&target, &adopted) {
+                Ok(()) => {
+                    sidecar.legacy_not_owner = None;
+                    write_sidecar(&sidecar_path, &sidecar);
+                }
+                Err(error) => {
+                    tracing::debug!(%error, "legacy Codex cache adoption failed; this home starts empty");
+                }
+            },
+            None => {
+                sidecar.legacy_not_owner = Some(stamp);
+                write_sidecar(&sidecar_path, &sidecar);
+            }
         }
-        if let Some(parent) = target.parent() {
-            let _created = fs::create_dir_all(parent);
-        }
-        // Copy, not move: the legacy artifact stays readable for the other homes.
-        let _copied = fs::copy(&legacy, &target);
     }
 
     pub(super) fn cache_stamp(cache_path: &Path) -> Option<CacheStamp> {
@@ -428,4 +460,86 @@ impl JsonlScanner {
             .ok()
             .map(|contents| CacheStamp::from_bytes(&contents))
     }
+}
+
+/// The part of a legacy cache that `scope` owns, or `None` when it owns no file.
+/// A cache with nothing owned by another home is kept verbatim. Otherwise the
+/// cross-home state (coverage, pending cycle, priority cursor, previous report) is
+/// dropped so the home rescans, and its day totals are rebuilt from the kept files.
+fn partition_legacy_cache(
+    mut cache: CostUsageCache,
+    scope: &CodexHomeScope,
+) -> Option<CostUsageCache> {
+    let mut owners = LegacyOwners::default();
+    let mut dropped = false;
+    let mut keep = |key: &str| {
+        let owned = scope.owns_entry(owners.owner_of(key).as_deref());
+        dropped |= !owned;
+        owned
+    };
+    cache.files.retain(|key, _| keep(key));
+    cache.codex_source_rows.retain(|key, _| keep(key));
+    cache.codex_fork_rows.retain(|key, _| keep(key));
+    cache.codex_pending_paths.retain(|key| keep(key));
+    dropped |= cache
+        .codex_pending_scan_root_paths
+        .iter()
+        .any(|root| comparable_root(root) != scope.key());
+    if cache.files.is_empty() {
+        return None;
+    }
+    if dropped {
+        cache.scan_since_key = None;
+        cache.scan_until_key = None;
+        cache.previous_report = None;
+        cache.codex_scan_incomplete = false;
+        cache.codex_pending_paths.clear();
+        cache.codex_pending_scan_since_key = None;
+        cache.codex_pending_scan_until_key = None;
+        cache.codex_pending_scan_root_paths.clear();
+        cache.codex_pending_scan_timezone = None;
+        cache.codex_scan_pause_reason = None;
+        cache.codex_priority_turns_cursor = None;
+        cache.codex_priority_metadata_key = None;
+        crate::cost_scanner::codex::cache_days::rebuild_cache_days(&mut cache);
+    }
+    Some(cache)
+}
+
+/// Writes a cache to a temp sibling and renames it into place, so a reader never
+/// sees a partial target. The temp file is removed when either step fails.
+fn write_cache_atomically(target: &Path, cache: &CostUsageCache) -> std::io::Result<()> {
+    let dir = target
+        .parent()
+        .ok_or_else(|| std::io::Error::other("cache target has no folder"))?;
+    fs::create_dir_all(dir)?;
+    let json = serde_json::to_vec(cache).map_err(std::io::Error::other)?;
+    let file_name = target
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("codex-home.json");
+    let nanos = SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_nanos())
+        .unwrap_or(0);
+    let tmp = dir.join(format!(".{file_name}.{}-{nanos}.tmp", std::process::id()));
+    let written = fs::write(&tmp, &json).and_then(|()| fs::rename(&tmp, target));
+    if written.is_err() {
+        let _removed_tmp = fs::remove_file(&tmp);
+    }
+    written
+}
+
+/// Records which home an artifact belongs to, so pruning can find its folder.
+fn record_home_key(artifact: &Path, scope: &CodexHomeScope) {
+    let Some(dir) = artifact.parent() else {
+        return;
+    };
+    let sidecar_path = dir.join(scope.sidecar_file_name());
+    let mut sidecar: HomeSidecar = read_sidecar(&sidecar_path).unwrap_or_default();
+    if sidecar.home_key.as_deref() == Some(scope.key()) {
+        return;
+    }
+    sidecar.home_key = Some(scope.key().to_string());
+    write_sidecar(&sidecar_path, &sidecar);
 }
