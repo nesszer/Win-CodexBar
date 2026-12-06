@@ -226,9 +226,11 @@ async fn applied_credit_builds_balance_billing_and_details() {
     assert!((result.usage.primary.used_percent - 18.3).abs() < 1e-6);
     assert!(result.usage.primary.description_is_detail);
     assert!(!result.usage.primary.is_informational);
+    let expiry = day(DateTime::from_timestamp(1_825_588_800, 0).unwrap());
+    let detail = format!("$81.70 of $100.00 left · Expires {expiry}");
     assert_eq!(
         result.usage.primary.reset_description.as_deref(),
-        Some("$81.70 of $100.00 left · Expires 2027-11-07")
+        Some(detail.as_str())
     );
     assert_eq!(
         result.usage.account_email.as_deref(),
