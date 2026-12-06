@@ -1019,8 +1019,9 @@ balance. Both are credits, not dollars, so no currency symbol is shown.
   reports no quota.
 - Missing, negative, non-numeric or non-finite values fail parsing, and a
   non-zero `code` reports a failed request. 401 and 403 ask you to check the
-  API key in Settings, 429 reports rate limiting, and other failures report that
-  the request failed. Response bodies are never echoed in errors.
+  API key in Settings, 429 reports rate limiting, and other HTTP statuses report
+  that the request failed. A connection or DNS failure shows a network error
+  instead. Response bodies are never echoed in errors.
 
 ### Aerostack
 
