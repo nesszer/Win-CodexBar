@@ -6,6 +6,7 @@
 
 use async_trait::async_trait;
 use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -104,7 +105,7 @@ impl Provider for CodeRabbitProvider {
     }
 }
 
-fn configured_program() -> Result<String, ProviderError> {
+fn configured_program() -> Result<PathBuf, ProviderError> {
     if let Some(value) = std::env::var(PROGRAM_OVERRIDE_ENV)
         .ok()
         .map(|value| value.trim().to_string())
@@ -113,11 +114,9 @@ fn configured_program() -> Result<String, ProviderError> {
         // A value with a path separator is used as given. A bare name goes through the same
         // absolute-PATH lookup as the default, never the working directory.
         if value.contains(['/', '\\']) {
-            return Ok(value);
+            return Ok(PathBuf::from(value));
         }
-        return crate::host::helper_lookup::find_helper(&value)
-            .map(|path| path.to_string_lossy().into_owned())
-            .ok_or_else(|| {
+        return crate::host::helper_lookup::find_helper(&value).ok_or_else(|| {
                 ProviderError::NotInstalled(format!(
                     "CodeRabbit CLI `{value}` was not found on PATH. Install it or set CODERABBIT_CLI_PATH to its full path."
                 ))
@@ -125,13 +124,11 @@ fn configured_program() -> Result<String, ProviderError> {
     }
     // An absolute path, never the bare name: a bare name lets the OS search the
     // working directory before PATH.
-    crate::host::helper_lookup::find_helper(DEFAULT_PROGRAM)
-        .map(|path| path.to_string_lossy().into_owned())
-        .ok_or_else(|| {
-            ProviderError::NotInstalled(
-                "CodeRabbit CLI not found. Install it or set CODERABBIT_CLI_PATH.".to_string(),
-            )
-        })
+    crate::host::helper_lookup::find_helper(DEFAULT_PROGRAM).ok_or_else(|| {
+        ProviderError::NotInstalled(
+            "CodeRabbit CLI not found. Install it or set CODERABBIT_CLI_PATH.".to_string(),
+        )
+    })
 }
 
 /// Passive usage probes must not start CodeRabbit CLI auto-updates. The
@@ -142,7 +139,7 @@ fn apply_usage_environment(command: &mut Command) {
         .env(DISABLE_AUTO_UPDATE_ENV, "true");
 }
 
-async fn run_cli(program: &str) -> Result<CliOutput, ProviderError> {
+async fn run_cli(program: &Path) -> Result<CliOutput, ProviderError> {
     let mut command = Command::new(program);
     command.arg("usage");
     apply_usage_environment(&mut command);
