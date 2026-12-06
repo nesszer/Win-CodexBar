@@ -653,6 +653,16 @@
       ]
     },
     {
+      "name": "flyout-notion-personal-allowances",
+      "query": "window=flyout&fixture=notion-personal-allowances&theme=dark",
+      "size": [310, 1032],
+      "steps": [
+        { "expectText": ["Notion AI", "Standard", "Select", "Personal credits", "Standard remaining", "1,365.331 credits", "134.669 / 1,500 used", "Select remaining", "500 credits", "Notion Credits", "Remaining credits", "300"] },
+        { "expectNoText": ["Rolling", "Monthly"] },
+        { "screenshot": "flyout-notion-personal-allowances", "clip": "panel" }
+      ]
+    },
+    {
       "name": "tray-long-detail-rows",
       "query": "window=main&fixture=long-detail-rows",
       "size": [310, 1032],
