@@ -285,6 +285,10 @@ fn parse_balance(body: &[u8]) -> Result<Balance, ProviderError> {
 }
 
 /// Upstream compares `code` as a number, so an integer-valued float such as `20000.0` counts.
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "the float is integral and within ±2^53, so the cast is exact"
+)]
 fn code_value(value: &Value) -> Option<i64> {
     match value {
         Value::Number(number) => number.as_i64().or_else(|| {
