@@ -644,4 +644,25 @@ mod tests {
         );
         assert_eq!(lines, vec!["  Spend:   $3.25 spent".to_string()]);
     }
+
+    #[test]
+    fn trustedrouter_limited_key_prints_spend_against_limit_without_reset() {
+        let metadata = ProviderId::TrustedRouter.metadata();
+        let usage = UsageSnapshot::new(
+            RateWindow::with_details(34.0, None, None, Some("$3.40 / $10.00".to_string()))
+                .with_description_as_detail(),
+        );
+        let mut lines = Vec::new();
+        append_usage_window_lines(
+            &mut lines,
+            ProviderId::TrustedRouter,
+            &usage,
+            metadata,
+            false,
+            None,
+        );
+        let joined = lines.join("\n");
+        assert!(joined.contains("$3.40 / $10.00"), "{joined}");
+        assert!(!joined.contains("Resets $"), "{joined}");
+    }
 }
