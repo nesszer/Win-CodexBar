@@ -29,6 +29,7 @@ use crate::providers::ParallelProvider;
 use crate::providers::SyntheticProvider;
 use crate::providers::TavilyProvider;
 use crate::providers::TraeCnProvider;
+use crate::providers::TripoProvider;
 use crate::providers::WorkBuddyProvider;
 use crate::providers::{
     AbacusProvider, AiAndProvider, AixyProvider, AlibabaProvider, AlibabaTokenPlanProvider,
@@ -172,6 +173,7 @@ pub fn instantiate(id: ProviderId) -> Box<dyn Provider> {
         ProviderId::TraeCn => Box::new(TraeCnProvider::new()),
         ProviderId::Chatbox => Box::new(ChatboxProvider::new()),
         ProviderId::Abliteration => Box::new(AbliterationProvider::new()),
+        ProviderId::Tripo => Box::new(TripoProvider::new()),
     }
 }
 
@@ -296,7 +298,8 @@ pub fn pace_capability(id: ProviderId) -> ProviderPaceCapability {
         | ProviderId::ClaudePlatform
         | ProviderId::TraeCn
         | ProviderId::Chatbox
-        | ProviderId::Abliteration => ProviderPaceCapability::UNSUPPORTED,
+        | ProviderId::Abliteration
+        | ProviderId::Tripo => ProviderPaceCapability::UNSUPPORTED,
     }
 }
 
@@ -421,7 +424,8 @@ pub fn limit_reset_policy(id: ProviderId) -> ProviderLimitResetPolicy {
         | ProviderId::ClaudePlatform
         | ProviderId::TraeCn
         | ProviderId::Chatbox
-        | ProviderId::Abliteration => ProviderLimitResetPolicy::DEFAULT,
+        | ProviderId::Abliteration
+        | ProviderId::Tripo => ProviderLimitResetPolicy::DEFAULT,
     }
 }
 
@@ -546,7 +550,8 @@ pub(crate) fn cost_cli_extension_for(id: ProviderId) -> Option<&'static dyn Cost
         | ProviderId::ClaudePlatform
         | ProviderId::TraeCn
         | ProviderId::Chatbox
-        | ProviderId::Abliteration => None,
+        | ProviderId::Abliteration
+        | ProviderId::Tripo => None,
     }
 }
 

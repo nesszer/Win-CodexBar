@@ -148,11 +148,11 @@ const fn spec(
     }
 }
 
-const COUNT: usize = 115;
+const COUNT: usize = 116;
 
 pub(crate) static ALL: [ProviderId; COUNT] = {
     // Indexing SPECS by discriminant relies on rows following declaration order.
-    assert!(P::Abliteration as usize + 1 == COUNT);
+    assert!(P::Tripo as usize + 1 == COUNT);
     let mut ids = [P::Codex; COUNT];
     let mut i = 0;
     while i < COUNT {
@@ -802,4 +802,8 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
     .labels("Credits", "Usage")
     .dashboard("https://abliteration.ai")
     .parse_aliases(&["abliteration.ai"]),
+    spec(P::Tripo, "tripo", "Tripo", "#F8CF00")
+        .labels("Credits", "Credits")
+        .dashboard("https://developers.tripo3d.ai/en/billing")
+        .status("https://tripo3d.statuspage.io"),
 ];

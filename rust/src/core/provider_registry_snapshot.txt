@@ -458,3 +458,7 @@ Abliteration cli=abliteration display="abliteration.ai" cookie=None color=#1B1B1
   map=["abliteration"]
   metadata=ProviderMetadata { id: Abliteration, display_name: "abliteration.ai", session_label: "Credits", weekly_label: "Usage", supports_opus: false, supports_credits: false, default_enabled: false, is_primary: false, dashboard_url: Some("https://abliteration.ai"), status_page_url: None, tertiary_label_key: None }
   sources=[Auto, OAuth] oauth=false web=false cli=false
+Tripo cli=tripo display="Tripo" cookie=None color=#F8CF00 deprecated=false blocking=None
+  map=["tripo"]
+  metadata=ProviderMetadata { id: Tripo, display_name: "Tripo", session_label: "Credits", weekly_label: "Credits", supports_opus: false, supports_credits: false, default_enabled: false, is_primary: false, dashboard_url: Some("https://developers.tripo3d.ai/en/billing"), status_page_url: Some("https://tripo3d.statuspage.io"), tertiary_label_key: None }
+  sources=[Auto, OAuth] oauth=false web=false cli=false

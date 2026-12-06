@@ -795,6 +795,15 @@ pub fn get_api_key_providers() -> Vec<ProviderConfigInfo> {
             dashboard_url: Some("https://abliteration.ai"),
         },
         ProviderConfigInfo {
+            id: ProviderId::Tripo,
+            name: "Tripo",
+            api_key_env_var: Some("TRIPO_API_KEY"),
+            api_key_help: Some(
+                "API key from your Tripo account. Or set TRIPO_API_KEY. Refresh only reads your credit balance.",
+            ),
+            dashboard_url: Some("https://developers.tripo3d.ai/en/keys"),
+        },
+        ProviderConfigInfo {
             id: ProviderId::Cosmic,
             name: "Cosmic AI",
             api_key_env_var: Some("COSMIC_TOKEN"),
