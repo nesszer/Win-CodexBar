@@ -390,7 +390,7 @@ impl TokenAccountSupport {
             | ProviderId::ClaudePlatform
             | ProviderId::TraeCn
             | ProviderId::Chatbox
-            | ProviderId::GoogleDeveloper => None,
+            | ProviderId::GoogleDeveloper
             | ProviderId::Abliteration => None,
         }
     }
