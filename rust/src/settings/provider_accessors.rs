@@ -30,21 +30,23 @@ impl Settings {
         self.provider_configs
             .get(&id)
             .and_then(|c| c.cookie_source.as_deref())
-            .unwrap_or_else(|| provider_default_cookie_source(id).unwrap_or(match id {
-                ProviderId::Kimi
-                | ProviderId::Hyper
-                | ProviderId::Groq
-                | ProviderId::Langdock
-                | ProviderId::LithosAI
-                | ProviderId::MuseAI
-                | ProviderId::WorkBuddy
-                | ProviderId::TinyApi
-                | ProviderId::Xapi
-                | ProviderId::Parallel
-                | ProviderId::ClaudePlatform
-                | ProviderId::TraeCn => "auto",
-                _ => DEFAULT_COOKIE_SOURCE,
-            }))
+            .unwrap_or_else(|| {
+                provider_default_cookie_source(id).unwrap_or(match id {
+                    ProviderId::Kimi
+                    | ProviderId::Hyper
+                    | ProviderId::Groq
+                    | ProviderId::Langdock
+                    | ProviderId::LithosAI
+                    | ProviderId::MuseAI
+                    | ProviderId::WorkBuddy
+                    | ProviderId::TinyApi
+                    | ProviderId::Xapi
+                    | ProviderId::Parallel
+                    | ProviderId::ClaudePlatform
+                    | ProviderId::TraeCn => "auto",
+                    _ => DEFAULT_COOKIE_SOURCE,
+                })
+            })
     }
 
     pub fn set_cookie_source(&mut self, id: ProviderId, source: impl Into<String>) {
