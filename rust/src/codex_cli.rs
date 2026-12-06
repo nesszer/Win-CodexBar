@@ -91,21 +91,25 @@ fn is_broken_npm_shim(path: &Path) -> bool {
 }
 
 /// The folder names under `vendor/<triple>` that hold `codex.exe`, as the launcher names them.
-/// A launcher that builds `<triple>/bin/codex.exe` accepts `bin`; one that keeps a
-/// `legacyBinaryPath` fallback also accepts `codex`. Any other launcher is the legacy layout,
-/// `<triple>/codex/codex.exe`.
+/// npm's launcher can split its `path.join(...)` over several lines, so whitespace is removed
+/// before matching. A launcher that builds `<triple>/bin/codex.exe` accepts `bin`; one that also
+/// sets `legacyPath = legacyBinaryPath(vendorRoot)` accepts `codex` too. Any other launcher is
+/// the legacy layout, `<triple>/codex/codex.exe`.
 fn npm_payload_dirs(launcher_text: &str) -> &'static [&'static str] {
-    if !launcher_text.contains(CURRENT_LAUNCHER_PATH) {
+    let compact: String = launcher_text
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    let current =
+        compact.contains("targetTriple,\"bin\"") || compact.contains("targetTriple,'bin'");
+    if !current {
         &["codex"]
-    } else if launcher_text.contains("legacyBinaryPath") {
+    } else if compact.contains("constlegacyPath=legacyBinaryPath(vendorRoot);") {
         &["bin", "codex"]
     } else {
         &["bin"]
     }
 }
-
-/// The launcher's current payload expression, `path.join(vendorRoot, targetTriple, "bin", ...)`.
-const CURRENT_LAUNCHER_PATH: &str = r#"targetTriple, "bin""#;
 
 /// Whether the host-architecture payload exists where `codex.js` looks for it. `codex.js`
 /// resolves `<platform package>/package.json` from its own folder: first under the Codex
@@ -464,12 +468,23 @@ mod npm_shim_tests {
         );
     }
 
-    /// A launcher text in the current layout, which builds `vendor/<triple>/bin/codex.exe`.
-    const CURRENT_JS: &str =
-        r#"const binaryPath = path.join(vendorRoot, targetTriple, "bin", codexBinaryName);"#;
-    /// A launcher text in the legacy layout, which builds `vendor/<triple>/codex/codex.exe`.
-    const LEGACY_JS: &str =
-        r#"const binaryPath = path.join(vendorRoot, targetTriple, "codex", codexBinaryName);"#;
+    /// The current launcher, split over lines as npm 0.163 ships it. It builds
+    /// `vendor/<triple>/bin/codex.exe`.
+    const CURRENT_JS: &str = r#"const codexExecutable = path.join(
+    vendorRoot,
+    targetTriple,
+    "bin",
+    codexBinaryName,
+);
+"#;
+    /// The legacy launcher, which builds `vendor/<triple>/codex/codex.exe`.
+    const LEGACY_JS: &str = r#"const codexExecutable = path.join(
+    vendorRoot,
+    targetTriple,
+    "codex",
+    codexBinaryName,
+);
+"#;
 
     fn write_launcher_text(shim_dir: &Path, text: &str) {
         let launcher = shim_dir
@@ -581,7 +596,7 @@ mod npm_shim_tests {
         let shim = write_npm_shim(&dir);
         write_launcher_text(
             &dir,
-            &format!("{CURRENT_JS}\nconst legacyBinaryPath = 1; // legacyBinaryPath"),
+            &format!("{CURRENT_JS}\nconst legacyPath = legacyBinaryPath(vendorRoot);"),
         );
         write_file(
             &dir.join("node_modules/@openai/codex/vendor")
@@ -589,6 +604,17 @@ mod npm_shim_tests {
                 .join("codex")
                 .join("codex.exe"),
         );
+        assert!(!is_broken_npm_shim(&shim));
+    }
+
+    /// The multi-line launcher with the platform package installed next to the shim.
+    #[test]
+    fn current_multiline_codex_js_with_platform_payload_is_healthy() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("npm");
+        let shim = write_npm_shim(&dir);
+        write_launcher(&dir);
+        write_platform_package(&dir.join("node_modules").join(host().0), host().1);
         assert!(!is_broken_npm_shim(&shim));
     }
 
