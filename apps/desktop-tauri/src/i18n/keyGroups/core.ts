@@ -438,6 +438,8 @@ export const CORE_LOCALE_KEYS = [
   "RegionMiMoSingapore",
   "RegionZaiGlobal",
   "RegionZaiChinaMainland",
+  "RegionSiliconFlowChina",
+  "RegionSiliconFlowGlobal",
   "ProviderManualCookieMissing",
   "ProviderUseAutomaticCookies",
   "ProviderRegion",

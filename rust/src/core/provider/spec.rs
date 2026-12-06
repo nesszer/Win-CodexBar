@@ -158,11 +158,11 @@ const fn spec(
     }
 }
 
-const COUNT: usize = 117;
+const COUNT: usize = 118;
 
 pub(crate) static ALL: [ProviderId; COUNT] = {
     // Indexing SPECS by discriminant relies on rows following declaration order.
-    assert!(P::Tripo as usize + 1 == COUNT);
+    assert!(P::SiliconFlow as usize + 1 == COUNT);
     let mut ids = [P::Codex; COUNT];
     let mut i = 0;
     while i < COUNT {
@@ -826,5 +826,9 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
         .dashboard("https://developers.tripo3d.ai/en/billing")
         .status("https://tripo3d.statuspage.io")
         .poll_status_page()
+        .balance_details(&["balance"]),
+    spec(P::SiliconFlow, "siliconflow", "SiliconFlow", "#6E29F5")
+        .labels("Balance", "Balance")
+        .dashboard("https://cloud.siliconflow.cn")
         .balance_details(&["balance"]),
 ];

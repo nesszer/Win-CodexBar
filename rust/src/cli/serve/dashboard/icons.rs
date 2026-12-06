@@ -131,6 +131,7 @@ static ICONS: &[(&str, &[u8])] = icons![
     "raycast",
     "replicate",
     "sakana",
+    "siliconflow",
     "stepfun",
     "sub2api",
     "synthetic",
@@ -169,7 +170,7 @@ mod tests {
             .map(|(name, _)| format!("{name}.svg"))
             .collect();
         assert_eq!(embedded, on_disk);
-        assert_eq!(ICONS.len(), 77);
+        assert_eq!(ICONS.len(), 78);
         for (name, bytes) in ICONS {
             let expected = std::fs::read(dir.join(format!("{name}.svg"))).unwrap();
             assert_eq!(*bytes, expected.as_slice(), "{name}");

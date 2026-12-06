@@ -466,3 +466,7 @@ Tripo cli=tripo display="Tripo" cookie=None color=#F8CF00 deprecated=false block
   map=["tripo"]
   metadata=ProviderMetadata { id: Tripo, display_name: "Tripo", session_label: "Credits", weekly_label: "Credits", supports_opus: false, supports_credits: false, default_enabled: false, is_primary: false, dashboard_url: Some("https://developers.tripo3d.ai/en/billing"), status_page_url: Some("https://tripo3d.statuspage.io"), tertiary_label_key: None }
   sources=[Auto, OAuth] oauth=false web=false cli=false
+SiliconFlow cli=siliconflow display="SiliconFlow" cookie=None color=#6E29F5 deprecated=false blocking=None
+  map=["siliconflow"]
+  metadata=ProviderMetadata { id: SiliconFlow, display_name: "SiliconFlow", session_label: "Balance", weekly_label: "Balance", supports_opus: false, supports_credits: false, default_enabled: false, is_primary: false, dashboard_url: Some("https://cloud.siliconflow.cn"), status_page_url: None, tertiary_label_key: None }
+  sources=[Auto, OAuth] oauth=false web=false cli=false

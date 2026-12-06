@@ -80,6 +80,7 @@ export const PROOF_SCENARIO_NAMES = [
   "claude-enterprise-compact",
   "workbuddy-reward-credits",
   "pi-icon",
+  "siliconflow-balance",
   "tripo-credits",
 ] as const;
 
@@ -1630,6 +1631,78 @@ function workBuddyRewardCreditsScenario(now: Date): ProofScenario {
   };
 }
 
+/** SiliconFlow prepaid balance (API key, CNY region). All amounts are invented for the proof. */
+function siliconflowSnapshot(now: Date): ProviderUsageSnapshot {
+  const detail = (id: string, title: string, value: string) => ({
+    id,
+    sectionTitle: "Balance",
+    title,
+    value,
+    secondaryValue: null,
+    progress: null,
+  });
+  return providerSnapshot(
+    {
+      providerId: "siliconflow",
+      displayName: "SiliconFlow",
+      primary: {
+        ...rateWindow(now, 0, null, null),
+        isInformational: true,
+        hiddenOnCard: true,
+        descriptionIsDetail: true,
+        resetDescription: "CN¥42.50",
+      },
+      primaryLabel: "Balance",
+      updatedAt: isoBefore(now, 1),
+    },
+    {
+      sourceLabel: "api",
+      planName: "API key",
+      displayDetails: [
+        detail("balance", "Balance", "CN¥42.50"),
+        detail("purchased", "Purchased", "CN¥40.00"),
+        detail("bonus", "Bonus", "CN¥2.50"),
+      ],
+    },
+  );
+}
+
+/** SiliconFlow with its API key field, showing the balance rows the tray reads from "balance". */
+function siliconflowBalanceScenario(now: Date): ProofScenario {
+  const order = [...catalogOrder(), "siliconflow"];
+  return {
+    name: "siliconflow-balance",
+    settings: baseSettings({
+      enabledProviders: ["siliconflow"],
+      providerOrder: order,
+      providerDefaultOrder: order,
+    }),
+    catalog: [
+      ...PROOF_PROVIDER_CATALOG,
+      { id: "siliconflow", displayName: "SiliconFlow", cookieDomain: null, cliAliases: [] },
+    ],
+    providers: [siliconflowSnapshot(now)],
+    codexAccounts: emptyCodexAccounts(),
+    claudeAccounts: [],
+    localSpend: [],
+    apiKeyProviders: [
+      {
+        id: "siliconflow",
+        displayName: "SiliconFlow",
+        envVar: "SILICONFLOW_API_KEY",
+        help: "API key from your SiliconFlow account. Or set SILICONFLOW_API_KEY. Refresh only reads the balance.",
+        dashboardUrl: "https://cloud.siliconflow.cn/account/ak",
+      },
+    ],
+    regionOptions: {
+      siliconflow: [
+        { value: "cn", label: "China (siliconflow.cn, CNY)" },
+        { value: "global", label: "International (siliconflow.com, USD)" },
+      ],
+    },
+  };
+}
+
 /** Pi in the Providers list, showing its block logo instead of a letter. */
 function piIconScenario(now: Date): ProofScenario {
   const order = [...catalogOrder(), "pi"];
@@ -1987,6 +2060,7 @@ const BUILDERS: Record<ProofScenarioName, (now: Date) => ProofScenario> = {
   "claude-enterprise-compact": claudeEnterpriseCompactScenario,
   "workbuddy-reward-credits": workBuddyRewardCreditsScenario,
   "pi-icon": piIconScenario,
+  "siliconflow-balance": siliconflowBalanceScenario,
   "tripo-credits": tripoCreditsScenario,
 };
 

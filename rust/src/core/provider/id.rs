@@ -141,6 +141,7 @@ pub enum ProviderId {
     Abliteration,
     TrustedRouter,
     Tripo,
+    SiliconFlow,
 }
 
 impl ProviderId {
@@ -364,7 +365,8 @@ mod tests {
     #[test]
     fn test_provider_id_all() {
         let all = ProviderId::all();
-        assert_eq!(all.len(), 117);
+        assert_eq!(all.len(), 118);
+        assert!(all.contains(&ProviderId::SiliconFlow));
         assert!(all.contains(&ProviderId::Claude));
         assert!(all.contains(&ProviderId::Codex));
         assert!(all.contains(&ProviderId::Pi));
@@ -1007,7 +1009,7 @@ mod tests {
     }
 
     #[test]
-    fn balance_detail_ids_are_declared_only_by_nous_lithosai_trustedrouter_and_tripo() {
+    fn balance_detail_ids_are_declared_only_by_nous_lithosai_trustedrouter_siliconflow_and_tripo() {
         assert_eq!(
             ProviderId::Nous.balance_display_detail_ids(),
             &["total-usable", "top-up-credits"]
@@ -1020,11 +1022,16 @@ mod tests {
             ProviderId::TrustedRouter.balance_display_detail_ids(),
             &["remaining"]
         );
+        assert_eq!(
+            ProviderId::SiliconFlow.balance_display_detail_ids(),
+            &["balance"]
+        );
         assert_eq!(ProviderId::Tripo.balance_display_detail_ids(), &["balance"]);
         for &id in ProviderId::all() {
             if id != ProviderId::Nous
                 && id != ProviderId::LithosAI
                 && id != ProviderId::TrustedRouter
+                && id != ProviderId::SiliconFlow
                 && id != ProviderId::Tripo
             {
                 assert!(id.balance_display_detail_ids().is_empty(), "{id:?}");

@@ -1080,6 +1080,24 @@
       ]
     },
     {
+      "name": "flyout-siliconflow-balance",
+      "query": "window=flyout&fixture=siliconflow-balance&theme=dark",
+      "size": [310, 1032],
+      "steps": [
+        { "expectText": ["SiliconFlow", "Balance", "CN¥42.50", "Purchased", "CN¥40.00", "Bonus", "CN¥2.50"] },
+        { "screenshot": "flyout-siliconflow-balance", "clip": "panel" }
+      ]
+    },
+    {
+      "name": "settings-siliconflow-api-key",
+      "query": "window=settings&tab=providers:siliconflow&fixture=siliconflow-balance&theme=dark",
+      "size": [880, 1040],
+      "steps": [
+        { "expectText": ["SiliconFlow", "API Key", "Not set", "China (siliconflow.cn, CNY)", "International (siliconflow.com, USD)"] },
+        { "screenshot": "settings-siliconflow-api-key" }
+      ]
+    },
+    {
       "name": "flyout-tripo-credits",
       "query": "window=flyout&fixture=tripo-credits&theme=dark",
       "size": [310, 1032],

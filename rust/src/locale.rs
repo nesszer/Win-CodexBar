@@ -691,6 +691,8 @@ locale_keys! {
     RegionMiMoSingapore,
     RegionZaiGlobal,
     RegionZaiChinaMainland,
+    RegionSiliconFlowChina,
+    RegionSiliconFlowGlobal,
     ProviderManualCookieMissing,
     ProviderUseAutomaticCookies,
     ProviderRegion,
