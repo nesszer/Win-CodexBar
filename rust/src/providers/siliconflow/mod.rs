@@ -159,11 +159,21 @@ fn resolve_origin(
     }
 }
 
-/// The region a valid `SILICONFLOW_BASE_URL` names, read the way the fetch reads it.
-fn env_region() -> Option<Region> {
-    std::env::var(BASE_URL_ENV)
-        .ok()
-        .and_then(|raw| parse_origin(&raw))
+/// Stored region setting a valid `SILICONFLOW_BASE_URL` names; `None` when unset or invalid.
+/// Takes the variable's value so tests can pass it in.
+pub fn env_region_setting(env_origin: Option<&str>) -> Option<&'static str> {
+    env_origin.and_then(parse_origin).map(Region::setting_value)
+}
+
+/// Console link for an unsaved or saved region. An empty region follows the
+/// environment origin, else China.
+pub fn dashboard_url_with_env(region: &str, env_origin: Option<&str>) -> &'static str {
+    let value = if region.trim().is_empty() {
+        env_region_setting(env_origin)
+    } else {
+        Some(region)
+    };
+    dashboard_url_for_region(value)
 }
 
 pub struct SiliconFlowProvider {
@@ -256,17 +266,13 @@ impl Provider for SiliconFlowProvider {
     }
 
     fn default_api_region(&self) -> Option<&'static str> {
-        env_region().map(Region::setting_value)
+        env_region_setting(std::env::var(BASE_URL_ENV).ok().as_deref())
     }
 
     fn dashboard_url_for_region(&self, region: &str) -> Option<String> {
         // Nothing saved: the dashboard follows a valid environment origin, else China.
-        let value = if region.trim().is_empty() {
-            env_region().map(Region::setting_value)
-        } else {
-            Some(region)
-        };
-        Some(dashboard_url_for_region(value).to_string())
+        let env_origin = std::env::var(BASE_URL_ENV).ok();
+        Some(dashboard_url_with_env(region, env_origin.as_deref()).to_string())
     }
 
     async fn fetch_usage(&self, ctx: &FetchContext) -> Result<ProviderFetchResult, ProviderError> {

@@ -401,72 +401,26 @@ async fn web_and_cli_sources_are_unsupported() {
     assert_eq!(SiliconFlowProvider::new().available_sources().len(), 2);
 }
 
-static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-/// Restores `SILICONFLOW_BASE_URL` on drop, also after a panic. Create it while `ENV_LOCK` is held.
-struct BaseUrlEnvGuard(Option<std::ffi::OsString>);
-
-impl Drop for BaseUrlEnvGuard {
-    fn drop(&mut self) {
-        // SAFETY: the caller holds ENV_LOCK for the guard's lifetime.
-        unsafe {
-            match &self.0 {
-                Some(value) => std::env::set_var(BASE_URL_ENV, value),
-                None => std::env::remove_var(BASE_URL_ENV),
-            }
-        }
-    }
-}
-
-/// Runs `body` with `SILICONFLOW_BASE_URL` set to `value`, or unset for `None`.
-fn with_base_url_env<T>(value: Option<&str>, body: impl FnOnce() -> T) -> T {
-    let _lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let _restore = BaseUrlEnvGuard(std::env::var_os(BASE_URL_ENV));
-    // SAFETY: ENV_LOCK is held, and only these tests change SILICONFLOW_BASE_URL.
-    unsafe {
-        match value {
-            Some(value) => std::env::set_var(BASE_URL_ENV, value),
-            None => std::env::remove_var(BASE_URL_ENV),
-        }
-    }
-    body()
-}
-
 #[test]
 fn unsaved_region_follows_a_valid_environment_origin() {
-    with_base_url_env(Some("https://api.siliconflow.com/v1/"), || {
-        let provider = SiliconFlowProvider::new();
-        assert_eq!(provider.default_api_region(), Some("global"));
-        assert_eq!(
-            provider.dashboard_url_for_region("").as_deref(),
-            Some("https://cloud.siliconflow.com")
-        );
-    });
+    let env = Some("https://api.siliconflow.com/v1/");
+    assert_eq!(env_region_setting(env), Some("global"));
+    assert_eq!(
+        dashboard_url_with_env("", env),
+        "https://cloud.siliconflow.com"
+    );
 }
 
 #[test]
 fn unsaved_region_uses_china_for_an_invalid_environment_origin() {
-    with_base_url_env(Some("https://evil.example"), || {
-        let provider = SiliconFlowProvider::new();
-        assert_eq!(provider.default_api_region(), None);
-        assert_eq!(
-            provider.dashboard_url_for_region("").as_deref(),
-            Some("https://cloud.siliconflow.cn")
-        );
-    });
+    let env = Some("https://evil.example");
+    assert_eq!(env_region_setting(env), None);
+    assert_eq!(dashboard_url_with_env("", env), DASHBOARD_CN);
 }
 
 #[test]
 fn saved_region_keeps_the_dashboard_on_its_own_host_over_the_environment() {
-    with_base_url_env(Some("https://api.siliconflow.com"), || {
-        let provider = SiliconFlowProvider::new();
-        assert_eq!(
-            provider.dashboard_url_for_region("cn").as_deref(),
-            Some("https://cloud.siliconflow.cn")
-        );
-        assert_eq!(
-            resolve_origin(Some("https://api.siliconflow.com"), Some("cn")).unwrap(),
-            Region::China
-        );
-    });
+    let env = Some("https://api.siliconflow.com");
+    assert_eq!(dashboard_url_with_env("cn", env), DASHBOARD_CN);
+    assert_eq!(resolve_origin(env, Some("cn")).unwrap(), Region::China);
 }
