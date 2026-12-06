@@ -960,6 +960,7 @@ both counters are USD.
   403 ask you to check the API key in Settings, 429 reports rate limiting, and
   any other status reports a failed request. Response bodies are never echoed
   in errors.
+
 ### SiliconFlow
 
 SiliconFlow is disabled by default. In Settings → Providers → SiliconFlow, enter
@@ -979,13 +980,18 @@ Authorization: Bearer <API key>
 The international region uses `https://api.siliconflow.com` instead. If
 `SILICONFLOW_BASE_URL` is set, it picks the host and must be one of those two
 origins; any other value fails the refresh with an error and sends no request.
+When it is set, it also decides the currency, so the picker and the dashboard
+link can disagree until the variable is unset.
 
 - The **Balance** row is the total balance and the tray value. **Purchased** and
   **Bonus** rows appear when the account reports them. A **Status** row appears
   when the account status is not `normal`.
 - Amounts use CNY for the China region and USD for the international region.
 - The provider has no quota window, so it shows no reset time.
-- The dashboard link is `https://cloud.siliconflow.cn` for both regions.
+- The dashboard link follows the region picker: `https://cloud.siliconflow.cn`
+  for China and `https://cloud.siliconflow.com` for international. The API-key
+  link stays on `https://cloud.siliconflow.cn/account/ak` in both regions, so an
+  international user creates the key on the international console instead.
 
 ### Aerostack
 
