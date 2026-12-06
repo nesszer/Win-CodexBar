@@ -67,7 +67,8 @@ fn window_keys(today: NaiveDate, days: u32) -> Vec<String> {
 ///
 /// Activity reads only per-day totals, so it skips the Pi/OMP mirror pass
 /// (its summary was never read). It also keeps a Codex cache of its own under
-/// `{root}/token-activity/`: the shared Codex cost artifact (`codex-v1.json` for its owner home) records the coverage of
+/// `{root}/token-activity/`: the shared Codex cost artifact (`codex-v1.json` for its owner
+/// home) records the coverage of
 /// the 7/30-day cost scans, and a shorter scan there shrinks that coverage and
 /// forces every file in a year to be re-parsed on the next refresh. Activity
 /// writing into the same file would make both sides thrash and race.

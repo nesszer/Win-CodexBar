@@ -24,7 +24,6 @@ use crate::codex_costs::{
     add_codex_days_map_to_summary, add_codex_records_to_summary, codex_scan_dates,
     merge_codex_records_into_days, unmerge_codex_records_from_days,
 };
-use crate::codex_sessions::{codex_sessions_dir_candidates, default_wsl_roots};
 use crate::core::{
     CachedCostReport, CodexScanPauseReason, CostScanOptions, CostUsageCache, CostUsageDayRange,
     CostUsageFileUsage, JsonlScanner, ProviderId,
@@ -32,7 +31,6 @@ use crate::core::{
 use crate::cost_reporting_period::{CostReportingPeriod, MAX_ROLLING_DAYS};
 use crate::providers::claude::quota_history::ClaudeQuotaHistoryRecord;
 use crate::providers::opencodego::local as opencodego_local;
-use crate::settings::Settings;
 mod claude_events;
 mod claude_incomplete;
 mod claude_pricing;
@@ -467,9 +465,7 @@ impl CostScanner {
         if self.sessions_dirs_override.is_some() && !self.codex_home_scoped {
             return None;
         }
-        sessions_dirs
-            .first()
-            .map(|dir| crate::core::CodexHomeScope::new(dir))
+        crate::core::CodexHomeScope::for_walk(sessions_dirs)
     }
 
     /// Override the Codex Priority trace database (primarily for tests).

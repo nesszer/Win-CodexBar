@@ -331,7 +331,7 @@ fn empty_legacy_file_lets_the_first_home_to_ask_own_it() {
 }
 
 #[test]
-fn owner_marker_is_reused_so_the_legacy_file_is_not_decoded_again() {
+fn marker_beats_an_unreadable_legacy_file() {
     let root = tempfile::tempdir().unwrap();
     let cache = root.path().join("cache");
     let legacy = legacy_artifact(&cache);
@@ -432,12 +432,11 @@ fn current_scope_is_the_first_sessions_dir_the_scanner_walks() {
             .to_string(),
     ];
     let wsl = vec![home.join("wsl").join("sessions")];
-    let walked =
-        codex_sessions_dir_candidates(Some(home.clone()), codex_home.clone(), &custom, &wsl);
+    let walked = codex_sessions_dir_candidates(Some(home.clone()), codex_home, &custom, &wsl);
     assert!(walked.len() > 1, "the extra roots are discovered");
 
-    let scope = CodexHomeScope::for_home(Some(home.clone()), codex_home).unwrap();
-    assert_eq!(scope, CodexHomeScope::new(&walked[0]));
+    let scope = CodexHomeScope::for_walk(&walked).unwrap();
+    assert_eq!(scope.key(), CodexHomeScope::new(&walked[0]).key());
 }
 
 #[test]
@@ -455,6 +454,139 @@ fn codex_home_scope_is_set_only_when_injected_roots_opt_in() {
     assert_eq!(
         scoped.codex_home_scope(std::slice::from_ref(&sessions_a)),
         Some(CodexHomeScope::new(&sessions_a))
+    );
+}
+
+#[test]
+fn wsl_or_custom_only_history_is_owned_by_the_home_that_walks_it() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = root.path().join("cache");
+    let default_home = root.path().join("home").join(".codex").join("sessions");
+    let wsl = root
+        .path()
+        .join("wsl.localhost")
+        .join("Ubuntu")
+        .join("home")
+        .join("user")
+        .join(".codex")
+        .join("sessions");
+    let custom = root.path().join("d-drive").join("x").join("sessions");
+    write_session(&wsl, "w.jsonl", 7);
+    write_session(&custom, "c.jsonl", 5);
+    // Completed legacy file whose entries sit only under WSL-shaped and custom roots.
+    scan_unscoped(&cache, vec![wsl.clone(), custom.clone()]);
+    let legacy = legacy_artifact(&cache);
+    // The default home walks the WSL and custom roots too, so it owns the file.
+    let walks_all =
+        CodexHomeScope::for_walk(&[default_home.clone(), wsl.clone(), custom.clone()]).unwrap();
+    assert_eq!(
+        home_artifact(&cache, &walks_all),
+        legacy,
+        "the home whose walked roots hold all the history owns the legacy file"
+    );
+}
+
+#[test]
+fn a_home_that_misses_one_recorded_root_does_not_claim() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = root.path().join("cache");
+    let default_home = root.path().join("home").join(".codex").join("sessions");
+    let wsl = root
+        .path()
+        .join("wsl.localhost")
+        .join("Ubuntu")
+        .join("home")
+        .join("user")
+        .join(".codex")
+        .join("sessions");
+    let custom = root.path().join("d-drive").join("x").join("sessions");
+    write_session(&wsl, "w.jsonl", 7);
+    write_session(&custom, "c.jsonl", 5);
+    scan_unscoped(&cache, vec![wsl.clone(), custom.clone()]);
+    let legacy = legacy_artifact(&cache);
+
+    let partial = CodexHomeScope::for_walk(&[default_home.clone(), wsl.clone()]).unwrap();
+    assert_eq!(
+        home_artifact(&cache, &partial),
+        cost_usage_dir(&cache).join(partial.cache_file_name()),
+        "a home that does not walk the custom root keeps a hashed file"
+    );
+    assert!(
+        !cost_usage_dir(&cache).join(OWNER_MARKER_FILE).exists(),
+        "no marker is written"
+    );
+
+    let walks_all = CodexHomeScope::for_walk(&[default_home, wsl, custom]).unwrap();
+    assert_eq!(
+        home_artifact(&cache, &walks_all),
+        legacy,
+        "the home that walks every root still claims"
+    );
+}
+
+#[test]
+fn marker_written_by_another_home_is_never_taken_over() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = root.path().join("cache");
+    let legacy = legacy_artifact(&cache);
+    let sessions_a = root.path().join("home-a").join("sessions");
+    let sessions_b = root.path().join("home-b").join("sessions");
+    let sessions_c = root.path().join("home-c").join("sessions");
+    write_legacy_with_roots(
+        &legacy,
+        &[
+            sessions_a.to_string_lossy().to_string(),
+            sessions_b.to_string_lossy().to_string(),
+        ],
+    );
+    let scope_a = CodexHomeScope::new(&sessions_a);
+    let scope_b = CodexHomeScope::new(&sessions_b);
+    let scope_c = CodexHomeScope::new(&sessions_c);
+
+    // C is not named, so this call caches the roots and claims nothing.
+    assert!(!owns_legacy_artifact(&legacy, &scope_c));
+    // Another process records A as owner after this process cached the roots.
+    let marker = cost_usage_dir(&cache).join(OWNER_MARKER_FILE);
+    fs::write(
+        &marker,
+        serde_json::to_vec(&serde_json::json!({ "owner": scope_a.key() })).unwrap(),
+    )
+    .unwrap();
+    assert!(
+        !owns_legacy_artifact(&legacy, &scope_b),
+        "B does not take over A's marker"
+    );
+    assert!(owns_legacy_artifact(&legacy, &scope_a), "A stays the owner");
+}
+
+#[test]
+fn unreadable_legacy_file_stays_undecided_until_it_reads() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = root.path().join("cache");
+    let legacy = legacy_artifact(&cache);
+    let sessions_a = root.path().join("home-a").join("sessions");
+    fs::create_dir_all(cost_usage_dir(&cache)).unwrap();
+    fs::write(&legacy, b"half-written").unwrap();
+    let scope_a = CodexHomeScope::new(&sessions_a);
+
+    assert!(
+        !owns_legacy_artifact(&legacy, &scope_a),
+        "an unreadable file is not claimed"
+    );
+    assert!(
+        !cost_usage_dir(&cache).join(OWNER_MARKER_FILE).exists(),
+        "no marker is written"
+    );
+    assert_eq!(
+        fs::read(&legacy).unwrap(),
+        b"half-written",
+        "the file is untouched"
+    );
+
+    write_legacy_with_roots(&legacy, &[sessions_a.to_string_lossy().to_string()]);
+    assert!(
+        owns_legacy_artifact(&legacy, &scope_a),
+        "once readable, the named home claims it"
     );
 }
 
