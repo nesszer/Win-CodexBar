@@ -1007,7 +1007,7 @@ mod tests {
     }
 
     #[test]
-    fn balance_detail_ids_are_declared_only_by_nous_lithosai_and_tripo() {
+    fn balance_detail_ids_are_declared_only_by_nous_lithosai_trustedrouter_and_tripo() {
         assert_eq!(
             ProviderId::Nous.balance_display_detail_ids(),
             &["total-usable", "top-up-credits"]
