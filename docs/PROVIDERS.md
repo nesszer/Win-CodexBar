@@ -937,9 +937,12 @@ limit, with the reset time when the server reports one. The dashboard is
 
 - The cookie source in Settings → Providers → OpenDesign picks the session.
   Automatic reads the browser cookies that `amr-api.open-design.ai` would
-  receive and tries each session in turn, moving on only after the server
-  rejects one. Manual uses a pasted Cookie header. Off reads no browser.
-- There is no API key fallback. A request sends only the session cookie.
+  receive and tries each browser's session in turn, moving on only after the
+  server rejects one (401). A stored or imported cookie header is sent alone;
+  a 401 on it does not fall through to the browsers. Manual uses a pasted
+  Cookie header. Off reads no browser.
+- There is no API key fallback. A request sends every cookie a browser would
+  send to `amr-api.open-design.ai`, with no name filter.
 - Refresh makes two GET requests: `/api/v1/workspaces/current` for the active
   workspace, then `/api/v1/workspaces/{workspaceId}/billing/coding-plan-usage`
   with the `X-Vela-Workspace-Id` header.
