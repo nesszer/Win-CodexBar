@@ -857,8 +857,8 @@ reads that session's Google cookies for me.developers.google.com and google.com.
 In the CLI, Automatic reads browser cookies as the app does. Off (disabled) and an
 empty Manual source read no browser and fail closed.
 
-Within one browser profile, CodexBar checks accounts 0, 1, 2 and so on, and
-stops at the first account index that is signed out, repeats an earlier account, or
+Within one browser profile, CodexBar checks at most eight accounts (indexes 0 to 7)
+in order, and stops earlier at the first account index that is signed out, repeats an earlier account, or
 whose benefits request is denied (401 or 403); later accounts in that profile are not
 checked, as upstream does. If that stop happens at account 0, so no account in the
 profile was read, the profile counts as rejected and CodexBar moves on to the next
