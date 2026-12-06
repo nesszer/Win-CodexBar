@@ -977,11 +977,7 @@ GET https://api.siliconflow.cn/v1/user/info
 Authorization: Bearer <API key>
 ```
 
-The international region uses `https://api.siliconflow.com` instead. If
-`SILICONFLOW_BASE_URL` is set, it picks the host and must be one of those two
-origins; any other value fails the refresh with an error and sends no request.
-When it is set, it also decides the currency, so the picker and the dashboard
-link can disagree until the variable is unset.
+The international region uses `https://api.siliconflow.com` instead. A region saved in the picker always wins, and `SILICONFLOW_BASE_URL` is then ignored, even when it is invalid. With no saved region, `SILICONFLOW_BASE_URL` picks the host when set and must be one of those two origins (a trailing `/v1` is allowed); any other value fails the refresh with an error and sends no request. While nothing is saved, the picker and the dashboard link follow a valid `SILICONFLOW_BASE_URL`; with neither, they use the China host.
 
 - The **Balance** row is the total balance and the tray value. **Purchased** and
   **Bonus** rows appear when the account reports them. A **Status** row appears
@@ -992,6 +988,7 @@ link can disagree until the variable is unset.
   for China and `https://cloud.siliconflow.com` for international. The API-key
   link stays on `https://cloud.siliconflow.cn/account/ak` in both regions, so an
   international user creates the key on the international console instead.
+
 ### TrustedRouter
 
 TrustedRouter is disabled by default. In Settings → Providers →

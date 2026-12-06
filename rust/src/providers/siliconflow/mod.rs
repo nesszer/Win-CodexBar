@@ -65,6 +65,14 @@ impl Region {
         }
     }
 
+    /// Value the region picker stores for this region.
+    fn setting_value(self) -> &'static str {
+        match self {
+            Region::China => "cn",
+            Region::Global => "global",
+        }
+    }
+
     /// Stored region setting. Unset or unknown values use China, the upstream default.
     fn from_setting(raw: Option<&str>) -> Region {
         match raw
@@ -149,6 +157,13 @@ fn resolve_origin(
         Some(raw) => parse_origin(raw).ok_or_else(|| ProviderError::Other(ORIGIN_INVALID.into())),
         None => Ok(Region::China),
     }
+}
+
+/// The region a valid `SILICONFLOW_BASE_URL` names, read the way the fetch reads it.
+fn env_region() -> Option<Region> {
+    std::env::var(BASE_URL_ENV)
+        .ok()
+        .and_then(|raw| parse_origin(&raw))
 }
 
 pub struct SiliconFlowProvider {
@@ -240,8 +255,18 @@ impl Provider for SiliconFlowProvider {
         }
     }
 
+    fn default_api_region(&self) -> Option<&'static str> {
+        env_region().map(Region::setting_value)
+    }
+
     fn dashboard_url_for_region(&self, region: &str) -> Option<String> {
-        Some(dashboard_url_for_region(Some(region)).to_string())
+        // Nothing saved: the dashboard follows a valid environment origin, else China.
+        let value = if region.trim().is_empty() {
+            env_region().map(Region::setting_value)
+        } else {
+            Some(region)
+        };
+        Some(dashboard_url_for_region(value).to_string())
     }
 
     async fn fetch_usage(&self, ctx: &FetchContext) -> Result<ProviderFetchResult, ProviderError> {
