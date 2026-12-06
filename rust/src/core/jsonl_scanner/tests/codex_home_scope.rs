@@ -2,7 +2,8 @@
 //! its owner home; every other home gets its own hashed artifact that starts empty.
 
 use super::codex::home_scope::{
-    OWNER_MARKER_FILE, comparable_path, forget_legacy_claim, owns_legacy_artifact,
+    LEGACY_READS, OWNER_MARKER_ASIDE, OWNER_MARKER_FILE, comparable_path, forget_legacy_claim,
+    owns_legacy_artifact,
 };
 use super::*;
 use crate::codex_sessions::codex_sessions_dir_candidates;
@@ -378,6 +379,10 @@ fn unreadable_marker_is_decided_again_from_the_legacy_file() {
         owns_legacy_artifact(&legacy, &scope_b),
         "B is named, so it decides again and owns"
     );
+    assert!(
+        cost_usage_dir(&cache).join(OWNER_MARKER_ASIDE).exists(),
+        "the corrupt marker was moved aside"
+    );
 }
 
 #[test]
@@ -587,6 +592,124 @@ fn unreadable_legacy_file_stays_undecided_until_it_reads() {
     assert!(
         owns_legacy_artifact(&legacy, &scope_a),
         "once readable, the named home claims it"
+    );
+}
+
+#[test]
+fn a_reader_does_not_resolve_its_walk_once_a_marker_exists() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let root = tempfile::tempdir().unwrap();
+    let cache = root.path().join("cache");
+    let legacy = legacy_artifact(&cache);
+    let sessions_a = root.path().join("home-a").join("sessions");
+    let sessions_b = root.path().join("home-b").join("sessions");
+    let wsl = root.path().join("wsl").join("sessions");
+    write_legacy_with_roots(
+        &legacy,
+        &[
+            sessions_b.to_string_lossy().to_string(),
+            wsl.to_string_lossy().to_string(),
+        ],
+    );
+    let marker = cost_usage_dir(&cache).join(OWNER_MARKER_FILE);
+    fs::write(
+        &marker,
+        serde_json::to_vec(&serde_json::json!({ "owner": CodexHomeScope::new(&sessions_b).key() }))
+            .unwrap(),
+    )
+    .unwrap();
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counted = |calls: &Arc<AtomicUsize>| {
+        let calls = calls.clone();
+        move || {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Vec::<PathBuf>::new()
+        }
+    };
+    let reader_a = {
+        let calls = calls.clone();
+        let wsl = wsl.clone();
+        CodexHomeScope::with_walk_provider(&sessions_a, move || {
+            calls.fetch_add(1, Ordering::SeqCst);
+            vec![wsl.clone()]
+        })
+    };
+    let reader_b = CodexHomeScope::with_walk_provider(&sessions_b, counted(&calls));
+    assert!(!owns_legacy_artifact(&legacy, &reader_a));
+    assert!(owns_legacy_artifact(&legacy, &reader_b));
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        0,
+        "a marker answers without the walk"
+    );
+
+    // Control: with no marker, the walk is needed and resolved once.
+    let other_cache = root.path().join("other").join("cost-usage");
+    fs::create_dir_all(&other_cache).unwrap();
+    let other_legacy = other_cache.join("codex-v1.json");
+    write_legacy_with_roots(&other_legacy, &[wsl.to_string_lossy().to_string()]);
+    assert!(
+        owns_legacy_artifact(&other_legacy, &reader_a),
+        "A walks WSL and claims"
+    );
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        1,
+        "the walk is resolved once when it is needed"
+    );
+}
+
+#[test]
+fn an_unchanged_unreadable_legacy_file_is_parsed_once() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = root.path().join("cache");
+    let legacy = legacy_artifact(&cache);
+    let sessions_a = root.path().join("home-a").join("sessions");
+    fs::create_dir_all(cost_usage_dir(&cache)).unwrap();
+    fs::write(&legacy, b"half-written").unwrap();
+    let scope_a = CodexHomeScope::new(&sessions_a);
+
+    LEGACY_READS.with(|reads| reads.set(0));
+    for _ in 0..3 {
+        assert!(!owns_legacy_artifact(&legacy, &scope_a));
+    }
+    assert_eq!(
+        LEGACY_READS.with(|reads| reads.get()),
+        1,
+        "an unchanged file is parsed once"
+    );
+
+    write_legacy_with_roots(&legacy, &[sessions_a.to_string_lossy().to_string()]);
+    assert!(owns_legacy_artifact(&legacy, &scope_a));
+    assert_eq!(
+        LEGACY_READS.with(|reads| reads.get()),
+        2,
+        "a changed file is read again"
+    );
+}
+
+#[test]
+fn a_marker_that_cannot_be_read_is_not_replaced() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = root.path().join("cache");
+    let legacy = legacy_artifact(&cache);
+    let sessions_b = root.path().join("home-b").join("sessions");
+    write_legacy_with_roots(&legacy, &[sessions_b.to_string_lossy().to_string()]);
+    // A directory where the marker should be: it exists, but its bytes cannot be read.
+    let marker = cost_usage_dir(&cache).join(OWNER_MARKER_FILE);
+    fs::create_dir_all(&marker).unwrap();
+    let scope_b = CodexHomeScope::new(&sessions_b);
+
+    assert!(
+        !owns_legacy_artifact(&legacy, &scope_b),
+        "an unreadable marker leaves the file undecided"
+    );
+    assert!(marker.is_dir(), "the unreadable marker is left in place");
+    assert!(
+        !cost_usage_dir(&cache).join(OWNER_MARKER_ASIDE).exists(),
+        "nothing is moved aside"
     );
 }
 

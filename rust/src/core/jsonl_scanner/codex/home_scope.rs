@@ -5,28 +5,80 @@
 //! hashed artifact, `codex-h<hash>-v1.json`, which starts empty. The owner is recorded
 //! in a small marker beside the legacy file (`codex-v1.owner.json`).
 
+#[cfg(test)]
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 
-use crate::codex_sessions::ambient_codex_sessions_dirs;
+use crate::codex_sessions::{ambient_codex_sessions_dirs, codex_sessions_dir_candidates};
 use crate::core::CostUsageCacheBudget;
 
 /// Marker beside the legacy artifact that records the owning home's key.
 pub(crate) const OWNER_MARKER_FILE: &str = "codex-v1.owner.json";
+/// Where an unparsable marker is moved before a new one is published.
+pub(crate) const OWNER_MARKER_ASIDE: &str = "codex-v1.owner.corrupt";
+
+#[cfg(test)]
+thread_local! {
+    /// Counts parses of a legacy artifact on this thread, for tests.
+    pub(crate) static LEGACY_READS: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Sessions roots a home's scan walks. Resolved only when a claim needs them.
+type WalkProvider = Arc<dyn Fn() -> Vec<PathBuf> + Send + Sync>;
+
+#[derive(Clone)]
+enum Walked {
+    /// Keys known up front, from a scan that already built its list.
+    Known(Arc<BTreeSet<String>>),
+    /// Keys resolved on first use by a claim. `resolved` may be shared across scopes.
+    Lazy {
+        provider: WalkProvider,
+        resolved: Arc<OnceLock<BTreeSet<String>>>,
+    },
+}
+
+impl Walked {
+    fn contains(&self, root: &str) -> bool {
+        match self {
+            Self::Known(keys) => keys.contains(root),
+            Self::Lazy { provider, resolved } => resolved
+                .get_or_init(|| provider().iter().map(|dir| home_key(dir)).collect())
+                .contains(root),
+        }
+    }
+}
 
 /// Identity of one Codex home: its primary sessions directory, plus every sessions root its
-/// scan walks (custom dirs and WSL roots included).
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// scan walks (custom dirs and WSL roots included). The primary key is eager. The walk is
+/// resolved lazily, so a reader never touches Settings or WSL unless a claim needs the walk.
+#[derive(Clone)]
 pub struct CodexHomeScope {
     key: String,
-    walked: BTreeSet<String>,
+    walked: Walked,
+}
+
+impl PartialEq for CodexHomeScope {
+    fn eq(&self, other: &Self) -> bool {
+        self.key == other.key
+    }
+}
+
+impl Eq for CodexHomeScope {}
+
+impl std::fmt::Debug for CodexHomeScope {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CodexHomeScope")
+            .field("key", &self.key)
+            .finish_non_exhaustive()
+    }
 }
 
 impl CodexHomeScope {
@@ -35,25 +87,56 @@ impl CodexHomeScope {
     pub(crate) fn new(sessions_dir: &Path) -> Self {
         let key = home_key(sessions_dir);
         Self {
-            walked: BTreeSet::from([key.clone()]),
+            walked: Walked::Known(Arc::new(BTreeSet::from([key.clone()]))),
             key,
         }
     }
 
-    /// Scope for a scan that walks `sessions_dirs`; the first entry is the primary home. Every
-    /// scope is built here, so the scanner and the readers agree on the same list.
+    /// Scope for a scan that walks `sessions_dirs`; the first entry is the primary home. The
+    /// scanner builds its scope here from the list it already has.
     pub(crate) fn for_walk(sessions_dirs: &[PathBuf]) -> Option<Self> {
         let primary = sessions_dirs.first()?;
         Some(Self {
             key: home_key(primary),
-            walked: sessions_dirs.iter().map(|dir| home_key(dir)).collect(),
+            walked: Walked::Known(Arc::new(
+                sessions_dirs.iter().map(|dir| home_key(dir)).collect(),
+            )),
         })
     }
 
-    /// Scope of the ambient Codex home, from the same list the scanner walks. `None` when no home
-    /// resolves.
+    /// Scope of the ambient Codex home. The primary is the first candidate, found without
+    /// Settings or WSL. The walk is resolved once per process, and only if a claim needs it.
     pub fn current() -> Option<Self> {
-        Self::for_walk(&ambient_codex_sessions_dirs())
+        let primary = codex_sessions_dir_candidates(
+            dirs::home_dir(),
+            std::env::var("CODEX_HOME").ok(),
+            &[],
+            &[],
+        )
+        .into_iter()
+        .next()?;
+        Some(Self {
+            key: home_key(&primary),
+            walked: Walked::Lazy {
+                provider: Arc::new(ambient_codex_sessions_dirs),
+                resolved: ambient_walk(),
+            },
+        })
+    }
+
+    /// Scope with a walk provider, for tests. The provider runs only when a claim needs it.
+    #[cfg(test)]
+    pub(crate) fn with_walk_provider(
+        primary: &Path,
+        provider: impl Fn() -> Vec<PathBuf> + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            key: home_key(primary),
+            walked: Walked::Lazy {
+                provider: Arc::new(provider),
+                resolved: Arc::new(OnceLock::new()),
+            },
+        }
     }
 
     /// Comparable key of this home's primary sessions directory.
@@ -68,6 +151,27 @@ impl CodexHomeScope {
     }
 }
 
+/// The process-wide resolution of the ambient walk, shared by every `current()` scope.
+fn ambient_walk() -> Arc<OnceLock<BTreeSet<String>>> {
+    static AMBIENT: OnceLock<Arc<OnceLock<BTreeSet<String>>>> = OnceLock::new();
+    AMBIENT.get_or_init(|| Arc::new(OnceLock::new())).clone()
+}
+
+/// Size and mtime of a legacy artifact, used to notice a change in an unreadable file.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct FileStamp {
+    len: u64,
+    modified: Option<SystemTime>,
+}
+
+fn file_stamp(path: &Path) -> Option<FileStamp> {
+    let metadata = fs::metadata(path).ok()?;
+    Some(FileStamp {
+        len: metadata.len(),
+        modified: metadata.modified().ok(),
+    })
+}
+
 /// What this process knows about who may claim one legacy artifact.
 #[derive(Clone)]
 enum LegacyClaim {
@@ -75,8 +179,10 @@ enum LegacyClaim {
     Owner(String),
     /// Comparable roots the legacy file names. Empty means no home has claimed it yet.
     Roots(Vec<String>),
-    /// The file is present but unreadable, so it may be half-written. Nothing is cached.
-    Pending,
+    /// The file is unreadable as of this stamp. It is parsed again only when the stamp changes.
+    Pending(FileStamp),
+    /// The marker or the file cannot be read right now. Nothing is cached.
+    Undecided,
 }
 
 fn claims() -> &'static Mutex<HashMap<PathBuf, LegacyClaim>> {
@@ -92,58 +198,86 @@ fn lock_claims() -> MutexGuard<'static, HashMap<PathBuf, LegacyClaim>> {
 ///
 /// The owner is recorded once in the marker beside the artifact. Until a marker exists, a home
 /// may claim the file when its primary root is among the roots the legacy file names, or when
-/// every named root is one of its own walked roots. The roots are the pending scan roots, or
-/// else the roots of its entries. A file naming no roots goes to the first home to ask. A home
-/// that does not qualify gets its own hashed artifact and writes no marker. A present but
-/// unreadable file is left undecided, so a half-written copy cannot be claimed.
+/// every named root is one of its walked roots. The roots are the pending scan roots, or else
+/// the roots of its entries. A file naming no roots goes to the first home to ask. A home that
+/// does not qualify gets its own hashed artifact and writes no marker. A file or marker that
+/// cannot be read is undecided: nobody claims it until it reads.
 pub(crate) fn owns_legacy_artifact(legacy_path: &Path, scope: &CodexHomeScope) -> bool {
     match cached_or_read_claim(legacy_path) {
         LegacyClaim::Owner(owner) => owner == scope.key,
-        LegacyClaim::Pending => false,
+        LegacyClaim::Pending(_) | LegacyClaim::Undecided => false,
         LegacyClaim::Roots(roots) => {
             let eligible = roots.is_empty()
                 || roots.iter().any(|root| root == &scope.key)
                 || roots.iter().all(|root| scope.walked.contains(root));
-            eligible && record_owner(legacy_path, &scope.key) == scope.key
+            eligible && record_owner(legacy_path, &scope.key).as_deref() == Some(scope.key.as_str())
         }
     }
 }
 
 fn cached_or_read_claim(legacy_path: &Path) -> LegacyClaim {
-    if let Some(claim) = lock_claims().get(legacy_path).cloned() {
-        return claim;
-    }
     let marker = legacy_path.with_file_name(OWNER_MARKER_FILE);
-    let claim = if let Some(owner) = read_owner_marker(&marker) {
-        LegacyClaim::Owner(owner)
-    } else {
-        match read_legacy_roots(legacy_path) {
+    let stamp = file_stamp(legacy_path);
+    match lock_claims().get(legacy_path).cloned() {
+        Some(LegacyClaim::Pending(seen)) if stamp == Some(seen) => {
+            // The file is unchanged and still unreadable. Only the marker can change the answer.
+            return match read_owner_marker(&marker) {
+                MarkerRead::Owner(owner) => cache_claim(legacy_path, LegacyClaim::Owner(owner)),
+                MarkerRead::Unavailable => LegacyClaim::Undecided,
+                MarkerRead::Absent | MarkerRead::Corrupt => LegacyClaim::Pending(seen),
+            };
+        }
+        Some(LegacyClaim::Pending(_)) | None => {}
+        Some(claim) => return claim,
+    }
+    let claim = match read_owner_marker(&marker) {
+        MarkerRead::Owner(owner) => LegacyClaim::Owner(owner),
+        MarkerRead::Unavailable => return LegacyClaim::Undecided,
+        MarkerRead::Absent | MarkerRead::Corrupt => match read_legacy_roots(legacy_path) {
             LegacyRead::Absent => LegacyClaim::Roots(Vec::new()),
             LegacyRead::Roots(roots) => LegacyClaim::Roots(roots),
-            LegacyRead::Unreadable => return LegacyClaim::Pending,
-        }
+            LegacyRead::Unreadable => match stamp {
+                Some(seen) => LegacyClaim::Pending(seen),
+                None => return LegacyClaim::Undecided,
+            },
+        },
     };
+    cache_claim(legacy_path, claim)
+}
+
+fn cache_claim(legacy_path: &Path, claim: LegacyClaim) -> LegacyClaim {
     lock_claims().insert(legacy_path.to_path_buf(), claim.clone());
     claim
 }
 
-/// Records `key` as owner unless a readable marker already names one, then returns the owner
-/// on disk. A corrupt marker is replaced. A readable marker is never replaced.
-fn record_owner(legacy_path: &Path, key: &str) -> String {
+/// Records `key` as owner and returns the owner on disk, or `None` when the marker cannot be
+/// read or published yet. A readable marker is never replaced. A corrupt one is moved aside
+/// first. Only one process can move it, and the others find it gone and read the winner.
+fn record_owner(legacy_path: &Path, key: &str) -> Option<String> {
     let marker = legacy_path.with_file_name(OWNER_MARKER_FILE);
     match read_owner_marker(&marker) {
-        Some(_) => {}
-        None => publish_owner_marker(&marker, key, marker.exists()),
+        MarkerRead::Owner(_) => {}
+        MarkerRead::Absent => publish_owner_marker(&marker, key),
+        MarkerRead::Corrupt => {
+            let aside = legacy_path.with_file_name(OWNER_MARKER_ASIDE);
+            if fs::rename(&marker, &aside).is_ok() {
+                publish_owner_marker(&marker, key);
+            }
+        }
+        MarkerRead::Unavailable => return None,
     }
-    let owner = read_owner_marker(&marker).unwrap_or_else(|| key.to_string());
-    lock_claims().insert(legacy_path.to_path_buf(), LegacyClaim::Owner(owner.clone()));
-    owner
+    match read_owner_marker(&marker) {
+        MarkerRead::Owner(owner) => {
+            cache_claim(legacy_path, LegacyClaim::Owner(owner.clone()));
+            Some(owner)
+        }
+        MarkerRead::Absent | MarkerRead::Corrupt | MarkerRead::Unavailable => None,
+    }
 }
 
-/// Writes the marker through a temp sibling. With `replace` false, `hard_link` publishes it
-/// and fails if another writer got there first. With `replace` true, the corrupt marker is
-/// renamed over. Best effort: a failure only means the owner is decided again later.
-fn publish_owner_marker(path: &Path, owner: &str, replace: bool) {
+/// Publishes the marker through a temp sibling with `hard_link`, which never replaces an
+/// existing marker. Best effort: a failure only means the owner is decided again later.
+fn publish_owner_marker(path: &Path, owner: &str) {
     let Ok(json) = serde_json::to_vec(&OwnerMarker {
         owner: owner.to_string(),
     }) else {
@@ -161,17 +295,12 @@ fn publish_owner_marker(path: &Path, owner: &str, replace: bool) {
         ".{OWNER_MARKER_FILE}.{}-{nanos}.tmp",
         std::process::id()
     ));
-    if let Err(error) = fs::write(&tmp, &json) {
+    if let Err(error) = fs::write(&tmp, json) {
         let _removed_tmp = fs::remove_file(&tmp);
         tracing::debug!(%error, "Codex cache owner marker write failed");
         return;
     }
-    let published = if replace {
-        fs::rename(&tmp, path)
-    } else {
-        fs::hard_link(&tmp, path)
-    };
-    if let Err(error) = published
+    if let Err(error) = fs::hard_link(&tmp, path)
         && error.kind() != ErrorKind::AlreadyExists
     {
         tracing::debug!(%error, "Codex cache owner marker publish failed");
@@ -205,6 +334,8 @@ fn read_legacy_roots(legacy_path: &Path) -> LegacyRead {
     if metadata.len() > max_bytes {
         return LegacyRead::Unreadable;
     }
+    #[cfg(test)]
+    LEGACY_READS.with(|reads| reads.set(reads.get() + 1));
     let Ok(bytes) = fs::read(legacy_path) else {
         return LegacyRead::Unreadable;
     };
@@ -263,10 +394,23 @@ struct OwnerMarker {
     owner: String,
 }
 
-fn read_owner_marker(path: &Path) -> Option<String> {
-    let bytes = fs::read(path).ok()?;
-    let marker: OwnerMarker = serde_json::from_slice(&bytes).ok()?;
-    (!marker.owner.is_empty()).then_some(marker.owner)
+/// What a marker read found. Only `Corrupt` (bytes read, not a marker) may be replaced.
+enum MarkerRead {
+    Absent,
+    Corrupt,
+    Owner(String),
+    Unavailable,
+}
+
+fn read_owner_marker(path: &Path) -> MarkerRead {
+    match fs::read(path) {
+        Ok(bytes) => match serde_json::from_slice::<OwnerMarker>(&bytes) {
+            Ok(marker) if !marker.owner.is_empty() => MarkerRead::Owner(marker.owner),
+            _ => MarkerRead::Corrupt,
+        },
+        Err(error) if error.kind() == ErrorKind::NotFound => MarkerRead::Absent,
+        Err(_) => MarkerRead::Unavailable,
+    }
 }
 
 /// Forgets this process's claim on one legacy artifact, so the next call reads the marker or
