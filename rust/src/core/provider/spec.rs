@@ -825,7 +825,8 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
         .labels("Credits", "Credits")
         .dashboard("https://developers.tripo3d.ai/en/billing")
         .status("https://tripo3d.statuspage.io")
-        .poll_status_page(),
+        .poll_status_page()
+        .balance_details(&["balance"]),
     spec(P::SiliconFlow, "siliconflow", "SiliconFlow", "#6E29F5")
         .labels("Balance", "Balance")
         .dashboard("https://cloud.siliconflow.cn")
