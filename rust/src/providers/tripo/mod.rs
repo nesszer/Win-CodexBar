@@ -176,10 +176,15 @@ fn build_result(balance: Balance) -> ProviderFetchResult {
         reserved,
     } = balance;
     // Upstream declares no primary meter, but the snapshot needs one. The
-    // balance is informational and hidden on the card; no reset or percentage
-    // is inferred, and reserved credits are not subtracted again.
-    let usage =
-        UsageSnapshot::new(RateWindow::informational(String::from("Credits")).hidden_on_card());
+    // balance is the informational headline value (hidden on the card, shown
+    // as the CLI brief line); no reset or percentage is inferred, and reserved
+    // credits are not subtracted again.
+    let usage = UsageSnapshot::new(
+        RateWindow::informational(format::number(available, 2))
+            .hidden_on_card()
+            .with_description_as_detail(),
+    )
+    .with_primary_label("Balance");
     let rows = [
         row("balance", "Balance", format::number(available, 2)),
         row("reserved", "Reserved", format::number(reserved, 2)),

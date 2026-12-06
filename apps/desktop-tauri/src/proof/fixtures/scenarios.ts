@@ -1902,8 +1902,8 @@ function claudeEnterpriseCompactScenario(now: Date): ProofScenario {
 
 /**
  * Tripo credits. The amounts are invented for the proof, not account data:
- * 842.75 available and 60.25 reserved. The primary meter is informational and
- * hidden on the card, so the balance rows carry the numbers.
+ * 842.75 available and 60.25 reserved. The headline value is the balance (an
+ * informational primary, hidden on the card); the balance rows carry both.
  */
 function tripoSnapshot(now: Date): ProviderUsageSnapshot {
   return providerSnapshot(
@@ -1914,9 +1914,10 @@ function tripoSnapshot(now: Date): ProviderUsageSnapshot {
         ...rateWindow(now, 0, null, null),
         isInformational: true,
         hiddenOnCard: true,
-        resetDescription: "Credits",
+        resetDescription: "842.75",
+        descriptionIsDetail: true,
       },
-      primaryLabel: "Credits",
+      primaryLabel: "Balance",
       updatedAt: isoBefore(now, 1),
     },
     {

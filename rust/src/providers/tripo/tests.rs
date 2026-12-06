@@ -236,3 +236,20 @@ async fn redirects_are_not_followed_with_the_api_key() {
     redirected.assert_async().await;
     assert!(matches!(result, Err(ProviderError::Other(ref message)) if message == REQUEST_FAILED));
 }
+
+#[tokio::test]
+async fn brief_line_shows_the_balance_as_the_headline_value() {
+    let result = fetch(CONTRACT).await;
+    let line = crate::cli::usage::render_brief_text(ProviderId::Tripo, &result);
+    assert!(line.contains("Balance 125.75"), "{line}");
+    assert!(!line.contains("unavailable"), "{line}");
+}
+
+#[tokio::test]
+async fn full_text_output_does_not_echo_the_credits_label() {
+    let result = fetch(CONTRACT).await;
+    let text =
+        crate::cli::usage::render_text_with_status(ProviderId::Tripo, &result, None, false, None);
+    assert!(!text.contains("Credits: Credits"), "{text}");
+    assert!(text.contains("Balance: 125.75"), "{text}");
+}
