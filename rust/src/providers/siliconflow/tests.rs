@@ -158,17 +158,27 @@ async fn error_statuses_map_to_fixed_messages_without_echoing_the_body() {
     }
 }
 
-#[tokio::test]
-async fn invalid_env_origin_fails_before_any_request() {
-    let provider = SiliconFlowProvider::new();
-    match error_of(
-        provider
-            .fetch_api(&context(None), Some("https://evil.example"))
-            .await,
-    ) {
-        ProviderError::Other(message) => assert_eq!(message, ORIGIN_INVALID),
-        other => panic!("unexpected error: {other:?}"),
+#[test]
+fn invalid_env_origin_is_rejected_before_any_request() {
+    match resolve_origin(Some("https://evil.example"), None) {
+        Err(ProviderError::Other(message)) => assert_eq!(message, ORIGIN_INVALID),
+        other => panic!("unexpected result: {other:?}"),
     }
+}
+
+#[test]
+fn region_setting_selects_the_regional_origin() {
+    assert_eq!(Region::from_setting(Some("global")).origin(), ORIGIN_GLOBAL);
+    assert_eq!(Region::from_setting(Some("intl")).origin(), ORIGIN_GLOBAL);
+    assert_eq!(Region::from_setting(None).origin(), ORIGIN_CN);
+    assert_eq!(Region::from_setting(Some("unknown")).origin(), ORIGIN_CN);
+}
+
+#[tokio::test]
+async fn integer_valued_float_success_code_is_accepted() {
+    let body = r#"{"code":20000.0,"status":true,"data":{"totalBalance":"1.00"}}"#;
+    let result = fetch(body, None).await;
+    assert_eq!(detail(&result, "Balance").as_deref(), Some("CN¥1.00"));
 }
 
 #[test]

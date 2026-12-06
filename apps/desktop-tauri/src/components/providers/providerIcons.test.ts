@@ -172,6 +172,7 @@ describe("provider icon registry", () => {
   it("paints SiliconFlow with its brand color and icon", () => {
     expect(PROVIDER_ICON_REGISTRY.siliconflow.brandColor.toLowerCase()).toBe("#6e29f5");
     expect(PROVIDER_ICON_REGISTRY.siliconflow.svgPath).toContain('fill="currentColor"');
+    expect(PROVIDER_ICON_REGISTRY.siliconflow.svgPath).toContain("M50.7172 0H27.6622");
   });
 
   it("uses the user's override, else the brand color, for card bars", () => {
