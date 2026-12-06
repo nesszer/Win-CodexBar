@@ -928,6 +928,27 @@ rejected before any request.
   only for a loopback host (`127.0.0.1`, `localhost`, `[::1]`), with no
   credentials, query, or fragment. Any other value is ignored with a warning.
 
+### OpenDesign
+
+OpenDesign is the Open Design cloud workspace. CodexBar shows the five-hour and
+weekly subscription allowance of the active workspace: credits used against the
+limit, with the reset time when the server reports one. The dashboard is
+`https://open-design.ai/cloud/dashboard`.
+
+- The cookie source in Settings → Providers → OpenDesign picks the session.
+  Automatic reads the browser cookies that `amr-api.open-design.ai` would
+  receive and tries each session in turn, moving on only after the server
+  rejects one. Manual uses a pasted Cookie header. Off reads no browser.
+- There is no API key fallback. A request sends only the session cookie.
+- Refresh makes two GET requests: `/api/v1/workspaces/current` for the active
+  workspace, then `/api/v1/workspaces/{workspaceId}/billing/coding-plan-usage`
+  with the `X-Vela-Workspace-Id` header.
+- Windows are matched by duration (18000 seconds for the five-hour window,
+  604800 seconds for the weekly one), not by their order in the response. A
+  window that is absent is left out. A malformed response, or a workspace that
+  is not eligible for subscription usage, fails with a message that says so; no
+  value is guessed. A measured zero stays zero.
+
 ### abliteration.ai
 
 abliteration.ai is disabled by default. In Settings → Providers →

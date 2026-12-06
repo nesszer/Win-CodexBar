@@ -42,7 +42,8 @@ impl Settings {
                 | ProviderId::Xapi
                 | ProviderId::Parallel
                 | ProviderId::ClaudePlatform
-                | ProviderId::TraeCn => "auto",
+                | ProviderId::TraeCn
+                | ProviderId::OpenDesign => "auto",
                 _ => DEFAULT_COOKIE_SOURCE,
             })
     }

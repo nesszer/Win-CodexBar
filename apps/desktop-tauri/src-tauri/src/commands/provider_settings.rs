@@ -330,6 +330,7 @@ fn cookie_source_provider(provider_id: &str) -> Option<codexbar::core::ProviderI
         "parallel" => ProviderId::Parallel,
         "claudeplatform" => ProviderId::ClaudePlatform,
         "traecn" => ProviderId::TraeCn,
+        "opendesign" => ProviderId::OpenDesign,
         _ => return None,
     })
 }
@@ -994,6 +995,13 @@ pub fn cookie_source_options_for(provider_id: &str, lang: Language) -> Vec<Cooki
         // Upstream's Muse (muse.ai) cookie source: automatic browser import,
         // a pasted header, or off.
         "museai" => vec![
+            cookie_option(lang, "auto", None),
+            cookie_option(lang, "manual", None),
+            cookie_option(lang, "off", None),
+        ],
+        // Upstream's OpenDesign cookie source: automatic browser import,
+        // a pasted header, or off.
+        "opendesign" => vec![
             cookie_option(lang, "auto", None),
             cookie_option(lang, "manual", None),
             cookie_option(lang, "off", None),

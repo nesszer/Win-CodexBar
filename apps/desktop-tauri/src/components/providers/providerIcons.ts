@@ -5,6 +5,7 @@
 import { contrastRatio, mixWithWhite } from "../../lib/color";
 import abacus from "./icons/ProviderIcon-abacus.svg?raw";
 import abliteration from "./icons/ProviderIcon-abliteration.svg?raw";
+import opendesign from "./icons/ProviderIcon-opendesign.svg?raw";
 import aerostack from "./icons/ProviderIcon-aerostack.svg?raw";
 import alibaba from "./icons/ProviderIcon-alibaba.svg?raw";
 import amp from "./icons/ProviderIcon-amp.svg?raw";
@@ -127,6 +128,7 @@ export interface ProviderIcon {
 const RAW: Record<string, string> = {
   abacus: tint(abacus),
   abliteration: tint(abliteration),
+  opendesign: tint(opendesign),
   aerostack: tint(aerostack),
   alibaba: tint(alibaba),
   amp: tint(amp),
@@ -240,6 +242,7 @@ export const PROVIDER_ICON_REGISTRY: Record<string, ProviderIcon> = {
   traecn:       { id: "traecn",       brandColor: "#4D7CFE", fallbackLetter: "T", svgPath: RAW.traecn },
   chatbox:     { id: "chatbox",     brandColor: "#228BE6", fallbackLetter: "C", svgPath: RAW.chatbox },
   abliteration: { id: "abliteration", brandColor: "#1B1B1B", fallbackLetter: "A", svgPath: RAW.abliteration },
+  opendesign: { id: "opendesign", brandColor: "#202020", fallbackLetter: "O", svgPath: RAW.opendesign },
   pi:          { id: "pi",          brandColor: "#4d9abf", fallbackLetter: "P", svgPath: RAW.pi },
   codebuff:    { id: "codebuff",    brandColor: "#00ff95", fallbackLetter: "B", svgPath: RAW.codebuff },
   coderabbit:  { id: "coderabbit",  brandColor: "#ff5c35", fallbackLetter: "C", svgPath: RAW.coderabbit },
@@ -428,6 +431,7 @@ const ALIASES: Record<string, string> = {
   "chatbox-ai": "chatbox",
   "abliteration.ai": "abliteration",
   "abliteration ai": "abliteration",
+  "open-design": "opendesign",
   "chutes ai": "chutes",
   "chutes-ai": "chutes",
   "lite llm": "litellm",

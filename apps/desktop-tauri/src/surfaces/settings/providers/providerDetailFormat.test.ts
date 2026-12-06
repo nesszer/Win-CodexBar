@@ -146,6 +146,7 @@ describe("providerSourceHintShort", () => {
     ["langdock", "ProviderSourceWebShort"],
     ["lithosai", "ProviderSourceWebShort"],
     ["museai", "ProviderSourceWebShort"],
+    ["opendesign", "ProviderSourceWebShort"],
     ["workbuddy", "ProviderSourceWebShort"],
   ])("labels %s by the source its fetcher reports", (id, key) => {
     expect(providerSourceHintShort(id, t)).toBe(key);

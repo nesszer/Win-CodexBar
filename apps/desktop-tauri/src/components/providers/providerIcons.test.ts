@@ -162,6 +162,11 @@ describe("provider icon registry", () => {
     expect(PROVIDER_ICON_REGISTRY.elevenlabs.brandColor.toLowerCase()).toBe("#111827");
   });
 
+  it("uses the OpenDesign icon in its brand color", () => {
+    expect(PROVIDER_ICON_REGISTRY.opendesign.brandColor.toLowerCase()).toBe("#202020");
+    expect(PROVIDER_ICON_REGISTRY.opendesign.svgPath).toContain('fill="currentColor"');
+  });
+
   it("paints abliteration.ai bars in the label color and resolves its display name", () => {
     expect(providerBarAccent("abliteration")).toBe("var(--text-primary, rgba(0, 0, 0, 0.85))");
     expect(providerBarAccent("abliteration.ai")).toBe("var(--text-primary, rgba(0, 0, 0, 0.85))");
@@ -200,6 +205,7 @@ describe("provider icon registry", () => {
       "flora",
       "linkup",
       "manus",
+      "opendesign",
       "parallel",
       "replicate",
       "soniox",
