@@ -162,7 +162,7 @@ impl ProviderId {
     }
 
     /// Cookie sources for this provider's Settings picker, in display order.
-    /// The first is the default. Empty when the provider has no picker.
+    /// The first is the default. Empty when the provider declares no list here (its picker, if any, is still in the shell's per-id table).
     pub fn cookie_source_values(self) -> &'static [&'static str] {
         self.spec().cookie_source_values
     }

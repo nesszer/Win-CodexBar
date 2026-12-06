@@ -938,9 +938,11 @@ limit, with the reset time when the server reports one. The dashboard is
 - The cookie source in Settings → Providers → OpenDesign picks the session.
   Automatic reads the browser cookies that `amr-api.open-design.ai` would
   receive and tries each browser's session in turn, moving on only after the
-  server rejects one (401). A stored or imported cookie header is sent alone;
-  a 401 on it does not fall through to the browsers. Manual uses a pasted
-  Cookie header. Off reads no browser.
+  server rejects one (401). In the app, a stored or imported cookie header is
+  sent alone, and a 401 on it does not fall through to the browsers. The CLI's
+  Auto reads browsers and ignores the stored cookie. Manual uses a pasted
+  Cookie header. Off, and Manual with no saved header, read no browser in both
+  the app and the CLI.
 - There is no API key fallback. A request sends every cookie a browser would
   send to `amr-api.open-design.ai`, with no name filter.
 - Refresh makes two GET requests: `/api/v1/workspaces/current` for the active
@@ -948,7 +950,9 @@ limit, with the reset time when the server reports one. The dashboard is
   with the `X-Vela-Workspace-Id` header.
 - Windows are matched by duration (18000 seconds for the five-hour window,
   604800 seconds for the weekly one), not by their order in the response. A
-  window that is absent is left out. A malformed response, or a workspace that
+  window that is absent is left out, except that a weekly-only workspace keeps
+  a hidden session placeholder (the brief prints `Session unavailable`) so the
+  weekly window stays the secondary. A malformed response, or a workspace that
   is not eligible for subscription usage, fails with a message that says so; no
   value is guessed. A measured zero stays zero.
 

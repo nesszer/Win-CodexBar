@@ -167,8 +167,8 @@ impl OpenDesignProvider {
     }
 
     /// One GET carrying every cookie a browser would send to amr-api.open-design.ai
-    /// (no name filter). Status classes follow upstream;
-    /// response bodies are read only on 200 and never reach an error message.
+    /// (no name filter). Response bodies are read only on 200 and never reach an
+    /// error message.
     async fn get_json(
         &self,
         url: &str,

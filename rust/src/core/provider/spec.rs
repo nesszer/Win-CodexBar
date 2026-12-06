@@ -45,7 +45,7 @@ pub(crate) struct ProviderSpec {
     /// module. Off by default: a `status(...)` URL alone is only a UI link.
     pub(crate) status_page_polled: bool,
     /// Cookie sources offered in the Settings picker, in display order. The
-    /// first value is the default. Empty when the provider has no picker.
+    /// first value is the default. Empty when the provider declares no list here (its picker, if any, is still in the shell's per-id table).
     pub(crate) cookie_source_values: &'static [&'static str],
 }
 
@@ -843,8 +843,6 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
         .labels("Balance", "Balance")
         .dashboard("https://cloud.siliconflow.cn")
         .balance_details(&["balance"]),
-    // Off and an empty manual source keep the usage source and pass no
-    // header, so the provider answers `missingCredential` without a browser read.
     spec(P::OpenDesign, "opendesign", "OpenDesign", "#202020")
         .labels("Session", "Weekly")
         .cookie("amr-api.open-design.ai")
