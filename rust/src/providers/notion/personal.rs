@@ -121,7 +121,8 @@ fn allowance(entries: &[Value], bucket_id: &str, title: &'static str) -> Option<
     };
     // The credit counts keep more precision than the percent-scale fields.
     let used_percent = credits.map_or(percent, |(used, limit)| used / limit * 100.0);
-    let mut window = RateWindow::with_details(used_percent, window_minutes, resets_at, None);
+    let mut window = RateWindow::with_details(used_percent, window_minutes, resets_at, None)
+        .with_measured_duration();
     if let Some((_, limit)) = credits {
         window = window.with_quota(limit, "credits");
     }

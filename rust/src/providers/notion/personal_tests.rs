@@ -110,3 +110,48 @@ fn credits_format_groups_and_keeps_three_decimals() {
     assert_eq!(format_credits(0.0), "0");
     assert_eq!(format_credits(1_234_567.5), "1,234,567.5");
 }
+
+#[test]
+fn measured_month_end_period_keeps_its_thirty_days() {
+    use chrono::TimeZone;
+    // 2027-03-31T00:00Z to 2027-04-30T00:00Z is a measured 30-day period,
+    // not a calendar month: it must not resolve to the 31-day March 30 span.
+    let allowances = PersonalAllowances::parse(Some(&json!([{
+        "bucketId": "auto",
+        "cadence": "billing_period",
+        "state": "resolved",
+        "used": 10,
+        "limit": 100,
+        "periodStartMs": 1806451200000_i64,
+        "periodEndMs": 1809043200000_i64,
+    }])));
+    let standard = allowances.standard.as_ref().expect("Standard");
+    let now = Utc.with_ymd_and_hms(2027, 4, 10, 0, 0, 0).unwrap();
+    let pace = crate::providers::notion::PACE_CAPABILITY;
+
+    assert_eq!(standard.window.window_minutes, Some(43_200));
+    assert!(pace.supports_reset_window_pace(&standard.window, now));
+    assert_eq!(
+        pace.resolved_reset_window_for_pace(&standard.window)
+            .window_minutes,
+        Some(43_200)
+    );
+}
+
+#[test]
+fn legacy_sentinel_window_still_infers_the_calendar_month() {
+    use chrono::TimeZone;
+    let resets = Utc.with_ymd_and_hms(2027, 4, 30, 0, 0, 0).unwrap();
+    let legacy = RateWindow::with_details(
+        10.0,
+        Some(crate::core::MONTHLY_WINDOW_SENTINEL_MINUTES),
+        Some(resets),
+        None,
+    );
+    assert_eq!(
+        crate::providers::notion::PACE_CAPABILITY
+            .resolved_reset_window_for_pace(&legacy)
+            .window_minutes,
+        Some(44_640)
+    );
+}
