@@ -169,7 +169,7 @@ const POLICIES: Readonly<Record<string, UsageSourcePolicy>> = {
       {
         value: "auto",
         label: "Auto",
-        description: "Uses the configured Token Plan API key; browser cookies are read only when no key is set.",
+        description: "Uses the configured Token Plan API key; browser cookies are read only when no key is saved in Settings.",
         descriptionKey: "ProviderMiMoUsageSourceAutoHelp",
       },
       {

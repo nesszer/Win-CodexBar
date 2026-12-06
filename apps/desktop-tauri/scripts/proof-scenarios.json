@@ -439,7 +439,7 @@
       "query": "window=settings&tab=providers:mimo&fixture=mimo-token-plan-key&theme=dark",
       "size": [880, 760],
       "steps": [
-        { "expectText": ["Xiaomi MiMo", "Usage source", "Auto", "API", "Browser cookies", "Uses the configured Token Plan API key; browser cookies are read only when no key is set."] },
+        { "expectText": ["Xiaomi MiMo", "Usage source", "Auto", "API", "Browser cookies", "Uses the configured Token Plan API key; browser cookies are read only when no key is saved in Settings."] },
         { "expectText": ["Region", "China mainland", "Singapore", "API Key", "Optional: a Token Plan API key (tp-…) reads Token Plan quota without browser cookies. Pick the API region that matches your Token Plan base URL."] },
         { "expectSelector": ".provider-detail-region select[aria-label=\"Region\"] option[value=\"sgp\"]" },
         { "click": { "selector": "button", "label": "API", "near": "Usage source" } },
