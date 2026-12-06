@@ -1,14 +1,11 @@
 //! Per-home Codex cost cache (upstream #4773). Switching homes keeps each home's
 //! coverage apart, and the legacy unscoped artifact moves only to the home that recorded it.
 
-use super::codex::home_scope::{
-    LegacyOwners, comparable_path, prune_stale_home_stores, read_sidecar, unix_ms,
-};
+use super::codex::home_scope::{LegacyOwners, comparable_path, read_sidecar};
 use super::*;
 use crate::cost_scanner::{CostScanner, CostSummary};
 use chrono::{Duration, Local, Utc};
 use std::path::PathBuf;
-use std::time::SystemTime;
 
 /// One recent Codex token_count row in today's partition (synthetic).
 fn write_session(sessions: &Path, name: &str, input_tokens: u64) {
@@ -333,42 +330,87 @@ fn comparable_paths_fold_case_and_separators_only_on_windows() {
 }
 
 #[test]
-fn per_home_store_is_pruned_once_its_home_folder_has_been_missing_for_seven_days() {
+fn verbatim_unc_paths_keep_server_and_share_as_the_root() {
+    assert_eq!(
+        comparable_path(r"\\?\UNC\Server\Share\Home\sessions", true),
+        "//server/share/home/sessions"
+    );
+    assert_eq!(
+        comparable_path(r"\\?\UNC\server\share\home\sessions\", false),
+        "//server/share/home/sessions"
+    );
+    assert_eq!(
+        comparable_path(r"\\?\UNC\server\share\home", true),
+        comparable_path(r"\\server\share\home", true),
+        "a verbatim UNC path compares like its plain form"
+    );
+    assert_eq!(
+        comparable_path(r"\\?\C:\Users\X\.codex\sessions", true),
+        "c:/users/x/.codex/sessions"
+    );
+}
+
+#[test]
+fn archived_rollouts_belong_to_the_home_that_holds_their_archive() {
+    let scope_a = CodexHomeScope::new(Path::new("/work/home-a/sessions"), "");
+    let scope_b = CodexHomeScope::new(Path::new("/work/home-b/sessions"), "");
+    let entries = [
+        "/work/home-a/sessions/2026/12/07/a.jsonl",
+        "/work/home-a/archived_sessions/a-archived.jsonl",
+        "/work/home-b/sessions/2026/12/07/b.jsonl",
+        "/work/home-b/archived_sessions/b-archived.jsonl",
+    ];
+    let mut owners = LegacyOwners::default();
+    let (mut to_a, mut to_b) = (Vec::new(), Vec::new());
+    for entry in entries {
+        let root = owners.owner_of(entry);
+        if scope_a.owns_entry(root.as_deref()) {
+            to_a.push(entry);
+        }
+        if scope_b.owns_entry(root.as_deref()) {
+            to_b.push(entry);
+        }
+    }
+    assert_eq!(to_a, entries[..2]);
+    assert_eq!(to_b, entries[2..]);
+}
+
+#[test]
+fn adoption_publish_keeps_a_target_that_appears_before_publish() {
     let root = tempfile::tempdir().unwrap();
-    let cache = root.path().join("cache");
-    let dir = cost_usage_dir(&cache);
-    fs::create_dir_all(&dir).unwrap();
-    let legacy_file = dir.join("codex-v1.json");
-    fs::write(&legacy_file, "{}").unwrap();
-    let live_sessions = root.path().join("home-live").join("sessions");
-    fs::create_dir_all(&live_sessions).unwrap();
-    let gone = CodexHomeScope::new(&root.path().join("home-gone").join("sessions"), "");
-    let live = CodexHomeScope::new(&live_sessions, "");
-
-    let t0 = unix_ms(SystemTime::now());
-    let mut first = CostUsageCache::default();
-    JsonlScanner::save_cache_for_home(ProviderId::Codex, &mut first, Some(&cache), Some(&gone));
-    let mut second = CostUsageCache::default();
-    JsonlScanner::save_cache_for_home(ProviderId::Codex, &mut second, Some(&cache), Some(&live));
-    let gone_artifact = home_artifact(&cache, &gone);
-    let live_artifact = home_artifact(&cache, &live);
-    assert!(gone_artifact.exists() && live_artifact.exists());
-
-    let keep = root.path().join("unrelated");
-    let day = 24 * 60 * 60 * 1000;
-    prune_stale_home_stores(&dir, &keep, t0 + 6 * day);
-    assert!(
-        gone_artifact.exists(),
-        "six days missing is inside the grace period"
+    let target = root.path().join("codex-h0000000000000000-v1.json");
+    let competing = b"competing save".to_vec();
+    let cache = CostUsageCache::default();
+    crate::core::jsonl_scanner::persistence::write_cache_atomically(&target, &cache, || {
+        fs::write(&target, &competing).unwrap();
+    })
+    .unwrap();
+    assert_eq!(
+        fs::read(&target).unwrap(),
+        competing,
+        "the existing target is kept"
     );
+    let temps: Vec<String> = fs::read_dir(root.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().to_string())
+        .filter(|name| name.ends_with(".tmp"))
+        .collect();
+    assert!(temps.is_empty(), "the temp file is discarded");
+}
 
-    prune_stale_home_stores(&dir, &keep, t0 + 8 * day);
-    assert!(
-        !gone_artifact.exists(),
-        "a home missing past seven days is pruned"
+#[test]
+fn adoption_publish_creates_a_missing_target() {
+    let root = tempfile::tempdir().unwrap();
+    let target = root.path().join("codex-h0000000000000000-v1.json");
+    let cache = CostUsageCache::default();
+    crate::core::jsonl_scanner::persistence::write_cache_atomically(&target, &cache, || {})
+        .unwrap();
+    assert!(target.exists());
+    assert_eq!(
+        fs::read_dir(root.path()).unwrap().count(),
+        1,
+        "no temp file remains"
     );
-    assert!(live_artifact.exists(), "a home whose folder exists is kept");
-    assert!(legacy_file.exists(), "the legacy artifact is never pruned");
 }
 
 #[test]

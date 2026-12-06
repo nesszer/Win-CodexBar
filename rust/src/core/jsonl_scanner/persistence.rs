@@ -1,8 +1,7 @@
 //! Loading and saving the per-provider cost cache artifact.
 
 use super::codex::home_scope::{
-    CodexHomeScope, HomeSidecar, LegacyOwners, comparable_root, legacy_stamp,
-    prune_stale_home_stores, read_sidecar, unix_ms, write_sidecar,
+    CodexHomeScope, LegacyOwners, comparable_root, legacy_stamp, read_sidecar, write_sidecar,
 };
 use super::*;
 use std::time::SystemTime;
@@ -202,8 +201,6 @@ impl JsonlScanner {
     }
 
     /// Save one Codex home's cache, or the unscoped artifact when `home` is `None`.
-    /// A home save also records the home's sidecar and prunes per-home artifacts whose
-    /// home folder has been missing past the grace period.
     pub fn save_cache_for_home(
         provider: ProviderId,
         cache: &mut CostUsageCache,
@@ -217,14 +214,6 @@ impl JsonlScanner {
             &cache_path,
             crate::core::CostUsageCacheBudget::MAX_LOAD_BYTES,
         );
-        if let Some(scope) = home
-            && provider == ProviderId::Codex
-        {
-            record_home_key(&cache_path, scope);
-            if let Some(dir) = cache_path.parent() {
-                prune_stale_home_stores(dir, &cache_path, unix_ms(SystemTime::now()));
-            }
-        }
     }
 
     /// Shared writer for the unscoped and per-home artifacts.
@@ -437,9 +426,8 @@ impl JsonlScanner {
             }
         };
         drop(bytes);
-        sidecar.home_key = Some(scope.key().to_string());
         match partition_legacy_cache(legacy_cache, scope) {
-            Some(adopted) => match write_cache_atomically(&target, &adopted) {
+            Some(adopted) => match write_cache_atomically(&target, &adopted, || {}) {
                 Ok(()) => {
                     sidecar.legacy_not_owner = None;
                     write_sidecar(&sidecar_path, &sidecar);
@@ -506,9 +494,16 @@ fn partition_legacy_cache(
     Some(cache)
 }
 
-/// Writes a cache to a temp sibling and renames it into place, so a reader never
-/// sees a partial target. The temp file is removed when either step fails.
-fn write_cache_atomically(target: &Path, cache: &CostUsageCache) -> std::io::Result<()> {
+/// Publishes an adopted home cache without replacing a target that already exists. The
+/// payload goes to a temp sibling first. `hard_link` then fails when a save has landed at
+/// `target` since the caller's check, and that artifact is kept. The temp file is removed in
+/// every case. `before_publish` runs between the write and the link: production passes a
+/// no-op, and the test seam creates a competing target.
+pub(super) fn write_cache_atomically(
+    target: &Path,
+    cache: &CostUsageCache,
+    before_publish: impl FnOnce(),
+) -> std::io::Result<()> {
     let dir = target
         .parent()
         .ok_or_else(|| std::io::Error::other("cache target has no folder"))?;
@@ -523,23 +518,18 @@ fn write_cache_atomically(target: &Path, cache: &CostUsageCache) -> std::io::Res
         .map(|elapsed| elapsed.as_nanos())
         .unwrap_or(0);
     let tmp = dir.join(format!(".{file_name}.{}-{nanos}.tmp", std::process::id()));
-    let written = fs::write(&tmp, &json).and_then(|()| fs::rename(&tmp, target));
-    if written.is_err() {
+    if let Err(error) = fs::write(&tmp, &json) {
         let _removed_tmp = fs::remove_file(&tmp);
+        return Err(error);
     }
-    written
-}
-
-/// Records which home an artifact belongs to, so pruning can find its folder.
-fn record_home_key(artifact: &Path, scope: &CodexHomeScope) {
-    let Some(dir) = artifact.parent() else {
-        return;
-    };
-    let sidecar_path = dir.join(scope.sidecar_file_name());
-    let mut sidecar: HomeSidecar = read_sidecar(&sidecar_path).unwrap_or_default();
-    if sidecar.home_key.as_deref() == Some(scope.key()) {
-        return;
+    before_publish();
+    let published = fs::hard_link(&tmp, target);
+    let _removed_tmp = fs::remove_file(&tmp);
+    match published {
+        Ok(()) => Ok(()),
+        // The link is refused because the target exists. Keep that artifact: the caller
+        // loads it, and it is never replaced.
+        Err(_) if target.exists() => Ok(()),
+        Err(error) => Err(error),
     }
-    sidecar.home_key = Some(scope.key().to_string());
-    write_sidecar(&sidecar_path, &sidecar);
 }

@@ -5,8 +5,7 @@
 //! coverage and catch-up progress. The pre-scoping `codex-v1.json` is only a
 //! migration source: it is read, never edited, and each home adopts just the
 //! entries whose files sit under its own sessions root. A small sidecar beside
-//! each per-home artifact records the home path, a legacy stamp the home declined,
-//! and when the home folder was first seen missing.
+//! each per-home artifact records a legacy stamp the home declined.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -15,10 +14,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 
 use crate::codex_sessions::codex_sessions_dir_candidates;
-
-/// A per-home artifact is removed once its home folder has been missing this long.
-/// This is a local rule for the app's own cache files; upstream #4773 has no such rule.
-pub(crate) const MISSING_HOME_GRACE_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 
 /// Identity of one Codex home, derived from its primary sessions directory.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -92,17 +87,30 @@ impl LegacyOwners {
     /// Comparable sessions root above `entry_key`, or `None` when the path has no
     /// `sessions` ancestor.
     pub(crate) fn owner_of(&mut self, entry_key: &str) -> Option<String> {
-        let root = Path::new(entry_key).ancestors().find(|ancestor| {
-            ancestor
-                .file_name()
-                .is_some_and(|name| name.eq_ignore_ascii_case("sessions"))
-        })?;
-        if let Some(key) = self.resolved.get(root) {
+        let root = Path::new(entry_key)
+            .ancestors()
+            .find_map(sessions_root_of)?;
+        if let Some(key) = self.resolved.get(&root) {
             return Some(key.clone());
         }
-        let key = home_key(root);
-        self.resolved.insert(root.to_path_buf(), key.clone());
+        let key = home_key(&root);
+        self.resolved.insert(root, key.clone());
         Some(key)
+    }
+}
+
+/// The sessions root that an ancestor of a legacy entry identifies. A `sessions` folder is
+/// its own root. An `archived_sessions` folder (flat archived rollouts) belongs to the home
+/// above it, so its root is that home's `sessions` folder. This is the inverse of
+/// `codex_archived_sessions_dir` in `cost_scanner/codex/flat_sources.rs`, which is private there.
+fn sessions_root_of(ancestor: &Path) -> Option<PathBuf> {
+    let name = ancestor.file_name()?;
+    if name.eq_ignore_ascii_case("sessions") {
+        Some(ancestor.to_path_buf())
+    } else if name.eq_ignore_ascii_case("archived_sessions") {
+        ancestor.parent().map(|home| home.join("sessions"))
+    } else {
+        None
     }
 }
 
@@ -138,12 +146,17 @@ fn resolve_path(path: &Path) -> PathBuf {
     }
 }
 
-/// Normalizes a path string for comparison: drops the verbatim prefix and uses
-/// forward slashes. Case folds only when `windows` (the file system there is
+/// Normalizes a path string for comparison. A verbatim prefix is mapped to the plain
+/// form first: `\\?\UNC\server\share\x` becomes `//server/share/x` and `\\?\C:\x` becomes
+/// `C:/x`. Without the UNC mapping the server name would read as a relative path. Forward
+/// slashes throughout. Case folds only when `windows` (the file system there is
 /// case-insensitive), so the rule is testable on every host.
 pub(crate) fn comparable_path(path: &str, windows: bool) -> String {
-    let trimmed = path.strip_prefix(r"\\?\").unwrap_or(path);
-    let normalized: String = trimmed
+    let plain = match path.strip_prefix(r"\\?\UNC\") {
+        Some(unc) => format!(r"\\{unc}"),
+        None => path.strip_prefix(r"\\?\").unwrap_or(path).to_string(),
+    };
+    let normalized: String = plain
         .chars()
         .map(|c| if c == '\\' { '/' } else { c })
         .collect();
@@ -172,12 +185,6 @@ pub(crate) fn legacy_stamp(metadata: &std::fs::Metadata) -> LegacyStamp {
 /// Small per-home record kept beside the per-home artifact.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct HomeSidecar {
-    /// Comparable sessions key of the home this artifact belongs to.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) home_key: Option<String>,
-    /// First pass that saw the home folder missing (cleared when it returns).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) missing_since_unix_ms: Option<i64>,
     /// Legacy stamp for which this home found no entries to adopt.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) legacy_not_owner: Option<LegacyStamp>,
@@ -188,63 +195,32 @@ pub(crate) fn read_sidecar(path: &Path) -> Option<HomeSidecar> {
     serde_json::from_slice(&bytes).ok()
 }
 
-/// Best-effort sidecar write; a failure only costs a repeated check later.
+/// Best-effort sidecar write. The record goes to a temp sibling in the same folder and is
+/// renamed into place, so a reader never sees a partial file. A failure only costs a
+/// repeated check later.
 pub(crate) fn write_sidecar(path: &Path, sidecar: &HomeSidecar) {
-    match serde_json::to_vec(sidecar) {
-        Ok(json) => {
-            if let Err(error) = std::fs::write(path, json) {
-                tracing::debug!(%error, "Codex home sidecar write failed");
-            }
+    let json = match serde_json::to_vec(sidecar) {
+        Ok(json) => json,
+        Err(error) => {
+            tracing::debug!(%error, "Codex home sidecar encode failed");
+            return;
         }
-        Err(error) => tracing::debug!(%error, "Codex home sidecar encode failed"),
-    }
-}
-
-/// Removes per-home artifacts whose home folder has been missing for more than
-/// `MISSING_HOME_GRACE_MS`. Only `codex-h<16 hex>-v1.json` artifacts (and their sidecars)
-/// are candidates, so the legacy `codex-v1.json` and `keep` are never touched. The grace
-/// period starts at the first pass that sees the folder missing; a folder that
-/// comes back clears it. A folder that cannot be checked is left alone.
-pub(crate) fn prune_stale_home_stores(cost_usage_dir: &Path, keep: &Path, now_unix_ms: i64) {
-    let Ok(entries) = std::fs::read_dir(cost_usage_dir) else {
+    };
+    let (Some(dir), Some(file_name)) = (
+        path.parent(),
+        path.file_name().and_then(|name| name.to_str()),
+    ) else {
         return;
     };
-    for entry in entries.flatten() {
-        let artifact = entry.path();
-        let Some(name) = artifact.file_name().and_then(|name| name.to_str()) else {
-            continue;
-        };
-        if !is_home_artifact_name(name) || artifact == keep {
-            continue;
-        }
-        let sidecar_path = cost_usage_dir.join(sidecar_name(name));
-        let Some(mut sidecar) = read_sidecar(&sidecar_path) else {
-            continue;
-        };
-        let Some(home_folder) = sidecar
-            .home_key
-            .as_deref()
-            .and_then(|key| Path::new(key).parent())
-        else {
-            continue;
-        };
-        let changed = match home_folder.try_exists() {
-            Ok(true) => sidecar.missing_since_unix_ms.take().is_some(),
-            Ok(false) => {
-                let newly_missing = sidecar.missing_since_unix_ms.is_none();
-                let since = *sidecar.missing_since_unix_ms.get_or_insert(now_unix_ms);
-                if now_unix_ms.saturating_sub(since) > MISSING_HOME_GRACE_MS {
-                    let _removed_artifact = std::fs::remove_file(&artifact);
-                    let _removed_sidecar = std::fs::remove_file(&sidecar_path);
-                    continue;
-                }
-                newly_missing
-            }
-            Err(_) => continue,
-        };
-        if changed {
-            write_sidecar(&sidecar_path, &sidecar);
-        }
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_nanos())
+        .unwrap_or(0);
+    let tmp = dir.join(format!(".{file_name}.{}-{nanos}.tmp", std::process::id()));
+    let written = std::fs::write(&tmp, &json).and_then(|()| std::fs::rename(&tmp, path));
+    if let Err(error) = written {
+        let _removed_tmp = std::fs::remove_file(&tmp);
+        tracing::debug!(%error, "Codex home sidecar write failed");
     }
 }
 
@@ -254,12 +230,6 @@ pub(crate) fn unix_ms(time: SystemTime) -> i64 {
         .ok()
         .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok())
         .unwrap_or(0)
-}
-
-fn is_home_artifact_name(name: &str) -> bool {
-    name.strip_prefix("codex-h")
-        .and_then(|rest| rest.strip_suffix("-v1.json"))
-        .is_some_and(|hex| hex.len() == 16 && hex.bytes().all(|byte| byte.is_ascii_hexdigit()))
 }
 
 fn sidecar_name(artifact_name: &str) -> String {
