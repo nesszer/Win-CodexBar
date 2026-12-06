@@ -30,7 +30,7 @@ impl Settings {
         self.provider_configs
             .get(&id)
             .and_then(|c| c.cookie_source.as_deref())
-            .unwrap_or(match id {
+            .unwrap_or_else(|| provider_default_cookie_source(id).unwrap_or(match id {
                 ProviderId::Kimi
                 | ProviderId::Hyper
                 | ProviderId::Groq
@@ -42,10 +42,9 @@ impl Settings {
                 | ProviderId::Xapi
                 | ProviderId::Parallel
                 | ProviderId::ClaudePlatform
-                | ProviderId::TraeCn
-                | ProviderId::OpenDesign => "auto",
+                | ProviderId::TraeCn => "auto",
                 _ => DEFAULT_COOKIE_SOURCE,
-            })
+            }))
     }
 
     pub fn set_cookie_source(&mut self, id: ProviderId, source: impl Into<String>) {
@@ -563,4 +562,13 @@ impl Settings {
         }
         crate::core::brand_color(id).to_string()
     }
+}
+
+/// A provider's own default cookie source: the first value of its
+/// `cookie_source_values` hook, if it declares any.
+fn provider_default_cookie_source(id: ProviderId) -> Option<&'static str> {
+    crate::core::instantiate_provider(id)
+        .cookie_source_values()
+        .first()
+        .copied()
 }
