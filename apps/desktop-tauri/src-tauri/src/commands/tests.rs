@@ -378,6 +378,20 @@ fn provider_cookie_source_set_rejects_unknown_provider() {
 }
 
 #[test]
+fn siliconflow_dashboard_follows_the_selected_region() {
+    let mut settings = Settings::default();
+    assert_eq!(
+        super::provider_dashboard_url(ProviderId::SiliconFlow, &settings, None).as_deref(),
+        Some("https://cloud.siliconflow.cn")
+    );
+    settings.set_api_region(ProviderId::SiliconFlow, "global");
+    assert_eq!(
+        super::provider_dashboard_url(ProviderId::SiliconFlow, &settings, None).as_deref(),
+        Some("https://cloud.siliconflow.com")
+    );
+}
+
+#[test]
 fn provider_dashboard_url_uses_selected_regional_console() {
     let mut settings = Settings::default();
     settings.set_api_region(ProviderId::MiniMax, "cn");
