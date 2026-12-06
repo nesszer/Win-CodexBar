@@ -538,7 +538,10 @@ mod tests {
 
     fn child(dir: &Path, sleep: bool, exit: u32) -> LoginChild {
         #[cfg(windows)]
-        let mut process = command(&which::which("powershell.exe").unwrap(), dir);
+        let mut process = command(
+            &crate::host::helper_lookup::find_helper("powershell.exe").unwrap(),
+            dir,
+        );
         #[cfg(windows)]
         process.args([
             "-NoProfile",

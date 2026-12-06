@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::host::helper_lookup::find_all_helpers;
+use crate::host::helper_lookup::{find_all_helpers, is_launchable_file};
 
 /// Locate the Codex CLI for shell integrations that need to reopen a session.
 ///
@@ -14,7 +14,7 @@ use crate::host::helper_lookup::find_all_helpers;
 pub fn locate_codex_binary() -> Option<PathBuf> {
     if let Some(path) = std::env::var_os("CODEX_BINARY")
         .map(PathBuf::from)
-        .filter(|path| path.is_file())
+        .filter(|path| is_launchable_file(path))
     {
         return Some(path);
     }
@@ -26,7 +26,7 @@ pub fn locate_codex_binary() -> Option<PathBuf> {
 /// The first candidate that is an absolute, existing file and not a broken npm shim.
 fn first_usable_candidate(candidates: impl IntoIterator<Item = PathBuf>) -> Option<PathBuf> {
     candidates.into_iter().find(|candidate| {
-        if !candidate.is_absolute() || !candidate.is_file() {
+        if !candidate.is_absolute() || !is_launchable_file(candidate) {
             return false;
         }
         if is_broken_npm_shim(candidate) {

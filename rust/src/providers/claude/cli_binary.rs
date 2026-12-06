@@ -70,7 +70,9 @@ fn find_windows_claude_in_path() -> Option<std::path::PathBuf> {
         }
     });
 
-    matches.into_iter().find(|path| path.exists())
+    matches
+        .into_iter()
+        .find(|path| crate::host::helper_lookup::is_launchable_file(path))
 }
 
 /// Detect the version of the claude CLI

@@ -104,12 +104,15 @@ fn existing_entries(dir: &Path, names: &[String]) -> Vec<PathBuf> {
     names
         .iter()
         .map(|file| dir.join(file))
-        .filter(|path| {
-            std::fs::symlink_metadata(path)
-                .map(|metadata| !metadata.is_dir())
-                .unwrap_or(false)
-        })
+        .filter(|path| is_launchable_file(path))
         .collect()
+}
+
+/// True when `path` is a launchable file entry: `symlink_metadata` reads it and it is not a
+/// directory. Symlinks are not followed, so an App Execution Alias or a dangling link counts.
+/// Use this where `Path::exists` or `is_file` would follow the link and reject an alias.
+pub(crate) fn is_launchable_file(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|metadata| !metadata.is_dir())
 }
 
 fn is_bare_name(name: &str) -> bool {
@@ -203,6 +206,68 @@ mod tests {
         }
         let joined = std::env::join_paths([dir.path()]).unwrap();
         assert_eq!(find_all_helpers_in(PROBE_NAME, Some(&joined)), vec![link]);
+    }
+
+    #[test]
+    fn launchable_file_accepts_a_regular_file_and_rejects_a_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("plain-helper");
+        std::fs::write(&file, b"fixture").unwrap();
+        let folder = dir.path().join("folder-helper");
+        std::fs::create_dir(&folder).unwrap();
+        assert!(is_launchable_file(&file));
+        assert!(!is_launchable_file(&folder));
+        assert!(!is_launchable_file(&dir.path().join("missing-helper")));
+    }
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn launchable_file_accepts_a_dangling_alias_stand_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let link = dir.path().join("dangling-helper");
+        if !make_dangling_link(&link) {
+            eprintln!("skipped: this session cannot create symlinks");
+            return;
+        }
+        assert!(
+            !link.exists(),
+            "the link must dangle for this test to mean anything"
+        );
+        assert!(is_launchable_file(&link));
+    }
+
+    /// Windows only, so it runs on the hosted Windows gate (CircleCI), not on the Linux box.
+    /// A copy of this test binary named `whoami.exe` sits in the working directory. A bare
+    /// `Command::new("whoami")` must still run System32's `whoami.exe`, so both help outputs
+    /// match. If the copy ran, the harness output would differ.
+    #[cfg(windows)]
+    #[test]
+    fn bare_command_name_does_not_run_a_copy_in_the_working_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::copy(
+            std::env::current_exe().unwrap(),
+            dir.path().join("whoami.exe"),
+        )
+        .unwrap();
+        let system_root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
+        let system_whoami = PathBuf::from(system_root)
+            .join("System32")
+            .join("whoami.exe");
+        let bare = std::process::Command::new("whoami")
+            .arg("/?")
+            .current_dir(dir.path())
+            .output()
+            .expect("run bare whoami");
+        let absolute = std::process::Command::new(&system_whoami)
+            .arg("/?")
+            .current_dir(dir.path())
+            .output()
+            .expect("run System32 whoami");
+        assert!(
+            !absolute.stdout.is_empty(),
+            "System32 whoami printed nothing"
+        );
+        assert_eq!(bare.stdout, absolute.stdout);
     }
 
     #[test]
