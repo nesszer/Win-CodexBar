@@ -839,6 +839,33 @@ GET https://platform.claude.com/api/organizations/<uuid>/current_spend
   showing $0. 429 reports rate limiting and 5xx reports the Console as
   unavailable. Response bodies are never echoed in errors.
 
+### Google Developer Program
+
+Google Developer Program is disabled by default and shows the current monthly Gen AI and
+Cloud credit that Google AI Pro and Ultra include, read from the
+me.developers.google.com benefits page. It is separate from the Gemini provider.
+Sign in at https://me.developers.google.com/benefits in your browser, and CodexBar
+reads that session's Google cookies for me.developers.google.com and google.com.
+
+- **Automatic:** CodexBar tries the detected browsers in its default order. Each
+  browser can hold several signed-in Google accounts; CodexBar walks them in order
+  and uses the first account whose credit is applied to a billing account.
+- **Manual:** Paste a Cookie header from a signed-in me.developers.google.com
+  request. Manual mode does not fall back to browser sessions.
+- **Off:** Cookies are disabled.
+
+A session that Google redirects to sign-in, or that the benefits page rejects,
+moves on to the next browser. When every candidate is rejected, the error asks you
+to sign in again at me.developers.google.com/benefits.
+
+The menu card shows the remaining part of the monthly grant as a used-percent bar
+with its expiry (`$87.50 of $100.00 left · Expires 2027-11-07`), the remaining
+monthly amount, and the billing account the credit is applied to. A credit that is
+not applied to a billing account yet shows **Status: Not applied**; it is not an
+error. The endpoints are undocumented and may change without notice. The grant covers
+only the current monthly credit shown on the benefits page, not every valid Cloud grant.
+
+
 ### Trae CN
 
 Trae CN is disabled by default and shows the credit allowance of a Trae CN

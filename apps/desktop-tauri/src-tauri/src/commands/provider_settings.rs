@@ -329,6 +329,7 @@ fn cookie_source_provider(provider_id: &str) -> Option<codexbar::core::ProviderI
         "xapi" => ProviderId::Xapi,
         "parallel" => ProviderId::Parallel,
         "claudeplatform" => ProviderId::ClaudePlatform,
+        "googledeveloper" => ProviderId::GoogleDeveloper,
         "traecn" => ProviderId::TraeCn,
         _ => return None,
     })
@@ -1043,6 +1044,13 @@ pub fn cookie_source_options_for(provider_id: &str, lang: Language) -> Vec<Cooki
         // Upstream's Claude Platform picker: automatic browser import, a
         // pasted platform.claude.com header, or off.
         "claudeplatform" => vec![
+            cookie_option(lang, "auto", None),
+            cookie_option(lang, "manual", None),
+            cookie_option(lang, "off", None),
+        ],
+        // Google Developer Program picker: automatic browser import, a pasted
+        // me.developers.google.com Cookie header, or off.
+        "googledeveloper" => vec![
             cookie_option(lang, "auto", None),
             cookie_option(lang, "manual", None),
             cookie_option(lang, "off", None),

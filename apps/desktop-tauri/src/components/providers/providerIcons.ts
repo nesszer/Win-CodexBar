@@ -15,6 +15,7 @@ import bedrock from "./icons/ProviderIcon-bedrock.svg?raw";
 import chatbox from "./icons/ProviderIcon-chatbox.svg?raw";
 import claude from "./icons/ProviderIcon-claude.svg?raw";
 import claudeplatform from "./icons/ProviderIcon-claudeplatform.svg?raw";
+import googledeveloper from "./icons/ProviderIcon-googledeveloper.svg?raw";
 import traecn from "./icons/ProviderIcon-traecn.svg?raw";
 import codebuff from "./icons/ProviderIcon-codebuff.svg?raw";
 import coderabbit from "./icons/ProviderIcon-coderabbit.svg?raw";
@@ -136,6 +137,7 @@ const RAW: Record<string, string> = {
   bedrock: tint(bedrock),
   claude: tint(claude),
   claudeplatform: tint(claudeplatform),
+  googledeveloper: tint(googledeveloper),
   traecn: tint(traecn),
   chatbox: tint(chatbox),
   codebuff: tint(codebuff),
@@ -237,6 +239,7 @@ export const PROVIDER_ICON_REGISTRY: Record<string, ProviderIcon> = {
   augment:     { id: "augment",     brandColor: "#1aa049", fallbackLetter: "A", svgPath: RAW.augment },
   claude:      { id: "claude",      brandColor: "#cc7c5e", fallbackLetter: "◈", svgPath: RAW.claude },
   claudeplatform: { id: "claudeplatform", brandColor: "#cc7c5e", fallbackLetter: "◈", svgPath: RAW.claudeplatform },
+  googledeveloper: { id: "googledeveloper", brandColor: "#5B8DEF", fallbackLetter: "G", svgPath: RAW.googledeveloper },
   traecn:       { id: "traecn",       brandColor: "#4D7CFE", fallbackLetter: "T", svgPath: RAW.traecn },
   chatbox:     { id: "chatbox",     brandColor: "#228BE6", fallbackLetter: "C", svgPath: RAW.chatbox },
   abliteration: { id: "abliteration", brandColor: "#1B1B1B", fallbackLetter: "A", svgPath: RAW.abliteration },
