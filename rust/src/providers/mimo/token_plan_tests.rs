@@ -176,6 +176,7 @@ fn default_region_follows_the_env_or_cn() {
             }
         }
         assert_eq!(default_region(), expected, "env {env:?}");
+        assert_eq!(resolve_region(None).ok(), Some(expected), "env {env:?}");
         assert_eq!(
             MiMoProvider::new().default_api_region(),
             Some(expected),

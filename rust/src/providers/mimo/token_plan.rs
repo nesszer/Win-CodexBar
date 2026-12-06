@@ -42,30 +42,39 @@ pub(super) fn unrecognized() -> ProviderError {
     ProviderError::Parse(UNRECOGNIZED.to_string())
 }
 
-/// The configured region (Settings, then `MIMO_TOKEN_PLAN_REGION`), `cn` when
-/// unset. Anything other than `cn` or `sgp` is rejected.
+/// The region a fetch uses: the saved Settings value when there is one, which
+/// must be `cn` or `sgp` (anything else is rejected). With no saved value,
+/// `MIMO_TOKEN_PLAN_REGION` applies when it names `cn` or `sgp`; an unset,
+/// empty or unsupported variable falls back to `cn`.
 pub(super) fn resolve_region(configured: Option<&str>) -> Result<&'static str, ProviderError> {
-    let env = std::env::var(REGION_ENV).ok();
-    let region = configured
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .or_else(|| {
-            env.as_deref()
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-        })
-        .unwrap_or("cn");
-    REGIONS
-        .iter()
-        .find(|option| option.value == region)
-        .map(|option| option.value)
-        .ok_or_else(unrecognized)
+    match configured.map(str::trim).filter(|value| !value.is_empty()) {
+        Some(region) => REGIONS
+            .iter()
+            .find(|option| option.value == region)
+            .map(|option| option.value)
+            .ok_or_else(unrecognized),
+        None => Ok(env_region()),
+    }
 }
 
 /// The region a fetch uses when none is saved: `MIMO_TOKEN_PLAN_REGION` when it
-/// names a valid region, otherwise `cn`. Matches `resolve_region(None)`.
+/// names `cn` or `sgp`, otherwise `cn`. Always agrees with `resolve_region(None)`.
 pub(super) fn default_region() -> &'static str {
-    resolve_region(None).unwrap_or("cn")
+    env_region()
+}
+
+/// `MIMO_TOKEN_PLAN_REGION` when it names a supported region, otherwise `cn`.
+fn env_region() -> &'static str {
+    std::env::var(REGION_ENV)
+        .ok()
+        .and_then(|value| {
+            let region = value.trim();
+            REGIONS
+                .iter()
+                .find(|option| option.value == region)
+                .map(|option| option.value)
+        })
+        .unwrap_or("cn")
 }
 
 pub(super) const TOKEN_PLAN_PATH: &str = "/v1/platform/token_plan";
