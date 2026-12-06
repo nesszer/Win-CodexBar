@@ -133,6 +133,7 @@ export const PROOF_PROVIDER_CATALOG: ProofCatalogEntry[] = [
     cliAliases: [],
     namedExtraMetrics: [{ id: "org-credits", label: "Organization" }],
   },
+  { id: "tripo", displayName: "Tripo", cookieDomain: null, cliAliases: [] },
 ];
 
 export function catalogOrder(): string[] {

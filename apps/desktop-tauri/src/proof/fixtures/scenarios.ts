@@ -72,6 +72,7 @@ export const PROOF_SCENARIO_NAMES = [
   "claude-enterprise-compact",
   "workbuddy-reward-credits",
   "pi-icon",
+  "tripo-credits",
 ] as const;
 
 export type ProofScenarioName = (typeof PROOF_SCENARIO_NAMES)[number];
@@ -1629,6 +1630,46 @@ function claudeEnterpriseCompactScenario(now: Date): ProofScenario {
   };
 }
 
+/**
+ * Tripo credits. The amounts are invented for the proof, not account data:
+ * 842.75 available and 60.25 reserved. The primary meter is informational and
+ * hidden on the card, so the balance rows carry the numbers.
+ */
+function tripoSnapshot(now: Date): ProviderUsageSnapshot {
+  return providerSnapshot(
+    {
+      providerId: "tripo",
+      displayName: "Tripo",
+      primary: {
+        ...rateWindow(now, 0, null, null),
+        isInformational: true,
+        hiddenOnCard: true,
+      },
+      primaryLabel: "Credits",
+      updatedAt: isoBefore(now, 1),
+    },
+    {
+      sourceLabel: "api",
+      displayDetails: [
+        { id: "balance", sectionTitle: "Credits", title: "Balance", value: "842.75", secondaryValue: null, progress: null },
+        { id: "reserved", sectionTitle: "Credits", title: "Reserved", value: "60.25", secondaryValue: null, progress: null },
+      ],
+    },
+  );
+}
+
+function tripoCreditsScenario(now: Date): ProofScenario {
+  return {
+    name: "tripo-credits",
+    settings: baseSettings({ enabledProviders: ["tripo"] }),
+    catalog: PROOF_PROVIDER_CATALOG,
+    providers: [tripoSnapshot(now)],
+    codexAccounts: emptyCodexAccounts(),
+    claudeAccounts: [],
+    localSpend: [],
+  };
+}
+
 const BUILDERS: Record<ProofScenarioName, (now: Date) => ProofScenario> = {
   default: defaultScenario,
   "two-codex-accounts": twoCodexAccountsScenario,
@@ -1668,6 +1709,7 @@ const BUILDERS: Record<ProofScenarioName, (now: Date) => ProofScenario> = {
   "claude-enterprise-compact": claudeEnterpriseCompactScenario,
   "workbuddy-reward-credits": workBuddyRewardCreditsScenario,
   "pi-icon": piIconScenario,
+  "tripo-credits": tripoCreditsScenario,
 };
 
 export function isProofScenarioName(value: string): value is ProofScenarioName {

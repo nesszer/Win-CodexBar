@@ -987,6 +987,24 @@
         { "expectNoText": "LAB-HOST — 0" },
         { "screenshot": "tray-agent-sessions-hosts", "clip": "panel" }
       ]
+    },
+    {
+      "name": "flyout-tripo-credits",
+      "query": "window=flyout&fixture=tripo-credits&theme=dark",
+      "size": [310, 1032],
+      "steps": [
+        { "expectText": ["Tripo", "Balance", "842.75", "Reserved", "60.25"] },
+        { "screenshot": "flyout-tripo-credits", "clip": "panel" }
+      ]
+    },
+    {
+      "name": "settings-tripo-credits",
+      "query": "window=settings&tab=providers:tripo&fixture=tripo-credits&theme=dark",
+      "size": [880, 620],
+      "steps": [
+        { "expectText": "Tripo" },
+        { "screenshot": "settings-tripo-credits" }
+      ]
     }
   ]
 }
