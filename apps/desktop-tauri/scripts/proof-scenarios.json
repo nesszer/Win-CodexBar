@@ -179,6 +179,17 @@
       ]
     },
     {
+      "name": "tray-retained-quota-failed",
+      "query": "window=main&fixture=retained-quota-failed",
+      "size": [310, 1032],
+      "steps": [
+        { "expectSelector": ".menu-metric__progress-fill--retained" },
+        { "expectSelector": ".menu-metric__progress-fill:not(.menu-metric__progress-fill--retained)" },
+        { "expectStyle": { "selector": ".menu-metric__progress-fill--retained", "property": "fill", "value": "rgba(40, 40, 84, 0.6)" } },
+        { "screenshot": "tray-retained-quota-failed", "clip": "panel" }
+      ]
+    },
+    {
       "name": "tray-empty",
       "query": "window=main&fixture=empty",
       "size": [310, 1032],
@@ -350,6 +361,22 @@
       ]
     },
     {
+      "name": "settings-sidebar-search-pane-titles",
+      "query": "window=settings&tab=general&theme=dark",
+      "size": [880, 620],
+      "steps": [
+        { "type": { "selector": "input", "label": "Search settings", "text": "menu bar" } },
+        { "expectOrder": { "selector": ".settings-sidebar__pane .settings-sidebar__label", "texts": ["Menu Bar"] } },
+        { "expectNoText": ["No matching settings or providers", "No matching providers"] },
+        { "screenshot": "settings-sidebar-search-pane-titles" },
+        { "click": { "selector": "button", "label": "Menu Bar" } },
+        { "expectSelector": "[data-pane-id=menuBar][aria-current=page]" },
+        { "type": { "selector": "input", "label": "Search settings", "text": "no such setting" } },
+        { "expectText": ["No matching settings or providers"] },
+        { "screenshot": "settings-sidebar-search-no-match" }
+      ]
+    },
+    {
       "name": "settings-codex-light-usage-bars",
       "query": "window=settings&tab=providers:codex&theme=light",
       "size": [880, 620],
@@ -432,6 +459,19 @@
         { "click": { "selector": ".provider-detail-helper", "label": "Optional. Paste the User-Agent value from the same request as the Cookie." } },
         { "expectCall": { "cmd": "update_settings", "args": { "patch": { "workBuddyUserAgent": "Mozilla/5.0 Edge fixture" } } } },
         { "screenshot": "settings-workbuddy-manual-user-agent" }
+      ]
+    },
+    {
+      "name": "settings-mimo-token-plan-key",
+      "query": "window=settings&tab=providers:mimo&fixture=mimo-token-plan-key&theme=dark",
+      "size": [880, 760],
+      "steps": [
+        { "expectText": ["Xiaomi MiMo", "Usage source", "Auto", "API", "Browser cookies", "Uses the configured Token Plan API key; browser cookies are read only when no key is saved in Settings."] },
+        { "expectText": ["Region", "China mainland", "Singapore", "API Key", "Optional: a Token Plan API key (tp-…) reads Token Plan quota without browser cookies. Pick the API region that matches your Token Plan base URL."] },
+        { "expectSelector": ".provider-detail-region select[aria-label=\"Region\"] option[value=\"sgp\"]" },
+        { "click": { "selector": "button", "label": "API", "near": "Usage source" } },
+        { "expectCall": { "cmd": "set_provider_usage_source", "args": { "providerId": "mimo", "source": "oauth" } } },
+        { "screenshot": "settings-mimo-token-plan-key" }
       ]
     },
     {
@@ -598,6 +638,35 @@
         },
         { "expectNoText": ["C:\\Users\\proof\\.claude-work", "Unavailable"] },
         { "screenshot": "settings-claude-token-account-config-dir-cleared" }
+      ]
+    },
+    {
+      "name": "flyout-trustedrouter-limit",
+      "query": "window=flyout&fixture=trustedrouter&theme=dark",
+      "size": [310, 1032],
+      "steps": [
+        { "expectText": ["TrustedRouter", "Limit", "$3.40 / $10.00", "Remaining", "$6.60", "Spending limit", "$10.00"] },
+        { "expectNoText": ["Lasts until reset", "Available balance"] },
+        { "screenshot": "flyout-trustedrouter-limit", "clip": "panel" }
+      ]
+    },
+    {
+      "name": "flyout-trustedrouter-unlimited",
+      "query": "window=flyout&fixture=trustedrouter-unlimited&theme=dark",
+      "size": [310, 1032],
+      "steps": [
+        { "expectText": ["TrustedRouter", "Today", "This week", "Total usage"] },
+        { "expectNoText": ["Remaining", "Spending limit", "$3.40 / $10.00", "$3.25 spent"] },
+        { "screenshot": "flyout-trustedrouter-unlimited", "clip": "panel" }
+      ]
+    },
+    {
+      "name": "settings-trustedrouter",
+      "query": "window=settings&tab=providers:trustedrouter&fixture=trustedrouter&theme=dark",
+      "size": [880, 1400],
+      "steps": [
+        { "expectText": ["TrustedRouter", "Remaining", "$6.60", "Total usage"] },
+        { "screenshot": "settings-trustedrouter" }
       ]
     },
     {
@@ -1017,6 +1086,45 @@
         { "expectText": ["WORKSTATION-A — 2", "BUILD-BOX — 1", "LAB-HOST — unreachable", "ssh: connection timed out", "example-project"] },
         { "expectNoText": "LAB-HOST — 0" },
         { "screenshot": "tray-agent-sessions-hosts", "clip": "panel" }
+      ]
+    },
+    {
+      "name": "flyout-siliconflow-balance",
+      "query": "window=flyout&fixture=siliconflow-balance&theme=dark",
+      "size": [310, 1032],
+      "steps": [
+        { "expectText": ["SiliconFlow", "Balance", "CN¥42.50", "Purchased", "CN¥40.00", "Bonus", "CN¥2.50"] },
+        { "screenshot": "flyout-siliconflow-balance", "clip": "panel" }
+      ]
+    },
+    {
+      "name": "settings-siliconflow-api-key",
+      "query": "window=settings&tab=providers:siliconflow&fixture=siliconflow-balance&theme=dark",
+      "size": [880, 1040],
+      "steps": [
+        { "expectText": ["SiliconFlow", "API Key", "Not set", "China (siliconflow.cn, CNY)", "International (siliconflow.com, USD)"] },
+        { "screenshot": "settings-siliconflow-api-key" }
+      ]
+    },
+    {
+      "name": "flyout-tripo-credits",
+      "query": "window=flyout&fixture=tripo-credits&theme=dark",
+      "size": [310, 1032],
+      "steps": [
+        { "expectText": ["Tripo", "Balance", "842.75", "Reserved", "60.25"] },
+        { "screenshot": "flyout-tripo-credits", "clip": "panel" }
+      ]
+    },
+    {
+      "name": "settings-tripo-credits",
+      "query": "window=settings&tab=providers:tripo&fixture=tripo-credits&theme=dark",
+      "size": [880, 620],
+      "steps": [
+        { "expectText": ["Tripo", "Balance", "842.75", "Reserved"] },
+        { "expectSelector": "[data-provider-id=\"tripo\"] .provider-icon--svg svg path[d^=\"M91.473\"]" },
+        { "click": { "selector": "[data-provider-id=\"tripo\"] .providers-sidebar__name", "label": "Tripo" } },
+        { "expectInView": { "selector": "[data-provider-id=\"tripo\"]", "container": ".settings-sidebar__scroll" } },
+        { "screenshot": "settings-tripo-credits" }
       ]
     }
   ]

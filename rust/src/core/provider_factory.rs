@@ -27,9 +27,12 @@ use crate::providers::MunitoProvider;
 use crate::providers::MuseAIProvider;
 use crate::providers::OpenDesignProvider;
 use crate::providers::ParallelProvider;
+use crate::providers::SiliconFlowProvider;
 use crate::providers::SyntheticProvider;
 use crate::providers::TavilyProvider;
 use crate::providers::TraeCnProvider;
+use crate::providers::TripoProvider;
+use crate::providers::TrustedRouterProvider;
 use crate::providers::WorkBuddyProvider;
 use crate::providers::{
     AbacusProvider, AiAndProvider, AixyProvider, AlibabaProvider, AlibabaTokenPlanProvider,
@@ -173,6 +176,9 @@ pub fn instantiate(id: ProviderId) -> Box<dyn Provider> {
         ProviderId::TraeCn => Box::new(TraeCnProvider::new()),
         ProviderId::Chatbox => Box::new(ChatboxProvider::new()),
         ProviderId::Abliteration => Box::new(AbliterationProvider::new()),
+        ProviderId::SiliconFlow => Box::new(SiliconFlowProvider::new()),
+        ProviderId::TrustedRouter => Box::new(TrustedRouterProvider::new()),
+        ProviderId::Tripo => Box::new(TripoProvider::new()),
         ProviderId::OpenDesign => Box::new(OpenDesignProvider::new()),
     }
 }
@@ -299,6 +305,9 @@ pub fn pace_capability(id: ProviderId) -> ProviderPaceCapability {
         | ProviderId::TraeCn
         | ProviderId::Chatbox
         | ProviderId::Abliteration
+        | ProviderId::SiliconFlow
+        | ProviderId::TrustedRouter
+        | ProviderId::Tripo
         | ProviderId::OpenDesign => ProviderPaceCapability::UNSUPPORTED,
     }
 }
@@ -425,6 +434,9 @@ pub fn limit_reset_policy(id: ProviderId) -> ProviderLimitResetPolicy {
         | ProviderId::TraeCn
         | ProviderId::Chatbox
         | ProviderId::Abliteration
+        | ProviderId::SiliconFlow
+        | ProviderId::TrustedRouter
+        | ProviderId::Tripo
         | ProviderId::OpenDesign => ProviderLimitResetPolicy::DEFAULT,
     }
 }
@@ -551,6 +563,9 @@ pub(crate) fn cost_cli_extension_for(id: ProviderId) -> Option<&'static dyn Cost
         | ProviderId::TraeCn
         | ProviderId::Chatbox
         | ProviderId::Abliteration
+        | ProviderId::SiliconFlow
+        | ProviderId::TrustedRouter
+        | ProviderId::Tripo
         | ProviderId::OpenDesign => None,
     }
 }

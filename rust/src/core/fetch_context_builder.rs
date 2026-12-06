@@ -95,6 +95,16 @@ pub fn build_fetch_context(
         match cookie_source {
             _ if manual_cookie_wins => (SourceMode::Web, stored_cookie.clone(), false),
             _ if active_token_env.is_some() => (SourceMode::OAuth, None, false),
+            // A provider whose API-key lane wins in Auto (MiMo) keeps Auto
+            // when a key is stored, and its API source always, so neither
+            // reads a browser or becomes Web because of a cookie.
+            _ if provider.api_key_lane_precedes_cookies()
+                && (usage_source == SourceMode::OAuth
+                    || (usage_source == SourceMode::Auto
+                        && api_key.as_deref().is_some_and(|key| !key.trim().is_empty()))) =>
+            {
+                (usage_source, None, false)
+            }
             // Providers that pick their own API-key or cookie lane (Command
             // Code) keep Auto and API for every cookie source, so a configured
             // key is used without touching a browser. `off` marks the cookie

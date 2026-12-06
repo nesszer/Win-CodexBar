@@ -984,6 +984,97 @@ both counters are USD.
   403 ask you to check the API key in Settings, 429 reports rate limiting, and
   any other status reports a failed request. Response bodies are never echoed
   in errors.
+
+### SiliconFlow
+
+SiliconFlow is disabled by default. In Settings → Providers → SiliconFlow, enter
+your **API key**, or set `SILICONFLOW_API_KEY`; the saved key wins. The region
+picker in the same pane chooses **China (siliconflow.cn, CNY)**, the default, or
+**International (siliconflow.com, USD)**. The key is stored with the other API
+keys and is never written to logs or errors.
+
+The provider makes one non-billable request per refresh. It never sends
+inference requests, imports browser cookies, or starts a login flow:
+
+```text
+GET https://api.siliconflow.cn/v1/user/info
+Authorization: Bearer <API key>
+```
+
+The international region uses `https://api.siliconflow.com` instead. A region saved in the picker always wins, and `SILICONFLOW_BASE_URL` is then ignored, even when it is invalid. With no saved region, `SILICONFLOW_BASE_URL` picks the host when set and must be one of those two origins (a trailing `/v1` is allowed); any other value fails the refresh with an error and sends no request. While nothing is saved, the picker and the dashboard link follow a valid `SILICONFLOW_BASE_URL`; with neither, they use the China host.
+
+- The **Balance** row is the total balance and the tray value. **Purchased** and
+  **Bonus** rows appear when the account reports them. A **Status** row appears
+  when the account status is not `normal`.
+- Amounts use CNY for the China region and USD for the international region.
+- The provider has no quota window, so it shows no reset time.
+- The dashboard link follows the region picker: `https://cloud.siliconflow.cn`
+  for China and `https://cloud.siliconflow.com` for international. The API-key
+  link stays on `https://cloud.siliconflow.cn/account/ak` in both regions, so an
+  international user creates the key on the international console instead.
+
+### TrustedRouter
+
+TrustedRouter is disabled by default. In Settings → Providers →
+TrustedRouter, enter your **API key**, or set `TRUSTEDROUTER_API_KEY`; the
+saved key wins. The key is stored with the other API keys and is never written
+to logs or errors.
+
+The provider makes one request per refresh. It never sends inference requests,
+imports browser cookies, or starts a login flow:
+
+```text
+GET https://api.trustedrouter.com/v1/key
+Authorization: Bearer <API key>
+```
+
+Only the `*_microdollars` fields of the response are read.
+
+- A key with a spending limit shows the **Limit** meter: spend over the limit in
+  dollars (for example `$3.40 / $10.00`), capped at 100%. It has no reset date
+  and no pace. Its detail rows are **Remaining** (taken from the endpoint, which
+  already excludes in-flight reservations) and **Spending limit**. The row is not
+  named **Limit**, so it does not share a name with the meter in Settings →
+  Visible usage items.
+- Every key also lists **Today**, **This week**, **This month** and **Total
+  usage**. A key without a limit shows only these spend rows on the card.
+  The CLI prints its meter as "Spend:   $X spent" (for example "Spend:
+  $3.25 spent"). The tray status row reads "TrustedRouter $X spent" (for
+  example "TrustedRouter $3.25 spent").
+- Card bars use the label color, as on the Mac (`progressColorStyle: .label`).
+- Missing, negative, fractional or non-numeric amounts fail parsing, and so does
+  a limit without a remaining amount (or the reverse). 401 and 403 ask you to
+  check the API key in Settings, 429 reports rate limiting, and any other status
+  reports a failed request. Response bodies are never echoed in errors.
+
+### Tripo
+
+Tripo is disabled by default. In Settings → Providers → Tripo, enter your
+**API key**, or set `TRIPO_API_KEY`; the saved key wins. The key is stored with
+the other API keys and is never written to logs or errors.
+
+The provider makes one non-billable request per refresh. It never sends
+generation requests, imports browser cookies, or starts a login flow:
+
+```text
+GET https://openapi.tripo3d.ai/v3/account/balance
+Authorization: Bearer <API key>
+```
+
+The response contract is `{"code":0,"data":{"balance":125.75,"frozen":20.25}}`.
+`balance` is the available credit balance and `frozen` is the reserved credit
+balance. Both are credits, not dollars, so no currency symbol is shown.
+
+- The **Credits** section shows **Balance** (`balance`) and **Reserved**
+  (`frozen`). Reserved credits are not subtracted from Balance again.
+- There is no meter, reset date, pace, cost or history, because the endpoint
+  reports no quota.
+- Missing, negative, non-numeric or non-finite values fail parsing, and a
+  non-zero `code` reports a failed request. 401 and 403 ask you to check the
+  API key in Settings, 429 reports rate limiting, and other HTTP statuses report
+  that the request failed. A connection or DNS failure shows a network error
+  instead. Response bodies are never echoed in errors.
+
 ### Aerostack
 
 Aerostack is disabled by default. In Settings → Providers → Aerostack, enter an

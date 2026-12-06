@@ -5,6 +5,7 @@
 import { contrastRatio, mixWithWhite } from "../../lib/color";
 import abacus from "./icons/ProviderIcon-abacus.svg?raw";
 import abliteration from "./icons/ProviderIcon-abliteration.svg?raw";
+import siliconflow from "./icons/ProviderIcon-siliconflow.svg?raw";
 import aerostack from "./icons/ProviderIcon-aerostack.svg?raw";
 import alibaba from "./icons/ProviderIcon-alibaba.svg?raw";
 import amp from "./icons/ProviderIcon-amp.svg?raw";
@@ -16,6 +17,8 @@ import chatbox from "./icons/ProviderIcon-chatbox.svg?raw";
 import claude from "./icons/ProviderIcon-claude.svg?raw";
 import claudeplatform from "./icons/ProviderIcon-claudeplatform.svg?raw";
 import traecn from "./icons/ProviderIcon-traecn.svg?raw";
+import trustedrouter from "./icons/ProviderIcon-trustedrouter.svg?raw";
+import tripo from "./icons/ProviderIcon-tripo.svg?raw";
 import codebuff from "./icons/ProviderIcon-codebuff.svg?raw";
 import coderabbit from "./icons/ProviderIcon-coderabbit.svg?raw";
 import codex from "./icons/ProviderIcon-codex.svg?raw";
@@ -123,6 +126,14 @@ export interface ProviderIcon {
   fallbackLetter: string;
   /** Raw SVG markup when the provider ships a brand asset. */
   svgPath?: string;
+  /**
+   * `"label"` paints card bars in the label color instead of `brandColor`, as
+   * Mac `progressColorStyle: .label` (ElevenLabs and abliteration.ai, whose
+   * brand colors are near-black; TrustedRouter follows the same Mac setting).
+   * `--text-primary` is themed on every surface (Settings and the menu);
+   * `--mac-text` exists only inside the menu popover.
+   */
+  barColor?: "label";
 }
 
 const RAW: Record<string, string> = {
@@ -137,7 +148,10 @@ const RAW: Record<string, string> = {
   bedrock: tint(bedrock),
   claude: tint(claude),
   claudeplatform: tint(claudeplatform),
+  siliconflow: tint(siliconflow),
   traecn: tint(traecn),
+  trustedrouter: tint(trustedrouter),
+  tripo: tint(tripo),
   chatbox: tint(chatbox),
   codebuff: tint(codebuff),
   coderabbit: tint(coderabbit),
@@ -239,10 +253,13 @@ export const PROVIDER_ICON_REGISTRY: Record<string, ProviderIcon> = {
   augment:     { id: "augment",     brandColor: "#1aa049", fallbackLetter: "A", svgPath: RAW.augment },
   claude:      { id: "claude",      brandColor: "#cc7c5e", fallbackLetter: "◈", svgPath: RAW.claude },
   claudeplatform: { id: "claudeplatform", brandColor: "#cc7c5e", fallbackLetter: "◈", svgPath: RAW.claudeplatform },
+  siliconflow: { id: "siliconflow", brandColor: "#6E29F5", fallbackLetter: "S", svgPath: RAW.siliconflow },
   traecn:       { id: "traecn",       brandColor: "#4D7CFE", fallbackLetter: "T", svgPath: RAW.traecn },
+  trustedrouter: { id: "trustedrouter", brandColor: "#A9CDB9", fallbackLetter: "T", svgPath: RAW.trustedrouter, barColor: "label" },
   chatbox:     { id: "chatbox",     brandColor: "#228BE6", fallbackLetter: "C", svgPath: RAW.chatbox },
-  abliteration: { id: "abliteration", brandColor: "#1B1B1B", fallbackLetter: "A", svgPath: RAW.abliteration },
-  opendesign: { id: "opendesign", brandColor: "#202020", fallbackLetter: "O", svgPath: RAW.opendesign },
+  abliteration: { id: "abliteration", brandColor: "#1B1B1B", fallbackLetter: "A", svgPath: RAW.abliteration, barColor: "label" },
+  tripo:       { id: "tripo",       brandColor: "#F8CF00", fallbackLetter: "T", svgPath: RAW.tripo },
+  opendesign: { id: "opendesign", brandColor: "#202020", fallbackLetter: "O", svgPath: RAW.opendesign, barColor: "label" },
   pi:          { id: "pi",          brandColor: "#4d9abf", fallbackLetter: "P", svgPath: RAW.pi },
   codebuff:    { id: "codebuff",    brandColor: "#00ff95", fallbackLetter: "B", svgPath: RAW.codebuff },
   coderabbit:  { id: "coderabbit",  brandColor: "#ff5c35", fallbackLetter: "C", svgPath: RAW.coderabbit },
@@ -261,7 +278,7 @@ export const PROVIDER_ICON_REGISTRY: Record<string, ProviderIcon> = {
   zoommate:    { id: "zoommate",    brandColor: "#0B5CFF", fallbackLetter: "Z", svgPath: RAW.zoommate },
   zenmux:      { id: "zenmux",      brandColor: "#6c5ce7", fallbackLetter: "Z", svgPath: RAW.zenmux },
   deepseek:    { id: "deepseek",    brandColor: "#4d6bfe", fallbackLetter: "D", svgPath: RAW.deepseek },
-  elevenlabs:  { id: "elevenlabs",  brandColor: "#111827", fallbackLetter: "E", svgPath: RAW.elevenlabs },
+  elevenlabs:  { id: "elevenlabs",  brandColor: "#111827", fallbackLetter: "E", svgPath: RAW.elevenlabs, barColor: "label" },
   factory:     { id: "factory",     brandColor: "#ff6b35", fallbackLetter: "◎", svgPath: RAW.factory },
   fal:         { id: "fal",         brandColor: "#7C3AED", fallbackLetter: "F", svgPath: RAW.fal },
   flora:       { id: "flora",       brandColor: "#111111", fallbackLetter: "F", svgPath: RAW.flora },
@@ -453,13 +470,6 @@ function normalize(id: string): string {
   return lower.replace(/[ \-]/g, "");
 }
 
-/**
- * Providers whose card bars use the label color instead of the brand color,
- * as Mac `progressColorStyle: .label` (ElevenLabs and abliteration.ai, whose
- * brand colors are near-black). `--text-primary` is themed on every surface
- * (Settings and the menu); `--mac-text` exists only inside the menu popover.
- */
-const LABEL_COLORED_BARS = new Set(["elevenlabs", "abliteration", "opendesign"]);
 const LABEL_BAR_COLOR = "var(--text-primary, rgba(0, 0, 0, 0.85))";
 
 /**
@@ -468,8 +478,9 @@ const LABEL_BAR_COLOR = "var(--text-primary, rgba(0, 0, 0, 0.85))";
  */
 export function providerBarAccent(id: string, override?: string | null): string {
   if (override) return override;
-  if (LABEL_COLORED_BARS.has(normalize(id))) return LABEL_BAR_COLOR;
-  return getProviderIcon(id).brandColor;
+  const icon = getProviderIcon(id);
+  if (icon.barColor === "label") return LABEL_BAR_COLOR;
+  return icon.brandColor;
 }
 
 /** Reference dark surface (upstream's palette audit uses the same #222222). */

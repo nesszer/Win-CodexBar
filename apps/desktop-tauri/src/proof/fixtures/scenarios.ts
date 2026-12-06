@@ -2,6 +2,7 @@ import type {
   AccountUsageEntryBridge,
   AgentSession,
   AgentSessionDiscoveryResult,
+  ApiKeyProviderInfoBridge,
   ClaudeAccount,
   ClaudeSwapAccount,
   ClaudeSwapAccountsState,
@@ -17,6 +18,7 @@ import type {
   DetectedBrowserBridge,
   ProviderUsageSnapshot,
   QuotaWindowHistoryBridge,
+  RegionOption,
   SettingsSnapshot,
   SpendModelRow,
   TokenAccountBridge,
@@ -39,6 +41,7 @@ export const PROOF_SCENARIO_NAMES = [
   "overview-all-accounts",
   "overview-all-accounts-private",
   "errors",
+  "retained-quota-failed",
   "empty",
   "cursor-weekly",
   "openai-live-spend",
@@ -61,6 +64,8 @@ export const PROOF_SCENARIO_NAMES = [
   "kpi-long-titles",
   "uk-regen-countdown",
   "claudeplatform",
+  "trustedrouter",
+  "trustedrouter-unlimited",
   "cookie-no-browsers",
   "vercel",
   "vercel-team-id-invalid",
@@ -71,9 +76,12 @@ export const PROOF_SCENARIO_NAMES = [
   "copilot-daily-target",
   "perplexity-org-credits",
   "workbuddy-manual-cookies",
+  "mimo-token-plan-key",
   "claude-enterprise-compact",
   "workbuddy-reward-credits",
   "pi-icon",
+  "siliconflow-balance",
+  "tripo-credits",
   "opendesign-subscription",
 ] as const;
 
@@ -117,6 +125,10 @@ export interface ProofScenario {
   workspaceIds?: Record<string, string>;
   /** Error a workspace-value save rejects with, by provider id; absent means saves succeed. */
   workspaceIdSaveErrors?: Record<string, string>;
+  /** API-region picker options by provider id; absent means none. */
+  regionOptions?: Record<string, RegionOption[]>;
+  /** Providers the API-key section serves; absent means none. */
+  apiKeyProviders?: ApiKeyProviderInfoBridge[];
   /** Agent-session discovery served by `list_agent_sessions`; absent means disabled. */
   agentSessions?: AgentSessionDiscoveryResult;
 }
@@ -348,6 +360,48 @@ function vercelSnapshot(now: Date): ProviderUsageSnapshot {
           secondaryValue: null,
           progress: null,
         },
+      ],
+    },
+  );
+}
+
+/**
+ * Synthetic TrustedRouter key with a spending limit. Not real account data:
+ * the amounts are the upstream test values, invented for this proof fixture.
+ * a limit meter with the dollar text in the detail slot, and spend rows.
+ */
+function trustedRouterSnapshot(now: Date): ProviderUsageSnapshot {
+  const row = (id: string, title: string, value: string) => ({
+    id,
+    sectionTitle: "Usage",
+    title,
+    value,
+    secondaryValue: null,
+    progress: null,
+  });
+  return providerSnapshot(
+    {
+      providerId: "trustedrouter",
+      displayName: "TrustedRouter",
+      primary: {
+        ...rateWindow(now, 34, null, null),
+        resetDescription: "$3.40 / $10.00",
+        descriptionIsDetail: true,
+      },
+      primaryLabel: "Limit",
+      updatedAt: isoBefore(now, 2),
+    },
+    {
+      secondary: null,
+      sourceLabel: "api",
+      paceAuthoritative: false,
+      displayDetails: [
+        row("remaining", "Remaining", "$6.60"),
+        row("spending-limit", "Spending limit", "$10.00"),
+        row("today", "Today", "$0.40"),
+        row("this-week", "This week", "$1.10"),
+        row("this-month", "This month", "$3.25"),
+        row("total-usage", "Total usage", "$3.25"),
       ],
     },
   );
@@ -629,6 +683,38 @@ function overviewAllAccountsScenario(now: Date, hidePersonalInfo: boolean): Proo
         updatedAt: isoBefore(now, 2),
       },
     },
+  };
+}
+
+/**
+ * Claude keeps its last good reading after a failed quota refresh (the port
+ * clears the error on this path, so the card shows bars), so its quota bars go
+ * neutral. Codex is a fresh reading and keeps the provider tint.
+ */
+function retainedQuotaFailedScenario(now: Date): ProofScenario {
+  const claude = providerSnapshot(
+    {
+      providerId: "claude",
+      displayName: "Claude",
+      primary: rateWindow(now, 34, SESSION_MINUTES, null),
+      primaryLabel: "Session (5h)",
+      updatedAt: isoBefore(now, 25),
+    },
+    {
+      secondary: rateWindow(now, 61, 10_080, null),
+      secondaryLabel: "Weekly",
+      quotaRefreshFailed: true,
+      sourceLabel: "oauth",
+    },
+  );
+  return {
+    name: "retained-quota-failed",
+    settings: baseSettings({ enabledProviders: ["codex", "claude"] }),
+    catalog: PROOF_PROVIDER_CATALOG,
+    providers: [codexSnapshot(now, "dev@example.com"), claude],
+    codexAccounts: singleCodexAccount(now),
+    claudeAccounts: [],
+    localSpend: [codexSpend(), claudeSpend()],
   };
 }
 
@@ -1329,6 +1415,69 @@ function claudePlatformScenario(now: Date): ProofScenario {
   };
 }
 
+/**
+ * Synthetic TrustedRouter key without a spending limit. The informational
+ * headline is hidden on the card, so only the spend rows show.
+ */
+function trustedRouterUnlimitedSnapshot(now: Date): ProviderUsageSnapshot {
+  const row = (id: string, title: string, value: string) => ({
+    id,
+    sectionTitle: "Usage",
+    title,
+    value,
+    secondaryValue: null,
+    progress: null,
+  });
+  return providerSnapshot(
+    {
+      providerId: "trustedrouter",
+      displayName: "TrustedRouter",
+      primary: {
+        ...rateWindow(now, 0, null, null),
+        isInformational: true,
+        hiddenOnCard: true,
+        resetDescription: "$3.25 spent",
+        descriptionIsDetail: true,
+      },
+      primaryLabel: "Spend",
+      updatedAt: isoBefore(now, 2),
+    },
+    {
+      secondary: null,
+      sourceLabel: "api",
+      paceAuthoritative: false,
+      displayDetails: [
+        row("today", "Today", "$0.40"),
+        row("this-week", "This week", "$1.10"),
+        row("this-month", "This month", "$3.25"),
+        row("total-usage", "Total usage", "$3.25"),
+      ],
+    },
+  );
+}
+
+/** Synthetic TrustedRouter card for a key without a spending limit. */
+function trustedRouterUnlimitedScenario(now: Date): ProofScenario {
+  return {
+    ...trustedRouterScenario(now),
+    name: "trustedrouter-unlimited",
+    providers: [trustedRouterUnlimitedSnapshot(now)],
+  };
+}
+
+/** Synthetic TrustedRouter card with a spending limit. */
+function trustedRouterScenario(now: Date): ProofScenario {
+  return {
+    name: "trustedrouter",
+    settings: baseSettings({ enabledProviders: ["trustedrouter"] }),
+    catalog: PROOF_PROVIDER_CATALOG,
+    providers: [trustedRouterSnapshot(now)],
+    codexAccounts: emptyCodexAccounts(),
+    claudeAccounts: [],
+    localSpend: [],
+  };
+}
+
 /** Synthetic personal-budget card and settings pane for the opt-in Vercel budget. */
 function vercelScenario(now: Date): ProofScenario {
   return {
@@ -1389,6 +1538,45 @@ function workBuddyManualCookiesScenario(now: Date): ProofScenario {
   };
 }
 
+/** MiMo with its Token Plan API key field, API region and usage sources (upstream #5138). */
+function mimoTokenPlanKeyScenario(now: Date): ProofScenario {
+  const order = [...catalogOrder(), "mimo"];
+  return {
+    ...defaultScenario(now),
+    name: "mimo-token-plan-key",
+    settings: baseSettings({
+      enabledProviders: ["mimo"],
+      providerOrder: order,
+      providerDefaultOrder: order,
+    }),
+    catalog: [
+      ...PROOF_PROVIDER_CATALOG,
+      {
+        id: "mimo",
+        displayName: "Xiaomi MiMo",
+        cookieDomain: "platform.xiaomimimo.com",
+        cliAliases: [],
+      },
+    ],
+    providers: [],
+    regionOptions: {
+      mimo: [
+        { value: "cn", label: "China mainland" },
+        { value: "sgp", label: "Singapore" },
+      ],
+    },
+    apiKeyProviders: [
+      {
+        id: "mimo",
+        displayName: "Xiaomi MiMo",
+        envVar: "MIMO_API_KEY",
+        help: "Optional: a Token Plan API key (tp-…) reads Token Plan quota without browser cookies. Pick the API region that matches your Token Plan base URL.",
+        dashboardUrl: "https://mimo.mi.com/docs/en-US/api/asset/credits-get",
+      },
+    ],
+  };
+}
+
 /**
  * WorkBuddy with platform reward credits (upstream #4799): the Credits meter
  * keeps the whole allowance, the reward share has its own Rewards bar with the
@@ -1441,6 +1629,78 @@ function workBuddyRewardCreditsScenario(now: Date): ProofScenario {
         },
       ),
     ],
+  };
+}
+
+/** SiliconFlow prepaid balance (API key, CNY region). All amounts are invented for the proof. */
+function siliconflowSnapshot(now: Date): ProviderUsageSnapshot {
+  const detail = (id: string, title: string, value: string) => ({
+    id,
+    sectionTitle: "Balance",
+    title,
+    value,
+    secondaryValue: null,
+    progress: null,
+  });
+  return providerSnapshot(
+    {
+      providerId: "siliconflow",
+      displayName: "SiliconFlow",
+      primary: {
+        ...rateWindow(now, 0, null, null),
+        isInformational: true,
+        hiddenOnCard: true,
+        descriptionIsDetail: true,
+        resetDescription: "CN¥42.50",
+      },
+      primaryLabel: "Balance",
+      updatedAt: isoBefore(now, 1),
+    },
+    {
+      sourceLabel: "api",
+      planName: "API key",
+      displayDetails: [
+        detail("balance", "Balance", "CN¥42.50"),
+        detail("purchased", "Purchased", "CN¥40.00"),
+        detail("bonus", "Bonus", "CN¥2.50"),
+      ],
+    },
+  );
+}
+
+/** SiliconFlow with its API key field, showing the balance rows the tray reads from "balance". */
+function siliconflowBalanceScenario(now: Date): ProofScenario {
+  const order = [...catalogOrder(), "siliconflow"];
+  return {
+    name: "siliconflow-balance",
+    settings: baseSettings({
+      enabledProviders: ["siliconflow"],
+      providerOrder: order,
+      providerDefaultOrder: order,
+    }),
+    catalog: [
+      ...PROOF_PROVIDER_CATALOG,
+      { id: "siliconflow", displayName: "SiliconFlow", cookieDomain: null, cliAliases: [] },
+    ],
+    providers: [siliconflowSnapshot(now)],
+    codexAccounts: emptyCodexAccounts(),
+    claudeAccounts: [],
+    localSpend: [],
+    apiKeyProviders: [
+      {
+        id: "siliconflow",
+        displayName: "SiliconFlow",
+        envVar: "SILICONFLOW_API_KEY",
+        help: "API key from your SiliconFlow account. Or set SILICONFLOW_API_KEY. Refresh only reads the balance.",
+        dashboardUrl: "https://cloud.siliconflow.cn/account/ak",
+      },
+    ],
+    regionOptions: {
+      siliconflow: [
+        { value: "cn", label: "China (siliconflow.cn, CNY)" },
+        { value: "global", label: "International (siliconflow.com, USD)" },
+      ],
+    },
   };
 }
 
@@ -1714,12 +1974,55 @@ function claudeEnterpriseCompactScenario(now: Date): ProofScenario {
   };
 }
 
+/**
+ * Tripo credits. The amounts are invented for the proof, not account data:
+ * 842.75 available and 60.25 reserved. The headline value is the balance (an
+ * informational primary, hidden on the card); the balance rows carry both.
+ */
+function tripoSnapshot(now: Date): ProviderUsageSnapshot {
+  return providerSnapshot(
+    {
+      providerId: "tripo",
+      displayName: "Tripo",
+      primary: {
+        ...rateWindow(now, 0, null, null),
+        isInformational: true,
+        hiddenOnCard: true,
+        resetDescription: "842.75",
+        descriptionIsDetail: true,
+      },
+      primaryLabel: "Balance",
+      updatedAt: isoBefore(now, 1),
+    },
+    {
+      sourceLabel: "api",
+      displayDetails: [
+        { id: "balance", sectionTitle: "Credits", title: "Balance", value: "842.75", secondaryValue: null, progress: null },
+        { id: "reserved", sectionTitle: "Credits", title: "Reserved", value: "60.25", secondaryValue: null, progress: null },
+      ],
+    },
+  );
+}
+
+function tripoCreditsScenario(now: Date): ProofScenario {
+  return {
+    name: "tripo-credits",
+    settings: baseSettings({ enabledProviders: ["tripo"] }),
+    catalog: PROOF_PROVIDER_CATALOG,
+    providers: [tripoSnapshot(now)],
+    codexAccounts: emptyCodexAccounts(),
+    claudeAccounts: [],
+    localSpend: [],
+  };
+}
+
 const BUILDERS: Record<ProofScenarioName, (now: Date) => ProofScenario> = {
   default: defaultScenario,
   "two-codex-accounts": twoCodexAccountsScenario,
   "overview-all-accounts": (now) => overviewAllAccountsScenario(now, false),
   "overview-all-accounts-private": (now) => overviewAllAccountsScenario(now, true),
   errors: errorsScenario,
+  "retained-quota-failed": retainedQuotaFailedScenario,
   empty: emptyScenario,
   "cursor-weekly": cursorWeeklyScenario,
   "openai-live-spend": openAiLiveSpendScenario,
@@ -1742,6 +2045,8 @@ const BUILDERS: Record<ProofScenarioName, (now: Date) => ProofScenario> = {
   "kpi-long-titles": kpiLongTitlesScenario,
   "uk-regen-countdown": ukRegenCountdownScenario,
   claudeplatform: claudePlatformScenario,
+  trustedrouter: trustedRouterScenario,
+  "trustedrouter-unlimited": trustedRouterUnlimitedScenario,
   "cookie-no-browsers": cookieNoBrowsersScenario,
   vercel: vercelScenario,
   "vercel-team-id-invalid": vercelTeamIdInvalidScenario,
@@ -1752,9 +2057,12 @@ const BUILDERS: Record<ProofScenarioName, (now: Date) => ProofScenario> = {
   "copilot-daily-target": copilotDailyTargetScenario,
   "perplexity-org-credits": perplexityOrgCreditsScenario,
   "workbuddy-manual-cookies": workBuddyManualCookiesScenario,
+  "mimo-token-plan-key": mimoTokenPlanKeyScenario,
   "claude-enterprise-compact": claudeEnterpriseCompactScenario,
   "workbuddy-reward-credits": workBuddyRewardCreditsScenario,
   "pi-icon": piIconScenario,
+  "siliconflow-balance": siliconflowBalanceScenario,
+  "tripo-credits": tripoCreditsScenario,
   "opendesign-subscription": openDesignSubscriptionScenario,
 };
 

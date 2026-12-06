@@ -73,7 +73,11 @@ reviews:
           another provider's or account's UI, payload, or storage, or if it
           adds cross-provider branching (matching on specific ProviderId
           values) in shared code outside rust/src/providers/<name>/ and
-          rust/src/core/provider_factory.rs. Pass otherwise.
+          rust/src/core/provider_factory.rs. Adding a new ProviderId variant
+          to an existing arm of an exhaustive match, where the compiler
+          requires every variant and the arm adds no behaviour (for example
+          joining an existing `=> None` group), is not cross-provider
+          branching. Pass otherwise.
       - name: Secrets handled safely
         mode: error
         instructions: >-

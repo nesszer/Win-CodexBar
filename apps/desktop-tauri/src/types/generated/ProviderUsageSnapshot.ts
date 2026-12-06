@@ -42,7 +42,12 @@ paceAuthoritative?: boolean,
  * The quota percentages are a local estimate (upstream
  * `dataConfidence == .estimated`); percent surfaces prefix them with `~`.
  */
-quotaEstimated?: boolean, accountOrganization: string | null, trayStatusLabel: string | null, fetchDurationMs: number | null, wayfinderUsage: WayfinderUsageSnapshot | null, 
+quotaEstimated?: boolean, 
+/**
+ * The card shows a cached reading because the latest quota refresh failed.
+ * Sent only when true, so fresh snapshots keep the same wire shape.
+ */
+quotaRefreshFailed?: boolean, accountOrganization: string | null, trayStatusLabel: string | null, fetchDurationMs: number | null, wayfinderUsage: WayfinderUsageSnapshot | null, 
 /**
  * Per-day OpenAI Admin API history for the daily usage chart.
  */
