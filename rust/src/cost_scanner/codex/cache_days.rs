@@ -7,6 +7,12 @@ use std::collections::BTreeMap;
 
 type DayModels = HashMap<String, HashMap<String, Vec<i64>>>;
 
+/// Derives the request-level splits for a cache loaded from disk, for readers
+/// that never run the scan (the quota chart).
+pub(crate) fn hydrate_request_splits(cache: &mut CostUsageCache) {
+    rebuild_cache_days(cache);
+}
+
 pub(super) fn rebuild_cache_days(cache: &mut CostUsageCache) {
     cache.days.clear();
     let mut split_acc: HashMap<String, HashMap<String, Option<CodexRequestSplit>>> = HashMap::new();
@@ -133,6 +139,9 @@ fn request_splits_by_bucket(
     for row in rows {
         let model = row_priced_model(row, overlay)
             .unwrap_or_else(|| CostUsagePricing::CODEX_UNATTRIBUTED_MODEL.to_string());
+        if !CostUsagePricing::codex_request_split_applies(&model) {
+            continue;
+        }
         let input = row.input.max(0);
         let values = [input, row.cached.max(0), row.output.max(0)];
         let split = splits

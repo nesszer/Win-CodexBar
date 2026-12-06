@@ -251,6 +251,13 @@ impl CostUsagePricing {
         Some((cost(1, 0, 0)?, cost(1, 1, 0)?, cost(0, 0, 1)?))
     }
 
+    /// Whether request-level splitting applies to `model`. Only models the bundled
+    /// Codex table prices qualify: a catalog-priced model uses its own long-context
+    /// threshold (200,000 when a long tier exists), so it keeps the aggregate rule.
+    pub fn codex_request_split_applies(model: &str) -> bool {
+        Self::has_bundled_codex_pricing(&Self::codex_fast_base_model(model))
+    }
+
     /// Whether one request's own input is above the whole-request long-context threshold.
     pub fn codex_request_is_long_context(input_tokens: u64) -> bool {
         input_tokens > CODEX_LONG_CONTEXT_THRESHOLD

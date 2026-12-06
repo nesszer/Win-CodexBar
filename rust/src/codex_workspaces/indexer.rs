@@ -608,19 +608,22 @@ fn index_one_file(path: &Path, range: &CostUsageDayRange) -> Option<ParsedFile> 
         day_entry.1 = day_entry.1.saturating_add(cached);
         day_entry.2 = day_entry.2.saturating_add(output);
 
-        let split = day_splits
-            .entry(record.day_key.clone())
-            .or_default()
-            .entry(model.clone())
-            .or_default();
-        let target = if CostUsagePricing::codex_request_is_long_context(input) {
-            &mut split.long
-        } else {
-            &mut split.short
-        };
-        let values = [input, cached, output].map(|value| i64::try_from(value).unwrap_or(i64::MAX));
-        for (slot, value) in target.iter_mut().zip(values) {
-            *slot = slot.saturating_add(value);
+        if CostUsagePricing::codex_request_split_applies(&model) {
+            let split = day_splits
+                .entry(record.day_key.clone())
+                .or_default()
+                .entry(model.clone())
+                .or_default();
+            let target = if CostUsagePricing::codex_request_is_long_context(input) {
+                &mut split.long
+            } else {
+                &mut split.short
+            };
+            let values =
+                [input, cached, output].map(|value| i64::try_from(value).unwrap_or(i64::MAX));
+            for (slot, value) in target.iter_mut().zip(values) {
+                *slot = slot.saturating_add(value);
+            }
         }
 
         match codex_cost_on_day(&record.day_key, &model, input, cached, output) {
