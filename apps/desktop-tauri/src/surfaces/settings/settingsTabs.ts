@@ -83,7 +83,7 @@ interface NamedProvider {
 
 /** Lowercase with diacritics removed, so "Zâi" and "zai" compare equal. */
 function searchKey(text: string): string {
-  return text.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase();
+  return text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 }
 
 /**

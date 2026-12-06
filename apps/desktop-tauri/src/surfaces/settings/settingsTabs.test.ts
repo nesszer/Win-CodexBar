@@ -294,4 +294,22 @@ describe("filterSidebarPanes", () => {
     expect(ids(filterSidebarPanes(notifications, "CAFE lo", label))).toEqual(["notifications"]);
     expect(filterSidebarPanes(notifications, "cafe missing", label)).toEqual([]);
   });
+
+  it("matches the same titles whatever the host locale lowercases to", () => {
+    // Emulate a Turkish host: toLocaleLowerCase maps "I" to dotless "ı".
+    const original = String.prototype.toLocaleLowerCase;
+    const turkish = function (this: string) {
+      return this.replace(/I/g, "ı").replace(/İ/g, "i").toLowerCase();
+    };
+    const localeLabel = (key: string) =>
+      ({ TabNotifications: "Notifications", TabAdvanced: "Advanced" })[key] ?? key;
+    const pair = ["notifications", "advanced"].map((id) => pane(id));
+    try {
+      String.prototype.toLocaleLowerCase = turkish;
+      expect(ids(filterSidebarPanes(pair, "NOTIFICATIONS", localeLabel))).toEqual(["notifications"]);
+      expect(ids(filterSidebarPanes(pair, "ADVANCED", localeLabel))).toEqual(["advanced"]);
+    } finally {
+      String.prototype.toLocaleLowerCase = original;
+    }
+  });
 });
