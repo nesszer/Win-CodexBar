@@ -161,7 +161,7 @@ Manus cli=manus display="Manus" cookie=Some("manus.im") color=#34322D deprecated
 MiMo cli=mimo display="Xiaomi MiMo" cookie=Some("platform.xiaomimimo.com") color=#FF6900 deprecated=false blocking=None
   map=["mimo", "xiaomi-mimo", "xiaomimimo"]
   metadata=ProviderMetadata { id: MiMo, display_name: "Xiaomi MiMo", session_label: "Credits", weekly_label: "Window", supports_opus: false, supports_credits: true, default_enabled: false, is_primary: false, dashboard_url: Some("https://platform.xiaomimimo.com/#/console/balance"), status_page_url: None, tertiary_label_key: None }
-  sources=[Auto, Web] oauth=false web=true cli=false
+  sources=[Auto, OAuth, Web] oauth=false web=true cli=false
 Doubao cli=doubao display="Doubao" cookie=None color=#3370FF deprecated=false blocking=None
   map=["ark", "doubao", "volcengine"]
   metadata=ProviderMetadata { id: Doubao, display_name: "Doubao", session_label: "Requests", weekly_label: "Usage", supports_opus: false, supports_credits: false, default_enabled: false, is_primary: false, dashboard_url: Some("https://console.volcengine.com/ark/region:ark+cn-beijing/usage"), status_page_url: None, tertiary_label_key: None }
