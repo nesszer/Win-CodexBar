@@ -452,6 +452,7 @@ const ALIASES: Record<string, string> = {
   "abliteration.ai": "abliteration",
   "abliteration ai": "abliteration",
   "open-design": "opendesign",
+  "google-developer": "googledeveloper",
   "chutes ai": "chutes",
   "chutes-ai": "chutes",
   "lite llm": "litellm",
