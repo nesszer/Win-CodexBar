@@ -586,3 +586,105 @@ mod tests {
         assert!(!provider.metadata().default_enabled);
     }
 }
+
+#[cfg(test)]
+mod resolution_probe_tests {
+    use super::{DEFAULT_PROGRAM, PROGRAM_OVERRIDE_ENV, configured_program, run_cli};
+    use crate::core::ProviderError;
+    use std::ffi::OsStr;
+    use std::path::Path;
+
+    const MODE_ENV: &str = "CODEXBAR_CODERABBIT_PROBE_MODE";
+    const DONE: &str = "CODEXBAR_CODERABBIT_PROBE_DONE";
+    const MARKER: &str = "coderabbit-fake-marker";
+
+    /// Plants a fake CLI named NAME that prints MARKER and exits 0.
+    fn plant_fake_cli(dir: &Path, name: &str) {
+        #[cfg(windows)]
+        {
+            let file = dir.join(format!("{name}.cmd"));
+            std::fs::write(file, format!("@echo off\r\necho {MARKER}\r\n")).unwrap();
+        }
+        #[cfg(not(windows))]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let file = dir.join(name);
+            std::fs::write(&file, format!("#!/bin/sh\necho {MARKER}\n")).unwrap();
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+
+    /// Re-runs this test in a child whose PATH, working directory and override are set by the
+    /// caller. The child runs the resolution and launch checks for MODE and prints DONE.
+    fn run_probe_child(mode: &str, cwd: &Path, path_var: &OsStr, override_value: Option<&str>) {
+        let test_name = std::thread::current()
+            .name()
+            .expect("test harness names this thread")
+            .to_string();
+        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+        command
+            .args(["--exact", &test_name, "--nocapture", "--test-threads=1"])
+            .current_dir(cwd)
+            .env(MODE_ENV, mode)
+            .env("PATH", path_var)
+            .env_remove(PROGRAM_OVERRIDE_ENV);
+        if let Some(value) = override_value {
+            command.env(PROGRAM_OVERRIDE_ENV, value);
+        }
+        let output = command.output().expect("spawn probe child");
+        assert!(
+            output.status.success() && String::from_utf8_lossy(&output.stdout).contains(DONE),
+            "probe child failed\nstdout:\n{}\nstderr:\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    #[tokio::test]
+    async fn resolution_probe_launches_the_resolved_cli() {
+        let Ok(mode) = std::env::var(MODE_ENV) else {
+            run_parent_cases();
+            return;
+        };
+        match mode.as_str() {
+            "absolute" | "override" => {
+                let program = configured_program().expect("the CLI resolves");
+                assert!(program.is_absolute(), "not absolute: {}", program.display());
+                let output = run_cli(&program).await.expect("the resolved CLI runs");
+                assert!(
+                    String::from_utf8_lossy(&output.stdout).contains(MARKER),
+                    "the fetch did not launch the resolved CLI"
+                );
+            }
+            "relative" => {
+                assert!(
+                    matches!(configured_program(), Err(ProviderError::NotInstalled(_))),
+                    "a relative-only PATH resolved a CLI"
+                );
+            }
+            other => panic!("unknown probe mode {other}"),
+        }
+        println!("{DONE}");
+    }
+
+    fn run_parent_cases() {
+        let cwd = tempfile::tempdir().unwrap();
+        // (a) an absolute PATH match is used.
+        let bin = tempfile::tempdir().unwrap();
+        plant_fake_cli(bin.path(), DEFAULT_PROGRAM);
+        run_probe_child("absolute", cwd.path(), bin.path().as_os_str(), None);
+        // (b) a bare override name is resolved through the finder.
+        let bin_override = tempfile::tempdir().unwrap();
+        plant_fake_cli(bin_override.path(), "fake-coderabbit");
+        run_probe_child(
+            "override",
+            cwd.path(),
+            bin_override.path().as_os_str(),
+            Some("fake-coderabbit"),
+        );
+        // (c) a relative-only PATH is a miss, even with the CLI in the working directory.
+        let relative_cwd = tempfile::tempdir().unwrap();
+        plant_fake_cli(relative_cwd.path(), DEFAULT_PROGRAM);
+        run_probe_child("relative", relative_cwd.path(), OsStr::new("."), None);
+    }
+}
