@@ -9,8 +9,7 @@ use crate::core::ProviderError;
 use super::display::{AmpDisplayUsage, parse_amp_display_text};
 
 fn find_amp_cli() -> Option<PathBuf> {
-    crate::host::helper_lookup::find_helper("amp")
-        .filter(|path| crate::host::helper_lookup::is_launchable_file(path))
+    crate::host::helper_lookup::find_helper("amp").filter(|path| path.is_file())
 }
 
 pub(super) async fn fetch_usage() -> Result<AmpDisplayUsage, ProviderError> {

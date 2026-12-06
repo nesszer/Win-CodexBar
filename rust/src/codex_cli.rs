@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::host::helper_lookup::{find_all_helpers, is_launchable_file};
+use crate::host::helper_lookup::find_all_helpers;
 
 /// Locate the Codex CLI for shell integrations that need to reopen a session.
 ///
@@ -14,7 +14,7 @@ use crate::host::helper_lookup::{find_all_helpers, is_launchable_file};
 pub fn locate_codex_binary() -> Option<PathBuf> {
     if let Some(path) = std::env::var_os("CODEX_BINARY")
         .map(PathBuf::from)
-        .filter(|path| is_launchable_file(path))
+        .filter(|path| path.is_file())
     {
         return Some(path);
     }
@@ -26,7 +26,7 @@ pub fn locate_codex_binary() -> Option<PathBuf> {
 /// The first candidate that is an absolute, existing file and not a broken npm shim.
 fn first_usable_candidate(candidates: impl IntoIterator<Item = PathBuf>) -> Option<PathBuf> {
     candidates.into_iter().find(|candidate| {
-        if !candidate.is_absolute() || !is_launchable_file(candidate) {
+        if !candidate.is_absolute() || !candidate.is_file() {
             return false;
         }
         if is_broken_npm_shim(candidate) {
@@ -37,18 +37,25 @@ fn first_usable_candidate(candidates: impl IntoIterator<Item = PathBuf>) -> Opti
     })
 }
 
-/// Platform packages and their native payload triples. Node resolves the platform
-/// package from npm's `codex.js` launcher, so either Windows target can be the one
-/// installed.
-const NPM_CODEX_PLATFORM_PACKAGES: [(&str, &str); 2] = [
-    ("@openai/codex-win32-x64", "x86_64-pc-windows-msvc"),
-    ("@openai/codex-win32-arm64", "aarch64-pc-windows-msvc"),
-];
+/// npm's launcher line in `codex.cmd`, lowercased with `\` separators, as
+/// `is_broken_npm_shim` compares it.
+const NPM_SHIM_LAUNCHER_LINE: &str = r#""%dp0%\node_modules\@openai\codex\bin\codex.js""#;
 
-/// True when `path` is npm's `codex.cmd` launcher and its `codex.js` launcher or
-/// native Windows payload is missing. Other `.cmd` shims (pnpm, Volta, custom
-/// wrappers) are never reported as broken. Only the filesystem is read; no
-/// process is started.
+/// The platform package and native payload triple for the host architecture. npm's
+/// `codex.js` picks the same pair from `process.arch`, so another architecture's payload
+/// cannot run on this host.
+fn host_npm_codex_target() -> (&'static str, &'static str) {
+    if cfg!(target_arch = "aarch64") {
+        ("@openai/codex-win32-arm64", "aarch64-pc-windows-msvc")
+    } else {
+        ("@openai/codex-win32-x64", "x86_64-pc-windows-msvc")
+    }
+}
+
+/// True when `path` is npm's own `codex.cmd` shim and its `codex.js` launcher or host
+/// native payload is missing. Only npm's exact launcher line is judged. pnpm, Yarn, Volta and
+/// custom shims are never reported as broken, whatever they point at. Only the filesystem is
+/// read; no process is started.
 fn is_broken_npm_shim(path: &Path) -> bool {
     let is_cmd = path
         .extension()
@@ -60,7 +67,7 @@ fn is_broken_npm_shim(path: &Path) -> bool {
         return false;
     };
     let normalized = text.replace('/', "\\").to_ascii_lowercase();
-    if !normalized.contains("node_modules\\@openai\\codex\\bin\\codex.js") {
+    if !normalized.contains(NPM_SHIM_LAUNCHER_LINE) {
         return false;
     }
     let Some(shim_dir) = path.parent() else {
@@ -68,29 +75,27 @@ fn is_broken_npm_shim(path: &Path) -> bool {
     };
     let package = shim_dir.join("node_modules").join("@openai").join("codex");
     let launcher_present = package.join("bin").join("codex.js").is_file();
-    !(launcher_present && npm_native_payload_present(shim_dir, &package))
+    !(launcher_present && npm_native_payload_present(shim_dir, &package, host_npm_codex_target()))
 }
 
-/// Whether npm's native Codex payload exists for either Windows target. The
-/// platform package may be nested under the Codex package or hoisted next to the
-/// shim; the Codex package's own `vendor` directory is the fallback Node uses.
-/// Both `vendor/<triple>/bin` and the legacy `vendor/<triple>/codex` layout count.
-fn npm_native_payload_present(shim_dir: &Path, package: &Path) -> bool {
-    NPM_CODEX_PLATFORM_PACKAGES
-        .iter()
-        .any(|(platform_package, triple)| {
-            [
-                package.join("node_modules").join(platform_package),
-                shim_dir.join("node_modules").join(platform_package),
-                package.to_path_buf(),
-            ]
-            .iter()
-            .any(|root| {
-                let vendor = root.join("vendor").join(triple);
-                vendor.join("bin").join("codex.exe").is_file()
-                    || vendor.join("codex").join("codex.exe").is_file()
-            })
-        })
+/// Whether the host-architecture payload exists where `codex.js` looks for it. `codex.js`
+/// resolves `<platform package>/package.json` from its own folder: first under the Codex
+/// package, then in the shim's `node_modules` (hoisted). The payload is
+/// `vendor/<triple>/bin/codex.exe` in the resolved package. When neither resolves, `codex.js`
+/// reads the Codex package's own `vendor` folder. A legacy `vendor/<triple>/codex` folder and
+/// other architectures do not count.
+fn npm_native_payload_present(shim_dir: &Path, package: &Path, target: (&str, &str)) -> bool {
+    let (platform_package, triple) = target;
+    let resolved = [
+        package.join("node_modules").join(platform_package),
+        shim_dir.join("node_modules").join(platform_package),
+    ]
+    .into_iter()
+    .find(|root| root.join("package.json").is_file());
+    let vendor = resolved
+        .unwrap_or_else(|| package.to_path_buf())
+        .join("vendor");
+    vendor.join(triple).join("bin").join("codex.exe").is_file()
 }
 
 fn known_candidates() -> Vec<PathBuf> {
@@ -394,10 +399,45 @@ mod npm_shim_tests {
     use super::*;
 
     const NPM_SHIM_TEXT: &str = "@ECHO off\r\nSET dp0=%~dp0\r\n\"%_prog%\"  \"%dp0%\\node_modules\\@openai\\codex\\bin\\codex.js\" %*\r\n";
+    const X64: (&str, &str) = ("@openai/codex-win32-x64", "x86_64-pc-windows-msvc");
+    const ARM64: (&str, &str) = ("@openai/codex-win32-arm64", "aarch64-pc-windows-msvc");
+
+    /// The target this host runs.
+    fn host() -> (&'static str, &'static str) {
+        host_npm_codex_target()
+    }
+
+    /// The target this host never runs. Its payload alone must not satisfy the shim.
+    fn other() -> (&'static str, &'static str) {
+        if host() == X64 { ARM64 } else { X64 }
+    }
 
     fn write_file(path: &Path) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, b"fixture").unwrap();
+    }
+
+    /// A platform package root with `package.json` and `vendor/<triple>/bin/codex.exe`.
+    fn write_platform_package(root: &Path, triple: &str) {
+        write_file(&root.join("package.json"));
+        write_file(
+            &root
+                .join("vendor")
+                .join(triple)
+                .join("bin")
+                .join("codex.exe"),
+        );
+    }
+
+    fn write_launcher(shim_dir: &Path) {
+        write_file(
+            &shim_dir
+                .join("node_modules")
+                .join("@openai")
+                .join("codex")
+                .join("bin")
+                .join("codex.js"),
+        );
     }
 
     fn write_npm_shim(dir: &Path) -> PathBuf {
@@ -419,49 +459,68 @@ mod npm_shim_tests {
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().join("npm");
         let shim = write_npm_shim(&dir);
-        write_file(&dir.join("node_modules/@openai/codex/bin/codex.js"));
+        write_launcher(&dir);
         assert!(is_broken_npm_shim(&shim));
     }
 
     #[test]
-    fn complete_hoisted_npm_shim_is_accepted() {
+    fn complete_hoisted_npm_shim_for_host_arch_is_accepted() {
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().join("npm");
         let shim = write_npm_shim(&dir);
-        write_file(&dir.join("node_modules/@openai/codex/bin/codex.js"));
-        write_file(&dir.join(
-            "node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe",
-        ));
+        write_launcher(&dir);
+        write_platform_package(&dir.join("node_modules").join(host().0), host().1);
         assert!(!is_broken_npm_shim(&shim));
     }
 
     #[test]
-    fn complete_nested_and_legacy_npm_layouts_are_accepted() {
+    fn complete_nested_npm_shim_for_host_arch_is_accepted() {
         let root = tempfile::tempdir().unwrap();
-        let nested = root.path().join("nested");
-        let nested_shim = write_npm_shim(&nested);
-        write_file(&nested.join("node_modules/@openai/codex/bin/codex.js"));
-        write_file(&nested.join(
-            "node_modules/@openai/codex/node_modules/@openai/codex-win32-arm64/vendor/aarch64-pc-windows-msvc/bin/codex.exe",
-        ));
-        assert!(!is_broken_npm_shim(&nested_shim));
-
-        let legacy = root.path().join("legacy");
-        let legacy_shim = write_npm_shim(&legacy);
-        write_file(&legacy.join("node_modules/@openai/codex/bin/codex.js"));
-        write_file(
-            &legacy
-                .join("node_modules/@openai/codex/vendor/x86_64-pc-windows-msvc/codex/codex.exe"),
-        );
-        assert!(!is_broken_npm_shim(&legacy_shim));
+        let dir = root.path().join("nested");
+        let shim = write_npm_shim(&dir);
+        write_launcher(&dir);
+        let package = dir.join("node_modules").join("@openai").join("codex");
+        write_platform_package(&package.join("node_modules").join(host().0), host().1);
+        assert!(!is_broken_npm_shim(&shim));
     }
 
     #[test]
-    fn other_cmd_shims_are_left_alone() {
+    fn other_architecture_payload_alone_is_broken() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("npm");
+        let shim = write_npm_shim(&dir);
+        write_launcher(&dir);
+        write_platform_package(&dir.join("node_modules").join(other().0), other().1);
+        assert!(is_broken_npm_shim(&shim));
+    }
+
+    #[test]
+    fn legacy_vendor_folder_does_not_count() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("npm");
+        let shim = write_npm_shim(&dir);
+        write_launcher(&dir);
+        write_file(
+            &dir.join("node_modules/@openai/codex/vendor")
+                .join(host().1)
+                .join("codex")
+                .join("codex.exe"),
+        );
+        assert!(is_broken_npm_shim(&shim));
+    }
+
+    #[test]
+    fn pnpm_and_other_cmd_shims_are_never_broken() {
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().join("pnpm");
         std::fs::create_dir_all(&dir).unwrap();
         let shim = dir.join("codex.cmd");
+        std::fs::write(
+            &shim,
+            "@ECHO off\r\n\"%~dp0\\..\\.pnpm\\@openai+codex@1.0.0\\node_modules\\@openai\\codex\\bin\\codex.js\" %*\r\n",
+        )
+        .unwrap();
+        assert!(!is_broken_npm_shim(&shim));
         std::fs::write(&shim, "@ECHO off\r\n\"%~dp0\\..\\other\\codex.exe\" %*\r\n").unwrap();
         assert!(!is_broken_npm_shim(&shim));
     }
