@@ -244,7 +244,9 @@ pub(super) fn scan_codex_detailed_with_cache(
     );
     // Derive the request-level long-context splits before the debounce gate,
     // which can return before the scan's own rebuild.
-    rebuild_cache_days(&mut cache);
+    // Splits only: a loaded cache can hold days without files, and the debounce
+    // path reads `days` as loaded. A real scan rebuilds days at its end.
+    super::cache_days::hydrate_request_splits(&mut cache);
     let priority_metadata_key = codex_priority_metadata_key(scanner);
     let pending_scan = CodexPendingScanContext::new(
         &cache,
