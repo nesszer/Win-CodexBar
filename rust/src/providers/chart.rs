@@ -203,6 +203,7 @@ fn build_codex_quota_history(
     live_window: Option<&RateWindow>,
 ) -> Option<QuotaWindowHistorySnapshot> {
     let live_window = live_window?;
+    // The owner claim may write codex-v1.owner.json beside the legacy artifact.
     let cache = JsonlScanner::load_cache_for_home(
         ProviderId::Codex,
         None,

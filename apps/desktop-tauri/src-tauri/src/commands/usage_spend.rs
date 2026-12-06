@@ -374,6 +374,7 @@ fn build_usage_spend_summary_cached(
     };
     let summary = build_usage_spend_summary(cached, period, &settings, force_refresh);
     let refreshing = summary_is_refreshing(&summary);
+    // The owner claim may write codex-v1.owner.json beside the legacy artifact.
     let codex_scan_pause_reason = codexbar::core::JsonlScanner::load_cache_status_for_home(
         codexbar::core::ProviderId::Codex,
         None,

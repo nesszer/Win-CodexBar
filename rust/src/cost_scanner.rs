@@ -451,7 +451,8 @@ impl CostScanner {
 
     /// Scope the Codex cache to the home of injected sessions roots, as production scans
     /// already do for the ambient home (upstream #4773).
-    pub fn with_codex_home_scope(mut self) -> Self {
+    #[cfg(test)]
+    pub(crate) fn with_codex_home_scope(mut self) -> Self {
         self.codex_home_scoped = true;
         self
     }

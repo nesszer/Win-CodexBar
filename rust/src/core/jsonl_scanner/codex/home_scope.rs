@@ -3,13 +3,16 @@
 //! The legacy `codex-v1.json` belongs whole to one home, its owner. The owner keeps
 //! using that file in place, with every entry it holds. Each other home gets its own
 //! hashed artifact, `codex-h<hash>-v1.json`, which starts empty. The owner is recorded
-//! once in a small marker beside the legacy file (`codex-v1.owner.json`).
+//! in a small marker beside the legacy file (`codex-v1.owner.json`).
 
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{self, File};
 use std::io::BufReader;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 
 use crate::codex_sessions::codex_sessions_dir_candidates;
@@ -26,7 +29,7 @@ pub struct CodexHomeScope {
 
 impl CodexHomeScope {
     /// Scope for the home whose primary sessions directory is `sessions_dir`.
-    pub fn new(sessions_dir: &Path) -> Self {
+    pub(crate) fn new(sessions_dir: &Path) -> Self {
         Self {
             key: home_key(sessions_dir),
         }
@@ -35,15 +38,20 @@ impl CodexHomeScope {
     /// Scope of the ambient Codex home: the first sessions directory the scanner walks
     /// (`CODEX_HOME` when set, otherwise `~/.codex`). `None` when no home resolves.
     pub fn current() -> Option<Self> {
-        let codex_home = std::env::var("CODEX_HOME").ok();
-        let dir = codex_sessions_dir_candidates(dirs::home_dir(), codex_home, &[], &[])
+        Self::for_home(dirs::home_dir(), std::env::var("CODEX_HOME").ok())
+    }
+
+    /// Scope of the first sessions directory discovered for these home inputs. Pure: it reads
+    /// no environment, so `current` is the only caller that does.
+    pub(crate) fn for_home(home_dir: Option<PathBuf>, codex_home: Option<String>) -> Option<Self> {
+        let dir = codex_sessions_dir_candidates(home_dir, codex_home, &[], &[])
             .into_iter()
             .next()?;
         Some(Self::new(&dir))
     }
 
     /// Comparable key of this home's sessions directory.
-    pub fn key(&self) -> &str {
+    pub(crate) fn key(&self) -> &str {
         &self.key
     }
 
@@ -53,53 +61,83 @@ impl CodexHomeScope {
     }
 }
 
-/// Key of the home that owns the legacy artifact at `legacy_path`.
+/// What this process knows about who may claim one legacy artifact.
+#[derive(Clone)]
+enum LegacyClaim {
+    /// The owner key, read from the marker or recorded by this process.
+    Owner(String),
+    /// Comparable roots the legacy file names. Empty means no home has claimed it yet.
+    Roots(Vec<String>),
+}
+
+fn claims() -> &'static Mutex<HashMap<PathBuf, LegacyClaim>> {
+    static CLAIMS: OnceLock<Mutex<HashMap<PathBuf, LegacyClaim>>> = OnceLock::new();
+    CLAIMS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn lock_claims() -> MutexGuard<'static, HashMap<PathBuf, LegacyClaim>> {
+    claims().lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Whether the home in `scope` owns the legacy artifact at `legacy_path`.
 ///
-/// The marker beside the legacy file is read first. When it is missing or unreadable, the
-/// owner is decided once from the legacy file and written back. The recorded roots are the
-/// pending scan roots (`codex_pending_scan_root_paths`, set while a catch-up is pending). With
-/// nothing recorded, the owner is `scope`, the home in effect at the decision.
-pub(crate) fn resolve_owner(legacy_path: &Path, scope: &CodexHomeScope) -> String {
-    let marker_path = legacy_path.with_file_name(OWNER_MARKER_FILE);
-    if let Some(owner) = read_owner_marker(&marker_path) {
-        return owner;
+/// The owner is recorded once in the marker beside the artifact. Until a marker exists, a home
+/// claims the file only when its own sessions root is among the roots the legacy file names. The
+/// roots are the pending scan roots, or else the roots of its entries, so a completed legacy file
+/// still belongs to the home its entries come from. A file that names no roots goes to the first
+/// home to ask. A home that is not named gets its own hashed artifact and writes no marker, so the
+/// right home can still claim the file later.
+pub(crate) fn owns_legacy_artifact(legacy_path: &Path, scope: &CodexHomeScope) -> bool {
+    match cached_or_read_claim(legacy_path) {
+        LegacyClaim::Owner(owner) => owner == scope.key(),
+        LegacyClaim::Roots(roots) => {
+            if !roots.is_empty() && !roots.iter().any(|root| root == scope.key()) {
+                return false;
+            }
+            record_owner(legacy_path, scope.key()) == scope.key()
+        }
     }
-    let owner = owner_from_legacy_roots(&recorded_scan_roots(legacy_path))
-        .unwrap_or_else(|| scope.key().to_string());
-    write_owner_marker(&marker_path, &owner);
+}
+
+fn cached_or_read_claim(legacy_path: &Path) -> LegacyClaim {
+    if let Some(claim) = lock_claims().get(legacy_path).cloned() {
+        return claim;
+    }
+    let marker = legacy_path.with_file_name(OWNER_MARKER_FILE);
+    let claim = match read_owner_marker(&marker) {
+        Some(owner) => LegacyClaim::Owner(owner),
+        None => LegacyClaim::Roots(legacy_roots(legacy_path)),
+    };
+    lock_claims().insert(legacy_path.to_path_buf(), claim.clone());
+    claim
+}
+
+/// Writes `key` as the owner unless a marker already names one, and returns the owner that
+/// stands. A marker that another process wrote first is never replaced.
+fn record_owner(legacy_path: &Path, key: &str) -> String {
+    let marker = legacy_path.with_file_name(OWNER_MARKER_FILE);
+    let owner = match read_owner_marker(&marker) {
+        Some(owner) => owner,
+        None => {
+            write_owner_marker(&marker, key);
+            key.to_string()
+        }
+    };
+    lock_claims().insert(legacy_path.to_path_buf(), LegacyClaim::Owner(owner.clone()));
     owner
 }
 
-/// Owner key for recorded scan roots, following upstream's rule. Roots are sorted by path.
-/// The owner is the first root whose last component is `sessions`, else the first root.
-pub(crate) fn owner_from_legacy_roots(roots: &[String]) -> Option<String> {
-    let mut sorted: Vec<&String> = roots.iter().collect();
-    sorted.sort();
-    let chosen = sorted
-        .iter()
-        .find(|root| last_component(root).eq_ignore_ascii_case("sessions"))
-        .or_else(|| sorted.first())?;
-    Some(comparable_root(chosen))
-}
-
-/// Last path component, split on both separator styles so the rule does not depend on the
-/// host platform.
-fn last_component(root: &str) -> &str {
-    root.trim_end_matches(['/', '\\'])
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or("")
-}
-
 #[derive(Deserialize, Default)]
-struct LegacyRootsProjection {
+struct LegacyClaimProjection {
     #[serde(default)]
     codex_pending_scan_root_paths: Vec<String>,
+    #[serde(default)]
+    files: BTreeMap<String, IgnoredAny>,
 }
 
-/// Recorded pending scan roots of the legacy artifact. Empty when the file is absent,
-/// oversized or unreadable.
-fn recorded_scan_roots(legacy_path: &Path) -> Vec<String> {
+/// Comparable roots the legacy file names: its recorded pending scan roots, or else the
+/// sessions roots of its entries. Empty when the file is absent, oversized or unreadable.
+fn legacy_roots(legacy_path: &Path) -> Vec<String> {
     let Ok(metadata) = fs::metadata(legacy_path) else {
         return Vec::new();
     };
@@ -110,9 +148,55 @@ fn recorded_scan_roots(legacy_path: &Path) -> Vec<String> {
     let Ok(file) = File::open(legacy_path) else {
         return Vec::new();
     };
-    serde_json::from_reader::<_, LegacyRootsProjection>(BufReader::new(file))
-        .map(|projection| projection.codex_pending_scan_root_paths)
-        .unwrap_or_default()
+    let Ok(projection) = serde_json::from_reader::<_, LegacyClaimProjection>(BufReader::new(file))
+    else {
+        return Vec::new();
+    };
+    let roots: BTreeSet<String> = if projection.codex_pending_scan_root_paths.is_empty() {
+        entry_roots(projection.files.keys())
+    } else {
+        projection
+            .codex_pending_scan_root_paths
+            .iter()
+            .map(|root| comparable_root(root))
+            .collect()
+    };
+    roots.into_iter().collect()
+}
+
+/// Comparable sessions roots above the given entry keys. Each distinct root is resolved once.
+fn entry_roots<'a>(keys: impl Iterator<Item = &'a String>) -> BTreeSet<String> {
+    let mut comparable: HashMap<PathBuf, String> = HashMap::new();
+    let mut roots = BTreeSet::new();
+    for key in keys {
+        let Some(root) = Path::new(key).ancestors().find_map(sessions_root_of) else {
+            continue;
+        };
+        let key_root = match comparable.get(&root) {
+            Some(existing) => existing.clone(),
+            None => {
+                let resolved = comparable_root(&root.to_string_lossy());
+                comparable.insert(root, resolved.clone());
+                resolved
+            }
+        };
+        roots.insert(key_root);
+    }
+    roots
+}
+
+/// The sessions root an ancestor of a legacy entry identifies. A `sessions` folder is its own
+/// root. An `archived_sessions` folder belongs to the home above it, so its root is that home's
+/// `sessions` folder.
+fn sessions_root_of(ancestor: &Path) -> Option<PathBuf> {
+    let name = ancestor.file_name()?;
+    if name.eq_ignore_ascii_case("sessions") {
+        Some(ancestor.to_path_buf())
+    } else if name.eq_ignore_ascii_case("archived_sessions") {
+        ancestor.parent().map(|home| home.join("sessions"))
+    } else {
+        None
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -127,7 +211,7 @@ fn read_owner_marker(path: &Path) -> Option<String> {
 }
 
 /// Best-effort marker write through a temp sibling and rename. A failure only means the
-/// owner is decided again on the next call.
+/// owner is decided again on a later call.
 fn write_owner_marker(path: &Path, owner: &str) {
     let Ok(json) = serde_json::to_vec(&OwnerMarker {
         owner: owner.to_string(),
@@ -142,7 +226,7 @@ fn write_owner_marker(path: &Path, owner: &str) {
         .duration_since(UNIX_EPOCH)
         .map(|elapsed| elapsed.as_nanos())
         .unwrap_or(0);
-    let tmp: PathBuf = dir.join(format!(
+    let tmp = dir.join(format!(
         ".{OWNER_MARKER_FILE}.{}-{nanos}.tmp",
         std::process::id()
     ));
@@ -151,6 +235,13 @@ fn write_owner_marker(path: &Path, owner: &str) {
         let _removed_tmp = fs::remove_file(&tmp);
         tracing::debug!(%error, "Codex cache owner marker write failed");
     }
+}
+
+/// Forgets this process's claim on one legacy artifact, so the next call reads the marker or
+/// the file again. Tests use it to simulate another process changing the owner.
+#[cfg(test)]
+pub(crate) fn forget_legacy_claim(legacy_path: &Path) {
+    lock_claims().remove(legacy_path);
 }
 
 /// Comparable key of a root recorded in a legacy artifact (pending scan roots).

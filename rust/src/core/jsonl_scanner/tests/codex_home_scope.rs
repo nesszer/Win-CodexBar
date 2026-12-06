@@ -2,9 +2,10 @@
 //! its owner home; every other home gets its own hashed artifact that starts empty.
 
 use super::codex::home_scope::{
-    OWNER_MARKER_FILE, comparable_path, comparable_root, owner_from_legacy_roots, resolve_owner,
+    OWNER_MARKER_FILE, comparable_path, forget_legacy_claim, owns_legacy_artifact,
 };
 use super::*;
+use crate::codex_sessions::codex_sessions_dir_candidates;
 use crate::cost_scanner::{CostScanner, CostSummary};
 use chrono::{Duration, Local, Utc};
 use std::path::PathBuf;
@@ -245,63 +246,30 @@ fn owner_then_other_then_owner_keeps_each_home_to_its_own_keys() {
 }
 
 #[test]
-fn owner_follows_the_sessions_root_recorded_first_in_sorted_order() {
-    let root = tempfile::tempdir().unwrap();
-    let a_custom = root
-        .path()
-        .join("a")
-        .join("custom")
-        .to_string_lossy()
-        .to_string();
-    let b_sessions = root
-        .path()
-        .join("b")
-        .join("sessions")
-        .to_string_lossy()
-        .to_string();
-    let owner = owner_from_legacy_roots(&[b_sessions.clone(), a_custom.clone()]).unwrap();
-    assert_eq!(
-        owner,
-        comparable_root(&b_sessions),
-        "b's sessions root owns, not a's custom dir"
-    );
-
-    let only_custom = owner_from_legacy_roots(std::slice::from_ref(&a_custom)).unwrap();
-    assert_eq!(
-        only_custom,
-        comparable_root(&a_custom),
-        "no sessions root falls back to the first root"
-    );
-    assert_eq!(owner_from_legacy_roots(&[]), None);
-}
-
-#[test]
-fn no_recorded_roots_makes_the_home_in_effect_the_owner() {
+fn canonical_roots_keep_the_default_home_as_owner_beside_a_custom_dir_sorting_first() {
     let root = tempfile::tempdir().unwrap();
     let cache = root.path().join("cache");
     let legacy = legacy_artifact(&cache);
-    let sessions_a = root.path().join("home-a").join("sessions");
-    let sessions_b = root.path().join("home-b").join("sessions");
-    write_legacy_with_roots(&legacy, &[]);
-    let scope_b = CodexHomeScope::new(&sessions_b);
-
-    assert_eq!(
-        home_artifact(&cache, &scope_b),
-        legacy,
-        "the first asker owns the legacy file"
+    let custom = root.path().join("a-custom").join("sessions");
+    let default_home = root
+        .path()
+        .join("users")
+        .join("user")
+        .join(".codex")
+        .join("sessions");
+    write_legacy_with_roots(
+        &legacy,
+        &[
+            custom.to_string_lossy().to_string(),
+            default_home.to_string_lossy().to_string(),
+        ],
     );
-    let marker = cost_usage_dir(&cache).join(OWNER_MARKER_FILE);
-    let recorded: serde_json::Value = serde_json::from_slice(&fs::read(&marker).unwrap()).unwrap();
-    assert_eq!(recorded["owner"], scope_b.key());
-
-    let scope_a = CodexHomeScope::new(&sessions_a);
-    assert_eq!(
-        home_artifact(&cache, &scope_a)
-            .file_name()
-            .unwrap()
-            .to_string_lossy(),
-        scope_a.cache_file_name()
+    let scope_default = CodexHomeScope::new(&default_home);
+    assert!(
+        owns_legacy_artifact(&legacy, &scope_default),
+        "the default home owns the file when its root is recorded"
     );
+    assert_eq!(home_artifact(&cache, &scope_default), legacy);
 }
 
 #[test]
@@ -318,7 +286,7 @@ fn recorded_roots_decide_the_owner_through_the_legacy_file() {
         .join("custom")
         .to_string_lossy()
         .to_string();
-    write_legacy_with_roots(&legacy, &[b_root.clone(), a_custom]);
+    write_legacy_with_roots(&legacy, &[b_root, a_custom]);
 
     let scope_a = CodexHomeScope::new(&sessions_a);
     let scope_b = CodexHomeScope::new(&sessions_b);
@@ -334,6 +302,35 @@ fn recorded_roots_decide_the_owner_through_the_legacy_file() {
 }
 
 #[test]
+fn empty_legacy_file_lets_the_first_home_to_ask_own_it() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = root.path().join("cache");
+    let legacy = legacy_artifact(&cache);
+    let sessions_a = root.path().join("home-a").join("sessions");
+    let sessions_b = root.path().join("home-b").join("sessions");
+    write_legacy_with_roots(&legacy, &[]);
+    let scope_b = CodexHomeScope::new(&sessions_b);
+
+    assert_eq!(
+        home_artifact(&cache, &scope_b),
+        legacy,
+        "the first asker owns an empty legacy file"
+    );
+    let marker = cost_usage_dir(&cache).join(OWNER_MARKER_FILE);
+    let recorded: serde_json::Value = serde_json::from_slice(&fs::read(&marker).unwrap()).unwrap();
+    assert_eq!(recorded["owner"], scope_b.key());
+
+    let scope_a = CodexHomeScope::new(&sessions_a);
+    assert_eq!(
+        home_artifact(&cache, &scope_a)
+            .file_name()
+            .unwrap()
+            .to_string_lossy(),
+        scope_a.cache_file_name()
+    );
+}
+
+#[test]
 fn owner_marker_is_reused_so_the_legacy_file_is_not_decoded_again() {
     let root = tempfile::tempdir().unwrap();
     let cache = root.path().join("cache");
@@ -343,13 +340,20 @@ fn owner_marker_is_reused_so_the_legacy_file_is_not_decoded_again() {
     write_legacy_with_roots(&legacy, &[sessions_b.to_string_lossy().to_string()]);
     let scope_a = CodexHomeScope::new(&sessions_a);
     let scope_b = CodexHomeScope::new(&sessions_b);
-    let owner = resolve_owner(&legacy, &scope_a);
-    assert_eq!(owner, comparable_root(&sessions_b.to_string_lossy()));
+    assert!(owns_legacy_artifact(&legacy, &scope_b));
 
-    // The first decision is recorded. An unreadable legacy file must not change it.
+    // Unreadable legacy and no process claim: only the marker can answer. Without it,
+    // an empty legacy file would let home A claim the file.
     fs::write(&legacy, b"not json at all").unwrap();
-    assert_eq!(resolve_owner(&legacy, &scope_a), owner);
-    assert_eq!(home_artifact(&cache, &scope_b), legacy);
+    forget_legacy_claim(&legacy);
+    assert!(
+        owns_legacy_artifact(&legacy, &scope_b),
+        "the marker keeps B as owner"
+    );
+    assert!(
+        !owns_legacy_artifact(&legacy, &scope_a),
+        "A cannot claim a file with a marker"
+    );
 }
 
 #[test]
@@ -360,17 +364,84 @@ fn unreadable_marker_is_decided_again_from_the_legacy_file() {
     let sessions_a = root.path().join("home-a").join("sessions");
     let sessions_b = root.path().join("home-b").join("sessions");
     write_legacy_with_roots(&legacy, &[sessions_b.to_string_lossy().to_string()]);
-    let scope_a = CodexHomeScope::new(&sessions_a);
     let marker = cost_usage_dir(&cache).join(OWNER_MARKER_FILE);
+    fs::create_dir_all(cost_usage_dir(&cache)).unwrap();
     fs::write(&marker, b"{ broken").unwrap();
-    assert_eq!(
-        resolve_owner(&legacy, &scope_a),
-        comparable_root(&sessions_b.to_string_lossy())
+
+    let scope_a = CodexHomeScope::new(&sessions_a);
+    let scope_b = CodexHomeScope::new(&sessions_b);
+    assert!(
+        !owns_legacy_artifact(&legacy, &scope_a),
+        "the recorded root names B, not A"
+    );
+    assert!(
+        owns_legacy_artifact(&legacy, &scope_b),
+        "B is named, so it decides again and owns"
     );
 }
 
 #[test]
-fn production_scope_is_set_only_for_scoped_or_ambient_homes() {
+fn owner_flip_between_load_and_save_is_refused_by_the_loaded_stamp_guard() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = root.path().join("cache");
+    let sessions_a = root.path().join("home-a").join("sessions");
+    let sessions_b = root.path().join("home-b").join("sessions");
+    write_session(&sessions_a, "a.jsonl", 100);
+    scan_unscoped(&cache, vec![sessions_a.clone()]);
+    let legacy = legacy_artifact(&cache);
+    let scope_a = CodexHomeScope::new(&sessions_a);
+    let scope_b = CodexHomeScope::new(&sessions_b);
+
+    // Home A loads the legacy file it owns.
+    let mut loaded =
+        JsonlScanner::load_cache_for_home(ProviderId::Codex, Some(&cache), Some(&scope_a));
+    let before = fs::read(&legacy).unwrap();
+
+    // Another process records home B as owner before A saves.
+    let marker = cost_usage_dir(&cache).join(OWNER_MARKER_FILE);
+    fs::write(
+        &marker,
+        serde_json::to_vec(&serde_json::json!({ "owner": scope_b.key() })).unwrap(),
+    )
+    .unwrap();
+    forget_legacy_claim(&legacy);
+    loaded.last_scan_unix_ms += 1;
+    JsonlScanner::save_cache_for_home(ProviderId::Codex, &mut loaded, Some(&cache), Some(&scope_a));
+
+    assert_eq!(
+        fs::read(&legacy).unwrap(),
+        before,
+        "the legacy file is untouched"
+    );
+    assert!(
+        hashed_artifacts(&cache).is_empty(),
+        "the save to A's new target is refused by the loaded-stamp guard"
+    );
+}
+
+#[test]
+fn current_scope_is_the_first_sessions_dir_the_scanner_walks() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().to_path_buf();
+    let codex_home = Some(home.join("alt-codex").to_string_lossy().to_string());
+    // The scanner passes custom dirs and WSL roots too; they must not move the first entry.
+    let custom = vec![
+        home.join("custom")
+            .join("sessions")
+            .to_string_lossy()
+            .to_string(),
+    ];
+    let wsl = vec![home.join("wsl").join("sessions")];
+    let walked =
+        codex_sessions_dir_candidates(Some(home.clone()), codex_home.clone(), &custom, &wsl);
+    assert!(walked.len() > 1, "the extra roots are discovered");
+
+    let scope = CodexHomeScope::for_home(Some(home.clone()), codex_home).unwrap();
+    assert_eq!(scope, CodexHomeScope::new(&walked[0]));
+}
+
+#[test]
+fn codex_home_scope_is_set_only_when_injected_roots_opt_in() {
     let root = tempfile::tempdir().unwrap();
     let sessions_a = root.path().join("home-a").join("sessions");
     let injected = CostScanner::new(7).with_sessions_dirs(vec![sessions_a.clone()]);
@@ -385,6 +456,45 @@ fn production_scope_is_set_only_for_scoped_or_ambient_homes() {
         scoped.codex_home_scope(std::slice::from_ref(&sessions_a)),
         Some(CodexHomeScope::new(&sessions_a))
     );
+}
+
+#[test]
+fn completed_legacy_cache_belongs_to_the_home_its_entries_come_from() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = root.path().join("cache");
+    let sessions_a = root.path().join("home-a").join("sessions");
+    let sessions_b = root.path().join("home-b").join("sessions");
+    write_session(&sessions_a, "a.jsonl", 100);
+    write_session(&sessions_b, "b.jsonl", 10);
+    // A completed scan records no pending roots; the entries alone name home A.
+    scan_unscoped(&cache, vec![sessions_a.clone()]);
+    let legacy = legacy_artifact(&cache);
+    let before = fs::read(&legacy).unwrap();
+
+    // Home B asks first and must not take the legacy file.
+    let scope_b = CodexHomeScope::new(&sessions_b);
+    assert_eq!(scan(&cache, &sessions_b, true).input_tokens, 10);
+    assert_eq!(
+        fs::read(&legacy).unwrap(),
+        before,
+        "legacy file stays byte-identical"
+    );
+    assert_eq!(hashed_artifacts(&cache), vec![scope_b.cache_file_name()]);
+    let b_keys = keys(&cache, Some(&scope_b));
+    assert_eq!(b_keys.len(), 1);
+    assert!(b_keys[0].ends_with("b.jsonl"));
+
+    // Home A owns the legacy file afterwards.
+    let scope_a = CodexHomeScope::new(&sessions_a);
+    assert_eq!(
+        home_artifact(&cache, &scope_a),
+        legacy,
+        "A owns the legacy file"
+    );
+    assert_eq!(scan(&cache, &sessions_a, true).input_tokens, 100);
+    let a_keys = keys(&cache, None);
+    assert_eq!(a_keys.len(), 1);
+    assert!(a_keys[0].ends_with("a.jsonl"));
 }
 
 #[test]

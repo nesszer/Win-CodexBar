@@ -1,6 +1,6 @@
 //! Loading and saving the per-provider cost cache artifact.
 
-use super::codex::home_scope::{CodexHomeScope, resolve_owner};
+use super::codex::home_scope::{CodexHomeScope, owns_legacy_artifact};
 use super::*;
 
 #[derive(Deserialize, Default)]
@@ -65,7 +65,7 @@ impl JsonlScanner {
 
     /// Load one Codex home's cache, or the unscoped artifact when `home` is `None`.
     /// Other providers ignore `home`.
-    pub fn load_cache_for_home(
+    pub(crate) fn load_cache_for_home(
         provider: ProviderId,
         cache_root: Option<&Path>,
         home: Option<&CodexHomeScope>,
@@ -196,7 +196,7 @@ impl JsonlScanner {
     }
 
     /// Save one Codex home's cache, or the unscoped artifact when `home` is `None`.
-    pub fn save_cache_for_home(
+    pub(crate) fn save_cache_for_home(
         provider: ProviderId,
         cache: &mut CostUsageCache,
         cache_root: Option<&Path>,
@@ -363,7 +363,7 @@ impl JsonlScanner {
         let legacy = Self::cache_path(provider, cache_root);
         match home {
             Some(scope) if provider == ProviderId::Codex => {
-                if resolve_owner(&legacy, scope) == scope.key() {
+                if owns_legacy_artifact(&legacy, scope) {
                     legacy
                 } else {
                     legacy.with_file_name(scope.cache_file_name())
