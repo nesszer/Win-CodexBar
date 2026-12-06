@@ -33,7 +33,7 @@ fn offer(expires: Value, billing: Value) -> Value {
 fn applied_billing() -> Value {
     json!([
         ["USD", 100],
-        ["USD", 87, 500000000],
+        ["USD", 81, 700000000],
         "billingAccounts/000000-AAAAAA-BBBBBB"
     ])
 }
@@ -223,10 +223,12 @@ async fn applied_credit_builds_balance_billing_and_details() {
         mock.assert_async().await;
     }
 
-    assert!((result.usage.primary.used_percent - 12.5).abs() < 1e-6);
+    assert!((result.usage.primary.used_percent - 18.3).abs() < 1e-6);
+    assert!(result.usage.primary.description_is_detail);
+    assert!(!result.usage.primary.is_informational);
     assert_eq!(
         result.usage.primary.reset_description.as_deref(),
-        Some("$87.50 of $100.00 left · Expires 2027-11-07")
+        Some("$81.70 of $100.00 left · Expires 2027-11-07")
     );
     assert_eq!(
         result.usage.account_email.as_deref(),
@@ -237,14 +239,17 @@ async fn applied_credit_builds_balance_billing_and_details() {
         Some("Browser session")
     );
     let cost = result.cost.as_ref().expect("monthly cost");
-    assert_eq!(cost.balance, Some(87.5));
-    assert_eq!(cost.used, 87.5);
+    assert_eq!(cost.balance, Some(81.7));
+    assert_eq!(cost.used, 81.7);
     assert_eq!(cost.currency_code, "USD");
     assert_eq!(cost.period, "Monthly credits");
     assert_eq!(cost.card_title_key, Some(LocaleKey::CreditsTitle));
+    let billing = row(&result, "Billing account").unwrap();
+    assert_eq!(billing.value(), "000000-AAAAAA-BBBBBB");
+    assert_eq!(billing.section_title(), Some("Billing"));
     assert_eq!(
-        row(&result, "Billing account").unwrap().value(),
-        "000000-AAAAAA-BBBBBB"
+        row(&result, "Granted").unwrap().section_title(),
+        Some("Billing")
     );
     assert_eq!(
         row(&result, "Granted").unwrap().value(),
@@ -286,7 +291,7 @@ async fn first_applied_account_wins_after_rpc_error_and_unapplied_account() {
         result.usage.account_email.as_deref(),
         Some("third@example.com")
     );
-    assert_eq!(result.cost.as_ref().unwrap().balance, Some(87.5));
+    assert_eq!(result.cost.as_ref().unwrap().balance, Some(81.7));
 }
 
 #[tokio::test]
@@ -315,9 +320,19 @@ async fn unapplied_credit_reports_status_and_stops_the_profile() {
         result.usage.account_email.as_deref(),
         Some("second@example.com")
     );
-    assert!(result.usage.primary.hidden_on_card);
+    let primary = &result.usage.primary;
+    assert!(primary.is_informational);
+    assert!(primary.is_placeholder);
+    assert!(primary.hidden_on_card);
+    assert!(primary.description_is_detail);
+    assert_eq!(primary.reset_description.as_deref(), Some("Not applied"));
     let status = row(&result, "Status").expect("status row");
+    assert_eq!(status.section_title(), Some("Cloud credits"));
     assert_eq!(status.value(), "Not applied");
+    assert_eq!(
+        status.secondary_value(),
+        Some("me.developers.google.com/benefits")
+    );
 }
 
 #[tokio::test]
@@ -390,9 +405,8 @@ async fn repeated_email_stops_the_walk() {
 
 #[tokio::test]
 async fn signed_out_sessions_are_rejected_so_the_next_browser_can_try() {
-    let cases: Vec<(usize, &str, Option<usize>)> =
-        vec![(302, "", None), (401, "", None), (200, SIGNED_OUT, None)];
-    for (status, body, _) in cases {
+    let cases: Vec<(usize, &str)> = vec![(302, ""), (401, ""), (200, SIGNED_OUT)];
+    for (status, body) in cases {
         let mut server = Server::new_async().await;
         let _page = page_mock(&mut server, 0, status, body, 1).await;
         let outcome = provider(&server).fetch_session(COOKIE).await.unwrap();
@@ -646,7 +660,7 @@ async fn fetch_web_moves_past_a_signed_out_profile() {
     for mock in &mocks {
         mock.assert_async().await;
     }
-    assert_eq!(result.cost.as_ref().unwrap().balance, Some(87.5));
+    assert_eq!(result.cost.as_ref().unwrap().balance, Some(81.7));
     assert_eq!(store.reads().len(), 2);
 }
 
@@ -698,6 +712,14 @@ async fn fetch_web_stops_at_the_first_profile_with_no_credit() {
     }
     assert_eq!(message(error), NO_CREDIT);
     assert_eq!(store.reads().len(), 1);
+}
+
+#[test]
+fn menu_bar_label_is_cloud_credits_before_the_first_refresh() {
+    assert_eq!(
+        GoogleDeveloperProvider::new().menu_bar_primary_label(),
+        Some("Cloud credits")
+    );
 }
 
 #[test]

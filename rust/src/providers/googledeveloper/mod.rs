@@ -337,6 +337,10 @@ impl Provider for GoogleDeveloperProvider {
         }
     }
 
+    fn menu_bar_primary_label(&self) -> Option<&'static str> {
+        Some("Cloud credits")
+    }
+
     fn available_sources(&self) -> Vec<SourceMode> {
         vec![SourceMode::Auto, SourceMode::Web]
     }
@@ -626,7 +630,8 @@ fn applied_result(credit: &AppliedCredit, email: &str) -> ProviderFetchResult {
 fn unapplied_result(email: &str) -> ProviderFetchResult {
     let primary = RateWindow::informational("Not applied")
         .hidden_on_card()
-        .placeholder();
+        .placeholder()
+        .with_description_as_detail();
     let usage = UsageSnapshot::new(primary)
         .with_login_method("Browser session")
         .with_email(email);
