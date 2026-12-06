@@ -307,6 +307,8 @@ impl CodexLineageGraph {
                     && node.candidate_index.is_none()
                     && **gate == CodexLineageGate::Unsafe
                     && !node.initially_unsafe
+                    // Upstream keeps archived rows; their parent may be gone.
+                    && !is_archived_codex_rollout(Path::new(&node.path))
             })
             .map(|(_, (node, _))| node.path.clone())
             .collect()
@@ -498,10 +500,16 @@ impl CodexLineagePlanner {
         };
 
         // An archived parent has no plain file to stat. Its cached usage stays
-        // the baseline, as upstream keeps it; the `.jsonl.zst` twin is not read.
-        let archived =
-            usage.codex_archived == Some(true) || is_archived_codex_rollout(Path::new(&node.path));
-        if !archived {
+        // the baseline, as upstream keeps it, if the cache holds the whole file.
+        // The live check is used, not the marker: planning runs before the
+        // marker refresh.
+        if is_archived_codex_rollout(Path::new(&node.path)) {
+            if usage.parsed_bytes.unwrap_or(0) < usage.size
+                || codex_scan_target_size(usage) > usage.size
+            {
+                return None;
+            }
+        } else {
             let metadata = fs::metadata(&node.path).ok()?;
             let expected_identity = usage.codex_file_identity.as_ref()?;
             let actual_identity =

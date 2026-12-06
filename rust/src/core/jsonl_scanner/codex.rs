@@ -636,10 +636,6 @@ impl JsonlScanner {
     }
 }
 
-#[cfg(test)]
-#[path = "tests.rs"]
-mod tests;
-
 /// Whether a Codex rollout was archived by compressing it to `X.jsonl.zst`:
 /// the plain `X.jsonl` is gone and its `.zst` twin is a regular file. Only the
 /// names and metadata are checked; the compressed bytes are never decoded.
@@ -654,3 +650,7 @@ pub(crate) fn is_archived_codex_rollout(path: &Path) -> bool {
     twin.push(".zst");
     fs::metadata(PathBuf::from(twin)).is_ok_and(|metadata| metadata.is_file())
 }
+
+#[cfg(test)]
+#[path = "tests.rs"]
+mod tests;

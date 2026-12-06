@@ -142,6 +142,7 @@ fn archiving_a_rollout_keeps_its_cost_in_both_roots() {
     assert_eq!(summary.sessions_count, 2);
 
     let twin = archive_in_place(&dated, &codex.graveyard);
+    let flat_twin = archive_in_place(&flat, &codex.graveyard);
     let (summary, stats, cache) = background_scan(7, &codex.dirs(), &codex.cache_root);
 
     assert_eq!(summary.input_tokens, 120);
@@ -149,6 +150,7 @@ fn archiving_a_rollout_keeps_its_cost_in_both_roots() {
     assert!(cache.files.contains_key(&key(&dated)));
     assert!(cache.files.contains_key(&key(&flat)));
     assert!(!stats.codex_metadata_read_paths.contains(&key(&twin)));
+    assert!(!stats.codex_metadata_read_paths.contains(&key(&flat_twin)));
     assert!(cache.codex_scan_pause_reason.is_none());
     assert!(!cache.codex_scan_incomplete);
 }
@@ -292,6 +294,55 @@ fn an_archive_never_seen_as_a_plain_file_is_not_counted() {
     assert!(cache.files.keys().all(|path| !path.ends_with(".zst")));
 }
 
+/// The persisted archived marker, read through serde so it does not depend on the field.
+fn archived_marker(cache: &CostUsageCache, path: &Path) -> Option<bool> {
+    serde_json::to_value(cached_file(cache, path))
+        .ok()?
+        .get("codex_archived")?
+        .as_bool()
+}
+
+#[test]
+fn an_app_driven_refresh_keeps_an_archived_rollouts_cost() {
+    let codex = CodexHome::new();
+    let day = today() - Duration::days(2);
+    let dated = write_rollout(&partition_dir(&codex.sessions, day), day, 1, 100);
+    let flat = write_rollout(&codex.archived, day, 2, 20);
+    let (before, _, _) = explicit_scan(7, &codex.dirs(), &codex.cache_root);
+    assert_eq!(before.input_tokens, 120);
+    assert_eq!(before.sessions_count, 2);
+
+    archive_in_place(&dated, &codex.graveyard);
+    archive_in_place(&flat, &codex.graveyard);
+    let (after, _, cache) = explicit_scan(7, &codex.dirs(), &codex.cache_root);
+
+    assert_eq!(after.input_tokens, 120);
+    assert_eq!(after.sessions_count, 2);
+    assert_eq!(after.total_cost_usd, before.total_cost_usd);
+    assert_eq!(archived_marker(&cache, &dated), Some(true));
+    assert_eq!(archived_marker(&cache, &flat), Some(true));
+}
+
+#[test]
+fn an_archived_child_keeps_its_days_when_its_parent_is_gone() {
+    let codex = CodexHome::new();
+    let fork_at = recent_codex_fixture_time();
+    let (parent, child) = write_fork_pair(&codex.sessions, fork_at);
+    let (before, _, cache) = explicit_scan(7, &codex.dirs(), &codex.cache_root);
+    assert!(before.input_tokens > 0);
+    let child_days = cached_input_total(cached_file(&cache, &child));
+    assert!(child_days > 0);
+
+    archive_in_place(&child, &codex.graveyard);
+    // The parent's plain file goes away with no twin, so the child's parent owner is missing.
+    std::fs::rename(&parent, codex.graveyard.join(parent.file_name().unwrap())).unwrap();
+    write_rollout(&partition_dir(&codex.sessions, today()), today(), 9, 5);
+    let (_, _, cache) = background_scan(7, &codex.dirs(), &codex.cache_root);
+
+    assert!(cache.files.contains_key(&key(&child)));
+    assert_eq!(cached_input_total(cached_file(&cache, &child)), child_days);
+}
+
 /// A parent and a fork child: the child inherits the parent's totals up to the fork.
 fn write_fork_pair(sessions: &Path, fork_at: DateTime<Utc>) -> (PathBuf, PathBuf) {
     let parent = write_codex_fork_session_fixture(
@@ -345,18 +396,48 @@ fn a_fork_resolves_its_parent_after_the_parent_is_archived() {
 
 #[test]
 fn an_archived_fork_keeps_its_inherited_baseline() {
+    // Grandparent, then an intermediate fork of it. Both are archived, and a new
+    // child forked from the intermediate is scanned for the first time.
     let codex = CodexHome::new();
     let fork_at = recent_codex_fixture_time();
-    let (parent, child) = write_fork_pair(&codex.sessions, fork_at);
+    let grand = write_codex_fork_session_fixture(
+        &codex.sessions,
+        "rollout-grand.jsonl",
+        "grand-session",
+        None,
+        fork_at,
+        fork_at - Duration::minutes(10),
+        &[100, 150],
+    );
+    let inter = write_codex_fork_session_fixture(
+        &codex.sessions,
+        "rollout-inter.jsonl",
+        "inter-session",
+        Some("grand-session"),
+        fork_at - Duration::minutes(5),
+        fork_at - Duration::minutes(4),
+        &[150, 180],
+    );
     let (before, _, _) = explicit_scan(7, &codex.dirs(), &codex.cache_root);
-    let total = before.input_tokens;
-    assert!(total > 0);
+    assert_eq!(before.input_tokens, 180);
 
-    archive_in_place(&child, &codex.graveyard);
+    archive_in_place(&grand, &codex.graveyard);
+    archive_in_place(&inter, &codex.graveyard);
+    write_codex_fork_session_fixture(
+        &codex.sessions,
+        "rollout-child.jsonl",
+        "child-session",
+        Some("inter-session"),
+        fork_at,
+        fork_at + Duration::seconds(1),
+        &[180, 200],
+    );
     let (after, _, cache) = background_scan(7, &codex.dirs(), &codex.cache_root);
 
-    assert_eq!(after.input_tokens, total);
-    assert_eq!(after.sessions_count, 2);
-    assert!(cache.files.contains_key(&key(&child)));
-    assert!(cache.files.contains_key(&key(&parent)));
+    assert_eq!(after.input_tokens, 200);
+    assert_eq!(after.sessions_count, 3);
+    assert!(cache.codex_scan_pause_reason.is_none());
+    assert!(!cache.codex_scan_incomplete);
+    assert!(cache.files.contains_key(&key(&grand)));
+    assert!(cache.files.contains_key(&key(&inter)));
 }

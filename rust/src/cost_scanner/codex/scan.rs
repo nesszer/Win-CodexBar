@@ -353,6 +353,10 @@ pub(super) fn scan_codex_detailed_with_cache(
     let mut pending_next = cache.codex_pending_paths.clone();
     let pending_paths_before_pass = cache.codex_pending_paths.clone();
     let mut invalidated_unsafe_lineage = false;
+    let discovered_paths: HashSet<String> = candidates
+        .iter()
+        .map(|candidate| candidate.path.to_string_lossy().to_string())
+        .collect();
     prioritize_codex_pending_candidates(&mut candidates, &pending_paths_before_pass);
     defer_codex_locally_inferred_candidates(&mut candidates, &cache);
     if discovery_complete && !is_cancelled(cancel) {
@@ -472,7 +476,9 @@ pub(super) fn scan_codex_detailed_with_cache(
     }
     pending_next.extend(incomplete_processed);
 
-    refresh_codex_archived_markers(&mut cache);
+    if discovery_complete && !is_cancelled(cancel) {
+        refresh_codex_archived_markers(&mut cache, &discovered_paths);
+    }
     let mut pruned_paths_pending = Vec::new();
     if discovery_complete && !is_cancelled(cancel) {
         pruned_paths_pending = missing_codex_cache_paths(&cache, &sessions_dirs, scan_range);

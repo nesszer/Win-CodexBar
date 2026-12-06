@@ -178,9 +178,27 @@ pub(super) fn reconcile_missing_codex_cache_files(
 /// Keep the archived marker in step with disk. A cached rollout whose plain
 /// file is gone but whose `.jsonl.zst` twin exists is archived. A restored
 /// plain file clears the marker. Nothing is reparsed or decompressed.
-pub(super) fn refresh_codex_archived_markers(cache: &mut CostUsageCache) {
+/// Paths the discovery listing already saw are present. Any other entry is
+/// stat'ed: a positively present plain file clears the marker, a missing plain
+/// file whose twin exists sets it, and any other I/O error leaves it unchanged.
+pub(super) fn refresh_codex_archived_markers(
+    cache: &mut CostUsageCache,
+    discovered: &HashSet<String>,
+) {
     for (path, usage) in &mut cache.files {
-        usage.codex_archived = is_archived_codex_rollout(Path::new(path)).then_some(true);
+        if discovered.contains(path) {
+            usage.codex_archived = None;
+            continue;
+        }
+        match fs::metadata(path) {
+            Ok(_) => usage.codex_archived = None,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                if is_archived_codex_rollout(Path::new(path)) {
+                    usage.codex_archived = Some(true);
+                }
+            }
+            Err(_) => {}
+        }
     }
 }
 
