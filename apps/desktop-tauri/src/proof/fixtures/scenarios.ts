@@ -74,6 +74,7 @@ export const PROOF_SCENARIO_NAMES = [
   "claude-enterprise-compact",
   "workbuddy-reward-credits",
   "pi-icon",
+  "opendesign-subscription",
 ] as const;
 
 export type ProofScenarioName = (typeof PROOF_SCENARIO_NAMES)[number];
@@ -1754,7 +1755,53 @@ const BUILDERS: Record<ProofScenarioName, (now: Date) => ProofScenario> = {
   "claude-enterprise-compact": claudeEnterpriseCompactScenario,
   "workbuddy-reward-credits": workBuddyRewardCreditsScenario,
   "pi-icon": piIconScenario,
+  "opendesign-subscription": openDesignSubscriptionScenario,
 };
+
+/**
+ * OpenDesign subscription allowances (upstream #4859): the five-hour Session and
+ * the weekly Weekly credit windows for the active workspace. The workspace name,
+ * tier and percentages are invented for this proof; no real account is shown.
+ */
+function openDesignSubscriptionScenario(now: Date): ProofScenario {
+  const order = [...catalogOrder(), "opendesign"];
+  return {
+    ...defaultScenario(now),
+    name: "opendesign-subscription",
+    settings: baseSettings({
+      enabledProviders: ["opendesign"],
+      providerOrder: order,
+      providerDefaultOrder: order,
+    }),
+    catalog: [
+      ...PROOF_PROVIDER_CATALOG,
+      {
+        id: "opendesign",
+        displayName: "OpenDesign",
+        cookieDomain: "amr-api.open-design.ai",
+        cliAliases: ["open-design"],
+      },
+    ],
+    providers: [
+      providerSnapshot(
+        {
+          providerId: "opendesign",
+          displayName: "OpenDesign",
+          primary: rateWindow(now, 35, SESSION_MINUTES, 96),
+          primaryLabel: "Session",
+          updatedAt: isoBefore(now, 1),
+        },
+        {
+          secondary: rateWindow(now, 58, WEEK_MINUTES, 3 * DAY_MINUTES + 190),
+          secondaryLabel: "Weekly",
+          planName: "Team",
+          accountOrganization: "Example Workspace",
+          sourceLabel: "web",
+        },
+      ),
+    ],
+  };
+}
 
 export function isProofScenarioName(value: string): value is ProofScenarioName {
   return (PROOF_SCENARIO_NAMES as readonly string[]).includes(value);
