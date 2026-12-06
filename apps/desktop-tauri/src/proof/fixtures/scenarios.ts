@@ -326,7 +326,7 @@ function googleDeveloperSnapshot(now: Date): ProviderUsageSnapshot {
       displayName: "Google Developer Program",
       primary: {
         ...rateWindow(now, 37.5, null, null),
-        resetDescription: "$12.50 of $20.00 left \u00b7 Expires Dec 31, 2026",
+        resetDescription: "$12.50 of $20.00 left \u00b7 Expires 2027-11-07",
         descriptionIsDetail: true,
       },
       primaryLabel: "Cloud credits",
@@ -335,6 +335,24 @@ function googleDeveloperSnapshot(now: Date): ProviderUsageSnapshot {
     {
       planName: "Browser session",
       accountEmail: "google.user@example.com",
+      displayDetails: [
+        {
+          id: "billing-account",
+          sectionTitle: "Billing",
+          title: "Billing account",
+          value: "000000-AAAAAA-BBBBBB",
+          secondaryValue: null,
+          progress: null,
+        },
+        {
+          id: "granted",
+          sectionTitle: "Billing",
+          title: "Granted",
+          value: "2026-11-07",
+          secondaryValue: null,
+          progress: null,
+        },
+      ],
       sourceLabel: "web",
       cost: {
         balance: 12.5,
