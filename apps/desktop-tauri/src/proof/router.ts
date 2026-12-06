@@ -333,7 +333,7 @@ export function createProofRouter(
     get_provider_gateway_url: () => "",
     get_provider_azure_api_version: () => null,
     get_api_keys: () => [],
-    get_api_key_providers: () => [],
+    get_api_key_providers: () => scenario.apiKeyProviders ?? [],
     has_openrouter_management_api_key: () => false,
     has_vercel_access_token: () => false,
     get_manual_cookies: () => [],

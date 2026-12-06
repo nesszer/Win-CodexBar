@@ -999,6 +999,24 @@
         { "expectNoText": "LAB-HOST — 0" },
         { "screenshot": "tray-agent-sessions-hosts", "clip": "panel" }
       ]
+    },
+    {
+      "name": "flyout-siliconflow-balance",
+      "query": "window=flyout&fixture=siliconflow-balance&theme=dark",
+      "size": [310, 1032],
+      "steps": [
+        { "expectText": ["SiliconFlow", "Balance", "CN¥42.50", "Purchased", "CN¥40.00", "Bonus", "CN¥2.50"] },
+        { "screenshot": "flyout-siliconflow-balance", "clip": "panel" }
+      ]
+    },
+    {
+      "name": "settings-siliconflow-api-key",
+      "query": "window=settings&tab=providers:siliconflow&fixture=siliconflow-balance&theme=dark",
+      "size": [880, 620],
+      "steps": [
+        { "expectText": ["SiliconFlow", "API Key", "Not set"] },
+        { "screenshot": "settings-siliconflow-api-key" }
+      ]
     }
   ]
 }
