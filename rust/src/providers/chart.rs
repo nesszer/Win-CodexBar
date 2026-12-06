@@ -203,7 +203,14 @@ fn build_codex_quota_history(
     live_window: Option<&RateWindow>,
 ) -> Option<QuotaWindowHistorySnapshot> {
     let live_window = live_window?;
-    let cache = JsonlScanner::load_cache(ProviderId::Codex, None);
+    // The owner claim may write codex-v1.owner.json beside the legacy artifact.
+    let cache = JsonlScanner::load_cache_at(
+        ProviderId::Codex,
+        &crate::core::CodexHomeScope::current().map_or_else(
+            || JsonlScanner::cache_path(ProviderId::Codex, None),
+            |scope| scope.artifact_path(None),
+        ),
+    );
     let now = Utc::now();
     let observed_next_resets = load_and_persist_codex_reset_observations(live_window, now);
     let windows =

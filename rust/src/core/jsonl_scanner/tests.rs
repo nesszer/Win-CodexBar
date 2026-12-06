@@ -46,5 +46,8 @@ mod usage_rows;
 #[path = "tests/cache_files.rs"]
 mod cache_files;
 
+#[path = "tests/codex_home_scope.rs"]
+mod codex_home_scope;
+
 #[path = "tests/request_ledger.rs"]
 mod request_ledger;

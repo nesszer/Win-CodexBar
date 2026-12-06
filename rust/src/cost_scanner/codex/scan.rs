@@ -101,17 +101,43 @@ fn key_path(key: &str) -> PathBuf {
     PathBuf::from(key)
 }
 
+/// Artifact one Codex home reads and writes: its own when it has a scope, else the
+/// unscoped legacy file.
+fn codex_artifact_path(
+    cache_root: Option<&Path>,
+    home: Option<&crate::core::CodexHomeScope>,
+) -> std::path::PathBuf {
+    match home {
+        Some(scope) => scope.artifact_path(cache_root),
+        None => JsonlScanner::cache_path(ProviderId::Codex, cache_root),
+    }
+}
+
 /// Persist the Codex cache. Budget pruning subtracts each dropped file's
 /// plain day totals from `days`, which cannot undo a Priority overlay and
 /// would leave stale `-priority` totals beside negative base totals. When
 /// pruning dropped a file, rebuild the aggregate from the retained files and
 /// persist that instead.
-pub(super) fn save_codex_cache(cache: &mut CostUsageCache, cache_root: Option<&Path>) {
+pub(super) fn save_codex_cache(
+    cache: &mut CostUsageCache,
+    cache_root: Option<&Path>,
+    home: Option<&crate::core::CodexHomeScope>,
+) {
     let files_before = cache.files.len();
-    JsonlScanner::save_cache(ProviderId::Codex, cache, cache_root);
+    JsonlScanner::save_cache_at(
+        ProviderId::Codex,
+        cache,
+        &codex_artifact_path(cache_root, home),
+        crate::core::CostUsageCacheBudget::MAX_LOAD_BYTES,
+    );
     if cache.files.len() != files_before {
         rebuild_cache_days(cache);
-        JsonlScanner::save_cache(ProviderId::Codex, cache, cache_root);
+        JsonlScanner::save_cache_at(
+            ProviderId::Codex,
+            cache,
+            &codex_artifact_path(cache_root, home),
+            crate::core::CostUsageCacheBudget::MAX_LOAD_BYTES,
+        );
     }
 }
 
@@ -211,7 +237,11 @@ pub(super) fn scan_codex_detailed_with_cache(
     summary.period_end = Some(today);
 
     let cache_root = scanner.cache_root.as_deref();
-    let mut cache = JsonlScanner::load_cache(ProviderId::Codex, cache_root);
+    let home = scanner.codex_home_scope(&sessions_dirs);
+    let mut cache = JsonlScanner::load_cache_at(
+        ProviderId::Codex,
+        &codex_artifact_path(cache_root, home.as_ref()),
+    );
     let priority_metadata_key = codex_priority_metadata_key(scanner);
     let pending_scan = CodexPendingScanContext::new(
         &cache,
@@ -536,7 +566,7 @@ pub(super) fn scan_codex_detailed_with_cache(
         cache.previous_report = None;
         cache.codex_scan_pause_reason = None;
     }
-    save_codex_cache(&mut cache, cache_root);
+    save_codex_cache(&mut cache, cache_root, home.as_ref());
 
     // Build the current native summary from the complete decoded cache view,
     // including prior cached files that were not reread in this bounded pass.
