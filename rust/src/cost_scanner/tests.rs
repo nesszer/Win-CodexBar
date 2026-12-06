@@ -69,6 +69,9 @@ mod codex_auto_review;
 #[path = "tests/codex_usage.rs"]
 mod codex_usage;
 
+#[path = "tests/codex_request_split.rs"]
+mod codex_request_split;
+
 #[cfg(test)]
 #[path = "tests/codex_request_ledger.rs"]
 mod codex_request_ledger;

@@ -22,6 +22,7 @@ pub(crate) use summary_contract::{
     REMOTE_CODEX_COST_INVALID, REMOTE_CODEX_COST_UNAVAILABLE, decode_remote_codex_summary,
 };
 
+use crate::core::{CodexRequestSplit, CodexRequestSplits};
 use chrono::{Duration, NaiveDate, Utc};
 use std::collections::HashSet;
 
@@ -60,7 +61,12 @@ fn codex_today_summary(history: &CostSummary, cache: &CostUsageCache) -> CostSum
         history_coverage_established: history.history_coverage_established,
         ..CostSummary::default()
     };
-    let (cost, _) = add_codex_days_map_to_summary(&mut summary, &cache.days, &range);
+    let (cost, _) = add_codex_days_map_to_summary_split(
+        &mut summary,
+        &cache.days,
+        &cache.codex_request_splits,
+        &range,
+    );
     summary.total_cost_usd = cost;
     summary.sessions_count = codex_cache_sessions_in_range(cache, &range)
         .try_into()
@@ -150,7 +156,8 @@ pub(crate) fn add_codex_records_to_summary(
                     .map(|reasoning| u64::try_from(reasoning.max(0)).unwrap_or(0)),
             );
         let pricing_day = CostUsageDayRange::parse_day_key(&record.day_key);
-        if let Some(cost) = add_codex_tokens_to_summary(summary, &record.model, tokens, pricing_day)
+        if let Some(cost) =
+            add_codex_tokens_to_summary(summary, &record.model, tokens, pricing_day, None)
         {
             total_cost += cost;
             has_tokens = true;
@@ -204,12 +211,14 @@ pub(crate) fn unmerge_codex_records_from_days(
     }
 }
 
-/// Apply one packed `[input, cached, output]` triple to a summary.
-pub(crate) fn add_codex_packed_tokens_to_summary(
+/// Apply one packed `[input, cached, output]` triple with an optional request-level split.
+/// A split that does not reproduce `packed` exactly is ignored.
+pub(crate) fn add_codex_packed_tokens_split(
     summary: &mut CostSummary,
     model: &str,
     packed: &[i64],
     pricing_day: Option<NaiveDate>,
+    split: Option<&CodexRequestSplit>,
 ) -> Option<f64> {
     let input = packed.first().copied().unwrap_or(0);
     let cached = packed.get(1).copied().unwrap_or(0);
@@ -218,11 +227,13 @@ pub(crate) fn add_codex_packed_tokens_to_summary(
         .get(3)
         .copied()
         .map(|reasoning| u64::try_from(reasoning.max(0)).unwrap_or(0));
+    let split = split.filter(|split| split.matches_packed(packed));
     add_codex_tokens_to_summary(
         summary,
         model,
         CodexTokenCounts::from_values(input, cached, output).with_reasoning(reasoning),
         pricing_day,
+        split,
     )
 }
 
@@ -233,6 +244,18 @@ pub(crate) fn add_codex_days_map_to_summary(
     days: &std::collections::HashMap<String, std::collections::HashMap<String, Vec<i64>>>,
     range: &CostUsageDayRange,
 ) -> (f64, bool) {
+    add_codex_days_map_to_summary_split(summary, days, &CodexRequestSplits::new(), range)
+}
+
+/// [`add_codex_days_map_to_summary`] with the request-level splits that
+/// `rebuild_cache_days` derives. A bucket with a verified split is priced per
+/// request; any other bucket keeps the whole-aggregate rule.
+pub(crate) fn add_codex_days_map_to_summary_split(
+    summary: &mut CostSummary,
+    days: &std::collections::HashMap<String, std::collections::HashMap<String, Vec<i64>>>,
+    splits: &CodexRequestSplits,
+    range: &CostUsageDayRange,
+) -> (f64, bool) {
     let mut total_cost = 0.0;
     let mut has_tokens = false;
     for (day_key, models) in days {
@@ -241,8 +264,9 @@ pub(crate) fn add_codex_days_map_to_summary(
         }
         let pricing_day = CostUsageDayRange::parse_day_key(day_key);
         for (model, packed) in models {
+            let split = splits.get(day_key).and_then(|models| models.get(model));
             if let Some(cost) =
-                add_codex_packed_tokens_to_summary(summary, model, packed, pricing_day)
+                add_codex_packed_tokens_split(summary, model, packed, pricing_day, split)
             {
                 total_cost += cost;
                 has_tokens = true;
@@ -330,6 +354,7 @@ fn add_codex_tokens_to_summary(
     model: &str,
     tokens: CodexTokenCounts,
     pricing_day: Option<NaiveDate>,
+    split: Option<&CodexRequestSplit>,
 ) -> Option<f64> {
     if tokens.is_empty() {
         return None;
@@ -381,13 +406,21 @@ fn add_codex_tokens_to_summary(
         return Some(0.0);
     }
 
-    let priced = CostUsagePricing::codex_day_aggregate_cost_usd(
-        &model_key,
-        tokens.input,
-        tokens.cached,
-        tokens.output,
-        pricing_day,
-    );
+    let priced = match split {
+        Some(split) => CostUsagePricing::codex_split_cost_usd(
+            &model_key,
+            split.short_unsigned(),
+            split.long_unsigned(),
+            pricing_day,
+        ),
+        None => CostUsagePricing::codex_day_aggregate_cost_usd(
+            &model_key,
+            tokens.input,
+            tokens.cached,
+            tokens.output,
+            pricing_day,
+        ),
+    };
     let uses_fallback_pricing = priced.is_none();
     let cost = priced.unwrap_or_else(|| {
         codex_cost_usd_fallback(&model_key, tokens.input, tokens.cached, tokens.output)

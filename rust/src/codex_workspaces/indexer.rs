@@ -9,7 +9,9 @@ use rusqlite::{Connection, OpenFlags};
 
 use crate::agent_sessions::CodexRolloutFirstLineParser;
 use crate::codex_costs::codex_period_start;
-use crate::core::{CostUsageDayRange, CostUsagePricing, JsonlScanner, sha256_hex};
+use crate::core::{
+    CodexRequestSplits, CostUsageDayRange, CostUsagePricing, JsonlScanner, sha256_hex,
+};
 
 use super::freshness::is_reusable;
 use super::project_names::apply_saved_project_names;
@@ -199,7 +201,7 @@ impl CodexWorkspacesIndex {
         for (idx, path) in files.iter().enumerate() {
             match index_one_file(path, &range) {
                 Some(parsed) => {
-                    merge_daily(&mut daily_acc, &parsed.day_models);
+                    merge_daily(&mut daily_acc, &parsed.day_models, &parsed.day_splits);
                     let turns = scan_session_turns(path, &parsed.session_id, &range);
                     session_turns
                         .entry(parsed.session_id.clone())
@@ -400,6 +402,8 @@ struct ParsedFile {
     cost: CostEstimate,
     model_tokens: HashMap<String, u64>,
     day_models: HashMap<String, HashMap<String, (u64, u64, u64)>>,
+    /// Request-level long-context splits of `day_models`, one per day/model.
+    day_splits: CodexRequestSplits,
     started_at: Option<DateTime<Utc>>,
     latest_activity: Option<DateTime<Utc>>,
 }
@@ -583,6 +587,7 @@ fn index_one_file(path: &Path, range: &CostUsageDayRange) -> Option<ParsedFile> 
     let mut cost = CostEstimate::default();
     let mut model_tokens: HashMap<String, u64> = HashMap::new();
     let mut day_models: HashMap<String, HashMap<String, (u64, u64, u64)>> = HashMap::new();
+    let mut day_splits: CodexRequestSplits = HashMap::new();
 
     for (record, _) in &parsed.records {
         let input = record.input.max(0) as u64;
@@ -602,6 +607,24 @@ fn index_one_file(path: &Path, range: &CostUsageDayRange) -> Option<ParsedFile> 
         day_entry.0 = day_entry.0.saturating_add(input);
         day_entry.1 = day_entry.1.saturating_add(cached);
         day_entry.2 = day_entry.2.saturating_add(output);
+
+        if CostUsagePricing::codex_request_split_applies(&model) {
+            let split = day_splits
+                .entry(record.day_key.clone())
+                .or_default()
+                .entry(model.clone())
+                .or_default();
+            let target = if CostUsagePricing::codex_request_is_long_context(input) {
+                &mut split.long
+            } else {
+                &mut split.short
+            };
+            let values =
+                [input, cached, output].map(|value| i64::try_from(value).unwrap_or(i64::MAX));
+            for (slot, value) in target.iter_mut().zip(values) {
+                *slot = slot.saturating_add(value);
+            }
+        }
 
         match codex_cost_on_day(&record.day_key, &model, input, cached, output) {
             Some(usd) => cost.known_usd += usd,
@@ -635,6 +658,7 @@ fn index_one_file(path: &Path, range: &CostUsageDayRange) -> Option<ParsedFile> 
         cost,
         model_tokens,
         day_models,
+        day_splits,
         started_at,
         latest_activity,
     })
@@ -643,6 +667,7 @@ fn index_one_file(path: &Path, range: &CostUsageDayRange) -> Option<ParsedFile> 
 fn merge_daily(
     daily: &mut HashMap<String, DailyAcc>,
     day_models: &HashMap<String, HashMap<String, (u64, u64, u64)>>,
+    day_splits: &CodexRequestSplits,
 ) {
     for (day, models) in day_models {
         let acc = daily.entry(day.clone()).or_default();
@@ -650,7 +675,22 @@ fn merge_daily(
             let tokens = input.saturating_add(*output);
             acc.total_tokens = acc.total_tokens.saturating_add(tokens);
             acc.cached_input_tokens = acc.cached_input_tokens.saturating_add(*cached);
-            match codex_cost_on_day(day, model, *input, *cached, *output) {
+            let packed =
+                [*input, *cached, *output].map(|value| i64::try_from(value).unwrap_or(i64::MAX));
+            let split = day_splits
+                .get(day)
+                .and_then(|models| models.get(model))
+                .filter(|split| split.matches_packed(&packed));
+            let usd = match split {
+                Some(split) => CostUsagePricing::codex_split_cost_usd(
+                    model,
+                    split.short_unsigned(),
+                    split.long_unsigned(),
+                    CostUsageDayRange::parse_day_key(day),
+                ),
+                None => codex_cost_on_day(day, model, *input, *cached, *output),
+            };
+            match usd {
                 Some(usd) => acc.known_usd += usd,
                 None => acc.unknown_tokens = acc.unknown_tokens.saturating_add(tokens),
             }

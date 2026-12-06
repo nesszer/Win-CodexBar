@@ -1,6 +1,6 @@
 use super::cache_days::days_from_codex_source_rows;
 use super::*;
-use crate::codex_costs::codex_cache_sessions_in_range;
+use crate::codex_costs::{add_codex_days_map_to_summary_split, codex_cache_sessions_in_range};
 use crate::core::{
     CodexSourceRowCache, CodexSourceUsageRow, read_source_rows, recover_rows, row_cache,
     row_cache_matches, row_cache_needs_recovery,
@@ -242,6 +242,11 @@ pub(super) fn scan_codex_detailed_with_cache(
         ProviderId::Codex,
         &codex_artifact_path(cache_root, home.as_ref()),
     );
+    // Derive the request-level long-context splits before the debounce gate,
+    // which can return before the scan's own rebuild.
+    // Splits only: a loaded cache can hold days without files, and the debounce
+    // path reads `days` as loaded. A real scan rebuilds days at its end.
+    super::cache_days::hydrate_request_splits(&mut cache);
     let priority_metadata_key = codex_priority_metadata_key(scanner);
     let pending_scan = CodexPendingScanContext::new(
         &cache,
@@ -288,7 +293,12 @@ pub(super) fn scan_codex_detailed_with_cache(
         let cached_history_coverage_established = !cache.codex_scan_incomplete
             && cache.previous_report.is_none()
             && JsonlScanner::cache_covers_range(&cache, &range);
-        let (cost, _) = add_codex_days_map_to_summary(&mut summary, &cache.days, &range);
+        let (cost, _) = add_codex_days_map_to_summary_split(
+            &mut summary,
+            &cache.days,
+            &cache.codex_request_splits,
+            &range,
+        );
         summary.total_cost_usd += cost;
         // Session count is a display field; the cache holds far fewer files than u32::MAX.
         #[allow(clippy::cast_possible_truncation, reason = "cache file counts fit u32")]
@@ -584,7 +594,12 @@ pub(super) fn scan_codex_detailed_with_cache(
         period_end: Some(today),
         ..CostSummary::default()
     };
-    let (native_cost, _) = add_codex_days_map_to_summary(&mut rebuilt, &summary_cache.days, &range);
+    let (native_cost, _) = add_codex_days_map_to_summary_split(
+        &mut rebuilt,
+        &summary_cache.days,
+        &summary_cache.codex_request_splits,
+        &range,
+    );
     rebuilt.total_cost_usd += native_cost;
     #[allow(clippy::cast_possible_truncation, reason = "cache file counts fit u32")]
     {

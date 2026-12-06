@@ -9,7 +9,6 @@ use super::{
     add_claude_record_to_daily_costs, checked_add_assign, today,
     zero_fill_uninitialized_claude_daily_costs,
 };
-use crate::codex_costs::add_codex_days_map_to_summary;
 use crate::core::CostUsageDayRange;
 use crate::cost_reporting_period::cost_bucket_zone;
 use crate::providers::opencodego::local as opencodego_local;
@@ -54,12 +53,21 @@ pub(super) fn sorted_days<T>(days: HashMap<String, T>) -> Vec<(String, T)> {
 pub(super) fn codex_day_summary(
     day_key: &str,
     models: &HashMap<String, Vec<i64>>,
+    splits: &crate::core::CodexRequestSplits,
 ) -> Option<(CostSummary, f64)> {
     let day = CostUsageDayRange::parse_day_key(day_key)?;
     let one_day = HashMap::from([(day_key.to_string(), models.clone())]);
+    let one_splits: crate::core::CodexRequestSplits = splits
+        .get(day_key)
+        .map(|models| HashMap::from([(day_key.to_string(), models.clone())]))
+        .unwrap_or_default();
     let mut summary = CostSummary::default();
-    let (cost, _) =
-        add_codex_days_map_to_summary(&mut summary, &one_day, &CostUsageDayRange::new(day, day));
+    let (cost, _) = crate::codex_costs::add_codex_days_map_to_summary_split(
+        &mut summary,
+        &one_day,
+        &one_splits,
+        &CostUsageDayRange::new(day, day),
+    );
     Some((summary, cost))
 }
 
@@ -143,7 +151,9 @@ fn daily_cost_history(
                 let Some(slot) = daily_costs.get_mut(day_key) else {
                     continue;
                 };
-                let Some((day, cost)) = codex_day_summary(day_key, models) else {
+                let Some((day, cost)) =
+                    codex_day_summary(day_key, models, &cache.codex_request_splits)
+                else {
                     continue;
                 };
                 *slot = (!day.model_pricing_completeness.is_partial()).then_some(cost);
@@ -236,7 +246,9 @@ pub fn get_daily_token_history(provider: &str, days: u32) -> (Vec<(String, u64)>
                 let Some(slot) = daily_tokens.get_mut(day_key) else {
                     continue;
                 };
-                let Some((day, _)) = codex_day_summary(day_key, models) else {
+                let Some((day, _)) =
+                    codex_day_summary(day_key, models, &cache.codex_request_splits)
+                else {
                     continue;
                 };
                 *slot = day.total_tokens_for_provider("codex");
