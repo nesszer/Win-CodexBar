@@ -355,7 +355,7 @@ mod tests {
             .join("sessions")
             .join("3-shared");
         fs::create_dir_all(&shared).unwrap();
-        let output = std::process::Command::new("powershell.exe")
+        let output = std::process::Command::new(crate::updater::windows_powershell_path())
             .args([
                 "-NoProfile",
                 "-NonInteractive",

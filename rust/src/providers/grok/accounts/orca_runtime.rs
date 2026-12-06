@@ -117,7 +117,7 @@ mod tests {
         let binary = directory.path().join("startup.cmd");
         std::fs::write(
             &binary,
-            "@echo off\r\nstart \"\" /b cmd.exe /d /c \"ping -n 6 127.0.0.1 >nul\"\r\necho {\"ok\":true}\r\nexit /b 0\r\n",
+            "@echo off\r\nstart \"\" /b %SystemRoot%\\System32\\cmd.exe /d /c \"%SystemRoot%\\System32\\PING.EXE -n 6 127.0.0.1 >nul\"\r\necho {\"ok\":true}\r\nexit /b 0\r\n",
         )
         .unwrap();
         let result =

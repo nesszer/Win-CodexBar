@@ -224,7 +224,7 @@ impl GeminiApi {
     }
 
     fn gemini_binary_oauth_credentials(&self) -> Option<OAuthClientCredentials> {
-        let gemini_path = which::which("gemini").ok()?;
+        let gemini_path = crate::host::helper_lookup::find_helper("gemini")?;
         let resolved = std::fs::canonicalize(&gemini_path).unwrap_or(gemini_path);
         let base_dir = resolved.parent()?;
 

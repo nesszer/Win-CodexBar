@@ -700,7 +700,9 @@ fn load_gh_cli_token(github_host: Option<&str>) -> Option<String> {
         .map(str::trim)
         .filter(|host| !host.is_empty())
         .unwrap_or(DEFAULT_GITHUB_HOST);
-    let mut command = Command::new("gh");
+    // Resolved to an absolute path: a bare `gh` would let the OS search the working directory first.
+    let gh = crate::host::helper_lookup::find_helper("gh")?;
+    let mut command = Command::new(gh);
     command.args(["auth", "token", "--hostname", host]);
     hide_windows_console(&mut command);
     let output = command.output().ok()?;
@@ -802,3 +804,86 @@ where
 #[cfg(test)]
 #[path = "api_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod gh_lookup_tests {
+    use super::load_gh_cli_token;
+    use std::ffi::OsStr;
+    use std::path::Path;
+
+    const MODE_ENV: &str = "CODEXBAR_COPILOT_GH_PROBE_MODE";
+    const DONE: &str = "CODEXBAR_COPILOT_GH_PROBE_DONE";
+    const HOST: &str = "ghe.example.test";
+
+    /// A fake gh that prints token-for-<hostname>, taken from the fourth argument of
+    /// "auth token --hostname <host>".
+    fn plant_fake_gh(dir: &Path) {
+        #[cfg(windows)]
+        {
+            std::fs::write(dir.join("gh.cmd"), "@echo off\r\necho token-for-%4\r\n").unwrap();
+        }
+        #[cfg(not(windows))]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let file = dir.join("gh");
+            std::fs::write(&file, "#!/bin/sh\necho \"token-for-$4\"\n").unwrap();
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+
+    /// Re-runs this test in a child whose PATH and working directory are set by the caller. The
+    /// child sees MODE_ENV, runs its own checks, and prints DONE.
+    fn run_probe_child(mode: &str, cwd: &Path, path_var: &OsStr) {
+        let test_name = std::thread::current()
+            .name()
+            .expect("test harness names this thread")
+            .to_string();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &test_name, "--nocapture", "--test-threads=1"])
+            .current_dir(cwd)
+            .env(MODE_ENV, mode)
+            .env("PATH", path_var)
+            .output()
+            .expect("spawn probe child");
+        assert!(
+            output.status.success() && String::from_utf8_lossy(&output.stdout).contains(DONE),
+            "probe child failed\nstdout:\n{}\nstderr:\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    #[test]
+    fn gh_token_comes_from_an_absolute_path_dir_with_the_hostname_and_a_relative_gh_is_ignored() {
+        match std::env::var(MODE_ENV).as_deref() {
+            Ok("absolute") => {
+                assert_eq!(
+                    load_gh_cli_token(Some(HOST)).as_deref(),
+                    Some("token-for-ghe.example.test"),
+                    "the hostname was not forwarded to gh"
+                );
+                println!("{DONE}");
+                return;
+            }
+            Ok("relative") => {
+                assert_eq!(
+                    load_gh_cli_token(Some(HOST)),
+                    None,
+                    "a relative PATH gh was run"
+                );
+                println!("{DONE}");
+                return;
+            }
+            _ => {}
+        }
+        // The fake gh sits in an absolute PATH directory; the working directory is empty.
+        let gh_dir = tempfile::tempdir().unwrap();
+        plant_fake_gh(gh_dir.path());
+        let empty_cwd = tempfile::tempdir().unwrap();
+        run_probe_child("absolute", empty_cwd.path(), gh_dir.path().as_os_str());
+        // A relative PATH entry (".") with a fake gh in the working directory must not run it.
+        let relative_cwd = tempfile::tempdir().unwrap();
+        plant_fake_gh(relative_cwd.path());
+        run_probe_child("relative", relative_cwd.path(), OsStr::new("."));
+    }
+}

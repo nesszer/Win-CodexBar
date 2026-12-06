@@ -217,7 +217,7 @@ impl AntigravityProvider {
 
     #[cfg(not(windows))]
     fn detect_process_info() -> Result<Option<ProcessInfo>, ProviderError> {
-        let mut cmd = Command::new("powershell.exe");
+        let mut cmd = Command::new(crate::updater::windows_powershell_path());
         cmd.args([
             "-NoLogo",
             "-NoProfile",

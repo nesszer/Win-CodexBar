@@ -781,7 +781,7 @@ mod tests {
         );
         // An unrelated process started outside the probe must survive the reap.
         let bystander = KillOnDrop(
-            std::process::Command::new("powershell.exe")
+            std::process::Command::new(crate::updater::windows_powershell_path())
                 .args([
                     "-NoLogo",
                     "-NoProfile",
@@ -792,7 +792,7 @@ mod tests {
                 .expect("start bystander"),
         );
 
-        let mut command = AsyncCommand::new("powershell.exe");
+        let mut command = AsyncCommand::new(crate::updater::windows_powershell_path());
         command
             .args(["-NoLogo", "-NoProfile", "-Command", &script])
             .current_dir(workdir.path())
