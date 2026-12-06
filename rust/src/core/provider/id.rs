@@ -161,6 +161,12 @@ impl ProviderId {
         self.spec().status_page_polled
     }
 
+    /// Cookie sources for this provider's Settings picker, in display order.
+    /// The first is the default. Empty when the provider has no picker.
+    pub fn cookie_source_values(self) -> &'static [&'static str] {
+        self.spec().cookie_source_values
+    }
+
     /// Static metadata for this provider.
     pub fn metadata(self) -> &'static ProviderMetadata {
         &self.spec().metadata

@@ -44,6 +44,9 @@ pub(crate) struct ProviderSpec {
     /// Whether the status-page URL in `metadata` is polled by the status
     /// module. Off by default: a `status(...)` URL alone is only a UI link.
     pub(crate) status_page_polled: bool,
+    /// Cookie sources offered in the Settings picker, in display order. The
+    /// first value is the default. Empty when the provider has no picker.
+    pub(crate) cookie_source_values: &'static [&'static str],
 }
 
 impl ProviderSpec {
@@ -124,6 +127,14 @@ impl ProviderSpec {
         self.status_page_polled = true;
         self
     }
+
+    /// Cookie sources offered in the Settings picker, in display order. The
+    /// first value is the default. This only lists the choices; how each source
+    /// is read stays in the fetch path.
+    const fn cookie_sources(mut self, values: &'static [&'static str]) -> Self {
+        self.cookie_source_values = values;
+        self
+    }
 }
 
 const fn spec(
@@ -155,6 +166,7 @@ const fn spec(
         parse_aliases: &[],
         balance_detail_ids: &[],
         status_page_polled: false,
+        cookie_source_values: &[],
     }
 }
 
@@ -831,9 +843,12 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
         .labels("Balance", "Balance")
         .dashboard("https://cloud.siliconflow.cn")
         .balance_details(&["balance"]),
+    // Off and an empty manual source keep the usage source and pass no
+    // header, so the provider answers `missingCredential` without a browser read.
     spec(P::OpenDesign, "opendesign", "OpenDesign", "#202020")
         .labels("Session", "Weekly")
         .cookie("amr-api.open-design.ai")
         .dashboard("https://open-design.ai/cloud/dashboard")
+        .cookie_sources(&["auto", "manual", "off"])
         .aliases(&["open-design"]),
 ];

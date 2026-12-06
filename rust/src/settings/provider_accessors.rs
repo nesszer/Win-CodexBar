@@ -567,10 +567,7 @@ impl Settings {
 }
 
 /// A provider's own default cookie source: the first value of its
-/// `cookie_source_values` hook, if it declares any.
+/// `cookie_source_values`, if it declares any.
 fn provider_default_cookie_source(id: ProviderId) -> Option<&'static str> {
-    crate::core::instantiate_provider(id)
-        .cookie_source_values()
-        .first()
-        .copied()
+    id.cookie_source_values().first().copied()
 }

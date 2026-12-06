@@ -574,8 +574,10 @@ fn ineligible_usage_without_a_windows_array_is_a_format_change() {
 
 #[test]
 fn cookie_source_values_are_auto_manual_off_and_auto_is_the_default() {
-    let provider = OpenDesignProvider::new();
-    assert_eq!(provider.cookie_source_values(), ["auto", "manual", "off"]);
+    assert_eq!(
+        ProviderId::OpenDesign.cookie_source_values(),
+        ["auto", "manual", "off"]
+    );
     let settings = crate::settings::Settings::default();
     assert_eq!(settings.cookie_source(ProviderId::OpenDesign), "auto");
     // Providers without a declared list keep their existing defaults.

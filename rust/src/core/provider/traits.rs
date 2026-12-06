@@ -261,13 +261,6 @@ pub trait Provider: Send + Sync {
         &[]
     }
 
-    /// Cookie sources offered in the Settings picker, in display order. The first
-    /// value is the default. Empty means the provider declares none here. This
-    /// only lists the choices; how each source is read stays in the fetch path.
-    fn cookie_source_values(&self) -> &'static [&'static str] {
-        &[]
-    }
-
     /// The region used when none is saved in Settings, for a provider whose
     /// default depends on its environment. `None` keeps the first
     /// `api_region_options()` entry as the default.

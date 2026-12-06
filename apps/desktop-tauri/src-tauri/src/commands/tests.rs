@@ -295,8 +295,12 @@ fn provider_cookie_source_lookup_roundtrips_known_providers() {
 }
 
 #[test]
-fn opendesign_cookie_sources_come_from_its_provider_hook() {
+fn opendesign_cookie_sources_come_from_its_spec() {
     use codexbar::settings::Language;
+    assert_eq!(
+        ProviderId::OpenDesign.cookie_source_values(),
+        ["auto", "manual", "off"]
+    );
     let values: Vec<String> = super::cookie_source_options_for("opendesign", Language::English)
         .into_iter()
         .map(|option| option.value)

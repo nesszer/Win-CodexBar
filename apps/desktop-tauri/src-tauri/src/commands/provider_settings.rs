@@ -1056,8 +1056,7 @@ pub fn cookie_source_options_for(provider_id: &str, lang: Language) -> Vec<Cooki
         ],
         _ => declared_cookie_source_provider(provider_id)
             .map(|id| {
-                codexbar::core::instantiate_provider(id)
-                    .cookie_source_values()
+                id.cookie_source_values()
                     .iter()
                     .map(|value| cookie_option(lang, value, None))
                     .collect()
@@ -1136,13 +1135,10 @@ pub fn region_options_for(provider_id: &str, lang: Language) -> Vec<RegionOption
     }
 }
 
-/// A provider whose cookie-source choices come from its `cookie_source_values` hook.
+/// A provider whose cookie-source choices are declared on its registry spec.
 fn declared_cookie_source_provider(provider_id: &str) -> Option<codexbar::core::ProviderId> {
     let id = codexbar::core::ProviderId::from_cli_name(provider_id)?;
-    (!codexbar::core::instantiate_provider(id)
-        .cookie_source_values()
-        .is_empty())
-    .then_some(id)
+    (!id.cookie_source_values().is_empty()).then_some(id)
 }
 
 /// A provider whose region picker comes from its `api_region_options` hook.

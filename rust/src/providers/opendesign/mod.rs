@@ -229,12 +229,6 @@ impl Provider for OpenDesignProvider {
         vec![SourceMode::Auto, SourceMode::Web]
     }
 
-    /// Off and an empty manual source keep the usage source and pass no
-    /// header, so the provider answers `missingCredential` without a browser read.
-    fn cookie_source_values(&self) -> &'static [&'static str] {
-        &["auto", "manual", "off"]
-    }
-
     fn cookie_source_scopes_session_only(&self) -> bool {
         true
     }
