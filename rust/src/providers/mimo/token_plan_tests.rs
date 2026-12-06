@@ -1,4 +1,6 @@
+use super::super::MiMoProvider;
 use super::*;
+use crate::core::Provider;
 use serde_json::json;
 
 fn issue_sample() -> Value {
@@ -151,6 +153,37 @@ fn period_dates_must_use_the_canonical_format() {
         usage.primary.resets_at,
         Some(Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap())
     );
+}
+
+static REGION_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[test]
+fn default_region_follows_the_env_or_cn() {
+    let _guard = REGION_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let cases = [
+        (None, "cn"),
+        (Some("sgp"), "sgp"),
+        (Some(" sgp "), "sgp"),
+        (Some("moon"), "cn"),
+        (Some(""), "cn"),
+    ];
+    for (env, expected) in cases {
+        // SAFETY: REGION_ENV_LOCK is held, and no other test sets MIMO_TOKEN_PLAN_REGION.
+        unsafe {
+            match env {
+                Some(value) => std::env::set_var(REGION_ENV, value),
+                None => std::env::remove_var(REGION_ENV),
+            }
+        }
+        assert_eq!(default_region(), expected, "env {env:?}");
+        assert_eq!(
+            MiMoProvider::new().default_api_region(),
+            Some(expected),
+            "env {env:?}"
+        );
+    }
+    // SAFETY: REGION_ENV_LOCK is still held.
+    unsafe { std::env::remove_var(REGION_ENV) };
 }
 
 #[test]

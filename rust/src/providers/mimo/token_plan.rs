@@ -62,6 +62,12 @@ pub(super) fn resolve_region(configured: Option<&str>) -> Result<&'static str, P
         .ok_or_else(unrecognized)
 }
 
+/// The region a fetch uses when none is saved: `MIMO_TOKEN_PLAN_REGION` when it
+/// names a valid region, otherwise `cn`. Matches `resolve_region(None)`.
+pub(super) fn default_region() -> &'static str {
+    resolve_region(None).unwrap_or("cn")
+}
+
 pub(super) const TOKEN_PLAN_PATH: &str = "/v1/platform/token_plan";
 
 /// The fixed regional host; no other host ever receives the key.

@@ -394,14 +394,18 @@ pub(crate) fn provider_region_lookup(settings: &Settings, provider_id: &str) -> 
                 .settings_value()
                 .to_string()
         } else {
-            // An unsaved declared region shows the provider's default (MiMo: cn).
+            // An unsaved declared region shows the region the provider fetches with
+            // (MiMo: MIMO_TOKEN_PLAN_REGION when valid, else cn).
             Some(settings.api_region(id))
                 .filter(|region| !region.is_empty())
                 .or_else(|| {
-                    codexbar::core::instantiate_provider(id)
-                        .api_region_options()
-                        .first()
-                        .map(|option| option.value)
+                    let provider = codexbar::core::instantiate_provider(id);
+                    provider.default_api_region().or_else(|| {
+                        provider
+                            .api_region_options()
+                            .first()
+                            .map(|option| option.value)
+                    })
                 })
                 .unwrap_or_default()
                 .to_string()

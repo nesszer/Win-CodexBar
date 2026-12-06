@@ -254,6 +254,13 @@ pub trait Provider: Send + Sync {
         &[]
     }
 
+    /// The region used when none is saved in Settings, for a provider whose
+    /// default depends on its environment. `None` keeps the first
+    /// `api_region_options()` entry as the default.
+    fn default_api_region(&self) -> Option<&'static str> {
+        None
+    }
+
     /// Whether the web lane is used only when the usage source is explicitly
     /// `web`. A cookie domain otherwise lets the shell turn Auto into Web
     /// (manual cookie present or browser import), which would replace a

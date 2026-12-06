@@ -502,6 +502,10 @@ impl Provider for MiMoProvider {
         token_plan::REGIONS
     }
 
+    fn default_api_region(&self) -> Option<&'static str> {
+        Some(token_plan::default_region())
+    }
+
     fn error_state_kind(&self, error: &ProviderError) -> ProviderStateKind {
         match error {
             ProviderError::Other(message) if message == token_plan::KEY_REJECTED => {
