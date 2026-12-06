@@ -863,6 +863,39 @@ fn ordinary_costs_keep_the_existing_cost_line() {
 }
 
 #[test]
+fn claude_platform_balance_prints_once_without_a_cost_line() {
+    // The provider's shape with no subscription lane: the balance is the
+    // informational primary, and the cost is balance-only and flagged.
+    let usage = UsageSnapshot::new(RateWindow::informational("Balance: $187.25").hidden_on_card())
+        .with_login_method("Console session");
+    let result = fetch_result(usage).with_cost(
+        CostSnapshot::new(0.0, "USD", "Prepaid credits")
+            .with_balance(187.25)
+            .without_cli_cost_line(),
+    );
+
+    let output = render_text_with_status(ProviderId::ClaudePlatform, &result, None, false, None);
+
+    assert_eq!(output.matches("Balance: $187.25").count(), 1);
+    assert!(!output.contains("Cost:"));
+    assert!(!output.contains("Balance: $0.00"));
+
+    let json = render_json_result(ProviderId::ClaudePlatform, result, None, None);
+    assert!(json["cost"].get("hidesCliCostLine").is_none());
+    assert!(json["cost"].get("hides_cli_cost_line").is_none());
+}
+
+#[test]
+fn unflagged_balance_only_cost_keeps_the_zero_cost_line() {
+    let result = fetch_result(UsageSnapshot::new(RateWindow::new(0.0)))
+        .with_cost(CostSnapshot::new(0.0, "USD", "Prepaid credits").with_balance(187.25));
+
+    let output = render_text_with_status(ProviderId::ClaudePlatform, &result, None, false, None);
+
+    assert!(output.contains("Cost:    $0.00 (Prepaid credits)"));
+}
+
+#[test]
 fn inventory_is_rendered_in_full_text_but_not_brief_text() {
     let result = fetch_result(UsageSnapshot::new(RateWindow::new(10.0))).with_inventory_item(
         ProviderInventoryItem {

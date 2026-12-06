@@ -684,9 +684,13 @@ fn build_result(
 
     ProviderFetchResult::new(usage, "web")
         .with_cost(
-            CostSnapshot::new(credits.balance, credits.currency.clone(), "Prepaid credits")
+            // Balance-only: `used` stays 0 so Windows does not show the remaining
+            // balance under "Used"/"Cost". The balance rides in `balance`; upstream
+            // fills both fields.
+            CostSnapshot::new(0.0, credits.currency.clone(), "Prepaid credits")
                 .with_balance(credits.balance)
-                .with_card_title(LocaleKey::CreditsTitle),
+                .with_card_title(LocaleKey::CreditsTitle)
+                .without_cli_cost_line(),
         )
         .with_display_details(rows.into_iter().flatten())
 }
