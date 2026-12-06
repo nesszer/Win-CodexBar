@@ -498,9 +498,7 @@ impl Default for TtyCommandRunner {
     }
 }
 
-/// Milliseconds since `start`, saturating, for trace fields.
-/// Routes `which` to the tool's own locator. A locator's answer, None included, is final; the
-/// generic PATH lookup runs only for other tools.
+/// Routes `which` to the tool's own locator; a locator's answer, None included, is final.
 fn which_with(
     tool: &str,
     codex: impl FnOnce() -> Option<PathBuf>,
@@ -514,6 +512,7 @@ fn which_with(
     }
 }
 
+/// Milliseconds since `start`, saturating, for trace fields.
 fn elapsed_ms(start: Instant) -> u64 {
     u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX)
 }

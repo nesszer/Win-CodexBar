@@ -561,6 +561,7 @@ pub(crate) fn windows_powershell_path() -> PathBuf {
     {
         let root = std::env::var_os("SystemRoot")
             .map(PathBuf::from)
+            .filter(|root| root.is_absolute())
             .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
         root.join("System32")
             .join("WindowsPowerShell")
