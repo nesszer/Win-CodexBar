@@ -208,6 +208,23 @@ mod tests {
     }
 
     #[test]
+    fn prices_known_models_and_provider_local_routing_variants() {
+        let direct = estimate_cost_usd(at(), Some("claude-sonnet-4-6"), 1_000, 200, 100, 500)
+            .expect("known public price");
+        let routed = estimate_cost_usd(
+            at(),
+            Some("claude-sonnet-4-6-thinking"),
+            1_000,
+            200,
+            100,
+            500,
+        )
+        .expect("routing suffix uses the base public price");
+        assert!(direct > 0.0);
+        assert_eq!(direct, routed);
+    }
+
+    #[test]
     fn routing_suffixes_match_case_insensitively() {
         let direct = estimate_cost_usd(at(), Some("claude-sonnet-4-6"), 1_000, 200, 100, 500)
             .expect("known public price");

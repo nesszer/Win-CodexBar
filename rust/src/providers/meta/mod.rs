@@ -252,6 +252,12 @@ mod tests {
     }
 
     #[test]
+    fn empty_top_level_object_is_rejected() {
+        let err = parse_muse_spark_models("{}").unwrap_err();
+        assert!(matches!(err, ProviderError::Parse(_)));
+    }
+
+    #[test]
     fn missing_data_field_is_rejected() {
         let err = parse_muse_spark_models(r#"{"object": "list"}"#).unwrap_err();
         assert!(matches!(err, ProviderError::Parse(_)));
@@ -297,6 +303,15 @@ mod tests {
         let result = ProviderFetchResult::new(snapshot, "api");
         assert!(result.cost.is_none());
         assert!(result.usage.primary.is_informational);
+    }
+
+    #[test]
+    fn default_models_url_preserves_v1_path() {
+        let base = Url::parse(META_API_BASE).unwrap();
+        assert_eq!(
+            models_url(&base).unwrap().as_str(),
+            "https://api.meta.ai/v1/models"
+        );
     }
 
     #[test]
@@ -372,5 +387,23 @@ mod tests {
     fn invalid_legacy_url_errors_instead_of_defaulting() {
         let err = resolve_api_base_url(None, Some("ftp://legacy.example.com")).unwrap_err();
         assert!(matches!(err, ProviderError::Other(_)));
+    }
+
+    #[test]
+    fn metadata_matches_descriptor() {
+        let provider = MetaProvider::new();
+        assert_eq!(provider.id(), ProviderId::Meta);
+        assert_eq!(provider.metadata().display_name, "Meta");
+        assert_eq!(
+            provider.metadata().dashboard_url,
+            Some("https://dev.meta.ai/docs")
+        );
+        assert_eq!(provider.metadata().status_page_url, None);
+        assert!(!provider.metadata().supports_credits);
+        assert!(!provider.metadata().default_enabled);
+        assert_eq!(
+            provider.available_sources(),
+            vec![SourceMode::Auto, SourceMode::OAuth]
+        );
     }
 }

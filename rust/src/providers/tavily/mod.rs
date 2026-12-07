@@ -489,6 +489,20 @@ mod tests {
     }
 
     #[test]
+    fn null_paygo_limit_with_nonzero_usage_has_no_remaining_row() {
+        let result = parse_usage(&payload(
+            json!({ "plan_usage": 1, "plan_limit": 2, "paygo_usage": 25, "paygo_limit": null }),
+            json!({ "usage": 1, "limit": 2 }),
+        ))
+        .unwrap();
+
+        assert_eq!(
+            rows(&result)[6..],
+            [row("Pay as you go", "Used", "25 credits")]
+        );
+    }
+
+    #[test]
     fn malformed_paygo_limit_still_fails_when_not_null() {
         let ok_key = json!({ "usage": 1, "limit": 2 });
         for bad in [json!("100"), json!(-1), json!(true), json!(1.5)] {

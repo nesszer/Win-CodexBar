@@ -532,4 +532,12 @@ mod tests {
             &Url::parse("http://signin.ollama.com/").unwrap()
         ));
     }
+
+    #[test]
+    fn recognized_session_cookie_required_for_cache_reuse() {
+        assert!(has_recognized_ollama_session_cookie(
+            "__Secure-session=abc123; path=/"
+        ));
+        assert!(!has_recognized_ollama_session_cookie("foo=bar; baz=qux"));
+    }
 }

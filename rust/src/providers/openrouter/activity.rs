@@ -488,4 +488,14 @@ mod tests {
         assert_eq!(cost.history_tokens, Some(0));
         assert_eq!(cost.provenance, Some(CostProvenance::VendorMetered));
     }
+
+    #[test]
+    fn duplicate_rows_do_not_double_count_tokens() {
+        let row = serde_json::json!({"date":"2026-08-21","model":"m","prompt_tokens":10,
+            "completion_tokens":5,"requests":1,"usage":1.0});
+        let history = serde_json::json!({"data":[row.clone()]});
+        let latest = serde_json::json!({"data":[row]});
+        let cost = parse_activity_cost(&[history, latest], now()).unwrap().cost;
+        assert_eq!(cost.history_tokens, Some(15));
+    }
 }

@@ -51,6 +51,33 @@ fn detail(result: &ProviderFetchResult, title: &str) -> Option<String> {
         })
 }
 
+#[test]
+fn metadata_matches_the_upstream_descriptor() {
+    let provider = TripoProvider::new();
+    assert_eq!(provider.id(), ProviderId::Tripo);
+    assert_eq!(API_BASE, "https://openapi.tripo3d.ai");
+    assert_eq!(BALANCE_PATH, "/v3/account/balance");
+    let metadata = provider.metadata();
+    assert_eq!(metadata.display_name, "Tripo");
+    assert_eq!(metadata.session_label, "Credits");
+    assert_eq!(metadata.weekly_label, "Credits");
+    assert_eq!(
+        metadata.dashboard_url,
+        Some("https://developers.tripo3d.ai/en/billing")
+    );
+    assert_eq!(
+        metadata.status_page_url,
+        Some("https://tripo3d.statuspage.io")
+    );
+    assert!(!metadata.default_enabled);
+    assert_eq!(
+        provider.available_sources(),
+        vec![SourceMode::Auto, SourceMode::OAuth]
+    );
+    assert_eq!(ProviderId::Tripo.cookie_domain(), None);
+    assert_eq!(ProviderId::from_cli_name("tripo"), Some(ProviderId::Tripo));
+}
+
 #[tokio::test]
 async fn contract_response_yields_available_and_reserved_credits_without_a_meter() {
     let result = fetch(CONTRACT).await;

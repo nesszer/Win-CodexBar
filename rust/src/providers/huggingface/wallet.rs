@@ -247,6 +247,21 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn wallet_loader_rejects_mismatched_browser_identity() {
+        let identity = identity(Some("api-user"));
+        let calls = AtomicUsize::new(0);
+        assert_eq!(
+            fetch_matching_wallet_balance(SourceMode::Auto, Some(&identity), || {
+                calls.fetch_add(1, Ordering::SeqCst);
+                std::future::ready(Some(candidate("browser-user", 40.0)))
+            })
+            .await,
+            None
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
     async fn cached_identity_cannot_keep_wallet_after_browser_account_changes() {
         let token = "fixture-token";
         let now = at(1_800_000_000);

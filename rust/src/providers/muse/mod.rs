@@ -488,6 +488,21 @@ mod tests {
     }
 
     #[test]
+    fn provider_metadata_and_sources_are_oauth_only() {
+        let provider = MuseProvider::new();
+        assert_eq!(provider.id(), ProviderId::Muse);
+        assert_eq!(provider.metadata().display_name, "Muse Code");
+        assert!(!provider.metadata().default_enabled);
+        assert_eq!(
+            provider.available_sources(),
+            vec![SourceMode::Auto, SourceMode::OAuth]
+        );
+        assert!(provider.supports_oauth());
+        assert!(!provider.supports_web());
+        assert!(!provider.supports_cli());
+    }
+
+    #[test]
     fn auth_file_uses_override_and_requires_device_token_prefix() {
         let dir = tempdir().unwrap();
         let path = dir.path().join("custom-auth.json");

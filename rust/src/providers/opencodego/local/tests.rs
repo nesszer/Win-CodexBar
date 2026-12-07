@@ -1127,3 +1127,38 @@ fn model_cost_summary_aggregates_total_and_by_model() {
     assert!((summary.by_model[UNKNOWN_MODEL_NAME] - 2.0).abs() < 1e-6);
     assert!(summary.period_start.is_some() && summary.period_end.is_some());
 }
+
+#[test]
+fn daily_series_sums_models_per_day_via_pure_aggregation() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("opencode.db");
+    write_message_db(
+        &db,
+        &[
+            (iso_ms("2026-03-06T11:00:00.000Z"), 3.0, Some("a")),
+            (iso_ms("2026-03-06T12:00:00.000Z"), 2.0, Some("b")),
+        ],
+    );
+    let rows = read_rows(&db, RowSource::OpenCodeGo).unwrap();
+    let buckets = daily_model_costs(&rows, a14_now_afternoon(), 30);
+    let mut by_day: std::collections::BTreeMap<String, f64> = std::collections::BTreeMap::new();
+    for b in &buckets {
+        *by_day.entry(b.day_key.clone()).or_insert(0.0) += b.cost;
+    }
+    let series: Vec<(String, f64)> = by_day.into_iter().collect();
+    assert_eq!(series.len(), 1, "{series:?}");
+    assert!((series[0].1 - 5.0).abs() < 1e-6);
+}
+
+#[test]
+fn daily_aggregation_is_independent_of_zen_wait() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("opencode.db");
+    write_message_db(&db, &[(iso_ms("2026-03-06T11:00:00.000Z"), 2.0, Some("a"))]);
+    let rows = read_rows(&db, RowSource::OpenCodeGo).unwrap();
+    let now = a14_now();
+    let b1 = daily_model_costs(&rows, now, 30);
+    let b2 = daily_model_costs(&rows, now, 30);
+    assert_eq!(b1, b2, "pure aggregation must be deterministic");
+    assert_eq!(b1.len(), 1);
+}

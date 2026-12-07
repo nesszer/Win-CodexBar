@@ -93,6 +93,42 @@ fn rejects_non_boolean_switching_capability() {
 }
 
 #[test]
+fn rejects_unknown_and_missing_schema_versions() {
+    let mut unknown = list_fixture();
+    unknown["schemaVersion"] = json!(2);
+    assert!(matches!(
+        parse_account_list(&unknown.to_string()),
+        Err(ClaudeSwapError::UnsupportedSchemaVersion(2))
+    ));
+
+    let mut missing = list_fixture();
+    missing.as_object_mut().unwrap().remove("schemaVersion");
+    assert!(matches!(
+        parse_account_list(&missing.to_string()),
+        Err(ClaudeSwapError::MissingSchemaVersion)
+    ));
+
+    assert!(matches!(
+        parse_account_list("not json"),
+        Err(ClaudeSwapError::NotJsonObject)
+    ));
+    assert!(matches!(
+        parse_account_list("[]"),
+        Err(ClaudeSwapError::NotJsonObject)
+    ));
+}
+
+#[test]
+fn unknown_status_is_not_echoed_to_the_row() {
+    let mut fixture = list_fixture();
+    fixture["accounts"][2]["usageStatus"] = json!("super_secret_token\u{1b}]0;leak\u{07}");
+    let parsed = parse_account_list(&fixture.to_string()).unwrap();
+    let row = parsed.accounts.iter().find(|a| a.number == 3).unwrap();
+    assert_eq!(row.usage_status, ClaudeSwapUsageStatus::Unknown);
+    assert!(!row.usage_status.as_label().contains("super_secret_token"));
+}
+
+#[test]
 fn external_labels_strip_escapes_and_respect_length_bounds() {
     let hostile = format!("\u{1b}[31mEvil\u{1b}[0m\n{}", "x".repeat(400));
     let mut fixture = list_fixture();
@@ -125,6 +161,21 @@ fn reported_error_envelope_is_sanitized_and_bounded() {
             assert!(!kind.contains('\u{1b}'));
             assert!(!message.contains('\u{1b}'));
             assert!(message.chars().count() <= MAX_DIAGNOSTIC_CHARS);
+        }
+        other => panic!("expected reported error, got {other:?}"),
+    }
+}
+
+#[test]
+fn surfaces_error_envelope_instead_of_partial_accounts() {
+    let raw = json!({
+        "schemaVersion": 1,
+        "error": { "type": "LockHeld", "message": "another cswap is running" }
+    });
+    match parse_account_list(&raw.to_string()) {
+        Err(ClaudeSwapError::ReportedError { kind, message }) => {
+            assert_eq!(kind, "LockHeld");
+            assert!(message.contains("another cswap"));
         }
         other => panic!("expected reported error, got {other:?}"),
     }

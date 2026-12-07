@@ -285,12 +285,26 @@ mod tests {
     }
 
     #[test]
+    fn dashboard_points_to_current_usage_page() {
+        assert_eq!(
+            AmpProvider::new().metadata().dashboard_url,
+            Some("https://ampcode.com/settings/usage")
+        );
+    }
+
+    #[test]
     fn parses_amp_free_percent_remaining_today() {
         let text = "Signed in as user@example.com\nAmp Free: 72% remaining today\n";
         assert_eq!(
             parse_amp_free_tier(text),
             Some(daily_free_tier(28.0, false))
         );
+    }
+
+    #[test]
+    fn parses_amp_free_percent_resets_daily() {
+        let text = "Amp Free: 100% remaining (resets daily)";
+        assert_eq!(parse_amp_free_tier(text), Some(daily_free_tier(0.0, true)));
     }
 
     #[test]
@@ -615,6 +629,15 @@ period 2026-09-13 to 2026-10-13, resets upon renewal in 27 days";
 
     fn now() -> chrono::DateTime<Utc> {
         Utc.with_ymd_and_hms(2026, 9, 16, 12, 0, 0).unwrap()
+    }
+
+    #[test]
+    fn metadata_matches_upstream_descriptor() {
+        let provider = AmpProvider::new();
+        let metadata = provider.metadata();
+        assert_eq!(metadata.session_label, "Amp Free");
+        assert_eq!(metadata.weekly_label, "Balance");
+        assert_eq!(metadata.status_page_url, None);
     }
 
     #[test]

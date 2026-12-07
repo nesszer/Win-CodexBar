@@ -685,4 +685,18 @@ mod tests {
         };
         assert!(top_up_details(&none).is_empty());
     }
+
+    #[test]
+    fn fetch_result_keeps_the_local_source_label() {
+        let snapshot = Snapshot {
+            quota: QuotaInfo {
+                used: 0.0,
+                maximum: 100.0,
+                top_up: None,
+            },
+            refill: None,
+            ide: None,
+        };
+        assert_eq!(fetch_result(&snapshot).source_label, "local");
+    }
 }

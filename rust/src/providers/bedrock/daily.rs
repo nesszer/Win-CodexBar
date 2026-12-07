@@ -94,6 +94,14 @@ mod tests {
     }
 
     #[test]
+    fn daily_range_month_to_date_starts_at_utc_month_start() {
+        let now = utc(2026, 5, 15, 12);
+        let (start, end) = daily_range(utc_month_start(now), now);
+        assert_eq!(start, "2026-05-01");
+        assert_eq!(end, "2026-05-16");
+    }
+
+    #[test]
     fn daily_range_month_start_uses_utc_not_local_time() {
         // 23:30 UTC on the last day of April is still April in Cost Explorer.
         let now = Utc
@@ -155,6 +163,19 @@ mod tests {
                     amount: 2.0
                 },
             ]
+        );
+    }
+
+    #[test]
+    fn daily_costs_keep_a_measured_zero_day() {
+        let page =
+            json!({ "ResultsByTime": [day("2026-10-29", &[("Amazon Bedrock", "0.00000000")])]});
+        assert_eq!(
+            parse_daily_costs(&[page]),
+            vec![CostDailyPoint {
+                day: "2026-10-29".into(),
+                amount: 0.0
+            }]
         );
     }
 

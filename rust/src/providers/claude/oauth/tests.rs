@@ -569,6 +569,16 @@ fn retry_after_parses_seconds_and_falls_back_to_default_backoff() {
 }
 
 #[test]
+fn rate_limited_error_preserves_credentials_language() {
+    let error = ClaudeOAuthFetcher::rate_limited_error(Duration::from_secs(5));
+    let message = error.to_string();
+
+    assert!(matches!(error, ProviderError::OAuthTransient(_)));
+    assert!(message.contains("rate limited"));
+    assert!(message.contains("credentials were preserved"));
+}
+
+#[test]
 fn only_the_rate_limit_refusal_counts_as_rate_limited() {
     let refusal = ClaudeOAuthFetcher::rate_limited_error(Duration::from_secs(5));
     assert!(is_rate_limited_error(&refusal));

@@ -906,6 +906,14 @@ fn compact_throughput_keeps_every_model_with_aligned_limit_traffic_including_pen
     assert_eq!(tile.percent, 177.5);
 }
 
+#[test]
+fn throughput_json_round_trips_through_serde() {
+    let throughput = frontier_snapshot(&[(8, "model-a", 80)]).throughput();
+    let encoded = serde_json::to_string(&throughput).unwrap();
+    let decoded: crate::core::ProviderThroughput = serde_json::from_str(&encoded).unwrap();
+    assert_eq!(decoded, throughput);
+}
+
 // ---- Per-refresh Tokens/min ------------------------------------------------------------
 
 /// Upstream `livePage`, shifted onto the refresh clock.

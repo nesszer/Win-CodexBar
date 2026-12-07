@@ -279,3 +279,21 @@ impl Default for AugmentSessionKeepalive {
         Self::new()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_keepalive_config_default() {
+        let config = KeepaliveConfig::default();
+        assert_eq!(config.check_interval, Duration::from_secs(300));
+        assert_eq!(config.refresh_buffer, Duration::from_secs(300));
+    }
+
+    #[test]
+    fn test_keepalive_new() {
+        let keepalive = AugmentSessionKeepalive::new();
+        assert!(!keepalive.is_running());
+    }
+}

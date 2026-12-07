@@ -1029,6 +1029,12 @@ mod tests {
     }
 
     #[test]
+    fn lapsed_web_usage_decodes_without_code_pools() {
+        let response: KimiWebUsageResponse = serde_json::from_value(lapsed_usage()).unwrap();
+        assert!(response.usages.is_none());
+    }
+
+    #[test]
     fn lapsed_web_session_keeps_membership_balance_without_code_pools() {
         // Upstream #4700: membership pools supply usage; no invented Code bars.
         let snapshot = web_snapshot(lapsed_usage(), lapsed_membership_stats());

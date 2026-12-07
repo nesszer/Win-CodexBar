@@ -188,6 +188,15 @@ fn extracts_sec_token_from_html() {
 }
 
 #[test]
+fn metadata_labels_match_upstream() {
+    let provider = QwenCloudProvider::new();
+    assert_eq!(provider.metadata().session_label, "5-hour");
+    assert_eq!(provider.metadata().weekly_label, "Weekly");
+    assert!(!provider.metadata().default_enabled);
+    assert_eq!(provider.metadata().dashboard_url, Some(DASHBOARD_URL));
+}
+
+#[test]
 fn weekly_only_shape_promotes_weekly_to_primary() {
     // Real-world fixture: the account exposes only the weekly window, so
     // there is no per5HourPercentage at all. Previously this failed with

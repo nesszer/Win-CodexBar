@@ -1031,6 +1031,14 @@ mod tests {
     }
 
     #[test]
+    fn api_auth_error_names_invalid_or_revoked_key() {
+        assert_eq!(
+            ollama_api_key_error().to_string(),
+            "Ollama API key is invalid or revoked."
+        );
+    }
+
+    #[test]
     fn preserves_legacy_ollama_session_and_weekly_payloads() {
         let provider = OllamaProvider::new();
         let snapshot = provider

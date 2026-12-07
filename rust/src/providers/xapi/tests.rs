@@ -136,6 +136,12 @@ mod xapi_tests {
     }
 
     #[test]
+    fn provider_supports_web() {
+        let provider = XapiProvider::new();
+        assert!(provider.supports_web());
+    }
+
+    #[test]
     fn provider_available_sources() {
         let provider = XapiProvider::new();
         let sources = provider.available_sources();

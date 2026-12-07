@@ -146,6 +146,15 @@ mod tests {
     }
 
     #[test]
+    fn next_utc_month_start_crosses_the_year_boundary() {
+        assert_eq!(
+            next_utc_month_start(at(2026, 12, 31, 23)),
+            at(2027, 1, 1, 0)
+        );
+        assert_eq!(next_utc_month_start(at(2026, 1, 1, 0)), at(2026, 2, 1, 0));
+    }
+
+    #[test]
     fn an_observed_reset_is_kept_over_the_inferred_one() {
         let mut usage = spend_only_usage();
         let mut cost = capped_cost(100.0, 400.0, at(2026, 5, 20, 8));

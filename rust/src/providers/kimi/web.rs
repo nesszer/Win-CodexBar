@@ -901,6 +901,23 @@ mod tests {
     }
 
     #[test]
+    fn explicit_manual_token_stays_authoritative() {
+        let candidates = resolve_web_tokens(&input(
+            Some("kimi-auth=manual-token"),
+            "manual",
+            static_desktop,
+            static_browser,
+        ));
+        assert_eq!(
+            candidates,
+            vec![WebTokenCandidate {
+                credential: KimiWebCredential::plain("manual-token"),
+                source: WebTokenSource::Manual,
+            }]
+        );
+    }
+
+    #[test]
     fn duplicate_automatic_tokens_are_deduplicated() {
         let candidates =
             resolve_web_tokens(&input(None, "auto", static_desktop, duplicate_browser));

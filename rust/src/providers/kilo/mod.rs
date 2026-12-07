@@ -452,6 +452,13 @@ mod tests {
     }
 
     #[test]
+    fn kilo_pass_label_matches_upstream() {
+        let metadata = KiloProvider::new().metadata;
+        assert_eq!(metadata.session_label, "Credits");
+        assert_eq!(metadata.weekly_label, "Kilo Pass");
+    }
+
+    #[test]
     fn compact_number_drops_decimals_only_for_whole_values() {
         assert_eq!(compact_number(50.0), "50");
         assert_eq!(compact_number(17.5), "17.50");

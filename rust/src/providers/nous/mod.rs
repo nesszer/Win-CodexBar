@@ -465,6 +465,20 @@ mod tests {
     }
 
     #[test]
+    fn metadata_and_sources_match_oauth_port() {
+        let provider = NousProvider::new();
+        assert_eq!(provider.id(), ProviderId::Nous);
+        assert_eq!(provider.metadata().display_name, "Nous Portal");
+        assert_eq!(provider.metadata().session_label, "Monthly credits");
+        assert!(!provider.metadata().default_enabled);
+        assert_eq!(
+            provider.available_sources(),
+            vec![SourceMode::Auto, SourceMode::OAuth]
+        );
+        assert!(provider.supports_oauth());
+    }
+
+    #[test]
     fn success_payload_maps_monthly_credits_identity_and_details() {
         let result = parse_response(&serde_json::to_vec(&success_payload()).unwrap()).unwrap();
         assert_eq!(result.source_label, "api");

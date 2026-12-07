@@ -752,4 +752,21 @@ mod tests {
         assert!(matches!(error, ProviderError::Network(_)), "got: {error:?}");
         assert_eq!(resolver.0.load(Ordering::SeqCst), 2);
     }
+
+    #[test]
+    fn metadata_matches_upstream_descriptor() {
+        let provider = DeepInfraProvider::new();
+        assert_eq!(provider.id(), ProviderId::DeepInfra);
+        assert_eq!(provider.metadata().display_name, "DeepInfra");
+        assert_eq!(
+            provider.metadata().dashboard_url,
+            Some("https://deepinfra.com/dash")
+        );
+        assert_eq!(
+            provider.metadata().status_page_url,
+            Some("https://status.deepinfra.com")
+        );
+        assert!(!provider.metadata().supports_credits);
+        assert!(!provider.metadata().default_enabled);
+    }
 }

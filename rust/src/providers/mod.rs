@@ -748,6 +748,13 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn bounded_stream_accepts_body_below_limit() {
+        let body = stream::iter([Ok::<_, ()>(vec![1_u8, 2, 3]), Ok(vec![4_u8])]);
+
+        assert_eq!(read_bounded_stream(body, 8).await, Ok(vec![1, 2, 3, 4]));
+    }
+
+    #[tokio::test]
     async fn bounded_stream_accepts_body_at_limit() {
         let body = stream::iter([Ok::<_, ()>(vec![1_u8; 4]), Ok(vec![2_u8; 4])]);
 

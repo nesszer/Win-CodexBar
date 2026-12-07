@@ -650,6 +650,16 @@ mod tests {
     }
 
     #[test]
+    fn cli_credential_guidance_explains_renewal_and_api_key_setup() {
+        assert_eq!(
+            kimi_cli_credential_error().to_string(),
+            "Kimi Code CLI credential is invalid or expired. Run kimi to renew it, or add a \
+             Kimi Code API key in Settings > Providers > Kimi (KIMI_CODE_API_KEY). CodexBar \
+             does not refresh CLI-owned credentials."
+        );
+    }
+
+    #[test]
     fn rejects_expired_or_missing_expiry_cli_credentials() {
         let now = 1_800_000_000.0_f64;
         for expires in [Some(json!(now + 30.0)), None, Some(json!("not-a-time"))] {
@@ -706,6 +716,11 @@ mod tests {
             Some(json!((now + 3600.0) * 1000.0)),
             now
         ));
+    }
+
+    #[test]
+    fn credential_freshness_requires_sixty_second_margin() {
+        assert!((KIMI_CODE_CREDENTIAL_MIN_TTL_SECS - 60.0).abs() < f64::EPSILON);
     }
 
     #[test]

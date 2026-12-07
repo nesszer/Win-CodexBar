@@ -678,6 +678,13 @@ mod tests {
         assert_eq!(capitalize_words("MAX plan"), "Max Plan");
     }
 
+    #[test]
+    fn mimo_labels_match_upstream_descriptor() {
+        let provider = MiMoProvider::new();
+        assert_eq!(provider.metadata().session_label, "Credits");
+        assert_eq!(provider.metadata().weekly_label, "Window");
+    }
+
     /// The whole Mac-parity MiMo pack (routes.json): one Credits bar with the
     /// grouped detail line, plan "Pro", and the balance as a Credits section row.
     #[test]
@@ -774,6 +781,16 @@ mod tests {
         format!(
             r#"{{"code":0,"data":{{"monthUsage":{{"percent":{percent},"items":[{{"name":"credits","used":{used},"limit":{limit},"percent":{percent}}}]}}}}}}"#
         )
+    }
+
+    #[test]
+    fn mimo_token_percent_fraction_is_scaled_to_percentage() {
+        let snapshot = snapshot_with_usage(usage_response(PACK_USAGE_JSON));
+        assert_eq!(snapshot.primary.used_percent, 37.0);
+        assert_eq!(
+            snapshot.primary.reset_description.as_deref(),
+            Some("370,000 / 1,000,000 Credits")
+        );
     }
 
     #[test]

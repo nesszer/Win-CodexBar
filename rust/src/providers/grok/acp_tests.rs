@@ -1,5 +1,6 @@
 use super::*;
 use chrono::TimeZone;
+use std::time::Instant;
 use tokio::io::{AsyncBufReadExt, duplex};
 
 fn now() -> DateTime<Utc> {
@@ -334,6 +335,108 @@ async fn handshake_then_billing_skips_noise_and_decodes_the_answer() {
 }
 
 #[tokio::test]
+async fn silent_child_times_out_on_initialize() {
+    let (mut client_writer, mut client_reader, server_reader, server_writer) = pipes();
+    // Keep the server ends open so the silence is a timeout, not end of stream.
+    let _held = (server_reader, server_writer);
+
+    let started = Instant::now();
+    let error = billing_over_pipes(
+        &mut client_reader,
+        &mut client_writer,
+        short_timeouts(),
+        now(),
+    )
+    .await
+    .unwrap_err();
+
+    assert!(matches!(error, ProviderError::Timeout), "{error}");
+    assert!(started.elapsed() < Duration::from_secs(5));
+}
+
+#[tokio::test]
+async fn silent_child_times_out_on_billing_after_a_good_handshake() {
+    let (mut client_writer, mut client_reader, server_reader, mut server_writer) = pipes();
+    let server = tokio::spawn(async move {
+        let mut lines = BufReader::new(server_reader).lines();
+        let init = lines.next_line().await.unwrap().unwrap();
+        let id = serde_json::from_str::<Value>(&init).unwrap()["id"].clone();
+        let reply = json!({ "jsonrpc": "2.0", "id": id, "result": {} });
+        server_writer
+            .write_all(format!("{reply}\n").as_bytes())
+            .await
+            .unwrap();
+        // Read the billing request, then never answer it.
+        let _billing = lines.next_line().await.unwrap();
+        tokio::time::sleep(Duration::from_secs(30)).await;
+    });
+
+    let error = billing_over_pipes(
+        &mut client_reader,
+        &mut client_writer,
+        short_timeouts(),
+        now(),
+    )
+    .await
+    .unwrap_err();
+
+    assert!(matches!(error, ProviderError::Timeout), "{error}");
+    server.abort();
+}
+
+#[tokio::test]
+async fn closed_output_before_a_reply_is_an_error() {
+    let (mut client_writer, mut client_reader, server_reader, server_writer) = pipes();
+    // The request can be written, but the reply side closes.
+    let _held_reader = server_reader;
+    drop(server_writer);
+
+    let error = billing_over_pipes(
+        &mut client_reader,
+        &mut client_writer,
+        short_timeouts(),
+        now(),
+    )
+    .await
+    .unwrap_err();
+
+    assert!(
+        matches!(&error, ProviderError::Other(message) if message.contains("closed")),
+        "{error}"
+    );
+}
+
+#[tokio::test]
+async fn an_auth_error_during_the_handshake_is_surfaced_as_auth_required() {
+    let (mut client_writer, mut client_reader, server_reader, mut server_writer) = pipes();
+    let server = tokio::spawn(async move {
+        let mut lines = BufReader::new(server_reader).lines();
+        let _init = lines.next_line().await.unwrap();
+        let reply = json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "error": { "code": -32000, "message": "Authentication required" },
+        });
+        server_writer
+            .write_all(format!("{reply}\n").as_bytes())
+            .await
+            .unwrap();
+    });
+
+    let error = billing_over_pipes(
+        &mut client_reader,
+        &mut client_writer,
+        short_timeouts(),
+        now(),
+    )
+    .await
+    .unwrap_err();
+
+    assert!(matches!(error, ProviderError::AuthRequired), "{error}");
+    server.await.unwrap();
+}
+
+#[tokio::test]
 async fn bounded_line_reader_returns_each_line_then_none_at_end_of_stream() {
     let (mut writer, reader) = duplex(64 * 1024);
     let mut reader = BufReader::new(reader);
@@ -367,6 +470,46 @@ async fn bounded_line_reader_rejects_a_line_over_the_limit() {
     assert_eq!(error.kind(), io::ErrorKind::InvalidData);
     drop(reader);
     feed.await.ok();
+}
+
+/// A child that stays alive and never speaks ACP.
+#[cfg(windows)]
+fn silent_child() -> (std::path::PathBuf, &'static [&'static str]) {
+    (
+        crate::updater::windows_powershell_path(),
+        &[
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "Start-Sleep -Seconds 120",
+        ],
+    )
+}
+#[cfg(not(windows))]
+fn silent_child() -> (std::path::PathBuf, &'static [&'static str]) {
+    (std::path::PathBuf::from("sleep"), &["120"])
+}
+
+#[tokio::test]
+async fn timed_out_child_is_stopped_and_reaped() {
+    let (program, args) = silent_child();
+    let mut child = spawn_child(&program, args).expect("silent child starts");
+
+    let outcome = run_child(&mut child, short_timeouts(), now()).await;
+    // `fetch_billing` runs exactly this sequence.
+    stop(&mut child).await;
+
+    assert!(
+        matches!(outcome, Err(ProviderError::Timeout)),
+        "{outcome:?}"
+    );
+    assert!(
+        child
+            .try_wait()
+            .expect("child status is readable")
+            .is_some(),
+        "the child must be reaped, not left running"
+    );
 }
 
 #[tokio::test]

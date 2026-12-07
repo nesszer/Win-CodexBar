@@ -96,6 +96,15 @@ fn upstream_credit_fixtures_match_percent_and_detail() {
 }
 
 #[test]
+fn formats_credit_details_with_grouping_and_fraction() {
+    assert_eq!(
+        format_credit_detail(12_345.0, 50_000.0),
+        "12,345 / 50,000 credits"
+    );
+    assert_eq!(format_credit_detail(42.5, 100.0), "42.5 / 100 credits");
+}
+
+#[test]
 fn billing_date_must_look_like_an_iso_date_time() {
     assert!(parse_billing_date("2024-03-31T12:30:00Z").is_some());
     assert!(parse_billing_date("2024-03-31T12:30:00+02:00").is_some());
@@ -108,6 +117,19 @@ fn billing_date_must_look_like_an_iso_date_time() {
     ] {
         assert!(parse_billing_date(rejected).is_none(), "{rejected}");
     }
+}
+
+#[test]
+fn envelope_success_decodes_credit_fields() {
+    let points: RawComputePoints = decode_envelope(POINTS.as_bytes()).unwrap();
+    assert_eq!(points.total_compute_points, Some(1000.0));
+    assert_eq!(points.compute_points_left, Some(750.0));
+    let billing: BillingInfo = decode_envelope(BILLING.as_bytes()).unwrap();
+    assert_eq!(billing.current_tier.as_deref(), Some("Pro"));
+    assert_eq!(
+        billing.next_billing_date.as_deref(),
+        Some("2024-03-31T12:30:00Z")
+    );
 }
 
 #[test]

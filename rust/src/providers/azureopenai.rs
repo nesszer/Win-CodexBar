@@ -415,4 +415,11 @@ mod tests {
             Some(16)
         );
     }
+
+    #[test]
+    fn parses_success_response_containing_only_model() {
+        let response: ChatCompletionResponse =
+            serde_json::from_str(r#"{"model":"gpt-5"}"#).unwrap();
+        assert_eq!(response.model.as_deref(), Some("gpt-5"));
+    }
 }

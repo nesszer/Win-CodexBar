@@ -122,6 +122,21 @@ fn a_top_up_label_without_a_token_count_is_kept_verbatim() {
 }
 
 #[test]
+fn the_power_plan_reports_its_own_tokens_left() {
+    let body = MAXIMUM
+        .replace("Maximum", "Power")
+        .replace("2.8B tokens left", "473M tokens left")
+        .replace(r#""percentUsed":3"#, r#""percentUsed":5"#);
+    let result = result(&body).expect("power plan");
+    assert_eq!(result.usage.login_method.as_deref(), Some("Power"));
+    assert_eq!(result.usage.primary.used_percent, 5.0);
+    assert_eq!(
+        result.usage.primary.reset_description.as_deref(),
+        Some("473M tokens left")
+    );
+}
+
+#[test]
 fn the_free_plan_has_no_tokens_renewal_or_top_up() {
     let result = result(FREE).expect("free plan");
     let usage = &result.usage;
@@ -231,6 +246,22 @@ fn tokens_left_reads_the_parenthesized_amount() {
 }
 
 // ---------------------------------------------------------------- discovery
+
+#[test]
+fn chunk_paths_are_prefixed_and_deduplicated_in_page_order() {
+    let page = concat!(
+        r#"<script src="/_next/static/chunks/b~1.js"></script>"#,
+        r#"<script src="/_next/static/chunks/a.js"></script>"#,
+        r#"<script src="/_next/static/chunks/b~1.js"></script>"#
+    );
+    assert_eq!(
+        chunk_paths(page),
+        vec![
+            "/_next/static/chunks/b~1.js".to_owned(),
+            "/_next/static/chunks/a.js".to_owned()
+        ]
+    );
+}
 
 #[test]
 fn chunk_paths_keep_legacy_and_immutable_paths_in_page_order() {

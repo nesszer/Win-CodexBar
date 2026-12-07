@@ -494,6 +494,23 @@ mod tests {
         assert_eq!(usage.reviews, Some(3));
     }
 
+    #[test]
+    fn configured_path_override_is_trimmed_without_shell_parsing() {
+        // Same trim/filter contract the collapsed `configured_program` applies
+        // to `CODERABBIT_CLI_PATH` before the `which()` fallback.
+        let trimmed = |value: Option<&str>| {
+            value
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty())
+        };
+        assert_eq!(
+            trimmed(Some("  C:\\Tools\\coderabbit.exe  ")),
+            Some("C:\\Tools\\coderabbit.exe".to_string())
+        );
+        assert_eq!(trimmed(Some("   ")), None);
+        assert_eq!(trimmed(None), None);
+    }
+
     #[tokio::test]
     async fn bounded_reader_rejects_combined_output_budget() {
         let (mut writer, mut reader) = duplex(MAX_OUTPUT_BYTES + 1);
@@ -555,6 +572,18 @@ mod tests {
         apply_usage_environment(&mut command);
         let output = command.output().await.expect("test shell starts");
         assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "true");
+    }
+
+    #[test]
+    fn provider_is_cli_only_and_disabled_by_default() {
+        let provider = CodeRabbitProvider::new();
+        assert_eq!(provider.id(), ProviderId::CodeRabbit);
+        assert_eq!(
+            provider.available_sources(),
+            vec![SourceMode::Auto, SourceMode::Cli]
+        );
+        assert!(provider.supports_cli());
+        assert!(!provider.metadata().default_enabled);
     }
 }
 

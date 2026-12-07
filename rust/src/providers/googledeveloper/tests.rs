@@ -720,6 +720,31 @@ async fn fetch_web_stops_at_the_first_profile_with_no_credit() {
     assert_eq!(store.reads().len(), 1);
 }
 
+#[test]
+fn menu_bar_label_is_cloud_credits_before_the_first_refresh() {
+    assert_eq!(
+        GoogleDeveloperProvider::new().menu_bar_primary_label(),
+        Some("Cloud credits")
+    );
+}
+
+#[test]
+fn metadata_matches_the_upstream_descriptor() {
+    let provider = GoogleDeveloperProvider::new();
+    assert_eq!(provider.id(), ProviderId::GoogleDeveloper);
+    assert_eq!(provider.metadata().session_label, "Cloud credits");
+    assert_eq!(provider.metadata().weekly_label, "Balance");
+    assert_eq!(provider.cookie_request_scope(), Some(COOKIE_SCOPE));
+    assert_eq!(
+        ProviderId::GoogleDeveloper.cookie_domain(),
+        Some("me.developers.google.com")
+    );
+    assert_eq!(
+        ProviderId::from_cli_name("googledeveloper"),
+        Some(ProviderId::GoogleDeveloper)
+    );
+}
+
 #[tokio::test]
 async fn missing_email_on_a_later_account_ends_the_walk() {
     let mut server = Server::new_async().await;
