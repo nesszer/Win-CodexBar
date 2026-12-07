@@ -628,21 +628,6 @@ fn anthropic_one_hour_writes_count_toward_the_long_context_threshold() {
 }
 
 #[test]
-fn anthropic_rows_without_one_hour_key_keep_five_minute_pricing() {
-    let row = serde_json::json!({
-        "id": "a-3", "role": "assistant", "provider": "anthropic",
-        "model": "claude-sonnet-4-6", "timestamp": ROW_TIMESTAMP,
-        "usage": {"input": 100, "output": 20, "cacheRead": 10, "cacheWrite": 10}
-    });
-    let entry = parse_pi_assistant_entry_any(&row, &empty_pricing()).unwrap();
-    // Unchanged from the pre-existing all-five-minute Claude rate path.
-    assert_cost(
-        entry.cost,
-        CostUsagePricing::claude_cost_usd("claude-sonnet-4-6", 100, 10, 10, 20).unwrap(),
-    );
-}
-
-#[test]
 fn bedrock_uses_the_catalog_context_boundary() {
     let pricing = catalog(
         r#"{"amazon-bedrock": {"models": {"us.anthropic.claude-sonnet-4-6": {

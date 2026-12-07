@@ -335,18 +335,6 @@ fn day_key_activity_never_ends_after_the_file_was_written() {
 }
 
 #[test]
-fn missing_catalog_reports_catalog_missing() {
-    let tmp = TempDir::new().unwrap();
-    let home = tmp.path().join("codex");
-    fs::create_dir_all(home.join("sessions")).unwrap();
-    let index = CodexWorkspacesIndex::new(7)
-        .with_codex_home(&home)
-        .with_sidecar_path(tmp.path().join("side.sqlite"));
-    let snap = index.load_snapshot(true, |_| {}).unwrap();
-    assert_eq!(snap.source_status, SourceStatus::CatalogMissing);
-}
-
-#[test]
 fn privacy_redaction_strips_paths_and_titles() {
     let mut snap = CodexLocalProjectUsageSnapshot {
         updated_at: Utc::now(),

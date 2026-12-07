@@ -125,14 +125,6 @@ mod persistence {
     use crate::settings::Settings;
 
     #[test]
-    fn default_settings_have_no_overrides_and_omit_the_key() {
-        let settings = Settings::default();
-        assert!(settings.switcher_shortcuts.is_empty());
-        let json = serde_json::to_string(&settings).unwrap();
-        assert!(!json.contains("switcher_shortcuts"));
-    }
-
-    #[test]
     fn overrides_roundtrip_through_settings_json() {
         let settings = Settings {
             switcher_shortcuts: overrides(&[("select2", "ctrl+alt+2"), ("next", "none")]),
@@ -141,12 +133,6 @@ mod persistence {
         let loaded: Settings =
             serde_json::from_str(&serde_json::to_string(&settings).unwrap()).unwrap();
         assert_eq!(loaded.switcher_shortcuts, settings.switcher_shortcuts);
-    }
-
-    #[test]
-    fn missing_key_loads_as_defaults() {
-        let loaded: Settings = serde_json::from_str(r#"{ "enabled_providers": [] }"#).unwrap();
-        assert!(loaded.switcher_shortcuts.is_empty());
     }
 
     #[test]

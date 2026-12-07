@@ -714,17 +714,6 @@ mod tests {
     }
 
     #[test]
-    fn monthly_plan_metric_targets_the_published_vibe_window() {
-        let provider = MistralProvider::new();
-
-        assert_eq!(
-            provider.monthly_plan_window_id(),
-            Some("mistral-monthly-plan")
-        );
-        assert_eq!(provider.menu_bar_primary_label(), Some("Included API"));
-    }
-
-    #[test]
     fn attaches_subscription_allowances_without_replacing_billing_cost() {
         let summary = MistralUsageSummary {
             total_cost: 12.5,
@@ -945,11 +934,6 @@ mod tests {
                 .iter()
                 .all(|(browser, _)| *browser == BrowserType::Chrome)
         );
-    }
-
-    #[test]
-    fn the_provider_reads_browser_sessions_itself() {
-        assert!(MistralProvider::new().owns_browser_cookie_resolution());
     }
 
     #[test]

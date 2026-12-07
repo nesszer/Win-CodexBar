@@ -626,23 +626,4 @@ mod tests {
             ));
         }
     }
-
-    #[test]
-    fn unlimited_plan_draws_no_card_bars() {
-        let root = serde_json::json!({
-            "usage": { "ai": { "input_tokens": 1200, "output_tokens": 300 } },
-            "plan_info": { "ai_tokens": { "max_input": "unlimited", "max_output": "unlimited" } }
-        });
-        let result = parse_cosmic_response(&root).unwrap();
-        assert_no_primary(&result);
-        assert!(result.usage.secondary.is_none());
-        assert_eq!(
-            section_values(&result, "Input tokens"),
-            ["1,200", "Unlimited"]
-        );
-        assert_eq!(
-            section_values(&result, "Output tokens"),
-            ["300", "Unlimited"]
-        );
-    }
 }

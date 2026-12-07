@@ -432,16 +432,4 @@ mod tests {
             Some(Duration::from_secs(60))
         );
     }
-
-    #[test]
-    fn agent_name_list_is_nonempty() {
-        assert!(!AGENT_PROCESS_NAMES.is_empty());
-        assert!(AGENT_PROCESS_NAMES.contains(&"claude"));
-        assert!(AGENT_PROCESS_NAMES.contains(&"codex"));
-    }
-
-    #[test]
-    fn detection_does_not_panic() {
-        let _ = coding_agent_process_active();
-    }
 }

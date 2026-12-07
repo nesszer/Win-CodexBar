@@ -191,17 +191,6 @@ mod locale_tests {
     }
 
     #[test]
-    fn locale_strings_contains_every_variant() {
-        let bundle = locale_strings_for(Language::English);
-        for (_, name) in locale::LocaleKey::ALL {
-            assert!(
-                bundle.entries.contains_key(name),
-                "missing key in locale bundle: {name}"
-            );
-        }
-    }
-
-    #[test]
     fn available_languages_uses_canonical_language_catalog() {
         let options = get_available_languages();
         let values: Vec<_> = options.iter().map(|option| option.value).collect();

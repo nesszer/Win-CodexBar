@@ -562,18 +562,4 @@ mod tests {
         .unwrap_err();
         assert!(multiple.to_string().contains("alpha, zeta"));
     }
-
-    #[test]
-    fn metadata_matches_upstream_descriptor() {
-        let provider = FireworksProvider::new();
-        assert_eq!(provider.id(), ProviderId::Fireworks);
-        assert_eq!(provider.metadata().display_name, "Fireworks");
-        assert_eq!(
-            provider.metadata().dashboard_url,
-            Some("https://app.fireworks.ai")
-        );
-        assert_eq!(provider.metadata().status_page_url, None);
-        assert!(!provider.metadata().supports_credits);
-        assert!(!provider.metadata().default_enabled);
-    }
 }

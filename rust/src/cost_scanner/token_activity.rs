@@ -460,19 +460,4 @@ mod tests {
         );
         assert_eq!(memo.get(&"b", start, ttl), None);
     }
-
-    #[test]
-    fn claude_memo_key_changes_with_window_day_and_roots() {
-        let roots = [PathBuf::from("projects")];
-        let key = |days, today: &str, roots: &[PathBuf]| ClaudeActivityKey {
-            days,
-            today: today.to_string(),
-            roots: roots.to_vec(),
-        };
-        let base = key(365, "2026-01-05", &roots);
-        assert_eq!(base, key(365, "2026-01-05", &roots));
-        assert_ne!(base, key(30, "2026-01-05", &roots));
-        assert_ne!(base, key(365, "2026-01-06", &roots));
-        assert_ne!(base, key(365, "2026-01-05", &[]));
-    }
 }

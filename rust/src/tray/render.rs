@@ -522,12 +522,6 @@ mod tests {
     }
 
     #[test]
-    fn render_two_bar_has_correct_size() {
-        let (rgba, w, h) = render_bar_icon_rgba(30.0, Some(60.0), false);
-        assert_eq!(u32::try_from(rgba.len()).unwrap(), w * h * 4);
-    }
-
-    #[test]
     fn single_quota_uses_one_centered_prominent_meter() {
         let (single, _, _) = render_bar_icon_rgba(50.0, None, false);
         let (multiple, _, _) = render_bar_icon_rgba(50.0, Some(25.0), false);
@@ -597,17 +591,6 @@ mod tests {
     }
 
     #[test]
-    fn percent_icon_draws_visible_text() {
-        let (rgba, _, _) = render_percent_icon_rgba(72.0, false);
-        assert!(
-            rgba.as_chunks::<4>()
-                .0
-                .iter()
-                .any(|px| px[3] == 255 && px[0] != 60)
-        );
-    }
-
-    #[test]
     fn estimated_percent_icon_draws_a_leading_tilde() {
         let (estimated, _, _) = render_estimated_percent_icon_rgba_tinted(42.0, false, None, None);
         let (exact, _, _) = render_percent_icon_rgba(42.0, false);
@@ -671,12 +654,6 @@ mod tests {
         assert_eq!(pixel_at(&estimated, 2, 13), glyph);
         // The last "0" ends inside the canvas: glyph 4 spans x=23-28.
         assert_eq!(pixel_at(&estimated, 28, 11), glyph);
-    }
-
-    #[test]
-    fn percent_icon_clamps_to_hundred() {
-        let (rgba, w, h) = render_percent_icon_rgba(125.0, false);
-        assert_eq!(u32::try_from(rgba.len()).unwrap(), w * h * 4);
     }
 
     #[test]

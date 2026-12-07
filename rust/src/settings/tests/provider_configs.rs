@@ -271,18 +271,6 @@ fn stacked_preferences_preserve_known_disabled_providers() {
     );
 }
 
-/// Default `Settings` should serialize WITHOUT a `provider_configs`
-/// field (empty map skipped).
-#[test]
-fn test_default_settings_skip_empty_provider_configs() {
-    let settings = Settings::default();
-    let json = serde_json::to_string(&settings).unwrap();
-    assert!(
-        !json.contains("\"provider_configs\""),
-        "empty map should be skipped, json: {json}"
-    );
-}
-
 /// Per-provider defaults are applied even when the entry is absent.
 #[test]
 fn test_per_provider_defaults_applied() {

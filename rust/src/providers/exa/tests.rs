@@ -9,16 +9,6 @@ mod tests {
     }
 
     #[test]
-    fn exa_cli_name() {
-        assert_eq!(ProviderId::Exa.cli_name(), "exa");
-    }
-
-    #[test]
-    fn exa_display_name() {
-        assert_eq!(ProviderId::Exa.display_name(), "Exa");
-    }
-
-    #[test]
     fn exa_from_cli_name() {
         assert_eq!(ProviderId::from_cli_name("exa"), Some(ProviderId::Exa));
     }

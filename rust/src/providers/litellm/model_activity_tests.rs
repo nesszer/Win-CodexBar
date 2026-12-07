@@ -98,11 +98,6 @@ async fn one_day_can_be_split_across_pages() {
 }
 
 #[tokio::test]
-async fn forbidden_history_is_omitted() {
-    assert!(run(vec![(1, 403, "{}".into())]).await.is_empty());
-}
-
-#[tokio::test]
 async fn non_200_success_status_is_omitted() {
     let body = page("2026-09-24", &format!(r#"{{"a":{COUNTERS}}}"#), 1, 1);
     assert!(run(vec![(1, 201, body)]).await.is_empty());

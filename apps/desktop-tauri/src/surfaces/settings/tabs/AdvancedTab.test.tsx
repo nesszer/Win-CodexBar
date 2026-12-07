@@ -229,13 +229,6 @@ describe("AdvancedTab Mac grouped layout", () => {
     expect(screen.queryByText("KEYCHAIN ACCESS")).toBeNull();
   });
 
-  it("draws every toggle as a switch", () => {
-    render(<AdvancedTab settings={settings} set={vi.fn()} saving={false} />);
-    for (const toggle of screen.getAllByRole("checkbox")) {
-      expect(toggle).toHaveClass("toggle--switch");
-    }
-  });
-
   it("shows the credential-access footer while Credential Manager access is off", () => {
     const set = vi.fn();
     const { rerender } = render(

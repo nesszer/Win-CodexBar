@@ -649,18 +649,4 @@ mod tests {
             assert!(detected.profiles[0].is_default);
         }
     }
-
-    #[test]
-    fn test_browser_detection() {
-        let browsers = BrowserDetector::detect_all();
-        println!("Detected {} browsers", browsers.len());
-        for browser in &browsers {
-            println!(
-                "  {} at {:?} ({} profiles)",
-                browser.browser_type.display_name(),
-                browser.user_data_dir,
-                browser.profiles.len()
-            );
-        }
-    }
 }

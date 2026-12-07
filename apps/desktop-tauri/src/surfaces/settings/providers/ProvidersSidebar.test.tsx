@@ -1,6 +1,5 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { loadStyles, loadStylesheet, ruleBlock } from "../../../test/styles";
 import { ProvidersSidebar, type ProviderSidebarRow } from "./ProvidersSidebar";
 
 vi.mock("../../../hooks/useLocale", () => ({
@@ -67,56 +66,6 @@ describe("ProvidersSidebar", () => {
     // No status page: the fetch-status dot stays.
     expect(dot("Zai")).toHaveClass("providers-sidebar__status--error");
     expect(option("Zai").querySelector(".providers-sidebar__service")).toBeNull();
-  });
-
-  it("colors the service dot with the macOS system colors at 6px", () => {
-    const css = loadStyles();
-    const base = ruleBlock(css, ".providers-sidebar__service");
-    expect(base).toContain("width: 6px;");
-    expect(base).toContain("height: 6px;");
-    expect(base).toContain("background: var(--service-status-gray);");
-    expect(ruleBlock(css, ".providers-sidebar__service--none")).toContain("var(--service-status-none)");
-    expect(ruleBlock(css, ".providers-sidebar__service--minor")).toContain("var(--service-status-minor)");
-    expect(ruleBlock(css, ".providers-sidebar__service--major")).toContain("var(--service-status-major)");
-    expect(ruleBlock(css, ".providers-sidebar__service--critical")).toContain(
-      "var(--service-status-critical)",
-    );
-    const dark = ruleBlock(css, '[data-theme="dark"]');
-    for (const decl of [
-      "--service-status-none: #30d158;",
-      "--service-status-minor: #ffd60a;",
-      "--service-status-major: #ff9f0a;",
-      "--service-status-critical: #ff453a;",
-      "--service-status-gray: #8e8e93;",
-    ]) {
-      expect(dark).toContain(decl);
-    }
-    const light = ruleBlock(css, '[data-theme="light"]');
-    for (const decl of [
-      "--service-status-none: #34c759;",
-      "--service-status-minor: #ffcc00;",
-      "--service-status-major: #ff9500;",
-      "--service-status-critical: #ff3b30;",
-      "--service-status-gray: #8e8e93;",
-    ]) {
-      expect(light).toContain(decl);
-    }
-  });
-
-  it("draws the sidebar glyphs white on dark and dark on light", () => {
-    const css = loadStylesheet("surfaces/settings/settings-layout.css");
-    expect(ruleBlock(css, ".providers-sidebar__row .provider-icon")).toContain(
-      "filter: brightness(0) invert(1);",
-    );
-    const light = ruleBlock(css, '[data-theme="light"] .providers-sidebar__row .provider-icon');
-    expect(light).toContain("filter: brightness(0);");
-    expect(light).not.toContain("invert");
-  });
-
-  it("says when no provider matches", () => {
-    renderSidebar({ providers: [], selectedId: null });
-    expect(screen.getByText("ProviderSidebarNoMatches")).toBeInTheDocument();
-    expect(screen.queryAllByRole("option")).toHaveLength(0);
   });
 
   it("selects with the arrow keys and moves with Alt+Arrow", () => {

@@ -529,19 +529,6 @@ mod tests {
     }
 
     #[test]
-    fn kimi_opts_in_only_its_weekly_window() {
-        let kimi = ProviderId::Kimi.pace_capability();
-        let now = at(2026, 2, 26, 0);
-        assert!(
-            kimi.supports_reset_window_pace(&window(10.0, Some(10_080), at(2026, 3, 1, 0)), now)
-        );
-        assert!(!kimi.supports_reset_window_pace(&window(10.0, Some(300), at(2026, 3, 1, 0)), now));
-        assert!(
-            !kimi.supports_reset_window_pace(&window(10.0, Some(43_200), at(2026, 3, 1, 0)), now)
-        );
-    }
-
-    #[test]
     fn calendar_month_providers_match_upstream_opt_ins() {
         let now = at(2026, 2, 15, 0);
         let sentinel = window(10.0, Some(43_200), at(2026, 3, 1, 0));

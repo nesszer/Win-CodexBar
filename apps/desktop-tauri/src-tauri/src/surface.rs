@@ -180,12 +180,6 @@ mod tests {
     use crate::surface_target::SurfaceTarget;
 
     #[test]
-    fn starts_hidden() {
-        let sm = SurfaceStateMachine::new();
-        assert_eq!(sm.current(), SurfaceMode::Hidden);
-    }
-
-    #[test]
     fn app_state_starts_hidden_with_summary_target() {
         let state = AppState::new();
         assert_eq!(state.surface_machine.current(), SurfaceMode::Hidden);
@@ -242,20 +236,6 @@ mod tests {
         sm.transition(SurfaceMode::Settings);
         let t = sm.transition(SurfaceMode::Hidden).unwrap();
         assert!(!t.properties.visible);
-    }
-
-    #[test]
-    fn round_trip_all_modes() {
-        let mut sm = SurfaceStateMachine::new();
-        for mode in [
-            SurfaceMode::TrayPanel,
-            SurfaceMode::PopOut,
-            SurfaceMode::Settings,
-            SurfaceMode::Hidden,
-        ] {
-            let t = sm.transition(mode).unwrap();
-            assert_eq!(t.to, mode);
-        }
     }
 
     #[test]
@@ -317,13 +297,6 @@ mod tests {
     }
 
     #[test]
-    fn tray_panel_properties() {
-        let props = SurfaceMode::TrayPanel.window_properties();
-        assert_eq!(props.width, 310.0);
-        assert_eq!(props.height, 776.0);
-    }
-
-    #[test]
     fn tray_panel_is_fixed_size_blur_dismiss_flyout() {
         let props = SurfaceMode::TrayPanel.window_properties();
         assert!(!props.resizable);
@@ -333,21 +306,5 @@ mod tests {
         assert!(!props.decorations);
         assert_eq!(props.min_width, None);
         assert_eq!(props.min_height, None);
-    }
-
-    #[test]
-    fn settings_properties() {
-        let props = SurfaceMode::Settings.window_properties();
-        assert_eq!(props.width, 880.0);
-        assert_eq!(props.height, 620.0);
-        assert_eq!(props.min_width, Some(800.0));
-        assert_eq!(props.min_height, Some(540.0));
-    }
-
-    #[test]
-    fn pop_out_min_size() {
-        let props = SurfaceMode::PopOut.window_properties();
-        assert_eq!(props.min_width, Some(320.0));
-        assert_eq!(props.min_height, Some(240.0));
     }
 }

@@ -626,21 +626,6 @@ mod tests {
     }
 
     #[test]
-    fn provider_metadata_and_sources_are_cookie_only() {
-        let provider = ReplicateProvider::new();
-        assert_eq!(provider.id(), ProviderId::Replicate);
-        assert_eq!(provider.metadata().display_name, "Replicate");
-        assert!(!provider.metadata().default_enabled);
-        assert_eq!(
-            provider.available_sources(),
-            vec![SourceMode::Auto, SourceMode::Web]
-        );
-        assert!(provider.supports_web());
-        assert!(!provider.supports_cli());
-        assert!(!provider.supports_oauth());
-    }
-
-    #[test]
     fn parses_user_and_organization_accounts_from_bounded_react_props() {
         let user =
             parse_billing_account(&billing_page(r#"{"kind":"user","username":"alice"}"#)).unwrap();

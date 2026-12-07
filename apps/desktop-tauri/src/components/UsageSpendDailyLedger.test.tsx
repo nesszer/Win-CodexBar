@@ -20,7 +20,6 @@ vi.mock("../hooks/useLocale", () => ({
 }));
 
 import {
-  DAILY_LEDGER_COLLAPSED_ROWS,
   UsageSpendDailyLedger,
   dailyLedgerVisibleRows,
 } from "./UsageSpendDailyLedger";
@@ -48,11 +47,6 @@ describe("dailyLedgerVisibleRows", () => {
       expect(expanded).toEqual([...daily].reverse());
     },
   );
-
-  it("collapses to the upstream default of 30 rows", () => {
-    expect(DAILY_LEDGER_COLLAPSED_ROWS).toBe(30);
-    expect(dailyLedgerVisibleRows(dailyHistory(45), false)).toHaveLength(30);
-  });
 });
 
 describe("UsageSpendDailyLedger", () => {

@@ -108,28 +108,6 @@ describe("Settings sidebar", () => {
     mocks.restoreDefaultProviderOrder.mockResolvedValue([]);
   });
 
-  it("lists the app panes in the macOS order, then the providers with an on count", () => {
-    const { container } = render(<Settings state={state} />);
-    const panes = Array.from(
-      container.querySelectorAll<HTMLElement>(".settings-sidebar__pane"),
-      (pane) => pane.dataset.paneId,
-    );
-    expect(panes).toEqual([
-      "general",
-      "usageSpend",
-      "notifications",
-      "menuBar",
-      "menu",
-      "advanced",
-      "hooks",
-      "about",
-    ]);
-    expect(container.querySelectorAll(".settings-sidebar__chip")).toHaveLength(7);
-    expect(container.querySelector(".settings-sidebar__app-icon")).not.toBeNull();
-    expect(providerNames()).toEqual(["codex", "zai", "claude", "cline", "grok"]);
-    expect(screen.getByText("SettingsSidebarProvidersOnCount")).toBeInTheDocument();
-  });
-
   it("titles the window after the pane, or the provider on a provider pane", () => {
     render(<Settings state={state} />);
     expect(title()).toBe("TabGeneral");

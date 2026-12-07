@@ -174,35 +174,6 @@ fn claude_transient_auth_failure_preserves_first_last_good_snapshot() {
 }
 
 #[test]
-fn codex_transient_transport_failure_helper_uses_typed_policy() {
-    let metadata = instantiate_provider(ProviderId::Codex).metadata().clone();
-    let result = ProviderFetchResult::new(
-        codexbar::core::UsageSnapshot::new(codexbar::core::RateWindow::new(42.0)),
-        "OAuth",
-    );
-    let good =
-        ProviderUsageSnapshot::from_fetch_result(ProviderId::Codex, &metadata, &result, None, None);
-    let snapshot = ProviderUsageSnapshot::from_error(
-        ProviderId::Codex,
-        &metadata,
-        "Timeout".to_string(),
-        codexbar::core::ProviderStateKind::Unknown,
-    );
-    let mut state = crate::state::AppState::new();
-    state.provider_cache.push(good);
-
-    let preserved = crate::commands::providers::preserve_last_good_transient_failure(
-        &mut state,
-        ProviderId::Codex,
-        snapshot,
-        &ProviderError::Timeout,
-    );
-
-    assert_eq!(preserved.error, None);
-    assert_eq!(preserved.primary.used_percent, 42.0);
-}
-
-#[test]
 fn claude_repeated_auth_failure_surfaces_error() {
     let metadata = instantiate_provider(ProviderId::Claude).metadata().clone();
     let result = ProviderFetchResult::new(

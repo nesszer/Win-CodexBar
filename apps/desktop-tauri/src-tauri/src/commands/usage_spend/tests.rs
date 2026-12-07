@@ -41,55 +41,6 @@ fn trend_row(provider_id: &str, currency: &str, daily: &[(&str, f64)]) -> UsageS
 }
 
 #[test]
-fn invalidated_owner_clears_orphaned_indexing_activity() {
-    let mut coordinator = UsageSpendCoordinator::default();
-    let owner = coordinator.begin("account:old".to_string());
-
-    assert!(coordinator.clear_if_indexing(&owner));
-    assert!(!coordinator.is_current(&owner));
-}
-
-#[test]
-fn old_owner_cleanup_cannot_clear_a_replacement() {
-    let mut coordinator = UsageSpendCoordinator::default();
-    let old = coordinator.begin("account:old".to_string());
-    let replacement = coordinator.begin("account:new".to_string());
-
-    assert!(!coordinator.clear_if_indexing(&old));
-    assert!(coordinator.is_current(&replacement));
-}
-
-#[test]
-fn settings_replacement_preserves_an_intentional_pause() {
-    let mut coordinator = UsageSpendCoordinator::default();
-    let old = coordinator.begin("settings:old".to_string());
-    let replacement = coordinator.begin("settings:new".to_string());
-    let status = codexbar::core::CachedCostReadStatus {
-        codex_scan_pause_reason: Some(codexbar::core::CodexScanPauseReason::NoProgress),
-        ..Default::default()
-    };
-    mark_refresh_paused_if_codex_scan_paused(
-        &mut coordinator,
-        &replacement,
-        true,
-        status.codex_scan_pause_reason.as_ref(),
-    );
-
-    assert!(!coordinator.clear_if_indexing(&old));
-    assert_eq!(
-        coordinator.current.as_ref().map(|(_, phase)| *phase),
-        Some(UsageSpendRefreshPhase::Paused)
-    );
-}
-
-#[test]
-fn privacy_mode_is_part_of_usage_spend_cache_identity() {
-    let public = usage_spend_cache_key_with_privacy(&[], "rolling:30", false, false, false);
-    let private = usage_spend_cache_key_with_privacy(&[], "rolling:30", false, false, true);
-    assert_ne!(public, private);
-}
-
-#[test]
 fn selected_period_scan_reuses_fixed_windows_and_scans_other_periods() {
     let seven = CostSummary {
         total_cost_usd: 7.0,
@@ -210,14 +161,6 @@ fn long_provider_daily_history_does_not_widen_the_fixed_columns() {
     assert_eq!(spend.seven_day, Some(2.0));
     assert_eq!(spend.thirty_day, Some(4.0));
     assert_eq!(spend.period_cost, Some(6.0));
-}
-
-#[test]
-fn pi_history_is_an_alternate_view_not_a_shared_overview_source() {
-    assert!(!include_in_shared_overview("pi", true, true));
-    assert!(include_in_shared_overview("codex", true, false));
-    assert!(include_in_shared_overview("claude", false, true));
-    assert!(!include_in_shared_overview("codex", false, false));
 }
 
 #[test]

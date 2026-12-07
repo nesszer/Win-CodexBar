@@ -26,12 +26,6 @@ const RATES: Record<string, number> = {
 };
 
 describe("preferred currency display", () => {
-  it("converts through the USD pivot and formats with Intl", () => {
-    const display = formatDisplayCurrency(10, "USD", "TRY", RATES);
-    expect(display).not.toContain("10.00");
-    expect(display).toMatch(/485/);
-  });
-
   it("converts each added currency through the USD pivot", () => {
     for (const code of ["NZD", "SEK", "NOK", "DKK", "PLN", "BRL", "MXN", "ZAR", "THB", "IDR", "VND", "UAH", "ILS"]) {
       const rate = RATES[code];

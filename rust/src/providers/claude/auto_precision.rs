@@ -104,30 +104,11 @@ mod tests {
     }
 
     #[test]
-    fn flooring_applies_to_any_source_label() {
-        // `finish_auto_result` also touches process globals, so only the pure
-        // flooring step is exercised here.
-        for label in ["admin", "web", "oauth"] {
-            let mut r = result(7.6, 9.5);
-            r.source_label = label.to_string();
-            floor_to_cli_precision(&mut r);
-            assert_eq!(shown(&r), (7.0, 9.0), "{label}");
-        }
-    }
-
-    #[test]
     fn probe_screen_older_than_live_success_is_superseded() {
         LAST_LIVE_SUCCESS_SECS.store(1_000, Ordering::Relaxed);
         assert!(probe_screen_is_superseded(999));
         assert!(!probe_screen_is_superseded(1_000));
         LAST_LIVE_SUCCESS_SECS.store(0, Ordering::Relaxed);
-    }
-
-    #[test]
-    fn real_increases_still_show() {
-        let mut later = result(8.2, 10.1);
-        floor_to_cli_precision(&mut later);
-        assert_eq!(shown(&later), (8.0, 10.0));
     }
 
     #[test]

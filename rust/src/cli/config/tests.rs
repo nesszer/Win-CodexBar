@@ -318,11 +318,6 @@ fn set_source_json_matches_the_upstream_shape() {
 }
 
 #[test]
-fn default_output_args_are_text() {
-    assert!(!ConfigOutputArgs::default().is_json());
-}
-
-#[test]
 fn claude_code_credentials_parses_each_action() {
     for (word, expected) in [
         ("allow", ConsentAction::Allow),

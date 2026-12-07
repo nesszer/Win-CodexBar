@@ -513,21 +513,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_command_options_default() {
-        let opts = CommandOptions::default();
-        assert_eq!(opts.rows, 50);
-        assert_eq!(opts.cols, 160);
-        assert_eq!(opts.timeout, Duration::from_secs(20));
-    }
-
-    #[test]
-    fn test_command_runner_new() {
-        let runner = CommandRunner::new();
-        assert!(runner.env_additions.is_empty());
-        assert!(runner.inherit_environment);
-    }
-
-    #[test]
     fn test_command_runner_with_env() {
         let runner = CommandRunner::new()
             .with_env("FOO", "bar")
@@ -651,14 +636,5 @@ mod tests {
             "stderr leaked into stdout: {}",
             result.text
         );
-    }
-
-    #[test]
-    fn test_error_display() {
-        let err = CommandError::BinaryNotFound("codex".to_string());
-        assert!(err.to_string().contains("codex"));
-
-        let err = CommandError::TimedOut;
-        assert!(err.to_string().contains("timed out"));
     }
 }

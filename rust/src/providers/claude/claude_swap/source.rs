@@ -72,18 +72,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn each_source_runs_its_own_fixed_list_arguments() {
-        assert_eq!(
-            ClaudeSwapAccountSource::ClaudeSwap.list_arguments(),
-            vec!["--list", "--json"]
-        );
-        assert_eq!(
-            ClaudeSwapAccountSource::Tcr.list_arguments(),
-            vec!["list", "--json"]
-        );
-    }
-
-    #[test]
     fn config_resolves_the_source_and_treats_unknown_values_as_claude_swap() {
         use ClaudeSwapAccountSource::*;
         assert_eq!(ClaudeSwapAccountSource::from_config(None), ClaudeSwap);

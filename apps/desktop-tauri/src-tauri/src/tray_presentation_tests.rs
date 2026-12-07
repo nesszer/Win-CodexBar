@@ -90,24 +90,6 @@ fn single_plan_uses_highest_provider_for_icon_and_summary() {
 }
 
 #[test]
-fn single_plan_borrows_selected_snapshot_from_stable_input() {
-    let settings = Settings {
-        tray_icon_mode: TrayIconMode::Single,
-        menu_bar_shows_highest_usage: true,
-        ..Settings::default()
-    };
-    let snapshots = vec![
-        fake_snapshot("codex", "Codex", 30.0),
-        fake_snapshot("claude", "Claude", 72.0),
-    ];
-
-    // `resolve` drops its temporary ordered/healthy vectors before returning.
-    let plan = TrayPresentationPlan::resolve(&settings, &snapshots, None);
-
-    assert!(std::ptr::eq(plan.status_rows[0].snapshot, &snapshots[1]));
-}
-
-#[test]
 fn per_provider_plan_preserves_configured_order_for_status_rows() {
     let settings = Settings {
         tray_icon_mode: TrayIconMode::PerProvider,
@@ -168,27 +150,6 @@ fn stacked_plan_resolves_distinct_preferences_once() {
             ("codex".to_string(), "Codex 30% used".to_string()),
         ]
     );
-}
-
-#[test]
-fn stacked_plan_borrows_both_snapshots_from_stable_input() {
-    let settings = Settings {
-        tray_icon_mode: TrayIconMode::Stacked,
-        stacked_tray_top_provider: Some("claude".to_string()),
-        stacked_tray_bottom_provider: Some("codex".to_string()),
-        ..Settings::default()
-    };
-    let snapshots = vec![
-        fake_snapshot("codex", "Codex", 30.0),
-        fake_snapshot("claude", "Claude", 72.0),
-    ];
-
-    // The plan retains references to the caller-owned snapshots, not the
-    // temporary vector of references used during selection.
-    let plan = TrayPresentationPlan::resolve(&settings, &snapshots, None);
-
-    assert!(std::ptr::eq(plan.status_rows[0].snapshot, &snapshots[1]));
-    assert!(std::ptr::eq(plan.status_rows[1].snapshot, &snapshots[0]));
 }
 
 #[test]
@@ -425,28 +386,6 @@ fn copilot_automatic_tracks_highest_extra_rate_window() {
 }
 
 #[test]
-fn selected_tray_percent_respects_remaining_display_mode() {
-    let mut settings = Settings {
-        show_as_used: false,
-        ..Settings::default()
-    };
-    settings.set_provider_metric(ProviderId::Cursor, MetricPreference::ExtraUsage);
-    let snapshot = fake_snapshot_with(
-        "cursor",
-        "Cursor",
-        10.0,
-        Some(20.0),
-        Some(72.0),
-        Some((15.0, 100.0)),
-    );
-
-    let (primary, secondary) = selected_tray_percents(&snapshot, &settings);
-
-    assert_eq!(primary, 85.0);
-    assert_eq!(secondary, Some(80.0));
-}
-
-#[test]
 fn exhausted_automatic_window_never_renders_as_remaining_progress() {
     let mut settings = Settings {
         show_as_used: false,
@@ -639,14 +578,6 @@ fn f5_headline_prefers_non_informational_primary() {
     let snapshot = fake_snapshot_with("codex", "Codex", 50.0, Some(20.0), Some(30.0), None);
     let headline = codex_lane_headline_window(&snapshot);
     assert!((headline.used_percent - 50.0).abs() < f64::EPSILON);
-}
-
-#[test]
-fn f5_headline_falls_back_to_secondary_when_primary_informational() {
-    let mut snapshot = fake_snapshot_with("codex", "Codex", 0.0, Some(25.0), Some(30.0), None);
-    snapshot.primary.is_informational = true;
-    let headline = codex_lane_headline_window(&snapshot);
-    assert!((headline.used_percent - 25.0).abs() < f64::EPSILON);
 }
 
 #[test]

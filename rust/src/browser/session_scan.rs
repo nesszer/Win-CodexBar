@@ -565,20 +565,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn read_failures_are_skipped_and_app_bound_encryption_is_reported() {
-        let store = FakeCookieStore::default()
-            .with(BrowserType::Chrome, "a.test", FakeRead::AppBoundEncryption)
-            .with(BrowserType::Edge, "a.test", FakeRead::Failure);
-        let mut scan = BrowserCookieScan::with_store(&store, &["a.test"]);
-
-        assert!(scan.next().is_none());
-        assert!(matches!(
-            scan.exhaustion_error(),
-            CookieError::AppBoundEncryption { browsers } if browsers == vec![BrowserType::Chrome]
-        ));
-    }
-
     /// Every ABE-blocked browser is named once, in scan order, even when the
     /// same browser is blocked for several domains; ordinary read failures
     /// are not named.

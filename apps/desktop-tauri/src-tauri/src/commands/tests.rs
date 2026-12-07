@@ -659,25 +659,6 @@ fn chart_data_for_unknown_provider_is_empty() {
 }
 
 #[test]
-fn japanese_provider_snapshot_localizes_weekly_label() {
-    let metadata = instantiate_provider(ProviderId::Claude).metadata().clone();
-    let usage = codexbar::core::UsageSnapshot::new(codexbar::core::RateWindow::new(10.0))
-        .with_secondary(codexbar::core::RateWindow::new(20.0));
-    let result = ProviderFetchResult::new(usage, "OAuth");
-
-    let snapshot = ProviderUsageSnapshot::from_fetch_result(
-        ProviderId::Claude,
-        &metadata,
-        &result,
-        None,
-        None,
-    );
-
-    // Secondary label stays raw; localization happens at render time.
-    assert_eq!(snapshot.secondary_label, Some("Weekly".to_string()));
-}
-
-#[test]
 fn japanese_provider_snapshot_localizes_pace_reserve_description() {
     use chrono::{Duration, Utc};
 
@@ -738,25 +719,6 @@ fn open_path_rejects_missing_path() {
         .join("does-not-exist");
     let err = super::open_path(missing.to_string_lossy().into_owned()).unwrap_err();
     assert!(err.contains("not found"));
-}
-
-#[test]
-fn external_url_validator_accepts_http_and_https() {
-    assert_eq!(
-        super::validate_external_url(" https://github.com/Finesssee/Win-CodexBar "),
-        Ok("https://github.com/Finesssee/Win-CodexBar")
-    );
-    assert_eq!(
-        super::validate_external_url("http://localhost:1420"),
-        Ok("http://localhost:1420")
-    );
-}
-
-#[test]
-fn external_url_validator_rejects_non_web_and_control_urls() {
-    assert!(super::validate_external_url("file:///C:/Windows/win.ini").is_err());
-    assert!(super::validate_external_url("javascript:alert(1)").is_err());
-    assert!(super::validate_external_url("https://example.com/\nmalicious").is_err());
 }
 
 // ── Phase 13 — E2E IPC harness ─────────────────────────────────

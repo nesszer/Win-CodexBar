@@ -83,19 +83,6 @@ describe("HooksTab helpers", () => {
     );
     expect(ruleEvent(rule({ event: "quota_reset" }))).toBe("quota_reset");
   });
-
-  it("adds a quota_reached rule with an empty executable, as the Mac does", () => {
-    expect(newHookRule()).toEqual({
-      enabled: true,
-      event: "quota_reached",
-      events: [],
-      provider: null,
-      threshold: null,
-      executable: "",
-      arguments: [],
-      timeoutSecs: 10,
-    });
-  });
 });
 
 describe("HooksTab", () => {

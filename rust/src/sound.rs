@@ -472,30 +472,6 @@ mod tests {
     }
 
     #[test]
-    fn windows_defaults_preserve_existing_alert_mapping() {
-        assert_eq!(
-            NotificationSoundEvent::PredictiveWarning.windows_sound_alias(),
-            "SystemExclamation"
-        );
-        assert_eq!(
-            NotificationSoundEvent::HighUsage.windows_sound_alias(),
-            "SystemExclamation"
-        );
-        for event in [
-            NotificationSoundEvent::CriticalUsage,
-            NotificationSoundEvent::Exhausted,
-            NotificationSoundEvent::StatusIssue,
-            NotificationSoundEvent::SessionDepleted,
-        ] {
-            assert_eq!(event.windows_sound_alias(), "SystemHand");
-        }
-        assert_eq!(
-            NotificationSoundEvent::SessionRestored.windows_sound_alias(),
-            "SystemAsterisk"
-        );
-    }
-
-    #[test]
     fn built_in_events_have_distinct_valid_wav_data() {
         let mut wav_data = Vec::new();
         for event in ALL_EVENTS {

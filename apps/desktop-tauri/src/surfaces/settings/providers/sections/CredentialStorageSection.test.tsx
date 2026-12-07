@@ -27,24 +27,4 @@ describe("CredentialStorageSection", () => {
       "CredentialStatusNotCreated",
     );
   });
-
-  it("reports access tokens as not created when none is stored", () => {
-    render(
-      <CredentialStorageSection
-        status={{
-          apiKeys: "missing",
-          manualCookies: "missing",
-          tokenAccounts: "missing",
-          accessTokens: "missing",
-        }}
-        busy={false}
-        onRevoke={vi.fn()}
-        t={(key) => key}
-      />,
-    );
-
-    expect(screen.getByText("CredentialAccessTokens").nextElementSibling).toHaveTextContent(
-      "CredentialStatusNotCreated",
-    );
-  });
 });

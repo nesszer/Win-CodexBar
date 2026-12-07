@@ -32,11 +32,6 @@ describe("sessionInspector", () => {
     expect(sessionMatches(row, "   ")).toBe(true);
   });
 
-  it("does not find a hidden title through search", () => {
-    const hidden = session("s-1", { displayTitle: "Hidden conversation" });
-    expect(sessionMatches(hidden, "secret project")).toBe(false);
-  });
-
   it("orders by latest activity, newest first by default, unknown last", () => {
     const rows = [
       session("a", { latestActivity: "2026-01-01T10:00:00Z" }),

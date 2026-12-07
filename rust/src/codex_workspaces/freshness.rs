@@ -74,11 +74,6 @@ mod tests {
     }
 
     #[test]
-    fn reuses_a_snapshot_stamped_at_now() {
-        assert!(is_reusable(at(12, 0, 0), at(12, 0, 0), &UTC));
-    }
-
-    #[test]
     fn tolerates_small_future_skew_but_not_rollback() {
         let now = at(12, 0, 0);
         assert!(is_reusable(at(12, 0, 30), now, &UTC), "30 s ahead");

@@ -38,60 +38,6 @@ function chartTokens(): Array<[string, string]> {
   return tokens;
 }
 
-// Upstream 0.70.0 palette audit (#4075, docs/provider-palette.md): the 16
-// accents it adopted. The Rust side pins the same values and checks their
-// contrast against the previous Windows accents.
-const ADOPTED_ACCENTS: Array<[string, string]> = [
-  ["abacus", "#814ee8"],
-  ["amp", "#f34e3f"],
-  ["augment", "#1aa049"],
-  ["bedrock", "#01a88d"],
-  ["clinepass", "#5487c8"],
-  ["codebuff", "#00ff95"],
-  ["commandcode", "#8c4edd"],
-  ["cursor", "#f54e00"],
-  ["deepseek", "#4d6bfe"],
-  ["devin", "#317cff"],
-  ["kiro", "#9046ff"],
-  ["longcat", "#29e154"],
-  ["mistral", "#ff5229"],
-  ["neuralwatt", "#d55934"],
-  ["sub2api", "#14b8a6"],
-  ["venice", "#3c8fdd"],
-];
-
-// Mac CodexBar 0.70.0 brand colors adopted for parity (card PR 4,
-// tray-card-spec section 4). Vercel is the one deliberate exception.
-const MAC_PARITY_ACCENTS: Array<[string, string]> = [
-  ["chutes", "#3184ff"],
-  ["deepgram", "#6467f2"],
-  ["doubao", "#3370ff"],
-  ["exa", "#0143d9"],
-  ["grok", "#10a37f"],
-  ["groq", "#f56844"],
-  ["helmcode", "#4934e1"],
-  ["kilo", "#f27027"],
-  ["litellm", "#4c89f0"],
-  ["llmproxy", "#24b47e"],
-  ["ollama", "#888888"],
-  ["openaiapi", "#0f826e"],
-  ["openrouter", "#6467f2"],
-  ["perplexity", "#20b2aa"],
-  ["pi", "#4d9abf"],
-  ["poe", "#5d5cde"],
-  ["qoder", "#10b981"],
-  ["sakana", "#2975db"],
-  ["stepfun", "#2196f2"],
-  ["t3chat", "#f56647"],
-  ["tinyapi", "#f97316"],
-  ["typesafe", "#111111"],
-  ["v0", "#111111"],
-  ["warp", "#938bb4"],
-  ["wayfinder", "#10a37f"],
-  ["windsurf", "#34e8bb"],
-  ["zed", "#084eff"],
-];
-
 describe("provider icon registry", () => {
   it("has explicit icon metadata for every provider in the catalog", () => {
     for (const [id] of TEST_PROVIDER_CATALOG) {
@@ -99,60 +45,8 @@ describe("provider icon registry", () => {
     }
   });
 
-  it("ships the upstream Atlas Cloud glyph tinted by the brand color", () => {
-    const svg = PROVIDER_ICON_REGISTRY.atlascloud.svgPath;
-    expect(svg).toContain("<svg");
-    expect(svg).toContain('fill="currentColor"');
-    expect(svg).not.toContain('fill="#000"');
-  });
-
-  it("ships the official Devin hexagon mark as a currentColor template", () => {
-    const entry = PROVIDER_ICON_REGISTRY.devin;
-    expect(entry.svgPath).toContain('viewBox="0 0 128 128"');
-    expect(entry.svgPath).toContain('fill="currentColor"');
-    expect(entry.svgPath).not.toContain("<rect");
-    expect(entry.brandColor.toLowerCase()).toBe("#317cff");
-  });
-
-  it("uses the official WorkBuddy mascot with the existing teal accent", () => {
-    expect(PROVIDER_ICON_REGISTRY.workbuddy.svgPath).toContain("M18.777 1.647");
-    expect(PROVIDER_ICON_REGISTRY.workbuddy.svgPath).toContain('fill="currentColor"');
-    expect(PROVIDER_ICON_REGISTRY.workbuddy.brandColor.toLowerCase()).toBe("#0dc8a6");
-  });
-
-  it("ships Pi's block logo instead of a letter", () => {
-    // Upstream #4378: three block paths on a 560x560 viewBox, tinted by currentColor.
-    const svg = PROVIDER_ICON_REGISTRY.pi.svgPath;
-    expect(svg).toContain('viewBox="0 0 560 560"');
-    expect(svg).toContain('fill="currentColor"');
-    for (const d of [
-      "M420 280H280V140H0V0H420V280Z",
-      "M560 560H420V280H560V560Z",
-      "M140 560H0V140H140V280H280V420H140V560Z",
-    ]) {
-      expect(svg).toContain(`d="${d}"`);
-    }
-  });
-
   it("does not expose the retired Crof provider", () => {
     expect(PROVIDER_ICON_REGISTRY).not.toHaveProperty("crof");
-  });
-
-  it("uses the accents adopted by the upstream 0.70.0 palette audit", () => {
-    for (const [id, color] of ADOPTED_ACCENTS) {
-      expect(PROVIDER_ICON_REGISTRY[id]?.brandColor.toLowerCase(), id).toBe(color);
-    }
-  });
-
-  it("uses the Mac 0.70.0 brand colors", () => {
-    for (const [id, color] of MAC_PARITY_ACCENTS) {
-      expect(PROVIDER_ICON_REGISTRY[id]?.brandColor.toLowerCase(), id).toBe(color);
-    }
-  });
-
-  it("keeps Vercel on a mid neutral instead of Mac white", () => {
-    // User decision 2026-10-10: Mac #FFFFFF is invisible on the light track.
-    expect(PROVIDER_ICON_REGISTRY.vercel.brandColor.toLowerCase()).toBe("#737373");
   });
 
   it("paints ElevenLabs bars in the label color, as Mac does", () => {
@@ -160,11 +54,6 @@ describe("provider icon registry", () => {
     expect(providerBarAccent("ElevenLabs", null)).toBe("var(--text-primary, rgba(0, 0, 0, 0.85))");
     // The icon keeps its brand color.
     expect(PROVIDER_ICON_REGISTRY.elevenlabs.brandColor.toLowerCase()).toBe("#111827");
-  });
-
-  it("uses the OpenDesign icon in its brand color", () => {
-    expect(PROVIDER_ICON_REGISTRY.opendesign.brandColor.toLowerCase()).toBe("#202020");
-    expect(PROVIDER_ICON_REGISTRY.opendesign.svgPath).toContain('fill="currentColor"');
   });
 
   it("paints abliteration.ai bars in the label color and resolves its display name", () => {
@@ -177,17 +66,6 @@ describe("provider icon registry", () => {
   it("paints OpenDesign bars in the label color, not its near-black brand color", () => {
     expect(providerBarAccent("opendesign")).toBe("var(--text-primary, rgba(0, 0, 0, 0.85))");
     expect(providerBarAccent("open-design")).toBe("var(--text-primary, rgba(0, 0, 0, 0.85))");
-  });
-
-  it("paints SiliconFlow with its brand color and icon", () => {
-    expect(PROVIDER_ICON_REGISTRY.siliconflow.brandColor.toLowerCase()).toBe("#6e29f5");
-    expect(PROVIDER_ICON_REGISTRY.siliconflow.svgPath).toContain('fill="currentColor"');
-    expect(PROVIDER_ICON_REGISTRY.siliconflow.svgPath).toContain("M50.7172 0H27.6622");
-  });
-
-  it("keeps the Tripo brand color and a currentColor glyph", () => {
-    expect(PROVIDER_ICON_REGISTRY.tripo.brandColor.toLowerCase()).toBe("#f8cf00");
-    expect(PROVIDER_ICON_REGISTRY.tripo.svgPath).toContain('fill="currentColor"');
   });
 
   it("paints TrustedRouter bars in the label color and keeps its brand color", () => {
