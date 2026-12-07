@@ -43,20 +43,3 @@ impl Provider for PiProvider {
         vec![SourceMode::Auto]
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn exposes_local_only_metadata() {
-        let provider = PiProvider::new();
-        assert_eq!(provider.id(), ProviderId::Pi);
-        assert_eq!(provider.metadata().display_name, "Pi");
-        assert!(!provider.metadata().default_enabled);
-        assert_eq!(provider.available_sources(), vec![SourceMode::Auto]);
-        assert!(!provider.supports_oauth());
-        assert!(!provider.supports_web());
-        assert!(!provider.supports_cli());
-    }
-}

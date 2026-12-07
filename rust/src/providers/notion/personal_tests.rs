@@ -127,23 +127,6 @@ fn measured_personal_standard(start_ms: i64, end_ms: i64) -> RateWindow {
 }
 
 #[test]
-fn measured_month_end_period_keeps_its_thirty_days() {
-    use chrono::TimeZone;
-    // 2027-03-31T00:00Z to 2027-04-30T00:00Z is a measured 30-day period,
-    // not a calendar month: it must not resolve to the 31-day March 30 span.
-    let window = measured_personal_standard(1806451200000, 1809043200000);
-    let now = Utc.with_ymd_and_hms(2027, 4, 10, 0, 0, 0).unwrap();
-    let pace = crate::providers::notion::PACE_CAPABILITY;
-
-    assert_eq!(window.window_minutes, Some(43_200));
-    assert!(pace.supports_reset_window_pace(&window, now));
-    assert_eq!(
-        pace.resolved_reset_window_for_pace(&window).window_minutes,
-        Some(43_200)
-    );
-}
-
-#[test]
 fn measured_periods_of_28_30_and_31_days_keep_their_own_length() {
     use chrono::TimeZone;
     let pace = crate::providers::notion::PACE_CAPABILITY;

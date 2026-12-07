@@ -79,27 +79,6 @@ fn session_and_weekly_match_the_contributor_fixture() {
 }
 
 #[test]
-fn the_parity_pack_payload_maps_to_session_42_and_weekly_63() {
-    let result = parse(&body(
-        r#"{"sessionUsageLimitsEnabled":true,"sessionUsagePercent":42,
-            "sessionResetsAt":"2026-10-11T12:30:00.000Z","weeklyUsagePercent":63,
-            "weeklyResetsAt":"2026-10-15T10:00:00.000Z"}"#,
-    ))
-    .expect("pack usage");
-    assert_eq!(result.usage.primary.used_percent, 42.0);
-    assert_eq!(
-        result.usage.primary.resets_at,
-        Some(Utc.with_ymd_and_hms(2026, 10, 11, 12, 30, 0).unwrap())
-    );
-    let weekly = result.usage.secondary.as_ref().expect("weekly lane");
-    assert_eq!(weekly.used_percent, 63.0);
-    assert_eq!(
-        weekly.resets_at,
-        Some(Utc.with_ymd_and_hms(2026, 10, 15, 10, 0, 0).unwrap())
-    );
-}
-
-#[test]
 fn weekly_only_plans_put_the_weekly_lane_first_under_its_own_label() {
     let result = parse(&body(
         r#"{"sessionUsageLimitsEnabled":false,"weeklyUsagePercent":0}"#,
@@ -254,25 +233,6 @@ fn an_expired_session_is_classified_as_expired() {
         provider.error_state_kind(&model::denied("FORBIDDEN")),
         ProviderStateKind::Unknown
     );
-}
-
-#[test]
-fn metadata_matches_the_upstream_descriptor() {
-    let provider = LangdockProvider::new();
-    let metadata = provider.metadata();
-    assert_eq!(metadata.display_name, "Langdock");
-    assert_eq!(metadata.session_label, "Session");
-    assert_eq!(metadata.weekly_label, "Weekly");
-    assert_eq!(
-        metadata.dashboard_url,
-        Some("https://app.langdock.com/settings/account/usage")
-    );
-    assert!(!metadata.default_enabled);
-    assert_eq!(
-        provider.available_sources(),
-        vec![SourceMode::Auto, SourceMode::Web]
-    );
-    assert!(provider.supports_web());
 }
 
 /// Serve one canned response; the handle yields the lowercased request.

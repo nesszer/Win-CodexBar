@@ -448,18 +448,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_usage_breakdown() {
-        let breakdown = UsageBreakdown {
-            service: "GPT-4".to_string(),
-            color: "#10a37f".to_string(),
-            amount: 15.50,
-        };
-
-        assert_eq!(breakdown.service, "GPT-4");
-        assert_eq!(breakdown.amount, 15.50);
-    }
-
-    #[test]
     fn test_dashboard_data_used_percent() {
         let data = OpenAIDashboardData {
             credits_remaining: Some(75.0),

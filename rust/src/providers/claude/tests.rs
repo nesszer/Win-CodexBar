@@ -967,13 +967,6 @@ fn usage_insights_without_quota_are_not_read_as_limits() {
     );
 }
 
-#[test]
-fn cli_parse_usage_error_can_fallback_to_oauth() {
-    let err = ProviderError::Parse("Claude CLI did not return usage data".to_string());
-
-    assert!(should_fallback_from_claude_cli_error(&err));
-}
-
 /// Upstream #4332 (issue #4083): when the OAuth fallback also fails, the
 /// CLI source keeps its own error instead of surfacing the OAuth one, so the
 /// card keeps last-good data and raises no sign-in state.

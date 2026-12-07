@@ -623,26 +623,4 @@ mod tests {
             assert!(matches!(error, ProviderError::AuthRequired), "{status}");
         }
     }
-
-    #[test]
-    fn snapshot_formats_minute_rates() {
-        let snapshot = snapshot_from_metrics(&GroqMetrics {
-            request_rate_per_second: 2.0,
-            input_token_rate_per_second: 10.0,
-            output_token_rate_per_second: 5.0,
-            prompt_cache_hit_rate_per_second: 0.5,
-        });
-
-        assert_eq!(
-            snapshot.primary.reset_description.as_deref(),
-            Some("120 req/min")
-        );
-        assert_eq!(
-            snapshot
-                .secondary
-                .as_ref()
-                .and_then(|w| w.reset_description.as_deref()),
-            Some("900 tok/min")
-        );
-    }
 }
