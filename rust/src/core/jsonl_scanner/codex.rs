@@ -651,9 +651,10 @@ pub(crate) fn is_archived_codex_rollout(path: &Path) -> bool {
     fs::metadata(PathBuf::from(twin)).is_ok_and(|metadata| metadata.is_file())
 }
 
-/// Cumulative counters of a rollout's first token row, or `None` when that row
-/// carries no `total_token_usage`. A fork child's first token row replays the
-/// counters it inherited from its parent at the fork.
+/// Cumulative counters of a rollout's first counted token row, or `None` when
+/// that row carries no `total_token_usage`. Rows without counters (such as
+/// rate-limit updates with `info: null`) are skipped, as the parser skips them.
+/// A fork child's first counted row replays the counters it inherited at the fork.
 pub(crate) fn first_codex_cumulative_totals(path: &Path) -> Option<CodexTotals> {
     let mut reader = BufReader::new(File::open(path).ok()?);
     loop {
@@ -665,10 +666,20 @@ pub(crate) fn first_codex_cumulative_totals(path: &Path) -> Option<CodexTotals> 
         let Ok(obj) = serde_json::from_slice::<Value>(&bytes) else {
             continue;
         };
-        if let Some(payload) = helpers::token_count_payload(&obj) {
-            return payload
-                .pointer("/info/total_token_usage")
-                .map(helpers::read_token_totals);
+        let Some(payload) = helpers::token_count_payload(&obj) else {
+            continue;
+        };
+        let info = payload.get("info");
+        if let Some(total) = info.and_then(|info| info.get("total_token_usage")) {
+            return Some(helpers::read_token_totals(total));
+        }
+        let direct = helpers::read_token_totals(payload);
+        if info.and_then(|info| info.get("last_token_usage")).is_some()
+            || direct.input != 0
+            || direct.cached != 0
+            || direct.output != 0
+        {
+            return None;
         }
     }
 }

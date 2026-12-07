@@ -765,7 +765,11 @@ fn archived_parent_day_total(grow: bool, children: usize, cached: bool) -> u64 {
 /// with the parent file deleted (measured: 100, 100, 120, 100, 100, 120, 140).
 /// Gap: the growth an archived parent gained after its last scan is never seen,
 /// because the `.zst` is not decoded, and a child forked after that growth bills
-/// nothing (as on main) because no validated baseline exists for it.
+/// nothing (as on main) because no validated baseline exists for it. The check
+/// assumes a fork replays one snapshot of its inherited counters, as the fork
+/// fixtures do. A child replaying several rising parent rows (`[100, 180, 200]`
+/// against a stale 100) would pass it and bill 100; a live parent at 180 already
+/// treats that child as ambiguous.
 #[test]
 fn archived_parent_day_totals() {
     // Complete parent, new children: true 120 and 140.
@@ -781,4 +785,46 @@ fn archived_parent_day_totals() {
     // parent's unseen 80 is missing.
     assert_eq!(archived_parent_day_total(true, 1, true), 120);
     assert_eq!(archived_parent_day_total(true, 2, true), 140);
+}
+
+/// A complete parent is archived, then a new child forks it. The child's first
+/// token row is a rate-limit update without counters, which is skipped, and the
+/// next row replays the parent's 100.
+#[test]
+fn a_new_child_of_an_archived_parent_skips_token_rows_without_counters() {
+    let codex = CodexHome::new();
+    let base = recent_codex_fixture_time();
+    let parent = write_codex_fork_session_fixture(
+        &codex.sessions,
+        "rollout-parent.jsonl",
+        "parent-session",
+        None,
+        base,
+        base,
+        &[100],
+    );
+    explicit_scan(7, &codex.dirs(), &codex.cache_root);
+    archive_in_place(&parent, &codex.graveyard);
+
+    let fork_at = base + Duration::seconds(5);
+    let child = write_codex_fork_session_fixture(
+        &codex.sessions,
+        "rollout-child.jsonl",
+        "child-session",
+        Some("parent-session"),
+        fork_at,
+        fork_at + Duration::seconds(1),
+        &[100, 120],
+    );
+    let body = std::fs::read_to_string(&child).unwrap();
+    let (meta, rows) = body.split_once('\n').unwrap();
+    let rate_limits = serde_json::json!({
+        "timestamp": fork_at.to_rfc3339(),
+        "type": "event_msg",
+        "payload": {"type": "token_count", "info": null, "rate_limits": {}}
+    });
+    std::fs::write(&child, format!("{meta}\n{rate_limits}\n{rows}")).unwrap();
+
+    let (summary, _, _) = background_scan(7, &codex.dirs(), &codex.cache_root);
+    assert_eq!(summary.input_tokens, 120);
 }
