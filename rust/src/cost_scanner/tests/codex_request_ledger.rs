@@ -93,7 +93,9 @@ fn reset_requests(count: usize, legacy_first: bool, typed_delay: i64) -> Vec<Val
             [2120, 440, 212, 86],
         ),
     ];
-    let base = recent_codex_fixture_time();
+    // A typed row stamped before the base (negative `typed_delay`) would land on
+    // the previous local day when the base snaps to midnight, so start later.
+    let base = recent_codex_fixture_time() + Duration::seconds((-typed_delay).max(0));
     let mut lines = header();
     for (index, (seconds, usage, legacy_total, thread_total)) in
         requests.into_iter().take(count).enumerate()
