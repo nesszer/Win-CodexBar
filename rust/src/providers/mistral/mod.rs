@@ -937,6 +937,11 @@ mod tests {
     }
 
     #[test]
+    fn the_provider_reads_browser_sessions_itself() {
+        assert!(MistralProvider::new().owns_browser_cookie_resolution());
+    }
+
+    #[test]
     fn browsers_without_an_ory_session_cookie_are_skipped() {
         let store = FakeCookieStore::default()
             .cookies(

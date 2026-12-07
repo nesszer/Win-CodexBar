@@ -46,6 +46,52 @@ bad line
     }
 
     #[test]
+    fn agent_session_round_trips_json() {
+        let session = AgentSession {
+            id: "session-1".to_string(),
+            provider: AgentSessionProvider::Codex,
+            dialect: None,
+            session_name: None,
+            source: AgentSessionSource::DesktopApp,
+            state: AgentSessionState::Active,
+            pid: Some(1234),
+            transcript_path: Some("C:\\sessions\\rollout.jsonl".to_string()),
+            host: "devbox".to_string(),
+            workspace: AgentSessionWorkspace {
+                cwd: Some("C:\\work\\proj".to_string()),
+                project_name: Some("proj".to_string()),
+            },
+            activity: AgentSessionActivity {
+                started_at: Some(Utc.with_ymd_and_hms(2026, 7, 12, 0, 0, 0).unwrap()),
+                last_activity_at: Some(Utc.with_ymd_and_hms(2026, 7, 12, 0, 1, 0).unwrap()),
+            },
+            focus_target: AgentSessionFocusTarget::Process { pid: 1234 },
+        };
+
+        let json = serde_json::to_string(&session).unwrap();
+        let round_tripped: AgentSession = serde_json::from_str(&json).unwrap();
+        assert_eq!(round_tripped, session);
+        assert!(json.contains("\"focusTarget\""));
+    }
+
+    #[test]
+    fn focus_result_serializes_safely() {
+        let focused = serde_json::to_value(&SessionFocusResult::Focused).unwrap();
+        let unsupported = serde_json::to_value(&SessionFocusResult::Unsupported {
+            message: "focus unavailable".to_string(),
+        })
+        .unwrap();
+        let failed = serde_json::to_value(&SessionFocusResult::Failed {
+            message: "failed to focus".to_string(),
+        })
+        .unwrap();
+
+        assert!(focused.is_string() || focused.is_object());
+        assert_eq!(unsupported["message"], "focus unavailable");
+        assert_eq!(failed["message"], "failed to focus");
+    }
+
+    #[test]
     fn host_validation_dedupes_and_rejects_unsafe_values() {
         let hosts = RemoteSessionFetcher::sanitized_hosts(&[
             "".to_string(),

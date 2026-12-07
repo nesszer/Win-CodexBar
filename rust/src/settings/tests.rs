@@ -468,6 +468,13 @@ fn raw_settings_clamps_tray_scale_on_load() {
 }
 
 #[test]
+fn tray_panel_look_defaults_to_modern_at_310_px() {
+    let settings = Settings::default();
+    assert_eq!(settings.tray_panel_style, "modern");
+    assert_eq!(settings.tray_panel_width, 310);
+}
+
+#[test]
 fn raw_settings_normalizes_tray_panel_look_on_load() {
     let json = r#"{
             "enabled_providers": ["claude", "codex"],
@@ -1448,6 +1455,14 @@ fn status_checks_default_on_for_new_and_legacy_settings() {
 
     std::fs::write(&path, r#"{ "status_checks_enabled": false }"#).expect("write explicit off");
     assert!(!Settings::load_from_path(Some(&path)).status_checks_enabled);
+}
+
+#[test]
+fn menu_bar_icon_style_defaults_to_bars_for_new_installs() {
+    assert_eq!(
+        Settings::default().menu_bar_icon_style,
+        MenuBarIconStyle::Bars
+    );
 }
 
 #[test]

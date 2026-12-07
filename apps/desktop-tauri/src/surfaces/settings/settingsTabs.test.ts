@@ -100,6 +100,19 @@ describe("providersTabRequest", () => {
 });
 
 describe("SIDEBAR_PANES", () => {
+  it("lists the app panes in the macOS order with their chip colors", () => {
+    expect(SIDEBAR_PANES.map((pane) => [pane.id, pane.chip])).toEqual([
+      ["general", "gray"],
+      ["usageSpend", "green"],
+      ["notifications", "red"],
+      ["menuBar", "blue"],
+      ["menu", "teal"],
+      ["advanced", "purple"],
+      ["hooks", "orange"],
+      ["about", null],
+    ]);
+  });
+
   it("covers every settings tab except the provider panes", () => {
     const paneIds = new Set<string>(SIDEBAR_PANES.map((pane) => pane.id));
     for (const tab of TAB_META) {

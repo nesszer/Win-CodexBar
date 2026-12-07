@@ -347,6 +347,20 @@ mod tests {
     ];
 
     #[test]
+    fn added_currencies_follow_try_in_upstream_order_with_upstream_rates() {
+        let codes: Vec<&str> = CURRENCIES.iter().map(|currency| currency.code).collect();
+        let try_index = codes.iter().position(|code| *code == "TRY").unwrap();
+        assert_eq!(codes.len(), try_index + 1 + UPSTREAM_ADDED.len());
+        for (offset, (code, symbol, rate)) in UPSTREAM_ADDED.iter().enumerate() {
+            let entry = &CURRENCIES[try_index + 1 + offset];
+            assert_eq!(
+                (entry.code, entry.symbol, entry.fallback_rate),
+                (*code, *symbol, *rate)
+            );
+        }
+    }
+
+    #[test]
     fn added_currencies_convert_through_the_usd_pivot_and_normalize() {
         let rates = fallback_rates();
         assert_eq!(rates.len(), CURRENCIES.len());

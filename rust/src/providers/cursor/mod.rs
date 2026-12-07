@@ -392,6 +392,13 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn cursor_owns_browser_cookie_resolution() {
+        // The shell must not pre-resolve the first browser's header for Cursor;
+        // this provider tries each browser session itself.
+        assert!(CursorProvider::new().owns_browser_cookie_resolution());
+    }
+
     #[tokio::test]
     async fn missing_manual_cookie_gate_reports_no_cookies_without_any_request() {
         // Cookie source Off reaches the provider as Cli with the gate set; no

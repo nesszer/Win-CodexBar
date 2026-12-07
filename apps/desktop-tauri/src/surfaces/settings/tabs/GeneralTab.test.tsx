@@ -480,6 +480,16 @@ describe("GeneralTab Mac grouped layout", () => {
     }
   });
 
+  it("offers the Mac refresh intervals plus the Windows 1 hour option", () => {
+    render(<GeneralTab settings={settings} set={vi.fn()} saving={false} />);
+    const select = screen.getByRole("combobox", { name: "RefreshIntervalLabel" });
+    const values = Array.from(
+      select.querySelectorAll("option"),
+      (option) => option.getAttribute("value"),
+    );
+    expect(values).toEqual(["0", "60", "120", "300", "900", "1800", "3600", "adaptive"]);
+  });
+
   it("saves 2 min as a fixed interval and turns adaptive off", () => {
     const set = vi.fn();
     render(

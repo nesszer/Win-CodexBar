@@ -14,6 +14,60 @@ fn test_state_path_stays_out_of_the_real_data_dir() {
     }
 }
 
+#[test]
+fn reset_diagnostic_codes_are_fixed_and_redacted() {
+    let codes = [
+        ResetDiagnosticReason::CandidateCreated.code(),
+        ResetDiagnosticReason::SourceNotExactOAuth.code(),
+        ResetDiagnosticReason::ExpiredCandidate.code(),
+        ResetDiagnosticReason::ChangedCreditInventory.code(),
+        ResetDiagnosticReason::StoreRequested.code(),
+        ResetDiagnosticReason::MissingPreviousSnapshot.code(),
+        ResetDiagnosticReason::MissingWeeklyWindow.code(),
+        ResetDiagnosticReason::ResetThresholdMismatch.code(),
+        ResetDiagnosticReason::InvalidResetBoundary.code(),
+        ResetDiagnosticReason::InconsistentResetBoundary.code(),
+        ResetDiagnosticReason::UnsupportedResetBoundary.code(),
+        ResetDiagnosticReason::PlanMismatch.code(),
+        ResetDiagnosticReason::PlanChanged.code(),
+        ResetDiagnosticReason::MissingCreditInventory.code(),
+        ResetDiagnosticReason::EvidenceVersionMismatch.code(),
+        ResetDiagnosticReason::FutureCandidate.code(),
+        ResetDiagnosticReason::StaleObservation.code(),
+        ResetDiagnosticReason::MinimumDelay.code(),
+        ResetDiagnosticReason::ConfirmedObservation.code(),
+        ResetDiagnosticReason::StoreUnavailable.code(),
+    ];
+    assert_eq!(
+        codes,
+        [
+            "candidateCreated",
+            "sourceNotExactOAuth",
+            "expiredCandidate",
+            "changedCreditInventory",
+            "storeRequested",
+            "missingPreviousSnapshot",
+            "missingWeeklyWindow",
+            "resetThresholdMismatch",
+            "invalidResetBoundary",
+            "inconsistentResetBoundary",
+            "unsupportedResetBoundary",
+            "planMismatch",
+            "planChanged",
+            "missingCreditInventory",
+            "evidenceVersionMismatch",
+            "futureCandidate",
+            "staleObservation",
+            "minimumDelay",
+            "confirmedObservation",
+            "storeUnavailable",
+        ]
+    );
+    assert!(codes.iter().all(|code| {
+        !code.contains('@') && !code.contains(':') && !code.contains('/') && !code.contains('\\')
+    }));
+}
+
 fn now() -> DateTime<Utc> {
     Utc.with_ymd_and_hms(2026, 8, 25, 12, 0, 0).unwrap()
 }

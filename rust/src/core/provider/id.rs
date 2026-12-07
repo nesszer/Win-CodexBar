@@ -659,6 +659,19 @@ mod tests {
         (ProviderId::Venice, "#111827", "#3C8FDD"),
     ];
 
+    /// Audited providers whose accent upstream kept, where the Windows accent
+    /// already equals upstream's final value. The audited providers whose
+    /// older Windows accents differed are aligned in `MAC_PARITY_ACCENTS`.
+    const RETAINED_ACCENTS: [(ProviderId, &str); 7] = [
+        (ProviderId::AiAnd, "#E25C2B"),
+        (ProviderId::Copilot, "#A855F7"),
+        (ProviderId::Fireworks, "#F25B1C"),
+        (ProviderId::JetBrains, "#FF3399"),
+        (ProviderId::Kimi, "#FE603C"),
+        (ProviderId::Notion, "#337EA9"),
+        (ProviderId::OpenCode, "#3B82F6"),
+    ];
+
     /// Mac CodexBar descriptor colors adopted for parity: (provider, previous
     /// Windows accent, Mac color). Source: the `color:` of each
     /// `CodexBarCore/Providers/<Name>/<Name>ProviderDescriptor.swift`. Pi is
@@ -743,6 +756,16 @@ mod tests {
     }
 
     #[test]
+    fn adopted_upstream_palette_accents_are_pinned() {
+        for (id, _, adopted) in ADOPTED_ACCENTS {
+            assert_eq!(brand_color(id), adopted, "{id:?}");
+        }
+        for (id, retained) in RETAINED_ACCENTS {
+            assert_eq!(brand_color(id), retained, "{id:?}");
+        }
+    }
+
+    #[test]
     fn adopted_palette_accents_do_not_materially_regress_contrast() {
         // Upstream's controlled light and dark menu surfaces. A material
         // regression falls below 3:1 while losing at least 0.5 of contrast
@@ -757,6 +780,15 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn mac_parity_accents_are_pinned() {
+        for (id, _, mac) in MAC_PARITY_ACCENTS {
+            assert_eq!(brand_color(id), mac, "{id:?}");
+        }
+        // Mac ships #FFFFFF, invisible on the light track (user decision 2026-10-10).
+        assert_eq!(brand_color(ProviderId::Vercel), "#737373");
     }
 
     #[test]
