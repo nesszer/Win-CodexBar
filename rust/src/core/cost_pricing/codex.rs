@@ -146,7 +146,10 @@ pub(super) fn codex_cost_from_rates_with_cache_write(
 }
 
 pub(super) fn codex_fast_allows_long_context(model: &str) -> bool {
-    CostUsagePricing::codex_fast_base_model(model) == "gpt-6-astra"
+    matches!(
+        CostUsagePricing::codex_fast_base_model(model).as_str(),
+        "gpt-6-astra" | "gpt-6.1-sol"
+    )
 }
 
 impl CostUsagePricing {
