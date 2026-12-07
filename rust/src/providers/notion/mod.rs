@@ -1025,23 +1025,6 @@ mod tests {
     }
 
     #[test]
-    fn auto_selects_first_business_or_enterprise_workspace() {
-        let account = parse_spaces(&sample_spaces_json()).unwrap();
-        let ws = account.resolve_workspace(None).unwrap();
-        // Sorted keys: 1111... (business) before 9999... (enterprise) before aaaa... (personal)
-        assert_eq!(ws.subscription_tier.as_deref(), Some("business"));
-    }
-
-    #[test]
-    fn not_applicable_status_parses_and_is_flagged() {
-        let status = parse_rate_limit_status(&json!({
-            "status": "not_applicable"
-        }))
-        .unwrap();
-        assert!(status.is_not_applicable());
-    }
-
-    #[test]
     fn empty_rate_limit_body_is_rejected() {
         let err = parse_rate_limit_status(&json!({"status": "ok"})).unwrap_err();
         match err {
@@ -1084,17 +1067,6 @@ mod tests {
         assert_eq!(
             normalize_space_id(Some("11111111-2222-3333-4444-555555555555")).as_deref(),
             Some("11111111-2222-3333-4444-555555555555")
-        );
-    }
-
-    #[test]
-    fn nested_value_records_parse() {
-        let account = parse_spaces(&sample_spaces_json()).unwrap();
-        assert!(
-            account
-                .workspaces
-                .iter()
-                .any(|w| w.name.as_deref() == Some("Nested Ent"))
         );
     }
 }

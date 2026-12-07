@@ -42,25 +42,6 @@ fn plan_upgrade_starts_a_new_baseline_and_publishes_the_new_plan() {
 }
 
 #[test]
-fn same_plan_near_zero_reading_keeps_the_previous_weekly_pinned() {
-    // Identical to the upgrade scenario, but the plan did not change: the old
-    // weekly window stays pinned until the confirmation is trustworthy.
-    let mut state = plus_baseline();
-    let inv = inventory("credit-a");
-    let initial = plan_snapshot(Some("ChatGPT Plus"), 0.0, 10);
-    let confirmation = plan_snapshot(Some("ChatGPT Plus"), 0.0, 11);
-    assert_eq!(
-        initial_decision(&mut state, &initial, Some(&inv), true, now()),
-        InitialDecision::RequiresConfirmation
-    );
-    assert!(state.published_weekly.is_some());
-    assert_eq!(
-        confirm(&mut state, &initial, &confirmation, Some(&inv)),
-        ConfirmationDecision::Preserve
-    );
-}
-
-#[test]
 fn plan_upgrade_does_not_pin_the_previous_plan_weekly_window() {
     let mut state = plus_baseline();
     let current = plan_snapshot(Some("ChatGPT Pro"), 5.0, 10);

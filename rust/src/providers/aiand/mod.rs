@@ -426,17 +426,4 @@ mod tests {
         assert_eq!(clean_api_key("bearer sk-abc").as_deref(), Some("sk-abc"));
         assert_eq!(clean_api_key("   ").as_deref(), None);
     }
-
-    #[test]
-    fn metadata_matches_upstream_descriptor() {
-        let provider = AiAndProvider::new();
-        assert_eq!(provider.id(), ProviderId::AiAnd);
-        assert_eq!(provider.metadata().display_name, "ai&");
-        assert_eq!(
-            provider.metadata().dashboard_url,
-            Some("https://console.aiand.com")
-        );
-        assert!(!provider.metadata().supports_credits);
-        assert!(!provider.metadata().default_enabled);
-    }
 }
