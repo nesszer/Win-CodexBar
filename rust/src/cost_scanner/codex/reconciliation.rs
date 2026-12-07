@@ -1,5 +1,5 @@
 use super::*;
-use crate::core::is_archived_codex_rollout;
+use crate::core::{CodexArchiveState, codex_archive_state};
 
 pub(super) fn paused_codex_summary(
     cache: &CostUsageCache,
@@ -179,14 +179,18 @@ pub(super) fn reconcile_missing_codex_cache_files(
 /// file is gone but whose `.jsonl.zst` twin exists is archived. A restored
 /// plain file clears the marker. Nothing is reparsed or decompressed.
 /// Every entry is stat'ed, even one discovery listed: a file can be archived
-/// between discovery and parse. A positively present plain file clears the
-/// marker, a missing plain file whose twin exists sets it, a missing plain file
-/// without a twin clears it (the entry is then a missing file, as on main), and
-/// any other I/O error leaves it unchanged.
+/// between discovery and parse. A positively present plain file inside this
+/// scan's window clears the marker; outside it, a restored file keeps the
+/// marker until a scan that reaches it reparses it. A missing plain file whose
+/// twin exists sets the marker, a missing plain file whose twin is confirmed
+/// absent clears it (the entry is then a missing file, as on main), and any
+/// other I/O error leaves it unchanged.
 pub(super) fn refresh_codex_archived_markers(
     cache: &mut CostUsageCache,
     pending: &[String],
     may_clear: bool,
+    sessions_dirs: &[PathBuf],
+    range: &CostUsageDayRange,
 ) {
     // A queued restored archive keeps its marker until it is parsed. Clearing
     // needs a complete, uncancelled discovery; setting does not, so an entry kept
@@ -195,12 +199,22 @@ pub(super) fn refresh_codex_archived_markers(
     for (path, usage) in &mut cache.files {
         match fs::metadata(path) {
             Ok(_) if !may_clear || pending.contains(path.as_str()) => {}
-            Ok(_) => usage.codex_archived = None,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                if is_archived_codex_rollout(Path::new(path)) {
-                    usage.codex_archived = Some(true);
-                } else if may_clear && !pending.contains(path.as_str()) {
+            Ok(_) => {
+                if usage.codex_archived.is_some()
+                    && super::is_codex_path_in_scan_window(Path::new(path), sessions_dirs, range)
+                {
                     usage.codex_archived = None;
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                match codex_archive_state(Path::new(path)) {
+                    CodexArchiveState::Archived => usage.codex_archived = Some(true),
+                    CodexArchiveState::NotArchived
+                        if may_clear && !pending.contains(path.as_str()) =>
+                    {
+                        usage.codex_archived = None;
+                    }
+                    CodexArchiveState::NotArchived | CodexArchiveState::Unknown => {}
                 }
             }
             Err(_) => {}
@@ -209,10 +223,14 @@ pub(super) fn refresh_codex_archived_markers(
 }
 
 /// Whether a cached entry's file still exists: the plain rollout, or the
-/// archived twin that keeps its usage.
+/// archived twin that keeps its usage. A path whose state cannot be told (an
+/// I/O error other than NotFound) counts as present, so its rows are kept.
 pub(super) fn codex_cache_path_present(path: &str) -> bool {
     let path = Path::new(path);
-    path.exists() || is_archived_codex_rollout(path)
+    match codex_archive_state(path) {
+        CodexArchiveState::Archived | CodexArchiveState::Unknown => true,
+        CodexArchiveState::NotArchived => path.exists(),
+    }
 }
 
 /// Whether the cache contains a path that depends on this source partition.
@@ -391,19 +409,48 @@ mod tests {
             files: HashMap::from([(path.clone(), archived())]),
             ..CostUsageCache::default()
         };
+        let day = NaiveDate::from_ymd_opt(2026, 1, 1).unwrap();
+        let range = CostUsageDayRange::new(day, day);
 
         // An incomplete or cancelled discovery, or a queued path, keeps the marker.
-        refresh_codex_archived_markers(&mut cache, &[], false);
+        refresh_codex_archived_markers(&mut cache, &[], false, &[], &range);
         assert_eq!(cache.files[&path].codex_archived, Some(true));
-        refresh_codex_archived_markers(&mut cache, std::slice::from_ref(&path), true);
+        refresh_codex_archived_markers(&mut cache, std::slice::from_ref(&path), true, &[], &range);
         assert_eq!(cache.files[&path].codex_archived, Some(true));
 
-        refresh_codex_archived_markers(&mut cache, &[], true);
+        refresh_codex_archived_markers(&mut cache, &[], true, &[], &range);
         assert_eq!(cache.files[&path].codex_archived, None);
 
         // With the twin back, the marker is set again.
         std::fs::write(format!("{path}.zst"), b"synthetic").unwrap();
-        refresh_codex_archived_markers(&mut cache, &[], true);
+        refresh_codex_archived_markers(&mut cache, &[], true, &[], &range);
         assert_eq!(cache.files[&path].codex_archived, Some(true));
+    }
+
+    #[test]
+    fn only_a_missing_twin_confirms_a_rollout_is_not_archived() {
+        use crate::core::{CodexArchiveState, classify_codex_archive_twin};
+        use std::io::{Error, ErrorKind};
+
+        assert_eq!(
+            classify_codex_archive_twin(Ok(true)),
+            CodexArchiveState::Archived
+        );
+        assert_eq!(
+            classify_codex_archive_twin(Ok(false)),
+            CodexArchiveState::NotArchived
+        );
+        assert_eq!(
+            classify_codex_archive_twin(Err(Error::from(ErrorKind::NotFound))),
+            CodexArchiveState::NotArchived
+        );
+        assert_eq!(
+            classify_codex_archive_twin(Err(Error::from(ErrorKind::PermissionDenied))),
+            CodexArchiveState::Unknown
+        );
+        assert_eq!(
+            classify_codex_archive_twin(Err(Error::other("device error"))),
+            CodexArchiveState::Unknown
+        );
     }
 }

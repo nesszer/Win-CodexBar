@@ -638,14 +638,16 @@ impl CostUsageDayRange {
 pub struct JsonlScanner;
 pub(crate) mod codex;
 pub use codex::CodexRequestLedgerState;
+#[cfg(test)]
+pub(crate) use codex::classify_codex_archive_twin;
 pub use codex::home_scope::CodexHomeScope;
 pub(crate) use codex::priority::CodexPriorityOverlay;
 pub use codex::priority::{
     CODEX_PRIORITY_COMPLETED_MODEL_RETENTION_LIMIT, CodexPriorityCursorAnchor,
     CodexPriorityTurnMetadata, CodexPriorityTurnsCursor,
 };
+pub(crate) use codex::{CodexArchiveState, codex_archive_state, codex_fork_inherited_totals};
 pub(crate) use codex::{CodexForkParseResume, CodexParseMode};
-pub(crate) use codex::{codex_fork_inherited_totals, is_archived_codex_rollout};
 mod persistence;
 mod save_skip;
 #[cfg(test)]

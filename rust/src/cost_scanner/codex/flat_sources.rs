@@ -13,7 +13,7 @@
 //! would pause a background scan.
 
 use super::*;
-use crate::core::is_archived_codex_rollout;
+use crate::core::{CodexArchiveState, codex_archive_state};
 
 /// Upstream `codexArchivedSessionsRoot`: only a root named `sessions` has an
 /// `archived_sessions` sibling.
@@ -362,7 +362,8 @@ pub(super) fn earliest_archived_codex_day(cache: &CostUsageCache) -> Option<Naiv
         .files
         .iter()
         .filter(|(path, usage)| {
-            usage.codex_archived == Some(true) || is_archived_codex_rollout(Path::new(path))
+            usage.codex_archived == Some(true)
+                || codex_archive_state(Path::new(path)) == CodexArchiveState::Archived
         })
         .filter_map(|(path, _)| {
             let name = Path::new(path).file_name()?.to_string_lossy().into_owned();

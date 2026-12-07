@@ -887,7 +887,8 @@ fn archived_parent_multi_row_replays() {
 }
 
 /// A complete parent is archived, then a new child forks it. A rate-limit token
-/// row without counters is skipped, and the fork-point row replays the parent's 100.
+/// row without counters sits between the fork-point row, which replays the
+/// parent's 100, and the child's own row. It is skipped, as the parser skips it.
 #[test]
 fn a_new_child_of_an_archived_parent_skips_token_rows_without_counters() {
     let codex = CodexHome::new();
@@ -908,12 +909,13 @@ fn a_new_child_of_an_archived_parent_skips_token_rows_without_counters() {
     let child = write_replaying_child(&codex.sessions, "parent-session", 0, fork_at, &[100], 20);
     let body = std::fs::read_to_string(&child).unwrap();
     let (meta, rows) = body.split_once('\n').unwrap();
+    let (replay, own) = rows.split_once('\n').unwrap();
     let rate_limits = serde_json::json!({
         "timestamp": fork_at.to_rfc3339(),
         "type": "event_msg",
         "payload": {"type": "token_count", "info": null, "rate_limits": {}}
     });
-    std::fs::write(&child, format!("{meta}\n{rate_limits}\n{rows}")).unwrap();
+    std::fs::write(&child, format!("{meta}\n{replay}\n{rate_limits}\n{own}")).unwrap();
 
     let (summary, _, _) = background_scan(7, &codex.dirs(), &codex.cache_root);
     assert_eq!(summary.input_tokens, 120);
@@ -1247,4 +1249,76 @@ fn a_replay_that_uses_the_whole_allowance_is_progress() {
     let (second, _, cache) = budget_scan(&codex, child_len, false);
     assert_eq!(second.input_tokens, 120);
     assert!(cache.codex_scan_pause_reason.is_none());
+}
+
+#[test]
+fn a_replaced_child_of_an_archived_parent_revalidates_its_replay() {
+    // A child validated against an archived parent's cached 100 is replaced at its
+    // path by another physical file with the same session, parent and fork time.
+    // The replacement replays 180 at the fork, so the cached baseline no longer
+    // holds: the child stays unresolved instead of billing 200 - 100.
+    let codex = CodexHome::new();
+    let base = recent_codex_fixture_time();
+    let parent = write_codex_fork_session_fixture(
+        &codex.sessions,
+        "rollout-parent.jsonl",
+        "parent-session",
+        None,
+        base,
+        base,
+        &[100],
+    );
+    explicit_scan(7, &codex.dirs(), &codex.cache_root);
+    archive_in_place(&parent, &codex.graveyard);
+    let fork_at = base + Duration::seconds(5);
+    let child = write_replaying_child(&codex.sessions, "parent-session", 0, fork_at, &[100], 20);
+    let (first, _, cache) = background_scan(7, &codex.dirs(), &codex.cache_root);
+    assert_eq!(first.input_tokens, 120);
+    assert!(
+        cached_file(&cache, &child)
+            .codex_fork_accounting_state
+            .as_ref()
+            .is_some_and(|state| state.archived_replay)
+    );
+
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    let staged = write_replaying_child(&codex.graveyard, "parent-session", 0, fork_at, &[180], 20);
+    std::fs::rename(&staged, &child).unwrap();
+    let (after, _, cache) = background_scan(7, &codex.dirs(), &codex.cache_root);
+
+    let entry = cached_file(&cache, &child);
+    assert!(entry.codex_unresolved_fork_parent);
+    assert_eq!(cached_input_total(entry), 0);
+    assert_eq!(after.input_tokens, 100);
+}
+
+#[test]
+fn a_shorter_file_restored_outside_the_lookback_is_reparsed_when_it_widens() {
+    // A scan whose lookback does not reach a restored file must keep its
+    // restoration marker, so a later wider scan reparses the shorter file
+    // instead of deferring it as an ordinary shrink.
+    let codex = CodexHome::new();
+    let day = today() - Duration::days(20);
+    let dir = partition_dir(&codex.sessions, day);
+    let original = format!(
+        "{}{}",
+        rollout_body(day, &session_id(1), 100),
+        padding_rows()
+    );
+    let path = write_file(&dir, &rollout_name(day, 1), &original);
+    let (before, _, _) = explicit_scan(30, &codex.dirs(), &codex.cache_root);
+    assert_eq!(before.input_tokens, 100);
+    archive_in_place(&path, &codex.graveyard);
+    background_scan(30, &codex.dirs(), &codex.cache_root);
+
+    write_file(
+        &dir,
+        &rollout_name(day, 1),
+        &rollout_body(day, &session_id(1), 30),
+    );
+    let (_, _, cache) = background_scan(7, &codex.dirs(), &codex.cache_root);
+    assert_eq!(archived_marker(&cache, &path), Some(true));
+
+    let (summary, _, _) = background_scan(30, &codex.dirs(), &codex.cache_root);
+    assert_eq!(summary.input_tokens, 30);
 }

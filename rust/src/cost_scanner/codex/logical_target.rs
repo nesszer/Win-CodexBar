@@ -1,5 +1,5 @@
 use super::*;
-use crate::core::is_archived_codex_rollout;
+use crate::core::{CodexArchiveState, codex_archive_state};
 #[cfg(test)]
 use std::cell::Cell;
 use std::collections::VecDeque;
@@ -307,8 +307,10 @@ impl CodexLineageGraph {
                     && node.candidate_index.is_none()
                     && **gate == CodexLineageGate::Unsafe
                     && !node.initially_unsafe
-                    // Upstream keeps archived rows; their parent may be gone.
-                    && !is_archived_codex_rollout(Path::new(&node.path))
+                    // Upstream keeps archived rows; their parent may be gone. A
+                    // state that cannot be told keeps them too: an archived
+                    // child's days cannot be rebuilt from its `.zst`.
+                    && codex_archive_state(Path::new(&node.path)) == CodexArchiveState::NotArchived
             })
             .map(|(_, (node, _))| node.path.clone())
             .collect()
@@ -442,8 +444,12 @@ impl CodexLineagePlanner {
         // An archived parent has no plain file, so nothing here proves its cached
         // counters reach this fork. Treat it as absent: a cached child keeps its
         // validated baseline, and a new child must prove the baseline from its
-        // own replay (`archived_parent_baseline`).
-        if is_archived_codex_rollout(Path::new(&graph.nodes[node_index].path)) {
+        // own replay (`archived_parent_baseline`). A parent whose archive state
+        // cannot be told is treated the same way, so a cached child's days are
+        // not dropped, and it never supplies a baseline to a new child.
+        if codex_archive_state(Path::new(&graph.nodes[node_index].path))
+            != CodexArchiveState::NotArchived
+        {
             return CodexLineageDecision::ParentAbsent;
         }
         self.parent_owner_baseline(cache, node_index, child_fork_timestamp)
@@ -474,10 +480,28 @@ impl CodexLineagePlanner {
     ) -> Option<crate::core::CodexTotals> {
         let graph = self.graph()?;
         let node_index = graph.unique_owner(parent_session_id?).ok()??;
-        if !is_archived_codex_rollout(Path::new(&graph.nodes[node_index].path)) {
+        if codex_archive_state(Path::new(&graph.nodes[node_index].path))
+            != CodexArchiveState::Archived
+        {
             return None;
         }
         self.parent_owner_baseline_at_depth(cache, node_index, child_fork_timestamp, 0, true)
+    }
+
+    /// Whether a fork's parent is cached and is archived, or its archive state
+    /// cannot be told. A cached baseline of such a child is tied to the physical
+    /// file that replayed or resolved it, as nothing live can recheck it.
+    pub(super) fn parent_may_be_archived(&self, parent_session_id: Option<&str>) -> bool {
+        self.graph()
+            .zip(parent_session_id)
+            .and_then(|(graph, parent)| {
+                let node_index = graph.unique_owner(parent).ok()??;
+                Some(
+                    codex_archive_state(Path::new(&graph.nodes[node_index].path))
+                        != CodexArchiveState::NotArchived,
+                )
+            })
+            .unwrap_or(false)
     }
 
     /// Cumulative counters of one parent at a descendant's fork time. Ancestors
@@ -530,24 +554,28 @@ impl CodexLineagePlanner {
         // a child that checks the result against its own replay may use the
         // cached counters, and only from a complete parse. Archived ancestors
         // stay unresolved, as on main when the parent file is gone.
-        if is_archived_codex_rollout(Path::new(&node.path)) {
-            if !archived_parent || depth > 0 || usage.parsed_bytes.unwrap_or(0) < usage.size {
-                return None;
+        match codex_archive_state(Path::new(&node.path)) {
+            CodexArchiveState::Archived => {
+                if !archived_parent || depth > 0 || usage.parsed_bytes.unwrap_or(0) < usage.size {
+                    return None;
+                }
             }
-        } else {
-            let metadata = fs::metadata(&node.path).ok()?;
-            let expected_identity = usage.codex_file_identity.as_ref()?;
-            let actual_identity =
-                JsonlScanner::codex_file_identity(Path::new(&node.path), &metadata)?;
-            if expected_identity != &actual_identity {
-                return None;
-            }
-            let size = file_len_i64(&metadata);
-            if usage.mtime_unix_ms != system_time_to_unix_ms(metadata.modified().ok())
-                || usage.size != size
-                || usage.parsed_bytes.unwrap_or(0) < size
-            {
-                return None;
+            CodexArchiveState::Unknown => return None,
+            CodexArchiveState::NotArchived => {
+                let metadata = fs::metadata(&node.path).ok()?;
+                let expected_identity = usage.codex_file_identity.as_ref()?;
+                let actual_identity =
+                    JsonlScanner::codex_file_identity(Path::new(&node.path), &metadata)?;
+                if expected_identity != &actual_identity {
+                    return None;
+                }
+                let size = file_len_i64(&metadata);
+                if usage.mtime_unix_ms != system_time_to_unix_ms(metadata.modified().ok())
+                    || usage.size != size
+                    || usage.parsed_bytes.unwrap_or(0) < size
+                {
+                    return None;
+                }
             }
         }
 

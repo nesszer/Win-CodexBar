@@ -23,8 +23,8 @@ use std::fs;
 use std::path::Path;
 
 use crate::core::{
-    CodexRequestLedgerState, CostUsageDayRange, CostUsageFileUsage, CostUsagePricing, ProviderId,
-    is_archived_codex_rollout,
+    CodexArchiveState, CodexRequestLedgerState, CostUsageDayRange, CostUsageFileUsage,
+    CostUsagePricing, ProviderId, codex_archive_state,
 };
 
 /// Persistence budget for the Codex cost cache.
@@ -63,9 +63,10 @@ impl CostUsageCacheBudget {
 fn is_protected(path: &str, entry: &CostUsageFileUsage) -> bool {
     // An archived rollout has no plain file left to re-read, so its cached
     // usage is the only copy of its cost (upstream keeps archived rows). The
-    // live check covers entries whose marker a save has not set yet.
+    // live check covers entries whose marker a save has not set yet. A state it
+    // cannot tell (an I/O error other than NotFound) is kept as well.
     entry.codex_archived == Some(true)
-        || is_archived_codex_rollout(Path::new(path))
+        || codex_archive_state(Path::new(path)) != CodexArchiveState::NotArchived
         || entry
             .parsed_bytes
             .is_some_and(|parsed| parsed > 0 && parsed < entry.size)

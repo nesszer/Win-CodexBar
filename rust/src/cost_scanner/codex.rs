@@ -637,8 +637,18 @@ impl CostScanner {
             codex_fork_timestamp.as_deref(),
             parent_owner_expected,
         );
+        // A cached baseline of a child whose parent is archived (or whose state
+        // cannot be told) came from the replay or parse of one physical file. A
+        // replacement at the same path, or a missing identity, must prove its own
+        // replay instead of reusing it.
+        let reusable_cached_fork_state = matching_cached_fork_state.filter(|state| {
+            cached_identity_matches
+                || lineage_decision != CodexLineageDecision::ParentAbsent
+                || !(state.archived_replay
+                    || planner.parent_may_be_archived(codex_forked_from_id.as_deref()))
+        });
         let mut accounting_mode = lineage_decision.accounting_mode(
-            matching_cached_fork_state,
+            reusable_cached_fork_state,
             &session_metadata,
             paginated_continuation,
         );

@@ -636,19 +636,56 @@ impl JsonlScanner {
     }
 }
 
-/// Whether a Codex rollout was archived by compressing it to `X.jsonl.zst`:
-/// the plain `X.jsonl` is gone and its `.zst` twin is a regular file. Only the
-/// names and metadata are checked; the compressed bytes are never decoded.
-pub(crate) fn is_archived_codex_rollout(path: &Path) -> bool {
+/// Live archive state of a cached Codex rollout path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CodexArchiveState {
+    /// The plain `X.jsonl` is gone and its `X.jsonl.zst` twin is a regular file.
+    Archived,
+    /// Not an archived rollout: the plain file is present, the path is not a
+    /// rollout, or both the plain file and a regular-file twin are confirmed
+    /// absent.
+    NotArchived,
+    /// A metadata call failed with something other than `NotFound`, so the
+    /// state cannot be told. Callers must not clear markers, invalidate days or
+    /// allow a budget prune on it.
+    Unknown,
+}
+
+/// Whether a Codex rollout was archived by compressing it to `X.jsonl.zst`.
+/// Only the names and metadata are checked; the compressed bytes are never
+/// decoded.
+pub(crate) fn codex_archive_state(path: &Path) -> CodexArchiveState {
     let is_rollout = path
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("jsonl"));
-    if !is_rollout || path.exists() {
-        return false;
+    if !is_rollout {
+        return CodexArchiveState::NotArchived;
+    }
+    match fs::metadata(path) {
+        Ok(_) => return CodexArchiveState::NotArchived,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return CodexArchiveState::Unknown,
     }
     let mut twin = path.as_os_str().to_os_string();
     twin.push(".zst");
-    fs::metadata(PathBuf::from(twin)).is_ok_and(|metadata| metadata.is_file())
+    classify_codex_archive_twin(
+        fs::metadata(PathBuf::from(twin)).map(|metadata| metadata.is_file()),
+    )
+}
+
+/// Archive state from the `.zst` twin's metadata (`Ok(is_file)`) once the plain
+/// rollout is confirmed missing. Only `NotFound` confirms the twin is absent.
+pub(crate) fn classify_codex_archive_twin(
+    twin_is_file: std::io::Result<bool>,
+) -> CodexArchiveState {
+    match twin_is_file {
+        Ok(true) => CodexArchiveState::Archived,
+        Ok(false) => CodexArchiveState::NotArchived,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            CodexArchiveState::NotArchived
+        }
+        Err(_) => CodexArchiveState::Unknown,
+    }
 }
 
 /// Cumulative counters of a fork's last counted token row at or before its fork

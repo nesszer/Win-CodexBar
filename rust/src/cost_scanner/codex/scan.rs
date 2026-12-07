@@ -491,6 +491,8 @@ pub(super) fn scan_codex_detailed_with_cache(
         &mut cache,
         &pending_next,
         discovery_complete && !is_cancelled(cancel),
+        &sessions_dirs,
+        scan_range,
     );
     let mut pruned_paths_pending = Vec::new();
     if discovery_complete && !is_cancelled(cancel) {
