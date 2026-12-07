@@ -1393,3 +1393,142 @@ fn a_restored_child_of_a_grown_archived_parent_keeps_its_tokens() {
     assert_eq!(cached_input_total(cached_file(&cache, &child)), 50);
     assert_eq!(appended.input_tokens, 350);
 }
+
+/// A paginated continuation of `parent-session` (its history base is itself)
+/// whose token rows, one second apart after `fork_at`, carry these
+/// `(total input, last input)` counters.
+fn write_paginated_child(sessions: &Path, fork_at: DateTime<Utc>, rows: &[(i64, i64)]) -> PathBuf {
+    let mut lines = vec![
+        serde_json::json!({
+            "type": "session_meta",
+            "timestamp": fork_at.to_rfc3339(),
+            "payload": {
+                "id": "page-session",
+                "session_id": "page-session",
+                "forked_from_id": "parent-session",
+                "history_mode": "paginated",
+                "history_base": {"thread_id": "page-session"}
+            }
+        })
+        .to_string(),
+    ];
+    for (index, (total, last)) in (1..).zip(rows) {
+        lines.push(
+            serde_json::json!({
+                "timestamp": (fork_at + Duration::seconds(index)).to_rfc3339(),
+                "type": "event_msg",
+                "payload": {"type": "token_count", "info": {
+                    "model": "gpt-5",
+                    "total_token_usage": {"input_tokens": total, "cached_input_tokens": 0, "output_tokens": 25},
+                    "last_token_usage": {"input_tokens": last, "cached_input_tokens": 0, "output_tokens": 5}
+                }}
+            })
+            .to_string(),
+        );
+    }
+    write_file(
+        &partition_dir(sessions, Local::now().date_naive()),
+        "rollout-page.jsonl",
+        &(lines.join("\n") + "\n"),
+    )
+}
+
+/// A paginated continuation validated against the live parent (100) raises its
+/// baseline to its first row's implied 180 (200 minus 20) and bills 20. The parent
+/// is then archived and `replacement` rows are put at the child's path as another
+/// physical file. Returns the child's tokens after the replacement.
+fn paginated_child_tokens_after_replacement(replacement: Option<&[(i64, i64)]>) -> i64 {
+    let codex = CodexHome::new();
+    let base = recent_codex_fixture_time();
+    let parent = write_codex_fork_session_fixture(
+        &codex.sessions,
+        "rollout-parent.jsonl",
+        "parent-session",
+        None,
+        base,
+        base,
+        &[100],
+    );
+    let fork_at = base + Duration::seconds(5);
+    let original: &[(i64, i64)] = &[(200, 20)];
+    let child = write_paginated_child(&codex.sessions, fork_at, original);
+    let (live, _, cache) = explicit_scan(7, &codex.dirs(), &codex.cache_root);
+    assert_eq!(live.input_tokens, 120);
+    let state = cached_file(&cache, &child)
+        .codex_fork_accounting_state
+        .as_ref()
+        .unwrap();
+    assert_eq!(state.inherited_totals.as_ref().unwrap().input, 180);
+    archive_in_place(&parent, &codex.graveyard);
+    let (archived, _, _) = background_scan(7, &codex.dirs(), &codex.cache_root);
+    assert_eq!(archived.input_tokens, 120);
+
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    let staged = write_paginated_child(&codex.graveyard, fork_at, replacement.unwrap_or(original));
+    std::fs::rename(&staged, &child).unwrap();
+    let (_, _, cache) = background_scan(7, &codex.dirs(), &codex.cache_root);
+    let entry = cached_file(&cache, &child);
+    assert!(!entry.codex_unresolved_fork_parent);
+    cached_input_total(entry)
+}
+
+#[test]
+fn a_replaced_paginated_child_of_an_archived_parent_bills_from_its_own_rows() {
+    // The replacement's first row is 190 with last usage 20: it implies 170, so
+    // its own tokens are 20. Reusing the cached 180 would give 10.
+    assert_eq!(
+        paginated_child_tokens_after_replacement(Some(&[(190, 20)])),
+        20
+    );
+    // A restored, unchanged copy keeps its 20.
+    assert_eq!(paginated_child_tokens_after_replacement(None), 20);
+}
+
+#[test]
+fn a_replaced_child_with_out_of_order_rows_drops_its_kept_baseline() {
+    // The child is validated against the live parent (100), so its state is not
+    // an archived replay. After the parent is archived, a replacement replays 100
+    // at the fork but has a row stamped before the fork after its own row. The
+    // baseline it keeps through its replay is dropped, as an archived replay's is.
+    let codex = CodexHome::new();
+    let base = recent_codex_fixture_time();
+    let parent = write_codex_fork_session_fixture(
+        &codex.sessions,
+        "rollout-parent.jsonl",
+        "parent-session",
+        None,
+        base,
+        base,
+        &[100],
+    );
+    let fork_at = base + Duration::seconds(5);
+    let child = write_codex_fork_session_fixture(
+        &codex.sessions,
+        "rollout-child.jsonl",
+        "child-session",
+        Some("parent-session"),
+        fork_at,
+        fork_at - Duration::seconds(2),
+        &[100, 100, 100, 120],
+    );
+    let (live, _, cache) = explicit_scan(7, &codex.dirs(), &codex.cache_root);
+    assert_eq!(live.input_tokens, 120);
+    assert!(
+        !cached_file(&cache, &child)
+            .codex_fork_accounting_state
+            .as_ref()
+            .unwrap()
+            .archived_replay
+    );
+    archive_in_place(&parent, &codex.graveyard);
+    let (archived, _, _) = background_scan(7, &codex.dirs(), &codex.cache_root);
+    assert_eq!(archived.input_tokens, 120);
+
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    let staged = write_out_of_order_child(&codex.graveyard, fork_at);
+    std::fs::rename(&staged, &child).unwrap();
+    // The replacement is shorter, so a background scan defers it as a shrink.
+    let (replaced, _, cache) = explicit_scan(7, &codex.dirs(), &codex.cache_root);
+    assert!(cached_file(&cache, &child).codex_unresolved_fork_parent);
+    assert_eq!(replaced.input_tokens, 100);
+}

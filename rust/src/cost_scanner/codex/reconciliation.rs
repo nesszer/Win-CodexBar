@@ -1,5 +1,5 @@
 use super::*;
-use crate::core::{CodexArchiveState, codex_archive_state};
+use crate::core::{CodexRolloutPresence, codex_rollout_presence};
 
 pub(super) fn paused_codex_summary(
     cache: &CostUsageCache,
@@ -197,27 +197,19 @@ pub(super) fn refresh_codex_archived_markers(
     // through an incomplete scan still gets its marker.
     let pending: HashSet<&str> = pending.iter().map(String::as_str).collect();
     for (path, usage) in &mut cache.files {
-        match fs::metadata(path) {
-            Ok(_) if !may_clear || pending.contains(path.as_str()) => {}
-            Ok(_) => {
-                if usage.codex_archived.is_some()
+        let may_clear_path = may_clear && !pending.contains(path.as_str());
+        match codex_rollout_presence(Path::new(path)) {
+            CodexRolloutPresence::Plain => {
+                if may_clear_path
+                    && usage.codex_archived.is_some()
                     && super::is_codex_path_in_scan_window(Path::new(path), sessions_dirs, range)
                 {
                     usage.codex_archived = None;
                 }
             }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                match codex_archive_state(Path::new(path)) {
-                    CodexArchiveState::Archived => usage.codex_archived = Some(true),
-                    CodexArchiveState::NotArchived
-                        if may_clear && !pending.contains(path.as_str()) =>
-                    {
-                        usage.codex_archived = None;
-                    }
-                    CodexArchiveState::NotArchived | CodexArchiveState::Unknown => {}
-                }
-            }
-            Err(_) => {}
+            CodexRolloutPresence::Archived => usage.codex_archived = Some(true),
+            CodexRolloutPresence::Absent if may_clear_path => usage.codex_archived = None,
+            CodexRolloutPresence::Absent | CodexRolloutPresence::Unknown => {}
         }
     }
 }
@@ -225,12 +217,10 @@ pub(super) fn refresh_codex_archived_markers(
 /// Whether a cached entry's file still exists: the plain rollout, or the
 /// archived twin that keeps its usage. A path whose state cannot be told (an
 /// I/O error other than NotFound) counts as present, so its rows are kept.
+/// The plain file is looked at once, so a file archived between two looks is
+/// never taken for a missing one.
 pub(super) fn codex_cache_path_present(path: &str) -> bool {
-    let path = Path::new(path);
-    match codex_archive_state(path) {
-        CodexArchiveState::Archived | CodexArchiveState::Unknown => true,
-        CodexArchiveState::NotArchived => path.exists(),
-    }
+    codex_rollout_presence(Path::new(path)) != CodexRolloutPresence::Absent
 }
 
 /// Whether the cache contains a path that depends on this source partition.
@@ -428,8 +418,8 @@ mod tests {
     }
 
     #[test]
-    fn only_not_found_confirms_a_rollout_is_not_archived() {
-        use crate::core::{CodexArchiveState, classify_codex_archive};
+    fn one_look_at_the_plain_file_decides_presence() {
+        use crate::core::{CodexRolloutPresence, classify_codex_rollout};
         use std::io::{Error, ErrorKind};
 
         fn missing<T>() -> std::io::Result<T> {
@@ -439,35 +429,49 @@ mod tests {
             Err(Error::from(ErrorKind::PermissionDenied))
         }
         let twin_unread = || -> std::io::Result<bool> { panic!("plain file decides") };
-        // The plain file decides first: present, or unreadable.
+        // A present or unreadable plain file decides without the twin.
         assert_eq!(
-            classify_codex_archive(Ok(()), twin_unread),
-            CodexArchiveState::NotArchived
+            classify_codex_rollout(Ok(()), twin_unread),
+            CodexRolloutPresence::Plain
         );
         assert_eq!(
-            classify_codex_archive(denied(), twin_unread),
-            CodexArchiveState::Unknown
+            classify_codex_rollout(denied(), twin_unread),
+            CodexRolloutPresence::Unknown
         );
-        // A missing plain file defers to the twin.
+        // A missing plain file defers to the twin; only NotFound confirms absence.
         assert_eq!(
-            classify_codex_archive(missing(), || Ok(true)),
-            CodexArchiveState::Archived
-        );
-        assert_eq!(
-            classify_codex_archive(missing(), || Ok(false)),
-            CodexArchiveState::NotArchived
+            classify_codex_rollout(missing(), || Ok(true)),
+            CodexRolloutPresence::Archived
         );
         assert_eq!(
-            classify_codex_archive(missing(), missing),
-            CodexArchiveState::NotArchived
+            classify_codex_rollout(missing(), || Ok(false)),
+            CodexRolloutPresence::Absent
         );
         assert_eq!(
-            classify_codex_archive(missing(), denied),
-            CodexArchiveState::Unknown
+            classify_codex_rollout(missing(), missing),
+            CodexRolloutPresence::Absent
         );
         assert_eq!(
-            classify_codex_archive(missing(), || Err(Error::other("device error"))),
-            CodexArchiveState::Unknown
+            classify_codex_rollout(missing(), denied),
+            CodexRolloutPresence::Unknown
         );
+        assert_eq!(
+            classify_codex_rollout(missing(), || Err(Error::other("device error"))),
+            CodexRolloutPresence::Unknown
+        );
+    }
+
+    #[test]
+    fn a_cached_path_is_gone_only_when_plain_file_and_twin_are_gone() {
+        let root = tempfile::tempdir().unwrap();
+        let plain = root.path().join("rollout-2026-01-01T10-00-00-x.jsonl");
+        let key = plain.to_string_lossy().to_string();
+        std::fs::write(&plain, b"{}\n").unwrap();
+        assert!(codex_cache_path_present(&key));
+        std::fs::write(format!("{key}.zst"), b"synthetic").unwrap();
+        std::fs::rename(&plain, root.path().join("moved.jsonl")).unwrap();
+        assert!(codex_cache_path_present(&key));
+        std::fs::rename(format!("{key}.zst"), root.path().join("moved.zst")).unwrap();
+        assert!(!codex_cache_path_present(&key));
     }
 }

@@ -34,6 +34,7 @@ pub(crate) struct CodexForkParseResume {
 }
 
 use crate::cost_reporting_period::cost_bucket_zone;
+use std::ops::ControlFlow;
 
 /// Persisted Codex cache schema version. Version 0 predates 64-bit totals;
 /// version 1 can retain a terminal pause after treating a paginated v2
@@ -651,9 +652,47 @@ pub(crate) enum CodexArchiveState {
     Unknown,
 }
 
+/// One observation of a cached Codex rollout path: its plain file, then (only
+/// when that is confirmed missing) its `.zst` twin.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CodexRolloutPresence {
+    /// The plain file is present.
+    Plain,
+    /// The plain `X.jsonl` is gone and its `X.jsonl.zst` twin is a regular file.
+    Archived,
+    /// The plain file and a regular-file twin are both confirmed absent.
+    Absent,
+    /// A metadata call failed with something other than `NotFound`.
+    Unknown,
+}
+
+impl CodexRolloutPresence {
+    pub(crate) fn archive_state(self) -> CodexArchiveState {
+        match self {
+            Self::Archived => CodexArchiveState::Archived,
+            Self::Unknown => CodexArchiveState::Unknown,
+            Self::Plain | Self::Absent => CodexArchiveState::NotArchived,
+        }
+    }
+}
+
+/// Presence of a cached Codex path from one look at the plain file. Only a
+/// `*.jsonl` rollout has a `.zst` twin. The compressed bytes are never decoded.
+pub(crate) fn codex_rollout_presence(path: &Path) -> CodexRolloutPresence {
+    let is_rollout = path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("jsonl"));
+    classify_codex_rollout(fs::metadata(path).map(|_| ()), || {
+        if !is_rollout {
+            return Err(std::io::Error::from(std::io::ErrorKind::NotFound));
+        }
+        let mut twin = path.as_os_str().to_os_string();
+        twin.push(".zst");
+        fs::metadata(PathBuf::from(twin)).map(|metadata| metadata.is_file())
+    })
+}
+
 /// Whether a Codex rollout was archived by compressing it to `X.jsonl.zst`.
-/// Only the names and metadata are checked; the compressed bytes are never
-/// decoded.
 pub(crate) fn codex_archive_state(path: &Path) -> CodexArchiveState {
     let is_rollout = path
         .extension()
@@ -661,54 +700,44 @@ pub(crate) fn codex_archive_state(path: &Path) -> CodexArchiveState {
     if !is_rollout {
         return CodexArchiveState::NotArchived;
     }
-    classify_codex_archive(fs::metadata(path).map(|_| ()), || {
-        let mut twin = path.as_os_str().to_os_string();
-        twin.push(".zst");
-        fs::metadata(PathBuf::from(twin)).map(|metadata| metadata.is_file())
-    })
+    codex_rollout_presence(path).archive_state()
 }
 
-/// Archive state from the plain rollout's metadata and, once that file is
-/// confirmed missing, its `.zst` twin's (`Ok(is_file)`). Only `NotFound`
-/// confirms that a file is absent.
-pub(crate) fn classify_codex_archive(
+/// Presence from the plain file's metadata and, once that file is confirmed
+/// missing, its `.zst` twin's (`Ok(is_file)`). Only `NotFound` confirms that a
+/// file is absent.
+pub(crate) fn classify_codex_rollout(
     plain: std::io::Result<()>,
     twin_is_file: impl FnOnce() -> std::io::Result<bool>,
-) -> CodexArchiveState {
+) -> CodexRolloutPresence {
     match plain {
-        Ok(()) => return CodexArchiveState::NotArchived,
+        Ok(()) => return CodexRolloutPresence::Plain,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(_) => return CodexArchiveState::Unknown,
+        Err(_) => return CodexRolloutPresence::Unknown,
     }
     match twin_is_file() {
-        Ok(true) => CodexArchiveState::Archived,
-        Ok(false) => CodexArchiveState::NotArchived,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            CodexArchiveState::NotArchived
-        }
-        Err(_) => CodexArchiveState::Unknown,
+        Ok(true) => CodexRolloutPresence::Archived,
+        Ok(false) => CodexRolloutPresence::Absent,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => CodexRolloutPresence::Absent,
+        Err(_) => CodexRolloutPresence::Unknown,
     }
 }
 
-/// Cumulative counters of a fork's last counted token row at or before its fork
-/// time: the counters it inherited from its parent. The counters are `None` when
-/// no such row exists, a row in that prefix has no `total_token_usage` or no
-/// comparable timestamp, or the prefix does not end within `max_bytes`. A row
-/// cut short by that allowance or by the end of the file is never evidence. Rows
-/// without counters (such as rate-limit updates with `info: null`) are skipped,
-/// as the parser skips them. Reading stops at the first counted row after the
-/// fork. Also returns the bytes read, which the caller charges to its budget.
-pub(crate) fn codex_fork_inherited_totals(
+/// Read complete JSONL lines of `path`, at most `max_bytes`, and hand each
+/// token-count row (the whole object and its payload) to `visit` until it
+/// breaks with a result. The end of the file, a read error, a line cut short by
+/// the allowance or the file end, or the allowance itself gives `None`. Also
+/// returns the bytes read.
+fn scan_codex_token_rows(
     path: &Path,
-    fork_timestamp: &str,
     max_bytes: Option<i64>,
+    mut visit: impl FnMut(&Value, &Value) -> ControlFlow<Option<CodexTotals>>,
 ) -> (Option<CodexTotals>, i64) {
     let Ok(file) = File::open(path) else {
         return (None, 0);
     };
     let mut reader = BufReader::new(file);
     let mut consumed_total = 0_i64;
-    let mut inherited = None;
     loop {
         let remaining = match max_bytes {
             Some(limit) if consumed_total >= limit => return (None, consumed_total),
@@ -742,6 +771,27 @@ pub(crate) fn codex_fork_inherited_totals(
         let Some(payload) = helpers::token_count_payload(&obj) else {
             continue;
         };
+        if let ControlFlow::Break(result) = visit(&obj, payload) {
+            return (result, consumed_total);
+        }
+    }
+}
+
+/// Cumulative counters of a fork's last counted token row at or before its fork
+/// time: the counters it inherited from its parent. The counters are `None` when
+/// no such row exists, a row in that prefix has no `total_token_usage` or no
+/// comparable timestamp, or the prefix does not end within `max_bytes`. A row
+/// cut short by that allowance or by the end of the file is never evidence. Rows
+/// without counters (such as rate-limit updates with `info: null`) are skipped,
+/// as the parser skips them. Reading stops at the first counted row after the
+/// fork. Also returns the bytes read, which the caller charges to its budget.
+pub(crate) fn codex_fork_inherited_totals(
+    path: &Path,
+    fork_timestamp: &str,
+    max_bytes: Option<i64>,
+) -> (Option<CodexTotals>, i64) {
+    let mut inherited = None;
+    scan_codex_token_rows(path, max_bytes, |obj, payload| {
         let info = payload.get("info");
         let total = info.and_then(|info| info.get("total_token_usage"));
         let direct = helpers::read_token_totals(payload);
@@ -751,7 +801,7 @@ pub(crate) fn codex_fork_inherited_totals(
             || direct.cached != 0
             || direct.output != 0;
         if !counted {
-            continue;
+            return ControlFlow::Continue(());
         }
         let after_fork = obj
             .get("timestamp")
@@ -759,11 +809,50 @@ pub(crate) fn codex_fork_inherited_totals(
             .and_then(|timestamp| JsonlScanner::codex_timestamp_cmp(timestamp, fork_timestamp))
             .map(std::cmp::Ordering::is_gt);
         match (after_fork, total) {
-            (Some(true), _) => return (inherited, consumed_total),
-            (Some(false), Some(total)) => inherited = Some(helpers::read_token_totals(total)),
-            _ => return (None, consumed_total),
+            (Some(true), _) => ControlFlow::Break(inherited.take()),
+            (Some(false), Some(total)) => {
+                inherited = Some(helpers::read_token_totals(total));
+                ControlFlow::Continue(())
+            }
+            _ => ControlFlow::Break(None),
         }
-    }
+    })
+}
+
+/// The inherited counters a paginated continuation's first row with both
+/// `total_token_usage` and `last_token_usage` implies (total minus last usage).
+/// That is the row the parser raises the continuation's baseline from. `None`
+/// when the file has no such row, the row's last usage exceeds its total, or the
+/// read does not reach it within `max_bytes`. Also returns the bytes read.
+pub(crate) fn codex_paginated_implied_baseline(
+    path: &Path,
+    max_bytes: Option<i64>,
+) -> (Option<CodexTotals>, i64) {
+    scan_codex_token_rows(path, max_bytes, |_, payload| {
+        let info = payload.get("info");
+        let (Some(total), Some(last)) = (
+            info.and_then(|info| info.get("total_token_usage")),
+            info.and_then(|info| info.get("last_token_usage")),
+        ) else {
+            return ControlFlow::Continue(());
+        };
+        let (total, last) = (
+            helpers::read_token_totals(total),
+            helpers::read_token_totals(last),
+        );
+        if total.input < last.input || total.cached < last.cached || total.output < last.output {
+            return ControlFlow::Break(None);
+        }
+        ControlFlow::Break(Some(CodexTotals {
+            input: total.input - last.input,
+            cached: total.cached - last.cached,
+            output: total.output - last.output,
+            reasoning: total
+                .reasoning
+                .zip(last.reasoning)
+                .map(|(total, last)| total.saturating_sub(last)),
+        }))
+    })
 }
 
 #[cfg(test)]

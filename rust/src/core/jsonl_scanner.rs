@@ -493,9 +493,11 @@ pub struct CodexForkAccountingState {
     /// once the parse reaches its target, and in caches written before it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resume: Option<CodexForkResumeState>,
-    /// True when the baseline came from an archived parent's cached counters,
-    /// proven by this fork's replay. Every later parse of the fork must keep its
-    /// token timestamps in order, or the baseline is dropped.
+    /// True when the baseline was proven by this fork's own replay rather than by
+    /// a live parent: against an archived parent's cached counters, or against
+    /// the cached baseline itself when the file was replaced after its parent was
+    /// archived. Every later parse of the fork must keep its token timestamps in
+    /// order, or the baseline is dropped.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub archived_replay: bool,
 }
@@ -639,14 +641,17 @@ pub struct JsonlScanner;
 pub(crate) mod codex;
 pub use codex::CodexRequestLedgerState;
 #[cfg(test)]
-pub(crate) use codex::classify_codex_archive;
+pub(crate) use codex::classify_codex_rollout;
 pub use codex::home_scope::CodexHomeScope;
 pub(crate) use codex::priority::CodexPriorityOverlay;
 pub use codex::priority::{
     CODEX_PRIORITY_COMPLETED_MODEL_RETENTION_LIMIT, CodexPriorityCursorAnchor,
     CodexPriorityTurnMetadata, CodexPriorityTurnsCursor,
 };
-pub(crate) use codex::{CodexArchiveState, codex_archive_state, codex_fork_inherited_totals};
+pub(crate) use codex::{
+    CodexArchiveState, CodexRolloutPresence, codex_archive_state, codex_fork_inherited_totals,
+    codex_paginated_implied_baseline, codex_rollout_presence,
+};
 pub(crate) use codex::{CodexForkParseResume, CodexParseMode};
 mod persistence;
 mod save_skip;
