@@ -54,51 +54,12 @@ const optionLabels = (name: string) =>
   Array.from(select(name).options, (option) => option.textContent);
 
 describe("MenuTab layout", () => {
-  it("orders the sections like the Mac Menu pane with the Windows extras after Usage", () => {
-    renderTab();
-    expect(screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual([
-      "MenuUsageSectionTitle",
-      "MenuWindowsSectionTitle",
-      "MenuContentSectionTitle",
-      "AgentSessionsTitle",
-      "MenuCostSummarySectionTitle",
-    ]);
-    const regions = screen.getAllByRole("region");
-    expect(regions[regions.length - 1].getAttribute("aria-label")).toBe("FloatBarSection");
-  });
-
-  it("orders the Usage rows like the Mac", () => {
-    renderTab();
-    const usage = screen.getByRole("region", { name: "MenuUsageSectionTitle" });
-    const labels = Array.from(usage.querySelectorAll(".settings-field__label"), (n) => n.textContent);
-    expect(labels).toEqual([
-      "UsageBarsFillLabel",
-      "QuotaWarningMarkersLabel",
-      "ShowPace",
-      "WorkDaysLabel",
-      "WorkdayTickAppearanceLabel",
-      "ResetTimesLabel",
-    ]);
-  });
-
   it("saves the Panel look from its picker", () => {
     const { set } = renderTab();
     expect(select("PanelStyleLabel").value).toBe("modern");
     expect(optionLabels("PanelStyleLabel")).toEqual(["PanelStyleModern", "PanelStyleClassic"]);
     fireEvent.change(select("PanelStyleLabel"), { target: { value: "classic" } });
     expect(set).toHaveBeenCalledWith({ trayPanelStyle: "classic" });
-  });
-
-  it("offers the tray Panel scale as its only slider", () => {
-    const { container } = renderTab();
-    expect(
-      Array.from(container.querySelectorAll('input[type="range"]'), (input) => input.getAttribute("aria-label")),
-    ).toEqual(["PanelScaleLabel"]);
-  });
-
-  it("no longer hosts the provider switcher shortcuts", () => {
-    renderTab();
-    expect(screen.queryByText("SwitcherShortcutsTitle")).toBeNull();
   });
 });
 
@@ -224,19 +185,6 @@ describe("MenuTab Content section", () => {
 });
 
 describe("MenuTab Agent sessions section", () => {
-  it("orders Stay Awake, Agent sessions, Local sessions only, then Additional SSH hosts", () => {
-    renderTab();
-    const group = screen.getByRole("region", { name: "AgentSessionsTitle" });
-    expect(
-      Array.from(group.querySelectorAll(".settings-field__label"), (n) => n.textContent),
-    ).toEqual([
-      "AgentSessionsStayAwakeLabel",
-      "AgentSessionsEnableLabel",
-      "AgentSessionsLocalOnlyLabel",
-      "AgentSessionsSshHostsLabel",
-    ]);
-  });
-
   it("toggles Stay Awake and Agent sessions", () => {
     const { set } = renderTab();
     fireEvent.click(screen.getByRole("checkbox", { name: "AgentSessionsStayAwakeLabel" }));

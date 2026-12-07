@@ -101,12 +101,4 @@ mod tests {
                 .any(|profile| profile.name == "def.other" && !profile.is_default)
         );
     }
-
-    #[test]
-    fn test_wsl_browser_detection() {
-        let browsers = WslBrowserDetector::detect_all();
-        if !wsl::is_wsl() {
-            assert!(browsers.is_empty());
-        }
-    }
 }

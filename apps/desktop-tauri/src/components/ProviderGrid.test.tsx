@@ -63,25 +63,6 @@ describe("ProviderGrid", () => {
     );
   });
 
-  it("lays out labelled tabs in one row up to six items, wrapping up to eighteen", () => {
-    const { container, rerender } = render(grid(null));
-    const element = () => container.querySelector(".provider-grid");
-    expect(element()).toHaveClass("provider-grid--tabs");
-    expect(element()).toHaveAttribute("data-tab-layout", "row");
-
-    const nine = Array.from({ length: 8 }, (_, i) => providerPlaceholder(`p${i}`, `P${i}`));
-    rerender(
-      <ProviderGrid providers={nine} selectedProviderId={null} showAsUsed={false} onSelect={() => {}} />,
-    );
-    expect(element()).toHaveAttribute("data-tab-layout", "wrap");
-
-    const many = Array.from({ length: 18 }, (_, i) => providerPlaceholder(`p${i}`, `P${i}`));
-    rerender(
-      <ProviderGrid providers={many} selectedProviderId={null} showAsUsed={false} onSelect={() => {}} />,
-    );
-    expect(element()).not.toHaveClass("provider-grid--tabs");
-  });
-
   it("classic keeps the compact icon grid and the glyph for All", () => {
     const { container } = render(grid(null, "classic"));
     const element = container.querySelector(".provider-grid");

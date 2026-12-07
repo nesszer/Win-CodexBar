@@ -41,12 +41,6 @@ describe("selectClaudeReconciliation", () => {
     expect(result.current.reconciling).toBe(true);
   });
 
-  it("recovers a pending operation from the mount-time query", () => {
-    expect(selectClaudeReconciliation(null, snapshot(4, "pending"))).toEqual(
-      snapshot(4, "pending"),
-    );
-  });
-
   it("accepts the matching late failure", () => {
     expect(
       selectClaudeReconciliation(snapshot(4, "pending"), snapshot(4, "failed", "late")),

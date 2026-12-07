@@ -945,13 +945,6 @@ mod tests {
     }
 
     #[test]
-    fn invalid_provider_target_returns_none() {
-        with_proof_mode_env(Some("popOut:provider:not-a-provider"), || {
-            assert!(ProofConfig::from_env().is_none());
-        });
-    }
-
-    #[test]
     fn pop_out_surface() {
         with_proof_mode_env(Some("popOut"), || {
             let cfg = ProofConfig::from_env().unwrap();

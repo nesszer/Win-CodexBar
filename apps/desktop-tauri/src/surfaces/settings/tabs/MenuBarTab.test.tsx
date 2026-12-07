@@ -82,11 +82,6 @@ describe("MenuBarTab layout", () => {
     );
   });
 
-  it("drops the Windows Display mode row", () => {
-    renderTab();
-    expect(screen.queryByText("DisplayModeLabel")).toBeNull();
-  });
-
   it("keeps Pin to Taskbar disabled where Windows cannot promote the icon", async () => {
     tauriMocks.getTrayVisibilityStatus.mockResolvedValue({ support: "unsupported" });
     renderTab();

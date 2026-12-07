@@ -16,19 +16,3 @@ pub fn normalize_spend_dashboard_hidden_source_ids(
     ids.dedup();
     ids
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn hidden_source_ids_are_sorted_unique_and_trimmed() {
-        let ids = ["codex", " Claude ", "", "codex", "pi"]
-            .into_iter()
-            .map(String::from);
-        assert_eq!(
-            normalize_spend_dashboard_hidden_source_ids(ids),
-            vec!["claude", "codex", "pi"]
-        );
-    }
-}

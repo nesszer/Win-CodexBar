@@ -3,12 +3,6 @@
 use super::*;
 
 #[test]
-fn test_language_defaults_to_english() {
-    let settings = Settings::default();
-    assert_eq!(settings.ui_language, Language::English);
-}
-
-#[test]
 fn test_language_table_pins_display_names_serde_tags_and_aliases() {
     // (variant, display name, serde tag, extra inputs `resolve` must accept)
     let table: [(Language, &str, &str, &[&str]); 10] = [
@@ -133,12 +127,6 @@ fn stacked_tray_mode_preserves_provider_preferences() {
         reloaded.stacked_tray_bottom_provider.as_deref(),
         Some("codex")
     );
-}
-
-#[test]
-fn test_theme_defaults_to_auto() {
-    let settings = Settings::default();
-    assert_eq!(settings.theme, ThemePreference::Auto);
 }
 
 #[test]

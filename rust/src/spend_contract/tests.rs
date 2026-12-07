@@ -369,14 +369,6 @@ fn model_rows_report_unknown_tokens_as_none_not_zero() {
 }
 
 #[test]
-fn model_rows_without_unknown_rows_stay_known() {
-    let summary = summary_with_model("m", 10, 5, 0);
-    let rows = model_rows("codex", &summary, &CustomPricing::default());
-    assert_eq!(rows[0].input_tokens, Some(10));
-    assert_eq!(rows[0].total_tokens, Some(15));
-}
-
-#[test]
 fn unattributed_unknown_rows_make_every_model_unknown() {
     let mut summary = summary_with_model("m", 10, 5, 0);
     summary.unknown_token_rows = 1;

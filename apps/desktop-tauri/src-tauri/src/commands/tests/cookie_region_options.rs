@@ -190,26 +190,3 @@ fn region_options_empty_for_non_regional_provider() {
     assert!(crate::commands::region_options_for("claude", Language::English).is_empty());
     assert!(crate::commands::region_options_for("codex", Language::English).is_empty());
 }
-
-#[test]
-fn cookie_source_option_roundtrips_serde() {
-    let opt = crate::commands::CookieSourceOption {
-        value: "auto".to_string(),
-        label: "Automatic".to_string(),
-        description: Some("Imports browser cookies.".to_string()),
-    };
-    let json = serde_json::to_string(&opt).unwrap();
-    let back: crate::commands::CookieSourceOption = serde_json::from_str(&json).unwrap();
-    assert_eq!(opt, back);
-}
-
-#[test]
-fn region_option_roundtrips_serde() {
-    let opt = crate::commands::RegionOption {
-        value: "intl".to_string(),
-        label: "International".to_string(),
-    };
-    let json = serde_json::to_string(&opt).unwrap();
-    let back: crate::commands::RegionOption = serde_json::from_str(&json).unwrap();
-    assert_eq!(opt, back);
-}

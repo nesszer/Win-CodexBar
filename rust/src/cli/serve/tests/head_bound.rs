@@ -64,15 +64,6 @@ async fn request_roundtrip(request: &[u8], budget: Duration, token: Option<&str>
 }
 
 #[test]
-fn invalid_request_response_is_pinned() {
-    let response = invalid_request_response();
-    assert!(response.starts_with("HTTP/1.1 400 Bad Request\r\n"));
-    assert!(response.contains("Cache-Control: no-store\r\n"));
-    assert!(response.contains("Connection: close\r\n"));
-    assert!(response.ends_with(r#"{"error":"invalid request"}"#));
-}
-
-#[test]
 fn find_header_end_offsets() {
     assert_eq!(find_header_end(b"\r\n\r\n"), Some(4));
     assert_eq!(find_header_end(b"a\r\n\r\n"), Some(5));

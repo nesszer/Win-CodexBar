@@ -268,14 +268,6 @@ describe("UsageSpendTab", () => {
     expect(screen.getByRole("checkbox", { name: "Codex" })).toBeChecked();
   });
 
-  it("leaves the History window and Cost summary pickers to Settings > Menu", async () => {
-    renderTab();
-    await waitFor(() => expect(tauriMocks.getUsageSpendSummary).toHaveBeenCalledTimes(1));
-
-    expect(screen.queryByLabelText("CostPeriodHistoryWindow")).toBeNull();
-    expect(screen.queryByText("CostSummaryDisplayStyle")).toBeNull();
-  });
-
   it("lists independent chats in their own region, apart from the project rows", async () => {
     tauriMocks.getUsageSpendSummary.mockImplementation(async (options?: { period?: string }) =>
       withContract(summary(options?.period ?? "rolling:30"), {

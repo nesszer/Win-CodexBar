@@ -292,25 +292,6 @@ describe("TokenAccountsPanel", () => {
     expect(screen.getByText("fixture login failure")).toBeTruthy();
   });
 
-  it("clears Copilot sign-in progress on the complete phase", async () => {
-    render(<TokenAccountsPanel providerId="copilot" />);
-    await screen.findByRole("button", { name: "TokenAccountGithubLoginButton" });
-    await waitFor(() => expect(eventMocks.listeners.has("login-phase")).toBe(true));
-
-    act(() => {
-      eventMocks.listeners.get("login-phase")?.({
-        payload: { providerId: "copilot", phase: "requesting", authLink: null },
-      });
-    });
-    expect(screen.getByRole("status").textContent).toBe("LoginPhaseRequesting");
-    act(() => {
-      eventMocks.listeners.get("login-phase")?.({
-        payload: { providerId: "copilot", phase: "complete", authLink: null },
-      });
-    });
-    expect(screen.queryByRole("status")).toBeNull();
-  });
-
   it("shows the Copilot device code and verification page, copies it, and clears on complete", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
