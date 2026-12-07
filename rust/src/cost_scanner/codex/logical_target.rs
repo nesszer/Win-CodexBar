@@ -499,17 +499,14 @@ impl CodexLineagePlanner {
             None
         };
 
-        // An archived parent has no plain file to stat. Its cached usage stays
-        // the baseline, as upstream keeps it, if the cache holds the whole file.
-        // The live check is used, not the marker: planning runs before the
-        // marker refresh.
+        // An archived parent has no plain file to stat, and nothing in the cache
+        // proves its counters reach this fork: growth after the last scan and
+        // before the archive leaves the same cached state as a complete parse.
+        // Treat it as unresolved, as main does when the parent file is gone.
         if is_archived_codex_rollout(Path::new(&node.path)) {
-            if usage.parsed_bytes.unwrap_or(0) < usage.size
-                || codex_scan_target_size(usage) > usage.size
-            {
-                return None;
-            }
-        } else {
+            return None;
+        }
+        {
             let metadata = fs::metadata(&node.path).ok()?;
             let expected_identity = usage.codex_file_identity.as_ref()?;
             let actual_identity =

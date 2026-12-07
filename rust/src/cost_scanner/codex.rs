@@ -638,9 +638,13 @@ impl CostScanner {
         stats.codex_read_receipt.history_reads =
             stats.codex_read_receipt.history_reads.saturating_add(1);
 
+        // Resume only for the same physical file. A restored replacement at
+        // the same path can be larger than the cached entry, so the size check
+        // alone is not enough.
         if !is_fork
             && !cached_identity_changed
             && let Some(entry) = &cached
+            && identity_matches_cached(entry)
         {
             let start_offset = entry.parsed_bytes.unwrap_or(0);
             let same_partial =

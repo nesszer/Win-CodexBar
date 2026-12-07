@@ -371,7 +371,7 @@ fn write_fork_child(sessions: &Path, fork_at: DateTime<Utc>) -> PathBuf {
 }
 
 #[test]
-fn a_fork_resolves_its_parent_after_the_parent_is_archived() {
+fn a_fork_of_an_archived_parent_is_unresolved() {
     let codex = CodexHome::new();
     let fork_at = recent_codex_fixture_time();
     let (parent, _child) = write_fork_pair(&codex.sessions, fork_at);
@@ -387,15 +387,15 @@ fn a_fork_resolves_its_parent_after_the_parent_is_archived() {
     write_fork_child(&codex.sessions, fork_at);
     let (after, _, cache) = background_scan(7, &codex.dirs(), &codex.cache_root);
 
-    assert_eq!(after.input_tokens, total);
-    assert_eq!(after.sessions_count, 2);
-    assert!(cache.codex_scan_pause_reason.is_none());
-    assert!(!cache.codex_scan_incomplete);
+    // The archived parent keeps its 150. Its counters are not a validated baseline,
+    // so the rewritten child adds nothing (as on main when the parent file is gone).
+    assert!(total > 150);
+    assert_eq!(after.input_tokens, 150);
     assert!(cache.files.contains_key(&key(&parent)));
 }
 
 #[test]
-fn an_archived_fork_keeps_its_inherited_baseline() {
+fn archived_fork_ancestors_keep_their_usage_and_a_new_child_is_unresolved() {
     // Grandparent, then an intermediate fork of it. Both are archived, and a new
     // child forked from the intermediate is scanned for the first time.
     let codex = CodexHome::new();
@@ -434,10 +434,85 @@ fn an_archived_fork_keeps_its_inherited_baseline() {
     );
     let (after, _, cache) = background_scan(7, &codex.dirs(), &codex.cache_root);
 
-    assert_eq!(after.input_tokens, 200);
-    assert_eq!(after.sessions_count, 3);
-    assert!(cache.codex_scan_pause_reason.is_none());
-    assert!(!cache.codex_scan_incomplete);
+    // The ancestors keep their 150 and 30. The new child's baseline comes from
+    // archived rows, which are not validated, so it adds nothing.
+    assert_eq!(after.input_tokens, 180);
     assert!(cache.files.contains_key(&key(&grand)));
     assert!(cache.files.contains_key(&key(&inter)));
+}
+
+#[test]
+fn an_archived_parent_that_grew_unscanned_is_not_a_baseline() {
+    // The parent is cached at 100, grows to 180 with no scan, and is then archived.
+    // A child forked after the growth must not validate the stale 100 as its baseline.
+    let codex = CodexHome::new();
+    let fork_at = recent_codex_fixture_time();
+    let token_start = fork_at - Duration::minutes(10);
+    let parent = write_codex_fork_session_fixture(
+        &codex.sessions,
+        "rollout-parent.jsonl",
+        "parent-session",
+        None,
+        fork_at,
+        token_start,
+        &[100],
+    );
+    let (before, _, _) = explicit_scan(7, &codex.dirs(), &codex.cache_root);
+    assert_eq!(before.input_tokens, 100);
+
+    write_codex_fork_session_fixture(
+        &codex.sessions,
+        "rollout-parent.jsonl",
+        "parent-session",
+        None,
+        fork_at,
+        token_start,
+        &[100, 180],
+    );
+    archive_in_place(&parent, &codex.graveyard);
+    write_codex_fork_session_fixture(
+        &codex.sessions,
+        "rollout-child.jsonl",
+        "child-session",
+        Some("parent-session"),
+        fork_at,
+        fork_at + Duration::seconds(1),
+        &[180, 200],
+    );
+    let (after, _, _) = background_scan(7, &codex.dirs(), &codex.cache_root);
+
+    // With the stale baseline the child would add 100 more. Unresolved, it adds nothing.
+    assert_eq!(after.input_tokens, 100);
+}
+
+#[test]
+fn a_restored_replacement_resumes_from_byte_zero() {
+    // The replacement at the same path has a changed early token row and only
+    // non-token rows appended, so it is larger than the cached entry.
+    let codex = CodexHome::new();
+    let day = today() - Duration::days(2);
+    let dated = write_rollout(&partition_dir(&codex.sessions, day), day, 1, 100);
+    explicit_scan(7, &codex.dirs(), &codex.cache_root);
+    archive_in_place(&dated, &codex.graveyard);
+    background_scan(7, &codex.dirs(), &codex.cache_root);
+
+    let mut body = rollout_body(day, &session_id(1), 50);
+    for _ in 0..5 {
+        let line = serde_json::json!({
+            "timestamp": "2000-01-01T00:00:00.000Z",
+            "type": "event_msg",
+            "payload": {"type": "agent_message", "message": "x".repeat(200)}
+        });
+        body.push_str(&line.to_string());
+        body.push('\n');
+    }
+    write_file(
+        &partition_dir(&codex.sessions, day),
+        &rollout_name(day, 1),
+        &body,
+    );
+
+    let (summary, _, _) = background_scan(7, &codex.dirs(), &codex.cache_root);
+    assert_eq!(summary.input_tokens, 50);
+    assert_eq!(summary.sessions_count, 1);
 }
