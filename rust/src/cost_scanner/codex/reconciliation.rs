@@ -180,8 +180,9 @@ pub(super) fn reconcile_missing_codex_cache_files(
 /// plain file clears the marker. Nothing is reparsed or decompressed.
 /// Every entry is stat'ed, even one discovery listed: a file can be archived
 /// between discovery and parse. A positively present plain file clears the
-/// marker, a missing plain file whose twin exists sets it, and any other I/O
-/// error leaves it unchanged.
+/// marker, a missing plain file whose twin exists sets it, a missing plain file
+/// without a twin clears it (the entry is then a missing file, as on main), and
+/// any other I/O error leaves it unchanged.
 pub(super) fn refresh_codex_archived_markers(
     cache: &mut CostUsageCache,
     pending: &[String],
@@ -198,6 +199,8 @@ pub(super) fn refresh_codex_archived_markers(
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 if is_archived_codex_rollout(Path::new(path)) {
                     usage.codex_archived = Some(true);
+                } else if may_clear && !pending.contains(path.as_str()) {
+                    usage.codex_archived = None;
                 }
             }
             Err(_) => {}
@@ -370,5 +373,37 @@ mod tests {
         ));
         assert!(!codex_current_window_is_established(&source_error, &range));
         assert!(codex_current_window_report(&source_error, &range).is_none());
+    }
+
+    #[test]
+    fn archived_marker_clears_when_plain_file_and_twin_are_gone() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root
+            .path()
+            .join("rollout-2026-01-01T10-00-00-gone.jsonl")
+            .to_string_lossy()
+            .to_string();
+        let archived = || CostUsageFileUsage {
+            codex_archived: Some(true),
+            ..usage("2026-01-01", 10)
+        };
+        let mut cache = CostUsageCache {
+            files: HashMap::from([(path.clone(), archived())]),
+            ..CostUsageCache::default()
+        };
+
+        // An incomplete or cancelled discovery, or a queued path, keeps the marker.
+        refresh_codex_archived_markers(&mut cache, &[], false);
+        assert_eq!(cache.files[&path].codex_archived, Some(true));
+        refresh_codex_archived_markers(&mut cache, std::slice::from_ref(&path), true);
+        assert_eq!(cache.files[&path].codex_archived, Some(true));
+
+        refresh_codex_archived_markers(&mut cache, &[], true);
+        assert_eq!(cache.files[&path].codex_archived, None);
+
+        // With the twin back, the marker is set again.
+        std::fs::write(format!("{path}.zst"), b"synthetic").unwrap();
+        refresh_codex_archived_markers(&mut cache, &[], true);
+        assert_eq!(cache.files[&path].codex_archived, Some(true));
     }
 }

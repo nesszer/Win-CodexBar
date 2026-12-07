@@ -444,8 +444,8 @@ impl CostScanner {
                 && (entry.parsed_bytes.unwrap_or(0) > size || codex_scan_target_size(entry) > size)
         });
         // A restored archive is reparsed from zero: its cached prefix is stale even
-        // when the file grew or shrank. A known identity mismatch is a different
-        // file, not a shrink, so it is not deferred either.
+        // when the file grew or shrank. Any other smaller file, even a replacement
+        // with a new identity, is deferred to an explicit refresh as on main.
         let restored_from_archive = cached
             .as_ref()
             .is_some_and(|entry| entry.codex_archived == Some(true));
@@ -455,11 +455,7 @@ impl CostScanner {
                 file_identity.as_deref(),
             )
         });
-        if trace_was_pruned
-            && !self.options.is_app_driven()
-            && !restored_from_archive
-            && !identity_known_mismatch
-        {
+        if trace_was_pruned && !self.options.is_app_driven() && !restored_from_archive {
             // A shrinking trace invalidates the append cursor. Preserve the
             // validated cache and queue the path for an explicit cold refresh
             // instead of silently replacing history during synchronization.

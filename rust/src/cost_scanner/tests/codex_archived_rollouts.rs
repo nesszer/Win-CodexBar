@@ -921,3 +921,34 @@ fn a_new_child_replaying_after_its_fork_time_stays_unresolved() {
     let (summary, _, _) = background_scan(7, &codex.dirs(), &codex.cache_root);
     assert_eq!(summary.input_tokens, 100);
 }
+
+#[test]
+fn a_smaller_replacement_of_a_never_archived_rollout_waits_for_an_explicit_scan() {
+    // A different physical file, smaller than the cached one, replaces a rollout
+    // that was never archived. A background scan keeps the validated total, as on
+    // main, and an explicit scan reparses the replacement.
+    let codex = CodexHome::new();
+    let day = today() - Duration::days(2);
+    let dir = partition_dir(&codex.sessions, day);
+    let original = format!(
+        "{}{}",
+        rollout_body(day, &session_id(1), 100),
+        padding_rows()
+    );
+    let path = write_file(&dir, &rollout_name(day, 1), &original);
+    let (before, _, _) = explicit_scan(7, &codex.dirs(), &codex.cache_root);
+    assert_eq!(before.input_tokens, 100);
+
+    let replacement = write_file(
+        &codex.graveyard,
+        &rollout_name(day, 1),
+        &rollout_body(day, &session_id(1), 30),
+    );
+    std::fs::rename(&replacement, &path).unwrap();
+
+    let (background, _, cache) = background_scan(7, &codex.dirs(), &codex.cache_root);
+    assert_eq!(background.input_tokens, 100);
+    assert_eq!(archived_marker(&cache, &path), None);
+    let (explicit, _, _) = explicit_scan(7, &codex.dirs(), &codex.cache_root);
+    assert_eq!(explicit.input_tokens, 30);
+}
