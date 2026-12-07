@@ -439,9 +439,10 @@ impl CodexLineagePlanner {
             Ok(None) | Err(()) => return CodexLineageDecision::Unsafe,
             Ok(Some(index)) => index,
         };
-        // An archived parent has no plain file, and its cached counters cannot
-        // prove they reach this fork. Treat it as absent, as main does once the
-        // parent row is gone, so the child keeps its own validated tokens.
+        // An archived parent has no plain file, so nothing here proves its cached
+        // counters reach this fork. Treat it as absent: a cached child keeps its
+        // validated baseline, and a new child must prove the baseline from its
+        // own replay (`archived_parent_baseline`).
         if is_archived_codex_rollout(Path::new(&graph.nodes[node_index].path)) {
             return CodexLineageDecision::ParentAbsent;
         }
@@ -458,7 +459,25 @@ impl CodexLineagePlanner {
         node_index: usize,
         child_fork_timestamp: Option<&str>,
     ) -> Option<crate::core::CodexTotals> {
-        self.parent_owner_baseline_at_depth(cache, node_index, child_fork_timestamp, 0)
+        self.parent_owner_baseline_at_depth(cache, node_index, child_fork_timestamp, 0, false)
+    }
+
+    /// Cached counters of an archived parent at a child's fork time, from a
+    /// complete parse of its plain file. Growth after that parse and before the
+    /// archive leaves the same cache, so the caller must check them against the
+    /// counters the child replays before it bills against them.
+    pub(super) fn archived_parent_baseline(
+        &self,
+        cache: &CostUsageCache,
+        parent_session_id: Option<&str>,
+        child_fork_timestamp: Option<&str>,
+    ) -> Option<crate::core::CodexTotals> {
+        let graph = self.graph()?;
+        let node_index = graph.unique_owner(parent_session_id?).ok()??;
+        if !is_archived_codex_rollout(Path::new(&graph.nodes[node_index].path)) {
+            return None;
+        }
+        self.parent_owner_baseline_at_depth(cache, node_index, child_fork_timestamp, 0, true)
     }
 
     /// Cumulative counters of one parent at a descendant's fork time. Ancestors
@@ -470,6 +489,7 @@ impl CodexLineagePlanner {
         node_index: usize,
         child_fork_timestamp: Option<&str>,
         depth: usize,
+        archived_parent: bool,
     ) -> Option<crate::core::CodexTotals> {
         if depth >= CODEX_MAX_LINEAGE_DEPTH {
             return None;
@@ -496,6 +516,7 @@ impl CodexLineagePlanner {
                 parent_index,
                 usage.codex_fork_timestamp.as_deref(),
                 depth + 1,
+                false,
             )?;
             if &baseline != inherited {
                 return None;
@@ -505,14 +526,15 @@ impl CodexLineagePlanner {
             None
         };
 
-        // An archived parent has no plain file to stat, and nothing in the cache
-        // proves its counters reach this fork: growth after the last scan and
-        // before the archive leaves the same cached state as a complete parse.
-        // Treat it as unresolved, as main does when the parent file is gone.
+        // An archived parent has no plain file to stat. Only the direct parent of
+        // a child that checks the result against its own replay may use the
+        // cached counters, and only from a complete parse. Archived ancestors
+        // stay unresolved, as on main when the parent file is gone.
         if is_archived_codex_rollout(Path::new(&node.path)) {
-            return None;
-        }
-        {
+            if !archived_parent || depth > 0 || usage.parsed_bytes.unwrap_or(0) < usage.size {
+                return None;
+            }
+        } else {
             let metadata = fs::metadata(&node.path).ok()?;
             let expected_identity = usage.codex_file_identity.as_ref()?;
             let actual_identity =

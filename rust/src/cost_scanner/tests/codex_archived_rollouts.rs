@@ -440,8 +440,9 @@ fn archived_fork_ancestors_keep_their_usage_and_a_new_child_is_unresolved() {
     );
     let (after, _, cache) = background_scan(7, &codex.dirs(), &codex.cache_root);
 
-    // The ancestors keep their 150 and 30. The new child's baseline comes from
-    // archived rows, which are not validated, so it adds nothing.
+    // The ancestors keep their 150 and 30. The new child replays the cached 180,
+    // but its parent is an archived fork whose own baseline comes from an archived
+    // grandparent, which is not validated, so the child adds nothing.
     assert_eq!(after.input_tokens, 180);
     assert!(cache.files.contains_key(&key(&grand)));
     assert!(cache.files.contains_key(&key(&inter)));
@@ -487,7 +488,8 @@ fn an_archived_parent_that_grew_unscanned_is_not_a_baseline() {
     );
     let (after, _, _) = background_scan(7, &codex.dirs(), &codex.cache_root);
 
-    // With the stale baseline the child would add 100 more. Unresolved, it adds nothing.
+    // With the stale baseline the child would add 100 more. It replays 180, not
+    // the cached 100, so it stays unresolved and adds nothing.
     assert_eq!(after.input_tokens, 100);
 }
 
@@ -695,81 +697,88 @@ fn a_restored_parent_resolves_the_child_without_double_counting() {
     assert!(!cache.codex_scan_incomplete);
 }
 
-/// The window's input total for one parent with a single 100-token row, archived,
-/// and children that each add 20 tokens. `grow` adds a 180-token row to the
-/// parent after its last scan (unscanned growth). `cached` means the children were
-/// scanned before the archive instead of after it.
+/// The window's input total when a parent with one 100-token row is archived and
+/// `children` fork it, each adding 20 tokens. A child's first token row replays
+/// the counters it inherited at the fork. `grow`: the parent reaches 180 after its
+/// last scan and before the archive, and new children fork after that growth.
+/// `cached`: the children forked at 100 and were scanned before the archive; they
+/// are rewritten afterwards so they are reparsed against the archived parent.
 fn archived_parent_day_total(grow: bool, children: usize, cached: bool) -> u64 {
     let codex = CodexHome::new();
-    let fork_at = recent_codex_fixture_time();
-    let parent_start = fork_at - Duration::minutes(10);
-    let parent = write_codex_fork_session_fixture(
-        &codex.sessions,
-        "rollout-parent.jsonl",
-        "parent-session",
-        None,
-        fork_at,
-        parent_start,
-        &[100],
-    );
-    let child = |n: usize, tokens: &[i64]| {
+    let base = recent_codex_fixture_time();
+    let ms = Duration::milliseconds;
+    let write_parent = |totals: &[i64]| {
+        write_codex_fork_session_fixture(
+            &codex.sessions,
+            "rollout-parent.jsonl",
+            "parent-session",
+            None,
+            base,
+            base,
+            totals,
+        )
+    };
+    let child = |n: usize, fork_at: DateTime<Utc>, totals: &[i64]| {
         write_codex_fork_session_fixture(
             &codex.sessions,
             &format!("rollout-child{n}.jsonl"),
             &format!("child-session-{n}"),
             Some("parent-session"),
             fork_at,
-            fork_at + Duration::seconds(1),
-            tokens,
+            fork_at + ms(100),
+            totals,
         );
     };
+    let parent = write_parent(&[100]);
     if cached {
         for n in 0..children {
-            child(n, &[100, 120]);
+            child(n, base + ms(500), &[100, 120]);
         }
     }
     explicit_scan(7, &codex.dirs(), &codex.cache_root);
     if grow {
-        write_codex_fork_session_fixture(
-            &codex.sessions,
-            "rollout-parent.jsonl",
-            "parent-session",
-            None,
-            fork_at,
-            parent_start,
-            &[100, 180],
-        );
+        write_parent(&[100, 180]);
     }
     archive_in_place(&parent, &codex.graveyard);
     if !cached {
+        let inherited = if grow { 180 } else { 100 };
         for n in 0..children {
-            child(n, &[180, 200]);
+            child(n, base + ms(5_000), &[inherited, inherited + 20]);
         }
     }
     std::thread::sleep(std::time::Duration::from_millis(50));
     if cached {
         for n in 0..children {
-            child(n, &[100, 120]);
+            child(n, base + ms(500), &[100, 120]);
         }
     }
-    let (summary, _, _) = background_scan(7, &codex.dirs(), &codex.cache_root);
-    summary.input_tokens
+    let (first, _, _) = background_scan(7, &codex.dirs(), &codex.cache_root);
+    let (second, _, _) = background_scan(7, &codex.dirs(), &codex.cache_root);
+    assert_eq!(first.input_tokens, second.input_tokens);
+    second.input_tokens
 }
 
-/// Day totals under the ParentAbsent rule. The true totals are in the comments:
-/// a fully scanned parent that is archived gives 120 with one child, and unscanned
-/// growth gives 200 with one child and 220 with two. The new-child cases under the
-/// stale parent meet the parent's cached 100 only, so the child adds nothing.
+/// Day totals with an archived fork parent. A new child uses the parent's cached
+/// counters only when its first token row replays exactly those counters, so a
+/// complete parent gives the true total and a parent that grew unscanned leaves
+/// the child unresolved instead of inflating it. Each row is at least main's total
+/// with the parent file deleted (measured: 100, 100, 120, 100, 100, 120, 140).
+/// Gap: the growth an archived parent gained after its last scan is never seen,
+/// because the `.zst` is not decoded, and a child forked after that growth bills
+/// nothing (as on main) because no validated baseline exists for it.
 #[test]
-fn archived_parent_day_totals_under_parent_absent() {
-    // full parent (100), new child: true 120. The new child adds nothing.
-    assert_eq!(archived_parent_day_total(false, 1, false), 100);
-    // full parent (100), child cached before the archive: true 120.
+fn archived_parent_day_totals() {
+    // Complete parent, new children: true 120 and 140.
+    assert_eq!(archived_parent_day_total(false, 1, false), 120);
+    assert_eq!(archived_parent_day_total(false, 2, false), 140);
+    // Complete parent, child cached before the archive: true 120.
     assert_eq!(archived_parent_day_total(false, 1, true), 120);
-    // stale parent (cached 100, grew to 180), new child: true 200.
+    // Stale parent (cached 100, grew to 180), new children: true 200 and 220. The
+    // children replay 180, not the cached 100, so they stay unresolved.
     assert_eq!(archived_parent_day_total(true, 1, false), 100);
-    // stale parent, two new children: true 220.
     assert_eq!(archived_parent_day_total(true, 2, false), 100);
-    // stale parent, child cached before the growth: true 200.
+    // Stale parent, children cached before the growth: true 200 and 220. Only the
+    // parent's unseen 80 is missing.
     assert_eq!(archived_parent_day_total(true, 1, true), 120);
+    assert_eq!(archived_parent_day_total(true, 2, true), 140);
 }

@@ -634,13 +634,13 @@ pub struct JsonlScanner;
 pub(crate) mod codex;
 pub use codex::CodexRequestLedgerState;
 pub use codex::home_scope::CodexHomeScope;
-pub(crate) use codex::is_archived_codex_rollout;
 pub(crate) use codex::priority::CodexPriorityOverlay;
 pub use codex::priority::{
     CODEX_PRIORITY_COMPLETED_MODEL_RETENTION_LIMIT, CodexPriorityCursorAnchor,
     CodexPriorityTurnMetadata, CodexPriorityTurnsCursor,
 };
 pub(crate) use codex::{CodexForkParseResume, CodexParseMode};
+pub(crate) use codex::{first_codex_cumulative_totals, is_archived_codex_rollout};
 mod persistence;
 mod save_skip;
 #[cfg(test)]

@@ -651,6 +651,28 @@ pub(crate) fn is_archived_codex_rollout(path: &Path) -> bool {
     fs::metadata(PathBuf::from(twin)).is_ok_and(|metadata| metadata.is_file())
 }
 
+/// Cumulative counters of a rollout's first token row, or `None` when that row
+/// carries no `total_token_usage`. A fork child's first token row replays the
+/// counters it inherited from its parent at the fork.
+pub(crate) fn first_codex_cumulative_totals(path: &Path) -> Option<CodexTotals> {
+    let mut reader = BufReader::new(File::open(path).ok()?);
+    loop {
+        let BoundedJsonlLine::Retained { bytes, .. } =
+            read_bounded_jsonl_line(&mut reader, CODEX_JSONL_MAX_LINE_BYTES).ok()??
+        else {
+            continue;
+        };
+        let Ok(obj) = serde_json::from_slice::<Value>(&bytes) else {
+            continue;
+        };
+        if let Some(payload) = helpers::token_count_payload(&obj) {
+            return payload
+                .pointer("/info/total_token_usage")
+                .map(helpers::read_token_totals);
+        }
+    }
+}
+
 #[cfg(test)]
 #[path = "tests.rs"]
 mod tests;
