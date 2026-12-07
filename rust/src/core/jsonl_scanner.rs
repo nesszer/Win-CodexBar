@@ -639,7 +639,7 @@ pub struct JsonlScanner;
 pub(crate) mod codex;
 pub use codex::CodexRequestLedgerState;
 #[cfg(test)]
-pub(crate) use codex::classify_codex_archive_twin;
+pub(crate) use codex::classify_codex_archive;
 pub use codex::home_scope::CodexHomeScope;
 pub(crate) use codex::priority::CodexPriorityOverlay;
 pub use codex::priority::{

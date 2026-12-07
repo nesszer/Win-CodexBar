@@ -638,15 +638,55 @@ impl CostScanner {
             parent_owner_expected,
         );
         // A cached baseline of a child whose parent is archived (or whose state
-        // cannot be told) came from the replay or parse of one physical file. A
-        // replacement at the same path, or a missing identity, must prove its own
-        // replay instead of reusing it.
-        let reusable_cached_fork_state = matching_cached_fork_state.filter(|state| {
-            cached_identity_matches
-                || lineage_decision != CodexLineageDecision::ParentAbsent
-                || !(state.archived_replay
-                    || planner.parent_may_be_archived(codex_forked_from_id.as_deref()))
-        });
+        // cannot be told) was validated against one physical file. Another file
+        // at the same path, or a cached entry without an identity, keeps it only
+        // when its own fork-point replay still gives the cached inherited
+        // counters: a restored copy of the same child does, a replacement with
+        // another history does not. A file that cannot be identified, or a
+        // replay cut short by the byte allowance, is deferred with its cache
+        // entry kept. Paginated continuations raise their inherited counters
+        // past the replay, so they keep the cached state as on main.
+        let same_counters = |left: &crate::core::CodexTotals, right: &crate::core::CodexTotals| {
+            (left.input, left.cached, left.output) == (right.input, right.cached, right.output)
+        };
+        let identity_check_needed = !cached_identity_matches
+            && !paginated_continuation
+            && lineage_decision == CodexLineageDecision::ParentAbsent
+            && matching_cached_fork_state.is_some_and(|state| {
+                state.archived_replay
+                    || planner.parent_may_be_archived(codex_forked_from_id.as_deref())
+            });
+        let deferred = |bytes: i64| CodexFileScanOutcome {
+            bytes_read: bytes,
+            is_complete: false,
+            replay_bytes: bytes,
+            baseline_established: false,
+        };
+        let mut replay_bytes = 0_i64;
+        let mut fork_replay = None;
+        let mut reusable_cached_fork_state = matching_cached_fork_state;
+        if identity_check_needed {
+            if file_identity.is_none() {
+                return deferred(0);
+            }
+            let (replayed, bytes) = codex_fork_timestamp.as_deref().map_or((None, 0), |fork| {
+                crate::core::codex_fork_inherited_totals(path, fork, max_bytes_to_read)
+            });
+            if replayed.is_none() && max_bytes_to_read.is_some_and(|limit| bytes >= limit) {
+                return deferred(bytes);
+            }
+            replay_bytes = bytes;
+            let inherited =
+                matching_cached_fork_state.and_then(|state| state.inherited_totals.as_ref());
+            if !replayed
+                .as_ref()
+                .zip(inherited)
+                .is_some_and(|(replayed, inherited)| same_counters(replayed, inherited))
+            {
+                reusable_cached_fork_state = None;
+            }
+            fork_replay = Some(replayed);
+        }
         let mut accounting_mode = lineage_decision.accounting_mode(
             reusable_cached_fork_state,
             &session_metadata,
@@ -658,7 +698,6 @@ impl CostScanner {
         // higher counters there, and a child with no row at or before the fork
         // proves nothing, so either stays unresolved, as on main. The replay read
         // is charged to this refresh's byte budget.
-        let mut replay_bytes = 0_i64;
         let mut accepted_archived_replay = false;
         if accounting_mode.is_unresolved()
             && lineage_decision == CodexLineageDecision::ParentAbsent
@@ -670,13 +709,17 @@ impl CostScanner {
             )
             && let Some(fork_timestamp) = codex_fork_timestamp.as_deref()
         {
-            let (replayed, bytes) =
-                crate::core::codex_fork_inherited_totals(path, fork_timestamp, max_bytes_to_read);
-            replay_bytes = bytes;
-            if replayed.is_some_and(|replayed| {
-                (replayed.input, replayed.cached, replayed.output)
-                    == (baseline.input, baseline.cached, baseline.output)
-            }) {
+            // Reuse the identity check's replay of this file when there was one.
+            let replayed = fork_replay.take().unwrap_or_else(|| {
+                let (replayed, bytes) = crate::core::codex_fork_inherited_totals(
+                    path,
+                    fork_timestamp,
+                    max_bytes_to_read,
+                );
+                replay_bytes = bytes;
+                replayed
+            });
+            if replayed.is_some_and(|replayed| same_counters(&replayed, &baseline)) {
                 accepted_archived_replay = true;
                 accounting_mode = CodexAccountingMode::Baseline {
                     baseline,

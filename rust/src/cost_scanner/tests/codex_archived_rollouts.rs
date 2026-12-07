@@ -1322,3 +1322,74 @@ fn a_shorter_file_restored_outside_the_lookback_is_reparsed_when_it_widens() {
     let (summary, _, _) = background_scan(30, &codex.dirs(), &codex.cache_root);
     assert_eq!(summary.input_tokens, 30);
 }
+
+#[test]
+fn a_restored_child_of_a_grown_archived_parent_keeps_its_tokens() {
+    // The child forks the parent at 100 and is validated while the parent is
+    // live. The child is archived, the parent goes on to 300 and is scanned, then
+    // it is archived too. (A live child is already unresolved once its parent's
+    // rows past the fork are scanned.) Resuming the child restores it as a new
+    // physical file. The archived parent's cache has rows past the fork, so it
+    // gives no baseline, but the child's fork point still replays its cached 100:
+    // it keeps its 20, and a turn appended after the restore counts.
+    let codex = CodexHome::new();
+    let base = recent_codex_fixture_time();
+    let write_parent = |totals: &[i64]| {
+        write_codex_fork_session_fixture(
+            &codex.sessions,
+            "rollout-parent.jsonl",
+            "parent-session",
+            None,
+            base,
+            base,
+            totals,
+        )
+    };
+    let parent = write_parent(&[100]);
+    let fork_at = base + Duration::milliseconds(500);
+    let child = write_replaying_child(&codex.sessions, "parent-session", 0, fork_at, &[100], 20);
+    let (live, _, cache) = explicit_scan(7, &codex.dirs(), &codex.cache_root);
+    assert_eq!(live.input_tokens, 120);
+    let state = cached_file(&cache, &child)
+        .codex_fork_accounting_state
+        .as_ref()
+        .unwrap();
+    assert!(!state.archived_replay);
+
+    archive_in_place(&child, &codex.graveyard);
+    background_scan(7, &codex.dirs(), &codex.cache_root);
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    write_parent(&[100, 300]);
+    let (grown, _, _) = background_scan(7, &codex.dirs(), &codex.cache_root);
+    assert_eq!(grown.input_tokens, 320);
+    archive_in_place(&parent, &codex.graveyard);
+    let (archived, _, _) = background_scan(7, &codex.dirs(), &codex.cache_root);
+    assert_eq!(archived.input_tokens, 320);
+
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    let staged = codex.base.join("staged-child.jsonl");
+    std::fs::copy(codex.graveyard.join(child.file_name().unwrap()), &staged).unwrap();
+    std::fs::rename(&staged, &child).unwrap();
+    let (restored, _, cache) = background_scan(7, &codex.dirs(), &codex.cache_root);
+    assert!(!cached_file(&cache, &child).codex_unresolved_fork_parent);
+    assert_eq!(cached_input_total(cached_file(&cache, &child)), 20);
+    assert_eq!(restored.input_tokens, 320);
+
+    let turn = serde_json::json!({
+        "timestamp": (fork_at + Duration::seconds(2)).to_rfc3339(),
+        "type": "event_msg",
+        "payload": {"type": "token_count", "info": {
+            "model": "gpt-5",
+            "total_token_usage": {"input_tokens": 150, "cached_input_tokens": 0, "output_tokens": 5}
+        }}
+    });
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&child)
+        .unwrap();
+    std::io::Write::write_all(&mut file, format!("{turn}\n").as_bytes()).unwrap();
+    drop(file);
+    let (appended, _, cache) = background_scan(7, &codex.dirs(), &codex.cache_root);
+    assert_eq!(cached_input_total(cached_file(&cache, &child)), 50);
+    assert_eq!(appended.input_tokens, 350);
+}

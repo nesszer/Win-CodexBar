@@ -428,28 +428,45 @@ mod tests {
     }
 
     #[test]
-    fn only_a_missing_twin_confirms_a_rollout_is_not_archived() {
-        use crate::core::{CodexArchiveState, classify_codex_archive_twin};
+    fn only_not_found_confirms_a_rollout_is_not_archived() {
+        use crate::core::{CodexArchiveState, classify_codex_archive};
         use std::io::{Error, ErrorKind};
 
+        fn missing<T>() -> std::io::Result<T> {
+            Err(Error::from(ErrorKind::NotFound))
+        }
+        fn denied<T>() -> std::io::Result<T> {
+            Err(Error::from(ErrorKind::PermissionDenied))
+        }
+        let twin_unread = || -> std::io::Result<bool> { panic!("plain file decides") };
+        // The plain file decides first: present, or unreadable.
         assert_eq!(
-            classify_codex_archive_twin(Ok(true)),
+            classify_codex_archive(Ok(()), twin_unread),
+            CodexArchiveState::NotArchived
+        );
+        assert_eq!(
+            classify_codex_archive(denied(), twin_unread),
+            CodexArchiveState::Unknown
+        );
+        // A missing plain file defers to the twin.
+        assert_eq!(
+            classify_codex_archive(missing(), || Ok(true)),
             CodexArchiveState::Archived
         );
         assert_eq!(
-            classify_codex_archive_twin(Ok(false)),
+            classify_codex_archive(missing(), || Ok(false)),
             CodexArchiveState::NotArchived
         );
         assert_eq!(
-            classify_codex_archive_twin(Err(Error::from(ErrorKind::NotFound))),
+            classify_codex_archive(missing(), missing),
             CodexArchiveState::NotArchived
         );
         assert_eq!(
-            classify_codex_archive_twin(Err(Error::from(ErrorKind::PermissionDenied))),
+            classify_codex_archive(missing(), denied),
             CodexArchiveState::Unknown
         );
         assert_eq!(
-            classify_codex_archive_twin(Err(Error::other("device error"))),
+            classify_codex_archive(missing(), || Err(Error::other("device error"))),
             CodexArchiveState::Unknown
         );
     }

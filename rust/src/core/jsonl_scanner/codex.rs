@@ -661,24 +661,26 @@ pub(crate) fn codex_archive_state(path: &Path) -> CodexArchiveState {
     if !is_rollout {
         return CodexArchiveState::NotArchived;
     }
-    match fs::metadata(path) {
-        Ok(_) => return CodexArchiveState::NotArchived,
+    classify_codex_archive(fs::metadata(path).map(|_| ()), || {
+        let mut twin = path.as_os_str().to_os_string();
+        twin.push(".zst");
+        fs::metadata(PathBuf::from(twin)).map(|metadata| metadata.is_file())
+    })
+}
+
+/// Archive state from the plain rollout's metadata and, once that file is
+/// confirmed missing, its `.zst` twin's (`Ok(is_file)`). Only `NotFound`
+/// confirms that a file is absent.
+pub(crate) fn classify_codex_archive(
+    plain: std::io::Result<()>,
+    twin_is_file: impl FnOnce() -> std::io::Result<bool>,
+) -> CodexArchiveState {
+    match plain {
+        Ok(()) => return CodexArchiveState::NotArchived,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(_) => return CodexArchiveState::Unknown,
     }
-    let mut twin = path.as_os_str().to_os_string();
-    twin.push(".zst");
-    classify_codex_archive_twin(
-        fs::metadata(PathBuf::from(twin)).map(|metadata| metadata.is_file()),
-    )
-}
-
-/// Archive state from the `.zst` twin's metadata (`Ok(is_file)`) once the plain
-/// rollout is confirmed missing. Only `NotFound` confirms the twin is absent.
-pub(crate) fn classify_codex_archive_twin(
-    twin_is_file: std::io::Result<bool>,
-) -> CodexArchiveState {
-    match twin_is_file {
+    match twin_is_file() {
         Ok(true) => CodexArchiveState::Archived,
         Ok(false) => CodexArchiveState::NotArchived,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
