@@ -182,9 +182,18 @@ pub(super) fn reconcile_missing_codex_cache_files(
 /// between discovery and parse. A positively present plain file clears the
 /// marker, a missing plain file whose twin exists sets it, and any other I/O
 /// error leaves it unchanged.
-pub(super) fn refresh_codex_archived_markers(cache: &mut CostUsageCache) {
+pub(super) fn refresh_codex_archived_markers(
+    cache: &mut CostUsageCache,
+    pending: &[String],
+    may_clear: bool,
+) {
+    // A queued restored archive keeps its marker until it is parsed. Clearing
+    // needs a complete, uncancelled discovery; setting does not, so an entry kept
+    // through an incomplete scan still gets its marker.
+    let pending: HashSet<&str> = pending.iter().map(String::as_str).collect();
     for (path, usage) in &mut cache.files {
         match fs::metadata(path) {
+            Ok(_) if !may_clear || pending.contains(path.as_str()) => {}
             Ok(_) => usage.codex_archived = None,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 if is_archived_codex_rollout(Path::new(path)) {

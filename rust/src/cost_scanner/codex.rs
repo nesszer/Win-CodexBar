@@ -16,8 +16,8 @@ mod reconciliation;
 mod scan;
 use cache_days::rebuild_cache_days;
 use flat_sources::{
-    CodexFlatListing, earliest_flat_codex_day, is_flat_codex_path_in_scan_window,
-    relocate_moved_codex_rollouts,
+    CodexFlatListing, earliest_archived_codex_day, earliest_flat_codex_day,
+    is_flat_codex_path_in_scan_window, relocate_moved_codex_rollouts,
 };
 use fork_resume::CodexForkResume;
 use logical_target::*;
@@ -443,7 +443,23 @@ impl CostScanner {
             entry.size > size
                 && (entry.parsed_bytes.unwrap_or(0) > size || codex_scan_target_size(entry) > size)
         });
-        if trace_was_pruned && !self.options.is_app_driven() {
+        // A restored archive is reparsed from zero: its cached prefix is stale even
+        // when the file grew or shrank. A known identity mismatch is a different
+        // file, not a shrink, so it is not deferred either.
+        let restored_from_archive = cached
+            .as_ref()
+            .is_some_and(|entry| entry.codex_archived == Some(true));
+        let identity_known_mismatch = cached.as_ref().is_some_and(|entry| {
+            codex_identity_known_mismatch(
+                entry.codex_file_identity.as_deref(),
+                file_identity.as_deref(),
+            )
+        });
+        if trace_was_pruned
+            && !self.options.is_app_driven()
+            && !restored_from_archive
+            && !identity_known_mismatch
+        {
             // A shrinking trace invalidates the append cursor. Preserve the
             // validated cache and queue the path for an explicit cold refresh
             // instead of silently replacing history during synchronization.
@@ -644,7 +660,8 @@ impl CostScanner {
         if !is_fork
             && !cached_identity_changed
             && let Some(entry) = &cached
-            && identity_matches_cached(entry)
+            && !restored_from_archive
+            && !identity_known_mismatch
         {
             let start_offset = entry.parsed_bytes.unwrap_or(0);
             let same_partial =

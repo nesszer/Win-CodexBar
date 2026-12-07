@@ -439,6 +439,12 @@ impl CodexLineagePlanner {
             Ok(None) | Err(()) => return CodexLineageDecision::Unsafe,
             Ok(Some(index)) => index,
         };
+        // An archived parent has no plain file, and its cached counters cannot
+        // prove they reach this fork. Treat it as absent, as main does once the
+        // parent row is gone, so the child keeps its own validated tokens.
+        if is_archived_codex_rollout(Path::new(&graph.nodes[node_index].path)) {
+            return CodexLineageDecision::ParentAbsent;
+        }
         self.parent_owner_baseline(cache, node_index, child_fork_timestamp)
             .map_or(
                 CodexLineageDecision::Unsafe,
@@ -606,6 +612,14 @@ pub(super) fn cached_codex_file_is_fresh(
         && codex_scan_target_size(entry) == size
         && entry.parsed_bytes.unwrap_or(0) >= size
         && planner.cached_usage_is_safe(cache, entry)
+}
+
+/// Whether both identities are known and differ. A missing identity on either
+/// side is not evidence of a different file, so it does not block a resume.
+pub(super) fn codex_identity_known_mismatch(expected: Option<&str>, actual: Option<&str>) -> bool {
+    expected
+        .zip(actual)
+        .is_some_and(|(expected, actual)| expected != actual)
 }
 
 pub(super) fn codex_file_identity_matches(expected: Option<&str>, actual: Option<&str>) -> bool {

@@ -352,6 +352,21 @@ fn drop_codex_cache_path(cache: &mut CostUsageCache, path: &str) {
 /// The oldest day a flat rollout name carries, so an all-available window
 /// also reaches archived history older than the first date partition. Days
 /// before 1970 are stray names, not sessions.
+/// Earliest day of a retained archived rollout: a cached entry whose marker is
+/// set, so its plain file is gone and its `.jsonl.zst` twin exists. This only
+/// widens the all-available window. Archives are never parse candidates.
+pub(super) fn earliest_archived_codex_day(cache: &CostUsageCache) -> Option<NaiveDate> {
+    cache
+        .files
+        .iter()
+        .filter(|(_, usage)| usage.codex_archived == Some(true))
+        .filter_map(|(path, _)| {
+            let name = Path::new(path).file_name()?.to_string_lossy().into_owned();
+            CostUsageDayRange::parse_day_key(JsonlScanner::codex_filename_day_key(&name)?)
+        })
+        .min()
+}
+
 pub(super) fn earliest_flat_codex_day(sessions_dirs: &[PathBuf]) -> Option<NaiveDate> {
     codex_flat_dirs(sessions_dirs)
         .iter()

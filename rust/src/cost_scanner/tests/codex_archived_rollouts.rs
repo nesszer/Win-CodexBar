@@ -7,6 +7,7 @@
 
 use super::*;
 use crate::core::prune_out_of_window_for_budget;
+use chrono::Datelike;
 
 fn today() -> NaiveDate {
     Local::now().date_naive()
@@ -371,7 +372,7 @@ fn write_fork_child(sessions: &Path, fork_at: DateTime<Utc>) -> PathBuf {
 }
 
 #[test]
-fn a_fork_of_an_archived_parent_is_unresolved() {
+fn a_fork_of_an_archived_parent_keeps_its_own_tokens() {
     let codex = CodexHome::new();
     let fork_at = recent_codex_fixture_time();
     let (parent, _child) = write_fork_pair(&codex.sessions, fork_at);
@@ -387,11 +388,16 @@ fn a_fork_of_an_archived_parent_is_unresolved() {
     write_fork_child(&codex.sessions, fork_at);
     let (after, _, cache) = background_scan(7, &codex.dirs(), &codex.cache_root);
 
-    // The archived parent keeps its 150. Its counters are not a validated baseline,
-    // so the rewritten child adds nothing (as on main when the parent file is gone).
-    assert!(total > 150);
-    assert_eq!(after.input_tokens, 150);
+    // The child keeps its own post-fork tokens through its cached validated
+    // baseline, as on main when the parent row is gone. It is not left pending.
+    assert_eq!(after.input_tokens, total);
     assert!(cache.files.contains_key(&key(&parent)));
+    assert!(cache.codex_pending_paths.is_empty());
+    assert!(!cache.codex_scan_incomplete);
+    let (again, _, cache) = background_scan(7, &codex.dirs(), &codex.cache_root);
+    assert_eq!(again.input_tokens, total);
+    assert!(cache.codex_pending_paths.is_empty());
+    assert!(!cache.codex_scan_incomplete);
 }
 
 #[test]
@@ -515,4 +521,255 @@ fn a_restored_replacement_resumes_from_byte_zero() {
     let (summary, _, _) = background_scan(7, &codex.dirs(), &codex.cache_root);
     assert_eq!(summary.input_tokens, 50);
     assert_eq!(summary.sessions_count, 1);
+}
+
+#[test]
+fn an_unchanged_counted_child_of_an_archived_parent_keeps_its_tokens() {
+    let codex = CodexHome::new();
+    let fork_at = recent_codex_fixture_time();
+    let (parent, _child) = write_fork_pair(&codex.sessions, fork_at);
+    let (before, _, _) = explicit_scan(7, &codex.dirs(), &codex.cache_root);
+    let total = before.input_tokens;
+    assert_eq!(total, 180);
+
+    archive_in_place(&parent, &codex.graveyard);
+    let (first, _, cache) = background_scan(7, &codex.dirs(), &codex.cache_root);
+    assert_eq!(first.input_tokens, total);
+    assert!(cache.codex_pending_paths.is_empty());
+    assert!(!cache.codex_scan_incomplete);
+    let (second, _, cache) = background_scan(7, &codex.dirs(), &codex.cache_root);
+    assert_eq!(second.input_tokens, total);
+    assert!(cache.codex_pending_paths.is_empty());
+    assert!(!cache.codex_scan_incomplete);
+}
+
+#[test]
+fn a_legacy_entry_without_identity_resumes_on_append() {
+    // Caches written before file identities existed have no identity. An append
+    // must still resume from the cached offset rather than reparse the file.
+    let codex = CodexHome::new();
+    let day = today() - Duration::days(2);
+    let path = write_rollout(&partition_dir(&codex.sessions, day), day, 1, 100);
+    explicit_scan(7, &codex.dirs(), &codex.cache_root);
+
+    let mut cache = JsonlScanner::load_cache(ProviderId::Codex, Some(&codex.cache_root));
+    cache
+        .files
+        .get_mut(&key(&path))
+        .expect("cached")
+        .codex_file_identity = None;
+    JsonlScanner::save_cache(ProviderId::Codex, &mut cache, Some(&codex.cache_root));
+
+    let appended = format!(
+        "{}{}",
+        std::fs::read_to_string(&path).unwrap(),
+        rollout_body(day, &session_id(1), 150)
+            .lines()
+            .nth(1)
+            .map(|line| format!("{line}\n"))
+            .unwrap()
+    );
+    std::fs::write(&path, &appended).unwrap();
+    let (summary, stats, _) = background_scan(7, &codex.dirs(), &codex.cache_root);
+
+    assert_eq!(summary.input_tokens, 150);
+    assert!(stats.codex_bytes_read < std::fs::metadata(&path).unwrap().len());
+}
+
+/// Five non-token rows that make a restored file larger than the original.
+fn padding_rows() -> String {
+    (0..5)
+        .map(|_| {
+            let line = serde_json::json!({
+                "timestamp": "2000-01-01T00:00:00.000Z",
+                "type": "event_msg",
+                "payload": {"type": "agent_message", "message": "x".repeat(200)}
+            });
+            format!("{line}\n")
+        })
+        .collect()
+}
+
+#[test]
+fn a_same_identity_move_back_after_an_edit_reparses_from_zero() {
+    // Moved out, edited, and moved back to the same path: the same physical file
+    // grows, so an offset resume would keep the stale early total of 100.
+    let codex = CodexHome::new();
+    let day = today() - Duration::days(2);
+    let path = write_rollout(&partition_dir(&codex.sessions, day), day, 1, 100);
+    let (before, _, _) = explicit_scan(7, &codex.dirs(), &codex.cache_root);
+    assert_eq!(before.input_tokens, 100);
+    archive_in_place(&path, &codex.graveyard);
+    background_scan(7, &codex.dirs(), &codex.cache_root);
+
+    let moved = codex.graveyard.join(path.file_name().unwrap());
+    let body = format!(
+        "{}{}",
+        rollout_body(day, &session_id(1), 50),
+        padding_rows()
+    );
+    std::fs::write(&moved, body).unwrap();
+    std::fs::rename(&moved, &path).unwrap();
+
+    let (summary, _, _) = background_scan(7, &codex.dirs(), &codex.cache_root);
+    assert_eq!(summary.input_tokens, 50);
+}
+
+#[test]
+fn a_shorter_restored_file_is_reparsed_in_a_background_scan() {
+    // A shorter replacement at the same path must not be deferred as a shrink.
+    let codex = CodexHome::new();
+    let day = today() - Duration::days(2);
+    let dir = partition_dir(&codex.sessions, day);
+    let original = format!(
+        "{}{}",
+        rollout_body(day, &session_id(1), 100),
+        padding_rows()
+    );
+    write_file(&dir, &rollout_name(day, 1), &original);
+    let (before, _, _) = explicit_scan(7, &codex.dirs(), &codex.cache_root);
+    assert_eq!(before.input_tokens, 100);
+    archive_in_place(&dir.join(rollout_name(day, 1)), &codex.graveyard);
+    background_scan(7, &codex.dirs(), &codex.cache_root);
+
+    write_file(
+        &dir,
+        &rollout_name(day, 1),
+        &rollout_body(day, &session_id(1), 30),
+    );
+    let (summary, _, _) = background_scan(7, &codex.dirs(), &codex.cache_root);
+    assert_eq!(summary.input_tokens, 30);
+}
+
+#[test]
+fn only_archived_flat_rollouts_widen_the_all_available_window() {
+    let codex = CodexHome::new();
+    let old = NaiveDate::from_ymd_opt(today().year() - 2, 6, 1).unwrap();
+    let flat = write_rollout(&codex.archived, old, 17, 20);
+    let cache_root = codex.base.join("cache-all");
+    let all = |app: bool| {
+        let scanner = CostScanner::for_period(CostReportingPeriod::AllAvailable)
+            .with_cache_root(cache_root.clone())
+            .with_sessions_dirs(codex.dirs());
+        if app {
+            scanner.with_options(CostScanOptions::app_driven())
+        } else {
+            scanner
+        }
+    };
+    let (summary, _) = all(true).scan_codex_detailed(None);
+    assert_eq!(summary.input_tokens, 20);
+
+    archive_in_place(&flat, &codex.graveyard);
+    // Clear the debounce, then refresh so the archived marker is set.
+    let mut cache = JsonlScanner::load_cache(ProviderId::Codex, Some(&cache_root));
+    cache.last_scan_unix_ms = 1;
+    JsonlScanner::save_cache(ProviderId::Codex, &mut cache, Some(&cache_root));
+    all(false).scan_codex_detailed(None);
+
+    // Only archived rollouts remain, so the window must still reach their day.
+    let (summary, _) = all(true).scan_codex_detailed(None);
+    assert_eq!(summary.input_tokens, 20);
+    assert_eq!(summary.period_start, Some(old));
+}
+
+#[test]
+fn a_restored_parent_resolves_the_child_without_double_counting() {
+    let codex = CodexHome::new();
+    let fork_at = recent_codex_fixture_time();
+    let (parent, _child) = write_fork_pair(&codex.sessions, fork_at);
+    let (before, _, _) = explicit_scan(7, &codex.dirs(), &codex.cache_root);
+    let total = before.input_tokens;
+    assert_eq!(total, 180);
+
+    archive_in_place(&parent, &codex.graveyard);
+    let (archived, _, _) = background_scan(7, &codex.dirs(), &codex.cache_root);
+    assert_eq!(archived.input_tokens, total);
+
+    // The parent comes back at its path, unchanged, and the child is rescanned.
+    std::fs::rename(codex.graveyard.join(parent.file_name().unwrap()), &parent).unwrap();
+    write_fork_child(&codex.sessions, fork_at);
+    let (restored, _, cache) = background_scan(7, &codex.dirs(), &codex.cache_root);
+    assert_eq!(restored.input_tokens, total);
+    assert!(cache.codex_pending_paths.is_empty());
+    assert!(!cache.codex_scan_incomplete);
+}
+
+/// The window's input total for one parent with a single 100-token row, archived,
+/// and children that each add 20 tokens. `grow` adds a 180-token row to the
+/// parent after its last scan (unscanned growth). `cached` means the children were
+/// scanned before the archive instead of after it.
+fn archived_parent_day_total(grow: bool, children: usize, cached: bool) -> u64 {
+    let codex = CodexHome::new();
+    let fork_at = recent_codex_fixture_time();
+    let parent_start = fork_at - Duration::minutes(10);
+    let parent = write_codex_fork_session_fixture(
+        &codex.sessions,
+        "rollout-parent.jsonl",
+        "parent-session",
+        None,
+        fork_at,
+        parent_start,
+        &[100],
+    );
+    let child = |n: usize, tokens: &[i64]| {
+        write_codex_fork_session_fixture(
+            &codex.sessions,
+            &format!("rollout-child{n}.jsonl"),
+            &format!("child-session-{n}"),
+            Some("parent-session"),
+            fork_at,
+            fork_at + Duration::seconds(1),
+            tokens,
+        );
+    };
+    if cached {
+        for n in 0..children {
+            child(n, &[100, 120]);
+        }
+    }
+    explicit_scan(7, &codex.dirs(), &codex.cache_root);
+    if grow {
+        write_codex_fork_session_fixture(
+            &codex.sessions,
+            "rollout-parent.jsonl",
+            "parent-session",
+            None,
+            fork_at,
+            parent_start,
+            &[100, 180],
+        );
+    }
+    archive_in_place(&parent, &codex.graveyard);
+    if !cached {
+        for n in 0..children {
+            child(n, &[180, 200]);
+        }
+    }
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    if cached {
+        for n in 0..children {
+            child(n, &[100, 120]);
+        }
+    }
+    let (summary, _, _) = background_scan(7, &codex.dirs(), &codex.cache_root);
+    summary.input_tokens
+}
+
+/// Day totals under the ParentAbsent rule. The true totals are in the comments:
+/// a fully scanned parent that is archived gives 120 with one child, and unscanned
+/// growth gives 200 with one child and 220 with two. The new-child cases under the
+/// stale parent meet the parent's cached 100 only, so the child adds nothing.
+#[test]
+fn archived_parent_day_totals_under_parent_absent() {
+    // full parent (100), new child: true 120. The new child adds nothing.
+    assert_eq!(archived_parent_day_total(false, 1, false), 100);
+    // full parent (100), child cached before the archive: true 120.
+    assert_eq!(archived_parent_day_total(false, 1, true), 120);
+    // stale parent (cached 100, grew to 180), new child: true 200.
+    assert_eq!(archived_parent_day_total(true, 1, false), 100);
+    // stale parent, two new children: true 220.
+    assert_eq!(archived_parent_day_total(true, 2, false), 100);
+    // stale parent, child cached before the growth: true 200.
+    assert_eq!(archived_parent_day_total(true, 1, true), 120);
 }

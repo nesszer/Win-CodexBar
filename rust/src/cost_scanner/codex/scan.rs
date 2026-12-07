@@ -215,6 +215,12 @@ pub(super) fn scan_codex_detailed_with_cache(
     let sessions_dirs = scanner.get_codex_sessions_dirs();
     let now = Utc::now();
     let today = crate::cost_reporting_period::cost_bucket_zone().date(now);
+    let cache_root = scanner.cache_root.as_deref();
+    let home = scanner.codex_home_scope(&sessions_dirs);
+    let mut cache = JsonlScanner::load_cache_at(
+        ProviderId::Codex,
+        &codex_artifact_path(cache_root, home.as_ref()),
+    );
     // All-available history opens at the first existing partition or dated
     // flat rollout; with neither it is just today, so an empty tree costs no
     // directory probes.
@@ -222,6 +228,7 @@ pub(super) fn scan_codex_detailed_with_cache(
         [
             first_codex_partition_date(&sessions_dirs),
             earliest_flat_codex_day(&sessions_dirs),
+            earliest_archived_codex_day(&cache),
         ]
         .into_iter()
         .flatten()
@@ -236,12 +243,6 @@ pub(super) fn scan_codex_detailed_with_cache(
     summary.period_start = Some(start_date);
     summary.period_end = Some(today);
 
-    let cache_root = scanner.cache_root.as_deref();
-    let home = scanner.codex_home_scope(&sessions_dirs);
-    let mut cache = JsonlScanner::load_cache_at(
-        ProviderId::Codex,
-        &codex_artifact_path(cache_root, home.as_ref()),
-    );
     // Derive the request-level long-context splits before the debounce gate,
     // which can return before the scan's own rebuild.
     // Splits only: a loaded cache can hold days without files, and the debounce
@@ -482,9 +483,11 @@ pub(super) fn scan_codex_detailed_with_cache(
     }
     pending_next.extend(incomplete_processed);
 
-    if discovery_complete && !is_cancelled(cancel) {
-        refresh_codex_archived_markers(&mut cache);
-    }
+    refresh_codex_archived_markers(
+        &mut cache,
+        &pending_next,
+        discovery_complete && !is_cancelled(cancel),
+    );
     let mut pruned_paths_pending = Vec::new();
     if discovery_complete && !is_cancelled(cancel) {
         pruned_paths_pending = missing_codex_cache_paths(&cache, &sessions_dirs, scan_range);
