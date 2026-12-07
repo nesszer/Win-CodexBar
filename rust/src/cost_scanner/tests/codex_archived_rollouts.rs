@@ -1021,3 +1021,108 @@ fn an_append_resumes_only_on_a_matching_or_legacy_identity() {
     assert!(!codex_identity_allows_resume(Some("1:2"), Some("1:3")));
     assert!(!codex_identity_allows_resume(Some("1:2"), None));
 }
+
+#[test]
+fn an_out_of_order_replay_does_not_validate_an_archived_baseline() {
+    // The parent is cached complete at 100 and archived. The child's first row
+    // after the fork (120) comes before a later row stamped before the fork (180),
+    // so its fork point is unprovable. Accepting 100 would bill 80; it stays
+    // unresolved instead, as on main when the parent file is deleted.
+    let codex = CodexHome::new();
+    let base = recent_codex_fixture_time();
+    let parent = write_codex_fork_session_fixture(
+        &codex.sessions,
+        "rollout-parent.jsonl",
+        "parent-session",
+        None,
+        base,
+        base,
+        &[100],
+    );
+    explicit_scan(7, &codex.dirs(), &codex.cache_root);
+    archive_in_place(&parent, &codex.graveyard);
+
+    let fork_at = base + Duration::seconds(5);
+    let row = |at: DateTime<Utc>, total: i64| {
+        serde_json::json!({
+            "timestamp": at.to_rfc3339(),
+            "type": "event_msg",
+            "payload": {"type": "token_count", "info": {
+                "model": "gpt-5",
+                "total_token_usage": {"input_tokens": total, "cached_input_tokens": 0, "output_tokens": 5}
+            }}
+        })
+        .to_string()
+    };
+    let meta = serde_json::json!({
+        "type": "session_meta",
+        "timestamp": fork_at.to_rfc3339(),
+        "payload": {"session_id": "child-session", "forked_from_id": "parent-session"}
+    });
+    let body = [
+        meta.to_string(),
+        row(fork_at - Duration::seconds(2), 100),
+        row(fork_at + Duration::seconds(1), 120),
+        row(fork_at - Duration::seconds(1), 180),
+    ]
+    .join("\n");
+    let child = write_file(
+        &partition_dir(&codex.sessions, Local::now().date_naive()),
+        "rollout-child.jsonl",
+        &(body + "\n"),
+    );
+
+    let (summary, _, cache) = background_scan(7, &codex.dirs(), &codex.cache_root);
+    assert_eq!(summary.input_tokens, 100);
+    assert!(cached_file(&cache, &child).codex_unresolved_fork_parent);
+}
+
+#[test]
+fn a_failed_replay_is_not_progress_for_a_shrink_deferred_queue() {
+    // A shrinking rollout is deferred to an explicit refresh, and a new child of a
+    // stale archived parent fails its replay check. The replay read is charged to
+    // the budget but is not progress, so the scan pauses as NoProgress, as it does
+    // without the child.
+    let codex = CodexHome::new();
+    let base = recent_codex_fixture_time();
+    let parent = write_codex_fork_session_fixture(
+        &codex.sessions,
+        "rollout-parent.jsonl",
+        "parent-session",
+        None,
+        base,
+        base,
+        &[100],
+    );
+    write_codex_session_fixture(&codex.sessions, "pruned.jsonl", 100);
+    explicit_scan(7, &codex.dirs(), &codex.cache_root);
+
+    write_codex_fork_session_fixture(
+        &codex.sessions,
+        "rollout-parent.jsonl",
+        "parent-session",
+        None,
+        base,
+        base,
+        &[100, 180],
+    );
+    archive_in_place(&parent, &codex.graveyard);
+    let child = write_replaying_child(
+        &codex.sessions,
+        "parent-session",
+        0,
+        base + Duration::seconds(5),
+        &[180],
+        20,
+    );
+    write_codex_session_fixture(&codex.sessions, "pruned.jsonl", 1);
+
+    let (summary, stats, cache) = background_scan(7, &codex.dirs(), &codex.cache_root);
+    assert_eq!(summary.input_tokens, 200);
+    assert!(cached_file(&cache, &child).codex_unresolved_fork_parent);
+    assert!(stats.codex_bytes_read > 0);
+    assert_eq!(
+        cache.codex_scan_pause_reason,
+        Some(CodexScanPauseReason::NoProgress)
+    );
+}

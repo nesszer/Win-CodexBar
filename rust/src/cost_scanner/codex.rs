@@ -192,6 +192,9 @@ struct CodexPreparedCandidate {
 struct CodexFileScanOutcome {
     bytes_read: i64,
     is_complete: bool,
+    /// Part of `bytes_read` spent checking a fork's replay before any parse.
+    /// It is charged to the byte budget but is not scan progress.
+    replay_bytes: i64,
 }
 
 /// Cost usage scanner
@@ -462,6 +465,7 @@ impl CostScanner {
             return CodexFileScanOutcome {
                 bytes_read: 0,
                 is_complete: false,
+                replay_bytes: 0,
             };
         }
         let cache_entry_is_fresh = |entry: &CostUsageFileUsage| {
@@ -596,6 +600,7 @@ impl CostScanner {
             CodexFileScanOutcome {
                 bytes_read,
                 is_complete: false,
+                replay_bytes: 0,
             }
         };
         let is_fork = codex_lineage.uses_parent_baseline();
@@ -639,6 +644,7 @@ impl CostScanner {
         // proves nothing, so either stays unresolved, as on main. The replay read
         // is charged to this refresh's byte budget.
         let mut replay_bytes = 0_i64;
+        let mut accepted_archived_replay = false;
         if accounting_mode.is_unresolved()
             && lineage_decision == CodexLineageDecision::ParentAbsent
             && !paginated_continuation
@@ -656,6 +662,7 @@ impl CostScanner {
                 (replayed.input, replayed.cached, replayed.output)
                     == (baseline.input, baseline.cached, baseline.output)
             }) {
+                accepted_archived_replay = true;
                 accounting_mode = CodexAccountingMode::Baseline {
                     baseline,
                     paginated_continuation: false,
@@ -669,6 +676,7 @@ impl CostScanner {
             max_bytes_to_read.map(|limit| limit.saturating_sub(replay_bytes).max(0));
         let charge_replay = |mut outcome: CodexFileScanOutcome| {
             outcome.bytes_read = outcome.bytes_read.saturating_add(replay_bytes);
+            outcome.replay_bytes = replay_bytes;
             outcome
         };
 
@@ -760,6 +768,7 @@ impl CostScanner {
                 let outcome = CodexFileScanOutcome {
                     bytes_read: parse_result.bytes_read,
                     is_complete: parse_result.is_complete,
+                    replay_bytes: 0,
                 };
                 cache.files.insert(
                     path_key,
@@ -875,9 +884,13 @@ impl CostScanner {
             .token_timestamp_comparisons
             .saturating_add(parse_result.token_timestamp_comparisons);
         mark_included_records(&mut parse_result.records, has_creator_account);
+        // The replay check stops at the first row after the fork, so a pre-fork
+        // row written later is only seen here. Out-of-order token timestamps make
+        // the fork point unprovable, so the archived baseline is dropped.
         if parse_result.fork_baseline_ambiguous
             || (accounting_mode.infers_subagent_baseline()
                 && !parse_result.fork_baseline_locally_resolved)
+            || (accepted_archived_replay && parse_result.token_timestamps_monotonic == Some(false))
         {
             return charge_replay(mark_unresolved_fork(
                 cache,
@@ -913,6 +926,7 @@ impl CostScanner {
         let outcome = charge_replay(CodexFileScanOutcome {
             bytes_read: parse_result.bytes_read,
             is_complete: parse_result.is_complete,
+            replay_bytes: 0,
         });
         let locally_resolved = parse_result.fork_baseline_locally_resolved;
         let codex_fork_accounting_state = if is_fork
@@ -992,6 +1006,7 @@ fn skip_fresh_codex_file(
     CodexFileScanOutcome {
         bytes_read: 0,
         is_complete: true,
+        replay_bytes: 0,
     }
 }
 

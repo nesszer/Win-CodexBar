@@ -361,6 +361,8 @@ pub(super) fn scan_codex_detailed_with_cache(
         scanner.options.codex_max_session_file_bytes
     };
     let mut bytes_read_this_refresh = 0_i64;
+    // Bytes that advanced a parse; fork replay checks are budgeted but excluded.
+    let mut progress_bytes_this_refresh = 0_i64;
     let mut pending_next = cache.codex_pending_paths.clone();
     let pending_paths_before_pass = cache.codex_pending_paths.clone();
     let mut invalidated_unsafe_lineage = false;
@@ -451,6 +453,12 @@ pub(super) fn scan_codex_detailed_with_cache(
             &lineage_planner,
         );
         bytes_read_this_refresh = bytes_read_this_refresh.saturating_add(outcome.bytes_read.max(0));
+        progress_bytes_this_refresh = progress_bytes_this_refresh.saturating_add(
+            outcome
+                .bytes_read
+                .saturating_sub(outcome.replay_bytes)
+                .max(0),
+        );
         stats.codex_bytes_read = stats
             .codex_bytes_read
             .saturating_add(u64::try_from(outcome.bytes_read.max(0)).unwrap_or(u64::MAX));
@@ -540,7 +548,7 @@ pub(super) fn scan_codex_detailed_with_cache(
         discovery_complete,
         is_cancelled(cancel),
         !pruned_paths_pending.is_empty(),
-        bytes_read_this_refresh,
+        progress_bytes_this_refresh,
     );
     let priority_validation_pending =
         resolve_codex_priority_evidence(scanner, &mut cache, start_date, cancel);
