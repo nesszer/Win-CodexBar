@@ -493,6 +493,11 @@ pub struct CodexForkAccountingState {
     /// once the parse reaches its target, and in caches written before it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resume: Option<CodexForkResumeState>,
+    /// True when the baseline came from an archived parent's cached counters,
+    /// proven by this fork's replay. Every later parse of the fork must keep its
+    /// token timestamps in order, or the baseline is dropped.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub archived_replay: bool,
 }
 
 /// Fork parser state that the per-file cache fields do not already carry.
