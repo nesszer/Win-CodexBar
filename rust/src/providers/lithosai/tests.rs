@@ -179,6 +179,24 @@ async fn console_balance_and_sparse_spend_match_the_upstream_fixture() {
 }
 
 #[tokio::test]
+async fn the_parity_pack_payload_shows_balance_and_month_spend() {
+    let (result, _) = fetch(ok_responses(
+        "42370000000",
+        r#"{"start":"2027-01-01","end":"2027-01-21","days":[
+          {"day":"2027-01-01","nanos":6000000000},{"day":"2027-01-21","nanos":1840000000}]}"#,
+    ))
+    .await;
+    let result = result.expect("usage");
+    assert_eq!(
+        rows(&result)
+            .into_iter()
+            .map(|(_, value)| value)
+            .collect::<Vec<_>>(),
+        ["$42.37", "Added", "Active", "$1.84", "$7.84"]
+    );
+}
+
+#[tokio::test]
 async fn zero_debt_and_subcent_balances_are_not_invented_quotas() {
     for (balance, cost_balance, shown) in [
         ("0", Some(0.0), "$0.00"),

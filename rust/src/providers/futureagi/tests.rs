@@ -258,6 +258,21 @@ async fn oauth_source_uses_the_same_api_key_lane() {
     assert_eq!(primary_percent(&result), Some(25.0));
 }
 
+#[test]
+fn resolve_credentials_cleans_each_half_not_the_pair() {
+    // Cleaning the whole Settings value before the colon split would strip
+    // the outer quote pair and corrupt both halves; each half is cleaned on
+    // its own after splitting.
+    assert_eq!(
+        resolve_credentials(Some("\"fixture-key\":\"fixture-secret\"")).ok(),
+        pair("fixture-key", "fixture-secret")
+    );
+    assert_eq!(
+        resolve_credentials(Some(" 'fixture-key' : 'fixture-secret' ")).ok(),
+        pair("fixture-key", "fixture-secret")
+    );
+}
+
 #[tokio::test]
 async fn quoted_settings_pairs_send_clean_halves() {
     for raw in [

@@ -224,6 +224,24 @@ fn measured_january_31_to_february_28_period_gets_reset_window_pace() {
     assert!(pace.reset_window_pace(&window, now, None).is_some());
 }
 
+/// The CLI JSON primary pace (`usage_pace_json` in cli/usage/render.rs) is
+/// built from this capability: it is kept when the reset-window pace clears
+/// the 3% minimum. That builder is `pub(in crate::cli)`, so this asserts the
+/// same capability and filter it applies.
+#[test]
+fn measured_january_31_to_february_28_period_has_json_primary_pace() {
+    use chrono::TimeZone;
+    let window = measured_personal_standard(1801353600000, 1803772800000);
+    let now = Utc.with_ymd_and_hms(2027, 2, 10, 0, 0, 0).unwrap();
+    let pace = crate::providers::notion::PACE_CAPABILITY;
+
+    assert!(pace.supports_reset_window_pace(&window, now));
+    let json_primary = pace
+        .reset_window_pace(&window, now, None)
+        .filter(|pace| pace.expected_used_percent >= 3.0);
+    assert!(json_primary.is_some());
+}
+
 /// Rolling session and weekly windows never get Notion's reset-window pace.
 #[test]
 fn rolling_session_window_is_not_reset_window_pace() {

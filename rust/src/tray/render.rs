@@ -522,6 +522,12 @@ mod tests {
     }
 
     #[test]
+    fn render_two_bar_has_correct_size() {
+        let (rgba, w, h) = render_bar_icon_rgba(30.0, Some(60.0), false);
+        assert_eq!(u32::try_from(rgba.len()).unwrap(), w * h * 4);
+    }
+
+    #[test]
     fn single_quota_uses_one_centered_prominent_meter() {
         let (single, _, _) = render_bar_icon_rgba(50.0, None, false);
         let (multiple, _, _) = render_bar_icon_rgba(50.0, Some(25.0), false);

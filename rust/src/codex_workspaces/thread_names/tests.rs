@@ -278,3 +278,10 @@ fn relative_environment_home_resolves_against_the_session_cwd() {
     assert_eq!(found.get("b").map(String::as_str), Some("two"));
     assert_eq!(found.get("c").map(String::as_str), Some("home title"));
 }
+
+#[test]
+fn no_sessions_reads_nothing() {
+    let tmp = TempDir::new().unwrap();
+    write_index(tmp.path(), "{\"id\":\"a\",\"thread_name\":\"x\"}\n");
+    assert!(titles(tmp.path(), None, &[]).is_empty());
+}

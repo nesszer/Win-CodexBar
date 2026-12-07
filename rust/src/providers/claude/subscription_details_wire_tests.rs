@@ -46,6 +46,18 @@ async fn unavailable_billing_access_yields_nothing() {
     }
 }
 
+#[tokio::test]
+async fn malformed_body_yields_nothing() {
+    let mut server = Server::new_async().await;
+    let _mock = server
+        .mock("GET", PATH)
+        .with_status(200)
+        .with_body(r#"{"status":"active"}"#)
+        .create_async()
+        .await;
+    assert!(fetch(&server).await.is_none());
+}
+
 #[test]
 fn membership_check_requires_the_fetched_organization() {
     let account: AccountResponse = serde_json::from_str(

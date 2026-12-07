@@ -449,6 +449,15 @@ async fn http_failures_preserve_authentication_and_transient_classifications() {
 }
 
 #[tokio::test]
+async fn conflict_responses_make_exactly_one_request() {
+    // `fetch_status` asserts the mock was hit exactly once.
+    let error = fetch_status(409, r#"{"error":{"code":"fixture-conflict"}}"#)
+        .await
+        .expect_err("conflict must surface");
+    assert_eq!(error.to_string(), format!("{FAILED} (HTTP 409)"));
+}
+
+#[tokio::test]
 async fn malformed_manual_keys_fail_before_any_http_request() {
     let mut server = Server::new_async().await;
     let unexpected = server

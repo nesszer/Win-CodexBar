@@ -1203,6 +1203,17 @@ async fn rejected_browser_sessions_advance_within_the_same_refresh() {
 }
 
 #[tokio::test]
+async fn a_pasted_header_never_advances_to_a_browser_session() {
+    let (base_url, log) = serve(|_| (401, "{}".to_owned()));
+    let error = provider(&base_url, no_chrome, two_browser_sessions)
+        .fetch_usage(&manual(REJECTED_COOKIE))
+        .await
+        .expect_err("expired");
+    assert_eq!(error.to_string(), SESSION_EXPIRED);
+    assert_eq!(paths(&log), vec![SUMMARY_FIXTURE_PATH]);
+}
+
+#[tokio::test]
 async fn non_authentication_errors_stop_without_trying_other_sessions() {
     for status in [403_u16, 429, 503] {
         let (base_url, log) = serve(move |_| (status, "{}".to_owned()));

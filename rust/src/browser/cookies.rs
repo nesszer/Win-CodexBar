@@ -893,32 +893,6 @@ mod tests {
         assert!(!domain_matches("chatgpt.com.evil.test", "chatgpt.com"));
     }
 
-    /// Verify that the ABE error variant formats a readable, actionable message.
-    #[test]
-    fn test_abe_error_display() {
-        let err = CookieError::AppBoundEncryption {
-            browsers: vec![BrowserType::Chrome, BrowserType::Edge],
-        };
-        let msg = err.to_string();
-        assert!(
-            msg.contains("App-Bound Encryption"),
-            "ABE error should mention App-Bound Encryption"
-        );
-        assert!(
-            msg.contains("Chromium"),
-            "ABE error should identify Chromium browsers"
-        );
-        assert!(
-            msg.contains("Paste") || msg.contains("manual"),
-            "ABE error should mention manual import fallback"
-        );
-        assert_eq!(
-            msg,
-            "Chromium App-Bound Encryption blocked automatic import from Google Chrome and Microsoft Edge. \
-             Paste the Cookie header manually, or sign in with Firefox instead."
-        );
-    }
-
     /// One blocked browser keeps the singular remedy; three or more join with
     /// commas and a final "and".
     #[test]

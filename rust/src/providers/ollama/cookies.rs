@@ -403,6 +403,24 @@ mod tests {
     }
 
     #[test]
+    fn first_recognized_cookie_header_none_when_no_set_has_a_session_cookie() {
+        let only_irrelevant = vec![Cookie {
+            name: "aid".to_string(),
+            value: "device-id".to_string(),
+            domain: "ollama.com".to_string(),
+            path: "/".to_string(),
+            expires: None,
+            is_secure: true,
+            is_http_only: false,
+        }];
+
+        let url = Url::parse("https://ollama.com/settings").unwrap();
+        let header = first_recognized_cookie_header(vec![only_irrelevant].into_iter(), &url);
+
+        assert_eq!(header, None);
+    }
+
+    #[test]
     fn ignores_empty_cookie_input() {
         assert_eq!(normalize_cookie_header("   "), None);
         assert_eq!(normalize_cookie_header("Cookie:   "), None);

@@ -292,6 +292,14 @@ async fn nonzero_idle_window_is_rejected_even_when_its_percent_underflows() {
 }
 
 #[tokio::test]
+async fn selected_quota_retains_the_team_list_for_settings() {
+    let result = fallback_result(read(&FakeApi::with_quota(idle_quota()), TEAM_ID).await);
+    let row = detail(&result, &format!("browser-team-{TEAM_ID}"));
+    assert_eq!(row.title(), "My Team");
+    assert_eq!(row.value(), TEAM_ID);
+}
+
+#[tokio::test]
 async fn a_session_without_teams_reads_no_quota() {
     let api = FakeApi::new(|_, path| match path {
         "/api/auth/me" => (200, ME.to_string()),

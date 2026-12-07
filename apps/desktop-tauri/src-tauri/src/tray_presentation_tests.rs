@@ -90,6 +90,24 @@ fn single_plan_uses_highest_provider_for_icon_and_summary() {
 }
 
 #[test]
+fn single_plan_borrows_selected_snapshot_from_stable_input() {
+    let settings = Settings {
+        tray_icon_mode: TrayIconMode::Single,
+        menu_bar_shows_highest_usage: true,
+        ..Settings::default()
+    };
+    let snapshots = vec![
+        fake_snapshot("codex", "Codex", 30.0),
+        fake_snapshot("claude", "Claude", 72.0),
+    ];
+
+    // `resolve` drops its temporary ordered/healthy vectors before returning.
+    let plan = TrayPresentationPlan::resolve(&settings, &snapshots, None);
+
+    assert!(std::ptr::eq(plan.status_rows[0].snapshot, &snapshots[1]));
+}
+
+#[test]
 fn per_provider_plan_preserves_configured_order_for_status_rows() {
     let settings = Settings {
         tray_icon_mode: TrayIconMode::PerProvider,
@@ -150,6 +168,27 @@ fn stacked_plan_resolves_distinct_preferences_once() {
             ("codex".to_string(), "Codex 30% used".to_string()),
         ]
     );
+}
+
+#[test]
+fn stacked_plan_borrows_both_snapshots_from_stable_input() {
+    let settings = Settings {
+        tray_icon_mode: TrayIconMode::Stacked,
+        stacked_tray_top_provider: Some("claude".to_string()),
+        stacked_tray_bottom_provider: Some("codex".to_string()),
+        ..Settings::default()
+    };
+    let snapshots = vec![
+        fake_snapshot("codex", "Codex", 30.0),
+        fake_snapshot("claude", "Claude", 72.0),
+    ];
+
+    // The plan retains references to the caller-owned snapshots, not the
+    // temporary vector of references used during selection.
+    let plan = TrayPresentationPlan::resolve(&settings, &snapshots, None);
+
+    assert!(std::ptr::eq(plan.status_rows[0].snapshot, &snapshots[1]));
+    assert!(std::ptr::eq(plan.status_rows[1].snapshot, &snapshots[0]));
 }
 
 #[test]

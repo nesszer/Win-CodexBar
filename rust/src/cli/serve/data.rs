@@ -793,4 +793,10 @@ mod tests {
             "no stale daily cost keys may leak to the wire"
         );
     }
+
+    #[test]
+    fn daily_empty_array_has_no_rows() {
+        let daily = daily_json(vec![]);
+        assert_eq!(daily.as_array().unwrap().len(), 0);
+    }
 }

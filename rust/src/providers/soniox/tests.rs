@@ -360,6 +360,16 @@ async fn http_failures_are_classified_without_echoing_response_bodies() {
 }
 
 #[tokio::test]
+async fn a_failed_balance_read_stops_before_the_monthly_request() {
+    // The monthly mock would succeed, so a surfaced 401 proves the balance
+    // error decides the outcome and the monthly read was never needed.
+    let error = fetch_with((401, "{}"), (200, MONTHLY_FIXTURE))
+        .await
+        .expect_err("balance 401 must surface");
+    assert!(matches!(error, ProviderError::AuthRequired));
+}
+
+#[tokio::test]
 async fn web_and_cli_sources_are_unsupported_and_oauth_uses_the_key_lane() {
     let provider = SonioxProvider::new();
     for source in [SourceMode::Web, SourceMode::Cli] {

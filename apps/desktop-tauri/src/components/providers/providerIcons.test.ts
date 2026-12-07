@@ -49,6 +49,11 @@ describe("provider icon registry", () => {
     expect(PROVIDER_ICON_REGISTRY).not.toHaveProperty("crof");
   });
 
+  it("keeps Vercel on a mid neutral instead of Mac white", () => {
+    // User decision 2026-10-10: Mac #FFFFFF is invisible on the light track.
+    expect(PROVIDER_ICON_REGISTRY.vercel.brandColor.toLowerCase()).toBe("#737373");
+  });
+
   it("paints ElevenLabs bars in the label color, as Mac does", () => {
     expect(providerBarAccent("elevenlabs")).toBe("var(--text-primary, rgba(0, 0, 0, 0.85))");
     expect(providerBarAccent("ElevenLabs", null)).toBe("var(--text-primary, rgba(0, 0, 0, 0.85))");

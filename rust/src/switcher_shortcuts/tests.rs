@@ -136,6 +136,12 @@ mod persistence {
     }
 
     #[test]
+    fn missing_key_loads_as_defaults() {
+        let loaded: Settings = serde_json::from_str(r#"{ "enabled_providers": [] }"#).unwrap();
+        assert!(loaded.switcher_shortcuts.is_empty());
+    }
+
+    #[test]
     fn hand_edited_map_is_normalized_on_load() {
         let loaded: Settings = serde_json::from_str(
             r#"{ "switcher_shortcuts": { "select2": "Alt+Cmd+2", "previous": "left" } }"#,

@@ -783,6 +783,22 @@ async fn malformed_structured_cli_json_from_fallback_is_a_parse_error() {
 }
 
 #[tokio::test]
+async fn cli_fallback_error_prefers_offline_history() {
+    let (result, _) = run_fallback(
+        Err(ProviderError::AuthRequired.into()),
+        Err(LiveFailure::from(ProviderError::Parse(
+            "Antigravity CLI usage report: malformed JSON".to_string(),
+        ))),
+        Some(offline_result()),
+    )
+    .await;
+    let result = result.expect("offline history should survive a failed CLI probe");
+
+    assert_eq!(result.source_label, "offline");
+    assert_eq!(result.usage.login_method.as_deref(), Some("offline"));
+}
+
+#[tokio::test]
 async fn unusable_cli_override_prefers_offline_history() {
     let (result, _) = run_fallback(
         Err(ProviderError::AuthRequired.into()),
