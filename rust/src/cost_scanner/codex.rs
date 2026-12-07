@@ -449,8 +449,8 @@ impl CostScanner {
         let restored_from_archive = cached
             .as_ref()
             .is_some_and(|entry| entry.codex_archived == Some(true));
-        let identity_known_mismatch = cached.as_ref().is_some_and(|entry| {
-            codex_identity_known_mismatch(
+        let identity_allows_resume = cached.as_ref().is_some_and(|entry| {
+            codex_identity_allows_resume(
                 entry.codex_file_identity.as_deref(),
                 file_identity.as_deref(),
             )
@@ -636,7 +636,9 @@ impl CostScanner {
         // counters only when its last token row at or before the fork replays
         // exactly those counters. A parent that grew after its last scan replays
         // higher counters there, and a child with no row at or before the fork
-        // proves nothing, so either stays unresolved, as on main.
+        // proves nothing, so either stays unresolved, as on main. The replay read
+        // is charged to this refresh's byte budget.
+        let mut replay_bytes = 0_i64;
         if accounting_mode.is_unresolved()
             && lineage_decision == CodexLineageDecision::ParentAbsent
             && !paginated_continuation
@@ -646,23 +648,32 @@ impl CostScanner {
                 codex_fork_timestamp.as_deref(),
             )
             && let Some(fork_timestamp) = codex_fork_timestamp.as_deref()
-            && crate::core::codex_fork_inherited_totals(path, fork_timestamp, max_bytes_to_read)
-                .is_some_and(|replayed| {
-                    (replayed.input, replayed.cached, replayed.output)
-                        == (baseline.input, baseline.cached, baseline.output)
-                })
         {
-            accounting_mode = CodexAccountingMode::Baseline {
-                baseline,
-                paginated_continuation: false,
-                provenance: CodexBaselineProvenance::ValidatedParent {
-                    replaces_cached_state: matching_cached_fork_state.is_some(),
-                },
-            };
+            let (replayed, bytes) =
+                crate::core::codex_fork_inherited_totals(path, fork_timestamp, max_bytes_to_read);
+            replay_bytes = bytes;
+            if replayed.is_some_and(|replayed| {
+                (replayed.input, replayed.cached, replayed.output)
+                    == (baseline.input, baseline.cached, baseline.output)
+            }) {
+                accounting_mode = CodexAccountingMode::Baseline {
+                    baseline,
+                    paginated_continuation: false,
+                    provenance: CodexBaselineProvenance::ValidatedParent {
+                        replaces_cached_state: matching_cached_fork_state.is_some(),
+                    },
+                };
+            }
         }
+        let max_bytes_to_read =
+            max_bytes_to_read.map(|limit| limit.saturating_sub(replay_bytes).max(0));
+        let charge_replay = |mut outcome: CodexFileScanOutcome| {
+            outcome.bytes_read = outcome.bytes_read.saturating_add(replay_bytes);
+            outcome
+        };
 
         if accounting_mode.is_unresolved() {
-            return mark_unresolved_fork(cache, stats, path_key, 0);
+            return charge_replay(mark_unresolved_fork(cache, stats, path_key, 0));
         }
 
         if let Some(entry) = &cached
@@ -671,7 +682,7 @@ impl CostScanner {
             && !cached_identity_changed
             && !accounting_mode.requires_cached_reparse()
         {
-            return skip_fresh_codex_file(summary, stats, entry, range);
+            return charge_replay(skip_fresh_codex_file(summary, stats, entry, range));
         }
 
         stats.codex_history_read_paths.push(path_key.clone());
@@ -685,7 +696,7 @@ impl CostScanner {
             && !cached_identity_changed
             && let Some(entry) = &cached
             && !restored_from_archive
-            && !identity_known_mismatch
+            && identity_allows_resume
         {
             let start_offset = entry.parsed_bytes.unwrap_or(0);
             let same_partial =
@@ -858,7 +869,7 @@ impl CostScanner {
             max_bytes_to_read,
         ) {
             Ok(result) => result,
-            Err(_) => return CodexFileScanOutcome::default(),
+            Err(_) => return charge_replay(CodexFileScanOutcome::default()),
         };
         stats.token_timestamp_comparisons = stats
             .token_timestamp_comparisons
@@ -868,7 +879,12 @@ impl CostScanner {
             || (accounting_mode.infers_subagent_baseline()
                 && !parse_result.fork_baseline_locally_resolved)
         {
-            return mark_unresolved_fork(cache, stats, path_key, parse_result.bytes_read);
+            return charge_replay(mark_unresolved_fork(
+                cache,
+                stats,
+                path_key,
+                parse_result.bytes_read,
+            ));
         }
         // A resumed parse returns only the suffix; its prefix is the cached day
         // map, which is billed as the non-fork resume path bills it.
@@ -894,10 +910,10 @@ impl CostScanner {
             add_codex_records_to_summary(summary, &parse_result.records, range)
         };
         bill_codex_session(summary, billed);
-        let outcome = CodexFileScanOutcome {
+        let outcome = charge_replay(CodexFileScanOutcome {
             bytes_read: parse_result.bytes_read,
             is_complete: parse_result.is_complete,
-        };
+        });
         let locally_resolved = parse_result.fork_baseline_locally_resolved;
         let codex_fork_accounting_state = if is_fork
             && (parse_result.fork_baseline.is_some() || parse_result.fork_baseline_locally_resolved)

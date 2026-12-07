@@ -13,6 +13,7 @@
 //! would pause a background scan.
 
 use super::*;
+use crate::core::is_archived_codex_rollout;
 
 /// Upstream `codexArchivedSessionsRoot`: only a root named `sessions` has an
 /// `archived_sessions` sibling.
@@ -350,7 +351,9 @@ fn drop_codex_cache_path(cache: &mut CostUsageCache, path: &str) {
 }
 
 /// Earliest day of a retained archived rollout: a cached entry whose marker is
-/// set, so its plain file is gone and its `.jsonl.zst` twin exists. This only
+/// set, or whose plain file is gone while its `.jsonl.zst` twin exists. The live
+/// check covers the first refresh after an archive, whose window is chosen
+/// before that refresh sets the marker. This only
 /// widens the all-available window. Archives are never parse candidates. Days
 /// before 1970 are stray names, not sessions, as in `earliest_flat_codex_day`.
 pub(super) fn earliest_archived_codex_day(cache: &CostUsageCache) -> Option<NaiveDate> {
@@ -358,7 +361,9 @@ pub(super) fn earliest_archived_codex_day(cache: &CostUsageCache) -> Option<Naiv
     cache
         .files
         .iter()
-        .filter(|(_, usage)| usage.codex_archived == Some(true))
+        .filter(|(path, usage)| {
+            usage.codex_archived == Some(true) || is_archived_codex_rollout(Path::new(path))
+        })
         .filter_map(|(path, _)| {
             let name = Path::new(path).file_name()?.to_string_lossy().into_owned();
             CostUsageDayRange::parse_day_key(JsonlScanner::codex_filename_day_key(&name)?)

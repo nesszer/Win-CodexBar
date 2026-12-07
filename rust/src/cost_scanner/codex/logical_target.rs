@@ -636,12 +636,12 @@ pub(super) fn cached_codex_file_is_fresh(
         && planner.cached_usage_is_safe(cache, entry)
 }
 
-/// Whether both identities are known and differ. A missing identity on either
-/// side is not evidence of a different file, so it does not block a resume.
-pub(super) fn codex_identity_known_mismatch(expected: Option<&str>, actual: Option<&str>) -> bool {
-    expected
-        .zip(actual)
-        .is_some_and(|(expected, actual)| expected != actual)
+/// Whether a cached append cursor may be resumed on the current file. A legacy
+/// entry cached before identities existed may resume. A cached identity must
+/// match the current one: a current identity that cannot be read is no proof
+/// of the same file, so the file is reparsed.
+pub(super) fn codex_identity_allows_resume(cached: Option<&str>, current: Option<&str>) -> bool {
+    cached.is_none_or(|cached| current == Some(cached))
 }
 
 pub(super) fn codex_file_identity_matches(expected: Option<&str>, actual: Option<&str>) -> bool {

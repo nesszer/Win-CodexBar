@@ -429,20 +429,14 @@ fn archived_fork_ancestors_keep_their_usage_and_a_new_child_is_unresolved() {
 
     archive_in_place(&grand, &codex.graveyard);
     archive_in_place(&inter, &codex.graveyard);
-    write_codex_fork_session_fixture(
-        &codex.sessions,
-        "rollout-child.jsonl",
-        "child-session",
-        Some("inter-session"),
-        fork_at,
-        fork_at + Duration::seconds(1),
-        &[180, 200],
-    );
+    // The child replays the intermediate's cached 180 at its fork, then adds 20.
+    write_replaying_child(&codex.sessions, "inter-session", 0, fork_at, &[180], 20);
     let (after, _, cache) = background_scan(7, &codex.dirs(), &codex.cache_root);
 
-    // The ancestors keep their 150 and 30. The new child replays the cached 180,
-    // but its parent is an archived fork whose own baseline comes from an archived
-    // grandparent, which is not validated, so the child adds nothing.
+    // The ancestors keep their 150 and 30. The child's replay matches the
+    // intermediate's cached 180, but the intermediate is an archived fork whose
+    // own baseline comes from an archived grandparent, which is not validated,
+    // so the child adds nothing. Skipping that ancestor check would give 200.
     assert_eq!(after.input_tokens, 180);
     assert!(cache.files.contains_key(&key(&grand)));
     assert!(cache.files.contains_key(&key(&inter)));
@@ -663,11 +657,14 @@ fn only_archived_flat_rollouts_widen_the_all_available_window() {
     assert_eq!(summary.input_tokens, 20);
 
     archive_in_place(&flat, &codex.graveyard);
-    // Clear the debounce, then refresh so the archived marker is set.
+    // Clear the debounce. The first refresh after the archive chooses its window
+    // before it sets the marker, and must still reach the archived day.
     let mut cache = JsonlScanner::load_cache(ProviderId::Codex, Some(&cache_root));
     cache.last_scan_unix_ms = 1;
     JsonlScanner::save_cache(ProviderId::Codex, &mut cache, Some(&cache_root));
-    all(false).scan_codex_detailed(None);
+    let (summary, _) = all(false).scan_codex_detailed(None);
+    assert_eq!(summary.input_tokens, 20);
+    assert_eq!(summary.period_start, Some(old));
 
     // Only archived rollouts remain, so the window must still reach their day.
     let (summary, _) = all(true).scan_codex_detailed(None);
@@ -685,14 +682,29 @@ fn a_restored_parent_resolves_the_child_without_double_counting() {
     assert_eq!(total, 180);
 
     archive_in_place(&parent, &codex.graveyard);
-    let (archived, _, _) = background_scan(7, &codex.dirs(), &codex.cache_root);
+    // A new child forks the archived parent. Its rows are all after the fork, so
+    // no replay proves the archived baseline and it stays unresolved.
+    let new_child = write_codex_fork_session_fixture(
+        &codex.sessions,
+        "rollout-new-child.jsonl",
+        "new-child-session",
+        Some("parent-session"),
+        fork_at,
+        fork_at + Duration::seconds(1),
+        &[150, 170],
+    );
+    let (archived, _, cache) = background_scan(7, &codex.dirs(), &codex.cache_root);
     assert_eq!(archived.input_tokens, total);
+    assert!(cached_file(&cache, &new_child).codex_unresolved_fork_parent);
 
-    // The parent comes back at its path, unchanged, and the child is rescanned.
+    // The parent comes back at its path, unchanged, and the children are rescanned.
     std::fs::rename(codex.graveyard.join(parent.file_name().unwrap()), &parent).unwrap();
     write_fork_child(&codex.sessions, fork_at);
     let (restored, _, cache) = background_scan(7, &codex.dirs(), &codex.cache_root);
-    assert_eq!(restored.input_tokens, total);
+    // The new child resolves against the live parent and adds only its own 20.
+    assert_eq!(restored.input_tokens, total + 20);
+    assert!(!cached_file(&cache, &new_child).codex_unresolved_fork_parent);
+    assert_eq!(cached_input_total(cached_file(&cache, &new_child)), 20);
     assert!(cache.codex_pending_paths.is_empty());
     assert!(!cache.codex_scan_incomplete);
 }
@@ -702,6 +714,7 @@ fn a_restored_parent_resolves_the_child_without_double_counting() {
 /// `own` tokens in one row one second after the fork.
 fn write_replaying_child(
     sessions: &Path,
+    parent: &str,
     n: usize,
     fork_at: DateTime<Utc>,
     inherited: &[i64],
@@ -723,7 +736,7 @@ fn write_replaying_child(
         serde_json::json!({
             "type": "session_meta",
             "timestamp": fork_at.to_rfc3339(),
-            "payload": {"session_id": format!("child-session-{n}"), "forked_from_id": "parent-session"}
+            "payload": {"session_id": format!("child-session-{n}"), "forked_from_id": parent}
         })
         .to_string(),
     ];
@@ -772,7 +785,14 @@ fn archived_parent_total_with(
     let parent_path = write_parent(parent);
     if cached {
         for n in 0..children {
-            write_replaying_child(&codex.sessions, n, cached_fork, inherited, 20);
+            write_replaying_child(
+                &codex.sessions,
+                "parent-session",
+                n,
+                cached_fork,
+                inherited,
+                20,
+            );
         }
     }
     explicit_scan(7, &codex.dirs(), &codex.cache_root);
@@ -784,6 +804,7 @@ fn archived_parent_total_with(
         for n in 0..children {
             write_replaying_child(
                 &codex.sessions,
+                "parent-session",
                 n,
                 base + Duration::seconds(5),
                 inherited,
@@ -794,7 +815,14 @@ fn archived_parent_total_with(
     std::thread::sleep(std::time::Duration::from_millis(50));
     if cached {
         for n in 0..children {
-            write_replaying_child(&codex.sessions, n, cached_fork, inherited, 20);
+            write_replaying_child(
+                &codex.sessions,
+                "parent-session",
+                n,
+                cached_fork,
+                inherited,
+                20,
+            );
         }
     }
     let (first, _, _) = background_scan(7, &codex.dirs(), &codex.cache_root);
@@ -877,7 +905,7 @@ fn a_new_child_of_an_archived_parent_skips_token_rows_without_counters() {
     archive_in_place(&parent, &codex.graveyard);
 
     let fork_at = base + Duration::seconds(5);
-    let child = write_replaying_child(&codex.sessions, 0, fork_at, &[100], 20);
+    let child = write_replaying_child(&codex.sessions, "parent-session", 0, fork_at, &[100], 20);
     let body = std::fs::read_to_string(&child).unwrap();
     let (meta, rows) = body.split_once('\n').unwrap();
     let rate_limits = serde_json::json!({
@@ -951,4 +979,45 @@ fn a_smaller_replacement_of_a_never_archived_rollout_waits_for_an_explicit_scan(
     assert_eq!(archived_marker(&cache, &path), None);
     let (explicit, _, _) = explicit_scan(7, &codex.dirs(), &codex.cache_root);
     assert_eq!(explicit.input_tokens, 30);
+}
+
+#[test]
+fn a_fork_replay_read_stays_within_its_byte_allowance() {
+    let codex = CodexHome::new();
+    let fork_at = recent_codex_fixture_time();
+    let child = write_replaying_child(&codex.sessions, "parent-session", 0, fork_at, &[100], 20);
+    let fork = fork_at.to_rfc3339();
+    let lines: Vec<i64> = std::fs::read_to_string(&child)
+        .unwrap()
+        .split_inclusive('\n')
+        .map(|line| i64::try_from(line.len()).unwrap())
+        .collect();
+    let (meta, replay) = (lines[0], lines[1]);
+
+    // Enough to read the replay row and the first row after the fork.
+    let (totals, bytes) = crate::core::codex_fork_inherited_totals(&child, &fork, None);
+    assert_eq!(totals.map(|totals| totals.input), Some(100));
+    assert_eq!(bytes, meta + replay + lines[2]);
+    // The allowance ends inside the replay row: a cut row is not evidence, and
+    // the read stops at the allowance.
+    let (totals, bytes) =
+        crate::core::codex_fork_inherited_totals(&child, &fork, Some(meta + replay - 1));
+    assert_eq!(totals, None);
+    assert_eq!(bytes, meta + replay - 1);
+    // The allowance ends before the row that closes the prefix.
+    let (totals, _) = crate::core::codex_fork_inherited_totals(&child, &fork, Some(meta + replay));
+    assert_eq!(totals, None);
+}
+
+#[test]
+fn an_append_resumes_only_on_a_matching_or_legacy_identity() {
+    // A legacy entry with no cached identity may resume. A cached identity needs
+    // a matching current one; an unreadable current identity forces a reparse.
+    // The scanner cannot fail an identity read on demand, so the rule is pinned
+    // on its predicate.
+    assert!(codex_identity_allows_resume(None, None));
+    assert!(codex_identity_allows_resume(None, Some("1:2")));
+    assert!(codex_identity_allows_resume(Some("1:2"), Some("1:2")));
+    assert!(!codex_identity_allows_resume(Some("1:2"), Some("1:3")));
+    assert!(!codex_identity_allows_resume(Some("1:2"), None));
 }

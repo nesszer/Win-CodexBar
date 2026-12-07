@@ -652,31 +652,51 @@ pub(crate) fn is_archived_codex_rollout(path: &Path) -> bool {
 }
 
 /// Cumulative counters of a fork's last counted token row at or before its fork
-/// time: the counters it inherited from its parent. `None` when no such row
-/// exists, a row in that prefix has no `total_token_usage` or no comparable
-/// timestamp, or the prefix is not over within `max_bytes`. Rows without counters
-/// (such as rate-limit updates with `info: null`) are skipped, as the parser
-/// skips them. Reading stops at the first counted row after the fork.
+/// time: the counters it inherited from its parent. The counters are `None` when
+/// no such row exists, a row in that prefix has no `total_token_usage` or no
+/// comparable timestamp, or the prefix does not end within `max_bytes`. A row
+/// cut short by that allowance or by the end of the file is never evidence. Rows
+/// without counters (such as rate-limit updates with `info: null`) are skipped,
+/// as the parser skips them. Reading stops at the first counted row after the
+/// fork. Also returns the bytes read, which the caller charges to its budget.
 pub(crate) fn codex_fork_inherited_totals(
     path: &Path,
     fork_timestamp: &str,
     max_bytes: Option<i64>,
-) -> Option<CodexTotals> {
-    let mut reader = BufReader::new(File::open(path).ok()?);
+) -> (Option<CodexTotals>, i64) {
+    let Ok(file) = File::open(path) else {
+        return (None, 0);
+    };
+    let mut reader = BufReader::new(file);
     let mut consumed_total = 0_i64;
     let mut inherited = None;
     loop {
-        if max_bytes.is_some_and(|limit| consumed_total >= limit) {
-            return None;
-        }
-        let (bytes, consumed) =
-            match read_bounded_jsonl_line(&mut reader, CODEX_JSONL_MAX_LINE_BYTES).ok()?? {
-                BoundedJsonlLine::Retained {
-                    bytes, consumed, ..
-                } => (Some(bytes), consumed),
-                BoundedJsonlLine::Discarded { consumed, .. } => (None, consumed),
+        let remaining = match max_bytes {
+            Some(limit) if consumed_total >= limit => return (None, consumed_total),
+            Some(limit) => usize::try_from(limit - consumed_total).ok(),
+            None => None,
+        };
+        let line =
+            match read_bounded_jsonl_line_until(&mut reader, CODEX_JSONL_MAX_LINE_BYTES, remaining)
+            {
+                Ok(Some(line)) => line,
+                Ok(None) | Err(_) => return (None, consumed_total),
             };
-        consumed_total = consumed_total.saturating_add(i64::try_from(consumed).ok()?);
+        let (bytes, consumed, terminated) = match line {
+            BoundedJsonlLine::Retained {
+                bytes,
+                consumed,
+                terminated_by_newline,
+            } => (Some(bytes), consumed, terminated_by_newline),
+            BoundedJsonlLine::Discarded {
+                consumed,
+                terminated_by_newline,
+            } => (None, consumed, terminated_by_newline),
+        };
+        consumed_total = consumed_total.saturating_add(i64::try_from(consumed).unwrap_or(i64::MAX));
+        if !terminated {
+            return (None, consumed_total);
+        }
         let Some(Ok(obj)) = bytes.map(|bytes| serde_json::from_slice::<Value>(&bytes)) else {
             continue;
         };
@@ -694,11 +714,16 @@ pub(crate) fn codex_fork_inherited_totals(
         if !counted {
             continue;
         }
-        let timestamp = obj.get("timestamp").and_then(Value::as_str)?;
-        if JsonlScanner::codex_timestamp_cmp(timestamp, fork_timestamp)?.is_gt() {
-            return inherited;
+        let after_fork = obj
+            .get("timestamp")
+            .and_then(Value::as_str)
+            .and_then(|timestamp| JsonlScanner::codex_timestamp_cmp(timestamp, fork_timestamp))
+            .map(std::cmp::Ordering::is_gt);
+        match (after_fork, total) {
+            (Some(true), _) => return (inherited, consumed_total),
+            (Some(false), Some(total)) => inherited = Some(helpers::read_token_totals(total)),
+            _ => return (None, consumed_total),
         }
-        inherited = Some(helpers::read_token_totals(total?));
     }
 }
 
