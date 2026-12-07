@@ -697,16 +697,66 @@ fn a_restored_parent_resolves_the_child_without_double_counting() {
     assert!(!cache.codex_scan_incomplete);
 }
 
-/// The window's input total when a parent with one 100-token row is archived and
-/// `children` fork it, each adding 20 tokens. A child's first token row replays
-/// the counters it inherited at the fork. `grow`: the parent reaches 180 after its
-/// last scan and before the archive, and new children fork after that growth.
-/// `cached`: the children forked at 100 and were scanned before the archive; they
-/// are rewritten afterwards so they are reparsed against the archived parent.
-fn archived_parent_day_total(grow: bool, children: usize, cached: bool) -> u64 {
+/// A fork child that replays `inherited` (cumulative rows ending exactly at
+/// `fork_at`, as copied parent history keeps its timestamps) and then adds
+/// `own` tokens in one row one second after the fork.
+fn write_replaying_child(
+    sessions: &Path,
+    n: usize,
+    fork_at: DateTime<Utc>,
+    inherited: &[i64],
+    own: i64,
+) -> PathBuf {
+    let dir = partition_dir(sessions, Local::now().date_naive());
+    let row = |at: DateTime<Utc>, total: i64| {
+        serde_json::json!({
+            "timestamp": at.to_rfc3339(),
+            "type": "event_msg",
+            "payload": {"type": "token_count", "info": {
+                "model": "gpt-5",
+                "total_token_usage": {"input_tokens": total, "cached_input_tokens": 0, "output_tokens": 5}
+            }}
+        })
+        .to_string()
+    };
+    let mut lines = vec![
+        serde_json::json!({
+            "type": "session_meta",
+            "timestamp": fork_at.to_rfc3339(),
+            "payload": {"session_id": format!("child-session-{n}"), "forked_from_id": "parent-session"}
+        })
+        .to_string(),
+    ];
+    let count = i64::try_from(inherited.len()).unwrap();
+    for (index, total) in (0..).zip(inherited) {
+        lines.push(row(
+            fork_at - Duration::milliseconds(100 * (count - 1 - index)),
+            *total,
+        ));
+    }
+    let last = inherited.last().copied().unwrap_or(0);
+    lines.push(row(fork_at + Duration::seconds(1), last + own));
+    write_file(
+        &dir,
+        &format!("rollout-child{n}.jsonl"),
+        &(lines.join("\n") + "\n"),
+    )
+}
+
+/// The window's input total when `parent` is scanned, optionally rewritten as
+/// `grown` with no scan, then archived, and `children` fork it, each replaying
+/// `inherited` and adding 20 tokens. `cached`: the children were scanned before
+/// the archive; they are rewritten afterwards so they are reparsed against the
+/// archived parent. New children fork after the growth.
+fn archived_parent_total_with(
+    parent: &[i64],
+    grown: Option<&[i64]>,
+    children: usize,
+    cached: bool,
+    inherited: &[i64],
+) -> u64 {
     let codex = CodexHome::new();
     let base = recent_codex_fixture_time();
-    let ms = Duration::milliseconds;
     let write_parent = |totals: &[i64]| {
         write_codex_fork_session_fixture(
             &codex.sessions,
@@ -718,38 +768,33 @@ fn archived_parent_day_total(grow: bool, children: usize, cached: bool) -> u64 {
             totals,
         )
     };
-    let child = |n: usize, fork_at: DateTime<Utc>, totals: &[i64]| {
-        write_codex_fork_session_fixture(
-            &codex.sessions,
-            &format!("rollout-child{n}.jsonl"),
-            &format!("child-session-{n}"),
-            Some("parent-session"),
-            fork_at,
-            fork_at + ms(100),
-            totals,
-        );
-    };
-    let parent = write_parent(&[100]);
+    let cached_fork = base + Duration::milliseconds(1_500);
+    let parent_path = write_parent(parent);
     if cached {
         for n in 0..children {
-            child(n, base + ms(500), &[100, 120]);
+            write_replaying_child(&codex.sessions, n, cached_fork, inherited, 20);
         }
     }
     explicit_scan(7, &codex.dirs(), &codex.cache_root);
-    if grow {
-        write_parent(&[100, 180]);
+    if let Some(grown) = grown {
+        write_parent(grown);
     }
-    archive_in_place(&parent, &codex.graveyard);
+    archive_in_place(&parent_path, &codex.graveyard);
     if !cached {
-        let inherited = if grow { 180 } else { 100 };
         for n in 0..children {
-            child(n, base + ms(5_000), &[inherited, inherited + 20]);
+            write_replaying_child(
+                &codex.sessions,
+                n,
+                base + Duration::seconds(5),
+                inherited,
+                20,
+            );
         }
     }
     std::thread::sleep(std::time::Duration::from_millis(50));
     if cached {
         for n in 0..children {
-            child(n, base + ms(500), &[100, 120]);
+            write_replaying_child(&codex.sessions, n, cached_fork, inherited, 20);
         }
     }
     let (first, _, _) = background_scan(7, &codex.dirs(), &codex.cache_root);
@@ -758,18 +803,22 @@ fn archived_parent_day_total(grow: bool, children: usize, cached: bool) -> u64 {
     second.input_tokens
 }
 
+/// One-snapshot replays: the parent has one 100-token row, `grow` takes it to 180
+/// after its last scan, and children replay the parent's counters at their fork.
+fn archived_parent_day_total(grow: bool, children: usize, cached: bool) -> u64 {
+    let grown: &[i64] = &[100, 180];
+    let inherited: &[i64] = if grow && !cached { &[180] } else { &[100] };
+    archived_parent_total_with(&[100], grow.then_some(grown), children, cached, inherited)
+}
+
 /// Day totals with an archived fork parent. A new child uses the parent's cached
-/// counters only when its first token row replays exactly those counters, so a
-/// complete parent gives the true total and a parent that grew unscanned leaves
-/// the child unresolved instead of inflating it. Each row is at least main's total
-/// with the parent file deleted (measured: 100, 100, 120, 100, 100, 120, 140).
-/// Gap: the growth an archived parent gained after its last scan is never seen,
-/// because the `.zst` is not decoded, and a child forked after that growth bills
-/// nothing (as on main) because no validated baseline exists for it. The check
-/// assumes a fork replays one snapshot of its inherited counters, as the fork
-/// fixtures do. A child replaying several rising parent rows (`[100, 180, 200]`
-/// against a stale 100) would pass it and bill 100; a live parent at 180 already
-/// treats that child as ambiguous.
+/// counters only when its last token row at or before the fork replays exactly
+/// those counters, so a complete parent gives the true total and a parent that
+/// grew unscanned leaves the child unresolved instead of inflating it. Each row is
+/// at least main's total with the parent file deleted (measured: 100, 100, 120,
+/// 100, 100, 120, 140). Gap: the growth an archived parent gained after its last
+/// scan is never seen, because the `.zst` is not decoded, and a child forked after
+/// that growth bills nothing (as on main) because no validated baseline exists.
 #[test]
 fn archived_parent_day_totals() {
     // Complete parent, new children: true 120 and 140.
@@ -787,9 +836,30 @@ fn archived_parent_day_totals() {
     assert_eq!(archived_parent_day_total(true, 2, true), 140);
 }
 
-/// A complete parent is archived, then a new child forks it. The child's first
-/// token row is a rate-limit update without counters, which is skipped, and the
-/// next row replays the parent's 100.
+/// Children that replay the parent's whole token history before the fork.
+#[test]
+fn archived_parent_multi_row_replays() {
+    // Stale parent (cached 100, grew to 180): the child replays [100, 180] and adds
+    // 20 (true 200). Its first row matches the cache, but its fork-point row (180)
+    // does not, so it stays unresolved, as on main.
+    assert_eq!(
+        archived_parent_total_with(&[100], Some(&[100, 180]), 1, false, &[100, 180]),
+        100
+    );
+    // Complete parent [40, 100]: the child replays [40, 100] and adds 20 (true 120).
+    // Its fork-point row matches the cached 100, so the baseline is accepted, but
+    // the parser marks a fork ambiguous when a replayed row is below its baseline
+    // (40 < 100) and leaves it unresolved. A live parent gives the same 100 (main
+    // parity). Gap: billing this child's 20 needs that parser rule to skip rows
+    // before the fork, which would change live forks too.
+    assert_eq!(
+        archived_parent_total_with(&[40, 100], None, 1, false, &[40, 100]),
+        100
+    );
+}
+
+/// A complete parent is archived, then a new child forks it. A rate-limit token
+/// row without counters is skipped, and the fork-point row replays the parent's 100.
 #[test]
 fn a_new_child_of_an_archived_parent_skips_token_rows_without_counters() {
     let codex = CodexHome::new();
@@ -807,15 +877,7 @@ fn a_new_child_of_an_archived_parent_skips_token_rows_without_counters() {
     archive_in_place(&parent, &codex.graveyard);
 
     let fork_at = base + Duration::seconds(5);
-    let child = write_codex_fork_session_fixture(
-        &codex.sessions,
-        "rollout-child.jsonl",
-        "child-session",
-        Some("parent-session"),
-        fork_at,
-        fork_at + Duration::seconds(1),
-        &[100, 120],
-    );
+    let child = write_replaying_child(&codex.sessions, 0, fork_at, &[100], 20);
     let body = std::fs::read_to_string(&child).unwrap();
     let (meta, rows) = body.split_once('\n').unwrap();
     let rate_limits = serde_json::json!({
@@ -827,4 +889,35 @@ fn a_new_child_of_an_archived_parent_skips_token_rows_without_counters() {
 
     let (summary, _, _) = background_scan(7, &codex.dirs(), &codex.cache_root);
     assert_eq!(summary.input_tokens, 120);
+}
+
+/// A replay stamped after the fork has no inherited prefix to check, so the new
+/// child of an archived parent stays unresolved, as on main.
+#[test]
+fn a_new_child_replaying_after_its_fork_time_stays_unresolved() {
+    let codex = CodexHome::new();
+    let base = recent_codex_fixture_time();
+    let parent = write_codex_fork_session_fixture(
+        &codex.sessions,
+        "rollout-parent.jsonl",
+        "parent-session",
+        None,
+        base,
+        base,
+        &[100],
+    );
+    explicit_scan(7, &codex.dirs(), &codex.cache_root);
+    archive_in_place(&parent, &codex.graveyard);
+    let fork_at = base + Duration::seconds(5);
+    write_codex_fork_session_fixture(
+        &codex.sessions,
+        "rollout-child.jsonl",
+        "child-session",
+        Some("parent-session"),
+        fork_at,
+        fork_at + Duration::seconds(1),
+        &[100, 120],
+    );
+    let (summary, _, _) = background_scan(7, &codex.dirs(), &codex.cache_root);
+    assert_eq!(summary.input_tokens, 100);
 }

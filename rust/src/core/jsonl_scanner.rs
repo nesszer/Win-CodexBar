@@ -640,7 +640,7 @@ pub use codex::priority::{
     CodexPriorityTurnMetadata, CodexPriorityTurnsCursor,
 };
 pub(crate) use codex::{CodexForkParseResume, CodexParseMode};
-pub(crate) use codex::{first_codex_cumulative_totals, is_archived_codex_rollout};
+pub(crate) use codex::{codex_fork_inherited_totals, is_archived_codex_rollout};
 mod persistence;
 mod save_skip;
 #[cfg(test)]

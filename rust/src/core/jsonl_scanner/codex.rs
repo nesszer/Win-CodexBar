@@ -651,36 +651,54 @@ pub(crate) fn is_archived_codex_rollout(path: &Path) -> bool {
     fs::metadata(PathBuf::from(twin)).is_ok_and(|metadata| metadata.is_file())
 }
 
-/// Cumulative counters of a rollout's first counted token row, or `None` when
-/// that row carries no `total_token_usage`. Rows without counters (such as
-/// rate-limit updates with `info: null`) are skipped, as the parser skips them.
-/// A fork child's first counted row replays the counters it inherited at the fork.
-pub(crate) fn first_codex_cumulative_totals(path: &Path) -> Option<CodexTotals> {
+/// Cumulative counters of a fork's last counted token row at or before its fork
+/// time: the counters it inherited from its parent. `None` when no such row
+/// exists, a row in that prefix has no `total_token_usage` or no comparable
+/// timestamp, or the prefix is not over within `max_bytes`. Rows without counters
+/// (such as rate-limit updates with `info: null`) are skipped, as the parser
+/// skips them. Reading stops at the first counted row after the fork.
+pub(crate) fn codex_fork_inherited_totals(
+    path: &Path,
+    fork_timestamp: &str,
+    max_bytes: Option<i64>,
+) -> Option<CodexTotals> {
     let mut reader = BufReader::new(File::open(path).ok()?);
+    let mut consumed_total = 0_i64;
+    let mut inherited = None;
     loop {
-        let BoundedJsonlLine::Retained { bytes, .. } =
-            read_bounded_jsonl_line(&mut reader, CODEX_JSONL_MAX_LINE_BYTES).ok()??
-        else {
-            continue;
-        };
-        let Ok(obj) = serde_json::from_slice::<Value>(&bytes) else {
+        if max_bytes.is_some_and(|limit| consumed_total >= limit) {
+            return None;
+        }
+        let (bytes, consumed) =
+            match read_bounded_jsonl_line(&mut reader, CODEX_JSONL_MAX_LINE_BYTES).ok()?? {
+                BoundedJsonlLine::Retained {
+                    bytes, consumed, ..
+                } => (Some(bytes), consumed),
+                BoundedJsonlLine::Discarded { consumed, .. } => (None, consumed),
+            };
+        consumed_total = consumed_total.saturating_add(i64::try_from(consumed).ok()?);
+        let Some(Ok(obj)) = bytes.map(|bytes| serde_json::from_slice::<Value>(&bytes)) else {
             continue;
         };
         let Some(payload) = helpers::token_count_payload(&obj) else {
             continue;
         };
         let info = payload.get("info");
-        if let Some(total) = info.and_then(|info| info.get("total_token_usage")) {
-            return Some(helpers::read_token_totals(total));
-        }
+        let total = info.and_then(|info| info.get("total_token_usage"));
         let direct = helpers::read_token_totals(payload);
-        if info.and_then(|info| info.get("last_token_usage")).is_some()
+        let counted = total.is_some()
+            || info.and_then(|info| info.get("last_token_usage")).is_some()
             || direct.input != 0
             || direct.cached != 0
-            || direct.output != 0
-        {
-            return None;
+            || direct.output != 0;
+        if !counted {
+            continue;
         }
+        let timestamp = obj.get("timestamp").and_then(Value::as_str)?;
+        if JsonlScanner::codex_timestamp_cmp(timestamp, fork_timestamp)?.is_gt() {
+            return inherited;
+        }
+        inherited = Some(helpers::read_token_totals(total?));
     }
 }
 

@@ -1429,7 +1429,7 @@ Codex local cost prices **Priority (Fast)** turns at the Fast rate.
 
 ### Archived Codex rollouts (`.jsonl.zst`)
 
-When Codex compresses a finished rollout `X.jsonl` into `X.jsonl.zst` and removes the plain file, Win-CodexBar keeps the cost rows it already parsed from that rollout. They stay in totals and history across rescans, lookback changes, storage budget trims and home switches. A restored plain `X.jsonl` replaces them and is never counted twice. A `.zst` that was never seen as a plain file is not counted, and no compressed file is decompressed. A new fork of an archived rollout counts its own tokens only when its first token row matches the archived rollout's last parsed counters; otherwise it counts nothing, as when the parent file is deleted. Clearing the cost cache, a cache-format upgrade, a time-zone change, or moving the `.zst` to another folder also loses this history.
+When Codex compresses a finished rollout `X.jsonl` into `X.jsonl.zst` and removes the plain file, Win-CodexBar keeps the cost rows it already parsed from that rollout. They stay in totals and history across rescans, lookback changes, storage budget trims and home switches. A restored plain `X.jsonl` replaces them and is never counted twice. A `.zst` that was never seen as a plain file is not counted, and no compressed file is decompressed. A new fork of an archived rollout counts its own tokens only when its last token row at or before the fork matches the archived rollout's last parsed counters; otherwise it counts nothing, as when the parent file is deleted. Clearing the cost cache, a cache-format upgrade, a time-zone change, or moving the `.zst` to another folder also loses this history.
 
 ### Cursor app session
 

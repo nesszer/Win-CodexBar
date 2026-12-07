@@ -637,9 +637,10 @@ impl CostScanner {
             paginated_continuation,
         );
         // A new child of an archived parent bills against the parent's cached
-        // counters only when its first token row replays exactly those counters.
-        // A parent that grew after its last scan replays higher counters, so the
-        // child stays unresolved instead of billing the unseen growth as its own.
+        // counters only when its last token row at or before the fork replays
+        // exactly those counters. A parent that grew after its last scan replays
+        // higher counters there, and a child with no row at or before the fork
+        // proves nothing, so either stays unresolved, as on main.
         if accounting_mode.is_unresolved()
             && lineage_decision == CodexLineageDecision::ParentAbsent
             && !paginated_continuation
@@ -648,10 +649,12 @@ impl CostScanner {
                 codex_forked_from_id.as_deref(),
                 codex_fork_timestamp.as_deref(),
             )
-            && crate::core::first_codex_cumulative_totals(path).is_some_and(|replayed| {
-                (replayed.input, replayed.cached, replayed.output)
-                    == (baseline.input, baseline.cached, baseline.output)
-            })
+            && let Some(fork_timestamp) = codex_fork_timestamp.as_deref()
+            && crate::core::codex_fork_inherited_totals(path, fork_timestamp, max_bytes_to_read)
+                .is_some_and(|replayed| {
+                    (replayed.input, replayed.cached, replayed.output)
+                        == (baseline.input, baseline.cached, baseline.output)
+                })
         {
             accounting_mode = CodexAccountingMode::Baseline {
                 baseline,
