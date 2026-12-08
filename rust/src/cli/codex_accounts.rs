@@ -46,7 +46,7 @@ pub(crate) fn collect_rows() -> anyhow::Result<Vec<CodexAccountRow>> {
         .load_accounts()
         .map_err(|error| {
             anyhow::anyhow!(
-                "The Codex accounts file is invalid ({error}); repair it or move it aside"
+                "The Codex accounts file is invalid (accounts.json: {error}); repair it or move it aside"
             )
         })?;
     // Discovery only reads the ambient auth.json; it never refreshes or writes.
@@ -326,6 +326,7 @@ mod tests {
         std::fs::write(&path, "{not json").unwrap();
         let error = collect_rows().unwrap_err().to_string();
         assert!(error.contains("Codex accounts file is invalid"), "{error}");
+        assert!(error.contains("accounts.json"), "{error}");
     }
 
     #[test]
