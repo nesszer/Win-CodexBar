@@ -8,6 +8,7 @@
 
 pub mod account;
 pub mod autostart;
+pub mod codex_accounts;
 pub mod config;
 pub mod cost;
 pub(crate) mod cost_period;
@@ -112,6 +113,9 @@ pub enum Commands {
 
     /// List local Codex project/workspace usage
     Workspaces(workspaces::WorkspacesArgs),
+
+    /// List managed Codex accounts (offline, read-only)
+    CodexAccounts(codex_accounts::CodexAccountsArgs),
 }
 
 /// Serialize `value` as pretty or compact JSON.
