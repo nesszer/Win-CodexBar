@@ -328,6 +328,24 @@ impl CodexAccountManager {
         let target_contents = fs::read_to_string(&target_auth_path)?;
         let target_identity = identity_from_credentials(&parse_credentials_json(&target_contents)?);
 
+        // The selected row's home may have been signed in as someone else.
+        // Checked before the already-live answer, so a stale row is never
+        // reported as live. A selected-workspace mismatch gets its own
+        // message below instead.
+        if !target.selected_workspace_differs_from_auth_default(
+            target_identity.provider_account_id.as_deref(),
+        ) && !candidate_account(
+            target_identity.clone(),
+            &target.codex_home_path,
+            CodexAccountSource::ManagedByApp,
+        )
+        .matches(target)
+        {
+            return Err(CodexAccountManagerError::Message(
+                "The selected account's auth.json now holds a different account, so it was not promoted. Nothing was replaced."
+                    .to_string(),
+            ));
+        }
         let live_auth_path = ambient_home.join("auth.json");
         let live_contents = read_optional_auth(&live_auth_path)?;
         // Derive the live identity from the same snapshot that is preserved,
@@ -361,19 +379,6 @@ impl CodexAccountManager {
         ) {
             return Err(CodexAccountManagerError::Message(
                 "The selected workspace differs from the default workspace in the account's auth.json, so it was not promoted. Nothing was replaced."
-                    .to_string(),
-            ));
-        }
-        // The selected row's home may have been signed in as someone else.
-        if !candidate_account(
-            target_identity.clone(),
-            &target.codex_home_path,
-            CodexAccountSource::ManagedByApp,
-        )
-        .matches(target)
-        {
-            return Err(CodexAccountManagerError::Message(
-                "The selected account's auth.json now holds a different account, so it was not promoted. Nothing was replaced."
                     .to_string(),
             ));
         }

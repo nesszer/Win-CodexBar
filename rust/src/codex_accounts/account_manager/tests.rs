@@ -1180,6 +1180,28 @@ mod tests {
     }
 
     #[test]
+    fn promote_account_rejects_a_stale_target_row_even_when_it_matches_live() {
+        let (_dir, root, ambient) = promote_fixture();
+        write_auth(&ambient, "target@example.com", "acct-target");
+        let live_before = auth_bytes(&ambient);
+        let home = root.join("managed-homes").join("acct-target");
+        std::fs::create_dir_all(&home).unwrap();
+        // Same workspace, signed in by another user since the row was saved.
+        write_user_auth(&home, "other@example.com", "acct-target", "auth0|other-user");
+        let target_before = auth_bytes(&home);
+        let target = make_account(home.clone(), "target@example.com", "acct-target");
+
+        let error = CodexAccountManager::new()
+            .promote_account(&target, std::slice::from_ref(&target))
+            .unwrap_err();
+
+        assert!(error.to_string().contains("now holds a different account"));
+        assert_eq!(auth_bytes(&ambient), live_before);
+        assert_eq!(auth_bytes(&home), target_before);
+        clear_promote_fixture();
+    }
+
+    #[test]
     fn promote_account_rejects_importing_a_live_account_without_email() {
         let (_dir, root, ambient) = promote_fixture();
         write_user_auth(&ambient, "", "acct-live", "auth0|acct-live");
