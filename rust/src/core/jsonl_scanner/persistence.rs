@@ -18,6 +18,8 @@ struct CachedCostReadStatusProjection {
     codex_scan_pause_reason: Option<CodexScanPauseReason>,
     #[serde(default)]
     bucket_time_zone: Option<String>,
+    #[serde(default)]
+    codex_pricing_fingerprint: Option<String>,
 }
 
 fn deserialize_nonempty_object<'de, D>(deserializer: D) -> Result<bool, D::Error>
@@ -139,9 +141,17 @@ impl JsonlScanner {
         {
             return CachedCostReadStatus::default();
         }
+        let previous_report = if provider == ProviderId::Codex
+            && !codex::codex_pricing_fingerprint_is_current(
+                projection.codex_pricing_fingerprint.as_deref(),
+            ) {
+            None
+        } else {
+            projection.previous_report
+        };
         CachedCostReadStatus {
             has_days: projection.has_days,
-            previous_report: projection.previous_report,
+            previous_report,
             codex_scan_pause_reason: projection.codex_scan_pause_reason,
         }
     }

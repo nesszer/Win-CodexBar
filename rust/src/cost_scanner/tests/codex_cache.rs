@@ -705,3 +705,38 @@ fn previous_report_clears_after_successful_full_scan() {
         "full scan clears previous_report"
     );
 }
+
+#[test]
+fn codex_cache_stale_pricing_report_is_rebuilt_from_days() {
+    let (_root, sessions, cache_root) = codex_scan_dirs();
+    write_codex_session_fixture(&sessions, "a.jsonl", 100);
+    let fresh = app_scanner(7, &cache_root, &sessions)
+        .scan_codex_detailed(None)
+        .0;
+    assert!(fresh.total_cost_usd > 0.0);
+
+    // Simulate a cache priced under older built-in rates: a stored dollar report,
+    // no fingerprint, and an incomplete window so the stored report would be reused.
+    let cache_path = JsonlScanner::cache_path(ProviderId::Codex, Some(&cache_root));
+    let mut on_disk: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&cache_path).unwrap()).unwrap();
+    let object = on_disk.as_object_mut().unwrap();
+    object.remove("codex_pricing_fingerprint");
+    object.insert("codex_scan_incomplete".to_string(), serde_json::json!(true));
+    object.insert(
+        "previous_report".to_string(),
+        serde_json::json!({
+            "total_cost_usd": 999.0,
+            "input_tokens": 0,
+            "cached_tokens": 0,
+            "output_tokens": 0,
+            "sessions_count": 1,
+            "partial": false
+        }),
+    );
+    std::fs::write(&cache_path, serde_json::to_vec(&on_disk).unwrap()).unwrap();
+
+    let (summary, _) = app_scanner(7, &cache_root, &sessions).scan_codex_detailed(None);
+    assert_ne!(summary.total_cost_usd, 999.0);
+    assert!((summary.total_cost_usd - fresh.total_cost_usd).abs() < 1e-9);
+}
