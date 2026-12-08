@@ -94,6 +94,27 @@ async fn forced_get_skips_the_ttl_cache() {
 }
 
 #[tokio::test]
+async fn forced_get_waits_for_a_running_build_and_measures_again() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let coordinator = SnapshotCoordinator::new(
+        Duration::from_secs(3600),
+        counting_source(calls.clone(), Duration::from_millis(100)),
+    );
+    let running = {
+        let coordinator = coordinator.clone();
+        tokio::spawn(async move { coordinator.get().await })
+    };
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    coordinator.get_with(true).await.unwrap();
+    running.await.unwrap().unwrap();
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        2,
+        "the running build started before the request, so refresh=1 measures after it"
+    );
+}
+
+#[tokio::test]
 async fn expired_ttl_rebuilds() {
     let calls = Arc::new(AtomicUsize::new(0));
     let coordinator = SnapshotCoordinator::new(

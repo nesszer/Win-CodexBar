@@ -137,8 +137,11 @@ impl<S: Clone + Send + Sync + 'static> SnapshotCoordinator<S> {
     }
 
     /// Like [`Self::get`]; `force` skips the TTL cache (`?refresh=1`, as in
-    /// CodexBar 0.83.0) but still joins a build that is already running.
+    /// CodexBar 0.83.0). A build already running started before the request
+    /// (e.g. before an account switch): a forced call waits for it, then
+    /// joins or starts a build that began after the request.
     pub async fn get_with(&self, force: bool) -> Result<Arc<SnapshotPayload>, String> {
+        let mut waited_for_older = false;
         loop {
             // Decide under the lock; the guard is always dropped before awaits.
             //
@@ -191,6 +194,10 @@ impl<S: Clone + Send + Sync + 'static> SnapshotCoordinator<S> {
                     // the flight; await after unlock — no lock is held
                     // across this await.
                     notified.await;
+                    if force && !waited_for_older {
+                        waited_for_older = true;
+                        continue;
+                    }
                     // The builder stores the flight outcome BEFORE notifying,
                     // so `Some` is the resolution of the exact generation we
                     // joined: every waiter of it fans out to the same success
