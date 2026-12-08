@@ -360,4 +360,80 @@ mod tests {
         );
         assert!(!combined.contains("managed-homes"));
     }
+
+    #[test]
+    fn same_email_different_workspace_ids_marks_only_the_live_one() {
+        let sb = sandbox();
+        let a = make_account(
+            sb.root.join("managed-homes").join("a"),
+            "same@example.com",
+            "acct-a",
+        );
+        let b = make_account(
+            sb.root.join("managed-homes").join("b"),
+            "same@example.com",
+            "acct-b",
+        );
+        write_auth(
+            &a.codex_home_path,
+            "same@example.com",
+            "acct-a",
+            ACCESS_A,
+            REFRESH_A,
+        );
+        write_auth(
+            &b.codex_home_path,
+            "same@example.com",
+            "acct-b",
+            ACCESS_B,
+            REFRESH_B,
+        );
+        write_auth(&sb.home, "same@example.com", "acct-a", ACCESS_A, REFRESH_A);
+        save_accounts(&sb, &[a.clone(), b.clone()]);
+
+        let rows = collect_rows().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert!(row_for(&rows, &a.id).is_system_account);
+        assert!(!row_for(&rows, &b.id).is_system_account);
+        assert_eq!(rows.iter().filter(|row| row.is_system_account).count(), 1);
+    }
+
+    #[test]
+    fn same_email_and_subject_different_workspace_ids_marks_only_the_live_one() {
+        let sb = sandbox();
+        let a = make_account(
+            sb.root.join("managed-homes").join("a"),
+            "same@example.com",
+            "acct-a",
+        );
+        let mut b = make_account(
+            sb.root.join("managed-homes").join("b"),
+            "same@example.com",
+            "acct-b",
+        );
+        // Team workspaces of one ChatGPT user share the auth subject.
+        b.auth_subject = a.auth_subject.clone();
+        write_auth(
+            &a.codex_home_path,
+            "same@example.com",
+            "acct-a",
+            ACCESS_A,
+            REFRESH_A,
+        );
+        write_auth(
+            &b.codex_home_path,
+            "same@example.com",
+            "acct-b",
+            ACCESS_B,
+            REFRESH_B,
+        );
+        write_auth(&sb.home, "same@example.com", "acct-a", ACCESS_A, REFRESH_A);
+        save_accounts(&sb, &[a.clone(), b.clone()]);
+
+        let rows = collect_rows().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert!(row_for(&rows, &a.id).is_system_account);
+        assert!(!row_for(&rows, &b.id).is_system_account);
+        assert_eq!(rows.iter().filter(|row| row.is_system_account).count(), 1);
+    }
 }
