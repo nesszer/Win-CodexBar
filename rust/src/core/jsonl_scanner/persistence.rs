@@ -135,20 +135,18 @@ impl JsonlScanner {
         else {
             return CachedCostReadStatus::default();
         };
-        if provider == ProviderId::Codex
-            && (!codex::codex_cache_schema_is_current(projection.codex_cache_schema_version)
-                || !codex::codex_cache_zone_is_current(projection.bucket_time_zone.as_deref()))
-        {
-            return CachedCostReadStatus::default();
-        }
-        let previous_report = if provider == ProviderId::Codex
-            && !codex::codex_pricing_fingerprint_is_current(
+        let mut previous_report = projection.previous_report;
+        if provider == ProviderId::Codex {
+            if !codex::codex_cache_schema_is_current(projection.codex_cache_schema_version)
+                || !codex::codex_cache_zone_is_current(projection.bucket_time_zone.as_deref())
+            {
+                return CachedCostReadStatus::default();
+            }
+            previous_report = codex::codex_report_if_priced_currently(
+                previous_report,
                 projection.codex_pricing_fingerprint.as_deref(),
-            ) {
-            None
-        } else {
-            projection.previous_report
-        };
+            );
+        }
         CachedCostReadStatus {
             has_days: projection.has_days,
             previous_report,

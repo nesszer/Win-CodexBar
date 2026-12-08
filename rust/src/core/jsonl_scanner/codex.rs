@@ -115,6 +115,15 @@ pub(crate) fn codex_pricing_fingerprint_is_current(stored: Option<&str>) -> bool
     stored == Some(codex_pricing_fingerprint())
 }
 
+/// The retained dollar report, or `None` when it was priced under other built-in
+/// Codex rates (the status projection's form of the load policy).
+pub(crate) fn codex_report_if_priced_currently(
+    report: Option<CachedCostReport>,
+    stored_fingerprint: Option<&str>,
+) -> Option<CachedCostReport> {
+    report.filter(|_| codex_pricing_fingerprint_is_current(stored_fingerprint))
+}
+
 /// Drop the retained dollar report after a built-in pricing change. Token days
 /// are kept and re-priced at read time. A dropped report marks the window
 /// incomplete, so the next pass re-establishes coverage instead of presenting
