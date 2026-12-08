@@ -324,6 +324,29 @@ Plans & usage page (`https://www.workbuddy.cn/profile/plans-usage`) uses:
   non-zero API codes and malformed payloads stop at once. Response bodies and
   cookies are never logged or echoed in errors.
 
+### CodeBuddy credits
+
+CodeBuddy is Tencent's coding assistant. The provider is off by default and
+reads the CN billing API that the signed-in Plans & usage page
+(`https://www.codebuddy.cn/profile/plans-usage`) uses:
+`POST /billing/meter/get-user-resource`.
+
+- Auth priority: a manual Cookie header, `%USERPROFILE%\.codebuddy\cb_cookie.txt`,
+  the local CodeBuddy login token, then browser cookies for `codebuddy.cn` /
+  `www.codebuddy.cn`. The login token is read from the shared auth store the
+  CLI/IDE keeps at
+  `%LOCALAPPDATA%\CodeBuddyExtension\Data\Public\auth\Tencent-Cloud.coding-copilot.info`
+  and sent as `Authorization: Bearer` with `X-Domain: www.codebuddy.cn`. An
+  encrypted `$wbEncrypted` envelope or an expired token is treated as
+  unavailable, and the cookie sources are tried. `CB_AUTH_FILE` overrides the
+  path.
+- The request sends a Chrome User-Agent without `Edg/`; EdgeOne rejects the
+  Edge UA. `CB_PACKAGE_CODES` overrides the package list and `CB_API_URL`
+  overrides the endpoint (loopback `http:` only for local mocks).
+- Automatic mode soft-fails to `%USERPROFILE%\.codebuddy\cb_credits.json` after
+  a transient web failure only; when no credential resolves at all it reads
+  that cache without a web request. Auth failures always surface.
+
 ### llmman daemon
 
 llmman reads a local (or LAN) llmman daemon: `GET {base}/llmman/node` for the

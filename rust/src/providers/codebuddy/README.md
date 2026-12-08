@@ -25,9 +25,10 @@ Tencent **CodeBuddy CN** credit usage for Win-CodexBar.
 
    (compatible with `D:\workspace\codebuddy-statusline`)
 
-Auth priority: manual Cookie → `cb_cookie.txt` → browser cookies for
-`codebuddy.cn`. Cookies are never logged; only a truncated SHA-256 fingerprint
-of the cookie reaches the local cache (see below).
+Auth priority: manual Cookie → `cb_cookie.txt` → local CodeBuddy login token →
+browser cookies for `codebuddy.cn`. Credentials are never logged; only a
+truncated SHA-256 fingerprint of the credential reaches the local cache (see
+below).
 
 ## API
 
@@ -75,9 +76,29 @@ local mocks). It is validated: must be a well-formed `https:` URL; `http:` is
 accepted only for loopback hosts (`localhost`, `127.0.0.1`, `::1`). Invalid
 values are ignored with a warning and the default CN endpoint is used.
 
+## Local login token
+
+The CodeBuddy CLI and IDE keep a signed-in session at:
+
+```
+%LOCALAPPDATA%\CodeBuddyExtension\Data\Public\auth\Tencent-Cloud.coding-copilot.info
+```
+
+The provider reads `auth.accessToken` and sends it as `Authorization: Bearer`
+with `X-Domain: www.codebuddy.cn`. It is used only when:
+
+- `auth.accessToken` is a plaintext string (an encrypted `$wbEncrypted`
+  envelope is skipped),
+- `auth.tokenType` is `Bearer` (when present), and
+- `auth.expiresAt` is in the future.
+
+Otherwise the cookie sources are tried. `CB_AUTH_FILE` overrides the path
+(tests and advanced setups). The token is never written or logged.
+
 ## Local cache fallback
 
-Source mode **Auto** (transient web failures only) / **CLI** can read:
+Source mode **Auto** (after a transient web failure, or when no credential
+resolves) / **CLI** can read:
 
 ```
 %USERPROFILE%\.codebuddy\cb_credits.json
@@ -107,4 +128,5 @@ codexbar-cli usage -p codebuddy --verbose
 ## Not covered yet
 
 - International `codebuddy.ai` (different host / product codes)
-- OAuth device flow (cookie session only)
+- OAuth device refresh (the provider reads the local login token or a cookie; it
+  does not refresh tokens itself)

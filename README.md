@@ -74,6 +74,7 @@ For Claude, browser cookies (the `sessionKey`) are preferred, because they match
 | Provider | Auth | Tracks |
 |---|---|---|
 | Codex | OAuth / CLI | Session, Weekly, Credits |
+| CodeBuddy | Login token / Browser cookies / manual Cookie header | Credits used against total across packages, reset |
 | Claude | Cookies / OAuth fallback / CLI fallback | Session (5h), Weekly |
 | Cursor | Cookies | Plan, Usage, Billing |
 | Factory | Cookies | Usage |

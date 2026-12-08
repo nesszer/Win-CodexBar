@@ -256,13 +256,103 @@ fn cache_fallback_requires_auto_mode_and_transient_failure() {
 }
 
 #[test]
-fn cookie_fingerprint_is_stable_per_account_and_secret_free() {
-    let fp_a = cookie_fingerprint("session=aaa; uid=1");
-    let fp_b = cookie_fingerprint("session=bbb; uid=2");
-    assert_eq!(fp_a, cookie_fingerprint("session=aaa; uid=1"));
+fn credential_fingerprint_is_stable_per_account_and_secret_free() {
+    let fp_a = credential_fingerprint("session=aaa; uid=1");
+    let fp_b = credential_fingerprint("session=bbb; uid=2");
+    assert_eq!(fp_a, credential_fingerprint("session=aaa; uid=1"));
     assert_ne!(fp_a, fp_b);
     assert_eq!(fp_a.len(), 16);
     assert!(fp_a.chars().all(|c| c.is_ascii_hexdigit()));
+}
+
+#[test]
+fn access_token_reads_plaintext_bearer_token() {
+    let auth = serde_json::json!({
+        "auth": {
+            "accessToken": "  eyJ.test.token  ",
+            "tokenType": "Bearer",
+            "expiresAt": 4_102_444_800_000i64
+        }
+    });
+    assert_eq!(
+        access_token_from_auth_json(&auth).as_deref(),
+        Some("eyJ.test.token")
+    );
+}
+
+#[test]
+fn encrypted_expired_and_non_bearer_tokens_are_unavailable() {
+    // Newer Tencent clients store `{ "$wbEncrypted": 1, "envelope": ... }`.
+    let encrypted = serde_json::json!({
+        "auth": {
+            "accessToken": { "$wbEncrypted": 1, "envelope": "abc" },
+            "tokenType": "Bearer",
+            "expiresAt": 4_102_444_800_000i64
+        }
+    });
+    assert_eq!(access_token_from_auth_json(&encrypted), None);
+
+    let expired = serde_json::json!({
+        "auth": {
+            "accessToken": "token",
+            "tokenType": "Bearer",
+            "expiresAt": 1_000i64
+        }
+    });
+    assert_eq!(access_token_from_auth_json(&expired), None);
+
+    let not_bearer = serde_json::json!({
+        "auth": {
+            "accessToken": "token",
+            "tokenType": "MAC",
+            "expiresAt": 4_102_444_800_000i64
+        }
+    });
+    assert_eq!(access_token_from_auth_json(&not_bearer), None);
+}
+
+#[test]
+fn token_requires_bearer_type_and_future_expiry() {
+    let missing_type = serde_json::json!({
+        "auth": { "accessToken": "token", "expiresAt": 4_102_444_800_000i64 }
+    });
+    assert_eq!(access_token_from_auth_json(&missing_type), None);
+
+    let numeric_type = serde_json::json!({
+        "auth": {
+            "accessToken": "token",
+            "tokenType": 42,
+            "expiresAt": 4_102_444_800_000i64
+        }
+    });
+    assert_eq!(access_token_from_auth_json(&numeric_type), None);
+
+    let missing_expiry = serde_json::json!({
+        "auth": { "accessToken": "token", "tokenType": "Bearer" }
+    });
+    assert_eq!(access_token_from_auth_json(&missing_expiry), None);
+
+    let string_expiry = serde_json::json!({
+        "auth": {
+            "accessToken": "token",
+            "tokenType": "Bearer",
+            "expiresAt": "4102444800000"
+        }
+    });
+    assert_eq!(access_token_from_auth_json(&string_expiry), None);
+}
+
+#[test]
+fn missing_or_empty_tokens_are_unavailable() {
+    assert_eq!(access_token_from_auth_json(&serde_json::json!({})), None);
+    assert_eq!(
+        access_token_from_auth_json(&serde_json::json!({"auth": {}})),
+        None
+    );
+    assert_eq!(
+        access_token_from_auth_json(&serde_json::json!({"auth": {"accessToken": "   "}})),
+        None
+    );
 }
 
 #[test]
@@ -319,7 +409,10 @@ async fn mock_usage(
 async fn transient_failures_are_retried_exactly_once() {
     // One initial attempt + one retry.
     let (_server, mock, provider) = mock_usage(500, None, Some(2)).await;
-    let fail = provider.fetch_web("a=1").await.unwrap_err();
+    let fail = provider
+        .fetch_web(&Credential::Cookie("a=1".into()))
+        .await
+        .unwrap_err();
     assert!(fail.is_transient());
     mock.assert_async().await;
 }
@@ -328,7 +421,10 @@ async fn transient_failures_are_retried_exactly_once() {
 async fn auth_required_is_permanent_and_never_retried() {
     // Auth failures must not be retried.
     let (_server, mock, provider) = mock_usage(401, None, Some(1)).await;
-    let fail = provider.fetch_web("a=1").await.unwrap_err();
+    let fail = provider
+        .fetch_web(&Credential::Cookie("a=1".into()))
+        .await
+        .unwrap_err();
     assert!(!fail.is_transient());
     assert!(matches!(fail.into_error(), ProviderError::AuthRequired));
     mock.assert_async().await;
@@ -338,7 +434,10 @@ async fn auth_required_is_permanent_and_never_retried() {
 async fn waf_html_body_is_treated_as_transient() {
     let html = ("text/html", "<html><body>edgeone block</body></html>");
     let (_server, mock, provider) = mock_usage(200, Some(html), Some(2)).await;
-    let fail = provider.fetch_web("a=1").await.unwrap_err();
+    let fail = provider
+        .fetch_web(&Credential::Cookie("a=1".into()))
+        .await
+        .unwrap_err();
     assert!(fail.is_transient());
     mock.assert_async().await;
 }
@@ -346,37 +445,40 @@ async fn waf_html_body_is_treated_as_transient() {
 /// End-to-end Auto behaviour with a real on-disk cache:
 /// success persists typed totals; transient failure falls back to them;
 /// auth failure surfaces even with a valid cache; foreign cache rejected.
-/// Serializes every test that touches the process-wide CodeBuddy credits
-/// cache override (`CB_CREDITS_FILE`). Without it, a test that sets the
-/// variable would see another test's cache writes.
-static CREDITS_FILE_ENV: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+/// Serializes every test that touches a process-wide CodeBuddy env override
+/// (`CB_CREDITS_FILE` / `CB_AUTH_FILE` / `CB_COOKIE_FILE`). Without it, a test
+/// that sets one would see another test's files.
+static CODEBUDDY_ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-/// Points `CB_CREDITS_FILE` at a test-owned path while the guard lives, and
-/// removes it on drop (including on panic). Hold `CREDITS_FILE_ENV` first.
-struct CreditsFileOverride;
+/// Points one CodeBuddy env path at a test-owned file while the guard lives,
+/// and removes it on drop (including on panic). Hold `CODEBUDDY_ENV_LOCK`
+/// first.
+struct EnvPathGuard {
+    key: &'static str,
+}
 
-impl CreditsFileOverride {
-    fn set(path: &Path) -> Self {
-        // SAFETY: callers hold CREDITS_FILE_ENV, so no other test reads or
+impl EnvPathGuard {
+    fn set(key: &'static str, path: &Path) -> Self {
+        // SAFETY: callers hold CODEBUDDY_ENV_LOCK, so no other test reads or
         // writes the environment through this override concurrently.
-        unsafe { std::env::set_var("CB_CREDITS_FILE", path) };
-        Self
+        unsafe { std::env::set_var(key, path) };
+        Self { key }
     }
 }
 
-impl Drop for CreditsFileOverride {
+impl Drop for EnvPathGuard {
     fn drop(&mut self) {
-        // SAFETY: still serialized by CREDITS_FILE_ENV (declared before this guard).
-        unsafe { std::env::remove_var("CB_CREDITS_FILE") };
+        // SAFETY: still serialized by CODEBUDDY_ENV_LOCK (declared before this guard).
+        unsafe { std::env::remove_var(self.key) };
     }
 }
 
 #[tokio::test]
 async fn auto_mode_cache_semantics_end_to_end() {
-    let _env = CREDITS_FILE_ENV.lock().await;
+    let _env = CODEBUDDY_ENV_LOCK.lock().await;
     let dir = tempfile::tempdir().unwrap();
     let cache_path = dir.path().join("cb_credits.json");
-    let _credits_file = CreditsFileOverride::set(&cache_path);
+    let _credits_file = EnvPathGuard::set("CB_CREDITS_FILE", &cache_path);
 
     let payload_body = r#"{"code":0,"msg":"ok","data":{"Response":{"Data":{"Accounts":[{"CapacitySize":2000,"CapacityUsed":100,"CapacityRemain":1900,"ExpireTime":"2026-09-01T00:00:00Z"}]}}}}"#;
     let ctx = |mode: SourceMode| FetchContext {
@@ -400,7 +502,7 @@ async fn auto_mode_cache_semantics_end_to_end() {
         assert_eq!(json.get("remaining").and_then(|v| v.as_f64()), Some(1900.0));
         assert_eq!(
             json.get("accountHash").and_then(|v| v.as_str()),
-            Some(cookie_fingerprint("session=abc; uid=42").as_str())
+            Some(credential_fingerprint("session=abc; uid=42").as_str())
         );
         assert!(json.get("resetsAt").and_then(|v| v.as_str()).is_some());
     }
@@ -450,4 +552,77 @@ async fn auto_mode_cache_semantics_end_to_end() {
             .unwrap_err();
         assert!(matches!(err, ProviderError::Other(_)), "got {err}");
     }
+}
+
+#[tokio::test]
+async fn reads_login_token_from_auth_file_and_resolves_it() {
+    let _env = CODEBUDDY_ENV_LOCK.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let auth_path = dir.path().join("Tencent-Cloud.coding-copilot.info");
+    std::fs::write(
+        &auth_path,
+        serde_json::json!({
+            "auth": {
+                "accessToken": "local-token",
+                "tokenType": "Bearer",
+                "expiresAt": 4_102_444_800_000i64
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let _auth_file = EnvPathGuard::set("CB_AUTH_FILE", &auth_path);
+    // Keep the legacy cookie file out of the test.
+    let _cookie_file = EnvPathGuard::set("CB_COOKIE_FILE", &dir.path().join("no-cookie.txt"));
+
+    assert_eq!(read_login_token().as_deref(), Some("local-token"));
+
+    // A manual cookie still wins over the token.
+    let manual = FetchContext {
+        source_mode: SourceMode::Auto,
+        manual_cookie_header: Some("session=manual".into()),
+        ..Default::default()
+    };
+    match CodeBuddyProvider::new().resolve_credential(&manual).unwrap() {
+        Credential::Cookie(cookie) => assert_eq!(cookie, "session=manual"),
+        other => panic!("expected manual cookie, got {other:?}"),
+    }
+
+    // With no manual cookie, the token is used.
+    let auto = FetchContext {
+        source_mode: SourceMode::Auto,
+        ..Default::default()
+    };
+    match CodeBuddyProvider::new().resolve_credential(&auto).unwrap() {
+        Credential::Bearer(token) => assert_eq!(token, "local-token"),
+        other => panic!("expected bearer token, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn bearer_token_fetch_sends_authorization_header() {
+    let _env = CODEBUDDY_ENV_LOCK.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let _credits_file = EnvPathGuard::set("CB_CREDITS_FILE", &dir.path().join("cb_credits.json"));
+
+    let body = r#"{"code":0,"msg":"ok","data":{"Response":{"Data":{"Accounts":[{"CapacitySize":2000,"CapacityUsed":100,"CapacityRemain":1900}]}}}}"#;
+    let mut server = mockito::Server::new_async().await;
+    let mock = server
+        .mock("POST", USAGE_PATH)
+        .match_header("authorization", "Bearer local-token")
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(body)
+        .expect(1)
+        .create_async()
+        .await;
+    let mut provider = CodeBuddyProvider::new();
+    provider.api_url = format!("{}{USAGE_PATH}", server.url());
+
+    let result = provider
+        .fetch_web(&Credential::Bearer("local-token".into()))
+        .await
+        .unwrap();
+    assert_eq!(result.source_label, "web");
+    mock.assert_async().await;
 }
