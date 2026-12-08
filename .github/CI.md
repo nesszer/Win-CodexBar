@@ -23,8 +23,7 @@ GitHub still shows one status, `ci/circleci: pr-check`:
 
 - Node 0 runs `-Slice ci-checks`: the CI helper tests, format, write-safety
   and guard script tests, the frontend install, notices, lint, anti-slop
-  checks, build and tests, with `cargo clippy --workspace` running in the
-  background alongside the frontend steps (see below).
+  checks, build and tests, then `cargo clippy --workspace`.
 - Node 1 runs `-Slice ci-tests`: `cargo test --workspace --no-run --timings`,
   then `cargo test --workspace`, then the generated bridge types check. Node 1
   installs no Node or pnpm.
@@ -69,10 +68,6 @@ key ends with the ISO week in `.circleci-cache-week`, which the `Stamp the targe
 cache week` step writes, so the first green run each week saves a fresh state.
 A miss restores the newest older state for the same manifests, lockfile or
 pinned Rust.
-
-On node 0 (`-Slice ci-checks`), clippy starts right after the notices check and
-runs while the frontend steps run; its logs go to `target/ci-logs`. `-Slice ci`
-stays sequential.
 
 CI builds use `CARGO_PROFILE_DEV_DEBUG=0` (no PDB files, faster MSVC links) and
 `CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=rust-lld.exe`. Both are set only in

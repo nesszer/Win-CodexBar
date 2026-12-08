@@ -67,101 +67,6 @@ function Invoke-TimedBlock {
     }
 }
 
-# Adds a timing row whose seconds were measured outside Invoke-Step (background clippy).
-function Add-StepTimingValue {
-    param(
-        [string]$Name,
-        [double]$Seconds
-    )
-    $script:StepTimings.Add([pscustomobject]@{
-        Name = $Name
-        Seconds = [math]::Round($Seconds, 1)
-    })
-}
-
-# ci-checks runs workspace clippy in the background while the frontend steps run.
-# Logs go to target\ci-logs under the Cargo target dir, resolved as the orphan check does.
-function Start-BackgroundClippy {
-    $targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { "target" }
-    if (-not [IO.Path]::IsPathRooted($targetDir)) { $targetDir = Join-Path $RepoRoot $targetDir }
-    $logDir = Join-Path $targetDir "ci-logs"
-    New-Item -ItemType Directory -Force -Path $logDir | Out-Null
-    $stdoutLog = Join-Path $logDir "clippy.stdout.txt"
-    $stderrLog = Join-Path $logDir "clippy.stderr.txt"
-    $cargoPath = (Get-Command cargo -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
-    $stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
-    $proc = Start-Process -FilePath $cargoPath -ArgumentList @("clippy", "--workspace", "--all-targets", "--", "-D", "warnings") -WorkingDirectory $RepoRoot -NoNewWindow -PassThru -RedirectStandardOutput $stdoutLog -RedirectStandardError $stderrLog
-    # Windows PowerShell 5.1 reads ExitCode only when the handle was opened at start.
-    $null = $proc.Handle
-    Write-Host ""
-    Write-Host "Rust clippy (workspace) started in the background; logs in $logDir" -ForegroundColor Cyan
-    return [pscustomobject]@{
-        Name = "Rust clippy (workspace)"
-        Process = $proc
-        Stopwatch = $stopwatch
-        StdoutLog = $stdoutLog
-        StderrLog = $stderrLog
-    }
-}
-
-# Prints the clippy logs, stderr first.
-function Write-ClippyLogs {
-    param([Parameter(Mandatory = $true)]$Clippy)
-    foreach ($log in @($Clippy.StderrLog, $Clippy.StdoutLog)) {
-        Write-Host "--- $log"
-        if (Test-Path -LiteralPath $log -PathType Leaf) {
-            Get-Content -LiteralPath $log | ForEach-Object { Write-Host $_ }
-        }
-    }
-}
-
-# Clippy's own elapsed time: from its start to its exit. Falls back to the stopwatch.
-function Get-ClippySeconds {
-    param([Parameter(Mandatory = $true)]$Clippy)
-    $proc = $Clippy.Process
-    try {
-        $seconds = ($proc.ExitTime - $proc.StartTime).TotalSeconds
-        if ($seconds -ge 0) { return $seconds }
-    } catch {
-        # ExitTime is unavailable; use the stopwatch below.
-    }
-    return $Clippy.Stopwatch.Elapsed.TotalSeconds
-}
-
-# Joins the background clippy after every frontend step passed.
-function Complete-BackgroundClippy {
-    param([Parameter(Mandatory = $true)]$Clippy)
-    Write-Host ""
-    Write-Host "==> Rust clippy (workspace)" -ForegroundColor Cyan
-    $proc = $Clippy.Process
-    $proc.WaitForExit()
-    Write-ClippyLogs -Clippy $Clippy
-    Add-StepTimingValue -Name $Clippy.Name -Seconds (Get-ClippySeconds -Clippy $Clippy)
-    $proc.Refresh()
-    if ($proc.ExitCode -ne 0) {
-        throw "Rust clippy (workspace) failed with exit code $($proc.ExitCode)"
-    }
-}
-
-# A frontend step failed: stop the background clippy tree, print its logs so far, and
-# record its row. Never throws, so the original frontend error is the one rethrown.
-function Stop-BackgroundClippy {
-    param([Parameter(Mandatory = $true)]$Clippy)
-    $proc = $Clippy.Process
-    try {
-        if (-not $proc.HasExited) {
-            Write-Warning "A frontend step failed; stopping background clippy (process $($proc.Id))."
-            # Process termination only. Nothing is deleted.
-            & taskkill.exe /PID $proc.Id /T /F | Out-Null
-            $proc.WaitForExit(30000) | Out-Null
-        }
-    } catch {
-        Write-Warning "Could not stop background clippy: $($_.Exception.Message)"
-    }
-    Write-ClippyLogs -Clippy $Clippy
-    Add-StepTimingValue -Name $Clippy.Name -Seconds (Get-ClippySeconds -Clippy $Clippy)
-}
-
 # Prints the step timing table of a -Slice run. With CI_TIMINGS_DIR set, also writes
 # step-timings-<slice>.txt and cargo's timing report there. Unset means no files.
 function Write-StepTimings {
@@ -303,31 +208,12 @@ if ($Slice -ne '') {
             Invoke-Step "Interaction guard script tests" "node" @("--test", ".github/scripts/interaction-guard.test.mjs")
             Invoke-Step "Frontend install" "pnpm" @("--dir", "apps\desktop-tauri", "install", "--frozen-lockfile")
             Invoke-Step "Third-party notices freshness" "pnpm" @("--dir", "apps\desktop-tauri", "run", "notices:check")
-            # ci-checks overlaps clippy with the frontend steps. ci stays sequential.
-            $backgroundClippy = $null
-            if ($Slice -eq 'ci-checks') {
-                $backgroundClippy = Start-BackgroundClippy
-            }
-            $frontendPassed = $false
-            try {
-                Invoke-Step "Frontend Oxlint" "pnpm" @("--dir", "apps\desktop-tauri", "run", "lint")
-                Invoke-Step "Anti-slop tooling type check" "pnpm" @("--dir", "apps\desktop-tauri", "run", "check:anti-slop")
-                Invoke-Step "Anti-slop rule tests" "pnpm" @("--dir", "apps\desktop-tauri", "run", "test:anti-slop")
-                Invoke-Step "Frontend type check / build" "pnpm" @("--dir", "apps\desktop-tauri", "run", "build")
-                Invoke-Step "Frontend tests" "pnpm" @("--dir", "apps\desktop-tauri", "test")
-                $frontendPassed = $true
-            } finally {
-                if ($null -ne $backgroundClippy) {
-                    if ($frontendPassed) {
-                        Complete-BackgroundClippy -Clippy $backgroundClippy
-                    } else {
-                        Stop-BackgroundClippy -Clippy $backgroundClippy
-                    }
-                }
-            }
-            if ($null -eq $backgroundClippy) {
-                Invoke-Step "Rust clippy (workspace)" "cargo" @("clippy", "--workspace", "--all-targets", "--", "-D", "warnings")
-            }
+            Invoke-Step "Frontend Oxlint" "pnpm" @("--dir", "apps\desktop-tauri", "run", "lint")
+            Invoke-Step "Anti-slop tooling type check" "pnpm" @("--dir", "apps\desktop-tauri", "run", "check:anti-slop")
+            Invoke-Step "Anti-slop rule tests" "pnpm" @("--dir", "apps\desktop-tauri", "run", "test:anti-slop")
+            Invoke-Step "Frontend type check / build" "pnpm" @("--dir", "apps\desktop-tauri", "run", "build")
+            Invoke-Step "Frontend tests" "pnpm" @("--dir", "apps\desktop-tauri", "test")
+            Invoke-Step "Rust clippy (workspace)" "cargo" @("clippy", "--workspace", "--all-targets", "--", "-D", "warnings")
         }
         if ($Slice -in @('ci', 'ci-tests')) {
             Invoke-Step "Rust test build (workspace)" "cargo" @("test", "--workspace", "--no-run", "--timings")
