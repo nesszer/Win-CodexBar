@@ -921,6 +921,51 @@ fn a_new_child_of_an_archived_parent_skips_token_rows_without_counters() {
     assert_eq!(summary.input_tokens, 120);
 }
 
+/// A new child of an archived parent whose own row, the first after the fork, is
+/// still being written: complete JSON without its newline. The parser bills it,
+/// so the replay check takes it as the end of the replay instead of leaving the
+/// child unresolved. Once Codex adds the newline and another row, the next scan
+/// resumes without counting the first row twice.
+#[test]
+fn a_new_child_whose_own_row_lacks_a_newline_bills_it_once() {
+    let codex = CodexHome::new();
+    let base = recent_codex_fixture_time();
+    let parent = write_codex_fork_session_fixture(
+        &codex.sessions,
+        "rollout-parent.jsonl",
+        "parent-session",
+        None,
+        base,
+        base,
+        &[100],
+    );
+    explicit_scan(7, &codex.dirs(), &codex.cache_root);
+    archive_in_place(&parent, &codex.graveyard);
+
+    let fork_at = base + Duration::seconds(5);
+    let child = write_replaying_child(&codex.sessions, "parent-session", 0, fork_at, &[100], 20);
+    let body = std::fs::read_to_string(&child).unwrap();
+    std::fs::write(&child, body.trim_end_matches('\n')).unwrap();
+    let (first, _, _) = background_scan(7, &codex.dirs(), &codex.cache_root);
+    assert_eq!(first.input_tokens, 120);
+
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    let next = serde_json::json!({
+        "timestamp": (fork_at + Duration::seconds(2)).to_rfc3339(),
+        "type": "event_msg",
+        "payload": {"type": "token_count", "info": {
+            "model": "gpt-5",
+            "total_token_usage": {"input_tokens": 150, "cached_input_tokens": 0, "output_tokens": 5}
+        }}
+    });
+    let mut file = std::fs::OpenOptions::new().append(true).open(&child).unwrap();
+    std::io::Write::write_all(&mut file, format!("\n{next}\n").as_bytes()).unwrap();
+    drop(file);
+    let (second, _, cache) = background_scan(7, &codex.dirs(), &codex.cache_root);
+    assert_eq!(second.input_tokens, 150);
+    assert!(!cached_file(&cache, &child).codex_unresolved_fork_parent);
+}
+
 /// A replay stamped after the fork has no inherited prefix to check, so the new
 /// child of an archived parent stays unresolved, as on main.
 #[test]
