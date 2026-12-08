@@ -45,9 +45,13 @@ pub(crate) fn collect_rows() -> anyhow::Result<Vec<CodexAccountRow>> {
     let accounts = AccountStore::with_path(accounts_file())
         .load_accounts()
         .map_err(|error| {
-            anyhow::anyhow!(
-                "The Codex accounts file is invalid (accounts.json: {error}); repair it or move it aside"
-            )
+            if error.kind() == std::io::ErrorKind::InvalidData {
+                anyhow::anyhow!(
+                    "The Codex accounts file is invalid (accounts.json: {error}); repair it or move it aside"
+                )
+            } else {
+                anyhow::anyhow!("The Codex accounts file could not be read (accounts.json: {error})")
+            }
         })?;
     // Discovery only reads the ambient auth.json; it never refreshes or writes.
     let ambient = CodexAccountManager::new().discover_ambient_account(&accounts);
@@ -424,6 +428,34 @@ mod tests {
         assert!(row_for(&rows, &a.id).is_system_account);
         assert!(!row_for(&rows, &b.id).is_system_account);
         assert_eq!(rows.iter().filter(|row| row.is_system_account).count(), 1);
+    }
+
+    #[test]
+    fn selected_workspace_that_differs_from_auth_default_is_not_marked() {
+        // Upstream parity: the row compares the saved account's effective
+        // workspace (the explicit selection wins over the auth default), so a
+        // legacy selection W does not match live auth whose default is D.
+        let sb = sandbox();
+        let mut a = make_account(
+            sb.root.join("managed-homes").join("a"),
+            "same@example.com",
+            "acct-d",
+        );
+        a.workspace_account_id = Some("acct-w".to_string());
+        write_auth(
+            &a.codex_home_path,
+            "same@example.com",
+            "acct-d",
+            ACCESS_A,
+            REFRESH_A,
+        );
+        write_auth(&sb.home, "same@example.com", "acct-d", ACCESS_A, REFRESH_A);
+        save_accounts(&sb, std::slice::from_ref(&a));
+
+        let rows = collect_rows().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert!(row_for(&rows, &a.id).readable);
+        assert!(!row_for(&rows, &a.id).is_system_account);
     }
 
     #[test]
