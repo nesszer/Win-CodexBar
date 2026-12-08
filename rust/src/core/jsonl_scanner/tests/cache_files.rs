@@ -530,3 +530,84 @@ fn save_cache_one_over_limit_is_refused_and_removes_destination() {
         "one-over-limit encoded artifact must be refused"
     );
 }
+
+fn pricing_fingerprint_report(total_cost_usd: f64) -> CachedCostReport {
+    CachedCostReport {
+        total_cost_usd,
+        input_tokens: 11,
+        cached_tokens: 2,
+        output_tokens: 3,
+        reasoning_tokens: None,
+        sessions_count: 1,
+        updated_at: Some("2026-09-16T10:00:00Z".to_string()),
+        partial: false,
+    }
+}
+
+fn pricing_fingerprint_cache(fingerprint: Option<String>) -> CostUsageCache {
+    CostUsageCache {
+        codex_cache_schema_version: CODEX_CACHE_SCHEMA_VERSION,
+        days: HashMap::from([(
+            "2026-09-09".to_string(),
+            HashMap::from([("gpt-5.6-luna".to_string(), vec![1, 2, 3])]),
+        )]),
+        previous_report: Some(pricing_fingerprint_report(999.0)),
+        codex_pricing_fingerprint: fingerprint,
+        ..CostUsageCache::default()
+    }
+}
+
+#[test]
+fn codex_cache_pricing_fingerprint_missing_drops_report_keeps_days() {
+    let stamp = CacheStamp::from_bytes(b"baseline");
+    let rebuilt = codex_cache_apply_load_policy(pricing_fingerprint_cache(None), stamp);
+    assert!(rebuilt.previous_report.is_none());
+    assert!(rebuilt.codex_scan_incomplete);
+    assert_eq!(rebuilt.days["2026-09-09"]["gpt-5.6-luna"], vec![1, 2, 3]);
+}
+
+#[test]
+fn codex_cache_pricing_fingerprint_mismatch_drops_report_match_keeps_it() {
+    let stamp = CacheStamp::from_bytes(b"baseline");
+    let stale = codex_cache_apply_load_policy(
+        pricing_fingerprint_cache(Some("fnv1a64:0000000000000000".to_string())),
+        stamp.clone(),
+    );
+    assert!(stale.previous_report.is_none());
+    assert_eq!(stale.days["2026-09-09"]["gpt-5.6-luna"], vec![1, 2, 3]);
+
+    let current = codex_cache_apply_load_policy(
+        pricing_fingerprint_cache(Some(codex_pricing_fingerprint().to_string())),
+        stamp,
+    );
+    assert_eq!(
+        current.previous_report.map(|report| report.total_cost_usd),
+        Some(999.0)
+    );
+    assert!(!current.codex_scan_incomplete);
+}
+
+#[test]
+fn codex_cache_save_stamps_current_pricing_fingerprint() {
+    let root = tempfile::tempdir().unwrap();
+    let mut cache = pricing_fingerprint_cache(None);
+    JsonlScanner::save_cache(ProviderId::Codex, &mut cache, Some(root.path()));
+    let cache_path = JsonlScanner::cache_path(ProviderId::Codex, Some(root.path()));
+    let on_disk: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&cache_path).unwrap()).unwrap();
+    assert_eq!(
+        on_disk["codex_pricing_fingerprint"],
+        serde_json::json!(codex_pricing_fingerprint())
+    );
+
+    // The status projection applies the same rule: a report under another
+    // fingerprint is hidden, a matching one is shown.
+    let status = JsonlScanner::load_cache_status(ProviderId::Codex, Some(root.path()));
+    assert!(status.previous_report.is_some());
+    let mut stale = on_disk;
+    stale["codex_pricing_fingerprint"] = serde_json::json!("fnv1a64:0000000000000000");
+    std::fs::write(&cache_path, serde_json::to_vec(&stale).unwrap()).unwrap();
+    let status = JsonlScanner::load_cache_status(ProviderId::Codex, Some(root.path()));
+    assert!(status.previous_report.is_none());
+    assert!(status.has_days);
+}
