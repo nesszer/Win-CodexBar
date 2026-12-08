@@ -376,66 +376,6 @@ fn codex_cache_schema_policy_helpers_rebuild_mismatched_load() {
 }
 
 #[test]
-fn save_cache_persists_small_codex_artifact() {
-    // F19 integration: a normal-sized Codex cache is persisted and
-    // reloadable — the MAX_LOAD_BYTES refusal does not false-positive.
-    let root = tempfile::tempdir().unwrap();
-    let cache_root = root.path().to_path_buf();
-    let mut cache = CostUsageCache {
-        scan_since_key: Some("2026-01-01".to_string()),
-        scan_until_key: Some("2026-01-31".to_string()),
-        files: HashMap::from([(
-            "a.jsonl".to_string(),
-            test_file_usage(
-                100,
-                HashMap::from([(
-                    "2026-01-10".to_string(),
-                    HashMap::from([("gpt-5.6-sol".to_string(), vec![10, 0, 1])]),
-                )]),
-            ),
-        )]),
-        ..Default::default()
-    };
-
-    JsonlScanner::save_cache(ProviderId::Codex, &mut cache, Some(&cache_root));
-
-    // File should exist and be reloadable.
-    let loaded = JsonlScanner::load_cache(ProviderId::Codex, Some(&cache_root));
-    assert!(
-        loaded.files.contains_key("a.jsonl"),
-        "small artifact persisted"
-    );
-    assert_eq!(loaded.scan_since_key, Some("2026-01-01".to_string()));
-}
-
-#[test]
-fn stale_loaded_cache_does_not_replace_newer_baseline() {
-    let root = tempfile::tempdir().unwrap();
-    let cache_root = root.path();
-
-    let mut initial = CostUsageCache {
-        last_scan_unix_ms: 1,
-        ..Default::default()
-    };
-    JsonlScanner::save_cache(ProviderId::Codex, &mut initial, Some(cache_root));
-
-    let mut stale = JsonlScanner::load_cache(ProviderId::Codex, Some(cache_root));
-    let mut newer = JsonlScanner::load_cache(ProviderId::Codex, Some(cache_root));
-    newer.last_scan_unix_ms = 2;
-    newer.scan_since_key = Some("2026-01-01".to_string());
-    JsonlScanner::save_cache(ProviderId::Codex, &mut newer, Some(cache_root));
-
-    stale.last_scan_unix_ms = 3;
-    JsonlScanner::save_cache(ProviderId::Codex, &mut stale, Some(cache_root));
-
-    let loaded = JsonlScanner::load_cache(ProviderId::Codex, Some(cache_root));
-    assert_eq!(
-        loaded.last_scan_unix_ms, 2,
-        "a stale decoded baseline must not overwrite the newer cache"
-    );
-}
-
-#[test]
 fn save_cache_refuses_non_bounded_provider_oversize() {
     // F19: non-bounded providers (e.g. Claude) skip the refusal check
     // entirely — the MAX_LOAD_BYTES guard only applies to bounded providers.

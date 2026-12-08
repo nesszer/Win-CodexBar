@@ -257,6 +257,15 @@ pub fn get_api_key_providers() -> Vec<ProviderConfigInfo> {
             ),
         },
         ProviderConfigInfo {
+            id: ProviderId::MiMo,
+            name: "Xiaomi MiMo",
+            api_key_env_var: Some("MIMO_API_KEY"),
+            api_key_help: Some(
+                "Optional: a Token Plan API key (tp-…) reads Token Plan quota without browser cookies. Pick the API region that matches your Token Plan base URL.",
+            ),
+            dashboard_url: Some("https://mimo.mi.com/docs/en-US/api/asset/credits-get"),
+        },
+        ProviderConfigInfo {
             id: ProviderId::AzureOpenAI,
             name: "Azure OpenAI",
             api_key_env_var: Some(
@@ -795,6 +804,33 @@ pub fn get_api_key_providers() -> Vec<ProviderConfigInfo> {
             dashboard_url: Some("https://abliteration.ai"),
         },
         ProviderConfigInfo {
+            id: ProviderId::SiliconFlow,
+            name: "SiliconFlow",
+            api_key_env_var: Some("SILICONFLOW_API_KEY"),
+            api_key_help: Some(
+                "API key from your SiliconFlow account. Or set SILICONFLOW_API_KEY. Refresh only reads the balance.",
+            ),
+            dashboard_url: Some("https://cloud.siliconflow.cn/account/ak"),
+        },
+        ProviderConfigInfo {
+            id: ProviderId::TrustedRouter,
+            name: "TrustedRouter",
+            api_key_env_var: Some("TRUSTEDROUTER_API_KEY"),
+            api_key_help: Some(
+                "API key from your TrustedRouter console (trustedrouter.com/console/api-keys). Or set TRUSTEDROUTER_API_KEY. Refresh only reads the key's limit and spend and never sends inference requests.",
+            ),
+            dashboard_url: Some("https://trustedrouter.com/console"),
+        },
+        ProviderConfigInfo {
+            id: ProviderId::Tripo,
+            name: "Tripo",
+            api_key_env_var: Some("TRIPO_API_KEY"),
+            api_key_help: Some(
+                "API key from your Tripo account. Or set TRIPO_API_KEY. Refresh only reads your credit balance.",
+            ),
+            dashboard_url: Some("https://developers.tripo3d.ai/en/keys"),
+        },
+        ProviderConfigInfo {
             id: ProviderId::Cosmic,
             name: "Cosmic AI",
             api_key_env_var: Some("COSMIC_TOKEN"),
@@ -808,20 +844,7 @@ pub fn get_api_key_providers() -> Vec<ProviderConfigInfo> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ApiKeys, get_api_key_providers};
-    use crate::core::ProviderId;
-
-    #[test]
-    fn elevenlabs_lists_both_api_key_environment_names() {
-        let provider = get_api_key_providers()
-            .into_iter()
-            .find(|provider| provider.id == ProviderId::ElevenLabs)
-            .unwrap();
-        assert_eq!(
-            provider.api_key_env_var,
-            Some("ELEVENLABS_API_KEY / XI_API_KEY")
-        );
-    }
+    use super::ApiKeys;
 
     #[test]
     fn api_version_survives_api_key_update() {

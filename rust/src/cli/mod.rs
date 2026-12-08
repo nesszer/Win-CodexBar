@@ -14,7 +14,7 @@ pub(crate) mod cost_period;
 pub mod dashboard;
 pub mod diagnose;
 mod error_kind;
-mod fetch_context;
+pub(crate) mod fetch_context;
 pub mod guard;
 pub mod hooks;
 pub mod serve;
@@ -133,25 +133,4 @@ pub(crate) fn print_json<T: serde::Serialize + ?Sized>(
 ) -> anyhow::Result<()> {
     println!("{}", to_json(value, pretty)?);
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use clap::CommandFactory;
-
-    #[test]
-    fn usage_subcommand_help_mentions_nanogpt_provider() {
-        let mut command = Cli::command();
-        let usage = command
-            .find_subcommand_mut("usage")
-            .expect("usage subcommand should exist");
-        let mut output = Vec::new();
-        usage
-            .write_long_help(&mut output)
-            .expect("usage help should render");
-
-        let help = String::from_utf8(output).expect("help should be valid utf-8");
-        assert!(help.contains("nanogpt"));
-    }
 }

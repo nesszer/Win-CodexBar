@@ -41,6 +41,12 @@ pub(crate) struct ProviderSpec {
     /// when the headline window is informational, so a balance-only account
     /// never reads as a generic label. Empty for providers without a balance.
     pub(crate) balance_detail_ids: &'static [&'static str],
+    /// Whether the status-page URL in `metadata` is polled by the status
+    /// module. Off by default: a `status(...)` URL alone is only a UI link.
+    pub(crate) status_page_polled: bool,
+    /// Cookie sources offered in the Settings picker, in display order. The
+    /// first value is the default. Empty when the provider declares no list here (its picker, if any, is still in the shell's per-id table).
+    pub(crate) cookie_source_values: &'static [&'static str],
 }
 
 impl ProviderSpec {
@@ -115,6 +121,20 @@ impl ProviderSpec {
         self.balance_detail_ids = ids;
         self
     }
+
+    /// Opt this provider's `status_page_url` into status polling.
+    const fn poll_status_page(mut self) -> Self {
+        self.status_page_polled = true;
+        self
+    }
+
+    /// Cookie sources offered in the Settings picker, in display order. The
+    /// first value is the default. This only lists the choices; how each source
+    /// is read stays in the fetch path.
+    const fn cookie_sources(mut self, values: &'static [&'static str]) -> Self {
+        self.cookie_source_values = values;
+        self
+    }
 }
 
 const fn spec(
@@ -145,14 +165,16 @@ const fn spec(
         aliases: &[],
         parse_aliases: &[],
         balance_detail_ids: &[],
+        status_page_polled: false,
+        cookie_source_values: &[],
     }
 }
 
-const COUNT: usize = 115;
+const COUNT: usize = 120;
 
 pub(crate) static ALL: [ProviderId; COUNT] = {
     // Indexing SPECS by discriminant relies on rows following declaration order.
-    assert!(P::Abliteration as usize + 1 == COUNT);
+    assert!(P::GoogleDeveloper as usize + 1 == COUNT);
     let mut ids = [P::Codex; COUNT];
     let mut i = 0;
     while i < COUNT {
@@ -802,4 +824,41 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
     .labels("Credits", "Usage")
     .dashboard("https://abliteration.ai")
     .parse_aliases(&["abliteration.ai"]),
+    spec(
+        P::TrustedRouter,
+        "trustedrouter",
+        "TrustedRouter",
+        "#A9CDB9",
+    )
+    .labels("Limit", "Usage")
+    .dashboard("https://trustedrouter.com/console")
+    .balance_details(&["remaining"]),
+    spec(P::Tripo, "tripo", "Tripo", "#F8CF00")
+        .labels("Credits", "Credits")
+        .dashboard("https://developers.tripo3d.ai/en/billing")
+        .status("https://tripo3d.statuspage.io")
+        .poll_status_page()
+        .balance_details(&["balance"]),
+    spec(P::SiliconFlow, "siliconflow", "SiliconFlow", "#6E29F5")
+        .labels("Balance", "Balance")
+        .dashboard("https://cloud.siliconflow.cn")
+        .balance_details(&["balance"]),
+    spec(P::OpenDesign, "opendesign", "OpenDesign", "#202020")
+        .labels("Session", "Weekly")
+        .cookie("amr-api.open-design.ai")
+        .dashboard("https://open-design.ai/cloud/dashboard")
+        .cookie_sources(&["auto", "manual", "off"])
+        .aliases(&["open-design"]),
+    spec(
+        P::GoogleDeveloper,
+        "googledeveloper",
+        "Google Developer Program",
+        "#5B8DEF",
+    )
+    .labels("Cloud credits", "Balance")
+    .cookie("me.developers.google.com")
+    .dashboard("https://me.developers.google.com/benefits")
+    .cookie_sources(&["auto", "manual", "off"])
+    .aliases(&["google-developer"])
+    .parse_aliases(&["google developer program"]),
 ];

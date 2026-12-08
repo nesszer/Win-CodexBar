@@ -1,6 +1,6 @@
 use super::cache_days::days_from_codex_source_rows;
 use super::*;
-use crate::codex_costs::codex_cache_sessions_in_range;
+use crate::codex_costs::{add_codex_days_map_to_summary_split, codex_cache_sessions_in_range};
 use crate::core::{
     CodexSourceRowCache, CodexSourceUsageRow, read_source_rows, recover_rows, row_cache,
     row_cache_matches, row_cache_needs_recovery,
@@ -101,17 +101,43 @@ fn key_path(key: &str) -> PathBuf {
     PathBuf::from(key)
 }
 
+/// Artifact one Codex home reads and writes: its own when it has a scope, else the
+/// unscoped legacy file.
+fn codex_artifact_path(
+    cache_root: Option<&Path>,
+    home: Option<&crate::core::CodexHomeScope>,
+) -> std::path::PathBuf {
+    match home {
+        Some(scope) => scope.artifact_path(cache_root),
+        None => JsonlScanner::cache_path(ProviderId::Codex, cache_root),
+    }
+}
+
 /// Persist the Codex cache. Budget pruning subtracts each dropped file's
 /// plain day totals from `days`, which cannot undo a Priority overlay and
 /// would leave stale `-priority` totals beside negative base totals. When
 /// pruning dropped a file, rebuild the aggregate from the retained files and
 /// persist that instead.
-pub(super) fn save_codex_cache(cache: &mut CostUsageCache, cache_root: Option<&Path>) {
+pub(super) fn save_codex_cache(
+    cache: &mut CostUsageCache,
+    cache_root: Option<&Path>,
+    home: Option<&crate::core::CodexHomeScope>,
+) {
     let files_before = cache.files.len();
-    JsonlScanner::save_cache(ProviderId::Codex, cache, cache_root);
+    JsonlScanner::save_cache_at(
+        ProviderId::Codex,
+        cache,
+        &codex_artifact_path(cache_root, home),
+        crate::core::CostUsageCacheBudget::MAX_LOAD_BYTES,
+    );
     if cache.files.len() != files_before {
         rebuild_cache_days(cache);
-        JsonlScanner::save_cache(ProviderId::Codex, cache, cache_root);
+        JsonlScanner::save_cache_at(
+            ProviderId::Codex,
+            cache,
+            &codex_artifact_path(cache_root, home),
+            crate::core::CostUsageCacheBudget::MAX_LOAD_BYTES,
+        );
     }
 }
 
@@ -189,6 +215,12 @@ pub(super) fn scan_codex_detailed_with_cache(
     let sessions_dirs = scanner.get_codex_sessions_dirs();
     let now = Utc::now();
     let today = crate::cost_reporting_period::cost_bucket_zone().date(now);
+    let cache_root = scanner.cache_root.as_deref();
+    let home = scanner.codex_home_scope(&sessions_dirs);
+    let mut cache = JsonlScanner::load_cache_at(
+        ProviderId::Codex,
+        &codex_artifact_path(cache_root, home.as_ref()),
+    );
     // All-available history opens at the first existing partition or dated
     // flat rollout; with neither it is just today, so an empty tree costs no
     // directory probes.
@@ -196,6 +228,7 @@ pub(super) fn scan_codex_detailed_with_cache(
         [
             first_codex_partition_date(&sessions_dirs),
             earliest_flat_codex_day(&sessions_dirs),
+            earliest_archived_codex_day(&cache),
         ]
         .into_iter()
         .flatten()
@@ -210,8 +243,11 @@ pub(super) fn scan_codex_detailed_with_cache(
     summary.period_start = Some(start_date);
     summary.period_end = Some(today);
 
-    let cache_root = scanner.cache_root.as_deref();
-    let mut cache = JsonlScanner::load_cache(ProviderId::Codex, cache_root);
+    // Derive the request-level long-context splits before the debounce gate,
+    // which can return before the scan's own rebuild.
+    // Splits only: a loaded cache can hold days without files, and the debounce
+    // path reads `days` as loaded. A real scan rebuilds days at its end.
+    super::cache_days::hydrate_request_splits(&mut cache);
     let priority_metadata_key = codex_priority_metadata_key(scanner);
     let pending_scan = CodexPendingScanContext::new(
         &cache,
@@ -258,7 +294,12 @@ pub(super) fn scan_codex_detailed_with_cache(
         let cached_history_coverage_established = !cache.codex_scan_incomplete
             && cache.previous_report.is_none()
             && JsonlScanner::cache_covers_range(&cache, &range);
-        let (cost, _) = add_codex_days_map_to_summary(&mut summary, &cache.days, &range);
+        let (cost, _) = add_codex_days_map_to_summary_split(
+            &mut summary,
+            &cache.days,
+            &cache.codex_request_splits,
+            &range,
+        );
         summary.total_cost_usd += cost;
         // Session count is a display field; the cache holds far fewer files than u32::MAX.
         #[allow(clippy::cast_possible_truncation, reason = "cache file counts fit u32")]
@@ -320,6 +361,9 @@ pub(super) fn scan_codex_detailed_with_cache(
         scanner.options.codex_max_session_file_bytes
     };
     let mut bytes_read_this_refresh = 0_i64;
+    // Parse bytes or a newly saved fork baseline count as progress; fork replay
+    // checks are budgeted but are not progress on their own.
+    let mut made_progress = false;
     let mut pending_next = cache.codex_pending_paths.clone();
     let pending_paths_before_pass = cache.codex_pending_paths.clone();
     let mut invalidated_unsafe_lineage = false;
@@ -410,6 +454,7 @@ pub(super) fn scan_codex_detailed_with_cache(
             &lineage_planner,
         );
         bytes_read_this_refresh = bytes_read_this_refresh.saturating_add(outcome.bytes_read.max(0));
+        made_progress |= outcome.bytes_read > outcome.replay_bytes || outcome.baseline_established;
         stats.codex_bytes_read = stats
             .codex_bytes_read
             .saturating_add(u64::try_from(outcome.bytes_read.max(0)).unwrap_or(u64::MAX));
@@ -442,13 +487,20 @@ pub(super) fn scan_codex_detailed_with_cache(
     }
     pending_next.extend(incomplete_processed);
 
+    refresh_codex_archived_markers(
+        &mut cache,
+        &pending_next,
+        discovery_complete && !is_cancelled(cancel),
+        &sessions_dirs,
+        scan_range,
+    );
     let mut pruned_paths_pending = Vec::new();
     if discovery_complete && !is_cancelled(cancel) {
         pruned_paths_pending = missing_codex_cache_paths(&cache, &sessions_dirs, scan_range);
         if scanner.options.is_app_driven() {
             reconcile_missing_codex_cache_files(&mut cache, &sessions_dirs, scan_range);
             for path in &pending_paths_before_pass {
-                if !Path::new(path).exists() {
+                if !codex_cache_path_present(path) {
                     cache.files.remove(path);
                 }
             }
@@ -494,7 +546,7 @@ pub(super) fn scan_codex_detailed_with_cache(
         discovery_complete,
         is_cancelled(cancel),
         !pruned_paths_pending.is_empty(),
-        bytes_read_this_refresh,
+        made_progress,
     );
     let priority_validation_pending =
         resolve_codex_priority_evidence(scanner, &mut cache, start_date, cancel);
@@ -536,7 +588,7 @@ pub(super) fn scan_codex_detailed_with_cache(
         cache.previous_report = None;
         cache.codex_scan_pause_reason = None;
     }
-    save_codex_cache(&mut cache, cache_root);
+    save_codex_cache(&mut cache, cache_root, home.as_ref());
 
     // Build the current native summary from the complete decoded cache view,
     // including prior cached files that were not reread in this bounded pass.
@@ -546,7 +598,7 @@ pub(super) fn scan_codex_detailed_with_cache(
     if is_cancelled(cancel) {
         summary_cache
             .files
-            .retain(|path, _| Path::new(path).exists());
+            .retain(|path, _| codex_cache_path_present(path));
         rebuild_cache_days(&mut summary_cache);
     }
     let mut rebuilt = CostSummary {
@@ -554,14 +606,22 @@ pub(super) fn scan_codex_detailed_with_cache(
         period_end: Some(today),
         ..CostSummary::default()
     };
-    let (native_cost, _) = add_codex_days_map_to_summary(&mut rebuilt, &summary_cache.days, &range);
+    let (native_cost, _) = add_codex_days_map_to_summary_split(
+        &mut rebuilt,
+        &summary_cache.days,
+        &summary_cache.codex_request_splits,
+        &range,
+    );
     rebuilt.total_cost_usd += native_cost;
     #[allow(clippy::cast_possible_truncation, reason = "cache file counts fit u32")]
     {
         rebuilt.sessions_count = codex_cache_sessions_in_range(&summary_cache, &range) as u32;
     }
-    let cancelled_with_missing_cache_rows =
-        is_cancelled(cancel) && cache.files.keys().any(|path| !Path::new(path).exists());
+    let cancelled_with_missing_cache_rows = is_cancelled(cancel)
+        && cache
+            .files
+            .keys()
+            .any(|path| !codex_cache_path_present(path));
     let preserving_previous_report = cache.codex_scan_incomplete
         && cache.previous_report.is_some()
         && !cancelled_with_missing_cache_rows;

@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { LocaleKey } from "../../i18n/keys";
 import type { LoginPhasePayload } from "../../types/generated/LoginPhasePayload";
@@ -161,6 +161,32 @@ describe("LoginProgressNotice", () => {
 
     expect(screen.queryByRole("button", { name: "Copied" })).toBeNull();
     expect(codeLine("FIXT-0015")).toBe("Device code: FIXT-0015");
+  });
+
+  it("starts no Copied timer when the copy finishes after the button is gone", async () => {
+    let resolveManual: () => void = () => {};
+    const writeText = vi
+      .fn()
+      .mockImplementationOnce(() => new Promise<void>((resolve) => (resolveManual = resolve)));
+    mockClipboard(writeText);
+    render(
+      <LoginProgressNotice
+        progress={{ phase: "waiting-browser", authLink: null, userCode: "FIXT-0016", codeCopy: null }}
+        t={t}
+        textClassName="hint"
+        buttonClassName="btn"
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Copy code" }));
+    const setTimeoutSpy = vi.spyOn(window, "setTimeout");
+    try {
+      cleanup();
+      await act(async () => resolveManual());
+      // The 900 ms "Copied" reset would fire after the test environment is gone.
+      expect(setTimeoutSpy.mock.calls.filter((call) => call[1] === 900)).toHaveLength(0);
+    } finally {
+      setTimeoutSpy.mockRestore();
+    }
   });
 
   it("shows only the status line without a code", () => {

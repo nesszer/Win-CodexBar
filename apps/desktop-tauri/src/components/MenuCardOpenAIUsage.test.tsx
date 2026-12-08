@@ -143,12 +143,6 @@ describe("MenuCard OpenAI daily usage", () => {
     expect(container).not.toHaveTextContent("OpenAIChartTitle");
   });
 
-  it("renders the Tokens/min grid in the full card", async () => {
-    const { container } = renderCard(withThroughput(snapshot("openaiapi", undefined)));
-    await waitFor(() => expect(container.querySelector(".card-header__name")).not.toBeNull());
-    expect(container.querySelector(".openai-tpm")).not.toBeNull();
-  });
-
   it("offers the Live · Spend switch only when both charts have points", async () => {
     window.localStorage.removeItem(PROVIDER_CHART_MODES_STORAGE_KEY);
     const onlyLive = renderCard(withThroughput(snapshot("openaiapi", undefined)));

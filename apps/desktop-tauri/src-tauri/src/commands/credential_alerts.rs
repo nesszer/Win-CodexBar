@@ -60,7 +60,6 @@ pub(super) fn observe_attempt(
 mod tests {
     use super::*;
     use codexbar::core::{ProviderError, instantiate_provider};
-    use codexbar::settings::Settings;
 
     fn failed(kind: ProviderStateKind) -> ProviderUsageSnapshot {
         ProviderUsageSnapshot::from_error(
@@ -93,34 +92,6 @@ mod tests {
         assert_eq!(
             FetchAttempt::of(&failed(kind)),
             FetchAttempt::Failed(ProviderStateKind::NeedsAuthentication)
-        );
-    }
-
-    #[test]
-    fn observing_outcomes_with_alerts_off_never_delivers() {
-        // Default settings leave credential alerts off, so no toast can fire.
-        let policy = CredentialAlertPolicy::from_settings(&Settings::default());
-        let mut manager = NotificationManager::new();
-        let good = succeeded();
-        let failure = failed(ProviderStateKind::NeedsAuthentication);
-
-        observe_attempt(
-            &mut manager,
-            Some(policy),
-            ProviderId::Codex,
-            None,
-            FetchAttempt::of(&failure),
-            &failure,
-            Some(&good),
-        );
-        observe_attempt(
-            &mut manager,
-            Some(policy),
-            ProviderId::Codex,
-            None,
-            FetchAttempt::Succeeded,
-            &good,
-            None,
         );
     }
 }

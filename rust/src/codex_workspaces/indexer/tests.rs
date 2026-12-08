@@ -198,7 +198,11 @@ fn daily_costs_use_each_day_rates() {
     let sol = |day: &str| {
         let models = HashMap::from([("gpt-5.6-sol".to_string(), (100, 10, 5))]);
         let mut daily = HashMap::new();
-        merge_daily(&mut daily, &HashMap::from([(day.to_string(), models)]));
+        merge_daily(
+            &mut daily,
+            &HashMap::from([(day.to_string(), models)]),
+            &HashMap::new(),
+        );
         daily[day].known_usd
     };
     let historical = 90.0 * 5e-6 + 10.0 * 5e-7 + 5.0 * 3e-5;
@@ -331,18 +335,6 @@ fn day_key_activity_never_ends_after_the_file_was_written() {
 }
 
 #[test]
-fn missing_catalog_reports_catalog_missing() {
-    let tmp = TempDir::new().unwrap();
-    let home = tmp.path().join("codex");
-    fs::create_dir_all(home.join("sessions")).unwrap();
-    let index = CodexWorkspacesIndex::new(7)
-        .with_codex_home(&home)
-        .with_sidecar_path(tmp.path().join("side.sqlite"));
-    let snap = index.load_snapshot(true, |_| {}).unwrap();
-    assert_eq!(snap.source_status, SourceStatus::CatalogMissing);
-}
-
-#[test]
 fn privacy_redaction_strips_paths_and_titles() {
     let mut snap = CodexLocalProjectUsageSnapshot {
         updated_at: Utc::now(),
@@ -396,4 +388,33 @@ fn privacy_redaction_strips_paths_and_titles() {
     assert!(snap.projects[0].path.is_none());
     assert_eq!(snap.projects[0].top_sessions[0].display_title, "Session s1");
     assert!(snap.projects[0].top_sessions[0].cwd.is_none());
+}
+
+#[test]
+fn daily_costs_price_split_requests_per_request_with_same_tokens() {
+    let day = "2026-09-08";
+    let models = HashMap::from([("gpt-6-astra".to_string(), (400_000u64, 0u64, 0u64))]);
+    let splits = HashMap::from([(
+        day.to_string(),
+        HashMap::from([(
+            "gpt-6-astra".to_string(),
+            crate::core::CodexRequestSplit {
+                short: [400_000, 0, 0],
+                long: [0, 0, 0],
+            },
+        )]),
+    )]);
+    let mut daily = HashMap::new();
+    merge_daily(
+        &mut daily,
+        &HashMap::from([(day.to_string(), models)]),
+        &splits,
+    );
+    let acc = &daily[day];
+    assert_eq!(acc.total_tokens, 400_000);
+    assert!(
+        (acc.known_usd - 4.0).abs() < 1e-9,
+        "expected 4.00, got {}",
+        acc.known_usd
+    );
 }

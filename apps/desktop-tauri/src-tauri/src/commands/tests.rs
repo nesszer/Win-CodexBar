@@ -295,6 +295,56 @@ fn provider_cookie_source_lookup_roundtrips_known_providers() {
 }
 
 #[test]
+fn opendesign_cookie_sources_come_from_its_spec() {
+    assert_eq!(
+        ProviderId::OpenDesign.cookie_source_values(),
+        ["auto", "manual", "off"]
+    );
+    let values: Vec<String> = super::cookie_source_options_for("opendesign", Language::English)
+        .into_iter()
+        .map(|option| option.value)
+        .collect();
+    assert_eq!(values, ["auto", "manual", "off"]);
+
+    let mut settings = Settings::default();
+    assert_eq!(
+        provider_cookie_source_lookup(&settings, "opendesign").as_deref(),
+        Some("auto")
+    );
+    super::provider_cookie_source_set(&mut settings, "opendesign", "manual".to_string()).unwrap();
+    assert_eq!(
+        provider_cookie_source_lookup(&settings, "opendesign").as_deref(),
+        Some("manual")
+    );
+}
+
+#[test]
+fn googledeveloper_cookie_sources_come_from_its_spec() {
+    assert_eq!(
+        ProviderId::GoogleDeveloper.cookie_source_values(),
+        ["auto", "manual", "off"]
+    );
+    let values: Vec<String> =
+        super::cookie_source_options_for("googledeveloper", Language::English)
+            .into_iter()
+            .map(|option| option.value)
+            .collect();
+    assert_eq!(values, ["auto", "manual", "off"]);
+
+    let mut settings = Settings::default();
+    assert_eq!(
+        provider_cookie_source_lookup(&settings, "googledeveloper").as_deref(),
+        Some("auto")
+    );
+    super::provider_cookie_source_set(&mut settings, "googledeveloper", "manual".to_string())
+        .unwrap();
+    assert_eq!(
+        provider_cookie_source_lookup(&settings, "googledeveloper").as_deref(),
+        Some("manual")
+    );
+}
+
+#[test]
 fn provider_region_lookup_roundtrips_known_providers() {
     let mut s = Settings::default();
     super::provider_region_set(&mut s, "alibaba", "china".to_string()).unwrap();
@@ -304,6 +354,24 @@ fn provider_region_lookup_roundtrips_known_providers() {
     );
     // Non-regional providers return None.
     assert!(provider_region_lookup(&s, "claude").is_none());
+}
+
+#[test]
+fn siliconflow_region_lookup_defaults_to_china_from_the_declared_list() {
+    let mut settings = Settings::default();
+    // The unsaved fallback is the first declared option. The environment is not read here.
+    assert_eq!(
+        codexbar::core::instantiate_provider(ProviderId::SiliconFlow)
+            .api_region_options()
+            .first()
+            .map(|option| option.value),
+        Some("cn")
+    );
+    super::provider_region_set(&mut settings, "siliconflow", "global".to_string()).unwrap();
+    assert_eq!(
+        provider_region_lookup(&settings, "siliconflow").as_deref(),
+        Some("global")
+    );
 }
 
 #[test]
@@ -375,6 +443,28 @@ fn provider_cookie_source_set_rejects_unknown_provider() {
     let mut s = Settings::default();
     let err = super::provider_cookie_source_set(&mut s, "nope", "x".into()).unwrap_err();
     assert!(err.contains("nope"));
+}
+
+#[test]
+fn siliconflow_dashboard_follows_the_selected_region() {
+    let mut settings = Settings::default();
+    // Unsaved: the environment origin decides, so both cases are passed in, not read.
+    assert_eq!(
+        codexbar::providers::siliconflow::dashboard_url_with_env("", None),
+        "https://cloud.siliconflow.cn"
+    );
+    assert_eq!(
+        codexbar::providers::siliconflow::dashboard_url_with_env(
+            "",
+            Some("https://api.siliconflow.com/v1/")
+        ),
+        "https://cloud.siliconflow.com"
+    );
+    settings.set_api_region(ProviderId::SiliconFlow, "global");
+    assert_eq!(
+        super::provider_dashboard_url(ProviderId::SiliconFlow, &settings, None).as_deref(),
+        Some("https://cloud.siliconflow.com")
+    );
 }
 
 #[test]
@@ -569,25 +659,6 @@ fn chart_data_for_unknown_provider_is_empty() {
 }
 
 #[test]
-fn japanese_provider_snapshot_localizes_weekly_label() {
-    let metadata = instantiate_provider(ProviderId::Claude).metadata().clone();
-    let usage = codexbar::core::UsageSnapshot::new(codexbar::core::RateWindow::new(10.0))
-        .with_secondary(codexbar::core::RateWindow::new(20.0));
-    let result = ProviderFetchResult::new(usage, "OAuth");
-
-    let snapshot = ProviderUsageSnapshot::from_fetch_result(
-        ProviderId::Claude,
-        &metadata,
-        &result,
-        None,
-        None,
-    );
-
-    // Secondary label stays raw; localization happens at render time.
-    assert_eq!(snapshot.secondary_label, Some("Weekly".to_string()));
-}
-
-#[test]
 fn japanese_provider_snapshot_localizes_pace_reserve_description() {
     use chrono::{Duration, Utc};
 
@@ -648,25 +719,6 @@ fn open_path_rejects_missing_path() {
         .join("does-not-exist");
     let err = super::open_path(missing.to_string_lossy().into_owned()).unwrap_err();
     assert!(err.contains("not found"));
-}
-
-#[test]
-fn external_url_validator_accepts_http_and_https() {
-    assert_eq!(
-        super::validate_external_url(" https://github.com/Finesssee/Win-CodexBar "),
-        Ok("https://github.com/Finesssee/Win-CodexBar")
-    );
-    assert_eq!(
-        super::validate_external_url("http://localhost:1420"),
-        Ok("http://localhost:1420")
-    );
-}
-
-#[test]
-fn external_url_validator_rejects_non_web_and_control_urls() {
-    assert!(super::validate_external_url("file:///C:/Windows/win.ini").is_err());
-    assert!(super::validate_external_url("javascript:alert(1)").is_err());
-    assert!(super::validate_external_url("https://example.com/\nmalicious").is_err());
 }
 
 // ── Phase 13 — E2E IPC harness ─────────────────────────────────

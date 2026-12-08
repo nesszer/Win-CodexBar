@@ -94,7 +94,7 @@ See [WINDOWS_PROOF.md](./WINDOWS_PROOF.md#proof-mode).
 
 ### Provider list in the sidebar
 
-- **Search providers** filters by name or id. Esc clears it.
+- **Search settings** matches Settings pane titles as well as provider names, ids and CLI aliases, ignoring case and accents. Individual settings controls are not searched. Esc clears it.
 - The sort button turns on alphabetical order (`providers_sorted_alphabetically`). Enabled providers stay first. It doesn't change your saved order.
 - Reorder providers by dragging, with Alt+Up and Alt+Down, or from the right-click menu (**Move Up**, **Move Down**). Reordering only works while the list isn't sorted and the search box is empty. The order is saved in `provider_order`.
 - The right-click menu can also enable or disable a provider.

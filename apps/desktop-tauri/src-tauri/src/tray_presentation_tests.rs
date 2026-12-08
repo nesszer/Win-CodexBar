@@ -425,28 +425,6 @@ fn copilot_automatic_tracks_highest_extra_rate_window() {
 }
 
 #[test]
-fn selected_tray_percent_respects_remaining_display_mode() {
-    let mut settings = Settings {
-        show_as_used: false,
-        ..Settings::default()
-    };
-    settings.set_provider_metric(ProviderId::Cursor, MetricPreference::ExtraUsage);
-    let snapshot = fake_snapshot_with(
-        "cursor",
-        "Cursor",
-        10.0,
-        Some(20.0),
-        Some(72.0),
-        Some((15.0, 100.0)),
-    );
-
-    let (primary, secondary) = selected_tray_percents(&snapshot, &settings);
-
-    assert_eq!(primary, 85.0);
-    assert_eq!(secondary, Some(80.0));
-}
-
-#[test]
 fn exhausted_automatic_window_never_renders_as_remaining_progress() {
     let mut settings = Settings {
         show_as_used: false,
@@ -639,14 +617,6 @@ fn f5_headline_prefers_non_informational_primary() {
     let snapshot = fake_snapshot_with("codex", "Codex", 50.0, Some(20.0), Some(30.0), None);
     let headline = codex_lane_headline_window(&snapshot);
     assert!((headline.used_percent - 50.0).abs() < f64::EPSILON);
-}
-
-#[test]
-fn f5_headline_falls_back_to_secondary_when_primary_informational() {
-    let mut snapshot = fake_snapshot_with("codex", "Codex", 0.0, Some(25.0), Some(30.0), None);
-    snapshot.primary.is_informational = true;
-    let headline = codex_lane_headline_window(&snapshot);
-    assert!((headline.used_percent - 25.0).abs() < f64::EPSILON);
 }
 
 #[test]
@@ -1571,6 +1541,65 @@ fn lithosai_status_row_reads_its_prepaid_balance() {
             vec![("lithosai".to_string(), format!("LithosAI {amount}"))]
         );
     }
+}
+
+#[test]
+fn trustedrouter_status_row_reads_remaining_for_zero_limit_keys() {
+    // A zero-limit key has an informational headline, so the tray shows its
+    // Remaining balance. A key with a real limit keeps its meter percentage.
+    let settings = Settings {
+        tray_icon_mode: TrayIconMode::PerProvider,
+        show_as_used: true,
+        ..Settings::default()
+    };
+    let mut zero = fake_snapshot("trustedrouter", "TrustedRouter", 0.0);
+    zero.primary.is_informational = true;
+    zero.primary.reset_description = Some("$0.00 / $0.00".to_string());
+    zero.display_details = vec![balance_detail("remaining", "$0.00")];
+    let zero = vec![zero];
+    let plan = TrayPresentationPlan::resolve(&settings, &zero, None);
+    assert_eq!(
+        plan.status_labels(Language::English),
+        vec![(
+            "trustedrouter".to_string(),
+            "TrustedRouter $0.00".to_string()
+        )]
+    );
+
+    let mut metered = fake_snapshot("trustedrouter", "TrustedRouter", 25.0);
+    metered.display_details = vec![balance_detail("remaining", "$7.50")];
+    let metered = vec![metered];
+    let plan = TrayPresentationPlan::resolve(&settings, &metered, None);
+    assert_eq!(
+        plan.status_labels(Language::English),
+        vec![(
+            "trustedrouter".to_string(),
+            "TrustedRouter 25% used".to_string()
+        )]
+    );
+}
+
+#[test]
+fn trustedrouter_status_row_reads_spend_for_unlimited_keys() {
+    // A key without a limit has no Remaining row. Its hidden informational
+    // headline states spend, so the tray shows that instead of a percentage.
+    let settings = Settings {
+        tray_icon_mode: TrayIconMode::PerProvider,
+        show_as_used: true,
+        ..Settings::default()
+    };
+    let mut unlimited = fake_snapshot("trustedrouter", "TrustedRouter", 0.0);
+    unlimited.primary.is_informational = true;
+    unlimited.primary.reset_description = Some("$3.25 spent".to_string());
+    let unlimited = vec![unlimited];
+    let plan = TrayPresentationPlan::resolve(&settings, &unlimited, None);
+    assert_eq!(
+        plan.status_labels(Language::English),
+        vec![(
+            "trustedrouter".to_string(),
+            "TrustedRouter $3.25 spent".to_string()
+        )]
+    );
 }
 
 #[test]

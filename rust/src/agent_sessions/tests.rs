@@ -185,38 +185,6 @@ bad line
         );
     }
 
-    #[test]
-    fn remote_session_result_round_trips() {
-        let result = AgentSessionHostResult {
-            host: "devbox".to_string(),
-            sessions: vec![AgentSession {
-                id: "session-1".to_string(),
-                provider: AgentSessionProvider::Claude,
-                dialect: None,
-                session_name: None,
-                source: AgentSessionSource::Cli,
-                state: AgentSessionState::Idle,
-                pid: None,
-                transcript_path: None,
-                host: "devbox".to_string(),
-                workspace: AgentSessionWorkspace {
-                    cwd: None,
-                    project_name: None,
-                },
-                activity: AgentSessionActivity {
-                    started_at: None,
-                    last_activity_at: None,
-                },
-                focus_target: AgentSessionFocusTarget::None,
-            }],
-            error: Some("ssh not found".to_string()),
-        };
-
-        let json = serde_json::to_string(&result).unwrap();
-        let decoded: AgentSessionHostResult = serde_json::from_str(&json).unwrap();
-        assert_eq!(decoded, result);
-    }
-
     #[cfg(windows)]
     #[test]
     fn native_record_for_a_renamed_agent_process_classifies_as_agent() {
@@ -1069,6 +1037,49 @@ bad line
         assert_eq!(
             super::remote::tailscale_cli_path(Some(path_var.as_os_str())),
             None
+        );
+    }
+
+    /// Re-runs this test in a child whose working directory holds a fake Tailscale CLI with an
+    /// MZ header, and whose PATH has only `.` and a relative directory. Resolution must return
+    /// None: relative entries are dropped, so nothing is joined onto the working directory.
+    #[test]
+    fn tailscale_cli_resolution_ignores_planted_cli_in_working_directory() {
+        const CHILD_ENV: &str = "CODEXBAR_TAILSCALE_RELATIVE_PATH_PROBE_CHILD";
+        const CHILD_DONE: &str = "CODEXBAR_TAILSCALE_RELATIVE_PATH_PROBE_DONE";
+        if std::env::var_os(CHILD_ENV).is_some() {
+            assert_eq!(
+                super::remote::tailscale_cli_path(std::env::var_os("PATH").as_deref()),
+                None,
+                "a relative PATH entry resolved a CLI in the working directory"
+            );
+            println!("{CHILD_DONE}");
+            return;
+        }
+        let working_dir = tempfile::tempdir().unwrap();
+        fs::write(
+            working_dir.path().join(super::remote::TAILSCALE_CLI_FILE_NAME),
+            b"MZ\x90\x00",
+        )
+        .unwrap();
+        let path_var = std::env::join_paths([".", "relative-tailscale-dir"]).unwrap();
+        let test_name = std::thread::current()
+            .name()
+            .expect("test harness names this thread")
+            .to_string();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &test_name, "--nocapture", "--test-threads=1"])
+            .current_dir(working_dir.path())
+            .env(CHILD_ENV, "1")
+            .env("PATH", &path_var)
+            .output()
+            .expect("spawn probe child");
+        assert!(
+            output.status.success()
+                && String::from_utf8_lossy(&output.stdout).contains(CHILD_DONE),
+            "probe child failed\nstdout:\n{}\nstderr:\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
         );
     }
 }

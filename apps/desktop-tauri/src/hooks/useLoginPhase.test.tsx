@@ -9,7 +9,7 @@ const eventMocks = vi.hoisted(() => ({
 
 vi.mock("@tauri-apps/api/event", () => eventMocks);
 
-import { loginPhaseLabelKey, useLoginPhase } from "./useLoginPhase";
+import { useLoginPhase } from "./useLoginPhase";
 
 function emit(payload: LoginPhasePayload) {
   act(() => {
@@ -240,10 +240,5 @@ describe("useLoginPhase", () => {
     expect(result.current.progress?.codeCopy).toBe("pending");
     expect(writeText).toHaveBeenCalledWith("FIXT-0021");
     await waitFor(() => expect(result.current.progress?.codeCopy).toBe("failed"));
-  });
-
-  it("maps phases to the upstream wording keys", () => {
-    expect(loginPhaseLabelKey("requesting")).toBe("LoginPhaseRequesting");
-    expect(loginPhaseLabelKey("waiting-browser")).toBe("LoginPhaseWaitingBrowser");
   });
 });

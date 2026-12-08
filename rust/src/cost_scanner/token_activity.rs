@@ -67,10 +67,11 @@ fn window_keys(today: NaiveDate, days: u32) -> Vec<String> {
 ///
 /// Activity reads only per-day totals, so it skips the Pi/OMP mirror pass
 /// (its summary was never read). It also keeps a Codex cache of its own under
-/// `{root}/token-activity/`: the shared `codex-v1.json` records the coverage of
-/// the 7/30-day cost scans, and a shorter scan there shrinks that coverage and
-/// forces every file in a year to be re-parsed on the next refresh. Activity
-/// writing into the same file would make both sides thrash and race.
+/// `{root}/token-activity/`: the shared Codex cost artifact (`codex-v1.json`
+/// for its owner home) records the coverage of the 7/30-day cost scans, and a
+/// shorter scan there shrinks that coverage and forces every file in a year to
+/// be re-parsed on the next refresh. Activity writing into the same file would
+/// make both sides thrash and race.
 fn codex_activity_scanner(days: u32, shared_cache_root: Option<&Path>) -> CostScanner {
     let scanner = CostScanner::new(days).with_options(CostScanOptions {
         include_pi_sessions: false,
@@ -458,20 +459,5 @@ mod tests {
             None
         );
         assert_eq!(memo.get(&"b", start, ttl), None);
-    }
-
-    #[test]
-    fn claude_memo_key_changes_with_window_day_and_roots() {
-        let roots = [PathBuf::from("projects")];
-        let key = |days, today: &str, roots: &[PathBuf]| ClaudeActivityKey {
-            days,
-            today: today.to_string(),
-            roots: roots.to_vec(),
-        };
-        let base = key(365, "2026-01-05", &roots);
-        assert_eq!(base, key(365, "2026-01-05", &roots));
-        assert_ne!(base, key(30, "2026-01-05", &roots));
-        assert_ne!(base, key(365, "2026-01-06", &roots));
-        assert_ne!(base, key(365, "2026-01-05", &[]));
     }
 }

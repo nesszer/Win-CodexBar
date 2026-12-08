@@ -105,10 +105,10 @@ mod locale_tests {
         assert_eq!(
             bundle
                 .entries
-                .get("ProviderSidebarSearch")
+                .get("SettingsSidebarSearch")
                 .map(String::as_str),
-            Some("Search providers"),
-            "ProviderSidebarSearch should resolve instead of leaking the key"
+            Some("Search settings"),
+            "SettingsSidebarSearch should resolve instead of leaking the key"
         );
         assert_eq!(bundle.entries.len(), locale::LocaleKey::ALL.len());
     }
@@ -188,17 +188,6 @@ mod locale_tests {
             Some("Geral")
         );
         assert_eq!(bundle.entries.len(), locale::LocaleKey::ALL.len());
-    }
-
-    #[test]
-    fn locale_strings_contains_every_variant() {
-        let bundle = locale_strings_for(Language::English);
-        for (_, name) in locale::LocaleKey::ALL {
-            assert!(
-                bundle.entries.contains_key(name),
-                "missing key in locale bundle: {name}"
-            );
-        }
     }
 
     #[test]

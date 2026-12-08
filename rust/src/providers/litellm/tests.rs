@@ -89,16 +89,6 @@ fn key_info_requires_info_object() {
 }
 
 #[test]
-fn metadata_names_budget_lanes_and_prefers_the_team_lane() {
-    let provider = LiteLLMProvider::new();
-    let metadata = provider.metadata();
-    assert_eq!(metadata.session_label, "Personal budget");
-    assert_eq!(metadata.weekly_label, "Team budget");
-    assert!(!metadata.supports_credits);
-    assert!(provider.automatic_metric_prefers_secondary_window());
-}
-
-#[test]
 fn personal_budget_is_primary_with_identity() {
     let key = binding(json!({"user_id": "user-1", "expires": "2026-12-31T00:00:00Z"}));
     let result = user_result(

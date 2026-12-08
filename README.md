@@ -152,9 +152,14 @@ For Claude, browser cookies (the `sessionKey`) are preferred, because they match
 | Munito | Admin API Key | Today's and this month's organization spend against spend limits |
 | Soniox | Organization API key | Prepaid USD balance, this month's spend against the monthly budget, billing method |
 | Claude Platform | Browser cookies / manual Cookie header | Console API credit and purchased credit, other grants, month-to-date spend |
+| Google Developer Program | Browser cookies / manual Cookie header | Monthly Gen AI and Cloud credit for Google AI Pro and Ultra: used percent, remaining balance, expiry, billing account |
 | Trae CN | Browser cookies / manual Cookie header | Credit allowance used against total, remaining credits, plan name |
 | Chatbox AI | License key | Remaining plan, reward, top-up and image quotas, plan name, plan reset and expiry |
 | abliteration.ai | API Key | Prepaid USD credits: remaining balance, used against total |
+| SiliconFlow | API Key | Prepaid balance in CNY (China) or USD (international) |
+| TrustedRouter | API Key | Key spending limit: remaining balance and daily, weekly, monthly and total spend |
+| Tripo | API Key | Available credit balance and reserved (frozen) credits |
+| OpenDesign | Browser cookies / manual Cookie header | Five-hour and weekly subscription allowance for the active workspace |
 
 </details>
 

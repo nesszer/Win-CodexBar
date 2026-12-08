@@ -13,6 +13,7 @@
 //! would pause a background scan.
 
 use super::*;
+use crate::core::{CodexArchiveState, codex_archive_state};
 
 /// Upstream `codexArchivedSessionsRoot`: only a root named `sessions` has an
 /// `archived_sessions` sibling.
@@ -349,6 +350,29 @@ fn drop_codex_cache_path(cache: &mut CostUsageCache, path: &str) {
     cache.codex_pending_paths.retain(|pending| pending != path);
 }
 
+/// Earliest day of a retained archived rollout: a cached entry whose marker is
+/// set, or whose plain file is gone while its `.jsonl.zst` twin exists. The live
+/// check covers the first refresh after an archive, whose window is chosen
+/// before that refresh sets the marker. This only
+/// widens the all-available window. Archives are never parse candidates. Days
+/// before 1970 are stray names, not sessions, as in `earliest_flat_codex_day`.
+pub(super) fn earliest_archived_codex_day(cache: &CostUsageCache) -> Option<NaiveDate> {
+    let floor = NaiveDate::from_ymd_opt(1970, 1, 1)?;
+    cache
+        .files
+        .iter()
+        .filter(|(path, usage)| {
+            usage.codex_archived == Some(true)
+                || codex_archive_state(Path::new(path)) == CodexArchiveState::Archived
+        })
+        .filter_map(|(path, _)| {
+            let name = Path::new(path).file_name()?.to_string_lossy().into_owned();
+            CostUsageDayRange::parse_day_key(JsonlScanner::codex_filename_day_key(&name)?)
+        })
+        .filter(|day| *day >= floor)
+        .min()
+}
+
 /// The oldest day a flat rollout name carries, so an all-available window
 /// also reaches archived history older than the first date partition. Days
 /// before 1970 are stray names, not sessions.
@@ -390,6 +414,7 @@ mod tests {
             codex_fork_timestamp: None,
             codex_unresolved_fork_parent: false,
             codex_request_ledger: None,
+            codex_archived: None,
         }
     }
 

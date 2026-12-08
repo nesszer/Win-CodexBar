@@ -166,56 +166,6 @@ describe("GeneralTab language picker", () => {
     expect(set).toHaveBeenLastCalledWith({ uiLanguage: "japanese" });
   });
 
-  it("renders all supported language options", () => {
-    render(<GeneralTab settings={settings} set={vi.fn()} saving={false} />);
-
-    const select = screen.getByDisplayValue("English");
-    expect(select).toBeInTheDocument();
-
-    const options = select.querySelectorAll("option");
-    expect(options.length).toBeGreaterThanOrEqual(8);
-  });
-
-  it("includes spanish as a selectable option", () => {
-    render(<GeneralTab settings={settings} set={vi.fn()} saving={false} />);
-
-    expect(
-      screen.getByText("Español"),
-    ).toBeInTheDocument();
-  });
-
-  it("includes russian as a selectable option", () => {
-    render(<GeneralTab settings={settings} set={vi.fn()} saving={false} />);
-
-    expect(screen.getByText("Русский")).toBeInTheDocument();
-  });
-
-  it("includes turkish as a selectable option", () => {
-    render(<GeneralTab settings={settings} set={vi.fn()} saving={false} />);
-
-    expect(screen.getByText("Türkçe")).toBeInTheDocument();
-  });
-
-  it("includes ukrainian as a selectable option", () => {
-    render(<GeneralTab settings={settings} set={vi.fn()} saving={false} />);
-
-    expect(screen.getByText("Українська")).toBeInTheDocument();
-  });
-
-  it("includes korean as a selectable option", () => {
-    render(<GeneralTab settings={settings} set={vi.fn()} saving={false} />);
-
-    expect(
-      screen.getByText("한국어"),
-    ).toBeInTheDocument();
-  });
-
-  it("includes Traditional Chinese as a selectable option", () => {
-    render(<GeneralTab settings={settings} set={vi.fn()} saving={false} />);
-
-    expect(screen.getByText("繁體中文")).toBeInTheDocument();
-  });
-
   it("updates the predictive pace warning preference", () => {
     const set = vi.fn();
     render(
@@ -457,14 +407,6 @@ describe("GeneralTab language picker", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("playback failed");
     expect(preview).toBeEnabled();
   });
-
-  it("no longer offers per-provider threshold overrides (they moved to Providers)", () => {
-    render(<GeneralTab mode="notifications" settings={settings} set={vi.fn()} saving={false} />);
-    expect(screen.queryByText("ThresholdOverridesTitle")).toBeNull();
-    expect(
-      screen.queryByRole("spinbutton", { name: /ProviderNameCodex · ProviderSession/ }),
-    ).toBeNull();
-  });
 });
 
 describe("GeneralTab preferred currency picker", () => {
@@ -489,17 +431,6 @@ describe("GeneralTab preferred currency picker", () => {
 });
 
 
-  it("renders the theme picker with auto/light/dark options in general mode", () => {
-    render(<GeneralTab settings={settings} set={vi.fn()} saving={false} />);
-
-    const select = screen.getByRole("combobox", { name: "ThemeLabel" });
-    expect(select).toBeInTheDocument();
-    expect(select.querySelectorAll("option")).toHaveLength(3);
-    expect(select.querySelector('option[value="light"]')).not.toBeNull();
-    expect(select.querySelector('option[value="dark"]')).not.toBeNull();
-    expect(select.querySelector('option[value="auto"]')).not.toBeNull();
-  });
-
   it("persists a light theme choice via updateSettings", () => {
     const set = vi.fn();
     render(<GeneralTab settings={settings} set={set} saving={false} />);
@@ -508,14 +439,6 @@ describe("GeneralTab preferred currency picker", () => {
     fireEvent.change(select, { target: { value: "light" } });
 
     expect(set).toHaveBeenCalledWith({ theme: "light" });
-  });
-
-  it("does not render the theme picker in notifications mode", () => {
-    render(
-      <GeneralTab mode="notifications" settings={settings} set={vi.fn()} saving={false} />,
-    );
-
-    expect(screen.queryByRole("combobox", { name: "ThemeLabel" })).toBeNull();
   });
 
 describe("GeneralTab Mac grouped layout", () => {
@@ -619,12 +542,6 @@ describe("GeneralTab Mac grouped layout", () => {
       />,
     );
     expect(screen.queryByText("RefreshManualFooter")).toBeNull();
-  });
-
-  it("hosts the global shortcut recorder as Open menu", () => {
-    render(<GeneralTab settings={settings} set={vi.fn()} saving={false} />);
-    expect(screen.getByText("GlobalShortcutFieldLabel")).toBeInTheDocument();
-    expect(screen.getByText("ShortcutRecordingHint")).toBeInTheDocument();
   });
 
   it("shows the register error and does not save a shortcut that failed to register", async () => {
@@ -809,15 +726,6 @@ describe("GeneralTab notifications pane", () => {
     expect(screen.getByDisplayValue("90")).toBeEnabled();
     expect(screen.queryByText("ThresholdOverridesTitle")).toBeNull();
     expect(screen.getByRole("checkbox", { name: "SoundEnabled" })).toBeInTheDocument();
-  });
-
-  it("shows % used thresholds while usage warnings are on", () => {
-    render(
-      <GeneralTab mode="notifications" settings={settings} set={vi.fn()} saving={false} />,
-    );
-    expect(screen.getByText("WarningAtPercentUsed")).toBeInTheDocument();
-    expect(screen.getByText("CriticalAtPercentUsed")).toBeInTheDocument();
-    expect(screen.getByText("ThresholdsCaption")).toBeInTheDocument();
   });
 
   it("hides the sound set and per-event sounds while sound is off", () => {

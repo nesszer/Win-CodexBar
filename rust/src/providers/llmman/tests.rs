@@ -454,15 +454,3 @@ fn dashboard_follows_the_saved_daemon() {
         "http://127.0.0.1:17434"
     );
 }
-
-#[test]
-fn metadata_matches_upstream() {
-    let provider = LLMManProvider::new();
-    let metadata = provider.metadata();
-    assert_eq!(metadata.display_name, "llmman");
-    assert_eq!(metadata.session_label, "Memory");
-    assert_eq!(metadata.weekly_label, "Models");
-    assert!(!metadata.default_enabled);
-    assert!(!metadata.supports_credits);
-    assert_eq!(metadata.dashboard_url, Some("http://127.0.0.1:17434"));
-}

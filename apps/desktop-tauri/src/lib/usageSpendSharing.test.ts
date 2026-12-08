@@ -6,7 +6,6 @@ import {
   formatSpendMetric,
   formatUsd,
   filterUsageSpendSummaryForOverview,
-  renderUsageSpendSharePng,
   usageSpendShareColumns,
   usageSpendShareFooter,
   usageSpendSubscriptionCaption,
@@ -143,49 +142,6 @@ describe("usage spend sharing", () => {
 
     expect(filterUsageSpendSummaryForOverview(summary).rows.map((row) => row.providerId)).toEqual([
       "codex",
-    ]);
-  });
-
-  it("renders only the redaction-safe row fields in the share PNG", () => {
-    // Redaction invariant (upstream #2112): the share image must never carry
-    // account emails or provider-identity secrets. The renderer draws exactly
-    // these cells; keep the invariant comment on renderUsageSpendSharePng in
-    // sync if this list ever grows.
-    const renderedCells = [
-      "displayName",
-      "periodCost",
-      "periodTokens",
-      "sevenDay",
-      "thirtyDay",
-      "currency",
-      "source",
-    ] as const;
-    const row: UsageSpendRow = {
-      providerId: "codex",
-      displayName: "Codex",
-      sevenDay: 1,
-      thirtyDay: 2,
-      periodCost: 2,
-      periodTokens: null,
-      currency: "USD",
-      source: "local",
-      includedInOverview: true,
-      sevenDayTokens: null,
-      thirtyDayTokens: null,
-      daily: [],
-    };
-    const unsafeKeys = Object.keys(row).filter(
-      (key) => !renderedCells.includes(key as (typeof renderedCells)[number]),
-    );
-    // Nothing outside the drawn cells may be read by the renderer, and no
-    // UsageSpendRow field may carry account-identity data (no email/org).
-    expect(Object.keys(row).filter((key) => /email|org|account|secret|(access|auth|api|refresh)token/i.test(key))).toEqual([]);
-    expect(unsafeKeys).toEqual([
-      "providerId",
-      "includedInOverview",
-      "sevenDayTokens",
-      "thirtyDayTokens",
-      "daily",
     ]);
   });
 

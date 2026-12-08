@@ -374,9 +374,15 @@ fn build_usage_spend_summary_cached(
     };
     let summary = build_usage_spend_summary(cached, period, &settings, force_refresh);
     let refreshing = summary_is_refreshing(&summary);
-    let codex_scan_pause_reason =
-        codexbar::core::JsonlScanner::load_cache_status(codexbar::core::ProviderId::Codex, None)
-            .codex_scan_pause_reason;
+    // The owner claim may write codex-v1.owner.json beside the legacy artifact.
+    let codex_scan_pause_reason = codexbar::core::JsonlScanner::load_cache_status_at(
+        codexbar::core::ProviderId::Codex,
+        &codexbar::core::CodexHomeScope::current().map_or_else(
+            || codexbar::core::JsonlScanner::cache_path(codexbar::core::ProviderId::Codex, None),
+            |scope| scope.artifact_path(None),
+        ),
+    )
+    .codex_scan_pause_reason;
 
     let mut coordinator = usage_spend_coordinator()
         .lock()

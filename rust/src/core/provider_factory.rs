@@ -19,16 +19,21 @@ use crate::providers::ExaProvider;
 use crate::providers::FalProvider;
 use crate::providers::FloraProvider;
 use crate::providers::FutureAgiProvider;
+use crate::providers::GoogleDeveloperProvider;
 use crate::providers::IBMBobProvider;
 use crate::providers::LangdockProvider;
 use crate::providers::LinkupProvider;
 use crate::providers::LithosAIProvider;
 use crate::providers::MunitoProvider;
 use crate::providers::MuseAIProvider;
+use crate::providers::OpenDesignProvider;
 use crate::providers::ParallelProvider;
+use crate::providers::SiliconFlowProvider;
 use crate::providers::SyntheticProvider;
 use crate::providers::TavilyProvider;
 use crate::providers::TraeCnProvider;
+use crate::providers::TripoProvider;
+use crate::providers::TrustedRouterProvider;
 use crate::providers::WorkBuddyProvider;
 use crate::providers::{
     AbacusProvider, AiAndProvider, AixyProvider, AlibabaProvider, AlibabaTokenPlanProvider,
@@ -172,6 +177,11 @@ pub fn instantiate(id: ProviderId) -> Box<dyn Provider> {
         ProviderId::TraeCn => Box::new(TraeCnProvider::new()),
         ProviderId::Chatbox => Box::new(ChatboxProvider::new()),
         ProviderId::Abliteration => Box::new(AbliterationProvider::new()),
+        ProviderId::SiliconFlow => Box::new(SiliconFlowProvider::new()),
+        ProviderId::TrustedRouter => Box::new(TrustedRouterProvider::new()),
+        ProviderId::Tripo => Box::new(TripoProvider::new()),
+        ProviderId::OpenDesign => Box::new(OpenDesignProvider::new()),
+        ProviderId::GoogleDeveloper => Box::new(GoogleDeveloperProvider::new()),
     }
 }
 
@@ -296,7 +306,12 @@ pub fn pace_capability(id: ProviderId) -> ProviderPaceCapability {
         | ProviderId::ClaudePlatform
         | ProviderId::TraeCn
         | ProviderId::Chatbox
-        | ProviderId::Abliteration => ProviderPaceCapability::UNSUPPORTED,
+        | ProviderId::Abliteration
+        | ProviderId::SiliconFlow
+        | ProviderId::TrustedRouter
+        | ProviderId::Tripo
+        | ProviderId::OpenDesign
+        | ProviderId::GoogleDeveloper => ProviderPaceCapability::UNSUPPORTED,
     }
 }
 
@@ -421,7 +436,12 @@ pub fn limit_reset_policy(id: ProviderId) -> ProviderLimitResetPolicy {
         | ProviderId::ClaudePlatform
         | ProviderId::TraeCn
         | ProviderId::Chatbox
-        | ProviderId::Abliteration => ProviderLimitResetPolicy::DEFAULT,
+        | ProviderId::Abliteration
+        | ProviderId::SiliconFlow
+        | ProviderId::TrustedRouter
+        | ProviderId::Tripo
+        | ProviderId::OpenDesign
+        | ProviderId::GoogleDeveloper => ProviderLimitResetPolicy::DEFAULT,
     }
 }
 
@@ -546,7 +566,12 @@ pub(crate) fn cost_cli_extension_for(id: ProviderId) -> Option<&'static dyn Cost
         | ProviderId::ClaudePlatform
         | ProviderId::TraeCn
         | ProviderId::Chatbox
-        | ProviderId::Abliteration => None,
+        | ProviderId::Abliteration
+        | ProviderId::SiliconFlow
+        | ProviderId::TrustedRouter
+        | ProviderId::Tripo
+        | ProviderId::OpenDesign
+        | ProviderId::GoogleDeveloper => None,
     }
 }
 

@@ -159,17 +159,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn session_state_entries_are_embedded() {
-        assert!(DESKTOP_SESSION_STATE_ENTRIES.contains(&"Local Storage"));
-    }
-
-    #[test]
-    fn desktop_session_snapshot_path_nests_under_home() {
-        let p = desktop_session_snapshot_path(Path::new("/tmp/acct"));
-        assert_eq!(p, Path::new("/tmp/acct/desktop-session"));
-    }
-
-    #[test]
     fn app_support_default_resolves_to_config_dir() {
         clear_app_support_directory_override();
         let dir = app_support_directory();

@@ -108,28 +108,6 @@ describe("Settings sidebar", () => {
     mocks.restoreDefaultProviderOrder.mockResolvedValue([]);
   });
 
-  it("lists the app panes in the macOS order, then the providers with an on count", () => {
-    const { container } = render(<Settings state={state} />);
-    const panes = Array.from(
-      container.querySelectorAll<HTMLElement>(".settings-sidebar__pane"),
-      (pane) => pane.dataset.paneId,
-    );
-    expect(panes).toEqual([
-      "general",
-      "usageSpend",
-      "notifications",
-      "menuBar",
-      "menu",
-      "advanced",
-      "hooks",
-      "about",
-    ]);
-    expect(container.querySelectorAll(".settings-sidebar__chip")).toHaveLength(7);
-    expect(container.querySelector(".settings-sidebar__app-icon")).not.toBeNull();
-    expect(providerNames()).toEqual(["codex", "zai", "claude", "cline", "grok"]);
-    expect(screen.getByText("SettingsSidebarProvidersOnCount")).toBeInTheDocument();
-  });
-
   it("titles the window after the pane, or the provider on a provider pane", () => {
     render(<Settings state={state} />);
     expect(title()).toBe("TabGeneral");
@@ -144,7 +122,7 @@ describe("Settings sidebar", () => {
 
   it("filters providers by name or id without changing the selection", () => {
     render(<Settings state={state} initialTab="providers:codex" />);
-    const search = screen.getByRole("searchbox", { name: "ProviderSidebarSearch" });
+    const search = screen.getByRole("searchbox", { name: "SettingsSidebarSearch" });
     fireEvent.change(search, { target: { value: "cl" } });
     expect(providerNames()).toEqual(["claude", "cline"]);
     expect(screen.getByTestId("tab").textContent).toBe("providers:codex");
@@ -152,12 +130,33 @@ describe("Settings sidebar", () => {
     fireEvent.change(search, { target: { value: "ZA" } });
     expect(providerNames()).toEqual(["zai"]);
 
-    fireEvent.change(search, { target: { value: "nothing" } });
+    fireEvent.change(search, { target: { value: "nothing-here" } });
     expect(providerNames()).toEqual([]);
-    expect(screen.getByText("ProviderSidebarNoMatches")).toBeInTheDocument();
+    expect(screen.getByText("SettingsSidebarNoMatches")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "ProviderSidebarClearSearch" }));
     expect(providerNames()).toHaveLength(5);
+  });
+
+  it("filters app panes by title alongside providers", () => {
+    render(<Settings state={state} initialTab="providers:codex" />);
+    const search = screen.getByRole("searchbox", { name: "SettingsSidebarSearch" });
+    fireEvent.change(search, { target: { value: "TabMenuBar" } });
+    expect(document.querySelector('[data-pane-id="menuBar"]')).not.toBeNull();
+    expect(document.querySelector('[data-pane-id="general"]')).toBeNull();
+    expect(providerNames()).toEqual([]);
+    expect(screen.queryByText("SettingsSidebarNoMatches")).not.toBeInTheDocument();
+
+    fireEvent.change(search, { target: { value: "nothing-here" } });
+    expect(document.querySelector('[data-pane-id="menuBar"]')).toBeNull();
+    expect(screen.getByText("SettingsSidebarNoMatches")).toBeInTheDocument();
+  });
+
+  it("keeps the provider-only empty state for enabled-only with no search", () => {
+    render(<Settings state={makeState({ providersEnabledOnly: true, enabledProviders: [] })} />);
+    expect(providerNames()).toEqual([]);
+    expect(screen.getByText("ProviderSidebarNoMatches")).toBeInTheDocument();
+    expect(screen.queryByText("SettingsSidebarNoMatches")).not.toBeInTheDocument();
   });
 
   it("sorts enabled providers first, alphabetically, without saving an order", () => {

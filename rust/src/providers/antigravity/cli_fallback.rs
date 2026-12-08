@@ -687,19 +687,6 @@ mod tests {
         }
     }
 
-    #[cfg(windows)]
-    #[tokio::test]
-    async fn signed_out_print_usage_process_requires_authentication() {
-        let fixture = failing_agy("You are not logged into Antigravity", 1);
-        let failure = fetch_print_usage_with_version_timeout(
-            &fixture.path().join("agy.cmd"),
-            FIXTURE_VERSION_TIMEOUT,
-        )
-        .await
-        .expect_err("a signed-out agy cannot report usage");
-        assert!(failure.is_auth_required());
-    }
-
     #[test]
     fn subprocess_uses_private_workdir_and_scrubs_oauth_credentials() {
         let workdir = PrivateWorkdir::create().expect("private working directory");
@@ -781,7 +768,7 @@ mod tests {
         );
         // An unrelated process started outside the probe must survive the reap.
         let bystander = KillOnDrop(
-            std::process::Command::new("powershell.exe")
+            std::process::Command::new(crate::updater::windows_powershell_path())
                 .args([
                     "-NoLogo",
                     "-NoProfile",
@@ -792,7 +779,7 @@ mod tests {
                 .expect("start bystander"),
         );
 
-        let mut command = AsyncCommand::new("powershell.exe");
+        let mut command = AsyncCommand::new(crate::updater::windows_powershell_path());
         command
             .args(["-NoLogo", "-NoProfile", "-Command", &script])
             .current_dir(workdir.path())

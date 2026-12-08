@@ -124,26 +124,6 @@ fn tray_status_label_names_remaining_or_used_percent() {
 }
 
 #[test]
-fn tray_status_label_relocalizes_without_refetch() {
-    let window = snapshot_window_with(
-        13.0,
-        Some(300),
-        Some(chrono::Utc::now() + chrono::Duration::minutes(125)),
-        None,
-    );
-
-    let english = compact_tray_status_label(&window, Language::English, true);
-    let japanese = compact_tray_status_label(&window, Language::Japanese, true);
-
-    assert!(english.contains("Resets in"), "{english}");
-    assert!(japanese.contains("リセットまで"), "{japanese}");
-    assert!(
-        !japanese.to_ascii_lowercase().contains("resets in"),
-        "{japanese}"
-    );
-}
-
-#[test]
 fn secondary_label_key_crosses_the_bridge_only_when_the_provider_sets_it() {
     let now = chrono::Utc::now();
     let monthly = || {

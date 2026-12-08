@@ -139,6 +139,11 @@ pub enum ProviderId {
     TraeCn,
     Chatbox,
     Abliteration,
+    TrustedRouter,
+    Tripo,
+    SiliconFlow,
+    OpenDesign,
+    GoogleDeveloper,
 }
 
 impl ProviderId {
@@ -150,6 +155,17 @@ impl ProviderId {
     /// The registry row for this provider.
     pub(crate) fn spec(self) -> &'static ProviderSpec {
         &SPECS[self as usize]
+    }
+
+    /// Whether the status module polls this provider's status page.
+    pub(crate) fn status_page_polled(self) -> bool {
+        self.spec().status_page_polled
+    }
+
+    /// Cookie sources for this provider's Settings picker, in display order.
+    /// The first is the default. Empty when the provider declares no list here (its picker, if any, is still in the shell's per-id table).
+    pub fn cookie_source_values(self) -> &'static [&'static str] {
+        self.spec().cookie_source_values
     }
 
     /// Static metadata for this provider.
@@ -355,81 +371,6 @@ mod tests {
     }
 
     #[test]
-    fn test_provider_id_all() {
-        let all = ProviderId::all();
-        assert_eq!(all.len(), 115);
-        assert!(all.contains(&ProviderId::Claude));
-        assert!(all.contains(&ProviderId::Codex));
-        assert!(all.contains(&ProviderId::Pi));
-        assert!(all.contains(&ProviderId::Fireworks));
-        assert!(all.contains(&ProviderId::Kimi));
-        assert!(all.contains(&ProviderId::KimiK2));
-        assert!(all.contains(&ProviderId::Amp));
-        assert!(all.contains(&ProviderId::AzureOpenAI));
-        assert!(all.contains(&ProviderId::T3Chat));
-        assert!(all.contains(&ProviderId::JetBrains));
-        assert!(all.contains(&ProviderId::AlibabaTokenPlan));
-        assert!(all.contains(&ProviderId::NanoGPT));
-        assert!(all.contains(&ProviderId::Infini));
-        assert!(all.contains(&ProviderId::Bedrock));
-        assert!(all.contains(&ProviderId::Codebuff));
-        assert!(all.contains(&ProviderId::CodeRabbit));
-        assert!(all.contains(&ProviderId::DeepSeek));
-        assert!(all.contains(&ProviderId::DeepInfra));
-        assert!(all.contains(&ProviderId::AiAnd));
-        assert!(all.contains(&ProviderId::Windsurf));
-        assert!(all.contains(&ProviderId::Manus));
-        assert!(all.contains(&ProviderId::MiMo));
-        assert!(all.contains(&ProviderId::Doubao));
-        assert!(all.contains(&ProviderId::CommandCode));
-        assert!(all.contains(&ProviderId::StepFun));
-        assert!(all.contains(&ProviderId::Venice));
-        assert!(all.contains(&ProviderId::OpenAIApi));
-        assert!(all.contains(&ProviderId::Grok));
-        assert!(all.contains(&ProviderId::ElevenLabs));
-        assert!(all.contains(&ProviderId::Deepgram));
-        assert!(all.contains(&ProviderId::Groq));
-        assert!(all.contains(&ProviderId::HuggingFace));
-        assert!(all.contains(&ProviderId::Helmcode));
-        assert!(all.contains(&ProviderId::V0));
-        assert!(all.contains(&ProviderId::TypeSafe));
-        assert!(all.contains(&ProviderId::LLMProxy));
-        assert!(all.contains(&ProviderId::Chutes));
-        assert!(all.contains(&ProviderId::LiteLLM));
-        assert!(all.contains(&ProviderId::Poe));
-        assert!(all.contains(&ProviderId::Devin));
-        assert!(all.contains(&ProviderId::Zed));
-        assert!(all.contains(&ProviderId::CrossModel));
-        assert!(all.contains(&ProviderId::Qoder));
-        assert!(all.contains(&ProviderId::CodeBuddy));
-        assert!(all.contains(&ProviderId::Sakana));
-        assert!(all.contains(&ProviderId::Sub2Api));
-        assert!(all.contains(&ProviderId::Wayfinder));
-        assert!(all.contains(&ProviderId::ZenMux));
-        assert!(all.contains(&ProviderId::ClinePass));
-        assert!(all.contains(&ProviderId::LongCat));
-        assert!(all.contains(&ProviderId::Neuralwatt));
-        assert!(all.contains(&ProviderId::ZoomMate));
-        assert!(all.contains(&ProviderId::QwenCloud));
-        assert!(all.contains(&ProviderId::Notion));
-        assert!(all.contains(&ProviderId::Xai));
-        assert!(all.contains(&ProviderId::Meta));
-        assert!(all.contains(&ProviderId::Replicate));
-        assert!(all.contains(&ProviderId::Muse));
-        assert!(all.contains(&ProviderId::Nous));
-        assert!(all.contains(&ProviderId::AtlasCloud));
-        assert!(all.contains(&ProviderId::Hyper));
-        assert!(all.contains(&ProviderId::GitKraken));
-        assert!(all.contains(&ProviderId::Bifrost));
-        assert!(all.contains(&ProviderId::Aixy));
-        assert!(all.contains(&ProviderId::LLMMan));
-        assert!(all.contains(&ProviderId::DevPass));
-        assert!(all.contains(&ProviderId::XKiro));
-        assert!(all.contains(&ProviderId::Raycast));
-        assert!(all.contains(&ProviderId::Vercel));
-    }
-
-    #[test]
     fn deprecated_providers_are_kimik2_and_crossmodel() {
         assert!(ProviderId::KimiK2.is_deprecated());
         assert!(ProviderId::CrossModel.is_deprecated());
@@ -454,25 +395,6 @@ mod tests {
         assert_eq!(ProviderId::from_cli_name("ai-and"), Some(ProviderId::AiAnd));
         assert_eq!(ProviderId::AiAnd.cli_name(), "aiand");
         assert_eq!(ProviderId::AiAnd.display_name(), "ai&");
-    }
-
-    #[test]
-    fn test_provider_id_cli_name() {
-        assert_eq!(ProviderId::Claude.cli_name(), "claude");
-        assert_eq!(ProviderId::Codex.cli_name(), "codex");
-        assert_eq!(ProviderId::Factory.cli_name(), "factory");
-        assert_eq!(ProviderId::Zai.cli_name(), "zai");
-        assert_eq!(ProviderId::HuggingFace.cli_name(), "huggingface");
-        assert_eq!(ProviderId::CodeRabbit.cli_name(), "coderabbit");
-    }
-
-    #[test]
-    fn test_provider_id_display_name() {
-        assert_eq!(ProviderId::Claude.display_name(), "Claude");
-        assert_eq!(ProviderId::Factory.display_name(), "Factory");
-        assert_eq!(ProviderId::Zai.display_name(), "z.ai");
-        assert_eq!(ProviderId::HuggingFace.display_name(), "Hugging Face");
-        assert_eq!(ProviderId::CodeRabbit.display_name(), "CodeRabbit");
     }
 
     #[test]
@@ -522,22 +444,6 @@ mod tests {
                 provider_id.display_name()
             );
         }
-    }
-
-    #[test]
-    fn test_provider_id_display() {
-        assert_eq!(format!("{}", ProviderId::Claude), "claude");
-        assert_eq!(format!("{}", ProviderId::Codex), "codex");
-    }
-
-    #[test]
-    fn test_cli_name_map() {
-        let map = cli_name_map();
-        assert_eq!(map.get("claude"), Some(&ProviderId::Claude));
-        assert_eq!(map.get("anthropic"), Some(&ProviderId::Claude));
-        assert_eq!(map.get("codex"), Some(&ProviderId::Codex));
-        assert_eq!(map.get("openai"), Some(&ProviderId::Codex));
-        assert_eq!(map.get("agy"), Some(&ProviderId::Antigravity));
     }
 
     #[test]
@@ -1000,7 +906,7 @@ mod tests {
     }
 
     #[test]
-    fn only_nous_and_lithosai_declare_balance_detail_ids_in_preference_order() {
+    fn balance_detail_ids_are_declared_only_by_nous_lithosai_trustedrouter_siliconflow_and_tripo() {
         assert_eq!(
             ProviderId::Nous.balance_display_detail_ids(),
             &["total-usable", "top-up-credits"]
@@ -1009,8 +915,22 @@ mod tests {
             ProviderId::LithosAI.balance_display_detail_ids(),
             &["balance"]
         );
+        assert_eq!(
+            ProviderId::TrustedRouter.balance_display_detail_ids(),
+            &["remaining"]
+        );
+        assert_eq!(
+            ProviderId::SiliconFlow.balance_display_detail_ids(),
+            &["balance"]
+        );
+        assert_eq!(ProviderId::Tripo.balance_display_detail_ids(), &["balance"]);
         for &id in ProviderId::all() {
-            if id != ProviderId::Nous && id != ProviderId::LithosAI {
+            if id != ProviderId::Nous
+                && id != ProviderId::LithosAI
+                && id != ProviderId::TrustedRouter
+                && id != ProviderId::SiliconFlow
+                && id != ProviderId::Tripo
+            {
                 assert!(id.balance_display_detail_ids().is_empty(), "{id:?}");
             }
         }

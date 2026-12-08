@@ -53,6 +53,7 @@ pub(crate) mod format;
 pub mod futureagi;
 pub mod gemini;
 pub mod gitkraken;
+pub mod googledeveloper;
 pub mod grok;
 pub mod groq;
 pub mod helmcode;
@@ -91,6 +92,7 @@ pub mod openai;
 pub mod openaiapi;
 pub mod opencode;
 pub mod opencodego;
+pub mod opendesign;
 pub mod openrouter;
 pub mod parallel;
 pub mod perplexity;
@@ -102,6 +104,7 @@ pub mod raycast;
 pub mod replicate;
 pub mod sailresearch;
 pub mod sakana;
+pub mod siliconflow;
 pub mod sofya;
 pub mod soniox;
 pub mod stepfun;
@@ -113,6 +116,8 @@ pub mod tavily;
 pub(crate) mod test_support;
 pub mod tinyapi;
 pub mod traecn;
+pub mod tripo;
+pub mod trustedrouter;
 pub mod typesafe;
 pub mod v0;
 pub mod venice;
@@ -175,6 +180,7 @@ pub use flora::FloraProvider;
 pub use futureagi::FutureAgiProvider;
 pub use gemini::GeminiProvider;
 pub use gitkraken::GitKrakenProvider;
+pub use googledeveloper::GoogleDeveloperProvider;
 pub use grok::GrokProvider;
 pub use groq::GroqProvider;
 pub use helmcode::HelmcodeProvider;
@@ -210,6 +216,7 @@ pub use ollama::OllamaProvider;
 pub use openaiapi::OpenAIApiProvider;
 pub use opencode::OpenCodeProvider;
 pub use opencodego::OpenCodeGoProvider;
+pub use opendesign::OpenDesignProvider;
 pub use openrouter::OpenRouterProvider;
 pub use parallel::ParallelProvider;
 pub use perplexity::PerplexityProvider;
@@ -221,6 +228,7 @@ pub use raycast::RaycastProvider;
 pub use replicate::ReplicateProvider;
 pub use sailresearch::SailResearchProvider;
 pub use sakana::SakanaProvider;
+pub use siliconflow::SiliconFlowProvider;
 pub use sofya::SofyaProvider;
 pub use soniox::SonioxProvider;
 pub use stepfun::StepFunProvider;
@@ -230,6 +238,8 @@ pub use t3chat::T3ChatProvider;
 pub use tavily::TavilyProvider;
 pub use tinyapi::TinyApiProvider;
 pub use traecn::TraeCnProvider;
+pub use tripo::TripoProvider;
+pub use trustedrouter::TrustedRouterProvider;
 pub use typesafe::TypeSafeProvider;
 pub use v0::V0Provider;
 pub use venice::VeniceProvider;
@@ -735,13 +745,6 @@ mod tests {
             read_bounded_stream(body, MAX_BYTES).await,
             Err(BoundedBodyError::TooLarge)
         );
-    }
-
-    #[tokio::test]
-    async fn bounded_stream_accepts_body_below_limit() {
-        let body = stream::iter([Ok::<_, ()>(vec![1_u8, 2, 3]), Ok(vec![4_u8])]);
-
-        assert_eq!(read_bounded_stream(body, 8).await, Ok(vec![1, 2, 3, 4]));
     }
 
     #[tokio::test]

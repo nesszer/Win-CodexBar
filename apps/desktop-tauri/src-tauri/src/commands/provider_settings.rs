@@ -330,7 +330,7 @@ fn cookie_source_provider(provider_id: &str) -> Option<codexbar::core::ProviderI
         "parallel" => ProviderId::Parallel,
         "claudeplatform" => ProviderId::ClaudePlatform,
         "traecn" => ProviderId::TraeCn,
-        _ => return None,
+        _ => return declared_cookie_source_provider(provider_id),
     })
 }
 
@@ -377,7 +377,7 @@ fn region_provider(provider_id: &str) -> Option<codexbar::core::ProviderId> {
         "zai" => ProviderId::Zai,
         "minimax" => ProviderId::MiniMax,
         "kimi" => ProviderId::Kimi,
-        _ => return None,
+        _ => return declared_region_provider(provider_id),
     })
 }
 
@@ -394,7 +394,21 @@ pub(crate) fn provider_region_lookup(settings: &Settings, provider_id: &str) -> 
                 .settings_value()
                 .to_string()
         } else {
-            settings.api_region(id).to_string()
+            // An unsaved declared region shows the region the provider fetches with
+            // (MiMo: MIMO_TOKEN_PLAN_REGION when valid, else cn).
+            Some(settings.api_region(id))
+                .filter(|region| !region.is_empty())
+                .or_else(|| {
+                    let provider = codexbar::core::instantiate_provider(id);
+                    provider.default_api_region().or_else(|| {
+                        provider
+                            .api_region_options()
+                            .first()
+                            .map(|option| option.value)
+                    })
+                })
+                .unwrap_or_default()
+                .to_string()
         }
     })
 }
@@ -1040,7 +1054,14 @@ pub fn cookie_source_options_for(provider_id: &str, lang: Language) -> Vec<Cooki
             cookie_option(lang, "manual", None),
             cookie_option(lang, "off", None),
         ],
-        _ => Vec::new(),
+        _ => declared_cookie_source_provider(provider_id)
+            .map(|id| {
+                id.cookie_source_values()
+                    .iter()
+                    .map(|value| cookie_option(lang, value, None))
+                    .collect()
+            })
+            .unwrap_or_default(),
     }
 }
 
@@ -1101,8 +1122,32 @@ pub fn region_options_for(provider_id: &str, lang: Language) -> Vec<RegionOption
                 option(region.as_str(), key)
             })
             .collect(),
-        _ => Vec::new(),
+        // Providers that declare their regions themselves (MiMo).
+        _ => declared_region_provider(provider_id)
+            .map(|id| {
+                codexbar::core::instantiate_provider(id)
+                    .api_region_options()
+                    .iter()
+                    .map(|region| option(region.value, region.label_key))
+                    .collect()
+            })
+            .unwrap_or_default(),
     }
+}
+
+/// A provider whose cookie-source choices are declared on its registry spec.
+fn declared_cookie_source_provider(provider_id: &str) -> Option<codexbar::core::ProviderId> {
+    let id = codexbar::core::ProviderId::from_cli_name(provider_id)?;
+    (!id.cookie_source_values().is_empty()).then_some(id)
+}
+
+/// A provider whose region picker comes from its `api_region_options` hook.
+fn declared_region_provider(provider_id: &str) -> Option<codexbar::core::ProviderId> {
+    let id = codexbar::core::ProviderId::from_cli_name(provider_id)?;
+    (!codexbar::core::instantiate_provider(id)
+        .api_region_options()
+        .is_empty())
+    .then_some(id)
 }
 
 #[tauri::command]

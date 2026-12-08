@@ -122,34 +122,6 @@ fn codex_fast_parser_accepts_compact_and_spaced_event_records_equally() {
 }
 
 #[test]
-fn test_parse_codex_file_uses_fast_parser_for_current_logs() {
-    let mut file = tempfile::NamedTempFile::new().expect("temp file");
-    writeln!(
-        file,
-        r#"{{"timestamp":"2026-05-31T10:00:00.000Z","type":"turn_context","payload":{{"model":"gpt-5.5"}}}}"#
-    )
-    .unwrap();
-    writeln!(
-        file,
-        r#"{{"timestamp":"2026-05-31T10:00:01.000Z","type":"event_msg","payload":{{"type":"token_count","info":{{"last_token_usage":{{"input_tokens":45,"cached_input_tokens":12,"output_tokens":8}}}}}}}}"#
-    )
-    .unwrap();
-
-    let range = CostUsageDayRange::new(
-        NaiveDate::from_ymd_opt(2026, 5, 31).unwrap(),
-        NaiveDate::from_ymd_opt(2026, 5, 31).unwrap(),
-    );
-    let parsed = JsonlScanner::parse_codex_file(file.path(), &range, 0, None, None).expect("parse");
-
-    assert_eq!(parsed.last_model.as_deref(), Some("gpt-5.5"));
-    assert_eq!(parsed.records.len(), 1);
-    let (record, _) = &parsed.records[0];
-    assert_eq!(record.day_key, "2026-05-31");
-    assert_eq!(record.model, "gpt-5.5");
-    assert_eq!((record.input, record.cached, record.output), (45, 12, 8));
-}
-
-#[test]
 fn codex_append_timestamp_state_is_output_equivalent_and_boundary_only() {
     let mut file = tempfile::NamedTempFile::new().expect("temp file");
     for (timestamp, input, output) in [

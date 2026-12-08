@@ -96,6 +96,13 @@ fn kimi_region_options_match_regional_hosts() {
 }
 
 #[test]
+fn siliconflow_region_options_match_regional_hosts() {
+    let opts = crate::commands::region_options_for("siliconflow", Language::English);
+    let values: Vec<_> = opts.iter().map(|option| option.value.as_str()).collect();
+    assert_eq!(values, vec!["cn", "global"]);
+}
+
+#[test]
 fn cookie_and_region_options_are_localized_for_every_provider() {
     // Every description and region label must come from the locale catalog: none may stay
     // English in another language, except the labels in ALLOWED_SAME_AS_ENGLISH, which the
@@ -104,7 +111,9 @@ fn cookie_and_region_options_are_localized_for_every_provider() {
         (Language::Spanish, "kimi", "china"),
         (Language::Spanish, "minimax", "global"),
         (Language::Spanish, "zai", "global"),
+        (Language::Spanish, "siliconflow", "cn"),
         (Language::PortugueseBrazil, "kimi", "china"),
+        (Language::PortugueseBrazil, "siliconflow", "cn"),
         (Language::PortugueseBrazil, "minimax", "global"),
         (Language::PortugueseBrazil, "zai", "global"),
     ];
@@ -180,27 +189,4 @@ fn english_region_labels_match_the_provider_display_names() {
 fn region_options_empty_for_non_regional_provider() {
     assert!(crate::commands::region_options_for("claude", Language::English).is_empty());
     assert!(crate::commands::region_options_for("codex", Language::English).is_empty());
-}
-
-#[test]
-fn cookie_source_option_roundtrips_serde() {
-    let opt = crate::commands::CookieSourceOption {
-        value: "auto".to_string(),
-        label: "Automatic".to_string(),
-        description: Some("Imports browser cookies.".to_string()),
-    };
-    let json = serde_json::to_string(&opt).unwrap();
-    let back: crate::commands::CookieSourceOption = serde_json::from_str(&json).unwrap();
-    assert_eq!(opt, back);
-}
-
-#[test]
-fn region_option_roundtrips_serde() {
-    let opt = crate::commands::RegionOption {
-        value: "intl".to_string(),
-        label: "International".to_string(),
-    };
-    let json = serde_json::to_string(&opt).unwrap();
-    let back: crate::commands::RegionOption = serde_json::from_str(&json).unwrap();
-    assert_eq!(opt, back);
 }

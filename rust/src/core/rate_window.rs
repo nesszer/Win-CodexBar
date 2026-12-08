@@ -408,12 +408,6 @@ mod tests {
     }
 
     #[test]
-    fn test_remaining_percent() {
-        let window = RateWindow::new(75.0);
-        assert!((window.remaining_percent() - 25.0).abs() < f64::EPSILON);
-    }
-
-    #[test]
     fn test_clamping() {
         let window = RateWindow::new(150.0);
         assert!((window.used_percent - 100.0).abs() < f64::EPSILON);

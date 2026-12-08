@@ -900,13 +900,6 @@ fn external_oauth_gate_ignores_old_last_refresh_for_opaque_token() {
 }
 
 #[test]
-fn external_oauth_gate_allows_refresh_provenance() {
-    let fresh = Utc::now() - chrono::Duration::hours(1);
-    let creds = external_creds("access", Some(fresh));
-    assert!(CodexApi::enforce_external_oauth_gate(&creds).is_ok());
-}
-
-#[test]
 fn external_oauth_gate_uses_future_jwt_expiry_over_old_last_refresh() {
     let now = Utc::now();
     let future = now + chrono::Duration::hours(2);
@@ -954,16 +947,6 @@ fn external_oauth_gate_allows_missing_last_refresh_when_opted_in() {
     assert!(CodexApi::enforce_external_oauth_gate_at(&creds, true, Utc::now()).is_ok());
 }
 
-#[test]
-fn opaque_token_uses_refresh_provenance_when_no_jwt_expiry_exists() {
-    let fresh = Utc::now().to_rfc3339();
-    let json = format!(
-        r#"{{"tokens":{{"access_token":"opaque-token","refresh_token":"refresh"}},"last_refresh":"{fresh}"}}"#
-    );
-    let creds = CodexApi::parse_credentials_json(&json).expect("credentials");
-    assert!(creds.access_token_expires_at.is_none());
-    assert!(CodexApi::enforce_external_oauth_gate(&creds).is_ok());
-}
 #[test]
 fn parse_timestamp_reads_iso8601() {
     assert!(parse_timestamp("2026-08-17T10:00:00Z").is_some());

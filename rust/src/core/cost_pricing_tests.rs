@@ -529,6 +529,74 @@ fn gpt6_astra_unknown_models_fail_closed() {
     }
 }
 
+// GPT-6.1 Sol: input $2, cached $0.10, cache write $2.50, output $10 per 1M.
+// Hand-computed expectations use the per-token rates (2e-6, 1e-7, 2.5e-6, 1e-5).
+#[test]
+fn gpt6_1_sol_standard_prices_input_cache_and_output() {
+    for model in [
+        "gpt-6.1-sol",
+        "openai/gpt-6.1-sol",
+        "gpt-6.1-sol-2099-01-01",
+    ] {
+        // 700 uncached * 2e-6 + 300 cached * 1e-7 + 100 output * 1e-5
+        // = 0.0014 + 0.00003 + 0.001 = 0.00243
+        let cost = CostUsagePricing::codex_cost_usd(model, 1000, 300, 100).unwrap();
+        assert!((cost - 0.00243).abs() < 1e-12, "{model}: got {cost}");
+    }
+}
+
+#[test]
+fn gpt6_1_sol_standard_prices_cache_writes_at_input_plus_25_percent() {
+    // 500 uncached * 2e-6 + 200 cached * 1e-7 + 300 cache writes * 2.5e-6
+    // + 100 output * 1e-5 = 0.001 + 0.00002 + 0.00075 + 0.001 = 0.00277
+    let cost =
+        CostUsagePricing::codex_cost_usd_with_cache_write("gpt-6.1-sol", 1_000, 200, 300, 100)
+            .unwrap();
+    assert!((cost - 0.00277).abs() < 1e-12, "got {cost}");
+}
+
+#[test]
+fn gpt6_1_sol_switches_the_whole_request_above_272k_input() {
+    // At 272 000 input: 172 000 * 2e-6 + 100 000 * 1e-7 + 1 000 * 1e-5 = 0.364
+    let standard = CostUsagePricing::codex_cost_usd("gpt-6.1-sol", 272_000, 100_000, 1000).unwrap();
+    assert!((standard - 0.364).abs() < 1e-12, "got {standard}");
+
+    // At 272 001 input the whole request uses long-context rates:
+    // 172 001 * 4e-6 + 100 000 * 2e-7 + 1 000 * 1.5e-5 = 0.688004 + 0.02 + 0.015 = 0.723004
+    let long = CostUsagePricing::codex_cost_usd("gpt-6.1-sol", 272_001, 100_000, 1000).unwrap();
+    assert!((long - 0.723004).abs() < 1e-12, "got {long}");
+}
+
+#[test]
+fn gpt6_1_sol_long_context_prices_cache_writes_at_2x() {
+    // 100 000 cached * 2e-7 + 50 000 cache writes * 5e-6 + 122 001 uncached * 4e-6
+    // + 1 000 output * 1.5e-5 = 0.02 + 0.25 + 0.488004 + 0.015 = 0.773004
+    let cost = CostUsagePricing::codex_cost_usd_with_cache_write(
+        "gpt-6.1-sol",
+        272_001,
+        100_000,
+        50_000,
+        1000,
+    )
+    .unwrap();
+    assert!((cost - 0.773004).abs() < 1e-12, "got {cost}");
+}
+
+#[test]
+fn gpt6_1_sol_fast_is_twice_standard() {
+    // Standard 0.00243 (see gpt6_1_sol_standard_prices_input_cache_and_output) * 2
+    let fast = CostUsagePricing::codex_fast_cost_usd("openai/gpt-6.1-sol", 1000, 300, 100).unwrap();
+    assert!((fast - 0.00486).abs() < 1e-12, "got {fast}");
+}
+
+#[test]
+fn gpt6_1_sol_fast_long_context_is_twice_long_context() {
+    // Long-context standard 0.723004 * 2
+    let fast =
+        CostUsagePricing::codex_fast_cost_usd("gpt-6.1-sol", 272_001, 100_000, 1000).unwrap();
+    assert!((fast - 1.446008).abs() < 1e-12, "got {fast}");
+}
+
 // Upstream 0.65.0 #3820: Priority rows and day aggregates.
 // Upstream 0.70.0 #4094 `CodexAliasedModelPricingTests`.
 #[test]
@@ -787,6 +855,7 @@ gpt-5.6-luna 2e-7 1.2e-6 2e-8 Some(2.5e-7) None Some((4e-7, 1.8e-6, 4e-8, Some(5
 gpt-5.6-sol 4e-6 2e-5 4e-7 Some(5e-6) None Some((8e-6, 3e-5, 8e-7, Some(1e-5)))
 gpt-5.6-terra 2e-6 1.2e-5 2e-7 Some(2.5e-6) None Some((4e-6, 1.8e-5, 4e-7, Some(5e-6)))
 gpt-6-astra 1e-5 5e-5 1e-6 Some(1.25e-5) None Some((2e-5, 7.5e-5, 2e-6, Some(2.5e-5)))
+gpt-6.1-sol 2e-6 1e-5 1e-7 Some(2.5e-6) None Some((4e-6, 1.5e-5, 2e-7, Some(5e-6)))
 "
     );
     assert_eq!(

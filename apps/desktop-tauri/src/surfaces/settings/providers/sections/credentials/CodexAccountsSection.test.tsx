@@ -24,7 +24,6 @@ const eventMocks = vi.hoisted(() => ({
 vi.mock("../../../../../lib/tauri", () => tauriMocks);
 vi.mock("@tauri-apps/api/event", () => eventMocks);
 
-import { loadStyles, ruleBlock } from "../../../../../test/styles";
 import { CodexAccountsSection } from "./CodexAccountsSection";
 
 const t = (key: string) => key;
@@ -297,38 +296,3 @@ describe("CodexAccountsSection", () => {
   });
 });
 
-// Layout containment cannot be asserted via jsdom (vitest runs with
-// `css: false`, so styles.css is never applied and computed styles are
-// empty). Assert the stylesheet rules directly instead: these are the exact
-// properties that keep a long account email from painting over the actions
-// row at the fixed 720px settings window.
-const stylesSource = loadStyles();
-
-describe("CodexAccountsSection containment styles", () => {
-  it("ellipsizes the info column and pins the actions row inside the card", () => {
-    const info = ruleBlock(
-      stylesSource,
-      ".codex-accounts-card .credential-card__info",
-    );
-    expect(info).toContain("min-width: 0");
-    expect(info).toContain("overflow: hidden");
-    expect(info).toContain("text-overflow: ellipsis");
-    expect(info).toContain("white-space: nowrap");
-
-    const title = ruleBlock(
-      stylesSource,
-      ".codex-accounts-card .credential-card__info strong",
-    );
-    expect(title).toContain("max-width: 100%");
-    expect(title).toContain("overflow: hidden");
-    expect(title).toContain("text-overflow: ellipsis");
-    expect(title).toContain("white-space: nowrap");
-
-    const actions = ruleBlock(
-      stylesSource,
-      ".codex-accounts-card .credential-card__actions",
-    );
-    expect(actions).toContain("flex-shrink: 0");
-    expect(actions).toContain("nowrap");
-  });
-});

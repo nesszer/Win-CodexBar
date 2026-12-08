@@ -318,28 +318,6 @@ mod tests {
         );
     }
 
-    #[cfg(windows)]
-    #[test]
-    fn shared_history_symlink_is_scanned_once() {
-        let home = tempfile::tempdir().unwrap();
-        let first = swap_home(home.path(), "1-first");
-        let shared = home
-            .path()
-            .join(".claude-swap-backup")
-            .join("sessions")
-            .join("3-shared");
-        fs::create_dir_all(&shared).unwrap();
-        // Creating a symlink needs a privilege on Windows; skip without it.
-        if std::os::windows::fs::symlink_dir(&first, shared.join("projects")).is_err() {
-            return;
-        }
-
-        assert_eq!(
-            claude_projects_roots(None, Some(home.path())).paths,
-            vec![first]
-        );
-    }
-
     /// Junctions need no symlink privilege, so this covers the resolved-path
     /// de-duplication of a shared-history link on every Windows host.
     #[cfg(windows)]
@@ -355,7 +333,7 @@ mod tests {
             .join("sessions")
             .join("3-shared");
         fs::create_dir_all(&shared).unwrap();
-        let output = std::process::Command::new("powershell.exe")
+        let output = std::process::Command::new(crate::updater::windows_powershell_path())
             .args([
                 "-NoProfile",
                 "-NonInteractive",

@@ -109,6 +109,13 @@ export const PROOF_PROVIDER_CATALOG: ProofCatalogEntry[] = [
     cookieDomain: "platform.claude.com",
     cliAliases: ["claude-platform"],
   },
+  { id: "trustedrouter", displayName: "TrustedRouter", cookieDomain: null, cliAliases: [] },
+  {
+    id: "googledeveloper",
+    displayName: "Google Developer Program",
+    cookieDomain: "me.developers.google.com",
+    cliAliases: ["google-developer"],
+  },
   {
     id: "cursor",
     displayName: "Cursor",
@@ -134,6 +141,7 @@ export const PROOF_PROVIDER_CATALOG: ProofCatalogEntry[] = [
     cliAliases: [],
     namedExtraMetrics: [{ id: "org-credits", label: "Organization" }],
   },
+  { id: "tripo", displayName: "Tripo", cookieDomain: null, cliAliases: [] },
 ];
 
 export function catalogOrder(): string[] {

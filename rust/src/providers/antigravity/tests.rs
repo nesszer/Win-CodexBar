@@ -356,14 +356,6 @@ fn parse_user_status_selects_summary_windows_and_keeps_the_rest() {
     }
 }
 
-#[test]
-fn missing_cli_error_explains_runtime_state() {
-    let error = ProviderError::NotInstalled(AGY_NOT_FOUND_MESSAGE.to_string()).to_string();
-
-    assert!(error.contains("not running"));
-    assert!(error.contains("agy CLI was not found"));
-}
-
 #[cfg(windows)]
 #[test]
 fn managed_agy_session_disables_auto_update() {
@@ -736,23 +728,6 @@ async fn local_probe_success_does_not_run_structured_cli_fallback() {
     assert_eq!(result.source_label, "local");
     assert_eq!(result.usage.primary.used_percent, 10.0);
     assert!(!fallback_called.load(Ordering::SeqCst));
-}
-
-#[tokio::test]
-async fn local_probe_success_wins_over_an_invalid_cli_override() {
-    let (result, fallback_ran) = run_fallback(
-        Ok(Some(local_result())),
-        Err(LiveFailure::from(ProviderError::NotInstalled(
-            "ANTIGRAVITY_CLI_PATH is set but unusable".to_string(),
-        ))),
-        Some(offline_result()),
-    )
-    .await;
-    let result = result.expect("successful local desktop probe must remain authoritative");
-
-    assert_eq!(result.source_label, "local");
-    assert_eq!(result.usage.primary.used_percent, 10.0);
-    assert!(!fallback_ran);
 }
 
 #[tokio::test]

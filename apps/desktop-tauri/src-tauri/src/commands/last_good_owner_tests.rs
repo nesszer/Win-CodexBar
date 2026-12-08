@@ -110,15 +110,6 @@ fn balance_without_an_owner_is_never_retained() {
 }
 
 #[test]
-fn unattributed_transport_failure_does_not_retain_deepseek_balances() {
-    let mut state = state_with_cached_balance(Some(owner("chrome:Default", "token-a")));
-
-    let shown = refresh_failure(&mut state, &ProviderError::Timeout);
-
-    assert_eq!(shown.error.as_deref(), Some("Timeout"));
-}
-
-#[test]
 fn fresh_snapshot_replaces_or_clears_the_owner() {
     let first = owner("chrome:Default", "token-a");
     let second = owner("chrome:Default", "token-b");

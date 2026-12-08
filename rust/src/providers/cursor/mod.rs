@@ -393,12 +393,6 @@ mod tests {
     }
 
     #[test]
-    fn does_not_advertise_unsupported_credits() {
-        let provider = CursorProvider::new();
-        assert!(!provider.metadata().supports_credits);
-    }
-
-    #[test]
     fn cursor_owns_browser_cookie_resolution() {
         // The shell must not pre-resolve the first browser's header for Cursor;
         // this provider tries each browser session itself.

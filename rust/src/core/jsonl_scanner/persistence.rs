@@ -59,8 +59,12 @@ impl JsonlScanner {
     /// gets a fresh empty cache instead (upstream 0.48.0 overshoot contract).
     /// Only Codex persistence is bounded; other providers load unbounded.
     pub fn load_cache(provider: ProviderId, cache_root: Option<&Path>) -> CostUsageCache {
-        let cache_path = Self::cache_path(provider, cache_root);
+        Self::load_cache_at(provider, &Self::cache_path(provider, cache_root))
+    }
 
+    /// Load the cache artifact at an already-resolved path. Callers that scope an
+    /// artifact to one Codex home resolve the path first and pass it here.
+    pub(crate) fn load_cache_at(provider: ProviderId, cache_path: &Path) -> CostUsageCache {
         if crate::core::is_bounded_provider(provider) {
             // Artifacts are bounded by MAX_LOAD_BYTES (320 MiB), fitting usize on
             // any supported target even before the budget comparison below.
@@ -68,18 +72,18 @@ impl JsonlScanner {
                 clippy::cast_possible_truncation,
                 reason = "bounded artifacts fit usize on any supported target"
             )]
-            let file_bytes = crate::core::artifact_file_size(&cache_path) as usize;
+            let file_bytes = crate::core::artifact_file_size(cache_path) as usize;
             if file_bytes > crate::core::CostUsageCacheBudget::MAX_LOAD_BYTES {
                 return CostUsageCache::default();
             }
         }
 
-        if let Ok(contents) = fs::read_to_string(&cache_path)
+        if let Ok(contents) = fs::read_to_string(cache_path)
             && let Ok(mut cache) = serde_json::from_str::<CostUsageCache>(&contents)
         {
             let stamp = CacheStamp::from_bytes(contents.as_bytes());
             cache.loaded_payload_stamp = CacheStamp::from_cache_payload(contents.as_bytes());
-            if let Some(scan_unix_ms) = save_skip::recorded_scan_time(&cache_path, &stamp) {
+            if let Some(scan_unix_ms) = save_skip::recorded_scan_time(cache_path, &stamp) {
                 cache.last_scan_unix_ms = scan_unix_ms;
             }
             if provider == ProviderId::Codex {
@@ -92,7 +96,7 @@ impl JsonlScanner {
         // Track a missing or unreadable baseline separately from a manually
         // constructed cache so a concurrent first writer can invalidate it.
         CostUsageCache {
-            loaded_stamp: Some(Self::cache_stamp(&cache_path)),
+            loaded_stamp: Some(Self::cache_stamp(cache_path)),
             ..CostUsageCache::default()
         }
     }
@@ -105,13 +109,17 @@ impl JsonlScanner {
         provider: ProviderId,
         cache_root: Option<&Path>,
     ) -> CachedCostReadStatus {
-        let cache_path = Self::cache_path(provider, cache_root);
+        Self::load_cache_status_at(provider, &Self::cache_path(provider, cache_root))
+    }
+
+    /// Read the status metadata of the cache artifact at an already-resolved path.
+    pub fn load_cache_status_at(provider: ProviderId, cache_path: &Path) -> CachedCostReadStatus {
         if crate::core::is_bounded_provider(provider) {
             #[allow(
                 clippy::cast_possible_truncation,
                 reason = "bounded artifacts fit usize on any supported target"
             )]
-            let file_bytes = crate::core::artifact_file_size(&cache_path) as usize;
+            let file_bytes = crate::core::artifact_file_size(cache_path) as usize;
             if file_bytes > crate::core::CostUsageCacheBudget::MAX_LOAD_BYTES {
                 return CachedCostReadStatus::default();
             }
@@ -167,13 +175,26 @@ impl JsonlScanner {
         cache_root: Option<&Path>,
         max_load_bytes: usize,
     ) {
-        let cache_path = Self::cache_path(provider, cache_root);
+        Self::save_cache_at(
+            provider,
+            cache,
+            &Self::cache_path(provider, cache_root),
+            max_load_bytes,
+        );
+    }
 
+    /// Save the cache to an already-resolved artifact path.
+    pub(crate) fn save_cache_at(
+        provider: ProviderId,
+        cache: &mut CostUsageCache,
+        cache_path: &Path,
+        max_load_bytes: usize,
+    ) {
         // A decoded baseline is only valid for the file contents that produced
         // it. Refuse a stale writer before pruning or creating directories so a
         // concurrent scan remains authoritative.
         if let Some(expected) = cache.loaded_stamp.as_ref()
-            && Self::cache_stamp(&cache_path).as_ref() != expected.as_ref()
+            && Self::cache_stamp(cache_path).as_ref() != expected.as_ref()
         {
             return;
         }
@@ -244,10 +265,10 @@ impl JsonlScanner {
             )
         {
             // Best-effort removal; ignore errors (file may not exist).
-            let _cleared = fs::remove_file(&cache_path);
+            let _cleared = fs::remove_file(cache_path);
             return;
         }
-        if save_skip::skip_unchanged_save(&cache_path, cache, &json) {
+        if save_skip::skip_unchanged_save(cache_path, cache, &json) {
             return;
         }
 
@@ -267,17 +288,17 @@ impl JsonlScanner {
         // Recheck after encoding/pruning: another scan may have replaced the
         // destination while this writer was preparing its payload.
         if let Some(expected) = cache.loaded_stamp.as_ref()
-            && Self::cache_stamp(&cache_path).as_ref() != expected.as_ref()
+            && Self::cache_stamp(cache_path).as_ref() != expected.as_ref()
         {
             let _removed_tmp = fs::remove_file(&tmp_path);
             return;
         }
         // `copy` replaces an existing target on Windows; prefer it over rename.
-        let wrote = if fs::copy(&tmp_path, &cache_path).is_ok() {
+        let wrote = if fs::copy(&tmp_path, cache_path).is_ok() {
             true
         } else {
             // Fallback direct write when copy fails; the copy error already surfaced.
-            fs::write(&cache_path, json.as_bytes()).is_ok()
+            fs::write(cache_path, json.as_bytes()).is_ok()
         };
         if wrote {
             cache.loaded_stamp = Some(Some(CacheStamp::from_bytes(json.as_bytes())));
@@ -292,7 +313,7 @@ impl JsonlScanner {
         dirs::cache_dir().map(|d| d.join("CodexBar"))
     }
 
-    pub(super) fn cache_path(provider: ProviderId, cache_root: Option<&Path>) -> PathBuf {
+    pub fn cache_path(provider: ProviderId, cache_root: Option<&Path>) -> PathBuf {
         let root = cache_root
             .map(|p| p.to_path_buf())
             .or_else(Self::default_cache_root)

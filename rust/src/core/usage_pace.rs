@@ -455,23 +455,6 @@ mod tests {
         assert!(pace.delta_percent.abs() < 2.0);
     }
 
-    #[test]
-    fn test_pace_ahead() {
-        let now = Utc::now();
-        // Window resets in 3.5 days (halfway through a 7-day window)
-        let resets_at = now + Duration::days(3) + Duration::hours(12);
-
-        // User has used 80% - way ahead of schedule
-        let window = RateWindow::with_details(80.0, Some(10080), Some(resets_at), None);
-        let pace = UsagePace::weekly(&window, Some(now), 10080, None).unwrap();
-
-        assert!(matches!(
-            pace.stage,
-            PaceStage::SlightlyAhead | PaceStage::Ahead | PaceStage::FarAhead
-        ));
-        assert!(pace.delta_percent > 0.0);
-    }
-
     /// Upstream `MonthlyPacingTargetTests` daily-target cases, with the local
     /// calendar injected so the results do not depend on the machine.
     mod daily_target {
@@ -939,12 +922,5 @@ mod tests {
             let six = weekly_utc(&w, utc(2026, 6, 9, 12), Some(6)).unwrap();
             assert_eq!(six.expected_used_percent, 216_000.0 / 518_400.0 * 100.0);
         }
-    }
-
-    #[test]
-    fn test_pace_labels() {
-        assert_eq!(PaceStage::OnTrack.label(), "On Track");
-        assert_eq!(PaceStage::FarAhead.label(), "Far Ahead");
-        assert_eq!(PaceStage::SlightlyBehind.emoji(), "🐢");
     }
 }

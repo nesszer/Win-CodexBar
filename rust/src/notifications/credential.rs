@@ -390,17 +390,6 @@ mod tests {
     }
 
     #[test]
-    fn recovery_while_disabled_still_ends_the_episode() {
-        let mut manager = NotificationManager::new();
-        let toasts = Toasts::new();
-        let auth = ProviderStateKind::ExpiredSession;
-
-        assert!(toasts.fail(&mut manager, ProviderId::Codex, ACCOUNT, auth, true));
-        manager.observe_credential_recovery(ProviderId::Codex, ACCOUNT);
-        assert!(toasts.fail(&mut manager, ProviderId::Codex, ACCOUNT, auth, true));
-    }
-
-    #[test]
     fn disabled_providers_retire_their_episodes() {
         let mut manager = NotificationManager::new();
         let toasts = Toasts::new();

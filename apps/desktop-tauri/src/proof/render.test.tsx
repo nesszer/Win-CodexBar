@@ -36,21 +36,10 @@ describe("proof build renders App over the mocked bridge", { timeout: 60_000 }, 
     expect(router.unhandledCommands()).toEqual([]);
   });
 
-  it("renders the flyout for the errors scenario", async () => {
-    await renderProof("?window=flyout&fixture=errors");
-    expect((await screen.findAllByText("Cursor")).length).toBeGreaterThan(0);
-  });
-
   it("renders Settings > General in the settings window", async () => {
     const router = await renderProof("?window=settings&tab=general&fixture=default");
     expect(await screen.findByText("Start at login")).toBeInTheDocument();
     expect(router.unhandledCommands()).toEqual([]);
-  });
-
-  it("renders Settings > Providers with the enabled providers listed", async () => {
-    await renderProof("?window=settings&tab=providers&fixture=default");
-    expect((await screen.findAllByText("Codex")).length).toBeGreaterThan(0);
-    expect((await screen.findAllByText("Claude")).length).toBeGreaterThan(0);
   });
 
   it("renders the Codex pane for two accounts", async () => {

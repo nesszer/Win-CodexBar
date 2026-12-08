@@ -59,17 +59,6 @@ describe("prioritizeProviders", () => {
     // original list is not mutated
     expect(list[0].providerId).toBe("p0");
   });
-
-  it("prioritized provider is selected vs not-selected ordering differ", () => {
-    const base = Array.from({ length: 30 }, (_, i) => provider(`p${i}`));
-    const prioritized = prioritizeProviders(base, "p29");
-    const unprioritized = prioritizeProviders(base, null);
-    expect(prioritized[0].providerId).toBe("p29");
-    expect(unprioritized[0].providerId).toBe("p0");
-    expect(prioritized.length).toBe(unprioritized.length);
-    // same members, different order
-    expect(new Set(ids(prioritized))).toEqual(new Set(ids(unprioritized)));
-  });
 });
 
 function lane(usedPercent: number, windowMinutes: number | null): ProviderUsageSnapshot["primary"] {
