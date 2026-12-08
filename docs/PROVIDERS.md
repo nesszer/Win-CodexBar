@@ -1427,6 +1427,10 @@ Codex local cost prices **Priority (Fast)** turns at the Fast rate.
 - Models without a Fast rate stay Standard.
 - Older cost caches rebuild once. Codex cache schema v4 records each row's turn id.
 
+### Archived Codex rollouts (`.jsonl.zst`)
+
+When Codex compresses a finished rollout `X.jsonl` into `X.jsonl.zst` and removes the plain file, Win-CodexBar keeps the cost rows it already parsed from that rollout. They stay in totals and history across rescans, lookback changes, storage budget trims and home switches. A restored plain `X.jsonl` replaces them and is never counted twice. A `.zst` that was never seen as a plain file is not counted, and no compressed file is decompressed. For a new fork of an archived rollout, the replay check compares the last token row with usage counters at or before the fork against the archived rollout's last parsed counters. A match is one prerequisite for counting the fork's own tokens, not a guarantee. Without it, a fork that is not a subagent counts nothing, as when the parent file is deleted; a subagent fork falls back to local inference, as it does then. Budget trims never drop archived rows, but if what remains after trimming, archived rows included, still encodes above the 320 MiB cap, `jsonl_scanner/persistence.rs` drops the whole cache artifact, and the rows cannot be recovered from the `.zst` files. Clearing the cost cache, a cache-format upgrade, that over-cap drop, a time-zone change, or moving the `.zst` to another folder also loses this history.
+
 ### Cursor app session
 
 Automatic mode first reads the signed-in Cursor app's `cursorAuth/accessToken` from `%APPDATA%\Cursor\User\globalStorage\state.vscdb` (read-only) and rebuilds the session cookie from it.

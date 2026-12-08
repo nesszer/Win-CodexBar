@@ -417,6 +417,10 @@ pub struct CostUsageFileUsage {
     /// across the cached boundary (upstream #4195).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub codex_request_ledger: Option<CodexRequestLedgerState>,
+    /// Set while the plain rollout is gone and its `.jsonl.zst` twin exists.
+    /// The cached usage is kept as parsed, and a restored plain file clears it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codex_archived: Option<bool>,
 }
 
 /// Billing-relevant Codex session lineage.
@@ -489,6 +493,13 @@ pub struct CodexForkAccountingState {
     /// once the parse reaches its target, and in caches written before it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resume: Option<CodexForkResumeState>,
+    /// True when the baseline was proven by this fork's own replay rather than by
+    /// a live parent: against an archived parent's cached counters, or against
+    /// the cached baseline itself when the file was replaced after its parent was
+    /// archived. Every later parse of the fork must keep its token timestamps in
+    /// order, or the baseline is dropped.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub archived_replay: bool,
 }
 
 /// Fork parser state that the per-file cache fields do not already carry.
@@ -629,11 +640,17 @@ impl CostUsageDayRange {
 pub struct JsonlScanner;
 pub(crate) mod codex;
 pub use codex::CodexRequestLedgerState;
+#[cfg(test)]
+pub(crate) use codex::classify_codex_rollout;
 pub use codex::home_scope::CodexHomeScope;
 pub(crate) use codex::priority::CodexPriorityOverlay;
 pub use codex::priority::{
     CODEX_PRIORITY_COMPLETED_MODEL_RETENTION_LIMIT, CodexPriorityCursorAnchor,
     CodexPriorityTurnMetadata, CodexPriorityTurnsCursor,
+};
+pub(crate) use codex::{
+    CodexArchiveState, CodexRolloutPresence, codex_archive_state, codex_fork_inherited_totals,
+    codex_paginated_implied_baseline, codex_rollout_presence,
 };
 pub(crate) use codex::{CodexForkParseResume, CodexParseMode};
 mod persistence;

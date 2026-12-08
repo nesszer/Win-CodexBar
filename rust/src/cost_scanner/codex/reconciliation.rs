@@ -1,4 +1,5 @@
 use super::*;
+use crate::core::{CodexRolloutPresence, codex_rollout_presence};
 
 pub(super) fn paused_codex_summary(
     cache: &CostUsageCache,
@@ -150,7 +151,8 @@ pub(super) fn missing_codex_cache_paths(
                 .iter()
                 .any(|date_dir| path.starts_with(date_dir));
             let in_scanned_flat_dir = is_flat_codex_path_in_scan_window(path, sessions_dirs, range);
-            ((in_scanned_root && in_scanned_date) || in_scanned_flat_dir) && !path.exists()
+            ((in_scanned_root && in_scanned_date) || in_scanned_flat_dir)
+                && !codex_cache_path_present(path_key)
         })
         .cloned()
         .collect()
@@ -170,7 +172,55 @@ pub(super) fn reconcile_missing_codex_cache_files(
         .retain(|path| Path::new(path).exists());
     cache
         .codex_source_rows
-        .retain(|path, _| Path::new(path).exists());
+        .retain(|path, _| codex_cache_path_present(path));
+}
+
+/// Keep the archived marker in step with disk. A cached rollout whose plain
+/// file is gone but whose `.jsonl.zst` twin exists is archived. A restored
+/// plain file clears the marker. Nothing is reparsed or decompressed.
+/// Every entry is stat'ed, even one discovery listed: a file can be archived
+/// between discovery and parse. A positively present plain file inside this
+/// scan's window clears the marker; outside it, a restored file keeps the
+/// marker until a scan that reaches it reparses it. A missing plain file whose
+/// twin exists sets the marker, a missing plain file whose twin is confirmed
+/// absent clears it (the entry is then a missing file, as on main), and any
+/// other I/O error leaves it unchanged.
+pub(super) fn refresh_codex_archived_markers(
+    cache: &mut CostUsageCache,
+    pending: &[String],
+    may_clear: bool,
+    sessions_dirs: &[PathBuf],
+    range: &CostUsageDayRange,
+) {
+    // A queued restored archive keeps its marker until it is parsed. Clearing
+    // needs a complete, uncancelled discovery; setting does not, so an entry kept
+    // through an incomplete scan still gets its marker.
+    let pending: HashSet<&str> = pending.iter().map(String::as_str).collect();
+    for (path, usage) in &mut cache.files {
+        let may_clear_path = may_clear && !pending.contains(path.as_str());
+        match codex_rollout_presence(Path::new(path)) {
+            CodexRolloutPresence::Plain => {
+                if may_clear_path
+                    && usage.codex_archived.is_some()
+                    && super::is_codex_path_in_scan_window(Path::new(path), sessions_dirs, range)
+                {
+                    usage.codex_archived = None;
+                }
+            }
+            CodexRolloutPresence::Archived => usage.codex_archived = Some(true),
+            CodexRolloutPresence::Absent if may_clear_path => usage.codex_archived = None,
+            CodexRolloutPresence::Absent | CodexRolloutPresence::Unknown => {}
+        }
+    }
+}
+
+/// Whether a cached entry's file still exists: the plain rollout, or the
+/// archived twin that keeps its usage. A path whose state cannot be told (an
+/// I/O error other than NotFound) counts as present, so its rows are kept.
+/// The plain file is looked at once, so a file archived between two looks is
+/// never taken for a missing one.
+pub(super) fn codex_cache_path_present(path: &str) -> bool {
+    codex_rollout_presence(Path::new(path)) != CodexRolloutPresence::Absent
 }
 
 /// Whether the cache contains a path that depends on this source partition.
@@ -211,6 +261,7 @@ mod tests {
             codex_fork_timestamp: None,
             codex_unresolved_fork_parent: false,
             codex_request_ledger: None,
+            codex_archived: None,
         }
     }
 
@@ -330,5 +381,97 @@ mod tests {
         ));
         assert!(!codex_current_window_is_established(&source_error, &range));
         assert!(codex_current_window_report(&source_error, &range).is_none());
+    }
+
+    #[test]
+    fn archived_marker_clears_when_plain_file_and_twin_are_gone() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root
+            .path()
+            .join("rollout-2026-01-01T10-00-00-gone.jsonl")
+            .to_string_lossy()
+            .to_string();
+        let archived = || CostUsageFileUsage {
+            codex_archived: Some(true),
+            ..usage("2026-01-01", 10)
+        };
+        let mut cache = CostUsageCache {
+            files: HashMap::from([(path.clone(), archived())]),
+            ..CostUsageCache::default()
+        };
+        let day = NaiveDate::from_ymd_opt(2026, 1, 1).unwrap();
+        let range = CostUsageDayRange::new(day, day);
+
+        // An incomplete or cancelled discovery, or a queued path, keeps the marker.
+        refresh_codex_archived_markers(&mut cache, &[], false, &[], &range);
+        assert_eq!(cache.files[&path].codex_archived, Some(true));
+        refresh_codex_archived_markers(&mut cache, std::slice::from_ref(&path), true, &[], &range);
+        assert_eq!(cache.files[&path].codex_archived, Some(true));
+
+        refresh_codex_archived_markers(&mut cache, &[], true, &[], &range);
+        assert_eq!(cache.files[&path].codex_archived, None);
+
+        // With the twin back, the marker is set again.
+        std::fs::write(format!("{path}.zst"), b"synthetic").unwrap();
+        refresh_codex_archived_markers(&mut cache, &[], true, &[], &range);
+        assert_eq!(cache.files[&path].codex_archived, Some(true));
+    }
+
+    #[test]
+    fn one_look_at_the_plain_file_decides_presence() {
+        use crate::core::{CodexRolloutPresence, classify_codex_rollout};
+        use std::io::{Error, ErrorKind};
+
+        fn missing<T>() -> std::io::Result<T> {
+            Err(Error::from(ErrorKind::NotFound))
+        }
+        fn denied<T>() -> std::io::Result<T> {
+            Err(Error::from(ErrorKind::PermissionDenied))
+        }
+        let twin_unread = || -> std::io::Result<bool> { panic!("plain file decides") };
+        // A present or unreadable plain file decides without the twin.
+        assert_eq!(
+            classify_codex_rollout(Ok(()), twin_unread),
+            CodexRolloutPresence::Plain
+        );
+        assert_eq!(
+            classify_codex_rollout(denied(), twin_unread),
+            CodexRolloutPresence::Unknown
+        );
+        // A missing plain file defers to the twin; only NotFound confirms absence.
+        assert_eq!(
+            classify_codex_rollout(missing(), || Ok(true)),
+            CodexRolloutPresence::Archived
+        );
+        assert_eq!(
+            classify_codex_rollout(missing(), || Ok(false)),
+            CodexRolloutPresence::Absent
+        );
+        assert_eq!(
+            classify_codex_rollout(missing(), missing),
+            CodexRolloutPresence::Absent
+        );
+        assert_eq!(
+            classify_codex_rollout(missing(), denied),
+            CodexRolloutPresence::Unknown
+        );
+        assert_eq!(
+            classify_codex_rollout(missing(), || Err(Error::other("device error"))),
+            CodexRolloutPresence::Unknown
+        );
+    }
+
+    #[test]
+    fn a_cached_path_is_gone_only_when_plain_file_and_twin_are_gone() {
+        let root = tempfile::tempdir().unwrap();
+        let plain = root.path().join("rollout-2026-01-01T10-00-00-x.jsonl");
+        let key = plain.to_string_lossy().to_string();
+        std::fs::write(&plain, b"{}\n").unwrap();
+        assert!(codex_cache_path_present(&key));
+        std::fs::write(format!("{key}.zst"), b"synthetic").unwrap();
+        std::fs::rename(&plain, root.path().join("moved.jsonl")).unwrap();
+        assert!(codex_cache_path_present(&key));
+        std::fs::rename(format!("{key}.zst"), root.path().join("moved.zst")).unwrap();
+        assert!(!codex_cache_path_present(&key));
     }
 }

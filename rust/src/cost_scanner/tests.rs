@@ -60,6 +60,10 @@ mod period;
 #[path = "tests/archived.rs"]
 mod archived;
 
+#[cfg(test)]
+#[path = "tests/codex_archived_rollouts.rs"]
+mod codex_archived_rollouts;
+
 #[path = "tests/claude_rates.rs"]
 mod claude_rates;
 #[cfg(test)]
