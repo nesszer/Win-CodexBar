@@ -108,4 +108,56 @@ Assert-True ($prRunnerText -match '\$installedNodeVersion\s*=\s*\$imageNodeVersi
 Assert-True ($prRunnerText -match '\$imageNodeVersion -ne "v\$NodeVersion"') 'hosted image Node must match the exact pin, not only the major'
 Assert-True ($prRunnerText -notmatch 'activeNodeMajor') 'hosted Node check no longer accepts any patch of the major'
 
+Write-Host '==> CI node slice mapping (Get-CiSliceForNode)'
+Assert-Equal (Get-CiSliceForNode -NodeIndex '' -NodeTotal '1') 'ci' 'total 1 runs the full ci slice'
+Assert-Equal (Get-CiSliceForNode -NodeIndex '0' -NodeTotal '') 'ci' 'unset total runs the full ci slice'
+Assert-Equal (Get-CiSliceForNode -NodeIndex '0' -NodeTotal 'abc') 'ci' 'non-numeric total runs the full ci slice'
+Assert-Equal (Get-CiSliceForNode -NodeIndex '0' -NodeTotal '2') 'ci-checks' 'node 0 of 2 runs ci-checks'
+Assert-Equal (Get-CiSliceForNode -NodeIndex '1' -NodeTotal '2') 'ci-tests' 'node 1 of 2 runs ci-tests'
+Assert-Throws { Get-CiSliceForNode -NodeIndex '2' -NodeTotal '2' } 'node 2 of 2 throws'
+Assert-Throws { Get-CiSliceForNode -NodeIndex 'x' -NodeTotal '2' } 'non-numeric node index of a split run throws'
+
+Write-Host '==> Proven main tree decision (Get-ProvenTreeDecision)'
+$treeA = 'aaaa'
+$parentOk = [pscustomobject]@{ Sha = 'p1'; Tree = $treeA; PrCheckState = 'success' }
+$parentFail = [pscustomobject]@{ Sha = 'p2'; Tree = $treeA; PrCheckState = 'failure' }
+$parentPending = [pscustomobject]@{ Sha = 'p4'; Tree = $treeA; PrCheckState = 'pending' }
+$parentMissing = [pscustomobject]@{ Sha = 'p5'; Tree = $treeA; PrCheckState = '' }
+$parentOtherTree = [pscustomobject]@{ Sha = 'p3'; Tree = 'bbbb'; PrCheckState = 'success' }
+$proven = Get-ProvenTreeDecision -HeadTree $treeA -Parents @($parentOk)
+Assert-True $proven.Skip 'matching tree with success skips'
+Assert-True ($proven.Reason -match 'tree aaaa already passed pr-check on p1') 'skip reason names the tree and parent'
+Assert-True (-not (Get-ProvenTreeDecision -HeadTree $treeA -Parents @($parentFail)).Skip) 'matching tree with failure runs'
+Assert-True (-not (Get-ProvenTreeDecision -HeadTree $treeA -Parents @($parentPending)).Skip) 'matching tree with pending runs'
+Assert-True (-not (Get-ProvenTreeDecision -HeadTree $treeA -Parents @($parentMissing)).Skip) 'matching tree with missing status runs'
+Assert-True (-not (Get-ProvenTreeDecision -HeadTree $treeA -Parents @($parentOtherTree)).Skip) 'no matching tree runs even when a parent is green'
+Assert-True (-not (Get-ProvenTreeDecision -HeadTree '' -Parents @($parentOk)).Skip) 'empty head tree runs'
+Assert-True (-not (Get-ProvenTreeDecision -HeadTree $treeA -Parents @()).Skip) 'empty parents runs'
+Assert-True (Get-ProvenTreeDecision -HeadTree $treeA -Parents @($parentFail, $parentOk)).Skip 'a green matching parent skips even when another matching parent failed'
+
+Write-Host '==> GitHub remote parsing (Get-GitHubRepoFromRemote)'
+Assert-Equal (Get-GitHubRepoFromRemote -Url 'https://github.com/nesszer/Win-CodexBar.git') 'nesszer/Win-CodexBar' 'https remote with .git'
+Assert-Equal (Get-GitHubRepoFromRemote -Url 'https://x-access-token@github.com/nesszer/Win-CodexBar') 'nesszer/Win-CodexBar' 'https remote with a user in the URL'
+Assert-Equal (Get-GitHubRepoFromRemote -Url 'git@github.com:nesszer/Win-CodexBar.git') 'nesszer/Win-CodexBar' 'scp-style ssh remote'
+Assert-Equal (Get-GitHubRepoFromRemote -Url 'ssh://git@github.com/nesszer/Win-CodexBar.git') 'nesszer/Win-CodexBar' 'ssh URL remote'
+Assert-Equal (Get-GitHubRepoFromRemote -Url 'https://gitlab.com/a/b.git') '' 'non-GitHub remote yields empty'
+
+Write-Host '==> Local check slices (local-check.ps1 text guard)'
+$localCheckText = Get-Content -Raw -LiteralPath (Join-Path $scriptRoot 'local-check.ps1')
+Assert-True ($localCheckText -match '\[ValidateSet\("ci",\s*"ci-checks",\s*"ci-tests"\)\]') 'local-check -Slice accepts ci, ci-checks and ci-tests'
+Assert-True ($localCheckText -match '"test", "--workspace", "--no-run", "--timings"') 'local-check builds the test binaries in their own step'
+Assert-True ($localCheckText -match '"clippy", "--workspace"') 'local-check runs workspace clippy'
+$sliceSteps = @(
+    'CircleCI helper tests', 'Rust format check', 'GitHub write-safety tests', 'Interaction guard script tests',
+    'Frontend install', 'Third-party notices freshness', 'Frontend Oxlint', 'Anti-slop tooling type check',
+    'Anti-slop rule tests', 'Frontend type check / build', 'Frontend tests', 'Rust clippy (workspace)',
+    'Rust test build (workspace)', 'Rust tests (workspace)'
+)
+foreach ($step in $sliceSteps) {
+    Assert-True ($localCheckText -match [regex]::Escape('"' + $step + '"')) "local-check still runs step '$step'"
+}
+Assert-True ($localCheckText -match [regex]::Escape('$Slice -in @(''ci'', ''ci-checks'')')) 'the ci slice still includes the ci-checks steps'
+Assert-True ($localCheckText -match [regex]::Escape('$Slice -in @(''ci'', ''ci-tests'')')) 'the ci slice still includes the ci-tests steps'
+Assert-True ($localCheckText -match 'Assert-GeneratedBindingsClean\s*\r?\n') 'ci-tests still checks the generated bindings'
+
 Write-Host 'CircleCI focused tests passed.'

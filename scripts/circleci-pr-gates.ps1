@@ -14,6 +14,10 @@
                         other branch push skips.
     3. Docs-only gate - PRs whose diff touches only docs/**, **/*.md,
                         CONTEXT.md, and .github/CI.md skip.
+    2b. Proven-tree gate - main/master pushes (not PRs, not merge-queue
+                        pushes) whose HEAD tree equals a parent's tree skip
+                        when that parent has a success 'ci/circleci: pr-check'
+                        status. Any git or API error runs the full checks.
 
     Each true skip calls `circleci-agent step halt`. main/master and
     merge-queue pushes never reach the docs-only gate, so they can never be
@@ -74,6 +78,93 @@ function Invoke-GateHalt {
     }
 }
 
+function New-FailOpenDecision {
+    param([Parameter(Mandatory)][string]$Why)
+    return [pscustomobject]@{ Skip = $false; Reason = "Proven-tree gate: $Why Running full checks (fail open)." }
+}
+
+# Runs git and returns its exit code and first output line. Output is captured
+# in an array; piping a native command into Select-Object -First 1 makes
+# $LASTEXITCODE -1 on Windows PowerShell 5.1.
+function Invoke-GitFirstLine {
+    param([Parameter(Mandatory)][string[]]$Arguments)
+
+    $out = @(& git @Arguments 2>$null)
+    $code = $LASTEXITCODE
+    $line = ''
+    if ($out.Count -gt 0) { $line = ([string]$out[0]).Trim() }
+    return [pscustomobject]@{ ExitCode = $code; Line = $line }
+}
+
+# Repo for the commit-status lookup: CBX_GITHUB_REPO (owner/repo) first, then the
+# CircleCI project vars, then the origin remote. Returns '' when none resolves.
+function Get-GitHubRepoForStatus {
+    param([Parameter(Mandatory)][string]$RepoRoot)
+
+    $ownerRepo = '^[^/\s]+/[^/\s]+$'
+    if ($env:CBX_GITHUB_REPO -match $ownerRepo) { return $env:CBX_GITHUB_REPO }
+    $circle = "$($env:CIRCLE_PROJECT_USERNAME)/$($env:CIRCLE_PROJECT_REPONAME)"
+    if ($circle -match $ownerRepo) { return $circle }
+    $remote = Invoke-GitFirstLine -Arguments @('-C', $RepoRoot, 'remote', 'get-url', 'origin')
+    if ($remote.ExitCode -ne 0) { return '' }
+    return (Get-GitHubRepoFromRemote -Url $remote.Line)
+}
+
+# Unauthenticated commit-status read. Returns the state of the pr-check context,
+# or '' when the commit has no such status. Throws on any API error.
+function Get-PrCheckStatusState {
+    param(
+        [Parameter(Mandatory)][string]$Repo,
+        [Parameter(Mandatory)][string]$Sha
+    )
+
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    $status = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/commits/$Sha/status" -Headers @{ 'User-Agent' = 'codexbar-pr-check' } -Method Get
+    $entry = @($status.statuses | Where-Object { $_.context -eq 'ci/circleci: pr-check' })
+    if ($entry.Count -eq 0) { return '' }
+    return [string]$entry[0].state
+}
+
+# Gate 2b. Fails open: any git or API problem returns a run decision.
+function Get-ProvenTreeGateDecision {
+    param(
+        [Parameter(Mandatory)][string]$RepoRoot,
+        [AllowEmptyString()][string]$Sha
+    )
+
+    try {
+        if ([string]::IsNullOrWhiteSpace($Sha)) { return New-FailOpenDecision 'CIRCLE_SHA1 is empty.' }
+        $head = Invoke-GitFirstLine -Arguments @('-C', $RepoRoot, 'rev-parse', "$Sha^{tree}")
+        if ($head.ExitCode -ne 0 -or [string]::IsNullOrWhiteSpace($head.Line)) { return New-FailOpenDecision "HEAD tree is not readable for $Sha." }
+        $headTree = $head.Line
+
+        $revList = Invoke-GitFirstLine -Arguments @('-C', $RepoRoot, 'rev-list', '--parents', '-n', '1', $Sha)
+        if ($revList.ExitCode -ne 0) { return New-FailOpenDecision 'git rev-list failed.' }
+        $fields = @($revList.Line -split '\s+' | Where-Object { $_ })
+        $parents = @()
+        foreach ($parentSha in @($fields | Select-Object -Skip 1)) {
+            $parentTree = Invoke-GitFirstLine -Arguments @('-C', $RepoRoot, 'rev-parse', "$parentSha^{tree}")
+            if ($parentTree.ExitCode -ne 0 -or [string]::IsNullOrWhiteSpace($parentTree.Line)) {
+                return New-FailOpenDecision "parent $parentSha is not in the local checkout."
+            }
+            $parents += [pscustomobject]@{ Sha = $parentSha; Tree = $parentTree.Line; PrCheckState = '' }
+        }
+
+        # Only parents with the same tree need an API read.
+        $matchingParents = @($parents | Where-Object { $_.Tree -eq $headTree })
+        if ($matchingParents.Count -gt 0) {
+            $repo = Get-GitHubRepoForStatus -RepoRoot $RepoRoot
+            if ([string]::IsNullOrWhiteSpace($repo)) { return New-FailOpenDecision 'GitHub owner/repo is unknown.' }
+            foreach ($parent in $matchingParents) {
+                $parent.PrCheckState = Get-PrCheckStatusState -Repo $repo -Sha $parent.Sha
+            }
+        }
+        return Get-ProvenTreeDecision -HeadTree $headTree -Parents $parents
+    } catch {
+        return New-FailOpenDecision "check failed ($($_.Exception.Message))."
+    }
+}
+
 # Gates 1 and 2: budget emergency stop, then PR/main-master scope.
 $trigger = Get-TriggerGateDecision -BudgetMode $BudgetMode -Branch $Branch -PrUrl $PrUrl
 if ($trigger.Skip) {
@@ -82,6 +173,16 @@ if ($trigger.Skip) {
 }
 Write-Host "CI_BUDGET_MODE is '$BudgetMode': hosted pr-check passes budget gate."
 Write-Host $trigger.Reason
+
+# Gate 2b - proven main tree. Only main/master pushes that are not PR builds.
+if (($Branch -in @('main', 'master')) -and [string]::IsNullOrWhiteSpace($PrUrl)) {
+    $proven = Get-ProvenTreeGateDecision -RepoRoot $RepoRoot -Sha $Sha
+    if ($proven.Skip) {
+        Invoke-GateHalt -Reason $proven.Reason
+        exit 0
+    }
+    Write-Host $proven.Reason
+}
 
 # Gate 3 - docs-only: mirror paths-ignore (docs/**, **/*.md, CONTEXT.md,
 # .github/CI.md). Applies to PR pipelines only; main/master and merge-queue

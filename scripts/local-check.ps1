@@ -8,7 +8,7 @@ param(
     [switch]$ReleaseDoctor,
     [switch]$All,
     [string]$Version = "",
-    [ValidateSet("ci")]
+    [ValidateSet("ci", "ci-checks", "ci-tests")]
     [string]$Slice = ""
 )
 
@@ -16,6 +16,9 @@ Set-StrictMode -Version 3.0
 $ErrorActionPreference = "Continue"
 
 $RepoRoot = Split-Path -Parent $PSScriptRoot
+
+# Timed steps of a -Slice run: name and seconds, printed and optionally written at the end.
+$script:StepTimings = New-Object System.Collections.Generic.List[object]
 
 function Invoke-Step {
     param(
@@ -26,9 +29,72 @@ function Invoke-Step {
 
     Write-Host ""
     Write-Host "==> $Name" -ForegroundColor Cyan
-    & $FilePath @ArgumentList
-    if ($LASTEXITCODE -ne 0) {
-        throw "$Name failed with exit code $LASTEXITCODE"
+    $stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
+    try {
+        & $FilePath @ArgumentList
+        if ($LASTEXITCODE -ne 0) {
+            throw "$Name failed with exit code $LASTEXITCODE"
+        }
+    } finally {
+        Add-StepTiming -Name $Name -Stopwatch $stopwatch
+    }
+}
+
+# Records one timed step. Called from finally blocks so a failing step is timed too.
+function Add-StepTiming {
+    param(
+        [string]$Name,
+        [System.Diagnostics.Stopwatch]$Stopwatch
+    )
+    $Stopwatch.Stop()
+    $script:StepTimings.Add([pscustomobject]@{
+        Name = $Name
+        Seconds = [math]::Round($Stopwatch.Elapsed.TotalSeconds, 1)
+    })
+}
+
+# Runs one block as a timed step (the two parts of the bindings check use it).
+function Invoke-TimedBlock {
+    param(
+        [string]$Name,
+        [scriptblock]$Block
+    )
+    $stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
+    try {
+        & $Block
+    } finally {
+        Add-StepTiming -Name $Name -Stopwatch $stopwatch
+    }
+}
+
+# Prints the step timing table of a -Slice run. With CI_TIMINGS_DIR set, also writes
+# step-timings-<slice>.txt and cargo's timing report there. Unset means no files.
+function Write-StepTimings {
+    param([Parameter(Mandatory = $true)][string]$Slice)
+
+    if ($script:StepTimings.Count -eq 0) { return }
+    $rowFormat = "{0,-48} {1,10}"
+    $lines = New-Object System.Collections.Generic.List[string]
+    $lines.Add(($rowFormat -f "step", "seconds"))
+    $total = 0.0
+    foreach ($timing in $script:StepTimings) {
+        $total += $timing.Seconds
+        $lines.Add(($rowFormat -f $timing.Name, ("{0:N1}" -f $timing.Seconds)))
+    }
+    $lines.Add(($rowFormat -f "total", ("{0:N1}" -f $total)))
+    Write-Host ""
+    Write-Host "==> Step timings ($Slice)" -ForegroundColor Cyan
+    $lines | ForEach-Object { Write-Host $_ }
+
+    if ([string]::IsNullOrWhiteSpace($env:CI_TIMINGS_DIR)) { return }
+    $timingsDir = $env:CI_TIMINGS_DIR
+    New-Item -ItemType Directory -Force -Path $timingsDir | Out-Null
+    $lines | Set-Content -LiteralPath (Join-Path $timingsDir "step-timings-$Slice.txt") -Encoding UTF8
+    $targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { "target" }
+    if (-not [IO.Path]::IsPathRooted($targetDir)) { $targetDir = Join-Path $RepoRoot $targetDir }
+    $cargoTiming = Join-Path $targetDir "cargo-timings\cargo-timing.html"
+    if (Test-Path -LiteralPath $cargoTiming -PathType Leaf) {
+        Copy-Item -LiteralPath $cargoTiming -Destination $timingsDir -Force
     }
 }
 
@@ -54,15 +120,19 @@ function Assert-GeneratedBindingsClean {
     $generatedDir = "apps/desktop-tauri/src/types/generated"
     Write-Host ""
     Write-Host "==> Generated bridge types are committed" -ForegroundColor Cyan
-    $drift = & git status --porcelain --untracked-files=all -- $generatedDir
-    if ($LASTEXITCODE -ne 0) {
-        throw "git status failed with exit code $LASTEXITCODE"
+    Invoke-TimedBlock -Name "Generated bridge types are committed" -Block {
+        $drift = & git status --porcelain --untracked-files=all -- $generatedDir
+        if ($LASTEXITCODE -ne 0) {
+            throw "git status failed with exit code $LASTEXITCODE"
+        }
+        if ($drift) {
+            $drift | ForEach-Object { Write-Host $_ }
+            throw "Generated bridge types in $generatedDir are stale: run cargo test -p codexbar-desktop-tauri export_bindings and commit the result"
+        }
     }
-    if ($drift) {
-        $drift | ForEach-Object { Write-Host $_ }
-        throw "Generated bridge types in $generatedDir are stale: run cargo test -p codexbar-desktop-tauri export_bindings and commit the result"
+    Invoke-TimedBlock -Name "Generated bridge types have no orphans" -Block {
+        Assert-NoOrphanGeneratedBindings -GeneratedDir $generatedDir
     }
-    Assert-NoOrphanGeneratedBindings -GeneratedDir $generatedDir
 }
 
 # A type renamed or removed in Rust leaves its old .ts file behind. The git
@@ -118,29 +188,36 @@ function Invoke-WorktreeStorageAudit {
     }
 }
 
-# Hosted pr-check slice (-Slice ci): CircleCI and .github/workflows/pr-check.yml
-# both run exactly this. The fast checks (fmt, write-safety and guard script tests, frontend
-# lint/type check/tests) run first so a mistake there fails in about a minute;
-# the workspace-wide Rust clippy and tests, which compile everything, run last.
-if ($Slice -eq 'ci') {
+# Hosted pr-check slices. CircleCI runs them on two parallel nodes (see
+# .circleci/config.yml): node 0 runs ci-checks, node 1 runs ci-tests. -Slice ci runs
+# both in order; Blacksmith, fork validation and local runs use it. The fast checks
+# run first, so a mistake there fails in about a minute; the Rust test build and
+# tests come after clippy.
+if ($Slice -ne '') {
     Push-Location $RepoRoot
     try {
-        Invoke-Step "CircleCI helper tests" "powershell.exe" @("-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", "scripts\circleci-pr.tests.ps1")
-        Invoke-Step "Rust format check" "cargo" @("fmt", "--all", "--check")
-        Invoke-Step "GitHub write-safety tests" (Resolve-GitBash) @("scripts/gh-safe.tests.sh")
-        Invoke-Step "Interaction guard script tests" "node" @("--test", ".github/scripts/interaction-guard.test.mjs")
-        Invoke-Step "Frontend install" "pnpm" @("--dir", "apps\desktop-tauri", "install", "--frozen-lockfile")
-        Invoke-Step "Third-party notices freshness" "pnpm" @("--dir", "apps\desktop-tauri", "run", "notices:check")
-        Invoke-Step "Frontend Oxlint" "pnpm" @("--dir", "apps\desktop-tauri", "run", "lint")
-        Invoke-Step "Anti-slop tooling type check" "pnpm" @("--dir", "apps\desktop-tauri", "run", "check:anti-slop")
-        Invoke-Step "Anti-slop rule tests" "pnpm" @("--dir", "apps\desktop-tauri", "run", "test:anti-slop")
-        Invoke-Step "Frontend type check / build" "pnpm" @("--dir", "apps\desktop-tauri", "run", "build")
-        Invoke-Step "Frontend tests" "pnpm" @("--dir", "apps\desktop-tauri", "test")
-        Invoke-Step "Rust clippy (workspace)" "cargo" @("clippy", "--workspace", "--all-targets", "--", "-D", "warnings")
-        Invoke-Step "Rust tests (workspace)" "cargo" @("test", "--workspace")
-        Assert-GeneratedBindingsClean
+        if ($Slice -in @('ci', 'ci-checks')) {
+            Invoke-Step "CircleCI helper tests" "powershell.exe" @("-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", "scripts\circleci-pr.tests.ps1")
+            Invoke-Step "Rust format check" "cargo" @("fmt", "--all", "--check")
+            Invoke-Step "GitHub write-safety tests" (Resolve-GitBash) @("scripts/gh-safe.tests.sh")
+            Invoke-Step "Interaction guard script tests" "node" @("--test", ".github/scripts/interaction-guard.test.mjs")
+            Invoke-Step "Frontend install" "pnpm" @("--dir", "apps\desktop-tauri", "install", "--frozen-lockfile")
+            Invoke-Step "Third-party notices freshness" "pnpm" @("--dir", "apps\desktop-tauri", "run", "notices:check")
+            Invoke-Step "Frontend Oxlint" "pnpm" @("--dir", "apps\desktop-tauri", "run", "lint")
+            Invoke-Step "Anti-slop tooling type check" "pnpm" @("--dir", "apps\desktop-tauri", "run", "check:anti-slop")
+            Invoke-Step "Anti-slop rule tests" "pnpm" @("--dir", "apps\desktop-tauri", "run", "test:anti-slop")
+            Invoke-Step "Frontend type check / build" "pnpm" @("--dir", "apps\desktop-tauri", "run", "build")
+            Invoke-Step "Frontend tests" "pnpm" @("--dir", "apps\desktop-tauri", "test")
+            Invoke-Step "Rust clippy (workspace)" "cargo" @("clippy", "--workspace", "--all-targets", "--", "-D", "warnings")
+        }
+        if ($Slice -in @('ci', 'ci-tests')) {
+            Invoke-Step "Rust test build (workspace)" "cargo" @("test", "--workspace", "--no-run", "--timings")
+            Invoke-Step "Rust tests (workspace)" "cargo" @("test", "--workspace")
+            Assert-GeneratedBindingsClean
+        }
     } finally {
         Pop-Location
+        Write-StepTimings -Slice $Slice
     }
     Write-Host ""
     Write-Host "Local checks passed." -ForegroundColor Green
