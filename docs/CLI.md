@@ -544,6 +544,15 @@ codexbar workspaces --json --pretty --days 7
 
 `workspaces` lists local Codex project usage. `--days` defaults to 30. `--force` rebuilds the index even when a cached snapshot exists.
 
+## List managed Codex accounts
+
+```powershell
+codexbar codex-accounts list
+codexbar codex-accounts list --json
+```
+
+`codex-accounts list` is offline and read-only: it lists managed account UUIDs and emails and marks the one whose saved identity matches the live Codex auth (`*` in text, `isSystemAccount` in JSON). A saved account whose `auth.json` is missing or unreadable is listed with `readable: false`. `email` is an empty string (`-` in text) when neither the saved account nor its `auth.json` has one. An invalid `accounts.json` fails with an error that names the file. The command never refreshes or writes auth files and never prints tokens or paths.
+
 ## Start CodexBar at login
 
 ```powershell

@@ -115,6 +115,7 @@ fn dispatch_command(rt: &Runtime, command: Option<Commands>) -> i32 {
         }
         Some(Commands::Hooks(args)) => run_unexpected(rt, cli::hooks::run(args)),
         Some(Commands::Workspaces(args)) => run_categorized(rt, cli::workspaces::run(args)),
+        Some(Commands::CodexAccounts(args)) => run_categorized(rt, cli::codex_accounts::run(args)),
         None => missing_subcommand(),
     }
 }

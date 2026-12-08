@@ -24,29 +24,41 @@ pub(super) const fn gpt56_pricing(standard: Gpt56Rates, long_context: Gpt56Rates
         )
 }
 
+/// One pre-repricing entry: (model, first day of the new rates as (year, month,
+/// day), standard rates, long-context rates).
+pub(super) type CodexHistoricalRates = (&'static str, (i32, u32, u32), Gpt56Rates, Gpt56Rates);
+
+/// Pre-repricing rates for each repriced model.
+pub(super) const CODEX_HISTORICAL_RATES: &[CodexHistoricalRates] = &[
+    (
+        "gpt-5.6-sol",
+        (2026, 8, 21),
+        (5e-6, 5e-7, 6.25e-6, 3e-5),
+        (1e-5, 1e-6, 1.25e-5, 4.5e-5),
+    ),
+    (
+        "gpt-5.6-terra",
+        (2026, 7, 30),
+        (2.5e-6, 2.5e-7, 3.125e-6, 1.5e-5),
+        (5e-6, 5e-7, 6.25e-6, 2.25e-5),
+    ),
+    (
+        "gpt-5.6-luna",
+        (2026, 7, 30),
+        (1e-6, 1e-7, 1.25e-6, 6e-6),
+        (2e-6, 2e-7, 2.5e-6, 9e-6),
+    ),
+];
+
 /// Upstream `codexHistoricalPricing`: the rates a model billed at before its
 /// repricing. GPT-5.6 Terra and Luna were cut on 2026-07-30 (Unix 1785369600)
 /// and Sol on 2026-08-21 (Unix 1787270400). Windows keys usage by calendar
 /// day, so the cutoff compares days rather than event instants.
 pub(super) fn codex_historical_pricing(key: &str, pricing_date: NaiveDate) -> Option<CodexPricing> {
-    let ((year, month, day), standard, long_context) = match key {
-        "gpt-5.6-sol" => (
-            (2026, 8, 21),
-            (5e-6, 5e-7, 6.25e-6, 3e-5),
-            (1e-5, 1e-6, 1.25e-5, 4.5e-5),
-        ),
-        "gpt-5.6-terra" => (
-            (2026, 7, 30),
-            (2.5e-6, 2.5e-7, 3.125e-6, 1.5e-5),
-            (5e-6, 5e-7, 6.25e-6, 2.25e-5),
-        ),
-        "gpt-5.6-luna" => (
-            (2026, 7, 30),
-            (1e-6, 1e-7, 1.25e-6, 6e-6),
-            (2e-6, 2e-7, 2.5e-6, 9e-6),
-        ),
-        _ => return None,
-    };
+    let (_, (year, month, day), standard, long_context) = CODEX_HISTORICAL_RATES
+        .iter()
+        .find(|(model, ..)| *model == key)
+        .copied()?;
     let cutoff = NaiveDate::from_ymd_opt(year, month, day)?;
     (pricing_date < cutoff).then(|| gpt56_pricing(standard, long_context))
 }
