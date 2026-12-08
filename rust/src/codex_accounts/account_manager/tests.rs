@@ -1163,7 +1163,8 @@ mod tests {
         let live_before = auth_bytes(&ambient);
         let home = root.join("managed-homes").join("acct-target");
         std::fs::create_dir_all(&home).unwrap();
-        write_auth(&home, "other@example.com", "acct-other");
+        // Same workspace, signed in by another user.
+        write_user_auth(&home, "other@example.com", "acct-target", "auth0|other-user");
         let target_before = auth_bytes(&home);
         let target = make_account(home.clone(), "target@example.com", "acct-target");
 
