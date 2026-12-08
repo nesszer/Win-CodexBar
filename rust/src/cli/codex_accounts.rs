@@ -407,6 +407,80 @@ mod tests {
     }
 
     #[test]
+    fn promote_lists_a_displaced_account_that_was_not_saved_and_promotes_it_back() {
+        let sb = sandbox();
+        let b = make_account(
+            sb.root.join("managed-homes").join("b"),
+            "b@example.com",
+            "acct-b",
+        );
+        write_auth(
+            &b.codex_home_path,
+            "b@example.com",
+            "acct-b",
+            ACCESS_B,
+            REFRESH_B,
+        );
+        // The live account is not in accounts.json.
+        write_auth(
+            &sb.home,
+            "live@example.com",
+            "acct-live",
+            ACCESS_A,
+            REFRESH_A,
+        );
+        save_accounts(&sb, std::slice::from_ref(&b));
+        let live_before = std::fs::read(sb.home.join("auth.json")).unwrap();
+
+        assert!(
+            promote_selected("b@example.com")
+                .unwrap()
+                .changed_system_auth
+        );
+        let rows = collect_rows().unwrap();
+        let displaced = rows
+            .iter()
+            .find(|row| row.email == "live@example.com")
+            .expect("the displaced account is listed");
+        assert!(displaced.readable);
+        assert!(!displaced.is_system_account);
+        assert!(row_for(&rows, &b.id).is_system_account);
+
+        let back = promote_selected(&displaced.id).unwrap();
+        assert!(back.changed_system_auth);
+        assert_eq!(
+            std::fs::read(sb.home.join("auth.json")).unwrap(),
+            live_before
+        );
+        let rows = collect_rows().unwrap();
+        assert!(
+            rows.iter()
+                .any(|row| row.email == "live@example.com" && row.is_system_account)
+        );
+        assert!(!row_for(&rows, &b.id).is_system_account);
+    }
+
+    #[test]
+    fn promote_subcommand_parses_selector_and_json_flag() {
+        use clap::Parser;
+        #[derive(Parser)]
+        struct Cli {
+            #[command(flatten)]
+            args: CodexAccountsArgs,
+        }
+        let cli =
+            Cli::try_parse_from(["codex-accounts", "promote", "B@Example.com", "--json"]).unwrap();
+        assert!(cli.args.json);
+        assert!(matches!(
+            cli.args.command,
+            Some(CodexAccountsCommand::Promote { ref account }) if account == "B@Example.com"
+        ));
+        assert!(Cli::try_parse_from(["codex-accounts", "promote"]).is_err());
+        let list = Cli::try_parse_from(["codex-accounts"]).unwrap();
+        assert!(list.args.command.is_none());
+    }
+
+    #[test]
     fn promote_receipt_json_matches_upstream_shape() {
         let receipt = CodexPromoteReceipt {
             id: "00000000-0000-0000-0000-000000000001".to_string(),

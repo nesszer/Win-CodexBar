@@ -27,6 +27,7 @@ use super::file_locations::{
 use super::login_runner::{CodexLoginOutcome, CodexLoginRunner, ManagedLoginProcess};
 use super::models::{CodexAccount, CodexAccountSource, utc_now};
 use super::registry_log::{RegistryOperation, log_home_deletion};
+use super::stores::AccountStore;
 
 /// Friendly account manager error.
 #[derive(Debug, Error)]
@@ -391,6 +392,17 @@ impl CodexAccountManager {
                 )
             })
             .unwrap_or_default();
+        // Upstream commits the displaced account to the store before the swap,
+        // so `list` shows it and it can be promoted back.
+        let materialized_account = match materialized_account {
+            Some(preserved) => Some(register_preserved(preserved).map_err(|error| {
+                CodexAccountManagerError::Message(format!(
+                    "The displaced live account could not be saved to accounts.json ({:?}). Nothing was replaced.{backup_note}",
+                    error.kind()
+                ))
+            })?),
+            None => None,
+        };
 
         before_recheck();
         if read_optional_auth(&target_auth_path)?.as_deref() != Some(target_contents.as_str()) {
@@ -494,7 +506,10 @@ impl CodexAccountManager {
 
         // Refresh: saved identity and the home's auth both name the live
         // account. Duplicates are allowed; the first by home key wins.
-        let mut refresh: Vec<(String, PathBuf)> = stored
+        // Each destination carries the id of the saved row that owns it, so the
+        // preserved account keeps that row's id rather than the id the ambient
+        // match happened to pick (duplicate homes can disagree).
+        let mut refresh: Vec<(String, PathBuf, Option<Uuid>)> = stored
             .iter()
             .filter(|account| {
                 account.matches(&live)
@@ -505,25 +520,43 @@ impl CodexAccountManager {
                 (
                     managed_home_key(&account.codex_home_path),
                     account.codex_home_path.clone(),
+                    Some(account.id),
                 )
             })
             .chain(
                 self.managed_homes_matching(&live)?
                     .into_iter()
-                    .map(|home| (managed_home_key(&home), home))
-                    .filter(|(key, _)| !excluded.contains(key) && !stored_keys.contains(key)),
+                    .map(|home| (managed_home_key(&home), home, None))
+                    .filter(|(key, _, _)| !excluded.contains(key) && !stored_keys.contains(key)),
             )
             .collect();
         refresh.sort_by(|a, b| a.0.cmp(&b.0));
 
-        let destination = match refresh.into_iter().next() {
-            Some((_, home)) => home,
+        let (destination, saved_id) = match refresh.into_iter().next() {
+            Some((_, home, id)) => (home, id),
             None => match self.repair_destination(&stored, &live)? {
-                Some(home) => home,
-                None => managed_homes_directory().join(Uuid::new_v4().to_string()),
+                Some(account) => (account.codex_home_path.clone(), Some(account.id)),
+                None => (
+                    managed_homes_directory().join(Uuid::new_v4().to_string()),
+                    None,
+                ),
             },
         };
         let destination = std::path::absolute(&destination).unwrap_or(destination);
+        let destination_key = managed_home_key(&destination);
+        let mut preserved = managed_copy_of(ambient, destination.clone());
+        match saved_id {
+            Some(id) => preserved.id = id,
+            // Never reuse an id that a saved row for another home already owns.
+            None if existing.iter().any(|account| {
+                account.id == preserved.id
+                    && managed_home_key(&account.codex_home_path) != destination_key
+            }) =>
+            {
+                preserved.id = Uuid::new_v4();
+            }
+            None => {}
+        }
 
         // Never destroy the bytes a reused home held: back them up first, and
         // replace nothing when the backup fails.
@@ -540,21 +573,21 @@ impl CodexAccountManager {
         };
         fs::create_dir_all(&destination)?;
         write_auth_contents(&destination, live_contents.as_bytes())?;
-        Ok((managed_copy_of(ambient, destination), replaced_backup))
+        Ok((preserved, replaced_backup))
     }
 
     /// Upstream repair rule: a saved account whose metadata names the live
     /// account (same workspace, and same email when live has one, or a legacy
     /// no-workspace account with the same email) and whose home is missing or
     /// unreadable. Rejects when such a home readably holds another account.
-    fn repair_destination(
+    fn repair_destination<'a>(
         &self,
-        stored: &[&CodexAccount],
+        stored: &[&'a CodexAccount],
         live: &CodexAccount,
-    ) -> Result<Option<PathBuf>, CodexAccountManagerError> {
+    ) -> Result<Option<&'a CodexAccount>, CodexAccountManagerError> {
         let live_workspace = live.effective_workspace_account_id();
         let live_email = live.normalized_email_hint();
-        let candidates: Vec<&CodexAccount> = stored
+        let candidates: Vec<&'a CodexAccount> = stored
             .iter()
             .copied()
             .filter(|account| {
@@ -567,7 +600,7 @@ impl CodexAccountManager {
                 saved_workspace.is_none() && account.normalized_email_hint() == live_email
             })
             .collect();
-        let with_workspace: Vec<&CodexAccount> = candidates
+        let with_workspace: Vec<&'a CodexAccount> = candidates
             .iter()
             .copied()
             .filter(|account| account.effective_workspace_account_id().is_some())
@@ -600,7 +633,7 @@ impl CodexAccountManager {
                 .find(|account| account.effective_workspace_account_id().is_none())
                 .copied(),
         };
-        Ok(repaired.map(|account| account.codex_home_path.clone()))
+        Ok(repaired)
     }
 
     /// Copy the ambient account into an app-managed home.
@@ -948,6 +981,32 @@ fn ambient_account_from_contents(
         CodexAccountSource::Ambient,
         discovered_at,
     ))
+}
+
+/// Save `preserved` to `accounts.json`, re-read under the accounts lock. The
+/// row that already owns its home is updated and keeps its id; otherwise a
+/// new row is added, with a fresh id if its id is already taken.
+fn register_preserved(mut preserved: CodexAccount) -> std::io::Result<CodexAccount> {
+    let store = AccountStore::new();
+    let (mut accounts, removed) = store.load()?;
+    let home = preserved.standardized_home_path();
+    match accounts
+        .iter_mut()
+        .find(|account| account.standardized_home_path() == home)
+    {
+        Some(row) => {
+            row.merge_from(&preserved);
+            preserved = row.clone();
+        }
+        None => {
+            if accounts.iter().any(|account| account.id == preserved.id) {
+                preserved.id = Uuid::new_v4();
+            }
+            accounts.push(preserved.clone());
+        }
+    }
+    store.save(&accounts, Some(&removed))?;
+    Ok(preserved)
 }
 
 /// The account named by `home`'s `auth.json` alone, or `None` when the file

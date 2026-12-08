@@ -1034,6 +1034,8 @@ mod tests {
             managed_home_key(&preserved.codex_home_path),
             managed_home_key(&first)
         );
+        // The id comes from the row that owns the refreshed home.
+        assert_eq!(preserved.id, saved[1].id);
         assert_eq!(auth_bytes(&first), live_before);
         assert_eq!(auth_bytes(&second), second_before);
         assert_eq!(auth_bytes(&ambient), target_bytes);
@@ -1094,6 +1096,63 @@ mod tests {
         assert_eq!(auth_bytes(&saved_home), live_before);
         assert!(result.replaced_managed_auth_backup.is_none());
         assert_eq!(managed_home_count(&root), 2);
+        clear_promote_fixture();
+    }
+
+    #[test]
+    fn promote_account_registers_a_displaced_account_missing_from_the_store() {
+        let (_dir, root, ambient) = promote_fixture();
+        write_auth(&ambient, "live@example.com", "acct-live");
+        let target = managed_target(&root, "target@example.com", "acct-target");
+        let store = AccountStore::new();
+        store.save(std::slice::from_ref(&target), None).unwrap();
+
+        let result = CodexAccountManager::new()
+            .promote_account(&target, std::slice::from_ref(&target))
+            .unwrap();
+
+        let preserved = result
+            .materialized_account
+            .expect("the displaced live account is preserved");
+        let saved = store.load_accounts().unwrap();
+        assert_eq!(saved.len(), 2);
+        let row = saved
+            .iter()
+            .find(|account| account.id == preserved.id)
+            .expect("the displaced account is saved");
+        assert_eq!(
+            managed_home_key(&row.codex_home_path),
+            managed_home_key(&preserved.codex_home_path)
+        );
+        assert_eq!(row.email_hint.as_deref(), Some("live@example.com"));
+        assert!(row.source == CodexAccountSource::ManagedByApp);
+        clear_promote_fixture();
+    }
+
+    #[test]
+    fn promote_account_updates_the_saved_row_of_a_refreshed_home_in_place() {
+        let (_dir, root, ambient) = promote_fixture();
+        write_auth(&ambient, "live@example.com", "acct-live");
+        let home = root.join("managed-homes").join("saved-live");
+        std::fs::create_dir_all(&home).unwrap();
+        write_auth(&home, "live@example.com", "acct-live");
+        let saved_live = make_account(home.clone(), "live@example.com", "acct-live");
+        let target = managed_target(&root, "target@example.com", "acct-target");
+        let store = AccountStore::new();
+        store
+            .save(&[saved_live.clone(), target.clone()], None)
+            .unwrap();
+
+        let result = CodexAccountManager::new()
+            .promote_account(&target, &[saved_live.clone(), target.clone()])
+            .unwrap();
+
+        let preserved = result.materialized_account.unwrap();
+        assert_eq!(preserved.id, saved_live.id);
+        let saved = store.load_accounts().unwrap();
+        assert_eq!(saved.len(), 2);
+        assert!(saved.iter().any(|account| account.id == saved_live.id));
+        assert!(saved.iter().any(|account| account.id == target.id));
         clear_promote_fixture();
     }
 
