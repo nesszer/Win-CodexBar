@@ -507,6 +507,51 @@ impl CostUsagePricing {
     }
 }
 
+/// Manual revision of the Codex pricing rules (the logic around the tables,
+/// not the rates). Bump it when that logic changes so cached dollar reports
+/// priced under the old logic are dropped.
+pub(crate) const CODEX_PRICING_RULES_REVISION: u32 = 1;
+
+/// FNV-1a 64. Unlike `DefaultHasher`, its output is stable across Rust releases.
+fn fnv1a_64(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+        (hash ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01b3)
+    })
+}
+
+impl CostUsagePricing {
+    /// Identity of the built-in Codex price data and pricing rules: the compile-time
+    /// rate table, the historical rates, the Fast multipliers and the rules revision.
+    /// models.dev is excluded on purpose because it changes at runtime.
+    pub(crate) fn codex_builtin_pricing_fingerprint() -> String {
+        let mut keys: Vec<&str> = CODEX_PRICING.keys().copied().collect();
+        keys.sort_unstable();
+        let mut lines = vec![
+            format!("rules={CODEX_PRICING_RULES_REVISION}"),
+            format!(
+                "long_context_threshold={}",
+                codex_pricing::CODEX_LONG_CONTEXT_THRESHOLD
+            ),
+        ];
+        // Every Fast model is priced from its base entry in `CODEX_PRICING`, so the
+        // per-key Fast multiplier and long-context rule cover the Fast tier.
+        lines.extend(keys.iter().map(|key| {
+            format!(
+                "price {key}={:?} fast={:?} fast_long={}",
+                CODEX_PRICING[key],
+                Self::codex_api_fast_multiplier(key),
+                codex_pricing::codex_fast_allows_long_context(key)
+            )
+        }));
+        lines.extend(
+            codex_pricing::CODEX_HISTORICAL_RATES
+                .iter()
+                .map(|rates| format!("historical {rates:?}")),
+        );
+        format!("fnv1a64:{:016x}", fnv1a_64(lines.join("\n").as_bytes()))
+    }
+}
+
 #[cfg(test)]
 #[path = "cost_pricing_tests.rs"]
 mod tests;
