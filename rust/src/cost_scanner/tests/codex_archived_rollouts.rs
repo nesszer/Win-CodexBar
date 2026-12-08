@@ -958,7 +958,10 @@ fn a_new_child_whose_own_row_lacks_a_newline_bills_it_once() {
             "total_token_usage": {"input_tokens": 150, "cached_input_tokens": 0, "output_tokens": 5}
         }}
     });
-    let mut file = std::fs::OpenOptions::new().append(true).open(&child).unwrap();
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&child)
+        .unwrap();
     std::io::Write::write_all(&mut file, format!("\n{next}\n").as_bytes()).unwrap();
     drop(file);
     let (second, _, cache) = background_scan(7, &codex.dirs(), &codex.cache_root);
