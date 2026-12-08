@@ -62,6 +62,13 @@ nodes that share one immutable key would race: the first finisher keeps a cache
 that lacks the other node's files, for example the pnpm store, which only node 0
 fills.
 
+The target cache also keeps incremental state for workspace crates
+(`CARGO_PROFILE_DEV_INCREMENTAL=true`; dependencies stay non-incremental). Its
+key ends with the ISO week in `.circleci-cache-week`, which the `Stamp the target
+cache week` step writes, so the first green run each week saves a fresh state.
+A miss restores the newest older state for the same manifests, lockfile or
+pinned Rust.
+
 CI builds use `CARGO_PROFILE_DEV_DEBUG=0` (no PDB files, faster MSVC links) and
 `CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=rust-lld.exe`. Both are set only in
 the CircleCI job; release builds are not affected. A backtrace captured in a CI

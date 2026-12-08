@@ -23,12 +23,19 @@ jobs:
       # backtrace captured in a CI run has no symbols. No test asserts on
       # symbolized backtraces (checked in rust/src and src-tauri).
       # rust-lld replaces link.exe as the MSVC linker, which is also faster.
-      # Incremental output is useless on a fresh VM and only bloats the cache.
       # Changing these changes every fingerprint, so the target cache key below
       # carries its own version.
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld.exe
-      CARGO_INCREMENTAL: "0"
+      # Incremental compilation for workspace crates only: cargo applies
+      # CARGO_PROFILE_DEV_INCREMENTAL to workspace members and path deps, while
+      # registry deps stay non-incremental. The incremental state is kept in the
+      # target cache, so a workspace crate that rebuilds because checkout changed
+      # the mtimes reuses unchanged codegen units instead of compiling from
+      # scratch. rustc checks every reused result against the current sources, so
+      # a stale state from an older commit costs time, not results. If an
+      # incremental bug is ever suspected, bump the target key version below.
+      CARGO_PROFILE_DEV_INCREMENTAL: "true"
       # Compile-time pipeline values are exported as environment variables,
       # never passed as command-line arguments: an empty-string argument does
       # not survive the Windows argv handoff to a child powershell.exe -File
@@ -46,6 +53,18 @@ jobs:
             $ErrorActionPreference = 'Stop'
             & powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path (Get-Location).Path 'scripts\circleci-pr-gates.ps1')
             if ($LASTEXITCODE -ne 0) { throw "circleci-pr-gates.ps1 failed with exit code $LASTEXITCODE" }
+      # The target cache key carries this ISO week (scripts/circleci-pr-common.ps1).
+      - run:
+          name: Stamp the target cache week
+          shell: powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass
+          command: |
+            $ErrorActionPreference = 'Stop'
+            $root = (Get-Location).Path
+            . (Join-Path $root 'scripts\circleci-pr-common.ps1')
+            $stamp = Get-IsoWeekStamp -Date ([datetime]::UtcNow)
+            $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+            [System.IO.File]::WriteAllText((Join-Path $root '.circleci-cache-week'), ($stamp + [char]10), $utf8NoBom)
+            Write-Host "Target cache week: $stamp"
       # Caches are per node (CIRCLE_NODE_INDEX). Parallel nodes that share one
       # immutable key race: the first finisher saves the key, and the other node's
       # files never reach it. For example, only node 0 fills the pnpm store, so a
@@ -60,11 +79,19 @@ jobs:
           keys:
             - pr-check-pnpm-v2-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum "apps/desktop-tauri/pnpm-lock.yaml" }}
             - pr-check-pnpm-v2-{{ .Environment.CIRCLE_NODE_INDEX }}-
+      # Target keys are immutable and saved once. Without the week segment, the
+      # incremental state would freeze until Cargo.lock or a manifest changed, so
+      # the first green run each week saves a fresh state. Fallbacks restore the
+      # newest older state: key 2 is last week's state for the same manifests;
+      # key 3 takes any manifests with the same lockfile; key 4 takes any lockfile
+      # on the same pinned Rust.
       - restore_cache:
-          name: Restore Cargo target cache (exact or older same-Rust fallback)
+          name: Restore Cargo target cache (this week, then newest older state)
           keys:
-            - pr-check-target-v3-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum "scripts/circleci-pinned-rust.txt" }}-{{ checksum "Cargo.lock" }}-{{ checksum "Cargo.toml" }}-{{ checksum "rust/Cargo.toml" }}-{{ checksum "apps/desktop-tauri/src-tauri/Cargo.toml" }}
-            - pr-check-target-v3-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum "scripts/circleci-pinned-rust.txt" }}-{{ checksum "Cargo.lock" }}-
+            - pr-check-target-v4-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum "scripts/circleci-pinned-rust.txt" }}-{{ checksum "Cargo.lock" }}-{{ checksum "Cargo.toml" }}-{{ checksum "rust/Cargo.toml" }}-{{ checksum "apps/desktop-tauri/src-tauri/Cargo.toml" }}-{{ checksum ".circleci-cache-week" }}
+            - pr-check-target-v4-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum "scripts/circleci-pinned-rust.txt" }}-{{ checksum "Cargo.lock" }}-{{ checksum "Cargo.toml" }}-{{ checksum "rust/Cargo.toml" }}-{{ checksum "apps/desktop-tauri/src-tauri/Cargo.toml" }}-
+            - pr-check-target-v4-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum "scripts/circleci-pinned-rust.txt" }}-{{ checksum "Cargo.lock" }}-
+            - pr-check-target-v4-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum "scripts/circleci-pinned-rust.txt" }}-
       - run:
           name: Provision pinned toolchain and run this node's local-check slice
           shell: powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass
@@ -90,7 +117,7 @@ jobs:
             - ~/AppData/Local/pnpm/store
       - save_cache:
           name: Save Cargo target cache
-          key: pr-check-target-v3-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum "scripts/circleci-pinned-rust.txt" }}-{{ checksum "Cargo.lock" }}-{{ checksum "Cargo.toml" }}-{{ checksum "rust/Cargo.toml" }}-{{ checksum "apps/desktop-tauri/src-tauri/Cargo.toml" }}
+          key: pr-check-target-v4-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum "scripts/circleci-pinned-rust.txt" }}-{{ checksum "Cargo.lock" }}-{{ checksum "Cargo.toml" }}-{{ checksum "rust/Cargo.toml" }}-{{ checksum "apps/desktop-tauri/src-tauri/Cargo.toml" }}-{{ checksum ".circleci-cache-week" }}
           paths:
             - target
       - store_artifacts:

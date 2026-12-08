@@ -140,3 +140,4 @@ clippy_*.txt
 fmt_*.txt
 rust_test*.txt
 tauri_test*.txt
+.circleci-cache-week
