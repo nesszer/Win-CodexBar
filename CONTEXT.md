@@ -72,7 +72,9 @@ parallel nodes (node 0 and node 1) and report one `ci/circleci: pr-check` status
 
 The fast checks run first, so a format or frontend mistake fails in about a
 minute. Clippy and the test build compile the whole workspace and run after
-them. Each step's elapsed seconds print at the end of a run. With
+them in `-Slice ci`. On CircleCI node 0 (`-Slice ci-checks`), clippy instead runs
+in the background during the frontend steps. Each step's elapsed seconds print
+at the end of a run. With
 `CI_TIMINGS_DIR` set, they are also written to `step-timings-<slice>.txt`, and
 CircleCI copies that folder to the `ci-timings` artifact.
 

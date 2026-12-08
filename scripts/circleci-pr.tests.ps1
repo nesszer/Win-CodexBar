@@ -157,6 +157,7 @@ $localCheckText = Get-Content -Raw -LiteralPath (Join-Path $scriptRoot 'local-ch
 Assert-True ($localCheckText -match '\[ValidateSet\("ci",\s*"ci-checks",\s*"ci-tests"\)\]') 'local-check -Slice accepts ci, ci-checks and ci-tests'
 Assert-True ($localCheckText -match '"test", "--workspace", "--no-run", "--timings"') 'local-check builds the test binaries in their own step'
 Assert-True ($localCheckText -match '"clippy", "--workspace"') 'local-check runs workspace clippy'
+Assert-True ($localCheckText -match [regex]::Escape('if ($Slice -eq ''ci-checks'') {')) 'only the ci-checks slice starts clippy in the background'
 $sliceSteps = @(
     'CircleCI helper tests', 'Rust format check', 'GitHub write-safety tests', 'Interaction guard script tests',
     'Frontend install', 'Third-party notices freshness', 'Frontend Oxlint', 'Anti-slop tooling type check',
