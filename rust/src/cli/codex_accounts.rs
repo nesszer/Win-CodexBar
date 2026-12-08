@@ -1,0 +1,363 @@
+//! `codexbar codex-accounts list` - list managed Codex accounts (read-only).
+//!
+//! Offline: reads `accounts.json` and each saved account's `auth.json`, then
+//! compares them with the live ambient auth. It never refreshes, writes or moves
+//! auth files, takes the credential lock, or makes network calls. Output carries
+//! account UUIDs and emails only; tokens and filesystem paths are never printed.
+
+use clap::{Args, Subcommand};
+use serde::Serialize;
+
+use crate::codex_accounts::file_locations::accounts_file;
+use crate::codex_accounts::{AccountStore, CodexAccountManager, load_identity};
+
+#[derive(Args, Debug, Default)]
+pub struct CodexAccountsArgs {
+    #[command(subcommand)]
+    pub command: Option<CodexAccountsCommand>,
+
+    /// Print the account list as JSON
+    #[arg(long, global = true)]
+    pub json: bool,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum CodexAccountsCommand {
+    /// List managed accounts without credential contents (default)
+    List,
+}
+
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CodexAccountRow {
+    pub id: String,
+    pub email: Option<String>,
+    /// Whether the saved identity's auth.json could be read and parsed.
+    pub readable: bool,
+    /// Whether the readable saved identity matches the live ambient auth.
+    pub is_system_account: bool,
+}
+
+/// Read the saved accounts and the ambient auth. Read-only: no refresh,
+/// no writes, no network.
+pub(crate) fn collect_rows() -> anyhow::Result<Vec<CodexAccountRow>> {
+    let accounts = AccountStore::with_path(accounts_file()).load_accounts()?;
+    // Discovery only reads the ambient auth.json; it never refreshes or writes.
+    let ambient = CodexAccountManager::new().discover_ambient_account(&accounts);
+
+    Ok(accounts
+        .iter()
+        .map(|account| {
+            let identity = load_identity(&account.codex_home_path);
+            let is_system_account =
+                identity.is_ok() && ambient.as_ref().is_some_and(|live| live.matches(account));
+            let email = account.email_hint.clone().or_else(|| {
+                identity
+                    .as_ref()
+                    .ok()
+                    .and_then(|identity| identity.email.clone())
+            });
+            CodexAccountRow {
+                id: account.id.to_string(),
+                email,
+                readable: identity.is_ok(),
+                is_system_account,
+            }
+        })
+        .collect())
+}
+
+/// Render rows as a JSON array (upstream shape) or one line per account.
+pub(crate) fn render(rows: &[CodexAccountRow], json: bool) -> anyhow::Result<String> {
+    if json {
+        return Ok(super::to_json(rows, false)?);
+    }
+    Ok(rows
+        .iter()
+        .map(|row| {
+            let marker = if row.is_system_account { "*" } else { " " };
+            let email = row.email.as_deref().unwrap_or("-");
+            let status = if row.readable {
+                ""
+            } else {
+                " (saved identity unreadable)"
+            };
+            format!("{marker} {} {email}{status}", row.id)
+        })
+        .collect::<Vec<_>>()
+        .join("\n"))
+}
+
+pub async fn run(args: CodexAccountsArgs) -> anyhow::Result<()> {
+    match args.command {
+        None | Some(CodexAccountsCommand::List) => {}
+    }
+
+    let rows = collect_rows()?;
+    let output = render(&rows, args.json)?;
+    if !output.is_empty() {
+        println!("{output}");
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::codex_accounts::file_locations::{
+        with_ambient_codex_home, with_app_support_directory,
+    };
+    use crate::codex_accounts::{CodexAccount, CodexAccountSource, utc_now};
+    use base64::Engine;
+    use std::path::{Path, PathBuf};
+    use uuid::Uuid;
+
+    const ACCESS_A: &str = "FAKE-ACCESS-TOKEN-A";
+    const REFRESH_A: &str = "FAKE-REFRESH-TOKEN-A";
+    const ACCESS_B: &str = "FAKE-ACCESS-TOKEN-B";
+    const REFRESH_B: &str = "FAKE-REFRESH-TOKEN-B";
+
+    /// Temp app-support root plus a fake ambient `.codex` home. The overrides
+    /// are thread-local, so parallel tests cannot see each other's paths.
+    struct Sandbox {
+        _dir: tempfile::TempDir,
+        root: PathBuf,
+        home: PathBuf,
+    }
+
+    fn sandbox() -> Sandbox {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("app");
+        let home = dir.path().join("home").join(".codex");
+        std::fs::create_dir_all(&home).unwrap();
+        let _previous = with_app_support_directory(root.clone());
+        with_ambient_codex_home(home.clone());
+        Sandbox {
+            _dir: dir,
+            root,
+            home,
+        }
+    }
+
+    fn write_auth(home: &Path, email: &str, account_id: &str, access: &str, refresh: &str) {
+        let payload = serde_json::json!({
+            "email": email,
+            "sub": format!("auth0|{account_id}"),
+            "https://api.openai.com/auth": {
+                "chatgpt_plan_type": "team",
+                "chatgpt_account_id": account_id,
+            },
+        });
+        let encoded = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .encode(serde_json::to_vec(&payload).unwrap());
+        let auth = serde_json::json!({
+            "tokens": {
+                "access_token": access,
+                "refresh_token": refresh,
+                "id_token": format!("header.{encoded}.signature"),
+                "account_id": account_id,
+            },
+            "last_refresh": "2026-04-23T00:00:00Z",
+        });
+        std::fs::create_dir_all(home).unwrap();
+        std::fs::write(
+            home.join("auth.json"),
+            serde_json::to_vec_pretty(&auth).unwrap(),
+        )
+        .unwrap();
+    }
+
+    fn make_account(home: PathBuf, email: &str, account_id: &str) -> CodexAccount {
+        CodexAccount::new(
+            Uuid::new_v4(),
+            None,
+            Some(email.to_string()),
+            Some(format!("auth0|{account_id}")),
+            Some(account_id.to_string()),
+            home,
+            CodexAccountSource::ManagedByApp,
+            utc_now(),
+            utc_now(),
+            Some(utc_now()),
+        )
+    }
+
+    fn save_accounts(sb: &Sandbox, accounts: &[CodexAccount]) {
+        AccountStore::with_path(sb.root.join("accounts.json"))
+            .save(accounts, None)
+            .unwrap();
+    }
+
+    fn row_for<'a>(rows: &'a [CodexAccountRow], id: &Uuid) -> &'a CodexAccountRow {
+        rows.iter().find(|row| row.id == id.to_string()).unwrap()
+    }
+
+    /// Two managed accounts; the live ambient auth belongs to account A only.
+    fn two_accounts_with_live_a(sb: &Sandbox) -> (CodexAccount, CodexAccount) {
+        let a = make_account(
+            sb.root.join("managed-homes").join("a"),
+            "a@example.com",
+            "acct-a",
+        );
+        let b = make_account(
+            sb.root.join("managed-homes").join("b"),
+            "b@example.com",
+            "acct-b",
+        );
+        write_auth(
+            &a.codex_home_path,
+            "a@example.com",
+            "acct-a",
+            ACCESS_A,
+            REFRESH_A,
+        );
+        write_auth(
+            &b.codex_home_path,
+            "b@example.com",
+            "acct-b",
+            ACCESS_B,
+            REFRESH_B,
+        );
+        write_auth(&sb.home, "a@example.com", "acct-a", ACCESS_A, REFRESH_A);
+        save_accounts(sb, &[a.clone(), b.clone()]);
+        (a, b)
+    }
+
+    fn all_outputs(rows: &[CodexAccountRow]) -> String {
+        let json = render(rows, true).unwrap();
+        let text = render(rows, false).unwrap();
+        format!("{json}\n{text}")
+    }
+
+    #[test]
+    fn lists_both_accounts_and_marks_only_the_live_match() {
+        let sb = sandbox();
+        let (a, b) = two_accounts_with_live_a(&sb);
+
+        let rows = collect_rows().unwrap();
+        assert_eq!(rows.len(), 2);
+        let row_a = row_for(&rows, &a.id);
+        let row_b = row_for(&rows, &b.id);
+        assert_eq!(row_a.email.as_deref(), Some("a@example.com"));
+        assert_eq!(row_b.email.as_deref(), Some("b@example.com"));
+        assert!(row_a.readable && row_b.readable);
+        assert!(row_a.is_system_account, "live A should match system");
+        assert!(!row_b.is_system_account, "B must not match system");
+
+        let json: serde_json::Value = serde_json::from_str(&render(&rows, true).unwrap()).unwrap();
+        let json_rows = json.as_array().unwrap();
+        assert_eq!(json_rows.len(), 2);
+        let json_a = json_rows
+            .iter()
+            .find(|v| v["id"] == a.id.to_string())
+            .unwrap();
+        assert_eq!(json_a["isSystemAccount"], true);
+        assert_eq!(json_a["email"], "a@example.com");
+        assert_eq!(json_a["readable"], true);
+
+        let text = render(&rows, false).unwrap();
+        assert!(text.contains(&format!("* {} a@example.com", a.id)));
+        assert!(text.contains(&format!("  {} b@example.com", b.id)));
+    }
+
+    #[test]
+    fn unreadable_saved_identity_is_reported_without_failing() {
+        let sb = sandbox();
+        let (a, _) = two_accounts_with_live_a(&sb);
+        let corrupt = make_account(
+            sb.root.join("managed-homes").join("corrupt"),
+            "c@example.com",
+            "acct-c",
+        );
+        std::fs::create_dir_all(&corrupt.codex_home_path).unwrap();
+        std::fs::write(corrupt.codex_home_path.join("auth.json"), "{not json").unwrap();
+        let missing = make_account(
+            sb.root.join("managed-homes").join("missing"),
+            "d@example.com",
+            "acct-d",
+        );
+        save_accounts(&sb, &[a.clone(), corrupt.clone(), missing.clone()]);
+
+        let rows = collect_rows().unwrap();
+        let row_c = row_for(&rows, &corrupt.id);
+        let row_d = row_for(&rows, &missing.id);
+        assert!(!row_c.readable && !row_c.is_system_account);
+        assert!(!row_d.readable && !row_d.is_system_account);
+        assert!(row_for(&rows, &a.id).is_system_account);
+
+        let text = render(&rows, false).unwrap();
+        assert!(text.contains(&format!(
+            "{} c@example.com (saved identity unreadable)",
+            corrupt.id
+        )));
+
+        let run_result = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(run(CodexAccountsArgs {
+                command: None,
+                json: true,
+            }));
+        assert!(run_result.is_ok());
+    }
+
+    #[test]
+    fn no_managed_accounts_gives_an_empty_list() {
+        let _sb = sandbox();
+        let rows = collect_rows().unwrap();
+        assert!(rows.is_empty());
+        assert_eq!(render(&rows, true).unwrap(), "[]");
+        assert_eq!(render(&rows, false).unwrap(), "");
+        let run_result = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(run(CodexAccountsArgs {
+                command: Some(CodexAccountsCommand::List),
+                json: false,
+            }));
+        assert!(run_result.is_ok());
+    }
+
+    #[test]
+    fn output_never_contains_tokens_or_paths() {
+        let sb = sandbox();
+        let (_a, _b) = two_accounts_with_live_a(&sb);
+        let corrupt = make_account(
+            sb.root.join("managed-homes").join("corrupt"),
+            "c@example.com",
+            "acct-c",
+        );
+        std::fs::create_dir_all(&corrupt.codex_home_path).unwrap();
+        std::fs::write(
+            corrupt.codex_home_path.join("auth.json"),
+            "{\"tokens\": {\"access_token\": \"FAKE-ACCESS-TOKEN-C\"",
+        )
+        .unwrap();
+        let mut accounts = AccountStore::with_path(sb.root.join("accounts.json"))
+            .load_accounts()
+            .unwrap();
+        accounts.push(corrupt);
+        save_accounts(&sb, &accounts);
+
+        let rows = collect_rows().unwrap();
+        let combined = all_outputs(&rows);
+        for secret in [
+            ACCESS_A,
+            REFRESH_A,
+            ACCESS_B,
+            REFRESH_B,
+            "FAKE-ACCESS-TOKEN-C",
+            "header.",
+            "signature",
+        ] {
+            assert!(!combined.contains(secret), "output leaked {secret}");
+        }
+        let root = sb.root.parent().unwrap().to_string_lossy().to_string();
+        assert!(!combined.contains(&root), "output leaked a filesystem path");
+        assert!(
+            !combined.contains(&root.replace('\\', "/")),
+            "output leaked a filesystem path"
+        );
+        assert!(!combined.contains("managed-homes"));
+    }
+}
