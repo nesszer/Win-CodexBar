@@ -1,10 +1,3 @@
-## [Unreleased]
-
-### Improved
-- Keep saved Grok account usage tied to its login, renew expiring credentials, and coordinate optional account selection and reconnects with Orca.
-- Show both Codex account quota windows, expand account lists by default, and place Grok refresh in its card header.
-- Open desktop launches near the cursor while retaining the current foreground activation policy.
-
 # Changelog
 
 ## [Windows] Unreleased
@@ -239,6 +232,9 @@
 - Use expanded, collapsible Claude and Codex account sections with Add account below the rows; keep the floating bar's usage footprint when authentication expires.
 - Add Check provider status (Settings > General, on by default as on the Mac). Provider refreshes also read the public status pages of Claude, OpenAI (Codex and OpenAI API), GitHub (Copilot), Cursor, Factory, Augment, Hugging Face and Zoom, and the Google Workspace feed (Gemini and Antigravity). Incidents show as a coloured dot in the Providers sidebar, a line in the tray panel menu and lines in the tray tooltip. In the CLI `--json` output, `status.level` keeps its values, except that a minor incident now reads `degraded` instead of `unknown`.
 - Codex usage by session: each conversation in Usage & Spend shows its turn output tokens per second, first-token time, and turn duration from local rollout logs. Expand **Performance details** for P95 latency, the middle-50% throughput range, cached input share, and per-model and reasoning-effort groups; a value appears only once enough completed turns exist, and turns that failed, were interrupted, or have contradictory records are left out (upstream #4304).
+- Keep saved Grok account usage tied to its login, renew expiring credentials, and coordinate optional account selection and reconnects with Orca. (#749)
+- Show both Codex account quota windows, expand account lists by default, and place Grok refresh in its card header. (#749)
+- Open desktop launches near the cursor while retaining the current foreground activation policy. (#749)
 
 ## [Windows] 0.70.0 - 2026-10-03
 
