@@ -1542,6 +1542,21 @@ fn a_replaced_paginated_child_without_an_implied_baseline_stays_unresolved() {
 }
 
 #[test]
+fn a_replaced_paginated_child_whose_only_row_lacks_a_newline_bills_it() {
+    // The replacement's only row (2000, last usage 1820) is still being written:
+    // complete JSON without its newline. It implies the cached 180, and the
+    // parser bills it, so the check counts it too instead of dropping the
+    // baseline. The file stays larger than the original, so no shrink defer.
+    let (codex, child) = replace_paginated_child(Some(&[(2000, 1820)]), true);
+    let text = std::fs::read_to_string(&child).unwrap();
+    std::fs::write(&child, text.trim_end_matches('\n')).unwrap();
+    let (_, _, cache) = background_scan(7, &codex.dirs(), &codex.cache_root);
+    let entry = cached_file(&cache, &child);
+    assert!(!entry.codex_unresolved_fork_parent);
+    assert_eq!(cached_input_total(entry), 1820);
+}
+
+#[test]
 fn a_replaced_child_with_out_of_order_rows_drops_its_kept_baseline() {
     // The child is validated against the live parent (100), so its state is not
     // an archived replay. After the parent is archived, a replacement replays 100

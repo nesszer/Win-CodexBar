@@ -726,8 +726,9 @@ pub(crate) fn classify_codex_rollout(
 /// Read complete JSONL lines of `path`, at most `max_bytes`, and hand each
 /// token-count row (the whole object and its payload) to `visit` until it
 /// breaks with a result. The end of the file, a read error, a line cut short by
-/// the allowance or the file end, or the allowance itself gives `None`. Also
-/// returns the bytes read.
+/// the allowance, or the allowance itself gives `None`. A final line without a
+/// newline is handed over only when it is complete JSON, as the parser bills
+/// it. Also returns the bytes read.
 fn scan_codex_token_rows(
     path: &Path,
     max_bytes: Option<i64>,
@@ -763,7 +764,19 @@ fn scan_codex_token_rows(
         };
         consumed_total = consumed_total.saturating_add(i64::try_from(consumed).unwrap_or(i64::MAX));
         if !terminated {
-            return (None, consumed_total);
+            // The file ends here unless the allowance cut the line.
+            let at_allowance = max_bytes.is_some_and(|limit| consumed_total >= limit);
+            let last = bytes
+                .filter(|_| !at_allowance)
+                .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+            let result = last.and_then(|obj| {
+                let payload = helpers::token_count_payload(&obj)?;
+                match visit(&obj, payload) {
+                    ControlFlow::Break(result) => result,
+                    ControlFlow::Continue(()) => None,
+                }
+            });
+            return (result, consumed_total);
         }
         let Some(Ok(obj)) = bytes.map(|bytes| serde_json::from_slice::<Value>(&bytes)) else {
             continue;
@@ -781,9 +794,8 @@ fn scan_codex_token_rows(
 /// time: the counters it inherited from its parent. The counters are `None` when
 /// no such row exists, a row in that prefix has no `total_token_usage` or no
 /// comparable timestamp, or the prefix does not end within `max_bytes`. A row
-/// cut short by that allowance or by the end of the file is never evidence. Rows
-/// without counters (such as rate-limit updates with `info: null`) are skipped,
-/// as the parser skips them. Reading stops at the first counted row after the
+/// cut short by that allowance is never evidence. Rows without counters (such as
+/// rate-limit updates with `info: null`) are skipped, as the parser skips them. Reading stops at the first counted row after the
 /// fork. Also returns the bytes read, which the caller charges to its budget.
 pub(crate) fn codex_fork_inherited_totals(
     path: &Path,
