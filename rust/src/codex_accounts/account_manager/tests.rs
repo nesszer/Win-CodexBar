@@ -739,6 +739,7 @@ mod tests {
     fn promote_account_preserves_live_account_and_installs_target() {
         let (_dir, root, ambient) = promote_fixture();
         write_auth(&ambient, "live@example.com", "acct-live");
+        let live_bytes = std::fs::read(ambient.join("auth.json")).unwrap();
         let target = managed_target(&root, "target@example.com", "acct-target");
         let target_bytes = std::fs::read(target.codex_home_path.join("auth.json")).unwrap();
 
@@ -755,6 +756,14 @@ mod tests {
             .materialized_account
             .expect("the displaced live account is preserved");
         assert_ne!(preserved.codex_home_path, target.codex_home_path);
+        assert_eq!(
+            std::fs::read(preserved.codex_home_path.join("auth.json")).unwrap(),
+            live_bytes
+        );
+        assert_eq!(
+            std::fs::read(target.codex_home_path.join("auth.json")).unwrap(),
+            target_bytes
+        );
         assert_eq!(
             load_identity(&preserved.codex_home_path)
                 .unwrap()
@@ -806,6 +815,205 @@ mod tests {
             load_identity(&inside).unwrap().provider_account_id.as_deref(),
             Some("acct-live")
         );
+        clear_promote_fixture();
+    }
+
+    fn auth_bytes(home: &Path) -> Vec<u8> {
+        std::fs::read(home.join("auth.json")).unwrap()
+    }
+
+    #[test]
+    fn promote_account_reports_busy_while_accounts_lock_is_held() {
+        let (_dir, root, ambient) = promote_fixture();
+        write_auth(&ambient, "live@example.com", "acct-live");
+        let live_before = auth_bytes(&ambient);
+        let target = managed_target(&root, "target@example.com", "acct-target");
+        let held = super::super::accounts_lock::AccountsLockGuard::acquire().unwrap();
+
+        let error = CodexAccountManager::new()
+            .promote_account(&target, &[])
+            .unwrap_err();
+
+        assert!(
+            error
+                .to_string()
+                .contains("Another CodexBar process is changing Codex accounts")
+        );
+        assert_eq!(auth_bytes(&ambient), live_before);
+        assert_eq!(managed_home_count(&root), 1);
+        drop(held);
+        clear_promote_fixture();
+    }
+
+    #[test]
+    fn promote_account_overwrites_reused_managed_home_with_live_snapshot() {
+        let (_dir, root, ambient) = promote_fixture();
+        write_auth_undated(&ambient, "live@example.com", "acct-live");
+        let live_bytes = auth_bytes(&ambient);
+        // Same identity, a different refresh token and no `last_refresh`:
+        // the freshness check alone would keep this stale copy.
+        let reused = root.join("managed-homes").join("live-old");
+        std::fs::create_dir_all(&reused).unwrap();
+        write_auth_undated(&reused, "live@example.com", "acct-live");
+        let mut stale: serde_json::Value = serde_json::from_slice(&auth_bytes(&reused)).unwrap();
+        stale["tokens"]["refresh_token"] = serde_json::Value::from("refresh-stale-managed");
+        std::fs::write(
+            reused.join("auth.json"),
+            serde_json::to_vec_pretty(&stale).unwrap(),
+        )
+        .unwrap();
+        assert_ne!(auth_bytes(&reused), live_bytes);
+        let target = managed_target(&root, "target@example.com", "acct-target");
+        let target_bytes = auth_bytes(&target.codex_home_path);
+
+        let result = CodexAccountManager::new()
+            .promote_account(&target, &[])
+            .unwrap();
+
+        let preserved = result
+            .materialized_account
+            .expect("the displaced live account is preserved");
+        assert_eq!(
+            managed_home_key(&preserved.codex_home_path),
+            managed_home_key(&reused)
+        );
+        assert_eq!(auth_bytes(&reused), live_bytes);
+        assert_eq!(auth_bytes(&ambient), target_bytes);
+        clear_promote_fixture();
+    }
+
+    #[test]
+    fn promote_account_aborts_when_preserved_copy_changes_before_swap() {
+        let (_dir, root, ambient) = promote_fixture();
+        write_auth(&ambient, "live@example.com", "acct-live");
+        let live_before = auth_bytes(&ambient);
+        let reused = root.join("managed-homes").join("live-old");
+        std::fs::create_dir_all(&reused).unwrap();
+        write_auth(&reused, "live@example.com", "acct-live");
+        let target = managed_target(&root, "target@example.com", "acct-target");
+        let hook_home = reused.clone();
+
+        let error = CodexAccountManager::new()
+            .promote_account_with_recheck_hook(&target, &[], || {
+                write_auth_undated(&hook_home, "live@example.com", "acct-live");
+            })
+            .unwrap_err();
+
+        assert!(error.to_string().contains("does not match the live auth.json"));
+        assert_eq!(auth_bytes(&ambient), live_before);
+        clear_promote_fixture();
+    }
+
+    #[test]
+    fn promote_account_aborts_when_live_auth_changes_mid_transaction() {
+        let (_dir, root, ambient) = promote_fixture();
+        write_auth(&ambient, "live@example.com", "acct-live");
+        let target = managed_target(&root, "target@example.com", "acct-target");
+        let target_bytes = auth_bytes(&target.codex_home_path);
+        let hook_ambient = ambient.clone();
+
+        let error = CodexAccountManager::new()
+            .promote_account_with_recheck_hook(&target, &[], || {
+                write_auth(&hook_ambient, "other@example.com", "acct-other");
+            })
+            .unwrap_err();
+
+        assert!(
+            error
+                .to_string()
+                .contains("The live Codex auth.json changed while it was being promoted")
+        );
+        assert_eq!(
+            load_identity(&ambient).unwrap().provider_account_id.as_deref(),
+            Some("acct-other")
+        );
+        assert_ne!(auth_bytes(&ambient), target_bytes);
+        clear_promote_fixture();
+    }
+
+    #[test]
+    fn promote_account_rejects_target_auth_without_email() {
+        let (_dir, root, ambient) = promote_fixture();
+        write_auth(&ambient, "live@example.com", "acct-live");
+        let live_before = auth_bytes(&ambient);
+        let home = root.join("managed-homes").join("acct-target");
+        std::fs::create_dir_all(&home).unwrap();
+        write_user_auth(&home, "", "acct-target", "auth0|acct-target");
+        let target = make_account(home, "target@example.com", "acct-target");
+
+        let error = CodexAccountManager::new()
+            .promote_account(&target, &[])
+            .unwrap_err();
+
+        assert!(error.to_string().contains("has no email"));
+        assert_eq!(auth_bytes(&ambient), live_before);
+        assert_eq!(managed_home_count(&root), 1);
+        clear_promote_fixture();
+    }
+
+    #[test]
+    fn promote_account_rejects_target_whose_selected_workspace_differs_from_auth_default() {
+        let (_dir, root, ambient) = promote_fixture();
+        write_auth(&ambient, "live@example.com", "acct-live");
+        let live_before = auth_bytes(&ambient);
+        let mut target = managed_target(&root, "target@example.com", "acct-target");
+        target.workspace_account_id = Some("acct-target-other-workspace".to_string());
+
+        let error = CodexAccountManager::new()
+            .promote_account(&target, &[])
+            .unwrap_err();
+
+        assert!(error.to_string().contains("selected workspace differs"));
+        assert_eq!(auth_bytes(&ambient), live_before);
+        assert_eq!(managed_home_count(&root), 1);
+        clear_promote_fixture();
+    }
+
+    #[test]
+    fn promote_account_aborts_when_two_managed_homes_hold_the_live_identity() {
+        let (_dir, root, ambient) = promote_fixture();
+        write_auth(&ambient, "live@example.com", "acct-live");
+        let live_before = auth_bytes(&ambient);
+        let first = root.join("managed-homes").join("live-a");
+        let second = root.join("managed-homes").join("live-b");
+        for home in [&first, &second] {
+            std::fs::create_dir_all(home).unwrap();
+            write_auth_undated(home, "live@example.com", "acct-live");
+        }
+        let first_before = auth_bytes(&first);
+        let second_before = auth_bytes(&second);
+        let target = managed_target(&root, "target@example.com", "acct-target");
+
+        let error = CodexAccountManager::new()
+            .promote_account(&target, &[])
+            .unwrap_err();
+
+        assert!(error.to_string().contains("More than one app-managed home"));
+        assert_eq!(auth_bytes(&ambient), live_before);
+        assert_eq!(auth_bytes(&first), first_before);
+        assert_eq!(auth_bytes(&second), second_before);
+        clear_promote_fixture();
+    }
+
+    #[test]
+    fn promote_account_aborts_when_saved_home_for_live_identity_holds_another_account() {
+        let (_dir, root, ambient) = promote_fixture();
+        write_auth(&ambient, "live@example.com", "acct-live");
+        let live_before = auth_bytes(&ambient);
+        let saved_home = root.join("managed-homes").join("saved-live");
+        std::fs::create_dir_all(&saved_home).unwrap();
+        write_auth(&saved_home, "other@example.com", "acct-other");
+        let saved_before = auth_bytes(&saved_home);
+        let saved_record = make_account(saved_home.clone(), "live@example.com", "acct-live");
+        let target = managed_target(&root, "target@example.com", "acct-target");
+
+        let error = CodexAccountManager::new()
+            .promote_account(&target, std::slice::from_ref(&saved_record))
+            .unwrap_err();
+
+        assert!(error.to_string().contains("now holds a different account"));
+        assert_eq!(auth_bytes(&ambient), live_before);
+        assert_eq!(auth_bytes(&saved_home), saved_before);
         clear_promote_fixture();
     }
 }
