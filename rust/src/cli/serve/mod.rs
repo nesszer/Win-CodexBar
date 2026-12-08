@@ -655,7 +655,13 @@ async fn route_request(request: &ServeRequest, config: &ServeConfig) -> String {
                 return unauthorized_dashboard_response();
             }
             match &config.dashboard {
-                Some(state) => dashboard::snapshot_response(state).await,
+                Some(state) => {
+                    dashboard::snapshot_response(
+                        state,
+                        request.query.get("refresh").is_some_and(|v| v == "1"),
+                    )
+                    .await
+                }
                 None => json_response(
                     500,
                     serde_json::json!({ "error": "dashboard not configured" }),

@@ -76,6 +76,24 @@ async fn serves_first_build_then_cache_within_ttl() {
 }
 
 #[tokio::test]
+async fn forced_get_skips_the_ttl_cache() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let coordinator = SnapshotCoordinator::new(
+        Duration::from_secs(3600),
+        counting_source(calls.clone(), Duration::ZERO),
+    );
+    coordinator.get().await.unwrap();
+    coordinator.get_with(true).await.unwrap();
+    assert_eq!(calls.load(Ordering::SeqCst), 2, "refresh=1 measures again");
+    coordinator.get().await.unwrap();
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        2,
+        "the forced build is cached"
+    );
+}
+
+#[tokio::test]
 async fn expired_ttl_rebuilds() {
     let calls = Arc::new(AtomicUsize::new(0));
     let coordinator = SnapshotCoordinator::new(
