@@ -707,36 +707,54 @@ fn previous_report_clears_after_successful_full_scan() {
 }
 
 #[test]
-fn codex_cache_stale_pricing_report_is_rebuilt_from_days() {
+fn codex_cache_stale_pricing_report_is_not_shown_while_catch_up_is_paused() {
     let (_root, sessions, cache_root) = codex_scan_dirs();
-    write_codex_session_fixture(&sessions, "a.jsonl", 100);
+    let path = write_codex_session_fixture(&sessions, "a.jsonl", 100);
     let fresh = app_scanner(7, &cache_root, &sessions)
         .scan_codex_detailed(None)
         .0;
     assert!(fresh.total_cost_usd > 0.0);
 
-    // Simulate a cache priced under older built-in rates: a stored dollar report,
-    // no fingerprint, and an incomplete window so the stored report would be reused.
+    // A paused catch-up holding a dollar report that was priced under older
+    // built-in rates. Without the pricing check, the paused path shows 999.0.
+    let mut cache = JsonlScanner::load_cache(ProviderId::Codex, Some(&cache_root));
+    cache.previous_report = Some(CachedCostReport {
+        total_cost_usd: 999.0,
+        input_tokens: 0,
+        cached_tokens: 0,
+        output_tokens: 0,
+        reasoning_tokens: None,
+        sessions_count: 1,
+        updated_at: None,
+        partial: false,
+    });
+    cache.codex_pending_paths = vec![path.to_string_lossy().to_string()];
+    cache.codex_scan_incomplete = true;
+    cache.codex_scan_pause_reason = Some(CodexScanPauseReason::NoProgress);
+    JsonlScanner::save_cache(ProviderId::Codex, &mut cache, Some(&cache_root));
+
+    // Save stamps the current fingerprint; overwrite it with one that differs.
     let cache_path = JsonlScanner::cache_path(ProviderId::Codex, Some(&cache_root));
     let mut on_disk: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&cache_path).unwrap()).unwrap();
-    let object = on_disk.as_object_mut().unwrap();
-    object.remove("codex_pricing_fingerprint");
-    object.insert("codex_scan_incomplete".to_string(), serde_json::json!(true));
-    object.insert(
-        "previous_report".to_string(),
-        serde_json::json!({
-            "total_cost_usd": 999.0,
-            "input_tokens": 0,
-            "cached_tokens": 0,
-            "output_tokens": 0,
-            "sessions_count": 1,
-            "partial": false
-        }),
+    on_disk.as_object_mut().unwrap().insert(
+        "codex_pricing_fingerprint".to_string(),
+        serde_json::json!("stale-builtin-rates"),
     );
     std::fs::write(&cache_path, serde_json::to_vec(&on_disk).unwrap()).unwrap();
 
-    let (summary, _) = app_scanner(7, &cache_root, &sessions).scan_codex_detailed(None);
+    // Background pass (not app-driven): the pause must be preserved, so the
+    // summary comes from the token days without reparsing any file.
+    let (summary, stats, paused) = CostScanner::new(7)
+        .with_cache_root(&cache_root)
+        .with_sessions_dirs(vec![sessions.clone()])
+        .scan_codex_detailed_with_cache(None);
+    assert_eq!(stats.files_parsed, 0, "paused pass must not rescan");
+    assert_eq!(
+        paused.codex_scan_pause_reason,
+        Some(CodexScanPauseReason::NoProgress)
+    );
     assert_ne!(summary.total_cost_usd, 999.0);
     assert!((summary.total_cost_usd - fresh.total_cost_usd).abs() < 1e-9);
+    assert!(!summary.history_coverage_established);
 }
