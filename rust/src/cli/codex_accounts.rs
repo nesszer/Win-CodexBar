@@ -31,7 +31,8 @@ pub enum CodexAccountsCommand {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct CodexAccountRow {
     pub id: String,
-    pub email: Option<String>,
+    /// Saved email, else the auth-file email; empty when neither is known.
+    pub email: String,
     /// Whether the saved identity's auth.json could be read and parsed.
     pub readable: bool,
     /// Whether the readable saved identity matches the live ambient auth.
@@ -41,7 +42,13 @@ pub(crate) struct CodexAccountRow {
 /// Read the saved accounts and the ambient auth. Read-only: no refresh,
 /// no writes, no network.
 pub(crate) fn collect_rows() -> anyhow::Result<Vec<CodexAccountRow>> {
-    let accounts = AccountStore::with_path(accounts_file()).load_accounts()?;
+    let accounts = AccountStore::with_path(accounts_file())
+        .load_accounts()
+        .map_err(|error| {
+            anyhow::anyhow!(
+                "The Codex accounts file is invalid ({error}); repair it or move it aside"
+            )
+        })?;
     // Discovery only reads the ambient auth.json; it never refreshes or writes.
     let ambient = CodexAccountManager::new().discover_ambient_account(&accounts);
 
@@ -51,12 +58,16 @@ pub(crate) fn collect_rows() -> anyhow::Result<Vec<CodexAccountRow>> {
             let identity = load_identity(&account.codex_home_path);
             let is_system_account =
                 identity.is_ok() && ambient.as_ref().is_some_and(|live| live.matches(account));
-            let email = account.email_hint.clone().or_else(|| {
-                identity
-                    .as_ref()
-                    .ok()
-                    .and_then(|identity| identity.email.clone())
-            });
+            let email = account
+                .email_hint
+                .clone()
+                .or_else(|| {
+                    identity
+                        .as_ref()
+                        .ok()
+                        .and_then(|identity| identity.email.clone())
+                })
+                .unwrap_or_default();
             CodexAccountRow {
                 id: account.id.to_string(),
                 email,
@@ -76,7 +87,11 @@ pub(crate) fn render(rows: &[CodexAccountRow], json: bool) -> anyhow::Result<Str
         .iter()
         .map(|row| {
             let marker = if row.is_system_account { "*" } else { " " };
-            let email = row.email.as_deref().unwrap_or("-");
+            let email = if row.email.is_empty() {
+                "-"
+            } else {
+                row.email.as_str()
+            };
             let status = if row.readable {
                 ""
             } else {
@@ -238,8 +253,8 @@ mod tests {
         assert_eq!(rows.len(), 2);
         let row_a = row_for(&rows, &a.id);
         let row_b = row_for(&rows, &b.id);
-        assert_eq!(row_a.email.as_deref(), Some("a@example.com"));
-        assert_eq!(row_b.email.as_deref(), Some("b@example.com"));
+        assert_eq!(row_a.email, "a@example.com");
+        assert_eq!(row_b.email, "b@example.com");
         assert!(row_a.readable && row_b.readable);
         assert!(row_a.is_system_account, "live A should match system");
         assert!(!row_b.is_system_account, "B must not match system");
@@ -267,7 +282,9 @@ mod tests {
         let corrupt = make_account(
             sb.root.join("managed-homes").join("corrupt"),
             "c@example.com",
-            "acct-c",
+            // Same workspace as the live account, so only the readable gate
+            // keeps it unmarked.
+            "acct-a",
         );
         std::fs::create_dir_all(&corrupt.codex_home_path).unwrap();
         std::fs::write(corrupt.codex_home_path.join("auth.json"), "{not json").unwrap();
@@ -299,6 +316,16 @@ mod tests {
                 json: true,
             }));
         assert!(run_result.is_ok());
+    }
+
+    #[test]
+    fn invalid_accounts_file_names_the_file_in_the_error() {
+        let _sb = sandbox();
+        let path = accounts_file();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "{not json").unwrap();
+        let error = collect_rows().unwrap_err().to_string();
+        assert!(error.contains("Codex accounts file is invalid"), "{error}");
     }
 
     #[test]
