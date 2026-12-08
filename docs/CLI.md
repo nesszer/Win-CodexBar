@@ -578,6 +578,7 @@ Don't copy upstream CLI docs without checking:
 - There is no Swift CLI product called `CodexBarCLI`. The release ZIP is named `CodexBarCLI-v<version>-windows-x64.zip`, but it holds `codexbar-cli.exe`.
 - There are no macOS Keychain cookie cache flags.
 - There is no Homebrew or Linux tarball install path for Windows.
+- `codex-accounts` prints account UUIDs in lowercase; upstream prints them in uppercase. Both cases are accepted as `promote` selectors.
 - Card and claude-swap behavior from upstream may be missing or different. Trust `codexbar <command> --help` on this binary.
 
 ## Related
