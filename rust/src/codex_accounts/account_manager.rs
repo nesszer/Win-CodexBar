@@ -341,7 +341,14 @@ impl CodexAccountManager {
         // as `repair_destination` does.
         let legacy_email_match = target.effective_workspace_account_id().is_none()
             && target.normalized_email_hint().is_some()
-            && target_on_disk.normalized_email_hint() == target.normalized_email_hint();
+            && target_on_disk.normalized_email_hint() == target.normalized_email_hint()
+            && match (
+                target.normalized_auth_subject(),
+                target_on_disk.normalized_auth_subject(),
+            ) {
+                (Some(saved), Some(on_disk)) => saved == on_disk,
+                _ => true,
+            };
         if !target.selected_workspace_differs_from_auth_default(
             target_identity.provider_account_id.as_deref(),
         ) && !legacy_email_match

@@ -1220,6 +1220,32 @@ mod tests {
     }
 
     #[test]
+    fn promote_account_rejects_a_legacy_target_row_whose_subject_changed() {
+        let (_dir, root, ambient) = promote_fixture();
+        write_auth(&ambient, "live@example.com", "acct-live");
+        let live_before = auth_bytes(&ambient);
+        let mut target = managed_target(&root, "target@example.com", "acct-target");
+        target.provider_account_id = None;
+        target.workspace_account_id = None;
+        target.auth_subject = Some("auth0|saved-user".to_string());
+        // Same email, but signed in as another user since the row was saved.
+        write_user_auth(
+            &target.codex_home_path,
+            "target@example.com",
+            "acct-target",
+            "auth0|other-user",
+        );
+
+        let error = CodexAccountManager::new()
+            .promote_account(&target, std::slice::from_ref(&target))
+            .unwrap_err();
+
+        assert!(error.to_string().contains("now holds a different account"));
+        assert_eq!(auth_bytes(&ambient), live_before);
+        clear_promote_fixture();
+    }
+
+    #[test]
     fn promote_account_rejects_importing_a_live_account_without_email() {
         let (_dir, root, ambient) = promote_fixture();
         write_user_auth(&ambient, "", "acct-live", "auth0|acct-live");
