@@ -645,6 +645,7 @@ impl CostScanner {
         // copy of the same child does, a replacement with another history does
         // not. A paginated continuation's counters do not replay the baseline;
         // its first row with total and last usage implies one (total minus last).
+        // A file without such a row proves nothing and drops the cached baseline.
         // It keeps the cached baseline when that is not above the implied one,
         // as for an unchanged copy whose baseline the parser raised from that
         // same row. Otherwise it bills from the implied one, since the parser
@@ -685,6 +686,9 @@ impl CostScanner {
                     return deferred(bytes);
                 }
                 replay_bytes = bytes;
+                if implied.is_none() {
+                    reusable_cached_fork_state = None;
+                }
                 implied_paginated_baseline =
                     implied.zip(cached_inherited).and_then(|(implied, cached)| {
                         let within = cached.input <= implied.input
@@ -1029,7 +1033,10 @@ impl CostScanner {
             bytes_read: parse_result.bytes_read,
             is_complete: parse_result.is_complete,
             replay_bytes: 0,
-            baseline_established: accepted_archived_replay,
+            // A baseline kept through this file's own evidence is saved below
+            // with its new identity, so the next scan resumes from it even when
+            // the check used the whole allowance.
+            baseline_established: accepted_archived_replay || kept_by_current_file,
         });
         let locally_resolved = parse_result.fork_baseline_locally_resolved;
         let codex_fork_accounting_state = if is_fork

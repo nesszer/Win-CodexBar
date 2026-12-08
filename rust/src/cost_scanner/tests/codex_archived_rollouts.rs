@@ -1436,8 +1436,13 @@ fn write_paginated_child(sessions: &Path, fork_at: DateTime<Utc>, rows: &[(i64, 
 /// A paginated continuation validated against the live parent (100) raises its
 /// baseline to its first row's implied 180 (200 minus 20) and bills 20. The parent
 /// is then archived and `replacement` rows are put at the child's path as another
-/// physical file. Returns the child's tokens after the replacement.
-fn paginated_child_tokens_after_replacement(replacement: Option<&[(i64, i64)]>) -> i64 {
+/// physical file, with their last usage under an unread key when `last_usage` is
+/// false. Returns
+/// the Codex home and the child's path, before any scan sees the replacement.
+fn replace_paginated_child(
+    replacement: Option<&[(i64, i64)]>,
+    last_usage: bool,
+) -> (CodexHome, PathBuf) {
     let codex = CodexHome::new();
     let base = recent_codex_fixture_time();
     let parent = write_codex_fork_session_fixture(
@@ -1465,7 +1470,34 @@ fn paginated_child_tokens_after_replacement(replacement: Option<&[(i64, i64)]>) 
 
     std::thread::sleep(std::time::Duration::from_millis(50));
     let staged = write_paginated_child(&codex.graveyard, fork_at, replacement.unwrap_or(original));
+    if !last_usage {
+        let rows: String = std::fs::read_to_string(&staged)
+            .unwrap()
+            .lines()
+            .map(|line| {
+                let mut row: serde_json::Value = serde_json::from_str(line).unwrap();
+                if let Some(info) = row
+                    .pointer_mut("/payload/info")
+                    .and_then(serde_json::Value::as_object_mut)
+                {
+                    // Same length, so the file keeps its size: a smaller file
+                    // is deferred by a background scan before any check.
+                    if let Some(last) = info.remove("last_token_usage") {
+                        info.insert("past_token_usage".to_owned(), last);
+                    }
+                }
+                format!("{row}\n")
+            })
+            .collect();
+        std::fs::write(&staged, rows).unwrap();
+    }
     std::fs::rename(&staged, &child).unwrap();
+    (codex, child)
+}
+
+/// The child's tokens after a background scan of its replacement.
+fn paginated_child_tokens_after_replacement(replacement: Option<&[(i64, i64)]>) -> i64 {
+    let (codex, child) = replace_paginated_child(replacement, true);
     let (_, _, cache) = background_scan(7, &codex.dirs(), &codex.cache_root);
     let entry = cached_file(&cache, &child);
     assert!(!entry.codex_unresolved_fork_parent);
@@ -1482,6 +1514,31 @@ fn a_replaced_paginated_child_of_an_archived_parent_bills_from_its_own_rows() {
     );
     // A restored, unchanged copy keeps its 20.
     assert_eq!(paginated_child_tokens_after_replacement(None), 20);
+}
+
+#[test]
+fn a_replaced_paginated_child_whose_check_uses_the_whole_allowance_is_progress() {
+    // The implied-baseline check reads the whole replacement, leaving no byte for
+    // its parse. The baseline saved with its new identity is progress, so the
+    // background scan does not pause and the next one bills its own 20.
+    let (codex, child) = replace_paginated_child(Some(&[(190, 20)]), true);
+    let child_len = i64::try_from(std::fs::metadata(&child).unwrap().len()).unwrap();
+    let (_, _, cache) = budget_scan(&codex, child_len, false);
+    assert!(cache.codex_scan_pause_reason.is_none());
+    let (_, _, cache) = budget_scan(&codex, child_len, false);
+    assert!(cache.codex_scan_pause_reason.is_none());
+    let entry = cached_file(&cache, &child);
+    assert!(!entry.codex_unresolved_fork_parent);
+    assert_eq!(cached_input_total(entry), 20);
+}
+
+#[test]
+fn a_replaced_paginated_child_without_an_implied_baseline_stays_unresolved() {
+    // The replacement's row has a total (190) but no last usage, so nothing in it
+    // implies a baseline. The cached 180 is not reused to bill 10.
+    let (codex, child) = replace_paginated_child(Some(&[(190, 20)]), false);
+    let (_, _, cache) = background_scan(7, &codex.dirs(), &codex.cache_root);
+    assert!(cached_file(&cache, &child).codex_unresolved_fork_parent);
 }
 
 #[test]
