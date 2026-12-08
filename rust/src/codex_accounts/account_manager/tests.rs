@@ -1202,6 +1202,24 @@ mod tests {
     }
 
     #[test]
+    fn promote_account_accepts_a_legacy_target_row_without_ids_by_email() {
+        let (_dir, root, ambient) = promote_fixture();
+        write_auth(&ambient, "live@example.com", "acct-live");
+        let mut target = managed_target(&root, "target@example.com", "acct-target");
+        target.provider_account_id = None;
+        target.workspace_account_id = None;
+        let target_bytes = auth_bytes(&target.codex_home_path);
+
+        let result = CodexAccountManager::new()
+            .promote_account(&target, std::slice::from_ref(&target))
+            .unwrap();
+
+        assert!(result.replaced_live_auth);
+        assert_eq!(auth_bytes(&ambient), target_bytes);
+        clear_promote_fixture();
+    }
+
+    #[test]
     fn promote_account_rejects_importing_a_live_account_without_email() {
         let (_dir, root, ambient) = promote_fixture();
         write_user_auth(&ambient, "", "acct-live", "auth0|acct-live");

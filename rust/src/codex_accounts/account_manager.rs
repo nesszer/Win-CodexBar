@@ -332,14 +332,20 @@ impl CodexAccountManager {
         // Checked before the already-live answer, so a stale row is never
         // reported as live. A selected-workspace mismatch gets its own
         // message below instead.
-        if !target.selected_workspace_differs_from_auth_default(
-            target_identity.provider_account_id.as_deref(),
-        ) && !candidate_account(
+        let target_on_disk = candidate_account(
             target_identity.clone(),
             &target.codex_home_path,
             CodexAccountSource::ManagedByApp,
-        )
-        .matches(target)
+        );
+        // A legacy row with no workspace or provider id is matched by email,
+        // as `repair_destination` does.
+        let legacy_email_match = target.effective_workspace_account_id().is_none()
+            && target.normalized_email_hint().is_some()
+            && target_on_disk.normalized_email_hint() == target.normalized_email_hint();
+        if !target.selected_workspace_differs_from_auth_default(
+            target_identity.provider_account_id.as_deref(),
+        ) && !legacy_email_match
+            && !target_on_disk.matches(target)
         {
             return Err(CodexAccountManagerError::Message(
                 "The selected account's auth.json now holds a different account, so it was not promoted. Nothing was replaced."
