@@ -1,7 +1,10 @@
 //! Cross-process lock for Codex account changes.
 //!
-//! The app and the CLI both replace the ambient `auth.json`. Holding this lock
-//! keeps the two processes from interleaving those writes. It is a dedicated
+//! The app's account switch (`switch_active_account`) and the CLI's
+//! `promote_account` take this lock, so those two never interleave. Token
+//! refresh writes (`fetch_coordination::synchronize_active_copy`,
+//! `credentials::save_credentials`) and other `accounts.json` writers do not
+//! take it. It is a dedicated
 //! `codex-accounts.lock` file in the app support directory. It is never
 //! `auth.json` or `accounts.json`: Windows file locks are mandatory, and locking
 //! those would block Codex and the app from reading them.

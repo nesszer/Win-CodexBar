@@ -1156,6 +1156,45 @@ mod tests {
         clear_promote_fixture();
     }
 
+    #[test]
+    fn promote_account_rejects_a_target_home_signed_in_as_another_account() {
+        let (_dir, root, ambient) = promote_fixture();
+        write_auth(&ambient, "live@example.com", "acct-live");
+        let live_before = auth_bytes(&ambient);
+        let home = root.join("managed-homes").join("acct-target");
+        std::fs::create_dir_all(&home).unwrap();
+        write_auth(&home, "other@example.com", "acct-other");
+        let target_before = auth_bytes(&home);
+        let target = make_account(home.clone(), "target@example.com", "acct-target");
+
+        let error = CodexAccountManager::new()
+            .promote_account(&target, std::slice::from_ref(&target))
+            .unwrap_err();
+
+        assert!(error.to_string().contains("now holds a different account"));
+        assert_eq!(auth_bytes(&ambient), live_before);
+        assert_eq!(auth_bytes(&home), target_before);
+        assert_eq!(managed_home_count(&root), 1);
+        clear_promote_fixture();
+    }
+
+    #[test]
+    fn promote_account_rejects_importing_a_live_account_without_email() {
+        let (_dir, root, ambient) = promote_fixture();
+        write_user_auth(&ambient, "", "acct-live", "auth0|acct-live");
+        let live_before = auth_bytes(&ambient);
+        let target = managed_target(&root, "target@example.com", "acct-target");
+
+        let error = CodexAccountManager::new()
+            .promote_account(&target, std::slice::from_ref(&target))
+            .unwrap_err();
+
+        assert!(error.to_string().contains("has no email"));
+        assert_eq!(auth_bytes(&ambient), live_before);
+        assert_eq!(managed_home_count(&root), 1);
+        clear_promote_fixture();
+    }
+
     /// The promote identity comes from the snapshot it was given, not from a
     /// second read of the live file, which may have changed in between.
     #[test]

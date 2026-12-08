@@ -17,7 +17,9 @@ use clap::{Args, Subcommand};
 use serde::Serialize;
 
 use crate::codex_accounts::file_locations::accounts_file;
-use crate::codex_accounts::{AccountStore, CodexAccount, CodexAccountManager, load_identity};
+use crate::codex_accounts::{
+    AccountStore, CodexAccount, CodexAccountManager, CodexAccountSource, load_identity,
+};
 
 #[derive(Args, Debug, Default)]
 pub struct CodexAccountsArgs {
@@ -114,8 +116,10 @@ pub(crate) struct CodexPromoteReceipt {
     pub backup_note: Option<String>,
 }
 
-/// Pick the one saved account named by an exact UUID or a case-insensitive
-/// email. A shared email is ambiguous and needs the UUID.
+/// Pick the one saved managed account named by an exact UUID or a
+/// case-insensitive email. The email is the one `list` shows: the saved email,
+/// else the one in the account's `auth.json`. A shared email is ambiguous and
+/// needs the UUID.
 fn resolve_account<'a>(
     selector: &str,
     accounts: &'a [CodexAccount],
@@ -124,11 +128,18 @@ fn resolve_account<'a>(
     let id = uuid::Uuid::parse_str(selector).ok();
     let matches: Vec<&CodexAccount> = accounts
         .iter()
+        // Only managed rows can be promoted; a saved system row is not one.
+        .filter(|account| account.source == CodexAccountSource::ManagedByApp)
         .filter(|account| match id {
             Some(id) => account.id == id,
             None => account
                 .email_hint
-                .as_deref()
+                .clone()
+                .or_else(|| {
+                    load_identity(&account.codex_home_path)
+                        .ok()
+                        .and_then(|identity| identity.email)
+                })
                 .is_some_and(|email| email.trim().eq_ignore_ascii_case(selector)),
         })
         .collect();
@@ -478,6 +489,43 @@ mod tests {
         assert!(Cli::try_parse_from(["codex-accounts", "promote"]).is_err());
         let list = Cli::try_parse_from(["codex-accounts"]).unwrap();
         assert!(list.args.command.is_none());
+    }
+
+    #[test]
+    fn promote_ignores_saved_system_rows_and_accepts_the_listed_auth_email() {
+        let sb = sandbox();
+        let (a, b) = two_accounts_with_live_a(&sb);
+        // A saved system row sharing B's email must not make B ambiguous.
+        let mut system_row = make_account(sb.home.clone(), "b@example.com", "acct-other");
+        system_row.source = CodexAccountSource::Ambient;
+        // C has no saved email; `list` shows the one from its auth.json.
+        let mut c = make_account(
+            sb.root.join("managed-homes").join("c"),
+            "c@example.com",
+            "acct-c",
+        );
+        c.email_hint = None;
+        write_auth(
+            &c.codex_home_path,
+            "c@example.com",
+            "acct-c",
+            ACCESS_B,
+            REFRESH_B,
+        );
+        save_accounts(&sb, &[a.clone(), b.clone(), system_row.clone(), c.clone()]);
+
+        let accounts = load_saved_accounts().unwrap();
+        assert_eq!(
+            resolve_account("b@example.com", &accounts).unwrap().id,
+            b.id
+        );
+        assert!(resolve_account(&system_row.id.to_string(), &accounts).is_err());
+        let rows = collect_rows().unwrap();
+        assert_eq!(row_for(&rows, &c.id).email, "c@example.com");
+        assert_eq!(
+            resolve_account("C@example.com", &accounts).unwrap().id,
+            c.id
+        );
     }
 
     #[test]

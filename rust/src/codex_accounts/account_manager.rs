@@ -364,6 +364,19 @@ impl CodexAccountManager {
                     .to_string(),
             ));
         }
+        // The selected row's home may have been signed in as someone else.
+        if !candidate_account(
+            target_identity.clone(),
+            &target.codex_home_path,
+            CodexAccountSource::ManagedByApp,
+        )
+        .matches(target)
+        {
+            return Err(CodexAccountManagerError::Message(
+                "The selected account's auth.json now holds a different account, so it was not promoted. Nothing was replaced."
+                    .to_string(),
+            ));
+        }
         if live_contents.is_some() && ambient_account.is_none() {
             return Err(CodexAccountManagerError::Message(
                 "The live Codex auth.json could not be read as an account, so it was not replaced."
@@ -392,6 +405,13 @@ impl CodexAccountManager {
                 )
             })
             .unwrap_or_default();
+        // Errors without their own text get the backup note too.
+        let noted = |error: CodexAccountManagerError| match error {
+            CodexAccountManagerError::Io(error) if !backup_note.is_empty() => {
+                CodexAccountManagerError::Message(format!("{error}.{backup_note}"))
+            }
+            other => other,
+        };
         // Upstream commits the displaced account to the store before the swap,
         // so `list` shows it and it can be promoted back.
         let materialized_account = match materialized_account {
@@ -405,12 +425,16 @@ impl CodexAccountManager {
         };
 
         before_recheck();
-        if read_optional_auth(&target_auth_path)?.as_deref() != Some(target_contents.as_str()) {
+        if read_optional_auth(&target_auth_path)
+            .map_err(&noted)?
+            .as_deref()
+            != Some(target_contents.as_str())
+        {
             return Err(CodexAccountManagerError::Message(format!(
                 "The selected account's auth.json changed while it was being promoted. Nothing was replaced; try again.{backup_note}"
             )));
         }
-        if read_optional_auth(&live_auth_path)? != live_contents {
+        if read_optional_auth(&live_auth_path).map_err(&noted)? != live_contents {
             return Err(CodexAccountManagerError::Message(format!(
                 "The live Codex auth.json changed while it was being promoted. Nothing was replaced; try again.{backup_note}"
             )));
@@ -418,7 +442,7 @@ impl CodexAccountManager {
         // Upstream `verifyPreservedLiveAuth`: the swap removes the only other
         // copy, so the preserved home must hold the exact live snapshot.
         if let (Some(preserved), Some(live)) = (&materialized_account, &live_contents)
-            && !preserved_auth_matches(preserved, live)?
+            && !preserved_auth_matches(preserved, live).map_err(&noted)?
         {
             return Err(CodexAccountManagerError::Message(format!(
                 "The copy of the live account in {} does not match the live auth.json. Nothing was replaced; try again.{backup_note}",
@@ -426,8 +450,12 @@ impl CodexAccountManager {
             )));
         }
 
-        fs::create_dir_all(&ambient_home)?;
-        write_auth_contents(&ambient_home, target_contents.as_bytes())?;
+        fs::create_dir_all(&ambient_home)
+            .map_err(CodexAccountManagerError::from)
+            .map_err(&noted)?;
+        write_auth_contents(&ambient_home, target_contents.as_bytes())
+            .map_err(CodexAccountManagerError::from)
+            .map_err(&noted)?;
 
         let kept = match &materialized_account {
             Some(preserved) => format!(
@@ -490,12 +518,21 @@ impl CodexAccountManager {
             managed_home_key(&target.codex_home_path),
             managed_home_key(&ambient.codex_home_path),
         ];
+        // A link or junction can name the live or target home under another path.
+        let protected = [&ambient.codex_home_path, &target.codex_home_path];
+        let aliases_protected = |home: &Path| {
+            protected.iter().any(|other| {
+                same_file(home, other)
+                    || same_file(&home.join("auth.json"), &other.join("auth.json"))
+            })
+        };
         let mut stored: Vec<&CodexAccount> = existing
             .iter()
             .filter(|account| {
                 account.source == CodexAccountSource::ManagedByApp
                     && account.id != target.id
                     && !excluded.contains(&managed_home_key(&account.codex_home_path))
+                    && !aliases_protected(&account.codex_home_path)
             })
             .collect();
         stored.sort_by_key(|account| managed_home_key(&account.codex_home_path));
@@ -527,7 +564,11 @@ impl CodexAccountManager {
                 self.managed_homes_matching(&live)?
                     .into_iter()
                     .map(|home| (managed_home_key(&home), home, None))
-                    .filter(|(key, _, _)| !excluded.contains(key) && !stored_keys.contains(key)),
+                    .filter(|(key, home, _)| {
+                        !excluded.contains(key)
+                            && !stored_keys.contains(key)
+                            && !aliases_protected(home)
+                    }),
             )
             .collect();
         refresh.sort_by(|a, b| a.0.cmp(&b.0));
@@ -536,6 +577,14 @@ impl CodexAccountManager {
             Some((_, home, id)) => (home, id),
             None => match self.repair_destination(&stored, &live)? {
                 Some(account) => (account.codex_home_path.clone(), Some(account.id)),
+                // Upstream `liveIdentityMissingForPreservation`: a new home
+                // needs an email, or the account could never be promoted back.
+                None if live.normalized_email_hint().is_none() => {
+                    return Err(CodexAccountManagerError::Message(
+                        "The live Codex auth.json has no email, so it could not be kept as a managed account. Nothing was replaced."
+                            .to_string(),
+                    ));
+                }
                 None => (
                     managed_homes_directory().join(Uuid::new_v4().to_string()),
                     None,
@@ -571,8 +620,17 @@ impl CodexAccountManager {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
             Err(error) => return Err(error.into()),
         };
-        fs::create_dir_all(&destination)?;
-        write_auth_contents(&destination, live_contents.as_bytes())?;
+        let write = fs::create_dir_all(&destination)
+            .and_then(|()| write_auth_contents(&destination, live_contents.as_bytes()));
+        if let Err(error) = write {
+            return Err(match &replaced_backup {
+                Some(backup) => CodexAccountManagerError::Message(format!(
+                    "{error}. The managed home's previous auth.json is backed up in {}.",
+                    backup.display()
+                )),
+                None => error.into(),
+            });
+        }
         Ok((preserved, replaced_backup))
     }
 
@@ -981,6 +1039,14 @@ fn ambient_account_from_contents(
         CodexAccountSource::Ambient,
         discovered_at,
     ))
+}
+
+/// Whether `a` and `b` resolve to the same existing file or directory.
+fn same_file(a: &Path, b: &Path) -> bool {
+    match (fs::canonicalize(a), fs::canonicalize(b)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
 }
 
 /// Save `preserved` to `accounts.json`, re-read under the accounts lock. The
