@@ -68,6 +68,9 @@ pub struct CodexPromoteResult {
     /// App-managed home that now holds the displaced live account, if any.
     pub materialized_account: Option<CodexAccount>,
     pub ambient_account: Option<CodexAccount>,
+    /// Backup of the different `auth.json` a reused managed home held before
+    /// the live snapshot replaced it.
+    pub replaced_managed_auth_backup: Option<PathBuf>,
 }
 
 /// Discovers, authenticates and switches Codex accounts.
@@ -185,26 +188,11 @@ impl CodexAccountManager {
     /// Discover the ambient `~/.codex` account.
     pub fn discover_ambient_account(&self, existing: &[CodexAccount]) -> Option<CodexAccount> {
         let home_path = ambient_codex_home();
-        let auth_path = home_path.join("auth.json");
-        if !home_path.is_dir() || !auth_path.exists() {
+        if !home_path.is_dir() {
             return None;
         }
-        let identity = load_identity(&home_path).ok()?;
-        if identity.email.is_none() && identity.provider_account_id.is_none() {
-            return None;
-        }
-
-        let candidate =
-            candidate_account(identity.clone(), &home_path, CodexAccountSource::Ambient);
-        let matched = existing.iter().find(|account| candidate.matches(account));
-        let discovered_at = directory_timestamp(&home_path);
-        Some(build_discovered_account(
-            matched,
-            identity,
-            home_path,
-            CodexAccountSource::Ambient,
-            discovered_at,
-        ))
+        let contents = fs::read_to_string(home_path.join("auth.json")).ok()?;
+        ambient_account_from_contents(&contents, &home_path, existing)
     }
 
     /// Switch the ambient identity to `target`, materializing the previous
@@ -338,8 +326,11 @@ impl CodexAccountManager {
 
         let live_auth_path = ambient_home.join("auth.json");
         let live_contents = read_optional_auth(&live_auth_path)?;
-
-        let ambient_account = self.discover_ambient_account(existing);
+        // Derive the live identity from the same snapshot that is preserved,
+        // never from a second read of the file.
+        let ambient_account = live_contents
+            .as_deref()
+            .and_then(|contents| ambient_account_from_contents(contents, &ambient_home, existing));
         if ambient_account
             .as_ref()
             .is_some_and(|ambient| ambient.matches(target))
@@ -347,6 +338,7 @@ impl CodexAccountManager {
             return Ok(CodexPromoteResult {
                 materialized_account: None,
                 ambient_account,
+                replaced_managed_auth_backup: None,
             });
         }
         // Upstream `requiredTargetAuthMaterial`: the promoted live account must
@@ -374,31 +366,38 @@ impl CodexAccountManager {
             ));
         }
 
-        let materialized_account = match (&ambient_account, &live_contents) {
-            (Some(ambient), Some(live)) => {
-                Some(self.preserve_displaced_live(ambient, live, target, existing)?)
-            }
-            (None, None) => None,
-            _ => {
-                return Err(CodexAccountManagerError::Message(
-                    "The live Codex auth.json changed while it was being promoted. Nothing was replaced; try again."
-                        .to_string(),
-                ));
-            }
-        };
+        // The ambient account is only derived from live contents, so the two
+        // are either both present or both absent here.
+        let (materialized_account, replaced_managed_auth_backup) =
+            match (&ambient_account, &live_contents) {
+                (Some(ambient), Some(live)) => {
+                    let (preserved, backup) =
+                        self.preserve_displaced_live(ambient, live, target, existing)?;
+                    (Some(preserved), backup)
+                }
+                _ => (None, None),
+            };
+        // Every error past this point names the backup of a replaced home.
+        let backup_note = replaced_managed_auth_backup
+            .as_ref()
+            .map(|path| {
+                format!(
+                    " The managed home's previous auth.json is backed up in {}.",
+                    path.display()
+                )
+            })
+            .unwrap_or_default();
 
         before_recheck();
         if read_optional_auth(&target_auth_path)?.as_deref() != Some(target_contents.as_str()) {
-            return Err(CodexAccountManagerError::Message(
-                "The selected account's auth.json changed while it was being promoted. Nothing was replaced; try again."
-                    .to_string(),
-            ));
+            return Err(CodexAccountManagerError::Message(format!(
+                "The selected account's auth.json changed while it was being promoted. Nothing was replaced; try again.{backup_note}"
+            )));
         }
         if read_optional_auth(&live_auth_path)? != live_contents {
-            return Err(CodexAccountManagerError::Message(
-                "The live Codex auth.json changed while it was being promoted. Nothing was replaced; try again."
-                    .to_string(),
-            ));
+            return Err(CodexAccountManagerError::Message(format!(
+                "The live Codex auth.json changed while it was being promoted. Nothing was replaced; try again.{backup_note}"
+            )));
         }
         // Upstream `verifyPreservedLiveAuth`: the swap removes the only other
         // copy, so the preserved home must hold the exact live snapshot.
@@ -406,7 +405,7 @@ impl CodexAccountManager {
             && !preserved_auth_matches(preserved, live)?
         {
             return Err(CodexAccountManagerError::Message(format!(
-                "The copy of the live account in {} does not match the live auth.json. Nothing was replaced; try again.",
+                "The copy of the live account in {} does not match the live auth.json. Nothing was replaced; try again.{backup_note}",
                 preserved.codex_home_path.display()
             )));
         }
@@ -416,7 +415,7 @@ impl CodexAccountManager {
 
         let kept = match &materialized_account {
             Some(preserved) => format!(
-                "The displaced account's auth.json is kept in {}.",
+                "The displaced account's auth.json is kept in {}.{backup_note}",
                 preserved.codex_home_path.display()
             ),
             None => "There was no previous live account to keep.".to_string(),
@@ -432,7 +431,7 @@ impl CodexAccountManager {
             && !preserved_auth_matches(preserved, live).unwrap_or(false)
         {
             return Err(CodexAccountManagerError::Message(format!(
-                "The live Codex auth.json was replaced, but the displaced account's copy in {} changed afterwards. Check that home before removing it.",
+                "The live Codex auth.json was replaced, but the displaced account's copy in {} changed afterwards. Check that home before removing it.{backup_note}",
                 preserved.codex_home_path.display()
             )));
         }
@@ -440,73 +439,163 @@ impl CodexAccountManager {
         Ok(CodexPromoteResult {
             materialized_account,
             ambient_account: self.discover_ambient_account(existing),
+            replaced_managed_auth_backup,
         })
     }
 
     /// Write the exact live snapshot into an app-managed home before promote
-    /// replaces the live `auth.json`.
+    /// replaces the live `auth.json`, returning that home and the backup of a
+    /// different `auth.json` it held before.
     ///
     /// Unlike `materialize_as_managed`, it always writes `live_contents`: the
     /// live file is about to be replaced, so a freshness check must not keep an
-    /// older copy. Port of upstream `CodexDisplacedLivePreservationPlanner` and
-    /// the executor's `validateDestinationAuth`. Upstream reuses the first of
-    /// several matching homes; this aborts instead, so it never picks one
-    /// silently.
+    /// older copy. Port of upstream `CodexDisplacedLivePreservationPlanner`:
+    /// refresh the first saved home (by home key) that holds the live identity,
+    /// else repair a saved home whose metadata names it, else import a fresh
+    /// home. Beyond upstream, an unsaved managed home on disk that already
+    /// holds the live identity also counts as a refresh destination, and a
+    /// reused home's different `auth.json` is backed up before it is replaced.
     fn preserve_displaced_live(
         &self,
         ambient: &CodexAccount,
         live_contents: &str,
         target: &CodexAccount,
         existing: &[CodexAccount],
-    ) -> Result<CodexAccount, CodexAccountManagerError> {
+    ) -> Result<(CodexAccount, Option<PathBuf>), CodexAccountManagerError> {
+        // Match against the live auth itself, never a saved fallback hint.
+        let live_identity = identity_from_credentials(&parse_credentials_json(live_contents)?);
+        let live = candidate_account(
+            live_identity,
+            &ambient.codex_home_path,
+            CodexAccountSource::Ambient,
+        );
         let excluded = [
             managed_home_key(&target.codex_home_path),
             managed_home_key(&ambient.codex_home_path),
         ];
-        let mut owners: Vec<(String, PathBuf)> = existing
+        let mut stored: Vec<&CodexAccount> = existing
             .iter()
             .filter(|account| {
                 account.source == CodexAccountSource::ManagedByApp
                     && account.id != target.id
-                    && account.matches(ambient)
+                    && !excluded.contains(&managed_home_key(&account.codex_home_path))
             })
-            .map(|account| account.codex_home_path.clone())
-            .chain(self.managed_homes_matching(ambient)?)
-            .map(|home| {
-                let resolved = std::path::absolute(&home).unwrap_or(home);
-                (managed_home_key(&resolved), resolved)
-            })
-            .filter(|(key, _)| !excluded.contains(key))
             .collect();
-        owners.sort_by(|a, b| a.0.cmp(&b.0));
-        owners.dedup_by(|a, b| a.0 == b.0);
-        if owners.len() > 1 {
+        stored.sort_by_key(|account| managed_home_key(&account.codex_home_path));
+        let stored_keys: Vec<String> = stored
+            .iter()
+            .map(|account| managed_home_key(&account.codex_home_path))
+            .collect();
+
+        // Refresh: saved identity and the home's auth both name the live
+        // account. Duplicates are allowed; the first by home key wins.
+        let mut refresh: Vec<(String, PathBuf)> = stored
+            .iter()
+            .filter(|account| {
+                account.matches(&live)
+                    && home_auth_account(&account.codex_home_path)
+                        .is_some_and(|on_disk| on_disk.matches(&live))
+            })
+            .map(|account| {
+                (
+                    managed_home_key(&account.codex_home_path),
+                    account.codex_home_path.clone(),
+                )
+            })
+            .chain(
+                self.managed_homes_matching(&live)?
+                    .into_iter()
+                    .map(|home| (managed_home_key(&home), home))
+                    .filter(|(key, _)| !excluded.contains(key) && !stored_keys.contains(key)),
+            )
+            .collect();
+        refresh.sort_by(|a, b| a.0.cmp(&b.0));
+
+        let destination = match refresh.into_iter().next() {
+            Some((_, home)) => home,
+            None => match self.repair_destination(&stored, &live)? {
+                Some(home) => home,
+                None => managed_homes_directory().join(Uuid::new_v4().to_string()),
+            },
+        };
+        let destination = std::path::absolute(&destination).unwrap_or(destination);
+
+        // Never destroy the bytes a reused home held: back them up first, and
+        // replace nothing when the backup fails.
+        let auth_path = destination.join("auth.json");
+        let replaced_backup = match fs::read(&auth_path) {
+            Ok(previous) if previous != live_contents.as_bytes() => {
+                let backup_path = unused_backup_path("managed-auth");
+                copy_private_file(&auth_path, &backup_path)?;
+                Some(backup_path)
+            }
+            Ok(_) => None,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error.into()),
+        };
+        fs::create_dir_all(&destination)?;
+        write_auth_contents(&destination, live_contents.as_bytes())?;
+        Ok((managed_copy_of(ambient, destination), replaced_backup))
+    }
+
+    /// Upstream repair rule: a saved account whose metadata names the live
+    /// account (same workspace, and same email when live has one, or a legacy
+    /// no-workspace account with the same email) and whose home is missing or
+    /// unreadable. Rejects when such a home readably holds another account.
+    fn repair_destination(
+        &self,
+        stored: &[&CodexAccount],
+        live: &CodexAccount,
+    ) -> Result<Option<PathBuf>, CodexAccountManagerError> {
+        let live_workspace = live.effective_workspace_account_id();
+        let live_email = live.normalized_email_hint();
+        let candidates: Vec<&CodexAccount> = stored
+            .iter()
+            .copied()
+            .filter(|account| {
+                let saved_workspace = account.effective_workspace_account_id();
+                if let Some(live_workspace) = &live_workspace
+                    && saved_workspace.as_ref() == Some(live_workspace)
+                {
+                    return live_email.is_none() || account.normalized_email_hint() == live_email;
+                }
+                saved_workspace.is_none() && account.normalized_email_hint() == live_email
+            })
+            .collect();
+        let with_workspace: Vec<&CodexAccount> = candidates
+            .iter()
+            .copied()
+            .filter(|account| account.effective_workspace_account_id().is_some())
+            .collect();
+        let destinations = if with_workspace.is_empty() {
+            candidates
+        } else {
+            with_workspace
+        };
+
+        if destinations.iter().any(|account| {
+            home_auth_account(&account.codex_home_path)
+                .is_some_and(|on_disk| !on_disk.matches(live))
+        }) {
             return Err(CodexAccountManagerError::Message(
-                "More than one app-managed home holds the live Codex account, so it was not replaced. Remove the duplicate account first."
+                "The saved home for the live Codex account now holds a different account, so it was not replaced."
                     .to_string(),
             ));
         }
 
-        let destination = match owners.pop() {
-            Some((_, home)) => {
-                // A saved account for this identity whose home now holds a
-                // different account must not be overwritten.
-                if self
-                    .discovered_managed_account(&home, std::slice::from_ref(ambient))
-                    .is_some_and(|on_disk| !on_disk.matches(ambient))
-                {
-                    return Err(CodexAccountManagerError::Message(
-                        "The saved home for the live Codex account now holds a different account, so it was not replaced."
-                            .to_string(),
-                    ));
-                }
-                home
+        let first_with_workspace = destinations
+            .iter()
+            .find(|account| account.effective_workspace_account_id().is_some());
+        let repaired = match first_with_workspace {
+            Some(account) if home_auth_account(&account.codex_home_path).is_none() => {
+                Some(*account)
             }
-            None => managed_homes_directory().join(Uuid::new_v4().to_string()),
+            _ => destinations
+                .iter()
+                .find(|account| account.effective_workspace_account_id().is_none())
+                .copied(),
         };
-        fs::create_dir_all(&destination)?;
-        write_auth_contents(&destination, live_contents.as_bytes())?;
-        Ok(managed_copy_of(ambient, destination))
+        Ok(repaired.map(|account| account.codex_home_path.clone()))
     }
 
     /// Copy the ambient account into an app-managed home.
@@ -831,6 +920,41 @@ pub(super) fn candidate_account(
     )
 }
 
+/// The ambient account described by `contents`, a snapshot of the live
+/// `auth.json` in `home_path`, merged against `existing`. `None` when the
+/// contents are not an account.
+fn ambient_account_from_contents(
+    contents: &str,
+    home_path: &Path,
+    existing: &[CodexAccount],
+) -> Option<CodexAccount> {
+    let identity = identity_from_credentials(&parse_credentials_json(contents).ok()?);
+    if identity.email.is_none() && identity.provider_account_id.is_none() {
+        return None;
+    }
+
+    let candidate = candidate_account(identity.clone(), home_path, CodexAccountSource::Ambient);
+    let matched = existing.iter().find(|account| candidate.matches(account));
+    let discovered_at = directory_timestamp(home_path);
+    Some(build_discovered_account(
+        matched,
+        identity,
+        home_path.to_path_buf(),
+        CodexAccountSource::Ambient,
+        discovered_at,
+    ))
+}
+
+/// The account named by `home`'s `auth.json` alone, or `None` when the file
+/// is missing, unreadable or names no account.
+fn home_auth_account(home: &Path) -> Option<CodexAccount> {
+    let identity = load_identity(home).ok()?;
+    if identity.email.is_none() && identity.provider_account_id.is_none() {
+        return None;
+    }
+    Some(candidate_account(identity, home, CodexAccountSource::ManagedByApp))
+}
+
 /// Keep a v0.56.3 provider id when it is the legacy selected workspace. A
 /// fresh auth read may report the auth-file default instead; that value must
 /// not silently replace the app-owned selection.
@@ -1025,6 +1149,20 @@ fn path_has_children(path: &Path) -> bool {
 
 fn timestamp_slug() -> String {
     utc_now().format("%Y%m%d-%H%M%S").to_string()
+}
+
+/// `<prefix>-<timestamp>.json` in the auth backups directory, with a counter
+/// suffix so a backup from the same second is never overwritten.
+fn unused_backup_path(prefix: &str) -> PathBuf {
+    let directory = auth_backups_directory();
+    let slug = timestamp_slug();
+    let mut path = directory.join(format!("{prefix}-{slug}.json"));
+    let mut attempt = 1;
+    while path.exists() {
+        path = directory.join(format!("{prefix}-{slug}-{attempt}.json"));
+        attempt += 1;
+    }
+    path
 }
 
 /// Compute the replacement `creator_id` for the target account.

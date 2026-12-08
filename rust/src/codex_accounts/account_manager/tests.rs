@@ -863,6 +863,7 @@ mod tests {
         )
         .unwrap();
         assert_ne!(auth_bytes(&reused), live_bytes);
+        let reused_before = auth_bytes(&reused);
         let target = managed_target(&root, "target@example.com", "acct-target");
         let target_bytes = auth_bytes(&target.codex_home_path);
 
@@ -879,6 +880,37 @@ mod tests {
         );
         assert_eq!(auth_bytes(&reused), live_bytes);
         assert_eq!(auth_bytes(&ambient), target_bytes);
+        // The bytes the reused home held are kept in a backup first.
+        let backup = result
+            .replaced_managed_auth_backup
+            .expect("the replaced managed auth is backed up");
+        assert_eq!(
+            managed_home_key(backup.parent().unwrap()),
+            managed_home_key(&root.join("auth-backups"))
+        );
+        assert!(
+            backup
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("managed-auth-")
+        );
+        assert_eq!(std::fs::read(&backup).unwrap(), reused_before);
+        clear_promote_fixture();
+    }
+
+    #[test]
+    fn promote_account_does_not_back_up_when_importing_a_fresh_home() {
+        let (_dir, root, ambient) = promote_fixture();
+        write_auth(&ambient, "live@example.com", "acct-live");
+        let target = managed_target(&root, "target@example.com", "acct-target");
+
+        let result = CodexAccountManager::new()
+            .promote_account(&target, &[])
+            .unwrap();
+
+        assert!(result.materialized_account.is_some());
+        assert!(result.replaced_managed_auth_backup.is_none());
         clear_promote_fixture();
     }
 
@@ -970,7 +1002,7 @@ mod tests {
     }
 
     #[test]
-    fn promote_account_aborts_when_two_managed_homes_hold_the_live_identity() {
+    fn promote_account_refreshes_the_first_of_two_managed_homes_holding_the_live_identity() {
         let (_dir, root, ambient) = promote_fixture();
         write_auth(&ambient, "live@example.com", "acct-live");
         let live_before = auth_bytes(&ambient);
@@ -982,16 +1014,33 @@ mod tests {
         }
         let first_before = auth_bytes(&first);
         let second_before = auth_bytes(&second);
+        assert_ne!(first_before, live_before);
+        // Saved out of key order, so "first" must come from the home key.
+        let saved = [
+            make_account(second.clone(), "live@example.com", "acct-live"),
+            make_account(first.clone(), "live@example.com", "acct-live"),
+        ];
         let target = managed_target(&root, "target@example.com", "acct-target");
+        let target_bytes = auth_bytes(&target.codex_home_path);
 
-        let error = CodexAccountManager::new()
-            .promote_account(&target, &[])
-            .unwrap_err();
+        let result = CodexAccountManager::new()
+            .promote_account(&target, &saved)
+            .unwrap();
 
-        assert!(error.to_string().contains("More than one app-managed home"));
-        assert_eq!(auth_bytes(&ambient), live_before);
-        assert_eq!(auth_bytes(&first), first_before);
+        let preserved = result
+            .materialized_account
+            .expect("the displaced live account is preserved");
+        assert_eq!(
+            managed_home_key(&preserved.codex_home_path),
+            managed_home_key(&first)
+        );
+        assert_eq!(auth_bytes(&first), live_before);
         assert_eq!(auth_bytes(&second), second_before);
+        assert_eq!(auth_bytes(&ambient), target_bytes);
+        let backup = result
+            .replaced_managed_auth_backup
+            .expect("the replaced managed auth is backed up");
+        assert_eq!(std::fs::read(&backup).unwrap(), first_before);
         clear_promote_fixture();
     }
 
@@ -1006,6 +1055,7 @@ mod tests {
         let saved_before = auth_bytes(&saved_home);
         let saved_record = make_account(saved_home.clone(), "live@example.com", "acct-live");
         let target = managed_target(&root, "target@example.com", "acct-target");
+        let target_before = auth_bytes(&target.codex_home_path);
 
         let error = CodexAccountManager::new()
             .promote_account(&target, std::slice::from_ref(&saved_record))
@@ -1014,6 +1064,58 @@ mod tests {
         assert!(error.to_string().contains("now holds a different account"));
         assert_eq!(auth_bytes(&ambient), live_before);
         assert_eq!(auth_bytes(&saved_home), saved_before);
+        assert_eq!(auth_bytes(&target.codex_home_path), target_before);
+        // Nothing was imported either: only the saved and target homes exist.
+        assert_eq!(managed_home_count(&root), 2);
+        clear_promote_fixture();
+    }
+
+    #[test]
+    fn promote_account_repairs_a_saved_home_whose_auth_is_missing() {
+        let (_dir, root, ambient) = promote_fixture();
+        write_auth(&ambient, "live@example.com", "acct-live");
+        let live_before = auth_bytes(&ambient);
+        let saved_home = root.join("managed-homes").join("saved-live");
+        std::fs::create_dir_all(&saved_home).unwrap();
+        let saved_record = make_account(saved_home.clone(), "live@example.com", "acct-live");
+        let target = managed_target(&root, "target@example.com", "acct-target");
+
+        let result = CodexAccountManager::new()
+            .promote_account(&target, std::slice::from_ref(&saved_record))
+            .unwrap();
+
+        let preserved = result
+            .materialized_account
+            .expect("the displaced live account is preserved");
+        assert_eq!(
+            managed_home_key(&preserved.codex_home_path),
+            managed_home_key(&saved_home)
+        );
+        assert_eq!(auth_bytes(&saved_home), live_before);
+        assert!(result.replaced_managed_auth_backup.is_none());
+        assert_eq!(managed_home_count(&root), 2);
+        clear_promote_fixture();
+    }
+
+    /// The promote identity comes from the snapshot it was given, not from a
+    /// second read of the live file, which may have changed in between.
+    #[test]
+    fn ambient_account_from_contents_uses_the_snapshot_not_the_file_on_disk() {
+        let (_dir, root, ambient) = promote_fixture();
+        write_auth(&ambient, "disk@example.com", "acct-disk");
+        let snapshot_home = root.join("snapshot");
+        std::fs::create_dir_all(&snapshot_home).unwrap();
+        write_auth(&snapshot_home, "snapshot@example.com", "acct-snapshot");
+        let snapshot = std::fs::read_to_string(snapshot_home.join("auth.json")).unwrap();
+
+        let account = ambient_account_from_contents(&snapshot, &ambient, &[])
+            .expect("the snapshot is an account");
+
+        assert_eq!(account.provider_account_id.as_deref(), Some("acct-snapshot"));
+        assert_eq!(account.email_hint.as_deref(), Some("snapshot@example.com"));
+        assert_eq!(account.codex_home_path, ambient);
+        assert!(account.source == CodexAccountSource::Ambient);
+        assert!(ambient_account_from_contents("not json", &ambient, &[]).is_none());
         clear_promote_fixture();
     }
 }
