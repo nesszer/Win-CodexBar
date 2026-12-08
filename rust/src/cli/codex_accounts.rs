@@ -44,13 +44,17 @@ pub(crate) struct CodexAccountRow {
 pub(crate) fn collect_rows() -> anyhow::Result<Vec<CodexAccountRow>> {
     let accounts = AccountStore::with_path(accounts_file())
         .load_accounts()
+        // Fixed text only: the underlying error can quote file contents.
         .map_err(|error| {
             if error.kind() == std::io::ErrorKind::InvalidData {
                 anyhow::anyhow!(
-                    "The Codex accounts file is invalid (accounts.json: {error}); repair it or move it aside"
+                    "The Codex accounts file accounts.json is invalid; repair it or move it aside"
                 )
             } else {
-                anyhow::anyhow!("The Codex accounts file could not be read (accounts.json: {error})")
+                anyhow::anyhow!(
+                    "The Codex accounts file accounts.json could not be read ({:?})",
+                    error.kind()
+                )
             }
         })?;
     // Discovery only reads the ambient auth.json; it never refreshes or writes.
@@ -329,8 +333,29 @@ mod tests {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, "{not json").unwrap();
         let error = collect_rows().unwrap_err().to_string();
-        assert!(error.contains("Codex accounts file is invalid"), "{error}");
+        assert!(
+            error.contains("Codex accounts file accounts.json is invalid"),
+            "{error}"
+        );
         assert!(error.contains("accounts.json"), "{error}");
+    }
+
+    #[test]
+    fn invalid_accounts_file_error_does_not_quote_file_contents() {
+        let _sb = sandbox();
+        let path = accounts_file();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &path,
+            r#"{"format":"codexbar.secure-file","version":1,"protection":"C:\\private-marker","payload":""}"#,
+        )
+        .unwrap();
+        let error = collect_rows().unwrap_err().to_string();
+        assert!(
+            error.contains("Codex accounts file accounts.json is invalid"),
+            "{error}"
+        );
+        assert!(!error.contains("private-marker"), "{error}");
     }
 
     #[test]
