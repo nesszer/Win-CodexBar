@@ -14,9 +14,11 @@ use chrono::{DateTime, Utc};
 use thiserror::Error;
 use uuid::Uuid;
 
+use super::accounts_lock::{AccountsLockError, AccountsLockGuard};
 use super::api::CodexApiError;
 use super::credentials::{
     AuthBackedIdentity, copy_private_file, load_identity, parse_credentials_json,
+    write_auth_contents,
 };
 use super::file_locations::{
     ambient_codex_home, auth_backups_directory, codex_desktop_session_root,
@@ -58,6 +60,14 @@ pub struct CodexSwitchResult {
     pub desktop_session_backup_path: Option<PathBuf>,
     pub desktop_session_restore_path: Option<PathBuf>,
     pub desktop_session_restore_exists: bool,
+}
+
+/// Result of promoting an account to the live ambient identity.
+#[derive(Debug, Clone)]
+pub struct CodexPromoteResult {
+    /// App-managed home that now holds the displaced live account, if any.
+    pub materialized_account: Option<CodexAccount>,
+    pub ambient_account: Option<CodexAccount>,
 }
 
 /// Discovers, authenticates and switches Codex accounts.
@@ -208,6 +218,7 @@ impl CodexAccountManager {
         // cancelling its async caller cannot release it before the copy ends.
         let _credentials = super::CREDENTIAL_OPERATIONS.blocking_write();
         ensure_directories()?;
+        let _accounts_lock = acquire_accounts_lock()?;
 
         let target_auth_path = target.codex_home_path.join("auth.json");
         if !target_auth_path.exists() {
@@ -272,6 +283,115 @@ impl CodexAccountManager {
             desktop_session_backup_path,
             desktop_session_restore_path,
             desktop_session_restore_exists,
+        })
+    }
+
+    /// Make `target` the live ambient account, keeping the displaced live
+    /// account in an app-managed home first.
+    ///
+    /// Offline: it reads and copies auth files and never refreshes tokens.
+    /// Unlike `switch_active_account`, it does not touch the Codex Desktop
+    /// session or global state.
+    pub fn promote_account(
+        &self,
+        target: &CodexAccount,
+        existing: &[CodexAccount],
+    ) -> Result<CodexPromoteResult, CodexAccountManagerError> {
+        self.promote_account_with_recheck_hook(target, existing, || {})
+    }
+
+    /// Promote with `before_recheck` run after the displaced account is
+    /// preserved and before both auth files are re-read. Tests use it to
+    /// simulate a concurrent change.
+    fn promote_account_with_recheck_hook(
+        &self,
+        target: &CodexAccount,
+        existing: &[CodexAccount],
+        before_recheck: impl FnOnce(),
+    ) -> Result<CodexPromoteResult, CodexAccountManagerError> {
+        // Called by the shell's blocking worker: keep the guards in this frame.
+        let _credentials = super::CREDENTIAL_OPERATIONS.blocking_write();
+        ensure_directories()?;
+        let _accounts_lock = acquire_accounts_lock()?;
+
+        let ambient_home = ambient_codex_home();
+        if path_is_inside(&ambient_home, &managed_homes_directory()) {
+            return Err(CodexAccountManagerError::Message(
+                "The live Codex home is inside the app-managed homes directory, so it will not be replaced."
+                    .to_string(),
+            ));
+        }
+
+        let target_auth_path = target.codex_home_path.join("auth.json");
+        if !target_auth_path.is_file() {
+            return Err(CodexAccountManagerError::Message(
+                "The selected account does not contain `auth.json`.".to_string(),
+            ));
+        }
+        let target_contents = fs::read_to_string(&target_auth_path)?;
+        parse_credentials_json(&target_contents)?;
+
+        let live_auth_path = ambient_home.join("auth.json");
+        let live_contents = read_optional_auth(&live_auth_path)?;
+
+        let ambient_account = self.discover_ambient_account(existing);
+        if ambient_account
+            .as_ref()
+            .is_some_and(|ambient| ambient.matches(target))
+        {
+            return Ok(CodexPromoteResult {
+                materialized_account: None,
+                ambient_account,
+            });
+        }
+        if live_contents.is_some() && ambient_account.is_none() {
+            return Err(CodexAccountManagerError::Message(
+                "The live Codex auth.json could not be read as an account, so it was not replaced."
+                    .to_string(),
+            ));
+        }
+
+        let materialized_account = match &ambient_account {
+            Some(ambient) => Some(self.materialize_as_managed(ambient)?),
+            None => None,
+        };
+
+        before_recheck();
+        if read_optional_auth(&target_auth_path)?.as_deref() != Some(target_contents.as_str()) {
+            return Err(CodexAccountManagerError::Message(
+                "The selected account's auth.json changed while it was being promoted. Nothing was replaced; try again."
+                    .to_string(),
+            ));
+        }
+        if read_optional_auth(&live_auth_path)? != live_contents {
+            return Err(CodexAccountManagerError::Message(
+                "The live Codex auth.json changed while it was being promoted. Nothing was replaced; try again."
+                    .to_string(),
+            ));
+        }
+
+        fs::create_dir_all(&ambient_home)?;
+        write_auth_contents(&ambient_home, target_contents.as_bytes())?;
+
+        if read_optional_auth(&live_auth_path)?.as_deref() != Some(target_contents.as_str()) {
+            return Err(CodexAccountManagerError::Message(
+                "The live Codex auth.json did not match the promoted account after the replace."
+                    .to_string(),
+            ));
+        }
+        if let (Some(ambient), Some(preserved)) = (&ambient_account, &materialized_account) {
+            let preserved_now = self.discovered_managed_account(&preserved.codex_home_path, &[]);
+            if !preserved_now.is_some_and(|account| ambient.matches(&account)) {
+                return Err(CodexAccountManagerError::Message(
+                    "The displaced live account could not be verified in its managed home."
+                        .to_string(),
+                ));
+            }
+        }
+
+        Ok(CodexPromoteResult {
+            materialized_account,
+            ambient_account: self.discover_ambient_account(existing),
         })
     }
 
@@ -719,6 +839,48 @@ fn managed_home_key(path: &Path) -> String {
     std::path::absolute(path)
         .unwrap_or_else(|_| path.to_path_buf())
         .to_string_lossy()
+        .to_lowercase()
+}
+
+fn acquire_accounts_lock() -> Result<AccountsLockGuard, CodexAccountManagerError> {
+    AccountsLockGuard::acquire().map_err(|error| match error {
+        AccountsLockError::Busy => CodexAccountManagerError::Message(
+            "Another CodexBar process is changing Codex accounts. Try again when it finishes."
+                .to_string(),
+        ),
+        AccountsLockError::Io(error) => CodexAccountManagerError::Io(error),
+    })
+}
+
+/// Read an auth file, treating a missing file as `None`.
+fn read_optional_auth(path: &Path) -> Result<Option<String>, CodexAccountManagerError> {
+    match fs::read_to_string(path) {
+        Ok(contents) => Ok(Some(contents)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// Whether `candidate` is `root` or lies below it. Both paths are resolved
+/// through existing ancestors, then compared case-insensitively.
+fn path_is_inside(candidate: &Path, root: &Path) -> bool {
+    let candidate = comparable_path(candidate);
+    let root = comparable_path(root);
+    candidate == root || candidate.starts_with(&format!("{root}{}", std::path::MAIN_SEPARATOR))
+}
+
+fn comparable_path(path: &Path) -> String {
+    let resolved = fs::canonicalize(path)
+        .ok()
+        .or_else(|| {
+            let parent = fs::canonicalize(path.parent()?).ok()?;
+            Some(parent.join(path.file_name()?))
+        })
+        .or_else(|| std::path::absolute(path).ok())
+        .unwrap_or_else(|| path.to_path_buf());
+    resolved
+        .to_string_lossy()
+        .trim_end_matches(['\\', '/'])
         .to_lowercase()
 }
 

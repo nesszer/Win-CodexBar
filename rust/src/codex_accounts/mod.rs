@@ -12,6 +12,7 @@
 //! `auth.json` plus the Codex Desktop MSIX session state.
 
 pub mod account_manager;
+mod accounts_lock;
 pub mod api;
 pub mod codex_desktop;
 pub(crate) mod credentials;

@@ -654,4 +654,158 @@ mod tests {
         super::super::file_locations::clear_ambient_codex_home_override();
         super::super::file_locations::clear_codex_desktop_session_root_override();
     }
+
+    /// Temp app support root and ambient home, set as thread-local overrides.
+    fn promote_fixture() -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        super::super::file_locations::with_app_support_directory(root.clone());
+        let ambient = root.join("ambient-codex");
+        std::fs::create_dir_all(&ambient).unwrap();
+        super::super::file_locations::with_ambient_codex_home(ambient.clone());
+        (dir, root, ambient)
+    }
+
+    fn clear_promote_fixture() {
+        super::super::file_locations::clear_app_support_directory_override();
+        super::super::file_locations::clear_ambient_codex_home_override();
+    }
+
+    /// A managed home under the temp root holding `account_id`'s credentials.
+    fn managed_target(root: &Path, email: &str, account_id: &str) -> CodexAccount {
+        let home = root.join("managed-homes").join(account_id);
+        std::fs::create_dir_all(&home).unwrap();
+        write_auth(&home, email, account_id);
+        make_account(home, email, account_id)
+    }
+
+    #[test]
+    fn accounts_lock_reports_busy_while_another_handle_holds_it() {
+        let dir = tempfile::tempdir().unwrap();
+        super::super::file_locations::with_app_support_directory(dir.path().to_path_buf());
+        let held = super::super::accounts_lock::AccountsLockGuard::acquire().unwrap();
+        let busy = super::super::accounts_lock::AccountsLockGuard::acquire();
+        assert!(matches!(
+            busy,
+            Err(super::super::accounts_lock::AccountsLockError::Busy)
+        ));
+        drop(held);
+        assert!(super::super::accounts_lock::AccountsLockGuard::acquire().is_ok());
+        clear_promote_fixture();
+    }
+
+    #[test]
+    fn switch_active_account_reports_busy_while_accounts_lock_is_held() {
+        let (_dir, root, ambient) = promote_fixture();
+        let target = managed_target(&root, "target@example.com", "acct-switch-busy");
+        let held = super::super::accounts_lock::AccountsLockGuard::acquire().unwrap();
+
+        let error = CodexAccountManager::new()
+            .switch_active_account(&target, &[])
+            .unwrap_err();
+
+        assert!(
+            error
+                .to_string()
+                .contains("Another CodexBar process is changing Codex accounts")
+        );
+        assert!(!ambient.join("auth.json").exists());
+        drop(held);
+        clear_promote_fixture();
+    }
+
+    #[test]
+    fn promote_account_is_a_no_op_when_live_already_matches_target() {
+        let (_dir, root, ambient) = promote_fixture();
+        write_auth(&ambient, "same@example.com", "acct-same");
+        let target = managed_target(&root, "same@example.com", "acct-same");
+        let before = std::fs::read(ambient.join("auth.json")).unwrap();
+
+        let result = CodexAccountManager::new()
+            .promote_account(&target, &[])
+            .unwrap();
+
+        assert!(result.materialized_account.is_none());
+        assert_eq!(std::fs::read(ambient.join("auth.json")).unwrap(), before);
+        // Only the target's own managed home exists; nothing was preserved.
+        assert_eq!(
+            std::fs::read_dir(root.join("managed-homes")).unwrap().count(),
+            1
+        );
+        clear_promote_fixture();
+    }
+
+    #[test]
+    fn promote_account_preserves_live_account_and_installs_target() {
+        let (_dir, root, ambient) = promote_fixture();
+        write_auth(&ambient, "live@example.com", "acct-live");
+        let target = managed_target(&root, "target@example.com", "acct-target");
+        let target_bytes = std::fs::read(target.codex_home_path.join("auth.json")).unwrap();
+
+        let result = CodexAccountManager::new()
+            .promote_account(&target, &[])
+            .unwrap();
+
+        assert_eq!(std::fs::read(ambient.join("auth.json")).unwrap(), target_bytes);
+        assert_eq!(
+            load_identity(&ambient).unwrap().provider_account_id.as_deref(),
+            Some("acct-target")
+        );
+        let preserved = result
+            .materialized_account
+            .expect("the displaced live account is preserved");
+        assert_ne!(preserved.codex_home_path, target.codex_home_path);
+        assert_eq!(
+            load_identity(&preserved.codex_home_path)
+                .unwrap()
+                .provider_account_id
+                .as_deref(),
+            Some("acct-live")
+        );
+        clear_promote_fixture();
+    }
+
+    #[test]
+    fn promote_account_aborts_when_target_auth_changes_mid_transaction() {
+        let (_dir, root, ambient) = promote_fixture();
+        write_auth(&ambient, "live@example.com", "acct-live");
+        let live_before = std::fs::read(ambient.join("auth.json")).unwrap();
+        let target = managed_target(&root, "target@example.com", "acct-target");
+        let target_home = target.codex_home_path.clone();
+
+        let error = CodexAccountManager::new()
+            .promote_account_with_recheck_hook(&target, &[], || {
+                write_auth(&target_home, "target@example.com", "acct-target-rotated");
+            })
+            .unwrap_err();
+
+        assert!(
+            error
+                .to_string()
+                .contains("changed while it was being promoted")
+        );
+        assert_eq!(std::fs::read(ambient.join("auth.json")).unwrap(), live_before);
+        clear_promote_fixture();
+    }
+
+    #[test]
+    fn promote_account_rejects_live_home_inside_managed_homes() {
+        let (_dir, root, _ambient) = promote_fixture();
+        let inside = root.join("managed-homes").join("live-inside");
+        std::fs::create_dir_all(&inside).unwrap();
+        write_auth(&inside, "live@example.com", "acct-live");
+        super::super::file_locations::with_ambient_codex_home(inside.clone());
+        let target = managed_target(&root, "target@example.com", "acct-target");
+
+        let error = CodexAccountManager::new()
+            .promote_account(&target, &[])
+            .unwrap_err();
+
+        assert!(error.to_string().contains("app-managed homes directory"));
+        assert_eq!(
+            load_identity(&inside).unwrap().provider_account_id.as_deref(),
+            Some("acct-live")
+        );
+        clear_promote_fixture();
+    }
 }
