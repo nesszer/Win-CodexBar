@@ -71,6 +71,9 @@ pub struct CodexPromoteResult {
     /// Backup of the different `auth.json` a reused managed home held before
     /// the live snapshot replaced it.
     pub replaced_managed_auth_backup: Option<PathBuf>,
+    /// Whether the live `auth.json` was replaced; false when the target was
+    /// already the live account.
+    pub replaced_live_auth: bool,
 }
 
 /// Discovers, authenticates and switches Codex accounts.
@@ -339,6 +342,7 @@ impl CodexAccountManager {
                 materialized_account: None,
                 ambient_account,
                 replaced_managed_auth_backup: None,
+                replaced_live_auth: false,
             });
         }
         // Upstream `requiredTargetAuthMaterial`: the promoted live account must
@@ -440,6 +444,7 @@ impl CodexAccountManager {
             materialized_account,
             ambient_account: self.discover_ambient_account(existing),
             replaced_managed_auth_backup,
+            replaced_live_auth: true,
         })
     }
 
@@ -952,7 +957,11 @@ fn home_auth_account(home: &Path) -> Option<CodexAccount> {
     if identity.email.is_none() && identity.provider_account_id.is_none() {
         return None;
     }
-    Some(candidate_account(identity, home, CodexAccountSource::ManagedByApp))
+    Some(candidate_account(
+        identity,
+        home,
+        CodexAccountSource::ManagedByApp,
+    ))
 }
 
 /// Keep a v0.56.3 provider id when it is the legacy selected workspace. A
