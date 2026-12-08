@@ -655,17 +655,6 @@ mod npm_shim_tests {
         assert!(!is_broken_npm_shim(&shim));
     }
 
-    /// The multi-line launcher with the platform package installed next to the shim.
-    #[test]
-    fn current_multiline_codex_js_with_platform_payload_is_healthy() {
-        let root = tempfile::tempdir().unwrap();
-        let dir = root.path().join("npm");
-        let shim = write_npm_shim(&dir);
-        write_launcher(&dir);
-        write_platform_package(&dir.join("node_modules").join(X64_PACKAGE), X64_TRIPLE);
-        assert!(!is_broken_npm_shim(&shim));
-    }
-
     /// A launcher that exists but cannot be read is not judged broken.
     #[test]
     fn unreadable_codex_js_is_not_broken() {

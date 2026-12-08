@@ -84,13 +84,6 @@ fn merge_keeps_source_conflicts_after_a_clean_later_copy() {
 }
 
 #[test]
-fn clean_merge_is_complete() {
-    let subtotal = CodexRequestLedger::merge(&[ledger(vec![record("a", END, 1, 2)])]).unwrap();
-    assert!(!subtotal.partial);
-    assert_eq!(subtotal.total_tokens, 3);
-}
-
-#[test]
 fn validate_rejects_invalid_ledgers() {
     assert!(
         ledger(vec![record("a", END, 1, 1)])

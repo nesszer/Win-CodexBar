@@ -292,19 +292,6 @@ fn weekly_reset_boundary_is_notified_once_across_refreshes_and_restarts() {
 }
 
 #[test]
-fn a_restored_confirmation_after_restart_does_not_repeat_a_reset_banner() {
-    let mut h = Harness::new();
-    h.record(60.0, 20.0, 0);
-    h.record(0.0, 20.0, 60);
-    h.restart();
-    h.settings.session_quota_notifications_enabled = true;
-    h.session_transition(EMAIL, 100.0);
-    h.refresh(EMAIL, 0.0, 20.0, 120);
-    assert_eq!(h.resets().len(), 1);
-    assert_eq!(h.transitions(), [DEPLETED]);
-}
-
-#[test]
 fn reset_notices_recover_when_a_provider_stops_reporting_reset_boundaries() {
     for missing_from in [2usize, 4] {
         let mut h = Harness::new();

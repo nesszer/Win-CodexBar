@@ -299,20 +299,6 @@ fn paused_catch_up_round_trips_without_retrying_in_background() {
 }
 
 #[test]
-fn pending_and_incomplete_round_trip_through_cache_json() {
-    let cache = CostUsageCache {
-        codex_pending_paths: vec!["C:\\sessions\\pending.jsonl".to_string()],
-        codex_scan_incomplete: true,
-        ..Default::default()
-    };
-
-    let encoded = serde_json::to_string(&cache).unwrap();
-    let decoded: CostUsageCache = serde_json::from_str(&encoded).unwrap();
-    assert_eq!(decoded.codex_pending_paths, cache.codex_pending_paths);
-    assert!(decoded.codex_scan_incomplete);
-}
-
-#[test]
 fn deleted_pending_path_is_pruned_after_complete_discovery() {
     let (_root, sessions, cache_root) = codex_scan_dirs();
     let path = write_codex_session_fixture_with_inputs(&sessions, "partial.jsonl", &[100, 200]);

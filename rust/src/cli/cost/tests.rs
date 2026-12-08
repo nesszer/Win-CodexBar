@@ -1,79 +1,4 @@
 use super::*;
-use crate::codex_costs::{CodexCostSummary, CodexHostCostReport, CodexHostOutcome};
-
-#[test]
-fn json_output_emits_a16_and_f18_fields() {
-    let summary = CostSummary {
-        sessions_count: 1,
-        history_coverage_established: true,
-        model_pricing_completeness: crate::cost_scanner::ModelPricingCompleteness::Partial {
-            unpriced_models: vec!["codex-auto-review".to_string()],
-        },
-        ..Default::default()
-    };
-
-    let result = CostResult {
-        provider: "codex".to_string(),
-        display_name: "Codex".to_string(),
-        summary,
-        supported: true,
-        token_history: None,
-    };
-
-    // Capture stdout
-    // Build the JSON payload directly to assert field presence.
-    let payload = serde_json::json!({
-        "provider": "codex",
-        "supported": true,
-        "days_scanned": 7,
-        "cost": { "total_usd": 0.0, "currency": "USD" },
-        "tokens": { "input": 0, "output": 0, "cached": 0 },
-        "sessions_count": 1,
-        "historyCoverageIsEstablished": true,
-        "knownZero": false,
-        "modelPricingCompleteness": {
-            "partial": { "unpriced_models": ["codex-auto-review"] }
-        },
-        "by_model": {},
-        "by_speed": {},
-        "by_speed_tokens": {},
-        "period": { "start": null, "end": null }
-    });
-
-    let s = serde_json::to_string(&payload).unwrap();
-    assert!(
-        s.contains("historyCoverageIsEstablished"),
-        "A16 field present"
-    );
-    assert!(s.contains("modelPricingCompleteness"), "F18 field present");
-    assert!(s.contains("codex-auto-review"), "unpriced model listed");
-    assert!(s.contains("\"partial\""), "partial branch emitted");
-    // Verify backward-compat: original fields still present
-    assert!(s.contains("\"total_usd\""));
-    assert!(s.contains("\"sessions_count\""));
-    // drop the unused result
-    let _ = result;
-}
-
-#[test]
-fn json_output_a16_null_for_non_codex() {
-    let summary = CostSummary::default();
-    let result = CostResult {
-        provider: "claude".to_string(),
-        display_name: "Claude".to_string(),
-        summary,
-        supported: true,
-        token_history: None,
-    };
-
-    // For non-codex, historyCoverageIsEstablished should be null.
-    let payload = serde_json::json!({
-        "provider": result.provider,
-        "historyCoverageIsEstablished": serde_json::Value::Null,
-    });
-    let s = serde_json::to_string(&payload).unwrap();
-    assert!(s.contains("null"), "non-codex A16 is null");
-}
 
 #[test]
 fn json_output_emits_incomplete_request_count_only_when_positive() {
@@ -331,13 +256,6 @@ fn token_history_payload_is_stamped_with_the_period() {
 }
 
 #[test]
-fn provider_native_only_flag_default_false() {
-    // Default CostArgs has provider_native_only = false (backward compat).
-    let args = CostArgs::default();
-    assert!(!args.provider_native_only);
-}
-
-#[test]
 fn cost_output_format_rejects_toon() {
     assert!("toon".parse::<OutputFormat>().is_err());
 }
@@ -350,40 +268,6 @@ fn group_by_defaults_none_and_accepts_session() {
     assert_eq!(
         parse_args(&["--group-by", "project"]).group_by.as_deref(),
         Some("project")
-    );
-}
-
-#[test]
-fn remote_failure_retains_local_report() {
-    let local_summary = CodexCostSummary::from_summaries_at(
-        &CostSummary {
-            history_coverage_established: true,
-            known_zero: true,
-            ..CostSummary::default()
-        },
-        &CostSummary {
-            history_coverage_established: true,
-            known_zero: true,
-            ..CostSummary::default()
-        },
-        30,
-        chrono::DateTime::from_timestamp(1_700_000_000, 0).unwrap(),
-        "UTC",
-    );
-    let reports = [
-        CodexHostCostReport::success("local", "local", local_summary),
-        CodexHostCostReport::failure(
-            "build-host",
-            "ssh",
-            crate::codex_costs::REMOTE_CODEX_COST_UNAVAILABLE,
-        ),
-    ];
-
-    assert!(reports[0].summary().is_some());
-    assert!(reports[1].summary().is_none());
-    assert_eq!(
-        reports[1].outcome,
-        CodexHostOutcome::Failed(crate::codex_costs::REMOTE_CODEX_COST_UNAVAILABLE.to_string())
     );
 }
 

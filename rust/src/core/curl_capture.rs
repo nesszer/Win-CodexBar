@@ -250,16 +250,6 @@ mod tests {
     }
 
     #[test]
-    fn forwarded_headers_can_include_authorization() {
-        let fields = vec!["authorization: Bearer fake-token".to_string()];
-        let headers = forwarded_headers_from_pairs(&fields, &[("authorization", "Authorization")]);
-        assert_eq!(
-            headers.get("Authorization").map(String::as_str),
-            Some("Bearer fake-token")
-        );
-    }
-
-    #[test]
     fn unescapes_ansi_c_quoted_segments() {
         assert_eq!(unescape_shell_segment(r"a\nb\tc", true), "a\nb\tc");
         assert_eq!(

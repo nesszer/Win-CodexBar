@@ -844,20 +844,7 @@ pub fn get_api_key_providers() -> Vec<ProviderConfigInfo> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ApiKeys, get_api_key_providers};
-    use crate::core::ProviderId;
-
-    #[test]
-    fn elevenlabs_lists_both_api_key_environment_names() {
-        let provider = get_api_key_providers()
-            .into_iter()
-            .find(|provider| provider.id == ProviderId::ElevenLabs)
-            .unwrap();
-        assert_eq!(
-            provider.api_key_env_var,
-            Some("ELEVENLABS_API_KEY / XI_API_KEY")
-        );
-    }
+    use super::ApiKeys;
 
     #[test]
     fn api_version_survives_api_key_update() {

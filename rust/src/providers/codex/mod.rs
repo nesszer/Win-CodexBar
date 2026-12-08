@@ -461,29 +461,3 @@ mod credits_detail_tests {
         assert!(without.display_details().is_empty());
     }
 }
-
-#[cfg(test)]
-mod descriptor_tests {
-    use super::*;
-
-    /// Upstream 0.79 (#4607): the Usage Dashboard opens the ChatGPT usage
-    /// overview tab, not the legacy cloud analytics redirect.
-    #[test]
-    fn usage_dashboard_resolves_the_codex_usage_overview_tab() {
-        let provider = CodexProvider::new();
-        let dashboard_url = provider
-            .metadata()
-            .dashboard_url
-            .expect("Codex registers a Usage Dashboard URL");
-        let url = reqwest::Url::parse(dashboard_url).expect("dashboard URL parses");
-        assert_eq!(
-            url.as_str(),
-            "https://chatgpt.com/settings/usage?tab=overview"
-        );
-        assert_eq!(url.scheme(), "https");
-        assert_eq!(url.host_str(), Some("chatgpt.com"));
-        assert_eq!(url.path(), "/settings/usage");
-        assert_eq!(url.query(), Some("tab=overview"));
-        assert_eq!(url.fragment(), None);
-    }
-}

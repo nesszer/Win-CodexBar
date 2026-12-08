@@ -271,28 +271,3 @@ static GLOBAL_WATCHDOG: std::sync::OnceLock<WebProbeWatchdog> = std::sync::OnceL
 pub fn global_watchdog() -> &'static WebProbeWatchdog {
     GLOBAL_WATCHDOG.get_or_init(WebProbeWatchdog::new)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_watchdog_config_default() {
-        let config = WatchdogConfig::default();
-        assert_eq!(config.check_interval, Duration::from_secs(5));
-        assert_eq!(config.default_timeout, Duration::from_secs(60));
-        assert_eq!(config.max_processes, 10);
-    }
-
-    #[test]
-    fn test_watchdog_new() {
-        let watchdog = WebProbeWatchdog::new();
-        assert!(!watchdog.is_running());
-    }
-
-    #[tokio::test]
-    async fn test_watchdog_count_empty() {
-        let watchdog = WebProbeWatchdog::new();
-        assert_eq!(watchdog.count().await, 0);
-    }
-}

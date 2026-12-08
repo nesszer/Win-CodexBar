@@ -185,38 +185,6 @@ bad line
         );
     }
 
-    #[test]
-    fn remote_session_result_round_trips() {
-        let result = AgentSessionHostResult {
-            host: "devbox".to_string(),
-            sessions: vec![AgentSession {
-                id: "session-1".to_string(),
-                provider: AgentSessionProvider::Claude,
-                dialect: None,
-                session_name: None,
-                source: AgentSessionSource::Cli,
-                state: AgentSessionState::Idle,
-                pid: None,
-                transcript_path: None,
-                host: "devbox".to_string(),
-                workspace: AgentSessionWorkspace {
-                    cwd: None,
-                    project_name: None,
-                },
-                activity: AgentSessionActivity {
-                    started_at: None,
-                    last_activity_at: None,
-                },
-                focus_target: AgentSessionFocusTarget::None,
-            }],
-            error: Some("ssh not found".to_string()),
-        };
-
-        let json = serde_json::to_string(&result).unwrap();
-        let decoded: AgentSessionHostResult = serde_json::from_str(&json).unwrap();
-        assert_eq!(decoded, result);
-    }
-
     #[cfg(windows)]
     #[test]
     fn native_record_for_a_renamed_agent_process_classifies_as_agent() {

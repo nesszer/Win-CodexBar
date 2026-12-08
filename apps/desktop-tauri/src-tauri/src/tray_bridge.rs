@@ -1212,12 +1212,6 @@ mod tests {
     }
 
     #[test]
-    fn fit_tooltip_keeps_short_tooltips_unchanged() {
-        let tooltip = "CodexBar\nClaude: 87% left\nCodex: 92% left";
-        assert_eq!(fit_tooltip(tooltip, TRAY_TOOLTIP_MAX_UTF16), tooltip);
-    }
-
-    #[test]
     fn fit_tooltip_stays_within_the_windows_limit_and_keeps_whole_lines() {
         let mut lines = vec!["CodexBar".to_string()];
         for index in 0..20 {

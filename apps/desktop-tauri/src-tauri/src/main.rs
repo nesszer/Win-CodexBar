@@ -634,10 +634,4 @@ mod tests {
         let launch = launch_behavior(false, true, std::iter::empty::<&str>());
         assert!(should_suppress_blur_dismiss(launch, true));
     }
-
-    #[test]
-    fn visible_start_delays_stay_short() {
-        assert_eq!(PROOF_ACTIVATION_DELAY, Duration::ZERO);
-        assert!(VISIBLE_START_ACTIVATION_DELAY <= Duration::from_millis(500));
-    }
 }

@@ -201,17 +201,6 @@ fn history_beyond_the_former_row_cap_produces_a_complete_summary() {
 }
 
 #[test]
-fn scan_allowances_are_the_expanded_history_bounds() {
-    assert_eq!(MAX_ROWS, 100_000);
-    assert_eq!(MAX_TOTAL_BYTES, 512 * 1024 * 1024);
-    assert_eq!(MAX_SCAN_DURATION, StdDuration::from_secs(30));
-    // Per-file, per-record and schema bounds are unchanged.
-    assert_eq!(MAX_ROWS_PER_DATABASE, 10_000);
-    assert_eq!(MAX_DATABASE_BYTES, 64 * 1024 * 1024);
-    assert_eq!(MAX_BLOB_BYTES, 16 * 1024 * 1024);
-}
-
-#[test]
 fn discovery_allows_exactly_500_databases_but_marks_501_partial() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("dbs");

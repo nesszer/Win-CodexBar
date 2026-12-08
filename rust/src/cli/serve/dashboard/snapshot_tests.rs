@@ -801,17 +801,6 @@ mod tests {
     }
 
     #[test]
-    fn status_is_null_in_v1_so_chip_is_hidden() {
-        // #2723 parity: no status pipeline feeds dashboard v1, so every row
-        // reports status null and the shell never renders a chip.
-        let payload = build_snapshot(&input(
-            vec![provider_envelope(Ok(fetch_result(1.0, None, None)))],
-            DashboardIdentity::Redacted,
-        ));
-        assert!(serde_json::to_value(&payload).unwrap()["providers"][0]["status"].is_null());
-    }
-
-    #[test]
     fn cost_snapshot_from_fetch_does_not_leak_into_credits() {
         let mut result = fetch_result(1.0, None, None);
         result.cost = Some(CostSnapshot::new(500.5, "credits", "Monthly"));

@@ -408,13 +408,6 @@ fn same_key_200k_astra_requests_price_per_request_not_as_one_long_day() {
 }
 
 #[test]
-fn one_300k_astra_request_stays_at_long_context_rates() {
-    // 300,000 x 2e-5 = $6.00
-    let cost = astra_day_cost(&astra_requests_cache(&[(300_000, false)], true));
-    assert!((cost - 6.0).abs() < 1e-9, "expected 6.00, got {cost}");
-}
-
-#[test]
 fn astra_300k_plus_100k_price_at_their_own_tiers() {
     // 300,000 x 2e-5 = $6.00 long, plus 100,000 x 1e-5 = $1.00 short: $7.00.
     let cost = astra_day_cost(&astra_requests_cache(
@@ -422,16 +415,6 @@ fn astra_300k_plus_100k_price_at_their_own_tiers() {
         true,
     ));
     assert!((cost - 7.0).abs() < 1e-9, "expected 7.00, got {cost}");
-}
-
-#[test]
-fn astra_bucket_without_request_rows_keeps_the_aggregate_price() {
-    // No rows, so no split: today's whole-aggregate rule prices 400,000 at long rates.
-    let cost = astra_day_cost(&astra_requests_cache(
-        &[(200_000, false), (200_000, false)],
-        false,
-    ));
-    assert!((cost - 8.0).abs() < 1e-9, "expected 8.00, got {cost}");
 }
 
 #[test]

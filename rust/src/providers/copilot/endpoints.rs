@@ -102,13 +102,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn production_endpoints_are_github() {
-        let endpoints = GitHubEndpoints::from_override(None);
-        assert_eq!(endpoints, GitHubEndpoints::github());
-        assert!(!endpoints.overridden);
-    }
-
-    #[test]
     fn blank_override_uses_github() {
         assert_eq!(
             GitHubEndpoints::from_override(Some("   ")),

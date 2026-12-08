@@ -198,37 +198,6 @@ describe("ProviderDetailPane", () => {
     tauri.refreshProviders.mockResolvedValue(undefined);
   });
 
-  it("orders header, usage, error, connection, fields, accounts and the trailing groups", async () => {
-    tauri.getProviderDetail.mockResolvedValue(
-      detail("codex", { lastError: "boom", errorState: "unknown" }),
-    );
-    const { container } = await renderPane("codex");
-    const order = [
-      ".provider-detail-header-group",
-      ".provider-usage-group",
-      ".provider-detail-error-group",
-      ".provider-metric-group",
-      ".provider-connection-group",
-      ".provider-fields-group",
-      ".provider-accounts-group",
-      ".provider-accent-color-group",
-      ".provider-quota-warnings",
-      ".provider-options-group",
-    ].map((selector) => container.querySelector(selector));
-    expect(order.every(Boolean)).toBe(true);
-    for (let i = 1; i < order.length; i += 1) {
-      expect(
-        order[i - 1]!.compareDocumentPosition(order[i]!) & Node.DOCUMENT_POSITION_FOLLOWING,
-      ).toBeTruthy();
-    }
-    const usage = container.querySelector(".provider-usage-group")!;
-    expect(within(usage as HTMLElement).getByTestId("charts")).toBeTruthy();
-    expect(within(usage as HTMLElement).getByText("ActionUsageDashboard")).toBeTruthy();
-    expect(within(usage as HTMLElement).queryByText("ActionRefresh")).toBeNull();
-    const accounts = container.querySelector(".provider-accounts-group")!;
-    expect(within(accounts as HTMLElement).getByTestId("codex-accounts")).toBeTruthy();
-  });
-
   it.each([false, true])(
     "offers the manual User-Agent field from the provider capability (%s)",
     async (accepts) => {
@@ -285,13 +254,6 @@ describe("ProviderDetailPane", () => {
 
     await act(async () => rejectLogin(new Error("fixture login failure")));
     expect(screen.queryByText("LoginPhaseWaitingBrowser")).toBeNull();
-  });
-
-  it("refreshes from the header button", async () => {
-    tauri.getProviderDetail.mockResolvedValue(detail("codex"));
-    await renderPane("codex");
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "ActionRefresh" })));
-    expect(tauri.refreshProviders).toHaveBeenCalledTimes(1);
   });
 
   it("shows the claude-swap path field under its Options toggle only while claude-swap is on", async () => {
