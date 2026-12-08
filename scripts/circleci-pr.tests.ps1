@@ -135,6 +135,16 @@ Assert-True (-not (Get-ProvenTreeDecision -HeadTree '' -Parents @($parentOk)).Sk
 Assert-True (-not (Get-ProvenTreeDecision -HeadTree $treeA -Parents @()).Skip) 'empty parents runs'
 Assert-True (Get-ProvenTreeDecision -HeadTree $treeA -Parents @($parentFail, $parentOk)).Skip 'a green matching parent skips even when another matching parent failed'
 
+Write-Host '==> pr-check status aggregation (Get-PrCheckAggregateState)'
+$ctx = 'ci/circleci: pr-check'
+function New-Status([string]$State, [string]$Job, [string]$Context = $ctx) { [pscustomobject]@{ context = $Context; state = $State; target_url = $Job } }
+Assert-Equal (Get-PrCheckAggregateState -Statuses @()) '' 'no statuses yields empty'
+Assert-Equal (Get-PrCheckAggregateState -Statuses @((New-Status 'success' 'j1' 'other'))) '' 'other contexts are ignored'
+Assert-Equal (Get-PrCheckAggregateState -Statuses @((New-Status 'success' 'j1'), (New-Status 'pending' 'j1'))) 'success' 'newest status per job wins'
+Assert-Equal (Get-PrCheckAggregateState -Statuses @((New-Status 'success' 'halt'), (New-Status 'pending' 'pr'), (New-Status 'pending' 'halt'))) 'pending' 'a branch-push halt does not hide a running PR job'
+Assert-Equal (Get-PrCheckAggregateState -Statuses @((New-Status 'success' 'halt'), (New-Status 'failure' 'pr'), (New-Status 'pending' 'pr'))) 'failure' 'a branch-push halt does not hide a failed PR job'
+Assert-Equal (Get-PrCheckAggregateState -Statuses @((New-Status 'success' 'pr'), (New-Status 'pending' 'pr'), (New-Status 'success' 'halt'))) 'success' 'every job green yields success'
+
 Write-Host '==> GitHub remote parsing (Get-GitHubRepoFromRemote)'
 Assert-Equal (Get-GitHubRepoFromRemote -Url 'https://github.com/nesszer/Win-CodexBar.git') 'nesszer/Win-CodexBar' 'https remote with .git'
 Assert-Equal (Get-GitHubRepoFromRemote -Url 'https://x-access-token@github.com/nesszer/Win-CodexBar') 'nesszer/Win-CodexBar' 'https remote with a user in the URL'

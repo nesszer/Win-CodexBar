@@ -110,8 +110,10 @@ function Get-GitHubRepoForStatus {
     return (Get-GitHubRepoFromRemote -Url $remote.Line)
 }
 
-# Unauthenticated commit-status read. Returns the state of the pr-check context,
-# or '' when the commit has no such status. Throws on any API error.
+# Unauthenticated reads. Returns 'success' only when the commit is the head of a
+# PR into main/master (so a full PR pipeline ran for it) and every CircleCI job
+# that reported pr-check on it finished green. Otherwise returns the blocking
+# state ('no-pr', 'pending', 'failure', '' ...). Throws on any API error.
 function Get-PrCheckStatusState {
     param(
         [Parameter(Mandatory)][string]$Repo,
@@ -119,10 +121,14 @@ function Get-PrCheckStatusState {
     )
 
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-    $status = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/commits/$Sha/status" -Headers @{ 'User-Agent' = 'codexbar-pr-check' } -Method Get
-    $entry = @($status.statuses | Where-Object { $_.context -eq 'ci/circleci: pr-check' })
-    if ($entry.Count -eq 0) { return '' }
-    return [string]$entry[0].state
+    $headers = @{ 'User-Agent' = 'codexbar-pr-check'; 'Accept' = 'application/vnd.github+json' }
+    # Windows PowerShell 5.1 emits a JSON array as ONE pipeline object; the
+    # ForEach-Object pass unrolls it so @() holds the elements.
+    $pulls = @(Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/commits/$Sha/pulls" -Headers $headers -Method Get | ForEach-Object { $_ })
+    $prHeads = @($pulls | Where-Object { $_.head.sha -eq $Sha -and ([string]$_.base.ref -in @('main', 'master')) })
+    if ($prHeads.Count -eq 0) { return 'no-pr' }
+    $statuses = @(Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/commits/$Sha/statuses?per_page=100" -Headers $headers -Method Get | ForEach-Object { $_ })
+    return (Get-PrCheckAggregateState -Statuses $statuses)
 }
 
 # Gate 2b. Fails open: any git or API problem returns a run decision.

@@ -89,6 +89,16 @@ try {
     $activeRust = ((& rustc --version) -join ' ').Trim()
     if ($activeRust -notmatch [regex]::Escape($RustVersion)) { throw "rustc reports '$activeRust'; expected pinned $RustVersion." }
     Write-Host "[ok] rustup default $RustVersion (rustc $activeRust)"
+    # The job sets the MSVC linker to rust-lld.exe, which ships in the rustc
+    # sysroot but is not on PATH. Pin its absolute path so cargo and build
+    # scripts never depend on rustc's linker PATH lookup.
+    if ($env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER -eq 'rust-lld.exe') {
+        $sysroot = ((& rustc --print sysroot) -join '').Trim()
+        $rustLld = Join-Path $sysroot 'lib\rustlib\x86_64-pc-windows-msvc\bin\rust-lld.exe'
+        if (-not (Test-Path -LiteralPath $rustLld -PathType Leaf)) { throw "rust-lld.exe is missing from the $RustVersion sysroot ($rustLld)." }
+        $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER = $rustLld
+        Write-Host "[ok] MSVC linker $rustLld"
+    }
 
     # --- Node and pnpm -----------------------------------------------------
     # Only ci and ci-checks need Node and pnpm. ci-tests compiles the Tauri

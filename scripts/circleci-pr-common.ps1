@@ -215,6 +215,34 @@ function Get-ProvenTreeDecision {
 
 <#
 .SYNOPSIS
+    Reduce a commit's GitHub statuses (newest first, as the API returns them) to
+    one pr-check state. Each CircleCI job reports under its own target_url, and
+    a branch-push pipeline halts green under the same context while the PR
+    pipeline may still be running or failed. So the latest status of EVERY job
+    must be success. Returns 'success', the first non-success state found, or ''
+    when no job reported pr-check.
+#>
+function Get-PrCheckAggregateState {
+    param(
+        [AllowNull()][AllowEmptyCollection()][object[]]$Statuses,
+        [string]$Context = 'ci/circleci: pr-check'
+    )
+
+    $latestByJob = [ordered]@{}
+    foreach ($status in @($Statuses | Where-Object { $null -ne $_ })) {
+        if ([string]$status.context -ne $Context) { continue }
+        $job = [string]$status.target_url
+        if (-not $latestByJob.Contains($job)) { $latestByJob[$job] = [string]$status.state }
+    }
+    if ($latestByJob.Count -eq 0) { return '' }
+    foreach ($state in $latestByJob.Values) {
+        if ($state -ne 'success') { return $state }
+    }
+    return 'success'
+}
+
+<#
+.SYNOPSIS
     Extract owner/repo from a GitHub remote URL (https, token-in-URL https,
     ssh:// or scp-style git@github.com:owner/repo). Returns '' for anything else.
 #>

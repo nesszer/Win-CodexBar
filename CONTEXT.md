@@ -81,9 +81,9 @@ job also sets `CARGO_PROFILE_DEV_DEBUG=0` and `rust-lld` as the MSVC linker. Bot
 apply to the CircleCI job only.
 
 A push to `main` or `master` skips the full checks when HEAD has the same tree as a
-parent that passed `ci/circleci: pr-check`. The skip fails open, and merge-queue
-pushes always run the full checks. A parent whose green status came from a
-budget-off or docs-only halt also counts as green.
+parent that is the head of a PR into `main` and whose every `ci/circleci: pr-check`
+job finished green. The skip fails open, and merge-queue pushes always run the full
+checks. A PR run halted by `CI_BUDGET_MODE` or the docs-only gate also counts as green.
 
 The slice doesn't build the installer or release assets, and it doesn't prove UI behavior.
 

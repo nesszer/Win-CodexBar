@@ -73,12 +73,14 @@ produced one, `cargo-timing.html` to `~/ci-timings`. CircleCI stores that folder
 as the job artifact `ci-timings`, including when a step fails.
 
 Main-push skip: a push to `main` or `master` skips the full checks when HEAD has
-the same git tree as one of its parents and that parent has a success
-`ci/circleci: pr-check` status. The skip runs after the budget and scope gates
-and fails open: any git, API or rate-limit error runs the full checks, and the
-log says why. Merge-queue pushes (`gh-readonly-queue/...`) and PR builds never
-take this skip. Caveat: a parent whose green status came from a budget-off or
-docs-only halt also counts as green.
+the same git tree as one of its parents, that parent is the head of a PR into
+`main` or `master`, and every CircleCI job that reported `ci/circleci: pr-check`
+on it finished green. A branch-push pipeline halts green under the same status
+name, so one green job is not enough: a PR job still running or failed blocks the
+skip. The skip runs after the budget and scope gates and fails open: any git,
+API or rate-limit error runs the full checks, and the log says why. Merge-queue
+pushes (`gh-readonly-queue/...`) and PR builds never take this skip. Caveat: a PR
+run halted by `CI_BUDGET_MODE` or the docs-only gate also counts as green.
 
 CircleCI's GitHub App trigger and auto-cancel settings live outside the
 repository. Keep PR, default-branch, and budget rules there; do not add a

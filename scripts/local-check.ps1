@@ -87,14 +87,19 @@ function Write-StepTimings {
     $lines | ForEach-Object { Write-Host $_ }
 
     if ([string]::IsNullOrWhiteSpace($env:CI_TIMINGS_DIR)) { return }
-    $timingsDir = $env:CI_TIMINGS_DIR
-    New-Item -ItemType Directory -Force -Path $timingsDir | Out-Null
-    $lines | Set-Content -LiteralPath (Join-Path $timingsDir "step-timings-$Slice.txt") -Encoding UTF8
-    $targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { "target" }
-    if (-not [IO.Path]::IsPathRooted($targetDir)) { $targetDir = Join-Path $RepoRoot $targetDir }
-    $cargoTiming = Join-Path $targetDir "cargo-timings\cargo-timing.html"
-    if (Test-Path -LiteralPath $cargoTiming -PathType Leaf) {
-        Copy-Item -LiteralPath $cargoTiming -Destination $timingsDir -Force
+    # Timing files are diagnostics only: a write failure must not hide the step result.
+    try {
+        $timingsDir = $env:CI_TIMINGS_DIR
+        New-Item -ItemType Directory -Force -Path $timingsDir | Out-Null
+        $lines | Set-Content -LiteralPath (Join-Path $timingsDir "step-timings-$Slice.txt") -Encoding UTF8
+        $targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { "target" }
+        if (-not [IO.Path]::IsPathRooted($targetDir)) { $targetDir = Join-Path $RepoRoot $targetDir }
+        $cargoTiming = Join-Path $targetDir "cargo-timings\cargo-timing.html"
+        if (Test-Path -LiteralPath $cargoTiming -PathType Leaf) {
+            Copy-Item -LiteralPath $cargoTiming -Destination $timingsDir -Force
+        }
+    } catch {
+        Write-Warning "Could not write step timings to $($env:CI_TIMINGS_DIR): $($_.Exception.Message)"
     }
 }
 
