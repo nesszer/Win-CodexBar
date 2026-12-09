@@ -3,7 +3,7 @@
 //! Upstream #4988 keeps flat and legacy rollouts, archived dated partitions and
 //! same-file aliases counted once when `sessions` or `archived_sessions` is a
 //! link to another disk. Directory links are junctions on Windows, which need
-//! no symlink privilege. A test whose link cannot be made is skipped, never
+//! no symlink privilege. A test whose link cannot be made fails; it is never
 //! passed without its links.
 
 use super::*;
@@ -115,6 +115,16 @@ fn make_dir_link(link: &Path, target: &Path) -> bool {
     }
 }
 
+/// Like `make_dir_link`, but a link that cannot be made fails the test: a
+/// test that needs the link must not pass without it.
+fn require_dir_link(link: &Path, target: &Path) {
+    assert!(
+        make_dir_link(link, target),
+        "cannot create a directory link at {}",
+        link.display()
+    );
+}
+
 /// Moves `from` to `to` without deleting anything.
 fn move_dir(from: &Path, to: &Path) {
     std::fs::rename(from, to).unwrap();
@@ -143,10 +153,11 @@ fn cold_unchanged_and_forced_scans_agree() {
     let cache_root = home.path().join("cache");
 
     let (cold, _, _) = explicit_scan(&sessions, &cache_root);
-    let (unchanged, _, _) = background_scan(&sessions, &cache_root);
+    let (unchanged, unchanged_stats, _) = background_scan(&sessions, &cache_root);
     let forced_root = home.path().join("forced-cache");
     let (forced, _, _) = explicit_scan(&sessions, &forced_root);
 
+    assert_eq!(unchanged_stats.files_parsed, 0, "unchanged rollouts are not reread");
     assert_eq!(fingerprint(&unchanged), fingerprint(&cold));
     assert_eq!(fingerprint(&forced), fingerprint(&cold));
     assert_eq!(cold.input_tokens, 606);
@@ -195,14 +206,10 @@ fn symlinked_roots_count_history_once_and_skip_nested_links() {
 
     let home = base.path().join("home");
     let (sessions, archived) = roots(&home);
-    if !make_dir_link(&sessions, &disk_a)
-        || !make_dir_link(&archived, &disk_b)
-        || !make_dir_link(&disk_a.join("nested-link"), &outside)
-        || !make_dir_link(&disk_b.join("nested-link"), &outside)
-    {
-        eprintln!("skipped: cannot create a directory link");
-        return;
-    }
+    require_dir_link(&sessions, &disk_a);
+    require_dir_link(&archived, &disk_b);
+    require_dir_link(&disk_a.join("nested-link"), &outside);
+    require_dir_link(&disk_b.join("nested-link"), &outside);
     let cache_root = base.path().join("cache");
 
     let (summary, stats, cache) = explicit_scan(&sessions, &cache_root);
@@ -227,10 +234,8 @@ fn same_target_archive_counts_each_physical_file_once() {
 
     let home = base.path().join("home");
     let (sessions, archived) = roots(&home);
-    if !make_dir_link(&sessions, &live) || !make_dir_link(&archived, &live) {
-        eprintln!("skipped: cannot create a directory link");
-        return;
-    }
+    require_dir_link(&sessions, &live);
+    require_dir_link(&archived, &live);
     let cache_root = base.path().join("cache");
 
     let (summary, _, cache) = explicit_scan(&sessions, &cache_root);
@@ -262,13 +267,88 @@ fn stale_alias_entries_are_dropped_on_unforced_rescan() {
     // moved aside, not deleted.
     let aside = base.path().join("archive-aside");
     move_dir(&archived, &aside);
-    if !make_dir_link(&archived, &sessions) {
-        eprintln!("skipped: cannot create a directory link");
-        return;
-    }
+    require_dir_link(&archived, &sessions);
 
     let (summary, _, cache) = background_scan(&sessions, &cache_root);
     assert_eq!(summary.input_tokens, 303);
     assert_eq!(summary.output_tokens, 30);
     assert_eq!(cache.files.len(), 3);
+}
+
+/// The archive's flat rollout and the sessions root's direct children are each
+/// listed once per pass, so a background pass rereads neither.
+#[test]
+fn flat_rollouts_are_not_reread_on_background_scans() {
+    let home = tempfile::tempdir().unwrap();
+    let (sessions, archived) = roots(home.path());
+    populate_home(&sessions);
+    populate_home(&archived);
+    let cache_root = home.path().join("cache");
+
+    let (summary, _, _) = explicit_scan(&sessions, &cache_root);
+    assert_eq!(summary.input_tokens, 606);
+
+    for _ in 0..2 {
+        let (summary, stats, cache) = background_scan(&sessions, &cache_root);
+        assert_eq!(stats.files_parsed, 0, "a settled history is not reread");
+        assert_eq!(summary.input_tokens, 606);
+        assert_eq!(cache.files.len(), 6);
+        let archived_flat = archived.join("flat.jsonl").to_string_lossy().to_string();
+        assert!(cache.files.contains_key(&archived_flat));
+    }
+}
+
+/// A nested legacy rollout and an archived dated rollout that are gone leave
+/// the cache on a later pass. Parked, not deleted, so the cache must not
+/// keep counting them.
+#[test]
+fn missing_nested_and_archived_rollouts_leave_the_cache() {
+    let home = tempfile::tempdir().unwrap();
+    let (sessions, archived) = roots(home.path());
+    populate_home(&sessions);
+    populate_home(&archived);
+    let cache_root = home.path().join("cache");
+    let (summary, _, _) = explicit_scan(&sessions, &cache_root);
+    assert_eq!(summary.input_tokens, 606);
+
+    let parked = home.path().join("parked");
+    std::fs::create_dir_all(&parked).unwrap();
+    let day = recent_codex_fixture_time()
+        .with_timezone(&Local)
+        .date_naive();
+    let nested = sessions.join("legacy").join("nested.jsonl");
+    let archived_dated = partition_dir(&archived, day).join("dated.jsonl");
+    move_dir(&nested, &parked.join("nested.jsonl"));
+    move_dir(&archived_dated, &parked.join("archived-dated.jsonl"));
+
+    let (summary, _, cache) = background_scan(&sessions, &cache_root);
+    assert_eq!(summary.input_tokens, 404);
+    assert_eq!(summary.output_tokens, 40);
+    assert!(!cache.files.contains_key(nested.to_string_lossy().as_ref()));
+    assert!(!cache.files.contains_key(archived_dated.to_string_lossy().as_ref()));
+    assert_eq!(cache.files.len(), 4);
+}
+
+/// An archive that is a link into another Codex home's sessions tree: its
+/// dated partition is the same physical file as the other home's partition.
+#[test]
+fn archive_alias_into_another_home_counts_each_physical_file_once() {
+    let base = tempfile::tempdir().unwrap();
+    let home_a = base.path().join("home-a");
+    let home_b = base.path().join("home-b");
+    let (a_sessions, _) = roots(&home_a);
+    populate_home(&a_sessions);
+    let b_sessions = home_b.join("sessions");
+    std::fs::create_dir_all(&b_sessions).unwrap();
+    require_dir_link(&home_b.join("archived_sessions"), &a_sessions);
+    let cache_root = base.path().join("cache");
+
+    let (summary, _, cache) = CostScanner::new(7)
+        .with_cache_root(&cache_root)
+        .with_sessions_dirs(vec![a_sessions.clone(), b_sessions])
+        .with_options(CostScanOptions::app_driven())
+        .scan_codex_detailed_with_cache(None);
+    assert_eq!(summary.input_tokens, 303);
+    assert_eq!(summary.output_tokens, 30);
+    assert_eq!(cache.files.len(), 3, "no alias entry is kept");
 }
