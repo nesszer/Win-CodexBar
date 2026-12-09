@@ -50,29 +50,29 @@ The hosted Windows check runs this command from the repo root:
 .\scripts\local-check.ps1 -Slice ci
 ```
 
-It runs these steps in order. `-Slice ci-checks` runs steps 1 to 12, and
-`-Slice ci-tests` runs steps 13 to 15. On CircleCI the two slices run on two
-parallel nodes (node 0 and node 1) and report one `ci/circleci: pr-check` status.
+It runs these steps in order. `-Slice ci-rust-checks` runs steps 1 to 4,
+`-Slice ci-frontend` runs steps 5 to 12, and `-Slice ci-tests` runs steps 13 to
+15. On CircleCI the three slices run on three parallel nodes (node 0, node 2 and
+node 1) and report one `ci/circleci: pr-check` status.
 
 1. `scripts/circleci-pr.tests.ps1` (CI gate tests)
 2. `cargo fmt --all --check`
 3. `scripts/gh-safe.tests.sh` (GitHub write-safety tests, run with Git Bash)
-4. `node --test .github/scripts/interaction-guard.test.mjs`
-5. `pnpm --dir apps/desktop-tauri install --frozen-lockfile`
-6. `pnpm --dir apps/desktop-tauri run notices:check` (third-party notices are current)
-7. `pnpm --dir apps/desktop-tauri run lint` (oxlint)
-8. `pnpm --dir apps/desktop-tauri run check:anti-slop`
-9. `pnpm --dir apps/desktop-tauri run test:anti-slop`
-10. `pnpm --dir apps/desktop-tauri run build`
-11. `pnpm --dir apps/desktop-tauri test`
-12. `cargo clippy --workspace --all-targets -- -D warnings`
+4. `cargo clippy --workspace --all-targets -- -D warnings`
+5. `node --test .github/scripts/interaction-guard.test.mjs`
+6. `pnpm --dir apps/desktop-tauri install --frozen-lockfile`
+7. `pnpm --dir apps/desktop-tauri run notices:check` (third-party notices are current)
+8. `pnpm --dir apps/desktop-tauri run lint` (oxlint)
+9. `pnpm --dir apps/desktop-tauri run check:anti-slop`
+10. `pnpm --dir apps/desktop-tauri run test:anti-slop`
+11. `pnpm --dir apps/desktop-tauri run build`
+12. `pnpm --dir apps/desktop-tauri test`
 13. `cargo test --workspace --no-run --timings` (builds the test binaries; writes the cargo timing report)
 14. `cargo test --workspace`
 15. Generated bridge types match the committed files and have no orphans
 
-The fast checks run first, so a format or frontend mistake fails in about a
-minute. Clippy and the test build compile the whole workspace and run after
-them. Each step's elapsed seconds print at the end of a run. With
+The fast checks run first in each slice, so a format or frontend mistake fails in
+about a minute. Each step's elapsed seconds print at the end of a run. With
 `CI_TIMINGS_DIR` set, they are also written to `step-timings-<slice>.txt`, and
 CircleCI copies that folder to the `ci-timings` artifact.
 
@@ -84,7 +84,7 @@ ends with the ISO week from `.circleci-cache-week`.
 
 Toolchains are not cached on CircleCI. Rust is installed fresh on every run, and
 rustup checks components against the release manifest from static.rust-lang.org.
-Node is needed only on node 0. If the CircleCI image already reports the exact pin,
+Node is needed only on node 2. If the CircleCI image already reports the exact pin,
 the image's own Node is used. Otherwise, the official zip is downloaded and checked
 against the SHA-256 pinned in `scripts/circleci-pinned-node.sha256`. Any pipeline can write a CircleCI cache, so
 an executable toolchain is never restored from one. The build caches stay; their

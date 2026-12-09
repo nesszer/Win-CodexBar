@@ -112,10 +112,13 @@ Write-Host '==> CI node slice mapping (Get-CiSliceForNode)'
 Assert-Equal (Get-CiSliceForNode -NodeIndex '' -NodeTotal '1') 'ci' 'total 1 runs the full ci slice'
 Assert-Equal (Get-CiSliceForNode -NodeIndex '0' -NodeTotal '') 'ci' 'unset total runs the full ci slice'
 Assert-Equal (Get-CiSliceForNode -NodeIndex '0' -NodeTotal 'abc') 'ci' 'non-numeric total runs the full ci slice'
-Assert-Equal (Get-CiSliceForNode -NodeIndex '0' -NodeTotal '2') 'ci-checks' 'node 0 of 2 runs ci-checks'
-Assert-Equal (Get-CiSliceForNode -NodeIndex '1' -NodeTotal '2') 'ci-tests' 'node 1 of 2 runs ci-tests'
-Assert-Throws { Get-CiSliceForNode -NodeIndex '2' -NodeTotal '2' } 'node 2 of 2 throws'
-Assert-Throws { Get-CiSliceForNode -NodeIndex 'x' -NodeTotal '2' } 'non-numeric node index of a split run throws'
+Assert-Equal (Get-CiSliceForNode -NodeIndex '0' -NodeTotal '3') 'ci-rust-checks' 'node 0 of 3 runs ci-rust-checks'
+Assert-Equal (Get-CiSliceForNode -NodeIndex '1' -NodeTotal '3') 'ci-tests' 'node 1 of 3 runs ci-tests'
+Assert-Equal (Get-CiSliceForNode -NodeIndex '2' -NodeTotal '3') 'ci-frontend' 'node 2 of 3 runs ci-frontend'
+Assert-Throws { Get-CiSliceForNode -NodeIndex '3' -NodeTotal '3' } 'node 3 of 3 throws'
+Assert-Throws { Get-CiSliceForNode -NodeIndex '0' -NodeTotal '2' } 'a 2-node split throws instead of dropping a slice'
+Assert-Throws { Get-CiSliceForNode -NodeIndex '0' -NodeTotal '4' } 'a 4-node split throws'
+Assert-Throws { Get-CiSliceForNode -NodeIndex 'x' -NodeTotal '3' } 'non-numeric node index of a split run throws'
 
 Write-Host '==> Proven main tree decision (Get-ProvenTreeDecision)'
 $treeA = 'aaaa'
@@ -154,7 +157,7 @@ Assert-Equal (Get-GitHubRepoFromRemote -Url 'https://gitlab.com/a/b.git') '' 'no
 
 Write-Host '==> Local check slices (local-check.ps1 text guard)'
 $localCheckText = Get-Content -Raw -LiteralPath (Join-Path $scriptRoot 'local-check.ps1')
-Assert-True ($localCheckText -match '\[ValidateSet\("ci",\s*"ci-checks",\s*"ci-tests"\)\]') 'local-check -Slice accepts ci, ci-checks and ci-tests'
+Assert-True ($localCheckText -match '\[ValidateSet\("ci",\s*"ci-rust-checks",\s*"ci-frontend",\s*"ci-tests"\)\]') 'local-check -Slice accepts ci, ci-rust-checks, ci-frontend and ci-tests'
 Assert-True ($localCheckText -match '"test", "--workspace", "--no-run", "--timings"') 'local-check builds the test binaries in their own step'
 Assert-True ($localCheckText -match '"clippy", "--workspace"') 'local-check runs workspace clippy'
 $sliceSteps = @(
@@ -166,7 +169,8 @@ $sliceSteps = @(
 foreach ($step in $sliceSteps) {
     Assert-True ($localCheckText -match [regex]::Escape('"' + $step + '"')) "local-check still runs step '$step'"
 }
-Assert-True ($localCheckText -match [regex]::Escape('$Slice -in @(''ci'', ''ci-checks'')')) 'the ci slice still includes the ci-checks steps'
+Assert-True ($localCheckText -match [regex]::Escape('$Slice -in @(''ci'', ''ci-rust-checks'')')) 'the ci slice still includes the ci-rust-checks steps'
+Assert-True ($localCheckText -match [regex]::Escape('$Slice -in @(''ci'', ''ci-frontend'')')) 'the ci slice still includes the ci-frontend steps'
 Assert-True ($localCheckText -match [regex]::Escape('$Slice -in @(''ci'', ''ci-tests'')')) 'the ci slice still includes the ci-tests steps'
 Assert-True ($localCheckText -match 'Assert-GeneratedBindingsClean\s*\r?\n') 'ci-tests still checks the generated bindings'
 

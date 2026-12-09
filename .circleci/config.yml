@@ -6,8 +6,11 @@ orbs:
 
 jobs:
   pr-check:
-    # Two nodes: node 0 runs ci-checks, node 1 runs ci-tests (see run-circleci-pr-check.ps1).
-    parallelism: 2
+    # Three nodes: node 0 runs ci-rust-checks (helper tests, fmt, clippy), node 1 runs
+    # ci-tests and node 2 runs ci-frontend (see run-circleci-pr-check.ps1). Node 1's
+    # test build and tests must share one node, so it sets the run time; the 2026-12-09
+    # trial (#1212) measured about 9% faster runs for about 11% more credits than 2 nodes.
+    parallelism: 3
     executor:
       name: win/default
       size: medium
@@ -67,8 +70,8 @@ jobs:
             Write-Host "Target cache week: $stamp"
       # Caches are per node (CIRCLE_NODE_INDEX). Parallel nodes that share one
       # immutable key race: the first finisher saves the key, and the other node's
-      # files never reach it. For example, only node 0 fills the pnpm store, so a
-      # node 1 save under the shared key would freeze a cache with no pnpm store.
+      # files never reach it. For example, only node 2 fills the pnpm store, so a
+      # node 0 or node 1 save under a shared key would freeze a cache with no pnpm store.
       - restore_cache:
           name: Restore Cargo registry and git cache
           keys:
