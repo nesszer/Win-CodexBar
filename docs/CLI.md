@@ -260,7 +260,7 @@ The desktop app can run the same server for you from Settings > Advanced > HTTP 
 
 Add `refresh=1` to `/usage` (`/usage?refresh=1`) to ask for a new measurement. Only the exact value `1` counts. Concurrent requests join a running measurement, and forced measurements wait at least five seconds between starts for each provider. A request that times out while it waits keeps its place, as the fetch behind a timed-out row does.
 
-Add `allAccounts=true` to `/usage` (`/usage?allAccounts=true`) to get one row per configured token account of each selected provider. Each account row has an `account` string with the account's label, which is left out while hide personal info is on; while it is on, error text is neutral too. Claude expands its configured token accounts, including while claude-swap is active. Providers without configured accounts keep one row. Only `true`, `1` or `yes` turn it on (any case, surrounding spaces ignored). Plain and `allAccounts` requests never share a measurement.
+Add `allAccounts=true` to `/usage` (`/usage?allAccounts=true`) to get one row per configured token account of each selected provider. Each account row has an `account` string with the account's label. While hide personal info is on, the label is replaced by `Account N` (1-based) and error text is neutral. Claude expands its configured token accounts, including while claude-swap is active. Providers without configured accounts keep one row. Only `true`, `1` or `yes` turn it on (any case, surrounding spaces ignored). Plain and `allAccounts` requests never share a measurement.
 
 `--refresh-interval` sets how many seconds the dashboard snapshot is cached. Default 60.
 

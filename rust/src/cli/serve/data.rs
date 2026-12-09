@@ -174,15 +174,30 @@ pub(super) async fn usage_response(
         ..FetchContext::default()
     };
 
+    // Each provider's active token account is read off the request task, once per request.
+    let providers = selection.as_list();
+    let active_accounts: HashMap<ProviderId, Option<String>> = tokio::task::spawn_blocking({
+        let providers = providers.clone();
+        move || {
+            providers
+                .into_iter()
+                .map(|provider_id| (provider_id, active_token_account_id(provider_id)))
+                .collect()
+        }
+    })
+    .await
+    .unwrap_or_default();
     let rows = collect_usage_rows(
-        selection.as_list(),
+        providers,
         budget.usage_provider_deadline(),
         force,
         move |provider_id| {
             usage_operation_key(
                 provider_id,
                 all_accounts,
-                active_token_account_id(provider_id).as_deref(),
+                active_accounts
+                    .get(&provider_id)
+                    .and_then(|active| active.as_deref()),
             )
         },
         operations,
@@ -229,9 +244,21 @@ fn account_usage_rows(
     let mut rows: Vec<Value> = match section.accounts {
         Ok(accounts) => accounts
             .into_iter()
-            .map(|account| account_usage_row(provider_id, account, pace_work_days, redact))
+            .enumerate()
+            .map(|(index, account)| {
+                account_usage_row(provider_id, index, account, pace_work_days, redact)
+            })
             .collect(),
-        Err(error) => vec![error_row(provider_id, &error, ERROR_KIND_UNKNOWN, None)],
+        Err(error) => {
+            // The section error can name the token store's path, which holds the
+            // Windows user name, so it is neutral while personal info is hidden.
+            let error = if redact {
+                format!("{} account list unavailable", provider_id.cli_name())
+            } else {
+                error
+            };
+            vec![error_row(provider_id, &error, ERROR_KIND_UNKNOWN, None)]
+        }
     };
     if section.incomplete {
         let message = format!("{} account list incomplete", provider_id.cli_name());
@@ -240,11 +267,13 @@ fn account_usage_rows(
     rows
 }
 
-/// One account's `/usage` row: the provider row plus an `account` string with
-/// the account label, left out when `redact` is set. While redacted, error text
-/// is neutral, because an account's error can name the account.
+/// One account's `/usage` row: the provider row plus an `account` field. The
+/// field holds the label, or `Account N` (1-based) while `redact` is set, so
+/// rows stay apart without naming the account. Error text is neutral while
+/// redacted, because an account's error can name the account.
 fn account_usage_row(
     provider_id: ProviderId,
+    index: usize,
     account: AccountFetchEnvelope,
     pace_work_days: Option<u8>,
     redact: bool,
@@ -260,9 +289,12 @@ fn account_usage_row(
         ),
         Err(error) => error_row(provider_id, &error, ERROR_KIND_UNKNOWN, None),
     };
-    if !redact {
-        row["account"] = json!(label);
-    }
+    let name = if redact {
+        format!("Account {}", index + 1)
+    } else {
+        label
+    };
+    row["account"] = json!(name);
     row
 }
 
@@ -993,21 +1025,29 @@ mod tests {
     }
 
     /// A plain `/usage` and an `allAccounts` one for the same provider never
-    /// share an operation: the all-accounts request runs its own fetch while
-    /// the plain one is still in flight, and each request gets its own rows.
+    /// share an operation, even with the same active account: the all-accounts
+    /// request runs its own fetch while the plain one is still in flight, and
+    /// each request gets its own rows. Every wait is bounded, so a shared key
+    /// fails the test instead of hanging it.
     #[tokio::test]
     async fn plain_and_all_account_usage_never_share_an_operation() {
+        let bound = Duration::from_secs(5);
+        let plain_key = usage_operation_key(ProviderId::Codex, false, Some("acct-1"));
+        let all_key = usage_operation_key(ProviderId::Codex, true, Some("acct-1"));
+        assert_ne!(plain_key, all_key);
+
         let operations = DataOperations::default();
         let gate = std::sync::Arc::new(tokio::sync::Notify::new());
         let plain = tokio::spawn({
             let operations = operations.clone();
             let gate = std::sync::Arc::clone(&gate);
+            let key = plain_key.clone();
             async move {
                 collect_usage_rows(
                     vec![ProviderId::Codex],
                     None,
                     false,
-                    |id| usage_operation_key(id, false, None),
+                    move |_| key.clone(),
                     &operations,
                     move |_| {
                         let gate = std::sync::Arc::clone(&gate);
@@ -1020,24 +1060,33 @@ mod tests {
                 .await
             }
         });
-        while !operations.usage.is_running("codex") {
-            tokio::task::yield_now().await;
-        }
+        tokio::time::timeout(bound, async {
+            while !operations.usage.is_running(&plain_key) {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the plain fetch starts");
 
-        let all = collect_usage_rows(
-            vec![ProviderId::Codex],
-            None,
-            false,
-            |id| usage_operation_key(id, true, None),
-            &operations,
-            |_| async {
-                json!([
-                    { "provider": "codex", "source": "all-a" },
-                    { "provider": "codex", "source": "all-b" },
-                ])
-            },
+        let key = all_key.clone();
+        let all = tokio::time::timeout(
+            bound,
+            collect_usage_rows(
+                vec![ProviderId::Codex],
+                None,
+                false,
+                move |_| key.clone(),
+                &operations,
+                |_| async {
+                    json!([
+                        { "provider": "codex", "source": "all-a" },
+                        { "provider": "codex", "source": "all-b" },
+                    ])
+                },
+            ),
         )
-        .await;
+        .await
+        .expect("the all-accounts request does not wait on the plain fetch");
         assert_eq!(
             all,
             vec![
@@ -1047,20 +1096,25 @@ mod tests {
             "the all-accounts request runs its own fetch and keeps every account row"
         );
         assert!(
-            operations.usage.is_running("codex"),
+            operations.usage.is_running(&plain_key),
             "the plain fetch is still in flight"
         );
 
         gate.notify_one();
+        let plain_rows = tokio::time::timeout(bound, plain)
+            .await
+            .expect("the plain request finishes once its fetch is released")
+            .unwrap();
         assert_eq!(
-            plain.await.unwrap(),
+            plain_rows,
             vec![json!({ "provider": "codex", "source": "plain" })],
             "the plain request keeps its own single row"
         );
     }
 
     /// Account rows carry the label in `account` only while personal info is
-    /// shown; error text is neutral while hidden.
+    /// shown; while hidden they carry `Account N` instead. Error text is
+    /// neutral while hidden, including the section-level error.
     #[test]
     fn account_rows_hide_labels_and_error_text_while_personal_info_is_hidden() {
         let account = |fetch: Result<ProviderFetchResult, String>| AccountFetchEnvelope {
@@ -1071,15 +1125,24 @@ mod tests {
         };
         let failure = || Err("work@example.com: login expired".to_string());
 
-        let shown = account_usage_row(ProviderId::Codex, account(failure()), None, false);
+        let shown = account_usage_row(ProviderId::Codex, 0, account(failure()), None, false);
         assert_eq!(shown["account"], "work@example.com");
         assert_eq!(shown["error"], "work@example.com: login expired");
 
-        let hidden = account_usage_row(ProviderId::Codex, account(failure()), None, true);
-        assert!(hidden.get("account").is_none());
+        let hidden = account_usage_row(ProviderId::Codex, 1, account(failure()), None, true);
+        assert_eq!(hidden["account"], "Account 2");
         assert_eq!(hidden["provider"], "codex");
         assert_eq!(hidden["error"], "codex account usage failed");
         assert!(!hidden.to_string().contains("example.com"));
+
+        let section = ClaudeAccountsInput {
+            accounts: Err("token accounts unavailable: C:\\Users\\alice\\store.json".to_string()),
+            incomplete: false,
+        };
+        let rows = account_usage_rows(ProviderId::Claude, section, None, true);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["error"], "claude account list unavailable");
+        assert!(!rows[0].to_string().contains("alice"));
     }
 
     #[tokio::test(start_paused = true)]

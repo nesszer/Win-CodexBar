@@ -417,6 +417,9 @@ impl Provider for ClaudeProvider {
     async fn fetch_usage(&self, ctx: &FetchContext) -> Result<ProviderFetchResult, ProviderError> {
         // Budget clock for the shell's per-provider timeout; see `cli_retry_timeout`.
         let started = Instant::now();
+        if ctx.token_account_isolated {
+            return self.fetch_isolated_account(ctx).await;
+        }
         match ctx.source_mode {
             SourceMode::Auto => self
                 .fetch_via_auto(ctx, started)
@@ -479,6 +482,33 @@ impl Provider for ClaudeProvider {
 }
 
 impl ClaudeProvider {
+    /// An isolated token account (`ctx.token_account_isolated`) reads only its
+    /// own credential: its cookie header, else its OAuth token under OAuth. The
+    /// desktop session, browser cookies, the ambient OAuth login, the Admin API
+    /// and the CLI are never tried, so a rejected account cannot report another
+    /// login's usage under its label.
+    async fn fetch_isolated_account(
+        &self,
+        ctx: &FetchContext,
+    ) -> Result<ProviderFetchResult, ProviderError> {
+        if let Some(header) = ctx
+            .manual_cookie_header
+            .as_deref()
+            .filter(|header| !header.trim().is_empty())
+        {
+            return self.web_fetcher.fetch_with_cookie_header(header).await;
+        }
+        if ctx.source_mode == SourceMode::OAuth
+            && let Some(token) = ctx
+                .api_key
+                .as_deref()
+                .filter(|token| !token.trim().is_empty())
+        {
+            return self.oauth_fetcher.fetch_with_access_token(token).await;
+        }
+        Err(ProviderError::AuthRequired)
+    }
+
     async fn fetch_via_auto(
         &self,
         ctx: &FetchContext,

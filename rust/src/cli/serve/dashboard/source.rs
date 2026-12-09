@@ -428,23 +428,14 @@ fn claude_account_rows(
     if data.accounts.is_empty() {
         return Ok(None);
     }
+    let cookies = ManualCookies::load();
+    let api_keys = ApiKeys::load();
     let active_index = data.active_account().map(|active| active.id);
     let rows = data
         .accounts
         .into_iter()
         .map(|account| {
-            let header = crate::core::TokenAccountSupport::normalized_cookie_header(
-                ProviderId::Claude,
-                &account.token,
-            );
-            let mut ctx = FetchContext {
-                manual_cookie_header: Some(header),
-                ..FetchContext::default()
-            };
-            populate_api_region_from_settings(ProviderId::Claude, settings, &mut ctx);
-            if let Some(web_timeout) = web_timeout {
-                ctx.web_timeout = web_timeout;
-            }
+            let ctx = claude_account_context(&account, settings, &cookies, &api_keys, web_timeout);
             let active = active_index == Some(account.id);
             ClaudeAccountRow {
                 account,
@@ -454,6 +445,27 @@ fn claude_account_rows(
         })
         .collect();
     Ok(Some(rows))
+}
+
+/// One Claude account's fetch context, built the way the desktop refresh
+/// builds it for that account (a cookie account carries its cookie header, an
+/// OAuth account its token under OAuth) and marked isolated, so its row never
+/// reports the ambient Claude login. `web_timeout` applies the `/usage`
+/// request budget and its short optional-join grace.
+fn claude_account_context(
+    account: &TokenAccount,
+    settings: &Settings,
+    cookies: &ManualCookies,
+    api_keys: &ApiKeys,
+    web_timeout: Option<u64>,
+) -> FetchContext {
+    let mut ctx = account_fetch_context(ProviderId::Claude, settings, cookies, api_keys, account);
+    populate_api_region_from_settings(ProviderId::Claude, settings, &mut ctx);
+    if let Some(web_timeout) = web_timeout {
+        ctx.web_timeout = web_timeout;
+        ctx.requires_optional_usage_completeness = false;
+    }
+    ctx
 }
 
 /// Claude token-account rows (upstream "claude-swap" analog): per-account
@@ -494,7 +506,7 @@ async fn collect_claude_accounts(
             (
                 index,
                 AccountFetchEnvelope {
-                    id: format!("token:{}", row.account.id),
+                    id: row.account.id.to_string(),
                     label: row.account.label.clone(),
                     active: row.active,
                     fetch,
@@ -951,6 +963,24 @@ mod tests {
         assert_eq!(ctx.source_mode, crate::core::SourceMode::OAuth);
         assert_eq!(ctx.api_key.as_deref(), Some("grok-bearer-token"));
         assert!(ctx.token_account_isolated);
+    }
+
+    #[test]
+    fn claude_oauth_account_context_routes_its_own_token_isolated() {
+        let account = TokenAccount::new("Team", "sk-ant-oat01-team-token");
+        let ctx = claude_account_context(
+            &account,
+            &Settings::default(),
+            &ManualCookies::default(),
+            &ApiKeys::default(),
+            Some(9),
+        );
+        assert_eq!(ctx.source_mode, crate::core::SourceMode::OAuth);
+        assert_eq!(ctx.api_key.as_deref(), Some("sk-ant-oat01-team-token"));
+        assert!(ctx.manual_cookie_header.is_none());
+        assert!(ctx.token_account_isolated);
+        assert_eq!(ctx.web_timeout, 9);
+        assert!(!ctx.requires_optional_usage_completeness);
     }
 
     #[test]
