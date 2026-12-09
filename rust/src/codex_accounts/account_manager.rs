@@ -420,8 +420,13 @@ impl CodexAccountManager {
         let (materialized_account, replaced_managed_auth_backup) =
             match (&ambient_account, &live_contents) {
                 (Some(ambient), Some(live)) => {
-                    let (preserved, backup) =
-                        self.preserve_displaced_live(ambient, live, target, existing, before_destination)?;
+                    let (preserved, backup) = self.preserve_displaced_live(
+                        ambient,
+                        live,
+                        target,
+                        existing,
+                        before_destination,
+                    )?;
                     (Some(preserved), backup)
                 }
                 _ => (None, None),
@@ -723,6 +728,11 @@ impl CodexAccountManager {
     ) -> Result<Option<&'a CodexAccount>, CodexAccountManagerError> {
         let live_workspace = live.effective_workspace_account_id();
         let live_email = live.normalized_email_hint();
+        // Upstream `liveAuthIdentity.identity != .unresolved`: a live account
+        // with neither email nor workspace names no saved row to repair.
+        if live_email.is_none() && live_workspace.is_none() {
+            return Ok(None);
+        }
         let candidates: Vec<&'a CodexAccount> = stored
             .iter()
             .copied()
