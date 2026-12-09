@@ -1471,3 +1471,33 @@ async fn login_gate_matches_the_advertised_login_commands() {
         );
     }
 }
+
+#[test]
+fn droid_missing_key_guidance_names_a_parsable_stdin_command() {
+    use crate::providers::factory::FACTORY_MISSING_API_KEY_MESSAGE;
+
+    let command = FACTORY_MISSING_API_KEY_MESSAGE
+        .split('`')
+        .nth(1)
+        .expect("the guidance quotes the command in backticks");
+    let argv: Vec<&str> = command.split_whitespace().collect();
+    assert_eq!(argv[0], "codexbar");
+    let cli = Cli::try_parse_from(argv).expect("the guided command parses");
+    match cli.command {
+        Some(Commands::Config(args)) => match args.command {
+            ConfigCommand::SetApiKey {
+                target,
+                api_key,
+                stdin,
+                no_enable,
+            } => {
+                assert_eq!(target.name(), "factory");
+                assert!(api_key.is_none());
+                assert!(stdin);
+                assert!(!no_enable);
+            }
+            other => panic!("expected set-api-key, got {other:?}"),
+        },
+        other => panic!("expected the config command, got {other:?}"),
+    }
+}
