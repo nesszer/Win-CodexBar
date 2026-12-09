@@ -667,6 +667,13 @@ impl CodexAccountManager {
                 ));
             }
         };
+        // A refresh home was chosen because its auth named the live account;
+        // one that lost its auth.json since then is rejected, not rewritten.
+        if previous.is_none() && is_refresh {
+            return Err(CodexAccountManagerError::Message(
+                UNREADABLE_HOME.to_string(),
+            ));
+        }
         // Upstream `validateDestinationAuth`: external writers do not share our
         // lock, so the home may have changed since it was chosen. A home that
         // now holds another account is never replaced. One that no longer

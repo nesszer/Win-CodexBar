@@ -1068,6 +1068,51 @@ mod tests {
     }
 
     #[test]
+    fn promote_account_rejects_refresh_home_whose_auth_is_deleted_before_write() {
+        let (_dir, root, ambient) = promote_fixture();
+        write_auth(&ambient, "live@example.com", "acct-live");
+        let live_before = auth_bytes(&ambient);
+        let reused = root.join("managed-homes").join("live-old");
+        std::fs::create_dir_all(&reused).unwrap();
+        write_auth(&reused, "live@example.com", "acct-live");
+        let target = managed_target(&root, "target@example.com", "acct-target");
+        let target_before = auth_bytes(&target.codex_home_path);
+        let hook_home = reused.clone();
+        let saved = make_account(reused.clone(), "live@example.com", "acct-live");
+        super::super::stores::AccountStore::new()
+            .save(std::slice::from_ref(&saved), None)
+            .unwrap();
+        let accounts_before = std::fs::read(super::super::file_locations::accounts_file()).unwrap();
+
+        let error = CodexAccountManager::new()
+            .promote_account_with_hooks(
+                &target,
+                std::slice::from_ref(&saved),
+                move || std::fs::remove_file(hook_home.join("auth.json")).unwrap(),
+                || {},
+                || {},
+            )
+            .unwrap_err();
+
+        assert!(
+            error.to_string().contains("can no longer be read as an account"),
+            "{error}"
+        );
+        assert_eq!(auth_bytes(&ambient), live_before);
+        assert_eq!(auth_bytes(&target.codex_home_path), target_before);
+        assert!(!reused.join("auth.json").exists());
+        let backups = std::fs::read_dir(root.join("auth-backups"))
+            .map(|entries| entries.count())
+            .unwrap_or(0);
+        assert_eq!(backups, 0);
+        assert_eq!(
+            std::fs::read(super::super::file_locations::accounts_file()).unwrap(),
+            accounts_before
+        );
+        clear_promote_fixture();
+    }
+
+    #[test]
     fn promote_account_rejects_reused_home_whose_auth_cannot_be_read_before_write() {
         let (_dir, root, ambient) = promote_fixture();
         write_auth(&ambient, "live@example.com", "acct-live");
