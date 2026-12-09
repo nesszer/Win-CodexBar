@@ -1,18 +1,21 @@
 use super::*;
+use codexbar::spend_model_ranking::{
+    SpendModelCurrencyGroup, SpendModelSource, build_model_currency_groups,
+};
 
 pub(super) fn build_usage_spend_summary(
     cached: &[ProviderUsageSnapshot],
     period: CostReportingPeriod,
     settings: &codexbar::settings::Settings,
     force_refresh: bool,
-) -> UsageSpendSummary {
+) -> (UsageSpendSummary, Vec<SpendModelSource>) {
     let now = Utc::now();
     let period_scan_days = period.scan_days(now);
     let include_opencodex = settings.open_codex_usage_logs_enabled;
     let hide_native = settings.hide_native_codex_cost_when_open_codex_present;
-    let pi_selected = settings.enabled_providers.iter().any(|id| id == "pi")
-        || cached.iter().any(|snapshot| snapshot.provider_id == "pi");
-    let include_pi_in_native = !pi_selected;
+    // Pi rows are model sources too. The native Codex and Claude scans skip Pi
+    // sessions whenever a Pi row exists, so no usage appears in two model lists.
+    let include_pi_in_native = !pi_row_selected(&settings.enabled_providers, cached);
 
     // Upstream 0.55.0 #3105: independent provider baselines load in parallel.
     // Keep each provider's 7d/30d scans serial so they can safely share that
@@ -168,32 +171,44 @@ pub(super) fn build_usage_spend_summary(
         .map(|snapshot| (snapshot.provider_id.as_str(), snapshot))
         .collect();
 
-    // Model rows the period scans already produced, keyed by provider id, with
-    // whether that provider's history is partial. Nothing here scans again.
-    let mut period_model_sources: HashMap<String, (Vec<SpendModelRow>, bool)> = HashMap::new();
+    // Model rows each period scan already produced, keyed by provider id. Nothing
+    // here scans again; a provider without an entry has no model rows.
+    let mut period_model_sources: HashMap<String, PeriodModelSource> = HashMap::new();
     period_model_sources.insert(
         "codex".to_string(),
-        (
-            codex_period_contract.models.clone(),
-            !codex_period_contract.history_coverage_established,
-        ),
+        PeriodModelSource {
+            models: codex_period_contract.models.clone(),
+            history_partial: model_history_partial(
+                true,
+                codex_period_contract.history_coverage_established,
+            ),
+            unpriced_requests: codex_period_contract.price_coverage.unpriced > 0,
+        },
     );
     period_model_sources.insert(
         "pi".to_string(),
-        (
-            pi_period_contract.models.clone(),
-            !pi_period_contract.history_coverage_established,
-        ),
+        PeriodModelSource {
+            models: pi_period_contract.models.clone(),
+            history_partial: model_history_partial(
+                true,
+                pi_period_contract.history_coverage_established,
+            ),
+            unpriced_requests: pi_period_contract.price_coverage.unpriced > 0,
+        },
     );
     period_model_sources.insert(
         "claude".to_string(),
-        (
-            codexbar::spend_contract::model_rows_for_period_summary(
+        PeriodModelSource {
+            models: codexbar::spend_contract::model_rows_for_period_summary(
                 "claude",
                 &claude_period_summary,
             ),
-            !claude_period_summary.history_coverage_established,
-        ),
+            history_partial: model_history_partial(
+                true,
+                claude_period_summary.history_coverage_established,
+            ),
+            unpriced_requests: false,
+        },
     );
 
     let mut rows = Vec::new();
@@ -259,15 +274,19 @@ pub(super) fn build_usage_spend_summary(
                 if !thirty.imports.is_empty() {
                     let selected =
                         build_local_spend_contract_for_period(&provider_id, period, true);
+                    // Only OpenCodex's own scanner is native. The other import-only
+                    // providers have none, so they cannot report a native gap.
+                    let native_scanned = provider_id == "opencodego";
                     period_model_sources.insert(
                         provider_id.clone(),
-                        (
-                            selected.models.clone(),
-                            model_history_partial(
+                        PeriodModelSource {
+                            models: selected.models.clone(),
+                            history_partial: model_history_partial(
+                                native_scanned,
                                 selected.history_coverage_established,
-                                !selected.imports.is_empty(),
                             ),
-                        ),
+                            unpriced_requests: selected.price_coverage.unpriced > 0,
+                        },
                     );
                     SpendValues {
                         seven_day: seven.known_cost_usd,
@@ -414,16 +433,21 @@ pub(super) fn build_usage_spend_summary(
         });
     }
 
-    let providers: Vec<(String, String)> = rows
+    // The unfiltered sources are returned to the caller, and the hidden list is
+    // applied on every read of the cached summary (see usage_spend.rs).
+    let row_facts: Vec<RowFacts> = rows
         .iter()
-        .map(|row| (row.provider_id.clone(), row.display_name.clone()))
+        .map(|row| RowFacts {
+            provider_id: row.provider_id.clone(),
+            display_name: row.display_name.clone(),
+            currency: row.currency.clone(),
+            period_cost: row.period_cost,
+            period_tokens: row.period_tokens,
+        })
         .collect();
-    let model_sources = model_sources_for_rows(
-        &providers,
-        &period_model_sources,
-        &settings.spend_dashboard_hidden_source_ids,
-    );
-    let model_groups = codexbar::spend_model_ranking::build_model_currency_groups(&model_sources);
+    let model_sources = model_sources_for_rows(&row_facts, &period_model_sources);
+    let model_groups =
+        model_groups_for_view(&model_sources, &settings.spend_dashboard_hidden_source_ids);
     let contract = codex_period_contract;
     let claude_trend = rows.iter().any(|row| row.provider_id == "claude").then(|| {
         let (daily, hourly) = claude_trend_history(period.sidecar_days(now), now);
@@ -432,7 +456,7 @@ pub(super) fn build_usage_spend_summary(
     let trend = build_spend_trend(&rows, &contract, claude_trend, period, now);
     let reporting_day = last_included_reporting_day(&contract);
     let dashboard_timezone = codexbar::core::local_timezone_name();
-    UsageSpendSummary {
+    let summary = UsageSpendSummary {
         rows,
         contract,
         reporting_period: period.raw(),
@@ -442,7 +466,8 @@ pub(super) fn build_usage_spend_summary(
         token_activity,
         trend: Some(trend),
         model_groups,
-    }
+    };
+    (summary, model_sources)
 }
 
 /// The summary while "Track costs" is off: no rows, no scan.
@@ -751,47 +776,106 @@ pub(super) fn cached_spend(
 }
 
 /// Model rows are USD by construction: native scans and OpenCodex imports both
-/// report `cost_usd`, whatever currency the provider's own summary uses.
+/// report cost_usd, whatever currency the provider's own summary uses.
 const MODEL_SOURCE_CURRENCY: &str = "USD";
 
-/// Whether a provider's model list is incomplete. An import-only provider has
-/// no native history scan, so its unset native coverage flag says nothing about
-/// the imported rows; it is complete when an import backs the rows.
-fn model_history_partial(history_coverage_established: bool, has_imports: bool) -> bool {
-    !history_coverage_established && !has_imports
+/// Model rows one period scan produced for a provider, with its partiality flags.
+pub(super) struct PeriodModelSource {
+    pub(super) models: Vec<SpendModelRow>,
+    pub(super) history_partial: bool,
+    pub(super) unpriced_requests: bool,
 }
 
-/// One model source per provider that has model rows, skipping hidden sources
-/// so their models leave the ranking and its shares. Nothing is rescanned.
-fn model_sources_for_rows(
-    providers: &[(String, String)],
-    period_sources: &HashMap<String, (Vec<SpendModelRow>, bool)>,
+/// What the model view needs from one summary row. Built from the row; nothing is scanned.
+pub(super) struct RowFacts {
+    pub(super) provider_id: String,
+    pub(super) display_name: String,
+    pub(super) currency: String,
+    pub(super) period_cost: Option<f64>,
+    pub(super) period_tokens: Option<u64>,
+}
+
+/// Whether a provider's native history is incomplete for the period. Only a
+/// provider with its own native scanner can have a native gap. Imported rows
+/// never hide a native gap, and an import-only provider has none to report.
+pub(super) fn model_history_partial(
+    native_scanned: bool,
+    history_coverage_established: bool,
+) -> bool {
+    native_scanned && !history_coverage_established
+}
+
+/// Pi has a summary row when it is enabled or has a cached snapshot. When it
+/// does, the native Codex and Claude scans skip Pi sessions (see the caller).
+pub(super) fn pi_row_selected(
+    enabled_providers: &std::collections::HashSet<String>,
+    cached: &[ProviderUsageSnapshot],
+) -> bool {
+    enabled_providers.iter().any(|id| id == "pi")
+        || cached.iter().any(|snapshot| snapshot.provider_id == "pi")
+}
+
+/// One unranked source per summary row, before hidden sources are removed. A row
+/// with model rows takes them in USD; any other row keeps its own currency and has none.
+pub(super) fn model_sources_for_rows(
+    rows: &[RowFacts],
+    period_sources: &HashMap<String, PeriodModelSource>,
+) -> Vec<SpendModelSource> {
+    rows.iter()
+        .map(|row| {
+            let (currency, history_partial, unpriced_requests, models) =
+                match period_sources.get(row.provider_id.as_str()) {
+                    Some(period) => (
+                        MODEL_SOURCE_CURRENCY.to_string(),
+                        period.history_partial,
+                        period.unpriced_requests,
+                        period.models.clone(),
+                    ),
+                    None => (row.currency.clone(), false, false, Vec::new()),
+                };
+            SpendModelSource {
+                provider_id: row.provider_id.clone(),
+                provider_name: row.display_name.clone(),
+                currency,
+                history_partial,
+                unpriced_requests,
+                period_cost: row.period_cost,
+                period_tokens: row.period_tokens,
+                models,
+            }
+        })
+        .collect()
+}
+
+/// Sources left once hidden ones are removed. Ids match case-insensitively.
+pub(super) fn visible_model_sources(
+    sources: &[SpendModelSource],
     hidden_source_ids: &[String],
 ) -> Vec<SpendModelSource> {
     let hidden: std::collections::HashSet<String> = hidden_source_ids
         .iter()
         .map(|id| id.trim().to_ascii_lowercase())
         .collect();
-    providers
+    sources
         .iter()
-        .filter(|(provider_id, _)| !hidden.contains(&provider_id.trim().to_ascii_lowercase()))
-        .filter_map(|(provider_id, provider_name)| {
-            let (models, history_partial) = period_sources.get(provider_id.as_str())?.clone();
-            Some(SpendModelSource {
-                provider_id: provider_id.clone(),
-                provider_name: provider_name.clone(),
-                currency: MODEL_SOURCE_CURRENCY.to_string(),
-                history_partial,
-                models,
-            })
-        })
+        .filter(|source| !hidden.contains(&source.provider_id.trim().to_ascii_lowercase()))
+        .cloned()
         .collect()
+}
+
+/// The Models view for the current hidden list. It runs on every read of the
+/// cached summary, so a hidden-list change re-ranks without rescanning.
+pub(super) fn model_groups_for_view(
+    sources: &[SpendModelSource],
+    hidden_source_ids: &[String],
+) -> Vec<SpendModelCurrencyGroup> {
+    build_model_currency_groups(&visible_model_sources(sources, hidden_source_ids))
 }
 
 #[cfg(test)]
 mod model_source_tests {
     use super::*;
-    use codexbar::spend_model_ranking::{SpendModelShareBasis, build_model_currency_groups};
+    use codexbar::spend_model_ranking::SpendModelShareBasis;
 
     fn model(name: &str, cost: Option<f64>, tokens: Option<u64>) -> SpendModelRow {
         SpendModelRow {
@@ -805,58 +889,104 @@ mod model_source_tests {
         }
     }
 
-    fn providers(ids: &[&str]) -> Vec<(String, String)> {
-        ids.iter()
-            .map(|id| (id.to_string(), id.to_string()))
-            .collect()
+    fn row(provider_id: &str, currency: &str, cost: Option<f64>, tokens: Option<u64>) -> RowFacts {
+        RowFacts {
+            provider_id: provider_id.to_string(),
+            display_name: provider_id.to_string(),
+            currency: currency.to_string(),
+            period_cost: cost,
+            period_tokens: tokens,
+        }
+    }
+
+    fn period(models: Vec<SpendModelRow>, history_partial: bool) -> PeriodModelSource {
+        PeriodModelSource {
+            models,
+            history_partial,
+            unpriced_requests: false,
+        }
+    }
+
+    fn groups(
+        rows: &[RowFacts],
+        sources: &HashMap<String, PeriodModelSource>,
+        hidden: &[String],
+    ) -> Vec<SpendModelCurrencyGroup> {
+        model_groups_for_view(&model_sources_for_rows(rows, sources), hidden)
     }
 
     #[test]
-    fn import_only_history_is_not_partial_but_unbacked_history_is() {
-        assert!(!model_history_partial(false, true));
-        assert!(model_history_partial(false, false));
-        assert!(!model_history_partial(true, false));
+    fn native_gap_stays_partial_even_when_imports_back_the_rows() {
+        assert!(model_history_partial(true, false));
+        assert!(!model_history_partial(true, true));
+        // Import-only providers have no native scanner, so nothing is partial for them.
+        assert!(!model_history_partial(false, false));
     }
 
     #[test]
     fn import_only_provider_does_not_strip_codex_shares() {
-        let mut period = HashMap::new();
-        period.insert(
+        let rows = [
+            row("codex", "USD", Some(60.0), Some(100)),
+            row("deepseek", "USD", Some(40.0), Some(500)),
+        ];
+        let mut sources = HashMap::new();
+        sources.insert(
             "codex".to_string(),
-            (vec![model("gpt", Some(60.0), Some(100))], false),
+            period(vec![model("gpt", Some(60.0), Some(100))], false),
         );
-        period.insert(
+        sources.insert(
             "deepseek".to_string(),
-            (
-                vec![model("v3", Some(40.0), Some(500))],
-                model_history_partial(false, true),
-            ),
+            PeriodModelSource {
+                models: vec![model("v3", Some(40.0), Some(500))],
+                history_partial: model_history_partial(false, false),
+                unpriced_requests: false,
+            },
         );
-        let sources = model_sources_for_rows(&providers(&["codex", "deepseek"]), &period, &[]);
-        let groups = build_model_currency_groups(&sources);
-        assert_eq!(groups.len(), 1);
-        assert!(!groups[0].partial);
-        assert_eq!(groups[0].rows[0].share, Some(0.6));
-        assert_eq!(groups[0].rows[1].share, Some(0.4));
+        let shown = groups(&rows, &sources, &[]);
+        assert_eq!(shown.len(), 1);
+        assert!(!shown[0].partial);
+        assert_eq!(shown[0].rows[0].share, Some(0.6));
+        assert_eq!(shown[0].rows[1].share, Some(0.4));
+    }
+
+    #[test]
+    fn a_provider_with_spend_and_no_model_rows_partials_its_currency_group() {
+        let rows = [
+            row("claude", "USD", Some(3.0), Some(30)),
+            row("cursor", "USD", Some(5.0), Some(100)),
+        ];
+        let mut sources = HashMap::new();
+        sources.insert(
+            "claude".to_string(),
+            period(vec![model("sonnet", Some(3.0), Some(30))], false),
+        );
+        let shown = groups(&rows, &sources, &[]);
+        assert!(shown[0].partial);
+        assert!(shown[0].rows.iter().all(|row| row.share.is_none()));
     }
 
     #[test]
     fn model_sources_are_usd_whatever_the_provider_currency() {
-        let mut period = HashMap::new();
-        period.insert(
+        let rows = [row("kimik2", "EUR", Some(1.0), Some(10))];
+        let mut sources = HashMap::new();
+        sources.insert(
             "kimik2".to_string(),
-            (vec![model("k2", Some(1.0), Some(10))], false),
+            period(vec![model("k2", Some(1.0), Some(10))], false),
         );
-        let sources = model_sources_for_rows(&providers(&["kimik2"]), &period, &[]);
-        assert_eq!(sources[0].currency, "USD");
+        let built = model_sources_for_rows(&rows, &sources);
+        assert_eq!(built[0].currency, "USD");
     }
 
     #[test]
     fn hidden_provider_leaves_the_ranking_and_restores_the_token_basis() {
-        let mut period = HashMap::new();
-        period.insert(
+        let rows = [
+            row("claude", "USD", Some(0.0), Some(400)),
+            row("codex", "USD", Some(50.0), Some(900)),
+        ];
+        let mut sources = HashMap::new();
+        sources.insert(
             "claude".to_string(),
-            (
+            period(
                 vec![
                     model("unpriced-a", None, Some(100)),
                     model("unpriced-b", None, Some(300)),
@@ -864,52 +994,57 @@ mod model_source_tests {
                 false,
             ),
         );
-        period.insert(
+        sources.insert(
             "codex".to_string(),
-            (vec![model("gpt", Some(50.0), Some(900))], false),
+            period(vec![model("gpt", Some(50.0), Some(900))], false),
         );
-        let shown = build_model_currency_groups(&model_sources_for_rows(
-            &providers(&["claude", "codex"]),
-            &period,
-            &[],
-        ));
+        let shown = groups(&rows, &sources, &[]);
         assert_eq!(shown[0].basis, None);
         assert!(shown[0].rows.iter().all(|row| row.share.is_none()));
 
-        let hidden = build_model_currency_groups(&model_sources_for_rows(
-            &providers(&["claude", "codex"]),
-            &period,
-            &[" CODEX ".to_string()],
-        ));
+        let hidden = groups(&rows, &sources, &[" CODEX ".to_string()]);
         assert_eq!(hidden[0].model_count, 2);
         assert_eq!(hidden[0].basis, Some(SpendModelShareBasis::Tokens));
+        assert!(!hidden[0].partial);
         assert_eq!(hidden[0].rows[0].share, Some(0.75));
         assert_eq!(hidden[0].rows[1].share, Some(0.25));
     }
 
     #[test]
     fn hiding_one_of_seven_models_shows_all_six_without_a_control() {
-        let mut period = HashMap::new();
-        period.insert(
+        let rows = [
+            row("claude", "USD", Some(6.0), Some(6)),
+            row("codex", "USD", Some(1.0), Some(1)),
+        ];
+        let mut sources = HashMap::new();
+        sources.insert(
             "claude".to_string(),
-            (
+            period(
                 (1..=6)
                     .map(|n| model(&format!("m{n}"), Some(1.0), Some(1)))
                     .collect(),
                 false,
             ),
         );
-        period.insert(
+        sources.insert(
             "codex".to_string(),
-            (vec![model("gpt", Some(1.0), Some(1))], false),
+            period(vec![model("gpt", Some(1.0), Some(1))], false),
         );
-        let groups = build_model_currency_groups(&model_sources_for_rows(
-            &providers(&["claude", "codex"]),
-            &period,
-            &["codex".to_string()],
+        let shown = groups(&rows, &sources, &["codex".to_string()]);
+        assert_eq!(shown[0].model_count, 6);
+        assert_eq!(shown[0].collapsed_row_count, 6);
+        assert_eq!(shown[0].rows.len(), 6);
+    }
+
+    #[test]
+    fn pi_row_keeps_native_scans_from_counting_pi_sessions_twice() {
+        assert!(pi_row_selected(
+            &std::collections::HashSet::from(["pi".to_string()]),
+            &[]
         ));
-        assert_eq!(groups[0].model_count, 6);
-        assert_eq!(groups[0].collapsed_row_count, 6);
-        assert_eq!(groups[0].rows.len(), 6);
+        assert!(!pi_row_selected(
+            &std::collections::HashSet::from(["codex".to_string()]),
+            &[]
+        ));
     }
 }

@@ -107,6 +107,7 @@ fn only_a_summary_rebuild_may_refresh_opencodex_pricing() {
     coordinator.cache = Some(CachedUsageSpendSummary {
         key: "day|30".to_string(),
         summary: empty_summary(),
+        model_sources: Vec::new(),
         refresh_owner: None,
     });
     // A cached read starts no network work; a forced or new key rebuilds.
@@ -117,32 +118,9 @@ fn only_a_summary_rebuild_may_refresh_opencodex_pricing() {
 
 #[test]
 fn privacy_mode_is_part_of_usage_spend_cache_identity() {
-    let public = usage_spend_cache_key_with_privacy(&[], "rolling:30", false, false, false, &[]);
-    let private = usage_spend_cache_key_with_privacy(&[], "rolling:30", false, false, true, &[]);
+    let public = usage_spend_cache_key_with_privacy(&[], "rolling:30", false, false, false);
+    let private = usage_spend_cache_key_with_privacy(&[], "rolling:30", false, false, true);
     assert_ne!(public, private);
-}
-
-#[test]
-fn hidden_sources_are_part_of_usage_spend_cache_identity() {
-    let shown = usage_spend_cache_key_with_privacy(&[], "rolling:30", false, false, false, &[]);
-    let hidden = usage_spend_cache_key_with_privacy(
-        &[],
-        "rolling:30",
-        false,
-        false,
-        false,
-        &["Codex".to_string()],
-    );
-    let spaced = usage_spend_cache_key_with_privacy(
-        &[],
-        "rolling:30",
-        false,
-        false,
-        false,
-        &[" codex ".to_string()],
-    );
-    assert_ne!(shown, hidden);
-    assert_eq!(hidden, spaced);
 }
 
 #[test]

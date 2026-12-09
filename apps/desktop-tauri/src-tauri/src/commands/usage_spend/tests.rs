@@ -85,8 +85,8 @@ fn selected_period_is_part_of_usage_spend_cache_identity() {
     assert_ne!(month, rolling);
     assert_ne!(rolling, all);
     assert_ne!(
-        usage_spend_cache_key_with_privacy(&[], &month, false, false, false, &[]),
-        usage_spend_cache_key_with_privacy(&[], &rolling, false, false, false, &[])
+        usage_spend_cache_key_with_privacy(&[], &month, false, false, false),
+        usage_spend_cache_key_with_privacy(&[], &rolling, false, false, false)
     );
 }
 
@@ -96,8 +96,8 @@ fn month_to_date_identity_changes_across_a_month_boundary() {
     let first_day = identity(CostReportingPeriod::MonthToDate, "2026-10-01T01:00:00Z");
     assert_ne!(last_day, first_day);
     assert_ne!(
-        usage_spend_cache_key_with_privacy(&[], &last_day, false, false, false, &[]),
-        usage_spend_cache_key_with_privacy(&[], &first_day, false, false, false, &[])
+        usage_spend_cache_key_with_privacy(&[], &last_day, false, false, false),
+        usage_spend_cache_key_with_privacy(&[], &first_day, false, false, false)
     );
 }
 
