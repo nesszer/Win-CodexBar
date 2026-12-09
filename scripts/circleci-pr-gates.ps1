@@ -222,8 +222,10 @@ if ($isMainPush) {
 if ($isMainPush -or -not [string]::IsNullOrWhiteSpace($base)) {
     if (-not $isMainPush) {
         # Two-dot tree diff: the base fetched at depth 1 may lack a merge
-        # base for a three-dot diff.
-        $changed = & git -C $RepoRoot diff --name-only "$base..$Sha"
+        # base for a three-dot diff. --no-renames lists both paths of a move:
+        # with rename detection on (git's default), moving src/lib.rs to
+        # docs/lib.md lists only docs/lib.md and would pass as docs-only.
+        $changed = & git -C $RepoRoot diff --name-only --no-renames "$base..$Sha"
         if ($LASTEXITCODE -ne 0) {
             Write-Host 'git diff against base failed: cannot evaluate docs-only gate; running full checks (fail open).'
             $changed = $null
