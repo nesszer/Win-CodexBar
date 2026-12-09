@@ -212,6 +212,7 @@ Assert-True (-not $configText.Contains('pr-check-node')) 'config has no Node ins
 Assert-True (-not ($configText -match '(?m)^\s*-\s*\S*(\.rustup|\.cargo[\\/]bin|node-v|nodejs|corepack)')) 'no cache path holds a Rust or Node toolchain (a)'
 Assert-True ($configText -match 'pr-check-target-v\d+-') 'target cache is still configured (any key generation, so a documented prefix bump passes)'
 Assert-True ($configText -match 'key: pr-check-target-v\d+-.*checksum "\.circleci-cache-week" \}\}-\{\{ checksum "\.circleci-cache-epoch" \}\}') 'target cache saves under week then epoch, so the week restore prefix finds refreshed states'
+Assert-True ($configText -match '(?m)^\s*- pr-check-target-v\d+-.*checksum "\.circleci-cache-week" \}\}-\s*$') 'restore key 1 ends in a dash, so an exact older key cannot shadow a newer epoch'
 Assert-True ($prRunnerText.Contains('circleci-pinned-node.sha256')) 'runner reads the pinned Node checksum file (b)'
 Assert-True ($prRunnerText -match 'Assert-FileSha256 -Path \$zipPath') 'runner verifies the Node zip with Assert-FileSha256 (b)'
 Assert-True (-not ($prRunnerText -match 'msiexec')) 'runner no longer calls msiexec (c)'

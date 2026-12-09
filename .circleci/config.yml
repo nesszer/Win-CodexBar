@@ -92,9 +92,11 @@ jobs:
             - pr-check-pnpm-v2-{{ .Environment.CIRCLE_NODE_INDEX }}-
       # Target keys are immutable and saved once. Without the week segment, the
       # incremental state would freeze until Cargo.lock or a manifest changed, so
-      # the first green run each week saves a fresh state. Key 1 is a prefix of
-      # the saved keys, which end in an epoch, and CircleCI restores the newest
-      # match, so a main push that refreshed a stale cache is picked up at once.
+      # the first green run each week saves a fresh state. Key 1 ends in a dash so
+      # it never equals a saved key: CircleCI prefers an exact match over a newer
+      # prefix match (job 2438 kept restoring an older exact key). As a prefix it
+      # matches every epoch of this week and restores the newest, so a main push
+      # that refreshed a stale cache is picked up at once.
       # Fallbacks restore the
       # newest older state: key 2 is last week's state for the same manifests;
       # key 3 takes any manifests with the same lockfile; key 4 takes any lockfile
@@ -102,7 +104,7 @@ jobs:
       - restore_cache:
           name: Restore Cargo target cache (this week, then newest older state)
           keys:
-            - pr-check-target-v4-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum "scripts/circleci-pinned-rust.txt" }}-{{ checksum "Cargo.lock" }}-{{ checksum "Cargo.toml" }}-{{ checksum "rust/Cargo.toml" }}-{{ checksum "apps/desktop-tauri/src-tauri/Cargo.toml" }}-{{ checksum ".circleci-cache-week" }}
+            - pr-check-target-v4-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum "scripts/circleci-pinned-rust.txt" }}-{{ checksum "Cargo.lock" }}-{{ checksum "Cargo.toml" }}-{{ checksum "rust/Cargo.toml" }}-{{ checksum "apps/desktop-tauri/src-tauri/Cargo.toml" }}-{{ checksum ".circleci-cache-week" }}-
             - pr-check-target-v4-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum "scripts/circleci-pinned-rust.txt" }}-{{ checksum "Cargo.lock" }}-{{ checksum "Cargo.toml" }}-{{ checksum "rust/Cargo.toml" }}-{{ checksum "apps/desktop-tauri/src-tauri/Cargo.toml" }}-
             - pr-check-target-v4-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum "scripts/circleci-pinned-rust.txt" }}-{{ checksum "Cargo.lock" }}-
             - pr-check-target-v4-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum "scripts/circleci-pinned-rust.txt" }}-
