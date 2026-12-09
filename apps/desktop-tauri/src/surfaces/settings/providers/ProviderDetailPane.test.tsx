@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { ProviderDetail, SettingsSnapshot } from "../../../types/bridge";
+import type { ProviderDetail, SettingsSnapshot, WindowPaceDetail } from "../../../types/bridge";
 
 const tauri = vi.hoisted(() => ({
   getCredentialStorageStatus: vi.fn(),
@@ -38,7 +38,12 @@ const { stub } = vi.hoisted(() => ({
   stub: (name: string) => () => <div data-testid={name} />,
 }));
 vi.mock("./sections/charts/ChartsSection", () => ({ ChartsSection: stub("charts") }));
-vi.mock("./sections/UsageDetailsSection", () => ({ UsageDetailsSection: () => null }));
+vi.mock("./sections/UsageDetailsSection", () => ({
+  // Shows the budget it was handed, so a test can see whether a reload reached it.
+  UsageDetailsSection: ({ paces }: { paces: WindowPaceDetail[] }) => (
+    <div data-testid="usage-details" data-budget={paces[0]?.budget?.now ?? ""} />
+  ),
+}));
 vi.mock("./sections/UsageSourceSection", () => ({ UsageSourceSection: stub("usage-source") }));
 vi.mock("./sections/CookieSourceSection", () => ({ CookieSourceSection: () => null }));
 vi.mock("./sections/RegionSection", () => ({ RegionSection: () => null }));
@@ -164,6 +169,33 @@ const baseSettings = {
 } as unknown as SettingsSnapshot;
 
 const catalog = [{ id: "codex" }, { id: "claude" }, { id: "gemini" }];
+
+function paceEntry(now: number): WindowPaceDetail {
+  return {
+    windowId: "primary",
+    budget: { now, nextHour: now + 1, nextFiveHours: now + 40, today: now + 5 },
+    chart: null,
+  };
+}
+
+// Mounts without waiting for the first load, so fake timers can drive it.
+function mountPane(providerId: string) {
+  return render(
+    <ProviderDetailPane
+      providerId={providerId}
+      settings={baseSettings}
+      catalog={catalog}
+      resetTimeRelative
+      providerMetrics={baseSettings.providerMetrics}
+      copilotSeatCreditEntitlement={baseSettings.copilotSeatCreditEntitlement}
+      providerAccentColors={baseSettings.providerAccentColors}
+      wayfinderGatewayUrl="http://127.0.0.1:8088"
+      hidePersonalInfo={false}
+      settingsDisabled={false}
+      onSettingsChange={vi.fn()}
+    />,
+  );
+}
 
 async function renderPane(
   providerId: string,
@@ -367,6 +399,67 @@ describe("ProviderDetailPane", () => {
 
     expect(screen.getByText("Claude")).toBeInTheDocument();
     expect(screen.queryByText("Codex")).toBeNull();
+  });
+
+  it("re-requests the detail about once a minute and draws the new budget", async () => {
+    vi.useFakeTimers();
+    try {
+      tauri.getProviderDetail
+        .mockResolvedValueOnce(detail("codex", { windowPaces: [paceEntry(20)] }))
+        .mockResolvedValue(detail("codex", { windowPaces: [paceEntry(35)] }));
+      mountPane("codex");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(screen.getByTestId("usage-details")).toHaveAttribute("data-budget", "20");
+
+      // 45 s: three clock ticks, but a minute has not passed since the first request.
+      await act(() => vi.advanceTimersByTimeAsync(45_000));
+      expect(tauri.getProviderDetail).toHaveBeenCalledTimes(1);
+
+      // 60 s: the tick reaches a minute, so the detail is asked for again.
+      await act(() => vi.advanceTimersByTimeAsync(15_000));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(tauri.getProviderDetail).toHaveBeenCalledTimes(2);
+      expect(tauri.getProviderDetail).toHaveBeenLastCalledWith("codex");
+      expect(screen.getByTestId("usage-details")).toHaveAttribute("data-budget", "35");
+
+      // The reload only swaps the detail: no second credential or cookie load.
+      expect(tauri.getCredentialStorageStatus).toHaveBeenCalledTimes(1);
+      expect(tauri.getProviderCookieSourceOptions).toHaveBeenCalledTimes(1);
+
+      // 75 s is inside the next minute, so no request; 120 s is.
+      await act(() => vi.advanceTimersByTimeAsync(15_000));
+      expect(tauri.getProviderDetail).toHaveBeenCalledTimes(2);
+      await act(() => vi.advanceTimersByTimeAsync(45_000));
+      expect(tauri.getProviderDetail).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps the shown detail when a silent reload fails", async () => {
+    vi.useFakeTimers();
+    try {
+      tauri.getProviderDetail
+        .mockResolvedValueOnce(detail("codex", { windowPaces: [paceEntry(20)] }))
+        .mockRejectedValue(new Error("offline"));
+      mountPane("codex");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(tauri.getProviderDetail).toHaveBeenCalledTimes(2);
+      expect(screen.getByTestId("usage-details")).toHaveAttribute("data-budget", "20");
+      expect(screen.queryByText(/offline/)).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("locks Avoid keychain prompts while Credential Manager access is disabled", async () => {

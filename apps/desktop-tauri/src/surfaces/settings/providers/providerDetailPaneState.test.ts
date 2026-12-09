@@ -106,6 +106,13 @@ describe("initialState", () => {
 });
 
 describe("providerDetailPaneReducer — load bundle", () => {
+  it("DETAIL_RELOADED swaps only the detail", () => {
+    const state = { ...initialState(WAYFINDER_URL), cookieOptions, loading: false };
+    const reloaded = { ...baseDetail(), plan: "Max" };
+    const next = providerDetailPaneReducer(state, { type: "DETAIL_RELOADED", detail: reloaded });
+    expect(next).toEqual({ ...state, detail: reloaded });
+  });
+
   it("LOAD_START sets loading and clears error", () => {
     const state = initialState(WAYFINDER_URL);
     state.error = "boom";

@@ -95,6 +95,8 @@ interface Props {
  * credential storage), Fields, Accounts, Accent color, Quota warnings and
  * Options. Groups whose sections render nothing are hidden by CSS.
  */
+const DETAIL_RELOAD_MS = 60_000;
+
 export function ProviderDetailPane({
   providerId,
   settings,
@@ -149,6 +151,8 @@ export function ProviderDetailPane({
   // A load started for another provider (e.g. a credential save that finished
   // after the selection changed) must not replace the current provider.
   const selectedProviderId = useRef(providerId);
+  // When the detail was last requested; drives the once-a-minute silent reload.
+  const detailRequestedAt = useRef(0);
   selectedProviderId.current = providerId;
   // Keeps "Updated N ago" advancing while the pane stays open.
   const nowMs = useNow();
@@ -161,6 +165,7 @@ export function ProviderDetailPane({
   const load = useCallback(async (id: string, signal?: { stale: boolean }) => {
     const isStale = () => signal?.stale === true || selectedProviderId.current !== id;
     dispatch({ type: "LOAD_START" });
+    detailRequestedAt.current = Date.now();
     try {
       const [next, cookieOpts, regionOpts, storageStatus] = await Promise.all([
         getProviderDetail(id),
@@ -253,6 +258,24 @@ export function ProviderDetailPane({
       signal.stale = true;
     };
   }, [providerId, load]);
+
+  // Pace budgets and charts are computed when the detail is requested, so ask
+  // again about once a minute while this provider stays open. The reply swaps
+  // only the detail: no busy or loading state, and a failure keeps what is shown.
+  useEffect(() => {
+    if (!providerId || nowMs - detailRequestedAt.current < DETAIL_RELOAD_MS) return;
+    detailRequestedAt.current = nowMs;
+    void getProviderDetail(providerId).then(
+      (next) => {
+        if (selectedProviderId.current === providerId) {
+          dispatch({ type: "DETAIL_RELOADED", detail: next });
+        }
+      },
+      () => {
+        // Silent: the next minute tick asks again.
+      },
+    );
+  }, [nowMs, providerId]);
 
   // Live-refresh when a new snapshot lands for this provider.
   useEffect(() => {
@@ -407,7 +430,7 @@ export function ProviderDetailPane({
         <CostSection cost={detail.cost} t={t} />
         <UsageDetailsSection
           provider={liveSnapshot?.providerId === detail.id ? liveSnapshot : null}
-          paces={detail.windowPaces}
+          paces={detail.windowPaces ?? []}
           paceReservePositive={settings.menuBarPaceReservePositive ?? false}
         />
         <ChartsSection

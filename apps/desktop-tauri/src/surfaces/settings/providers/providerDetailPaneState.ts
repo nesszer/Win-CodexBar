@@ -34,6 +34,8 @@ export type ProviderDetailPaneAction =
     }
   | { type: "LOAD_ERROR"; error: string }
   | { type: "LOAD_FINISH" }
+  // silent re-request of the detail only (pace budgets move with time)
+  | { type: "DETAIL_RELOADED"; detail: ProviderDetail }
   | { type: "LOAD_CLEAR"; mode: "switch" | "empty" }
   // busy / error / credentialRevision / tokenProviders
   | { type: "SET_BUSY"; busy: boolean }
@@ -87,6 +89,8 @@ export function providerDetailPaneReducer(
         regionOptions: action.regionOptions,
         credentialStatus: action.credentialStatus,
       };
+    case "DETAIL_RELOADED":
+      return { ...state, detail: action.detail };
     case "LOAD_ERROR":
       return {
         ...state,
