@@ -17,8 +17,8 @@ use sha2::{Digest, Sha256};
 use super::limit_reset::write_atomically;
 use crate::core::{ObservedResetCredit, ProviderId, format_countdown_until};
 use crate::locale::{self, LocaleKey};
-use crate::settings::Settings;
 use crate::secure_file;
+use crate::settings::Settings;
 
 /// Credits that expire within this many seconds (three days) are in scope.
 const EXPIRY_WINDOW_SECONDS: i64 = 3 * 24 * 60 * 60;
@@ -278,7 +278,7 @@ pub fn reset_credit_notice_copy(
             } else {
                 let clock = expires_at
                     .with_timezone(&Local)
-                    .format("%b %-d at %-I:%M%p")
+                    .format("%Y-%m-%d %H:%M")
                     .to_string();
                 locale::format_locale(
                     language,

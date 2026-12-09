@@ -752,7 +752,13 @@ async fn fetch_provider_snapshot(
     };
 
     record_provider_fetch_duration(id, &mut snapshot, started);
-    (snapshot, account_identity, retention, fresh_usage, reset_credits)
+    (
+        snapshot,
+        account_identity,
+        retention,
+        fresh_usage,
+        reset_credits,
+    )
 }
 
 fn record_provider_fetch_duration(

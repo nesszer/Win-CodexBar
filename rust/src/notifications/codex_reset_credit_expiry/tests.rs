@@ -243,9 +243,10 @@ use crate::core::ResetCreditsObservation;
 use crate::notifications::NotificationManager;
 
 fn settings_with_clock_style(relative: bool) -> Settings {
-    let mut settings = Settings::default();
-    settings.reset_time_relative = relative;
-    settings
+    Settings {
+        reset_time_relative: relative,
+        ..Default::default()
+    }
 }
 
 fn two_credit_notice(now: DateTime<Utc>) -> ResetCreditNotice {
@@ -280,7 +281,7 @@ fn reset_credit_copy_uses_local_clock_time_when_countdowns_are_off() {
     );
     let clock = |time: DateTime<Utc>| {
         time.with_timezone(&Local)
-            .format("%b %-d at %-I:%M%p")
+            .format("%Y-%m-%d %H:%M")
             .to_string()
     };
     assert_eq!(title, "Codex limit reset credits");
@@ -328,8 +329,10 @@ fn observe_reset_credits_toasts_each_due_notice_once() {
 fn observe_reset_credits_is_silent_when_the_toggle_is_off() {
     let dir = tempfile::tempdir().unwrap();
     let mut manager = NotificationManager::with_config_root(dir.path());
-    let mut settings = Settings::default();
-    settings.codex_reset_credit_expiry_notifications_enabled = false;
+    let settings = Settings {
+        codex_reset_credit_expiry_notifications_enabled: false,
+        ..Default::default()
+    };
 
     manager.observe_reset_credits(
         ProviderId::Codex,
