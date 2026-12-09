@@ -313,17 +313,18 @@ fn render_result_text(
     extension_for: ExtensionFor<'_>,
 ) {
     let extension = extension_for(&result.provider);
+    let label = period.label();
     let grouped_report = |grouping| {
         extension?.grouped_report(
             grouping,
             &CostGroupedReportContext {
                 summary: &result.summary,
                 history_days: rolling_window_days(period),
+                period_label: &label,
                 hide_personal_info,
             },
         )
     };
-    let label = period.label();
     let title = if result.token_history.is_some() {
         format!("{} Token History ({label})", result.display_name)
     } else {
@@ -622,7 +623,9 @@ fn build_json_payloads(
                 if let Some(object) = payload.as_object_mut()
                     && let Some(extension) = registered_extension(&r.provider)
                 {
-                    for (key, value) in extension.json_fields(&r.summary) {
+                    for (key, value) in
+                        extension.json_fields(&r.summary, settings.hide_personal_info)
+                    {
                         object.insert(key.to_string(), value);
                     }
                 }

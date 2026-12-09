@@ -6,7 +6,7 @@
 
 use chrono::{DateTime, Duration, Utc};
 use serde_json::Value;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -21,10 +21,9 @@ use crate::cost_scanner::CostSummary;
 
 mod breakdown;
 
-use breakdown::PiFileMeta;
-pub use breakdown::{
-    PiBreakdowns, PiProjectBreakdown, PiSessionBreakdown, PiUsageTotals, UNKNOWN_PROJECT_NAME,
-};
+use crate::agent_sessions::pi_family::parser::sanitized_title;
+pub use breakdown::{PiBreakdowns, PiProjectBreakdown, PiSessionBreakdown, PiUsageTotals};
+use breakdown::{PiFileMeta, normalize_project_path};
 
 /// The Pi backend that owns a row's pricing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -299,16 +298,20 @@ fn scan_roots_with_breakdowns(
             }
             let before = seen_entries.len();
             let mut totals = PiUsageTotals::default();
+            let mut model_costs: HashMap<String, f64> = HashMap::new();
             let mut last_activity: Option<DateTime<Utc>> = None;
             let file = for_each_pi_entry(path, cutoff, target, seen_entries, pricing, |entry| {
                 apply_entry(summary, &entry);
                 if breakdowns.is_some() {
                     totals.add_entry(&entry);
+                    *model_costs.entry(entry.model.clone()).or_insert(0.0) += entry.cost;
                     last_activity = last_activity.max(entry.timestamp);
                 }
             });
             if let Some(breakdowns) = breakdowns.as_deref_mut() {
-                breakdowns.record_file(path, &file.meta, totals, last_activity);
+                // A file whose rows carry no timestamp dates the session by its mtime.
+                let activity = last_activity.or_else(|| file_modified(path));
+                breakdowns.record_file(path, &file.meta, totals, &model_costs, activity);
             }
             if file.counted > 0 || seen_entries.len() > before {
                 sessions += 1;
@@ -356,6 +359,13 @@ fn apply_entry(summary: &mut CostSummary, entry: &PiEntry) {
     tokens.input_tokens += entry.input;
     tokens.output_tokens += entry.output;
     tokens.cached_tokens += entry.cache_read + entry.cache_create;
+}
+
+fn file_modified(path: &Path) -> Option<DateTime<Utc>> {
+    std::fs::metadata(path)
+        .and_then(|meta| meta.modified())
+        .ok()
+        .map(DateTime::<Utc>::from)
 }
 
 fn cancelled(cancel: Option<&AtomicBool>) -> bool {
@@ -483,27 +493,35 @@ impl PiFileMeta {
                 .filter(|s| !s.is_empty())
                 .map(str::to_string)
         };
+        // Titles are shown in the terminal, so control characters and newlines go.
+        let title = |key: &str| {
+            value
+                .get(key)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .and_then(sanitized_title)
+        };
         match value.get("type").and_then(Value::as_str) {
             Some("session") => {
                 if self.session_id.is_none() {
                     self.session_id = value.get("id").and_then(Value::as_str).map(str::to_string);
                 }
                 if self.cwd.is_none() {
-                    self.cwd = text("cwd");
+                    self.cwd = text("cwd").map(|cwd| normalize_project_path(&cwd));
                 }
                 // A header title counts only until a title record takes the slot.
                 if !self.title_recorded && self.title.is_none() {
-                    self.title = text("title");
+                    self.title = title("title");
                 }
             }
             Some("title") => {
                 self.title_recorded = true;
-                self.title = text("title");
+                self.title = title("title");
             }
             Some("session_info") => {
                 if let Some(name) = value.get("name").and_then(Value::as_str) {
                     self.title_recorded = true;
-                    self.title = Some(name.trim().to_string()).filter(|s| !s.is_empty());
+                    self.title = sanitized_title(name.trim());
                 }
             }
             _ => {}

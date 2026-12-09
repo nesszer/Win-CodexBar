@@ -1,19 +1,26 @@
 //! Pi's `codexbar cost` extension (upstream #5025): conversation and project
 //! rows for `--group-by` and the `projects` JSON array. The rows come from
 //! the same counted entries as the Pi total.
+//!
+//! Deliberate differences from upstream: model IDs print as stored (no display
+//! names), each conversation keeps its title line, and project JSON has no
+//! `daily` or `modelBreakdowns` arrays.
 
+use chrono::Local;
 use serde_json::{Value, json};
 
 use crate::codex_workspaces::short_session_id;
 use crate::core::{CostCliExtension, CostGroupedReportContext, CostGrouping, format_count};
 use crate::cost_scanner::CostSummary;
-use crate::pi_session_cost::{PiProjectBreakdown, PiUsageTotals};
+use crate::pi_session_cost::{PiProjectBreakdown, PiSessionBreakdown, PiUsageTotals};
 
 pub(crate) static PI_COST_CLI: PiCostCli = PiCostCli;
 
 pub(crate) struct PiCostCli;
 
-const COST_HINT: &str = "  Not a subscription bill or plan value · local usage × public API prices";
+/// Pi's estimate disclaimer (upstream `ProviderDescriptor.estimateDisclaimer`).
+/// The Codex hint is not shown for Pi.
+const COST_HINT: &str = "  Estimated from local logs · may differ from your bill";
 const PARTIAL_NOTICE: &str = "  Coverage: partial (cost history catch-up in progress)";
 
 impl CostCliExtension for PiCostCli {
@@ -28,8 +35,17 @@ impl CostCliExtension for PiCostCli {
         })
     }
 
-    fn json_fields(&self, summary: &CostSummary) -> Vec<(&'static str, Value)> {
-        let projects = summary.pi_projects.iter().map(project_json).collect();
+    fn json_fields(
+        &self,
+        summary: &CostSummary,
+        hide_personal_info: bool,
+    ) -> Vec<(&'static str, Value)> {
+        let projects = summary
+            .pi_projects
+            .iter()
+            .enumerate()
+            .map(|(index, project)| project_json(index, project, hide_personal_info))
+            .collect();
         vec![("projects", Value::Array(projects))]
     }
 }
@@ -45,28 +61,63 @@ fn cost_text(totals: &PiUsageTotals) -> String {
     }
 }
 
-fn project_json(project: &PiProjectBreakdown) -> Value {
+/// Name shown for a project in the text and JSON output. Under Hide personal
+/// info a folder name or path can identify the user, so a project with a
+/// location is shown by its position instead.
+fn project_label(index: usize, project: &PiProjectBreakdown, hide_personal_info: bool) -> String {
+    let has_location = project.path.is_some() || project.slug.is_some();
+    if hide_personal_info && has_location {
+        format!("Project {}", index + 1)
+    } else {
+        project.name()
+    }
+}
+
+fn project_json(index: usize, project: &PiProjectBreakdown, hide_personal_info: bool) -> Value {
     let totals = &project.totals;
     let cost = (totals.requests > totals.unpriced_requests).then_some(totals.cost_usd);
+    let path = if hide_personal_info {
+        None
+    } else {
+        project.path.clone()
+    };
     json!({
-        "name": project.name(),
-        "path": project.path,
-        "inputTokens": totals.input_tokens,
-        "outputTokens": totals.output_tokens,
-        "cachedInputTokens": totals.cache_read_tokens.saturating_add(totals.cache_write_tokens),
+        "name": project_label(index, project, hide_personal_info),
+        "path": path,
         "totalTokens": totals.total_tokens(),
-        "requestCount": totals.requests,
-        "costUSD": cost,
+        "totalCost": cost,
         "sources": [],
     })
 }
 
+/// Model names for a conversation, like upstream's `sessionModelLabel`.
+fn session_model_label(models: &[String]) -> String {
+    match models {
+        [] => "Unknown model".to_string(),
+        [only] => only.clone(),
+        [first, rest @ ..] => format!(
+            "{first} +{} model{}",
+            rest.len(),
+            if rest.len() > 1 { "s" } else { "" }
+        ),
+    }
+}
+
+/// "<model> · <last activity>" in local time, like upstream's session detail line.
+fn session_detail(session: &PiSessionBreakdown) -> String {
+    let model = session_model_label(&session.models);
+    match session.last_activity {
+        Some(activity) => format!(
+            "{model} · {}",
+            activity.with_timezone(&Local).format("%b %-d, %H:%M")
+        ),
+        None => model,
+    }
+}
+
 fn render_session_lines(context: &CostGroupedReportContext<'_>) -> Vec<String> {
     let summary = context.summary;
-    let mut lines = vec![format!(
-        "  Conversations (Last {} days):",
-        context.history_days
-    )];
+    let mut lines = vec![format!("  Conversations ({}):", context.period_label)];
     if summary.pi_sessions.is_empty() {
         lines.push("  —".to_string());
     }
@@ -79,6 +130,7 @@ fn render_session_lines(context: &CostGroupedReportContext<'_>) -> Vec<String> {
             format_count(totals.total_tokens()),
             format_count(u64::from(totals.requests)),
         ));
+        lines.push(format!("    {}", session_detail(session)));
         if !context.hide_personal_info
             && let Some(title) = session.title.as_deref()
         {
@@ -91,25 +143,19 @@ fn render_session_lines(context: &CostGroupedReportContext<'_>) -> Vec<String> {
 
 fn render_project_lines(context: &CostGroupedReportContext<'_>) -> Vec<String> {
     let summary = context.summary;
-    let mut lines = vec![format!("  Projects (Last {} days):", context.history_days)];
+    let hide = context.hide_personal_info;
+    let mut lines = vec![format!("  Projects ({}):", context.period_label)];
     if summary.pi_projects.is_empty() {
         lines.push("  —".to_string());
     }
     for (index, project) in summary.pi_projects.iter().enumerate() {
-        let name = match project.path.as_deref() {
-            None => crate::pi_session_cost::UNKNOWN_PROJECT_NAME.to_string(),
-            // Hidden under Hide personal info: folder names can identify the user.
-            Some(_) if context.hide_personal_info => format!("Project {}", index + 1),
-            Some(_) => project.name(),
-        };
         lines.push(format!(
-            "  {name}: {} · {} tokens",
+            "  {}: {} · {} tokens",
+            project_label(index, project, hide),
             cost_text(&project.totals),
             format_count(project.totals.total_tokens()),
         ));
-        if !context.hide_personal_info
-            && let Some(path) = project.path.as_deref()
-        {
+        if !hide && let Some(path) = project.path.as_deref() {
             lines.push(format!("    {path}"));
         }
     }
@@ -126,16 +172,26 @@ fn push_footer(lines: &mut Vec<String>, summary: &CostSummary) {
 
 #[cfg(test)]
 mod tests {
-    use chrono::{TimeZone, Utc};
+    use chrono::{Local, TimeZone, Utc};
     use serde_json::Value;
 
-    use super::PI_COST_CLI;
+    use super::{PI_COST_CLI, session_model_label};
     use crate::core::{CostCliExtension, CostGroupedReportContext, CostGrouping};
     use crate::cost_scanner::CostSummary;
     use crate::pi_session_cost::{PiProjectBreakdown, PiSessionBreakdown, PiUsageTotals};
 
     const SESSION_ID: &str = "2f9c1d4e-7a3b-4c6d-9e8f-0a1b2c3d4e5f";
     const ALPHA: &str = "/Users/test/projects/alpha";
+    const ACTIVITY: i64 = 1_750_000_000;
+    const HINT: &str = "  Estimated from local logs · may differ from your bill";
+
+    fn activity_text() -> String {
+        Utc.timestamp_opt(ACTIVITY, 0)
+            .unwrap()
+            .with_timezone(&Local)
+            .format("%b %-d, %H:%M")
+            .to_string()
+    }
 
     fn summary() -> CostSummary {
         let alpha_totals = PiUsageTotals {
@@ -158,12 +214,15 @@ mod tests {
                 session_id: SESSION_ID.to_string(),
                 title: Some("Refactor parser".to_string()),
                 project_path: Some(ALPHA.to_string()),
-                last_activity: Some(Utc.timestamp_opt(1_750_000_000, 0).unwrap()),
-                totals: alpha_totals.clone(),
+                project_slug: None,
+                models: vec!["gpt-5.4".to_string()],
+                last_activity: Some(Utc.timestamp_opt(ACTIVITY, 0).unwrap()),
+                totals: alpha_totals,
             }],
             pi_projects: vec![
                 PiProjectBreakdown {
                     path: Some(ALPHA.to_string()),
+                    slug: None,
                     totals: PiUsageTotals {
                         cost_usd: 7.5,
                         requests: 4,
@@ -173,6 +232,7 @@ mod tests {
                 },
                 PiProjectBreakdown {
                     path: None,
+                    slug: None,
                     totals: unknown_totals,
                 },
             ],
@@ -180,21 +240,40 @@ mod tests {
         }
     }
 
-    fn render(grouping: CostGrouping, summary: &CostSummary, hide: bool) -> Vec<String> {
+    fn render_with_label(
+        grouping: CostGrouping,
+        summary: &CostSummary,
+        hide: bool,
+        label: &str,
+    ) -> Vec<String> {
         PI_COST_CLI
             .grouped_report(
                 grouping,
                 &CostGroupedReportContext {
                     summary,
                     history_days: 30,
+                    period_label: label,
                     hide_personal_info: hide,
                 },
             )
             .expect("pi grouped report")
     }
 
+    fn render(grouping: CostGrouping, summary: &CostSummary, hide: bool) -> Vec<String> {
+        render_with_label(grouping, summary, hide, "Last 30 days")
+    }
+
+    fn projects_of(summary: &CostSummary, hide: bool) -> Value {
+        PI_COST_CLI
+            .json_fields(summary, hide)
+            .into_iter()
+            .find(|(key, _)| *key == "projects")
+            .map(|(_, value)| value)
+            .expect("projects field")
+    }
+
     #[test]
-    fn renders_pi_session_rows_with_title_and_short_id() {
+    fn renders_pi_session_rows_with_model_time_and_title() {
         let lines = render(CostGrouping::Session, &summary(), false);
         assert_eq!(lines[0], "  Conversations (Last 30 days):");
         assert!(
@@ -202,10 +281,13 @@ mod tests {
                 &"  Session 2f9c...2c3d4e5f: $1.50 · 1,500 tokens · 4 requests".to_string()
             )
         );
+        assert!(lines.contains(&format!("    gpt-5.4 · {}", activity_text())));
         assert!(lines.contains(&"    Refactor parser".to_string()));
-        assert_eq!(
-            lines.last().map(String::as_str),
-            Some("  Not a subscription bill or plan value · local usage × public API prices")
+        assert_eq!(lines.last().map(String::as_str), Some(HINT));
+        assert!(
+            !lines
+                .iter()
+                .any(|line| line.contains("Not a subscription bill"))
         );
     }
 
@@ -217,6 +299,16 @@ mod tests {
         assert!(lines.contains(&format!("    {ALPHA}")));
         assert!(lines.contains(&"  Unknown project: — · 2,000 tokens".to_string()));
         assert!(!lines.iter().any(|line| line.starts_with("  - ")));
+        assert_eq!(lines.last().map(String::as_str), Some(HINT));
+    }
+
+    #[test]
+    fn period_label_comes_from_the_report_period() {
+        let summary = summary();
+        let all = render_with_label(CostGrouping::Session, &summary, false, "All");
+        assert_eq!(all[0], "  Conversations (All):");
+        let month = render_with_label(CostGrouping::Project, &summary, false, "Month to date");
+        assert_eq!(month[0], "  Projects (Month to date):");
     }
 
     #[test]
@@ -232,20 +324,60 @@ mod tests {
     }
 
     #[test]
-    fn json_projects_array_is_pi_only_and_has_no_sessions_key() {
+    fn json_projects_array_is_pi_only_and_has_upstream_keys() {
         let summary = summary();
-        let fields = PI_COST_CLI.json_fields(&summary);
+        let fields = PI_COST_CLI.json_fields(&summary, false);
         assert!(fields.iter().all(|(key, _)| *key != "sessions"));
-        let projects = fields
-            .iter()
-            .find(|(key, _)| *key == "projects")
-            .map(|(_, value)| value.clone())
-            .expect("projects field");
+        let projects = projects_of(&summary, false);
         let first = &projects[0];
+        let mut keys: Vec<&str> = first
+            .as_object()
+            .expect("project object")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        keys.sort_unstable();
+        assert_eq!(
+            keys,
+            ["name", "path", "sources", "totalCost", "totalTokens"]
+        );
         assert_eq!(first["name"], Value::from("alpha"));
         assert_eq!(first["path"], Value::from(ALPHA));
         assert_eq!(first["totalTokens"], Value::from(7000u64));
+        assert_eq!(first["totalCost"], Value::from(7.5));
         assert_eq!(first["sources"], Value::Array(Vec::new()));
+        assert_eq!(projects[1]["name"], Value::from("Unknown project"));
         assert_eq!(projects[1]["path"], Value::Null);
+        assert_eq!(projects[1]["totalCost"], Value::Null);
+    }
+
+    #[test]
+    fn json_hide_personal_info_withholds_paths_and_folder_names() {
+        let summary = summary();
+        let projects = projects_of(&summary, true);
+        assert_eq!(projects[0]["name"], Value::from("Project 1"));
+        assert_eq!(projects[0]["path"], Value::Null);
+        assert_eq!(projects[1]["name"], Value::from("Unknown project"));
+        let text = projects.to_string();
+        assert!(!text.contains(ALPHA));
+        assert!(!text.contains("alpha"));
+    }
+
+    #[test]
+    fn model_label_names_the_top_model_and_counts_the_rest() {
+        assert_eq!(session_model_label(&[]), "Unknown model");
+        assert_eq!(session_model_label(&["gpt-5.4".to_string()]), "gpt-5.4");
+        assert_eq!(
+            session_model_label(&["gpt-5.4".to_string(), "claude".to_string()]),
+            "gpt-5.4 +1 model"
+        );
+        assert_eq!(
+            session_model_label(&[
+                "gpt-5.4".to_string(),
+                "claude".to_string(),
+                "gpt-x".to_string()
+            ]),
+            "gpt-5.4 +2 models"
+        );
     }
 }

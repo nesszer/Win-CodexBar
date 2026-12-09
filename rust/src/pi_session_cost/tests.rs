@@ -1086,3 +1086,87 @@ fn breakdown_counts_a_session_mirrored_into_two_roots_once() {
     assert_eq!(projects.len(), 1);
     assert_eq!(projects[0].path.as_deref(), Some("/work/gamma"));
 }
+
+#[test]
+fn breakdown_folds_trailing_separators_and_names_slug_only_projects() {
+    let dir = tempdir().unwrap();
+    let sessions = dir.path().join("agent").join("sessions");
+    let slug_dir = sessions.join("--Users-test-proj--");
+    std::fs::create_dir_all(&slug_dir).unwrap();
+    let header_c = r#"{"type":"session","id":"s-c"}"#;
+    let row_c = pi_breakdown_row("row-c1", "2026-07-20T12:00:00Z", 5, 1, 0);
+    std::fs::write(slug_dir.join("c.jsonl"), format!("{header_c}\n{row_c}\n")).unwrap();
+    let header_a = r#"{"type":"session","id":"s-a","cwd":"/work/alpha"}"#;
+    let row_a = pi_breakdown_row("row-a1", "2026-07-20T12:00:00Z", 1000, 100, 0);
+    std::fs::write(sessions.join("a.jsonl"), format!("{header_a}\n{row_a}\n")).unwrap();
+    let header_e = r#"{"type":"session","id":"s-e","cwd":"/work/alpha/"}"#;
+    let row_e = pi_breakdown_row("row-e1", "2026-07-21T12:00:00Z", 300, 30, 0);
+    std::fs::write(sessions.join("e.jsonl"), format!("{header_e}\n{row_e}\n")).unwrap();
+
+    let (_, breakdowns) = scan_pi_breakdowns(vec![sessions]);
+    let (rows, projects) = breakdowns.into_rows();
+    let e = rows.iter().find(|row| row.session_id == "s-e").unwrap();
+    assert_eq!(e.project_path.as_deref(), Some("/work/alpha"));
+    assert_eq!(e.models, vec!["gpt-5".to_string()]);
+    let alpha: Vec<_> = projects
+        .iter()
+        .filter(|project| project.path.as_deref() == Some("/work/alpha"))
+        .collect();
+    assert_eq!(
+        alpha.len(),
+        1,
+        "a trailing separator must not split the project"
+    );
+    assert_eq!(alpha[0].totals.input_tokens, 1300);
+    let slug = projects
+        .iter()
+        .find(|project| project.path.is_none() && project.slug.is_some())
+        .unwrap();
+    assert_eq!(slug.slug.as_deref(), Some("--Users-test-proj--"));
+    assert_eq!(slug.name(), "Users-test-proj");
+    assert_eq!(slug.totals.input_tokens, 5);
+}
+
+#[test]
+fn breakdown_title_drops_control_characters() {
+    let dir = tempdir().unwrap();
+    let sessions = dir.path().join("agent").join("sessions");
+    std::fs::create_dir_all(&sessions).unwrap();
+    let header = "{\"type\":\"session\",\"id\":\"s-t\",\"cwd\":\"/work/t\",\"title\":\"\\u001b[31mRed\\nTitle\"}";
+    let row = pi_breakdown_row("row-t1", "2026-07-20T12:00:00Z", 10, 1, 0);
+    std::fs::write(sessions.join("t.jsonl"), format!("{header}\n{row}\n")).unwrap();
+
+    let (_, breakdowns) = scan_pi_breakdowns(vec![sessions]);
+    let (rows, _) = breakdowns.into_rows();
+    let title = rows[0].title.as_deref().unwrap();
+    assert!(!title.contains('\u{1b}'));
+    assert!(!title.contains('\n'));
+    assert_eq!(title, "[31mRedTitle");
+}
+
+#[test]
+fn breakdown_dates_a_session_without_timestamps_by_file_mtime() {
+    let dir = tempdir().unwrap();
+    let sessions = dir.path().join("agent").join("sessions");
+    std::fs::create_dir_all(&sessions).unwrap();
+    let header = r#"{"type":"session","id":"s-m","cwd":"/work/m"}"#;
+    let row = r#"{"id":"row-m1","role":"assistant","provider":"openai-codex","model":"gpt-5","usage":{"input":10,"output":1}}"#;
+    std::fs::write(sessions.join("m.jsonl"), format!("{header}\n{row}\n")).unwrap();
+
+    let mut summary = CostSummary::default();
+    let mut seen = HashSet::new();
+    let mut breakdowns = PiBreakdowns::default();
+    let _ = scan_roots_with_breakdowns(
+        &mut summary,
+        scan_cutoff(),
+        None,
+        &mut seen,
+        vec![sessions],
+        None,
+        &empty_pricing(),
+        Some(&mut breakdowns),
+    );
+    let (rows, _) = breakdowns.into_rows();
+    let last = rows[0].last_activity.expect("mtime fallback");
+    assert!((Utc::now() - last).num_minutes().abs() < 5);
+}
