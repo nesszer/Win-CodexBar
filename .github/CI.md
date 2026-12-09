@@ -112,6 +112,16 @@ cache week` step writes, so the first green run each week saves a fresh state.
 A miss restores the newest older state for the same manifests, lockfile or
 pinned Rust.
 
+The saved key also ends with an epoch from `.circleci-cache-epoch`. It is
+`base` except on a `main` push whose Rust compile step ran past its limit
+(clippy over 90 s on node 0, the test build over 220 s on node 1). That push
+saves its state under its commit SHA, and later runs restore it because
+CircleCI takes the newest key under the week prefix. Without this, every run
+restored the first save of the week; on 2026-12-09 node 1's test build grew from
+160 s to 450 s within a day as `main` moved on. A refresh costs about 135 s and
+1.4 GiB on node 1, and 20 s and 0.7 GiB on node 0. PR branches never add an
+epoch.
+
 CI builds use `CARGO_PROFILE_DEV_DEBUG=0` (no PDB files, faster MSVC links) and
 `CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=rust-lld.exe`. Both are set only in
 the CircleCI job; release builds are not affected. A backtrace captured in a CI

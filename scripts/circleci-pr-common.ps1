@@ -282,6 +282,44 @@ function Get-IsoWeekStamp {
     return ('{0:0000}-W{1:00}' -f $thursday.Year, $week)
 }
 
+# Epoch segment of the Cargo target cache key (.circleci-cache-epoch). Target
+# keys are immutable, and restore takes the newest key under the week prefix, so
+# 'base' saves once per week and a commit SHA saves a fresh state. Only a main
+# push whose Rust compile step ran past its limit gets its SHA: the restored
+# cache has fallen far enough behind main that a new upload pays for itself.
+# Other branches always get 'base'. The limits sit between the fresh and stale
+# runs measured on 2026-12-09: clippy took 40-55 s fresh and 110-170 s stale; the
+# test build took 130-160 s fresh and 235-450 s stale.
+$script:TargetCacheRefreshLimits = @{
+    'ci-rust-checks' = @{ Step = 'Rust clippy (workspace)'; Seconds = 90 }
+    'ci-tests'       = @{ Step = 'Rust test build (workspace)'; Seconds = 220 }
+}
+
+# Seconds for one step in a step-timings-<slice>.txt text, or $null when absent.
+function Get-StepTimingSeconds {
+    param(
+        [Parameter(Mandatory)][AllowEmptyString()][string]$TimingsText,
+        [Parameter(Mandatory)][string]$Step
+    )
+    $match = [regex]::Match($TimingsText, '(?m)^' + [regex]::Escape($Step) + '\s+([0-9]+(?:\.[0-9]+)?)\s*$')
+    if (-not $match.Success) { return $null }
+    return [double]::Parse($match.Groups[1].Value, [System.Globalization.CultureInfo]::InvariantCulture)
+}
+
+function Get-TargetCacheEpoch {
+    param(
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Branch,
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Slice,
+        [Parameter(Mandatory)][AllowEmptyString()][string]$TimingsText,
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Sha
+    )
+    if ($Branch -ne 'main' -or $Sha -notmatch '^[0-9a-f]{40}$' -or -not $script:TargetCacheRefreshLimits.ContainsKey($Slice)) { return 'base' }
+    $limit = $script:TargetCacheRefreshLimits[$Slice]
+    $seconds = Get-StepTimingSeconds -TimingsText $TimingsText -Step $limit.Step
+    if ($null -ne $seconds -and $seconds -gt $limit.Seconds) { return $Sha }
+    return 'base'
+}
+
 # One row of setup-timings-<slice>.txt: name padded to 32 columns, seconds to one decimal.
 function Format-SetupTimingLine {
     param(
