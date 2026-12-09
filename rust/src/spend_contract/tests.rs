@@ -934,3 +934,14 @@ fn imported_window_total_uses_resolved_import_total() {
         "an import without token data stays unknown"
     );
 }
+
+#[test]
+fn model_names_are_trimmed_and_blank_names_are_skipped() {
+    let mut summary = summary_with_model("  kimi-k2 ", 1_000, 400, 50);
+    summary.unknown_models.insert("   ".to_string());
+    summary.by_model.insert(String::new(), 0.25);
+    let rows = model_rows("opencodego", &summary, &CustomPricing::default());
+    let names: Vec<&str> = rows.iter().map(|row| row.model.as_str()).collect();
+    assert_eq!(names, ["kimi-k2"]);
+    assert_eq!(rows[0].total_tokens, Some(1_450));
+}

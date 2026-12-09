@@ -693,34 +693,37 @@ fn model_rows(
     names.extend(summary.by_model_tokens.keys().cloned());
     names.extend(summary.unknown_models.iter().cloned());
     names.extend(summary.unknown_token_rows_by_model.keys().cloned());
+    // Names are trimmed for display; blank names carry no model and are skipped.
+    // Lookups use the raw key so counts stay attached to the name they were recorded under.
     let mut rows: Vec<_> = names
         .into_iter()
-        .map(|model| {
+        .filter(|key| !key.trim().is_empty())
+        .map(|key| {
             // Unknown counts stay `None` and are never summed as zero, so a
             // custom-rate cost is not computed from them either.
-            let counts = (!model_tokens_unknown(summary, &model)).then(|| {
+            let counts = (!model_tokens_unknown(summary, &key)).then(|| {
                 summary
                     .by_model_tokens
-                    .get(&model)
+                    .get(&key)
                     .cloned()
                     .unwrap_or_default()
             });
-            let custom_rates = custom.rates(provider_id, &model);
+            let custom_rates = custom.rates(provider_id, key.trim());
             // Exact-match overlay is authoritative when present. Missing fields
             // remain unknown rather than falling back to built-in/model.dev rates.
             let cost_usd = if let Some(rates) = custom_rates {
                 counts.as_ref().and_then(|counts| rates.cost(counts))
-            } else if summary.unknown_models.contains(&model) {
+            } else if summary.unknown_models.contains(&key) {
                 None
             } else {
                 summary
                     .by_model
-                    .get(&model)
+                    .get(&key)
                     .copied()
                     .filter(|value| value.is_finite() && *value >= 0.0)
             };
             SpendModelRow {
-                model,
+                model: key.trim().to_string(),
                 cost_usd,
                 input_tokens: counts.as_ref().map(|counts| counts.input_tokens),
                 output_tokens: counts.as_ref().map(|counts| counts.output_tokens),
