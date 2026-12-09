@@ -674,6 +674,16 @@ fn combine_provenance(left: CostProvenance, right: CostProvenance) -> CostProven
     }
 }
 
+/// Per-model rows for a period summary that was already scanned. Reads the
+/// custom pricing file but never rescans history.
+pub fn model_rows_for_period_summary(
+    provider_id: &str,
+    summary: &CostSummary,
+) -> Vec<SpendModelRow> {
+    let custom = CustomPricing::load();
+    model_rows(provider_id, summary, &custom)
+}
+
 fn model_rows(
     provider_id: &str,
     summary: &CostSummary,
