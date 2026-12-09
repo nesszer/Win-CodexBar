@@ -334,3 +334,54 @@ function Format-SetupTimingLine {
     $secondsText = [math]::Round($Seconds, 1).ToString('0.0', [System.Globalization.CultureInfo]::InvariantCulture)
     return ('{0,-32} {1,8}' -f $Name, $secondsText)
 }
+
+# rustc keeps each crate's incremental state in sessions named
+# s-<start time in base-36 microseconds>-<random>-<svh>, with s-<time>-<random>.lock
+# beside each (s-...-working while a build runs). It loads only the newest
+# finalized session, and every build leaves the previous one behind, which nearly
+# doubled the cached target: node 1 went from 7.7 GB to 5.2 GB and its upload from
+# 2.2 GiB to 1.3 GiB without them (job 2450). Names in, names to remove out.
+function ConvertFrom-Base36 {
+    param([Parameter(Mandatory)][string]$Text)
+    $digits = '0123456789abcdefghijklmnopqrstuvwxyz'
+    $value = [decimal]0
+    foreach ($ch in $Text.ToCharArray()) {
+        $digit = $digits.IndexOf($ch)
+        if ($digit -lt 0) { throw "'$Text' is not lowercase base 36." }
+        $value = $value * 36 + $digit
+    }
+    return $value
+}
+
+function Select-StaleIncrementalSessions {
+    param([AllowEmptyCollection()][string[]]$Names = @())
+    $sessions = @(foreach ($name in $Names) {
+        if ($name -cmatch '^s-([0-9a-z]+)-([0-9a-z]+)-([0-9a-z]+)$' -and $Matches[3] -ne 'working') {
+            [pscustomobject]@{ Name = $name; Start = (ConvertFrom-Base36 $Matches[1]); Lock = "s-$($Matches[1])-$($Matches[2]).lock" }
+        }
+    })
+    if ($sessions.Count -le 1) { return @() }
+    $newest = ($sessions | Sort-Object Start -Descending)[0].Name
+    $stale = foreach ($session in $sessions) {
+        if ($session.Name -eq $newest) { continue }
+        $session.Name
+        if ($Names -contains $session.Lock) { $session.Lock }
+    }
+    return @($stale)
+}
+
+# CircleCI only, right before the target cache is saved: deletes the stale
+# sessions chosen above. The helper tests and local-check never call it.
+function Remove-StaleIncrementalSessions {
+    param([Parameter(Mandatory)][string]$IncrementalDir)
+    if (-not (Test-Path -LiteralPath $IncrementalDir -PathType Container)) { return 0 }
+    $removed = 0
+    foreach ($crate in Get-ChildItem -LiteralPath $IncrementalDir -Directory) {
+        $names = @(Get-ChildItem -LiteralPath $crate.FullName -Force | ForEach-Object { $_.Name })
+        foreach ($name in @(Select-StaleIncrementalSessions -Names $names)) {
+            Remove-Item -LiteralPath (Join-Path $crate.FullName $name) -Recurse -Force
+            $removed++
+        }
+    }
+    return $removed
+}
