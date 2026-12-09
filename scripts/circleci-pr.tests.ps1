@@ -230,6 +230,8 @@ Assert-True ($configText -match 'key: pr-check-target-v\d+-.*checksum "\.circlec
 Assert-True ($configText -match '(?m)^\s*- pr-check-target-v\d+-.*checksum "\.circleci-cache-week" \}\}-\s*$') 'restore key 1 ends in a dash, so an exact older key cannot shadow a newer epoch'
 Assert-True ($configText.Contains('Remove-StaleIncrementalSessions')) 'config prunes stale incremental sessions before the target cache is saved'
 Assert-True ($configText.IndexOf('Remove-StaleIncrementalSessions') -lt $configText.IndexOf('name: Save Cargo target cache')) 'the prune runs before the target cache save'
+Assert-True ($configText -match '(?m)^\s*CBX_GITHUB_REPO: nesszer/Win-CodexBar\s*$') 'config names the GitHub repo for the gate API reads'
+Assert-True (-not (Get-Content -Raw -LiteralPath (Join-Path $scriptRoot 'circleci-pr-gates.ps1')).Contains('$env:CIRCLE_PROJECT_USERNAME')) 'gates never build a GitHub repo from the CircleCI org and project names'
 Assert-True ($prRunnerText.Contains('circleci-pinned-node.sha256')) 'runner reads the pinned Node checksum file (b)'
 Assert-True ($prRunnerText -match 'Assert-FileSha256 -Path \$zipPath') 'runner verifies the Node zip with Assert-FileSha256 (b)'
 Assert-True (-not ($prRunnerText -match 'msiexec')) 'runner no longer calls msiexec (c)'

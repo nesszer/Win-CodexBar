@@ -120,7 +120,10 @@ at most four times a day, and later runs restore it because CircleCI takes the
 newest key under the week prefix. That restore key ends in a dash: CircleCI
 prefers an exact match over a newer prefix match, and job 2438 kept restoring an
 older exact week key until the dash made key 1 a pure prefix. A `main` push that the proven-tree gate stops
-compiles nothing and never refreshes. Without this, every run
+compiles nothing and never refreshes. The gate reads GitHub statuses for
+`CBX_GITHUB_REPO`, set in the config: until 2026-12-10 it built the repo from
+`CIRCLE_PROJECT_USERNAME`/`REPONAME`, which name the CircleCI org, so every
+lookup got a 404 and every merge ran the full checks. Without this, every run
 restored the first save of the week; on 2026-12-09 node 1's test build grew from
 160 s to 450 s within a day as `main` moved on. A refresh costs about 290 s and
 2.1 GiB of upload on node 1, and 30 s and 1.1 GiB on node 0 (job 2436). PR branches never add an

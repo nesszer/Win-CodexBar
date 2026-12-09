@@ -53,6 +53,11 @@ jobs:
       # from the environment with [AllowEmptyString] defaults.
       CBX_PR_URL: << pipeline.event.context.github.pr_url >>
       CBX_PR_BASE_SHA: << pipeline.event.github.pull_request.base.sha >>
+      # GitHub owner/repo for the gates' unauthenticated status and pulls reads.
+      # CIRCLE_PROJECT_USERNAME/REPONAME hold the CircleCI org and project
+      # (Neszr/Win-codexbar), which GitHub answers with 404, so the proven-tree
+      # gate never skipped a main push (job 2457).
+      CBX_GITHUB_REPO: nesszer/Win-CodexBar
     steps:
       - checkout
       - run:
