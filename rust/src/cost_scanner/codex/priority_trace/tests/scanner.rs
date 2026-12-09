@@ -949,6 +949,7 @@ fn ultrafast_trace_turns_price_at_the_dated_ultrafast_multiplier() {
     let (key, multiplier) = if env.epoch(1) < ULTRAFAST_CUTOFF_UNIX {
         ("gpt-6.2-sol-ultrafast-promo", 3.0)
     } else {
+        // Post-cutoff x6 branch: both sides of the cutoff are pinned in cost_pricing_tests and source_rows_tests.
         ("gpt-6.2-sol-ultrafast", 6.0)
     };
     let expected = 1.16 * multiplier;

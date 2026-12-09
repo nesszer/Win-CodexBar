@@ -389,3 +389,41 @@ fn included_auto_review_rows_keep_the_included_key_in_an_ultrafast_turn() {
         Some(included)
     );
 }
+
+#[test]
+fn included_auto_review_rows_keep_the_included_key_in_a_priority_turn() {
+    // Upstream #5139 returns $0 for included rows before the Priority branch
+    // (PricingRows.swift:15 before :34-46), so an included row in a Priority
+    // turn stays at the included key even when the completed trace model has
+    // a Fast lane (gpt-5.4), and never takes a "-priority" key.
+    let home = std::env::temp_dir().join("codexbar-priority-included-row");
+    let mut cursor = CodexPriorityTurnsCursor {
+        database_path: home.join("logs_2.sqlite").to_string_lossy().into_owned(),
+        ..Default::default()
+    };
+    cursor.request_sources.insert(
+        "turn-priority".to_string(),
+        std::collections::BTreeMap::from([(
+            1,
+            CodexPriorityTurnMetadata {
+                turn_id: "turn-priority".to_string(),
+                model: Some("codex-auto-review".to_string()),
+                ..Default::default()
+            },
+        )]),
+    );
+    cursor.priority_completed_models.insert(
+        "turn-priority".to_string(),
+        std::collections::BTreeMap::from([(2, "gpt-5.4".to_string())]),
+    );
+    let file = home.join("sessions").join("rollout.jsonl");
+    let overlay = cursor
+        .overlay_for_file(&file)
+        .expect("a session file under the trace database home");
+    let included = crate::core::codex_included_pricing::INCLUDED_MODEL_KEY;
+    let row = evidence_row(included, "standard", 1_000, Some("turn-priority"));
+    assert_eq!(
+        row_priced_model(&row, Some(&overlay)).as_deref(),
+        Some(included)
+    );
+}
