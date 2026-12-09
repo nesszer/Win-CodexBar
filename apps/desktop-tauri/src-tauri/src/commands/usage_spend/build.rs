@@ -276,7 +276,8 @@ pub(super) fn build_usage_spend_summary(
                         build_local_spend_contract_for_period(&provider_id, period, true);
                     // Only OpenCodex's own scanner is native. The other import-only
                     // providers have none, so they cannot report a native gap.
-                    let native_scanned = provider_id == "opencodego";
+                    let native_scanned = codexbar::core::ProviderId::from_cli_name(&provider_id)
+                        .is_some_and(|id| id.has_native_cost_history());
                     period_model_sources.insert(
                         provider_id.clone(),
                         PeriodModelSource {

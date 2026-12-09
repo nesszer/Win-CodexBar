@@ -215,6 +215,11 @@ impl ProviderId {
         matches!(self, ProviderId::OpenAIApi)
     }
 
+    /// Whether the provider has its own native cost-history scan (OpenCode Go only).
+    pub fn has_native_cost_history(self) -> bool {
+        matches!(self, ProviderId::OpenCodeGo)
+    }
+
     /// Named extra allowances this provider declares as menu bar metrics
     /// (see [`crate::core::Provider::named_extra_metrics`]). The declarations
     /// are static, so each provider is built at most once for this lookup:
@@ -902,6 +907,15 @@ mod tests {
                 format!("{:?}", id.metadata()),
                 "{id:?}"
             );
+        }
+    }
+
+    #[test]
+    fn native_cost_history_is_opencodego_only_among_spend_imports() {
+        assert!(ProviderId::OpenCodeGo.has_native_cost_history());
+        for name in ["kimi", "deepseek", "nous"] {
+            let id = ProviderId::from_cli_name(name).expect(name);
+            assert!(!id.has_native_cost_history(), "{name}");
         }
     }
 
