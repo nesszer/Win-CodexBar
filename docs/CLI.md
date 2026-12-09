@@ -515,7 +515,7 @@ Hook rules live in `hooks.json` next to `settings.json`. `hooks enable` and `hoo
 
 `hooks watch` polls providers and fires hooks on real changes. `--interval` defaults to 300 seconds, with a minimum of 60. `--provider` takes one or more CLI names, comma-separated or repeated. `both` means Codex and Claude, and `all` means every provider; they can be mixed with names, and duplicates are dropped. Without `--provider`, the enabled providers are polled.
 
-`usage_updated` is opt-in. It fires after a successful refresh and carries the primary and secondary quota usage, the window lengths and the reset times when known. Failed or superseded refreshes don't fire it.
+`usage_updated` is opt-in. It fires after a successful refresh and carries the primary and secondary quota usage, the window lengths and the reset times when known. Failed or superseded refreshes don't fire it. For Codex it also carries `plan`, `plan_source` and `plan_observed_at` when a plan was reported; see [CONFIGURATION.md](./CONFIGURATION.md).
 
 - The desktop app fires it after it publishes a current provider snapshot.
 - `hooks watch` fires it right after `provider.fetch_usage` succeeds, without publishing a snapshot.
