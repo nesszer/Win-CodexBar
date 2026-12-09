@@ -897,6 +897,8 @@ gpt-6-astra 1e-5 5e-5 1e-6 Some(1.25e-5) None Some((2e-5, 7.5e-5, 2e-6, Some(2.5
 gpt-6-luna 1e-7 5e-7 1e-8 Some(1.25e-7) None Some((2e-7, 7.5e-7, 2e-8, Some(2.5e-7)))
 gpt-6.1-sol 2e-6 1e-5 1e-7 Some(2.5e-6) None Some((4e-6, 1.5e-5, 2e-7, Some(5e-6)))
 gpt-6.1-terra 1e-6 5e-6 5e-8 Some(1.25e-6) None Some((2e-6, 7.5e-6, 1e-7, Some(2.5e-6)))
+gpt-6.2-astra 8e-6 4e-5 4e-7 Some(1e-5) None Some((1.6e-5, 6e-5, 8e-7, Some(2e-5)))
+gpt-6.2-sol 2e-6 1e-5 1e-7 Some(2.5e-6) None Some((4e-6, 1.5e-5, 2e-7, Some(5e-6)))
 "
     );
     assert_eq!(
@@ -928,5 +930,126 @@ claude-sonnet-4-6 3e-6 1.5e-5 3.75e-6 3e-7 None None None None None
 claude-opus-4-6 5e-6 2.5e-5 6.25e-6 5e-7 Some(200000) Some(1e-5) Some(3.75e-5) Some(1.25e-5) Some(1e-6)
 claude-sonnet-4-6 3e-6 1.5e-5 3.75e-6 3e-7 Some(200000) Some(6e-6) Some(2.25e-5) Some(7.5e-6) Some(6e-7)
 "
+    );
+}
+
+// U85-026: native Ultrafast pricing (upstream v0.85.0, PR #5139).
+// 2027-03-01 00:00 US Pacific is 08:00 UTC; upstream compares Unix seconds.
+const ULTRAFAST_PROMO_LAST_UNIX: i64 = 1_803_887_999;
+const ULTRAFAST_CUTOFF_UNIX: i64 = 1_803_888_000;
+
+fn utc_unix(seconds: i64) -> chrono::DateTime<chrono::Utc> {
+    chrono::DateTime::from_timestamp(seconds, 0).expect("valid unix time")
+}
+
+#[test]
+fn gpt_6_2_ultrafast_multiplier_is_three_before_pacific_midnight_then_six() {
+    for model in ["gpt-6.2-sol", "gpt-6.2-astra"] {
+        assert_eq!(
+            CostUsagePricing::codex_api_ultrafast_multiplier(
+                model,
+                Some(utc_unix(ULTRAFAST_PROMO_LAST_UNIX))
+            ),
+            Some(3.0),
+            "{model} one second before the cutoff"
+        );
+        assert_eq!(
+            CostUsagePricing::codex_api_ultrafast_multiplier(
+                model,
+                Some(utc_unix(ULTRAFAST_CUTOFF_UNIX))
+            ),
+            Some(6.0),
+            "{model} at the cutoff"
+        );
+        assert_eq!(
+            CostUsagePricing::codex_api_ultrafast_multiplier(model, None),
+            None,
+            "{model} without a date"
+        );
+    }
+}
+
+#[test]
+fn ultrafast_multiplier_is_six_for_astra_and_sol_6_1_and_none_for_other_models() {
+    for model in ["gpt-6-astra", "gpt-6.1-sol"] {
+        assert_eq!(
+            CostUsagePricing::codex_api_ultrafast_multiplier(
+                model,
+                Some(utc_unix(ULTRAFAST_PROMO_LAST_UNIX))
+            ),
+            Some(6.0),
+            "{model}"
+        );
+    }
+    assert_eq!(
+        CostUsagePricing::codex_api_ultrafast_multiplier(
+            "gpt-5.4",
+            Some(utc_unix(ULTRAFAST_CUTOFF_UNIX))
+        ),
+        None
+    );
+}
+
+#[test]
+fn gpt_6_2_sol_ultrafast_prices_long_context_at_the_dated_multiplier() {
+    // Long-context base: 250,000 uncached x 4e-6 + 50,000 cached x 2e-7
+    // + 10,000 output x 1.5e-5 = 1.16. Upstream expects 3.48 (x3) before the
+    // cutoff and 6.96 (x6) from it.
+    let before = CostUsagePricing::codex_day_aggregate_cost_usd(
+        "gpt-6.2-sol-ultrafast-promo",
+        300_000,
+        50_000,
+        10_000,
+        None,
+    )
+    .expect("gpt-6.2-sol ultrafast before the cutoff is priced");
+    assert!((before - 3.48).abs() < 1e-9, "before: {before}");
+    let after = CostUsagePricing::codex_day_aggregate_cost_usd(
+        "gpt-6.2-sol-ultrafast",
+        300_000,
+        50_000,
+        10_000,
+        None,
+    )
+    .expect("gpt-6.2-sol ultrafast after the cutoff is priced");
+    assert!((after - 6.96).abs() < 1e-9, "after: {after}");
+}
+
+#[test]
+fn gpt_6_1_sol_ultrafast_is_standard_cost_times_six() {
+    // 200 uncached x 2e-6 + 800 cached x 1e-7 + 100 output x 1e-5 = 0.00148, x6.
+    let cost = CostUsagePricing::codex_day_aggregate_cost_usd(
+        "gpt-6.1-sol-ultrafast",
+        1_000,
+        800,
+        100,
+        None,
+    )
+    .expect("gpt-6.1-sol ultrafast is priced");
+    assert!((cost - 0.00888).abs() < 1e-12, "{cost}");
+}
+
+#[test]
+fn gpt_6_2_priority_keeps_two_times_the_long_context_base() {
+    let cost = CostUsagePricing::codex_fast_cost_usd("gpt-6.2-sol", 300_000, 50_000, 10_000)
+        .expect("gpt-6.2-sol Fast lane covers long context");
+    assert!((cost - 2.32).abs() < 1e-9, "{cost}");
+}
+
+#[test]
+fn gpt_6_2_rates_match_the_upstream_table() {
+    // Upstream CostUsagePricing.swift:167-170. gpt-6.2-sol: 2e-6 in, 1e-7 cached,
+    // 1e-5 out. gpt-6.2-astra: 8e-6 in, 4e-7 cached, 4e-5 out.
+    let sol = CostUsagePricing::codex_cost_usd("gpt-6.2-sol", 1_000, 200, 100).unwrap();
+    assert!((sol - 0.00262).abs() < 1e-12, "sol: {sol}");
+    let astra = CostUsagePricing::codex_cost_usd("gpt-6.2-astra", 1_000, 200, 100).unwrap();
+    assert!((astra - 0.01048).abs() < 1e-12, "astra: {astra}");
+}
+
+#[test]
+fn ultrafast_without_a_published_multiplier_is_unpriced() {
+    assert_eq!(
+        CostUsagePricing::codex_day_aggregate_cost_usd("gpt-5.4-ultrafast", 1_000, 0, 100, None),
+        None
     );
 }
