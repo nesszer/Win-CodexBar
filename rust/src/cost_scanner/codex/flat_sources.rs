@@ -13,6 +13,8 @@
 //! its new path. It is neither read again nor dropped as missing, which
 //! would pause a background scan.
 
+use std::cell::RefCell;
+
 use super::*;
 use crate::core::{CodexArchiveState, codex_archive_state};
 
@@ -61,39 +63,35 @@ fn codex_physical_key(path: &Path) -> String {
     physical_key_text(&resolved)
 }
 
-/// Physical identity of the rollouts in one scan pass. Each configured root is
-/// resolved once, and a file reached through a root is keyed by the resolved
-/// root plus its relative path, so no file is opened just to be keyed. A file
-/// that is itself a link, or that lies under no configured root, is resolved
-/// in full, so file links still dedupe.
+/// Physical identity of the rollouts in one scan pass. A file is keyed by the
+/// resolved path of its parent directory plus its own name. Each parent is
+/// resolved once per pass, so a dated partition that is a junction into another
+/// root's partition gives its files the same key as the real partition. A file
+/// that is itself a link is resolved in full, so file links still dedupe.
+#[derive(Default)]
 pub(super) struct CodexPhysicalKeys {
-    /// (configured root, resolved root), longest configured path first.
-    roots: Vec<(PathBuf, PathBuf)>,
+    /// The resolved form of each parent directory, filled on first use.
+    parents: RefCell<HashMap<PathBuf, PathBuf>>,
 }
 
 impl CodexPhysicalKeys {
-    pub(super) fn new(sessions_dirs: &[PathBuf]) -> Self {
-        let mut roots: Vec<(PathBuf, PathBuf)> = codex_dated_roots(sessions_dirs)
-            .into_iter()
-            .map(|root| {
-                let resolved = fs::canonicalize(&root).unwrap_or_else(|_| root.clone());
-                (root, resolved)
-            })
-            .collect();
-        roots.sort_by_key(|(root, _)| std::cmp::Reverse(root.as_os_str().len()));
-        Self { roots }
-    }
-
     pub(super) fn key(&self, path: &Path) -> String {
         let is_link = fs::symlink_metadata(path).is_ok_and(|kind| kind.file_type().is_symlink());
-        if !is_link {
-            for (configured, resolved) in &self.roots {
-                if let Ok(relative) = path.strip_prefix(configured) {
-                    return physical_key_text(&resolved.join(relative));
-                }
-            }
+        if let (false, Some(parent), Some(name)) = (is_link, path.parent(), path.file_name()) {
+            return physical_key_text(&self.resolved_parent(parent).join(name));
         }
         codex_physical_key(path)
+    }
+
+    fn resolved_parent(&self, parent: &Path) -> PathBuf {
+        if let Some(resolved) = self.parents.borrow().get(parent) {
+            return resolved.clone();
+        }
+        let resolved = fs::canonicalize(parent).unwrap_or_else(|_| parent.to_path_buf());
+        self.parents
+            .borrow_mut()
+            .insert(parent.to_path_buf(), resolved.clone());
+        resolved
     }
 }
 
@@ -178,6 +176,28 @@ pub(super) fn is_flat_codex_path_in_scan_window(
     }) && flat_name_in_scan_window(path, range)
 }
 
+/// `archive/YYYY/MM/DD/<name>`: a dated file in an archive's partitions.
+fn is_archive_partition_path(path: &Path, sessions_dirs: &[PathBuf]) -> bool {
+    sessions_dirs.iter().any(|sessions_dir| {
+        codex_archived_sessions_dir(sessions_dir).is_some_and(|archive| {
+            path.strip_prefix(&archive)
+                .is_ok_and(|relative| relative.components().count() == 4)
+        })
+    })
+}
+
+/// Whether `path` is a cached rollout an unarchive can move back: a flat file
+/// of a scanned home, or a dated file in an archive's partitions, and its name
+/// keeps it in the scan window.
+fn is_move_source_in_scan_window(
+    path: &Path,
+    sessions_dirs: &[PathBuf],
+    range: &CostUsageDayRange,
+) -> bool {
+    is_flat_codex_path_in_scan_window(path, sessions_dirs, range)
+        || (flat_name_in_scan_window(path, range) && is_archive_partition_path(path, sessions_dirs))
+}
+
 /// `sessions/YYYY/MM/DD/<name>` for a name starting `rollout-YYYY-MM-DD`:
 /// the partition Codex unarchives the file into.
 fn codex_partition_path(sessions_dir: &Path, name: &str) -> Option<PathBuf> {
@@ -232,7 +252,7 @@ impl CodexFlatListing {
             complete: true,
         };
         let mut listed_physical: HashSet<String> = HashSet::new();
-        let physical = CodexPhysicalKeys::new(sessions_dirs);
+        let physical = CodexPhysicalKeys::default();
         for (dir, home) in codex_flat_dirs(sessions_dirs) {
             if is_cancelled(cancel) {
                 listing.complete = false;
@@ -454,12 +474,10 @@ fn follow_unarchived_rollouts(
         .keys()
         .filter_map(|key| {
             let path = Path::new(key);
-            if listed.contains(path)
-                || !is_flat_codex_path_in_scan_window(path, sessions_dirs, range)
-            {
+            if listed.contains(path) || !is_move_source_in_scan_window(path, sessions_dirs, range) {
                 return None;
             }
-            let sessions_dir = sessions_dirs.get(codex_home_of(path, sessions_dirs)?)?;
+            let sessions_dir = sessions_dirs.get(codex_move_home_of(path, sessions_dirs)?)?;
             let target = codex_partition_path(sessions_dir, rollout_file_name(path)?)?;
             (!path.exists() && target.is_file()).then(|| (key.clone(), target))
         })

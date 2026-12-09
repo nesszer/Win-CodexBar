@@ -276,7 +276,7 @@ impl CostScanner {
         // Physical files already queued, so a file reached through two
         // configured roots is scanned once.
         let mut seen_physical: HashSet<String> = HashSet::new();
-        let physical_keys = CodexPhysicalKeys::new(sessions_dirs);
+        let physical_keys = CodexPhysicalKeys::default();
         let mut discovery_complete = true;
         let cache_has_validated_state = codex_cache_has_validated_state(cache);
         let mut dates = codex_scan_dates(range);
@@ -386,16 +386,16 @@ impl CostScanner {
                 continue;
             }
             let path = PathBuf::from(path_key);
-            if seen_physical.contains(&physical_keys.key(&path)) {
-                copies.push(path_key.clone());
-                continue;
-            }
             if !is_codex_path_in_scan_window(&path, sessions_dirs, range) {
                 continue;
             }
             let Ok(metadata) = fs::metadata(&path) else {
                 continue;
             };
+            if !seen_physical.insert(physical_keys.key(&path)) {
+                copies.push(path_key.clone());
+                continue;
+            }
             candidates.push(CodexScanCandidate {
                 path,
                 mtime_unix_ms: system_time_to_unix_ms(metadata.modified().ok()),

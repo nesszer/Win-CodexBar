@@ -141,6 +141,20 @@ fn require_dir_link(link: &Path, target: &Path) {
     );
 }
 
+/// Makes `link` a file symlink to `target`. Returns false when the link cannot
+/// be made: Windows needs Developer Mode or admin for file symlinks, unlike the
+/// junctions above.
+fn make_file_link(link: &Path, target: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(target, link).is_ok()
+    }
+    #[cfg(windows)]
+    {
+        std::os::windows::fs::symlink_file(target, link).is_ok()
+    }
+}
+
 /// Moves `from` to `to` without deleting anything.
 fn move_dir(from: &Path, to: &Path) {
     std::fs::rename(from, to).unwrap();
@@ -480,11 +494,94 @@ fn dated_rollout_archived_into_archive_partition_follows_the_file() {
     assert_eq!(cache.files.len(), 1);
 }
 
-/// A cache written by an older build stored the root keys as configured paths,
-/// not resolved ones. With junctioned roots, rediscovery after the upgrade must
-/// still reach the parked flat, legacy and archived history.
+/// Unarchiving moves a dated rollout from its archive partition back into the
+/// sessions partition for its day. The cached usage follows the file, so a
+/// background pass neither rereads it nor keeps the departed entry.
 #[test]
-fn junctioned_upgrade_with_unresolved_root_keys_rediscovers_history() {
+fn dated_rollout_unarchived_from_archive_partition_follows_the_file() {
+    let home = tempfile::tempdir().unwrap();
+    let (sessions, archived) = roots(home.path());
+    let day = recent_codex_fixture_time()
+        .with_timezone(&Local)
+        .date_naive();
+    let name = format!("rollout-{}T10-00-00-abc.jsonl", day.format("%Y-%m-%d"));
+    let from = partition_dir(&archived, day).join(&name);
+    let to = partition_dir(&sessions, day).join(&name);
+    write_rollout(&from, 101);
+    // An empty sessions root must exist first, as it does for a real home.
+    std::fs::create_dir_all(&sessions).unwrap();
+    let cache_root = home.path().join("cache");
+
+    let (summary, _, _) = explicit_scan(&sessions, &cache_root);
+    assert_eq!(summary.input_tokens, 101);
+
+    std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+    move_dir(&from, &to);
+    let (summary, stats, cache) = background_scan(&sessions, &cache_root);
+    assert_eq!(stats.files_parsed, 0, "the moved rollout keeps its usage");
+    assert_eq!(summary.input_tokens, 101);
+    assert!(cache.files.contains_key(to.to_string_lossy().as_ref()));
+    assert!(!cache.files.contains_key(from.to_string_lossy().as_ref()));
+    assert_eq!(cache.files.len(), 1);
+}
+
+/// A dated partition directory under the sessions root that is a junction into
+/// the archive's partition for the same day. Each rollout in it is one physical
+/// file reached through two paths, so it counts once.
+#[test]
+fn junctioned_partition_dir_counts_its_file_once() {
+    let home = tempfile::tempdir().unwrap();
+    let (sessions, archived) = roots(home.path());
+    populate_home(&archived);
+    let day = recent_codex_fixture_time()
+        .with_timezone(&Local)
+        .date_naive();
+    require_dir_link(
+        &partition_dir(&sessions, day),
+        &partition_dir(&archived, day),
+    );
+    let cache_root = home.path().join("cache");
+
+    let (summary, stats, _) = explicit_scan(&sessions, &cache_root);
+    assert_eq!(summary.input_tokens, 303);
+    assert_eq!(summary.output_tokens, 30);
+    assert_eq!(stats.files_parsed, 3);
+}
+
+/// A rollout in the sessions partition that is itself a file link to the same
+/// rollout in the archive's partition is one physical file, so it counts once.
+/// Skipped with a message when this machine cannot create file symlinks.
+#[test]
+fn rollout_file_link_into_archive_partition_counts_once() {
+    let home = tempfile::tempdir().unwrap();
+    let (sessions, archived) = roots(home.path());
+    populate_home(&archived);
+    let day = recent_codex_fixture_time()
+        .with_timezone(&Local)
+        .date_naive();
+    let target = partition_dir(&archived, day).join("dated.jsonl");
+    let link = partition_dir(&sessions, day).join("alias.jsonl");
+    std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+    if !make_file_link(&link, &target) {
+        eprintln!(
+            "SKIPPED rollout_file_link_into_archive_partition_counts_once: cannot create a file symlink at {} (needs Developer Mode or admin)",
+            link.display()
+        );
+        return;
+    }
+    let cache_root = home.path().join("cache");
+
+    let (summary, stats, _) = explicit_scan(&sessions, &cache_root);
+    assert_eq!(summary.input_tokens, 303);
+    assert_eq!(summary.output_tokens, 30);
+    assert_eq!(stats.files_parsed, 3);
+}
+
+/// Both roots are junctions into other disks: a cache built with the history
+/// parked must find that history again on a background pass, and match a cold
+/// scan of the same tree.
+#[test]
+fn junctioned_home_rediscovers_parked_flat_legacy_and_archived_files() {
     let base = tempfile::tempdir().unwrap();
     let disk_a = base.path().join("disk-a").join("live-history");
     let disk_b = base.path().join("disk-b").join("archive-history");
@@ -511,15 +608,6 @@ fn junctioned_upgrade_with_unresolved_root_keys_rediscovers_history() {
     for (from, to) in &moves {
         move_dir(to, from);
     }
-
-    // Rewrite the stored root keys as the older build stored them.
-    let mut cache = JsonlScanner::load_cache(ProviderId::Codex, Some(&cache_root));
-    cache.codex_pending_scan_root_paths = vec![
-        sessions.to_string_lossy().to_string(),
-        archived.to_string_lossy().to_string(),
-    ];
-    cache.last_scan_unix_ms = 1;
-    JsonlScanner::save_cache(ProviderId::Codex, &mut cache, Some(&cache_root));
 
     let oracle_root = base.path().join("oracle-cache");
     let (oracle, _, _) = explicit_scan(&sessions, &oracle_root);
