@@ -1170,7 +1170,6 @@ mod tests {
         write_auth(&reused, "live@example.com", "acct-live");
         let target = managed_target(&root, "target@example.com", "acct-target");
         let hook_home = reused.clone();
-        let saved = make_account(reused.clone(), "live@example.com", "acct-live");
 
         let error = CodexAccountManager::new()
             .promote_account_with_recheck_hook(&target, &[], || {
