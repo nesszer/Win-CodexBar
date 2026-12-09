@@ -747,8 +747,20 @@ mod tests {
     }
 
     #[cfg(windows)]
+    fn windows_ping_path() -> PathBuf {
+        let root = std::env::var_os("SystemRoot")
+            .map(PathBuf::from)
+            .filter(|root| root.is_absolute())
+            .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+        root.join("System32").join("PING.EXE")
+    }
+
+    #[cfg(windows)]
     async fn wait_until(mut condition: impl FnMut() -> bool, what: &str) {
-        let deadline = std::time::Instant::now() + Duration::from_secs(15);
+        // The bound only matters when the condition never holds. A passing run
+        // returns as soon as the condition is true. The old 15 s bound was hit
+        // on a loaded CI VM while the probe PowerShell was still starting.
+        let deadline = std::time::Instant::now() + Duration::from_secs(60);
         while !condition() {
             assert!(std::time::Instant::now() < deadline, "timed out: {what}");
             tokio::time::sleep(Duration::from_millis(50)).await;
@@ -760,21 +772,23 @@ mod tests {
     async fn dropping_the_probe_reaps_descendants_but_not_unrelated_processes() {
         let workdir = PrivateWorkdir::create().expect("private working directory");
         let marker = workdir.path().join("descendant.pid");
+        // The descendant and the bystander are native PING.EXE processes instead of
+        // extra PowerShells, so they add no cold-start CPU load beside the probe.
+        // Only their process identities matter here, not what they run.
         let script = format!(
-            "$p = Start-Process -PassThru -WindowStyle Hidden powershell.exe \
-             -ArgumentList '-NoLogo','-NoProfile','-Command','Start-Sleep -Seconds 120'; \
+            "$p = Start-Process -PassThru -WindowStyle Hidden -FilePath '{}' \
+             -ArgumentList '-n','120','127.0.0.1'; \
              Set-Content -LiteralPath '{}' -Value $p.Id; Start-Sleep -Seconds 120",
+            windows_ping_path().display(),
             marker.display()
         );
         // An unrelated process started outside the probe must survive the reap.
         let bystander = KillOnDrop(
-            std::process::Command::new(crate::updater::windows_powershell_path())
-                .args([
-                    "-NoLogo",
-                    "-NoProfile",
-                    "-Command",
-                    "Start-Sleep -Seconds 120",
-                ])
+            std::process::Command::new(windows_ping_path())
+                .args(["-n", "120", "127.0.0.1"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
                 .spawn()
                 .expect("start bystander"),
         );
@@ -788,6 +802,7 @@ mod tests {
             .stderr(Stdio::null())
             .kill_on_drop(true);
         let (child, containment) = spawn_contained(&mut command).expect("spawn contained probe");
+        let probe_pid = child.id().expect("probe pid");
 
         let mut descendant = None;
         wait_until(
@@ -806,6 +821,10 @@ mod tests {
         // kill_on_drop only kills the direct child: the descendant survives it
         // and is reaped only when the job closes.
         drop(child);
+        // Wait until the direct child has exited, then keep the settle: the
+        // descendant check must still hold a moment after the parent dies, not
+        // only at the instant it does.
+        wait_until(|| !process_is_alive(probe_pid), "probe exited").await;
         tokio::time::sleep(Duration::from_millis(500)).await;
         assert!(
             process_is_alive(descendant),
