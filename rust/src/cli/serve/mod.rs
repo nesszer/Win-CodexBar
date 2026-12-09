@@ -517,6 +517,7 @@ enum ServeRoute {
     Health,
     Usage {
         provider: Option<String>,
+        refresh: bool,
     },
     Cost {
         provider: Option<String>,
@@ -532,7 +533,13 @@ fn resolve_route(request: &ServeRequest) -> Option<ServeRoute> {
     match request.path.as_str() {
         "/" => Some(ServeRoute::DashboardHome),
         "/health" => Some(ServeRoute::Health),
-        "/usage" => Some(ServeRoute::Usage { provider }),
+        "/usage" => Some(ServeRoute::Usage {
+            provider,
+            refresh: request
+                .query
+                .get("refresh")
+                .is_some_and(|value| value == "1"),
+        }),
         "/cost" => Some(ServeRoute::Cost { provider }),
         "/metrics" => Some(ServeRoute::Metrics),
         "/dashboard/v1/snapshot" => Some(ServeRoute::DashboardSnapshot),
@@ -610,14 +617,14 @@ async fn route_request(request: &ServeRequest, config: &ServeConfig) -> String {
             200,
             serde_json::json!({ "status": "ok", "version": env!("CARGO_PKG_VERSION") }),
         ),
-        ServeRoute::Usage { provider } => {
+        ServeRoute::Usage { provider, refresh } => {
             if !authorized() {
                 return unauthorized_response();
             }
             let budget = data::RequestBudget::start(config.request_timeout);
             within_request_deadline(
                 budget.request_deadline(),
-                data::usage_response(provider.as_deref(), budget, &config.operations),
+                data::usage_response(provider.as_deref(), budget, refresh, &config.operations),
             )
             .await
         }

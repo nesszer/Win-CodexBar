@@ -32,6 +32,31 @@ fn parses_usage_route_provider_query() {
 }
 
 #[test]
+fn parses_usage_refresh_query_only_for_exact_one() {
+    for (path, expected) in [
+        ("/usage", false),
+        ("/usage?refresh=1", true),
+        ("/usage?refresh=0", false),
+        ("/usage?refresh=true", false),
+        ("/usage?provider=codex&refresh=1", true),
+    ] {
+        let request = parse_request(&format!(
+            "GET {path} HTTP/1.1\r\nHost: localhost:8080\r\n\r\n"
+        ))
+        .unwrap();
+        let expected_provider = path.contains("provider=codex").then(|| "codex".to_string());
+        assert_eq!(
+            resolve_route(&request),
+            Some(ServeRoute::Usage {
+                provider: expected_provider,
+                refresh: expected,
+            }),
+            "{path}"
+        );
+    }
+}
+
+#[test]
 fn parses_authorization_header() {
     let request = parse_request(
         "GET /usage HTTP/1.1\r\nHost: localhost:8080\r\nAuthorization: Bearer secret-token\r\n\r\n",

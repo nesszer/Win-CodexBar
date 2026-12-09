@@ -17,9 +17,11 @@
 //! sign-in), like `usage --json`; see [`crate::cli::error_kind`]. `/cost`
 //! timeout and failure rows carry `errorKind` too.
 
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use futures::future::join_all;
+use futures::future::{BoxFuture, FutureExt, join_all};
 use serde_json::{Value, json};
 use tokio::time::Instant;
 
@@ -45,6 +47,10 @@ const PROVIDER_TIMEOUT_SHARE: f64 = 0.8;
 
 /// Web fetch timeout, in seconds, while `--request-timeout` is off.
 const DEFAULT_WEB_TIMEOUT_SECS: u64 = 60;
+
+/// Least gap between two forced `/usage` measurements of one provider
+/// (upstream `serveForcedRefreshMinimumInterval`).
+const FORCED_USAGE_MIN_INTERVAL: Duration = Duration::from_secs(5);
 
 /// Deadlines for one `/usage` or `/cost` request (upstream
 /// `serveRequestDeadline`, `serveProviderTimeout` and
@@ -102,7 +108,35 @@ impl RequestBudget {
 #[derive(Debug, Clone, Default)]
 pub(super) struct DataOperations {
     usage: ServeOperations<Value>,
+    usage_starts: UsageStarts,
     cost: ServeOperations<Value>,
+}
+
+/// When each provider's latest `/usage` measurement started. A forced
+/// measurement starts at least [`FORCED_USAGE_MIN_INTERVAL`] after the
+/// previous start for its provider; a normal one starts at once.
+#[derive(Debug, Clone, Default)]
+pub(super) struct UsageStarts(Arc<Mutex<HashMap<String, Instant>>>);
+
+impl UsageStarts {
+    /// Reserve the start of a new measurement for `key`. Call it only when
+    /// the measurement actually starts, never when a request joins one.
+    fn reserve(&self, key: &str, force: bool) -> Instant {
+        let now = Instant::now();
+        let mut starts = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let start = match starts.get(key) {
+            Some(last) if force => (*last + FORCED_USAGE_MIN_INTERVAL).max(now),
+            _ => now,
+        };
+        starts.insert(key.to_string(), start);
+        start
+    }
+
+    /// The gate for a new measurement: resolves when its reserved start is due.
+    fn gate(&self, key: &str, force: bool) -> BoxFuture<'static, ()> {
+        let start = self.reserve(key, force);
+        async move { tokio::time::sleep_until(start).await }.boxed()
+    }
 }
 
 /// `/usage` provider selection. Upstream `serveProviderSelection`: an absent
@@ -118,6 +152,7 @@ pub(super) fn usage_selection(
 pub(super) async fn usage_response(
     provider: Option<&str>,
     budget: RequestBudget,
+    force: bool,
     operations: &DataOperations,
 ) -> String {
     let settings = Settings::load();
@@ -139,7 +174,8 @@ pub(super) async fn usage_response(
     let rows = collect_usage_rows(
         selection.as_list(),
         budget.usage_provider_deadline(),
-        &operations.usage,
+        force,
+        operations,
         |provider_id| {
             let mut provider_ctx = ctx.clone();
             if let Err(error) = apply_stored_credentials(provider_id, &settings, &mut provider_ctx) {
@@ -192,11 +228,13 @@ fn usage_row(
 /// `/usage` rows in `providers` order (upstream `serveCollectUsageOutputs`).
 /// Providers are fetched concurrently; one still running at `deadline`
 /// becomes a timeout row, and its fetch carries on for a later request to
-/// join.
+/// join. A `force` request starts a new measurement only once the provider's
+/// forced-start spacing has passed; it joins a running one without waiting.
 async fn collect_usage_rows<F, Fut>(
     providers: Vec<ProviderId>,
     deadline: Option<Instant>,
-    operations: &ServeOperations<Value>,
+    force: bool,
+    operations: &DataOperations,
     fetch: F,
 ) -> Vec<Value>
 where
@@ -205,8 +243,15 @@ where
 {
     let fetch = &fetch;
     join_all(providers.into_iter().map(|provider_id| async move {
+        let key = provider_id.cli_name();
         operations
-            .value(provider_id.cli_name(), deadline, || fetch(provider_id))
+            .usage
+            .value_gated(
+                key,
+                deadline,
+                || operations.usage_starts.gate(key, force),
+                || fetch(provider_id),
+            )
             .await
             .unwrap_or_else(|miss| usage_miss_row(provider_id, miss))
     }))
@@ -478,12 +523,13 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn usage_rows_keep_order_and_time_out_only_the_slow_provider() {
-        let operations = ServeOperations::<Value>::default();
+        let operations = DataOperations::default();
         let budget = budget(Some(Duration::from_secs(10)));
         let started = Instant::now();
         let rows = collect_usage_rows(
             vec![ProviderId::Claude, ProviderId::Codex, ProviderId::Pi],
             budget.usage_provider_deadline(),
+            false,
             &operations,
             |provider_id| async move {
                 if provider_id == ProviderId::Claude {
@@ -508,17 +554,190 @@ mod tests {
             ]
         );
         assert!(
-            operations.is_running("claude"),
+            operations.usage.is_running("claude"),
             "the slow fetch keeps running for the next request"
         );
     }
 
+    /// One row that counts how many times its fetch runs.
+    async fn counted_row(
+        runs: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        provider_id: ProviderId,
+    ) -> Value {
+        runs.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        ready_row(provider_id)
+    }
+
+    /// A row that takes 10 s to fetch and counts its runs.
+    async fn slow_counted_row(
+        runs: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        provider_id: ProviderId,
+    ) -> Value {
+        runs.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        tokio::time::sleep(Duration::from_secs(10)).await;
+        ready_row(provider_id)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn forced_usage_waits_five_seconds_only_for_the_same_provider() {
+        let operations = DataOperations::default();
+        collect_usage_rows(
+            vec![ProviderId::Claude],
+            None,
+            false,
+            &operations,
+            |provider_id| async move { ready_row(provider_id) },
+        )
+        .await;
+
+        let started = Instant::now();
+        let fetched = std::sync::Arc::new(std::sync::Mutex::new(Vec::<(String, Duration)>::new()));
+        let recorder = std::sync::Arc::clone(&fetched);
+        let rows = collect_usage_rows(
+            vec![ProviderId::Claude, ProviderId::Codex],
+            None,
+            true,
+            &operations,
+            move |provider_id| {
+                let recorder = std::sync::Arc::clone(&recorder);
+                async move {
+                    recorder
+                        .lock()
+                        .unwrap()
+                        .push((provider_id.cli_name().to_string(), started.elapsed()));
+                    ready_row(provider_id)
+                }
+            },
+        )
+        .await;
+        assert_eq!(
+            rows,
+            vec![ready_row(ProviderId::Claude), ready_row(ProviderId::Codex)]
+        );
+        let fetched = fetched.lock().unwrap().clone();
+        let fetch_at = |name: &str| {
+            fetched
+                .iter()
+                .find(|(provider, _)| provider == name)
+                .map(|(_, elapsed)| *elapsed)
+                .unwrap()
+        };
+        let claude = fetch_at("claude");
+        assert!(
+            claude >= Duration::from_secs(5)
+                && claude < Duration::from_secs(5) + Duration::from_millis(5),
+            "forced claude waits 5 s after the normal claude start, got {claude:?}"
+        );
+        assert!(
+            fetch_at("codex") < Duration::from_millis(5),
+            "a forced codex fetch does not wait for claude"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn forced_usage_joins_a_running_measurement() {
+        let operations = DataOperations::default();
+        let runs = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let started = Instant::now();
+        let (normal, forced) = tokio::join!(
+            collect_usage_rows(
+                vec![ProviderId::Claude],
+                None,
+                false,
+                &operations,
+                |provider_id| { slow_counted_row(std::sync::Arc::clone(&runs), provider_id) }
+            ),
+            async {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                collect_usage_rows(
+                    vec![ProviderId::Claude],
+                    None,
+                    true,
+                    &operations,
+                    |provider_id| slow_counted_row(std::sync::Arc::clone(&runs), provider_id),
+                )
+                .await
+            },
+        );
+        assert_eq!(
+            runs.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "the forced request joins the running fetch instead of starting one"
+        );
+        assert_eq!(normal, forced);
+        assert_elapsed(started, Duration::from_secs(10));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn timed_out_forced_usage_keeps_waiting_for_its_slot() {
+        let operations = DataOperations::default();
+        collect_usage_rows(
+            vec![ProviderId::Claude],
+            None,
+            false,
+            &operations,
+            |provider_id| async move { ready_row(provider_id) },
+        )
+        .await;
+
+        let runs = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let rows = collect_usage_rows(
+            vec![ProviderId::Claude],
+            Some(Instant::now() + Duration::from_secs(1)),
+            true,
+            &operations,
+            |provider_id| counted_row(std::sync::Arc::clone(&runs), provider_id),
+        )
+        .await;
+        assert_eq!(
+            rows,
+            vec![json!({
+                "provider": "claude",
+                "error": "claude usage timed out",
+                "errorKind": "timeout",
+            })]
+        );
+        assert!(
+            operations.usage.is_running("claude"),
+            "the waiting measurement keeps its slot"
+        );
+        assert_eq!(
+            runs.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "no fetch starts before the 5 s spacing"
+        );
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        assert_eq!(
+            runs.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "the fetch starts once the spacing has passed"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn normal_usage_requests_do_not_wait_between_starts() {
+        let operations = DataOperations::default();
+        let started = Instant::now();
+        for _ in 0..2 {
+            collect_usage_rows(
+                vec![ProviderId::Claude],
+                None,
+                false,
+                &operations,
+                |provider_id| async move { ready_row(provider_id) },
+            )
+            .await;
+        }
+        assert_elapsed(started, Duration::ZERO);
+    }
+
     #[tokio::test(start_paused = true)]
     async fn usage_rows_wait_for_every_provider_without_a_deadline() {
-        let operations = ServeOperations::<Value>::default();
+        let operations = DataOperations::default();
         let rows = collect_usage_rows(
             vec![ProviderId::Codex, ProviderId::Claude],
             None,
+            false,
             &operations,
             |provider_id| async move {
                 tokio::time::sleep(Duration::from_secs(120)).await;

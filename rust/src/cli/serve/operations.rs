@@ -15,7 +15,7 @@ use std::fmt;
 use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use futures::future::{BoxFuture, FutureExt, Shared};
+use futures::future::{BoxFuture, FutureExt, Shared, ready};
 use tokio::sync::Semaphore;
 use tokio::time::Instant;
 
@@ -95,10 +95,31 @@ where
         F: FnOnce() -> Fut,
         Fut: Future<Output = T> + Send + 'static,
     {
+        self.value_gated(key, deadline, || ready(()).boxed(), operation)
+            .await
+    }
+
+    /// Like [`Self::value`], but when this call starts a new operation, `gate`
+    /// runs first and its future is awaited inside the operation task, before
+    /// the task takes a running permit. A waiting start therefore holds no
+    /// permit that other keys need. Joining a running operation never calls
+    /// `gate`.
+    pub(super) async fn value_gated<G, F, Fut>(
+        &self,
+        key: &str,
+        deadline: Option<Instant>,
+        gate: G,
+        operation: F,
+    ) -> Result<T, OperationMiss>
+    where
+        G: FnOnce() -> BoxFuture<'static, ()>,
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = T> + Send + 'static,
+    {
         if deadline.is_some_and(|deadline| deadline <= Instant::now()) {
             return Err(OperationMiss::TimedOut);
         }
-        let outcome = self.join_or_start(key, operation);
+        let outcome = self.join_or_start(key, gate, operation);
         let value = match deadline {
             Some(deadline) => tokio::time::timeout_at(deadline, outcome)
                 .await
@@ -108,8 +129,9 @@ where
         value.ok_or(OperationMiss::Failed)
     }
 
-    fn join_or_start<F, Fut>(&self, key: &str, operation: F) -> SharedOutcome<T>
+    fn join_or_start<G, F, Fut>(&self, key: &str, gate: G, operation: F) -> SharedOutcome<T>
     where
+        G: FnOnce() -> BoxFuture<'static, ()>,
         F: FnOnce() -> Fut,
         Fut: Future<Output = T> + Send + 'static,
     {
@@ -128,10 +150,12 @@ where
             generation,
         };
         let permits = Arc::clone(&self.permits);
+        let gate = gate();
         let work = operation();
         let task = tokio::spawn(async move {
             // Dropped when the work ends or unwinds, freeing the key.
             let _finish = finish;
+            gate.await;
             // The semaphore is never closed, so a permit always arrives.
             let _permit = permits.acquire_owned().await.ok();
             work.await
