@@ -16,8 +16,8 @@ mod reconciliation;
 mod scan;
 use cache_days::rebuild_cache_days;
 use flat_sources::{
-    CodexFlatListing, codex_dated_roots, drop_codex_cache_path, earliest_archived_codex_day, CodexPhysicalKeys,
-    earliest_flat_codex_day, is_flat_codex_path_in_scan_window,
+    CodexFlatListing, CodexPhysicalKeys, codex_dated_roots, drop_codex_cache_path,
+    earliest_archived_codex_day, earliest_flat_codex_day, is_flat_codex_path_in_scan_window,
     is_nested_legacy_codex_path_in_scan_window, relocate_moved_codex_rollouts,
 };
 use fork_resume::CodexForkResume;

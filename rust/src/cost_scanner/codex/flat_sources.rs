@@ -368,7 +368,11 @@ fn follow_archived_rollouts(
         .filter(|(path, _)| !cache.files.contains_key(path.to_string_lossy().as_ref()))
         .filter_map(|(path, _)| {
             let name = rollout_file_name(path)?;
-            Some((path.as_path(), name, codex_move_home_of(path, sessions_dirs)?))
+            Some((
+                path.as_path(),
+                name,
+                codex_move_home_of(path, sessions_dirs)?,
+            ))
         })
         .collect();
     if arrivals.is_empty() {
