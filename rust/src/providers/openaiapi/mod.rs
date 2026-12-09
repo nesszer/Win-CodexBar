@@ -25,6 +25,7 @@
 //! last hour of tokens per minute ([`live`]); manual organization rate-limit headroom and
 //! project caps live in [`org_limits`].
 
+use crate::core::{ALL_PLATFORMS, ProviderSetup, SetupInput, SetupMethod, SetupRoute, SetupStatus};
 use async_trait::async_trait;
 use chrono::{DateTime, TimeZone, Utc};
 use reqwest::Client;
@@ -706,8 +707,44 @@ impl Default for OpenAIApiProvider {
     }
 }
 
+/// Setup routes shown by `config providers`. Names only, never values. A stored key
+/// counts as an Admin key (`resolve_api_key`), so only the Admin route takes `config set-api-key`.
+const SETUP: ProviderSetup = ProviderSetup {
+    status: SetupStatus::Declared,
+    routes: &[
+        SetupRoute {
+            id: "admin-api-key",
+            method: SetupMethod::ApiKey,
+            platforms: ALL_PLATFORMS,
+            required_inputs: &[SetupInput {
+                id: "admin-api-key",
+                config_fields: &["api_key"],
+                environment_variables: &["OPENAI_ADMIN_KEY", "OPENAI_ADMIN_API_KEY"],
+            }],
+            command: Some("codexbar config set-api-key --provider openaiapi --stdin"),
+            hint: "Use an organization Admin API key for organization costs and usage. A project-scoped Admin key does not get the legacy balance fallback.",
+        },
+        SetupRoute {
+            id: "legacy-api-key",
+            method: SetupMethod::ApiKey,
+            platforms: ALL_PLATFORMS,
+            required_inputs: &[SetupInput {
+                id: "legacy-api-key",
+                config_fields: &[],
+                environment_variables: &["OPENAI_API_KEY", "OPENAI_PLATFORM_API_KEY"],
+            }],
+            command: None,
+            hint: "A normal API key supports only the best-effort legacy balance, not organization usage.",
+        },
+    ],
+    optional_capabilities: &[],
+};
+
 #[async_trait]
 impl Provider for OpenAIApiProvider {
+    fn setup(&self) -> ProviderSetup {
+        SETUP
+    }
     fn id(&self) -> ProviderId {
         ProviderId::OpenAIApi
     }
