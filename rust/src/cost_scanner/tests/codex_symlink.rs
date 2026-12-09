@@ -450,3 +450,80 @@ fn dangling_archive_link_keeps_its_cached_history() {
     );
     assert_eq!(cache.files.len(), 6);
 }
+
+/// Archiving a dated rollout moves it from its sessions partition into the
+/// archive's partition for the same day. The cached usage follows the file, so
+/// a background pass neither rereads it nor keeps the departed entry.
+#[test]
+fn dated_rollout_archived_into_archive_partition_follows_the_file() {
+    let home = tempfile::tempdir().unwrap();
+    let (sessions, archived) = roots(home.path());
+    let day = recent_codex_fixture_time()
+        .with_timezone(&Local)
+        .date_naive();
+    let name = format!("rollout-{}T10-00-00-abc.jsonl", day.format("%Y-%m-%d"));
+    let from = partition_dir(&sessions, day).join(&name);
+    let to = partition_dir(&archived, day).join(&name);
+    write_rollout(&from, 101);
+    let cache_root = home.path().join("cache");
+
+    let (summary, _, _) = explicit_scan(&sessions, &cache_root);
+    assert_eq!(summary.input_tokens, 101);
+
+    std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+    move_dir(&from, &to);
+    let (summary, stats, cache) = background_scan(&sessions, &cache_root);
+    assert_eq!(stats.files_parsed, 0, "the moved rollout keeps its usage");
+    assert_eq!(summary.input_tokens, 101);
+    assert!(cache.files.contains_key(to.to_string_lossy().as_ref()));
+    assert!(!cache.files.contains_key(from.to_string_lossy().as_ref()));
+    assert_eq!(cache.files.len(), 1);
+}
+
+/// A cache written by an older build stored the root keys as configured paths,
+/// not resolved ones. With junctioned roots, rediscovery after the upgrade must
+/// still reach the parked flat, legacy and archived history.
+#[test]
+fn junctioned_upgrade_with_unresolved_root_keys_rediscovers_history() {
+    let base = tempfile::tempdir().unwrap();
+    let disk_a = base.path().join("disk-a").join("live-history");
+    let disk_b = base.path().join("disk-b").join("archive-history");
+    populate_home(&disk_a);
+    populate_home(&disk_b);
+    let home = base.path().join("home");
+    let (sessions, archived) = roots(&home);
+    require_dir_link(&sessions, &disk_a);
+    require_dir_link(&archived, &disk_b);
+    let cache_root = base.path().join("cache");
+    let parked = base.path().join("parked");
+    let moves = [
+        (sessions.join("flat.jsonl"), parked.join("s-flat.jsonl")),
+        (archived.join("flat.jsonl"), parked.join("a-flat.jsonl")),
+        (sessions.join("legacy"), parked.join("s-legacy")),
+        (archived.join("legacy"), parked.join("a-legacy")),
+    ];
+    std::fs::create_dir_all(&parked).unwrap();
+    for (from, to) in &moves {
+        move_dir(from, to);
+    }
+    let (summary, _, _) = explicit_scan(&sessions, &cache_root);
+    assert_eq!(summary.input_tokens, 202, "both dated partitions only");
+    for (from, to) in &moves {
+        move_dir(to, from);
+    }
+
+    // Rewrite the stored root keys as the older build stored them.
+    let mut cache = JsonlScanner::load_cache(ProviderId::Codex, Some(&cache_root));
+    cache.codex_pending_scan_root_paths = vec![
+        sessions.to_string_lossy().to_string(),
+        archived.to_string_lossy().to_string(),
+    ];
+    cache.last_scan_unix_ms = 1;
+    JsonlScanner::save_cache(ProviderId::Codex, &mut cache, Some(&cache_root));
+
+    let oracle_root = base.path().join("oracle-cache");
+    let (oracle, _, _) = explicit_scan(&sessions, &oracle_root);
+    let (summary, _, _) = background_scan(&sessions, &cache_root);
+    assert_eq!(summary.input_tokens, 606);
+    assert_eq!(fingerprint(&summary), fingerprint(&oracle));
+}

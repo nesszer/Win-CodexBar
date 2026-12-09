@@ -303,6 +303,17 @@ pub(super) fn relocate_moved_codex_rollouts(
     follow_unarchived_rollouts(cache, sessions_dirs, listing, range);
 }
 
+/// The Codex home an archive move belongs to: `codex_home_of`, extended to
+/// the archive's dated partitions, so a rollout archived out of its partition
+/// is matched with the cached file it came from.
+fn codex_move_home_of(path: &Path, sessions_dirs: &[PathBuf]) -> Option<usize> {
+    codex_home_of(path, sessions_dirs).or_else(|| {
+        sessions_dirs.iter().position(|root| {
+            codex_archived_sessions_dir(root).is_some_and(|archive| path.starts_with(archive))
+        })
+    })
+}
+
 /// Archive: a newly listed flat rollout whose same-named cached file in the
 /// same home is gone took that file's place.
 fn follow_archived_rollouts(
@@ -316,7 +327,7 @@ fn follow_archived_rollouts(
         .filter(|(path, _)| !cache.files.contains_key(path.to_string_lossy().as_ref()))
         .filter_map(|(path, _)| {
             let name = rollout_file_name(path)?;
-            Some((path.as_path(), name, codex_home_of(path, sessions_dirs)?))
+            Some((path.as_path(), name, codex_move_home_of(path, sessions_dirs)?))
         })
         .collect();
     if arrivals.is_empty() {
@@ -329,7 +340,7 @@ fn follow_archived_rollouts(
         let Some(name) = rollout_file_name(path).filter(|name| names.contains(name)) else {
             continue;
         };
-        let Some(home) = codex_home_of(path, sessions_dirs) else {
+        let Some(home) = codex_move_home_of(path, sessions_dirs) else {
             continue;
         };
         if !path.exists() {
