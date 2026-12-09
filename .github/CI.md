@@ -107,8 +107,8 @@ their next green check.
 
 The target cache also keeps incremental state for workspace crates
 (`CARGO_PROFILE_DEV_INCREMENTAL=true`; dependencies stay non-incremental). Its
-key ends with the ISO week in `.circleci-cache-week`, which the `Stamp the target
-cache week` step writes, so the first green run each week saves a fresh state.
+key ends with the ISO week in `.circleci-cache-week`, which the gates step
+writes, so the first green run each week saves a fresh state.
 A miss restores the newest older state for the same manifests, lockfile or
 pinned Rust.
 
@@ -125,6 +125,15 @@ restored the first save of the week; on 2026-12-09 node 1's test build grew from
 160 s to 450 s within a day as `main` moved on. A refresh costs about 290 s and
 2.1 GiB of upload on node 1, and 30 s and 1.1 GiB on node 0 (job 2436). PR branches never add an
 epoch.
+
+Before the save, `Remove-StaleIncrementalSessions` deletes every incremental
+session except the newest of each crate. rustc loads only the newest, and each
+build leaves the previous one behind, which almost doubled the cache. On node 1
+the target fell from 7.7 GB to 5.2 GB, the upload from 2.2 GiB to 1.3 GiB and
+the restore from 52 s to 35 s; an incremental rebuild of `codexbar` from the
+pruned state took 56 s, as before (jobs 2450 and 2451). The saving reaches a run
+only after the next save, so a week's cache saved before this change stays full
+size until the week or epoch changes.
 
 CI builds use `CARGO_PROFILE_DEV_DEBUG=0` (no PDB files, faster MSVC links) and
 `CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=rust-lld.exe`. Both are set only in
