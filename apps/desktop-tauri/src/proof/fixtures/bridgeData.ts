@@ -300,6 +300,8 @@ function usageSpendModelGroups(): SpendModelCurrencyGroup[] {
         share: costUsd / pricedTotal,
       })),
     },
+    // Rendering-only stress case: the shipped Models view is always USD, so a
+    // non-USD group with model rows never appears in production.
     {
       currency: "EUR",
       basis: "tokens",

@@ -117,6 +117,29 @@ fn only_a_summary_rebuild_may_refresh_opencodex_pricing() {
 }
 
 #[test]
+fn hidden_sources_do_not_change_the_usage_spend_cache_key() {
+    // Hidden sources are applied after the cached read, so a hide or show toggle
+    // re-ranks the cached summary instead of rebuilding it.
+    let shown = codexbar::settings::Settings::default();
+    let hidden = codexbar::settings::Settings {
+        spend_dashboard_hidden_source_ids: vec!["codex".to_string()],
+        ..codexbar::settings::Settings::default()
+    };
+    assert_eq!(
+        usage_spend_cache_key(
+            &[],
+            codexbar::cost_reporting_period::CostReportingPeriod::Rolling(30),
+            &shown
+        ),
+        usage_spend_cache_key(
+            &[],
+            codexbar::cost_reporting_period::CostReportingPeriod::Rolling(30),
+            &hidden
+        ),
+    );
+}
+
+#[test]
 fn privacy_mode_is_part_of_usage_spend_cache_identity() {
     let public = usage_spend_cache_key_with_privacy(&[], "rolling:30", false, false, false);
     let private = usage_spend_cache_key_with_privacy(&[], "rolling:30", false, false, true);

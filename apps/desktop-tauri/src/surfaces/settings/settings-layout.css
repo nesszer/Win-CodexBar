@@ -1117,6 +1117,11 @@
 }
 
 /* Models view: one row per model, name on the left, share and value right-aligned. */
+.usage-spend-models {
+  display: grid;
+  gap: 6px;
+}
+
 .usage-spend-models__list {
   margin: 8px 0 0;
   padding: 0;
