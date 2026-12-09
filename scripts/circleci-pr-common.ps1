@@ -289,12 +289,13 @@ function Get-IsoWeekStamp {
 # cache has fallen far enough behind main that a new upload pays for itself.
 # The epoch is the UTC date and 6-hour block, so a node refreshes at most four
 # times a day even if fresh builds outgrow the limits. Other branches always get
-# 'base'. The limits sit between the fresh and stale
-# runs measured on 2026-12-09: clippy took 40-55 s fresh and 110-170 s stale; the
-# test build took 130-160 s fresh and 235-450 s stale.
+# 'base'. The limits sit between the fresh and stale runs. Clippy took 40-55 s
+# fresh and 110-170 s stale (2026-12-09). The test build took 55-61 s fresh and
+# 108-186 s stale once the week cache aged (2026-12-10). Its old 220 s limit sat
+# above every stale run, so node 1 never refreshed.
 $script:TargetCacheRefreshLimits = @{
     'ci-rust-checks' = @{ Step = 'Rust clippy (workspace)'; Seconds = 90 }
-    'ci-tests'       = @{ Step = 'Rust test build (workspace)'; Seconds = 220 }
+    'ci-tests'       = @{ Step = 'Rust test build (workspace)'; Seconds = 90 }
 }
 
 # Seconds for one step in a step-timings-<slice>.txt text, or $null when absent.

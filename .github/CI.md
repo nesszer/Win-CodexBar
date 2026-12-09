@@ -114,7 +114,7 @@ pinned Rust.
 
 The saved key also ends with an epoch from `.circleci-cache-epoch`. It is
 `base` except on a `main` push whose Rust compile step ran past its limit
-(clippy over 90 s on node 0, the test build over 220 s on node 1). That push
+(clippy over 90 s on node 0, the test build over 90 s on node 1). That push
 saves its state under the current UTC date and 6-hour block, so a node refreshes
 at most four times a day, and later runs restore it because CircleCI takes the
 newest key under the week prefix. That restore key ends in a dash: CircleCI
@@ -127,7 +127,8 @@ lookup got a 404 and every merge ran the full checks. Without this, every run
 restored the first save of the week; on 2026-12-09 node 1's test build grew from
 160 s to 450 s within a day as `main` moved on. A refresh costs about 290 s and
 2.1 GiB of upload on node 1, and 30 s and 1.1 GiB on node 0 (job 2436). PR branches never add an
-epoch.
+epoch. The test build limit was 220 s until 2026-12-10. A fresh build then took
+55-61 s and an aged week cache 108-186 s, so the limit never fired; it is now 90 s.
 
 Before the save, `Remove-StaleIncrementalSessions` deletes every incremental
 session except the newest of each crate. rustc loads only the newest, and each
