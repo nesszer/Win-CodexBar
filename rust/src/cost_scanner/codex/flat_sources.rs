@@ -1,5 +1,6 @@
-//! Flat Codex rollouts: the `archived_sessions` sibling of each sessions root
-//! and legacy `*.jsonl` files kept directly in a root.
+//! Codex rollouts outside the `YYYY/MM/DD` partitions: the `archived_sessions`
+//! sibling of each sessions root (its flat files and its dated partitions) and
+//! legacy `*.jsonl` files kept in a root, directly or in nested folders.
 //!
 //! Codex archives a thread by moving `sessions/YYYY/MM/DD/<rollout>.jsonl`
 //! to the flat `<CODEX_HOME>/archived_sessions/<rollout>.jsonl`, and
@@ -17,7 +18,7 @@ use crate::core::{CodexArchiveState, codex_archive_state};
 
 /// Upstream `codexArchivedSessionsRoot`: only a root named `sessions` has an
 /// `archived_sessions` sibling.
-fn codex_archived_sessions_dir(sessions_dir: &Path) -> Option<PathBuf> {
+pub(super) fn codex_archived_sessions_dir(sessions_dir: &Path) -> Option<PathBuf> {
     let named_sessions = sessions_dir
         .file_name()
         .is_some_and(|name| name.eq_ignore_ascii_case("sessions"));
@@ -25,6 +26,61 @@ fn codex_archived_sessions_dir(sessions_dir: &Path) -> Option<PathBuf> {
         .then(|| sessions_dir.parent())
         .flatten()
         .map(|home| home.join("archived_sessions"))
+}
+
+/// Every root that holds dated `YYYY/MM/DD` partitions: each sessions root and
+/// its archive sibling.
+pub(super) fn codex_dated_roots(sessions_dirs: &[PathBuf]) -> Vec<PathBuf> {
+    let mut roots: Vec<PathBuf> = Vec::new();
+    for sessions_dir in sessions_dirs {
+        let candidates =
+            std::iter::once(sessions_dir.clone()).chain(codex_archived_sessions_dir(sessions_dir));
+        for root in candidates {
+            if !roots.contains(&root) {
+                roots.push(root);
+            }
+        }
+    }
+    roots
+}
+
+/// The identity of a physical file, so two configured paths that reach the
+/// same file (through a junction or symlink) compare equal. Falls back to the
+/// configured path when the file cannot be resolved.
+pub(super) fn codex_physical_key(path: &Path) -> String {
+    let resolved = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let key = resolved.to_string_lossy().to_string();
+    if cfg!(windows) {
+        key.to_ascii_lowercase()
+    } else {
+        key
+    }
+}
+
+/// Whether `path` is a legacy nested rollout under a root (not directly in
+/// it, and not in a `YYYY` partition) and its name keeps it in the scan window.
+pub(super) fn is_nested_legacy_codex_path_in_scan_window(
+    path: &Path,
+    sessions_dirs: &[PathBuf],
+    range: &CostUsageDayRange,
+) -> bool {
+    codex_dated_roots(sessions_dirs).iter().any(|root| {
+        let Ok(relative) = path.strip_prefix(root) else {
+            return false;
+        };
+        let mut parts = relative.components();
+        let Some(first) = parts.next() else {
+            return false;
+        };
+        let first = first.as_os_str().to_string_lossy();
+        let year_partition = first.len() == 4 && first.bytes().all(|byte| byte.is_ascii_digit());
+        parts.next().is_some()
+            && !year_partition
+            && path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("jsonl"))
+            && flat_name_in_scan_window(path, range)
+    })
 }
 
 fn is_flat_dir_of(dir: &Path, sessions_dir: &Path) -> bool {
@@ -138,12 +194,13 @@ impl CodexFlatListing {
             copies: Vec::new(),
             complete: true,
         };
+        let mut listed_physical: HashSet<String> = HashSet::new();
         for (dir, home) in codex_flat_dirs(sessions_dirs) {
             if is_cancelled(cancel) {
                 listing.complete = false;
                 break;
             }
-            let Ok(paths) = JsonlScanner::list_codex_flat_session_files(
+            let Ok(mut paths) = JsonlScanner::list_codex_flat_session_files(
                 &dir,
                 &range.scan_since_key,
                 &range.scan_until_key,
@@ -159,6 +216,23 @@ impl CodexFlatListing {
                 continue;
             };
             let sessions_dir = sessions_dirs.get(home);
+            let is_archive = sessions_dir.is_some_and(|sessions_dir| dir != *sessions_dir);
+            paths.extend(JsonlScanner::list_codex_legacy_session_files_recursive(
+                &dir,
+                &range.scan_since_key,
+                &range.scan_until_key,
+            ));
+            if is_archive {
+                paths.extend(
+                    JsonlScanner::list_codex_session_files(
+                        &dir,
+                        &range.scan_since_key,
+                        &range.scan_until_key,
+                    )
+                    .into_iter()
+                    .filter(|path| path.is_file()),
+                );
+            }
             for path in paths {
                 let Ok(metadata) = fs::metadata(&path) else {
                     continue;
@@ -166,10 +240,29 @@ impl CodexFlatListing {
                 if !metadata.is_file() {
                     continue;
                 }
-                let has_dated_twin = sessions_dir
-                    .zip(path.file_name().and_then(|name| name.to_str()))
-                    .and_then(|(sessions_dir, name)| codex_partition_path(sessions_dir, name))
-                    .is_some_and(|twin| twin.is_file());
+                // One physical file reached through two configured paths is
+                // listed once; the other path is a copy and leaves the cache.
+                if !listed_physical.insert(codex_physical_key(&path)) {
+                    listing.copies.push(path.to_string_lossy().to_string());
+                    continue;
+                }
+                // A dated partition under the archive is a copy only when it is the
+                // same physical file as the partition at the same relative path.
+                // A flat rollout is a copy when its name dates a partition.
+                let in_archive_partition = is_archive && path.parent() != Some(dir.as_path());
+                let has_dated_twin = match (sessions_dir, in_archive_partition) {
+                    (Some(sessions_dir), true) => path
+                        .strip_prefix(&dir)
+                        .ok()
+                        .map(|relative| sessions_dir.join(relative))
+                        .is_some_and(|twin| {
+                            twin.is_file() && codex_physical_key(&twin) == codex_physical_key(&path)
+                        }),
+                    _ => sessions_dir
+                        .zip(path.file_name().and_then(|name| name.to_str()))
+                        .and_then(|(sessions_dir, name)| codex_partition_path(sessions_dir, name))
+                        .is_some_and(|twin| twin.is_file()),
+                };
                 if has_dated_twin {
                     listing.copies.push(path.to_string_lossy().to_string());
                 } else {
