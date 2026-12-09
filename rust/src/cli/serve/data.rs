@@ -156,18 +156,26 @@ pub(super) async fn usage_response(
     })
     .await
     .unwrap_or_default();
+    let redact_accounts = all_accounts && settings.hide_personal_info;
     let rows = collect_usage_rows(
         providers,
         budget.usage_provider_deadline(),
         force,
         move |provider_id| {
-            usage_operation_key(
+            let mut key = usage_operation_key(
                 provider_id,
                 all_accounts,
                 active_accounts
                     .get(&provider_id)
                     .and_then(|active| active.as_deref()),
-            )
+            );
+            // Expanded rows are rendered with the privacy setting of the
+            // request that started the fetch, so a request in the other mode
+            // must not join it and receive rows rendered for that mode.
+            if redact_accounts {
+                key.push_str(":redacted");
+            }
+            key
         },
         operations,
         spacing,

@@ -34,7 +34,8 @@ pub struct DashboardArgs {
     pub output: Option<PathBuf>,
 
     /// Skip the local cost scan and its cost fields; quota windows and accounts
-    /// are unchanged. Spend reported by the provider's usage fetch still shows.
+    /// are unchanged. Provider-reported spend still shows when it is a USD
+    /// "Last 30 days (UTC)" total.
     #[arg(long = "no-cost", default_value_t = false)]
     pub no_cost: bool,
 }
