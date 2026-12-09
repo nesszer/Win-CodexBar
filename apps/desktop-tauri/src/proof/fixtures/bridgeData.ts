@@ -117,6 +117,7 @@ export function providerDetail(
     subscription: snapshot?.subscription ?? null,
     cost: snapshot?.cost ?? null,
     pace: snapshot?.pace ?? null,
+    paceAuthoritative: snapshot?.paceAuthoritative,
     lastError: snapshot?.error ?? null,
     errorState: snapshot?.errorState ?? null,
     dashboardUrl: `https://${providerId}.example.com/usage`,

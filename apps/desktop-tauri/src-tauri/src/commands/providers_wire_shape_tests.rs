@@ -84,6 +84,7 @@ fn empty_provider_detail() -> ProviderDetail {
         display_details: Vec::new(),
         subscription: None,
         cost: None,
+        pace_authoritative: true,
         pace: None,
         open_ai_api_usage: None,
         last_error: None,
@@ -184,6 +185,7 @@ fn full_provider_detail() -> ProviderDetail {
             pay_as_you_go: false,
             title_key: None,
         }),
+        pace_authoritative: true,
         pace: Some(PaceSnapshot {
             stage: "on_track".to_string(),
             delta_percent: 0.5,

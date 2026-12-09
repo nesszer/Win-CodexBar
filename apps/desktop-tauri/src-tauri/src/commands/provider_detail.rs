@@ -62,6 +62,14 @@ pub struct ProviderDetail {
     // Cost / pace.
     pub cost: Option<CostSnapshotBridge>,
     pub pace: Option<PaceSnapshot>,
+    /// Whether the fetch allows pace (the snapshot's `paceAuthoritative`).
+    /// Sent only when false, so the Settings pane skips pace advice without
+    /// its own copy of the rule.
+    #[serde(
+        default = "super::bridge::default_pace_authoritative",
+        skip_serializing_if = "super::bridge::is_pace_authoritative"
+    )]
+    pub pace_authoritative: bool,
     /// Per-day OpenAI Admin API history for the Settings daily usage chart.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -183,6 +191,7 @@ pub(crate) fn build_provider_detail(
         subscription: None,
         cost: None,
         pace: None,
+        pace_authoritative: true,
         open_ai_api_usage: None,
         last_error: None,
         error_state: None,
@@ -214,6 +223,60 @@ pub(crate) fn auto_resume_supported(id: ProviderId) -> bool {
     crate::auto_resume::supports_auto_resume(id) && crate::auto_resume::is_auto_resume_available(id)
 }
 
+/// Copies the latest cached snapshot onto the detail DTO. Kept free of Tauri
+/// state so the copy (including `pace_authoritative`) can be tested directly.
+pub(crate) fn merge_cached_snapshot(
+    detail: &mut ProviderDetail,
+    snapshot: &ProviderUsageSnapshot,
+    settings: &Settings,
+    parsed_provider_id: ProviderId,
+) {
+    detail.email = snapshot.account_email.clone();
+    detail.plan = snapshot.plan_name.clone();
+    detail.organization = snapshot.account_organization.clone();
+    detail.dashboard_url =
+        provider_dashboard_url(parsed_provider_id, settings, snapshot.plan_name.as_deref());
+    if parsed_provider_id == ProviderId::Helmcode {
+        detail.dashboard_url = Some(
+            codexbar::providers::helmcode::dashboard_url_for_organization(
+                snapshot.account_organization.as_deref(),
+            )
+            .to_string(),
+        );
+    }
+    detail.source_label = if snapshot.source_label.is_empty() {
+        None
+    } else {
+        Some(snapshot.source_label.clone())
+    };
+    detail.pace_authoritative = snapshot.pace_authoritative;
+    detail.last_updated = Some(snapshot.updated_at.clone());
+    if snapshot.error.is_none() {
+        detail.usage_items =
+            super::usage_item_descriptors(Some(snapshot), settings, parsed_provider_id);
+        detail.session = Some(snapshot.primary.clone());
+        detail.weekly = snapshot.secondary.clone();
+        detail.primary_label = snapshot.primary_label.clone();
+        detail.secondary_label = snapshot.secondary_label.clone();
+        detail.tertiary = snapshot.tertiary.clone();
+        detail.extra_rate_windows = snapshot.extra_rate_windows.clone();
+        detail.inventory = snapshot.inventory.clone();
+        detail.display_details = snapshot.display_details.clone();
+        detail.subscription = snapshot.subscription.clone();
+        detail.cost = snapshot.cost.clone();
+        detail.pace = snapshot.pace.clone();
+        detail.open_ai_api_usage = snapshot.open_ai_api_usage.clone();
+    }
+    // Shown verbatim behind "Show details"; redact again so every cache
+    // path (refresh, seed, restore) reaches the pane scrubbed.
+    detail.last_error = snapshot
+        .error
+        .as_deref()
+        .map(codexbar::core::SecretRedactor::redact);
+    detail.error_state = Some(snapshot.error_state);
+    detail.has_snapshot = true;
+}
+
 #[tauri::command]
 pub fn get_provider_detail(
     app: tauri::AppHandle,
@@ -229,50 +292,7 @@ pub fn get_provider_detail(
             .iter()
             .find(|s| s.provider_id == detail.id)
     {
-        let snapshot = snap.clone();
-        detail.email = snapshot.account_email.clone();
-        detail.plan = snapshot.plan_name.clone();
-        detail.organization = snapshot.account_organization.clone();
-        detail.dashboard_url =
-            provider_dashboard_url(parsed_provider_id, &settings, snapshot.plan_name.as_deref());
-        if parsed_provider_id == ProviderId::Helmcode {
-            detail.dashboard_url = Some(
-                codexbar::providers::helmcode::dashboard_url_for_organization(
-                    snapshot.account_organization.as_deref(),
-                )
-                .to_string(),
-            );
-        }
-        detail.source_label = if snapshot.source_label.is_empty() {
-            None
-        } else {
-            Some(snapshot.source_label.clone())
-        };
-        detail.last_updated = Some(snapshot.updated_at.clone());
-        if snapshot.error.is_none() {
-            detail.usage_items =
-                super::usage_item_descriptors(Some(&snapshot), &settings, parsed_provider_id);
-            detail.session = Some(snapshot.primary.clone());
-            detail.weekly = snapshot.secondary.clone();
-            detail.primary_label = snapshot.primary_label.clone();
-            detail.secondary_label = snapshot.secondary_label.clone();
-            detail.tertiary = snapshot.tertiary.clone();
-            detail.extra_rate_windows = snapshot.extra_rate_windows.clone();
-            detail.inventory = snapshot.inventory.clone();
-            detail.display_details = snapshot.display_details.clone();
-            detail.subscription = snapshot.subscription.clone();
-            detail.cost = snapshot.cost.clone();
-            detail.pace = snapshot.pace.clone();
-            detail.open_ai_api_usage = snapshot.open_ai_api_usage.clone();
-        }
-        // Shown verbatim behind "Show details"; redact again so every cache
-        // path (refresh, seed, restore) reaches the pane scrubbed.
-        detail.last_error = snapshot
-            .error
-            .as_deref()
-            .map(codexbar::core::SecretRedactor::redact);
-        detail.error_state = Some(snapshot.error_state);
-        detail.has_snapshot = true;
+        merge_cached_snapshot(&mut detail, snap, &settings, parsed_provider_id);
     }
 
     if detail.usage_items.is_empty() {

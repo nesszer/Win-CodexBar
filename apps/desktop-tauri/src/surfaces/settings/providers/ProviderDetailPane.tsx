@@ -11,7 +11,6 @@ import { nextEnabledProviders } from "../settingsTabs";
 import { useLocale } from "../../../hooks/useLocale";
 import { useNow } from "../../../hooks/useNow";
 import { useLoginPhase } from "../../../hooks/useLoginPhase";
-import { providerAllowsPace } from "../../../lib/providerPace";
 import { providerBarAccent } from "../../../components/providers/providerIcons";
 import {
   getCredentialStorageStatus,
@@ -395,9 +394,7 @@ export function ProviderDetailPane({
           resetTimeRelative={resetTimeRelative}
           display={{
             showResetWhenExhausted: settings.showResetWhenExhausted,
-            showPace:
-              (settings.showPace ?? true) &&
-              providerAllowsPace(detail.id, detail.sourceLabel),
+            showPace: (settings.showPace ?? true) && detail.paceAuthoritative !== false,
             showAsUsed,
             usageThresholds: settings,
             quotaWarningMarkersVisible: settings.quotaWarningMarkersVisible ?? true,

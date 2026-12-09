@@ -199,8 +199,10 @@ fn local_opencodego_estimates_keep_quota_windows_but_drop_derived_pace() {
 
     assert_eq!(snapshot.source_label, "local estimate");
     assert!(snapshot.quota_estimated);
+    assert!(!snapshot.pace_authoritative);
     let encoded = serde_json::to_value(&snapshot).unwrap();
     assert_eq!(encoded["quotaEstimated"], true);
+    assert_eq!(encoded["paceAuthoritative"], false);
     assert_eq!(snapshot.primary.used_percent, 12.0);
     assert_eq!(snapshot.secondary.as_ref().unwrap().used_percent, 23.0);
     assert_eq!(snapshot.tertiary.as_ref().unwrap().used_percent, 34.0);
@@ -265,4 +267,77 @@ fn provider_inventory_maps_to_the_bridge_without_token_ids() {
     let serialized = serde_json::to_string(&snapshot).unwrap();
     assert!(serialized.contains("reset-credits"));
     assert!(!serialized.contains("coupon-token-secret"));
+}
+
+#[test]
+fn provider_detail_sends_pace_authoritative_only_when_false() {
+    let (mut detail, _settings, _id) =
+        crate::commands::build_provider_detail("claude").expect("known provider");
+    // A fresh detail has no snapshot, so pace is allowed and the key is absent.
+    let encoded = serde_json::to_value(&detail).unwrap();
+    assert!(encoded.get("paceAuthoritative").is_none());
+
+    detail.pace_authoritative = false;
+    let encoded = serde_json::to_value(&detail).unwrap();
+    assert_eq!(encoded["paceAuthoritative"], false);
+}
+
+#[test]
+fn cached_snapshot_merge_copies_pace_authority_into_the_detail() {
+    let reset = chrono::Utc::now() + chrono::Duration::days(5);
+    let window = codexbar::core::RateWindow::with_details(20.0, Some(10_080), Some(reset), None);
+    let metadata = instantiate_provider(ProviderId::Notion).metadata().clone();
+    let result = ProviderFetchResult::new(codexbar::core::UsageSnapshot::new(window), "web")
+        .with_non_authoritative_pace();
+    let snapshot = ProviderUsageSnapshot::from_fetch_result(
+        ProviderId::Notion,
+        &metadata,
+        &result,
+        None,
+        None,
+    );
+    assert!(!snapshot.pace_authoritative);
+
+    let (mut detail, settings, id) =
+        crate::commands::build_provider_detail("notion").expect("known provider");
+    assert!(detail.pace_authoritative);
+
+    crate::commands::merge_cached_snapshot(&mut detail, &snapshot, &settings, id);
+
+    assert!(!detail.pace_authoritative);
+    let encoded = serde_json::to_value(&detail).unwrap();
+    assert_eq!(encoded["paceAuthoritative"], false);
+}
+
+#[test]
+fn non_authoritative_fetch_gives_other_providers_no_pace_in_the_detail() {
+    let reset = chrono::Utc::now() + chrono::Duration::days(5);
+    let window = codexbar::core::RateWindow::with_details(20.0, Some(10_080), Some(reset), None);
+    let metadata = instantiate_provider(ProviderId::Notion).metadata().clone();
+    let snapshot_for = |authoritative: bool| {
+        let mut result =
+            ProviderFetchResult::new(codexbar::core::UsageSnapshot::new(window.clone()), "web");
+        if !authoritative {
+            result = result.with_non_authoritative_pace();
+        }
+        ProviderUsageSnapshot::from_fetch_result(ProviderId::Notion, &metadata, &result, None, None)
+    };
+    // The same window does get pace when the fetch is authoritative.
+    assert!(snapshot_for(true).primary.pace.is_some());
+
+    let snap = snapshot_for(false);
+    assert!(!snap.pace_authoritative);
+    assert!(snap.pace.is_none());
+    assert!(snap.primary.pace.is_none());
+    assert!(snap.primary.daily_target.is_none());
+
+    // Run the same merge get_provider_detail runs on the cached snapshot.
+    let (mut detail, settings, id) =
+        crate::commands::build_provider_detail("notion").expect("known provider");
+    crate::commands::merge_cached_snapshot(&mut detail, &snap, &settings, id);
+    let encoded = serde_json::to_value(&detail).unwrap();
+    assert_eq!(encoded["paceAuthoritative"], false);
+    assert!(encoded["pace"].is_null());
+    assert!(encoded["session"]["pace"].is_null());
+    assert!(encoded["session"]["dailyTarget"].is_null());
 }
