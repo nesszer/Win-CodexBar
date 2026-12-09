@@ -18,7 +18,21 @@ tags are ignored by that workflow so CircleCI cannot create a competing
 release build or publisher. The validation job has no GitHub release-write
 credential.
 
-The hosted PR check delegates to scripts/local-check.ps1 -Slice ci:
+The pr-check job runs on two parallel nodes. Both nodes run the same job, so
+GitHub still shows one status, `ci/circleci: pr-check`:
+
+- Node 0 runs `-Slice ci-checks`: the CI helper tests, format, write-safety
+  and guard script tests, the frontend install, notices, lint, anti-slop
+  checks, build and tests, then `cargo clippy --workspace`.
+- Node 1 runs `-Slice ci-tests`: `cargo test --workspace --no-run --timings`,
+  then `cargo test --workspace`, then the generated bridge types check. Node 1
+  installs no Node or pnpm.
+- `-Slice ci` runs both slices in order. Blacksmith, fork validation and
+  local runs use it.
+
+`scripts/run-circleci-pr-check.ps1` picks the slice from `CIRCLE_NODE_INDEX`
+and `CIRCLE_NODE_TOTAL`. The hosted PR check delegates to
+`scripts/local-check.ps1 -Slice ci` (on CircleCI, one slice per node):
 
 ~~~powershell
 powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File scripts\circleci-pr.tests.ps1
@@ -36,15 +50,37 @@ pnpm --dir apps/desktop-tauri run test:anti-slop
 pnpm --dir apps/desktop-tauri run build
 pnpm --dir apps/desktop-tauri test
 cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace --no-run --timings
 cargo test --workspace
 ~~~
 
 Fast checks run first, so a frontend or format mistake fails in about a
-minute instead of after the full Rust compile. CI builds use
-`CARGO_PROFILE_DEV_DEBUG=line-tables-only` and `CARGO_INCREMENTAL=0` to keep
-linking fast and the target cache small. Caches save only after a green run:
-keys are immutable, so a run that fails before the Rust compile must not
-claim the key with an empty `target`.
+minute. Caches save only after a green run: keys are immutable, so a run that
+fails before the Rust compile must not claim the key with an empty `target`.
+Each node has its own cache keys (the node index is part of the key). Parallel
+nodes that share one immutable key would race: the first finisher keeps a cache
+that lacks the other node's files, for example the pnpm store, which only node 0
+fills.
+
+CI builds use `CARGO_PROFILE_DEV_DEBUG=0` (no PDB files, faster MSVC links) and
+`CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=rust-lld.exe`. Both are set only in
+the CircleCI job; release builds are not affected. A backtrace captured in a CI
+test run has no symbols. The Rust toolchain installs with rustup's `minimal`
+profile plus `rustfmt` and `clippy`.
+
+Each node writes `step-timings-<slice>.txt` (seconds per step) and, when cargo
+produced one, `cargo-timing.html` to `~/ci-timings`. CircleCI stores that folder
+as the job artifact `ci-timings`, including when a step fails.
+
+Main-push skip: a push to `main` or `master` skips the full checks when HEAD has
+the same git tree as one of its parents, that parent is the head of a PR into
+`main` or `master`, and every CircleCI job that reported `ci/circleci: pr-check`
+on it finished green. A branch-push pipeline halts green under the same status
+name, so one green job is not enough: a PR job still running or failed blocks the
+skip. The skip runs after the budget and scope gates and fails open: any git,
+API or rate-limit error runs the full checks, and the log says why. Merge-queue
+pushes (`gh-readonly-queue/...`) and PR builds never take this skip. Caveat: a PR
+run halted by `CI_BUDGET_MODE` or the docs-only gate also counts as green.
 
 CircleCI's GitHub App trigger and auto-cancel settings live outside the
 repository. Keep PR, default-branch, and budget rules there; do not add a

@@ -50,23 +50,40 @@ The hosted Windows check runs this command from the repo root:
 .\scripts\local-check.ps1 -Slice ci
 ```
 
-It runs these steps in order:
+It runs these steps in order. `-Slice ci-checks` runs steps 1 to 12, and
+`-Slice ci-tests` runs steps 13 to 15. On CircleCI the two slices run on two
+parallel nodes (node 0 and node 1) and report one `ci/circleci: pr-check` status.
 
 1. `scripts/circleci-pr.tests.ps1` (CI gate tests)
 2. `cargo fmt --all --check`
-3. `node --test .github/scripts/interaction-guard.test.mjs`
-4. `pnpm --dir apps/desktop-tauri install --frozen-lockfile`
-5. `pnpm --dir apps/desktop-tauri run notices:check` (third-party notices are current)
-6. `pnpm --dir apps/desktop-tauri run lint` (oxlint)
-7. `pnpm --dir apps/desktop-tauri run check:anti-slop`
-8. `pnpm --dir apps/desktop-tauri run test:anti-slop`
-9. `pnpm --dir apps/desktop-tauri run build`
-10. `pnpm --dir apps/desktop-tauri test`
-11. `cargo clippy --workspace --all-targets -- -D warnings`
-12. `cargo test --workspace`
+3. `scripts/gh-safe.tests.sh` (GitHub write-safety tests, run with Git Bash)
+4. `node --test .github/scripts/interaction-guard.test.mjs`
+5. `pnpm --dir apps/desktop-tauri install --frozen-lockfile`
+6. `pnpm --dir apps/desktop-tauri run notices:check` (third-party notices are current)
+7. `pnpm --dir apps/desktop-tauri run lint` (oxlint)
+8. `pnpm --dir apps/desktop-tauri run check:anti-slop`
+9. `pnpm --dir apps/desktop-tauri run test:anti-slop`
+10. `pnpm --dir apps/desktop-tauri run build`
+11. `pnpm --dir apps/desktop-tauri test`
+12. `cargo clippy --workspace --all-targets -- -D warnings`
+13. `cargo test --workspace --no-run --timings` (builds the test binaries; writes the cargo timing report)
+14. `cargo test --workspace`
+15. Generated bridge types match the committed files and have no orphans
 
 The fast checks run first, so a format or frontend mistake fails in about a
-minute; the Rust clippy and tests compile the whole workspace and run last.
+minute. Clippy and the test build compile the whole workspace and run after
+them. Each step's elapsed seconds print at the end of a run. With
+`CI_TIMINGS_DIR` set, they are also written to `step-timings-<slice>.txt`, and
+CircleCI copies that folder to the `ci-timings` artifact.
+
+On CircleCI, Rust uses rustup's `minimal` profile with `rustfmt` and `clippy`. The
+job also sets `CARGO_PROFILE_DEV_DEBUG=0` and `rust-lld` as the MSVC linker. Both
+apply to the CircleCI job only.
+
+A push to `main` or `master` skips the full checks when HEAD has the same tree as a
+parent that is the head of a PR into `main` and whose every `ci/circleci: pr-check`
+job finished green. The skip fails open, and merge-queue pushes always run the full
+checks. A PR run halted by `CI_BUDGET_MODE` or the docs-only gate also counts as green.
 
 The slice doesn't build the installer or release assets, and it doesn't prove UI behavior.
 

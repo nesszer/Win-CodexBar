@@ -145,3 +145,112 @@ function Assert-FileSha256 {
     }
     return $actual
 }
+
+<#
+.SYNOPSIS
+    Map a CircleCI node to its pr-check slice. Pure: the node values come in as
+    strings (CIRCLE_NODE_INDEX / CIRCLE_NODE_TOTAL). Only a numeric total above 1
+    splits the work: node 0 runs ci-checks and node 1 runs ci-tests. Any other
+    node index in a split run throws. A missing or non-numeric total runs the
+    full 'ci' slice.
+#>
+function Get-CiSliceForNode {
+    param(
+        [AllowEmptyString()][string]$NodeIndex,
+        [AllowEmptyString()][string]$NodeTotal
+    )
+
+    $total = 0
+    if (-not [int]::TryParse($NodeTotal, [ref]$total) -or $total -le 1) {
+        return 'ci'
+    }
+    $index = 0
+    if (-not [int]::TryParse($NodeIndex, [ref]$index)) {
+        throw "CIRCLE_NODE_INDEX '$NodeIndex' is not an integer (CIRCLE_NODE_TOTAL=$total)."
+    }
+    switch ($index) {
+        0 { return 'ci-checks' }
+        1 { return 'ci-tests' }
+        default { throw "No CI slice for node $index of ${total}: only nodes 0 and 1 are defined." }
+    }
+}
+
+<#
+.SYNOPSIS
+    Decide whether a main/master push can skip the full checks because a parent
+    commit with the same git tree already passed pr-check. Pure: the caller
+    supplies the HEAD tree and, per parent, its Sha, Tree and the state of its
+    'ci/circleci: pr-check' commit status ('' when absent). Anything unexpected
+    runs the full checks.
+#>
+function Get-ProvenTreeDecision {
+    param(
+        [AllowEmptyString()][string]$HeadTree,
+        [AllowNull()][AllowEmptyCollection()][object[]]$Parents
+    )
+
+    if ([string]::IsNullOrWhiteSpace($HeadTree)) {
+        return [pscustomobject]@{ Skip = $false; Reason = 'HEAD tree is unknown: running full checks.' }
+    }
+    $parentList = @($Parents | Where-Object { $null -ne $_ })
+    if ($parentList.Count -eq 0) {
+        return [pscustomobject]@{ Skip = $false; Reason = 'HEAD has no parent commit: running full checks.' }
+    }
+    $matching = @($parentList | Where-Object { [string]$_.Tree -eq $HeadTree })
+    if ($matching.Count -eq 0) {
+        return [pscustomobject]@{ Skip = $false; Reason = "No parent has tree ${HeadTree}: running full checks." }
+    }
+    foreach ($parent in $matching) {
+        if ([string]$parent.PrCheckState -eq 'success') {
+            return [pscustomobject]@{ Skip = $true; Reason = "tree ${HeadTree} already passed pr-check on $($parent.Sha)." }
+        }
+    }
+    $states = @($matching | ForEach-Object {
+        $state = [string]$_.PrCheckState
+        if ([string]::IsNullOrWhiteSpace($state)) { $state = 'missing' }
+        "$($_.Sha)=$state"
+    })
+    return [pscustomobject]@{ Skip = $false; Reason = "Parent with tree ${HeadTree} has no successful pr-check status ($($states -join ', ')): running full checks." }
+}
+
+<#
+.SYNOPSIS
+    Reduce a commit's GitHub statuses (newest first, as the API returns them) to
+    one pr-check state. Each CircleCI job reports under its own target_url, and
+    a branch-push pipeline halts green under the same context while the PR
+    pipeline may still be running or failed. So the latest status of EVERY job
+    must be success. Returns 'success', the first non-success state found, or ''
+    when no job reported pr-check.
+#>
+function Get-PrCheckAggregateState {
+    param(
+        [AllowNull()][AllowEmptyCollection()][object[]]$Statuses,
+        [string]$Context = 'ci/circleci: pr-check'
+    )
+
+    $latestByJob = [ordered]@{}
+    foreach ($status in @($Statuses | Where-Object { $null -ne $_ })) {
+        if ([string]$status.context -ne $Context) { continue }
+        $job = [string]$status.target_url
+        if (-not $latestByJob.Contains($job)) { $latestByJob[$job] = [string]$status.state }
+    }
+    if ($latestByJob.Count -eq 0) { return '' }
+    foreach ($state in $latestByJob.Values) {
+        if ($state -ne 'success') { return $state }
+    }
+    return 'success'
+}
+
+<#
+.SYNOPSIS
+    Extract owner/repo from a GitHub remote URL (https, token-in-URL https,
+    ssh:// or scp-style git@github.com:owner/repo). Returns '' for anything else.
+#>
+function Get-GitHubRepoFromRemote {
+    param([AllowEmptyString()][string]$Url)
+
+    if ($Url -match '^(?:https?://(?:[^@/]+@)?github\.com/|ssh://(?:[^@/]+@)?github\.com/|(?:[^@/]+@)?github\.com:)([^/\s]+)/([^/\s]+?)(?:\.git)?/?$') {
+        return "$($Matches[1])/$($Matches[2])"
+    }
+    return ''
+}

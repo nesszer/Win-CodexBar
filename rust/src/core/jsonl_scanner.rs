@@ -229,6 +229,10 @@ pub struct CostUsageCache {
     /// publication completeness is carried separately on `CostSummary`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub previous_report: Option<CachedCostReport>,
+    /// Built-in Codex pricing fingerprint that `previous_report` was priced under.
+    /// Missing or different on load drops the stored report; days are re-priced.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codex_pricing_fingerprint: Option<String>,
     /// Dirty/incomplete Codex rollouts deferred by the foreground work budget.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub codex_pending_paths: Vec<String>,

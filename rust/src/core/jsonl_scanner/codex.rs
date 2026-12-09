@@ -86,14 +86,52 @@ pub(crate) fn codex_cache_apply_load_policy(
         };
     }
     cache.loaded_stamp = Some(Some(stamp));
+    if !codex_pricing_fingerprint_is_current(cache.codex_pricing_fingerprint.as_deref()) {
+        codex_drop_stale_pricing_report(&mut cache);
+    }
     cache
 }
 
-/// Stamp the current schema version and bucket zone before a Codex cache is
-/// persisted.
+/// Stamp the current schema version, bucket zone and pricing fingerprint before
+/// a Codex cache is persisted.
 pub(crate) fn codex_cache_stamp_schema_version(cache: &mut CostUsageCache) {
     cache.codex_cache_schema_version = CODEX_CACHE_SCHEMA_VERSION;
     cache.bucket_time_zone = Some(cost_bucket_zone().identifier());
+    cache.codex_pricing_fingerprint = Some(codex_pricing_fingerprint().to_string());
+}
+
+/// Fingerprint of the built-in Codex price data, computed once per process.
+static CODEX_PRICING_FINGERPRINT: std::sync::LazyLock<String> =
+    std::sync::LazyLock::new(crate::core::CostUsagePricing::codex_builtin_pricing_fingerprint);
+
+/// The current built-in Codex pricing fingerprint.
+pub(crate) fn codex_pricing_fingerprint() -> &'static str {
+    CODEX_PRICING_FINGERPRINT.as_str()
+}
+
+/// Whether a retained dollar report was priced under the current built-in Codex
+/// rates. A missing fingerprint (a cache written before the field existed) is stale.
+pub(crate) fn codex_pricing_fingerprint_is_current(stored: Option<&str>) -> bool {
+    stored == Some(codex_pricing_fingerprint())
+}
+
+/// The retained dollar report, or `None` when it was priced under other built-in
+/// Codex rates (the status projection's form of the load policy).
+pub(crate) fn codex_report_if_priced_currently(
+    report: Option<CachedCostReport>,
+    stored_fingerprint: Option<&str>,
+) -> Option<CachedCostReport> {
+    report.filter(|_| codex_pricing_fingerprint_is_current(stored_fingerprint))
+}
+
+/// Drop the retained dollar report after a built-in pricing change. Token days
+/// are kept and re-priced at read time. A dropped report marks the window
+/// incomplete, so the next pass re-establishes coverage instead of presenting
+/// the rebuilt totals as a complete validated history.
+pub(crate) fn codex_drop_stale_pricing_report(cache: &mut CostUsageCache) {
+    if cache.previous_report.take().is_some() {
+        cache.codex_scan_incomplete = true;
+    }
 }
 
 #[cfg(test)]
