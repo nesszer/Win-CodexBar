@@ -18,29 +18,42 @@ tags are ignored by that workflow so CircleCI cannot create a competing
 release build or publisher. The validation job has no GitHub release-write
 credential.
 
-The pr-check job runs on three parallel nodes. All nodes run the same job, so
+The pr-check job runs on four parallel nodes. All nodes run the same job, so
 GitHub still shows one status, `ci/circleci: pr-check`:
 
 - Node 0 runs `-Slice ci-rust-checks`: the CI helper tests, format and
   write-safety tests, then `cargo clippy --workspace`.
-- Node 1 runs `-Slice ci-tests`: `cargo test --workspace --no-run --timings`,
-  then `cargo test --workspace`, then the generated bridge types check.
+- Node 1 runs `-Slice ci-tests-a`: `cargo test --workspace --no-run
+  --timings`, then `cargo test --workspace -- providers:: cli:: commands::`,
+  then the generated bridge types drift check.
+- Node 3 runs `-Slice ci-tests-b`: the same test build, then
+  `cargo test --workspace -- --skip providers:: --skip cli:: --skip commands::`,
+  then the drift and orphan checks. libtest runs a test whose path contains any
+  filter and skips one that contains any `--skip`, so the two halves are
+  complementary and every test runs once. The split filters live in one list
+  in `local-check.ps1`. With `providers::` alone, warm job 2475 took 29 s of
+  lib tests on node 1 and 59 s plus 18 s of Tauri tests on node 3, so `cli::`
+  and the Tauri `commands::` tests moved to node 1.
 - Node 2 runs `-Slice ci-frontend`: the guard script tests, then the frontend
   install, notices, lint, anti-slop checks, build and tests.
 - `-Slice ci` runs every step once, in the order below: the fast checks,
   then the frontend, then clippy and the Rust tests. Blacksmith, fork
   validation and local runs use it.
 
-Node 1 sets the run time, because its test build has to finish before its
-tests and both must run on one node. Splitting the old node 0 removes its slow
-tail: in 2026-12-09 runs, two-node runs took 326 to 545 s and three-node runs
-305 to 397 s, for about 11% more credits. Expect fewer slow outliers rather
-than a fixed saving; node 1's own time varies by about 90 s between runs.
-Node 1 runs the Rust tests with `RUST_TEST_THREADS=8`. Most tests wait on
+The test nodes set the run time, because each test build has to finish before
+its tests. Measured on PRs without Rust changes (2026-12-10), the warm
+four-node runs took 240 s (job 2475) and 288 s (job 2476) against 305 s and
+342 s for three-node runs (jobs 2470 and 2459). Node time summed over the
+nodes, which is what credits follow, went from 679 to 735 s to 809 to 890 s,
+or about 10 to 30% more. These are two runs each. The test build alone took
+59 to 120 s between warm runs of the same tree, so it, not the test split, now
+decides most of the run time. Earlier history, from 2026-12-09: two-node runs
+took 326 to 545 s and three-node runs 305 to 397 s.
+The test nodes run the Rust tests with `RUST_TEST_THREADS=8`. Most tests wait on
 processes, sockets or timeouts, so the lib tests take about 70 s with 8 threads
 instead of 84 s with 4. The 16-thread run was faster, but it slowed one
 timeout-bound PTY test too much. `Get-CiSliceForNode` throws on any split other
-than three nodes, so a parallelism change can't silently drop a slice.
+than four nodes, so a parallelism change can't silently drop a slice.
 
 `scripts/run-circleci-pr-check.ps1` picks the slice from `CIRCLE_NODE_INDEX`
 and `CIRCLE_NODE_TOTAL`. The hosted PR check delegates to

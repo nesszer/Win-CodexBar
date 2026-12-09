@@ -149,9 +149,9 @@ function Assert-FileSha256 {
 <#
 .SYNOPSIS
     Map a CircleCI node to its pr-check slice. Pure: the node values come in as
-    strings (CIRCLE_NODE_INDEX / CIRCLE_NODE_TOTAL). A numeric total of 3 splits
-    the work: node 0 runs ci-rust-checks, node 1 runs ci-tests and node 2 runs
-    ci-frontend. Any other split total throws, so a parallelism change can never
+    strings (CIRCLE_NODE_INDEX / CIRCLE_NODE_TOTAL). A numeric total of 4 splits
+    the work: node 0 runs ci-rust-checks, node 1 runs ci-tests-a, node 2
+    runs ci-frontend and node 3 runs ci-tests-b. Any other split total throws, so a parallelism change can never
     silently drop a slice. A missing, non-numeric or 1 total runs the full 'ci'
     slice.
 #>
@@ -165,8 +165,8 @@ function Get-CiSliceForNode {
     if (-not [int]::TryParse($NodeTotal, [ref]$total) -or $total -le 1) {
         return 'ci'
     }
-    if ($total -ne 3) {
-        throw "CIRCLE_NODE_TOTAL=$total is not supported: pr-check splits over exactly 3 nodes."
+    if ($total -ne 4) {
+        throw "CIRCLE_NODE_TOTAL=$total is not supported: pr-check splits over exactly 4 nodes."
     }
     $index = 0
     if (-not [int]::TryParse($NodeIndex, [ref]$index)) {
@@ -174,9 +174,10 @@ function Get-CiSliceForNode {
     }
     switch ($index) {
         0 { return 'ci-rust-checks' }
-        1 { return 'ci-tests' }
+        1 { return 'ci-tests-a' }
         2 { return 'ci-frontend' }
-        default { throw "No CI slice for node $index of ${total}: only nodes 0, 1 and 2 are defined." }
+        3 { return 'ci-tests-b' }
+        default { throw "No CI slice for node $index of ${total}: only nodes 0 to 3 are defined." }
     }
 }
 
@@ -294,8 +295,9 @@ function Get-IsoWeekStamp {
 # 108-186 s stale once the week cache aged (2026-12-10). Its old 220 s limit sat
 # above every stale run, so node 1 never refreshed.
 $script:TargetCacheRefreshLimits = @{
-    'ci-rust-checks' = @{ Step = 'Rust clippy (workspace)'; Seconds = 90 }
-    'ci-tests'       = @{ Step = 'Rust test build (workspace)'; Seconds = 90 }
+    'ci-rust-checks'     = @{ Step = 'Rust clippy (workspace)'; Seconds = 90 }
+    'ci-tests-a' = @{ Step = 'Rust test build (workspace)'; Seconds = 90 }
+    'ci-tests-b'      = @{ Step = 'Rust test build (workspace)'; Seconds = 90 }
 }
 
 # Seconds for one step in a step-timings-<slice>.txt text, or $null when absent.
