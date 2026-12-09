@@ -956,6 +956,49 @@
       ]
     },
     {
+      "name": "settings-usage-spend-models",
+      "query": "window=settings&tab=usageSpend&fixture=usage-spend-models&theme=dark",
+      "size": [
+        880,
+        900
+      ],
+      "steps": [
+        {
+          "click": {
+            "selector": "[role=tab]",
+            "label": "Models"
+          }
+        },
+        {
+          "expectText": [
+            "proof-model-a",
+            "30%",
+            "Estimated spend",
+            "Show all (7)",
+            "Tracked tokens"
+          ]
+        },
+        {
+          "expectNoText": "proof-model-g"
+        },
+        {
+          "screenshot": "settings-usage-spend-models-collapsed"
+        },
+        {
+          "click": {
+            "selector": "button",
+            "label": "Show all (7)"
+          }
+        },
+        {
+          "expectText": "proof-model-g"
+        },
+        {
+          "screenshot": "settings-usage-spend-models-all"
+        }
+      ]
+    },
+    {
       "name": "settings-claude-token-account-edit-reorder",
       "query": "window=settings&tab=providers:claude&fixture=default&theme=dark",
       "size": [
