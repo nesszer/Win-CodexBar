@@ -9,10 +9,12 @@ import type {
   ProviderDetail,
   ProviderSummary,
   ProviderUsageSnapshot,
+  RateWindowSnapshot,
   SpendContract,
   UpdateStatePayload,
   UsageSpendRow,
   UsageSpendSummary,
+  WindowPaceDetail,
 } from "../../types/bridge";
 import type { LocalSpendFixture, ProofScenario } from "./scenarios";
 import { dayKey } from "./common";
@@ -75,6 +77,43 @@ export function providerSummaries(scenario: ProofScenario): ProviderSummary[] {
   }));
 }
 
+const PROOF_WEEK_WINDOW_MINUTES = 7 * 24 * 60;
+
+/**
+ * Fixture-only pace values. Rust computes the real budget and chart; the proof build
+ * fills each weekly or longer window that has a reset with fixed, synthetic numbers so
+ * the pace UI still shows in proof mode. The chart projects 10 points above current use.
+ */
+function proofWindowPaces(snapshot: ProviderUsageSnapshot | undefined): WindowPaceDetail[] {
+  if (!snapshot) return [];
+  const windows: [string, RateWindowSnapshot | null | undefined][] = [
+    ["primary", snapshot.primary],
+    ["secondary", snapshot.secondary],
+    ["model-specific", snapshot.modelSpecific],
+    ["tertiary", snapshot.tertiary],
+    ...snapshot.extraRateWindows.map((extra): [string, RateWindowSnapshot] => [
+      `extra-${extra.id}`,
+      extra.window,
+    ]),
+  ];
+  const paces: WindowPaceDetail[] = [];
+  for (const [windowId, window] of windows) {
+    if (!window || window.isExhausted || window.isInformational) continue;
+    if (window.windowMinutes == null || window.windowMinutes < PROOF_WEEK_WINDOW_MINUTES) continue;
+    if (window.resetsAt == null) continue;
+    paces.push({
+      windowId,
+      budget: { now: 4, nextHour: 1, nextFiveHours: 3, today: 6 },
+      chart: {
+        elapsedPercent: 60,
+        usedPercent: window.usedPercent,
+        projectedPercent: Math.min(100, window.usedPercent + 10),
+      },
+    });
+  }
+  return paces;
+}
+
 export function providerDetail(
   scenario: ProofScenario,
   providerId: string,
@@ -129,8 +168,7 @@ export function providerDetail(
     region: null,
     manualCookieMissing: false,
     acceptsManualUserAgent: entry?.acceptsManualUserAgent ?? false,
-    // Pace budgets and charts are computed in Rust; proof fixtures carry none.
-    windowPaces: [],
+    windowPaces: proofWindowPaces(snapshot),
   };
 }
 
