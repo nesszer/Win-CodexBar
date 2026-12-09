@@ -407,6 +407,7 @@ export function ProviderDetailPane({
         <CostSection cost={detail.cost} t={t} />
         <UsageDetailsSection
           provider={liveSnapshot?.providerId === detail.id ? liveSnapshot : null}
+          paces={detail.windowPaces}
           paceReservePositive={settings.menuBarPaceReservePositive ?? false}
         />
         <ChartsSection
