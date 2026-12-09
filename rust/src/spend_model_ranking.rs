@@ -121,12 +121,15 @@ fn rank_models(models: &[FlatModel]) -> Option<ModelRanking> {
     let single_provider = models
         .iter()
         .all(|model| model.provider_id == models[0].provider_id);
-    if single_provider {
-        if let Some(ranking) = rank_by(models, RankBasis::Tokens, |model| {
+    let token_ranking = if single_provider {
+        rank_by(models, RankBasis::Tokens, |model| {
             model.total_tokens.map(|tokens| tokens as f64)
-        }) {
-            return Some(ranking);
-        }
+        })
+    } else {
+        None
+    };
+    if let Some(ranking) = token_ranking {
+        return Some(ranking);
     }
     Some(ModelRanking {
         basis: None,
@@ -176,6 +179,10 @@ fn base_order(left: &FlatModel, right: &FlatModel) -> Ordering {
             .cmp(&right.provider_name)
             .then_with(|| left.model.cmp(&right.model)),
     }
+}
+
+fn to_u32(count: usize) -> u32 {
+    u32::try_from(count).unwrap_or(u32::MAX)
 }
 
 fn basis_for_view(basis: RankBasis) -> SpendModelShareBasis {
@@ -237,8 +244,8 @@ pub fn build_model_currency_groups(sources: &[SpendModelSource]) -> Vec<SpendMod
                 currency: currency.to_string(),
                 basis: ranking.basis.map(basis_for_view),
                 partial,
-                model_count: model_count as u32,
-                collapsed_row_count: visible_row_count(model_count, false) as u32,
+                model_count: to_u32(model_count),
+                collapsed_row_count: to_u32(visible_row_count(model_count, false)),
                 rows,
             })
         })
@@ -280,7 +287,10 @@ mod tests {
         ];
         let ranking = rank_models(&models).expect("ranking");
         assert_eq!(ranking.basis, Some(RankBasis::Cost));
-        assert_eq!(names(&models, &ranking), ["gpt-codex", "claude-sonnet", "claude-haiku"]);
+        assert_eq!(
+            names(&models, &ranking),
+            ["gpt-codex", "claude-sonnet", "claude-haiku"]
+        );
         assert_eq!(shares(&ranking), [Some(0.6), Some(0.3), Some(0.1)]);
     }
 
@@ -334,7 +344,13 @@ mod tests {
             .collect();
         let ranking = rank_models(&models).expect("ranking");
         assert_eq!(visible_row_count(ranking.rows.len(), false), 5);
-        assert!(ranking.rows.iter().take(5).all(|row| row.share == Some(0.125)));
+        assert!(
+            ranking
+                .rows
+                .iter()
+                .take(5)
+                .all(|row| row.share == Some(0.125))
+        );
     }
 
     #[test]
@@ -359,7 +375,12 @@ mod tests {
         assert_eq!(visible_row_count(7, true), 7);
     }
 
-    fn source(provider_id: &str, currency: &str, partial: bool, models: Vec<SpendModelRow>) -> SpendModelSource {
+    fn source(
+        provider_id: &str,
+        currency: &str,
+        partial: bool,
+        models: Vec<SpendModelRow>,
+    ) -> SpendModelSource {
         SpendModelSource {
             provider_id: provider_id.to_string(),
             provider_name: provider_id.to_string(),
@@ -384,8 +405,18 @@ mod tests {
     #[test]
     fn groups_split_by_currency_and_keep_provider_names_for_each_row() {
         let groups = build_model_currency_groups(&[
-            source("claude", "USD", false, vec![model_row("sonnet", Some(3.0), Some(30))]),
-            source("codex", "EUR", false, vec![model_row("gpt", Some(1.0), Some(10))]),
+            source(
+                "claude",
+                "USD",
+                false,
+                vec![model_row("sonnet", Some(3.0), Some(30))],
+            ),
+            source(
+                "codex",
+                "EUR",
+                false,
+                vec![model_row("gpt", Some(1.0), Some(10))],
+            ),
         ]);
         assert_eq!(groups.len(), 2);
         assert_eq!(groups[0].currency, "USD");
@@ -398,8 +429,18 @@ mod tests {
     #[test]
     fn a_partial_provider_makes_its_currency_group_partial_without_shares() {
         let groups = build_model_currency_groups(&[
-            source("claude", "USD", true, vec![model_row("sonnet", Some(3.0), Some(30))]),
-            source("codex", "USD", false, vec![model_row("gpt", Some(1.0), Some(10))]),
+            source(
+                "claude",
+                "USD",
+                true,
+                vec![model_row("sonnet", Some(3.0), Some(30))],
+            ),
+            source(
+                "codex",
+                "USD",
+                false,
+                vec![model_row("gpt", Some(1.0), Some(10))],
+            ),
         ]);
         assert_eq!(groups.len(), 1);
         let group = &groups[0];
