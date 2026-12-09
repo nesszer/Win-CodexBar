@@ -155,6 +155,11 @@ Assert-Equal (Get-GitHubRepoFromRemote -Url 'git@github.com:nesszer/Win-CodexBar
 Assert-Equal (Get-GitHubRepoFromRemote -Url 'ssh://git@github.com/nesszer/Win-CodexBar.git') 'nesszer/Win-CodexBar' 'ssh URL remote'
 Assert-Equal (Get-GitHubRepoFromRemote -Url 'https://gitlab.com/a/b.git') '' 'non-GitHub remote yields empty'
 
+Write-Host '==> Docs-only gate diff (circleci-pr-gates.ps1 text guard)'
+$gatesText = Get-Content -Raw -LiteralPath (Join-Path $scriptRoot 'circleci-pr-gates.ps1')
+Assert-True ($gatesText.Contains('diff --name-only --no-renames "$base..$Sha"')) 'the docs-only gate diff lists both paths of a move, so code moved under docs/ still runs the checks'
+Assert-True (-not (Test-DocsOnlyDiff -ChangedFiles @('docs/lib.md', 'rust/src/lib.rs'))) 'a code file moved to docs/ is not docs-only once both paths are listed'
+
 Write-Host '==> Local check slices (local-check.ps1 text guard)'
 $localCheckText = Get-Content -Raw -LiteralPath (Join-Path $scriptRoot 'local-check.ps1')
 Assert-True ($localCheckText -match '\[ValidateSet\("ci",\s*"ci-rust-checks",\s*"ci-frontend",\s*"ci-tests"\)\]') 'local-check -Slice accepts ci, ci-rust-checks, ci-frontend and ci-tests'
