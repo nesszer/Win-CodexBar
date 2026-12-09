@@ -426,7 +426,12 @@ mod tests {
             .creation_flags(0x0800_0000)
             .output()
             .unwrap();
-        assert!(output.status.success(), "{failure}");
+        assert!(
+            output.status.success(),
+            "{failure}: {} {}",
+            String::from_utf8_lossy(&output.stdout).trim(),
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
     }
 
     #[cfg(windows)]
