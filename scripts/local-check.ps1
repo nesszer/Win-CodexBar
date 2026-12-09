@@ -195,9 +195,9 @@ function Invoke-WorktreeStorageAudit {
 
 # Hosted pr-check slices. CircleCI runs them on three parallel nodes (see
 # .circleci/config.yml): node 0 runs ci-rust-checks, node 1 runs ci-tests and node 2
-# runs ci-frontend. -Slice ci runs all three in that order; Blacksmith, fork
-# validation and local runs use it. The fast checks run first, so a mistake there
-# fails in about a minute; the Rust test build and tests come last.
+# runs ci-frontend. -Slice ci runs every step once; Blacksmith, fork validation and
+# local runs use it. The fast checks run first, so a mistake there fails in about a
+# minute; clippy, the Rust test build and tests come last.
 if ($Slice -ne '') {
     Push-Location $RepoRoot
     try {
@@ -205,7 +205,6 @@ if ($Slice -ne '') {
             Invoke-Step "CircleCI helper tests" "powershell.exe" @("-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", "scripts\circleci-pr.tests.ps1")
             Invoke-Step "Rust format check" "cargo" @("fmt", "--all", "--check")
             Invoke-Step "GitHub write-safety tests" (Resolve-GitBash) @("scripts/gh-safe.tests.sh")
-            Invoke-Step "Rust clippy (workspace)" "cargo" @("clippy", "--workspace", "--all-targets", "--", "-D", "warnings")
         }
         if ($Slice -in @('ci', 'ci-frontend')) {
             Invoke-Step "Interaction guard script tests" "node" @("--test", ".github/scripts/interaction-guard.test.mjs")
@@ -216,6 +215,11 @@ if ($Slice -ne '') {
             Invoke-Step "Anti-slop rule tests" "pnpm" @("--dir", "apps\desktop-tauri", "run", "test:anti-slop")
             Invoke-Step "Frontend type check / build" "pnpm" @("--dir", "apps\desktop-tauri", "run", "build")
             Invoke-Step "Frontend tests" "pnpm" @("--dir", "apps\desktop-tauri", "test")
+        }
+        # Clippy belongs to ci-rust-checks but runs after the frontend steps, so
+        # -Slice ci keeps its order: fast checks first, workspace compiles last.
+        if ($Slice -in @('ci', 'ci-rust-checks')) {
+            Invoke-Step "Rust clippy (workspace)" "cargo" @("clippy", "--workspace", "--all-targets", "--", "-D", "warnings")
         }
         if ($Slice -in @('ci', 'ci-tests')) {
             Invoke-Step "Rust test build (workspace)" "cargo" @("test", "--workspace", "--no-run", "--timings")

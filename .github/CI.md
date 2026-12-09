@@ -27,7 +27,8 @@ GitHub still shows one status, `ci/circleci: pr-check`:
   then `cargo test --workspace`, then the generated bridge types check.
 - Node 2 runs `-Slice ci-frontend`: the guard script tests, then the frontend
   install, notices, lint, anti-slop checks, build and tests.
-- `-Slice ci` runs all three slices in that order. Blacksmith, fork
+- `-Slice ci` runs every step once, in the order below: the fast checks,
+  then the frontend, then clippy and the Rust tests. Blacksmith, fork
   validation and local runs use it.
 
 Node 1 sets the run time, because its test build has to finish before its
@@ -47,7 +48,6 @@ cargo fmt --all --check
 $gitBash = Join-Path (Split-Path (Split-Path (Split-Path (git --exec-path).Trim()))) 'bin\bash.exe'
 if (-not (Test-Path -LiteralPath $gitBash -PathType Leaf)) { throw "Git Bash not found at $gitBash" }
 & $gitBash scripts/gh-safe.tests.sh
-cargo clippy --workspace --all-targets -- -D warnings
 node --test .github/scripts/interaction-guard.test.mjs
 pnpm --dir apps/desktop-tauri install --frozen-lockfile
 pnpm --dir apps/desktop-tauri run notices:check
@@ -56,6 +56,7 @@ pnpm --dir apps/desktop-tauri run check:anti-slop
 pnpm --dir apps/desktop-tauri run test:anti-slop
 pnpm --dir apps/desktop-tauri run build
 pnpm --dir apps/desktop-tauri test
+cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace --no-run --timings
 cargo test --workspace
 ~~~

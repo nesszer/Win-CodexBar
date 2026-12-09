@@ -50,29 +50,30 @@ The hosted Windows check runs this command from the repo root:
 .\scripts\local-check.ps1 -Slice ci
 ```
 
-It runs these steps in order. `-Slice ci-rust-checks` runs steps 1 to 4,
-`-Slice ci-frontend` runs steps 5 to 12, and `-Slice ci-tests` runs steps 13 to
-15. On CircleCI the three slices run on three parallel nodes (node 0, node 2 and
-node 1) and report one `ci/circleci: pr-check` status.
+It runs these steps in order. `-Slice ci-rust-checks` runs steps 1 to 3 and 12,
+`-Slice ci-frontend` runs steps 4 to 11, and `-Slice ci-tests` runs steps 13 to
+15. On CircleCI the three slices run on three parallel nodes (nodes 0, 2 and 1
+respectively) and report one `ci/circleci: pr-check` status.
 
 1. `scripts/circleci-pr.tests.ps1` (CI gate tests)
 2. `cargo fmt --all --check`
 3. `scripts/gh-safe.tests.sh` (GitHub write-safety tests, run with Git Bash)
-4. `cargo clippy --workspace --all-targets -- -D warnings`
-5. `node --test .github/scripts/interaction-guard.test.mjs`
-6. `pnpm --dir apps/desktop-tauri install --frozen-lockfile`
-7. `pnpm --dir apps/desktop-tauri run notices:check` (third-party notices are current)
-8. `pnpm --dir apps/desktop-tauri run lint` (oxlint)
-9. `pnpm --dir apps/desktop-tauri run check:anti-slop`
-10. `pnpm --dir apps/desktop-tauri run test:anti-slop`
-11. `pnpm --dir apps/desktop-tauri run build`
-12. `pnpm --dir apps/desktop-tauri test`
+4. `node --test .github/scripts/interaction-guard.test.mjs`
+5. `pnpm --dir apps/desktop-tauri install --frozen-lockfile`
+6. `pnpm --dir apps/desktop-tauri run notices:check` (third-party notices are current)
+7. `pnpm --dir apps/desktop-tauri run lint` (oxlint)
+8. `pnpm --dir apps/desktop-tauri run check:anti-slop`
+9. `pnpm --dir apps/desktop-tauri run test:anti-slop`
+10. `pnpm --dir apps/desktop-tauri run build`
+11. `pnpm --dir apps/desktop-tauri test`
+12. `cargo clippy --workspace --all-targets -- -D warnings`
 13. `cargo test --workspace --no-run --timings` (builds the test binaries; writes the cargo timing report)
 14. `cargo test --workspace`
 15. Generated bridge types match the committed files and have no orphans
 
-The fast checks run first in each slice, so a format or frontend mistake fails in
-about a minute. Each step's elapsed seconds print at the end of a run. With
+The fast checks run first, so a format or frontend mistake fails in about a
+minute. Clippy and the test build compile the whole workspace and run after
+them. Each step's elapsed seconds print at the end of a run. With
 `CI_TIMINGS_DIR` set, they are also written to `step-timings-<slice>.txt`, and
 CircleCI copies that folder to the `ci-timings` artifact.
 
