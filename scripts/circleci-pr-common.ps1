@@ -13,13 +13,14 @@ Set-StrictMode -Version Latest
     Docs-only diff test mirroring the GitHub workflow's paths-ignore set
     (docs/**, **/*.md, CONTEXT.md, .github/CI.md). CONTEXT.md and
     .github/CI.md end in .md, so the docs/ prefix plus .md suffix covers the
-    exact ignore set.
+    exact ignore set. Git paths and paths-ignore globs are case-sensitive, so
+    DOCS/ and .MD count as code.
 #>
 function Test-DocsOnlyDiff {
     param([AllowEmptyCollection()][string[]]$ChangedFiles)
 
     $codeFiles = @(
-        $ChangedFiles | Where-Object { $_ -and ($_ -notmatch '^(docs/.*|.*\.md)$') }
+        $ChangedFiles | Where-Object { $_ -and ($_ -cnotmatch '^(docs/.*|.*\.md)$') }
     )
     return ($codeFiles.Count -eq 0)
 }
