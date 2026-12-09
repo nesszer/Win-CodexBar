@@ -592,8 +592,11 @@ impl NotificationManager {
     /// A manager whose reset notification state lives under `config_root`
     /// (tests and proof homes); [`NotificationManager::new`] uses `%APPDATA%\CodexBar`.
     pub fn with_config_root(config_root: impl Into<PathBuf>) -> Self {
+        let config_root = config_root.into();
         let mut manager = Self::new();
-        manager.limit_reset = LimitResetTracker::new(Some(config_root.into()));
+        manager.limit_reset = LimitResetTracker::new(Some(config_root.clone()));
+        manager.codex_reset_credits =
+            super::codex_reset_credit_expiry::ResetCreditReceiptStore::new(Some(config_root));
         manager
     }
 

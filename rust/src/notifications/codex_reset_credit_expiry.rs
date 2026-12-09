@@ -10,12 +10,14 @@
 
 use std::path::PathBuf;
 
-use chrono::{DateTime, Duration, Utc};
+use chrono::{DateTime, Duration, Local, Utc};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::limit_reset::write_atomically;
-use crate::core::ObservedResetCredit;
+use crate::core::{ObservedResetCredit, ProviderId, format_countdown_until};
+use crate::locale::{self, LocaleKey};
+use crate::settings::Settings;
 use crate::secure_file;
 
 /// Credits that expire within this many seconds (three days) are in scope.
@@ -243,6 +245,50 @@ fn receipt(credits: &[(&str, DateTime<Utc>)], threshold: Option<i64>) -> String 
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect()
+}
+
+/// Title and body of a reset-credit expiry toast. The body has one line per
+/// credit, soonest first. Each time follows the reset-time style: a countdown
+/// when `reset_time_relative` is on, otherwise the local clock time.
+pub fn reset_credit_notice_copy(
+    settings: &Settings,
+    provider: ProviderId,
+    notice: &ResetCreditNotice,
+    now: DateTime<Utc>,
+) -> (String, String) {
+    let language = settings.ui_language;
+    let title = locale::format_locale(
+        language,
+        LocaleKey::ResetCreditExpiryNotificationTitle,
+        &[provider.display_name()],
+    );
+    let lines: Vec<String> = notice
+        .expirations
+        .iter()
+        .enumerate()
+        .map(|(index, expires_at)| {
+            let number = (index + 1).to_string();
+            if settings.reset_time_relative {
+                let countdown = format_countdown_until(*expires_at, now);
+                locale::format_locale(
+                    language,
+                    LocaleKey::ResetCreditExpiryLineCountdown,
+                    &[number.as_str(), countdown.as_str()],
+                )
+            } else {
+                let clock = expires_at
+                    .with_timezone(&Local)
+                    .format("%b %-d at %-I:%M%p")
+                    .to_string();
+                locale::format_locale(
+                    language,
+                    LocaleKey::ResetCreditExpiryLineAbsolute,
+                    &[number.as_str(), clock.as_str()],
+                )
+            }
+        })
+        .collect();
+    (title, lines.join("\n"))
 }
 
 #[cfg(test)]

@@ -238,3 +238,104 @@ fn receipt_cap_drops_the_oldest_first() {
         Some(&format!("{:064x}", MAX_RECEIPTS + 2))
     );
 }
+
+use crate::core::ResetCreditsObservation;
+use crate::notifications::NotificationManager;
+
+fn settings_with_clock_style(relative: bool) -> Settings {
+    let mut settings = Settings::default();
+    settings.reset_time_relative = relative;
+    settings
+}
+
+fn two_credit_notice(now: DateTime<Utc>) -> ResetCreditNotice {
+    ResetCreditNotice {
+        kind: ResetCreditNoticeKind::Summary,
+        expirations: vec![now + Duration::minutes(150), now + Duration::hours(26)],
+    }
+}
+
+#[test]
+fn reset_credit_copy_titles_the_provider_and_lists_credits_soonest_first() {
+    let now = at(EXPIRY - DAY);
+    let (title, body) = reset_credit_notice_copy(
+        &settings_with_clock_style(true),
+        ProviderId::Codex,
+        &two_credit_notice(now),
+        now,
+    );
+    assert_eq!(title, "Codex limit reset credits");
+    assert_eq!(body, "1. Expires in 2h 30m\n2. Expires in 1d 2h");
+}
+
+#[test]
+fn reset_credit_copy_uses_local_clock_time_when_countdowns_are_off() {
+    let now = at(EXPIRY - DAY);
+    let notice = two_credit_notice(now);
+    let (title, body) = reset_credit_notice_copy(
+        &settings_with_clock_style(false),
+        ProviderId::Codex,
+        &notice,
+        now,
+    );
+    let clock = |time: DateTime<Utc>| {
+        time.with_timezone(&Local)
+            .format("%b %-d at %-I:%M%p")
+            .to_string()
+    };
+    assert_eq!(title, "Codex limit reset credits");
+    assert_eq!(
+        body,
+        format!(
+            "1. Expires {}\n2. Expires {}",
+            clock(notice.expirations[0]),
+            clock(notice.expirations[1])
+        )
+    );
+}
+
+fn two_hour_observation(now: DateTime<Utc>) -> ResetCreditsObservation {
+    ResetCreditsObservation {
+        available_count: 1,
+        next_expires_at: None,
+        credits: vec![ObservedResetCredit {
+            id: Some("credit-a".to_string()),
+            expires_at: Some(now + Duration::hours(2)),
+        }],
+    }
+}
+
+#[test]
+fn observe_reset_credits_toasts_each_due_notice_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut manager = NotificationManager::with_config_root(dir.path());
+    let observation = two_hour_observation(Utc::now());
+    let settings = Settings::default();
+
+    manager.observe_reset_credits(ProviderId::Codex, &observation, &settings);
+    manager.observe_reset_credits(ProviderId::Codex, &observation, &settings);
+
+    let toasts = manager.toasts.borrow();
+    assert_eq!(toasts.len(), 1, "{toasts:?}");
+    assert!(
+        toasts[0].starts_with("Codex limit reset credits: 1. Expires in "),
+        "{}",
+        toasts[0]
+    );
+}
+
+#[test]
+fn observe_reset_credits_is_silent_when_the_toggle_is_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut manager = NotificationManager::with_config_root(dir.path());
+    let mut settings = Settings::default();
+    settings.codex_reset_credit_expiry_notifications_enabled = false;
+
+    manager.observe_reset_credits(
+        ProviderId::Codex,
+        &two_hour_observation(Utc::now()),
+        &settings,
+    );
+
+    assert!(manager.toasts.borrow().is_empty());
+}
