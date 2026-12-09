@@ -1,9 +1,9 @@
 use super::{
-    CONFIG_LOGIN_PROVIDERS, ClaudeCodeCredentialsConsent, config_login_command,
-    ensure_provider_accepts_api_key, ConfigCommand, ConfigFileError, ConfigOutputArgs,
-    ConfigSetSourceResult, ConsentAction, CredentialField, apply_consent_action, apply_set_cookie,
-    clean_cookie_header, clear_stored_credentials, config_cookie_provider, config_source_selection,
-    consent_text, credential_fields, load_credential_store, provider_statuses, read_json_config,
+    CONFIG_LOGIN_PROVIDERS, ClaudeCodeCredentialsConsent, ConfigCommand, ConfigFileError,
+    ConfigOutputArgs, ConfigSetSourceResult, ConsentAction, CredentialField, apply_consent_action,
+    apply_set_cookie, clean_cookie_header, clear_stored_credentials, config_cookie_provider,
+    config_login_command, config_source_selection, consent_text, credential_fields,
+    ensure_provider_accepts_api_key, load_credential_store, provider_statuses, read_json_config,
     sanitize_settings_for_dump, source_mode_name,
 };
 use crate::cli::{Cli, Commands};
@@ -1115,7 +1115,10 @@ fn setup_declares_openai_api_routes() {
         admin["command"],
         "codexbar config set-api-key --provider openaiapi --stdin"
     );
-    assert_eq!(admin["requiredInputs"][0]["configFields"], json!(["api_key"]));
+    assert_eq!(
+        admin["requiredInputs"][0]["configFields"],
+        json!(["api_key"])
+    );
     assert_eq!(
         input_env_names(admin, "admin-api-key"),
         [
@@ -1130,8 +1133,14 @@ fn setup_declares_openai_api_routes() {
     // legacy balance (allows_legacy_balance_fallback), so the legacy route takes the stored key.
     let legacy = setup_route(&row, "legacy-api-key");
     assert_eq!(legacy["method"], "apiKey");
-    assert!(legacy.get("command").is_none(), "legacy route has no command");
-    assert_eq!(legacy["requiredInputs"][0]["configFields"], json!(["api_key"]));
+    assert!(
+        legacy.get("command").is_none(),
+        "legacy route has no command"
+    );
+    assert_eq!(
+        legacy["requiredInputs"][0]["configFields"],
+        json!(["api_key"])
+    );
     assert_eq!(
         input_env_names(legacy, "legacy-api-key"),
         ["OPENAI_API_KEY", "OPENAI_PLATFORM_API_KEY"]
@@ -1240,7 +1249,10 @@ fn setup_and_authentication_ignore_stored_secrets_and_enablement() {
     let off = provider_statuses(&settings_with_canary_secrets(false));
     for statuses in [&on, &off] {
         let rendered = serde_json::to_string(statuses).unwrap();
-        assert!(!rendered.contains(INVENTORY_CANARY), "stored secret reached the inventory");
+        assert!(
+            !rendered.contains(INVENTORY_CANARY),
+            "stored secret reached the inventory"
+        );
     }
     for id in [
         ProviderId::Copilot,
@@ -1254,7 +1266,12 @@ fn setup_and_authentication_ignore_stored_secrets_and_enablement() {
         assert_eq!(off_row["enabled"], false, "{}", id.cli_name());
         for row in [&on_row, &off_row] {
             assert_eq!(row["setup"], base["setup"], "{}", id.cli_name());
-            assert_eq!(row["authentication"], base["authentication"], "{}", id.cli_name());
+            assert_eq!(
+                row["authentication"],
+                base["authentication"],
+                "{}",
+                id.cli_name()
+            );
         }
     }
 }
@@ -1373,7 +1390,10 @@ fn every_setup_command_parses_and_is_accepted() {
             checked += 1;
         }
     }
-    assert!(checked >= 4, "expected declared setup commands, found {checked}");
+    assert!(
+        checked >= 4,
+        "expected declared setup commands, found {checked}"
+    );
 }
 
 /// A synthetic secret stored in every credential field of `Settings` that the inventory could read.
@@ -1414,7 +1434,12 @@ fn authentication_omits_login_command_and_token_accounts_when_absent() {
 async fn login_gate_matches_the_advertised_login_commands() {
     for id in ProviderId::all().iter().copied() {
         let advertised = config_login_command(id).is_some();
-        assert_eq!(advertised, CONFIG_LOGIN_PROVIDERS.contains(&id), "{}", id.cli_name());
+        assert_eq!(
+            advertised,
+            CONFIG_LOGIN_PROVIDERS.contains(&id),
+            "{}",
+            id.cli_name()
+        );
         if advertised {
             continue;
         }

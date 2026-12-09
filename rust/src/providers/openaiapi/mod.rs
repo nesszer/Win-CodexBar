@@ -708,7 +708,8 @@ impl Default for OpenAIApiProvider {
 }
 
 /// Setup routes shown by `config providers`. Names only, never values. A stored key
-/// counts as an Admin key (`resolve_api_key`), so only the Admin route takes `config set-api-key`.
+/// counts as an Admin key (`resolve_api_key`). Admin usage tries every resolved key, so the
+/// Admin route lists all four variables in resolver order.
 const SETUP: ProviderSetup = ProviderSetup {
     status: SetupStatus::Declared,
     routes: &[
@@ -719,7 +720,12 @@ const SETUP: ProviderSetup = ProviderSetup {
             required_inputs: &[SetupInput {
                 id: "admin-api-key",
                 config_fields: &["api_key"],
-                environment_variables: &["OPENAI_ADMIN_KEY", "OPENAI_ADMIN_API_KEY"],
+                environment_variables: &[
+                    "OPENAI_ADMIN_KEY",
+                    "OPENAI_ADMIN_API_KEY",
+                    "OPENAI_API_KEY",
+                    "OPENAI_PLATFORM_API_KEY",
+                ],
             }],
             command: Some("codexbar config set-api-key --provider openaiapi --stdin"),
             hint: "Use an organization Admin API key for organization costs and usage. A project-scoped Admin key does not get the legacy balance fallback.",
@@ -730,11 +736,11 @@ const SETUP: ProviderSetup = ProviderSetup {
             platforms: ALL_PLATFORMS,
             required_inputs: &[SetupInput {
                 id: "legacy-api-key",
-                config_fields: &[],
+                config_fields: &["api_key"],
                 environment_variables: &["OPENAI_API_KEY", "OPENAI_PLATFORM_API_KEY"],
             }],
             command: None,
-            hint: "A normal API key supports only the best-effort legacy balance, not organization usage.",
+            hint: "A normal API key supports only the best-effort legacy balance, not organization usage. With a project ID set, a stored key gets no legacy balance fallback.",
         },
     ],
     optional_capabilities: &[],
