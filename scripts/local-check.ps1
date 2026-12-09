@@ -218,6 +218,40 @@ if ($Slice -ne '') {
         if ($Slice -in @('ci', 'ci-tests')) {
             Invoke-Step "Rust test build (workspace)" "cargo" @("test", "--workspace", "--no-run", "--timings")
             Invoke-Step "Rust tests (workspace)" "cargo" @("test", "--workspace")
+            # Measurement only (throwaway branch ci/measure-test-times); never merge.
+            if ($Slice -eq 'ci-tests') {
+                Invoke-TimedBlock -Name "Rust tests (nextest, measurement)" -Block {
+                    try {
+                        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+                        $nextestVersion = "0.9.152"
+                        $nextestSha256 = "cc6bf4b6a7ac18e462cd6c9bae67e26921b888249c2988c6acabf3df387ed9d6"
+                        $toolsDir = Join-Path $env:USERPROFILE "ci-tools"
+                        New-Item -ItemType Directory -Force -Path $toolsDir | Out-Null
+                        $nextestZip = Join-Path $toolsDir "cargo-nextest-$nextestVersion-x86_64-pc-windows-msvc.zip"
+                        $nextestUrl = "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-$nextestVersion/cargo-nextest-$nextestVersion-x86_64-pc-windows-msvc.zip"
+                        Invoke-WebRequest -UseBasicParsing -Uri $nextestUrl -OutFile $nextestZip -ErrorAction Stop
+                        $actualSha256 = (Get-FileHash -LiteralPath $nextestZip -Algorithm SHA256).Hash
+                        if ($actualSha256 -ne $nextestSha256) {
+                            throw "cargo-nextest archive SHA-256 mismatch: expected $nextestSha256, got $actualSha256"
+                        }
+                        $nextestDir = Join-Path $toolsDir "nextest"
+                        Expand-Archive -LiteralPath $nextestZip -DestinationPath $nextestDir -Force -ErrorAction Stop
+                        & (Join-Path $nextestDir "cargo-nextest.exe") nextest run --workspace --profile ci
+                        if ($LASTEXITCODE -ne 0) {
+                            Write-Warning "cargo nextest run exited with code $LASTEXITCODE (measurement only; job not failed)"
+                        }
+                        $targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { "target" }
+                        if (-not [IO.Path]::IsPathRooted($targetDir)) { $targetDir = Join-Path $RepoRoot $targetDir }
+                        $junit = Join-Path $targetDir "nextest\ci\junit.xml"
+                        if ((Test-Path -LiteralPath $junit -PathType Leaf) -and -not [string]::IsNullOrWhiteSpace($env:CI_TIMINGS_DIR)) {
+                            New-Item -ItemType Directory -Force -Path $env:CI_TIMINGS_DIR | Out-Null
+                            Copy-Item -LiteralPath $junit -Destination (Join-Path $env:CI_TIMINGS_DIR "nextest-junit.xml") -Force
+                        }
+                    } catch {
+                        Write-Warning "Measurement-only nextest step failed; job not failed: $($_.Exception.Message)"
+                    }
+                }
+            }
             Assert-GeneratedBindingsClean
         }
     } finally {
