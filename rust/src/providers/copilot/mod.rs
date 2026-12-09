@@ -9,6 +9,7 @@ pub mod login;
 #[cfg(test)]
 pub(crate) mod test_server;
 
+use crate::core::{ALL_PLATFORMS, ProviderSetup, SetupInput, SetupMethod, SetupRoute, SetupStatus};
 use async_trait::async_trait;
 
 use crate::core::{
@@ -45,8 +46,39 @@ impl Default for CopilotProvider {
     }
 }
 
+/// Setup routes shown by `config providers`. Names only, never values.
+const SETUP: ProviderSetup = ProviderSetup {
+    status: SetupStatus::Declared,
+    routes: &[
+        SetupRoute {
+            id: "device-login",
+            method: SetupMethod::DeviceCode,
+            platforms: ALL_PLATFORMS,
+            required_inputs: &[],
+            command: Some("codexbar config login --provider copilot"),
+            hint: "Authorize GitHub's device code to save a Copilot token account.",
+        },
+        SetupRoute {
+            id: "github-token",
+            method: SetupMethod::Token,
+            platforms: ALL_PLATFORMS,
+            required_inputs: &[SetupInput {
+                id: "github-token",
+                config_fields: &["api_key", "accounts[].token"],
+                environment_variables: &[],
+            }],
+            command: None,
+            hint: "Supply a GitHub token accepted by the Copilot usage API.",
+        },
+    ],
+    optional_capabilities: &[],
+};
+
 #[async_trait]
 impl Provider for CopilotProvider {
+    fn setup(&self) -> ProviderSetup {
+        SETUP
+    }
     fn automatic_metric_prioritizes_exhausted_window(&self) -> bool {
         false
     }

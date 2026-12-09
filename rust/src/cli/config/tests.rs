@@ -1,11 +1,13 @@
 use super::{
-    ClaudeCodeCredentialsConsent, ConfigCommand, ConfigFileError, ConfigOutputArgs,
-    ConfigSetSourceResult, ConsentAction, CredentialField, apply_consent_action, apply_set_cookie,
-    clean_cookie_header, clear_stored_credentials, config_cookie_provider, config_source_selection,
-    consent_text, credential_fields, load_credential_store, provider_statuses, read_json_config,
+    CONFIG_LOGIN_PROVIDERS, ClaudeCodeCredentialsConsent, ConfigCommand, ConfigFileError,
+    ConfigOutputArgs, ConfigSetSourceResult, ConsentAction, CredentialField, apply_consent_action,
+    apply_set_cookie, clean_cookie_header, clear_stored_credentials, config_cookie_provider,
+    config_login_command, config_source_selection, consent_text, credential_fields,
+    ensure_provider_accepts_api_key, load_credential_store, provider_statuses, read_json_config,
     sanitize_settings_for_dump, source_mode_name,
 };
 use crate::cli::{Cli, Commands};
+use crate::core::TokenAccountSupport;
 use crate::core::{ProviderId, SourceMode};
 #[cfg(windows)]
 use crate::secure_file;
@@ -115,7 +117,8 @@ fn provider_status_json_matches_the_upstream_shape() {
             "defaultEnabled",
             "displayName",
             "enabled",
-            "provider"
+            "provider",
+            "setup"
         ]
     );
     assert_eq!(value["displayName"], ProviderId::Codex.display_name());
@@ -1027,4 +1030,444 @@ fn credential_results_serialize_with_upstream_field_names_and_no_secrets() {
         value,
         json!({"provider": "cursor", "enabled": true, "configPath": null})
     );
+}
+
+/// One `config providers` row for `id`, as JSON.
+fn inventory_row(settings: &Settings, id: ProviderId) -> serde_json::Value {
+    let statuses = provider_statuses(settings);
+    let row = statuses
+        .iter()
+        .find(|status| status.provider == id.cli_name())
+        .unwrap_or_else(|| panic!("{} row", id.cli_name()));
+    serde_json::to_value(row).unwrap()
+}
+
+/// The setup route `route_id` of a row. Panics with the setup object if it is missing.
+fn setup_route<'a>(row: &'a serde_json::Value, route_id: &str) -> &'a serde_json::Value {
+    row["setup"]["routes"]
+        .as_array()
+        .and_then(|routes| routes.iter().find(|route| route["id"] == route_id))
+        .unwrap_or_else(|| panic!("route {route_id} missing from setup {}", row["setup"]))
+}
+
+fn setup_route_ids(row: &serde_json::Value) -> Vec<String> {
+    row["setup"]["routes"]
+        .as_array()
+        .expect("setup.routes array")
+        .iter()
+        .map(|route| route["id"].as_str().expect("route id").to_string())
+        .collect()
+}
+
+fn input_env_names(route: &serde_json::Value, input_id: &str) -> Vec<String> {
+    route["requiredInputs"]
+        .as_array()
+        .and_then(|inputs| inputs.iter().find(|input| input["id"] == input_id))
+        .unwrap_or_else(|| panic!("input {input_id} missing from {route}"))["environmentVariables"]
+        .as_array()
+        .expect("environmentVariables array")
+        .iter()
+        .map(|value| value.as_str().expect("env name").to_string())
+        .collect()
+}
+
+#[test]
+fn setup_declares_copilot_routes() {
+    let row = inventory_row(&Settings::default(), ProviderId::Copilot);
+    assert_eq!(row["setup"]["status"], "declared");
+    assert_eq!(row["setup"]["optionalCapabilities"], json!([]));
+    assert_eq!(setup_route_ids(&row), ["device-login", "github-token"]);
+
+    let device = setup_route(&row, "device-login");
+    assert_eq!(device["method"], "deviceCode");
+    assert_eq!(
+        device["command"],
+        "codexbar config login --provider copilot"
+    );
+    assert_eq!(device["requiredInputs"], json!([]));
+    assert_eq!(device["platforms"], json!(["windows", "macOS", "linux"]));
+
+    let token = setup_route(&row, "github-token");
+    assert_eq!(token["method"], "token");
+    assert!(token.get("command").is_none(), "token route has no command");
+    let inputs = token["requiredInputs"].as_array().unwrap();
+    assert_eq!(inputs.len(), 1);
+    assert_eq!(inputs[0]["id"], "github-token");
+    assert_eq!(
+        inputs[0]["configFields"],
+        json!(["api_key", "accounts[].token"])
+    );
+    // Copilot reads no GITHUB_TOKEN / COPILOT_API_TOKEN from the environment.
+    assert_eq!(inputs[0]["environmentVariables"], json!([]));
+}
+
+#[test]
+fn setup_declares_openai_api_routes() {
+    let row = inventory_row(&Settings::default(), ProviderId::OpenAIApi);
+    assert_eq!(row["setup"]["status"], "declared");
+    assert_eq!(setup_route_ids(&row), ["admin-api-key", "legacy-api-key"]);
+
+    // Admin usage tries every resolved key, so the Admin route lists all four variables
+    // in resolver order (openaiapi/mod.rs resolve_api_key and its env list).
+    let admin = setup_route(&row, "admin-api-key");
+    assert_eq!(admin["method"], "apiKey");
+    assert_eq!(
+        admin["command"],
+        "codexbar config set-api-key --provider openaiapi --stdin"
+    );
+    assert_eq!(
+        admin["requiredInputs"][0]["configFields"],
+        json!(["api_key"])
+    );
+    assert_eq!(
+        input_env_names(admin, "admin-api-key"),
+        [
+            "OPENAI_ADMIN_KEY",
+            "OPENAI_ADMIN_API_KEY",
+            "OPENAI_API_KEY",
+            "OPENAI_PLATFORM_API_KEY"
+        ]
+    );
+
+    // A stored key counts as an Admin key, but with no project ID it still reaches the
+    // legacy balance (allows_legacy_balance_fallback), so the legacy route takes the stored key.
+    let legacy = setup_route(&row, "legacy-api-key");
+    assert_eq!(legacy["method"], "apiKey");
+    assert!(
+        legacy.get("command").is_none(),
+        "legacy route has no command"
+    );
+    assert_eq!(
+        legacy["requiredInputs"][0]["configFields"],
+        json!(["api_key"])
+    );
+    assert_eq!(
+        input_env_names(legacy, "legacy-api-key"),
+        ["OPENAI_API_KEY", "OPENAI_PLATFORM_API_KEY"]
+    );
+}
+
+#[test]
+fn setup_declares_azure_openai_deployment_route() {
+    let row = inventory_row(&Settings::default(), ProviderId::AzureOpenAI);
+    assert_eq!(row["setup"]["status"], "declared");
+    assert_eq!(setup_route_ids(&row), ["deployment-api-key"]);
+    let route = setup_route(&row, "deployment-api-key");
+    assert_eq!(route["method"], "apiKey");
+    assert!(route.get("command").is_none(), "azure route has no command");
+    let inputs = route["requiredInputs"].as_array().unwrap();
+    let ids: Vec<&str> = inputs.iter().map(|i| i["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["api-key", "endpoint", "deployment"]);
+    let fields: Vec<&serde_json::Value> = inputs.iter().map(|i| &i["configFields"]).collect();
+    assert_eq!(
+        fields,
+        [
+            &json!(["api_key"]),
+            &json!(["endpoint"]),
+            &json!(["deployment"])
+        ]
+    );
+    assert_eq!(input_env_names(route, "api-key"), ["AZURE_OPENAI_API_KEY"]);
+    assert_eq!(
+        input_env_names(route, "endpoint"),
+        ["AZURE_OPENAI_ENDPOINT"]
+    );
+    assert_eq!(
+        input_env_names(route, "deployment"),
+        ["AZURE_OPENAI_DEPLOYMENT", "AZURE_OPENAI_DEPLOYMENT_NAME"]
+    );
+}
+
+#[test]
+fn setup_declares_deepinfra_api_key_route() {
+    let row = inventory_row(&Settings::default(), ProviderId::DeepInfra);
+    assert_eq!(row["setup"]["status"], "declared");
+    assert_eq!(setup_route_ids(&row), ["api-key"]);
+    let route = setup_route(&row, "api-key");
+    assert_eq!(route["method"], "apiKey");
+    assert_eq!(
+        route["command"],
+        "codexbar config set-api-key --provider deepinfra --stdin"
+    );
+    assert_eq!(
+        route["requiredInputs"][0]["configFields"],
+        json!(["api_key", "accounts[].token"])
+    );
+    assert_eq!(
+        input_env_names(route, "api-key"),
+        ["DEEPINFRA_API_KEY", "DEEPINFRA_TOKEN"]
+    );
+    assert!(
+        route["hint"]
+            .as_str()
+            .unwrap()
+            .contains("A selected API token account overrides the standalone key.")
+    );
+}
+
+#[test]
+fn setup_declares_elevenlabs_standalone_key_route_only() {
+    let row = inventory_row(&Settings::default(), ProviderId::ElevenLabs);
+    assert_eq!(row["setup"]["status"], "declared");
+    assert_eq!(setup_route_ids(&row), ["api-key"]);
+    let route = setup_route(&row, "api-key");
+    assert_eq!(route["method"], "apiKey");
+    assert_eq!(
+        route["command"],
+        "codexbar config set-api-key --provider elevenlabs --stdin"
+    );
+    assert_eq!(
+        route["requiredInputs"][0]["configFields"],
+        json!(["api_key"])
+    );
+    assert_eq!(
+        input_env_names(route, "api-key"),
+        ["ELEVENLABS_API_KEY", "XI_API_KEY"]
+    );
+    let hint = route["hint"].as_str().unwrap();
+    assert!(hint.contains("user_read"), "{hint}");
+    assert!(hint.contains("standalone key"), "{hint}");
+    // ElevenLabs has no token accounts in this port, so no account wording.
+    assert!(!hint.contains("account"), "{hint}");
+    assert!(row["authentication"]["tokenAccounts"].is_null());
+}
+
+#[test]
+fn undeclared_setup_is_unknown_even_with_api_key_support() {
+    let row = inventory_row(&Settings::default(), ProviderId::Groq);
+    assert_eq!(row["authentication"]["supportsConfigAPIKey"], true);
+    assert_eq!(
+        row["setup"],
+        json!({"status": "unknown", "routes": [], "optionalCapabilities": []})
+    );
+    assert_eq!(row["authentication"]["environmentVariables"], json!([]));
+}
+
+#[test]
+fn setup_and_authentication_ignore_stored_secrets_and_enablement() {
+    let on = provider_statuses(&settings_with_canary_secrets(true));
+    let off = provider_statuses(&settings_with_canary_secrets(false));
+    for statuses in [&on, &off] {
+        let rendered = serde_json::to_string(statuses).unwrap();
+        assert!(
+            !rendered.contains(INVENTORY_CANARY),
+            "stored secret reached the inventory"
+        );
+    }
+    for id in [
+        ProviderId::Copilot,
+        ProviderId::OpenAIApi,
+        ProviderId::AzureOpenAI,
+    ] {
+        let base = inventory_row(&Settings::default(), id);
+        let on_row = inventory_row(&settings_with_canary_secrets(true), id);
+        let off_row = inventory_row(&settings_with_canary_secrets(false), id);
+        assert_eq!(on_row["enabled"], true, "{}", id.cli_name());
+        assert_eq!(off_row["enabled"], false, "{}", id.cli_name());
+        for row in [&on_row, &off_row] {
+            assert_eq!(row["setup"], base["setup"], "{}", id.cli_name());
+            assert_eq!(
+                row["authentication"],
+                base["authentication"],
+                "{}",
+                id.cli_name()
+            );
+        }
+    }
+}
+
+#[test]
+fn inventory_setup_declares_names_only() {
+    // provider_statuses reads no credentials. The canary test below checks that stored secrets stay out.
+    let statuses = provider_statuses(&Settings::default());
+    let value = serde_json::to_value(&statuses).unwrap();
+    for row in value.as_array().unwrap() {
+        for env in row["authentication"]["environmentVariables"]
+            .as_array()
+            .unwrap()
+        {
+            let name = env.as_str().unwrap();
+            assert!(
+                name.chars()
+                    .all(|c| c.is_ascii_uppercase() || c == '_' || c.is_ascii_digit()),
+                "{name} is not an env var name"
+            );
+        }
+    }
+}
+
+#[test]
+fn authentication_reports_source_modes_cookies_login_and_token_accounts() {
+    let copilot = inventory_row(&Settings::default(), ProviderId::Copilot);
+    let auth = &copilot["authentication"];
+    assert_eq!(auth["supportsConfigCookieHeader"], false);
+    assert_eq!(
+        auth["loginCommand"],
+        "codexbar config login --provider copilot"
+    );
+    assert_eq!(auth["environmentVariables"], json!([]));
+    let mut modes: Vec<&str> = crate::core::instantiate_provider(ProviderId::Copilot)
+        .available_sources()
+        .into_iter()
+        .map(source_mode_name)
+        .collect();
+    modes.sort_unstable();
+    assert_eq!(auth["sourceModes"], json!(modes));
+    let accounts = TokenAccountSupport::for_provider(ProviderId::Copilot).unwrap();
+    assert_eq!(auth["tokenAccounts"]["title"], accounts.title);
+    assert_eq!(auth["tokenAccounts"]["setupHint"], accounts.subtitle);
+
+    let openai = inventory_row(&Settings::default(), ProviderId::OpenAIApi);
+    assert!(openai["authentication"]["tokenAccounts"].is_null());
+    assert!(openai["authentication"]["loginCommand"].is_null());
+    assert_eq!(
+        openai["authentication"]["environmentVariables"],
+        json!([
+            "OPENAI_ADMIN_API_KEY",
+            "OPENAI_ADMIN_KEY",
+            "OPENAI_API_KEY",
+            "OPENAI_PLATFORM_API_KEY"
+        ])
+    );
+
+    let azure = inventory_row(&Settings::default(), ProviderId::AzureOpenAI);
+    assert_eq!(
+        azure["authentication"]["environmentVariables"],
+        json!([
+            "AZURE_OPENAI_API_KEY",
+            "AZURE_OPENAI_DEPLOYMENT",
+            "AZURE_OPENAI_DEPLOYMENT_NAME",
+            "AZURE_OPENAI_ENDPOINT"
+        ])
+    );
+
+    let claude = inventory_row(&Settings::default(), ProviderId::Claude);
+    assert_eq!(claude["authentication"]["supportsConfigCookieHeader"], true);
+
+    for (id, command) in [
+        (ProviderId::Grok, "codexbar config login --provider grok"),
+        (ProviderId::Kiro, "codexbar config login --provider kiro"),
+    ] {
+        let row = inventory_row(&Settings::default(), id);
+        assert_eq!(row["authentication"]["loginCommand"], command);
+    }
+}
+
+#[test]
+fn every_setup_command_parses_and_is_accepted() {
+    // Retired providers are listed only while enabled, so enable every provider first.
+    let mut settings = Settings::default();
+    for id in ProviderId::all().iter().copied() {
+        settings.enable_provider(id);
+    }
+    let mut checked = 0;
+    for id in ProviderId::all().iter().copied() {
+        let row = inventory_row(&settings, id);
+        for route in row["setup"]["routes"].as_array().unwrap() {
+            let Some(command) = route["command"].as_str() else {
+                continue;
+            };
+            let argv: Vec<&str> = command.split_whitespace().skip(2).collect();
+            let parsed = parse_config(&argv).unwrap_or_else(|err| panic!("{command}: {err}"));
+            match parsed {
+                ConfigCommand::SetApiKey {
+                    target,
+                    api_key,
+                    stdin,
+                    ..
+                } => {
+                    assert_eq!(target.name(), id.cli_name(), "{command}");
+                    assert!(stdin && api_key.is_none(), "{command}");
+                    ensure_provider_accepts_api_key(id)
+                        .unwrap_or_else(|err| panic!("{command}: {err}"));
+                }
+                ConfigCommand::Login { target, .. } => {
+                    assert_eq!(target.name(), id.cli_name(), "{command}");
+                    assert!(config_login_command(id).is_some(), "{command}");
+                }
+                _ => panic!("setup command is neither set-api-key nor login: {command}"),
+            }
+            checked += 1;
+        }
+    }
+    assert!(
+        checked >= 4,
+        "expected declared setup commands, found {checked}"
+    );
+}
+
+/// A synthetic secret stored in every credential field of `Settings` that the inventory could read.
+const INVENTORY_CANARY: &str = "canary-inventory-secret-7f3a91";
+
+fn settings_with_canary_secrets(enabled: bool) -> Settings {
+    let mut settings = Settings::default();
+    for id in [
+        ProviderId::Copilot,
+        ProviderId::OpenAIApi,
+        ProviderId::AzureOpenAI,
+    ] {
+        settings.set_api_token(id, INVENTORY_CANARY);
+        settings.set_management_api_token(id, Some(INVENTORY_CANARY.to_string()));
+        settings.set_manual_cookie_header(id, format!("sessionKey={INVENTORY_CANARY}"));
+        // The canary must really be stored, or the leak checks below prove nothing.
+        assert_eq!(
+            settings.api_token(id),
+            INVENTORY_CANARY,
+            "{}",
+            id.cli_name()
+        );
+        assert!(
+            settings.management_api_token(id).is_some(),
+            "{}",
+            id.cli_name()
+        );
+        assert!(
+            settings.manual_cookie_header(id).contains(INVENTORY_CANARY),
+            "{}",
+            id.cli_name()
+        );
+        if enabled {
+            settings.enable_provider(id);
+        } else {
+            settings.disable_provider(id);
+        }
+    }
+    settings
+}
+
+#[test]
+fn authentication_omits_login_command_and_token_accounts_when_absent() {
+    let openai = inventory_row(&Settings::default(), ProviderId::OpenAIApi);
+    let auth = openai["authentication"].as_object().unwrap();
+    assert!(!auth.contains_key("loginCommand"), "{auth:?}");
+    assert!(!auth.contains_key("tokenAccounts"), "{auth:?}");
+
+    let copilot = inventory_row(&Settings::default(), ProviderId::Copilot);
+    assert!(copilot["authentication"]["loginCommand"].is_string());
+    assert!(copilot["authentication"]["tokenAccounts"].is_object());
+}
+
+#[tokio::test]
+async fn login_gate_matches_the_advertised_login_commands() {
+    for id in ProviderId::all().iter().copied() {
+        let advertised = config_login_command(id).is_some();
+        assert_eq!(
+            advertised,
+            CONFIG_LOGIN_PROVIDERS.contains(&id),
+            "{}",
+            id.cli_name()
+        );
+        if advertised {
+            continue;
+        }
+        let error = super::login(id.cli_name(), ConfigOutputArgs::default())
+            .await
+            .expect_err("a provider without a login command must not start a login");
+        assert_eq!(
+            error.exit_code(),
+            crate::cli::exit_codes::USAGE_ERROR,
+            "{}",
+            id.cli_name()
+        );
+    }
 }

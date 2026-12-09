@@ -2,6 +2,7 @@
 //!
 //! Validates an Azure OpenAI deployment with a tiny chat completion request.
 
+use crate::core::{ALL_PLATFORMS, ProviderSetup, SetupInput, SetupMethod, SetupRoute, SetupStatus};
 use async_trait::async_trait;
 use reqwest::Url;
 use serde::Deserialize;
@@ -304,8 +305,42 @@ fn clean_string(value: &str) -> Option<String> {
     (!value.is_empty()).then_some(value)
 }
 
+/// Setup routes shown by `config providers`. Names only, never values. Config fields are
+/// the stored JSON keys of the Azure credential (`parse_saved_config`).
+const SETUP: ProviderSetup = ProviderSetup {
+    status: SetupStatus::Declared,
+    routes: &[SetupRoute {
+        id: "deployment-api-key",
+        method: SetupMethod::ApiKey,
+        platforms: ALL_PLATFORMS,
+        required_inputs: &[
+            SetupInput {
+                id: "api-key",
+                config_fields: &["api_key"],
+                environment_variables: &["AZURE_OPENAI_API_KEY"],
+            },
+            SetupInput {
+                id: "endpoint",
+                config_fields: &["endpoint"],
+                environment_variables: &["AZURE_OPENAI_ENDPOINT"],
+            },
+            SetupInput {
+                id: "deployment",
+                config_fields: &["deployment"],
+                environment_variables: &["AZURE_OPENAI_DEPLOYMENT", "AZURE_OPENAI_DEPLOYMENT_NAME"],
+            },
+        ],
+        command: None,
+        hint: "The API version is optional. A refresh sends one small validation request, which can be billed.",
+    }],
+    optional_capabilities: &[],
+};
+
 #[async_trait]
 impl Provider for AzureOpenAIProvider {
+    fn setup(&self) -> ProviderSetup {
+        SETUP
+    }
     fn id(&self) -> ProviderId {
         ProviderId::AzureOpenAI
     }

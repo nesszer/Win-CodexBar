@@ -2,6 +2,7 @@
 //!
 //! Fetches subscription credit usage from ElevenLabs' API.
 
+use crate::core::{ALL_PLATFORMS, ProviderSetup, SetupInput, SetupMethod, SetupRoute, SetupStatus};
 use async_trait::async_trait;
 use chrono::{TimeZone, Utc};
 use reqwest::{Client, Url};
@@ -17,6 +18,8 @@ const ELEVENLABS_API_BASE_URL: &str = "https://api.elevenlabs.io";
 const ELEVENLABS_API_URL_ENV: &str = "ELEVENLABS_API_URL";
 const INVALID_ENDPOINT_OVERRIDE: &str =
     "ElevenLabs endpoint override ELEVENLABS_API_URL must use HTTPS or a bare host.";
+/// Env vars the ElevenLabs key resolver reads, in precedence order.
+const ELEVENLABS_API_KEY_ENV_NAMES: &[&str] = &["ELEVENLABS_API_KEY", "XI_API_KEY"];
 const ELEVENLABS_CREDENTIAL_TARGET: &str = "codexbar-elevenlabs";
 const MAX_AUTH_ERROR_BODY_BYTES: usize = 8 * 1024;
 
@@ -148,8 +151,30 @@ impl Default for ElevenLabsProvider {
     }
 }
 
+/// Setup routes shown by `config providers`. Names only, never values. ElevenLabs has no
+/// token accounts here, so the only route is the standalone key.
+const SETUP: ProviderSetup = ProviderSetup {
+    status: SetupStatus::Declared,
+    routes: &[SetupRoute {
+        id: "api-key",
+        method: SetupMethod::ApiKey,
+        platforms: ALL_PLATFORMS,
+        required_inputs: &[SetupInput {
+            id: "api-key",
+            config_fields: &["api_key"],
+            environment_variables: ELEVENLABS_API_KEY_ENV_NAMES,
+        }],
+        command: Some("codexbar config set-api-key --provider elevenlabs --stdin"),
+        hint: "Use an API key with user_read permission for subscription usage. The command saves a standalone key.",
+    }],
+    optional_capabilities: &[],
+};
+
 #[async_trait]
 impl Provider for ElevenLabsProvider {
+    fn setup(&self) -> ProviderSetup {
+        SETUP
+    }
     fn id(&self) -> ProviderId {
         ProviderId::ElevenLabs
     }
@@ -160,7 +185,7 @@ impl Provider for ElevenLabsProvider {
                 let api_key = resolve_api_key(
                     ctx.api_key.as_deref(),
                     ELEVENLABS_CREDENTIAL_TARGET,
-                    &["ELEVENLABS_API_KEY", "XI_API_KEY"],
+                    ELEVENLABS_API_KEY_ENV_NAMES,
                 )?;
                 Ok(ProviderFetchResult::new(
                     self.fetch_api(&api_key).await?,
@@ -663,5 +688,28 @@ mod tests {
                     .contains(std::str::from_utf8(marker).unwrap())
             );
         }
+    }
+
+    #[test]
+    fn declared_env_inputs_follow_resolver_precedence_and_none() {
+        use std::collections::HashMap;
+
+        let none: HashMap<String, String> = HashMap::new();
+        assert_eq!(
+            resolve_env_api_key(&["ELEVENLABS_API_KEY", "XI_API_KEY"], |name| none
+                .get(name)
+                .cloned()),
+            None
+        );
+        // An explicit key wins over the environment and is trimmed, without touching the keyring.
+        assert_eq!(
+            resolve_api_key(
+                Some(" setup-secret-canary-config "),
+                ELEVENLABS_CREDENTIAL_TARGET,
+                &["ELEVENLABS_API_KEY", "XI_API_KEY"],
+            )
+            .unwrap(),
+            "setup-secret-canary-config"
+        );
     }
 }
