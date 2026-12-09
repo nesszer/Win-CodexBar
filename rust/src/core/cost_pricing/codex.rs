@@ -502,17 +502,23 @@ impl CostUsagePricing {
         Some((base, multiplier))
     }
 
+    /// Whether a model has an Ultrafast multiplier at some time.
+    pub fn codex_has_ultrafast_multiplier(model: &str) -> bool {
+        Self::codex_api_ultrafast_multiplier(model, Some(ultrafast_instant(ULTRAFAST_CUTOFF_UNIX)))
+            .is_some()
+    }
+
     /// The model key an Ultrafast request prices under, from its base model and
     /// request time. A base whose multiplier depends on the date needs the
-    /// request time, and without it the request has no key (`None`).
+    /// request time, and without it the request has no key (`None`). A model
+    /// with no Ultrafast multiplier has no key either, so its requests stay
+    /// unpriced rather than falling back to a guessed rate.
     pub fn codex_ultrafast_row_model(base: &str, at: Option<DateTime<Utc>>) -> Option<String> {
         let base = Self::normalize_codex_model(base);
-        let dated = Self::codex_api_ultrafast_multiplier(&base, None).is_none()
-            && Self::codex_api_ultrafast_multiplier(
-                &base,
-                Some(ultrafast_instant(ULTRAFAST_CUTOFF_UNIX)),
-            )
-            .is_some();
+        if !Self::codex_has_ultrafast_multiplier(&base) {
+            return None;
+        }
+        let dated = Self::codex_api_ultrafast_multiplier(&base, None).is_none();
         if !dated {
             return Some(format!("{base}{ULTRAFAST_SUFFIX}"));
         }

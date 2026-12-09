@@ -119,11 +119,12 @@ impl CodexPriorityOverlay<'_> {
             return None;
         }
         if turn.ultrafast {
-            // Era-neutral key; `row_priced_model` picks the promo or plain key from the row time.
-            let model = self.cursor.turn_model(turn_id).unwrap_or(row_model);
+            // Upstream prices an Ultrafast row under its own model, not the trace's.
+            // The key is era-neutral; `row_priced_model` picks the promo or plain key
+            // from the row time.
             return Some(format!(
                 "{}-ultrafast",
-                CostUsagePricing::codex_fast_base_model(model)
+                CostUsagePricing::codex_fast_base_model(row_model)
             ));
         }
         let priced = self
