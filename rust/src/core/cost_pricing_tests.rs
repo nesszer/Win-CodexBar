@@ -178,6 +178,18 @@ fn test_codex_fast_multiplier() {
         CostUsagePricing::codex_api_fast_multiplier("gpt-5.6-sol-fast"),
         Some(2.0)
     );
+    assert_eq!(
+        CostUsagePricing::codex_api_fast_multiplier("gpt-6.1-terra"),
+        Some(2.0)
+    );
+    assert_eq!(
+        CostUsagePricing::codex_api_fast_multiplier("gpt-6-luna"),
+        Some(2.0)
+    );
+    assert_eq!(
+        CostUsagePricing::codex_api_fast_multiplier("gpt-6-sol"),
+        None
+    );
     assert_eq!(CostUsagePricing::codex_api_fast_multiplier("unknown"), None);
 }
 
@@ -186,6 +198,32 @@ fn test_codex_fast_cost_is_double_standard() {
     let standard = CostUsagePricing::codex_cost_usd("gpt-5.6-sol", 1000, 0, 500).unwrap();
     let fast = CostUsagePricing::codex_fast_cost_usd("gpt-5.6-sol", 1000, 0, 500).unwrap();
     assert!((fast - standard * 2.0).abs() < 1e-10);
+}
+
+#[test]
+fn codex_fast_terra_and_luna_match_upstream_pr_5067() {
+    // Upstream CostUsageTerraLunaFastPricingTests: 1K cached reads, 2K cache writes, 3K output.
+    for (model, input, expected) in [
+        ("gpt-6.1-terra", 272_000, 0.5731),
+        ("openai/gpt-6.1-terra-2099-01-01", 272_001, 1.131204),
+        ("gpt-6-luna", 272_000, 0.05732),
+        ("openai/gpt-6-luna-2099-01-01", 272_001, 0.1131404),
+    ] {
+        let cost =
+            CostUsagePricing::codex_fast_cost_usd_with_cache_write(model, input, 1000, 2000, 3000)
+                .unwrap_or_else(|| panic!("{model} at {input} input tokens has no Fast price"));
+        assert!(
+            (cost - expected).abs() < 1e-12,
+            "{model} at {input} input tokens: {cost}"
+        );
+    }
+}
+
+#[test]
+fn codex_fast_terra_and_luna_keep_long_context_lane_unlike_gpt56_terra() {
+    assert!(CostUsagePricing::codex_fast_cost_usd("gpt-6.1-terra", 272_001, 0, 1).is_some());
+    assert!(CostUsagePricing::codex_fast_cost_usd("gpt-6-luna", 272_001, 0, 1).is_some());
+    assert!(CostUsagePricing::codex_fast_cost_usd("gpt-5.6-terra", 272_001, 0, 1).is_none());
 }
 
 #[test]
@@ -855,7 +893,9 @@ gpt-5.6-luna 2e-7 1.2e-6 2e-8 Some(2.5e-7) None Some((4e-7, 1.8e-6, 4e-8, Some(5
 gpt-5.6-sol 4e-6 2e-5 4e-7 Some(5e-6) None Some((8e-6, 3e-5, 8e-7, Some(1e-5)))
 gpt-5.6-terra 2e-6 1.2e-5 2e-7 Some(2.5e-6) None Some((4e-6, 1.8e-5, 4e-7, Some(5e-6)))
 gpt-6-astra 1e-5 5e-5 1e-6 Some(1.25e-5) None Some((2e-5, 7.5e-5, 2e-6, Some(2.5e-5)))
+gpt-6-luna 1e-7 5e-7 1e-8 Some(1.25e-7) None Some((2e-7, 7.5e-7, 2e-8, Some(2.5e-7)))
 gpt-6.1-sol 2e-6 1e-5 1e-7 Some(2.5e-6) None Some((4e-6, 1.5e-5, 2e-7, Some(5e-6)))
+gpt-6.1-terra 1e-6 5e-6 5e-8 Some(1.25e-6) None Some((2e-6, 7.5e-6, 1e-7, Some(2.5e-6)))
 "
     );
     assert_eq!(
