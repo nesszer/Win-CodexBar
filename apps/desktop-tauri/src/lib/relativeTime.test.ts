@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, it, expect, vi } from "vitest";
 import { formatRelativeUpdated } from "./relativeTime";
 import type { LocaleKey } from "../i18n/keys";
