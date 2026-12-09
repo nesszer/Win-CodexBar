@@ -640,16 +640,30 @@ fn claude_platform_login_cookie(raw: &str) -> Result<String, ConfigLoginError> {
 
 /// Reads a piped Cookie header, capped at the desktop field's size. The input
 /// is never echoed.
-fn read_login_stdin() -> anyhow::Result<String> {
+fn read_login_stdin(reader: impl std::io::Read) -> anyhow::Result<String> {
     use std::io::Read;
     let mut buffer = String::new();
-    std::io::stdin()
+    reader
         .take(MAX_COOKIE_HEADER_LEN as u64 + 1)
         .read_to_string(&mut buffer)?;
     if buffer.len() > MAX_COOKIE_HEADER_LEN {
         anyhow::bail!("The piped Cookie header is too large.");
     }
     Ok(buffer)
+}
+
+/// Reads the piped Cookie header for `config login --stdin`. A read failure
+/// happens before validation, so it goes through the same reporter as the
+/// Console checks; JSON mode then always ends with an event.
+fn read_claude_platform_stdin(
+    reader: impl std::io::Read,
+    json: bool,
+    out: &mut impl Write,
+) -> Result<String, ConfigLoginError> {
+    match read_login_stdin(reader) {
+        Ok(raw) => Ok(raw),
+        Err(error) => report_outcome(json, out, Err(ConfigLoginError::other(error))),
+    }
 }
 
 /// The `config login` command for `id`, when `config login` supports it.
@@ -1245,14 +1259,18 @@ async fn login(
         ProviderId::Grok => cli_login::login_grok(json, out).await,
         ProviderId::Kiro => cli_login::login_kiro(json, out).await,
         ProviderId::ClaudePlatform => {
-            let raw = read_login_stdin().map_err(ConfigLoginError::other)?;
+            let raw = read_claude_platform_stdin(std::io::stdin(), json, out)?;
             let cookie = claude_platform_login_cookie(&raw)?;
             let (Some(settings), Some(cookies)) =
                 (Settings::settings_path(), ManualCookies::cookies_path())
             else {
-                return Err(ConfigLoginError::other(
-                    "Could not determine the config path.",
-                ));
+                return report_outcome(
+                    json,
+                    out,
+                    Err(ConfigLoginError::other(
+                        "Could not determine the config path.",
+                    )),
+                );
             };
             let provider = crate::providers::claudeplatform::ClaudePlatformProvider::new();
             let paths = cli_login::ClaudePlatformPaths {

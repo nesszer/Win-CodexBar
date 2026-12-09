@@ -1927,6 +1927,10 @@ async fn claude_platform_failed_settings_save_restores_the_previous_cookie() {
 
     let error = result.expect_err("a failed settings save must fail the login");
     assert!(!error.to_string().contains("synthetic-candidate"));
+    assert!(
+        error.to_string().contains("nothing was changed."),
+        "{error}"
+    );
     assert!(!out.contains("authorized"), "{out:?}");
     assert!(!out.contains("synthetic-candidate"), "{out:?}");
     orgs.assert_async().await;
@@ -1965,4 +1969,207 @@ async fn claude_platform_unreadable_settings_stops_before_the_console_call() {
     assert!(!out.contains("authorized"), "{out:?}");
     orgs.assert_async().await;
     assert_eq!(cp_read(&stores.cookies), before_cookies);
+}
+
+#[test]
+fn claude_platform_oversized_stdin_reports_a_failed_event_in_json_mode() {
+    use super::read_claude_platform_stdin;
+
+    let oversized = vec![b'a'; super::MAX_COOKIE_HEADER_LEN + 1];
+    let mut json_out = Vec::new();
+    let error = read_claude_platform_stdin(oversized.as_slice(), true, &mut json_out)
+        .expect_err("an oversized Cookie header must fail");
+    assert_eq!(error.to_string(), "The piped Cookie header is too large.");
+    let json_out = String::from_utf8(json_out).expect("utf8 output");
+    assert_eq!(json_out.lines().count(), 1, "{json_out:?}");
+    let event: serde_json::Value = serde_json::from_str(json_out.trim()).expect("json event");
+    assert_eq!(event["status"], "failed");
+    assert_eq!(event["error"], "The piped Cookie header is too large.");
+    assert!(!json_out.contains("aaaa"), "input must not be echoed");
+
+    let mut text_out = Vec::new();
+    let _ = read_claude_platform_stdin(oversized.as_slice(), false, &mut text_out)
+        .expect_err("an oversized Cookie header must fail in text mode too");
+    assert!(text_out.is_empty(), "text mode writes nothing to stdout");
+}
+
+#[tokio::test]
+async fn claude_platform_shared_settings_and_cookie_file_stops_before_the_console_call() {
+    use super::cli_login::{ClaudePlatformPaths, login_claude_platform};
+    use crate::providers::claudeplatform::ClaudePlatformProvider;
+
+    let mut server = mockito::Server::new_async().await;
+    let orgs = server
+        .mock("GET", "/api/organizations")
+        .with_status(200)
+        .with_body(CP_ORGS)
+        .expect(0)
+        .create_async()
+        .await;
+    let stores = cp_stores();
+    let shared = stores.cookies.clone();
+    let mut seeded = ManualCookies::default();
+    seeded.set("claudeplatform", CP_OLD_COOKIE);
+    seeded.save_to_path(&shared).expect("seed the shared file");
+    let before = cp_read(&shared);
+
+    let provider = ClaudePlatformProvider::with_base_url(&server.url());
+    let paths = ClaudePlatformPaths {
+        settings: &shared,
+        cookies: &shared,
+    };
+    let mut out = Vec::new();
+    let result = login_claude_platform(
+        &provider,
+        CP_COOKIE,
+        true,
+        &mut out,
+        std::future::pending(),
+        paths,
+    )
+    .await;
+    let out = String::from_utf8(out).expect("utf8 output");
+
+    let error = result.expect_err("a shared settings and cookie file must stop the login");
+    let message = error.to_string();
+    assert!(message.contains("nothing was changed."), "{message}");
+    assert!(!message.contains("synthetic-candidate"), "{message}");
+    assert!(out.contains("\"status\":\"failed\""), "{out:?}");
+    assert!(!out.contains("synthetic-candidate"), "{out:?}");
+    assert!(!out.contains("authorized"), "{out:?}");
+    orgs.assert_async().await;
+    assert_eq!(cp_read(&shared), before);
+}
+
+#[tokio::test]
+async fn claude_platform_failed_restore_says_the_new_session_may_remain() {
+    use super::cli_login::{ClaudePlatformPaths, login_claude_platform_with};
+    use crate::providers::claudeplatform::ClaudePlatformProvider;
+
+    let mut server = mockito::Server::new_async().await;
+    let orgs = server
+        .mock("GET", "/api/organizations")
+        .with_status(200)
+        .with_body(CP_ORGS)
+        .expect(1)
+        .create_async()
+        .await;
+    let credits = server
+        .mock(
+            "GET",
+            format!("/api/organizations/{CP_ORG}/prepaid/credits").as_str(),
+        )
+        .with_status(200)
+        .with_body(CP_ZERO_CREDITS)
+        .expect(1)
+        .create_async()
+        .await;
+    let spend = server
+        .mock(
+            "GET",
+            format!("/api/organizations/{CP_ORG}/current_spend").as_str(),
+        )
+        .with_status(200)
+        .with_body(r#"{"amount":0}"#)
+        .expect(1)
+        .create_async()
+        .await;
+    let stores = cp_stores();
+    cp_seed_previous(&stores);
+    let cookies_path = stores.cookies.clone();
+    let provider = ClaudePlatformProvider::with_base_url(&server.url());
+    let paths = ClaudePlatformPaths {
+        settings: &stores.settings,
+        cookies: &stores.cookies,
+    };
+    let mut out = Vec::new();
+    let result = login_claude_platform_with(
+        &provider,
+        CP_COOKIE,
+        true,
+        &mut out,
+        std::future::pending(),
+        paths,
+        |_, _| {
+            // Make the restore fail: the cookie path becomes a directory, so
+            // writing the previous store onto it cannot succeed.
+            std::fs::remove_file(&cookies_path)?;
+            std::fs::create_dir(&cookies_path)?;
+            anyhow::bail!("settings write failed")
+        },
+    )
+    .await;
+    let out = String::from_utf8(out).expect("utf8 output");
+
+    let error = result.expect_err("a failed settings save must fail the login");
+    let message = error.to_string();
+    assert!(
+        message.contains("may still hold the new session"),
+        "{message}"
+    );
+    assert!(!message.contains("nothing was changed"), "{message}");
+    assert!(!message.contains("sk-ant"), "{message}");
+    assert!(!message.contains("synthetic-candidate"), "{message}");
+    assert!(!out.contains("authorized"), "{out:?}");
+    assert!(!out.contains("sk-ant"), "{out:?}");
+    orgs.assert_async().await;
+    credits.assert_async().await;
+    spend.assert_async().await;
+}
+
+#[tokio::test]
+async fn claude_platform_successful_login_replaces_the_previous_cookie() {
+    let mut server = mockito::Server::new_async().await;
+    let orgs = server
+        .mock("GET", "/api/organizations")
+        .match_header("cookie", CP_COOKIE)
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(CP_ORGS)
+        .expect(1)
+        .create_async()
+        .await;
+    let credits = server
+        .mock(
+            "GET",
+            format!("/api/organizations/{CP_ORG}/prepaid/credits").as_str(),
+        )
+        .match_header("cookie", CP_COOKIE)
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(CP_ZERO_CREDITS)
+        .expect(1)
+        .create_async()
+        .await;
+    let spend = server
+        .mock(
+            "GET",
+            format!("/api/organizations/{CP_ORG}/current_spend").as_str(),
+        )
+        .with_status(200)
+        .with_body(r#"{"amount":0}"#)
+        .expect(1)
+        .create_async()
+        .await;
+    let stores = cp_stores();
+    cp_seed_previous(&stores);
+    let (result, out) = cp_login(
+        &server.url(),
+        &stores,
+        CP_COOKIE,
+        true,
+        std::future::pending(),
+    )
+    .await;
+
+    result.expect("login succeeds with the candidate cookie");
+    assert_eq!(out, "{\"status\":\"authorized\"}\n");
+    orgs.assert_async().await;
+    credits.assert_async().await;
+    spend.assert_async().await;
+    let saved: ManualCookies = crate::secure_file::read_string(&stores.cookies)
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .expect("cookies saved");
+    assert_eq!(saved.get("claudeplatform"), Some(CP_COOKIE));
 }

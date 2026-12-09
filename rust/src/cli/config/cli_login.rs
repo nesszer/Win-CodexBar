@@ -210,16 +210,35 @@ pub(super) async fn login_claude_platform_with(
     }
 }
 
+/// True when `settings` and `cookies` name one file. CODEXBAR_CONFIG can name
+/// `manual_cookies.json` itself, which makes the cookie path the settings file.
+/// On Windows the two names can differ only in case.
+fn same_store_file(settings: &Path, cookies: &Path) -> bool {
+    if settings == cookies {
+        return true;
+    }
+    cfg!(windows)
+        && settings
+            .to_string_lossy()
+            .eq_ignore_ascii_case(&cookies.to_string_lossy())
+}
+
 /// Checks the session, then saves it. The stores are read before the Console
 /// call and read again before the write; a change in between stops the login.
 /// The cookie is written first and the settings second. If the settings write
-/// fails, the previous cookie store is written back.
+/// fails, the previous cookie store is written back; if that restore fails too,
+/// the error says the new session may still be in manual_cookies.json.
 async fn claude_platform_validate_and_save(
     provider: &ClaudePlatformProvider,
     cookie: &str,
     paths: &ClaudePlatformPaths<'_>,
     save_settings: impl FnOnce(&Settings, &Path) -> anyhow::Result<()>,
 ) -> Result<(), ConfigLoginError> {
+    if same_store_file(paths.settings, paths.cookies) {
+        return Err(ConfigLoginError::other(
+            "settings.json and manual_cookies.json are the same file (CODEXBAR_CONFIG); nothing was changed.",
+        ));
+    }
     let settings_before = read_snapshot(paths.settings, "settings.json")?;
     let cookies_before = read_snapshot(paths.cookies, "manual_cookies.json")?;
     let mut settings = Settings::load_from_path(Some(paths.settings));
@@ -264,12 +283,18 @@ async fn claude_platform_validate_and_save(
         ))
     })?;
     if let Err(error) = save_settings(&settings, paths.settings) {
-        if let Err(restore) = previous.save_to_path(paths.cookies) {
-            tracing::warn!("Could not restore the previous manual cookies: {restore}");
-        }
-        return Err(ConfigLoginError::other(format!(
-            "The session was validated, but settings.json could not be saved ({error}); nothing was changed."
-        )));
+        let message = match previous.save_to_path(paths.cookies) {
+            Ok(()) => format!(
+                "The session was validated, but settings.json could not be saved ({error}); nothing was changed."
+            ),
+            Err(restore) => {
+                tracing::warn!("Could not restore the previous manual cookies: {restore}");
+                format!(
+                    "The session was validated, but settings.json could not be saved ({error}), and the previous manual_cookies.json could not be restored. manual_cookies.json may still hold the new session."
+                )
+            }
+        };
+        return Err(ConfigLoginError::other(message));
     }
     Ok(())
 }
