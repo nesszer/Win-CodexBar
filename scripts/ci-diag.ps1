@@ -40,8 +40,8 @@ function Remove-OldIncrementalSessions {
 }
 
 if ($Slice -eq 'ci-tests') {
-    $o = & cargo test --workspace --no-run 2>&1 | ForEach-Object { [string]$_ }
-    $lib = $o | Where-Object { $_ -match 'Executable unittests src[\\/]lib\.rs \((.+codexbar-[0-9a-f]+\.exe)\)' } | ForEach-Object { $Matches[1] } | Select-Object -First 1
+    $o = & cargo test --workspace --no-run 2>&1 | ForEach-Object { ([string]$_) -replace '\x1b\[[0-9;]*m', '' }
+    $lib = $o | Where-Object { $_ -match 'Executable\s+unittests src[\\/]lib\.rs \((.+codexbar-[0-9a-f]+\.exe)\)' } | ForEach-Object { $Matches[1] } | Select-Object -First 1
     $o | Where-Object { $_ -match 'Executable' } | ForEach-Object { Write-Host "DIAG $($_.Trim())" }
     if ($lib) {
         $exe = Join-Path $RepoRoot $lib
@@ -68,17 +68,19 @@ if ($Slice -eq 'ci-rust-checks') { Remove-OldIncrementalSessions }
 if ($Slice -eq 'ci-frontend') {
     Push-Location -LiteralPath (Join-Path $RepoRoot 'apps\desktop-tauri')
     $outDir = Join-Path $env:USERPROFILE 'ci-timings'
+    $vitestJs = Join-Path (Get-Location).Path 'node_modules\vitest\vitest.mjs'
+    Write-Host "DIAG vitest.mjs exists: $(Test-Path -LiteralPath $vitestJs)"
     Write-Host "DIAG pnpm at $((Get-Command pnpm -ErrorAction SilentlyContinue).Source); cwd $((Get-Location).Path)"
     $runs = @(
-        @{ Name = 'A baseline json'; Args = @('exec', 'vitest', 'run', '--reporter=default', '--reporter=json', "--outputFile.json=$outDir\vitest-a.json") },
-        @{ Name = 'B pool threads'; Args = @('exec', 'vitest', 'run', '--pool=threads') },
-        @{ Name = 'C forks 4 workers'; Args = @('exec', 'vitest', 'run', '--maxWorkers=4', '--minWorkers=4') },
-        @{ Name = 'D baseline again'; Args = @('exec', 'vitest', 'run') },
-        @{ Name = 'E shard 1 of 2'; Args = @('exec', 'vitest', 'run', '--shard=1/2') }
+        @{ Name = 'A baseline json'; Args = @('run', '--reporter=default', '--reporter=json', "--outputFile.json=$outDir\vitest-a.json") },
+        @{ Name = 'B pool threads'; Args = @('run', '--pool=threads') },
+        @{ Name = 'C forks 4 workers'; Args = @('run', '--maxWorkers=4', '--minWorkers=4') },
+        @{ Name = 'D baseline again'; Args = @('run') },
+        @{ Name = 'E shard 1 of 2'; Args = @('run', '--shard=1/2') }
     )
     foreach ($run in $runs) {
         $sw = [Diagnostics.Stopwatch]::StartNew()
-        $o = & pnpm @($run.Args) 2>&1 | ForEach-Object { [string]$_ }
+        $o = & node $vitestJs @($run.Args) 2>&1 | ForEach-Object { [string]$_ }
         $code = $LASTEXITCODE
         $wall = $sw.Elapsed.TotalSeconds
         $clean = $o | ForEach-Object { $_ -replace '\x1b\[[0-9;]*m', '' }

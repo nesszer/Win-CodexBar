@@ -40,3 +40,4 @@ pub mod wsl;
 pub mod codex_costs;
 mod codex_sessions;
 mod pi_session_cost;
+// DIAG: forces an incremental rebuild of the codexbar crate (do not merge).
