@@ -899,6 +899,420 @@ mod tests {
         clear_promote_fixture();
     }
 
+    /// Auth whose id token names an email only, no workspace.
+    fn write_email_only_auth(home_path: &Path, email: &str) {
+        let payload = serde_json::json!({ "email": email, "sub": "auth0|email-only" });
+        let encoded = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .encode(serde_json::to_vec(&payload).unwrap());
+        let auth_payload = serde_json::json!({
+            "tokens": {
+                "access_token": "access-email-only",
+                "refresh_token": "refresh-email-only",
+                "id_token": format!("header.{encoded}.signature"),
+            },
+            "last_refresh": "2026-04-23T00:00:00Z",
+        });
+        std::fs::write(
+            home_path.join("auth.json"),
+            serde_json::to_vec_pretty(&auth_payload).unwrap(),
+        )
+        .unwrap();
+    }
+
+    /// Upstream planner rule: a legacy saved row (no workspace) matched only by
+    /// email must not repair onto a home that readably holds another account.
+    fn assert_legacy_email_repair_rejects_divergent_home(live_has_account_id: bool) {
+        let (_dir, root, ambient) = promote_fixture();
+        if live_has_account_id {
+            write_auth(&ambient, "alpha@example.com", "acct-alpha");
+        } else {
+            write_email_only_auth(&ambient, "alpha@example.com");
+        }
+        let live_before = auth_bytes(&ambient);
+        let divergent = root.join("managed-homes").join("legacy-alpha");
+        std::fs::create_dir_all(&divergent).unwrap();
+        write_auth(&divergent, "alpha@example.com", "acct-gamma");
+        let divergent_before = auth_bytes(&divergent);
+        let legacy = CodexAccount::new(
+            Uuid::new_v4(),
+            None,
+            Some("alpha@example.com".to_string()),
+            Some("auth0|legacy-alpha".to_string()),
+            None,
+            divergent.clone(),
+            CodexAccountSource::ManagedByApp,
+            utc_now(),
+            utc_now(),
+            Some(utc_now()),
+        );
+        let target = managed_target(&root, "beta@example.com", "acct-beta");
+        let target_before = auth_bytes(&target.codex_home_path);
+
+        let error = CodexAccountManager::new()
+            .promote_account(&target, std::slice::from_ref(&legacy))
+            .unwrap_err();
+
+        assert!(
+            error
+                .to_string()
+                .contains("saved home for the live Codex account now holds a different account"),
+            "{error}"
+        );
+        assert_eq!(auth_bytes(&ambient), live_before);
+        assert_eq!(auth_bytes(&divergent), divergent_before);
+        assert_eq!(auth_bytes(&target.codex_home_path), target_before);
+        assert_eq!(managed_home_count(&root), 2);
+        clear_promote_fixture();
+    }
+
+    #[test]
+    fn promote_account_rejects_legacy_email_repair_when_home_holds_another_account() {
+        assert_legacy_email_repair_rejects_divergent_home(true);
+    }
+
+    #[test]
+    fn promote_account_rejects_legacy_email_repair_when_live_has_no_account_id() {
+        assert_legacy_email_repair_rejects_divergent_home(false);
+    }
+
+    #[test]
+    fn promote_account_rejects_reused_home_that_changes_identity_before_write() {
+        let (_dir, root, ambient) = promote_fixture();
+        write_auth(&ambient, "live@example.com", "acct-live");
+        let live_before = auth_bytes(&ambient);
+        let reused = root.join("managed-homes").join("live-old");
+        std::fs::create_dir_all(&reused).unwrap();
+        write_auth(&reused, "live@example.com", "acct-live");
+        let target = managed_target(&root, "target@example.com", "acct-target");
+        let target_before = auth_bytes(&target.codex_home_path);
+        let hook_home = reused.clone();
+        let saved = make_account(reused.clone(), "live@example.com", "acct-live");
+        super::super::stores::AccountStore::new()
+            .save(std::slice::from_ref(&saved), None)
+            .unwrap();
+        let accounts_before = std::fs::read(super::super::file_locations::accounts_file()).unwrap();
+
+        let error = CodexAccountManager::new()
+            .promote_account_with_hooks(
+                &target,
+                std::slice::from_ref(&saved),
+                move || write_auth(&hook_home, "other@example.com", "acct-other"),
+                || {},
+                || {},
+            )
+            .unwrap_err();
+
+        assert!(
+            error.to_string().contains("changed to a different account"),
+            "{error}"
+        );
+        assert_eq!(auth_bytes(&ambient), live_before);
+        assert_eq!(auth_bytes(&target.codex_home_path), target_before);
+        // The foreign account stays in place: nothing was backed up or written.
+        assert!(String::from_utf8_lossy(&auth_bytes(&reused)).contains("acct-other"));
+        let backups = std::fs::read_dir(root.join("auth-backups"))
+            .map(|entries| entries.count())
+            .unwrap_or(0);
+        assert_eq!(backups, 0);
+        assert_eq!(managed_home_count(&root), 2);
+        assert_eq!(
+            std::fs::read(super::super::file_locations::accounts_file()).unwrap(),
+            accounts_before
+        );
+        clear_promote_fixture();
+    }
+
+    #[test]
+    fn promote_account_rejects_reused_home_that_becomes_unreadable_before_write() {
+        let (_dir, root, ambient) = promote_fixture();
+        write_auth(&ambient, "live@example.com", "acct-live");
+        let live_before = auth_bytes(&ambient);
+        let reused = root.join("managed-homes").join("live-old");
+        std::fs::create_dir_all(&reused).unwrap();
+        write_auth(&reused, "live@example.com", "acct-live");
+        let target = managed_target(&root, "target@example.com", "acct-target");
+        let target_before = auth_bytes(&target.codex_home_path);
+        let hook_home = reused.clone();
+        let saved = make_account(reused.clone(), "live@example.com", "acct-live");
+        super::super::stores::AccountStore::new()
+            .save(std::slice::from_ref(&saved), None)
+            .unwrap();
+        let accounts_before = std::fs::read(super::super::file_locations::accounts_file()).unwrap();
+
+        let error = CodexAccountManager::new()
+            .promote_account_with_hooks(
+                &target,
+                std::slice::from_ref(&saved),
+                move || std::fs::write(hook_home.join("auth.json"), b"not json").unwrap(),
+                || {},
+                || {},
+            )
+            .unwrap_err();
+
+        assert!(
+            error.to_string().contains("can no longer be read as an account"),
+            "{error}"
+        );
+        assert_eq!(auth_bytes(&ambient), live_before);
+        assert_eq!(auth_bytes(&target.codex_home_path), target_before);
+        assert_eq!(auth_bytes(&reused), b"not json");
+        let backups = std::fs::read_dir(root.join("auth-backups"))
+            .map(|entries| entries.count())
+            .unwrap_or(0);
+        assert_eq!(backups, 0);
+        assert_eq!(
+            std::fs::read(super::super::file_locations::accounts_file()).unwrap(),
+            accounts_before
+        );
+        clear_promote_fixture();
+    }
+
+    #[test]
+    fn promote_account_rejects_refresh_home_whose_auth_is_deleted_before_write() {
+        let (_dir, root, ambient) = promote_fixture();
+        write_auth(&ambient, "live@example.com", "acct-live");
+        let live_before = auth_bytes(&ambient);
+        let reused = root.join("managed-homes").join("live-old");
+        std::fs::create_dir_all(&reused).unwrap();
+        write_auth(&reused, "live@example.com", "acct-live");
+        let target = managed_target(&root, "target@example.com", "acct-target");
+        let target_before = auth_bytes(&target.codex_home_path);
+        let hook_home = reused.clone();
+        let saved = make_account(reused.clone(), "live@example.com", "acct-live");
+        super::super::stores::AccountStore::new()
+            .save(std::slice::from_ref(&saved), None)
+            .unwrap();
+        let accounts_before = std::fs::read(super::super::file_locations::accounts_file()).unwrap();
+
+        let error = CodexAccountManager::new()
+            .promote_account_with_hooks(
+                &target,
+                std::slice::from_ref(&saved),
+                move || std::fs::remove_file(hook_home.join("auth.json")).unwrap(),
+                || {},
+                || {},
+            )
+            .unwrap_err();
+
+        assert!(
+            error.to_string().contains("can no longer be read as an account"),
+            "{error}"
+        );
+        assert_eq!(auth_bytes(&ambient), live_before);
+        assert_eq!(auth_bytes(&target.codex_home_path), target_before);
+        assert!(!reused.join("auth.json").exists());
+        let backups = std::fs::read_dir(root.join("auth-backups"))
+            .map(|entries| entries.count())
+            .unwrap_or(0);
+        assert_eq!(backups, 0);
+        assert_eq!(
+            std::fs::read(super::super::file_locations::accounts_file()).unwrap(),
+            accounts_before
+        );
+        clear_promote_fixture();
+    }
+
+    #[test]
+    fn promote_account_rejects_reused_home_whose_auth_cannot_be_read_before_write() {
+        let (_dir, root, ambient) = promote_fixture();
+        write_auth(&ambient, "live@example.com", "acct-live");
+        let live_before = auth_bytes(&ambient);
+        let reused = root.join("managed-homes").join("live-old");
+        std::fs::create_dir_all(&reused).unwrap();
+        write_auth(&reused, "live@example.com", "acct-live");
+        let target = managed_target(&root, "target@example.com", "acct-target");
+        let target_before = auth_bytes(&target.codex_home_path);
+        let hook_home = reused.clone();
+        let saved = make_account(reused.clone(), "live@example.com", "acct-live");
+        super::super::stores::AccountStore::new()
+            .save(std::slice::from_ref(&saved), None)
+            .unwrap();
+        let accounts_before = std::fs::read(super::super::file_locations::accounts_file()).unwrap();
+
+        let error = CodexAccountManager::new()
+            .promote_account_with_hooks(
+                &target,
+                std::slice::from_ref(&saved),
+                move || {
+                    // A directory where auth.json was: a read fails, not NotFound.
+                    std::fs::remove_file(hook_home.join("auth.json")).unwrap();
+                    std::fs::create_dir(hook_home.join("auth.json")).unwrap();
+                },
+                || {},
+                || {},
+            )
+            .unwrap_err();
+
+        assert!(
+            error
+                .to_string()
+                .contains("can no longer be read as an account"),
+            "{error}"
+        );
+        assert_eq!(auth_bytes(&ambient), live_before);
+        assert_eq!(auth_bytes(&target.codex_home_path), target_before);
+        assert!(reused.join("auth.json").is_dir());
+        let backups = std::fs::read_dir(root.join("auth-backups"))
+            .map(|entries| entries.count())
+            .unwrap_or(0);
+        assert_eq!(backups, 0);
+        assert_eq!(
+            std::fs::read(super::super::file_locations::accounts_file()).unwrap(),
+            accounts_before
+        );
+        clear_promote_fixture();
+    }
+
+    #[test]
+    fn promote_account_rejects_written_copy_that_changes_before_readback() {
+        let (_dir, root, ambient) = promote_fixture();
+        write_auth_undated(&ambient, "live@example.com", "acct-live");
+        let live_before = auth_bytes(&ambient);
+        // Same identity with a stale refresh token: the home is a refresh
+        // destination, so its previous bytes are backed up before the write.
+        let reused = root.join("managed-homes").join("live-old");
+        std::fs::create_dir_all(&reused).unwrap();
+        write_auth_undated(&reused, "live@example.com", "acct-live");
+        let mut stale: serde_json::Value = serde_json::from_slice(&auth_bytes(&reused)).unwrap();
+        stale["tokens"]["refresh_token"] = serde_json::Value::from("refresh-stale-managed");
+        std::fs::write(
+            reused.join("auth.json"),
+            serde_json::to_vec_pretty(&stale).unwrap(),
+        )
+        .unwrap();
+        let target = managed_target(&root, "target@example.com", "acct-target");
+        let target_before = auth_bytes(&target.codex_home_path);
+        let saved = make_account(reused.clone(), "live@example.com", "acct-live");
+        super::super::stores::AccountStore::new()
+            .save(std::slice::from_ref(&saved), None)
+            .unwrap();
+        let accounts_before = std::fs::read(super::super::file_locations::accounts_file()).unwrap();
+        let hook_home = reused.clone();
+
+        let error = CodexAccountManager::new()
+            .promote_account_with_hooks(
+                &target,
+                std::slice::from_ref(&saved),
+                || {},
+                // A concurrent writer changes the copy after it is written.
+                move || std::fs::write(hook_home.join("auth.json"), b"tampered").unwrap(),
+                || {},
+            )
+            .unwrap_err();
+
+        let message = error.to_string();
+        assert!(
+            message.contains("does not match the live auth.json"),
+            "{message}"
+        );
+        assert!(message.contains("live-old"), "{message}");
+        assert!(message.contains("backed up in"), "{message}");
+        assert!(!message.contains(".."), "{message}");
+        assert_eq!(auth_bytes(&ambient), live_before);
+        assert_eq!(auth_bytes(&target.codex_home_path), target_before);
+        assert_eq!(
+            std::fs::read(super::super::file_locations::accounts_file()).unwrap(),
+            accounts_before
+        );
+        clear_promote_fixture();
+    }
+
+    #[test]
+    fn promote_account_repairs_a_saved_home_whose_auth_is_unreadable() {
+        let (_dir, root, ambient) = promote_fixture();
+        write_auth(&ambient, "live@example.com", "acct-live");
+        let live_before = auth_bytes(&ambient);
+        let saved_home = root.join("managed-homes").join("saved-live");
+        std::fs::create_dir_all(&saved_home).unwrap();
+        std::fs::write(saved_home.join("auth.json"), b"not json").unwrap();
+        let saved_record = make_account(saved_home.clone(), "live@example.com", "acct-live");
+        let target = managed_target(&root, "target@example.com", "acct-target");
+
+        let result = CodexAccountManager::new()
+            .promote_account(&target, std::slice::from_ref(&saved_record))
+            .unwrap();
+
+        let preserved = result
+            .materialized_account
+            .expect("the displaced live account is preserved");
+        assert_eq!(
+            managed_home_key(&preserved.codex_home_path),
+            managed_home_key(&saved_home)
+        );
+        assert_eq!(auth_bytes(&saved_home), live_before);
+        let backup = result
+            .replaced_managed_auth_backup
+            .expect("the unreadable auth is backed up");
+        assert_eq!(std::fs::read(&backup).unwrap(), b"not json");
+        clear_promote_fixture();
+    }
+
+    #[test]
+    fn promote_account_repairs_a_saved_home_whose_auth_has_no_identity() {
+        let (_dir, root, ambient) = promote_fixture();
+        write_auth(&ambient, "live@example.com", "acct-live");
+        let live_before = auth_bytes(&ambient);
+        let saved_home = root.join("managed-homes").join("saved-live");
+        std::fs::create_dir_all(&saved_home).unwrap();
+        std::fs::write(saved_home.join("auth.json"), br#"{"tokens":{"access_token":"access-none","refresh_token":"refresh-none"},"last_refresh":"2026-04-23T00:00:00Z"}"#).unwrap();
+        let saved_record = make_account(saved_home.clone(), "live@example.com", "acct-live");
+        let target = managed_target(&root, "target@example.com", "acct-target");
+
+        let result = CodexAccountManager::new()
+            .promote_account(&target, std::slice::from_ref(&saved_record))
+            .unwrap();
+
+        let preserved = result
+            .materialized_account
+            .expect("the displaced live account is preserved");
+        assert_eq!(
+            managed_home_key(&preserved.codex_home_path),
+            managed_home_key(&saved_home)
+        );
+        assert_eq!(auth_bytes(&saved_home), live_before);
+        let backup = result
+            .replaced_managed_auth_backup
+            .expect("the identity-less auth is backed up");
+        assert_eq!(std::fs::read(&backup).unwrap(), br#"{"tokens":{"access_token":"access-none","refresh_token":"refresh-none"},"last_refresh":"2026-04-23T00:00:00Z"}"#);
+        clear_promote_fixture();
+    }
+
+    #[test]
+    fn repair_destination_ignores_legacy_rows_when_live_identity_is_unresolved() {
+        let (_dir, root, _ambient) = promote_fixture();
+        let legacy_home = root.join("managed-homes").join("legacy-empty");
+        std::fs::create_dir_all(&legacy_home).unwrap();
+        let legacy = CodexAccount::new(
+            Uuid::new_v4(),
+            None,
+            None,
+            None,
+            None,
+            legacy_home,
+            CodexAccountSource::ManagedByApp,
+            utc_now(),
+            utc_now(),
+            Some(utc_now()),
+        );
+        let live = CodexAccount::new(
+            Uuid::new_v4(),
+            None,
+            None,
+            None,
+            None,
+            root.join("ambient-codex"),
+            CodexAccountSource::Ambient,
+            utc_now(),
+            utc_now(),
+            Some(utc_now()),
+        );
+
+        let repaired = CodexAccountManager::new().repair_destination(&[&legacy], &live);
+
+        assert!(matches!(repaired, Ok(None)));
+        clear_promote_fixture();
+    }
+
     #[test]
     fn promote_account_does_not_back_up_when_importing_a_fresh_home() {
         let (_dir, root, ambient) = promote_fixture();

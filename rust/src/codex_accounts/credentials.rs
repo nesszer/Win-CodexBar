@@ -170,7 +170,7 @@ pub(super) fn copy_private_file(source: &Path, destination: &Path) -> std::io::R
 
 /// Stage `contents` in an exclusive owner-only sibling and publish it over
 /// `path`, leaving the previous file intact when any step fails.
-fn write_private_file(path: &Path, contents: &[u8]) -> std::io::Result<()> {
+pub(super) fn write_private_file(path: &Path, contents: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     // Preserve an existing symlink by replacing its resolved target.
     let destination = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
