@@ -104,7 +104,7 @@ fn physical(path: &Path) -> PathBuf {
 
 /// Makes `link` an alias of the directory `target`. Windows uses a junction,
 /// which needs no symlink privilege. Returns false when the link cannot be
-/// made, and the caller skips the test.
+/// made; tests use `require_dir_link`, which fails instead of passing without it.
 fn make_dir_link(link: &Path, target: &Path) -> bool {
     if let Some(parent) = link.parent() {
         std::fs::create_dir_all(parent).unwrap();

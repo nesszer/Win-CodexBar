@@ -44,16 +44,56 @@ pub(super) fn codex_dated_roots(sessions_dirs: &[PathBuf]) -> Vec<PathBuf> {
     roots
 }
 
-/// The identity of a physical file, so two configured paths that reach the
-/// same file (through a junction or symlink) compare equal. Falls back to the
-/// configured path when the file cannot be resolved.
-pub(super) fn codex_physical_key(path: &Path) -> String {
-    let resolved = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let key = resolved.to_string_lossy().to_string();
+fn physical_key_text(path: &Path) -> String {
+    let key = path.to_string_lossy().to_string();
     if cfg!(windows) {
         key.to_ascii_lowercase()
     } else {
         key
+    }
+}
+
+/// The identity of a physical file, so two configured paths that reach the
+/// same file (through a junction or symlink) compare equal. Falls back to the
+/// configured path when the file cannot be resolved.
+fn codex_physical_key(path: &Path) -> String {
+    let resolved = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    physical_key_text(&resolved)
+}
+
+/// Physical identity of the rollouts in one scan pass. Each configured root is
+/// resolved once, and a file reached through a root is keyed by the resolved
+/// root plus its relative path, so no file is opened just to be keyed. A file
+/// that is itself a link, or that lies under no configured root, is resolved
+/// in full, so file links still dedupe.
+pub(super) struct CodexPhysicalKeys {
+    /// (configured root, resolved root), longest configured path first.
+    roots: Vec<(PathBuf, PathBuf)>,
+}
+
+impl CodexPhysicalKeys {
+    pub(super) fn new(sessions_dirs: &[PathBuf]) -> Self {
+        let mut roots: Vec<(PathBuf, PathBuf)> = codex_dated_roots(sessions_dirs)
+            .into_iter()
+            .map(|root| {
+                let resolved = fs::canonicalize(&root).unwrap_or_else(|_| root.clone());
+                (root, resolved)
+            })
+            .collect();
+        roots.sort_by_key(|(root, _)| std::cmp::Reverse(root.as_os_str().len()));
+        Self { roots }
+    }
+
+    pub(super) fn key(&self, path: &Path) -> String {
+        let is_link = fs::symlink_metadata(path).is_ok_and(|kind| kind.file_type().is_symlink());
+        if !is_link {
+            for (configured, resolved) in &self.roots {
+                if let Ok(relative) = path.strip_prefix(configured) {
+                    return physical_key_text(&resolved.join(relative));
+                }
+            }
+        }
+        codex_physical_key(path)
     }
 }
 
@@ -159,8 +199,8 @@ fn rollout_file_name(path: &Path) -> Option<&str> {
 }
 
 /// Whether `twin` is a regular file and the same physical file as `path`.
-fn is_same_physical_file(twin: &Path, path: &Path) -> bool {
-    twin.is_file() && codex_physical_key(twin) == codex_physical_key(path)
+fn is_same_physical_file(keys: &CodexPhysicalKeys, twin: &Path, path: &Path) -> bool {
+    twin.is_file() && keys.key(twin) == keys.key(path)
 }
 
 fn current_identity(path: &Path) -> Option<String> {
@@ -192,6 +232,7 @@ impl CodexFlatListing {
             complete: true,
         };
         let mut listed_physical: HashSet<String> = HashSet::new();
+        let physical = CodexPhysicalKeys::new(sessions_dirs);
         for (dir, home) in codex_flat_dirs(sessions_dirs) {
             if is_cancelled(cancel) {
                 listing.complete = false;
@@ -243,7 +284,7 @@ impl CodexFlatListing {
                 }
                 // One physical file reached through two configured paths is
                 // listed once; the other path is a copy and leaves the cache.
-                if !listed_physical.insert(codex_physical_key(&path)) {
+                if !listed_physical.insert(physical.key(&path)) {
                     listing.copies.push(path.to_string_lossy().to_string());
                     continue;
                 }
@@ -256,7 +297,7 @@ impl CodexFlatListing {
                 let has_dated_twin = if in_archive_partition {
                     path.strip_prefix(&dir).ok().is_some_and(|relative| {
                         sessions_dirs.iter().any(|sessions_dir| {
-                            is_same_physical_file(&sessions_dir.join(relative), &path)
+                            is_same_physical_file(&physical, &sessions_dir.join(relative), &path)
                         })
                     })
                 } else {
@@ -270,7 +311,7 @@ impl CodexFlatListing {
                             sessions_dirs
                                 .iter()
                                 .filter_map(|sessions_dir| codex_partition_path(sessions_dir, name))
-                                .any(|twin| is_same_physical_file(&twin, &path))
+                                .any(|twin| is_same_physical_file(&physical, &twin, &path))
                         })
                 };
                 if has_dated_twin {

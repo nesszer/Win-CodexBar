@@ -16,7 +16,7 @@ mod reconciliation;
 mod scan;
 use cache_days::rebuild_cache_days;
 use flat_sources::{
-    CodexFlatListing, codex_dated_roots, codex_physical_key, drop_codex_cache_path, earliest_archived_codex_day,
+    CodexFlatListing, codex_dated_roots, drop_codex_cache_path, earliest_archived_codex_day, CodexPhysicalKeys,
     earliest_flat_codex_day, is_flat_codex_path_in_scan_window,
     is_nested_legacy_codex_path_in_scan_window, relocate_moved_codex_rollouts,
 };
@@ -276,6 +276,7 @@ impl CostScanner {
         // Physical files already queued, so a file reached through two
         // configured roots is scanned once.
         let mut seen_physical: HashSet<String> = HashSet::new();
+        let physical_keys = CodexPhysicalKeys::new(sessions_dirs);
         let mut discovery_complete = true;
         let cache_has_validated_state = codex_cache_has_validated_state(cache);
         let mut dates = codex_scan_dates(range);
@@ -330,7 +331,7 @@ impl CostScanner {
                     let Ok(metadata) = entry.metadata() else {
                         continue;
                     };
-                    if !seen_physical.insert(codex_physical_key(&path)) {
+                    if !seen_physical.insert(physical_keys.key(&path)) {
                         copies.push(path_key.clone());
                         continue;
                     }
@@ -362,7 +363,7 @@ impl CostScanner {
             }
             // Backstop: a physical file already queued through a dated partition
             // is not scanned twice.
-            if !seen_physical.insert(codex_physical_key(path)) {
+            if !seen_physical.insert(physical_keys.key(path)) {
                 copies.push(path_key.clone());
                 continue;
             }
@@ -385,7 +386,7 @@ impl CostScanner {
                 continue;
             }
             let path = PathBuf::from(path_key);
-            if seen_physical.contains(&codex_physical_key(&path)) {
+            if seen_physical.contains(&physical_keys.key(&path)) {
                 copies.push(path_key.clone());
                 continue;
             }
