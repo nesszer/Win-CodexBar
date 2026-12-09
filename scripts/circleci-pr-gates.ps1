@@ -96,15 +96,14 @@ function Invoke-GitFirstLine {
     return [pscustomobject]@{ ExitCode = $code; Line = $line }
 }
 
-# Repo for the commit-status lookup: CBX_GITHUB_REPO (owner/repo) first, then the
-# CircleCI project vars, then the origin remote. Returns '' when none resolves.
+# Repo for the GitHub API reads: CBX_GITHUB_REPO (owner/repo), else the origin
+# remote. Returns '' when neither resolves. CIRCLE_PROJECT_USERNAME/REPONAME are
+# not used: on this project they name the CircleCI org, not the GitHub owner.
 function Get-GitHubRepoForStatus {
     param([Parameter(Mandatory)][string]$RepoRoot)
 
     $ownerRepo = '^[^/\s]+/[^/\s]+$'
     if ($env:CBX_GITHUB_REPO -match $ownerRepo) { return $env:CBX_GITHUB_REPO }
-    $circle = "$($env:CIRCLE_PROJECT_USERNAME)/$($env:CIRCLE_PROJECT_REPONAME)"
-    if ($circle -match $ownerRepo) { return $circle }
     $remote = Invoke-GitFirstLine -Arguments @('-C', $RepoRoot, 'remote', 'get-url', 'origin')
     if ($remote.ExitCode -ne 0) { return '' }
     return (Get-GitHubRepoFromRemote -Url $remote.Line)
@@ -205,10 +204,8 @@ if ($isMainPush) {
         $prNumber = ''
         if ($PrUrl -match '/pull/(\d+)') { $prNumber = $Matches[1] }
         if ([string]::IsNullOrWhiteSpace($prNumber)) { throw 'PR number not available from pipeline values.' }
-        if ([string]::IsNullOrWhiteSpace($env:CIRCLE_PROJECT_USERNAME) -or [string]::IsNullOrWhiteSpace($env:CIRCLE_PROJECT_REPONAME)) {
-            throw 'CIRCLE_PROJECT_USERNAME/REPONAME unavailable for pulls API fallback.'
-        }
-        $repo = "$($env:CIRCLE_PROJECT_USERNAME)/$($env:CIRCLE_PROJECT_REPONAME)"
+        $repo = Get-GitHubRepoForStatus -RepoRoot $RepoRoot
+        if ([string]::IsNullOrWhiteSpace($repo)) { throw 'GitHub owner/repo is unknown for the pulls API fallback.' }
         $pr = Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/pulls/$prNumber" -Headers @{ 'User-Agent' = 'codexbar-pr-check' }
         $baseSha = [string]$pr.base.sha
         if ([string]::IsNullOrWhiteSpace($baseSha)) { throw 'pulls API returned no base.sha.' }
