@@ -148,8 +148,16 @@ describe("UsageDetailsSection", () => {
   });
 
   it("skips the on-pace budget when the snapshot is not pace-authoritative", () => {
-    // A Vercel spend budget: a monthly window with a reset, but no pace.
+    // A Vercel spend budget: a monthly window with a reset. Rust computed a
+    // budget for it, but the snapshot does not allow pace, so it must not show.
     const resetsAt = new Date(Date.now() + 17 * 24 * 60 * 60 * 1000).toISOString();
+    const paces: WindowPaceDetail[] = [
+      {
+        windowId: "primary",
+        budget: { now: 50, nextHour: 51, nextFiveHours: 60, today: 55 },
+        chart: null,
+      },
+    ];
     const { container } = render(
       <UsageDetailsSection
         provider={snapshot({
@@ -160,6 +168,7 @@ describe("UsageDetailsSection", () => {
           sourceLabel: "api",
           paceAuthoritative: false,
         })}
+        paces={paces}
       />,
     );
     expect(container).toBeEmptyDOMElement();
