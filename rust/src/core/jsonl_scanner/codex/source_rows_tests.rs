@@ -282,6 +282,7 @@ fn row_priced_model_applies_trace_evidence_only_inside_the_fast_lane() {
         std::collections::BTreeMap::from([(
             1,
             CodexPriorityTurnMetadata {
+                ultrafast: false,
                 turn_id: "turn-fast".to_string(),
                 model: Some("gpt-5.5".to_string()),
                 ..Default::default()

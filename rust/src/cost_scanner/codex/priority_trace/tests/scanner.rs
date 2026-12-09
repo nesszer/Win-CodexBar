@@ -765,6 +765,7 @@ fn budget_pruning_rebuilds_priority_days_from_retained_files() {
             BTreeMap::from([(
                 row_id,
                 CodexPriorityTurnMetadata {
+                    ultrafast: false,
                     turn_id: turn.to_string(),
                     model: Some("gpt-5.5".to_string()),
                     ..CodexPriorityTurnMetadata::default()
@@ -946,7 +947,7 @@ fn ultrafast_trace_turns_price_at_the_dated_ultrafast_multiplier() {
     let db = env.create_db();
     db.insert(&[(
         env.epoch(1),
-        trace_request_with_tier("ultrafast-turn", "gpt-6.2-sol", "ultrafast"),
+        trace_request_with_tier("priority-turn", "gpt-6.2-sol", "ultrafast"),
     )]);
 
     let (summary, _, _) = env.scan(CostScanOptions::app_driven(), &db.path);

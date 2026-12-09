@@ -33,6 +33,9 @@ pub struct CodexPriorityTurnMetadata {
     /// Trace row timestamp in Unix seconds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timestamp: Option<i64>,
+    /// True when the turn's latest trace request is `service_tier == "ultrafast"`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ultrafast: bool,
 }
 
 /// Digest of one trace row, used to detect a replaced or rewritten database.
@@ -109,9 +112,19 @@ impl CodexPriorityOverlay<'_> {
     /// lane keeps Standard pricing, as upstream does.
     pub(crate) fn priority_model(&self, turn_id: Option<&str>, row_model: &str) -> Option<String> {
         let turn_id = turn_id?;
-        self.cursor.turn(turn_id)?;
-        if row_model.ends_with("-priority") {
+        let turn = self.cursor.turn(turn_id)?;
+        if row_model.ends_with("-priority")
+            || CostUsagePricing::codex_ultrafast_base_model(row_model).is_some()
+        {
             return None;
+        }
+        if turn.ultrafast {
+            // Era-neutral key; `row_priced_model` picks the promo or plain key from the row time.
+            let model = self.cursor.turn_model(turn_id).unwrap_or(row_model);
+            return Some(format!(
+                "{}-ultrafast",
+                CostUsagePricing::codex_fast_base_model(model)
+            ));
         }
         let priced = self
             .cursor
