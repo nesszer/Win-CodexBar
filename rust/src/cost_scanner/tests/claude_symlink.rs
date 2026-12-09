@@ -54,8 +54,9 @@ fn visited_files(roots: &[PathBuf]) -> usize {
 }
 
 /// Makes `link` an alias of the directory `target`. Windows uses a junction,
-/// which needs no symlink privilege. Returns false when the link cannot be
-/// made, and the caller skips the test rather than pass without the link.
+/// which needs no symlink privilege, so a junction that cannot be made fails
+/// the test there. Elsewhere it returns false when the link cannot be made, and
+/// the caller skips the test rather than pass without the link.
 fn make_dir_link(link: &Path, target: &Path) -> bool {
     if let Some(parent) = link.parent() {
         std::fs::create_dir_all(parent).unwrap();
@@ -74,8 +75,15 @@ fn make_dir_link(link: &Path, target: &Path) -> bool {
             .arg(link)
             .arg(target)
             .creation_flags(0x0800_0000)
-            .output();
-        matches!(output, Ok(output) if output.status.success())
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "mklink /J {} failed: {}",
+            link.display(),
+            String::from_utf8_lossy(&output.stdout).trim()
+        );
+        true
     }
 }
 
