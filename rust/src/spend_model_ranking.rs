@@ -744,4 +744,54 @@ mod tests {
         assert_eq!(groups[0].basis, Some(SpendModelShareBasis::Tokens));
         assert!(groups[0].partial);
     }
+
+    #[test]
+    fn the_same_model_under_two_providers_gives_two_attributed_rows() {
+        let groups = build_model_currency_groups(&[
+            source(
+                "claude",
+                "USD",
+                false,
+                vec![model_row("shared-model", Some(30.0), Some(300))],
+            ),
+            source(
+                "codex",
+                "USD",
+                false,
+                vec![model_row("shared-model", Some(10.0), Some(100))],
+            ),
+        ]);
+        assert_eq!(groups.len(), 1);
+        let group = &groups[0];
+        assert!(!group.partial);
+        assert_eq!(group.model_count, 2);
+        assert_eq!(group.rows.len(), 2);
+        assert_eq!(group.rows[0].provider_id, "claude");
+        assert_eq!(group.rows[1].provider_id, "codex");
+        assert!(group.rows.iter().all(|row| row.model == "shared-model"));
+        assert_eq!(group.rows[0].share, Some(0.75));
+        assert_eq!(group.rows[1].share, Some(0.25));
+    }
+
+    #[test]
+    fn a_zero_total_group_has_no_basis_and_no_shares() {
+        // Every model is priced at zero and carries no tokens, so neither basis has a total.
+        let idle = with_period(
+            source(
+                "claude",
+                "USD",
+                false,
+                vec![model_row("idle", Some(0.0), Some(0))],
+            ),
+            Some(0.0),
+            Some(7),
+        );
+        let groups = build_model_currency_groups(&[idle]);
+        assert_eq!(groups.len(), 1);
+        let group = &groups[0];
+        assert_eq!(group.basis, None);
+        assert!(!group.partial);
+        assert_eq!(group.model_count, 1);
+        assert!(group.rows.iter().all(|row| row.share.is_none()));
+    }
 }
