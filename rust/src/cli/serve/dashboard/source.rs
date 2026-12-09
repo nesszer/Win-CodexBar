@@ -1109,6 +1109,34 @@ mod tests {
         }
     }
 
+    #[test]
+    fn replicate_account_contexts_never_inherit_the_stored_manual_cookie() {
+        let mut settings = Settings::default();
+        settings.set_cookie_source(ProviderId::Replicate, "manual");
+        let mut cookies = ManualCookies::default();
+        cookies.set("replicate", "sessionid=stored-login");
+        let first = TokenAccount::new("First", "sessionid=replicate-first");
+        let second = TokenAccount::new("Second", "sessionid=replicate-second");
+
+        for (account, own, other) in [
+            (&first, "replicate-first", "replicate-second"),
+            (&second, "replicate-second", "replicate-first"),
+        ] {
+            let ctx = account_fetch_context(
+                ProviderId::Replicate,
+                &settings,
+                &cookies,
+                &ApiKeys::default(),
+                account,
+            );
+            let header = ctx.manual_cookie_header.as_deref().unwrap_or_default();
+            assert!(header.contains(own), "own account cookie");
+            assert!(!header.contains(other), "other account cookie leaked");
+            assert!(!header.contains("stored-login"), "stored cookie leaked");
+            assert!(ctx.token_account_isolated);
+        }
+    }
+
     /// Cookie source off with a cookie account and a stored provider key: the
     /// account fails closed instead of fetching with the provider-level key.
     #[test]

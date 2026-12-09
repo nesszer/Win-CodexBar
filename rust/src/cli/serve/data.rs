@@ -156,26 +156,20 @@ pub(super) async fn usage_response(
     })
     .await
     .unwrap_or_default();
-    let redact_accounts = all_accounts && settings.hide_personal_info;
+    let redact_accounts = settings.hide_personal_info;
     let rows = collect_usage_rows(
         providers,
         budget.usage_provider_deadline(),
         force,
         move |provider_id| {
-            let mut key = usage_operation_key(
+            usage_operation_key(
                 provider_id,
                 all_accounts,
                 active_accounts
                     .get(&provider_id)
                     .and_then(|active| active.as_deref()),
-            );
-            // Expanded rows are rendered with the privacy setting of the
-            // request that started the fetch, so a request in the other mode
-            // must not join it and receive rows rendered for that mode.
-            if redact_accounts {
-                key.push_str(":redacted");
-            }
-            key
+                redact_accounts,
+            )
         },
         operations,
         spacing,
@@ -328,10 +322,14 @@ fn usage_row(
 /// The single-flight key of one provider's `/usage` measurement. An
 /// `allAccounts` request has its own key, so its account rows never join a
 /// plain fetch of the same provider, and a plain request never joins theirs.
+/// Expanded rows are rendered with the privacy setting of the request that
+/// started the fetch, so with `all_accounts` a request in the other privacy
+/// mode (`redact`) gets its own key and does not join that fetch.
 fn usage_operation_key(
     provider_id: ProviderId,
     all_accounts: bool,
     active_account: Option<&str>,
+    redact: bool,
 ) -> String {
     let mut key = provider_id.cli_name().to_string();
     if let Some(account) = active_account {
@@ -340,6 +338,9 @@ fn usage_operation_key(
     }
     if all_accounts {
         key.push_str(":all-accounts");
+        if redact {
+            key.push_str(":redacted");
+        }
     }
     key
 }
@@ -675,7 +676,7 @@ mod tests {
             vec![ProviderId::Claude, ProviderId::Codex, ProviderId::Pi],
             budget.usage_provider_deadline(),
             false,
-            |id| usage_operation_key(id, false, None),
+            |id| usage_operation_key(id, false, None, false),
             &operations,
             &spacing,
             |provider_id| async move {
@@ -733,7 +734,7 @@ mod tests {
             vec![ProviderId::Claude],
             None,
             false,
-            |id| usage_operation_key(id, false, None),
+            |id| usage_operation_key(id, false, None, false),
             &operations,
             &spacing,
             |provider_id| async move { ready_row(provider_id) },
@@ -747,7 +748,7 @@ mod tests {
             vec![ProviderId::Claude, ProviderId::Codex],
             None,
             true,
-            |id| usage_operation_key(id, false, None),
+            |id| usage_operation_key(id, false, None, false),
             &operations,
             &spacing,
             move |provider_id| {
@@ -801,7 +802,7 @@ mod tests {
             vec![ProviderId::Claude],
             None,
             force,
-            |id| usage_operation_key(id, all_accounts, None),
+            |id| usage_operation_key(id, all_accounts, None, false),
             operations,
             spacing,
             move |provider_id| {
@@ -858,7 +859,7 @@ mod tests {
             vec![ProviderId::Claude],
             None,
             true,
-            |id| usage_operation_key(id, true, None),
+            |id| usage_operation_key(id, true, None, false),
             &operations,
             &spacing,
             |provider_id| async move {
@@ -884,7 +885,7 @@ mod tests {
             vec![ProviderId::Claude],
             None,
             false,
-            |id| usage_operation_key(id, false, None),
+            |id| usage_operation_key(id, false, None, false),
             &operations,
             &spacing,
             |provider_id| async move { ready_row(provider_id) },
@@ -898,7 +899,7 @@ mod tests {
             vec![ProviderId::Claude],
             None,
             true,
-            |id| usage_operation_key(id, true, None),
+            |id| usage_operation_key(id, true, None, false),
             &operations,
             &spacing,
             move |provider_id| {
@@ -930,7 +931,7 @@ mod tests {
                 vec![ProviderId::Claude],
                 None,
                 false,
-                |id| usage_operation_key(id, false, None),
+                |id| usage_operation_key(id, false, None, false),
                 &operations,
                 &spacing,
                 |provider_id| { slow_counted_row(std::sync::Arc::clone(&runs), provider_id) }
@@ -941,7 +942,7 @@ mod tests {
                     vec![ProviderId::Claude],
                     None,
                     true,
-                    |id| usage_operation_key(id, false, None),
+                    |id| usage_operation_key(id, false, None, false),
                     &operations,
                     &spacing,
                     |provider_id| slow_counted_row(std::sync::Arc::clone(&runs), provider_id),
@@ -966,7 +967,7 @@ mod tests {
             vec![ProviderId::Claude],
             None,
             false,
-            |id| usage_operation_key(id, false, None),
+            |id| usage_operation_key(id, false, None, false),
             &operations,
             &spacing,
             |provider_id| async move { ready_row(provider_id) },
@@ -978,7 +979,7 @@ mod tests {
             vec![ProviderId::Claude],
             Some(Instant::now() + Duration::from_secs(1)),
             true,
-            |id| usage_operation_key(id, false, None),
+            |id| usage_operation_key(id, false, None, false),
             &operations,
             &spacing,
             |provider_id| counted_row(std::sync::Arc::clone(&runs), provider_id),
@@ -1019,7 +1020,7 @@ mod tests {
                 vec![ProviderId::Claude],
                 None,
                 false,
-                |id| usage_operation_key(id, false, None),
+                |id| usage_operation_key(id, false, None, false),
                 &operations,
                 &spacing,
                 |provider_id| async move { ready_row(provider_id) },
@@ -1037,7 +1038,7 @@ mod tests {
             vec![ProviderId::Codex, ProviderId::Claude],
             None,
             false,
-            |id| usage_operation_key(id, false, None),
+            |id| usage_operation_key(id, false, None, false),
             &operations,
             &spacing,
             |provider_id| async move {
@@ -1071,7 +1072,7 @@ mod tests {
                     vec![ProviderId::Codex],
                     None,
                     false,
-                    |id| usage_operation_key(id, false, Some("account-a")),
+                    |id| usage_operation_key(id, false, Some("account-a"), false),
                     &operations,
                     &spacing,
                     move |_| {
@@ -1089,6 +1090,7 @@ mod tests {
             ProviderId::Codex,
             false,
             Some("account-a"),
+            false,
         )) {
             tokio::task::yield_now().await;
         }
@@ -1097,7 +1099,7 @@ mod tests {
             vec![ProviderId::Codex],
             None,
             false,
-            |id| usage_operation_key(id, false, Some("account-b")),
+            |id| usage_operation_key(id, false, Some("account-b"), false),
             &operations,
             &spacing,
             |_| async { json!({ "provider": "codex", "source": "account-b" }) },
@@ -1118,14 +1120,42 @@ mod tests {
     #[test]
     fn usage_keys_separate_active_accounts_and_shapes() {
         let codex = ProviderId::Codex;
-        assert_eq!(usage_operation_key(codex, false, None), "codex");
+        assert_eq!(usage_operation_key(codex, false, None, false), "codex");
         assert_ne!(
-            usage_operation_key(codex, false, Some("account-a")),
-            usage_operation_key(codex, false, Some("account-b")),
+            usage_operation_key(codex, false, Some("account-a"), false),
+            usage_operation_key(codex, false, Some("account-b"), false),
         );
         assert_ne!(
-            usage_operation_key(codex, false, Some("account-a")),
-            usage_operation_key(codex, true, Some("account-a")),
+            usage_operation_key(codex, false, Some("account-a"), false),
+            usage_operation_key(codex, true, Some("account-a"), false),
+        );
+    }
+
+    #[test]
+    fn usage_keys_separate_privacy_modes_only_for_all_accounts() {
+        let codex = ProviderId::Codex;
+        // An allAccounts fetch renders its expanded rows with the privacy
+        // setting of the request that started it, so the modes never share it.
+        assert_eq!(
+            usage_operation_key(codex, true, None, true),
+            "codex:all-accounts:redacted"
+        );
+        assert_eq!(
+            usage_operation_key(codex, true, None, false),
+            "codex:all-accounts"
+        );
+        assert_ne!(
+            usage_operation_key(codex, true, Some("account-a"), true),
+            usage_operation_key(codex, true, Some("account-a"), false),
+        );
+        // A plain request has no expanded rows, so the setting does not change its key.
+        assert_eq!(
+            usage_operation_key(codex, false, None, true),
+            usage_operation_key(codex, false, None, false),
+        );
+        assert_eq!(
+            usage_operation_key(codex, false, Some("account-a"), true),
+            usage_operation_key(codex, false, Some("account-a"), false),
         );
     }
 
@@ -1137,8 +1167,8 @@ mod tests {
     #[tokio::test]
     async fn plain_and_all_account_usage_never_share_an_operation() {
         let bound = Duration::from_secs(5);
-        let plain_key = usage_operation_key(ProviderId::Codex, false, Some("acct-1"));
-        let all_key = usage_operation_key(ProviderId::Codex, true, Some("acct-1"));
+        let plain_key = usage_operation_key(ProviderId::Codex, false, Some("acct-1"), false);
+        let all_key = usage_operation_key(ProviderId::Codex, true, Some("acct-1"), false);
         assert_ne!(plain_key, all_key);
 
         let operations = DataOperations::default();
