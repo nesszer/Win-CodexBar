@@ -116,10 +116,14 @@ pub enum ConfigCommand {
         #[command(flatten)]
         output: ConfigOutputArgs,
     },
-    /// Log in to a provider through its own sign-in (GitHub Copilot, Grok, Kiro)
+    /// Log in to a provider through its own sign-in (GitHub Copilot, Grok, Kiro),
+    /// or save a Claude Platform session piped with --stdin
     Login {
         #[command(flatten)]
         target: ConfigProviderArg,
+        /// Read the Claude Platform Cookie header from stdin (claudeplatform only)
+        #[arg(long)]
+        stdin: bool,
         #[command(flatten)]
         output: ConfigOutputArgs,
     },
@@ -264,7 +268,11 @@ pub async fn run(args: ConfigArgs) -> anyhow::Result<()> {
             cookie,
             output,
         } => clear_credential(target.name(), api_key, cookie, output),
-        ConfigCommand::Login { target, output } => login(target.name(), output)
+        ConfigCommand::Login {
+            target,
+            stdin,
+            output,
+        } => login(target.name(), stdin, output)
             .await
             .map_err(anyhow::Error::from),
         ConfigCommand::Path => show_paths().await,
@@ -593,8 +601,70 @@ struct ConfigTokenAccounts {
 const CONFIG_LOGIN_PROVIDERS: [ProviderId; 3] =
     [ProviderId::Copilot, ProviderId::Grok, ProviderId::Kiro];
 
-const LOGIN_UNSUPPORTED_MESSAGE: &str =
-    "Login is supported for copilot, grok and kiro. Use --provider copilot, grok or kiro.";
+const LOGIN_UNSUPPORTED_MESSAGE: &str = "Login is supported for copilot, grok, kiro and claudeplatform. Use --provider copilot, grok or kiro, or --provider claudeplatform --stdin.";
+const CLAUDE_PLATFORM_STDIN_REQUIRED: &str =
+    "Claude Platform login reads a Cookie header from stdin. Pipe it with --stdin.";
+const STDIN_CLAUDE_PLATFORM_ONLY: &str =
+    "--stdin is only supported with --provider claudeplatform.";
+const CLAUDE_PLATFORM_COOKIE_MISSING: &str =
+    "Paste a platform.claude.com Cookie header containing sessionKey.";
+
+/// Checks the provider and `--stdin` pairing before any network call.
+/// Claude Platform needs `--stdin`; every other login rejects it.
+fn config_login_provider(raw: &str, read_from_stdin: bool) -> Result<ProviderId, ConfigLoginError> {
+    let id = parse_provider(raw).map_err(ConfigLoginError::usage)?;
+    if id != ProviderId::ClaudePlatform && !CONFIG_LOGIN_PROVIDERS.contains(&id) {
+        return Err(ConfigLoginError::usage(LOGIN_UNSUPPORTED_MESSAGE));
+    }
+    match (id == ProviderId::ClaudePlatform, read_from_stdin) {
+        (true, false) => Err(ConfigLoginError::usage(CLAUDE_PLATFORM_STDIN_REQUIRED)),
+        (false, true) => Err(ConfigLoginError::usage(STDIN_CLAUDE_PLATFORM_ONLY)),
+        _ => Ok(id),
+    }
+}
+
+/// Returns the `sessionKey` Cookie header for a Claude Platform login. The
+/// `Cookie:` label is stripped; a header with control characters or without a
+/// non-empty `sessionKey` is rejected. The error never echoes the input.
+fn claude_platform_login_cookie(raw: &str) -> Result<String, ConfigLoginError> {
+    let header = crate::providers::normalize_cookie_header(raw)
+        .ok_or_else(|| ConfigLoginError::usage(CLAUDE_PLATFORM_COOKIE_MISSING))?;
+    let has_session = crate::providers::cookie_values(&header, "sessionKey")
+        .iter()
+        .any(|value| !value.is_empty());
+    if !has_session {
+        return Err(ConfigLoginError::usage(CLAUDE_PLATFORM_COOKIE_MISSING));
+    }
+    Ok(header)
+}
+
+/// Reads a piped Cookie header, capped at the desktop field's size. The input
+/// is never echoed.
+fn read_login_stdin(reader: impl std::io::Read) -> anyhow::Result<String> {
+    use std::io::Read;
+    let mut buffer = String::new();
+    reader
+        .take(MAX_COOKIE_HEADER_LEN as u64 + 1)
+        .read_to_string(&mut buffer)?;
+    if buffer.len() > MAX_COOKIE_HEADER_LEN {
+        anyhow::bail!("The piped Cookie header is too large.");
+    }
+    Ok(buffer)
+}
+
+/// Reads the piped Cookie header for `config login --stdin`. A read failure
+/// happens before validation, so it goes through the same reporter as the
+/// Console checks; JSON mode then always ends with an event.
+fn read_claude_platform_stdin(
+    reader: impl std::io::Read,
+    json: bool,
+    out: &mut impl Write,
+) -> Result<String, ConfigLoginError> {
+    match read_login_stdin(reader) {
+        Ok(raw) => Ok(raw),
+        Err(error) => report_outcome(json, out, Err(ConfigLoginError::other(error))),
+    }
+}
 
 /// The `config login` command for `id`, when `config login` supports it.
 fn config_login_command(id: ProviderId) -> Option<String> {
@@ -1167,11 +1237,12 @@ fn clear_credential(
 ///
 /// Output goes through `std::io::stdout()` rather than a held lock, because
 /// the Kiro sign-in link is written from the login thread.
-async fn login(provider: &str, output: ConfigOutputArgs) -> Result<(), ConfigLoginError> {
-    let id = parse_provider(provider).map_err(ConfigLoginError::usage)?;
-    if !CONFIG_LOGIN_PROVIDERS.contains(&id) {
-        return Err(ConfigLoginError::usage(LOGIN_UNSUPPORTED_MESSAGE));
-    }
+async fn login(
+    provider: &str,
+    read_from_stdin: bool,
+    output: ConfigOutputArgs,
+) -> Result<(), ConfigLoginError> {
+    let id = config_login_provider(provider, read_from_stdin)?;
     let json = output.is_json();
     let out = &mut std::io::stdout();
     match id {
@@ -1187,6 +1258,28 @@ async fn login(provider: &str, output: ConfigOutputArgs) -> Result<(), ConfigLog
         }
         ProviderId::Grok => cli_login::login_grok(json, out).await,
         ProviderId::Kiro => cli_login::login_kiro(json, out).await,
+        ProviderId::ClaudePlatform => {
+            let raw = read_claude_platform_stdin(std::io::stdin(), json, out)?;
+            let cookie = claude_platform_login_cookie(&raw)?;
+            let (Some(settings), Some(cookies)) =
+                (Settings::settings_path(), ManualCookies::cookies_path())
+            else {
+                return report_outcome(
+                    json,
+                    out,
+                    Err(ConfigLoginError::other(
+                        "Could not determine the config path.",
+                    )),
+                );
+            };
+            let provider = crate::providers::claudeplatform::ClaudePlatformProvider::new();
+            let paths = cli_login::ClaudePlatformPaths {
+                settings: &settings,
+                cookies: &cookies,
+            };
+            cli_login::login_claude_platform(&provider, &cookie, json, out, login::ctrl_c(), paths)
+                .await
+        }
         _ => Err(ConfigLoginError::usage(LOGIN_UNSUPPORTED_MESSAGE)),
     }
 }

@@ -488,7 +488,7 @@ fn sanitize_settings_for_dump_show_secrets_keeps_raw() {
 
 #[test]
 fn config_login_parses_the_positional_or_provider_option() {
-    let ConfigCommand::Login { target, output } =
+    let ConfigCommand::Login { target, output, .. } =
         parse_config(&["login", "--provider", "copilot", "--json"]).unwrap()
     else {
         panic!("expected login");
@@ -496,7 +496,7 @@ fn config_login_parses_the_positional_or_provider_option() {
     assert_eq!(target.name(), "copilot");
     assert!(output.is_json());
 
-    let ConfigCommand::Login { target, output } =
+    let ConfigCommand::Login { target, output, .. } =
         parse_config(&["login", "-p", "copilot", "--format", "json", "--pretty"]).unwrap()
     else {
         panic!("expected login");
@@ -504,7 +504,7 @@ fn config_login_parses_the_positional_or_provider_option() {
     assert_eq!(target.name(), "copilot");
     assert!(output.is_json());
 
-    let ConfigCommand::Login { target, output } = parse_config(&["login", "copilot"]).unwrap()
+    let ConfigCommand::Login { target, output, .. } = parse_config(&["login", "copilot"]).unwrap()
     else {
         panic!("expected login");
     };
@@ -516,12 +516,12 @@ fn config_login_parses_the_positional_or_provider_option() {
 
 #[tokio::test]
 async fn config_login_rejects_other_providers_before_any_io() {
-    let error = super::login("cursor", ConfigOutputArgs::default())
+    let error = super::login("cursor", false, ConfigOutputArgs::default())
         .await
         .expect_err("cursor has no CLI login");
     assert_eq!(
         error.to_string(),
-        "Login is supported for copilot, grok and kiro. Use --provider copilot, grok or kiro."
+        "Login is supported for copilot, grok, kiro and claudeplatform. Use --provider copilot, grok or kiro, or --provider claudeplatform --stdin."
     );
     assert_eq!(error.exit_code(), crate::cli::exit_codes::USAGE_ERROR);
 }
@@ -1460,7 +1460,7 @@ async fn login_gate_matches_the_advertised_login_commands() {
         if advertised {
             continue;
         }
-        let error = super::login(id.cli_name(), ConfigOutputArgs::default())
+        let error = super::login(id.cli_name(), false, ConfigOutputArgs::default())
             .await
             .expect_err("a provider without a login command must not start a login");
         assert_eq!(
@@ -1470,4 +1470,706 @@ async fn login_gate_matches_the_advertised_login_commands() {
             id.cli_name()
         );
     }
+}
+
+#[test]
+fn droid_missing_key_guidance_names_a_parsable_stdin_command() {
+    use crate::providers::factory::FACTORY_MISSING_API_KEY_MESSAGE;
+
+    let command = FACTORY_MISSING_API_KEY_MESSAGE
+        .split('`')
+        .nth(1)
+        .expect("the guidance quotes the command in backticks");
+    let argv: Vec<&str> = command.split_whitespace().collect();
+    assert_eq!(argv[0], "codexbar");
+    let cli = Cli::try_parse_from(argv).expect("the guided command parses");
+    match cli.command {
+        Some(Commands::Config(args)) => match args.command {
+            ConfigCommand::SetApiKey {
+                target,
+                api_key,
+                stdin,
+                no_enable,
+            } => {
+                assert_eq!(target.name(), "factory");
+                assert!(api_key.is_none());
+                assert!(stdin);
+                assert!(!no_enable);
+            }
+            other => panic!("expected set-api-key, got {other:?}"),
+        },
+        other => panic!("expected the config command, got {other:?}"),
+    }
+}
+
+#[test]
+fn login_parses_stdin_for_claude_platform_aliases() {
+    for raw in ["claudeplatform", "claude-platform"] {
+        let ConfigCommand::Login {
+            target,
+            stdin,
+            output,
+        } = parse_config(&["login", "--provider", raw, "--stdin", "--format", "json"]).unwrap()
+        else {
+            panic!("expected login for {raw}");
+        };
+        assert_eq!(target.name(), raw);
+        assert!(stdin);
+        assert!(output.is_json());
+    }
+}
+
+#[test]
+fn login_stdin_rules_match_each_provider() {
+    use super::config_login_provider;
+
+    assert_eq!(
+        config_login_provider("claudeplatform", true).unwrap(),
+        ProviderId::ClaudePlatform
+    );
+    assert_eq!(
+        config_login_provider("claude-platform", true).unwrap(),
+        ProviderId::ClaudePlatform
+    );
+    assert!(config_login_provider("claudeplatform", false).is_err());
+    assert_eq!(
+        config_login_provider("copilot", false).unwrap(),
+        ProviderId::Copilot
+    );
+    assert!(config_login_provider("copilot", true).is_err());
+    for raw in ["nil", "unknown", "claude"] {
+        assert!(config_login_provider(raw, true).is_err(), "{raw}");
+    }
+}
+
+#[test]
+fn login_cookie_must_carry_a_session_key_and_strips_the_label() {
+    use super::claude_platform_login_cookie;
+
+    for raw in [
+        " ",
+        "sessionKey=",
+        "other=sentinel",
+        "sessionKey=sentinel\nother=value",
+    ] {
+        assert!(claude_platform_login_cookie(raw).is_err(), "{raw:?}");
+    }
+    assert_eq!(
+        claude_platform_login_cookie(" Cookie: sessionKey=synthetic-candidate\n").unwrap(),
+        "sessionKey=synthetic-candidate"
+    );
+}
+
+const CP_ORG: &str = "22222222-2222-4222-8222-222222222222";
+const CP_COOKIE: &str = "sessionKey=sk-ant-sid01-synthetic-candidate";
+const CP_OLD_COOKIE: &str = "sessionKey=sk-ant-sid01-synthetic-old";
+const CP_ORGS: &str = r#"[{"uuid":"22222222-2222-4222-8222-222222222222","capabilities":["api"]}]"#;
+const CP_ZERO_CREDITS: &str = r#"{"amount":0,"currency":"USD"}"#;
+
+/// Paths for one login run. The directory lives as long as the value.
+struct CpStores {
+    _dir: tempfile::TempDir,
+    settings: std::path::PathBuf,
+    cookies: std::path::PathBuf,
+}
+
+fn cp_stores() -> CpStores {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let settings = dir.path().join("settings.json");
+    let cookies = dir.path().join("manual_cookies.json");
+    CpStores {
+        _dir: dir,
+        settings,
+        cookies,
+    }
+}
+
+/// Saves the previous session that a failed login must leave in place.
+fn cp_seed_previous(stores: &CpStores) {
+    let mut cookies = ManualCookies::default();
+    cookies.set("claudeplatform", CP_OLD_COOKIE);
+    cookies.save_to_path(&stores.cookies).expect("seed cookies");
+    Settings::default()
+        .save_to_path(&stores.settings)
+        .expect("seed settings");
+}
+
+fn cp_read(path: &std::path::Path) -> Option<String> {
+    std::fs::read_to_string(path).ok()
+}
+
+async fn cp_login(
+    base: &str,
+    stores: &CpStores,
+    cookie: &str,
+    json: bool,
+    cancel: impl std::future::Future<Output = ()>,
+) -> (Result<(), super::ConfigLoginError>, String) {
+    use super::cli_login::{ClaudePlatformPaths, login_claude_platform};
+    use crate::providers::claudeplatform::ClaudePlatformProvider;
+
+    let provider = ClaudePlatformProvider::with_base_url(base);
+    let paths = ClaudePlatformPaths {
+        settings: &stores.settings,
+        cookies: &stores.cookies,
+    };
+    let mut out = Vec::new();
+    let result = login_claude_platform(&provider, cookie, json, &mut out, cancel, paths).await;
+    (result, String::from_utf8(out).expect("utf8 output"))
+}
+
+#[tokio::test]
+async fn claude_platform_login_saves_only_the_validated_candidate() {
+    let mut server = mockito::Server::new_async().await;
+    let orgs = server
+        .mock("GET", "/api/organizations")
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(CP_ORGS)
+        .expect(1)
+        .create_async()
+        .await;
+    let credits = server
+        .mock(
+            "GET",
+            format!("/api/organizations/{CP_ORG}/prepaid/credits").as_str(),
+        )
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(CP_ZERO_CREDITS)
+        .expect(1)
+        .create_async()
+        .await;
+    let spend = server
+        .mock(
+            "GET",
+            format!("/api/organizations/{CP_ORG}/current_spend").as_str(),
+        )
+        .with_status(401)
+        .expect(1)
+        .create_async()
+        .await;
+    let stores = cp_stores();
+    let (result, out) = cp_login(
+        &server.url(),
+        &stores,
+        CP_COOKIE,
+        true,
+        std::future::pending(),
+    )
+    .await;
+
+    result.expect("login succeeds although spend failed");
+    assert_eq!(out, "{\"status\":\"authorized\"}\n");
+    assert!(!out.contains("sk-ant"), "output must not echo the cookie");
+    orgs.assert_async().await;
+    credits.assert_async().await;
+    spend.assert_async().await;
+
+    let settings = Settings::load_from_path(Some(&stores.settings));
+    assert_eq!(settings.cookie_source(ProviderId::ClaudePlatform), "manual");
+    assert!(settings.is_provider_enabled(ProviderId::ClaudePlatform));
+    let saved: ManualCookies = crate::secure_file::read_string(&stores.cookies)
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .expect("cookies saved");
+    assert_eq!(saved.get("claudeplatform"), Some(CP_COOKIE));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&stores.cookies)
+            .expect("meta")
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+}
+
+#[tokio::test]
+async fn claude_platform_login_text_mode_prints_the_upstream_sentence() {
+    let mut server = mockito::Server::new_async().await;
+    let _orgs = server
+        .mock("GET", "/api/organizations")
+        .with_status(200)
+        .with_body(CP_ORGS)
+        .create_async()
+        .await;
+    let _credits = server
+        .mock(
+            "GET",
+            format!("/api/organizations/{CP_ORG}/prepaid/credits").as_str(),
+        )
+        .with_status(200)
+        .with_body(CP_ZERO_CREDITS)
+        .create_async()
+        .await;
+    let _spend = server
+        .mock(
+            "GET",
+            format!("/api/organizations/{CP_ORG}/current_spend").as_str(),
+        )
+        .with_status(200)
+        .with_body(r#"{"amount":0}"#)
+        .create_async()
+        .await;
+    let stores = cp_stores();
+    let (result, out) = cp_login(
+        &server.url(),
+        &stores,
+        CP_COOKIE,
+        false,
+        std::future::pending(),
+    )
+    .await;
+    result.expect("login succeeds");
+    assert_eq!(out, "Claude Platform session validated and saved.\n");
+}
+
+#[tokio::test]
+async fn claude_platform_rejected_session_saves_nothing() {
+    let mut server = mockito::Server::new_async().await;
+    let orgs = server
+        .mock("GET", "/api/organizations")
+        .with_status(401)
+        .with_body(r#"{"error":"upstream-private-response"}"#)
+        .expect(1)
+        .create_async()
+        .await;
+    let credits = server
+        .mock(
+            "GET",
+            format!("/api/organizations/{CP_ORG}/prepaid/credits").as_str(),
+        )
+        .with_status(200)
+        .with_body(CP_ZERO_CREDITS)
+        .expect(0)
+        .create_async()
+        .await;
+    let stores = cp_stores();
+    cp_seed_previous(&stores);
+    let before = (cp_read(&stores.settings), cp_read(&stores.cookies));
+
+    let (result, out) = cp_login(
+        &server.url(),
+        &stores,
+        CP_COOKIE,
+        true,
+        std::future::pending(),
+    )
+    .await;
+    let error = result.expect_err("a rejected session must fail");
+    let message = error.to_string();
+    assert!(!message.contains("synthetic-candidate"), "{message}");
+    assert!(!message.contains("upstream-private-response"), "{message}");
+    assert!(!out.contains("synthetic-candidate"), "{out:?}");
+    assert!(!out.contains("upstream-private-response"), "{out:?}");
+    assert!(!out.contains("upstream-private-response"), "{out:?}");
+    assert!(!out.contains("authorized"), "{out:?}");
+    orgs.assert_async().await;
+    credits.assert_async().await;
+    assert_eq!(
+        (cp_read(&stores.settings), cp_read(&stores.cookies)),
+        before
+    );
+}
+
+#[tokio::test]
+async fn claude_platform_login_does_not_overwrite_a_concurrent_edit() {
+    let mut server = mockito::Server::new_async().await;
+    let stores = cp_stores();
+    cp_seed_previous(&stores);
+    let cookies_path = stores.cookies.clone();
+    let _orgs = server
+        .mock("GET", "/api/organizations")
+        .with_status(200)
+        .with_body_from_request(move |_| {
+            let mut concurrent = ManualCookies::default();
+            concurrent.set(
+                "claudeplatform",
+                "sessionKey=sk-ant-sid01-synthetic-concurrent",
+            );
+            concurrent
+                .save_to_path(&cookies_path)
+                .unwrap_or_else(|error| panic!("concurrent write failed: {error:#}"));
+            CP_ORGS.as_bytes().to_vec()
+        })
+        .create_async()
+        .await;
+
+    let _credits = server
+        .mock(
+            "GET",
+            format!("/api/organizations/{CP_ORG}/prepaid/credits").as_str(),
+        )
+        .with_status(200)
+        .with_body(CP_ZERO_CREDITS)
+        .create_async()
+        .await;
+    let _spend = server
+        .mock(
+            "GET",
+            format!("/api/organizations/{CP_ORG}/current_spend").as_str(),
+        )
+        .with_status(200)
+        .with_body(r#"{"amount":0}"#)
+        .create_async()
+        .await;
+
+    let (result, out) = cp_login(
+        &server.url(),
+        &stores,
+        CP_COOKIE,
+        true,
+        std::future::pending(),
+    )
+    .await;
+    let error = result.expect_err("a changed config must stop the login");
+    assert_eq!(
+        error.to_string(),
+        "Config changed during login. Please try again."
+    );
+    assert!(!out.contains("authorized"), "{out:?}");
+    let kept: ManualCookies = crate::secure_file::read_string(&stores.cookies)
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .expect("cookies stay readable");
+    assert_eq!(
+        kept.get("claudeplatform"),
+        Some("sessionKey=sk-ant-sid01-synthetic-concurrent")
+    );
+}
+
+#[tokio::test]
+async fn claude_platform_cancelled_login_keeps_the_previous_session() {
+    let mut server = mockito::Server::new_async().await;
+    let _orgs = server
+        .mock("GET", "/api/organizations")
+        .with_status(200)
+        .with_body(CP_ORGS)
+        .expect(0)
+        .create_async()
+        .await;
+    let stores = cp_stores();
+    cp_seed_previous(&stores);
+    let before = (cp_read(&stores.settings), cp_read(&stores.cookies));
+
+    let (result, out) = cp_login(
+        &server.url(),
+        &stores,
+        CP_COOKIE,
+        true,
+        std::future::ready(()),
+    )
+    .await;
+    assert_eq!(
+        result.expect_err("cancelled").to_string(),
+        "Login cancelled."
+    );
+    assert!(!out.contains("authorized"), "{out:?}");
+    assert_eq!(
+        (cp_read(&stores.settings), cp_read(&stores.cookies)),
+        before
+    );
+}
+
+#[tokio::test]
+async fn claude_platform_failed_settings_save_restores_the_previous_cookie() {
+    use super::cli_login::{ClaudePlatformPaths, login_claude_platform_with};
+    use crate::providers::claudeplatform::ClaudePlatformProvider;
+
+    let mut server = mockito::Server::new_async().await;
+    let orgs = server
+        .mock("GET", "/api/organizations")
+        .with_status(200)
+        .with_body(CP_ORGS)
+        .expect(1)
+        .create_async()
+        .await;
+    let credits = server
+        .mock(
+            "GET",
+            format!("/api/organizations/{CP_ORG}/prepaid/credits").as_str(),
+        )
+        .with_status(200)
+        .with_body(CP_ZERO_CREDITS)
+        .expect(1)
+        .create_async()
+        .await;
+    let spend = server
+        .mock(
+            "GET",
+            format!("/api/organizations/{CP_ORG}/current_spend").as_str(),
+        )
+        .with_status(200)
+        .with_body(r#"{"amount":0}"#)
+        .expect(1)
+        .create_async()
+        .await;
+    let stores = cp_stores();
+    cp_seed_previous(&stores);
+    let provider = ClaudePlatformProvider::with_base_url(&server.url());
+    let paths = ClaudePlatformPaths {
+        settings: &stores.settings,
+        cookies: &stores.cookies,
+    };
+    let mut out = Vec::new();
+    let result = login_claude_platform_with(
+        &provider,
+        CP_COOKIE,
+        true,
+        &mut out,
+        std::future::pending(),
+        paths,
+        |_, _| anyhow::bail!("settings write failed"),
+    )
+    .await;
+    let out = String::from_utf8(out).expect("utf8 output");
+
+    let error = result.expect_err("a failed settings save must fail the login");
+    assert!(!error.to_string().contains("synthetic-candidate"));
+    assert!(
+        error.to_string().contains("nothing was changed."),
+        "{error}"
+    );
+    assert!(!out.contains("authorized"), "{out:?}");
+    assert!(!out.contains("synthetic-candidate"), "{out:?}");
+    orgs.assert_async().await;
+    credits.assert_async().await;
+    spend.assert_async().await;
+    let raw = crate::secure_file::read_string(&stores.cookies).expect("cookies stay readable");
+    let restored: ManualCookies = serde_json::from_str(&raw).expect("cookies parse");
+    assert_eq!(restored.get("claudeplatform"), Some(CP_OLD_COOKIE));
+}
+
+#[tokio::test]
+async fn claude_platform_unreadable_settings_stops_before_the_console_call() {
+    let mut server = mockito::Server::new_async().await;
+    let orgs = server
+        .mock("GET", "/api/organizations")
+        .with_status(200)
+        .with_body(CP_ORGS)
+        .expect(0)
+        .create_async()
+        .await;
+    let stores = cp_stores();
+    cp_seed_previous(&stores);
+    std::fs::remove_file(&stores.settings).expect("remove seeded settings file");
+    std::fs::create_dir(&stores.settings).expect("settings path as a directory");
+    let before_cookies = cp_read(&stores.cookies);
+
+    let (result, out) = cp_login(
+        &server.url(),
+        &stores,
+        CP_COOKIE,
+        true,
+        std::future::pending(),
+    )
+    .await;
+    assert!(result.is_err());
+    assert!(!out.contains("authorized"), "{out:?}");
+    orgs.assert_async().await;
+    assert_eq!(cp_read(&stores.cookies), before_cookies);
+}
+
+#[test]
+fn claude_platform_oversized_stdin_reports_a_failed_event_in_json_mode() {
+    use super::read_claude_platform_stdin;
+
+    let oversized = vec![b'a'; super::MAX_COOKIE_HEADER_LEN + 1];
+    let mut json_out = Vec::new();
+    let error = read_claude_platform_stdin(oversized.as_slice(), true, &mut json_out)
+        .expect_err("an oversized Cookie header must fail");
+    assert_eq!(error.to_string(), "The piped Cookie header is too large.");
+    let json_out = String::from_utf8(json_out).expect("utf8 output");
+    assert_eq!(json_out.lines().count(), 1, "{json_out:?}");
+    let event: serde_json::Value = serde_json::from_str(json_out.trim()).expect("json event");
+    assert_eq!(event["status"], "failed");
+    assert_eq!(event["error"], "The piped Cookie header is too large.");
+    assert!(!json_out.contains("aaaa"), "input must not be echoed");
+
+    let mut text_out = Vec::new();
+    let _ = read_claude_platform_stdin(oversized.as_slice(), false, &mut text_out)
+        .expect_err("an oversized Cookie header must fail in text mode too");
+    assert!(text_out.is_empty(), "text mode writes nothing to stdout");
+}
+
+#[tokio::test]
+async fn claude_platform_shared_settings_and_cookie_file_stops_before_the_console_call() {
+    use super::cli_login::{ClaudePlatformPaths, login_claude_platform};
+    use crate::providers::claudeplatform::ClaudePlatformProvider;
+
+    let mut server = mockito::Server::new_async().await;
+    let orgs = server
+        .mock("GET", "/api/organizations")
+        .with_status(200)
+        .with_body(CP_ORGS)
+        .expect(0)
+        .create_async()
+        .await;
+    let stores = cp_stores();
+    let shared = stores.cookies.clone();
+    let mut seeded = ManualCookies::default();
+    seeded.set("claudeplatform", CP_OLD_COOKIE);
+    seeded.save_to_path(&shared).expect("seed the shared file");
+    let before = cp_read(&shared);
+
+    let provider = ClaudePlatformProvider::with_base_url(&server.url());
+    let paths = ClaudePlatformPaths {
+        settings: &shared,
+        cookies: &shared,
+    };
+    let mut out = Vec::new();
+    let result = login_claude_platform(
+        &provider,
+        CP_COOKIE,
+        true,
+        &mut out,
+        std::future::pending(),
+        paths,
+    )
+    .await;
+    let out = String::from_utf8(out).expect("utf8 output");
+
+    let error = result.expect_err("a shared settings and cookie file must stop the login");
+    let message = error.to_string();
+    assert!(message.contains("nothing was changed."), "{message}");
+    assert!(!message.contains("synthetic-candidate"), "{message}");
+    assert!(out.contains("\"status\":\"failed\""), "{out:?}");
+    assert!(!out.contains("synthetic-candidate"), "{out:?}");
+    assert!(!out.contains("authorized"), "{out:?}");
+    orgs.assert_async().await;
+    assert_eq!(cp_read(&shared), before);
+}
+
+#[tokio::test]
+async fn claude_platform_failed_restore_says_the_new_session_may_remain() {
+    use super::cli_login::{ClaudePlatformPaths, login_claude_platform_with};
+    use crate::providers::claudeplatform::ClaudePlatformProvider;
+
+    let mut server = mockito::Server::new_async().await;
+    let orgs = server
+        .mock("GET", "/api/organizations")
+        .with_status(200)
+        .with_body(CP_ORGS)
+        .expect(1)
+        .create_async()
+        .await;
+    let credits = server
+        .mock(
+            "GET",
+            format!("/api/organizations/{CP_ORG}/prepaid/credits").as_str(),
+        )
+        .with_status(200)
+        .with_body(CP_ZERO_CREDITS)
+        .expect(1)
+        .create_async()
+        .await;
+    let spend = server
+        .mock(
+            "GET",
+            format!("/api/organizations/{CP_ORG}/current_spend").as_str(),
+        )
+        .with_status(200)
+        .with_body(r#"{"amount":0}"#)
+        .expect(1)
+        .create_async()
+        .await;
+    let stores = cp_stores();
+    cp_seed_previous(&stores);
+    let cookies_path = stores.cookies.clone();
+    let provider = ClaudePlatformProvider::with_base_url(&server.url());
+    let paths = ClaudePlatformPaths {
+        settings: &stores.settings,
+        cookies: &stores.cookies,
+    };
+    let mut out = Vec::new();
+    let result = login_claude_platform_with(
+        &provider,
+        CP_COOKIE,
+        true,
+        &mut out,
+        std::future::pending(),
+        paths,
+        |_, _| {
+            // Make the restore fail: the cookie path becomes a directory, so
+            // writing the previous store onto it cannot succeed.
+            std::fs::remove_file(&cookies_path)?;
+            std::fs::create_dir(&cookies_path)?;
+            anyhow::bail!("settings write failed")
+        },
+    )
+    .await;
+    let out = String::from_utf8(out).expect("utf8 output");
+
+    let error = result.expect_err("a failed settings save must fail the login");
+    let message = error.to_string();
+    assert!(
+        message.contains("may still hold the new session"),
+        "{message}"
+    );
+    assert!(!message.contains("nothing was changed"), "{message}");
+    assert!(!message.contains("sk-ant"), "{message}");
+    assert!(!message.contains("synthetic-candidate"), "{message}");
+    assert!(!out.contains("authorized"), "{out:?}");
+    assert!(!out.contains("sk-ant"), "{out:?}");
+    orgs.assert_async().await;
+    credits.assert_async().await;
+    spend.assert_async().await;
+}
+
+#[tokio::test]
+async fn claude_platform_successful_login_replaces_the_previous_cookie() {
+    let mut server = mockito::Server::new_async().await;
+    let orgs = server
+        .mock("GET", "/api/organizations")
+        .match_header("cookie", CP_COOKIE)
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(CP_ORGS)
+        .expect(1)
+        .create_async()
+        .await;
+    let credits = server
+        .mock(
+            "GET",
+            format!("/api/organizations/{CP_ORG}/prepaid/credits").as_str(),
+        )
+        .match_header("cookie", CP_COOKIE)
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(CP_ZERO_CREDITS)
+        .expect(1)
+        .create_async()
+        .await;
+    let spend = server
+        .mock(
+            "GET",
+            format!("/api/organizations/{CP_ORG}/current_spend").as_str(),
+        )
+        .with_status(200)
+        .with_body(r#"{"amount":0}"#)
+        .expect(1)
+        .create_async()
+        .await;
+    let stores = cp_stores();
+    cp_seed_previous(&stores);
+    let (result, out) = cp_login(
+        &server.url(),
+        &stores,
+        CP_COOKIE,
+        true,
+        std::future::pending(),
+    )
+    .await;
+
+    result.expect("login succeeds with the candidate cookie");
+    assert_eq!(out, "{\"status\":\"authorized\"}\n");
+    orgs.assert_async().await;
+    credits.assert_async().await;
+    spend.assert_async().await;
+    let saved: ManualCookies = crate::secure_file::read_string(&stores.cookies)
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .expect("cookies saved");
+    assert_eq!(saved.get("claudeplatform"), Some(CP_COOKIE));
 }
