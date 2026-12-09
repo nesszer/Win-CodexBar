@@ -664,4 +664,27 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn declared_env_inputs_follow_resolver_precedence_and_none() {
+        use std::collections::HashMap;
+
+        let none: HashMap<String, String> = HashMap::new();
+        assert_eq!(
+            resolve_env_api_key(&["ELEVENLABS_API_KEY", "XI_API_KEY"], |name| none
+                .get(name)
+                .cloned()),
+            None
+        );
+        // An explicit key wins over the environment and is trimmed, without touching the keyring.
+        assert_eq!(
+            resolve_api_key(
+                Some(" setup-secret-canary-config "),
+                ELEVENLABS_CREDENTIAL_TARGET,
+                &["ELEVENLABS_API_KEY", "XI_API_KEY"],
+            )
+            .unwrap(),
+            "setup-secret-canary-config"
+        );
+    }
 }
