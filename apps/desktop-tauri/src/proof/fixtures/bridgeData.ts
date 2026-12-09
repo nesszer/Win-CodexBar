@@ -129,6 +129,8 @@ export function providerDetail(
     region: null,
     manualCookieMissing: false,
     acceptsManualUserAgent: entry?.acceptsManualUserAgent ?? false,
+    // Pace budgets and charts are computed in Rust; proof fixtures carry none.
+    windowPaces: [],
   };
 }
 

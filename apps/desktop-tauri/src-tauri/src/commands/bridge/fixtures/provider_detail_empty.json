@@ -41,5 +41,6 @@
   "cookieSource": null,
   "region": null,
   "manualCookieMissing": false,
-  "acceptsManualUserAgent": false
+  "acceptsManualUserAgent": false,
+  "windowPaces": []
 }

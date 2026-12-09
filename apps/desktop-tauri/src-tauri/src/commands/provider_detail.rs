@@ -1,4 +1,6 @@
 use super::*;
+use chrono::{DateTime, Local, TimeZone, Utc};
+use codexbar::core::pace_budget::{PaceWindowInput, pace_budget_in, pace_chart};
 
 // ── Provider detail pane (Phase 6b) ──────────────────────────────────
 
@@ -101,6 +103,9 @@ pub struct ProviderDetail {
     /// The provider sends a User-Agent saved with manual cookies (upstream
     /// 0.84.0 #4940); offers the User-Agent field under the Cookie header.
     pub accepts_manual_user_agent: bool,
+    /// Pace budget and chart per rate window (Settings usage details). Filled
+    /// from the cached snapshot; empty while there is no snapshot.
+    pub window_paces: Vec<WindowPaceDetail>,
 }
 
 /// A named extra allowance the settings metric picker can offer.
@@ -111,6 +116,89 @@ pub struct NamedExtraMetricOption {
     /// Extra rate window id; the picker value is `extra:<id>`.
     pub id: &'static str,
     pub label: &'static str,
+}
+
+/// Additional usage allowed for one window, in percent of the window.
+#[derive(Debug, Clone, Copy, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
+#[serde(rename_all = "camelCase")]
+pub struct PaceBudgetSnapshot {
+    pub now: f64,
+    pub next_hour: f64,
+    pub next_five_hours: f64,
+    pub today: f64,
+}
+
+/// Elapsed, used and projected usage for one window, in percent of the window.
+#[derive(Debug, Clone, Copy, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
+#[serde(rename_all = "camelCase")]
+pub struct PaceChartSnapshot {
+    pub elapsed_percent: f64,
+    pub used_percent: f64,
+    pub projected_percent: f64,
+}
+
+/// Pace budget and chart for one rate window. `window_id` is the card id:
+/// `primary`, `secondary`, `model-specific`, `tertiary` or `extra-<id>`.
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
+#[serde(rename_all = "camelCase")]
+pub struct WindowPaceDetail {
+    pub window_id: String,
+    pub budget: Option<PaceBudgetSnapshot>,
+    pub chart: Option<PaceChartSnapshot>,
+}
+
+/// Pace budget and chart for every window of `snapshot` that has either one.
+fn window_pace_details_in<Tz: TimeZone>(
+    snapshot: &ProviderUsageSnapshot,
+    now: DateTime<Utc>,
+    tz: &Tz,
+) -> Vec<WindowPaceDetail> {
+    let mut windows: Vec<(String, &RateWindowSnapshot)> =
+        vec![("primary".to_string(), &snapshot.primary)];
+    if let Some(window) = &snapshot.secondary {
+        windows.push(("secondary".to_string(), window));
+    }
+    if let Some(window) = &snapshot.model_specific {
+        windows.push(("model-specific".to_string(), window));
+    }
+    if let Some(window) = &snapshot.tertiary {
+        windows.push(("tertiary".to_string(), window));
+    }
+    for extra in &snapshot.extra_rate_windows {
+        windows.push((format!("extra-{}", extra.id), &extra.window));
+    }
+    windows
+        .into_iter()
+        .filter_map(|(window_id, window)| {
+            let input = PaceWindowInput {
+                used_percent: window.used_percent,
+                remaining_percent: window.remaining_percent,
+                window_minutes: window.window_minutes,
+                resets_at: window.resets_at_utc(),
+                is_exhausted: window.is_exhausted,
+                reset_regenerates: window.reset_regenerates,
+            };
+            let budget = pace_budget_in(&input, now, tz).map(|budget| PaceBudgetSnapshot {
+                now: budget.now,
+                next_hour: budget.next_hour,
+                next_five_hours: budget.next_five_hours,
+                today: budget.today,
+            });
+            let chart = pace_chart(&input, now).map(|chart| PaceChartSnapshot {
+                elapsed_percent: chart.elapsed_percent,
+                used_percent: chart.used_percent,
+                projected_percent: chart.projected_percent,
+            });
+            (budget.is_some() || chart.is_some()).then_some(WindowPaceDetail {
+                window_id,
+                budget,
+                chart,
+            })
+        })
+        .collect()
 }
 
 /// Same decision the refresh path makes in `build_fetch_context`, gated on the
@@ -210,6 +298,7 @@ pub(crate) fn build_provider_detail(
         region: provider_region_lookup(&settings, id.cli_name()),
         manual_cookie_missing: manual_cookie_missing_for(id, &settings),
         accepts_manual_user_agent: provider.accepts_manual_user_agent(),
+        window_paces: Vec::new(),
     };
 
     Ok((detail, settings, id))
@@ -230,6 +319,26 @@ pub(crate) fn merge_cached_snapshot(
     snapshot: &ProviderUsageSnapshot,
     settings: &Settings,
     parsed_provider_id: ProviderId,
+) {
+    merge_cached_snapshot_at(
+        detail,
+        snapshot,
+        settings,
+        parsed_provider_id,
+        Utc::now(),
+        &Local,
+    );
+}
+
+/// [`merge_cached_snapshot`] with the clock and the local time zone injected,
+/// so the pace budget and chart can be tested at a fixed instant.
+pub(crate) fn merge_cached_snapshot_at<Tz: TimeZone>(
+    detail: &mut ProviderDetail,
+    snapshot: &ProviderUsageSnapshot,
+    settings: &Settings,
+    parsed_provider_id: ProviderId,
+    now: DateTime<Utc>,
+    tz: &Tz,
 ) {
     detail.email = snapshot.account_email.clone();
     detail.plan = snapshot.plan_name.clone();
@@ -266,6 +375,7 @@ pub(crate) fn merge_cached_snapshot(
         detail.cost = snapshot.cost.clone();
         detail.pace = snapshot.pace.clone();
         detail.open_ai_api_usage = snapshot.open_ai_api_usage.clone();
+        detail.window_paces = window_pace_details_in(snapshot, now, tz);
     }
     // Shown verbatim behind "Show details"; redact again so every cache
     // path (refresh, seed, restore) reaches the pane scrubbed.

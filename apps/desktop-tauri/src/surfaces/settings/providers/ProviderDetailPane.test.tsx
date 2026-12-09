@@ -138,6 +138,7 @@ function detail(id: string, extra: Partial<ProviderDetail> = {}): ProviderDetail
     region: null,
     manualCookieMissing: false,
     acceptsManualUserAgent: false,
+    windowPaces: [],
     ...extra,
   };
 }

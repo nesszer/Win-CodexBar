@@ -188,5 +188,6 @@
   "cookieSource": "manual",
   "region": "global",
   "manualCookieMissing": true,
-  "acceptsManualUserAgent": true
+  "acceptsManualUserAgent": true,
+  "windowPaces": []
 }

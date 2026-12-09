@@ -98,6 +98,7 @@ fn empty_provider_detail() -> ProviderDetail {
         region: None,
         manual_cookie_missing: false,
         accepts_manual_user_agent: false,
+        window_paces: Vec::new(),
     }
 }
 
@@ -211,6 +212,7 @@ fn full_provider_detail() -> ProviderDetail {
         region: Some("global".to_string()),
         manual_cookie_missing: true,
         accepts_manual_user_agent: true,
+        window_paces: Vec::new(),
     }
 }
 
