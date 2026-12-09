@@ -160,7 +160,7 @@ pub(super) fn codex_cost_from_rates_with_cache_write(
 pub(super) fn codex_fast_allows_long_context(model: &str) -> bool {
     matches!(
         CostUsagePricing::codex_fast_base_model(model).as_str(),
-        "gpt-6-astra" | "gpt-6.1-sol"
+        "gpt-6-astra" | "gpt-6.1-sol" | "gpt-6.1-terra" | "gpt-6-luna"
     )
 }
 
@@ -168,7 +168,7 @@ impl CostUsagePricing {
     /// Whether one request of `input_tokens` can run in the Fast lane of
     /// `model`. Older models offer no Fast lane above the long-context
     /// threshold, so upstream charges such a Priority request the Standard
-    /// cost; Astra publishes long-context Fast rates.
+    /// cost; Astra, GPT-6.1 Sol and Terra, and GPT-6 Luna publish long-context Fast rates.
     pub fn codex_fast_lane_covers(model: &str, input_tokens: u64) -> bool {
         Self::codex_api_fast_multiplier(model).is_some()
             && (input_tokens <= CODEX_LONG_CONTEXT_THRESHOLD

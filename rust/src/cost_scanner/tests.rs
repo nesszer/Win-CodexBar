@@ -20,6 +20,9 @@ use support::{
 #[path = "tests/claude_swap.rs"]
 mod claude_swap;
 
+#[path = "tests/claude_symlink.rs"]
+mod claude_symlink;
+
 #[path = "tests/claude_account.rs"]
 mod claude_account;
 #[cfg(test)]

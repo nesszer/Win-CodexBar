@@ -220,6 +220,22 @@ static CODEX_PRICING: LazyLock<HashMap<&'static str, CodexPricing>> = LazyLock::
                 .with_cache_write(2.5e-6)
                 .with_long_context(4e-6, 1.5e-5, 2e-7, Some(5e-6)),
         ),
+        // GPT-6 Luna pricing (OpenAI model card). Long-context and Fast rates
+        // apply to the whole request above 272K input tokens; cache writes bill
+        // at 1.25x uncached input in both tiers.
+        (
+            "gpt-6-luna",
+            CodexPricing::new(1e-7, 5e-7, 1e-8)
+                .with_cache_write(1.25e-7)
+                .with_long_context(2e-7, 7.5e-7, 2e-8, Some(2.5e-7)),
+        ),
+        // GPT-6.1 Terra, same long-context rule as GPT-6.1 Sol.
+        (
+            "gpt-6.1-terra",
+            CodexPricing::new(1e-6, 5e-6, 5e-8)
+                .with_cache_write(1.25e-6)
+                .with_long_context(2e-6, 7.5e-6, 1e-7, Some(2.5e-6)),
+        ),
     ])
 });
 
@@ -249,6 +265,10 @@ static CLAUDE_PRICING: LazyLock<HashMap<&'static str, ClaudePricing>> = LazyLock
         (
             "claude-mythos-5-1",
             ClaudePricing::new(1e-5, 5e-5, 1.25e-5, 2.5e-7),
+        ),
+        (
+            "claude-mythos-5-2",
+            ClaudePricing::new(8e-6, 4e-5, 1e-5, 2e-7),
         ),
         ("claude-haiku-4-5", CLAUDE_HAIKU_4_5),
         ("claude-haiku-4-5-20251001", CLAUDE_HAIKU_4_5),
@@ -381,12 +401,13 @@ impl CostUsagePricing {
     /// cost × multiplier. Returns `None` for models without a Fast lane.
     ///
     /// Multipliers: gpt-5.4, gpt-5.4-mini, gpt-5.6-sol, gpt-5.6-terra,
-    /// gpt-5.6-luna, gpt-6-astra, gpt-6.1-sol → 2.0; gpt-5.5 → 2.5; else nil.
+    /// gpt-5.6-luna, gpt-6-astra, gpt-6.1-sol, gpt-6.1-terra, gpt-6-luna → 2.0;
+    /// gpt-5.5 → 2.5; else nil.
     pub fn codex_api_fast_multiplier(model: &str) -> Option<f64> {
         let base = Self::codex_fast_base_model(model);
         match base.as_str() {
             "gpt-5.4" | "gpt-5.4-mini" | "gpt-5.6-sol" | "gpt-5.6-terra" | "gpt-5.6-luna"
-            | "gpt-6-astra" | "gpt-6.1-sol" => Some(2.0),
+            | "gpt-6-astra" | "gpt-6.1-sol" | "gpt-6.1-terra" | "gpt-6-luna" => Some(2.0),
             "gpt-5.5" => Some(2.5),
             _ => None,
         }
@@ -396,19 +417,33 @@ impl CostUsagePricing {
     ///
     /// Computes the standard cost for the BASE model (stripping fast/priority
     /// suffixes), then applies the Fast multiplier. Returns `None` when the
-    /// model has no Fast lane or when a model without Astra's published
-    /// long-context Fast rates exceeds the 272 000 threshold.
+    /// model has no Fast lane or when a model without published long-context
+    /// Fast rates exceeds the 272 000 threshold.
     pub fn codex_fast_cost_usd(model: &str, input: u64, cached: u64, output: u64) -> Option<f64> {
+        Self::codex_fast_cost_usd_with_cache_write(model, input, cached, 0, output)
+    }
+
+    /// Fast-tier cost in USD when the request also wrote cache tokens. `input`
+    /// is the inclusive prompt size, as in [`Self::codex_cost_usd_with_cache_write`].
+    pub fn codex_fast_cost_usd_with_cache_write(
+        model: &str,
+        input: u64,
+        cached: u64,
+        cache_write: u64,
+        output: u64,
+    ) -> Option<f64> {
         let multiplier = Self::codex_api_fast_multiplier(model)?;
-        // Older models do not offer Fast for long-context requests. Astra
-        // publishes a Fast rate for the same whole-request long-context tier.
+        // Older models do not offer Fast for long-context requests. Astra,
+        // GPT-6.1 Sol and Terra, and GPT-6 Luna publish a Fast rate for the
+        // same whole-request long-context tier.
         if input > codex_pricing::CODEX_LONG_CONTEXT_THRESHOLD
             && !codex_pricing::codex_fast_allows_long_context(model)
         {
             return None;
         }
         let base = Self::codex_fast_base_model(model);
-        let base_cost = Self::codex_cost_usd(&base, input, cached, output)?;
+        let base_cost =
+            Self::codex_cost_usd_with_cache_write(&base, input, cached, cache_write, output)?;
         Some(base_cost * multiplier)
     }
 

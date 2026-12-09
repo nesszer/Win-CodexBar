@@ -873,7 +873,13 @@ impl CostScanner {
                 }
             };
             let path = entry.path();
+            // A nested directory link (symlink or junction) is not traversed:
+            // it can point outside the projects tree or back into it, and
+            // upstream #4985 keeps this exclusion. Links to transcript files
+            // are still read. Symlinked roots are followed in `walk_claude_root`.
+            let is_link = entry.file_type().is_ok_and(|kind| kind.is_symlink());
             match fs::metadata(&path) {
+                Ok(metadata) if metadata.is_dir() && is_link => {}
                 Ok(metadata) if metadata.is_dir() => {
                     read_failures = read_failures
                         .saturating_add(self.walk_claude_files(&path, cutoff, cancel, on_file));
