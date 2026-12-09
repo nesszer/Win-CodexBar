@@ -158,10 +158,31 @@ Assert-Equal (Get-GitHubRepoFromRemote -Url 'git@github.com:nesszer/Win-CodexBar
 Assert-Equal (Get-GitHubRepoFromRemote -Url 'ssh://git@github.com/nesszer/Win-CodexBar.git') 'nesszer/Win-CodexBar' 'ssh URL remote'
 Assert-Equal (Get-GitHubRepoFromRemote -Url 'https://gitlab.com/a/b.git') '' 'non-GitHub remote yields empty'
 
-Write-Host '==> Docs-only gate diff (circleci-pr-gates.ps1 text guard)'
+Write-Host '==> Docs-only gate diff (circleci-pr-gates.ps1)'
 $gatesText = Get-Content -Raw -LiteralPath (Join-Path $scriptRoot 'circleci-pr-gates.ps1')
 Assert-True ($gatesText.Contains('diff --name-only --no-renames "$base..$Sha"')) 'the docs-only gate diff lists both paths of a move, so code moved under docs/ still runs the checks'
-Assert-True (-not (Test-DocsOnlyDiff -ChangedFiles @('docs/lib.md', 'rust/src/lib.rs'))) 'a code file moved to docs/ is not docs-only once both paths are listed'
+# Behaviour: run the real gate on a rename of lib.rs to lib.md. The probe
+# commits come from a scratch index inside the git dir (overwritten on each
+# run), so the working tree and the real index are never touched.
+$gitId = @('-c', 'user.name=gate-probe', '-c', 'user.email=gate-probe@example.invalid')
+$probeBlob = (& git -C $repoRoot rev-parse 'HEAD:Cargo.toml')
+$savedIndex = $env:GIT_INDEX_FILE
+$env:GIT_INDEX_FILE = Join-Path (& git -C $repoRoot rev-parse --absolute-git-dir) 'gate-probe-index'
+try {
+    & git -C $repoRoot read-tree --empty
+    & git -C $repoRoot update-index --add --cacheinfo "100644,$probeBlob,lib.rs"
+    $probeTreeRs = (& git -C $repoRoot write-tree)
+    & git -C $repoRoot read-tree --empty
+    & git -C $repoRoot update-index --add --cacheinfo "100644,$probeBlob,lib.md"
+    $probeTreeMd = (& git -C $repoRoot write-tree)
+} finally {
+    $env:GIT_INDEX_FILE = $savedIndex
+}
+$probeBase = (& git -C $repoRoot @gitId commit-tree $probeTreeRs -m 'gate probe base')
+$probeHead = (& git -C $repoRoot @gitId commit-tree $probeTreeMd -p $probeBase -m 'gate probe rename')
+Assert-Equal (@(& git -C $repoRoot diff --name-only "$probeBase..$probeHead") -join ',') 'lib.md' 'probe: the default diff detects the rename and lists only lib.md'
+$gateOutput = (& (Join-Path $scriptRoot 'circleci-pr-gates.ps1') -BudgetMode '' -Branch 'test/gate-probe' -PrUrl 'https://github.com/nesszer/Win-CodexBar/pull/1' -PrBaseSha $probeBase -Sha $probeHead -PlanOnly -RepoRoot $repoRoot 6>&1 | Out-String)
+Assert-True ($gateOutput -match '2 changed file\(s\), at least one outside paths-ignore') "renaming lib.rs to lib.md runs the checks (gate said: $($gateOutput.Trim()))"
 
 Write-Host '==> Local check slices (local-check.ps1 text guard)'
 $localCheckText = Get-Content -Raw -LiteralPath (Join-Path $scriptRoot 'local-check.ps1')
