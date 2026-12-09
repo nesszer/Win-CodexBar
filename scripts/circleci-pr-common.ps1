@@ -149,10 +149,11 @@ function Assert-FileSha256 {
 <#
 .SYNOPSIS
     Map a CircleCI node to its pr-check slice. Pure: the node values come in as
-    strings (CIRCLE_NODE_INDEX / CIRCLE_NODE_TOTAL). Only a numeric total above 1
-    splits the work: node 0 runs ci-checks and node 1 runs ci-tests. Any other
-    node index in a split run throws. A missing or non-numeric total runs the
-    full 'ci' slice.
+    strings (CIRCLE_NODE_INDEX / CIRCLE_NODE_TOTAL). A numeric total of 3 splits
+    the work: node 0 runs ci-rust-checks, node 1 runs ci-tests and node 2 runs
+    ci-frontend. Any other split total throws, so a parallelism change can never
+    silently drop a slice. A missing, non-numeric or 1 total runs the full 'ci'
+    slice.
 #>
 function Get-CiSliceForNode {
     param(
@@ -164,14 +165,18 @@ function Get-CiSliceForNode {
     if (-not [int]::TryParse($NodeTotal, [ref]$total) -or $total -le 1) {
         return 'ci'
     }
+    if ($total -ne 3) {
+        throw "CIRCLE_NODE_TOTAL=$total is not supported: pr-check splits over exactly 3 nodes."
+    }
     $index = 0
     if (-not [int]::TryParse($NodeIndex, [ref]$index)) {
         throw "CIRCLE_NODE_INDEX '$NodeIndex' is not an integer (CIRCLE_NODE_TOTAL=$total)."
     }
     switch ($index) {
-        0 { return 'ci-checks' }
+        0 { return 'ci-rust-checks' }
         1 { return 'ci-tests' }
-        default { throw "No CI slice for node $index of ${total}: only nodes 0 and 1 are defined." }
+        2 { return 'ci-frontend' }
+        default { throw "No CI slice for node $index of ${total}: only nodes 0, 1 and 2 are defined." }
     }
 }
 

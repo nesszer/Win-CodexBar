@@ -47,9 +47,13 @@ Move the hosted PR and push check to CircleCI, as a new `pr-check` job in
   download against its official checksum:
   - It downloads `rustup-init.exe` from static.rust-lang.org and checks it
     against the official `.sha256` file next to it.
-  - It downloads the Node 24.22.1 x64 zip and checks it against the SHA-256
-    pinned in `scripts/circleci-pinned-node.sha256` before extracting it. The
-    zip extracts into a fresh directory, so the image's own Node is not replaced.
+  - Only slices that need Node (`ci` and `ci-frontend`) provision it; the
+    Rust-only slices skip it. If the image already reports the exact pinned
+    Node 24.22.1, that image Node is used as part of the trusted base image,
+    with no download and no checksum step. Otherwise the runner downloads the
+    official x64 zip and checks it against the SHA-256 pinned in
+    `scripts/circleci-pinned-node.sha256` before extracting it into a fresh
+    directory, so the image's own Node is not replaced.
   - corepack activates pnpm from the exact `packageManager` pin in
     `apps/desktop-tauri/package.json`.
 - `scripts/circleci-pr-common.ps1` holds the pure checksum and gate logic.

@@ -18,17 +18,25 @@ tags are ignored by that workflow so CircleCI cannot create a competing
 release build or publisher. The validation job has no GitHub release-write
 credential.
 
-The pr-check job runs on two parallel nodes. Both nodes run the same job, so
+The pr-check job runs on three parallel nodes. All nodes run the same job, so
 GitHub still shows one status, `ci/circleci: pr-check`:
 
-- Node 0 runs `-Slice ci-checks`: the CI helper tests, format, write-safety
-  and guard script tests, the frontend install, notices, lint, anti-slop
-  checks, build and tests, then `cargo clippy --workspace`.
+- Node 0 runs `-Slice ci-rust-checks`: the CI helper tests, format and
+  write-safety tests, then `cargo clippy --workspace`.
 - Node 1 runs `-Slice ci-tests`: `cargo test --workspace --no-run --timings`,
-  then `cargo test --workspace`, then the generated bridge types check. Node 1
-  installs no Node or pnpm.
-- `-Slice ci` runs both slices in order. Blacksmith, fork validation and
-  local runs use it.
+  then `cargo test --workspace`, then the generated bridge types check.
+- Node 2 runs `-Slice ci-frontend`: the guard script tests, then the frontend
+  install, notices, lint, anti-slop checks, build and tests.
+- `-Slice ci` runs every step once, in the order below: the fast checks,
+  then the frontend, then clippy and the Rust tests. Blacksmith, fork
+  validation and local runs use it.
+
+Node 1 sets the run time, because its test build has to finish before its
+tests and both must run on one node. Splitting the old node 0 removes its slow
+tail: in 2026-12-09 runs, two-node runs took 326 to 545 s and three-node runs
+305 to 397 s, for about 11% more credits. Expect fewer slow outliers rather
+than a fixed saving; node 1's own time varies by about 90 s between runs. `Get-CiSliceForNode` throws on any split other
+than three nodes, so a parallelism change can't silently drop a slice.
 
 `scripts/run-circleci-pr-check.ps1` picks the slice from `CIRCLE_NODE_INDEX`
 and `CIRCLE_NODE_TOTAL`. The hosted PR check delegates to
@@ -59,19 +67,19 @@ minute. Caches save only after a green run: keys are immutable, so a run that
 fails before the Rust compile must not claim the key with an empty `target`.
 Each node has its own cache keys (the node index is part of the key). Parallel
 nodes that share one immutable key would race: the first finisher keeps a cache
-that lacks the other node's files, for example the pnpm store, which only node 0
+that lacks the other node's files, for example the pnpm store, which only node 2
 fills.
 
 Toolchains are not cached on CircleCI. Rust is installed fresh on every run:
 rustup fetches the pinned Rust version over HTTPS from static.rust-lang.org and
 checks each component against that release's manifest, which comes from the
-same host. Only node 0 (`ci-checks`) needs Node. If the CircleCI image already
+same host. Only node 2 (`ci-frontend`) needs Node. If the CircleCI image already
 reports the exact pinned version, that image Node is used as part of the trusted
 base image, with no download. Otherwise, the official zip is downloaded fresh
 and checked against the SHA-256 pinned in `scripts/circleci-pinned-node.sha256`
 before it is extracted. Any pipeline can write a
 CircleCI cache, so an executable toolchain is never restored from one. Setup
-seconds (Rust, and Node and pnpm on node 0) are written to
+seconds (Rust, and Node and pnpm on node 2) are written to
 `setup-timings-<slice>.txt` in the `ci-timings` artifact.
 
 The build caches (`pr-check-target-v4`, `pr-check-cargo-v2` and
