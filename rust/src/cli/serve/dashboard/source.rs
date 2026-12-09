@@ -63,6 +63,9 @@ pub struct SnapshotProducer {
     /// `serve --all-accounts`: add every configured token account as account
     /// rows, private by default (upstream merge a379b25de).
     pub all_accounts: bool,
+    /// `codexbar dashboard --no-cost`: skip the local cost scan and cost
+    /// fields. Serve keeps it on.
+    pub include_cost: bool,
 }
 
 impl SnapshotProducer {
@@ -73,11 +76,17 @@ impl SnapshotProducer {
             version: env!("CARGO_PKG_VERSION").to_string(),
             fetch_timeout: Some(PROVIDER_FETCH_TIMEOUT),
             all_accounts: false,
+            include_cost: true,
         }
     }
 
     pub fn with_all_accounts(mut self, all_accounts: bool) -> Self {
         self.all_accounts = all_accounts;
+        self
+    }
+
+    pub fn with_cost(mut self, include_cost: bool) -> Self {
+        self.include_cost = include_cost;
         self
     }
 
@@ -169,7 +178,7 @@ impl SnapshotProducer {
         }
 
         let (costs, claude_accounts) = tokio::join!(
-            collect_costs(provider_ids.contains(&ProviderId::Pi)),
+            costs_when_included(self.include_cost, provider_ids.contains(&ProviderId::Pi)),
             collect_claude_accounts(provider_ids.contains(&ProviderId::Claude), &settings, None),
         );
 
@@ -345,6 +354,19 @@ fn timeout_error(label: Option<&str>, budget: FetchBudget) -> String {
     match label {
         Some(label) => format!("{label}: fetch timed out after {secs}s"),
         None => format!("fetch timed out after {secs}s"),
+    }
+}
+
+/// Cost half of the snapshot join. `include_cost == false` (`--no-cost`)
+/// never starts the local log scan.
+async fn costs_when_included(
+    include_cost: bool,
+    pi_selected: bool,
+) -> HashMap<String, RawCostPayload> {
+    if include_cost {
+        collect_costs(pi_selected).await
+    } else {
+        HashMap::new()
     }
 }
 
@@ -919,6 +941,20 @@ mod tests {
         assert_eq!(producer.identity, Some(DashboardIdentity::Redacted));
         assert_eq!(producer.refresh_seconds, 60);
         assert!(!producer.version.is_empty());
+    }
+
+    #[test]
+    fn producer_cost_collection_defaults_on_and_quota_only_turns_it_off() {
+        let producer = SnapshotProducer::new(60, None);
+        assert!(producer.include_cost);
+        assert!(!producer.clone().with_cost(false).include_cost);
+        assert!(producer.with_cost(false).with_cost(true).include_cost);
+    }
+
+    #[tokio::test]
+    async fn quota_only_never_builds_local_cost_payloads() {
+        assert!(costs_when_included(false, false).await.is_empty());
+        assert!(costs_when_included(false, true).await.is_empty());
     }
 
     #[test]
