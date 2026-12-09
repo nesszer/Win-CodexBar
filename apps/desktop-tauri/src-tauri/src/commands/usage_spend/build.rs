@@ -443,6 +443,7 @@ pub(super) fn build_usage_spend_summary(
             currency: row.currency.clone(),
             period_cost: row.period_cost,
             period_tokens: row.period_tokens,
+            included_in_overview: row.included_in_overview,
         })
         .collect();
     let model_sources = model_sources_for_rows(&row_facts, &period_model_sources);
@@ -793,6 +794,8 @@ pub(super) struct RowFacts {
     pub(super) currency: String,
     pub(super) period_cost: Option<f64>,
     pub(super) period_tokens: Option<u64>,
+    /// Whether the row feeds the shared spend totals. Models ranks only these rows.
+    pub(super) included_in_overview: bool,
 }
 
 /// Whether a provider's native history is incomplete for the period. Only a
@@ -815,13 +818,17 @@ pub(super) fn pi_row_selected(
         || cached.iter().any(|snapshot| snapshot.provider_id == "pi")
 }
 
-/// One unranked source per summary row, before hidden sources are removed. A row
+/// One unranked source per overview row, before hidden sources are removed. A row
 /// with model rows takes them in USD; any other row keeps its own currency and has none.
+/// Rows outside the shared overview (Pi) are skipped: the Models view shares the
+/// overview's denominator, like upstream, so Pi's repeated Codex/Claude usage can't
+/// be counted twice.
 pub(super) fn model_sources_for_rows(
     rows: &[RowFacts],
     period_sources: &HashMap<String, PeriodModelSource>,
 ) -> Vec<SpendModelSource> {
     rows.iter()
+        .filter(|row| row.included_in_overview)
         .map(|row| {
             let (currency, history_partial, unpriced_requests, models, period_cost) =
                 match period_sources.get(row.provider_id.as_str()) {
@@ -966,6 +973,7 @@ mod model_source_tests {
             currency: currency.to_string(),
             period_cost: cost,
             period_tokens: tokens,
+            included_in_overview: true,
         }
     }
 
@@ -1093,6 +1101,30 @@ mod model_source_tests {
         let shown = groups(&rows, &sources, &[]);
         assert!(shown[0].partial);
         assert!(shown[0].rows.iter().all(|row| row.share.is_none()));
+    }
+
+    #[test]
+    fn pi_row_outside_the_overview_stays_out_of_the_model_ranking() {
+        let rows = [
+            row("codex", "USD", Some(60.0), Some(100)),
+            RowFacts {
+                included_in_overview: false,
+                ..row("pi", "USD", Some(40.0), Some(500))
+            },
+        ];
+        let mut sources = HashMap::new();
+        sources.insert(
+            "codex".to_string(),
+            period(vec![model("gpt", Some(60.0), Some(100))], false),
+        );
+        sources.insert(
+            "pi".to_string(),
+            period(vec![model("gpt", Some(40.0), Some(500))], false),
+        );
+        let shown = groups(&rows, &sources, &[]);
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[0].rows.len(), 1);
+        assert_eq!(shown[0].rows[0].share, Some(1.0));
     }
 
     #[test]
