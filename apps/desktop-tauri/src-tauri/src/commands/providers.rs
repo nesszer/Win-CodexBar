@@ -6,7 +6,9 @@ use super::provider_refresh::{
 use super::warning_identity::WarningIdentity;
 use super::*;
 use chrono::{Local, Utc};
-use codexbar::core::{HookUsageWindow, RefreshInteraction, scope_refresh_interaction};
+use codexbar::core::{
+    HookUsageWindow, ProviderPlanObservation, RefreshInteraction, scope_refresh_interaction,
+};
 use codexbar::notifications::{LimitResetObservation, LimitResetSample, WarningScope};
 use serde::Serialize;
 use std::sync::Arc;
@@ -532,6 +534,27 @@ fn dispatch_usage_updated_hook(
     } else {
         Some(format!("provider-account:{rate_limit_scope}"))
     };
+    let (primary, secondary, plan) = usage_updated_hook_inputs(snapshot);
+    codexbar::core::dispatch_usage_updated_hook(
+        hooks_enabled,
+        provider.cli_name(),
+        &primary,
+        secondary.as_ref(),
+        account,
+        plan.as_ref(),
+        rate_limit_scope,
+    );
+}
+
+/// Quota windows and plan provenance for the usage_updated hook. Split out of
+/// the dispatch so tests can check that the plan reaches the hook inputs.
+fn usage_updated_hook_inputs(
+    snapshot: &ProviderUsageSnapshot,
+) -> (
+    HookUsageWindow,
+    Option<HookUsageWindow>,
+    Option<ProviderPlanObservation>,
+) {
     let primary = HookUsageWindow {
         used_percent: snapshot.primary.used_percent,
         window_minutes: snapshot.primary.window_minutes,
@@ -544,15 +567,7 @@ fn dispatch_usage_updated_hook(
         resets_at: window.resets_at.clone(),
         is_informational: window.is_informational,
     });
-    codexbar::core::dispatch_usage_updated_hook(
-        hooks_enabled,
-        provider.cli_name(),
-        &primary,
-        secondary.as_ref(),
-        account,
-        snapshot.plan_observation.as_ref(),
-        rate_limit_scope,
-    );
+    (primary, secondary, snapshot.plan_observation.clone())
 }
 
 #[cfg(test)]
@@ -824,5 +839,36 @@ mod refresh_scope_tests {
         assert!(!RefreshScope::AutoResume.polls_status());
     }
 }
+#[cfg(test)]
+mod usage_updated_hook_tests {
+    use super::*;
+    use codexbar::core::PlanSource;
+
+    #[test]
+    fn hook_inputs_carry_plan_provenance_but_not_the_display_label() {
+        let observed = ProviderUsageSnapshot {
+            plan_observation: ProviderPlanObservation::new(
+                Some("pro"),
+                PlanSource::UsageResponse,
+                chrono::Utc::now(),
+            ),
+            ..Default::default()
+        };
+        let (_, _, plan) = usage_updated_hook_inputs(&observed);
+        assert_eq!(plan, observed.plan_observation);
+        assert_eq!(
+            plan.as_ref().map(|plan| plan.raw_plan.as_str()),
+            Some("pro")
+        );
+
+        let labelled = ProviderUsageSnapshot {
+            plan_name: Some("ChatGPT Pro".to_string()),
+            ..Default::default()
+        };
+        let (_, _, plan) = usage_updated_hook_inputs(&labelled);
+        assert!(plan.is_none());
+    }
+}
+
 #[cfg(test)]
 mod predictive_warning_tests;
