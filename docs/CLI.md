@@ -336,9 +336,12 @@ The metrics leave out unknown, informational, non-finite and dynamic additional-
 ```powershell
 codexbar dashboard --pretty
 codexbar dashboard --output C:\temp\codexbar-snapshot.json
+codexbar dashboard --no-cost --pretty
 ```
 
 `dashboard` prints one dashboard-v1 snapshot. `--output` writes it atomically to a file whose folder must already exist. `--timeout` defaults to 30 seconds, and 0 turns it off. `--identity` defaults to `redacted`. `full` shows real account emails, so use it only where the output stays private.
+
+`--no-cost` skips the local cost scan for quota-only consumers. Usage windows and accounts keep their normal behavior, and the local cost fields are absent. Spend that the provider's usage fetch reports still appears. Without the flag, the cost scan and `--timeout` behave as before.
 
 ## Manage settings from the CLI
 
