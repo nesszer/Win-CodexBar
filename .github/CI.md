@@ -35,7 +35,11 @@ Node 1 sets the run time, because its test build has to finish before its
 tests and both must run on one node. Splitting the old node 0 removes its slow
 tail: in 2026-12-09 runs, two-node runs took 326 to 545 s and three-node runs
 305 to 397 s, for about 11% more credits. Expect fewer slow outliers rather
-than a fixed saving; node 1's own time varies by about 90 s between runs. `Get-CiSliceForNode` throws on any split other
+than a fixed saving; node 1's own time varies by about 90 s between runs.
+Node 1 runs the Rust tests with `RUST_TEST_THREADS=8`. Most tests wait on
+processes, sockets or timeouts, so the lib tests take about 70 s with 8 threads
+instead of 84 s with 4. The 16-thread run was faster, but it slowed one
+timeout-bound PTY test too much. `Get-CiSliceForNode` throws on any split other
 than three nodes, so a parallelism change can't silently drop a slice.
 
 `scripts/run-circleci-pr-check.ps1` picks the slice from `CIRCLE_NODE_INDEX`

@@ -80,8 +80,9 @@ CircleCI copies that folder to the `ci-timings` artifact.
 On CircleCI, Rust uses rustup's `minimal` profile with `rustfmt` and `clippy`. The
 job also sets `CARGO_PROFILE_DEV_DEBUG=0` and `rust-lld` as the MSVC linker. Both
 apply to the CircleCI job only. The job also enables incremental compilation for
-workspace crates (`CARGO_PROFILE_DEV_INCREMENTAL=true`), and its target cache key
-ends with the ISO week from `.circleci-cache-week`.
+workspace crates (`CARGO_PROFILE_DEV_INCREMENTAL=true`), runs Rust tests with 8
+threads on the 4 vCPUs (`RUST_TEST_THREADS=8`, because most tests wait rather than
+compute), and its target cache key ends with the ISO week from `.circleci-cache-week`.
 
 Toolchains are not cached on CircleCI. Rust is installed fresh on every run, and
 rustup checks components against the release manifest from static.rust-lang.org.
