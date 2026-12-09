@@ -62,11 +62,14 @@ nodes that share one immutable key would race: the first finisher keeps a cache
 that lacks the other node's files, for example the pnpm store, which only node 0
 fills.
 
-Toolchains are not cached on CircleCI. Rust and Node are installed fresh on
-every run. rustup fetches the pinned Rust version over HTTPS from
-static.rust-lang.org and checks each component against that release's manifest,
-which comes from the same host. The Node zip is checked against the SHA-256
-pinned in `scripts/circleci-pinned-node.sha256`. Any pipeline can write a
+Toolchains are not cached on CircleCI. Rust is installed fresh on every run:
+rustup fetches the pinned Rust version over HTTPS from static.rust-lang.org and
+checks each component against that release's manifest, which comes from the
+same host. Only node 0 (`ci-checks`) needs Node. If the CircleCI image already
+reports the exact pinned version, that image Node is used as part of the trusted
+base image, with no download. Otherwise, the official zip is downloaded fresh
+and checked against the SHA-256 pinned in `scripts/circleci-pinned-node.sha256`
+before it is extracted. Any pipeline can write a
 CircleCI cache, so an executable toolchain is never restored from one. Setup
 seconds (Rust, and Node and pnpm on node 0) are written to
 `setup-timings-<slice>.txt` in the `ci-timings` artifact.

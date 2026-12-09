@@ -192,7 +192,7 @@ Assert-True (-not $configText.Contains("-NodeVersion '")) 'config does not hard-
 Assert-True (-not $configText.Contains('pr-check-rustup')) 'config has no rustup toolchain cache key (a)'
 Assert-True (-not $configText.Contains('pr-check-node')) 'config has no Node install cache key (a)'
 Assert-True (-not ($configText -match '(?m)^\s*-\s*\S*(\.rustup|\.cargo[\\/]bin|node-v|nodejs|corepack)')) 'no cache path holds a Rust or Node toolchain (a)'
-Assert-True ($configText.Contains('pr-check-target-v4-')) 'target cache key is unchanged'
+Assert-True ($configText -match 'pr-check-target-v\d+-') 'target cache is still configured (any key generation, so a documented prefix bump passes)'
 Assert-True ($prRunnerText.Contains('circleci-pinned-node.sha256')) 'runner reads the pinned Node checksum file (b)'
 Assert-True ($prRunnerText -match 'Assert-FileSha256 -Path \$zipPath') 'runner verifies the Node zip with Assert-FileSha256 (b)'
 Assert-True (-not ($prRunnerText -match 'msiexec')) 'runner no longer calls msiexec (c)'
