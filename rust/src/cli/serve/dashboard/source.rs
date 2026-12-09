@@ -170,7 +170,7 @@ impl SnapshotProducer {
 
         let (costs, claude_accounts) = tokio::join!(
             collect_costs(provider_ids.contains(&ProviderId::Pi)),
-            collect_claude_accounts(provider_ids.contains(&ProviderId::Claude), &settings),
+            collect_claude_accounts(provider_ids.contains(&ProviderId::Claude), &settings, None),
         );
 
         let mut indexed = Vec::with_capacity(provider_ids.len());
@@ -407,50 +407,96 @@ async fn collect_costs(pi_selected: bool) -> HashMap<String, RawCostPayload> {
     }
 }
 
+/// One Claude token account with the fetch context it runs with.
+struct ClaudeAccountRow {
+    account: TokenAccount,
+    active: bool,
+    ctx: FetchContext,
+}
+
+/// The configured Claude token accounts with their fetch contexts, or `None`
+/// when none is configured. `web_timeout` (seconds) overrides the web fetch
+/// timeout when given, as the `/usage` request budget does.
+fn claude_account_rows(
+    store: &crate::core::TokenAccountStore,
+    settings: &Settings,
+    web_timeout: Option<u64>,
+) -> Result<Option<Vec<ClaudeAccountRow>>, String> {
+    let data = store
+        .load_provider(ProviderId::Claude)
+        .map_err(|error| format!("claude token accounts unavailable: {error}"))?;
+    if data.accounts.is_empty() {
+        return Ok(None);
+    }
+    let active_index = data.active_account().map(|active| active.id);
+    let rows = data
+        .accounts
+        .into_iter()
+        .map(|account| {
+            let header = crate::core::TokenAccountSupport::normalized_cookie_header(
+                ProviderId::Claude,
+                &account.token,
+            );
+            let mut ctx = FetchContext {
+                manual_cookie_header: Some(header),
+                ..FetchContext::default()
+            };
+            populate_api_region_from_settings(ProviderId::Claude, settings, &mut ctx);
+            if let Some(web_timeout) = web_timeout {
+                ctx.web_timeout = web_timeout;
+            }
+            let active = active_index == Some(account.id);
+            ClaudeAccountRow {
+                account,
+                active,
+                ctx,
+            }
+        })
+        .collect();
+    Ok(Some(rows))
+}
+
 /// Claude token-account rows (upstream "claude-swap" analog): per-account
 /// cookie-override fetches, active flag from the store, errors as rows.
 async fn collect_claude_accounts(
     claude_enabled: bool,
     settings: &Settings,
+    web_timeout: Option<u64>,
 ) -> Option<ClaudeAccountsInput> {
     if !claude_enabled {
         return None;
     }
-    let data = match crate::core::TokenAccountStore::new().load_provider(ProviderId::Claude) {
-        Ok(data) => data,
+    let rows = match claude_account_rows(
+        &crate::core::TokenAccountStore::new(),
+        settings,
+        web_timeout,
+    ) {
+        Ok(Some(rows)) => rows,
+        // No accounts: absent section (same as upstream when the adapter is off).
+        Ok(None) => return None,
         Err(error) => {
             return Some(ClaudeAccountsInput {
-                accounts: Err(format!("claude token accounts unavailable: {error}")),
+                accounts: Err(error),
                 incomplete: false,
             });
         }
     };
-    let active_index = data.active_account().map(|active| active.id);
     let mut set = tokio::task::JoinSet::new();
-    for (index, account) in data.accounts.iter().cloned().enumerate() {
-        let header = crate::core::TokenAccountSupport::normalized_cookie_header(
-            ProviderId::Claude,
-            &account.token,
-        );
-        let mut ctx = FetchContext {
-            manual_cookie_header: Some(header),
-            ..FetchContext::default()
-        };
-        populate_api_region_from_settings(ProviderId::Claude, settings, &mut ctx);
+    for (index, row) in rows.into_iter().enumerate() {
         set.spawn(async move {
             let fetch = bounded_fetch(
                 ProviderId::Claude,
-                ctx,
-                Some(&account.label),
+                row.ctx,
+                Some(&row.account.label),
                 Some(FetchBudget::whole(ACCOUNT_FETCH_TIMEOUT)),
             )
             .await;
             (
                 index,
                 AccountFetchEnvelope {
-                    id: account.id.to_string(),
-                    label: account.label.clone(),
-                    active: active_index == Some(account.id),
+                    id: format!("token:{}", row.account.id),
+                    label: row.account.label.clone(),
+                    active: row.active,
                     fetch,
                 },
             )
@@ -478,20 +524,18 @@ async fn collect_claude_accounts(
 
 /// Account rows for `/usage?allAccounts=true` (upstream
 /// `DashboardAccountCollector`). `None` keeps the provider's single row.
-/// Claude reuses the dashboard's Claude account section and, as upstream does,
-/// keeps its single row while claude-swap is active; other providers use the
-/// dashboard's token-account plan. No build deadline applies here: the
-/// `/usage` provider deadline bounds these fetches.
+/// Claude reuses the dashboard's Claude account collection and expands its
+/// configured token accounts even while claude-swap is on, as upstream does for
+/// an explicit raw request. Other providers use the dashboard's token-account
+/// plan. No build deadline applies here: the `/usage` provider deadline bounds
+/// these fetches.
 pub(in crate::cli::serve) async fn usage_account_section(
     provider_id: ProviderId,
     settings: &Settings,
     web_timeout: u64,
 ) -> Option<ClaudeAccountsInput> {
     if provider_id == ProviderId::Claude {
-        if settings.claude_swap_active() {
-            return None;
-        }
-        return collect_claude_accounts(true, settings).await;
+        return collect_claude_accounts(true, settings, Some(web_timeout)).await;
     }
     let mut plan = match plan_token_accounts(&[provider_id], settings).remove(&provider_id)? {
         Ok(plan) => plan,
@@ -1249,5 +1293,60 @@ mod tests {
             timeout_error(Some("Work"), budget),
             "Work: fetch timed out after 75s"
         );
+    }
+}
+
+#[cfg(test)]
+mod usage_account_tests {
+    use super::*;
+    use crate::core::{ProviderAccountData, TokenAccount, TokenAccountStore};
+
+    /// A store file in a temporary directory holding `count` Claude accounts,
+    /// with the account at `active_index` active.
+    fn claude_store(count: usize, active_index: usize) -> (tempfile::TempDir, TokenAccountStore) {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let store = TokenAccountStore::with_path(dir.path().join("token-accounts.json"));
+        let mut data = ProviderAccountData::new();
+        for index in 0..count {
+            data.add_account(TokenAccount::new(
+                format!("Account {index}"),
+                format!("sk-ant-test-{index}"),
+            ));
+        }
+        data.set_active(active_index);
+        store
+            .save_provider(ProviderId::Claude, &data)
+            .expect("save accounts");
+        (dir, store)
+    }
+
+    /// Claude's configured accounts all reach the `/usage` expansion, also with
+    /// claude-swap on: the account collection has no claude-swap exclusion.
+    #[test]
+    fn claude_accounts_expand_with_claude_swap_enabled() {
+        let mut settings = Settings::default();
+        settings.set_claude_swap_enabled(true);
+        let (_dir, store) = claude_store(2, 1);
+        let rows = claude_account_rows(&store, &settings, Some(7))
+            .expect("accounts readable")
+            .expect("two configured accounts");
+        assert_eq!(rows.len(), 2, "one row per configured account");
+        assert_eq!(
+            rows.iter().map(|row| row.active).collect::<Vec<_>>(),
+            vec![false, true],
+            "the active account is flagged"
+        );
+        assert!(
+            rows.iter().all(|row| row.ctx.web_timeout == 7),
+            "the request's web timeout reaches each account context"
+        );
+    }
+
+    #[test]
+    fn claude_without_configured_accounts_keeps_one_row() {
+        let settings = Settings::default();
+        let (_dir, store) = claude_store(0, 0);
+        let rows = claude_account_rows(&store, &settings, None).expect("accounts readable");
+        assert!(rows.is_none(), "no accounts means no expansion");
     }
 }

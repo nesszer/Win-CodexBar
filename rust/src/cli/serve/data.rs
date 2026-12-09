@@ -192,8 +192,10 @@ pub(super) async fn usage_response(
                 tracing::warn!(provider = provider_id.cli_name(), %error, "stored credentials unavailable");
             }
             let pace_work_days = settings.weekly_progress_work_days;
-            // An expanded provider's accounts carry their own credentials, so
-            // the stored ones applied above are not used for them.
+            // An expanded provider's account section builds each account's own
+            // context (the stored key is only its fallback there). The provider
+            // row below runs with the stored credentials, and only when no
+            // section comes back.
             let account_settings = all_accounts.then(|| settings.clone());
             let web_timeout = ctx.web_timeout;
             async move {
@@ -238,21 +240,16 @@ fn account_usage_rows(
     rows
 }
 
-/// One account's `/usage` row: the provider row plus an `account` object with
-/// `id`, `active`, and `label` unless `redact` is set. While redacted, error
-/// text is neutral, because an account's error can name the account.
+/// One account's `/usage` row: the provider row plus an `account` string with
+/// the account label, left out when `redact` is set. While redacted, error text
+/// is neutral, because an account's error can name the account.
 fn account_usage_row(
     provider_id: ProviderId,
     account: AccountFetchEnvelope,
     pace_work_days: Option<u8>,
     redact: bool,
 ) -> Value {
-    let AccountFetchEnvelope {
-        id,
-        label,
-        active,
-        fetch,
-    } = account;
+    let AccountFetchEnvelope { label, fetch, .. } = account;
     let mut row = match fetch {
         Ok(result) => usage_row(provider_id, result, pace_work_days),
         Err(_) if redact => error_row(
@@ -263,11 +260,9 @@ fn account_usage_row(
         ),
         Err(error) => error_row(provider_id, &error, ERROR_KIND_UNKNOWN, None),
     };
-    let mut account_json = json!({ "id": id, "active": active });
     if !redact {
-        account_json["label"] = json!(label);
+        row["account"] = json!(label);
     }
-    row["account"] = account_json;
     row
 }
 
@@ -364,7 +359,7 @@ where
             .value_gated(
                 &key,
                 deadline,
-                || operations.usage_starts.gate(&key, force),
+                || operations.usage_starts.gate(provider_id.cli_name(), force),
                 || fetch(provider_id),
             )
             .await;
@@ -759,6 +754,48 @@ mod tests {
         );
     }
 
+    /// The forced-start spacing belongs to the provider, so a plain and an
+    /// `allAccounts` forced request for it cannot start back to back.
+    #[tokio::test(start_paused = true)]
+    async fn forced_spacing_is_shared_by_plain_and_all_account_usage() {
+        let operations = DataOperations::default();
+        collect_usage_rows(
+            vec![ProviderId::Claude],
+            None,
+            false,
+            |id| usage_operation_key(id, false, None),
+            &operations,
+            |provider_id| async move { ready_row(provider_id) },
+        )
+        .await;
+
+        let started = Instant::now();
+        let fetched = std::sync::Arc::new(std::sync::Mutex::new(Vec::<Duration>::new()));
+        let recorder = std::sync::Arc::clone(&fetched);
+        let rows = collect_usage_rows(
+            vec![ProviderId::Claude],
+            None,
+            true,
+            |id| usage_operation_key(id, true, None),
+            &operations,
+            move |provider_id| {
+                let recorder = std::sync::Arc::clone(&recorder);
+                async move {
+                    recorder.lock().unwrap().push(started.elapsed());
+                    ready_row(provider_id)
+                }
+            },
+        )
+        .await;
+        assert_eq!(rows, vec![ready_row(ProviderId::Claude)]);
+        let waited = fetched.lock().unwrap()[0];
+        assert!(
+            waited >= Duration::from_secs(5)
+                && waited < Duration::from_secs(5) + Duration::from_millis(5),
+            "the allAccounts fetch waits out the plain fetch's spacing, got {waited:?}"
+        );
+    }
+
     #[tokio::test(start_paused = true)]
     async fn forced_usage_joins_a_running_measurement() {
         let operations = DataOperations::default();
@@ -885,7 +922,6 @@ mod tests {
         );
     }
 
-    /// A plain `/usage` and an `allAccounts` one for the same provider never
     /// An active token account is part of the key: a request for another
     /// account runs its own fetch while the first account's fetch is in flight.
     #[tokio::test]
@@ -956,6 +992,7 @@ mod tests {
         );
     }
 
+    /// A plain `/usage` and an `allAccounts` one for the same provider never
     /// share an operation: the all-accounts request runs its own fetch while
     /// the plain one is still in flight, and each request gets its own rows.
     #[tokio::test]
@@ -1022,8 +1059,8 @@ mod tests {
         );
     }
 
-    /// Account rows name the account by id and active flag, and carry its label
-    /// only while personal info is shown; error text is neutral while hidden.
+    /// Account rows carry the label in `account` only while personal info is
+    /// shown; error text is neutral while hidden.
     #[test]
     fn account_rows_hide_labels_and_error_text_while_personal_info_is_hidden() {
         let account = |fetch: Result<ProviderFetchResult, String>| AccountFetchEnvelope {
@@ -1035,15 +1072,11 @@ mod tests {
         let failure = || Err("work@example.com: login expired".to_string());
 
         let shown = account_usage_row(ProviderId::Codex, account(failure()), None, false);
-        assert_eq!(shown["account"]["id"], "token:1");
-        assert_eq!(shown["account"]["active"], true);
-        assert_eq!(shown["account"]["label"], "work@example.com");
+        assert_eq!(shown["account"], "work@example.com");
         assert_eq!(shown["error"], "work@example.com: login expired");
 
         let hidden = account_usage_row(ProviderId::Codex, account(failure()), None, true);
-        assert_eq!(hidden["account"]["id"], "token:1");
-        assert_eq!(hidden["account"]["active"], true);
-        assert!(hidden["account"].get("label").is_none());
+        assert!(hidden.get("account").is_none());
         assert_eq!(hidden["provider"], "codex");
         assert_eq!(hidden["error"], "codex account usage failed");
         assert!(!hidden.to_string().contains("example.com"));
