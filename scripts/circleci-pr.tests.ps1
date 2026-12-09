@@ -170,4 +170,13 @@ Assert-True ($localCheckText -match [regex]::Escape('$Slice -in @(''ci'', ''ci-c
 Assert-True ($localCheckText -match [regex]::Escape('$Slice -in @(''ci'', ''ci-tests'')')) 'the ci slice still includes the ci-tests steps'
 Assert-True ($localCheckText -match 'Assert-GeneratedBindingsClean\s*\r?\n') 'ci-tests still checks the generated bindings'
 
+Write-Host '==> ISO week stamp for the target cache key (Get-IsoWeekStamp)'
+Assert-Equal (Get-IsoWeekStamp -Date ([datetime]'2026-12-09')) '2026-W50' 'Wed 2026-12-09 is in 2026-W50'
+Assert-Equal (Get-IsoWeekStamp -Date ([datetime]'2027-01-01')) '2026-W53' 'Fri 2027-01-01 belongs to 2026-W53'
+Assert-Equal (Get-IsoWeekStamp -Date ([datetime]'2026-01-01')) '2026-W01' 'Thu 2026-01-01 is 2026-W01'
+Assert-Equal (Get-IsoWeekStamp -Date ([datetime]'2024-12-30')) '2025-W01' 'Mon 2024-12-30 is 2025-W01'
+Assert-Equal (Get-IsoWeekStamp -Date ([datetime]'2021-01-03')) '2020-W53' 'Sun 2021-01-03 belongs to 2020-W53'
+Assert-Equal (Get-IsoWeekStamp -Date ([datetime]'2026-12-06')) '2026-W49' 'Sun 2026-12-06 ends 2026-W49'
+Assert-Equal (Get-IsoWeekStamp -Date ([datetime]'2026-12-07')) '2026-W50' 'Mon 2026-12-07 starts 2026-W50'
+
 Write-Host 'CircleCI focused tests passed.'

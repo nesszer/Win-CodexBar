@@ -78,7 +78,9 @@ CircleCI copies that folder to the `ci-timings` artifact.
 
 On CircleCI, Rust uses rustup's `minimal` profile with `rustfmt` and `clippy`. The
 job also sets `CARGO_PROFILE_DEV_DEBUG=0` and `rust-lld` as the MSVC linker. Both
-apply to the CircleCI job only.
+apply to the CircleCI job only. The job also enables incremental compilation for
+workspace crates (`CARGO_PROFILE_DEV_INCREMENTAL=true`), and its target cache key
+ends with the ISO week from `.circleci-cache-week`.
 
 A push to `main` or `master` skips the full checks when HEAD has the same tree as a
 parent that is the head of a PR into `main` and whose every `ci/circleci: pr-check`

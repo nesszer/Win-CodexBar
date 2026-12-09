@@ -254,3 +254,25 @@ function Get-GitHubRepoFromRemote {
     }
     return ''
 }
+
+<#
+.SYNOPSIS
+    ISO 8601 year-week stamp (for example 2026-W50) of a date, used by the weekly
+    CircleCI target cache key. Pure: only the date passed in is read. The year is
+    the year of the week's Thursday, so a late-December or early-January date can
+    belong to the neighbouring year.
+#>
+function Get-IsoWeekStamp {
+    param([Parameter(Mandatory)][datetime]$Date)
+
+    $day = $Date.Date
+    $isoDayOfWeek = [int]$day.DayOfWeek
+    if ($isoDayOfWeek -eq 0) { $isoDayOfWeek = 7 }
+    # The ISO week containing a date is identified by its Thursday.
+    $thursday = $day.AddDays(4 - $isoDayOfWeek)
+    $week = [System.Globalization.CultureInfo]::InvariantCulture.Calendar.GetWeekOfYear(
+        $thursday,
+        [System.Globalization.CalendarWeekRule]::FirstFourDayWeek,
+        [System.DayOfWeek]::Monday)
+    return ('{0:0000}-W{1:00}' -f $thursday.Year, $week)
+}
