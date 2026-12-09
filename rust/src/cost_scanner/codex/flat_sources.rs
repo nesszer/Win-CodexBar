@@ -158,6 +158,11 @@ fn rollout_file_name(path: &Path) -> Option<&str> {
         .filter(|name| name.starts_with("rollout-"))
 }
 
+/// Whether `twin` is a regular file and the same physical file as `path`.
+fn is_same_physical_file(twin: &Path, path: &Path) -> bool {
+    twin.is_file() && codex_physical_key(twin) == codex_physical_key(path)
+}
+
 fn current_identity(path: &Path) -> Option<String> {
     let metadata = fs::metadata(path).ok()?;
     JsonlScanner::codex_file_identity(path, &metadata)
@@ -246,22 +251,31 @@ impl CodexFlatListing {
                     listing.copies.push(path.to_string_lossy().to_string());
                     continue;
                 }
-                // A dated partition under the archive is a copy only when it is the
-                // same physical file as the partition at the same relative path.
-                // A flat rollout is a copy when its name dates a partition.
+                // A dated partition under the archive is a copy when the same physical
+                // file sits at the same relative path under any sessions root, so an
+                // alias into another home counts once. A flat rollout is a copy when
+                // its name dates a partition, in its own home or as the same file in
+                // another.
                 let in_archive_partition = is_archive && path.parent() != Some(dir.as_path());
-                let has_dated_twin = match (sessions_dir, in_archive_partition) {
-                    (Some(sessions_dir), true) => path
-                        .strip_prefix(&dir)
-                        .ok()
-                        .map(|relative| sessions_dir.join(relative))
-                        .is_some_and(|twin| {
-                            twin.is_file() && codex_physical_key(&twin) == codex_physical_key(&path)
-                        }),
-                    _ => sessions_dir
-                        .zip(path.file_name().and_then(|name| name.to_str()))
+                let has_dated_twin = if in_archive_partition {
+                    path.strip_prefix(&dir).ok().is_some_and(|relative| {
+                        sessions_dirs.iter().any(|sessions_dir| {
+                            is_same_physical_file(&sessions_dir.join(relative), &path)
+                        })
+                    })
+                } else {
+                    let name = path.file_name().and_then(|name| name.to_str());
+                    let own_home_twin = sessions_dir
+                        .zip(name)
                         .and_then(|(sessions_dir, name)| codex_partition_path(sessions_dir, name))
-                        .is_some_and(|twin| twin.is_file()),
+                        .is_some_and(|twin| twin.is_file());
+                    own_home_twin
+                        || name.is_some_and(|name| {
+                            sessions_dirs
+                                .iter()
+                                .filter_map(|sessions_dir| codex_partition_path(sessions_dir, name))
+                                .any(|twin| is_same_physical_file(&twin, &path))
+                        })
                 };
                 if has_dated_twin {
                     listing.copies.push(path.to_string_lossy().to_string());

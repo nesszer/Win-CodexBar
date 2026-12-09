@@ -358,6 +358,11 @@ impl CostScanner {
             if !seen.insert(path_key.clone()) {
                 continue;
             }
+            // Backstop: a physical file already queued through a dated partition
+            // is not scanned twice.
+            if !seen_physical.insert(codex_physical_key(path)) {
+                continue;
+            }
             if cached_codex_file_is_complete_for_range(cache, planner, &path_key, range) {
                 stats.files_seen = stats.files_seen.saturating_add(1);
                 stats.files_skipped = stats.files_skipped.saturating_add(1);
