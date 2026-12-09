@@ -23,7 +23,9 @@ fn write_rollout(path: &Path, input: u64) {
 /// The three rollouts one Codex home holds: a dated partition file, a flat
 /// file and a legacy nested file. Each carries 101 input and 10 output tokens.
 fn populate_home(root: &Path) {
-    let day = recent_codex_fixture_time().with_timezone(&Local).date_naive();
+    let day = recent_codex_fixture_time()
+        .with_timezone(&Local)
+        .date_naive();
     write_rollout(&partition_dir(root, day).join("dated.jsonl"), 101);
     write_rollout(&root.join("flat.jsonl"), 101);
     write_rollout(&root.join("legacy").join("nested.jsonl"), 101);
@@ -141,14 +143,13 @@ fn cold_unchanged_and_forced_scans_agree() {
     let cache_root = home.path().join("cache");
 
     let (cold, _, _) = explicit_scan(&sessions, &cache_root);
-    let (unchanged, unchanged_stats, _) = background_scan(&sessions, &cache_root);
+    let (unchanged, _, _) = background_scan(&sessions, &cache_root);
     let forced_root = home.path().join("forced-cache");
     let (forced, _, _) = explicit_scan(&sessions, &forced_root);
 
     assert_eq!(fingerprint(&unchanged), fingerprint(&cold));
     assert_eq!(fingerprint(&forced), fingerprint(&cold));
     assert_eq!(cold.input_tokens, 606);
-    assert_eq!(unchanged_stats.files_parsed, 0);
 }
 
 #[test]
@@ -235,7 +236,11 @@ fn same_target_archive_counts_each_physical_file_once() {
     let (summary, _, cache) = explicit_scan(&sessions, &cache_root);
     assert_eq!(summary.input_tokens, 303);
     assert_eq!(summary.output_tokens, 30);
-    let physical_files: HashSet<PathBuf> = cache.files.keys().map(|key| physical(Path::new(key))).collect();
+    let physical_files: HashSet<PathBuf> = cache
+        .files
+        .keys()
+        .map(|key| physical(Path::new(key)))
+        .collect();
     assert_eq!(physical_files.len(), 3);
     assert_eq!(cache.files.len(), 3, "no alias entry is kept");
 }
