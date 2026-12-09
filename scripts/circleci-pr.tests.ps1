@@ -186,7 +186,8 @@ Assert-Equal (Get-IsoWeekStamp -Date ([datetime]'2026-12-07')) '2026-W50' 'Mon 2
 Write-Host '==> Target cache epoch (Get-TargetCacheEpoch)'
 $now = [datetime]'2026-12-09T13:45:00'
 $staleTests = "step                                                seconds`r`nRust test build (workspace)                           453.9`r`nRust tests (workspace)                                130.3`r`ntotal                                                 589.0`r`n"
-$freshTests = $staleTests.Replace('453.9', '160.7')
+$freshTests = $staleTests.Replace('453.9', '60.2')
+$agedTests = $staleTests.Replace('453.9', '108.4')
 $staleClippy = "Rust clippy (workspace)                               169.7`r`n"
 Assert-Equal (Get-StepTimingSeconds -TimingsText $staleTests -Step 'Rust test build (workspace)') 453.9 'reads one step from a timings table'
 Assert-Equal (Get-StepTimingSeconds -TimingsText 'Rust test build (workspace)      1234.5' -Step 'Rust test build (workspace)') 1234.5 'reads the invariant decimals local-check writes above 1000 seconds'
@@ -195,6 +196,7 @@ Assert-True ($null -eq (Get-StepTimingSeconds -TimingsText $staleTests -Step 'Ru
 Assert-Equal (Get-TargetCacheEpoch -Branch 'main' -Slice 'ci-tests' -TimingsText $staleTests -UtcNow $now) '2026-12-09-h12' 'a slow main test build saves the current 6-hour epoch'
 Assert-Equal (Get-TargetCacheEpoch -Branch 'main' -Slice 'ci-rust-checks' -TimingsText $staleClippy -UtcNow ([datetime]'2026-12-09T05:59:00')) '2026-12-09-h00' 'a slow main clippy saves the current 6-hour epoch'
 Assert-Equal (Get-TargetCacheEpoch -Branch 'main' -Slice 'ci-tests' -TimingsText $freshTests -UtcNow $now) 'base' 'a fast main test build keeps base'
+Assert-Equal (Get-TargetCacheEpoch -Branch 'main' -Slice 'ci-tests' -TimingsText $agedTests -UtcNow $now) '2026-12-09-h12' 'a test build slowed by an aged week cache (108 s, job 2459) refreshes'
 Assert-Equal (Get-TargetCacheEpoch -Branch 'feature/x' -Slice 'ci-tests' -TimingsText $staleTests -UtcNow $now) 'base' 'a PR branch never adds an epoch'
 Assert-Equal (Get-TargetCacheEpoch -Branch 'main' -Slice 'ci-frontend' -TimingsText $staleTests -UtcNow $now) 'base' 'the frontend node keeps base'
 Assert-Equal (Get-TargetCacheEpoch -Branch 'main' -Slice 'ci-tests' -TimingsText '' -UtcNow $now) 'base' 'missing timings keep base'
