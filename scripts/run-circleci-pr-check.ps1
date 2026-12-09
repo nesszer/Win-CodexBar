@@ -206,6 +206,8 @@ try {
     }
     & powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $RepoRoot 'scripts\local-check.ps1') -Slice $Slice
     if ($LASTEXITCODE -ne 0) { throw "local-check.ps1 -Slice $Slice failed with exit code $LASTEXITCODE" }
+    & powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $RepoRoot 'scripts\ci-diag.ps1') -Slice $Slice -RepoRoot $RepoRoot
+    Write-Host "DIAG script exit $LASTEXITCODE"
 } finally {
     Pop-Location
 }
