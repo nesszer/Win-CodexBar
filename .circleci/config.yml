@@ -108,6 +108,59 @@ jobs:
               -NodeVersion $pinnedNode `
               -NodeMajor 24
             if ($LASTEXITCODE -ne 0) { throw "run-circleci-pr-check.ps1 failed with exit code $LASTEXITCODE" }
+      - run:
+          name: TRIAL diagnostics (node 1 only, not for merge)
+          shell: powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass
+          no_output_timeout: 30m
+          command: |
+            $ErrorActionPreference = 'Continue'
+            if ($env:CIRCLE_NODE_INDEX -ne '1') { 'not node 1, skipping'; exit 0 }
+            $env:Path = "$(Join-Path $env:USERPROFILE '.cargo\bin');$env:Path"
+            $outDir = Join-Path $env:USERPROFILE 'ci-timings'
+            New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+            '== Machine'
+            "CPUs=$env:NUMBER_OF_PROCESSORS"
+            Get-CimInstance Win32_OperatingSystem | Format-List Caption,Version,TotalVisibleMemorySize,FreePhysicalMemory
+            '== Defender'
+            try { Get-MpComputerStatus | Format-List AMServiceEnabled,AntivirusEnabled,RealTimeProtectionEnabled,OnAccessProtectionEnabled,IoavProtectionEnabled,BehaviorMonitorEnabled } catch { "Get-MpComputerStatus failed: $_" }
+            try { $p = Get-MpPreference; "DisableRealtimeMonitoring=$($p.DisableRealtimeMonitoring)"; "ExclusionPath=$($p.ExclusionPath -join ';')"; "ExclusionProcess=$($p.ExclusionProcess -join ';')" } catch { "Get-MpPreference failed: $_" }
+            '== Locate the codexbar lib test binary'
+            $json = & cargo test -p codexbar --lib --no-run --message-format=json 2>$null
+            $arts = $json | ForEach-Object { try { $_ | ConvertFrom-Json } catch { } } | Where-Object { $_.reason -eq 'compiler-artifact' -and $_.executable -and $_.profile.test -and $_.target.name -eq 'codexbar' }
+            $exe = ($arts | Select-Object -Last 1).executable
+            "exe=$exe fresh=$(($arts | Select-Object -Last 1).fresh)"
+            if (-not $exe) { 'no test binary found'; exit 0 }
+            Push-Location rust
+            $env:CARGO_MANIFEST_DIR = (Get-Location).Path
+            $env:RUSTC_BOOTSTRAP = '1'
+            function Invoke-TrialRun([int]$threads, [string]$tag) {
+              $cpu = Start-Job { Get-Counter '\Processor(_Total)\% Processor Time' -SampleInterval 2 -MaxSamples 150 -ErrorAction SilentlyContinue }
+              $sw = [Diagnostics.Stopwatch]::StartNew()
+              $file = Join-Path $outDir "report-time-$tag.txt"
+              & $exe -Zunstable-options --report-time --test-threads $threads 2>&1 | Set-Content -Encoding utf8 $file
+              $code = $LASTEXITCODE
+              $wall = [math]::Round($sw.Elapsed.TotalSeconds, 1)
+              Stop-Job $cpu
+              $samples = @(Receive-Job $cpu | ForEach-Object { $_.CounterSamples } | ForEach-Object { $_.CookedValue })
+              Remove-Job $cpu -Force
+              $avg = if ($samples.Count) { [math]::Round(($samples | Measure-Object -Average).Average, 0) } else { 'n/a' }
+              $times = @(Get-Content $file | ForEach-Object { if ($_ -match '^test (\S+) \.\.\. \w+ <([0-9.]+)s>') { [pscustomobject]@{ Name = $Matches[1]; Secs = [double]$Matches[2] } } })
+              $sum = [math]::Round(($times | Measure-Object Secs -Sum).Sum, 1)
+              "RUN tag=$tag threads=$threads exit=$code wall=$wall sum_test_secs=$sum timed=$($times.Count) avg_cpu_pct=$avg samples=$($samples.Count)"
+              return $times
+            }
+            $t4 = Invoke-TrialRun 4 't4a'
+            $null = Invoke-TrialRun 8 't8'
+            $null = Invoke-TrialRun 4 't4b'
+            $null = Invoke-TrialRun 16 't16'
+            '== Slowest 40 tests (threads=4, first run)'
+            $t4 | Sort-Object Secs -Descending | Select-Object -First 40 | ForEach-Object { '{0,8:N2}  {1}' -f $_.Secs, $_.Name }
+            '== Seconds by module (top 25)'
+            $t4 | Group-Object { ($_.Name -split '::' | Select-Object -First 3) -join '::' } | ForEach-Object { [pscustomobject]@{ M = $_.Name; S = ($_.Group | Measure-Object Secs -Sum).Sum; N = $_.Count } } | Sort-Object S -Descending | Select-Object -First 25 | ForEach-Object { '{0,8:N1}  {1,5}  {2}' -f $_.S, $_.N, $_.M }
+            '== Tests over 1 s'
+            ($t4 | Where-Object Secs -ge 1).Count
+            Pop-Location
+            exit 0
       - save_cache:
           name: Save Cargo registry and git cache
           key: pr-check-cargo-v2-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum "Cargo.lock" }}
