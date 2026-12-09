@@ -210,6 +210,30 @@ describe("ProviderDetailPane", () => {
     },
   );
 
+  it.each<[string, Partial<ProviderDetail>, boolean]>([
+    ["hides session pace when the fetch is not authoritative", { paceAuthoritative: false }, false],
+    ["shows session pace when the paceAuthoritative field is absent", {}, true],
+  ])("%s", async (_label, extra, shown) => {
+    tauri.getProviderDetail.mockResolvedValue(
+      detail("codex", {
+        session: {
+          ...rateWindow(40),
+          pace: {
+            stage: "behind",
+            deltaPercent: -10,
+            expectedUsedPercent: 40,
+            actualUsedPercent: 30,
+            etaSeconds: null,
+            willLastToReset: false,
+          },
+        },
+        ...extra,
+      }),
+    );
+    await renderPane("codex");
+    expect(screen.queryByText("PaceInReserve") !== null).toBe(shown);
+  });
+
   it("leaves out the error group when the last fetch recorded no error", async () => {
     tauri.getProviderDetail.mockResolvedValue(detail("codex", { errorState: "ready" }));
     const { container } = await renderPane("codex");
