@@ -39,6 +39,12 @@ jobs:
       # a stale state from an older commit costs time, not results. If an
       # incremental bug is ever suspected, bump the target key version below.
       CARGO_PROFILE_DEV_INCREMENTAL: "true"
+      # Two test threads per vCPU. Many codexbar tests wait on child processes,
+      # sockets or timeouts rather than the CPU, so the 5,932 lib tests took
+      # 84 s at 4 threads (the default), 70 s at 8 and 62 s at 16 on this
+      # executor (trial job 2424). 16 is not used: under that contention a PTY
+      # test with a 10 s timeout took 5.8 s instead of 1.9 s.
+      RUST_TEST_THREADS: "8"
       # Compile-time pipeline values are exported as environment variables,
       # never passed as command-line arguments: an empty-string argument does
       # not survive the Windows argv handoff to a child powershell.exe -File
