@@ -47,9 +47,9 @@ Move the hosted PR and push check to CircleCI, as a new `pr-check` job in
   download against its official checksum:
   - It downloads `rustup-init.exe` from static.rust-lang.org and checks it
     against the official `.sha256` file next to it.
-  - It checks the Node 24.22.1 x64 MSI against the official `SHASUMS256.txt`
-    entry before `msiexec` runs. The MSI installs into its own per-version
-    `INSTALLDIR`, because an upgrade of the same product silently does nothing.
+  - It downloads the Node 24.22.1 x64 zip and checks it against the SHA-256
+    pinned in `scripts/circleci-pinned-node.sha256` before extracting it. The
+    zip extracts into a fresh directory, so the image's own Node is not replaced.
   - corepack activates pnpm from the exact `packageManager` pin in
     `apps/desktop-tauri/package.json`.
 - `scripts/circleci-pr-common.ps1` holds the pure checksum and gate logic.

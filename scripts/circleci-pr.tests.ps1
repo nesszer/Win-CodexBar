@@ -35,18 +35,18 @@ function Assert-Throws {
 
 Write-Host '==> Checksum parsing (Get-ExpectedSha256)'
 $goodDigest = 'd8f2a0d5d8ba5d4d5d7c6e5a4b3c2d1e0f9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c'
-$shasums = "a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4  node-v24.18.0-x64.msi`n$goodDigest  rustup-init.exe`n"
+$shasums = "a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4  node-v24.18.0-win-x64.zip`n$goodDigest  rustup-init.exe`n"
 Assert-Equal (Get-ExpectedSha256 -ChecksumText $shasums -FileName 'rustup-init.exe') $goodDigest 'SHASUMS256 entry for rustup-init'
-Assert-Throws { Get-ExpectedSha256 -ChecksumText $shasums -FileName 'node-v99.0.0-x64.msi' } 'missing SHASUMS256 entry throws'
-$binary = "$goodDigest *node-v24.18.0-x64.msi`n"
-Assert-Equal (Get-ExpectedSha256 -ChecksumText $binary -FileName 'node-v24.18.0-x64.msi') $goodDigest 'binary-mode SHASUMS256 entry'
-$crlf = "$goodDigest  node-v24.18.0-x64.msi`r`n"
-Assert-Equal (Get-ExpectedSha256 -ChecksumText $crlf -FileName 'node-v24.18.0-x64.msi') $goodDigest 'CRLF SHASUMS256 entry'
+Assert-Throws { Get-ExpectedSha256 -ChecksumText $shasums -FileName 'node-v99.0.0-win-x64.zip' } 'missing SHASUMS256 entry throws'
+$binary = "$goodDigest *node-v24.18.0-win-x64.zip`n"
+Assert-Equal (Get-ExpectedSha256 -ChecksumText $binary -FileName 'node-v24.18.0-win-x64.zip') $goodDigest 'binary-mode SHASUMS256 entry'
+$crlf = "$goodDigest  node-v24.18.0-win-x64.zip`r`n"
+Assert-Equal (Get-ExpectedSha256 -ChecksumText $crlf -FileName 'node-v24.18.0-win-x64.zip') $goodDigest 'CRLF SHASUMS256 entry'
 Assert-Equal (Get-ExpectedSha256 -ChecksumText "$goodDigest`n" -FileName 'rustup-init.exe') $goodDigest 'bare adjacent .sha256 digest'
 Assert-Equal (Get-ExpectedSha256 -ChecksumText $goodDigest -FileName 'ignored') $goodDigest 'bare digest ignores filename'
 Assert-Throws { Get-ExpectedSha256 -ChecksumText '' -FileName 'x' } 'empty checksum text throws'
 Assert-Throws { Get-ExpectedSha256 -ChecksumText 'not-a-digest' -FileName 'x' } 'malformed checksum text throws'
-Assert-Throws { Get-ExpectedSha256 -ChecksumText 'abc123  node.msi' -FileName 'node.msi' } 'short digest entry throws'
+Assert-Throws { Get-ExpectedSha256 -ChecksumText 'abc123  node.zip' -FileName 'node.zip' } 'short digest entry throws'
 
 $testRoot = Join-Path ([IO.Path]::GetTempPath()) ('win-codexbar-circleci-tests-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force -Path $testRoot | Out-Null
@@ -178,5 +178,30 @@ Assert-Equal (Get-IsoWeekStamp -Date ([datetime]'2024-12-30')) '2025-W01' 'Mon 2
 Assert-Equal (Get-IsoWeekStamp -Date ([datetime]'2021-01-03')) '2020-W53' 'Sun 2021-01-03 belongs to 2020-W53'
 Assert-Equal (Get-IsoWeekStamp -Date ([datetime]'2026-12-06')) '2026-W49' 'Sun 2026-12-06 ends 2026-W49'
 Assert-Equal (Get-IsoWeekStamp -Date ([datetime]'2026-12-07')) '2026-W50' 'Mon 2026-12-07 starts 2026-W50'
+
+Write-Host '==> Setup timing rows (Format-SetupTimingLine)'
+Assert-Equal (Format-SetupTimingLine -Name 'Rust toolchain provisioning' -Seconds 12.34) ('Rust toolchain provisioning'.PadRight(32) + ' ' + '12.3'.PadLeft(8)) 'setup timing row is padded and rounded'
+Assert-Equal (Format-SetupTimingLine -Name 'Node and pnpm provisioning' -Seconds 0) ('Node and pnpm provisioning'.PadRight(32) + ' ' + '0.0'.PadLeft(8)) 'zero seconds print as 0.0'
+
+Write-Host '==> CircleCI toolchains: no caches, pinned Node zip hash (config and runner guards)'
+$configText = Get-Content -Raw -LiteralPath (Join-Path $repoRoot '.circleci\config.yml')
+$pinnedNode = (Get-Content -Raw -LiteralPath (Join-Path $scriptRoot 'circleci-pinned-node.txt')).Trim()
+Assert-True ($pinnedNode -match '^24\.\d+\.\d+$') 'pinned Node file holds an exact 24.x version'
+Assert-True ($configText.Contains('circleci-pinned-node.txt')) 'config reads the pinned Node version from its file'
+Assert-True (-not $configText.Contains("-NodeVersion '")) 'config does not hard-code the Node pin'
+Assert-True (-not $configText.Contains('pr-check-rustup')) 'config has no rustup toolchain cache key (a)'
+Assert-True (-not $configText.Contains('pr-check-node')) 'config has no Node install cache key (a)'
+Assert-True (-not ($configText -match '(?m)^\s*-\s*\S*(\.rustup|\.cargo[\\/]bin|node-v|nodejs|corepack)')) 'no cache path holds a Rust or Node toolchain (a)'
+Assert-True ($configText.Contains('pr-check-target-v4-')) 'target cache key is unchanged'
+Assert-True ($prRunnerText.Contains('circleci-pinned-node.sha256')) 'runner reads the pinned Node checksum file (b)'
+Assert-True ($prRunnerText -match 'Assert-FileSha256 -Path \$zipPath') 'runner verifies the Node zip with Assert-FileSha256 (b)'
+Assert-True (-not ($prRunnerText -match 'msiexec')) 'runner no longer calls msiexec (c)'
+Assert-True (-not $prRunnerText.Contains('C:\node-v')) 'runner no longer uses the cached C:\node-v directory (c)'
+$pinnedShaText = Get-Content -Raw -LiteralPath (Join-Path $scriptRoot 'circleci-pinned-node.sha256')
+$pinnedZipSha = Get-ExpectedSha256 -ChecksumText $pinnedShaText -FileName "node-v$pinnedNode-win-x64.zip"
+Assert-True ($pinnedZipSha -match '^[0-9a-f]{64}$') 'pinned .sha256 has a 64-hex entry for the pinned Node zip (d)'
+Assert-True ($pinnedShaText -match ('(?m)^[0-9a-f]{64}\s+\*?' + [regex]::Escape("node-v$pinnedNode-win-x64.zip") + '\s*$')) 'pinned .sha256 names the pinned Node zip, not a bare hash (d)'
+Assert-True ($prRunnerText.Contains('has no entry for $zipName')) 'runner requires a named entry for the zip (d)'
+Assert-True ($prRunnerText.Contains('setup-timings-$Slice.txt')) 'runner writes setup timings per slice'
 
 Write-Host 'CircleCI focused tests passed.'

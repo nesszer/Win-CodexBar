@@ -276,3 +276,13 @@ function Get-IsoWeekStamp {
         [System.DayOfWeek]::Monday)
     return ('{0:0000}-W{1:00}' -f $thursday.Year, $week)
 }
+
+# One row of setup-timings-<slice>.txt: name padded to 32 columns, seconds to one decimal.
+function Format-SetupTimingLine {
+    param(
+        [Parameter(Mandatory)][string]$Name,
+        [Parameter(Mandatory)][double]$Seconds
+    )
+    $secondsText = [math]::Round($Seconds, 1).ToString('0.0', [System.Globalization.CultureInfo]::InvariantCulture)
+    return ('{0,-32} {1,8}' -f $Name, $secondsText)
+}

@@ -62,6 +62,27 @@ nodes that share one immutable key would race: the first finisher keeps a cache
 that lacks the other node's files, for example the pnpm store, which only node 0
 fills.
 
+Toolchains are not cached on CircleCI. Rust and Node are installed fresh on
+every run. rustup fetches the pinned Rust version over HTTPS from
+static.rust-lang.org and checks each component against that release's manifest,
+which comes from the same host. The Node zip is checked against the SHA-256
+pinned in `scripts/circleci-pinned-node.sha256`. Any pipeline can write a
+CircleCI cache, so an executable toolchain is never restored from one. Setup
+seconds (Rust, and Node and pnpm on node 0) are written to
+`setup-timings-<slice>.txt` in the `ci-timings` artifact.
+
+The build caches (`pr-check-target-v4`, `pr-check-cargo-v2` and
+`pr-check-pnpm-v2`) still restore code that later runs execute: build-script
+and proc-macro binaries, crate sources and pnpm packages. They are kept on
+purpose (decided 2026-12-09) because of where the trust boundary sits:
+- Only people with push access can start a pipeline that writes them. Fork PRs
+  never run on CircleCI.
+- The job holds no secrets, and nothing it builds ships.
+
+The worst a planted cache can do is fake a green `pr-check`. If a cache is
+suspect, bump its key prefix (for example `-v4` to `-v5`) so no run restores
+it again.
+
 The target cache also keeps incremental state for workspace crates
 (`CARGO_PROFILE_DEV_INCREMENTAL=true`; dependencies stay non-incremental). Its
 key ends with the ISO week in `.circleci-cache-week`, which the `Stamp the target

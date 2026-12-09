@@ -73,6 +73,8 @@ nul
 /docs/adr/*
 !/docs/adr/*.md
 /scripts/*
+!/scripts/circleci-pinned-*.txt
+!/scripts/circleci-pinned-*.sha256
 !/scripts/win-config-tools/
 /scripts/win-config-tools/**/__pycache__/
 /scripts/win-config-tools/**/*.pyc
