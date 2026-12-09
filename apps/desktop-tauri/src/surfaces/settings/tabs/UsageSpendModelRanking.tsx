@@ -54,7 +54,13 @@ export function UsageSpendModelRanking({ group, t }: { group: SpendModelCurrency
         ))}
       </ol>
       {canExpand && (
-        <button type="button" className="btn" aria-expanded={showsAll} onClick={() => setShowsAll((value) => !value)}>
+        <button
+          type="button"
+          className="credential-btn credential-btn--secondary"
+          style={{ justifySelf: "start" }}
+          aria-expanded={showsAll}
+          onClick={() => setShowsAll((value) => !value)}
+        >
           {showsAll ? t("UsageSpendShowLess") : `${t("UsageSpendShowAll")} (${total})`}
         </button>
       )}

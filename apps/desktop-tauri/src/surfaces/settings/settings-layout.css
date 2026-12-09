@@ -1178,10 +1178,6 @@
   background: var(--accent);
 }
 
-.usage-spend-models .btn {
-  margin-top: 8px;
-}
-
 .usage-spend__strip,
 .usage-spend__mix {
   display: grid;

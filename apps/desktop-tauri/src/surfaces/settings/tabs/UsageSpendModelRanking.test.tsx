@@ -45,6 +45,13 @@ describe("UsageSpendModelRanking", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
+  it("uses the shared secondary button for Show all", () => {
+    render(<UsageSpendModelRanking group={group(7)} t={t} />);
+    expect(screen.getByRole("button", { name: "UsageSpendShowAll (7)" }).className).toBe(
+      "credential-btn credential-btn--secondary",
+    );
+  });
+
   it("draws no shares or bars for a partial group", () => {
     const { container } = render(
       <UsageSpendModelRanking group={group(2, { partial: true, rows: group(2).rows.map((row) => ({ ...row, share: null })) })} t={t} />,
