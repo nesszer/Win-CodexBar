@@ -99,6 +99,32 @@ describe("hidden sources", () => {
     expect(noCodex.contract.reportingPeriod).toBe("rolling:30");
   });
 
+  it("drops a model group that still lists a hidden source and keeps the others", () => {
+    const group = (providerIds: string[]) => ({
+      currency: "USD",
+      basis: "cost" as const,
+      partial: false,
+      modelCount: providerIds.length,
+      collapsedRowCount: providerIds.length,
+      rows: providerIds.map((providerId) => ({
+        providerId,
+        providerName: providerId,
+        model: "m",
+        costUsd: 1,
+        totalTokens: 1,
+        share: 0.5,
+      })),
+    });
+    const data = {
+      ...summary([row("codex", 1, 1), row("claude", 1, 1)]),
+      modelGroups: [group(["codex", "claude"]), group(["codex"])],
+    };
+    const visible = visibleUsageSpendSummary(data, ["Claude"]);
+    expect(visible.modelGroups).toHaveLength(1);
+    expect(visible.modelGroups[0].rows.map((entry) => entry.providerId)).toEqual(["codex"]);
+    expect(visible.modelGroups[0].rows[0].share).toBe(0.5);
+  });
+
   it("drops hidden sources from the trend series", () => {
     const data = {
       ...summary([row("codex", 1, 1), row("claude", 1, 1)]),

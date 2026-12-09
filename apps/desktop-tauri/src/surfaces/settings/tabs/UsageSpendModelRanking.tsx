@@ -47,8 +47,8 @@ export function UsageSpendModelRanking({ group, t }: { group: SpendModelCurrency
               <span className="usage-spend-models__model" title={row.model}>{row.model}</span>
               <span className="settings-section__caption">{row.providerName}</span>
             </div>
-            {row.share != null && <span className="num">{spendModelShareText(row.share)}</span>}
-            <span className="num">{valueText(row, group.currency, group.basis)}</span>
+            {row.share != null && <span className="usage-spend-models__share">{spendModelShareText(row.share)}</span>}
+            <span className="usage-spend-models__value">{valueText(row, group.currency, group.basis)}</span>
             {row.share != null && <progress className="usage-spend-models__bar" value={row.share} max={1} aria-hidden="true" />}
           </li>
         ))}

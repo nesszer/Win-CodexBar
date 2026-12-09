@@ -231,6 +231,30 @@ describe("UsageSpendTab", () => {
     expect(copied.contract.knownCostUsd).toBeNull();
   });
 
+  it("falls back to Providers when a refresh leaves no Models groups", async () => {
+    const withModels: UsageSpendSummary = {
+      ...summary("month-to-date"),
+      modelGroups: [
+        {
+          currency: "USD",
+          basis: "cost",
+          partial: false,
+          modelCount: 1,
+          collapsedRowCount: 1,
+          rows: [{ providerId: "codex", providerName: "Codex", model: "gpt-5", costUsd: 9, totalTokens: 900, share: 1 }],
+        },
+      ],
+    };
+    tauriMocks.getUsageSpendSummary.mockResolvedValueOnce(withModels);
+    renderTab();
+    fireEvent.click(await screen.findByRole("tab", { name: "UsageSpendViewModels" }));
+    expect(screen.getByRole("tab", { name: "UsageSpendViewModels" })).toHaveAttribute("aria-selected", "true");
+
+    fireEvent.click(screen.getByRole("button", { name: /UsageSpendRefresh/ }));
+    await waitFor(() => expect(screen.queryByRole("tab", { name: "UsageSpendViewModels" })).toBeNull());
+    expect(screen.getByRole("tab", { name: "UsageSpendViewProviders" })).toHaveAttribute("aria-selected", "true");
+  });
+
   it("shows Cost tracking is off and keeps the switch to turn it back on", async () => {
     tauriMocks.getUsageSpendSummary.mockImplementation(async (options?: { period?: string }) =>
       summary(options?.period ?? "rolling:30", false),
