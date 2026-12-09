@@ -199,6 +199,8 @@ pub fn build_model_currency_groups(sources: &[SpendModelSource]) -> Vec<SpendMod
             currencies.push(source.currency.as_str());
         }
     }
+    // USD first, then by code, matching the spend totals' order.
+    currencies.sort_by(|a, b| (*a != "USD").cmp(&(*b != "USD")).then_with(|| a.cmp(b)));
     currencies
         .into_iter()
         .filter_map(|currency| {
@@ -448,6 +450,32 @@ mod tests {
         assert_eq!(group.basis, Some(SpendModelShareBasis::Cost));
         assert_eq!(group.rows[0].model, "sonnet");
         assert!(group.rows.iter().all(|row| row.share.is_none()));
+    }
+
+    #[test]
+    fn groups_sort_usd_first_then_by_currency_code() {
+        let groups = build_model_currency_groups(&[
+            source(
+                "eur",
+                "EUR",
+                false,
+                vec![model_row("a", Some(1.0), Some(1))],
+            ),
+            source(
+                "cny",
+                "CNY",
+                false,
+                vec![model_row("b", Some(1.0), Some(1))],
+            ),
+            source(
+                "usd",
+                "USD",
+                false,
+                vec![model_row("c", Some(1.0), Some(1))],
+            ),
+        ]);
+        let order: Vec<&str> = groups.iter().map(|group| group.currency.as_str()).collect();
+        assert_eq!(order, ["USD", "CNY", "EUR"]);
     }
 
     #[test]

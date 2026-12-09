@@ -433,6 +433,7 @@ fn usage_spend_cache_key(
         settings.open_codex_usage_logs_enabled,
         settings.hide_native_codex_cost_when_open_codex_present,
         settings.hide_personal_info,
+        &settings.spend_dashboard_hidden_source_ids,
     )
 }
 
@@ -442,7 +443,16 @@ fn usage_spend_cache_key_with_privacy(
     include_opencodex: bool,
     hide_native: bool,
     hide_personal_info: bool,
+    hidden_source_ids: &[String],
 ) -> String {
+    // Hidden sources change the model ranking and shares, so they are part of the key.
+    let mut hidden: Vec<String> = hidden_source_ids
+        .iter()
+        .map(|id| id.trim().to_ascii_lowercase())
+        .filter(|id| !id.is_empty())
+        .collect();
+    hidden.sort();
+    hidden.dedup();
     let mut revisions: Vec<String> = cached
         .iter()
         .map(|snapshot| {
@@ -470,12 +480,13 @@ fn usage_spend_cache_key_with_privacy(
         .collect();
     revisions.sort();
     format!(
-        "{}|{}|{}|{}|{}|{}",
+        "{}|{}|{}|{}|{}|{}|{}",
         chrono::Local::now().date_naive(),
         period_identity,
         include_opencodex,
         hide_native,
         hide_personal_info,
+        hidden.join(","),
         revisions.join(";")
     )
 }

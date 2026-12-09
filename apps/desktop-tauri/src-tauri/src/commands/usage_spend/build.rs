@@ -263,7 +263,10 @@ pub(super) fn build_usage_spend_summary(
                         provider_id.clone(),
                         (
                             selected.models.clone(),
-                            !selected.history_coverage_established,
+                            model_history_partial(
+                                selected.history_coverage_established,
+                                !selected.imports.is_empty(),
+                            ),
                         ),
                     );
                     SpendValues {
@@ -411,20 +414,15 @@ pub(super) fn build_usage_spend_summary(
         });
     }
 
-    let model_sources: Vec<SpendModelSource> = rows
+    let providers: Vec<(String, String)> = rows
         .iter()
-        .filter_map(|row| {
-            let (models, history_partial) =
-                period_model_sources.get(row.provider_id.as_str())?.clone();
-            Some(SpendModelSource {
-                provider_id: row.provider_id.clone(),
-                provider_name: row.display_name.clone(),
-                currency: row.currency.clone(),
-                history_partial,
-                models,
-            })
-        })
+        .map(|row| (row.provider_id.clone(), row.display_name.clone()))
         .collect();
+    let model_sources = model_sources_for_rows(
+        &providers,
+        &period_model_sources,
+        &settings.spend_dashboard_hidden_source_ids,
+    );
     let model_groups = codexbar::spend_model_ranking::build_model_currency_groups(&model_sources);
     let contract = codex_period_contract;
     let claude_trend = rows.iter().any(|row| row.provider_id == "claude").then(|| {
@@ -749,5 +747,169 @@ pub(super) fn cached_spend(
         },
         refreshing: false,
         stale_updated_at: None,
+    }
+}
+
+/// Model rows are USD by construction: native scans and OpenCodex imports both
+/// report `cost_usd`, whatever currency the provider's own summary uses.
+const MODEL_SOURCE_CURRENCY: &str = "USD";
+
+/// Whether a provider's model list is incomplete. An import-only provider has
+/// no native history scan, so its unset native coverage flag says nothing about
+/// the imported rows; it is complete when an import backs the rows.
+fn model_history_partial(history_coverage_established: bool, has_imports: bool) -> bool {
+    !history_coverage_established && !has_imports
+}
+
+/// One model source per provider that has model rows, skipping hidden sources
+/// so their models leave the ranking and its shares. Nothing is rescanned.
+fn model_sources_for_rows(
+    providers: &[(String, String)],
+    period_sources: &HashMap<String, (Vec<SpendModelRow>, bool)>,
+    hidden_source_ids: &[String],
+) -> Vec<SpendModelSource> {
+    let hidden: std::collections::HashSet<String> = hidden_source_ids
+        .iter()
+        .map(|id| id.trim().to_ascii_lowercase())
+        .collect();
+    providers
+        .iter()
+        .filter(|(provider_id, _)| !hidden.contains(&provider_id.trim().to_ascii_lowercase()))
+        .filter_map(|(provider_id, provider_name)| {
+            let (models, history_partial) = period_sources.get(provider_id.as_str())?.clone();
+            Some(SpendModelSource {
+                provider_id: provider_id.clone(),
+                provider_name: provider_name.clone(),
+                currency: MODEL_SOURCE_CURRENCY.to_string(),
+                history_partial,
+                models,
+            })
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod model_source_tests {
+    use super::*;
+    use codexbar::spend_model_ranking::{SpendModelShareBasis, build_model_currency_groups};
+
+    fn model(name: &str, cost: Option<f64>, tokens: Option<u64>) -> SpendModelRow {
+        SpendModelRow {
+            model: name.to_string(),
+            cost_usd: cost,
+            input_tokens: None,
+            output_tokens: None,
+            cache_read_tokens: None,
+            total_tokens: tokens,
+            custom_pricing: false,
+        }
+    }
+
+    fn providers(ids: &[&str]) -> Vec<(String, String)> {
+        ids.iter()
+            .map(|id| (id.to_string(), id.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn import_only_history_is_not_partial_but_unbacked_history_is() {
+        assert!(!model_history_partial(false, true));
+        assert!(model_history_partial(false, false));
+        assert!(!model_history_partial(true, false));
+    }
+
+    #[test]
+    fn import_only_provider_does_not_strip_codex_shares() {
+        let mut period = HashMap::new();
+        period.insert(
+            "codex".to_string(),
+            (vec![model("gpt", Some(60.0), Some(100))], false),
+        );
+        period.insert(
+            "deepseek".to_string(),
+            (
+                vec![model("v3", Some(40.0), Some(500))],
+                model_history_partial(false, true),
+            ),
+        );
+        let sources = model_sources_for_rows(&providers(&["codex", "deepseek"]), &period, &[]);
+        let groups = build_model_currency_groups(&sources);
+        assert_eq!(groups.len(), 1);
+        assert!(!groups[0].partial);
+        assert_eq!(groups[0].rows[0].share, Some(0.6));
+        assert_eq!(groups[0].rows[1].share, Some(0.4));
+    }
+
+    #[test]
+    fn model_sources_are_usd_whatever_the_provider_currency() {
+        let mut period = HashMap::new();
+        period.insert(
+            "kimik2".to_string(),
+            (vec![model("k2", Some(1.0), Some(10))], false),
+        );
+        let sources = model_sources_for_rows(&providers(&["kimik2"]), &period, &[]);
+        assert_eq!(sources[0].currency, "USD");
+    }
+
+    #[test]
+    fn hidden_provider_leaves_the_ranking_and_restores_the_token_basis() {
+        let mut period = HashMap::new();
+        period.insert(
+            "claude".to_string(),
+            (
+                vec![
+                    model("unpriced-a", None, Some(100)),
+                    model("unpriced-b", None, Some(300)),
+                ],
+                false,
+            ),
+        );
+        period.insert(
+            "codex".to_string(),
+            (vec![model("gpt", Some(50.0), Some(900))], false),
+        );
+        let shown = build_model_currency_groups(&model_sources_for_rows(
+            &providers(&["claude", "codex"]),
+            &period,
+            &[],
+        ));
+        assert_eq!(shown[0].basis, None);
+        assert!(shown[0].rows.iter().all(|row| row.share.is_none()));
+
+        let hidden = build_model_currency_groups(&model_sources_for_rows(
+            &providers(&["claude", "codex"]),
+            &period,
+            &[" CODEX ".to_string()],
+        ));
+        assert_eq!(hidden[0].model_count, 2);
+        assert_eq!(hidden[0].basis, Some(SpendModelShareBasis::Tokens));
+        assert_eq!(hidden[0].rows[0].share, Some(0.75));
+        assert_eq!(hidden[0].rows[1].share, Some(0.25));
+    }
+
+    #[test]
+    fn hiding_one_of_seven_models_shows_all_six_without_a_control() {
+        let mut period = HashMap::new();
+        period.insert(
+            "claude".to_string(),
+            (
+                (1..=6)
+                    .map(|n| model(&format!("m{n}"), Some(1.0), Some(1)))
+                    .collect(),
+                false,
+            ),
+        );
+        period.insert(
+            "codex".to_string(),
+            (vec![model("gpt", Some(1.0), Some(1))], false),
+        );
+        let groups = build_model_currency_groups(&model_sources_for_rows(
+            &providers(&["claude", "codex"]),
+            &period,
+            &["codex".to_string()],
+        ));
+        assert_eq!(groups[0].model_count, 6);
+        assert_eq!(groups[0].collapsed_row_count, 6);
+        assert_eq!(groups[0].rows.len(), 6);
     }
 }
