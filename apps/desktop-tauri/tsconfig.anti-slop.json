@@ -4,5 +4,5 @@
     "allowImportingTsExtensions": true,
     "noEmit": true
   },
-  "include": ["tools/oxlint/anti-slop/**/*.ts"]
+  "include": ["tools/oxlint/anti-slop/**/*.ts", "tools/oxlint/codexbar/**/*.ts"]
 }

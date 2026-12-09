@@ -18,7 +18,7 @@
     "preview": "vite preview",
     "check:anti-slop": "tsc --noEmit -p tsconfig.anti-slop.json",
     "test": "vitest run",
-    "test:anti-slop": "node --test \"tools/oxlint/anti-slop/rules/*.test.ts\"",
+    "test:anti-slop": "node --test \"tools/oxlint/anti-slop/rules/*.test.ts\" \"tools/oxlint/codexbar/rules/*.test.ts\"",
     "test:watch": "vitest",
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build --no-bundle",
@@ -41,7 +41,7 @@
     "@vitejs/plugin-react": "4.7.0",
     "jsdom": "25.0.1",
     "oxlint": "1.78.0",
-    "typescript": "5.6.3",
+    "typescript": "7.0.2",
     "vite": "6.4.2",
     "vitest": "3.2.4"
   }
