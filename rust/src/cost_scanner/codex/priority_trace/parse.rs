@@ -175,8 +175,8 @@ pub(super) struct CompletedTrace {
     pub(super) model: String,
 }
 
-/// Priority evidence from one trace row: either a `response.create` request
-/// with `service_tier == "priority"` or a Priority `Submission` row.
+/// Priority or Ultrafast evidence from one trace row: a `response.create` request
+/// with `service_tier` "priority" or "ultrafast", or a Priority `Submission` row.
 pub(super) fn parse_priority_trace_row(
     timestamp: Option<i64>,
     body: &str,
@@ -186,11 +186,14 @@ pub(super) fn parse_priority_trace_row(
     };
     let prefix = &body[..marker];
     let request: RequestBody<'_> = object_after(body, marker + REQUEST_MARKER.len())?;
-    if request.kind.as_deref() != Some("response.create")
-        || request.service_tier.as_deref() != Some("priority")
-    {
+    if request.kind.as_deref() != Some("response.create") {
         return None;
     }
+    let ultrafast = match request.service_tier.as_deref() {
+        Some("priority") => false,
+        Some("ultrafast") => true,
+        _ => return None,
+    };
     let turn_id = value_named("turn.id", prefix)
         .or_else(|| value_named("turn_id", prefix))
         .or(request.turn_id.as_deref())
@@ -200,6 +203,7 @@ pub(super) fn parse_priority_trace_row(
         turn_id: turn_id.to_string(),
         model: request.model.map(Cow::into_owned),
         timestamp,
+        ultrafast,
     })
 }
 
@@ -218,6 +222,7 @@ fn parse_priority_submission_row(
         turn_id: turn_id.to_string(),
         model: None,
         timestamp,
+        ultrafast: false,
     })
 }
 

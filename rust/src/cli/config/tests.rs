@@ -1360,9 +1360,17 @@ fn every_setup_command_parses_and_is_accepted() {
     for id in ProviderId::all().iter().copied() {
         settings.enable_provider(id);
     }
+    // One inventory for all providers: building it instantiates every provider,
+    // so a per-provider `inventory_row` call made this test take 67 s.
+    let rows = serde_json::to_value(provider_statuses(&settings)).unwrap();
     let mut checked = 0;
     for id in ProviderId::all().iter().copied() {
-        let row = inventory_row(&settings, id);
+        let row = rows
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["provider"] == id.cli_name())
+            .unwrap_or_else(|| panic!("{} row", id.cli_name()));
         for route in row["setup"]["routes"].as_array().unwrap() {
             let Some(command) = route["command"].as_str() else {
                 continue;

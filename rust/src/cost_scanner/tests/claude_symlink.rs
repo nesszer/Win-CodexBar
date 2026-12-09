@@ -54,8 +54,9 @@ fn visited_files(roots: &[PathBuf]) -> usize {
 }
 
 /// Makes `link` an alias of the directory `target`. Windows uses a junction,
-/// which needs no symlink privilege. Returns false when the link cannot be
-/// made, and the caller skips the test rather than pass without the link.
+/// which needs no symlink privilege, so a junction that cannot be made fails
+/// the test there. Elsewhere it returns false when the link cannot be made, and
+/// the caller skips the test rather than pass without the link.
 fn make_dir_link(link: &Path, target: &Path) -> bool {
     if let Some(parent) = link.parent() {
         std::fs::create_dir_all(parent).unwrap();
@@ -66,19 +67,23 @@ fn make_dir_link(link: &Path, target: &Path) -> bool {
     }
     #[cfg(windows)]
     {
+        // cmd's `mklink /J` starts in milliseconds; a PowerShell `New-Item`
+        // per link took seconds each on loaded CI.
         use std::os::windows::process::CommandExt;
-        let output = std::process::Command::new(crate::updater::windows_powershell_path())
-            .args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                "New-Item -ItemType Junction -Path $env:CODEXBAR_TEST_LINK -Target $env:CODEXBAR_TEST_TARGET | Out-Null",
-            ])
-            .env("CODEXBAR_TEST_LINK", link)
-            .env("CODEXBAR_TEST_TARGET", target)
+        let output = std::process::Command::new("cmd")
+            .args(["/D", "/C", "mklink", "/J"])
+            .arg(link)
+            .arg(target)
             .creation_flags(0x0800_0000)
-            .output();
-        matches!(output, Ok(output) if output.status.success())
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "mklink /J {} failed: {}",
+            link.display(),
+            String::from_utf8_lossy(&output.stdout).trim()
+        );
+        true
     }
 }
 

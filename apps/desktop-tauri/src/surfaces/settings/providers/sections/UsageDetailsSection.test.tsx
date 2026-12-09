@@ -29,7 +29,11 @@ vi.mock("../../../../hooks/useLocale", () => ({
   useLocale: () => ({ t: (key: string) => STRINGS[key] ?? key, language: "english" }),
 }));
 
-import type { ProviderUsageSnapshot, RateWindowSnapshot } from "../../../../types/bridge";
+import type {
+  ProviderUsageSnapshot,
+  RateWindowSnapshot,
+  WindowPaceDetail,
+} from "../../../../types/bridge";
 import {
   formatSessionEquivalentEstimate,
   UsageDetailsSection,
@@ -103,10 +107,18 @@ describe("UsageDetailsSection", () => {
   });
 
   it("shows the on-pace budget and projection chart for a weekly window", () => {
-    const resetsAt = new Date(Date.now() + 0.6 * 7 * 24 * 60 * 60 * 1000).toISOString();
+    // The budget and chart values come from Rust; the section only draws them.
+    const paces: WindowPaceDetail[] = [
+      {
+        windowId: "secondary",
+        budget: { now: 20, nextHour: 21, nextFiveHours: 45, today: 30 },
+        chart: { elapsedPercent: 60, usedPercent: 20, projectedPercent: 33.3 },
+      },
+    ];
     render(
       <UsageDetailsSection
-        provider={snapshot({ secondary: window(20, WEEK, resetsAt), secondaryLabel: "Weekly" })}
+        provider={snapshot({ secondary: window(20, WEEK, null), secondaryLabel: "Weekly" })}
+        paces={paces}
       />,
     );
     expect(screen.getByRole("heading", { name: "Usage details" })).toBeInTheDocument();
@@ -116,9 +128,36 @@ describe("UsageDetailsSection", () => {
     expect(screen.getByRole("img", { name: /PaceChartAriaLabel/i })).toBeInTheDocument();
   });
 
+  it("shows the on-pace budget without a chart when Rust sends no chart", () => {
+    const paces: WindowPaceDetail[] = [
+      {
+        windowId: "secondary",
+        budget: { now: 20, nextHour: 21, nextFiveHours: 45, today: 30 },
+        chart: null,
+      },
+    ];
+    render(
+      <UsageDetailsSection
+        provider={snapshot({ secondary: window(20, WEEK, null), secondaryLabel: "Weekly" })}
+        paces={paces}
+      />,
+    );
+    expect(screen.getByText(/On-pace budget/)).toBeInTheDocument();
+    expect(screen.getByText("now 20%")).toBeInTheDocument();
+    expect(screen.queryByRole("img", { name: /PaceChartAriaLabel/i })).not.toBeInTheDocument();
+  });
+
   it("skips the on-pace budget when the snapshot is not pace-authoritative", () => {
-    // A Vercel spend budget: a monthly window with a reset, but no pace.
+    // A Vercel spend budget: a monthly window with a reset. Rust computed a
+    // budget for it, but the snapshot does not allow pace, so it must not show.
     const resetsAt = new Date(Date.now() + 17 * 24 * 60 * 60 * 1000).toISOString();
+    const paces: WindowPaceDetail[] = [
+      {
+        windowId: "primary",
+        budget: { now: 50, nextHour: 51, nextFiveHours: 60, today: 55 },
+        chart: null,
+      },
+    ];
     const { container } = render(
       <UsageDetailsSection
         provider={snapshot({
@@ -129,6 +168,7 @@ describe("UsageDetailsSection", () => {
           sourceLabel: "api",
           paceAuthoritative: false,
         })}
+        paces={paces}
       />,
     );
     expect(container).toBeEmptyDOMElement();
@@ -136,9 +176,16 @@ describe("UsageDetailsSection", () => {
   });
 
   it("skips budgets for windows shorter than a week", () => {
-    const resetsAt = new Date(Date.now() + 4 * 60 * 60 * 1000).toISOString();
+    // Rust returns a budget for the 5-hour window; the weekly filter still drops it.
+    const paces: WindowPaceDetail[] = [
+      {
+        windowId: "primary",
+        budget: { now: 10, nextHour: 12, nextFiveHours: 20, today: 15 },
+        chart: null,
+      },
+    ];
     const { container } = render(
-      <UsageDetailsSection provider={snapshot({ primary: window(31, 5 * 60, resetsAt) })} />,
+      <UsageDetailsSection provider={snapshot({ primary: window(31, 5 * 60, null) })} paces={paces} />,
     );
     expect(container).toBeEmptyDOMElement();
   });

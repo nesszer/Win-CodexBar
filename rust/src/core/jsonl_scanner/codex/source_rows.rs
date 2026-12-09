@@ -38,6 +38,8 @@ pub(crate) fn pricing_evidence(model: &str) -> CodexSourcePricingEvidence {
 pub(crate) fn pricing_mode_of_model(model: &str) -> &'static str {
     if model.ends_with("-priority") {
         "priority"
+    } else if CostUsagePricing::codex_ultrafast_base_model(model).is_some() {
+        "ultrafast"
     } else {
         "standard"
     }
@@ -83,6 +85,9 @@ pub(crate) fn row_priced_model(
     overlay: Option<&CodexPriorityOverlay<'_>>,
 ) -> Option<String> {
     let model = priced_model(&row.pricing, row.turn_id.as_deref(), overlay)?;
+    if let Some(base) = CostUsagePricing::codex_ultrafast_base_model(&model) {
+        return CostUsagePricing::codex_ultrafast_row_model(&base, row.timestamp);
+    }
     let input = u64::try_from(row.input.max(0)).unwrap_or(0);
     if pricing_mode_of_model(&model) == "priority"
         && !CostUsagePricing::codex_fast_lane_covers(&model, input)
