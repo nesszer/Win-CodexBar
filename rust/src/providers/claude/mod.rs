@@ -486,7 +486,9 @@ impl ClaudeProvider {
     /// own credential: its cookie header, else its OAuth token under OAuth. The
     /// desktop session, browser cookies, the ambient OAuth login, the Admin API
     /// and the CLI are never tried, so a rejected account cannot report another
-    /// login's usage under its label.
+    /// login's usage under its label. Auto's precision flooring
+    /// (`auto_precision`) does not apply here: this path never runs the Auto
+    /// chain, so its values stay fractional like the other single-source modes.
     async fn fetch_isolated_account(
         &self,
         ctx: &FetchContext,
