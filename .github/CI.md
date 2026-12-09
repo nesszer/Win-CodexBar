@@ -23,14 +23,17 @@ GitHub still shows one status, `ci/circleci: pr-check`:
 
 - Node 0 runs `-Slice ci-rust-checks`: the CI helper tests, format and
   write-safety tests, then `cargo clippy --workspace`.
-- Node 1 runs `-Slice ci-tests-providers`: `cargo test --workspace --no-run
-  --timings`, then `cargo test --workspace -- providers::`, then the generated
-  bridge types drift check.
-- Node 3 runs `-Slice ci-tests-rest`: the same test build, then
-  `cargo test --workspace -- --skip providers::`, then the drift and orphan
-  checks. libtest filters match substrings of the test path, so the two halves
-  are complementary and every test runs once. In job 2424 the `providers::`
-  tests and the rest each summed to about 193 s.
+- Node 1 runs `-Slice ci-tests-a`: `cargo test --workspace --no-run
+  --timings`, then `cargo test --workspace -- providers:: cli:: commands::`,
+  then the generated bridge types drift check.
+- Node 3 runs `-Slice ci-tests-b`: the same test build, then
+  `cargo test --workspace -- --skip providers:: --skip cli:: --skip commands::`,
+  then the drift and orphan checks. libtest runs a test whose path contains any
+  filter and skips one that contains any `--skip`, so the two halves are
+  complementary and every test runs once. The split filters live in one list
+  in `local-check.ps1`. With `providers::` alone, warm job 2475 took 29 s of
+  lib tests on node 1 and 59 s plus 18 s of Tauri tests on node 3, so `cli::`
+  and the Tauri `commands::` tests moved to node 1.
 - Node 2 runs `-Slice ci-frontend`: the guard script tests, then the frontend
   install, notices, lint, anti-slop checks, build and tests.
 - `-Slice ci` runs every step once, in the order below: the fast checks,

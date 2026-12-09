@@ -8,7 +8,7 @@ param(
     [switch]$ReleaseDoctor,
     [switch]$All,
     [string]$Version = "",
-    [ValidateSet("ci", "ci-rust-checks", "ci-frontend", "ci-tests-providers", "ci-tests-rest")]
+    [ValidateSet("ci", "ci-rust-checks", "ci-frontend", "ci-tests-a", "ci-tests-b")]
     [string]$Slice = ""
 )
 
@@ -196,8 +196,8 @@ function Invoke-WorktreeStorageAudit {
 }
 
 # Hosted pr-check slices. CircleCI runs them on four parallel nodes (see
-# .circleci/config.yml): node 0 runs ci-rust-checks, node 1 runs ci-tests-providers,
-# node 2 runs ci-frontend and node 3 runs ci-tests-rest. -Slice ci runs every step
+# .circleci/config.yml): node 0 runs ci-rust-checks, node 1 runs ci-tests-a,
+# node 2 runs ci-frontend and node 3 runs ci-tests-b. -Slice ci runs every step
 # once; Blacksmith, fork validation and local runs use it. The fast checks run first, so a mistake there fails in about a
 # minute; clippy, the Rust test build and tests come last.
 if ($Slice -ne '') {
@@ -224,20 +224,24 @@ if ($Slice -ne '') {
             Invoke-Step "Rust clippy (workspace)" "cargo" @("clippy", "--workspace", "--all-targets", "--", "-D", "warnings")
         }
         # The two test slices build the same test binaries and split the run by
-        # name. libtest filters match substrings, so "providers::" and
-        # "--skip providers::" select complementary sets: every test runs exactly
-        # once across the two nodes. In job 2424 each half summed to about 193 s.
-        if ($Slice -in @('ci', 'ci-tests-providers', 'ci-tests-rest')) {
+        # test path. libtest runs a test that contains any filter and skips a
+        # test that contains any --skip, so the halves are complementary: every
+        # test runs exactly once across the two nodes. ci-tests-b keeps most of
+        # the process-spawning tests, which share the CPU badly, so ci-tests-a
+        # takes more of the test count (warm job 2475: 29 s against 59 s of lib
+        # tests with providers:: alone).
+        if ($Slice -in @('ci', 'ci-tests-a', 'ci-tests-b')) {
+            $testSplit = @("providers::", "cli::", "commands::")
             $testFilter = @(switch ($Slice) {
-                'ci-tests-providers' { @("--", "providers::") }
-                'ci-tests-rest' { @("--", "--skip", "providers::") }
+                'ci-tests-a' { @("--") + $testSplit }
+                'ci-tests-b' { @("--") + @($testSplit | ForEach-Object { "--skip", $_ }) }
                 default { @() }
             })
             Invoke-Step "Rust test build (workspace)" "cargo" @("test", "--workspace", "--no-run", "--timings")
             Invoke-Step "Rust tests (workspace)" "cargo" (@("test", "--workspace") + $testFilter)
             # Each half rewrites only its own export_bindings files, so both check
             # for drift. The orphan check reruns every export, so one node is enough.
-            Assert-GeneratedBindingsClean -SkipOrphanCheck:($Slice -eq 'ci-tests-providers')
+            Assert-GeneratedBindingsClean -SkipOrphanCheck:($Slice -eq 'ci-tests-a')
         }
     } finally {
         Pop-Location

@@ -41,7 +41,7 @@ param(
 
     # CI slice this node runs. Empty derives it from CIRCLE_NODE_INDEX and
     # CIRCLE_NODE_TOTAL (see Get-CiSliceForNode in circleci-pr-common.ps1).
-    [ValidateSet('ci', 'ci-rust-checks', 'ci-frontend', 'ci-tests-providers', 'ci-tests-rest')][string]$Slice = '',
+    [ValidateSet('ci', 'ci-rust-checks', 'ci-frontend', 'ci-tests-a', 'ci-tests-b')][string]$Slice = '',
 
     # Repository root; defaults to the checkout this script lives in.
     [AllowEmptyString()][string]$RepoRoot = ''

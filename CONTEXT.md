@@ -51,9 +51,9 @@ The hosted Windows check runs this command from the repo root:
 ```
 
 It runs these steps in order. `-Slice ci-rust-checks` runs steps 1 to 3 and 12,
-`-Slice ci-frontend` runs steps 4 to 11, and `-Slice ci-tests-providers` and
-`-Slice ci-tests-rest` each run steps 13 to 15 on half of the tests
-(`providers::` and the rest). On CircleCI the four slices run on four parallel
+`-Slice ci-frontend` runs steps 4 to 11, and `-Slice ci-tests-a` and
+`-Slice ci-tests-b` each run steps 13 to 15 on half of the tests
+(split by test path; see `.github/CI.md`). On CircleCI the four slices run on four parallel
 nodes (nodes 0, 2, 1 and 3 respectively) and report one `ci/circleci: pr-check`
 status.
 
