@@ -32,9 +32,10 @@ GitHub still shows one status, `ci/circleci: pr-check`:
   validation and local runs use it.
 
 Node 1 sets the run time, because its test build has to finish before its
-tests and both must run on one node. The 2026-12-09 trial (#1212, three runs
-each) measured about 319 s per run on three nodes against about 350 s on two,
-for about 11% more credits. `Get-CiSliceForNode` throws on any split other
+tests and both must run on one node. Splitting the old node 0 removes its slow
+tail: in 2026-12-09 runs, two-node runs took 326 to 545 s and three-node runs
+305 to 397 s, for about 11% more credits. Expect fewer slow outliers rather
+than a fixed saving; node 1's own time varies by about 90 s between runs. `Get-CiSliceForNode` throws on any split other
 than three nodes, so a parallelism change can't silently drop a slice.
 
 `scripts/run-circleci-pr-check.ps1` picks the slice from `CIRCLE_NODE_INDEX`
