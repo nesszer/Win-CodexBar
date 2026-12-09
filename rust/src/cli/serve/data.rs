@@ -18,10 +18,9 @@
 //! timeout and failure rows carry `errorKind` too.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use futures::future::{BoxFuture, FutureExt, join_all};
+use futures::future::join_all;
 use serde_json::{Value, json};
 use tokio::time::Instant;
 
@@ -39,6 +38,7 @@ use crate::settings::Settings;
 
 use super::collection::{AccountFetchEnvelope, ClaudeAccountsInput};
 use super::dashboard::source::usage_account_section;
+use super::forced_spacing::ForcedSpacing;
 use super::json_response;
 use super::operations::{OperationMiss, ServeOperations};
 
@@ -49,10 +49,6 @@ const PROVIDER_TIMEOUT_SHARE: f64 = 0.8;
 
 /// Web fetch timeout, in seconds, while `--request-timeout` is off.
 const DEFAULT_WEB_TIMEOUT_SECS: u64 = 60;
-
-/// Least gap between two forced `/usage` measurements of one provider
-/// (upstream `serveForcedRefreshMinimumInterval`).
-const FORCED_USAGE_MIN_INTERVAL: Duration = Duration::from_secs(5);
 
 /// Deadlines for one `/usage` or `/cost` request (upstream
 /// `serveRequestDeadline`, `serveProviderTimeout` and
@@ -110,35 +106,7 @@ impl RequestBudget {
 #[derive(Debug, Clone, Default)]
 pub(super) struct DataOperations {
     usage: ServeOperations<Value>,
-    usage_starts: UsageStarts,
     cost: ServeOperations<Value>,
-}
-
-/// When each provider's latest `/usage` measurement started. A forced
-/// measurement starts at least [`FORCED_USAGE_MIN_INTERVAL`] after the
-/// previous start for its provider; a normal one starts at once.
-#[derive(Debug, Clone, Default)]
-pub(super) struct UsageStarts(Arc<Mutex<HashMap<String, Instant>>>);
-
-impl UsageStarts {
-    /// Reserve the start of a new measurement for `key`. Call it only when
-    /// the measurement actually starts, never when a request joins one.
-    fn reserve(&self, key: &str, force: bool) -> Instant {
-        let now = Instant::now();
-        let mut starts = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let start = match starts.get(key) {
-            Some(last) if force => (*last + FORCED_USAGE_MIN_INTERVAL).max(now),
-            _ => now,
-        };
-        starts.insert(key.to_string(), start);
-        start
-    }
-
-    /// The gate for a new measurement: resolves when its reserved start is due.
-    fn gate(&self, key: &str, force: bool) -> BoxFuture<'static, ()> {
-        let start = self.reserve(key, force);
-        async move { tokio::time::sleep_until(start).await }.boxed()
-    }
 }
 
 /// `/usage` provider selection. Upstream `serveProviderSelection`: an absent
@@ -157,6 +125,7 @@ pub(super) async fn usage_response(
     force: bool,
     all_accounts: bool,
     operations: &DataOperations,
+    spacing: &ForcedSpacing,
 ) -> String {
     let settings = Settings::load();
     let selection = match usage_selection(provider, || settings.get_enabled_provider_ids()) {
@@ -201,6 +170,7 @@ pub(super) async fn usage_response(
             )
         },
         operations,
+        spacing,
         |provider_id| {
             let mut provider_ctx = ctx.clone();
             if let Err(error) = apply_stored_credentials(provider_id, &settings, &mut provider_ctx) {
@@ -280,7 +250,12 @@ fn account_usage_row(
 ) -> Value {
     let AccountFetchEnvelope { label, fetch, .. } = account;
     let mut row = match fetch {
-        Ok(result) => usage_row(provider_id, result, pace_work_days),
+        Ok(mut result) => {
+            if redact {
+                redact_identity(&mut result);
+            }
+            usage_row(provider_id, result, pace_work_days)
+        }
         Err(_) if redact => error_row(
             provider_id,
             &format!("{} account usage failed", provider_id.cli_name()),
@@ -296,6 +271,17 @@ fn account_usage_row(
     };
     row["account"] = json!(name);
     row
+}
+
+/// Drops the identity fields an account row would otherwise carry while
+/// personal info is hidden: email, organization and the cost's account id. The
+/// plan (`loginMethod`) stays.
+fn redact_identity(result: &mut ProviderFetchResult) {
+    result.usage.account_email = None;
+    result.usage.account_organization = None;
+    if let Some(cost) = result.cost.as_mut() {
+        cost.account_id = None;
+    }
 }
 
 /// One provider's `/usage` row.
@@ -376,6 +362,7 @@ async fn collect_usage_rows<F, Fut>(
     force: bool,
     key_of: impl Fn(ProviderId) -> String,
     operations: &DataOperations,
+    spacing: &ForcedSpacing,
     fetch: F,
 ) -> Vec<Value>
 where
@@ -391,7 +378,7 @@ where
             .value_gated(
                 &key,
                 deadline,
-                || operations.usage_starts.gate(provider_id.cli_name(), force),
+                || spacing.gate(provider_id.cli_name(), force),
                 || fetch(provider_id),
             )
             .await;
@@ -673,6 +660,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn usage_rows_keep_order_and_time_out_only_the_slow_provider() {
         let operations = DataOperations::default();
+        let spacing = ForcedSpacing::default();
         let budget = budget(Some(Duration::from_secs(10)));
         let started = Instant::now();
         let rows = collect_usage_rows(
@@ -681,6 +669,7 @@ mod tests {
             false,
             |id| usage_operation_key(id, false, None),
             &operations,
+            &spacing,
             |provider_id| async move {
                 if provider_id == ProviderId::Claude {
                     stuck_row().await
@@ -731,12 +720,14 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn forced_usage_waits_five_seconds_only_for_the_same_provider() {
         let operations = DataOperations::default();
+        let spacing = ForcedSpacing::default();
         collect_usage_rows(
             vec![ProviderId::Claude],
             None,
             false,
             |id| usage_operation_key(id, false, None),
             &operations,
+            &spacing,
             |provider_id| async move { ready_row(provider_id) },
         )
         .await;
@@ -750,6 +741,7 @@ mod tests {
             true,
             |id| usage_operation_key(id, false, None),
             &operations,
+            &spacing,
             move |provider_id| {
                 let recorder = std::sync::Arc::clone(&recorder);
                 async move {
@@ -786,17 +778,106 @@ mod tests {
         );
     }
 
+    /// Start of the one `claude` measurement that `collect_usage_rows` runs,
+    /// measured from `base` when its fetch actually starts.
+    async fn claude_fetch_start(
+        operations: &DataOperations,
+        spacing: &ForcedSpacing,
+        base: Instant,
+        force: bool,
+        all_accounts: bool,
+    ) -> Duration {
+        let started = std::sync::Arc::new(std::sync::Mutex::new(None::<Duration>));
+        let slot = std::sync::Arc::clone(&started);
+        collect_usage_rows(
+            vec![ProviderId::Claude],
+            None,
+            force,
+            |id| usage_operation_key(id, all_accounts, None),
+            operations,
+            spacing,
+            move |provider_id| {
+                let slot = std::sync::Arc::clone(&slot);
+                async move {
+                    *slot.lock().unwrap() = Some(base.elapsed());
+                    ready_row(provider_id)
+                }
+            },
+        )
+        .await;
+        let at = started.lock().unwrap();
+        at.expect("the fetch ran")
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn forced_spacing_is_not_reset_by_a_later_normal_start() {
+        let operations = DataOperations::default();
+        let spacing = ForcedSpacing::default();
+        let base = Instant::now();
+        claude_fetch_start(&operations, &spacing, base, false, false).await;
+        // Forced plain start: due 5 s after the normal start at 0 s.
+        let pending = tokio::spawn({
+            let operations = operations.clone();
+            let spacing = spacing.clone();
+            let spacing = spacing.clone();
+            async move { claude_fetch_start(&operations, &spacing, base, true, false).await }
+        });
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        // Normal all-accounts start at 1 s (its own key, no wait).
+        let normal_all = claude_fetch_start(&operations, &spacing, base, false, true).await;
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        // Forced all-accounts start at 2 s must still wait for the forced plain start.
+        let forced_all = claude_fetch_start(&operations, &spacing, base, true, true).await;
+        let forced_plain = pending.await.unwrap();
+        assert!(
+            normal_all < Duration::from_secs(2),
+            "normal start does not wait"
+        );
+        assert!(
+            forced_all >= forced_plain + Duration::from_secs(5),
+            "forced starts 5 s apart: plain {forced_plain:?}, all-accounts {forced_all:?}"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn forced_all_accounts_measurement_waits_once_for_its_accounts() {
+        let operations = DataOperations::default();
+        let spacing = ForcedSpacing::default();
+        let base = Instant::now();
+        claude_fetch_start(&operations, &spacing, base, false, false).await;
+        let rows = collect_usage_rows(
+            vec![ProviderId::Claude],
+            None,
+            true,
+            |id| usage_operation_key(id, true, None),
+            &operations,
+            &spacing,
+            |provider_id| async move {
+                // Two accounts, one second each, inside one gated measurement.
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                Value::Array(vec![ready_row(provider_id), ready_row(provider_id)])
+            },
+        )
+        .await;
+        assert_eq!(rows.len(), 2, "both account rows come from one measurement");
+        // 5 s spacing after the plain start at 0 s, then 2 s of account fetches.
+        assert_elapsed(base, Duration::from_secs(7));
+    }
+
     /// The forced-start spacing belongs to the provider, so a plain and an
     /// `allAccounts` forced request for it cannot start back to back.
     #[tokio::test(start_paused = true)]
     async fn forced_spacing_is_shared_by_plain_and_all_account_usage() {
         let operations = DataOperations::default();
+        let spacing = ForcedSpacing::default();
         collect_usage_rows(
             vec![ProviderId::Claude],
             None,
             false,
             |id| usage_operation_key(id, false, None),
             &operations,
+            &spacing,
             |provider_id| async move { ready_row(provider_id) },
         )
         .await;
@@ -810,6 +891,7 @@ mod tests {
             true,
             |id| usage_operation_key(id, true, None),
             &operations,
+            &spacing,
             move |provider_id| {
                 let recorder = std::sync::Arc::clone(&recorder);
                 async move {
@@ -831,6 +913,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn forced_usage_joins_a_running_measurement() {
         let operations = DataOperations::default();
+        let spacing = ForcedSpacing::default();
         let runs = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let started = Instant::now();
         let (normal, forced) = tokio::join!(
@@ -840,6 +923,7 @@ mod tests {
                 false,
                 |id| usage_operation_key(id, false, None),
                 &operations,
+                &spacing,
                 |provider_id| { slow_counted_row(std::sync::Arc::clone(&runs), provider_id) }
             ),
             async {
@@ -850,6 +934,7 @@ mod tests {
                     true,
                     |id| usage_operation_key(id, false, None),
                     &operations,
+                    &spacing,
                     |provider_id| slow_counted_row(std::sync::Arc::clone(&runs), provider_id),
                 )
                 .await
@@ -867,12 +952,14 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn timed_out_forced_usage_keeps_waiting_for_its_slot() {
         let operations = DataOperations::default();
+        let spacing = ForcedSpacing::default();
         collect_usage_rows(
             vec![ProviderId::Claude],
             None,
             false,
             |id| usage_operation_key(id, false, None),
             &operations,
+            &spacing,
             |provider_id| async move { ready_row(provider_id) },
         )
         .await;
@@ -884,6 +971,7 @@ mod tests {
             true,
             |id| usage_operation_key(id, false, None),
             &operations,
+            &spacing,
             |provider_id| counted_row(std::sync::Arc::clone(&runs), provider_id),
         )
         .await;
@@ -915,6 +1003,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn normal_usage_requests_do_not_wait_between_starts() {
         let operations = DataOperations::default();
+        let spacing = ForcedSpacing::default();
         let started = Instant::now();
         for _ in 0..2 {
             collect_usage_rows(
@@ -923,6 +1012,7 @@ mod tests {
                 false,
                 |id| usage_operation_key(id, false, None),
                 &operations,
+                &spacing,
                 |provider_id| async move { ready_row(provider_id) },
             )
             .await;
@@ -933,12 +1023,14 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn usage_rows_wait_for_every_provider_without_a_deadline() {
         let operations = DataOperations::default();
+        let spacing = ForcedSpacing::default();
         let rows = collect_usage_rows(
             vec![ProviderId::Codex, ProviderId::Claude],
             None,
             false,
             |id| usage_operation_key(id, false, None),
             &operations,
+            &spacing,
             |provider_id| async move {
                 tokio::time::sleep(Duration::from_secs(120)).await;
                 ready_row(provider_id)
@@ -959,9 +1051,11 @@ mod tests {
     #[tokio::test]
     async fn each_active_account_gets_its_own_usage_operation() {
         let operations = DataOperations::default();
+        let spacing = ForcedSpacing::default();
         let gate = std::sync::Arc::new(tokio::sync::Notify::new());
         let first = tokio::spawn({
             let operations = operations.clone();
+            let spacing = spacing.clone();
             let gate = std::sync::Arc::clone(&gate);
             async move {
                 collect_usage_rows(
@@ -970,6 +1064,7 @@ mod tests {
                     false,
                     |id| usage_operation_key(id, false, Some("account-a")),
                     &operations,
+                    &spacing,
                     move |_| {
                         let gate = std::sync::Arc::clone(&gate);
                         async move {
@@ -995,6 +1090,7 @@ mod tests {
             false,
             |id| usage_operation_key(id, false, Some("account-b")),
             &operations,
+            &spacing,
             |_| async { json!({ "provider": "codex", "source": "account-b" }) },
         )
         .await;
@@ -1037,9 +1133,11 @@ mod tests {
         assert_ne!(plain_key, all_key);
 
         let operations = DataOperations::default();
+        let spacing = ForcedSpacing::default();
         let gate = std::sync::Arc::new(tokio::sync::Notify::new());
         let plain = tokio::spawn({
             let operations = operations.clone();
+            let spacing = spacing.clone();
             let gate = std::sync::Arc::clone(&gate);
             let key = plain_key.clone();
             async move {
@@ -1049,6 +1147,7 @@ mod tests {
                     false,
                     move |_| key.clone(),
                     &operations,
+                    &spacing,
                     move |_| {
                         let gate = std::sync::Arc::clone(&gate);
                         async move {
@@ -1077,6 +1176,7 @@ mod tests {
                 false,
                 move |_| key.clone(),
                 &operations,
+                &spacing,
                 |_| async {
                     json!([
                         { "provider": "codex", "source": "all-a" },
@@ -1115,6 +1215,53 @@ mod tests {
     /// Account rows carry the label in `account` only while personal info is
     /// shown; while hidden they carry `Account N` instead. Error text is
     /// neutral while hidden, including the section-level error.
+    #[test]
+    fn account_rows_drop_identity_fields_while_personal_info_is_hidden() {
+        use crate::core::{RateWindow, UsageSnapshot};
+        let account = |index: usize| {
+            let usage = UsageSnapshot::new(RateWindow::new(10.0))
+                .with_email(format!("owner{index}-sentinel@mail.test"))
+                .with_organization(format!("OrgSentinel{index} Ltd"));
+            let mut result = ProviderFetchResult::new(usage, "oauth");
+            result = result.with_cost(
+                crate::core::CostSnapshot::new(1.0, "USD", "Monthly")
+                    .with_account_id(format!("acct-sentinel-{index}")),
+            );
+            AccountFetchEnvelope {
+                id: format!("token:{index}"),
+                label: format!("LabelSentinel{index}"),
+                active: index == 0,
+                fetch: Ok(result),
+            }
+        };
+        let section = || ClaudeAccountsInput {
+            accounts: Ok(vec![account(0), account(1)]),
+            incomplete: false,
+        };
+
+        let shown = Value::Array(account_usage_rows(
+            ProviderId::Codex,
+            section(),
+            None,
+            false,
+        ))
+        .to_string();
+        assert!(
+            shown.contains("owner0-sentinel@mail.test"),
+            "plain rows keep the email"
+        );
+
+        let hidden =
+            Value::Array(account_usage_rows(ProviderId::Codex, section(), None, true)).to_string();
+        for secret in ["sentinel", "Sentinel", "@mail.test", "OrgSentinel", "Ltd"] {
+            assert!(
+                !hidden.contains(secret),
+                "redacted body still has {secret}: {hidden}"
+            );
+        }
+        assert!(hidden.contains("Account 2"));
+    }
+
     #[test]
     fn account_rows_hide_labels_and_error_text_while_personal_info_is_hidden() {
         let account = |fetch: Result<ProviderFetchResult, String>| AccountFetchEnvelope {

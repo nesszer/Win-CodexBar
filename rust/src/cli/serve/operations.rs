@@ -203,6 +203,7 @@ impl<T: Clone> Drop for FinishGuard<T> {
 #[cfg(test)]
 mod tests {
     use super::{OperationMiss, ServeOperations};
+    use futures::FutureExt;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
@@ -316,6 +317,33 @@ mod tests {
         wait_until_idle(&operations, "usage:codex").await;
         let value = operations.value("usage:codex", None, || async { 3 }).await;
         assert_eq!(value, Ok(3));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_gated_start_holds_no_permit_while_it_waits() {
+        let operations = ServeOperations::<u32>::default();
+        let waiting = operations.clone();
+        let gated = tokio::spawn(async move {
+            waiting
+                .value_gated(
+                    "usage:claude",
+                    None,
+                    || tokio::time::sleep(Duration::from_secs(10)).boxed(),
+                    || async { 1 },
+                )
+                .await
+        });
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        let started = Instant::now();
+        for index in 0..8 {
+            let key = format!("usage:other{index}");
+            assert_eq!(operations.value(&key, None, || async { 2 }).await, Ok(2));
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "eight other keys ran while the gated start waited"
+        );
+        assert_eq!(gated.await.unwrap(), Ok(1));
     }
 
     #[tokio::test(start_paused = true)]

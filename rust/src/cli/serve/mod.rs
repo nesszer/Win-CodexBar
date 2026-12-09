@@ -18,6 +18,7 @@
 pub(crate) mod collection;
 pub mod dashboard;
 mod data;
+mod forced_spacing;
 mod metrics;
 mod operations;
 
@@ -146,6 +147,8 @@ struct ServeConfig {
     request_timeout: Option<Duration>,
     /// In-flight `/usage` fetches and `/cost` scans, shared by all requests.
     operations: data::DataOperations,
+    /// Least gap between forced measurements of one provider, shared by the routes.
+    forced_spacing: forced_spacing::ForcedSpacing,
 }
 
 pub async fn run(args: ServeArgs) -> anyhow::Result<()> {
@@ -275,6 +278,7 @@ fn validate_serve_args(args: &ServeArgs) -> anyhow::Result<ServeConfig> {
         dashboard: None,
         request_timeout,
         operations: data::DataOperations::default(),
+        forced_spacing: forced_spacing::ForcedSpacing::default(),
     })
 }
 
@@ -649,6 +653,7 @@ async fn route_request(request: &ServeRequest, config: &ServeConfig) -> String {
                     refresh,
                     all_accounts,
                     &config.operations,
+                    &config.forced_spacing,
                 ),
             )
             .await
