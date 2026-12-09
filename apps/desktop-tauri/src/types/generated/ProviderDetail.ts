@@ -60,6 +60,12 @@ primaryMetricLabel: string | null, extraRateWindows: Array<NamedRateWindowSnapsh
  */
 subscription: SubscriptionMetadataSnapshot | null, cost: CostSnapshotBridge | null, pace: PaceSnapshot | null, 
 /**
+ * Whether the fetch allows pace (the snapshot's `paceAuthoritative`).
+ * Sent only when false, so the Settings pane skips pace advice without
+ * its own copy of the rule.
+ */
+paceAuthoritative?: boolean, 
+/**
  * Per-day OpenAI Admin API history for the Settings daily usage chart.
  */
 openAiApiUsage?: OpenAiApiUsageSnapshot, lastError: string | null, 

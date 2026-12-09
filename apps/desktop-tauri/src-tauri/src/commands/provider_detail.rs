@@ -62,6 +62,14 @@ pub struct ProviderDetail {
     // Cost / pace.
     pub cost: Option<CostSnapshotBridge>,
     pub pace: Option<PaceSnapshot>,
+    /// Whether the fetch allows pace (the snapshot's `paceAuthoritative`).
+    /// Sent only when false, so the Settings pane skips pace advice without
+    /// its own copy of the rule.
+    #[serde(
+        default = "super::bridge::default_pace_authoritative",
+        skip_serializing_if = "super::bridge::is_pace_authoritative"
+    )]
+    pub pace_authoritative: bool,
     /// Per-day OpenAI Admin API history for the Settings daily usage chart.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -183,6 +191,7 @@ pub(crate) fn build_provider_detail(
         subscription: None,
         cost: None,
         pace: None,
+        pace_authoritative: true,
         open_ai_api_usage: None,
         last_error: None,
         error_state: None,
@@ -248,6 +257,7 @@ pub fn get_provider_detail(
         } else {
             Some(snapshot.source_label.clone())
         };
+        detail.pace_authoritative = snapshot.pace_authoritative;
         detail.last_updated = Some(snapshot.updated_at.clone());
         if snapshot.error.is_none() {
             detail.usage_items =

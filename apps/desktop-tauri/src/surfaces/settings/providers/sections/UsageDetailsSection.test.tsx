@@ -196,6 +196,7 @@ describe("UsageDetailsSection", () => {
         provider={snapshot({
           providerId: "opencodego",
           sourceLabel: "Local estimate",
+          paceAuthoritative: false,
           sessionEquivalentForecast: {
             estimatedWindowsToExhaustWeekly: 2,
           } as ProviderUsageSnapshot["sessionEquivalentForecast"],

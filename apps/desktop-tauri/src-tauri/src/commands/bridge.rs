@@ -563,11 +563,11 @@ fn default_source_label() -> String {
     "seed".to_string()
 }
 
-fn default_pace_authoritative() -> bool {
+pub(crate) fn default_pace_authoritative() -> bool {
     true
 }
 
-fn is_pace_authoritative(value: &bool) -> bool {
+pub(crate) fn is_pace_authoritative(value: &bool) -> bool {
     *value
 }
 

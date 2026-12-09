@@ -14,7 +14,6 @@ import { getDeepSeekPricingStatus } from "../../../../lib/tauri";
 import { getPaceBudget, type PaceBudget } from "../../../../lib/paceBudget";
 import { isMonthlyLimitBlockActive } from "../../../../lib/monthlyLimitBlock";
 import { formatSignedPace } from "../../../../lib/paceSign";
-import { providerAllowsPace } from "../../../../lib/providerPace";
 import { localizeWindowLabel } from "../../../../lib/windowLabels";
 import { paceCategory } from "../../../tray/paceCategory";
 import PaceDetailsChart from "../../../../components/PaceDetailsChart";
@@ -209,11 +208,7 @@ export function UsageDetailsSection({
     ) : null;
   }
 
-  const paceAllowed = providerAllowsPace(
-    provider.providerId,
-    provider.sourceLabel,
-    provider.paceAuthoritative,
-  );
+  const paceAllowed = provider.paceAuthoritative !== false;
   const budgets = paceAllowed ? weeklyBudgets(provider, t, language, monthlyLimitBlockNow) : [];
   const forecast = paceAllowed
     ? formatSessionEquivalentEstimate(provider.sessionEquivalentForecast)
