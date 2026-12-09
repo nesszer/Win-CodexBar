@@ -60,7 +60,9 @@ pub struct SpendModelCurrencyGroup {
     pub currency: String,
     /// None when no metric covers every model; rows then carry no shares.
     pub basis: Option<SpendModelShareBasis>,
-    /// True when any contributing provider's model history is incomplete.
+    /// True when the chosen basis cannot cover every row's usage: a source with
+    /// usage has no model rows, its models do not add up to its period totals,
+    /// or its native history is incomplete. Rows then carry no shares.
     pub partial: bool,
     #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub model_count: u32,
@@ -70,14 +72,22 @@ pub struct SpendModelCurrencyGroup {
     pub rows: Vec<SpendModelRankingRow>,
 }
 
-/// One provider's model rows for the period, with the display data the group
-/// needs. Built in the shell from rows that already exist; nothing is scanned.
+/// One summary row for the period: its model rows (empty when the provider
+/// produces none) and the period totals the models must add up to. Built in the
+/// shell from data that already exists; nothing is scanned.
 #[derive(Debug, Clone)]
 pub struct SpendModelSource {
     pub provider_id: String,
     pub provider_name: String,
     pub currency: String,
+    /// The native history scan is incomplete for the period.
     pub history_partial: bool,
+    /// The provider's contract reports requests with no price for the period.
+    pub unpriced_requests: bool,
+    /// The row's period cost in `currency`; None when unknown.
+    pub period_cost: Option<f64>,
+    /// The row's period token total; None when unknown.
+    pub period_tokens: Option<u64>,
     pub models: Vec<SpendModelRow>,
 }
 
@@ -192,6 +202,58 @@ fn basis_for_view(basis: RankBasis) -> SpendModelShareBasis {
     }
 }
 
+/// Relative tolerance when a model subtotal is compared with a period subtotal.
+const COST_TOLERANCE: f64 = 1e-6;
+
+/// A source counts toward its group when it has model rows or any period usage.
+/// Sources with no models and no usage contribute nothing and cannot partial a group.
+fn has_usage(source: &SpendModelSource) -> bool {
+    !source.models.is_empty()
+        || source.period_cost.is_some_and(|cost| cost > 0.0)
+        || source.period_tokens.is_some_and(|tokens| tokens > 0)
+}
+
+/// Every model is priced and the models add up to the source's period cost.
+/// A source with usage but no model rows never passes.
+fn cost_attributed(source: &SpendModelSource) -> bool {
+    if source.history_partial || source.unpriced_requests {
+        return false;
+    }
+    let Some(period) = source.period_cost.filter(|v| v.is_finite() && *v >= 0.0) else {
+        return false;
+    };
+    let mut attributed = 0.0;
+    for model in &source.models {
+        let Some(cost) = model.cost_usd.filter(|v| v.is_finite() && *v >= 0.0) else {
+            return false;
+        };
+        attributed += cost;
+    }
+    attributed.is_finite() && (attributed - period).abs() <= COST_TOLERANCE * period.max(1.0)
+}
+
+/// Every model has a token total and they add up to the source's period tokens.
+/// Token completeness is separate from cost: unpriced models do not affect it.
+fn tokens_attributed(source: &SpendModelSource) -> bool {
+    if source.history_partial {
+        return false;
+    }
+    let Some(period) = source.period_tokens else {
+        return false;
+    };
+    let mut attributed: u64 = 0;
+    for model in &source.models {
+        let Some(tokens) = model.total_tokens else {
+            return false;
+        };
+        let Some(sum) = attributed.checked_add(tokens) else {
+            return false;
+        };
+        attributed = sum;
+    }
+    attributed == period
+}
+
 pub fn build_model_currency_groups(sources: &[SpendModelSource]) -> Vec<SpendModelCurrencyGroup> {
     let mut currencies: Vec<&str> = Vec::new();
     for source in sources {
@@ -206,9 +268,8 @@ pub fn build_model_currency_groups(sources: &[SpendModelSource]) -> Vec<SpendMod
         .filter_map(|currency| {
             let members: Vec<&SpendModelSource> = sources
                 .iter()
-                .filter(|source| source.currency == currency)
+                .filter(|source| source.currency == currency && has_usage(source))
                 .collect();
-            let partial = members.iter().any(|source| source.history_partial);
             let mut flat: Vec<FlatModel> = members
                 .iter()
                 .flat_map(|source| {
@@ -226,6 +287,14 @@ pub fn build_model_currency_groups(sources: &[SpendModelSource]) -> Vec<SpendMod
             }
             flat.sort_by(base_order);
             let ranking = rank_models(&flat)?;
+            let partial = match ranking.basis {
+                Some(RankBasis::Cost) => !members.iter().all(|source| cost_attributed(source)),
+                Some(RankBasis::Tokens) => !members.iter().all(|source| tokens_attributed(source)),
+                None => {
+                    !members.iter().all(|source| cost_attributed(source))
+                        && !members.iter().all(|source| tokens_attributed(source))
+                }
+            };
             let model_count = flat.len();
             let rows = ranking
                 .rows
@@ -377,21 +446,6 @@ mod tests {
         assert_eq!(visible_row_count(7, true), 7);
     }
 
-    fn source(
-        provider_id: &str,
-        currency: &str,
-        partial: bool,
-        models: Vec<SpendModelRow>,
-    ) -> SpendModelSource {
-        SpendModelSource {
-            provider_id: provider_id.to_string(),
-            provider_name: provider_id.to_string(),
-            currency: currency.to_string(),
-            history_partial: partial,
-            models,
-        }
-    }
-
     fn model_row(name: &str, cost: Option<f64>, tokens: Option<u64>) -> SpendModelRow {
         SpendModelRow {
             model: name.to_string(),
@@ -401,6 +455,58 @@ mod tests {
             cache_read_tokens: None,
             total_tokens: tokens,
             custom_pricing: false,
+        }
+    }
+
+    /// A source whose period totals are exactly its model totals (complete).
+    fn source(
+        provider_id: &str,
+        currency: &str,
+        partial: bool,
+        models: Vec<SpendModelRow>,
+    ) -> SpendModelSource {
+        let period_cost = models
+            .iter()
+            .try_fold(0.0, |sum, model| model.cost_usd.map(|cost| sum + cost));
+        let period_tokens = models.iter().try_fold(0_u64, |sum, model| {
+            model
+                .total_tokens
+                .and_then(|tokens| sum.checked_add(tokens))
+        });
+        SpendModelSource {
+            provider_id: provider_id.to_string(),
+            provider_name: provider_id.to_string(),
+            currency: currency.to_string(),
+            history_partial: partial,
+            unpriced_requests: false,
+            period_cost,
+            period_tokens,
+            models,
+        }
+    }
+
+    /// A source whose period totals are given explicitly (for gaps).
+    fn with_period(
+        mut source: SpendModelSource,
+        period_cost: Option<f64>,
+        period_tokens: Option<u64>,
+    ) -> SpendModelSource {
+        source.period_cost = period_cost;
+        source.period_tokens = period_tokens;
+        source
+    }
+
+    /// A row with usage and no model rows (for example a cursor or cached-cost provider).
+    fn modelless(provider_id: &str, currency: &str, cost: f64, tokens: u64) -> SpendModelSource {
+        SpendModelSource {
+            provider_id: provider_id.to_string(),
+            provider_name: provider_id.to_string(),
+            currency: currency.to_string(),
+            history_partial: false,
+            unpriced_requests: false,
+            period_cost: Some(cost),
+            period_tokens: Some(tokens),
+            models: Vec::new(),
         }
     }
 
@@ -488,5 +594,154 @@ mod tests {
         assert_eq!(groups[0].model_count, 7);
         assert_eq!(groups[0].collapsed_row_count, 5);
         assert_eq!(groups[0].rows.len(), 7);
+    }
+
+    #[test]
+    fn unattributed_share_of_a_single_provider_withholds_shares() {
+        // $3 of the $5 period cost has no model row, so the one named model must not claim 100%.
+        let codex = with_period(
+            source(
+                "codex",
+                "USD",
+                false,
+                vec![model_row("gpt-5.2-codex", Some(2.0), Some(20))],
+            ),
+            Some(5.0),
+            Some(20),
+        );
+        let groups = build_model_currency_groups(&[codex]);
+        let group = &groups[0];
+        assert!(group.partial);
+        assert_eq!(group.basis, Some(SpendModelShareBasis::Cost));
+        assert_eq!(group.rows.len(), 1);
+        assert_eq!(group.rows[0].cost_usd, Some(2.0));
+        assert!(group.rows.iter().all(|row| row.share.is_none()));
+    }
+
+    #[test]
+    fn unattributed_token_group_withholds_token_shares() {
+        // 100 tokens in the period, 40 attributed to a named model; 60 have no model.
+        let codex = with_period(
+            source(
+                "codex",
+                "USD",
+                false,
+                vec![model_row("example-unpriced-model", None, Some(40))],
+            ),
+            None,
+            Some(100),
+        );
+        let groups = build_model_currency_groups(&[codex]);
+        let group = &groups[0];
+        assert_eq!(group.basis, Some(SpendModelShareBasis::Tokens));
+        assert!(group.partial);
+        assert_eq!(group.rows.len(), 1);
+        assert!(group.rows.iter().all(|row| row.share.is_none()));
+    }
+
+    #[test]
+    fn unpriced_claude_group_ranks_by_tokens_and_is_not_partial() {
+        // Cost is unknown for every model, but every token is attributed, so the
+        // token basis is complete even though the cost basis is not.
+        let claude = with_period(
+            source(
+                "claude",
+                "USD",
+                false,
+                vec![
+                    model_row("claude-sonnet-4-5", None, Some(2_800_000)),
+                    model_row("claude-opus-4-5", None, Some(920_000)),
+                ],
+            ),
+            Some(0.0),
+            Some(3_720_000),
+        );
+        let groups = build_model_currency_groups(&[claude]);
+        let group = &groups[0];
+        assert_eq!(group.basis, Some(SpendModelShareBasis::Tokens));
+        assert!(!group.partial);
+        let models: Vec<&str> = group.rows.iter().map(|row| row.model.as_str()).collect();
+        assert_eq!(models, ["claude-sonnet-4-5", "claude-opus-4-5"]);
+        assert_eq!(group.rows[0].share, Some(2_800_000.0 / 3_720_000.0));
+        assert_eq!(group.rows[1].share, Some(920_000.0 / 3_720_000.0));
+    }
+
+    #[test]
+    fn a_row_with_usage_but_no_models_makes_its_currency_group_partial() {
+        // A cursor-like row has spend but no model rows: the priced models cannot claim 100%.
+        let groups = build_model_currency_groups(&[
+            source(
+                "codex",
+                "USD",
+                false,
+                vec![model_row("gpt", Some(2.0), Some(20))],
+            ),
+            modelless("cursor", "USD", 3.0, 30),
+        ]);
+        let group = &groups[0];
+        assert!(group.partial);
+        assert_eq!(group.basis, Some(SpendModelShareBasis::Cost));
+        assert!(group.rows.iter().all(|row| row.share.is_none()));
+    }
+
+    #[test]
+    fn a_source_without_models_or_usage_does_not_partial_its_group() {
+        let mut idle = modelless("opencodego", "USD", 0.0, 0);
+        idle.history_partial = true;
+        let groups = build_model_currency_groups(&[
+            source(
+                "claude",
+                "USD",
+                false,
+                vec![model_row("sonnet", Some(3.0), Some(30))],
+            ),
+            idle,
+        ]);
+        let group = &groups[0];
+        assert!(!group.partial);
+        assert_eq!(group.rows[0].share, Some(1.0));
+    }
+
+    #[test]
+    fn models_that_fall_short_of_the_period_cost_withhold_cost_shares() {
+        let claude = with_period(
+            source(
+                "claude",
+                "USD",
+                false,
+                vec![model_row("sonnet", Some(3.0), Some(30))],
+            ),
+            Some(4.0),
+            Some(30),
+        );
+        let groups = build_model_currency_groups(&[claude]);
+        assert!(groups[0].partial);
+        assert!(groups[0].rows.iter().all(|row| row.share.is_none()));
+    }
+
+    #[test]
+    fn unpriced_requests_withhold_cost_shares_even_when_models_add_up() {
+        let mut codex = source(
+            "codex",
+            "USD",
+            false,
+            vec![model_row("gpt", Some(2.0), Some(20))],
+        );
+        codex.unpriced_requests = true;
+        let groups = build_model_currency_groups(&[codex]);
+        assert!(groups[0].partial);
+        assert!(groups[0].rows.iter().all(|row| row.share.is_none()));
+    }
+
+    #[test]
+    fn native_history_gaps_partial_the_group_on_either_basis() {
+        let groups = build_model_currency_groups(&[source(
+            "claude",
+            "USD",
+            true,
+            vec![model_row("sonnet", None, Some(30))],
+        )]);
+        assert_eq!(groups[0].basis, Some(SpendModelShareBasis::Tokens));
+        assert!(groups[0].partial);
     }
 }

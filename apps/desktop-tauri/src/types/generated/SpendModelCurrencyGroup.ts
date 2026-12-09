@@ -8,7 +8,9 @@ export type SpendModelCurrencyGroup = { currency: string,
  */
 basis: SpendModelShareBasis | null, 
 /**
- * True when any contributing provider's model history is incomplete.
+ * True when the chosen basis cannot cover every row's usage: a source with
+ * usage has no model rows, its models do not add up to its period totals,
+ * or its native history is incomplete. Rows then carry no shares.
  */
 partial: boolean, modelCount: number, 
 /**
