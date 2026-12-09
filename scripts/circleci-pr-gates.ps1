@@ -109,36 +109,12 @@ function Get-GitHubRepoForStatus {
     return (Get-GitHubRepoFromRemote -Url $remote.Line)
 }
 
-# Unauthenticated CircleCI reads. True when the pr-check job behind a status
-# target_url ran every node's slice on $Sha. The v2 workflow read maps the
-# job id in the URL to a job number in the pinned project; the v1.1 job read
-# gives the per-node steps. Throws on any API error.
-function Test-PrCheckJobEvidence {
-    param(
-        [Parameter(Mandatory)][string]$Url,
-        [Parameter(Mandatory)][string]$Sha,
-        [Parameter(Mandatory)][string]$Project
-    )
-
-    $ref = Get-CircleJobRefFromStatusUrl -Url $Url
-    if ($null -eq $ref) { return $false }
-    $headers = @{ 'User-Agent' = 'codexbar-pr-check' }
-    $workflowJobs = Invoke-RestMethod -Uri "https://circleci.com/api/v2/workflow/$($ref.WorkflowId)/job" -Headers $headers -Method Get
-    $match = @(@($workflowJobs.items) | Where-Object {
-        [string]$_.id -ceq $ref.JobId -and [string]$_.name -ceq 'pr-check' -and [string]$_.project_slug -ceq $Project
-    })
-    if ($match.Count -ne 1) { return $false }
-    $jobNumber = 0
-    if (-not [int]::TryParse([string]$match[0].job_number, [ref]$jobNumber)) { return $false }
-    $job = Invoke-RestMethod -Uri "https://circleci.com/api/v1.1/project/$Project/$jobNumber" -Headers $headers -Method Get
-    return (Test-PrCheckJobRanAllSlices -Job $job -Sha $Sha -JobId $ref.JobId)
-}
-
 # Unauthenticated reads. Returns 'success' only when the commit is the head of a
 # PR into main/master, every CircleCI job that reported pr-check on it finished
 # green, and at least one of those jobs provably ran every node's slice (a gate
 # halt also reports green). Otherwise returns the blocking state ('no-pr',
-# 'pending', 'failure', 'unproven', '' ...). Throws on any API error.
+# 'pending', 'failure', 'unproven', '' ...). Throws on a GitHub API error; a
+# CircleCI read that fails only drops that job as evidence.
 function Get-PrCheckStatusState {
     param(
         [Parameter(Mandatory)][string]$Repo,
@@ -154,12 +130,8 @@ function Get-PrCheckStatusState {
     $prHeads = @($pulls | Where-Object { $_.head.sha -eq $Sha -and ([string]$_.base.ref -in @('main', 'master')) })
     if ($prHeads.Count -eq 0) { return 'no-pr' }
     $statuses = @(Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/commits/$Sha/statuses?per_page=100" -Headers $headers -Method Get | ForEach-Object { $_ })
-    $state = Get-PrCheckAggregateState -Statuses $statuses
-    if ($state -ne 'success') { return $state }
-    foreach ($url in (Get-PrCheckJobUrls -Statuses $statuses)) {
-        if (Test-PrCheckJobEvidence -Url $url -Sha $Sha -Project $Project) { return 'success' }
-    }
-    return 'unproven'
+    $circleRead = { param($Uri) Invoke-RestMethod -Uri $Uri -Headers @{ 'User-Agent' = 'codexbar-pr-check' } -Method Get }
+    return (Get-PrCheckEvidenceState -Statuses $statuses -Sha $Sha -Project $Project -Fetch $circleRead)
 }
 
 # Gate 2b. Fails open: any git or API problem returns a run decision.
