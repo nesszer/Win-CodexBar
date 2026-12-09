@@ -167,10 +167,19 @@ the same git tree as one of its parents, that parent is the head of a PR into
 `main` or `master`, and every CircleCI job that reported `ci/circleci: pr-check`
 on it finished green. A branch-push pipeline halts green under the same status
 name, so one green job is not enough: a PR job still running or failed blocks the
-skip. The skip runs after the budget and scope gates and fails open: any git,
-API or rate-limit error runs the full checks, and the log says why. Merge-queue
-pushes (`gh-readonly-queue/...`) and PR builds never take this skip. Caveat: a PR
-run halted by `CI_BUDGET_MODE` or the docs-only gate also counts as green.
+skip. A green status is not proof on its own, because every gate halt (budget-off,
+docs-only, proven tree, scope) also reports green. At least one of those jobs must
+have run every node's slice: the gate follows the status link to the CircleCI job
+(public v2 and v1.1 reads in the project pinned by `CBX_CIRCLECI_PROJECT`) and
+needs that job to be pr-check at the same commit, finished green, with one green
+action per node on the step named "Provision pinned toolchain, run this node's
+local-check slice, prepare the target cache". `scripts/circleci-pr.tests.ps1`
+fails if `config.yml` renames that step. Jobs from a branch whose `config.yml` used
+an older step name don't count. The skip runs after the budget and scope gates and
+fails open: any git, API or rate-limit error runs the full checks, and the log says
+why. Merge-queue pushes (`gh-readonly-queue/...`) and PR builds never take this
+skip. Cost: merging a docs-only PR (which halted at the docs-only gate) runs the
+full checks on its `main` push.
 
 CircleCI's GitHub App trigger and auto-cancel settings live outside the
 repository. Keep PR, default-branch, and budget rules there; do not add a

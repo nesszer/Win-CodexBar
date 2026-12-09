@@ -249,6 +249,85 @@ function Get-PrCheckAggregateState {
 
 <#
 .SYNOPSIS
+    Distinct target_url values of a commit's statuses for one context, newest
+    first. Each CircleCI job reports under its own target_url.
+#>
+function Get-PrCheckJobUrls {
+    param(
+        [AllowNull()][AllowEmptyCollection()][object[]]$Statuses,
+        [string]$Context = 'ci/circleci: pr-check'
+    )
+
+    $urls = [System.Collections.Generic.List[string]]::new()
+    foreach ($status in @($Statuses | Where-Object { $null -ne $_ })) {
+        if ([string]$status.context -ne $Context) { continue }
+        $url = [string]$status.target_url
+        if (-not $urls.Contains($url)) { $urls.Add($url) }
+    }
+    return $urls.ToArray()
+}
+
+# Name of the config.yml step that runs a node's local-check slice. A job that
+# halted at a gate (budget-off, docs-only, proven tree, out of scope) never
+# reaches it.
+$PrCheckSliceStepName = "Provision pinned toolchain, run this node's local-check slice, prepare the target cache"
+
+<#
+.SYNOPSIS
+    Workflow and job ids from a pr-check status target_url of the form
+    https://app.circleci.com/workflow/<uuid>/job/<uuid>. $null for any other
+    shape, which the proven-tree gate treats as no evidence.
+#>
+function Get-CircleJobRefFromStatusUrl {
+    param([AllowEmptyString()][string]$Url)
+
+    $uuid = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
+    if ($Url -cmatch "^https://app\.circleci\.com/workflow/($uuid)/job/($uuid)$") {
+        return [pscustomobject]@{ WorkflowId = $Matches[1]; JobId = $Matches[2] }
+    }
+    return $null
+}
+
+<#
+.SYNOPSIS
+    True only when a CircleCI v1.1 job record proves that pr-check ran every
+    node's slice on $Sha: it is the pr-check job $JobId at that revision, it
+    succeeded, and the slice step has exactly one successful action per node.
+    A green status alone is not proof, because every gate halt reports success.
+    Anything missing or unexpected returns false.
+#>
+function Test-PrCheckJobRanAllSlices {
+    param(
+        [AllowNull()][object]$Job,
+        [Parameter(Mandatory)][string]$Sha,
+        [Parameter(Mandatory)][string]$JobId,
+        [string]$StepName = $PrCheckSliceStepName
+    )
+
+    if ($null -eq $Job) { return $false }
+    try {
+        if ([string]$Job.vcs_revision -cne $Sha) { return $false }
+        if ([string]$Job.status -cne 'success') { return $false }
+        if ([string]$Job.workflows.job_id -cne $JobId) { return $false }
+        if ([string]$Job.workflows.job_name -cne 'pr-check') { return $false }
+        $nodes = 0
+        if (-not [int]::TryParse([string]$Job.parallel, [ref]$nodes) -or $nodes -lt 1) { return $false }
+        $steps = @(@($Job.steps) | Where-Object { $null -ne $_ -and [string]$_.name -ceq $StepName })
+        if ($steps.Count -ne 1) { return $false }
+        $actions = @(@($steps[0].actions) | Where-Object { $null -ne $_ })
+        if ($actions.Count -ne $nodes) { return $false }
+        for ($node = 0; $node -lt $nodes; $node++) {
+            $ran = @($actions | Where-Object { [string]$_.index -ceq [string]$node -and [string]$_.status -ceq 'success' })
+            if ($ran.Count -ne 1) { return $false }
+        }
+        return $true
+    } catch {
+        return $false
+    }
+}
+
+<#
+.SYNOPSIS
     Extract owner/repo from a GitHub remote URL (https, token-in-URL https,
     ssh:// or scp-style git@github.com:owner/repo). Returns '' for anything else.
 #>
