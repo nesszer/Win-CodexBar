@@ -82,9 +82,13 @@ purpose (decided 2026-12-09) because of where the trust boundary sits:
   never run on CircleCI.
 - The job holds no secrets, and nothing it builds ships.
 
-The worst a planted cache can do is fake a green `pr-check`. If a cache is
-suspect, bump its key prefix (for example `-v4` to `-v5`) so no run restores
-it again.
+The worst a planted cache can do is fake a green `pr-check`. If any of the
+three is suspect, bump all three key prefixes together (for example
+`pr-check-target-v4` to `-v5`, `pr-check-cargo-v2` to `-v3`, and
+`pr-check-pnpm-v2` to `-v3`), so no run restores any of them again. A
+restored target cache runs build scripts and proc macros, and those can write
+into the Cargo registry or pnpm store that the same job saves later, so bumping
+only one prefix is not enough.
 
 The target cache also keeps incremental state for workspace crates
 (`CARGO_PROFILE_DEV_INCREMENTAL=true`; dependencies stay non-incremental). Its
