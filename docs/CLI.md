@@ -258,6 +258,10 @@ The desktop app can run the same server for you from Settings > Advanced > HTTP 
 
 `/usage` fetches the selected providers at the same time. A successful row carries the same optional `pace` object as `usage --json` (`primary` and `secondary`, each with `stage`, `deltaPercent`, `expectedUsedPercent` and `willLastToReset`, following the weekly work-days setting). It is left out when neither window has a pace. Error rows carry the same `errorKind` and `signInUrl` as `usage --json`.
 
+Add `refresh=1` to `/usage` (`/usage?refresh=1`) to ask for a new measurement. Only the exact value `1` counts. Concurrent requests join a running measurement, and forced measurements wait at least five seconds between starts for each provider. A request that times out while it waits keeps its place, as the fetch behind a timed-out row does.
+
+Add `allAccounts=true` to `/usage` (`/usage?allAccounts=true`) to get one row per configured token account of each selected provider. Each account row has an `account` string with the account's label. While hide personal info is on, the label is replaced by `Account N` (1-based), the row's email, organization and cost account id are omitted, and error text is neutral. Hide personal info covers these account rows only; plain rows are unchanged, as in upstream. Claude expands its configured token accounts, including while claude-swap is active. Providers without configured accounts keep one row. Only `true`, `1` or `yes` turn it on (any case, surrounding spaces ignored). Plain and `allAccounts` requests never share a measurement.
+
 `--refresh-interval` sets how many seconds the dashboard snapshot is cached. Default 60.
 
 `--identity redacted|full` sets how much account identity the snapshot shows. Without it, each request follows the app's Hide Personal Info setting.
@@ -332,9 +336,12 @@ The metrics leave out unknown, informational, non-finite and dynamic additional-
 ```powershell
 codexbar dashboard --pretty
 codexbar dashboard --output C:\temp\codexbar-snapshot.json
+codexbar dashboard --no-cost --pretty
 ```
 
 `dashboard` prints one dashboard-v1 snapshot. `--output` writes it atomically to a file whose folder must already exist. `--timeout` defaults to 30 seconds, and 0 turns it off. `--identity` defaults to `redacted`. `full` shows real account emails, so use it only where the output stays private.
+
+`--no-cost` skips the local cost scan for quota-only consumers. Usage windows and accounts keep their normal behavior, and the local cost fields are absent. Spend that the provider's usage fetch reports still appears when it is a USD "Last 30 days (UTC)" total. Without the flag, the cost scan and `--timeout` behave as before.
 
 ## Manage settings from the CLI
 
