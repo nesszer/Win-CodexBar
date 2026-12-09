@@ -3,8 +3,10 @@
 //! legacy `*.jsonl` files kept in a root, directly or in nested folders.
 //!
 //! Codex archives a thread by moving `sessions/YYYY/MM/DD/<rollout>.jsonl`
-//! to the flat `<CODEX_HOME>/archived_sessions/<rollout>.jsonl`, and
-//! unarchiving moves it back under the partition its name dates. Upstream
+//! to the flat `<CODEX_HOME>/archived_sessions/<rollout>.jsonl` or into the
+//! archive's own `YYYY/MM/DD` partition, and unarchiving moves it back under
+//! the partition its name dates. Both are flat or archive-partition sources.
+//! Upstream
 //! lists both flat directories next to the date partitions
 //! (`codexSessionsRoots`, `listCodexSessionFilesFlat`); without them an
 //! archived thread dropped out of cost history.
@@ -110,8 +112,7 @@ pub(super) fn is_nested_legacy_codex_path_in_scan_window(
         let Some(first) = parts.next() else {
             return false;
         };
-        let first = first.as_os_str().to_string_lossy();
-        let year_partition = first.len() == 4 && first.bytes().all(|byte| byte.is_ascii_digit());
+        let year_partition = is_date_part(first.as_os_str(), 4);
         parts.next().is_some()
             && !year_partition
             && path
@@ -176,12 +177,22 @@ pub(super) fn is_flat_codex_path_in_scan_window(
     }) && flat_name_in_scan_window(path, range)
 }
 
+/// Whether `part` is exactly `len` ASCII digits: a `YYYY`, `MM` or `DD`
+/// component of a dated path, checked the way the dated walk checks years.
+fn is_date_part(part: &std::ffi::OsStr, len: usize) -> bool {
+    part.to_str()
+        .is_some_and(|text| text.len() == len && text.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
 /// `archive/YYYY/MM/DD/<name>`: a dated file in an archive's partitions.
 fn is_archive_partition_path(path: &Path, sessions_dirs: &[PathBuf]) -> bool {
     sessions_dirs.iter().any(|sessions_dir| {
         codex_archived_sessions_dir(sessions_dir).is_some_and(|archive| {
-            path.strip_prefix(&archive)
-                .is_ok_and(|relative| relative.components().count() == 4)
+            path.strip_prefix(&archive).is_ok_and(|relative| {
+                let parts: Vec<&std::ffi::OsStr> = relative.iter().collect();
+                matches!(parts.as_slice(), [year, month, day, _name]
+                    if is_date_part(year, 4) && is_date_part(month, 2) && is_date_part(day, 2))
+            })
         })
     })
 }
@@ -346,10 +357,10 @@ impl CodexFlatListing {
     }
 }
 
-/// Follow archive moves in the cache before discovery reads it. A flat copy
-/// of a dated rollout is dropped, an archived rollout takes over the cached
-/// usage of the dated file it was moved from, and an unarchived one moves
-/// back. A move is matched by name within one Codex home and confirmed by
+/// Follow archive moves in the cache before discovery reads it. A flat or
+/// archive-partition copy of a dated rollout is dropped, an archived rollout
+/// takes over the cached usage of the dated file it was moved from, and an
+/// unarchived one moves back. A move is matched by name within one Codex home and confirmed by
 /// file identity, so a look-alike file is scanned as new instead.
 pub(super) fn relocate_moved_codex_rollouts(
     cache: &mut CostUsageCache,
@@ -456,8 +467,8 @@ fn moved_from(
     }
 }
 
-/// Unarchive: a cached flat rollout that is gone while the dated file its
-/// name points to exists was moved back into its partition.
+/// Unarchive: a cached flat or archive-partition rollout that is gone while the
+/// dated file its name points to exists was moved back into its partition.
 fn follow_unarchived_rollouts(
     cache: &mut CostUsageCache,
     sessions_dirs: &[PathBuf],

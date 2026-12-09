@@ -4,7 +4,9 @@
 //! same-file aliases counted once when `sessions` or `archived_sessions` is a
 //! link to another disk. Directory links are junctions on Windows, which need
 //! no symlink privilege. A test whose link cannot be made fails; it is never
-//! passed without its links.
+//! passed without its links. One exception: a Windows file-link test skips
+//! with a message when it cannot make a file symlink and `CI` is not set (file
+//! symlinks need Developer Mode or admin there). Under `CI` it fails.
 
 use super::*;
 
@@ -550,7 +552,8 @@ fn junctioned_partition_dir_counts_its_file_once() {
 
 /// A rollout in the sessions partition that is itself a file link to the same
 /// rollout in the archive's partition is one physical file, so it counts once.
-/// Skipped with a message when this machine cannot create file symlinks.
+/// Fails when the link cannot be made, except on Windows without `CI`, where it
+/// skips with a message.
 #[test]
 fn rollout_file_link_into_archive_partition_counts_once() {
     let home = tempfile::tempdir().unwrap();
@@ -562,7 +565,10 @@ fn rollout_file_link_into_archive_partition_counts_once() {
     let target = partition_dir(&archived, day).join("dated.jsonl");
     let link = partition_dir(&sessions, day).join("alias.jsonl");
     std::fs::create_dir_all(link.parent().unwrap()).unwrap();
-    if !make_file_link(&link, &target) {
+    let linked = make_file_link(&link, &target);
+    if cfg!(unix) || std::env::var_os("CI").is_some() {
+        assert!(linked, "cannot create a file symlink at {}", link.display());
+    } else if !linked {
         eprintln!(
             "SKIPPED rollout_file_link_into_archive_partition_counts_once: cannot create a file symlink at {} (needs Developer Mode or admin)",
             link.display()
