@@ -396,7 +396,10 @@ fn seconds_to_millis(seconds: f64) -> Option<i64> {
 /// `calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for:))`).
 /// When local midnight does not exist (a DST gap), the first existing local
 /// quarter hour after it is used, as Foundation's `startOfDay` does.
-fn next_day_boundary<Tz: TimeZone>(instant: DateTime<Utc>, tz: &Tz) -> Option<DateTime<Utc>> {
+pub(super) fn next_day_boundary<Tz: TimeZone>(
+    instant: DateTime<Utc>,
+    tz: &Tz,
+) -> Option<DateTime<Utc>> {
     let next_date = instant.with_timezone(tz).date_naive().succ_opt()?;
     local_midnight_on(next_date, tz)
 }

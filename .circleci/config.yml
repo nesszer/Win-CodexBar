@@ -58,6 +58,10 @@ jobs:
       # (Neszr/Win-codexbar), which GitHub answers with 404, so the proven-tree
       # gate never skipped a main push (job 2457).
       CBX_GITHUB_REPO: nesszer/Win-CodexBar
+      # CircleCI project for the proven-tree gate's evidence reads: a parent's
+      # green pr-check counts only when its job ran every node's slice step.
+      # Pinned here, never taken from an API response.
+      CBX_CIRCLECI_PROJECT: circleci/NEXu54nDSfmgyJzxZ94jPH/D9XGye15Fdwi1TbFiykFTY
     steps:
       - checkout
       - run:
