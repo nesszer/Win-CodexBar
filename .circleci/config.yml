@@ -56,19 +56,15 @@ jobs:
     steps:
       - checkout
       - run:
-          name: Budget, trigger, and docs-only gates
+          name: Budget, trigger, and docs-only gates; stamp the target cache week
           shell: powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass
           command: |
             $ErrorActionPreference = 'Stop'
             & powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path (Get-Location).Path 'scripts\circleci-pr-gates.ps1')
             if ($LASTEXITCODE -ne 0) { throw "circleci-pr-gates.ps1 failed with exit code $LASTEXITCODE" }
-      # The target cache key carries this ISO week (scripts/circleci-pr-common.ps1)
-      # and an epoch that starts as 'base' (see "Choose the target cache epoch").
-      - run:
-          name: Stamp the target cache week
-          shell: powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass
-          command: |
-            $ErrorActionPreference = 'Stop'
+            # The target cache key carries this ISO week (scripts/circleci-pr-common.ps1)
+            # and an epoch that starts as 'base' (chosen again after the slice runs).
+            # Stamped here, not in a step of its own: each step costs about 5 s.
             $root = (Get-Location).Path
             . (Join-Path $root 'scripts\circleci-pr-common.ps1')
             $stamp = Get-IsoWeekStamp -Date ([datetime]::UtcNow)
@@ -109,7 +105,7 @@ jobs:
             - pr-check-target-v4-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum "scripts/circleci-pinned-rust.txt" }}-{{ checksum "Cargo.lock" }}-
             - pr-check-target-v4-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum "scripts/circleci-pinned-rust.txt" }}-
       - run:
-          name: Provision pinned toolchain and run this node's local-check slice
+          name: Provision pinned toolchain, run this node's local-check slice, prepare the target cache
           shell: powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass
           no_output_timeout: 60m
           command: |
@@ -121,14 +117,9 @@ jobs:
               -NodeVersion $pinnedNode `
               -NodeMajor 24
             if ($LASTEXITCODE -ne 0) { throw "run-circleci-pr-check.ps1 failed with exit code $LASTEXITCODE" }
-      # A main push whose Rust compile step ran past its limit saves a fresh target
-      # cache under the current UTC 6-hour block, so at most four a day; every
-      # other run keeps 'base' and saves at most once a week (Get-TargetCacheEpoch in scripts/circleci-pr-common.ps1).
-      - run:
-          name: Choose the target cache epoch
-          shell: powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass
-          command: |
-            $ErrorActionPreference = 'Stop'
+            # A main push whose Rust compile step ran past its limit saves a fresh target
+            # cache under the current UTC 6-hour block, so at most four a day; every
+            # other run keeps 'base' and saves at most once a week (Get-TargetCacheEpoch in scripts/circleci-pr-common.ps1).
             $root = (Get-Location).Path
             . (Join-Path $root 'scripts\circleci-pr-common.ps1')
             $slice = Get-CiSliceForNode -NodeIndex ([string]$env:CIRCLE_NODE_INDEX) -NodeTotal ([string]$env:CIRCLE_NODE_TOTAL)
@@ -138,6 +129,10 @@ jobs:
             $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
             [System.IO.File]::WriteAllText((Join-Path $root '.circleci-cache-epoch'), ($epoch + [char]10), $utf8NoBom)
             Write-Host "Target cache epoch ($slice on $env:CIRCLE_BRANCH): $epoch"
+            # Only the newest incremental session of each crate is ever loaded again.
+            $pruneStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
+            $pruned = Remove-StaleIncrementalSessions -IncrementalDir (Join-Path $root 'target\debug\incremental')
+            Write-Host ("Removed {0} stale incremental session entries in {1:N1} s" -f $pruned, $pruneStopwatch.Elapsed.TotalSeconds)
       - save_cache:
           name: Save Cargo registry and git cache
           key: pr-check-cargo-v2-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum "Cargo.lock" }}

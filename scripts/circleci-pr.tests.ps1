@@ -203,6 +203,19 @@ Write-Host '==> Setup timing rows (Format-SetupTimingLine)'
 Assert-Equal (Format-SetupTimingLine -Name 'Rust toolchain provisioning' -Seconds 12.34) ('Rust toolchain provisioning'.PadRight(32) + ' ' + '12.3'.PadLeft(8)) 'setup timing row is padded and rounded'
 Assert-Equal (Format-SetupTimingLine -Name 'Node and pnpm provisioning' -Seconds 0) ('Node and pnpm provisioning'.PadRight(32) + ' ' + '0.0'.PadLeft(8)) 'zero seconds print as 0.0'
 
+Write-Host '==> Stale incremental sessions (Select-StaleIncrementalSessions)'
+$oldSession = 's-hox3up0vg8-1e45g0u-9425121q4ke58caetptykwv0v'
+$newSession = 's-hoxbmc2rys-0d03kd6-9425121q4ke58caetptykwv0v'
+Assert-Equal (@(Select-StaleIncrementalSessions -Names @($newSession, 's-hoxbmc2rys-0d03kd6.lock', $oldSession, 's-hox3up0vg8-1e45g0u.lock')) -join ',') "$oldSession,s-hox3up0vg8-1e45g0u.lock" 'the older finalized session and its lock go; the newest stays'
+Assert-Equal (@(Select-StaleIncrementalSessions -Names @($oldSession, $newSession)) -join ',') $oldSession 'the newest is chosen by start time, not by list order'
+Assert-Equal (@(Select-StaleIncrementalSessions -Names @('s-zz-a-b', 's-100-a-c')) -join ',') 's-zz-a-b' 'a longer start time is newer even though it sorts first as text'
+Assert-Equal @(Select-StaleIncrementalSessions -Names @($newSession, 's-hoxbmc2rys-0d03kd6.lock')).Count 0 'a single session is kept'
+Assert-Equal @(Select-StaleIncrementalSessions -Names @($oldSession, 's-hoxbmc2rys-0d03kd6-working', 's-hoxbmc2rys-0d03kd6.lock')).Count 0 'a working session is neither counted nor removed'
+Assert-Equal @(Select-StaleIncrementalSessions -Names @('s-hox-a-b', 'notes.txt', 's-HOX-a-c')).Count 0 'names that are not lowercase sessions are ignored'
+Assert-Equal @(Select-StaleIncrementalSessions -Names @()).Count 0 'an empty crate folder removes nothing'
+Assert-Equal (ConvertFrom-Base36 '100') ([decimal]1296) 'base 36 reads the most significant digit first'
+Assert-Throws { ConvertFrom-Base36 'HOX' } 'base 36 rejects uppercase digits'
+
 Write-Host '==> CircleCI toolchains: no caches, pinned Node zip hash (config and runner guards)'
 $configText = Get-Content -Raw -LiteralPath (Join-Path $repoRoot '.circleci\config.yml')
 $pinnedNode = (Get-Content -Raw -LiteralPath (Join-Path $scriptRoot 'circleci-pinned-node.txt')).Trim()
@@ -215,6 +228,8 @@ Assert-True (-not ($configText -match '(?m)^\s*-\s*\S*(\.rustup|\.cargo[\\/]bin|
 Assert-True ($configText -match 'pr-check-target-v\d+-') 'target cache is still configured (any key generation, so a documented prefix bump passes)'
 Assert-True ($configText -match 'key: pr-check-target-v\d+-.*checksum "\.circleci-cache-week" \}\}-\{\{ checksum "\.circleci-cache-epoch" \}\}') 'target cache saves under week then epoch, so the week restore prefix finds refreshed states'
 Assert-True ($configText -match '(?m)^\s*- pr-check-target-v\d+-.*checksum "\.circleci-cache-week" \}\}-\s*$') 'restore key 1 ends in a dash, so an exact older key cannot shadow a newer epoch'
+Assert-True ($configText.Contains('Remove-StaleIncrementalSessions')) 'config prunes stale incremental sessions before the target cache is saved'
+Assert-True ($configText.IndexOf('Remove-StaleIncrementalSessions') -lt $configText.IndexOf('name: Save Cargo target cache')) 'the prune runs before the target cache save'
 Assert-True ($prRunnerText.Contains('circleci-pinned-node.sha256')) 'runner reads the pinned Node checksum file (b)'
 Assert-True ($prRunnerText -match 'Assert-FileSha256 -Path \$zipPath') 'runner verifies the Node zip with Assert-FileSha256 (b)'
 Assert-True (-not ($prRunnerText -match 'msiexec')) 'runner no longer calls msiexec (c)'
