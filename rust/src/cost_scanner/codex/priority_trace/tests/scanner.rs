@@ -941,7 +941,22 @@ fn trace_request_with_tier(turn: &str, model: &str, tier: &str) -> String {
 
 #[test]
 fn ultrafast_trace_turns_price_at_the_dated_ultrafast_multiplier() {
-    // Long-context base 1.16 (see cost_pricing_tests), x3 before 2027-03-01 Pacific.
+    // Long-context base 1.16 (see cost_pricing_tests). The fixture rows carry the
+    // wall clock, and a real scan reads today's session directory, so the expected
+    // key and multiplier follow the side of the 2027-03-01 cutoff the clock is on
+    // (x3 promo before it, x6 from it). Both sides are pinned with injected times
+    // in source_rows_tests, so this test passes on any day.
+    let now = Local::now().with_timezone(&chrono::Utc);
+    let multiplier =
+        crate::core::CostUsagePricing::codex_api_ultrafast_multiplier("gpt-6.2-sol", Some(now))
+            .expect("gpt-6.2-sol has an Ultrafast multiplier");
+    let key = if multiplier == 3.0 {
+        "gpt-6.2-sol-ultrafast-promo"
+    } else {
+        "gpt-6.2-sol-ultrafast"
+    };
+    let expected = 1.16 * multiplier;
+
     let env = Env::new();
     priority_session(&env, "gpt-6.2-sol", 300_000, 50_000, 10_000);
     let db = env.create_db();
@@ -952,7 +967,7 @@ fn ultrafast_trace_turns_price_at_the_dated_ultrafast_multiplier() {
 
     let (summary, _, _) = env.scan(CostScanOptions::app_driven(), &db.path);
 
-    assert_exact_cost(summary.total_cost_usd, 3.48);
-    assert_exact_cost(summary.by_speed["fast"], 3.48);
-    assert_exact_cost(summary.by_model["gpt-6.2-sol-ultrafast-promo"], 3.48);
+    assert_exact_cost(summary.total_cost_usd, expected);
+    assert_exact_cost(summary.by_speed["fast"], expected);
+    assert_exact_cost(summary.by_model[key], expected);
 }
