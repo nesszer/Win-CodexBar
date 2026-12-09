@@ -419,10 +419,13 @@ mod tests {
     #[cfg(windows)]
     fn make_junction(link: &Path, target: &Path, failure: &str) {
         use std::os::windows::process::CommandExt;
-        let output = Command::new(crate::updater::windows_powershell_path())
-            .args(["-NoProfile", "-NonInteractive", "-Command", "New-Item -ItemType Junction -Path $env:CODEXBAR_TEST_LINK -Target $env:CODEXBAR_TEST_TARGET | Out-Null"])
-            .env("CODEXBAR_TEST_LINK", link).env("CODEXBAR_TEST_TARGET", target)
-            .creation_flags(0x0800_0000).output().unwrap();
+        let output = Command::new("cmd")
+            .args(["/D", "/C", "mklink", "/J"])
+            .arg(link)
+            .arg(target)
+            .creation_flags(0x0800_0000)
+            .output()
+            .unwrap();
         assert!(output.status.success(), "{failure}");
     }
 
