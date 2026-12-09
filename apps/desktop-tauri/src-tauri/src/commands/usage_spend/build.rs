@@ -823,15 +823,26 @@ pub(super) fn model_sources_for_rows(
 ) -> Vec<SpendModelSource> {
     rows.iter()
         .map(|row| {
-            let (currency, history_partial, unpriced_requests, models) =
+            let (currency, history_partial, unpriced_requests, models, period_cost) =
                 match period_sources.get(row.provider_id.as_str()) {
-                    Some(period) => (
-                        MODEL_SOURCE_CURRENCY.to_string(),
-                        period.history_partial,
-                        period.unpriced_requests,
-                        period.models.clone(),
+                    Some(period) => {
+                        let (models, blank_unpriced) = view_model_rows(&period.models);
+                        let period_cost = view_period_cost(row.period_cost, &models);
+                        (
+                            MODEL_SOURCE_CURRENCY.to_string(),
+                            period.history_partial,
+                            period.unpriced_requests || blank_unpriced,
+                            models,
+                            period_cost,
+                        )
+                    }
+                    None => (
+                        row.currency.clone(),
+                        false,
+                        false,
+                        Vec::new(),
+                        row.period_cost,
                     ),
-                    None => (row.currency.clone(), false, false, Vec::new()),
                 };
             SpendModelSource {
                 provider_id: row.provider_id.clone(),
@@ -839,12 +850,71 @@ pub(super) fn model_sources_for_rows(
                 currency,
                 history_partial,
                 unpriced_requests,
-                period_cost: row.period_cost,
+                period_cost,
                 period_tokens: row.period_tokens,
                 models,
             }
         })
         .collect()
+}
+
+/// Models view rows for one source. Names are trimmed and equal names merged: costs
+/// and token counts sum, and an unknown part makes the sum unknown. Blank names are
+/// dropped; the returned flag is set when a dropped row's cost is not a proven $0.
+pub(super) fn view_model_rows(models: &[SpendModelRow]) -> (Vec<SpendModelRow>, bool) {
+    let mut merged: Vec<SpendModelRow> = Vec::new();
+    let mut blank_unpriced = false;
+    for row in models {
+        let name = row.model.trim();
+        if name.is_empty() {
+            blank_unpriced |= row.cost_usd != Some(0.0);
+            continue;
+        }
+        match merged.iter_mut().find(|existing| existing.model == name) {
+            Some(existing) => {
+                existing.cost_usd = match (existing.cost_usd, row.cost_usd) {
+                    (Some(left), Some(right)) => Some(left + right),
+                    _ => None,
+                };
+                existing.input_tokens = add_known_tokens(existing.input_tokens, row.input_tokens);
+                existing.output_tokens =
+                    add_known_tokens(existing.output_tokens, row.output_tokens);
+                existing.cache_read_tokens =
+                    add_known_tokens(existing.cache_read_tokens, row.cache_read_tokens);
+                existing.total_tokens = add_known_tokens(existing.total_tokens, row.total_tokens);
+                existing.custom_pricing |= row.custom_pricing;
+            }
+            None => merged.push(SpendModelRow {
+                model: name.to_string(),
+                ..row.clone()
+            }),
+        }
+    }
+    merged.sort_by(|left, right| match (left.cost_usd, right.cost_usd) {
+        (Some(a), Some(b)) => b
+            .partial_cmp(&a)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| left.model.cmp(&right.model)),
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (None, None) => left.model.cmp(&right.model),
+    });
+    (merged, blank_unpriced)
+}
+
+fn add_known_tokens(left: Option<u64>, right: Option<u64>) -> Option<u64> {
+    Some(left?.saturating_add(right?))
+}
+
+/// The Models view's cost for a source. With custom pricing on any model row, the
+/// source cost is the sum of those rows, so the shares add up to the same basis.
+fn view_period_cost(row_cost: Option<f64>, models: &[SpendModelRow]) -> Option<f64> {
+    if !models.iter().any(|model| model.custom_pricing) {
+        return row_cost;
+    }
+    models
+        .iter()
+        .try_fold(0.0, |total, model| model.cost_usd.map(|cost| total + cost))
 }
 
 /// Sources left once hidden ones are removed. Ids match case-insensitively.
@@ -913,6 +983,66 @@ mod model_source_tests {
         hidden: &[String],
     ) -> Vec<SpendModelCurrencyGroup> {
         model_groups_for_view(&model_sources_for_rows(rows, sources), hidden)
+    }
+
+    fn custom_model(name: &str, cost: Option<f64>) -> SpendModelRow {
+        SpendModelRow {
+            custom_pricing: true,
+            ..model(name, cost, Some(1))
+        }
+    }
+
+    #[test]
+    fn blank_model_rows_drop_out_and_flag_only_an_unproven_cost() {
+        let (kept, flagged) = view_model_rows(&[
+            model("  ", Some(0.0), None),
+            model("gpt", Some(1.0), Some(10)),
+        ]);
+        assert_eq!(kept.len(), 1);
+        assert!(
+            !flagged,
+            "a blank row with a proven $0 cost keeps the breakdown complete"
+        );
+        let (_, flagged) = view_model_rows(&[model("", Some(2.0), Some(5))]);
+        assert!(flagged, "blank spend is not part of the ranking");
+        let (_, flagged) = view_model_rows(&[model(" ", None, Some(5))]);
+        assert!(flagged, "a blank row without a known cost is unattributed");
+    }
+
+    #[test]
+    fn names_equal_after_trimming_merge_into_one_row() {
+        let (rows, _) = view_model_rows(&[
+            model("gpt-5", Some(1.0), Some(10)),
+            model(" gpt-5", Some(2.0), Some(20)),
+        ]);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].model, "gpt-5");
+        assert_eq!(rows[0].cost_usd, Some(3.0));
+        assert_eq!(rows[0].total_tokens, Some(30));
+        let (rows, _) =
+            view_model_rows(&[model("a", Some(1.0), Some(1)), model("a", None, Some(1))]);
+        assert_eq!(
+            rows[0].cost_usd, None,
+            "an unknown part keeps the merged cost unknown"
+        );
+    }
+
+    #[test]
+    fn custom_priced_source_takes_its_cost_from_the_model_rows() {
+        let rows = [row("claude", "USD", Some(10.0), Some(100))];
+        let mut sources = HashMap::new();
+        sources.insert(
+            "claude".to_string(),
+            period(
+                vec![
+                    custom_model("sonnet", Some(3.0)),
+                    model("haiku", Some(2.0), Some(20)),
+                ],
+                false,
+            ),
+        );
+        let built = model_sources_for_rows(&rows, &sources);
+        assert_eq!(built[0].period_cost, Some(5.0));
     }
 
     #[test]

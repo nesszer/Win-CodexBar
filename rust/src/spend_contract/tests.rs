@@ -936,12 +936,44 @@ fn imported_window_total_uses_resolved_import_total() {
 }
 
 #[test]
-fn model_names_are_trimmed_and_blank_names_are_skipped() {
+fn model_names_are_trimmed_and_blank_rows_keep_their_spend() {
     let mut summary = summary_with_model("  kimi-k2 ", 1_000, 400, 50);
     summary.unknown_models.insert("   ".to_string());
     summary.by_model.insert(String::new(), 0.25);
     let rows = model_rows("opencodego", &summary, &CustomPricing::default());
-    let names: Vec<&str> = rows.iter().map(|row| row.model.as_str()).collect();
-    assert_eq!(names, ["kimi-k2"]);
-    assert_eq!(rows[0].total_tokens, Some(1_450));
+    let mut names: Vec<&str> = rows.iter().map(|row| row.model.as_str()).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["", "", "kimi-k2"]);
+    // Blank-named spend still counts toward the provider's known subtotal.
+    assert!(
+        rows.iter()
+            .any(|row| row.model.is_empty() && row.cost_usd == Some(0.25))
+    );
+    let kimi = rows
+        .iter()
+        .find(|row| row.model == "kimi-k2")
+        .expect("kimi-k2");
+    assert_eq!(kimi.total_tokens, Some(1_450));
+}
+
+#[test]
+fn unattributed_codex_usage_is_an_unpriced_row_that_partials_the_group() {
+    use crate::codex_costs::{CodexTokenCounts, add_codex_tokens_to_summary};
+    let mut summary = crate::cost_scanner::CostSummary::default();
+    let priced = add_codex_tokens_to_summary(
+        &mut summary,
+        "",
+        CodexTokenCounts::from_values(100, 0, 10),
+        None,
+        None,
+    );
+    assert_eq!(priced, Some(0.0));
+    assert!(summary.model_pricing_completeness.is_partial());
+    let rows = model_rows("codex", &summary, &CustomPricing::default());
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        rows[0].cost_usd, None,
+        "unattributed usage is never a priced $0 row"
+    );
+    assert_eq!(coverage_for_models(&rows).unpriced, 1);
 }
