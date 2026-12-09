@@ -819,7 +819,6 @@ mod tests {
         let pending = tokio::spawn({
             let operations = operations.clone();
             let spacing = spacing.clone();
-            let spacing = spacing.clone();
             async move { claude_fetch_start(&operations, &spacing, base, true, false).await }
         });
         tokio::time::sleep(Duration::from_secs(1)).await;
@@ -840,6 +839,8 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    // Pins the per-operation gate only: `ForcedSpacing` is reserved once per
+    // operation, and the account fetches inside it are not gated again.
     async fn forced_all_accounts_measurement_waits_once_for_its_accounts() {
         let operations = DataOperations::default();
         let spacing = ForcedSpacing::default();
@@ -1212,9 +1213,8 @@ mod tests {
         );
     }
 
-    /// Account rows carry the label in `account` only while personal info is
-    /// shown; while hidden they carry `Account N` instead. Error text is
-    /// neutral while hidden, including the section-level error.
+    /// While personal info is hidden, each account row drops the email,
+    /// organization and cost account id from its usage, not only the label.
     #[test]
     fn account_rows_drop_identity_fields_while_personal_info_is_hidden() {
         use crate::core::{RateWindow, UsageSnapshot};
@@ -1262,6 +1262,9 @@ mod tests {
         assert!(hidden.contains("Account 2"));
     }
 
+    /// Account rows carry the label in `account` only while personal info is
+    /// shown; while hidden they carry `Account N` instead. Error text is
+    /// neutral while hidden, including the section-level error.
     #[test]
     fn account_rows_hide_labels_and_error_text_while_personal_info_is_hidden() {
         let account = |fetch: Result<ProviderFetchResult, String>| AccountFetchEnvelope {

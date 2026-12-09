@@ -207,6 +207,7 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
+    use tokio::sync::Semaphore;
     use tokio::sync::oneshot;
     use tokio::time::Instant;
 
@@ -319,6 +320,10 @@ mod tests {
         assert_eq!(value, Ok(3));
     }
 
+    /// While the gated start waits, eight operations on other keys run at once
+    /// and hold every running permit. The gated start must not hold one, so
+    /// the eight can all reach the permit stage before its gate opens. If the
+    /// gate were awaited after taking a permit, only seven could start here.
     #[tokio::test(start_paused = true)]
     async fn a_gated_start_holds_no_permit_while_it_waits() {
         let operations = ServeOperations::<u32>::default();
@@ -334,15 +339,46 @@ mod tests {
                 .await
         });
         tokio::time::sleep(Duration::from_millis(1)).await;
-        let started = Instant::now();
+
+        let release = Arc::new(Semaphore::new(0));
+        let running = Arc::new(AtomicUsize::new(0));
+        let mut others = Vec::new();
         for index in 0..8 {
             let key = format!("usage:other{index}");
-            assert_eq!(operations.value(&key, None, || async { 2 }).await, Ok(2));
+            let operations = operations.clone();
+            let release = Arc::clone(&release);
+            let running = Arc::clone(&running);
+            others.push(tokio::spawn(async move {
+                operations
+                    .value(&key, None, move || async move {
+                        running.fetch_add(1, Ordering::SeqCst);
+                        let _held = release.acquire().await;
+                        2
+                    })
+                    .await
+            }));
         }
-        assert!(
-            started.elapsed() < Duration::from_secs(1),
-            "eight other keys ran while the gated start waited"
+        let started = Instant::now();
+        for _ in 0..200 {
+            if running.load(Ordering::SeqCst) == 8 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        assert_eq!(
+            running.load(Ordering::SeqCst),
+            8,
+            "all eight other keys ran while the gated start waited"
         );
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "the eight ran before the gate's 10 s elapsed"
+        );
+
+        release.add_permits(8);
+        for other in others {
+            assert_eq!(other.await.unwrap(), Ok(2));
+        }
         assert_eq!(gated.await.unwrap(), Ok(1));
     }
 
