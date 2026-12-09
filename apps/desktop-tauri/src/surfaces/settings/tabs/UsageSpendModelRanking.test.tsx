@@ -52,6 +52,25 @@ describe("UsageSpendModelRanking", () => {
     );
   });
 
+  it("labels token counts with a unit when the group has no basis", () => {
+    render(
+      <UsageSpendModelRanking
+        group={group(3, {
+          basis: null,
+          rows: [
+            { providerId: "claude", providerName: "Claude", model: "priced", costUsd: 1.5, totalTokens: 100, share: null },
+            { providerId: "codex", providerName: "Codex", model: "unpriced", costUsd: null, totalTokens: 500, share: null },
+            { providerId: "codex", providerName: "Codex", model: "unknown", costUsd: null, totalTokens: null, share: null },
+          ],
+        })}
+        t={t}
+      />,
+    );
+    expect(screen.getByText("$1.50")).toBeTruthy();
+    expect(screen.getByText("500 UsageSpendTokens")).toBeTruthy();
+    expect(screen.getByText("—")).toBeTruthy();
+  });
+
   it("draws no shares or bars for a partial group", () => {
     const { container } = render(
       <UsageSpendModelRanking group={group(2, { partial: true, rows: group(2).rows.map((row) => ({ ...row, share: null })) })} t={t} />,

@@ -16,9 +16,16 @@ export function spendModelShareText(share: number): string {
   }).format(share);
 }
 
-function valueText(row: SpendModelRankingRow, currency: string, basis: SpendModelCurrencyGroup["basis"]): string {
+function valueText(
+  row: SpendModelRankingRow,
+  currency: string,
+  basis: SpendModelCurrencyGroup["basis"],
+  tokenLabel: string,
+): string {
   if (basis !== "tokens" && row.costUsd != null) return formatUsd(row.costUsd, currency);
-  return row.totalTokens == null ? "—" : formatCompactTokens(row.totalTokens);
+  if (row.totalTokens == null) return "—";
+  const tokens = formatCompactTokens(row.totalTokens);
+  return basis === "tokens" ? tokens : `${tokens} ${tokenLabel}`;
 }
 
 /**
@@ -48,7 +55,9 @@ export function UsageSpendModelRanking({ group, t }: { group: SpendModelCurrency
               <span className="settings-section__caption">{row.providerName}</span>
             </div>
             {row.share != null && <span className="usage-spend-models__share">{spendModelShareText(row.share)}</span>}
-            <span className="usage-spend-models__value">{valueText(row, group.currency, group.basis)}</span>
+            <span className="usage-spend-models__value">
+              {valueText(row, group.currency, group.basis, t("UsageSpendTokens"))}
+            </span>
             {row.share != null && <progress className="usage-spend-models__bar" value={row.share} max={1} aria-hidden="true" />}
           </li>
         ))}
