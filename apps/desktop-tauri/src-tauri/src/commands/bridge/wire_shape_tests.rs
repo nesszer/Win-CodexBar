@@ -10,7 +10,9 @@ use super::throughput::{
     ProviderThroughputSnapshot, ThroughputMinuteSnapshot, ThroughputModelSnapshot,
 };
 use super::*;
-use codexbar::core::{IconLane, ProviderStateKind, WayfinderRouteSummary, WayfinderUsageSnapshot};
+use codexbar::core::{
+    IconLane, PlanSource, ProviderStateKind, WayfinderRouteSummary, WayfinderUsageSnapshot,
+};
 
 fn block() -> MonthlyLimitBlockSnapshot {
     MonthlyLimitBlockSnapshot {
@@ -112,6 +114,7 @@ fn full_snapshot() -> ProviderUsageSnapshot {
             title_key: Some("costTitle".to_string()),
         }),
         plan_name: Some("Pro".to_string()),
+        plan_observation: None,
         account_email: Some("user@example.com".to_string()),
         account_label: Some("Work".to_string()),
         subscription: Some(SubscriptionMetadataSnapshot {
@@ -294,4 +297,14 @@ fn full_usage_presentation_wire_shape() {
         &presentation,
         include_str!("fixtures/usage_presentation_full.json"),
     );
+}
+
+#[test]
+fn plan_observation_is_never_serialized_to_the_frontend() {
+    let mut snapshot = full_snapshot();
+    snapshot.plan_observation =
+        ProviderPlanObservation::new(Some("pro"), PlanSource::UsageResponse, chrono::Utc::now());
+    let value = serde_json::to_value(&snapshot).unwrap();
+    assert!(value.get("planObservation").is_none());
+    assert!(value.get("plan_observation").is_none());
 }

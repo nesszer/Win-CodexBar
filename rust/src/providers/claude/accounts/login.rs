@@ -419,10 +419,13 @@ mod tests {
     #[cfg(windows)]
     fn make_junction(link: &Path, target: &Path, failure: &str) {
         use std::os::windows::process::CommandExt;
-        let output = Command::new(crate::updater::windows_powershell_path())
-            .args(["-NoProfile", "-NonInteractive", "-Command", "New-Item -ItemType Junction -Path $env:CODEXBAR_TEST_LINK -Target $env:CODEXBAR_TEST_TARGET | Out-Null"])
-            .env("CODEXBAR_TEST_LINK", link).env("CODEXBAR_TEST_TARGET", target)
-            .creation_flags(0x0800_0000).output().unwrap();
+        let output = Command::new("cmd")
+            .args(["/D", "/C", "mklink", "/J"])
+            .arg(link)
+            .arg(target)
+            .creation_flags(0x0800_0000)
+            .output()
+            .unwrap();
         assert!(output.status.success(), "{failure}");
     }
 
@@ -521,19 +524,27 @@ mod tests {
     #[test]
     fn process_guard_distinguishes_native_cli_from_store_desktop() {
         use std::os::windows::process::CommandExt;
-        for (product, expected) in [("Claude", "0"), ("Claude Code", "1")] {
-            let script = format!(
-                "function Get-Process {{ [pscustomobject]@{{ ProcessName='claude'; Path='C:\\fixture\\claude.exe'; MainModule=[pscustomobject]@{{FileVersionInfo=[pscustomobject]@{{ProductName='{product}'}}}} }} }}; {CLI_PROCESS_COUNT_SCRIPT}"
-            );
-            let output = Command::new(crate::updater::windows_powershell_path())
-                .args(["-NoProfile", "-NonInteractive", "-Command", &script])
-                .env("CODEXBAR_CLAUDE_EXE", "C:\\different\\claude.exe")
-                .creation_flags(0x0800_0000)
-                .output()
-                .unwrap();
-            assert!(output.status.success());
-            assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), expected);
-        }
+        // One PowerShell start runs every case: each script block defines its
+        // own fake `Get-Process`, scoped to that block, then prints its count.
+        let cases = [("Claude", "0"), ("Claude Code", "1")];
+        let script = cases
+            .iter()
+            .map(|(product, _)| format!(
+                "& {{ function Get-Process {{ [pscustomobject]@{{ ProcessName='claude'; Path='C:\\fixture\\claude.exe'; MainModule=[pscustomobject]@{{FileVersionInfo=[pscustomobject]@{{ProductName='{product}'}}}} }} }}; {CLI_PROCESS_COUNT_SCRIPT} }}"
+            ))
+            .collect::<Vec<_>>()
+            .join("; ");
+        let output = Command::new(crate::updater::windows_powershell_path())
+            .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+            .env("CODEXBAR_CLAUDE_EXE", "C:\\different\\claude.exe")
+            .creation_flags(0x0800_0000)
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let counts: Vec<&str> = stdout.lines().map(str::trim).collect();
+        let expected: Vec<&str> = cases.iter().map(|(_, expected)| *expected).collect();
+        assert_eq!(counts, expected);
     }
 
     fn child(dir: &Path, sleep: bool, exit: u32) -> LoginChild {

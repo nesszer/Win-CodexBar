@@ -220,6 +220,21 @@ static CODEX_PRICING: LazyLock<HashMap<&'static str, CodexPricing>> = LazyLock::
                 .with_cache_write(2.5e-6)
                 .with_long_context(4e-6, 1.5e-5, 2e-7, Some(5e-6)),
         ),
+        // GPT-6.2 Astra and Sol (upstream CostUsagePricing.swift:167-170). Sol's rates
+        // equal GPT-6.1 Sol's; Astra's are higher. Long-context rates apply to the whole
+        // request above 272K input tokens, as for GPT-6.1 Sol.
+        (
+            "gpt-6.2-astra",
+            CodexPricing::new(8e-6, 4e-5, 4e-7)
+                .with_cache_write(1e-5)
+                .with_long_context(1.6e-5, 6e-5, 8e-7, Some(2e-5)),
+        ),
+        (
+            "gpt-6.2-sol",
+            CodexPricing::new(2e-6, 1e-5, 1e-7)
+                .with_cache_write(2.5e-6)
+                .with_long_context(4e-6, 1.5e-5, 2e-7, Some(5e-6)),
+        ),
         // GPT-6 Luna pricing (OpenAI model card). Long-context and Fast rates
         // apply to the whole request above 272K input tokens; cache writes bill
         // at 1.25x uncached input in both tiers.
@@ -401,13 +416,14 @@ impl CostUsagePricing {
     /// cost × multiplier. Returns `None` for models without a Fast lane.
     ///
     /// Multipliers: gpt-5.4, gpt-5.4-mini, gpt-5.6-sol, gpt-5.6-terra,
-    /// gpt-5.6-luna, gpt-6-astra, gpt-6.1-sol, gpt-6.1-terra, gpt-6-luna → 2.0;
+    /// gpt-5.6-luna, gpt-6-astra, gpt-6.1-sol, gpt-6.1-terra, gpt-6-luna, gpt-6.2-astra, gpt-6.2-sol → 2.0;
     /// gpt-5.5 → 2.5; else nil.
     pub fn codex_api_fast_multiplier(model: &str) -> Option<f64> {
         let base = Self::codex_fast_base_model(model);
         match base.as_str() {
             "gpt-5.4" | "gpt-5.4-mini" | "gpt-5.6-sol" | "gpt-5.6-terra" | "gpt-5.6-luna"
-            | "gpt-6-astra" | "gpt-6.1-sol" | "gpt-6.1-terra" | "gpt-6-luna" => Some(2.0),
+            | "gpt-6-astra" | "gpt-6.1-sol" | "gpt-6.1-terra" | "gpt-6-luna" | "gpt-6.2-astra"
+            | "gpt-6.2-sol" => Some(2.0),
             "gpt-5.5" => Some(2.5),
             _ => None,
         }
@@ -583,6 +599,27 @@ impl CostUsagePricing {
                 .iter()
                 .map(|rates| format!("historical {rates:?}")),
         );
+        lines.push(format!(
+            "ultrafast_cutoff_unix={}",
+            codex_pricing::ULTRAFAST_CUTOFF_UNIX
+        ));
+        lines.extend(keys.iter().map(|key| {
+            format!(
+                "ultrafast {key}={:?} {:?}",
+                Self::codex_api_ultrafast_multiplier(
+                    key,
+                    Some(codex_pricing::ultrafast_instant(
+                        codex_pricing::ULTRAFAST_CUTOFF_UNIX - 1
+                    ))
+                ),
+                Self::codex_api_ultrafast_multiplier(
+                    key,
+                    Some(codex_pricing::ultrafast_instant(
+                        codex_pricing::ULTRAFAST_CUTOFF_UNIX
+                    ))
+                ),
+            )
+        }));
         format!("fnv1a64:{:016x}", fnv1a_64(lines.join("\n").as_bytes()))
     }
 }

@@ -38,7 +38,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::hooks::{HookEvent, HookEventType, HookRule, HooksConfig, spawn_hook_dispatch};
 use super::rate_window::RateWindow;
-use super::usage_snapshot::UsageSnapshot;
+use super::usage_snapshot::{ProviderPlanObservation, UsageSnapshot};
 
 /// Quota-window view consumed by the canonical `usage_updated` builder.
 ///
@@ -278,6 +278,7 @@ impl HookTransitionDetector {
                     &HookUsageWindow::from(&usage.primary),
                     usage.secondary.as_ref().map(HookUsageWindow::from).as_ref(),
                     observation.account_display_name.as_deref(),
+                    usage.plan_observation.as_ref(),
                     now,
                 ),
                 rules: None,
@@ -517,9 +518,13 @@ pub fn build_usage_updated_event(
     primary: &HookUsageWindow,
     secondary: Option<&HookUsageWindow>,
     account: Option<&str>,
+    plan: Option<&ProviderPlanObservation>,
     now: DateTime<Utc>,
 ) -> HookEvent {
     let mut event = HookEvent::new(HookEventType::UsageUpdated, provider).with_timestamp(now);
+    if let Some(plan) = plan {
+        event = event.with_plan_observation(plan);
+    }
 
     if !primary.is_informational {
         event = event
@@ -553,12 +558,13 @@ pub fn dispatch_usage_updated_hook(
     primary: &HookUsageWindow,
     secondary: Option<&HookUsageWindow>,
     account: Option<&str>,
+    plan: Option<&ProviderPlanObservation>,
     rate_limit_scope: Option<String>,
 ) {
     if !hooks_enabled {
         return;
     }
-    let event = build_usage_updated_event(provider, primary, secondary, account, Utc::now());
+    let event = build_usage_updated_event(provider, primary, secondary, account, plan, Utc::now());
     spawn_hook_dispatch(event, true, rate_limit_scope);
 }
 

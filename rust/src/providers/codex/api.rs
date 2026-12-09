@@ -3,7 +3,9 @@
 //! Uses OAuth tokens stored by the Codex CLI in ~/.codex/auth.json
 
 use super::{pat, weekly_reset};
-use crate::core::{CostSnapshot, ProviderError, UsageSnapshot};
+use crate::core::{
+    CostSnapshot, PlanSource, ProviderError, ProviderPlanObservation, UsageSnapshot,
+};
 use chrono::Utc;
 use std::path::PathBuf;
 use std::time::Instant;
@@ -86,6 +88,7 @@ impl CodexApi {
         if let Some(email) = whoami.email {
             usage = usage.with_email(email);
         }
+        usage = with_pat_plan_observation(usage, whoami.plan_type.as_deref());
         if usage.login_method.is_none()
             && let Some(plan_type) = whoami.plan_type
         {
@@ -290,6 +293,7 @@ impl CodexApi {
             .await
             .map_err(|e| ProviderError::Parse(e.to_string()))?;
         let (mut usage, cost) = self.build_result_from_json(&json)?;
+        usage = with_oauth_plan_claim(usage, creds);
         let reset_credits = self
             .fetch_rate_limit_reset_credits_cached(creds, base_url)
             .await;
@@ -341,6 +345,29 @@ fn with_credential_email(usage: UsageSnapshot, creds: &CodexCredentials) -> Usag
         (None, Some(email)) => usage.with_email(email.clone()),
         _ => usage,
     }
+}
+
+/// Upstream #4800 provenance: a plan id from the PAT whoami response, used only
+/// when the usage response reported no plan. Display login_method is unchanged.
+fn with_pat_plan_observation(mut usage: UsageSnapshot, plan_type: Option<&str>) -> UsageSnapshot {
+    if usage.plan_observation.is_none() {
+        usage.plan_observation =
+            ProviderPlanObservation::new(plan_type, PlanSource::PatWhoami, usage.updated_at);
+    }
+    usage
+}
+
+/// Upstream #4800 provenance: the OAuth id_token plan claim, used only when the
+/// usage response reported no plan. Display login_method is unchanged.
+fn with_oauth_plan_claim(mut usage: UsageSnapshot, creds: &CodexCredentials) -> UsageSnapshot {
+    if usage.plan_observation.is_none() {
+        usage.plan_observation = ProviderPlanObservation::new(
+            creds.plan_claim.as_deref(),
+            PlanSource::OauthClaims,
+            usage.updated_at,
+        );
+    }
+    usage
 }
 
 impl Default for CodexApi {

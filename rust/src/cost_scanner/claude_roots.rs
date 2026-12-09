@@ -333,15 +333,10 @@ mod tests {
             .join("sessions")
             .join("3-shared");
         fs::create_dir_all(&shared).unwrap();
-        let output = std::process::Command::new(crate::updater::windows_powershell_path())
-            .args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                "New-Item -ItemType Junction -Path $env:CODEXBAR_TEST_LINK -Target $env:CODEXBAR_TEST_TARGET | Out-Null",
-            ])
-            .env("CODEXBAR_TEST_LINK", shared.join("projects"))
-            .env("CODEXBAR_TEST_TARGET", &first)
+        let output = std::process::Command::new("cmd")
+            .args(["/D", "/C", "mklink", "/J"])
+            .arg(shared.join("projects"))
+            .arg(&first)
             .creation_flags(0x0800_0000)
             .output()
             .unwrap();
