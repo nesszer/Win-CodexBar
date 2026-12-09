@@ -987,12 +987,17 @@ mod tests {
         let target_before = auth_bytes(&target.codex_home_path);
         let hook_home = reused.clone();
         let saved = make_account(reused.clone(), "live@example.com", "acct-live");
+        super::super::stores::AccountStore::new()
+            .save(std::slice::from_ref(&saved), None)
+            .unwrap();
+        let accounts_before = std::fs::read(super::super::file_locations::accounts_file()).unwrap();
 
         let error = CodexAccountManager::new()
             .promote_account_with_hooks(
                 &target,
                 std::slice::from_ref(&saved),
                 move || write_auth(&hook_home, "other@example.com", "acct-other"),
+                || {},
                 || {},
             )
             .unwrap_err();
@@ -1010,6 +1015,10 @@ mod tests {
             .unwrap_or(0);
         assert_eq!(backups, 0);
         assert_eq!(managed_home_count(&root), 2);
+        assert_eq!(
+            std::fs::read(super::super::file_locations::accounts_file()).unwrap(),
+            accounts_before
+        );
         clear_promote_fixture();
     }
 
@@ -1025,12 +1034,17 @@ mod tests {
         let target_before = auth_bytes(&target.codex_home_path);
         let hook_home = reused.clone();
         let saved = make_account(reused.clone(), "live@example.com", "acct-live");
+        super::super::stores::AccountStore::new()
+            .save(std::slice::from_ref(&saved), None)
+            .unwrap();
+        let accounts_before = std::fs::read(super::super::file_locations::accounts_file()).unwrap();
 
         let error = CodexAccountManager::new()
             .promote_account_with_hooks(
                 &target,
                 std::slice::from_ref(&saved),
                 move || std::fs::write(hook_home.join("auth.json"), b"not json").unwrap(),
+                || {},
                 || {},
             )
             .unwrap_err();
@@ -1046,6 +1060,115 @@ mod tests {
             .map(|entries| entries.count())
             .unwrap_or(0);
         assert_eq!(backups, 0);
+        assert_eq!(
+            std::fs::read(super::super::file_locations::accounts_file()).unwrap(),
+            accounts_before
+        );
+        clear_promote_fixture();
+    }
+
+    #[test]
+    fn promote_account_rejects_reused_home_whose_auth_cannot_be_read_before_write() {
+        let (_dir, root, ambient) = promote_fixture();
+        write_auth(&ambient, "live@example.com", "acct-live");
+        let live_before = auth_bytes(&ambient);
+        let reused = root.join("managed-homes").join("live-old");
+        std::fs::create_dir_all(&reused).unwrap();
+        write_auth(&reused, "live@example.com", "acct-live");
+        let target = managed_target(&root, "target@example.com", "acct-target");
+        let target_before = auth_bytes(&target.codex_home_path);
+        let hook_home = reused.clone();
+        let saved = make_account(reused.clone(), "live@example.com", "acct-live");
+        super::super::stores::AccountStore::new()
+            .save(std::slice::from_ref(&saved), None)
+            .unwrap();
+        let accounts_before = std::fs::read(super::super::file_locations::accounts_file()).unwrap();
+
+        let error = CodexAccountManager::new()
+            .promote_account_with_hooks(
+                &target,
+                std::slice::from_ref(&saved),
+                move || {
+                    // A directory where auth.json was: a read fails, not NotFound.
+                    std::fs::remove_file(hook_home.join("auth.json")).unwrap();
+                    std::fs::create_dir(hook_home.join("auth.json")).unwrap();
+                },
+                || {},
+                || {},
+            )
+            .unwrap_err();
+
+        assert!(
+            error
+                .to_string()
+                .contains("can no longer be read as an account"),
+            "{error}"
+        );
+        assert_eq!(auth_bytes(&ambient), live_before);
+        assert_eq!(auth_bytes(&target.codex_home_path), target_before);
+        assert!(reused.join("auth.json").is_dir());
+        let backups = std::fs::read_dir(root.join("auth-backups"))
+            .map(|entries| entries.count())
+            .unwrap_or(0);
+        assert_eq!(backups, 0);
+        assert_eq!(
+            std::fs::read(super::super::file_locations::accounts_file()).unwrap(),
+            accounts_before
+        );
+        clear_promote_fixture();
+    }
+
+    #[test]
+    fn promote_account_rejects_written_copy_that_changes_before_readback() {
+        let (_dir, root, ambient) = promote_fixture();
+        write_auth_undated(&ambient, "live@example.com", "acct-live");
+        let live_before = auth_bytes(&ambient);
+        // Same identity with a stale refresh token: the home is a refresh
+        // destination, so its previous bytes are backed up before the write.
+        let reused = root.join("managed-homes").join("live-old");
+        std::fs::create_dir_all(&reused).unwrap();
+        write_auth_undated(&reused, "live@example.com", "acct-live");
+        let mut stale: serde_json::Value = serde_json::from_slice(&auth_bytes(&reused)).unwrap();
+        stale["tokens"]["refresh_token"] = serde_json::Value::from("refresh-stale-managed");
+        std::fs::write(
+            reused.join("auth.json"),
+            serde_json::to_vec_pretty(&stale).unwrap(),
+        )
+        .unwrap();
+        let target = managed_target(&root, "target@example.com", "acct-target");
+        let target_before = auth_bytes(&target.codex_home_path);
+        let saved = make_account(reused.clone(), "live@example.com", "acct-live");
+        super::super::stores::AccountStore::new()
+            .save(std::slice::from_ref(&saved), None)
+            .unwrap();
+        let accounts_before = std::fs::read(super::super::file_locations::accounts_file()).unwrap();
+        let hook_home = reused.clone();
+
+        let error = CodexAccountManager::new()
+            .promote_account_with_hooks(
+                &target,
+                std::slice::from_ref(&saved),
+                || {},
+                // A concurrent writer changes the copy after it is written.
+                move || std::fs::write(hook_home.join("auth.json"), b"tampered").unwrap(),
+                || {},
+            )
+            .unwrap_err();
+
+        let message = error.to_string();
+        assert!(
+            message.contains("does not match the live auth.json"),
+            "{message}"
+        );
+        assert!(message.contains("live-old"), "{message}");
+        assert!(message.contains("backed up in"), "{message}");
+        assert!(!message.contains(".."), "{message}");
+        assert_eq!(auth_bytes(&ambient), live_before);
+        assert_eq!(auth_bytes(&target.codex_home_path), target_before);
+        assert_eq!(
+            std::fs::read(super::super::file_locations::accounts_file()).unwrap(),
+            accounts_before
+        );
         clear_promote_fixture();
     }
 

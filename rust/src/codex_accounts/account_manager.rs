@@ -18,7 +18,7 @@ use super::accounts_lock::{AccountsLockError, AccountsLockGuard};
 use super::api::CodexApiError;
 use super::credentials::{
     AuthBackedIdentity, copy_private_file, identity_from_credentials, load_identity,
-    parse_credentials_json, write_auth_contents,
+    parse_credentials_json, write_auth_contents, write_private_file,
 };
 use super::file_locations::{
     ambient_codex_home, auth_backups_directory, codex_desktop_session_root,
@@ -306,17 +306,20 @@ impl CodexAccountManager {
         existing: &[CodexAccount],
         before_recheck: impl FnOnce(),
     ) -> Result<CodexPromoteResult, CodexAccountManagerError> {
-        self.promote_account_with_hooks(target, existing, || {}, before_recheck)
+        self.promote_account_with_hooks(target, existing, || {}, || {}, before_recheck)
     }
 
     /// Promote with `before_destination` run just before a reused managed home
-    /// is revalidated and replaced, and `before_recheck` as above. Tests use
-    /// them to simulate a concurrent change.
+    /// is revalidated and replaced, `after_destination_write` run after the
+    /// displaced copy is written and before it is read back, and
+    /// `before_recheck` as above. Tests use them to simulate a concurrent
+    /// change.
     fn promote_account_with_hooks(
         &self,
         target: &CodexAccount,
         existing: &[CodexAccount],
         before_destination: impl FnOnce(),
+        after_destination_write: impl FnOnce(),
         before_recheck: impl FnOnce(),
     ) -> Result<CodexPromoteResult, CodexAccountManagerError> {
         // Called by the shell's blocking worker: keep the guards in this frame.
@@ -426,6 +429,7 @@ impl CodexAccountManager {
                         target,
                         existing,
                         before_destination,
+                        after_destination_write,
                     )?;
                     (Some(preserved), backup)
                 }
@@ -534,10 +538,11 @@ impl CodexAccountManager {
     /// refresh the first saved home (by home key) that holds the live identity,
     /// else repair a saved home whose metadata names it, else import a fresh
     /// home. Beyond upstream, an unsaved managed home on disk that already
-    /// holds the live identity also counts as a refresh destination, and a
-    /// reused home's `auth.json` is revalidated just before it is replaced: a
-    /// home that now names another account is rejected, while the same
-    /// identity (or an unparseable repair home) is backed up before the write.
+    /// holds the live identity also counts as a refresh destination, and the
+    /// same identity is backed up before a reused home's `auth.json` is
+    /// replaced. Upstream `validateDestinationAuth` revalidates the home just
+    /// before the write: a home that now names another account is rejected,
+    /// and so is a refresh home that can no longer be read.
     fn preserve_displaced_live(
         &self,
         ambient: &CodexAccount,
@@ -545,6 +550,7 @@ impl CodexAccountManager {
         target: &CodexAccount,
         existing: &[CodexAccount],
         before_destination: impl FnOnce(),
+        after_destination_write: impl FnOnce(),
     ) -> Result<(CodexAccount, Option<PathBuf>), CodexAccountManagerError> {
         // Match against the live auth itself, never a saved fallback hint.
         let live_identity = identity_from_credentials(&parse_credentials_json(live_contents)?);
@@ -654,7 +660,12 @@ impl CodexAccountManager {
         let previous = match fs::read(&auth_path) {
             Ok(bytes) => Some(bytes),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-            Err(error) => return Err(error.into()),
+            // Upstream readFailure: a home that cannot be read is never replaced.
+            Err(_) => {
+                return Err(CodexAccountManagerError::Message(
+                    UNREADABLE_HOME.to_string(),
+                ));
+            }
         };
         // Upstream `validateDestinationAuth`: external writers do not share our
         // lock, so the home may have changed since it was chosen. A home that
@@ -677,14 +688,13 @@ impl CodexAccountManager {
                 Some(account) if account.matches(&live) => {}
                 Some(_) => {
                     return Err(CodexAccountManagerError::Message(
-                        "The managed home for the live Codex account changed to a different account while it was being promoted, so it was not replaced. Nothing was replaced."
+                        "The managed home for the live Codex account changed to a different account while it was being promoted, so nothing was replaced."
                             .to_string(),
                     ));
                 }
                 None if is_refresh => {
                     return Err(CodexAccountManagerError::Message(
-                        "The managed home for the live Codex account can no longer be read as an account, so it was not replaced. Nothing was replaced."
-                            .to_string(),
+                        UNREADABLE_HOME.to_string(),
                     ));
                 }
                 None => {}
@@ -692,8 +702,9 @@ impl CodexAccountManager {
         }
         let replaced_backup = match &previous {
             Some(bytes) if bytes.as_slice() != live_contents.as_bytes() => {
+                // Back up the bytes that were just validated, not a second read.
                 let backup_path = unused_backup_path("managed-auth");
-                copy_private_file(&auth_path, &backup_path)?;
+                write_private_file(&backup_path, bytes)?;
                 Some(backup_path)
             }
             _ => None,
@@ -702,11 +713,13 @@ impl CodexAccountManager {
         // to accounts.json (upstream verifies preserved bytes first).
         let write = fs::create_dir_all(&destination)
             .and_then(|()| write_auth_contents(&destination, live_contents.as_bytes()))
-            .map_err(CodexAccountManagerError::from)
-            .and_then(|()| match fs::read(&auth_path) {
+            .map_err(CodexAccountManagerError::from);
+        // Test seam: a concurrent writer may change the copy before it is read back.
+        after_destination_write();
+        let write = write.and_then(|()| match fs::read(&auth_path) {
                 Ok(written) if written == live_contents.as_bytes() => Ok(()),
                 Ok(_) => Err(CodexAccountManagerError::Message(format!(
-                    "The copy of the live account written to {} does not match the live auth.json. Nothing was replaced.",
+                    "The copy of the live account written to {} does not match the live auth.json, so the live account was not replaced.",
                     destination.display()
                 ))),
                 Err(error) => Err(error.into()),
@@ -714,7 +727,8 @@ impl CodexAccountManager {
         if let Err(error) = write {
             return Err(match &replaced_backup {
                 Some(backup) => CodexAccountManagerError::Message(format!(
-                    "{error}. The managed home's previous auth.json is backed up in {}.",
+                    "{}. The managed home's previous auth.json is backed up in {}.",
+                    error.to_string().trim_end_matches('.'),
                     backup.display()
                 )),
                 None => error,
@@ -1333,6 +1347,10 @@ fn preserved_auth_matches(
             == Some(live_contents),
     )
 }
+
+/// A reused managed home that can no longer be read as an account is never
+/// replaced while it is a refresh destination, or when it cannot be read at all.
+const UNREADABLE_HOME: &str = "The managed home for the live Codex account can no longer be read as an account, so nothing was replaced.";
 
 /// Read an auth file, treating a missing file as `None`.
 fn read_optional_auth(path: &Path) -> Result<Option<String>, CodexAccountManagerError> {
