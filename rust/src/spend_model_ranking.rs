@@ -234,8 +234,9 @@ fn cost_attributed(source: &SpendModelSource) -> bool {
 
 /// Every model has a token total and they add up to the source's period tokens.
 /// Token completeness is separate from cost: unpriced models do not affect it.
+/// A source with usage but no model rows never passes.
 fn tokens_attributed(source: &SpendModelSource) -> bool {
-    if source.history_partial {
+    if source.history_partial || (source.models.is_empty() && has_usage(source)) {
         return false;
     }
     let Some(period) = source.period_tokens else {
@@ -681,6 +682,26 @@ mod tests {
         let group = &groups[0];
         assert!(group.partial);
         assert_eq!(group.basis, Some(SpendModelShareBasis::Cost));
+        assert!(group.rows.iter().all(|row| row.share.is_none()));
+    }
+
+    #[test]
+    fn a_modelless_source_with_usage_fails_token_attribution() {
+        // $5 of period cost, no model rows and a known-zero token period: the
+        // empty model sum must not pass token attribution vacuously, or the
+        // other provider's unpriced model would claim every token share.
+        let groups = build_model_currency_groups(&[
+            modelless("cursor", "USD", 5.0, 0),
+            source(
+                "claude",
+                "USD",
+                false,
+                vec![model_row("unpriced", None, Some(100))],
+            ),
+        ]);
+        let group = &groups[0];
+        assert_eq!(group.basis, Some(SpendModelShareBasis::Tokens));
+        assert!(group.partial);
         assert!(group.rows.iter().all(|row| row.share.is_none()));
     }
 
