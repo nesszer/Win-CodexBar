@@ -324,6 +324,30 @@ Plans & usage page (`https://www.workbuddy.cn/profile/plans-usage`) uses:
   non-zero API codes and malformed payloads stop at once. Response bodies and
   cookies are never logged or echoed in errors.
 
+### CodeBuddy credits
+
+CodeBuddy is Tencent's coding assistant. The provider is off by default and
+reads the CN billing API that the signed-in Plans & usage page
+(`https://www.codebuddy.cn/profile/plans-usage`) uses:
+`POST /billing/meter/get-user-resource`.
+
+- The meter is one pool: every returned package's `CycleCapacity*` fields (the
+  current billing cycle) are summed, falling back to the lifetime `Capacity*`
+  fields. A monthly package (`CapacityType = 4`) keeps its lifetime
+  `CapacityUsed` at 0 while the cycle is in use, so the cycle fields are the
+  accurate source. The card shows `remaining / total left`.
+- The reset is the earliest package end: `DeductionEndTime`, then the legacy
+  expiry fields (`ExpiredTime`, `ExpireTime`, `ExpireTimeStamp`, `EndTime`,
+  `endTime`, `ValidEndTime`), then `CycleEndTime` (China Standard Time).
+- Auth: a manual Cookie header, `%USERPROFILE%\.codebuddy\cb_cookie.txt`, or
+  browser cookies for `codebuddy.cn` / `www.codebuddy.cn`. The request sends a
+  Chrome User-Agent without `Edg/`; EdgeOne rejects the Edge UA.
+  `CB_PACKAGE_CODES` overrides the package list and `CB_API_URL` overrides the
+  endpoint (loopback `http:` only for local mocks).
+- Automatic mode soft-fails to `%USERPROFILE%\.codebuddy\cb_credits.json` after
+  a transient web failure only; when no credential resolves at all it reads
+  that cache without a web request. Auth failures always surface.
+
 ### llmman daemon
 
 llmman reads a local (or LAN) llmman daemon: `GET {base}/llmman/node` for the

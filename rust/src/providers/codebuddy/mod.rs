@@ -20,10 +20,15 @@
 //! another account's stale credits. Caches written by external statusline
 //! helpers (no fingerprint) are still accepted.
 //!
+//! Totals prefer the current billing cycle's `CycleCapacity*` fields and fall
+//! back to the lifetime `Capacity*` fields. A monthly package keeps its
+//! lifetime `CapacityUsed` at 0 while the cycle is in use, so the cycle fields
+//! are the only accurate counters for it.
+//!
 //! EdgeOne note: UA must look like Chrome without `Edg/` or the WAF returns 401.
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeZone as _, Utc};
 use reqwest::{Client, StatusCode, Url};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -463,10 +468,9 @@ fn totals_from_api_payload(value: &Value) -> Result<CreditTotals, ProviderError>
     let mut reset: Option<DateTime<Utc>> = None;
 
     for account in accounts {
-        total += precise_or_field(account, "CapacitySizePrecise", "CapacitySize").unwrap_or(0.0);
-        used += precise_or_field(account, "CapacityUsedPrecise", "CapacityUsed").unwrap_or(0.0);
-        remaining +=
-            precise_or_field(account, "CapacityRemainPrecise", "CapacityRemain").unwrap_or(0.0);
+        total += capacity_credits(account, CapacityKind::Size).unwrap_or(0.0);
+        used += capacity_credits(account, CapacityKind::Used).unwrap_or(0.0);
+        remaining += capacity_credits(account, CapacityKind::Remain).unwrap_or(0.0);
         if let Some(reset_at) = expire_time(account) {
             reset = Some(reset.map_or(reset_at, |prev| prev.min(reset_at)));
         }
@@ -665,13 +669,63 @@ fn format_int_with_commas(value: i64) -> String {
     s
 }
 
-fn precise_or_field(account: &Value, precise_key: &str, fallback_key: &str) -> Option<f64> {
-    number_field(account, &[precise_key]).or_else(|| number_field(account, &[fallback_key]))
+/// Which credit counter to read from a package.
+#[derive(Debug, Clone, Copy)]
+enum CapacityKind {
+    Size,
+    Used,
+    Remain,
+}
+
+/// Read one of a package's credit counters, preferring the current billing
+/// cycle's `CycleCapacity*` fields over the lifetime `Capacity*` fields.
+///
+/// A monthly package (`CapacityType = 4`) keeps its lifetime `CapacityUsed` at
+/// 0 while the cycle is in use, so summing the lifetime fields reports 0% used.
+/// Every package also carries `CycleCapacity*` (equal to the lifetime value for
+/// one-off packs), so the cycle value is the correct counter for both.
+fn capacity_credits(account: &Value, kind: CapacityKind) -> Option<f64> {
+    match kind {
+        CapacityKind::Size => number_field(
+            account,
+            &[
+                "CycleCapacitySizePrecise",
+                "CycleCapacitySize",
+                "CapacitySizePrecise",
+                "CapacitySize",
+            ],
+        ),
+        CapacityKind::Used => number_field(
+            account,
+            &[
+                "CycleCapacityUsedPrecise",
+                "CycleCapacityUsed",
+                "CapacityUsedPrecise",
+                "CapacityUsed",
+            ],
+        ),
+        CapacityKind::Remain => number_field(
+            account,
+            &[
+                "CycleCapacityRemainPrecise",
+                "CycleCapacityRemain",
+                "CapacityRemainPrecise",
+                "CapacityRemain",
+            ],
+        ),
+    }
 }
 
 fn expire_time(account: &Value) -> Option<DateTime<Utc>> {
-    // Common field names observed on Tencent package objects.
+    // `DeductionEndTime` is the package's deduction window end (epoch millis).
+    // `ExpiredTime` is often an empty string on auto-renewing packs, so fall
+    // back to `CycleEndTime`, which the API writes as China Standard Time with
+    // no zone suffix.
     [
+        "DeductionEndTime",
+        "deductionEndTime",
+        "ExpiredTime",
+        "expiredTime",
         "ExpireTime",
         "expireTime",
         "ExpireTimeStamp",
@@ -681,6 +735,22 @@ fn expire_time(account: &Value) -> Option<DateTime<Utc>> {
     ]
     .iter()
     .find_map(|key| account.get(key).and_then(datetime_from_value))
+    .or_else(|| {
+        ["CycleEndTime", "cycleEndTime"]
+            .iter()
+            .find_map(|key| account.get(key).and_then(china_datetime_from_value))
+    })
+}
+
+/// Parse a China Standard Time timestamp (`YYYY-MM-DD HH:MM:SS`, no zone).
+fn china_datetime_from_value(value: &Value) -> Option<DateTime<Utc>> {
+    let raw = value.as_str()?;
+    let naive = chrono::NaiveDateTime::parse_from_str(raw.trim(), "%Y-%m-%d %H:%M:%S").ok()?;
+    let offset = chrono::FixedOffset::east_opt(8 * 3600)?;
+    offset
+        .from_local_datetime(&naive)
+        .single()
+        .map(|dt| dt.with_timezone(&Utc))
 }
 
 /// Accept a datetime as either an epoch number/float-string or a date string.
