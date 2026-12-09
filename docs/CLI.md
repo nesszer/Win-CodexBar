@@ -329,7 +329,7 @@ What the metrics export:
 
 The metrics leave out unknown, informational, non-finite and dynamic additional-limit values. They never guess a value or use a sentinel. They don't expose account identity, display labels, source names, free-form provider errors or version strings. Alert on provider health, snapshot age and quota values together.
 
-[Prometheus examples](prometheus/README.zh-CN.md) has a Grafana dashboard, scrape settings and alert rules (in Chinese).
+[Prometheus examples](prometheus/README.md) include English and Chinese Grafana dashboards, scrape settings, alert rules, and subscription-date metric documentation. A [Chinese guide](prometheus/README.zh-CN.md) is also available.
 
 ## Write a dashboard snapshot once
 
