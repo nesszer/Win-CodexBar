@@ -215,9 +215,12 @@ impl ProviderId {
         matches!(self, ProviderId::OpenAIApi)
     }
 
-    /// Whether the provider has its own native cost-history scan (OpenCode Go only).
+    /// Whether usage spend scans this provider's own local history for cost; import-only providers return false.
     pub fn has_native_cost_history(self) -> bool {
-        matches!(self, ProviderId::OpenCodeGo)
+        matches!(
+            self,
+            ProviderId::Codex | ProviderId::Claude | ProviderId::Pi | ProviderId::OpenCodeGo
+        )
     }
 
     /// Named extra allowances this provider declares as menu bar metrics
@@ -911,8 +914,15 @@ mod tests {
     }
 
     #[test]
-    fn native_cost_history_is_opencodego_only_among_spend_imports() {
-        assert!(ProviderId::OpenCodeGo.has_native_cost_history());
+    fn native_cost_history_is_codex_claude_pi_and_opencodego() {
+        for id in [
+            ProviderId::Codex,
+            ProviderId::Claude,
+            ProviderId::Pi,
+            ProviderId::OpenCodeGo,
+        ] {
+            assert!(id.has_native_cost_history(), "{id:?}");
+        }
         for name in ["kimi", "deepseek", "nous"] {
             let id = ProviderId::from_cli_name(name).expect(name);
             assert!(!id.has_native_cost_history(), "{name}");
