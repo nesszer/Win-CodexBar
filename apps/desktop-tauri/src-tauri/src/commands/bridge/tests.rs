@@ -230,3 +230,32 @@ fn card_cost_drops_a_balance_the_provider_keeps_off_the_card() {
     assert_eq!(card.balance_updated_at, None);
     assert_eq!((card.limit, card.remaining), (Some(100.0), Some(75.0)));
 }
+
+#[test]
+fn plan_observation_is_carried_from_fetch_result_for_the_hook() {
+    let metadata = codexbar::core::instantiate_provider(ProviderId::Codex)
+        .metadata()
+        .clone();
+    let observation = codexbar::core::ProviderPlanObservation::new(
+        Some("pro"),
+        codexbar::core::PlanSource::UsageResponse,
+        chrono::Utc::now(),
+    );
+    let mut usage =
+        codexbar::core::UsageSnapshot::new(RateWindow::new(12.0)).with_login_method("ChatGPT Pro");
+    usage.plan_observation = observation.clone();
+    let result = codexbar::core::ProviderFetchResult::new(usage, "oauth");
+    let snapshot =
+        ProviderUsageSnapshot::from_fetch_result(ProviderId::Codex, &metadata, &result, None, None);
+    assert!(observation.is_some());
+    assert_eq!(snapshot.plan_observation, observation);
+    assert_eq!(snapshot.plan_name.as_deref(), Some("ChatGPT Pro"));
+
+    // A display label alone is never promoted to hook provenance.
+    let label_only =
+        codexbar::core::UsageSnapshot::new(RateWindow::new(12.0)).with_login_method("ChatGPT Pro");
+    let result = codexbar::core::ProviderFetchResult::new(label_only, "oauth");
+    let snapshot =
+        ProviderUsageSnapshot::from_fetch_result(ProviderId::Codex, &metadata, &result, None, None);
+    assert!(snapshot.plan_observation.is_none());
+}

@@ -61,6 +61,7 @@ function baseDetail(id = "claude"): ProviderDetail {
     region: null,
     manualCookieMissing: false,
     acceptsManualUserAgent: false,
+    windowPaces: [],
   };
 }
 
@@ -105,6 +106,18 @@ describe("initialState", () => {
 });
 
 describe("providerDetailPaneReducer — load bundle", () => {
+  it("DETAIL_RELOADED swaps only the detail", () => {
+    const state = {
+      ...initialState(WAYFINDER_URL),
+      detail: baseDetail(),
+      cookieOptions,
+      loading: false,
+    };
+    const reloaded = { ...baseDetail(), plan: "Max" };
+    const next = providerDetailPaneReducer(state, { type: "DETAIL_RELOADED", detail: reloaded });
+    expect(next).toEqual({ ...state, detail: reloaded });
+  });
+
   it("LOAD_START sets loading and clears error", () => {
     const state = initialState(WAYFINDER_URL);
     state.error = "boom";
@@ -327,6 +340,42 @@ describe("providerDetailPaneReducer — ui flags", () => {
     expect([...next.tokenProviderIds]).toEqual(["b", "c"]);
     // does not mutate the prior set
     expect([...state.tokenProviderIds]).toEqual(["a"]);
+  });
+});
+
+describe("providerDetailPaneReducer — DETAIL_RELOADED guard", () => {
+  it("leaves the state unchanged after LOAD_ERROR", () => {
+    const loaded = providerDetailPaneReducer(initialState(WAYFINDER_URL, "claude"), {
+      type: "LOAD_SUCCESS",
+      detail: baseDetail("claude"),
+      cookieOptions,
+      regionOptions,
+      credentialStatus,
+    });
+    const errored = providerDetailPaneReducer(loaded, { type: "LOAD_ERROR", error: "nope" });
+    const next = providerDetailPaneReducer(errored, {
+      type: "DETAIL_RELOADED",
+      detail: baseDetail("claude"),
+    });
+    expect(next).toBe(errored);
+    expect(next.detail).toBeNull();
+    expect(next.error).toBe("nope");
+  });
+
+  it("ignores a reloaded detail for a different provider", () => {
+    const state = providerDetailPaneReducer(initialState(WAYFINDER_URL, "claude"), {
+      type: "LOAD_SUCCESS",
+      detail: baseDetail("claude"),
+      cookieOptions,
+      regionOptions,
+      credentialStatus,
+    });
+    const next = providerDetailPaneReducer(state, {
+      type: "DETAIL_RELOADED",
+      detail: baseDetail("codex"),
+    });
+    expect(next).toBe(state);
+    expect(next.detail?.id).toBe("claude");
   });
 });
 
