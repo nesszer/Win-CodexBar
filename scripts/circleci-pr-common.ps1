@@ -298,15 +298,15 @@ $script:TargetCacheRefreshLimits = @{
 }
 
 # Seconds for one step in a step-timings-<slice>.txt text, or $null when absent.
-# local-check.ps1 writes N1, which groups thousands ("1,234.5" on the en-US runner).
+# local-check.ps1 writes invariant, ungrouped decimals ("1234.5").
 function Get-StepTimingSeconds {
     param(
         [Parameter(Mandatory)][AllowEmptyString()][string]$TimingsText,
         [Parameter(Mandatory)][string]$Step
     )
-    $match = [regex]::Match($TimingsText, '(?m)^' + [regex]::Escape($Step) + '\s+([0-9][0-9,]*(?:\.[0-9]+)?)\s*$')
+    $match = [regex]::Match($TimingsText, '(?m)^' + [regex]::Escape($Step) + '\s+([0-9]+(?:\.[0-9]+)?)\s*$')
     if (-not $match.Success) { return $null }
-    return [double]::Parse($match.Groups[1].Value.Replace(',', ''), [System.Globalization.CultureInfo]::InvariantCulture)
+    return [double]::Parse($match.Groups[1].Value, [System.Globalization.CultureInfo]::InvariantCulture)
 }
 
 function Get-TargetCacheEpoch {

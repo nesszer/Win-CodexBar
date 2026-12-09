@@ -79,9 +79,9 @@ function Write-StepTimings {
     $total = 0.0
     foreach ($timing in $script:StepTimings) {
         $total += $timing.Seconds
-        $lines.Add(($rowFormat -f $timing.Name, ("{0:N1}" -f $timing.Seconds)))
+        $lines.Add(($rowFormat -f $timing.Name, $timing.Seconds.ToString('0.0', [System.Globalization.CultureInfo]::InvariantCulture)))
     }
-    $lines.Add(($rowFormat -f "total", ("{0:N1}" -f $total)))
+    $lines.Add(($rowFormat -f "total", $total.ToString('0.0', [System.Globalization.CultureInfo]::InvariantCulture)))
     Write-Host ""
     Write-Host "==> Step timings ($Slice)" -ForegroundColor Cyan
     $lines | ForEach-Object { Write-Host $_ }
