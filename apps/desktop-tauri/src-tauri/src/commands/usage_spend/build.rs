@@ -168,6 +168,34 @@ pub(super) fn build_usage_spend_summary(
         .map(|snapshot| (snapshot.provider_id.as_str(), snapshot))
         .collect();
 
+    // Model rows the period scans already produced, keyed by provider id, with
+    // whether that provider's history is partial. Nothing here scans again.
+    let mut period_model_sources: HashMap<String, (Vec<SpendModelRow>, bool)> = HashMap::new();
+    period_model_sources.insert(
+        "codex".to_string(),
+        (
+            codex_period_contract.models.clone(),
+            !codex_period_contract.history_coverage_established,
+        ),
+    );
+    period_model_sources.insert(
+        "pi".to_string(),
+        (
+            pi_period_contract.models.clone(),
+            !pi_period_contract.history_coverage_established,
+        ),
+    );
+    period_model_sources.insert(
+        "claude".to_string(),
+        (
+            codexbar::spend_contract::model_rows_for_period_summary(
+                "claude",
+                &claude_period_summary,
+            ),
+            !claude_period_summary.history_coverage_established,
+        ),
+    );
+
     let mut rows = Vec::new();
     for provider_id in provider_ids {
         let cached_snapshot = cached_by_id.get(provider_id.as_str()).copied();
@@ -231,6 +259,13 @@ pub(super) fn build_usage_spend_summary(
                 if !thirty.imports.is_empty() {
                     let selected =
                         build_local_spend_contract_for_period(&provider_id, period, true);
+                    period_model_sources.insert(
+                        provider_id.clone(),
+                        (
+                            selected.models.clone(),
+                            !selected.history_coverage_established,
+                        ),
+                    );
                     SpendValues {
                         seven_day: seven.known_cost_usd,
                         thirty_day: thirty.known_cost_usd,
@@ -376,6 +411,21 @@ pub(super) fn build_usage_spend_summary(
         });
     }
 
+    let model_sources: Vec<SpendModelSource> = rows
+        .iter()
+        .filter_map(|row| {
+            let (models, history_partial) =
+                period_model_sources.get(row.provider_id.as_str())?.clone();
+            Some(SpendModelSource {
+                provider_id: row.provider_id.clone(),
+                provider_name: row.display_name.clone(),
+                currency: row.currency.clone(),
+                history_partial,
+                models,
+            })
+        })
+        .collect();
+    let model_groups = codexbar::spend_model_ranking::build_model_currency_groups(&model_sources);
     let contract = codex_period_contract;
     let claude_trend = rows.iter().any(|row| row.provider_id == "claude").then(|| {
         let (daily, hourly) = claude_trend_history(period.sidecar_days(now), now);
@@ -393,6 +443,7 @@ pub(super) fn build_usage_spend_summary(
         cost_tracking_enabled: true,
         token_activity,
         trend: Some(trend),
+        model_groups,
     }
 }
 
@@ -410,6 +461,7 @@ pub(super) fn cost_tracking_off_summary(period: CostReportingPeriod) -> UsageSpe
         cost_tracking_enabled: false,
         token_activity: Vec::new(),
         trend: None,
+        model_groups: Vec::new(),
     }
 }
 

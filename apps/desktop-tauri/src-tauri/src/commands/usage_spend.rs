@@ -7,9 +7,10 @@ use codexbar::cost_scanner::{
     CostScanner, TOKEN_ACTIVITY_DAYS, TokenActivityDay, daily_token_activity,
 };
 use codexbar::spend_contract::{
-    SpendContract, build_contract_from_period_summary, build_local_spend_contract,
+    SpendContract, SpendModelRow, build_contract_from_period_summary, build_local_spend_contract,
     build_local_spend_contract_for_period, build_local_spend_contract_from_summary,
 };
+use codexbar::spend_model_ranking::{SpendModelCurrencyGroup, SpendModelSource};
 use codexbar::spend_trend::SpendTrend;
 use serde::Serialize;
 use tauri::State;
@@ -117,6 +118,9 @@ pub struct UsageSpendSummary {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub trend: Option<SpendTrend>,
+    /// Cross-provider Models view: one ranked group per currency, built from
+    /// the model rows the period scans already produced.
+    pub model_groups: Vec<SpendModelCurrencyGroup>,
 }
 
 #[derive(Debug, Clone, Serialize, ts_rs::TS)]

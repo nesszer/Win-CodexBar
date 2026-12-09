@@ -322,6 +322,7 @@ fn usage_spend_summary_full_wire_shape() {
                 },
             ],
         }],
+        model_groups: Vec::new(),
         trend: Some(SpendTrend {
             start_day: "2026-11-14".into(),
             end_day: "2026-11-20".into(),
@@ -370,6 +371,7 @@ fn usage_spend_summary_empty_wire_shape() {
         cost_tracking_enabled: false,
         token_activity: Vec::new(),
         trend: None,
+        model_groups: Vec::new(),
     };
     assert_wire(
         &summary,

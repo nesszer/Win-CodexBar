@@ -96,6 +96,7 @@ pub(super) fn empty_summary() -> UsageSpendSummary {
         cost_tracking_enabled: true,
         token_activity: Vec::new(),
         trend: None,
+        model_groups: Vec::new(),
     }
 }
 
