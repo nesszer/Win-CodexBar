@@ -184,19 +184,18 @@ Assert-Equal (Get-IsoWeekStamp -Date ([datetime]'2026-12-06')) '2026-W49' 'Sun 2
 Assert-Equal (Get-IsoWeekStamp -Date ([datetime]'2026-12-07')) '2026-W50' 'Mon 2026-12-07 starts 2026-W50'
 
 Write-Host '==> Target cache epoch (Get-TargetCacheEpoch)'
-$sha = '0123456789abcdef0123456789abcdef01234567'
+$now = [datetime]'2026-12-09T13:45:00'
 $staleTests = "step                                                seconds`r`nRust test build (workspace)                           453.9`r`nRust tests (workspace)                                130.3`r`ntotal                                                 589.0`r`n"
 $freshTests = $staleTests.Replace('453.9', '160.7')
 $staleClippy = "Rust clippy (workspace)                               169.7`r`n"
 Assert-Equal (Get-StepTimingSeconds -TimingsText $staleTests -Step 'Rust test build (workspace)') 453.9 'reads one step from a timings table'
 Assert-True ($null -eq (Get-StepTimingSeconds -TimingsText $staleTests -Step 'Rust clippy (workspace)')) 'a missing step reads as null'
-Assert-Equal (Get-TargetCacheEpoch -Branch 'main' -Slice 'ci-tests' -TimingsText $staleTests -Sha $sha) $sha 'a slow main test build saves a fresh epoch'
-Assert-Equal (Get-TargetCacheEpoch -Branch 'main' -Slice 'ci-rust-checks' -TimingsText $staleClippy -Sha $sha) $sha 'a slow main clippy saves a fresh epoch'
-Assert-Equal (Get-TargetCacheEpoch -Branch 'main' -Slice 'ci-tests' -TimingsText $freshTests -Sha $sha) 'base' 'a fast main test build keeps base'
-Assert-Equal (Get-TargetCacheEpoch -Branch 'feature/x' -Slice 'ci-tests' -TimingsText $staleTests -Sha $sha) 'base' 'a PR branch never adds an epoch'
-Assert-Equal (Get-TargetCacheEpoch -Branch 'main' -Slice 'ci-frontend' -TimingsText $staleTests -Sha $sha) 'base' 'the frontend node keeps base'
-Assert-Equal (Get-TargetCacheEpoch -Branch 'main' -Slice 'ci-tests' -TimingsText '' -Sha $sha) 'base' 'missing timings keep base'
-Assert-Equal (Get-TargetCacheEpoch -Branch 'main' -Slice 'ci-tests' -TimingsText $staleTests -Sha '') 'base' 'a missing SHA keeps base'
+Assert-Equal (Get-TargetCacheEpoch -Branch 'main' -Slice 'ci-tests' -TimingsText $staleTests -UtcNow $now) '2026-12-09-h12' 'a slow main test build saves the current 6-hour epoch'
+Assert-Equal (Get-TargetCacheEpoch -Branch 'main' -Slice 'ci-rust-checks' -TimingsText $staleClippy -UtcNow ([datetime]'2026-12-09T05:59:00')) '2026-12-09-h00' 'a slow main clippy saves the current 6-hour epoch'
+Assert-Equal (Get-TargetCacheEpoch -Branch 'main' -Slice 'ci-tests' -TimingsText $freshTests -UtcNow $now) 'base' 'a fast main test build keeps base'
+Assert-Equal (Get-TargetCacheEpoch -Branch 'feature/x' -Slice 'ci-tests' -TimingsText $staleTests -UtcNow $now) 'base' 'a PR branch never adds an epoch'
+Assert-Equal (Get-TargetCacheEpoch -Branch 'main' -Slice 'ci-frontend' -TimingsText $staleTests -UtcNow $now) 'base' 'the frontend node keeps base'
+Assert-Equal (Get-TargetCacheEpoch -Branch 'main' -Slice 'ci-tests' -TimingsText '' -UtcNow $now) 'base' 'missing timings keep base'
 
 Write-Host '==> Setup timing rows (Format-SetupTimingLine)'
 Assert-Equal (Format-SetupTimingLine -Name 'Rust toolchain provisioning' -Seconds 12.34) ('Rust toolchain provisioning'.PadRight(32) + ' ' + '12.3'.PadLeft(8)) 'setup timing row is padded and rounded'

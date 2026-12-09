@@ -120,8 +120,8 @@ jobs:
               -NodeMajor 24
             if ($LASTEXITCODE -ne 0) { throw "run-circleci-pr-check.ps1 failed with exit code $LASTEXITCODE" }
       # A main push whose Rust compile step ran past its limit saves a fresh target
-      # cache under its commit SHA; every other run keeps 'base' and saves at most
-      # once a week (Get-TargetCacheEpoch in scripts/circleci-pr-common.ps1).
+      # cache under the current UTC 6-hour block, so at most four a day; every
+      # other run keeps 'base' and saves at most once a week (Get-TargetCacheEpoch in scripts/circleci-pr-common.ps1).
       - run:
           name: Choose the target cache epoch
           shell: powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass
@@ -132,7 +132,7 @@ jobs:
             $slice = Get-CiSliceForNode -NodeIndex ([string]$env:CIRCLE_NODE_INDEX) -NodeTotal ([string]$env:CIRCLE_NODE_TOTAL)
             $timingsFile = Join-Path $env:USERPROFILE "ci-timings\step-timings-$slice.txt"
             $timings = if (Test-Path -LiteralPath $timingsFile) { [string](Get-Content -Raw -LiteralPath $timingsFile) } else { '' }
-            $epoch = Get-TargetCacheEpoch -Branch ([string]$env:CIRCLE_BRANCH) -Slice $slice -TimingsText $timings -Sha ([string]$env:CIRCLE_SHA1)
+            $epoch = Get-TargetCacheEpoch -Branch ([string]$env:CIRCLE_BRANCH) -Slice $slice -TimingsText $timings -UtcNow ([datetime]::UtcNow)
             $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
             [System.IO.File]::WriteAllText((Join-Path $root '.circleci-cache-epoch'), ($epoch + [char]10), $utf8NoBom)
             Write-Host "Target cache epoch ($slice on $env:CIRCLE_BRANCH): $epoch"

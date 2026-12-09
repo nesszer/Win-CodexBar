@@ -284,10 +284,12 @@ function Get-IsoWeekStamp {
 
 # Epoch segment of the Cargo target cache key (.circleci-cache-epoch). Target
 # keys are immutable, and restore takes the newest key under the week prefix, so
-# 'base' saves once per week and a commit SHA saves a fresh state. Only a main
-# push whose Rust compile step ran past its limit gets its SHA: the restored
+# 'base' saves once per week and a new epoch saves a fresh state. Only a main
+# push whose Rust compile step ran past its limit gets a new epoch: the restored
 # cache has fallen far enough behind main that a new upload pays for itself.
-# Other branches always get 'base'. The limits sit between the fresh and stale
+# The epoch is the UTC date and 6-hour block, so a node refreshes at most four
+# times a day even if fresh builds outgrow the limits. Other branches always get
+# 'base'. The limits sit between the fresh and stale
 # runs measured on 2026-12-09: clippy took 40-55 s fresh and 110-170 s stale; the
 # test build took 130-160 s fresh and 235-450 s stale.
 $script:TargetCacheRefreshLimits = @{
@@ -311,12 +313,14 @@ function Get-TargetCacheEpoch {
         [Parameter(Mandatory)][AllowEmptyString()][string]$Branch,
         [Parameter(Mandatory)][AllowEmptyString()][string]$Slice,
         [Parameter(Mandatory)][AllowEmptyString()][string]$TimingsText,
-        [Parameter(Mandatory)][AllowEmptyString()][string]$Sha
+        [Parameter(Mandatory)][datetime]$UtcNow
     )
-    if ($Branch -ne 'main' -or $Sha -notmatch '^[0-9a-f]{40}$' -or -not $script:TargetCacheRefreshLimits.ContainsKey($Slice)) { return 'base' }
+    if ($Branch -ne 'main' -or -not $script:TargetCacheRefreshLimits.ContainsKey($Slice)) { return 'base' }
     $limit = $script:TargetCacheRefreshLimits[$Slice]
     $seconds = Get-StepTimingSeconds -TimingsText $TimingsText -Step $limit.Step
-    if ($null -ne $seconds -and $seconds -gt $limit.Seconds) { return $Sha }
+    if ($null -ne $seconds -and $seconds -gt $limit.Seconds) {
+        return '{0}-h{1:00}' -f $UtcNow.ToString('yyyy-MM-dd', [System.Globalization.CultureInfo]::InvariantCulture), ([math]::Floor($UtcNow.Hour / 6) * 6)
+    }
     return 'base'
 }
 

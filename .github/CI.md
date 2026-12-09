@@ -115,8 +115,10 @@ pinned Rust.
 The saved key also ends with an epoch from `.circleci-cache-epoch`. It is
 `base` except on a `main` push whose Rust compile step ran past its limit
 (clippy over 90 s on node 0, the test build over 220 s on node 1). That push
-saves its state under its commit SHA, and later runs restore it because
-CircleCI takes the newest key under the week prefix. Without this, every run
+saves its state under the current UTC date and 6-hour block, so a node refreshes
+at most four times a day, and later runs restore it because CircleCI takes the
+newest key under the week prefix. A `main` push that the proven-tree gate stops
+compiles nothing and never refreshes. Without this, every run
 restored the first save of the week; on 2026-12-09 node 1's test build grew from
 160 s to 450 s within a day as `main` moved on. A refresh costs about 135 s and
 1.4 GiB on node 1, and 20 s and 0.7 GiB on node 0. PR branches never add an
