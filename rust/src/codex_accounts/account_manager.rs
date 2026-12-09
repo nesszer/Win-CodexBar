@@ -535,7 +535,9 @@ impl CodexAccountManager {
     /// else repair a saved home whose metadata names it, else import a fresh
     /// home. Beyond upstream, an unsaved managed home on disk that already
     /// holds the live identity also counts as a refresh destination, and a
-    /// reused home's different `auth.json` is backed up before it is replaced.
+    /// reused home's `auth.json` is revalidated just before it is replaced: a
+    /// home that now names another account is rejected, while the same
+    /// identity (or an unparseable repair home) is backed up before the write.
     fn preserve_displaced_live(
         &self,
         ambient: &CodexAccount,
@@ -662,12 +664,14 @@ impl CodexAccountManager {
             let on_disk = std::str::from_utf8(bytes)
                 .ok()
                 .and_then(|text| parse_credentials_json(text).ok())
-                .map(|credentials| {
-                    candidate_account(
-                        identity_from_credentials(&credentials),
-                        &destination,
-                        CodexAccountSource::ManagedByApp,
-                    )
+                .map(|credentials| identity_from_credentials(&credentials))
+                // The same predicate as `home_auth_account`: no email and no
+                // account id means no account.
+                .filter(|identity| {
+                    identity.email.is_some() || identity.provider_account_id.is_some()
+                })
+                .map(|identity| {
+                    candidate_account(identity, &destination, CodexAccountSource::ManagedByApp)
                 });
             match on_disk {
                 Some(account) if account.matches(&live) => {}
@@ -698,12 +702,14 @@ impl CodexAccountManager {
         // to accounts.json (upstream verifies preserved bytes first).
         let write = fs::create_dir_all(&destination)
             .and_then(|()| write_auth_contents(&destination, live_contents.as_bytes()))
+            .map_err(CodexAccountManagerError::from)
             .and_then(|()| match fs::read(&auth_path) {
                 Ok(written) if written == live_contents.as_bytes() => Ok(()),
-                Ok(_) => Err(std::io::Error::other(
-                    "the written auth.json does not match the live snapshot",
-                )),
-                Err(error) => Err(error),
+                Ok(_) => Err(CodexAccountManagerError::Message(format!(
+                    "The copy of the live account written to {} does not match the live auth.json. Nothing was replaced.",
+                    destination.display()
+                ))),
+                Err(error) => Err(error.into()),
             });
         if let Err(error) = write {
             return Err(match &replaced_backup {
@@ -711,7 +717,7 @@ impl CodexAccountManager {
                     "{error}. The managed home's previous auth.json is backed up in {}.",
                     backup.display()
                 )),
-                None => error.into(),
+                None => error,
             });
         }
         Ok((preserved, replaced_backup))

@@ -953,7 +953,9 @@ mod tests {
             .unwrap_err();
 
         assert!(
-            error.to_string().contains("now holds a different account"),
+            error
+                .to_string()
+                .contains("saved home for the live Codex account now holds a different account"),
             "{error}"
         );
         assert_eq!(auth_bytes(&ambient), live_before);
@@ -984,11 +986,12 @@ mod tests {
         let target = managed_target(&root, "target@example.com", "acct-target");
         let target_before = auth_bytes(&target.codex_home_path);
         let hook_home = reused.clone();
+        let saved = make_account(reused.clone(), "live@example.com", "acct-live");
 
         let error = CodexAccountManager::new()
             .promote_account_with_hooks(
                 &target,
-                &[],
+                std::slice::from_ref(&saved),
                 move || write_auth(&hook_home, "other@example.com", "acct-other"),
                 || {},
             )
@@ -1021,11 +1024,12 @@ mod tests {
         let target = managed_target(&root, "target@example.com", "acct-target");
         let target_before = auth_bytes(&target.codex_home_path);
         let hook_home = reused.clone();
+        let saved = make_account(reused.clone(), "live@example.com", "acct-live");
 
         let error = CodexAccountManager::new()
             .promote_account_with_hooks(
                 &target,
-                &[],
+                std::slice::from_ref(&saved),
                 move || std::fs::write(hook_home.join("auth.json"), b"not json").unwrap(),
                 || {},
             )
@@ -1072,6 +1076,36 @@ mod tests {
             .replaced_managed_auth_backup
             .expect("the unreadable auth is backed up");
         assert_eq!(std::fs::read(&backup).unwrap(), b"not json");
+        clear_promote_fixture();
+    }
+
+    #[test]
+    fn promote_account_repairs_a_saved_home_whose_auth_has_no_identity() {
+        let (_dir, root, ambient) = promote_fixture();
+        write_auth(&ambient, "live@example.com", "acct-live");
+        let live_before = auth_bytes(&ambient);
+        let saved_home = root.join("managed-homes").join("saved-live");
+        std::fs::create_dir_all(&saved_home).unwrap();
+        std::fs::write(saved_home.join("auth.json"), br#"{"tokens":{"access_token":"access-none","refresh_token":"refresh-none"},"last_refresh":"2026-04-23T00:00:00Z"}"#).unwrap();
+        let saved_record = make_account(saved_home.clone(), "live@example.com", "acct-live");
+        let target = managed_target(&root, "target@example.com", "acct-target");
+
+        let result = CodexAccountManager::new()
+            .promote_account(&target, std::slice::from_ref(&saved_record))
+            .unwrap();
+
+        let preserved = result
+            .materialized_account
+            .expect("the displaced live account is preserved");
+        assert_eq!(
+            managed_home_key(&preserved.codex_home_path),
+            managed_home_key(&saved_home)
+        );
+        assert_eq!(auth_bytes(&saved_home), live_before);
+        let backup = result
+            .replaced_managed_auth_backup
+            .expect("the identity-less auth is backed up");
+        assert_eq!(std::fs::read(&backup).unwrap(), br#"{"tokens":{"access_token":"access-none","refresh_token":"refresh-none"},"last_refresh":"2026-04-23T00:00:00Z"}"#);
         clear_promote_fixture();
     }
 
@@ -1136,6 +1170,7 @@ mod tests {
         write_auth(&reused, "live@example.com", "acct-live");
         let target = managed_target(&root, "target@example.com", "acct-target");
         let hook_home = reused.clone();
+        let saved = make_account(reused.clone(), "live@example.com", "acct-live");
 
         let error = CodexAccountManager::new()
             .promote_account_with_recheck_hook(&target, &[], || {
