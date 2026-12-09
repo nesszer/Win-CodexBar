@@ -177,8 +177,10 @@ listed. The skip fails open on any
 git, API or rate-limit error, and never applies to `main`, `master` or
 merge-queue pushes. It saves node 2's credits (about 190 s per run); it does not
 shorten the run, which node 1 sets. Caveat: a `main` commit that
-`CI_BUDGET_MODE=off` halted also reports green, so a Rust-only PR branched from
-it skips the frontend checks that commit never ran.
+ran nothing also reports green. That happens when `CI_BUDGET_MODE=off` halted it,
+or when the main-push skip copied a docs-only PR's halted status, which can
+carry an `apps/desktop-tauri/**/*.md` change. A Rust-only PR branched from such a
+commit skips frontend checks that commit never ran.
 
 CircleCI's GitHub App trigger and auto-cancel settings live outside the
 repository. Keep PR, default-branch, and budget rules there; do not add a
