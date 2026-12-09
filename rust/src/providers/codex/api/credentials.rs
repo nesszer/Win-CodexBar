@@ -112,6 +112,7 @@ impl CodexApi {
                     access_token_expires_at: None,
                     last_refresh: None,
                     account_email: None,
+                    plan_claim: None,
                 });
             }
         }
@@ -154,6 +155,11 @@ impl CodexApi {
             .and_then(|v| v.as_str())
             .and_then(crate::codex_accounts::credentials::email_from_id_token);
 
+        let plan_claim = tokens
+            .get("id_token")
+            .and_then(|v| v.as_str())
+            .and_then(plan_claim_from_id_token);
+
         Ok(CodexCredentials {
             access_token,
             account_id,
@@ -161,6 +167,7 @@ impl CodexApi {
             access_token_expires_at,
             last_refresh,
             account_email,
+            plan_claim,
         })
     }
 
@@ -259,6 +266,9 @@ pub(super) struct CodexCredentials {
     /// Account email from the auth.json `id_token` (claim `email`, or the
     /// OpenAI profile claim). Shown in the card header; never logged.
     pub(super) account_email: Option<String>,
+    /// `chatgpt_plan_type` from the id_token claims. Provenance for the
+    /// usage_updated hook only; it never becomes the displayed plan.
+    pub(super) plan_claim: Option<String>,
 }
 
 struct CachedCodexCredentials {
@@ -293,4 +303,23 @@ pub(super) fn parse_timestamp(raw: &str) -> Option<DateTime<Utc>> {
                 .ok()
                 .map(|naive| DateTime::<Utc>::from_naive_utc_and_offset(naive, Utc))
         })
+}
+
+/// Plan claim from an id_token: the OpenAI auth namespace first, then the
+/// top-level claim (the order `codex_accounts::credentials` uses).
+pub(super) fn plan_claim_from_id_token(token: &str) -> Option<String> {
+    let payload = crate::codex_accounts::credentials::jwt_payload(token)?;
+    let auth_plan = payload
+        .get("https://api.openai.com/auth")
+        .and_then(|auth| auth.get("chatgpt_plan_type"))
+        .and_then(|plan| plan.as_str());
+    auth_plan
+        .or_else(|| {
+            payload
+                .get("chatgpt_plan_type")
+                .and_then(|plan| plan.as_str())
+        })
+        .map(str::trim)
+        .filter(|plan| !plan.is_empty())
+        .map(str::to_string)
 }
