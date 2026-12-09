@@ -171,10 +171,33 @@ pub async fn login_claude_platform(
     cancel: impl Future<Output = ()>,
     paths: ClaudePlatformPaths<'_>,
 ) -> Result<(), ConfigLoginError> {
+    login_claude_platform_with(
+        provider,
+        cookie,
+        json,
+        out,
+        cancel,
+        paths,
+        |settings, path| settings.save_to_path(path),
+    )
+    .await
+}
+
+/// `login_claude_platform` with the settings write injected, so a test can
+/// fail that write after the cookie has been saved.
+pub(super) async fn login_claude_platform_with(
+    provider: &ClaudePlatformProvider,
+    cookie: &str,
+    json: bool,
+    out: &mut impl Write,
+    cancel: impl Future<Output = ()>,
+    paths: ClaudePlatformPaths<'_>,
+    save_settings: impl FnOnce(&Settings, &Path) -> anyhow::Result<()>,
+) -> Result<(), ConfigLoginError> {
     let result = tokio::select! {
         biased;
         () = cancel => Err(cancelled()),
-        saved = claude_platform_validate_and_save(provider, cookie, &paths) => saved,
+        saved = claude_platform_validate_and_save(provider, cookie, &paths, save_settings) => saved,
     };
     match result {
         Ok(()) if !json => {
@@ -195,6 +218,7 @@ async fn claude_platform_validate_and_save(
     provider: &ClaudePlatformProvider,
     cookie: &str,
     paths: &ClaudePlatformPaths<'_>,
+    save_settings: impl FnOnce(&Settings, &Path) -> anyhow::Result<()>,
 ) -> Result<(), ConfigLoginError> {
     let settings_before = read_snapshot(paths.settings, "settings.json")?;
     let cookies_before = read_snapshot(paths.cookies, "manual_cookies.json")?;
@@ -239,7 +263,7 @@ async fn claude_platform_validate_and_save(
             "manual_cookies.json could not be saved ({error}); nothing was changed."
         ))
     })?;
-    if let Err(error) = settings.save_to_path(paths.settings) {
+    if let Err(error) = save_settings(&settings, paths.settings) {
         if let Err(restore) = previous.save_to_path(paths.cookies) {
             tracing::warn!("Could not restore the previous manual cookies: {restore}");
         }
