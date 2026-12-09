@@ -41,9 +41,17 @@ fn explicit_scan(
     sessions: &Path,
     cache_root: &Path,
 ) -> (CostSummary, CostScanStats, CostUsageCache) {
+    explicit_scan_dirs(&[sessions.to_path_buf()], cache_root)
+}
+
+/// A fresh explicit scan of several sessions roots.
+fn explicit_scan_dirs(
+    sessions: &[PathBuf],
+    cache_root: &Path,
+) -> (CostSummary, CostScanStats, CostUsageCache) {
     CostScanner::new(7)
         .with_cache_root(cache_root)
-        .with_sessions_dirs(vec![sessions.to_path_buf()])
+        .with_sessions_dirs(sessions.to_vec())
         .with_options(CostScanOptions::app_driven())
         .scan_codex_detailed_with_cache(None)
 }
@@ -53,12 +61,20 @@ fn background_scan(
     sessions: &Path,
     cache_root: &Path,
 ) -> (CostSummary, CostScanStats, CostUsageCache) {
+    background_scan_dirs(&[sessions.to_path_buf()], cache_root)
+}
+
+/// A background refresh of several sessions roots.
+fn background_scan_dirs(
+    sessions: &[PathBuf],
+    cache_root: &Path,
+) -> (CostSummary, CostScanStats, CostUsageCache) {
     let mut cache = JsonlScanner::load_cache(ProviderId::Codex, Some(cache_root));
     cache.last_scan_unix_ms = 1;
     JsonlScanner::save_cache(ProviderId::Codex, &mut cache, Some(cache_root));
     CostScanner::new(7)
         .with_cache_root(cache_root)
-        .with_sessions_dirs(vec![sessions.to_path_buf()])
+        .with_sessions_dirs(sessions.to_vec())
         .scan_codex_detailed_with_cache(None)
 }
 
@@ -359,4 +375,78 @@ fn archive_alias_into_another_home_counts_each_physical_file_once() {
     assert_eq!(summary.input_tokens, 303);
     assert_eq!(summary.output_tokens, 30);
     assert_eq!(cache.files.len(), 3, "no alias entry is kept");
+}
+
+/// Two sessions roots that hold the same files. The second is then replaced by
+/// a link to the first. Its cached entries are aliases of the live files, so a
+/// background pass drops them and counts each physical file once.
+#[test]
+fn copied_root_later_linked_to_the_first_drops_its_alias_entries() {
+    let base = tempfile::tempdir().unwrap();
+    let live = base.path().join("home-a").join("sessions");
+    let copy = base.path().join("home-b").join("sessions");
+    populate_home(&live);
+    populate_home(&copy);
+    let cache_root = base.path().join("cache");
+    let dirs = vec![live.clone(), copy.clone()];
+
+    let (summary, _, cache) = explicit_scan_dirs(&dirs, &cache_root);
+    assert_eq!(summary.input_tokens, 606);
+    assert_eq!(cache.files.len(), 6);
+
+    // The copy is moved aside, not deleted, and the link takes its place.
+    let aside = base.path().join("copy-aside");
+    move_dir(&copy, &aside);
+    require_dir_link(&copy, &live);
+
+    let (summary, _, cache) = background_scan_dirs(&dirs, &cache_root);
+    assert_eq!(summary.input_tokens, 303);
+    assert_eq!(summary.output_tokens, 30);
+    assert_eq!(cache.files.len(), 3, "no alias entry is kept");
+    assert!(
+        !cache
+            .files
+            .keys()
+            .any(|key| Path::new(key).starts_with(&copy)),
+        "no entry under the aliased root remains"
+    );
+}
+
+/// An archive link whose target went offline (here, moved aside, so the link
+/// dangles) is a source failure, not a missing archive. Its cached history is
+/// kept and the scan stays incomplete rather than pruning it.
+#[test]
+fn dangling_archive_link_keeps_its_cached_history() {
+    let base = tempfile::tempdir().unwrap();
+    let disk = base.path().join("disk-b").join("archive-history");
+    populate_home(&disk);
+    let home = base.path().join("home");
+    let (sessions, archived) = roots(&home);
+    populate_home(&sessions);
+    require_dir_link(&archived, &disk);
+    let cache_root = base.path().join("cache");
+
+    let (summary, _, cache) = explicit_scan(&sessions, &cache_root);
+    assert_eq!(summary.input_tokens, 606);
+    assert_eq!(cache.files.len(), 6);
+
+    let offline = base.path().join("offline");
+    move_dir(&disk, &offline);
+    assert!(!archived.exists(), "the link now dangles");
+
+    let (_, _, cache) = explicit_scan(&sessions, &cache_root);
+    assert!(
+        cache.codex_scan_incomplete,
+        "an unreachable archive is an incomplete source"
+    );
+    assert_eq!(
+        cache
+            .files
+            .keys()
+            .filter(|key| Path::new(key).starts_with(&archived))
+            .count(),
+        3,
+        "the archive's cached rollouts are kept"
+    );
+    assert_eq!(cache.files.len(), 6);
 }

@@ -168,14 +168,6 @@ fn current_identity(path: &Path) -> Option<String> {
     JsonlScanner::codex_file_identity(path, &metadata)
 }
 
-fn cache_has_codex_flat_path_in(cache: &CostUsageCache, dir: &Path) -> bool {
-    cache
-        .files
-        .keys()
-        .chain(cache.codex_pending_paths.iter())
-        .any(|path| Path::new(path).parent() == Some(dir))
-}
-
 /// The flat rollouts one scan pass found.
 pub(super) struct CodexFlatListing {
     /// In-window flat rollouts with their modification times.
@@ -214,8 +206,12 @@ impl CodexFlatListing {
                 // was archived, or the archive was removed. An unreachable
                 // home (offline drive, stopped WSL distro) that fed the cache
                 // is a source failure.
-                let absent = !dir.exists() && dir.parent().is_some_and(Path::is_dir);
-                if !absent && cache_has_codex_flat_path_in(cache, &dir) {
+                // A link whose target is missing is an unreachable source, not an
+                // absent archive, so its cached history is not pruned.
+                let dangling_link = !dir.exists() && fs::symlink_metadata(&dir).is_ok();
+                let absent =
+                    !dangling_link && !dir.exists() && dir.parent().is_some_and(Path::is_dir);
+                if !absent && cache_has_codex_path_under(cache, &dir) {
                     listing.complete = false;
                 }
                 continue;
@@ -450,7 +446,7 @@ fn move_codex_cache_path(cache: &mut CostUsageCache, from: &str, to: &str) {
     }
 }
 
-fn drop_codex_cache_path(cache: &mut CostUsageCache, path: &str) {
+pub(super) fn drop_codex_cache_path(cache: &mut CostUsageCache, path: &str) {
     cache.files.remove(path);
     cache.codex_source_rows.remove(path);
     cache.codex_fork_rows.remove(path);

@@ -336,6 +336,7 @@ pub(super) fn scan_codex_detailed_with_cache(
     relocate_moved_codex_rollouts(&mut cache, &sessions_dirs, &flat_listing, scan_range);
 
     let cached_lineage = CodexLineagePlanner::new(&cache);
+    let mut alias_copies = Vec::new();
     let (mut candidates, discovery_complete) = scanner.collect_codex_candidates(
         &sessions_dirs,
         scan_range,
@@ -344,7 +345,20 @@ pub(super) fn scan_codex_detailed_with_cache(
         &flat_listing,
         cancel,
         &mut stats,
+        &mut alias_copies,
     );
+    // A cached entry under a path that aliases a file already queued this pass
+    // (a root that is now a link to another root) is a stale copy from before
+    // the alias existed. Dropping it keeps each physical file counted once, and
+    // the lineage planner is rebuilt so it no longer sees the dropped entries.
+    let cached_lineage = if alias_copies.is_empty() {
+        cached_lineage
+    } else {
+        for copy in &alias_copies {
+            drop_codex_cache_path(&mut cache, copy);
+        }
+        CodexLineagePlanner::new(&cache)
+    };
     let candidate_limit = if scanner.options.codex_candidate_limit == 0 {
         usize::MAX
     } else {

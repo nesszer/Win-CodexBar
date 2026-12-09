@@ -16,7 +16,7 @@ mod reconciliation;
 mod scan;
 use cache_days::rebuild_cache_days;
 use flat_sources::{
-    CodexFlatListing, codex_dated_roots, codex_physical_key, earliest_archived_codex_day,
+    CodexFlatListing, codex_dated_roots, codex_physical_key, drop_codex_cache_path, earliest_archived_codex_day,
     earliest_flat_codex_day, is_flat_codex_path_in_scan_window,
     is_nested_legacy_codex_path_in_scan_window, relocate_moved_codex_rollouts,
 };
@@ -269,6 +269,7 @@ impl CostScanner {
         flat_listing: &CodexFlatListing,
         cancel: Option<&AtomicBool>,
         stats: &mut CostScanStats,
+        copies: &mut Vec<String>,
     ) -> (Vec<CodexScanCandidate>, bool) {
         let mut candidates = Vec::new();
         let mut seen = HashSet::new();
@@ -330,6 +331,7 @@ impl CostScanner {
                         continue;
                     };
                     if !seen_physical.insert(codex_physical_key(&path)) {
+                        copies.push(path_key.clone());
                         continue;
                     }
                     let mtime_unix_ms = system_time_to_unix_ms(metadata.modified().ok());
@@ -361,6 +363,7 @@ impl CostScanner {
             // Backstop: a physical file already queued through a dated partition
             // is not scanned twice.
             if !seen_physical.insert(codex_physical_key(path)) {
+                copies.push(path_key.clone());
                 continue;
             }
             if cached_codex_file_is_complete_for_range(cache, planner, &path_key, range) {
@@ -383,6 +386,7 @@ impl CostScanner {
             }
             let path = PathBuf::from(path_key);
             if seen_physical.contains(&codex_physical_key(&path)) {
+                copies.push(path_key.clone());
                 continue;
             }
             if !is_codex_path_in_scan_window(&path, sessions_dirs, range) {
