@@ -6,10 +6,10 @@ use super::{
     sanitize_settings_for_dump, source_mode_name,
 };
 use crate::cli::{Cli, Commands};
+use crate::core::TokenAccountSupport;
 use crate::core::{ProviderId, SourceMode};
 #[cfg(windows)]
 use crate::secure_file;
-use crate::core::TokenAccountSupport;
 use crate::settings::{ManualCookies, Settings};
 use clap::Parser;
 use serde_json::json;
@@ -1031,7 +1031,6 @@ fn credential_results_serialize_with_upstream_field_names_and_no_secrets() {
     );
 }
 
-
 /// One `config providers` row for `id`, as JSON.
 fn inventory_row(settings: &Settings, id: ProviderId) -> serde_json::Value {
     let statuses = provider_statuses(settings);
@@ -1122,7 +1121,10 @@ fn setup_declares_openai_api_routes() {
     // so the legacy route is reachable only through environment variables.
     let legacy = setup_route(&row, "legacy-api-key");
     assert_eq!(legacy["method"], "apiKey");
-    assert!(legacy.get("command").is_none(), "legacy route has no command");
+    assert!(
+        legacy.get("command").is_none(),
+        "legacy route has no command"
+    );
     assert_eq!(
         input_env_names(legacy, "legacy-api-key"),
         ["OPENAI_API_KEY", "OPENAI_PLATFORM_API_KEY"]
@@ -1145,12 +1147,13 @@ fn setup_declares_azure_openai_deployment_route() {
     let fields: Vec<&serde_json::Value> = inputs.iter().map(|i| &i["configFields"]).collect();
     assert_eq!(
         fields,
-        [&json!(["api_key"]), &json!(["endpoint"]), &json!(["deployment"])]
+        [
+            &json!(["api_key"]),
+            &json!(["endpoint"]),
+            &json!(["deployment"])
+        ]
     );
-    assert_eq!(
-        input_env_names(route, "api-key"),
-        ["AZURE_OPENAI_API_KEY"]
-    );
+    assert_eq!(input_env_names(route, "api-key"), ["AZURE_OPENAI_API_KEY"]);
     assert_eq!(
         input_env_names(route, "endpoint"),
         ["AZURE_OPENAI_ENDPOINT"]
@@ -1346,7 +1349,13 @@ fn set_api_key_parses_the_setup_route_commands() {
     ] {
         let argv: Vec<&str> = route_command.split_whitespace().skip(2).collect();
         let parsed = parse_config(&argv[..]).unwrap_or_else(|err| panic!("{route_command}: {err}"));
-        let ConfigCommand::SetApiKey { target, api_key, stdin, .. } = parsed else {
+        let ConfigCommand::SetApiKey {
+            target,
+            api_key,
+            stdin,
+            ..
+        } = parsed
+        else {
             panic!("expected set-api-key for {route_command}");
         };
         assert_eq!(target.name(), provider);
