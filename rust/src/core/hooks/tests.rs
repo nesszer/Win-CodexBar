@@ -400,3 +400,15 @@ fn usage_updated_omits_plan_fields_without_observation() {
     assert!(parsed.get("plan_source").is_none());
     assert!(parsed.get("plan_observed_at").is_none());
 }
+
+#[test]
+fn plan_observation_does_not_change_the_throttle_key_without_scope() {
+    let limiter = HookRateLimiter::new(Duration::from_secs(600));
+    let at = chrono::DateTime::from_timestamp(1_800_000_000 - 30, 0).unwrap();
+    let plan =
+        ProviderPlanObservation::new(Some("pro"), PlanSource::UsageResponse, at).expect("plan");
+    let plain = HookEvent::new(HookEventType::UsageUpdated, "codex");
+    let planned = HookEvent::new(HookEventType::UsageUpdated, "codex").with_plan_observation(&plan);
+    assert!(limiter.allow(&plain, None));
+    assert!(!limiter.allow(&planned, None));
+}
