@@ -10,6 +10,8 @@ jobs:
     # ci-tests and node 2 runs ci-frontend (see run-circleci-pr-check.ps1). Node 1's
     # test build and tests must share one node, so it sets the run time. Splitting off
     # the frontend removes the old node 0's slow tail for about 11% more credits.
+    # On a PR that changes only Rust sources and docs the frontend slice does not
+    # read, node 2 halts when the merge-base passed (gate 4 in circleci-pr-gates.ps1).
     parallelism: 3
     executor:
       name: win/default

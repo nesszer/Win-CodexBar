@@ -73,6 +73,78 @@ Assert-True (Test-DocsOnlyDiff -ChangedFiles @('docs/release/ci-cd.md', 'CONTEXT
 Assert-True (-not (Test-DocsOnlyDiff -ChangedFiles @('docs/x.md', 'Cargo.toml'))) 'code file breaks docs-only'
 Assert-True (Test-DocsOnlyDiff -ChangedFiles @()) 'empty diff treated as docs-only'
 
+Write-Host '==> Frontend gate (Test-FrontendSkippableDiff, Get-FrontendSkipDecision)'
+Assert-True (Test-FrontendSkippableDiff -ChangedFiles @('rust/src/providers/claude/mod.rs')) 'a rust/src source skips the frontend'
+Assert-True (Test-FrontendSkippableDiff -ChangedFiles @('rust/src/cost_scanner/tests/codex_symlink.rs', 'rust/build.rs', 'rust/tests/cli.rs')) 'other Rust sources under rust/ skip the frontend'
+Assert-True (Test-FrontendSkippableDiff -ChangedFiles @('apps/desktop-tauri/src-tauri/src/commands/providers.rs', 'docs/CLI.md', 'CONTEXT.md')) 'shell Rust sources plus docs skip the frontend'
+foreach ($frontendInput in @(
+        'rust/src/locale.rs',
+        'rust/src/locale/en-US.ftl',
+        'rust/src/locale/tests.rs',
+        'rust/src/core/provider/spec.rs',
+        'Cargo.toml',
+        'Cargo.lock',
+        'rust/Cargo.toml',
+        'apps/desktop-tauri/src-tauri/Cargo.toml',
+        'apps/desktop-tauri/src-tauri/build.rs.bak',
+        'apps/desktop-tauri/src-tauri/src/commands/bridge/fixtures/codex_accounts_state_full.json',
+        'apps/desktop-tauri/src/App.tsx',
+        'apps/desktop-tauri/src/types/generated/bridgeNames.ts',
+        'apps/desktop-tauri/README.md',
+        'apps/desktop-tauri/package.json',
+        'NOTICE',
+        '.circleci/config.yml',
+        '.github/scripts/interaction-guard.mjs',
+        'scripts/local-check.ps1',
+        'scripts/circleci-pinned-node.txt',
+        'Rust/src/x.rs'
+    )) {
+    Assert-True (-not (Test-FrontendSkippableDiff -ChangedFiles @('rust/src/lib.rs', $frontendInput))) "$frontendInput is a frontend input"
+}
+Assert-True (-not (Test-FrontendSkippableDiff -ChangedFiles @())) 'an empty diff runs the frontend'
+Assert-True (Get-FrontendSkipDecision -Slice 'ci-frontend' -ChangedFiles @('rust/src/lib.rs') -BaseState 'success').Skip 'frontend node, Rust-only diff, green base skips'
+Assert-True (-not (Get-FrontendSkipDecision -Slice 'ci-tests' -ChangedFiles @('rust/src/lib.rs') -BaseState 'success').Skip) 'only the frontend node skips'
+Assert-True (-not (Get-FrontendSkipDecision -Slice 'ci' -ChangedFiles @('rust/src/lib.rs') -BaseState 'success').Skip) 'the full ci slice never skips'
+foreach ($state in @('pending', 'failure', 'error', '')) {
+    Assert-True (-not (Get-FrontendSkipDecision -Slice 'ci-frontend' -ChangedFiles @('rust/src/lib.rs') -BaseState $state).Skip) "a base pr-check state of '$state' runs the frontend"
+}
+Assert-True (-not (Get-FrontendSkipDecision -Slice 'ci-frontend' -ChangedFiles @('rust/src/lib.rs', 'apps/desktop-tauri/src/App.tsx') -BaseState 'success').Skip) 'a frontend file in the diff runs the frontend'
+
+# Every Rust path the frontend slice reads must be in FrontendRustInputs. These
+# are the frontend files that name a Rust path on a code line; a new one fails
+# here until its Rust inputs are listed in circleci-pr-common.ps1.
+$frontendRustReaders = @(
+    'apps/desktop-tauri/scripts/check-locale-drift.mjs',
+    'apps/desktop-tauri/src/components/MenuCard.test.tsx',
+    'apps/desktop-tauri/src/components/providers/providerIcons.test.ts',
+    'apps/desktop-tauri/src/proof/locale.ts',
+    'apps/desktop-tauri/src/test/localeHarness.tsx',
+    'apps/desktop-tauri/vite.config.ts'
+)
+$codeExtensions = @('.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs')
+$appRoot = Join-Path $repoRoot 'apps\desktop-tauri'
+$scanFiles = @()
+foreach ($dir in @((Join-Path $appRoot 'src'), (Join-Path $appRoot 'scripts'), (Join-Path $appRoot 'tools'), (Join-Path $repoRoot '.github\scripts'))) {
+    if (Test-Path -LiteralPath $dir) { $scanFiles += @(Get-ChildItem -LiteralPath $dir -Recurse -File) }
+}
+$scanFiles += @(Get-ChildItem -LiteralPath $appRoot -File)
+$rustReference = '(rust[/\\"''`]|src-tauri|\.rs[''"`?])'
+$foundReaders = @($scanFiles |
+    Where-Object { $_.Extension -in $codeExtensions -and $_.FullName -notmatch '[\\/](node_modules|generated)[\\/]' } |
+    Where-Object {
+        $lines = @(Get-Content -LiteralPath $_.FullName)
+        @($lines | Where-Object { $_ -cmatch $rustReference -and $_.Trim() -notmatch '^(//|\*|/\*)' }).Count -gt 0
+    } |
+    ForEach-Object { $_.FullName.Substring($repoRoot.Length + 1).Replace('\', '/') } |
+    Sort-Object)
+Assert-Equal ($foundReaders -join ',') (($frontendRustReaders | Sort-Object) -join ',') 'the frontend files that read Rust paths are the pinned set (list a new reader and its Rust inputs in FrontendRustInputs)'
+foreach ($reader in @('rust/src/locale.rs', 'rust/src/locale', 'rust/src/core/provider/spec.rs')) {
+    Assert-True (Test-Path -LiteralPath (Join-Path $repoRoot $reader)) "frontend Rust input $reader exists (a rename must update FrontendRustInputs)"
+}
+$gatesText = Get-Content -Raw -LiteralPath (Join-Path $scriptRoot 'circleci-pr-gates.ps1')
+Assert-True ($gatesText.Contains('Get-FrontendSkipDecision -Slice $slice -ChangedFiles $frontendChanged -BaseState $baseState')) 'gates apply the frontend decision to the merge-base diff'
+Assert-True ($gatesText.IndexOf('Test-DocsOnlyDiff') -lt $gatesText.IndexOf('Get-FrontendSkipDecision')) 'the frontend gate runs inside the PR-only docs gate block'
+
 Write-Host '==> Trigger trigger gate decisions (Get-TriggerGateDecision)'
 $decision = Get-TriggerGateDecision -BudgetMode 'off' -Branch 'feature/x' -PrUrl 'https://github.com/nesszer/Win-CodexBar/pull/405'
 Assert-True $decision.Skip 'budget off skips'

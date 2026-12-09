@@ -158,6 +158,23 @@ API or rate-limit error runs the full checks, and the log says why. Merge-queue
 pushes (`gh-readonly-queue/...`) and PR builds never take this skip. Caveat: a PR
 run halted by `CI_BUDGET_MODE` or the docs-only gate also counts as green.
 
+Frontend skip: on a PR, node 2 (`ci-frontend`) halts when every file changed
+since the merge-base with the PR base is a Rust source or a doc the frontend
+slice does not read, and the merge-base commit's `ci/circleci: pr-check` is
+green on every job. The same frontend inputs then already passed. Nodes 0 and 1
+still run, so the Rust checks and the generated-bindings drift check still
+cover the change. Rust files the frontend slice reads stay inputs:
+`rust/src/locale.rs`, `rust/src/locale/` and `rust/src/core/provider/spec.rs`
+(`FrontendRustInputs` in `scripts/circleci-pr-common.ps1`). So do manifests,
+lockfiles, scripts, CI config and every other file under `apps/desktop-tauri/`.
+`scripts/circleci-pr.tests.ps1` pins the frontend files that name a Rust path,
+so a new reader fails CI until its inputs are listed. The skip fails open on any
+git, API or rate-limit error, and never applies to `main`, `master` or
+merge-queue pushes. It saves node 2's credits (about 190 s per run); it does not
+shorten the run, which node 1 sets. Caveat: a `main` commit that
+`CI_BUDGET_MODE=off` halted also reports green, so a Rust-only PR branched from
+it skips the frontend checks that commit never ran.
+
 CircleCI's GitHub App trigger and auto-cancel settings live outside the
 repository. Keep PR, default-branch, and budget rules there; do not add a
 second tag trigger. Merge-queue builds (`gh-readonly-queue/...` pushes) need

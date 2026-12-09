@@ -18,6 +18,12 @@
                         pushes) whose HEAD tree equals a parent's tree skip
                         when that parent has a success 'ci/circleci: pr-check'
                         status. Any git or API error runs the full checks.
+    4. Frontend gate  - on PRs, the ci-frontend node alone skips when every
+                        file changed since the merge-base is a Rust source or
+                        doc the frontend slice does not read
+                        (Test-FrontendSkippableDiff) and the merge-base
+                        commit's pr-check is green. Any git or API error runs
+                        the frontend checks.
 
     Each true skip calls `circleci-agent step halt`. main/master and
     merge-queue pushes never reach the docs-only gate, so they can never be
@@ -55,7 +61,11 @@ param(
     [switch]$PlanOnly,
 
     # Repository root; defaults to the checkout this script lives in.
-    [AllowEmptyString()][string]$RepoRoot = ''
+    [AllowEmptyString()][string]$RepoRoot = '',
+
+    # CIRCLE_NODE_INDEX / CIRCLE_NODE_TOTAL, for the frontend gate's slice.
+    [AllowEmptyString()][string]$NodeIndex = $env:CIRCLE_NODE_INDEX,
+    [AllowEmptyString()][string]$NodeTotal = $env:CIRCLE_NODE_TOTAL
 )
 
 Set-StrictMode -Version Latest
@@ -126,6 +136,21 @@ function Get-PrCheckStatusState {
     $pulls = @(Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/commits/$Sha/pulls" -Headers $headers -Method Get | ForEach-Object { $_ })
     $prHeads = @($pulls | Where-Object { $_.head.sha -eq $Sha -and ([string]$_.base.ref -in @('main', 'master')) })
     if ($prHeads.Count -eq 0) { return 'no-pr' }
+    $statuses = @(Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/commits/$Sha/statuses?per_page=100" -Headers $headers -Method Get | ForEach-Object { $_ })
+    return (Get-PrCheckAggregateState -Statuses $statuses)
+}
+
+# Unauthenticated read of one commit's aggregate pr-check state (any commit,
+# unlike Get-PrCheckStatusState, which also requires a PR head). Throws on any
+# API error.
+function Get-CommitPrCheckState {
+    param(
+        [Parameter(Mandatory)][string]$Repo,
+        [Parameter(Mandatory)][string]$Sha
+    )
+
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    $headers = @{ 'User-Agent' = 'codexbar-pr-check'; 'Accept' = 'application/vnd.github+json' }
     $statuses = @(Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/commits/$Sha/statuses?per_page=100" -Headers $headers -Method Get | ForEach-Object { $_ })
     return (Get-PrCheckAggregateState -Statuses $statuses)
 }
@@ -235,6 +260,41 @@ if ($isMainPush -or -not [string]::IsNullOrWhiteSpace($base)) {
                 exit 0
             }
             Write-Host "$($changed.Count) changed file(s), at least one outside paths-ignore: hosted pr-check passes docs gate."
+
+            # Gate 4 - frontend. The PR is compared with the commit it branched
+            # from (merge-base), because a two-dot diff against a base that moved
+            # on also lists main's own changes. That commit must have a green
+            # pr-check. Fails open: an unknown slice, merge-base, repo or status
+            # runs the frontend checks.
+            $slice = ''
+            try { $slice = Get-CiSliceForNode -NodeIndex $NodeIndex -NodeTotal $NodeTotal } catch { $slice = '' }
+            if ($slice -eq 'ci-frontend') {
+                $proofSha = ''
+                $frontendChanged = @()
+                $mergeBase = Invoke-GitFirstLine -Arguments @('-C', $RepoRoot, 'merge-base', $base, $Sha)
+                if ($mergeBase.ExitCode -eq 0 -and $mergeBase.Line -match '^[0-9a-f]{40}$') {
+                    $proofSha = $mergeBase.Line
+                    $frontendChanged = @(& git -C $RepoRoot diff --name-only "$proofSha..$Sha")
+                    if ($LASTEXITCODE -ne 0) { $proofSha = ''; $frontendChanged = @() }
+                }
+                $baseState = ''
+                if ($proofSha -and (Test-FrontendSkippableDiff -ChangedFiles $frontendChanged)) {
+                    try {
+                        $repo = Get-GitHubRepoForStatus -RepoRoot $RepoRoot
+                        if ([string]::IsNullOrWhiteSpace($repo)) { throw 'GitHub owner/repo is unknown.' }
+                        $baseState = Get-CommitPrCheckState -Repo $repo -Sha $proofSha
+                    } catch {
+                        Write-Host "Frontend gate: status read for $proofSha failed ($($_.Exception.Message))."
+                        $baseState = ''
+                    }
+                }
+                $frontend = Get-FrontendSkipDecision -Slice $slice -ChangedFiles $frontendChanged -BaseState $baseState
+                if ($frontend.Skip) {
+                    Invoke-GateHalt -Reason "$($frontend.Reason) Compared with $proofSha."
+                    exit 0
+                }
+                Write-Host $frontend.Reason
+            }
         }
     }
 }

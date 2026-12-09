@@ -24,6 +24,70 @@ function Test-DocsOnlyDiff {
     return ($codeFiles.Count -eq 0)
 }
 
+# Rust sources the ci-frontend slice reads. check-locale-drift.mjs (the build's
+# prebuild step) reads rust/src/locale.rs; the proof bridge and test locale
+# harness read rust/src/locale/; providerIcons.test.ts reads
+# rust/src/core/provider/spec.rs. scripts\circleci-pr.tests.ps1 pins the
+# frontend files that reference Rust paths, so a new reader fails CI until it is
+# listed here.
+$script:FrontendRustInputs = @(
+    'rust/src/locale.rs',
+    'rust/src/locale/',
+    'rust/src/core/provider/spec.rs'
+)
+
+<#
+.SYNOPSIS
+    True when a non-empty diff changes no input of the ci-frontend slice: every
+    file is a Rust source under rust/ or apps/desktop-tauri/src-tauri/ (except
+    FrontendRustInputs) or a docs path outside apps/desktop-tauri/. Anything
+    else, including manifests, lockfiles, scripts, CI config and every other
+    file under apps/desktop-tauri/, is an input.
+#>
+function Test-FrontendSkippableDiff {
+    param([AllowEmptyCollection()][string[]]$ChangedFiles)
+
+    $files = @($ChangedFiles | Where-Object { $_ })
+    if ($files.Count -eq 0) { return $false }
+    foreach ($file in $files) {
+        foreach ($reader in $script:FrontendRustInputs) {
+            if ($file.StartsWith($reader, [System.StringComparison]::OrdinalIgnoreCase)) { return $false }
+        }
+        if ($file -cmatch '^(rust|apps/desktop-tauri/src-tauri)/.+\.rs$') { continue }
+        if ($file -match '^apps/desktop-tauri/') { return $false }
+        if ($file -cmatch '^(docs/.*|.*\.md)$') { continue }
+        return $false
+    }
+    return $true
+}
+
+<#
+.SYNOPSIS
+    Gate 4 of the hosted pr-check, PR pipelines only: the ci-frontend node halts
+    when the PR changes no frontend input since the commit it branched from and
+    that commit's pr-check is green, so the same frontend inputs already passed.
+    ChangedFiles is the merge-base diff; BaseState is Get-PrCheckAggregateState
+    for the merge-base commit.
+#>
+function Get-FrontendSkipDecision {
+    param(
+        [AllowEmptyString()][string]$Slice,
+        [AllowEmptyCollection()][string[]]$ChangedFiles,
+        [AllowEmptyString()][string]$BaseState
+    )
+
+    if ($Slice -ne 'ci-frontend') {
+        return [pscustomobject]@{ Skip = $false; Reason = "Frontend gate: node runs $Slice, not ci-frontend." }
+    }
+    if (-not (Test-FrontendSkippableDiff -ChangedFiles $ChangedFiles)) {
+        return [pscustomobject]@{ Skip = $false; Reason = 'Frontend gate: the diff changes a frontend input. Running the frontend checks.' }
+    }
+    if ($BaseState -ne 'success') {
+        return [pscustomobject]@{ Skip = $false; Reason = "Frontend gate: base pr-check is '$BaseState', not success. Running the frontend checks." }
+    }
+    return [pscustomobject]@{ Skip = $true; Reason = "Frontend gate: all $(@($ChangedFiles).Count) changed file(s) are Rust sources or docs that the frontend slice does not read, and the base passed pr-check. The ci-frontend node skips." }
+}
+
 <#
 .SYNOPSIS
     True for pushes that always run the full checks and never take the
