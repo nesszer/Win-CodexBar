@@ -64,6 +64,10 @@ mod period;
 mod archived;
 
 #[cfg(test)]
+#[path = "tests/codex_symlink.rs"]
+mod codex_symlink;
+
+#[cfg(test)]
 #[path = "tests/codex_archived_rollouts.rs"]
 mod codex_archived_rollouts;
 
