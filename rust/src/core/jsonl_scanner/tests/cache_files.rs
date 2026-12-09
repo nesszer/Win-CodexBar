@@ -308,6 +308,11 @@ fn codex_v1_cache_rebuild_clears_stalled_subagent_refresh_state() {
             partial: false,
         }),
         last_scan_unix_ms: i64::MAX,
+        // A schema-9 cursor already moved past the Ultrafast rows it dropped.
+        codex_priority_turns_cursor: Some(CodexPriorityTurnsCursor {
+            last_row_id: 42,
+            ..Default::default()
+        }),
         ..CostUsageCache::default()
     };
     JsonlScanner::save_cache(ProviderId::Codex, &mut cache, Some(root.path()));
@@ -640,5 +645,6 @@ fn codex_schema_9_cache_is_rescanned_after_the_ultrafast_bump() {
 
     let rebuilt = JsonlScanner::load_cache(ProviderId::Codex, Some(root.path()));
     assert!(rebuilt.previous_report.is_none());
+    assert!(rebuilt.codex_priority_turns_cursor.is_none());
     assert_eq!(rebuilt.last_scan_unix_ms, 0);
 }

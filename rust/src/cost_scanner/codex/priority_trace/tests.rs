@@ -531,5 +531,12 @@ fn scan_prices_priority_turns_as_priority_and_others_as_standard() {
 #[test]
 fn parses_ultrafast_request_as_turn_evidence() {
     let body = request_body("ultrafast-turn", "ultrafast", "gpt-6.2-sol");
-    assert!(parse_priority_trace_row(Some(1), &body).is_some());
+    let parsed = parse_priority_trace_row(Some(1), &body)
+        .expect("an ultrafast request is turn evidence");
+    assert!(parsed.ultrafast);
+    assert_eq!(parsed.turn_id, "ultrafast-turn");
+    let body = request_body("priority-turn", "priority", "gpt-5.5");
+    let parsed = parse_priority_trace_row(Some(1), &body)
+        .expect("a priority request is turn evidence");
+    assert!(!parsed.ultrafast);
 }

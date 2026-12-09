@@ -306,3 +306,52 @@ fn row_priced_model_applies_trace_evidence_only_inside_the_fast_lane() {
     assert_eq!(price(300_000, "turn-fast").as_deref(), Some("gpt-5.5"));
     assert_eq!(price(1_000, "turn-other").as_deref(), Some("gpt-5.5"));
 }
+
+#[test]
+fn ultrafast_rows_price_under_their_own_model_and_request_time() {
+    let home = std::env::temp_dir().join("codexbar-ultrafast-row-model");
+    let mut cursor = CodexPriorityTurnsCursor {
+        database_path: home.join("logs_2.sqlite").to_string_lossy().into_owned(),
+        ..Default::default()
+    };
+    // The trace says gpt-6.2-sol; the session rows below carry other models.
+    cursor.request_sources.insert(
+        "turn-ultra".to_string(),
+        std::collections::BTreeMap::from([(
+            1,
+            CodexPriorityTurnMetadata {
+                ultrafast: true,
+                turn_id: "turn-ultra".to_string(),
+                model: Some("gpt-6.2-sol".to_string()),
+                ..Default::default()
+            },
+        )]),
+    );
+    let file = home.join("sessions").join("rollout.jsonl");
+    let overlay = cursor
+        .overlay_for_file(&file)
+        .expect("a session file under the trace database home");
+    let price = |model: &str, unix: Option<i64>| {
+        let mut row = evidence_row(model, "standard", 300_000, Some("turn-ultra"));
+        row.timestamp = unix.and_then(|secs| chrono::DateTime::from_timestamp(secs, 0));
+        row_priced_model(&row, Some(&overlay))
+    };
+    // 2027-03-01 00:00 US Pacific is 1_803_888_000 (08:00 UTC).
+    assert_eq!(
+        price("gpt-6.2-sol", Some(1_803_887_999)).as_deref(),
+        Some("gpt-6.2-sol-ultrafast-promo")
+    );
+    assert_eq!(
+        price("gpt-6.2-sol", Some(1_803_888_000)).as_deref(),
+        Some("gpt-6.2-sol-ultrafast")
+    );
+    // A gpt-6.2 request without a time has no price.
+    assert_eq!(price("gpt-6.2-sol", None), None);
+    // The row's own model picks the base, not the trace's model.
+    assert_eq!(
+        price("gpt-6.1-sol", None).as_deref(),
+        Some("gpt-6.1-sol-ultrafast")
+    );
+    // A model without a published Ultrafast multiplier is unpriced, not guessed.
+    assert_eq!(price("gpt-5.5", Some(1_803_888_000)), None);
+}
