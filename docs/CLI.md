@@ -258,6 +258,8 @@ The desktop app can run the same server for you from Settings > Advanced > HTTP 
 
 `/usage` fetches the selected providers at the same time. A successful row carries the same optional `pace` object as `usage --json` (`primary` and `secondary`, each with `stage`, `deltaPercent`, `expectedUsedPercent` and `willLastToReset`, following the weekly work-days setting). It is left out when neither window has a pace. Error rows carry the same `errorKind` and `signInUrl` as `usage --json`.
 
+Add `refresh=1` to `/usage` (`/usage?refresh=1`) to ask for a new measurement. Only the exact value `1` counts. Concurrent requests join a running measurement, and forced measurements wait at least five seconds between starts for each provider. A request that times out while it waits keeps its place, as the fetch behind a timed-out row does.
+
 `--refresh-interval` sets how many seconds the dashboard snapshot is cached. Default 60.
 
 `--identity redacted|full` sets how much account identity the snapshot shows. Without it, each request follows the app's Hide Personal Info setting.
