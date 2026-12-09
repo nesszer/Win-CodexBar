@@ -194,7 +194,7 @@ JSON output adds:
 
 `--provider-native-only` leaves out pi/OMP agent session mirrors. This Windows build has no such mirrors, so the flag is accepted but changes nothing here.
 
-`--group-by project` lists Codex local projects from the workspace index. It prints text only; other providers print a not-available line, and JSON output is unchanged. When the local cost scan has incomplete coverage, the report shows the same `Coverage: partial (history catch-up in progress)` notice as the default Codex text report, even when no project rows are available. Hide personal information replaces project names and drops paths.
+`--group-by project` lists Codex local projects from the workspace index, and Pi projects from the working directories in its sessions. `--group-by session` lists Codex or Pi conversations; each Pi row shows the top model, the local time of the last activity and the conversation title. Grouping prints text only, and other providers print a not-available line. Pi JSON always includes a `projects` array with `name`, `path`, `sources`, `totalCost` and `totalTokens` per project. When the local cost scan has incomplete coverage, the report shows the same `Coverage: partial (history catch-up in progress)` notice as the default Codex text report, even when no project rows are available. Hide personal information replaces project names and drops paths. For Pi it also drops conversation titles and names JSON projects `Project 1`, `Project 2` and so on.
 
 ### Identified-request subtotal (experimental)
 

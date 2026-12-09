@@ -127,11 +127,13 @@ pub(super) fn missing_codex_cache_paths(
     sessions_dirs: &[PathBuf],
     range: &CostUsageDayRange,
 ) -> Vec<String> {
-    let scanned_date_dirs: Vec<PathBuf> = sessions_dirs
+    // Each sessions root and its archive sibling hold dated partitions.
+    let dated_roots = codex_dated_roots(sessions_dirs);
+    let scanned_date_dirs: Vec<PathBuf> = dated_roots
         .iter()
-        .flat_map(|sessions_dir| {
+        .flat_map(|dated_root| {
             codex_scan_dates(range).into_iter().map(|date| {
-                sessions_dir
+                dated_root
                     .join(date.format("%Y").to_string())
                     .join(date.format("%m").to_string())
                     .join(date.format("%d").to_string())
@@ -144,14 +146,14 @@ pub(super) fn missing_codex_cache_paths(
         .keys()
         .filter(|path_key| {
             let path = Path::new(path_key.as_str());
-            let in_scanned_root = sessions_dirs
-                .iter()
-                .any(|sessions_dir| path.starts_with(sessions_dir));
+            let in_scanned_root = dated_roots.iter().any(|root| path.starts_with(root));
             let in_scanned_date = scanned_date_dirs
                 .iter()
                 .any(|date_dir| path.starts_with(date_dir));
             let in_scanned_flat_dir = is_flat_codex_path_in_scan_window(path, sessions_dirs, range);
-            ((in_scanned_root && in_scanned_date) || in_scanned_flat_dir)
+            let in_scanned_legacy =
+                is_nested_legacy_codex_path_in_scan_window(path, sessions_dirs, range);
+            ((in_scanned_root && in_scanned_date) || in_scanned_flat_dir || in_scanned_legacy)
                 && !codex_cache_path_present(path_key)
         })
         .cloned()

@@ -1,9 +1,12 @@
-//! Flat Codex rollouts: the `archived_sessions` sibling of each sessions root
-//! and legacy `*.jsonl` files kept directly in a root.
+//! Codex rollouts outside the `YYYY/MM/DD` partitions: the `archived_sessions`
+//! sibling of each sessions root (its flat files and its dated partitions) and
+//! legacy `*.jsonl` files kept in a root, directly or in nested folders.
 //!
 //! Codex archives a thread by moving `sessions/YYYY/MM/DD/<rollout>.jsonl`
-//! to the flat `<CODEX_HOME>/archived_sessions/<rollout>.jsonl`, and
-//! unarchiving moves it back under the partition its name dates. Upstream
+//! to the flat `<CODEX_HOME>/archived_sessions/<rollout>.jsonl` or into the
+//! archive's own `YYYY/MM/DD` partition, and unarchiving moves it back under
+//! the partition its name dates. Both are flat or archive-partition sources.
+//! Upstream
 //! lists both flat directories next to the date partitions
 //! (`codexSessionsRoots`, `listCodexSessionFilesFlat`); without them an
 //! archived thread dropped out of cost history.
@@ -12,12 +15,14 @@
 //! its new path. It is neither read again nor dropped as missing, which
 //! would pause a background scan.
 
+use std::cell::RefCell;
+
 use super::*;
 use crate::core::{CodexArchiveState, codex_archive_state};
 
 /// Upstream `codexArchivedSessionsRoot`: only a root named `sessions` has an
 /// `archived_sessions` sibling.
-fn codex_archived_sessions_dir(sessions_dir: &Path) -> Option<PathBuf> {
+pub(super) fn codex_archived_sessions_dir(sessions_dir: &Path) -> Option<PathBuf> {
     let named_sessions = sessions_dir
         .file_name()
         .is_some_and(|name| name.eq_ignore_ascii_case("sessions"));
@@ -25,6 +30,96 @@ fn codex_archived_sessions_dir(sessions_dir: &Path) -> Option<PathBuf> {
         .then(|| sessions_dir.parent())
         .flatten()
         .map(|home| home.join("archived_sessions"))
+}
+
+/// Every root that holds dated `YYYY/MM/DD` partitions: each sessions root and
+/// its archive sibling.
+pub(super) fn codex_dated_roots(sessions_dirs: &[PathBuf]) -> Vec<PathBuf> {
+    let mut roots: Vec<PathBuf> = Vec::new();
+    for sessions_dir in sessions_dirs {
+        let candidates =
+            std::iter::once(sessions_dir.clone()).chain(codex_archived_sessions_dir(sessions_dir));
+        for root in candidates {
+            if !roots.contains(&root) {
+                roots.push(root);
+            }
+        }
+    }
+    roots
+}
+
+fn physical_key_text(path: &Path) -> String {
+    let key = path.to_string_lossy().to_string();
+    if cfg!(windows) {
+        key.to_ascii_lowercase()
+    } else {
+        key
+    }
+}
+
+/// The identity of a physical file, so two configured paths that reach the
+/// same file (through a junction or symlink) compare equal. Falls back to the
+/// configured path when the file cannot be resolved.
+fn codex_physical_key(path: &Path) -> String {
+    let resolved = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    physical_key_text(&resolved)
+}
+
+/// Physical identity of the rollouts in one scan pass. A file is keyed by the
+/// resolved path of its parent directory plus its own name. Each parent is
+/// resolved once per pass, so a dated partition that is a junction into another
+/// root's partition gives its files the same key as the real partition. A file
+/// that is itself a link is resolved in full, so file links still dedupe.
+#[derive(Default)]
+pub(super) struct CodexPhysicalKeys {
+    /// The resolved form of each parent directory, filled on first use.
+    parents: RefCell<HashMap<PathBuf, PathBuf>>,
+}
+
+impl CodexPhysicalKeys {
+    pub(super) fn key(&self, path: &Path) -> String {
+        let is_link = fs::symlink_metadata(path).is_ok_and(|kind| kind.file_type().is_symlink());
+        if let (false, Some(parent), Some(name)) = (is_link, path.parent(), path.file_name()) {
+            return physical_key_text(&self.resolved_parent(parent).join(name));
+        }
+        codex_physical_key(path)
+    }
+
+    fn resolved_parent(&self, parent: &Path) -> PathBuf {
+        if let Some(resolved) = self.parents.borrow().get(parent) {
+            return resolved.clone();
+        }
+        let resolved = fs::canonicalize(parent).unwrap_or_else(|_| parent.to_path_buf());
+        self.parents
+            .borrow_mut()
+            .insert(parent.to_path_buf(), resolved.clone());
+        resolved
+    }
+}
+
+/// Whether `path` is a legacy nested rollout under a root (not directly in
+/// it, and not in a `YYYY` partition) and its name keeps it in the scan window.
+pub(super) fn is_nested_legacy_codex_path_in_scan_window(
+    path: &Path,
+    sessions_dirs: &[PathBuf],
+    range: &CostUsageDayRange,
+) -> bool {
+    codex_dated_roots(sessions_dirs).iter().any(|root| {
+        let Ok(relative) = path.strip_prefix(root) else {
+            return false;
+        };
+        let mut parts = relative.components();
+        let Some(first) = parts.next() else {
+            return false;
+        };
+        let year_partition = is_date_part(first.as_os_str(), 4);
+        parts.next().is_some()
+            && !year_partition
+            && path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("jsonl"))
+            && flat_name_in_scan_window(path, range)
+    })
 }
 
 fn is_flat_dir_of(dir: &Path, sessions_dir: &Path) -> bool {
@@ -82,6 +177,38 @@ pub(super) fn is_flat_codex_path_in_scan_window(
     }) && flat_name_in_scan_window(path, range)
 }
 
+/// Whether `part` is exactly `len` ASCII digits: a `YYYY`, `MM` or `DD`
+/// component of a dated path, checked the way the dated walk checks years.
+fn is_date_part(part: &std::ffi::OsStr, len: usize) -> bool {
+    part.to_str()
+        .is_some_and(|text| text.len() == len && text.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
+/// `archive/YYYY/MM/DD/<name>`: a dated file in an archive's partitions.
+fn is_archive_partition_path(path: &Path, sessions_dirs: &[PathBuf]) -> bool {
+    sessions_dirs.iter().any(|sessions_dir| {
+        codex_archived_sessions_dir(sessions_dir).is_some_and(|archive| {
+            path.strip_prefix(&archive).is_ok_and(|relative| {
+                let parts: Vec<&std::ffi::OsStr> = relative.iter().collect();
+                matches!(parts.as_slice(), [year, month, day, _name]
+                    if is_date_part(year, 4) && is_date_part(month, 2) && is_date_part(day, 2))
+            })
+        })
+    })
+}
+
+/// Whether `path` is a cached rollout an unarchive can move back: a flat file
+/// of a scanned home, or a dated file in an archive's partitions, and its name
+/// keeps it in the scan window.
+fn is_move_source_in_scan_window(
+    path: &Path,
+    sessions_dirs: &[PathBuf],
+    range: &CostUsageDayRange,
+) -> bool {
+    is_flat_codex_path_in_scan_window(path, sessions_dirs, range)
+        || (flat_name_in_scan_window(path, range) && is_archive_partition_path(path, sessions_dirs))
+}
+
 /// `sessions/YYYY/MM/DD/<name>` for a name starting `rollout-YYYY-MM-DD`:
 /// the partition Codex unarchives the file into.
 fn codex_partition_path(sessions_dir: &Path, name: &str) -> Option<PathBuf> {
@@ -102,17 +229,14 @@ fn rollout_file_name(path: &Path) -> Option<&str> {
         .filter(|name| name.starts_with("rollout-"))
 }
 
+/// Whether `twin` is a regular file and the same physical file as `path`.
+fn is_same_physical_file(keys: &CodexPhysicalKeys, twin: &Path, path: &Path) -> bool {
+    twin.is_file() && keys.key(twin) == keys.key(path)
+}
+
 fn current_identity(path: &Path) -> Option<String> {
     let metadata = fs::metadata(path).ok()?;
     JsonlScanner::codex_file_identity(path, &metadata)
-}
-
-fn cache_has_codex_flat_path_in(cache: &CostUsageCache, dir: &Path) -> bool {
-    cache
-        .files
-        .keys()
-        .chain(cache.codex_pending_paths.iter())
-        .any(|path| Path::new(path).parent() == Some(dir))
 }
 
 /// The flat rollouts one scan pass found.
@@ -138,12 +262,14 @@ impl CodexFlatListing {
             copies: Vec::new(),
             complete: true,
         };
+        let mut listed_physical: HashSet<String> = HashSet::new();
+        let physical = CodexPhysicalKeys::default();
         for (dir, home) in codex_flat_dirs(sessions_dirs) {
             if is_cancelled(cancel) {
                 listing.complete = false;
                 break;
             }
-            let Ok(paths) = JsonlScanner::list_codex_flat_session_files(
+            let Ok(mut paths) = JsonlScanner::list_codex_flat_session_files(
                 &dir,
                 &range.scan_since_key,
                 &range.scan_until_key,
@@ -152,13 +278,34 @@ impl CodexFlatListing {
                 // was archived, or the archive was removed. An unreachable
                 // home (offline drive, stopped WSL distro) that fed the cache
                 // is a source failure.
-                let absent = !dir.exists() && dir.parent().is_some_and(Path::is_dir);
-                if !absent && cache_has_codex_flat_path_in(cache, &dir) {
+                // A link whose target is missing is an unreachable source, not an
+                // absent archive, so its cached history is not pruned.
+                let dangling_link = !dir.exists() && fs::symlink_metadata(&dir).is_ok();
+                let absent =
+                    !dangling_link && !dir.exists() && dir.parent().is_some_and(Path::is_dir);
+                if !absent && cache_has_codex_path_under(cache, &dir) {
                     listing.complete = false;
                 }
                 continue;
             };
             let sessions_dir = sessions_dirs.get(home);
+            let is_archive = sessions_dir.is_some_and(|sessions_dir| dir != *sessions_dir);
+            paths.extend(JsonlScanner::list_codex_legacy_session_files_recursive(
+                &dir,
+                &range.scan_since_key,
+                &range.scan_until_key,
+            ));
+            if is_archive {
+                paths.extend(
+                    JsonlScanner::list_codex_session_files(
+                        &dir,
+                        &range.scan_since_key,
+                        &range.scan_until_key,
+                    )
+                    .into_iter()
+                    .filter(|path| path.is_file()),
+                );
+            }
             for path in paths {
                 let Ok(metadata) = fs::metadata(&path) else {
                     continue;
@@ -166,10 +313,38 @@ impl CodexFlatListing {
                 if !metadata.is_file() {
                     continue;
                 }
-                let has_dated_twin = sessions_dir
-                    .zip(path.file_name().and_then(|name| name.to_str()))
-                    .and_then(|(sessions_dir, name)| codex_partition_path(sessions_dir, name))
-                    .is_some_and(|twin| twin.is_file());
+                // One physical file reached through two configured paths is
+                // listed once; the other path is a copy and leaves the cache.
+                if !listed_physical.insert(physical.key(&path)) {
+                    listing.copies.push(path.to_string_lossy().to_string());
+                    continue;
+                }
+                // A dated partition under the archive is a copy when the same physical
+                // file sits at the same relative path under any sessions root, so an
+                // alias into another home counts once. A flat rollout is a copy when
+                // its name dates a partition, in its own home or as the same file in
+                // another.
+                let in_archive_partition = is_archive && path.parent() != Some(dir.as_path());
+                let has_dated_twin = if in_archive_partition {
+                    path.strip_prefix(&dir).ok().is_some_and(|relative| {
+                        sessions_dirs.iter().any(|sessions_dir| {
+                            is_same_physical_file(&physical, &sessions_dir.join(relative), &path)
+                        })
+                    })
+                } else {
+                    let name = path.file_name().and_then(|name| name.to_str());
+                    let own_home_twin = sessions_dir
+                        .zip(name)
+                        .and_then(|(sessions_dir, name)| codex_partition_path(sessions_dir, name))
+                        .is_some_and(|twin| twin.is_file());
+                    own_home_twin
+                        || name.is_some_and(|name| {
+                            sessions_dirs
+                                .iter()
+                                .filter_map(|sessions_dir| codex_partition_path(sessions_dir, name))
+                                .any(|twin| is_same_physical_file(&physical, &twin, &path))
+                        })
+                };
                 if has_dated_twin {
                     listing.copies.push(path.to_string_lossy().to_string());
                 } else {
@@ -182,10 +357,10 @@ impl CodexFlatListing {
     }
 }
 
-/// Follow archive moves in the cache before discovery reads it. A flat copy
-/// of a dated rollout is dropped, an archived rollout takes over the cached
-/// usage of the dated file it was moved from, and an unarchived one moves
-/// back. A move is matched by name within one Codex home and confirmed by
+/// Follow archive moves in the cache before discovery reads it. A flat or
+/// archive-partition copy of a dated rollout is dropped, an archived rollout
+/// takes over the cached usage of the dated file it was moved from, and an
+/// unarchived one moves back. A move is matched by name within one Codex home and confirmed by
 /// file identity, so a look-alike file is scanned as new instead.
 pub(super) fn relocate_moved_codex_rollouts(
     cache: &mut CostUsageCache,
@@ -198,6 +373,17 @@ pub(super) fn relocate_moved_codex_rollouts(
     }
     follow_archived_rollouts(cache, sessions_dirs, listing);
     follow_unarchived_rollouts(cache, sessions_dirs, listing, range);
+}
+
+/// The Codex home an archive move belongs to: `codex_home_of`, extended to
+/// the archive's dated partitions, so a rollout archived out of its partition
+/// is matched with the cached file it came from.
+fn codex_move_home_of(path: &Path, sessions_dirs: &[PathBuf]) -> Option<usize> {
+    codex_home_of(path, sessions_dirs).or_else(|| {
+        sessions_dirs.iter().position(|root| {
+            codex_archived_sessions_dir(root).is_some_and(|archive| path.starts_with(archive))
+        })
+    })
 }
 
 /// Archive: a newly listed flat rollout whose same-named cached file in the
@@ -213,7 +399,11 @@ fn follow_archived_rollouts(
         .filter(|(path, _)| !cache.files.contains_key(path.to_string_lossy().as_ref()))
         .filter_map(|(path, _)| {
             let name = rollout_file_name(path)?;
-            Some((path.as_path(), name, codex_home_of(path, sessions_dirs)?))
+            Some((
+                path.as_path(),
+                name,
+                codex_move_home_of(path, sessions_dirs)?,
+            ))
         })
         .collect();
     if arrivals.is_empty() {
@@ -226,7 +416,7 @@ fn follow_archived_rollouts(
         let Some(name) = rollout_file_name(path).filter(|name| names.contains(name)) else {
             continue;
         };
-        let Some(home) = codex_home_of(path, sessions_dirs) else {
+        let Some(home) = codex_move_home_of(path, sessions_dirs) else {
             continue;
         };
         if !path.exists() {
@@ -277,8 +467,8 @@ fn moved_from(
     }
 }
 
-/// Unarchive: a cached flat rollout that is gone while the dated file its
-/// name points to exists was moved back into its partition.
+/// Unarchive: a cached flat or archive-partition rollout that is gone while the
+/// dated file its name points to exists was moved back into its partition.
 fn follow_unarchived_rollouts(
     cache: &mut CostUsageCache,
     sessions_dirs: &[PathBuf],
@@ -295,12 +485,10 @@ fn follow_unarchived_rollouts(
         .keys()
         .filter_map(|key| {
             let path = Path::new(key);
-            if listed.contains(path)
-                || !is_flat_codex_path_in_scan_window(path, sessions_dirs, range)
-            {
+            if listed.contains(path) || !is_move_source_in_scan_window(path, sessions_dirs, range) {
                 return None;
             }
-            let sessions_dir = sessions_dirs.get(codex_home_of(path, sessions_dirs)?)?;
+            let sessions_dir = sessions_dirs.get(codex_move_home_of(path, sessions_dirs)?)?;
             let target = codex_partition_path(sessions_dir, rollout_file_name(path)?)?;
             (!path.exists() && target.is_file()).then(|| (key.clone(), target))
         })
@@ -343,7 +531,7 @@ fn move_codex_cache_path(cache: &mut CostUsageCache, from: &str, to: &str) {
     }
 }
 
-fn drop_codex_cache_path(cache: &mut CostUsageCache, path: &str) {
+pub(super) fn drop_codex_cache_path(cache: &mut CostUsageCache, path: &str) {
     cache.files.remove(path);
     cache.codex_source_rows.remove(path);
     cache.codex_fork_rows.remove(path);

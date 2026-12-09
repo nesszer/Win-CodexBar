@@ -252,6 +252,62 @@ impl JsonlScanner {
         Ok(files)
     }
 
+    /// Rollouts nested below `root` in legacy folders (upstream
+    /// `listCodexLegacySessionFilesRecursive`). Files directly in `root` are
+    /// left to the flat listing, so each is listed once. A direct child named
+    /// as a year is a date partition and is left to the dated walk. Hidden names and
+    /// directory links are not traversed; a link to a transcript file is read.
+    /// A name dated outside the scan keys is skipped, as for flat files. An
+    /// unreadable directory is skipped, so it contributes nothing.
+    pub(crate) fn list_codex_legacy_session_files_recursive(
+        root: &Path,
+        scan_since_key: &str,
+        scan_until_key: &str,
+    ) -> Vec<PathBuf> {
+        let mut files = Vec::new();
+        let mut pending = vec![root.to_path_buf()];
+        while let Some(dir) = pending.pop() {
+            let Ok(entries) = fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                if name.starts_with('.') {
+                    continue;
+                }
+                let path = entry.path();
+                let is_link = entry.file_type().is_ok_and(|kind| kind.is_symlink());
+                match fs::metadata(&path) {
+                    Ok(metadata) if metadata.is_dir() => {
+                        let year_partition = dir == root
+                            && name.len() == 4
+                            && name.bytes().all(|byte| byte.is_ascii_digit());
+                        if !is_link && !year_partition {
+                            pending.push(path);
+                        }
+                    }
+                    Ok(metadata)
+                        if metadata.is_file()
+                            && dir != root
+                            && path
+                                .extension()
+                                .is_some_and(|ext| ext.eq_ignore_ascii_case("jsonl"))
+                            && Self::codex_flat_name_in_range(
+                                &name,
+                                scan_since_key,
+                                scan_until_key,
+                            ) =>
+                    {
+                        files.push(path);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        files
+    }
+
     /// Whether a flat session file name stays in the scan keys: true when the
     /// name carries no date.
     pub(crate) fn codex_flat_name_in_range(

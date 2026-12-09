@@ -16,8 +16,9 @@ mod reconciliation;
 mod scan;
 use cache_days::rebuild_cache_days;
 use flat_sources::{
-    CodexFlatListing, earliest_archived_codex_day, earliest_flat_codex_day,
-    is_flat_codex_path_in_scan_window, relocate_moved_codex_rollouts,
+    CodexFlatListing, CodexPhysicalKeys, codex_dated_roots, drop_codex_cache_path,
+    earliest_archived_codex_day, earliest_flat_codex_day, is_flat_codex_path_in_scan_window,
+    is_nested_legacy_codex_path_in_scan_window, relocate_moved_codex_rollouts,
 };
 use fork_resume::CodexForkResume;
 use logical_target::*;
@@ -134,7 +135,7 @@ fn ambient_codex_trace_database_path(
 /// An all-available window starts here so the `YYYY/MM/DD` walk never probes
 /// empty history. Years before 1970 are stray directories, not sessions.
 pub(super) fn first_codex_partition_date(sessions_dirs: &[PathBuf]) -> Option<NaiveDate> {
-    sessions_dirs
+    codex_dated_roots(sessions_dirs)
         .iter()
         .filter_map(|root| fs::read_dir(root).ok())
         .flat_map(|entries| entries.flatten())
@@ -156,10 +157,12 @@ fn is_codex_path_in_scan_window(
     sessions_dirs: &[PathBuf],
     range: &CostUsageDayRange,
 ) -> bool {
-    if is_flat_codex_path_in_scan_window(path, sessions_dirs, range) {
+    if is_flat_codex_path_in_scan_window(path, sessions_dirs, range)
+        || is_nested_legacy_codex_path_in_scan_window(path, sessions_dirs, range)
+    {
         return true;
     }
-    sessions_dirs.iter().any(|sessions_dir| {
+    codex_dated_roots(sessions_dirs).iter().any(|sessions_dir| {
         codex_scan_dates(range).into_iter().any(|date| {
             let date_dir = sessions_dir
                 .join(date.format("%Y").to_string())
@@ -266,9 +269,14 @@ impl CostScanner {
         flat_listing: &CodexFlatListing,
         cancel: Option<&AtomicBool>,
         stats: &mut CostScanStats,
+        copies: &mut Vec<String>,
     ) -> (Vec<CodexScanCandidate>, bool) {
         let mut candidates = Vec::new();
         let mut seen = HashSet::new();
+        // Physical files already queued, so a file reached through two
+        // configured roots is scanned once.
+        let mut seen_physical: HashSet<String> = HashSet::new();
+        let physical_keys = CodexPhysicalKeys::default();
         let mut discovery_complete = true;
         let cache_has_validated_state = codex_cache_has_validated_state(cache);
         let mut dates = codex_scan_dates(range);
@@ -323,6 +331,10 @@ impl CostScanner {
                     let Ok(metadata) = entry.metadata() else {
                         continue;
                     };
+                    if !seen_physical.insert(physical_keys.key(&path)) {
+                        copies.push(path_key.clone());
+                        continue;
+                    }
                     let mtime_unix_ms = system_time_to_unix_ms(metadata.modified().ok());
                     let unchanged_complete =
                         cached_codex_file_is_complete_for_range(cache, planner, &path_key, range);
@@ -347,6 +359,12 @@ impl CostScanner {
             }
             let path_key = path.to_string_lossy().to_string();
             if !seen.insert(path_key.clone()) {
+                continue;
+            }
+            // Backstop: a physical file already queued through a dated partition
+            // is not scanned twice.
+            if !seen_physical.insert(physical_keys.key(path)) {
+                copies.push(path_key.clone());
                 continue;
             }
             if cached_codex_file_is_complete_for_range(cache, planner, &path_key, range) {
@@ -374,6 +392,10 @@ impl CostScanner {
             let Ok(metadata) = fs::metadata(&path) else {
                 continue;
             };
+            if !seen_physical.insert(physical_keys.key(&path)) {
+                copies.push(path_key.clone());
+                continue;
+            }
             candidates.push(CodexScanCandidate {
                 path,
                 mtime_unix_ms: system_time_to_unix_ms(metadata.modified().ok()),

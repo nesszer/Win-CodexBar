@@ -454,6 +454,7 @@ pub(crate) fn cost_cli_extension_for(id: ProviderId) -> Option<&'static dyn Cost
         ProviderId::OpenCodeGo => {
             Some(&crate::providers::opencodego::cost_cli::OPENCODEGO_COST_CLI)
         }
+        ProviderId::Pi => Some(&crate::providers::pi::cost_cli::PI_COST_CLI),
         ProviderId::Claude
         | ProviderId::TinyApi
         | ProviderId::Xapi
@@ -473,7 +474,6 @@ pub(crate) fn cost_cli_extension_for(id: ProviderId) -> Option<&'static dyn Cost
         | ProviderId::StepFun
         | ProviderId::Notion
         | ProviderId::Ollama
-        | ProviderId::Pi
         | ProviderId::Gemini
         | ProviderId::Antigravity
         | ProviderId::AtlasCloud
@@ -655,14 +655,17 @@ mod tests {
     }
 
     #[test]
-    fn only_codex_and_opencodego_register_a_cost_cli_extension() {
+    fn only_codex_opencodego_and_pi_register_a_cost_cli_extension() {
         for &id in ProviderId::all() {
             assert_eq!(
                 cost_cli_extension_for(id).is_some(),
-                matches!(id, ProviderId::Codex | ProviderId::OpenCodeGo),
+                matches!(
+                    id,
+                    ProviderId::Codex | ProviderId::OpenCodeGo | ProviderId::Pi
+                ),
                 "{id}"
             );
         }
-        assert_eq!(cost_cli_extensions().count(), 2);
+        assert_eq!(cost_cli_extensions().count(), 3);
     }
 }

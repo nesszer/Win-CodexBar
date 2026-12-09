@@ -41,7 +41,11 @@ impl CostCliExtension for OpenCodeGoCostCli {
         ))
     }
 
-    fn json_fields(&self, summary: &CostSummary) -> Vec<(&'static str, Value)> {
+    fn json_fields(
+        &self,
+        summary: &CostSummary,
+        _hide_personal_info: bool,
+    ) -> Vec<(&'static str, Value)> {
         let mut models: Vec<&String> = summary.by_model.keys().collect();
         models.sort();
         let by_model: Map<String, Value> = models
@@ -123,7 +127,7 @@ mod tests {
     #[test]
     fn json_reports_unknown_tokens_as_null() {
         let summary = summary_with_unknown_glm();
-        let fields = OPENCODEGO_COST_CLI.json_fields(&summary);
+        let fields = OPENCODEGO_COST_CLI.json_fields(&summary, false);
         let (key, by_model) = &fields[0];
         assert_eq!(*key, "byModelTokens");
         assert_eq!(by_model["kimi-k2"]["inputTokens"], 1000);
@@ -153,7 +157,7 @@ mod tests {
         assert_eq!(totals["totalTokens"], 1450);
         assert!(summary.tokens_known());
         assert_eq!(
-            OPENCODEGO_COST_CLI.json_fields(&summary)[0].1["kimi-k2"]["totalTokens"],
+            OPENCODEGO_COST_CLI.json_fields(&summary, false)[0].1["kimi-k2"]["totalTokens"],
             1450
         );
     }
