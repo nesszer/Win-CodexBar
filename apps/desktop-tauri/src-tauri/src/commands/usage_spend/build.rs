@@ -1047,4 +1047,25 @@ mod model_source_tests {
             &[]
         ));
     }
+
+    #[test]
+    fn a_cached_pi_snapshot_keeps_native_scans_from_counting_pi_sessions_twice() {
+        // Pi is disabled now, but its cached snapshot still has a summary row.
+        let cached = ProviderUsageSnapshot {
+            provider_id: "pi".to_string(),
+            ..ProviderUsageSnapshot::default()
+        };
+        assert!(pi_row_selected(
+            &std::collections::HashSet::new(),
+            std::slice::from_ref(&cached)
+        ));
+        let other = ProviderUsageSnapshot {
+            provider_id: "codex".to_string(),
+            ..ProviderUsageSnapshot::default()
+        };
+        assert!(!pi_row_selected(
+            &std::collections::HashSet::new(),
+            std::slice::from_ref(&other)
+        ));
+    }
 }
