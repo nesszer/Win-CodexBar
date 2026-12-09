@@ -611,3 +611,34 @@ fn codex_cache_save_stamps_current_pricing_fingerprint() {
     assert!(status.previous_report.is_none());
     assert!(status.has_days);
 }
+
+#[test]
+fn codex_schema_9_cache_is_rescanned_after_the_ultrafast_bump() {
+    assert_eq!(CODEX_CACHE_SCHEMA_VERSION, 10);
+    assert!(!codex_cache_schema_is_current(9));
+    let root = tempfile::tempdir().unwrap();
+    let mut cache = CostUsageCache {
+        previous_report: Some(CachedCostReport {
+            total_cost_usd: 1.0,
+            input_tokens: 11,
+            cached_tokens: 2,
+            output_tokens: 3,
+            reasoning_tokens: None,
+            sessions_count: 1,
+            updated_at: Some("2026-12-01T10:00:00Z".to_string()),
+            partial: false,
+        }),
+        last_scan_unix_ms: i64::MAX,
+        ..CostUsageCache::default()
+    };
+    JsonlScanner::save_cache(ProviderId::Codex, &mut cache, Some(root.path()));
+    let cache_path = JsonlScanner::cache_path(ProviderId::Codex, Some(root.path()));
+    let mut old: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&cache_path).unwrap()).unwrap();
+    old["codex_cache_schema_version"] = serde_json::json!(9);
+    std::fs::write(&cache_path, serde_json::to_vec(&old).unwrap()).unwrap();
+
+    let rebuilt = JsonlScanner::load_cache(ProviderId::Codex, Some(root.path()));
+    assert!(rebuilt.previous_report.is_none());
+    assert_eq!(rebuilt.last_scan_unix_ms, 0);
+}

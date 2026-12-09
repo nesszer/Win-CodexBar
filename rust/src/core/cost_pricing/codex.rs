@@ -424,3 +424,13 @@ impl CostUsagePricing {
         )
     }
 }
+
+impl CostUsagePricing {
+    /// Upstream `codexAPIUltrafastMultiplier` (red-step stub; implemented in U85-026 green step).
+    pub fn codex_api_ultrafast_multiplier(
+        _model: &str,
+        _at: Option<chrono::DateTime<chrono::Utc>>,
+    ) -> Option<f64> {
+        None
+    }
+}

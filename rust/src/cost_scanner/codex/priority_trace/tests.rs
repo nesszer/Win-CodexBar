@@ -526,3 +526,9 @@ fn scan_prices_priority_turns_as_priority_and_others_as_standard() {
     assert!(fast > standard);
     assert!((summary.total_cost_usd - baseline.total_cost_usd - (fast - standard)).abs() < 1e-9);
 }
+
+#[test]
+fn parses_ultrafast_request_as_turn_evidence() {
+    let body = request_body("ultrafast-turn", "ultrafast", "gpt-6.2-sol");
+    assert!(parse_priority_trace_row(Some(1), &body).is_some());
+}
