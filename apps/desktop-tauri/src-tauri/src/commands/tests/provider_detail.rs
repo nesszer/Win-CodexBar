@@ -470,3 +470,19 @@ fn detail_pace_budget_today_follows_the_local_day() {
         129.0 / 168.0 * 100.0 - 20.0,
     );
 }
+
+#[test]
+fn detail_omits_window_paces_when_no_window_gives_a_budget_or_chart() {
+    let now: chrono::DateTime<chrono::Utc> = "2026-06-12T04:00:00Z".parse().unwrap();
+    let tz = chrono::FixedOffset::east_opt(0).unwrap();
+    // A regenerating 5-hour window has neither a budget nor a chart, and there is no secondary window.
+    let mut regenerating = paced_window(20.0, 300, "2026-06-12T09:00:00Z");
+    regenerating.reset_regenerates = true;
+    let snapshot = paced_snapshot(regenerating, None);
+    let (mut detail, settings, id) =
+        crate::commands::build_provider_detail("codex").expect("known provider");
+    crate::commands::merge_cached_snapshot_at(&mut detail, &snapshot, &settings, id, now, &tz);
+
+    let encoded = serde_json::to_value(&detail).unwrap();
+    assert!(encoded.get("windowPaces").is_none());
+}
