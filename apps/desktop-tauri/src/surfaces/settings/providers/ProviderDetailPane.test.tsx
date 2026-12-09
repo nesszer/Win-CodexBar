@@ -462,6 +462,38 @@ describe("ProviderDetailPane", () => {
     }
   });
 
+  it("skips the silent request while the Settings window is hidden", async () => {
+    vi.useFakeTimers();
+    let visibility = "hidden";
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      get: () => visibility,
+    });
+    try {
+      tauri.getProviderDetail.mockResolvedValue(detail("codex", { windowPaces: [paceEntry(20)] }));
+      mountPane("codex");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(tauri.getProviderDetail).toHaveBeenCalledTimes(1);
+
+      // Three minutes of ticks while hidden: no request.
+      await act(() => vi.advanceTimersByTimeAsync(180_000));
+      expect(tauri.getProviderDetail).toHaveBeenCalledTimes(1);
+
+      // Shown again: the next tick is past a minute, so the detail is asked for.
+      visibility = "visible";
+      await act(() => vi.advanceTimersByTimeAsync(15_000));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(tauri.getProviderDetail).toHaveBeenCalledTimes(2);
+    } finally {
+      Reflect.deleteProperty(document, "visibilityState");
+      vi.useRealTimers();
+    }
+  });
+
   it("locks Avoid keychain prompts while Credential Manager access is disabled", async () => {
     tauri.getProviderDetail.mockResolvedValue(detail("claude"));
     const settings = { ...baseSettings, disableKeychainAccess: true } as SettingsSnapshot;

@@ -90,6 +90,11 @@ export function providerDetailPaneReducer(
         credentialStatus: action.credentialStatus,
       };
     case "DETAIL_RELOADED":
+      // Swap only a detail already shown for the same provider. A reply that
+      // lands after an error or after a provider switch must not bring it back.
+      if (state.detail === null || state.detail.id !== action.detail.id) {
+        return state;
+      }
       return { ...state, detail: action.detail };
     case "LOAD_ERROR":
       return {

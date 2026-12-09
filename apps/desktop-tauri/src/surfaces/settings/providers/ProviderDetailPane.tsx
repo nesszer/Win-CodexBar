@@ -262,8 +262,11 @@ export function ProviderDetailPane({
   // Pace budgets and charts are computed when the detail is requested, so ask
   // again about once a minute while this provider stays open. The reply swaps
   // only the detail: no busy or loading state, and a failure keeps what is shown.
+  // Skipped while a full load runs and while the Settings window is hidden; the
+  // first tick after it is shown again asks.
   useEffect(() => {
-    if (!providerId || nowMs - detailRequestedAt.current < DETAIL_RELOAD_MS) return;
+    if (!providerId || loading || document.visibilityState !== "visible") return;
+    if (nowMs - detailRequestedAt.current < DETAIL_RELOAD_MS) return;
     detailRequestedAt.current = nowMs;
     void getProviderDetail(providerId).then(
       (next) => {
@@ -275,7 +278,7 @@ export function ProviderDetailPane({
         // Silent: the next minute tick asks again.
       },
     );
-  }, [nowMs, providerId]);
+  }, [nowMs, providerId, loading]);
 
   // Live-refresh when a new snapshot lands for this provider.
   useEffect(() => {
