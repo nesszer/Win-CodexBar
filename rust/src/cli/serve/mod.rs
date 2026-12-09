@@ -117,7 +117,8 @@ pub struct ServeArgs {
 
     /// Include all local accounts in dashboard snapshots: every configured
     /// token account, with neutral labels and no identity unless --identity
-    /// is set. /usage keeps its single-account rows.
+    /// is set. /usage expands the same accounts per request with
+    /// `?allAccounts=true`; without it /usage keeps one row per provider.
     #[arg(long = "all-accounts", default_value_t = false)]
     pub all_accounts: bool,
 }

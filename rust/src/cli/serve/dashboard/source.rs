@@ -476,6 +476,45 @@ async fn collect_claude_accounts(
     })
 }
 
+/// Account rows for `/usage?allAccounts=true` (upstream
+/// `DashboardAccountCollector`). `None` keeps the provider's single row.
+/// Claude reuses the dashboard's Claude account section and, as upstream does,
+/// keeps its single row while claude-swap is active; other providers use the
+/// dashboard's token-account plan. No build deadline applies here: the
+/// `/usage` provider deadline bounds these fetches.
+pub(in crate::cli::serve) async fn usage_account_section(
+    provider_id: ProviderId,
+    settings: &Settings,
+    web_timeout: u64,
+) -> Option<ClaudeAccountsInput> {
+    if provider_id == ProviderId::Claude {
+        if settings.claude_swap_active() {
+            return None;
+        }
+        return collect_claude_accounts(true, settings).await;
+    }
+    let mut plan = match plan_token_accounts(&[provider_id], settings).remove(&provider_id)? {
+        Ok(plan) => plan,
+        Err(error) => {
+            return Some(ClaudeAccountsInput {
+                accounts: Err(error),
+                incomplete: false,
+            });
+        }
+    };
+    if plan.passive {
+        return Some(ClaudeAccountsInput {
+            accounts: Ok(passive_account_rows(&plan)),
+            incomplete: false,
+        });
+    }
+    for (_, ctx) in &mut plan.rows {
+        ctx.web_timeout = web_timeout;
+    }
+    let (_, section) = fetch_account_plan(plan, None).await;
+    Some(section)
+}
+
 /// The wall-clock budget shared by every fetch in one snapshot build.
 #[derive(Clone, Copy, Debug)]
 struct BuildDeadline {

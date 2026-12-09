@@ -37,6 +37,8 @@ use crate::cost_reporting_period::CostReportingPeriod;
 use crate::cost_scanner::{self, CostScanner};
 use crate::settings::Settings;
 
+use super::collection::{AccountFetchEnvelope, ClaudeAccountsInput};
+use super::dashboard::source::usage_account_section;
 use super::json_response;
 use super::operations::{OperationMiss, ServeOperations};
 
@@ -183,15 +185,84 @@ pub(super) async fn usage_response(
             if let Err(error) = apply_stored_credentials(provider_id, &settings, &mut provider_ctx) {
                 tracing::warn!(provider = provider_id.cli_name(), %error, "stored credentials unavailable");
             }
-            fetch_usage_row(
-                provider_id,
-                provider_ctx,
-                settings.weekly_progress_work_days,
-            )
+            let pace_work_days = settings.weekly_progress_work_days;
+            // An expanded provider's accounts carry their own credentials, so
+            // the stored ones applied above are not used for them.
+            let account_settings = all_accounts.then(|| settings.clone());
+            let web_timeout = ctx.web_timeout;
+            async move {
+                if let Some(settings) = account_settings
+                    && let Some(section) =
+                        usage_account_section(provider_id, &settings, web_timeout).await
+                {
+                    return Value::Array(account_usage_rows(
+                        provider_id,
+                        section,
+                        pace_work_days,
+                        settings.hide_personal_info,
+                    ));
+                }
+                fetch_usage_row(provider_id, provider_ctx, pace_work_days).await
+            }
         },
     )
     .await;
     json_response(200, Value::Array(rows))
+}
+
+/// Rows for an expanded provider's account section: one row per account,
+/// plus an error row when the section is incomplete.
+fn account_usage_rows(
+    provider_id: ProviderId,
+    section: ClaudeAccountsInput,
+    pace_work_days: Option<u8>,
+    redact: bool,
+) -> Vec<Value> {
+    let mut rows: Vec<Value> = match section.accounts {
+        Ok(accounts) => accounts
+            .into_iter()
+            .map(|account| account_usage_row(provider_id, account, pace_work_days, redact))
+            .collect(),
+        Err(error) => vec![error_row(provider_id, &error, ERROR_KIND_UNKNOWN, None)],
+    };
+    if section.incomplete {
+        let message = format!("{} account list incomplete", provider_id.cli_name());
+        rows.push(error_row(provider_id, &message, ERROR_KIND_UNKNOWN, None));
+    }
+    rows
+}
+
+/// One account's `/usage` row: the provider row plus an `account` object with
+/// `id`, `active`, and `label` unless `redact` is set. While redacted, error
+/// text is neutral, because an account's error can name the account.
+fn account_usage_row(
+    provider_id: ProviderId,
+    account: AccountFetchEnvelope,
+    pace_work_days: Option<u8>,
+    redact: bool,
+) -> Value {
+    let AccountFetchEnvelope {
+        id,
+        label,
+        active,
+        fetch,
+    } = account;
+    let mut row = match fetch {
+        Ok(result) => usage_row(provider_id, result, pace_work_days),
+        Err(_) if redact => error_row(
+            provider_id,
+            &format!("{} account usage failed", provider_id.cli_name()),
+            ERROR_KIND_UNKNOWN,
+            None,
+        ),
+        Err(error) => error_row(provider_id, &error, ERROR_KIND_UNKNOWN, None),
+    };
+    let mut account_json = json!({ "id": id, "active": active });
+    if !redact {
+        account_json["label"] = json!(label);
+    }
+    row["account"] = account_json;
+    row
 }
 
 /// One provider's `/usage` row.
@@ -851,6 +922,33 @@ mod tests {
             vec![json!({ "provider": "codex", "source": "plain" })],
             "the plain request keeps its own single row"
         );
+    }
+
+    /// Account rows name the account by id and active flag, and carry its label
+    /// only while personal info is shown; error text is neutral while hidden.
+    #[test]
+    fn account_rows_hide_labels_and_error_text_while_personal_info_is_hidden() {
+        let account = |fetch: Result<ProviderFetchResult, String>| AccountFetchEnvelope {
+            id: "token:1".to_string(),
+            label: "work@example.com".to_string(),
+            active: true,
+            fetch,
+        };
+        let failure = || Err("work@example.com: login expired".to_string());
+
+        let shown = account_usage_row(ProviderId::Codex, account(failure()), None, false);
+        assert_eq!(shown["account"]["id"], "token:1");
+        assert_eq!(shown["account"]["active"], true);
+        assert_eq!(shown["account"]["label"], "work@example.com");
+        assert_eq!(shown["error"], "work@example.com: login expired");
+
+        let hidden = account_usage_row(ProviderId::Codex, account(failure()), None, true);
+        assert_eq!(hidden["account"]["id"], "token:1");
+        assert_eq!(hidden["account"]["active"], true);
+        assert!(hidden["account"].get("label").is_none());
+        assert_eq!(hidden["provider"], "codex");
+        assert_eq!(hidden["error"], "codex account usage failed");
+        assert!(!hidden.to_string().contains("example.com"));
     }
 
     #[tokio::test(start_paused = true)]
