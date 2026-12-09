@@ -149,9 +149,9 @@ function Assert-FileSha256 {
 <#
 .SYNOPSIS
     Map a CircleCI node to its pr-check slice. Pure: the node values come in as
-    strings (CIRCLE_NODE_INDEX / CIRCLE_NODE_TOTAL). A numeric total of 3 splits
-    the work: node 0 runs ci-rust-checks, node 1 runs ci-tests and node 2 runs
-    ci-frontend. Any other split total throws, so a parallelism change can never
+    strings (CIRCLE_NODE_INDEX / CIRCLE_NODE_TOTAL). A numeric total of 4 splits
+    the work: node 0 runs ci-rust-checks, node 1 runs ci-tests-a, node 2
+    runs ci-frontend and node 3 runs ci-tests-b. Any other split total throws, so a parallelism change can never
     silently drop a slice. A missing, non-numeric or 1 total runs the full 'ci'
     slice.
 #>
@@ -165,8 +165,8 @@ function Get-CiSliceForNode {
     if (-not [int]::TryParse($NodeTotal, [ref]$total) -or $total -le 1) {
         return 'ci'
     }
-    if ($total -ne 3) {
-        throw "CIRCLE_NODE_TOTAL=$total is not supported: pr-check splits over exactly 3 nodes."
+    if ($total -ne 4) {
+        throw "CIRCLE_NODE_TOTAL=$total is not supported: pr-check splits over exactly 4 nodes."
     }
     $index = 0
     if (-not [int]::TryParse($NodeIndex, [ref]$index)) {
@@ -174,9 +174,10 @@ function Get-CiSliceForNode {
     }
     switch ($index) {
         0 { return 'ci-rust-checks' }
-        1 { return 'ci-tests' }
+        1 { return 'ci-tests-a' }
         2 { return 'ci-frontend' }
-        default { throw "No CI slice for node $index of ${total}: only nodes 0, 1 and 2 are defined." }
+        3 { return 'ci-tests-b' }
+        default { throw "No CI slice for node $index of ${total}: only nodes 0 to 3 are defined." }
     }
 }
 
@@ -289,12 +290,14 @@ function Get-IsoWeekStamp {
 # cache has fallen far enough behind main that a new upload pays for itself.
 # The epoch is the UTC date and 6-hour block, so a node refreshes at most four
 # times a day even if fresh builds outgrow the limits. Other branches always get
-# 'base'. The limits sit between the fresh and stale
-# runs measured on 2026-12-09: clippy took 40-55 s fresh and 110-170 s stale; the
-# test build took 130-160 s fresh and 235-450 s stale.
+# 'base'. The limits sit between the fresh and stale runs. Clippy took 40-55 s
+# fresh and 110-170 s stale (2026-12-09). The test build took 55-61 s fresh and
+# 108-186 s stale once the week cache aged (2026-12-10). Its old 220 s limit sat
+# above every stale run, so node 1 never refreshed.
 $script:TargetCacheRefreshLimits = @{
-    'ci-rust-checks' = @{ Step = 'Rust clippy (workspace)'; Seconds = 90 }
-    'ci-tests'       = @{ Step = 'Rust test build (workspace)'; Seconds = 220 }
+    'ci-rust-checks'     = @{ Step = 'Rust clippy (workspace)'; Seconds = 90 }
+    'ci-tests-a' = @{ Step = 'Rust test build (workspace)'; Seconds = 90 }
+    'ci-tests-b'      = @{ Step = 'Rust test build (workspace)'; Seconds = 90 }
 }
 
 # Seconds for one step in a step-timings-<slice>.txt text, or $null when absent.
@@ -333,4 +336,55 @@ function Format-SetupTimingLine {
     )
     $secondsText = [math]::Round($Seconds, 1).ToString('0.0', [System.Globalization.CultureInfo]::InvariantCulture)
     return ('{0,-32} {1,8}' -f $Name, $secondsText)
+}
+
+# rustc keeps each crate's incremental state in sessions named
+# s-<start time in base-36 microseconds>-<random>-<svh>, with s-<time>-<random>.lock
+# beside each (s-...-working while a build runs). It loads only the newest
+# finalized session, and every build leaves the previous one behind, which nearly
+# doubled the cached target: node 1 went from 7.7 GB to 5.2 GB and its upload from
+# 2.2 GiB to 1.3 GiB without them (job 2450). Names in, names to remove out.
+function ConvertFrom-Base36 {
+    param([Parameter(Mandatory)][string]$Text)
+    $digits = '0123456789abcdefghijklmnopqrstuvwxyz'
+    $value = [decimal]0
+    foreach ($ch in $Text.ToCharArray()) {
+        $digit = $digits.IndexOf($ch)
+        if ($digit -lt 0) { throw "'$Text' is not lowercase base 36." }
+        $value = $value * 36 + $digit
+    }
+    return $value
+}
+
+function Select-StaleIncrementalSessions {
+    param([AllowEmptyCollection()][string[]]$Names = @())
+    $sessions = @(foreach ($name in $Names) {
+        if ($name -cmatch '^s-([0-9a-z]+)-([0-9a-z]+)-([0-9a-z]+)$' -and $Matches[3] -ne 'working') {
+            [pscustomobject]@{ Name = $name; Start = (ConvertFrom-Base36 $Matches[1]); Lock = "s-$($Matches[1])-$($Matches[2]).lock" }
+        }
+    })
+    if ($sessions.Count -le 1) { return @() }
+    $newest = ($sessions | Sort-Object Start -Descending)[0].Name
+    $stale = foreach ($session in $sessions) {
+        if ($session.Name -eq $newest) { continue }
+        $session.Name
+        if ($Names -contains $session.Lock) { $session.Lock }
+    }
+    return @($stale)
+}
+
+# CircleCI only, right before the target cache is saved: deletes the stale
+# sessions chosen above. The helper tests and local-check never call it.
+function Remove-StaleIncrementalSessions {
+    param([Parameter(Mandatory)][string]$IncrementalDir)
+    if (-not (Test-Path -LiteralPath $IncrementalDir -PathType Container)) { return 0 }
+    $removed = 0
+    foreach ($crate in Get-ChildItem -LiteralPath $IncrementalDir -Directory) {
+        $names = @(Get-ChildItem -LiteralPath $crate.FullName -Force | ForEach-Object { $_.Name })
+        foreach ($name in @(Select-StaleIncrementalSessions -Names $names)) {
+            Remove-Item -LiteralPath (Join-Path $crate.FullName $name) -Recurse -Force
+            $removed++
+        }
+    }
+    return $removed
 }

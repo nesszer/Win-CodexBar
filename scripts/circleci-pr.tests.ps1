@@ -112,13 +112,16 @@ Write-Host '==> CI node slice mapping (Get-CiSliceForNode)'
 Assert-Equal (Get-CiSliceForNode -NodeIndex '' -NodeTotal '1') 'ci' 'total 1 runs the full ci slice'
 Assert-Equal (Get-CiSliceForNode -NodeIndex '0' -NodeTotal '') 'ci' 'unset total runs the full ci slice'
 Assert-Equal (Get-CiSliceForNode -NodeIndex '0' -NodeTotal 'abc') 'ci' 'non-numeric total runs the full ci slice'
-Assert-Equal (Get-CiSliceForNode -NodeIndex '0' -NodeTotal '3') 'ci-rust-checks' 'node 0 of 3 runs ci-rust-checks'
-Assert-Equal (Get-CiSliceForNode -NodeIndex '1' -NodeTotal '3') 'ci-tests' 'node 1 of 3 runs ci-tests'
-Assert-Equal (Get-CiSliceForNode -NodeIndex '2' -NodeTotal '3') 'ci-frontend' 'node 2 of 3 runs ci-frontend'
-Assert-Throws { Get-CiSliceForNode -NodeIndex '3' -NodeTotal '3' } 'node 3 of 3 throws'
-Assert-Throws { Get-CiSliceForNode -NodeIndex '0' -NodeTotal '2' } 'a 2-node split throws instead of dropping a slice'
-Assert-Throws { Get-CiSliceForNode -NodeIndex '0' -NodeTotal '4' } 'a 4-node split throws'
-Assert-Throws { Get-CiSliceForNode -NodeIndex 'x' -NodeTotal '3' } 'non-numeric node index of a split run throws'
+Assert-Equal (Get-CiSliceForNode -NodeIndex '0' -NodeTotal '4') 'ci-rust-checks' 'node 0 of 4 runs ci-rust-checks'
+Assert-Equal (Get-CiSliceForNode -NodeIndex '1' -NodeTotal '4') 'ci-tests-a' 'node 1 of 4 runs ci-tests-a'
+Assert-Equal (Get-CiSliceForNode -NodeIndex '2' -NodeTotal '4') 'ci-frontend' 'node 2 of 4 runs ci-frontend'
+Assert-Equal (Get-CiSliceForNode -NodeIndex '3' -NodeTotal '4') 'ci-tests-b' 'node 3 of 4 runs ci-tests-b'
+Assert-Throws { Get-CiSliceForNode -NodeIndex '4' -NodeTotal '4' } 'node 4 of 4 throws'
+Assert-Throws { Get-CiSliceForNode -NodeIndex '0' -NodeTotal '3' } 'a 3-node split throws instead of dropping a slice'
+Assert-Throws { Get-CiSliceForNode -NodeIndex '0' -NodeTotal '5' } 'a 5-node split throws'
+Assert-Throws { Get-CiSliceForNode -NodeIndex 'x' -NodeTotal '4' } 'non-numeric node index of a split run throws'
+$configText = Get-Content -Raw -LiteralPath (Join-Path (Split-Path -Parent $scriptRoot) '.circleci\config.yml')
+Assert-True ($configText -match '(?m)^\s*parallelism:\s*4\s*$') 'config.yml runs the four nodes Get-CiSliceForNode maps'
 
 Write-Host '==> Proven main tree decision (Get-ProvenTreeDecision)'
 $treeA = 'aaaa'
@@ -155,9 +158,35 @@ Assert-Equal (Get-GitHubRepoFromRemote -Url 'git@github.com:nesszer/Win-CodexBar
 Assert-Equal (Get-GitHubRepoFromRemote -Url 'ssh://git@github.com/nesszer/Win-CodexBar.git') 'nesszer/Win-CodexBar' 'ssh URL remote'
 Assert-Equal (Get-GitHubRepoFromRemote -Url 'https://gitlab.com/a/b.git') '' 'non-GitHub remote yields empty'
 
+Write-Host '==> Docs-only gate diff (circleci-pr-gates.ps1)'
+$gatesText = Get-Content -Raw -LiteralPath (Join-Path $scriptRoot 'circleci-pr-gates.ps1')
+Assert-True ($gatesText.Contains('diff --name-only --no-renames "$base..$Sha"')) 'the docs-only gate diff lists both paths of a move, so code moved under docs/ still runs the checks'
+# Behaviour: run the real gate on a rename of lib.rs to lib.md. The probe
+# commits come from a scratch index inside the git dir (overwritten on each
+# run), so the working tree and the real index are never touched.
+$gitId = @('-c', 'user.name=gate-probe', '-c', 'user.email=gate-probe@example.invalid')
+$probeBlob = (& git -C $repoRoot rev-parse 'HEAD:Cargo.toml')
+$savedIndex = $env:GIT_INDEX_FILE
+$env:GIT_INDEX_FILE = Join-Path (& git -C $repoRoot rev-parse --absolute-git-dir) 'gate-probe-index'
+try {
+    & git -C $repoRoot read-tree --empty
+    & git -C $repoRoot update-index --add --cacheinfo "100644,$probeBlob,lib.rs"
+    $probeTreeRs = (& git -C $repoRoot write-tree)
+    & git -C $repoRoot read-tree --empty
+    & git -C $repoRoot update-index --add --cacheinfo "100644,$probeBlob,lib.md"
+    $probeTreeMd = (& git -C $repoRoot write-tree)
+} finally {
+    $env:GIT_INDEX_FILE = $savedIndex
+}
+$probeBase = (& git -C $repoRoot @gitId commit-tree $probeTreeRs -m 'gate probe base')
+$probeHead = (& git -C $repoRoot @gitId commit-tree $probeTreeMd -p $probeBase -m 'gate probe rename')
+Assert-Equal (@(& git -C $repoRoot diff --name-only "$probeBase..$probeHead") -join ',') 'lib.md' 'probe: the default diff detects the rename and lists only lib.md'
+$gateOutput = (& (Join-Path $scriptRoot 'circleci-pr-gates.ps1') -BudgetMode '' -Branch 'test/gate-probe' -PrUrl 'https://github.com/nesszer/Win-CodexBar/pull/1' -PrBaseSha $probeBase -Sha $probeHead -PlanOnly -RepoRoot $repoRoot 6>&1 | Out-String)
+Assert-True ($gateOutput -match '2 changed file\(s\), at least one outside paths-ignore') "renaming lib.rs to lib.md runs the checks (gate said: $($gateOutput.Trim()))"
+
 Write-Host '==> Local check slices (local-check.ps1 text guard)'
 $localCheckText = Get-Content -Raw -LiteralPath (Join-Path $scriptRoot 'local-check.ps1')
-Assert-True ($localCheckText -match '\[ValidateSet\("ci",\s*"ci-rust-checks",\s*"ci-frontend",\s*"ci-tests"\)\]') 'local-check -Slice accepts ci, ci-rust-checks, ci-frontend and ci-tests'
+Assert-True ($localCheckText -match '\[ValidateSet\("ci",\s*"ci-rust-checks",\s*"ci-frontend",\s*"ci-tests-a",\s*"ci-tests-b"\)\]') 'local-check -Slice accepts ci, ci-rust-checks, ci-frontend and both test slices'
 Assert-True ($localCheckText -match '"test", "--workspace", "--no-run", "--timings"') 'local-check builds the test binaries in their own step'
 Assert-True ($localCheckText -match '"clippy", "--workspace"') 'local-check runs workspace clippy'
 $sliceSteps = @(
@@ -171,8 +200,11 @@ foreach ($step in $sliceSteps) {
 }
 Assert-True ($localCheckText -match [regex]::Escape('$Slice -in @(''ci'', ''ci-rust-checks'')')) 'the ci slice still includes the ci-rust-checks steps'
 Assert-True ($localCheckText -match [regex]::Escape('$Slice -in @(''ci'', ''ci-frontend'')')) 'the ci slice still includes the ci-frontend steps'
-Assert-True ($localCheckText -match [regex]::Escape('$Slice -in @(''ci'', ''ci-tests'')')) 'the ci slice still includes the ci-tests steps'
-Assert-True ($localCheckText -match 'Assert-GeneratedBindingsClean\s*\r?\n') 'ci-tests still checks the generated bindings'
+Assert-True ($localCheckText -match [regex]::Escape('$Slice -in @(''ci'', ''ci-tests-a'', ''ci-tests-b'')')) 'the ci slice still includes the test steps'
+Assert-True ($localCheckText -match [regex]::Escape('''ci-tests-a'' { @("--") + $testSplit }')) 'ci-tests-a runs the tests that match the split filters'
+Assert-True ($localCheckText -match [regex]::Escape('''ci-tests-b'' { @("--") + @($testSplit | ForEach-Object { "--skip", $_ }) }')) 'ci-tests-b skips exactly those tests, so the halves are complementary'
+Assert-True ($localCheckText -match [regex]::Escape('default { @() }')) 'the ci slice runs the tests unfiltered'
+Assert-True ($localCheckText -match [regex]::Escape('Assert-GeneratedBindingsClean -SkipOrphanCheck:($Slice -eq ''ci-tests-a'')')) 'both test slices check binding drift; only ci-tests-b and ci run the orphan check'
 
 Write-Host '==> ISO week stamp for the target cache key (Get-IsoWeekStamp)'
 Assert-Equal (Get-IsoWeekStamp -Date ([datetime]'2026-12-09')) '2026-W50' 'Wed 2026-12-09 is in 2026-W50'
@@ -186,22 +218,38 @@ Assert-Equal (Get-IsoWeekStamp -Date ([datetime]'2026-12-07')) '2026-W50' 'Mon 2
 Write-Host '==> Target cache epoch (Get-TargetCacheEpoch)'
 $now = [datetime]'2026-12-09T13:45:00'
 $staleTests = "step                                                seconds`r`nRust test build (workspace)                           453.9`r`nRust tests (workspace)                                130.3`r`ntotal                                                 589.0`r`n"
-$freshTests = $staleTests.Replace('453.9', '160.7')
+$freshTests = $staleTests.Replace('453.9', '60.2')
+$agedTests = $staleTests.Replace('453.9', '108.4')
 $staleClippy = "Rust clippy (workspace)                               169.7`r`n"
 Assert-Equal (Get-StepTimingSeconds -TimingsText $staleTests -Step 'Rust test build (workspace)') 453.9 'reads one step from a timings table'
 Assert-Equal (Get-StepTimingSeconds -TimingsText 'Rust test build (workspace)      1234.5' -Step 'Rust test build (workspace)') 1234.5 'reads the invariant decimals local-check writes above 1000 seconds'
 Assert-True ((Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'local-check.ps1')) -notmatch '\bN1\b') 'local-check writes step timings without culture-dependent N1 grouping, in either -f or ToString form'
 Assert-True ($null -eq (Get-StepTimingSeconds -TimingsText $staleTests -Step 'Rust clippy (workspace)')) 'a missing step reads as null'
-Assert-Equal (Get-TargetCacheEpoch -Branch 'main' -Slice 'ci-tests' -TimingsText $staleTests -UtcNow $now) '2026-12-09-h12' 'a slow main test build saves the current 6-hour epoch'
+Assert-Equal (Get-TargetCacheEpoch -Branch 'main' -Slice 'ci-tests-a' -TimingsText $staleTests -UtcNow $now) '2026-12-09-h12' 'a slow main test build saves the current 6-hour epoch'
 Assert-Equal (Get-TargetCacheEpoch -Branch 'main' -Slice 'ci-rust-checks' -TimingsText $staleClippy -UtcNow ([datetime]'2026-12-09T05:59:00')) '2026-12-09-h00' 'a slow main clippy saves the current 6-hour epoch'
-Assert-Equal (Get-TargetCacheEpoch -Branch 'main' -Slice 'ci-tests' -TimingsText $freshTests -UtcNow $now) 'base' 'a fast main test build keeps base'
-Assert-Equal (Get-TargetCacheEpoch -Branch 'feature/x' -Slice 'ci-tests' -TimingsText $staleTests -UtcNow $now) 'base' 'a PR branch never adds an epoch'
+Assert-Equal (Get-TargetCacheEpoch -Branch 'main' -Slice 'ci-tests-b' -TimingsText $staleTests -UtcNow $now) '2026-12-09-h12' 'node 3 refreshes its own test build cache too'
+Assert-Equal (Get-TargetCacheEpoch -Branch 'main' -Slice 'ci-tests-a' -TimingsText $freshTests -UtcNow $now) 'base' 'a fast main test build keeps base'
+Assert-Equal (Get-TargetCacheEpoch -Branch 'main' -Slice 'ci-tests-a' -TimingsText $agedTests -UtcNow $now) '2026-12-09-h12' 'a test build slowed by an aged week cache (108 s, job 2459) refreshes'
+Assert-Equal (Get-TargetCacheEpoch -Branch 'feature/x' -Slice 'ci-tests-a' -TimingsText $staleTests -UtcNow $now) 'base' 'a PR branch never adds an epoch'
 Assert-Equal (Get-TargetCacheEpoch -Branch 'main' -Slice 'ci-frontend' -TimingsText $staleTests -UtcNow $now) 'base' 'the frontend node keeps base'
-Assert-Equal (Get-TargetCacheEpoch -Branch 'main' -Slice 'ci-tests' -TimingsText '' -UtcNow $now) 'base' 'missing timings keep base'
+Assert-Equal (Get-TargetCacheEpoch -Branch 'main' -Slice 'ci-tests-a' -TimingsText '' -UtcNow $now) 'base' 'missing timings keep base'
 
 Write-Host '==> Setup timing rows (Format-SetupTimingLine)'
 Assert-Equal (Format-SetupTimingLine -Name 'Rust toolchain provisioning' -Seconds 12.34) ('Rust toolchain provisioning'.PadRight(32) + ' ' + '12.3'.PadLeft(8)) 'setup timing row is padded and rounded'
 Assert-Equal (Format-SetupTimingLine -Name 'Node and pnpm provisioning' -Seconds 0) ('Node and pnpm provisioning'.PadRight(32) + ' ' + '0.0'.PadLeft(8)) 'zero seconds print as 0.0'
+
+Write-Host '==> Stale incremental sessions (Select-StaleIncrementalSessions)'
+$oldSession = 's-hox3up0vg8-1e45g0u-9425121q4ke58caetptykwv0v'
+$newSession = 's-hoxbmc2rys-0d03kd6-9425121q4ke58caetptykwv0v'
+Assert-Equal (@(Select-StaleIncrementalSessions -Names @($newSession, 's-hoxbmc2rys-0d03kd6.lock', $oldSession, 's-hox3up0vg8-1e45g0u.lock')) -join ',') "$oldSession,s-hox3up0vg8-1e45g0u.lock" 'the older finalized session and its lock go; the newest stays'
+Assert-Equal (@(Select-StaleIncrementalSessions -Names @($oldSession, $newSession)) -join ',') $oldSession 'the newest is chosen by start time, not by list order'
+Assert-Equal (@(Select-StaleIncrementalSessions -Names @('s-zz-a-b', 's-100-a-c')) -join ',') 's-zz-a-b' 'a longer start time is newer even though it sorts first as text'
+Assert-Equal @(Select-StaleIncrementalSessions -Names @($newSession, 's-hoxbmc2rys-0d03kd6.lock')).Count 0 'a single session is kept'
+Assert-Equal @(Select-StaleIncrementalSessions -Names @($oldSession, 's-hoxbmc2rys-0d03kd6-working', 's-hoxbmc2rys-0d03kd6.lock')).Count 0 'a working session is neither counted nor removed'
+Assert-Equal @(Select-StaleIncrementalSessions -Names @('s-hox-a-b', 'notes.txt', 's-HOX-a-c')).Count 0 'names that are not lowercase sessions are ignored'
+Assert-Equal @(Select-StaleIncrementalSessions -Names @()).Count 0 'an empty crate folder removes nothing'
+Assert-Equal (ConvertFrom-Base36 '100') ([decimal]1296) 'base 36 reads the most significant digit first'
+Assert-Throws { ConvertFrom-Base36 'HOX' } 'base 36 rejects uppercase digits'
 
 Write-Host '==> CircleCI toolchains: no caches, pinned Node zip hash (config and runner guards)'
 $configText = Get-Content -Raw -LiteralPath (Join-Path $repoRoot '.circleci\config.yml')
@@ -215,6 +263,10 @@ Assert-True (-not ($configText -match '(?m)^\s*-\s*\S*(\.rustup|\.cargo[\\/]bin|
 Assert-True ($configText -match 'pr-check-target-v\d+-') 'target cache is still configured (any key generation, so a documented prefix bump passes)'
 Assert-True ($configText -match 'key: pr-check-target-v\d+-.*checksum "\.circleci-cache-week" \}\}-\{\{ checksum "\.circleci-cache-epoch" \}\}') 'target cache saves under week then epoch, so the week restore prefix finds refreshed states'
 Assert-True ($configText -match '(?m)^\s*- pr-check-target-v\d+-.*checksum "\.circleci-cache-week" \}\}-\s*$') 'restore key 1 ends in a dash, so an exact older key cannot shadow a newer epoch'
+Assert-True ($configText.Contains('Remove-StaleIncrementalSessions')) 'config prunes stale incremental sessions before the target cache is saved'
+Assert-True ($configText.IndexOf('Remove-StaleIncrementalSessions') -lt $configText.IndexOf('name: Save Cargo target cache')) 'the prune runs before the target cache save'
+Assert-True ($configText -match '(?m)^\s*CBX_GITHUB_REPO: nesszer/Win-CodexBar\s*$') 'config names the GitHub repo for the gate API reads'
+Assert-True (-not (Get-Content -Raw -LiteralPath (Join-Path $scriptRoot 'circleci-pr-gates.ps1')).Contains('$env:CIRCLE_PROJECT_USERNAME')) 'gates never build a GitHub repo from the CircleCI org and project names'
 Assert-True ($prRunnerText.Contains('circleci-pinned-node.sha256')) 'runner reads the pinned Node checksum file (b)'
 Assert-True ($prRunnerText -match 'Assert-FileSha256 -Path \$zipPath') 'runner verifies the Node zip with Assert-FileSha256 (b)'
 Assert-True (-not ($prRunnerText -match 'msiexec')) 'runner no longer calls msiexec (c)'
