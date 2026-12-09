@@ -309,17 +309,16 @@ pub(super) fn parse_timestamp(raw: &str) -> Option<DateTime<Utc>> {
 /// top-level claim (the order `codex_accounts::credentials` uses).
 pub(super) fn plan_claim_from_id_token(token: &str) -> Option<String> {
     let payload = crate::codex_accounts::credentials::jwt_payload(token)?;
-    let auth_plan = payload
-        .get("https://api.openai.com/auth")
-        .and_then(|auth| auth.get("chatgpt_plan_type"))
-        .and_then(|plan| plan.as_str());
-    auth_plan
-        .or_else(|| {
-            payload
-                .get("chatgpt_plan_type")
-                .and_then(|plan| plan.as_str())
-        })
-        .map(str::trim)
-        .filter(|plan| !plan.is_empty())
-        .map(str::to_string)
+    let nonblank = |plan: Option<&serde_json::Value>| {
+        plan.and_then(|plan| plan.as_str())
+            .map(str::trim)
+            .filter(|plan| !plan.is_empty())
+            .map(str::to_string)
+    };
+    nonblank(
+        payload
+            .get("https://api.openai.com/auth")
+            .and_then(|auth| auth.get("chatgpt_plan_type")),
+    )
+    .or_else(|| nonblank(payload.get("chatgpt_plan_type")))
 }

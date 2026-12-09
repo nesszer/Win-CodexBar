@@ -517,7 +517,7 @@ The events are `quota_low`, `quota_reached`, `quota_reset`, `usage_updated`, `pr
 - `usage_updated`, `provider_unavailable` and `refresh_failed` fire at most once per provider account every 600 seconds. The account key used for that limit is kept in memory and never passed to the hook.
 - The desktop app sends `usage_updated` after a successful, current refresh. `codexbar hooks watch` sends it after `fetch_usage` succeeds. A failed or replaced refresh sends nothing.
 - The `usage_updated` payload can include the primary and secondary usage fractions, the window lengths and the reset times.
-- For Codex, `usage_updated` can also carry the raw plan id as `plan` (for example `pro`), its source as `plan_source` (`usage_response`, `oauth_claims` or `pat_whoami`) and when it was read as `plan_observed_at`. The same values reach the hook as `CODEXBAR_PLAN`, `CODEXBAR_PLAN_SOURCE` and `CODEXBAR_PLAN_OBSERVED_AT`. These fields are provenance only: the displayed plan is unchanged, they are omitted when no plan was reported, and they never change the 600-second limit.
+- For Codex, `usage_updated` can also carry the raw plan id as `plan` (for example `pro`), its source as `plan_source` (`usage_response`, `oauth_claims` or `pat_whoami`) and, as `plan_observed_at`, the time of the usage snapshot it came with (for a PAT, whoami is read just before that snapshot). The same values reach the hook as `CODEXBAR_PLAN`, `CODEXBAR_PLAN_SOURCE` and `CODEXBAR_PLAN_OBSERVED_AT`. These fields are provenance only: the displayed plan is unchanged, they are omitted when no plan was reported, and they never change the 600-second limit.
 
 Point hooks only at programs you trust.
 

@@ -1131,6 +1131,13 @@ fn credentials_read_plan_claim_from_id_token() {
     let creds = CodexApi::parse_credentials_json(&json).expect("credentials");
     assert_eq!(creds.plan_claim.as_deref(), Some("team"));
 
+    let token = id_token(
+        r#"{"https://api.openai.com/auth":{"chatgpt_plan_type":"   "},"chatgpt_plan_type":" team "}"#,
+    );
+    let json = format!(r#"{{"tokens":{{"access_token":"access","id_token":"{token}"}}}}"#);
+    let creds = CodexApi::parse_credentials_json(&json).expect("credentials");
+    assert_eq!(creds.plan_claim.as_deref(), Some("team"));
+
     let creds =
         CodexApi::parse_credentials_json(r#"{"OPENAI_API_KEY":"sk-test"}"#).expect("credentials");
     assert!(creds.plan_claim.is_none());
