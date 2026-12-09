@@ -454,6 +454,7 @@ pub(crate) fn cost_cli_extension_for(id: ProviderId) -> Option<&'static dyn Cost
         ProviderId::OpenCodeGo => {
             Some(&crate::providers::opencodego::cost_cli::OPENCODEGO_COST_CLI)
         }
+        ProviderId::Pi => Some(&crate::providers::pi::cost_cli::PI_COST_CLI),
         ProviderId::Claude
         | ProviderId::TinyApi
         | ProviderId::Xapi
@@ -473,7 +474,6 @@ pub(crate) fn cost_cli_extension_for(id: ProviderId) -> Option<&'static dyn Cost
         | ProviderId::StepFun
         | ProviderId::Notion
         | ProviderId::Ollama
-        | ProviderId::Pi
         | ProviderId::Gemini
         | ProviderId::Antigravity
         | ProviderId::AtlasCloud

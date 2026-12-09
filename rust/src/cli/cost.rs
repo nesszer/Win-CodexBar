@@ -61,7 +61,7 @@ pub struct CostArgs {
     #[arg(long = "provider-native-only")]
     pub provider_native_only: bool,
 
-    /// Group Codex text output by local project or conversation/session.
+    /// Group Codex and Pi text output by local project or conversation/session.
     #[arg(long = "group-by", value_parser = ["project", "session"])]
     pub group_by: Option<String>,
 
