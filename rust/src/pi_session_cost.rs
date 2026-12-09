@@ -270,6 +270,10 @@ fn scan_roots_into(
 }
 
 /// [`scan_roots_into`] that also records per-session rows when `breakdowns` is set.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "mirrors scan_roots_into; the optional breakdown sink is the eighth input"
+)]
 fn scan_roots_with_breakdowns(
     summary: &mut CostSummary,
     cutoff: DateTime<Utc>,
