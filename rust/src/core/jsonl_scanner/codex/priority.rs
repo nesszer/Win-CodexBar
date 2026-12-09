@@ -113,8 +113,11 @@ impl CodexPriorityOverlay<'_> {
     pub(crate) fn priority_model(&self, turn_id: Option<&str>, row_model: &str) -> Option<String> {
         let turn_id = turn_id?;
         let turn = self.cursor.turn(turn_id)?;
+        // Included Auto-review rows are $0 before any tier applies (upstream
+        // #5139, PricingRows.swift:15 before :30), so they never take a tier key.
         if row_model.ends_with("-priority")
             || CostUsagePricing::codex_ultrafast_base_model(row_model).is_some()
+            || crate::core::codex_included_pricing::is_included_model_key(row_model)
         {
             return None;
         }

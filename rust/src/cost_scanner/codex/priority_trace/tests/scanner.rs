@@ -765,7 +765,6 @@ fn budget_pruning_rebuilds_priority_days_from_retained_files() {
             BTreeMap::from([(
                 row_id,
                 CodexPriorityTurnMetadata {
-                    ultrafast: false,
                     turn_id: turn.to_string(),
                     model: Some("gpt-5.5".to_string()),
                     ..CodexPriorityTurnMetadata::default()
@@ -941,23 +940,19 @@ fn trace_request_with_tier(turn: &str, model: &str, tier: &str) -> String {
 
 #[test]
 fn ultrafast_trace_turns_price_at_the_dated_ultrafast_multiplier() {
-    // Long-context base 1.16 (see cost_pricing_tests). The fixture rows carry the
-    // wall clock, and a real scan reads today's session directory, so the expected
-    // key and multiplier follow the side of the 2027-03-01 cutoff the clock is on
-    // (x3 promo before it, x6 from it). Both sides are pinned with injected times
-    // in source_rows_tests, so this test passes on any day.
-    let now = Local::now().with_timezone(&chrono::Utc);
-    let multiplier =
-        crate::core::CostUsagePricing::codex_api_ultrafast_multiplier("gpt-6.2-sol", Some(now))
-            .expect("gpt-6.2-sol has an Ultrafast multiplier");
-    let key = if multiplier == 3.0 {
-        "gpt-6.2-sol-ultrafast-promo"
+    // Long-context base 1.16 (see cost_pricing_tests). The session row is stamped
+    // at env.epoch(1), and that row time picks the key: x3 promo before the
+    // 2027-03-01 Pacific cutoff (08:00 UTC), x6 from it. The expectation is derived
+    // from the fixture time, not the wall clock, so the test passes on any day.
+    const ULTRAFAST_CUTOFF_UNIX: i64 = 1_803_888_000;
+    let env = Env::new();
+    let (key, multiplier) = if env.epoch(1) < ULTRAFAST_CUTOFF_UNIX {
+        ("gpt-6.2-sol-ultrafast-promo", 3.0)
     } else {
-        "gpt-6.2-sol-ultrafast"
+        ("gpt-6.2-sol-ultrafast", 6.0)
     };
     let expected = 1.16 * multiplier;
 
-    let env = Env::new();
     priority_session(&env, "gpt-6.2-sol", 300_000, 50_000, 10_000);
     let db = env.create_db();
     db.insert(&[(

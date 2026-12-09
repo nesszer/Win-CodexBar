@@ -282,7 +282,6 @@ fn row_priced_model_applies_trace_evidence_only_inside_the_fast_lane() {
         std::collections::BTreeMap::from([(
             1,
             CodexPriorityTurnMetadata {
-                ultrafast: false,
                 turn_id: "turn-fast".to_string(),
                 model: Some("gpt-5.5".to_string()),
                 ..Default::default()
@@ -354,4 +353,39 @@ fn ultrafast_rows_price_under_their_own_model_and_request_time() {
     );
     // A model without a published Ultrafast multiplier is unpriced, not guessed.
     assert_eq!(price("gpt-5.5", Some(1_803_888_000)), None);
+}
+
+#[test]
+fn included_auto_review_rows_keep_the_included_key_in_an_ultrafast_turn() {
+    // Upstream #5139 returns $0 for included rows before any Ultrafast branch
+    // (CostUsageScanner+PricingRows.swift:15 before :30), so the row must stay
+    // at the included key and never take an Ultrafast key.
+    let home = std::env::temp_dir().join("codexbar-ultrafast-included-row");
+    let mut cursor = CodexPriorityTurnsCursor {
+        database_path: home.join("logs_2.sqlite").to_string_lossy().into_owned(),
+        ..Default::default()
+    };
+    cursor.request_sources.insert(
+        "turn-ultra".to_string(),
+        std::collections::BTreeMap::from([(
+            1,
+            CodexPriorityTurnMetadata {
+                ultrafast: true,
+                turn_id: "turn-ultra".to_string(),
+                model: Some("gpt-6.2-sol".to_string()),
+                ..Default::default()
+            },
+        )]),
+    );
+    let file = home.join("sessions").join("rollout.jsonl");
+    let overlay = cursor
+        .overlay_for_file(&file)
+        .expect("a session file under the trace database home");
+    let included = crate::core::codex_included_pricing::INCLUDED_MODEL_KEY;
+    let mut row = evidence_row(included, "standard", 300_000, Some("turn-ultra"));
+    row.timestamp = chrono::DateTime::from_timestamp(1_803_888_000, 0);
+    assert_eq!(
+        row_priced_model(&row, Some(&overlay)).as_deref(),
+        Some(included)
+    );
 }

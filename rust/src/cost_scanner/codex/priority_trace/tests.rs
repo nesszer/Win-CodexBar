@@ -335,7 +335,6 @@ fn cursor_for_another_database_is_discarded() {
         BTreeMap::from([(
             2,
             CodexPriorityTurnMetadata {
-                ultrafast: false,
                 turn_id: "ghost".to_string(),
                 ..CodexPriorityTurnMetadata::default()
             },

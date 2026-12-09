@@ -308,11 +308,6 @@ fn codex_v1_cache_rebuild_clears_stalled_subagent_refresh_state() {
             partial: false,
         }),
         last_scan_unix_ms: i64::MAX,
-        // A schema-9 cursor already moved past the Ultrafast rows it dropped.
-        codex_priority_turns_cursor: Some(CodexPriorityTurnsCursor {
-            last_row_id: 42,
-            ..Default::default()
-        }),
         ..CostUsageCache::default()
     };
     JsonlScanner::save_cache(ProviderId::Codex, &mut cache, Some(root.path()));
@@ -634,12 +629,22 @@ fn codex_schema_9_cache_is_rescanned_after_the_ultrafast_bump() {
             partial: false,
         }),
         last_scan_unix_ms: i64::MAX,
+        // A schema-9 cursor already moved past the Ultrafast rows it dropped.
+        // The bump must discard it, or the trace rows are never rescanned.
+        codex_priority_turns_cursor: Some(CodexPriorityTurnsCursor {
+            last_row_id: 42,
+            ..Default::default()
+        }),
         ..CostUsageCache::default()
     };
     JsonlScanner::save_cache(ProviderId::Codex, &mut cache, Some(root.path()));
     let cache_path = JsonlScanner::cache_path(ProviderId::Codex, Some(root.path()));
     let mut old: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&cache_path).unwrap()).unwrap();
+    assert_eq!(
+        old["codex_priority_turns_cursor"]["last_row_id"],
+        serde_json::json!(42)
+    );
     old["codex_cache_schema_version"] = serde_json::json!(9);
     std::fs::write(&cache_path, serde_json::to_vec(&old).unwrap()).unwrap();
 
