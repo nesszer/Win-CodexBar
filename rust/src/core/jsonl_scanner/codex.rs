@@ -49,8 +49,10 @@ use std::ops::ControlFlow;
 /// are rebuilt. Version 8 rebuilds model pricing corrupted by source-row recovery across
 /// different reporting partitions. Version 9 counts owned typed request records
 /// after a resumed session's counter reset (upstream #4195), so day totals that
-/// older parsers left at zero are rebuilt. Rebuild older artifacts.
-pub(crate) const CODEX_CACHE_SCHEMA_VERSION: u32 = 9;
+/// older parsers left at zero are rebuilt. Rebuild older artifacts. Version 10 keeps native Ultrafast trace requests
+/// (`service_tier == "ultrafast"`) apart from Standard and Priority turns, so
+/// version 9 caches rescan the trace database.
+pub(crate) const CODEX_CACHE_SCHEMA_VERSION: u32 = 10;
 
 /// Whether a persisted Codex cache artifact matches the current schema.
 /// A mismatched artifact (e.g. a pre-64-bit cache from an older release) is
