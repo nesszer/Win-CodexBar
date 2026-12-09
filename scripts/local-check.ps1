@@ -8,7 +8,7 @@ param(
     [switch]$ReleaseDoctor,
     [switch]$All,
     [string]$Version = "",
-    [ValidateSet("ci", "ci-checks", "ci-tests")]
+    [ValidateSet("ci", "ci-checks", "ci-tests", "ci-rust-checks", "ci-frontend")]
     [string]$Slice = ""
 )
 
@@ -214,6 +214,23 @@ if ($Slice -ne '') {
             Invoke-Step "Frontend type check / build" "pnpm" @("--dir", "apps\desktop-tauri", "run", "build")
             Invoke-Step "Frontend tests" "pnpm" @("--dir", "apps\desktop-tauri", "test")
             Invoke-Step "Rust clippy (workspace)" "cargo" @("clippy", "--workspace", "--all-targets", "--", "-D", "warnings")
+        }
+        # TRIAL ONLY (throwaway branch): a 3-node split.
+        if ($Slice -eq 'ci-rust-checks') {
+            Invoke-Step "CircleCI helper tests" "powershell.exe" @("-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", "scripts\circleci-pr.tests.ps1")
+            Invoke-Step "Rust format check" "cargo" @("fmt", "--all", "--check")
+            Invoke-Step "GitHub write-safety tests" (Resolve-GitBash) @("scripts/gh-safe.tests.sh")
+            Invoke-Step "Rust clippy (workspace)" "cargo" @("clippy", "--workspace", "--all-targets", "--", "-D", "warnings")
+        }
+        if ($Slice -eq 'ci-frontend') {
+            Invoke-Step "Interaction guard script tests" "node" @("--test", ".github/scripts/interaction-guard.test.mjs")
+            Invoke-Step "Frontend install" "pnpm" @("--dir", "apps\desktop-tauri", "install", "--frozen-lockfile")
+            Invoke-Step "Third-party notices freshness" "pnpm" @("--dir", "apps\desktop-tauri", "run", "notices:check")
+            Invoke-Step "Frontend Oxlint" "pnpm" @("--dir", "apps\desktop-tauri", "run", "lint")
+            Invoke-Step "Anti-slop tooling type check" "pnpm" @("--dir", "apps\desktop-tauri", "run", "check:anti-slop")
+            Invoke-Step "Anti-slop rule tests" "pnpm" @("--dir", "apps\desktop-tauri", "run", "test:anti-slop")
+            Invoke-Step "Frontend type check / build" "pnpm" @("--dir", "apps\desktop-tauri", "run", "build")
+            Invoke-Step "Frontend tests" "pnpm" @("--dir", "apps\desktop-tauri", "test")
         }
         if ($Slice -in @('ci', 'ci-tests')) {
             Invoke-Step "Rust test build (workspace)" "cargo" @("test", "--workspace", "--no-run", "--timings")

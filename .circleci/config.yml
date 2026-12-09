@@ -5,12 +5,12 @@ orbs:
   win: circleci/windows@5.0
 
 jobs:
-  pr-check:
-    # Two nodes: node 0 runs ci-checks, node 1 runs ci-tests (see run-circleci-pr-check.ps1).
+  trial-large:
+    # TRIAL: windows.large. Two nodes: node 0 runs ci-checks, node 1 runs ci-tests (see run-circleci-pr-check.ps1).
     parallelism: 2
     executor:
       name: win/default
-      size: medium
+      size: large
     environment:
       CARGO_TERM_COLOR: always
       # Stable relative target dir so the target cache below is portable and
@@ -104,22 +104,112 @@ jobs:
               -NodeVersion '24.22.1' `
               -NodeMajor 24
             if ($LASTEXITCODE -ne 0) { throw "run-circleci-pr-check.ps1 failed with exit code $LASTEXITCODE" }
-      - save_cache:
-          name: Save Cargo registry and git cache
-          key: pr-check-cargo-v2-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum "Cargo.lock" }}
-          paths:
-            - ~/.cargo/registry
-            - ~/.cargo/git
-      - save_cache:
-          name: Save pnpm store cache
-          key: pr-check-pnpm-v2-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum "apps/desktop-tauri/pnpm-lock.yaml" }}
-          paths:
-            - ~/AppData/Local/pnpm/store
-      - save_cache:
-          name: Save Cargo target cache
-          key: pr-check-target-v4-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum "scripts/circleci-pinned-rust.txt" }}-{{ checksum "Cargo.lock" }}-{{ checksum "Cargo.toml" }}-{{ checksum "rust/Cargo.toml" }}-{{ checksum "apps/desktop-tauri/src-tauri/Cargo.toml" }}-{{ checksum ".circleci-cache-week" }}
-          paths:
-            - target
+      - store_artifacts:
+          name: Store step timings and cargo timing report
+          path: ~/ci-timings
+          destination: ci-timings
+          when: always
+
+  trial-3node:
+    # TRIAL: three nodes (rust checks / tests / frontend). Two nodes: node 0 runs ci-checks, node 1 runs ci-tests (see run-circleci-pr-check.ps1).
+    parallelism: 3
+    executor:
+      name: win/default
+      size: medium
+    environment:
+      CARGO_TERM_COLOR: always
+      # Stable relative target dir so the target cache below is portable and
+      # every cargo invocation in local-check.ps1 shares one cache.
+      CARGO_TARGET_DIR: target
+      # Lean CI builds, CircleCI job only (release builds use their own scripts
+      # and GitHub Actions and are not affected).
+      # debug "0" writes no PDB files, so MSVC links are much faster and the
+      # target cache is smaller. Panic messages still print file:line, but a
+      # backtrace captured in a CI run has no symbols. No test asserts on
+      # symbolized backtraces (checked in rust/src and src-tauri).
+      # rust-lld replaces link.exe as the MSVC linker, which is also faster.
+      # Changing these changes every fingerprint, so the target cache key below
+      # carries its own version.
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld.exe
+      # Incremental compilation for workspace crates only: cargo applies
+      # CARGO_PROFILE_DEV_INCREMENTAL to workspace members and path deps, while
+      # registry deps stay non-incremental. The incremental state is kept in the
+      # target cache, so a workspace crate that rebuilds because checkout changed
+      # the mtimes reuses unchanged codegen units instead of compiling from
+      # scratch. rustc checks every reused result against the current sources, so
+      # a stale state from an older commit costs time, not results. If an
+      # incremental bug is ever suspected, bump the target key version below.
+      CARGO_PROFILE_DEV_INCREMENTAL: "true"
+      # Compile-time pipeline values are exported as environment variables,
+      # never passed as command-line arguments: an empty-string argument does
+      # not survive the Windows argv handoff to a child powershell.exe -File
+      # invocation (MissingArgument). gates.ps1 reads CBX_PR_URL /
+      # CBX_PR_BASE_SHA, plus CI_BUDGET_MODE / CIRCLE_BRANCH / CIRCLE_SHA1,
+      # from the environment with [AllowEmptyString] defaults.
+      CBX_PR_URL: << pipeline.event.context.github.pr_url >>
+      CBX_PR_BASE_SHA: << pipeline.event.github.pull_request.base.sha >>
+    steps:
+      - checkout
+      - run:
+          name: Budget, trigger, and docs-only gates
+          shell: powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass
+          command: |
+            $ErrorActionPreference = 'Stop'
+            & powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path (Get-Location).Path 'scripts\circleci-pr-gates.ps1')
+            if ($LASTEXITCODE -ne 0) { throw "circleci-pr-gates.ps1 failed with exit code $LASTEXITCODE" }
+      # The target cache key carries this ISO week (scripts/circleci-pr-common.ps1).
+      - run:
+          name: Stamp the target cache week
+          shell: powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass
+          command: |
+            $ErrorActionPreference = 'Stop'
+            $root = (Get-Location).Path
+            . (Join-Path $root 'scripts\circleci-pr-common.ps1')
+            $stamp = Get-IsoWeekStamp -Date ([datetime]::UtcNow)
+            $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+            [System.IO.File]::WriteAllText((Join-Path $root '.circleci-cache-week'), ($stamp + [char]10), $utf8NoBom)
+            Write-Host "Target cache week: $stamp"
+      # Caches are per node (CIRCLE_NODE_INDEX). Parallel nodes that share one
+      # immutable key race: the first finisher saves the key, and the other node's
+      # files never reach it. For example, only node 0 fills the pnpm store, so a
+      # node 1 save under the shared key would freeze a cache with no pnpm store.
+      - restore_cache:
+          name: Restore Cargo registry and git cache
+          keys:
+            - pr-check-cargo-v2-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum "Cargo.lock" }}
+            - pr-check-cargo-v2-{{ .Environment.CIRCLE_NODE_INDEX }}-
+      - restore_cache:
+          name: Restore pnpm store cache
+          keys:
+            - pr-check-pnpm-v2-0-{{ checksum "apps/desktop-tauri/pnpm-lock.yaml" }}
+            - pr-check-pnpm-v2-0-
+      # Target keys are immutable and saved once. Without the week segment, the
+      # incremental state would freeze until Cargo.lock or a manifest changed, so
+      # the first green run each week saves a fresh state. Fallbacks restore the
+      # newest older state: key 2 is last week's state for the same manifests;
+      # key 3 takes any manifests with the same lockfile; key 4 takes any lockfile
+      # on the same pinned Rust.
+      - restore_cache:
+          name: Restore Cargo target cache (this week, then newest older state)
+          keys:
+            - pr-check-target-v4-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum "scripts/circleci-pinned-rust.txt" }}-{{ checksum "Cargo.lock" }}-{{ checksum "Cargo.toml" }}-{{ checksum "rust/Cargo.toml" }}-{{ checksum "apps/desktop-tauri/src-tauri/Cargo.toml" }}-{{ checksum ".circleci-cache-week" }}
+            - pr-check-target-v4-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum "scripts/circleci-pinned-rust.txt" }}-{{ checksum "Cargo.lock" }}-{{ checksum "Cargo.toml" }}-{{ checksum "rust/Cargo.toml" }}-{{ checksum "apps/desktop-tauri/src-tauri/Cargo.toml" }}-
+            - pr-check-target-v4-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum "scripts/circleci-pinned-rust.txt" }}-{{ checksum "Cargo.lock" }}-
+            - pr-check-target-v4-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum "scripts/circleci-pinned-rust.txt" }}-
+      - run:
+          name: Provision pinned toolchain and run this node's local-check slice
+          shell: powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass
+          no_output_timeout: 60m
+          command: |
+            $ErrorActionPreference = 'Stop'
+            $pinnedRust = (Get-Content -Raw -LiteralPath 'scripts\circleci-pinned-rust.txt').Trim()
+            & powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path (Get-Location).Path 'scripts\run-circleci-pr-check.ps1') `
+              -Slice (@('ci-rust-checks', 'ci-tests', 'ci-frontend')[[int]$env:CIRCLE_NODE_INDEX]) `
+              -RustVersion $pinnedRust `
+              -NodeVersion '24.22.1' `
+              -NodeMajor 24
+            if ($LASTEXITCODE -ne 0) { throw "run-circleci-pr-check.ps1 failed with exit code $LASTEXITCODE" }
       - store_artifacts:
           name: Store step timings and cargo timing report
           path: ~/ci-timings
@@ -128,14 +218,17 @@ jobs:
 
 
 workflows:
-  pr-check:
-    # Semantic CI boundary: release-integration micro PRs target port/upstream-*.
-    # A micro-named head aimed directly at main still receives full hosted CI.
-    # Guard the PR-only value behind event.name so push pipelines compile safely.
-    when: pipeline.event.name == "push" or (pipeline.event.name == "pull_request" and not (pipeline.event.github.pull_request.base.ref starts-with "port/upstream-"))
+  trial:
     jobs:
-      - pr-check:
-          filters:
-            tags:
-              ignore:
-                - /^v[0-9]+\.[0-9]+\.[0-9]+$/
+      - trial-large:
+          name: trial-large-1
+      - trial-3node:
+          name: trial-3node-1
+      - trial-large:
+          name: trial-large-2
+      - trial-3node:
+          name: trial-3node-2
+      - trial-large:
+          name: trial-large-3
+      - trial-3node:
+          name: trial-3node-3

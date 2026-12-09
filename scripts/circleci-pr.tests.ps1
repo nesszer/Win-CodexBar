@@ -154,7 +154,7 @@ Assert-Equal (Get-GitHubRepoFromRemote -Url 'https://gitlab.com/a/b.git') '' 'no
 
 Write-Host '==> Local check slices (local-check.ps1 text guard)'
 $localCheckText = Get-Content -Raw -LiteralPath (Join-Path $scriptRoot 'local-check.ps1')
-Assert-True ($localCheckText -match '\[ValidateSet\("ci",\s*"ci-checks",\s*"ci-tests"\)\]') 'local-check -Slice accepts ci, ci-checks and ci-tests'
+Assert-True ($localCheckText -match '\[ValidateSet\("ci",\s*"ci-checks",\s*"ci-tests"') 'local-check -Slice accepts ci, ci-checks and ci-tests'
 Assert-True ($localCheckText -match '"test", "--workspace", "--no-run", "--timings"') 'local-check builds the test binaries in their own step'
 Assert-True ($localCheckText -match '"clippy", "--workspace"') 'local-check runs workspace clippy'
 $sliceSteps = @(

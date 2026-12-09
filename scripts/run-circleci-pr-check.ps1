@@ -41,7 +41,7 @@ param(
 
     # CI slice this node runs. Empty derives it from CIRCLE_NODE_INDEX and
     # CIRCLE_NODE_TOTAL (see Get-CiSliceForNode in circleci-pr-common.ps1).
-    [ValidateSet('ci', 'ci-checks', 'ci-tests')][string]$Slice = '',
+    [ValidateSet('ci', 'ci-checks', 'ci-tests', 'ci-rust-checks', 'ci-frontend')][string]$Slice = '',
 
     # Repository root; defaults to the checkout this script lives in.
     [AllowEmptyString()][string]$RepoRoot = ''
@@ -103,7 +103,7 @@ try {
     # --- Node and pnpm -----------------------------------------------------
     # Only ci and ci-checks need Node and pnpm. ci-tests compiles the Tauri
     # crate without dist (generate_context! uses devUrl in debug).
-    if ($Slice -in @('ci', 'ci-checks')) {
+    if ($Slice -in @('ci', 'ci-checks', 'ci-frontend')) {
         # --- Node ---------------------------------------------------------------
         # The image's own Node may occupy C:\Program Files\nodejs, so probe with
         # that prefix first and keep it on PATH for every branch below.
