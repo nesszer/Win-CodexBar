@@ -100,6 +100,7 @@ function summary(reportingPeriod: string, costTrackingEnabled = true): UsageSpen
     dashboardTimezone: "UTC",
     costTrackingEnabled,
     tokenActivity: [],
+    modelGroups: [],
   };
 }
 

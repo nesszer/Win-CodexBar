@@ -96,6 +96,7 @@ describe("usage spend sharing", () => {
         dashboardTimezone: "UTC",
         costTrackingEnabled: true,
         tokenActivity: [],
+        modelGroups: [],
       }),
     ).toBe("Data through Sep 19, 2026 · 1 subscription");
   });
@@ -108,6 +109,7 @@ describe("usage spend sharing", () => {
       dashboardTimezone: "UTC",
       costTrackingEnabled: true,
       tokenActivity: [],
+        modelGroups: [],
       rows: [
         {
           providerId: "codex",

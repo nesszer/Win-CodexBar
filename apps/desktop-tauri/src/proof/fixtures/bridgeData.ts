@@ -304,5 +304,6 @@ export function usageSpendSummary(scenario: ProofScenario, now: Date): UsageSpen
     dashboardTimezone: "UTC",
     costTrackingEnabled: scenario.settings.costUsageEnabled ?? true,
     tokenActivity: [],
+    modelGroups: [],
   };
 }
