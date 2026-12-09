@@ -437,6 +437,7 @@ export const PROVIDER_TEXT_LOCALE_KEYS = [
   "UsageSpendEstimated",
   "UsageSpendBreakdownLabel",
   "UsageSpendViewProviders",
+  "UsageSpendViewModels",
   "UsageSpendViewSessions",
   "UsageSpendNoSessions",
   "UsageSpendSearchSessions",

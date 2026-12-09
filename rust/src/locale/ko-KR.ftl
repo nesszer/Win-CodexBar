@@ -1770,6 +1770,7 @@ UsageSpendUnmetered = 미계량
 UsageSpendEstimated = 추정
 UsageSpendBreakdownLabel = 세부 내역
 UsageSpendViewProviders = 제공자
+UsageSpendViewModels = 모델
 UsageSpendViewSessions = 세션
 UsageSpendNoSessions = 아직 색인된 Codex 세션이 없습니다.
 UsageSpendSearchSessions = 세션 검색

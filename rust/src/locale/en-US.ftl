@@ -1773,6 +1773,7 @@ UsageSpendUnmetered = Unmetered
 UsageSpendEstimated = Estimated
 UsageSpendBreakdownLabel = Breakdown
 UsageSpendViewProviders = Providers
+UsageSpendViewModels = Models
 UsageSpendViewSessions = Sessions
 UsageSpendNoSessions = No indexed Codex sessions yet.
 UsageSpendSearchSessions = Search sessions

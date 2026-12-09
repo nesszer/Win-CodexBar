@@ -1771,6 +1771,7 @@ UsageSpendUnmetered = Ölçülmemiş
 UsageSpendEstimated = Tahmini
 UsageSpendBreakdownLabel = Döküm
 UsageSpendViewProviders = Sağlayıcılar
+UsageSpendViewModels = Modeller
 UsageSpendViewSessions = Oturumlar
 UsageSpendNoSessions = Henüz dizine eklenmiş Codex oturumu yok.
 UsageSpendSearchSessions = Oturum ara

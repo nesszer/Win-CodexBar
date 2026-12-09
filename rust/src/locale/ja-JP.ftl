@@ -1771,6 +1771,7 @@ UsageSpendUnmetered = 計測なし
 UsageSpendEstimated = 推定
 UsageSpendBreakdownLabel = 内訳
 UsageSpendViewProviders = プロバイダー
+UsageSpendViewModels = モデル
 UsageSpendViewSessions = セッション
 UsageSpendNoSessions = インデックス済みの Codex セッションはまだありません。
 UsageSpendSearchSessions = セッションを検索

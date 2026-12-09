@@ -1771,6 +1771,7 @@ UsageSpendUnmetered = 未計量
 UsageSpendEstimated = 估算
 UsageSpendBreakdownLabel = 明細
 UsageSpendViewProviders = 提供者
+UsageSpendViewModels = 模型
 UsageSpendViewSessions = 工作階段
 UsageSpendNoSessions = 尚無已索引的 Codex 工作階段。
 UsageSpendSearchSessions = 搜尋工作階段
