@@ -249,6 +249,144 @@ function Get-PrCheckAggregateState {
 
 <#
 .SYNOPSIS
+    Distinct target_url values of a commit's statuses for one context, newest
+    first. Each CircleCI job reports under its own target_url.
+#>
+function Get-PrCheckJobUrls {
+    param(
+        [AllowNull()][AllowEmptyCollection()][object[]]$Statuses,
+        [string]$Context = 'ci/circleci: pr-check'
+    )
+
+    $urls = [System.Collections.Generic.List[string]]::new()
+    foreach ($status in @($Statuses | Where-Object { $null -ne $_ })) {
+        if ([string]$status.context -ne $Context) { continue }
+        $url = [string]$status.target_url
+        if (-not $urls.Contains($url)) { $urls.Add($url) }
+    }
+    return $urls.ToArray()
+}
+
+# Name of the config.yml step that runs a node's local-check slice. A job that
+# halted at a gate (budget-off, docs-only, proven tree, out of scope) never
+# reaches it.
+$PrCheckSliceStepName = "Provision pinned toolchain, run this node's local-check slice, prepare the target cache"
+
+<#
+.SYNOPSIS
+    Workflow and job ids from a pr-check status target_url of the form
+    https://app.circleci.com/workflow/<uuid>/job/<uuid>. $null for any other
+    shape, which the proven-tree gate treats as no evidence.
+#>
+function Get-CircleJobRefFromStatusUrl {
+    param([AllowEmptyString()][string]$Url)
+
+    $uuid = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
+    if ($Url -cmatch "^https://app\.circleci\.com/workflow/($uuid)/job/($uuid)\z") {
+        return [pscustomobject]@{ WorkflowId = $Matches[1]; JobId = $Matches[2] }
+    }
+    return $null
+}
+
+<#
+.SYNOPSIS
+    True only when a CircleCI v1.1 job record proves that pr-check ran every
+    node's slice on $Sha: it is the pr-check job $JobId of workflow
+    $WorkflowId at that revision, it succeeded ('fixed' is a success after a
+    red build), and the slice step has exactly one successful action per node.
+    A green status alone is not proof, because every gate halt reports success.
+    Anything missing or unexpected returns false.
+#>
+function Test-PrCheckJobRanAllSlices {
+    param(
+        [AllowNull()][object]$Job,
+        [Parameter(Mandatory)][string]$Sha,
+        [Parameter(Mandatory)][string]$JobId,
+        [Parameter(Mandatory)][string]$WorkflowId,
+        [string]$StepName = $PrCheckSliceStepName
+    )
+
+    if ($null -eq $Job) { return $false }
+    try {
+        if ([string]$Job.vcs_revision -cne $Sha) { return $false }
+        if ([string]$Job.status -cnotin @('success', 'fixed')) { return $false }
+        if ([string]$Job.workflows.job_id -cne $JobId) { return $false }
+        if ([string]$Job.workflows.workflow_id -cne $WorkflowId) { return $false }
+        if ([string]$Job.workflows.job_name -cne 'pr-check') { return $false }
+        $nodes = 0
+        if (-not [int]::TryParse([string]$Job.parallel, [ref]$nodes) -or $nodes -lt 1) { return $false }
+        $steps = @(@($Job.steps) | Where-Object { $null -ne $_ -and [string]$_.name -ceq $StepName })
+        if ($steps.Count -ne 1) { return $false }
+        $actions = @(@($steps[0].actions) | Where-Object { $null -ne $_ })
+        if ($actions.Count -ne $nodes) { return $false }
+        for ($node = 0; $node -lt $nodes; $node++) {
+            $ran = @($actions | Where-Object { [string]$_.index -ceq [string]$node -and [string]$_.status -ceq 'success' })
+            if ($ran.Count -ne 1) { return $false }
+        }
+        return $true
+    } catch {
+        return $false
+    }
+}
+
+<#
+.SYNOPSIS
+    True when the pr-check job behind a status target_url ran every node's
+    slice on $Sha. $Fetch reads a CircleCI API URL and returns the parsed JSON.
+    The v2 workflow read maps the job id in the URL to a job number in the
+    pinned $Project; the v1.1 job read gives the per-node steps. A URL of any
+    other shape, or any read that fails, is not evidence.
+#>
+function Test-PrCheckJobEvidence {
+    param(
+        [AllowEmptyString()][string]$Url,
+        [Parameter(Mandatory)][string]$Sha,
+        [Parameter(Mandatory)][string]$Project,
+        [Parameter(Mandatory)][scriptblock]$Fetch
+    )
+
+    $ref = Get-CircleJobRefFromStatusUrl -Url $Url
+    if ($null -eq $ref) { return $false }
+    try {
+        $workflowJobs = & $Fetch "https://circleci.com/api/v2/workflow/$($ref.WorkflowId)/job"
+        $match = @(@($workflowJobs.items) | Where-Object {
+            $null -ne $_ -and [string]$_.id -ceq $ref.JobId -and [string]$_.name -ceq 'pr-check' -and [string]$_.project_slug -ceq $Project
+        })
+        if ($match.Count -ne 1) { return $false }
+        $jobNumber = 0
+        if (-not [int]::TryParse([string]$match[0].job_number, [ref]$jobNumber) -or $jobNumber -lt 1) { return $false }
+        $job = & $Fetch "https://circleci.com/api/v1.1/project/$Project/$jobNumber"
+    } catch {
+        return $false
+    }
+    return (Test-PrCheckJobRanAllSlices -Job $job -Sha $Sha -JobId $ref.JobId -WorkflowId $ref.WorkflowId)
+}
+
+<#
+.SYNOPSIS
+    Proven-tree state of a PR head from its GitHub statuses: the blocking
+    Get-PrCheckAggregateState value when not every pr-check job is green,
+    'success' when one of those jobs provably ran every slice on $Sha, and
+    'unproven' otherwise (green only from gate halts, or nothing checkable).
+#>
+function Get-PrCheckEvidenceState {
+    param(
+        [AllowNull()][AllowEmptyCollection()][object[]]$Statuses,
+        [Parameter(Mandatory)][string]$Sha,
+        [Parameter(Mandatory)][string]$Project,
+        [Parameter(Mandatory)][scriptblock]$Fetch
+    )
+
+    $state = Get-PrCheckAggregateState -Statuses $Statuses
+    if ($state -ne 'success') { return $state }
+    foreach ($url in (Get-PrCheckJobUrls -Statuses $Statuses)) {
+        if (Test-PrCheckJobEvidence -Url $url -Sha $Sha -Project $Project -Fetch $Fetch) { return 'success' }
+    }
+    return 'unproven'
+}
+
+<#
+.SYNOPSIS
     Extract owner/repo from a GitHub remote URL (https, token-in-URL https,
     ssh:// or scp-style git@github.com:owner/repo). Returns '' for anything else.
 #>
