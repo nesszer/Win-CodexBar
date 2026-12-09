@@ -272,6 +272,11 @@ pub struct Settings {
     #[serde(default)]
     pub limit_reset_notifications_enabled: bool,
 
+    /// Codex reset credits about to expire: a summary when they first fall within
+    /// three days, then reminders at one day and one hour.
+    #[serde(default = "default_true")]
+    pub codex_reset_credit_expiry_notifications_enabled: bool,
+
     /// Notify once per failure episode when a provider account needs sign-in again.
     #[serde(default)]
     pub credential_expiry_notifications_enabled: bool,
@@ -872,6 +877,7 @@ impl Default for Settings {
             predictive_pace_warning_enabled: false,
             predictive_pace_warning_lead_hours: 0,
             limit_reset_notifications_enabled: false,
+            codex_reset_credit_expiry_notifications_enabled: true,
             credential_expiry_notifications_enabled: false,
             session_quota_notifications_enabled: true,
             show_pace: true,

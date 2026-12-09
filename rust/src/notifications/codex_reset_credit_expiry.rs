@@ -1,0 +1,252 @@
+//! Codex reset-credit expiry notices, ported from upstream CodexBar's
+//! `CodexResetCreditExpiryNotifier` (steipete/CodexBar #4838).
+//!
+//! The module decides and records only. It returns the notice that is due and
+//! persists receipts so the same notice does not repeat. Building the text and
+//! showing the toast belongs to the caller.
+//!
+//! Receipts are SHA-256 hashes over a credit id and its expiry, so the store
+//! never holds a raw credit id.
+
+use std::path::PathBuf;
+
+use chrono::{DateTime, Duration, Utc};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use super::limit_reset::write_atomically;
+use crate::core::ObservedResetCredit;
+use crate::secure_file;
+
+/// Credits that expire within this many seconds (three days) are in scope.
+const EXPIRY_WINDOW_SECONDS: i64 = 3 * 24 * 60 * 60;
+/// Reminder stages, in seconds before expiry (one day, one hour).
+const REMINDER_THRESHOLDS_SECONDS: [i64; 2] = [86_400, 3_600];
+const MAX_RECEIPTS: usize = 192;
+const STORE_VERSION: u32 = 1;
+const STORE_RELATIVE_PATH: &str = "notifications/codex-reset-credit-expiry-v1.json";
+
+/// Which notice is due.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResetCreditNoticeKind {
+    /// The set of expiring credits is new. The notice lists all of them.
+    Summary,
+    /// At least one credit reached a reminder stage.
+    Reminder,
+}
+
+/// A notice for the caller to show. `expirations` lists the covered credits, soonest first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResetCreditNotice {
+    pub kind: ResetCreditNoticeKind,
+    pub expirations: Vec<DateTime<Utc>>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct ReceiptFile {
+    version: u32,
+    #[serde(default)]
+    receipts: Vec<String>,
+}
+
+/// Receipts already shown, persisted as hashes in a versioned JSON file.
+#[derive(Debug)]
+pub struct ResetCreditReceiptStore {
+    path: Option<PathBuf>,
+    receipts: Vec<String>,
+    loaded: bool,
+}
+
+impl ResetCreditReceiptStore {
+    /// `config_root` is the app config directory. `None` keeps receipts in memory only.
+    pub fn new(config_root: Option<PathBuf>) -> Self {
+        Self {
+            path: config_root.map(|root| root.join(STORE_RELATIVE_PATH)),
+            receipts: Vec::new(),
+            loaded: false,
+        }
+    }
+
+    fn ensure_loaded(&mut self) {
+        if self.loaded {
+            return;
+        }
+        self.loaded = true;
+        let Some(path) = &self.path else {
+            return;
+        };
+        let raw = match secure_file::read_string(path) {
+            Ok(raw) => raw,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => {
+                tracing::warn!(%error, "failed to read Codex reset-credit expiry receipts; starting empty");
+                return;
+            }
+        };
+        match serde_json::from_str::<ReceiptFile>(&raw) {
+            Ok(file) if file.version == STORE_VERSION => {
+                self.receipts = file.receipts;
+                self.trim();
+            }
+            Ok(file) => tracing::warn!(
+                version = file.version,
+                "unsupported Codex reset-credit expiry receipt version; starting empty"
+            ),
+            Err(error) => tracing::warn!(
+                line = error.line(),
+                column = error.column(),
+                "failed to decode Codex reset-credit expiry receipts; starting empty"
+            ),
+        }
+    }
+
+    fn contains(&mut self, receipt: &str) -> bool {
+        self.ensure_loaded();
+        self.receipts.iter().any(|stored| stored == receipt)
+    }
+
+    /// Adds a receipt. The oldest receipts go first once the cap is reached.
+    fn insert(&mut self, receipt: String) {
+        self.ensure_loaded();
+        if self.receipts.contains(&receipt) {
+            return;
+        }
+        self.receipts.push(receipt);
+        self.trim();
+    }
+
+    fn trim(&mut self) {
+        if self.receipts.len() > MAX_RECEIPTS {
+            let excess = self.receipts.len() - MAX_RECEIPTS;
+            self.receipts.drain(..excess);
+        }
+    }
+
+    fn save(&self) {
+        let Some(path) = &self.path else {
+            return;
+        };
+        let file = ReceiptFile {
+            version: STORE_VERSION,
+            receipts: self.receipts.clone(),
+        };
+        let contents = match serde_json::to_string_pretty(&file) {
+            Ok(contents) => contents,
+            Err(error) => {
+                tracing::warn!(%error, "failed to encode Codex reset-credit expiry receipts");
+                return;
+            }
+        };
+        if let Err(error) = write_atomically(path, &contents) {
+            tracing::warn!(%error, "failed to persist Codex reset-credit expiry receipts");
+        }
+    }
+}
+
+/// Decides which notice is due for `credits` at `now`, and records its receipts.
+///
+/// Returns `None` without reading or writing the store when `enabled` is false.
+/// Also `None` when nothing new is due, or when no credit has time left.
+/// Credits without an id or an expiry, and credits outside the three-day window, never count.
+/// Expired credits never post. They still count toward the summary fingerprint while they
+/// stay in the window, so one credit running out does not repeat the summary.
+pub fn decide_reset_credit_notice(
+    credits: &[ObservedResetCredit],
+    now: DateTime<Utc>,
+    enabled: bool,
+    store: &mut ResetCreditReceiptStore,
+) -> Option<ResetCreditNotice> {
+    if !enabled {
+        return None;
+    }
+    let window = Duration::seconds(EXPIRY_WINDOW_SECONDS);
+    let mut expiring: Vec<(&str, DateTime<Utc>)> = credits
+        .iter()
+        .filter_map(|credit| Some((credit.id.as_deref()?, credit.expires_at?)))
+        .filter(|(_, expires_at)| expires_at.signed_duration_since(now) <= window)
+        .collect();
+    expiring.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(b.0)));
+    let live: Vec<(&str, DateTime<Utc>)> = expiring
+        .iter()
+        .copied()
+        .filter(|(_, expires_at)| *expires_at > now)
+        .collect();
+    if live.is_empty() {
+        return None;
+    }
+
+    let summary_receipt = receipt(&expiring, None);
+    let summary_due = !store.contains(&summary_receipt);
+
+    let mut due: Vec<DateTime<Utc>> = Vec::new();
+    let mut stage_receipts: Vec<String> = Vec::new();
+    for &(id, expires_at) in &live {
+        let remaining_ms = expires_at.signed_duration_since(now).num_milliseconds();
+        // The smallest stage that is still at or above the remaining time.
+        let Some(threshold) = REMINDER_THRESHOLDS_SECONDS
+            .iter()
+            .copied()
+            .filter(|&stage| remaining_ms <= stage * 1_000)
+            .min()
+        else {
+            continue;
+        };
+        if store.contains(&receipt(&[(id, expires_at)], Some(threshold))) {
+            continue;
+        }
+        due.push(expires_at);
+        // Receipt this stage and every later one, so a late first sighting
+        // cannot replay the earlier stages afterwards.
+        for stage in REMINDER_THRESHOLDS_SECONDS
+            .iter()
+            .copied()
+            .filter(|&stage| stage >= threshold)
+        {
+            stage_receipts.push(receipt(&[(id, expires_at)], Some(stage)));
+        }
+    }
+
+    if summary_due {
+        // Only the summary posts. The reminder stages above are consumed by it.
+        store.insert(summary_receipt);
+        for stage_receipt in stage_receipts {
+            store.insert(stage_receipt);
+        }
+        store.save();
+        return Some(ResetCreditNotice {
+            kind: ResetCreditNoticeKind::Summary,
+            expirations: live.iter().map(|(_, expires_at)| *expires_at).collect(),
+        });
+    }
+    if due.is_empty() {
+        return None;
+    }
+    for stage_receipt in stage_receipts {
+        store.insert(stage_receipt);
+    }
+    store.save();
+    Some(ResetCreditNotice {
+        kind: ResetCreditNoticeKind::Reminder,
+        expirations: due,
+    })
+}
+
+/// Receipt for a summary of `credits` (`threshold` None), or for one credit at a reminder stage.
+fn receipt(credits: &[(&str, DateTime<Utc>)], threshold: Option<i64>) -> String {
+    let mut material = credits
+        .iter()
+        .map(|(id, expires_at)| format!("{id}\u{1f}{}", expires_at.timestamp()))
+        .collect::<Vec<_>>()
+        .join("\u{1e}");
+    if let Some(threshold) = threshold {
+        material.push('\u{1f}');
+        material.push_str(&threshold.to_string());
+    }
+    Sha256::digest(material.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests;
