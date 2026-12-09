@@ -82,6 +82,15 @@ apply to the CircleCI job only. The job also enables incremental compilation for
 workspace crates (`CARGO_PROFILE_DEV_INCREMENTAL=true`), and its target cache key
 ends with the ISO week from `.circleci-cache-week`.
 
+Toolchains are not cached on CircleCI. Rust is installed fresh on every run, and
+rustup checks components against the release manifest from static.rust-lang.org.
+Node is needed only on node 0. If the CircleCI image already reports the exact pin,
+the image's own Node is used. Otherwise, the official zip is downloaded and checked
+against the SHA-256 pinned in `scripts/circleci-pinned-node.sha256`. Any pipeline can write a CircleCI cache, so
+an executable toolchain is never restored from one. The build caches stay; their
+trust boundary is described in `.github/CI.md`. Setup timings are written to `setup-timings-<slice>.txt` in the
+`ci-timings` artifact (see `.github/CI.md`).
+
 A push to `main` or `master` skips the full checks when HEAD has the same tree as a
 parent that is the head of a PR into `main` and whose every `ci/circleci: pr-check`
 job finished green. The skip fails open, and merge-queue pushes always run the full

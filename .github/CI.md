@@ -62,6 +62,37 @@ nodes that share one immutable key would race: the first finisher keeps a cache
 that lacks the other node's files, for example the pnpm store, which only node 0
 fills.
 
+Toolchains are not cached on CircleCI. Rust is installed fresh on every run:
+rustup fetches the pinned Rust version over HTTPS from static.rust-lang.org and
+checks each component against that release's manifest, which comes from the
+same host. Only node 0 (`ci-checks`) needs Node. If the CircleCI image already
+reports the exact pinned version, that image Node is used as part of the trusted
+base image, with no download. Otherwise, the official zip is downloaded fresh
+and checked against the SHA-256 pinned in `scripts/circleci-pinned-node.sha256`
+before it is extracted. Any pipeline can write a
+CircleCI cache, so an executable toolchain is never restored from one. Setup
+seconds (Rust, and Node and pnpm on node 0) are written to
+`setup-timings-<slice>.txt` in the `ci-timings` artifact.
+
+The build caches (`pr-check-target-v4`, `pr-check-cargo-v2` and
+`pr-check-pnpm-v2`) still restore code that later runs execute: build-script
+and proc-macro binaries, crate sources and pnpm packages. They are kept on
+purpose (decided 2026-12-09) because of where the trust boundary sits:
+- Only people with push access can start a pipeline that writes them. Fork PRs
+  never run on CircleCI.
+- The job holds no secrets, and nothing it builds ships.
+
+The worst a planted cache can do is fake a green `pr-check`. If any of the
+three is suspect, bump all three key prefixes together (for example
+`pr-check-target-v4` to `-v5`, `pr-check-cargo-v2` to `-v3`, and
+`pr-check-pnpm-v2` to `-v3`). A restored target cache runs build scripts and
+proc macros, and those can write into the Cargo registry or pnpm store that the
+same job saves later, so bumping only one prefix is not enough. The bump only
+protects runs whose config has the new prefixes: the old caches stay in place,
+and a run on a commit without the bump still restores them. Cancel runs that
+started before the bump, and merge `main` into open branches before trusting
+their next green check.
+
 The target cache also keeps incremental state for workspace crates
 (`CARGO_PROFILE_DEV_INCREMENTAL=true`; dependencies stay non-incremental). Its
 key ends with the ISO week in `.circleci-cache-week`, which the `Stamp the target
