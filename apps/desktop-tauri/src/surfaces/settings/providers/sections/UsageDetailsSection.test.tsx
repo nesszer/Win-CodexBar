@@ -128,6 +128,25 @@ describe("UsageDetailsSection", () => {
     expect(screen.getByRole("img", { name: /PaceChartAriaLabel/i })).toBeInTheDocument();
   });
 
+  it("shows the on-pace budget without a chart when Rust sends no chart", () => {
+    const paces: WindowPaceDetail[] = [
+      {
+        windowId: "secondary",
+        budget: { now: 20, nextHour: 21, nextFiveHours: 45, today: 30 },
+        chart: null,
+      },
+    ];
+    render(
+      <UsageDetailsSection
+        provider={snapshot({ secondary: window(20, WEEK, null), secondaryLabel: "Weekly" })}
+        paces={paces}
+      />,
+    );
+    expect(screen.getByText(/On-pace budget/)).toBeInTheDocument();
+    expect(screen.getByText("now 20%")).toBeInTheDocument();
+    expect(screen.queryByRole("img", { name: /PaceChartAriaLabel/i })).not.toBeInTheDocument();
+  });
+
   it("skips the on-pace budget when the snapshot is not pace-authoritative", () => {
     // A Vercel spend budget: a monthly window with a reset, but no pace.
     const resetsAt = new Date(Date.now() + 17 * 24 * 60 * 60 * 1000).toISOString();
