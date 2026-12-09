@@ -36,13 +36,14 @@ import type { TabProps } from "../settingsTabs";
 import ProjectConversations from "./ProjectConversations";
 import SessionInspector from "./SessionInspector";
 import { UsageSpendProviderGroups } from "./UsageSpendProviderGroups";
+import { UsageSpendModelRanking } from "./UsageSpendModelRanking";
 import { UsageSpendTrendPanel } from "./UsageSpendTrendPanel";
 import { TokenActivityGrid } from "./TokenActivityGrid";
 import { mergeTokenActivity, type TokenActivityPoint } from "../../../lib/tokenActivity";
 import { EVENTS } from "../../../types/generated/bridgeNames";
 
 type Translate = (key: LocaleKey) => string;
-type BreakdownView = "providers" | "projects" | "sessions";
+type BreakdownView = "providers" | "models" | "projects" | "sessions";
 
 /**
  * Settings > Usage & Spend, laid out like the macOS pane: header and refresh,
@@ -373,6 +374,7 @@ function DashboardBody({
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
   const views: { id: BreakdownView; label: string }[] = [
     { id: "providers", label: t("UsageSpendViewProviders") },
+    ...(summary.modelGroups.length > 0 ? [{ id: "models" as const, label: t("UsageSpendViewModels") }] : []),
     { id: "projects", label: t("UsageSpendProjects") },
     { id: "sessions", label: t("UsageSpendViewSessions") },
   ];
@@ -422,6 +424,16 @@ function DashboardBody({
             showHeading={false}
             t={t}
           />
+        )}
+        {view === "models" && (
+          <div className="usage-spend__models">
+            {summary.modelGroups.map((group) => (
+              <div key={group.currency} className="usage-spend__currency">
+                <h4 className="usage-spend__currency-code">{group.currency}</h4>
+                <UsageSpendModelRanking group={group} t={t} />
+              </div>
+            ))}
+          </div>
         )}
         {view === "projects" && (
           <ProjectsPanel contract={contract} hidePersonalInfo={hidePersonalInfo} t={t} />

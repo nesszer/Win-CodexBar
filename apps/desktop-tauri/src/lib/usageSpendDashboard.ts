@@ -104,7 +104,21 @@ export function visibleUsageSpendSummary(summary: UsageSpendSummary, hidden: rea
     daily: summary.trend.daily.filter((point) => shown(point.sourceId)),
     hourly: summary.trend.hourly.filter((point) => shown(point.sourceId)),
   };
-  return { ...summary, rows, contract, trend };
+  // Shares divide by the whole currency group. Once a hidden provider's rows
+  // are removed they no longer describe the rows shown, so shares are dropped.
+  const modelGroups = summary.modelGroups
+    .map((group) => {
+      const kept = group.rows.filter((row) => !ids.has(row.providerId.trim().toLowerCase()));
+      if (kept.length === group.rows.length) return group;
+      return {
+        ...group,
+        modelCount: kept.length,
+        collapsedRowCount: Math.min(group.collapsedRowCount, kept.length),
+        rows: kept.map((row) => ({ ...row, share: null })),
+      };
+    })
+    .filter((group) => group.rows.length > 0);
+  return { ...summary, rows, contract, trend, modelGroups };
 }
 
 export interface CurrencyTotals {
