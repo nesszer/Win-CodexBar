@@ -232,6 +232,18 @@ fn claude_mythos_models_price_from_the_builtin_table() {
 }
 
 #[test]
+fn claude_mythos_5_2_prices_at_upstream_rates() {
+    // Upstream CostUsagePricingClaudeMythosTests: $8 in, $40 out, $10 5m write,
+    // $16 1h write (2x input), $0.20 cache read per million tokens.
+    // 100 input, 30 cache writes of which 20 are 1h, 20 cache reads, 5 output.
+    let cost = ClaudePricing::cost_usd_with_cache_ttl("claude-mythos-5-2", 100, 30, 20, 20, 5);
+    assert!((cost - 0.001424).abs() < 1e-12, "{cost}");
+    // Same request with all 10 cache writes at the 5m rate.
+    let cost = ClaudePricing::cost_usd_with_cache_ttl("claude-mythos-5-2", 100, 10, 0, 20, 5);
+    assert!((cost - 0.001104).abs() < 1e-12, "{cost}");
+}
+
+#[test]
 fn claude_scan_pricing_follows_the_canonical_table() {
     // Undated Sonnet 4.6 bills its full context at the standard $3/M: 240k = 0.72.
     // Sonnet 4.5 keeps the 200k tier for the whole request: 240k @ $6/M = 1.44. Opus 4.5-4.8
