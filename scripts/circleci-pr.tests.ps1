@@ -102,24 +102,28 @@ foreach ($frontendInput in @(
     Assert-True (-not (Test-FrontendSkippableDiff -ChangedFiles @('rust/src/lib.rs', $frontendInput))) "$frontendInput is a frontend input"
 }
 Assert-True (-not (Test-FrontendSkippableDiff -ChangedFiles @())) 'an empty diff runs the frontend'
-Assert-True (Get-FrontendSkipDecision -Slice 'ci-frontend' -ChangedFiles @('rust/src/lib.rs') -BaseState 'success').Skip 'frontend node, Rust-only diff, green base skips'
-Assert-True (-not (Get-FrontendSkipDecision -Slice 'ci-tests' -ChangedFiles @('rust/src/lib.rs') -BaseState 'success').Skip) 'only the frontend node skips'
-Assert-True (-not (Get-FrontendSkipDecision -Slice 'ci' -ChangedFiles @('rust/src/lib.rs') -BaseState 'success').Skip) 'the full ci slice never skips'
+Assert-True (Get-FrontendSkipDecision -Slice 'ci-frontend' -ChangedFiles @('rust/src/lib.rs') -BaseState 'success' -ProofOnMainline $true).Skip 'frontend node, Rust-only diff, green base skips'
+Assert-True (-not (Get-FrontendSkipDecision -Slice 'ci-tests' -ChangedFiles @('rust/src/lib.rs') -BaseState 'success' -ProofOnMainline $true).Skip) 'only the frontend node skips'
+Assert-True (-not (Get-FrontendSkipDecision -Slice 'ci' -ChangedFiles @('rust/src/lib.rs') -BaseState 'success' -ProofOnMainline $true).Skip) 'the full ci slice never skips'
 foreach ($state in @('pending', 'failure', 'error', '')) {
-    Assert-True (-not (Get-FrontendSkipDecision -Slice 'ci-frontend' -ChangedFiles @('rust/src/lib.rs') -BaseState $state).Skip) "a base pr-check state of '$state' runs the frontend"
+    Assert-True (-not (Get-FrontendSkipDecision -Slice 'ci-frontend' -ChangedFiles @('rust/src/lib.rs') -BaseState $state -ProofOnMainline $true).Skip) "a base pr-check state of '$state' runs the frontend"
 }
-Assert-True (-not (Get-FrontendSkipDecision -Slice 'ci-frontend' -ChangedFiles @('rust/src/lib.rs', 'apps/desktop-tauri/src/App.tsx') -BaseState 'success').Skip) 'a frontend file in the diff runs the frontend'
+Assert-True (-not (Get-FrontendSkipDecision -Slice 'ci-frontend' -ChangedFiles @('rust/src/lib.rs') -BaseState 'success' -ProofOnMainline $false).Skip) 'a merge-base off the main first-parent line runs the frontend (a branch push or port PR can halt green)'
+Assert-True (-not (Test-FrontendSkippableDiff -ChangedFiles @('rust/src/lib.rs', 'rust/src/core/provider/spec.rs', 'rust/src/core/provider/spec/mod.rs'))) 'a moved frontend input lists its old path (--no-renames) and runs the frontend'
+Assert-True (-not (Get-FrontendSkipDecision -Slice 'ci-frontend' -ChangedFiles @('rust/src/lib.rs', 'apps/desktop-tauri/src/App.tsx') -BaseState 'success' -ProofOnMainline $true).Skip) 'a frontend file in the diff runs the frontend'
 
 # Every Rust path the frontend slice reads must be in FrontendRustInputs. These
-# are the frontend files that name a Rust path on a code line; a new one fails
-# here until its Rust inputs are listed in circleci-pr-common.ps1.
-$frontendRustReaders = @(
-    'apps/desktop-tauri/scripts/check-locale-drift.mjs',
-    'apps/desktop-tauri/src/components/MenuCard.test.tsx',
-    'apps/desktop-tauri/src/components/providers/providerIcons.test.ts',
-    'apps/desktop-tauri/src/proof/locale.ts',
-    'apps/desktop-tauri/src/test/localeHarness.tsx',
-    'apps/desktop-tauri/vite.config.ts'
+# are the code lines in frontend files that name a Rust path. A new or changed
+# line fails here until its Rust inputs are listed in circleci-pr-common.ps1.
+$frontendRustReads = @(
+    'apps/desktop-tauri/scripts/check-locale-drift.mjs: const rustPath = resolve(repoRoot, "rust", "src", "locale.rs");',
+    'apps/desktop-tauri/scripts/check-locale-drift.mjs: die(2, "could not locate `locale_keys!` block in rust/src/locale.rs");',
+    'apps/desktop-tauri/src/components/MenuCard.test.tsx: import codexAccountsStateFull from "../../src-tauri/src/commands/bridge/fixtures/codex_accounts_state_full.json";',
+    'apps/desktop-tauri/src/components/providers/providerIcons.test.ts: const source = readFileSync(REPO_ROOT + "rust/src/core/provider/spec.rs", "utf8");',
+    'apps/desktop-tauri/src/proof/locale.ts: import englishFtl from "../../../../rust/src/locale/en-US.ftl?raw";',
+    'apps/desktop-tauri/src/proof/locale.ts: import ukFtl from "../../../../rust/src/locale/uk-UA.ftl?raw";',
+    'apps/desktop-tauri/src/test/localeHarness.tsx: const text = readFileSync(`${import.meta.dirname}/../../../../rust/src/locale/${file}`, "utf8");',
+    'apps/desktop-tauri/vite.config.ts: fileURLToPath(new URL("../../rust/src/locale", import.meta.url)),'
 )
 $codeExtensions = @('.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs')
 $appRoot = Join-Path $repoRoot 'apps\desktop-tauri'
@@ -129,20 +133,23 @@ foreach ($dir in @((Join-Path $appRoot 'src'), (Join-Path $appRoot 'scripts'), (
 }
 $scanFiles += @(Get-ChildItem -LiteralPath $appRoot -File)
 $rustReference = '(rust[/\\"''`]|src-tauri|\.rs[''"`?])'
-$foundReaders = @($scanFiles |
-    Where-Object { $_.Extension -in $codeExtensions -and $_.FullName -notmatch '[\\/](node_modules|generated)[\\/]' } |
-    Where-Object {
-        $lines = @(Get-Content -LiteralPath $_.FullName)
-        @($lines | Where-Object { $_ -cmatch $rustReference -and $_.Trim() -notmatch '^(//|\*|/\*)' }).Count -gt 0
-    } |
-    ForEach-Object { $_.FullName.Substring($repoRoot.Length + 1).Replace('\', '/') } |
-    Sort-Object)
-Assert-Equal ($foundReaders -join ',') (($frontendRustReaders | Sort-Object) -join ',') 'the frontend files that read Rust paths are the pinned set (list a new reader and its Rust inputs in FrontendRustInputs)'
+$foundReads = @(foreach ($scanFile in $scanFiles) {
+    if ($scanFile.FullName -match '[\\/](node_modules|generated)[\\/]') { continue }
+    if ($scanFile.Extension -notin $codeExtensions -and $scanFile.Name -ne 'package.json') { continue }
+    $relative = $scanFile.FullName.Substring($repoRoot.Length + 1).Replace('\', '/')
+    foreach ($line in @(Get-Content -LiteralPath $scanFile.FullName)) {
+        $code = $line.Trim()
+        if ($code -cmatch $rustReference -and $code -notmatch '^(//|\*|/\*)') { "$($relative): $code" }
+    }
+}) | Sort-Object
+Assert-Equal ($foundReads -join [Environment]::NewLine) (($frontendRustReads | Sort-Object) -join [Environment]::NewLine) 'the frontend code lines that name a Rust path are the pinned set (list a new reader and its Rust inputs in FrontendRustInputs)'
 foreach ($reader in @('rust/src/locale.rs', 'rust/src/locale', 'rust/src/core/provider/spec.rs')) {
     Assert-True (Test-Path -LiteralPath (Join-Path $repoRoot $reader)) "frontend Rust input $reader exists (a rename must update FrontendRustInputs)"
 }
 $gatesText = Get-Content -Raw -LiteralPath (Join-Path $scriptRoot 'circleci-pr-gates.ps1')
-Assert-True ($gatesText.Contains('Get-FrontendSkipDecision -Slice $slice -ChangedFiles $frontendChanged -BaseState $baseState')) 'gates apply the frontend decision to the merge-base diff'
+Assert-True ($gatesText.Contains('Get-FrontendSkipDecision -Slice $slice -ChangedFiles $frontendChanged -BaseState $baseState -ProofOnMainline $onMainline')) 'gates apply the frontend decision to the merge-base diff'
+Assert-True ($gatesText.Contains('diff --name-only --no-renames "$proofSha..$Sha"')) 'the frontend gate diff lists both paths of a move'
+Assert-True ($gatesText.Contains('diff --name-only --no-renames "$base..$Sha"')) 'the docs gate diff lists both paths of a move'
 Assert-True ($gatesText.IndexOf('Test-DocsOnlyDiff') -lt $gatesText.IndexOf('Get-FrontendSkipDecision')) 'the frontend gate runs inside the PR-only docs gate block'
 
 Write-Host '==> Trigger trigger gate decisions (Get-TriggerGateDecision)'

@@ -66,14 +66,18 @@ function Test-FrontendSkippableDiff {
     Gate 4 of the hosted pr-check, PR pipelines only: the ci-frontend node halts
     when the PR changes no frontend input since the commit it branched from and
     that commit's pr-check is green, so the same frontend inputs already passed.
-    ChangedFiles is the merge-base diff; BaseState is Get-PrCheckAggregateState
-    for the merge-base commit.
+    ChangedFiles is the merge-base diff (--no-renames, so a move lists both
+    paths); BaseState is Get-PrCheckAggregateState for the merge-base commit.
+    ProofOnMainline says that commit is on the first-parent line of main or
+    master. Only those commits ran the full pr-check: a feature-branch push or a
+    port/upstream-* PR can halt green at the scope gate without running it.
 #>
 function Get-FrontendSkipDecision {
     param(
         [AllowEmptyString()][string]$Slice,
         [AllowEmptyCollection()][string[]]$ChangedFiles,
-        [AllowEmptyString()][string]$BaseState
+        [AllowEmptyString()][string]$BaseState,
+        [bool]$ProofOnMainline
     )
 
     if ($Slice -ne 'ci-frontend') {
@@ -81,6 +85,9 @@ function Get-FrontendSkipDecision {
     }
     if (-not (Test-FrontendSkippableDiff -ChangedFiles $ChangedFiles)) {
         return [pscustomobject]@{ Skip = $false; Reason = 'Frontend gate: the diff changes a frontend input. Running the frontend checks.' }
+    }
+    if (-not $ProofOnMainline) {
+        return [pscustomobject]@{ Skip = $false; Reason = 'Frontend gate: the merge-base is not on the first-parent line of main or master. Running the frontend checks.' }
     }
     if ($BaseState -ne 'success') {
         return [pscustomobject]@{ Skip = $false; Reason = "Frontend gate: base pr-check is '$BaseState', not success. Running the frontend checks." }

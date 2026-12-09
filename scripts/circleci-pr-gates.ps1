@@ -21,8 +21,9 @@
     4. Frontend gate  - on PRs, the ci-frontend node alone skips when every
                         file changed since the merge-base is a Rust source or
                         doc the frontend slice does not read
-                        (Test-FrontendSkippableDiff) and the merge-base
-                        commit's pr-check is green. Any git or API error runs
+                        (Test-FrontendSkippableDiff), the merge-base is on
+                        the first-parent line of origin/main or origin/master,
+                        and its pr-check is green. Any git or API error runs
                         the frontend checks.
 
     Each true skip calls `circleci-agent step halt`. main/master and
@@ -248,7 +249,7 @@ if ($isMainPush -or -not [string]::IsNullOrWhiteSpace($base)) {
     if (-not $isMainPush) {
         # Two-dot tree diff: the base fetched at depth 1 may lack a merge
         # base for a three-dot diff.
-        $changed = & git -C $RepoRoot diff --name-only "$base..$Sha"
+        $changed = & git -C $RepoRoot diff --name-only --no-renames "$base..$Sha"
         if ($LASTEXITCODE -ne 0) {
             Write-Host 'git diff against base failed: cannot evaluate docs-only gate; running full checks (fail open).'
             $changed = $null
@@ -274,11 +275,27 @@ if ($isMainPush -or -not [string]::IsNullOrWhiteSpace($base)) {
                 $mergeBase = Invoke-GitFirstLine -Arguments @('-C', $RepoRoot, 'merge-base', $base, $Sha)
                 if ($mergeBase.ExitCode -eq 0 -and $mergeBase.Line -match '^[0-9a-f]{40}$') {
                     $proofSha = $mergeBase.Line
-                    $frontendChanged = @(& git -C $RepoRoot diff --name-only "$proofSha..$Sha")
+                    $frontendChanged = @(& git -C $RepoRoot diff --name-only --no-renames "$proofSha..$Sha")
                     if ($LASTEXITCODE -ne 0) { $proofSha = ''; $frontendChanged = @() }
                 }
                 $baseState = ''
+                $onMainline = $false
                 if ($proofSha -and (Test-FrontendSkippableDiff -ChangedFiles $frontendChanged)) {
+                    try {
+                        foreach ($mainRef in @('origin/main', 'origin/master')) {
+                            # --quiet keeps stderr empty, so a missing ref is not a
+                            # native-command error under ErrorActionPreference Stop.
+                            $refSha = @(& git -C $RepoRoot rev-parse --verify --quiet "$mainRef^{commit}")
+                            if ($LASTEXITCODE -ne 0 -or $refSha.Count -eq 0) { continue }
+                            $mainline = @(& git -C $RepoRoot rev-list --first-parent --max-count=2000 $refSha[0])
+                            if ($LASTEXITCODE -eq 0 -and $mainline -contains $proofSha) { $onMainline = $true; break }
+                        }
+                    } catch {
+                        Write-Host "Frontend gate: main line read failed ($($_.Exception.Message))."
+                        $onMainline = $false
+                    }
+                }
+                if ($onMainline) {
                     try {
                         $repo = Get-GitHubRepoForStatus -RepoRoot $RepoRoot
                         if ([string]::IsNullOrWhiteSpace($repo)) { throw 'GitHub owner/repo is unknown.' }
@@ -288,7 +305,7 @@ if ($isMainPush -or -not [string]::IsNullOrWhiteSpace($base)) {
                         $baseState = ''
                     }
                 }
-                $frontend = Get-FrontendSkipDecision -Slice $slice -ChangedFiles $frontendChanged -BaseState $baseState
+                $frontend = Get-FrontendSkipDecision -Slice $slice -ChangedFiles $frontendChanged -BaseState $baseState -ProofOnMainline $onMainline
                 if ($frontend.Skip) {
                     Invoke-GateHalt -Reason "$($frontend.Reason) Compared with $proofSha."
                     exit 0

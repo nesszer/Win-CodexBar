@@ -160,15 +160,20 @@ run halted by `CI_BUDGET_MODE` or the docs-only gate also counts as green.
 
 Frontend skip: on a PR, node 2 (`ci-frontend`) halts when every file changed
 since the merge-base with the PR base is a Rust source or a doc the frontend
-slice does not read, and the merge-base commit's `ci/circleci: pr-check` is
-green on every job. The same frontend inputs then already passed. Nodes 0 and 1
+slice does not read, the merge-base is on the first-parent line of
+`origin/main` or `origin/master`, and its `ci/circleci: pr-check` is green on
+every job. The same frontend inputs then already passed. Commits off that line
+don't count: a branch push or a `port/upstream-*` PR can halt green without
+running the checks. The diff uses `--no-renames`, so moving a frontend input
+lists its old path too. Nodes 0 and 1
 still run, so the Rust checks and the generated-bindings drift check still
 cover the change. Rust files the frontend slice reads stay inputs:
 `rust/src/locale.rs`, `rust/src/locale/` and `rust/src/core/provider/spec.rs`
 (`FrontendRustInputs` in `scripts/circleci-pr-common.ps1`). So do manifests,
 lockfiles, scripts, CI config and every other file under `apps/desktop-tauri/`.
-`scripts/circleci-pr.tests.ps1` pins the frontend files that name a Rust path,
-so a new reader fails CI until its inputs are listed. The skip fails open on any
+`scripts/circleci-pr.tests.ps1` (node 0) pins every frontend code line that
+names a Rust path, so a new or changed reader fails CI until its inputs are
+listed. The skip fails open on any
 git, API or rate-limit error, and never applies to `main`, `master` or
 merge-queue pushes. It saves node 2's credits (about 190 s per run); it does not
 shorten the run, which node 1 sets. Caveat: a `main` commit that
