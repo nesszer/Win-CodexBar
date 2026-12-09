@@ -469,11 +469,12 @@ fn claude_account_rows(
     Ok(Some(rows))
 }
 
-/// One Claude account's fetch context, built the way the desktop refresh
-/// builds it for that account (a cookie account carries its cookie header, an
-/// OAuth account its token under OAuth) and marked isolated, so its row never
-/// reports the ambient Claude login. `web_timeout` applies the `/usage`
-/// request budget and its short optional-join grace.
+/// One Claude account's fetch context, marked isolated so its row never
+/// reports the ambient Claude login: a cookie account carries its own cookie
+/// header and an OAuth account its token under OAuth. Unlike the desktop
+/// refresh, the stored manual cookie and stored key are dropped, so one saved
+/// credential never answers for every account. `web_timeout` applies the
+/// `/usage` request budget and its short optional-join grace.
 fn claude_account_context(
     account: &TokenAccount,
     settings: &Settings,
@@ -775,9 +776,11 @@ fn passive_account_rows(plan: &AccountPlan) -> Vec<AccountFetchEnvelope> {
     .1
 }
 
-/// The context the desktop refresh would use with `account` selected, marked
-/// isolated: each row describes that one account, so providers must not fall
-/// back to an ambient login (Grok's ~/.grok switch) or another credential.
+/// The context for `account` alone, marked isolated. For providers whose
+/// manual cookie outranks the token account (Claude, Replicate) this differs
+/// from the desktop refresh: the stored cookie and key are dropped. Each row
+/// describes that one account, so providers must not fall back to an ambient
+/// login (Grok's ~/.grok switch) or another credential.
 fn account_fetch_context(
     provider_id: ProviderId,
     settings: &Settings,
