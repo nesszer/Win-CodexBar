@@ -54,6 +54,7 @@ function baseDetail(over: Partial<ProviderDetail> = {}): ProviderDetail {
     region: null,
     manualCookieMissing: false,
     acceptsManualUserAgent: false,
+    windowPaces: [],
     ...over,
   };
 }

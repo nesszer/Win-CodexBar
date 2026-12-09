@@ -153,6 +153,95 @@ Assert-Equal (Get-PrCheckAggregateState -Statuses @((New-Status 'success' 'halt'
 Assert-Equal (Get-PrCheckAggregateState -Statuses @((New-Status 'success' 'halt'), (New-Status 'failure' 'pr'), (New-Status 'pending' 'pr'))) 'failure' 'a branch-push halt does not hide a failed PR job'
 Assert-Equal (Get-PrCheckAggregateState -Statuses @((New-Status 'success' 'pr'), (New-Status 'pending' 'pr'), (New-Status 'success' 'halt'))) 'success' 'every job green yields success'
 
+Assert-True (-not (Get-ProvenTreeDecision -HeadTree $treeA -Parents @([pscustomobject]@{ Sha = 'p6'; Tree = $treeA; PrCheckState = 'unproven' })).Skip) 'a green parent whose job never ran the slices runs'
+$urlA = 'https://app.circleci.com/workflow/7a6f391b-68df-4f5c-b1c1-fd125ea9d93c/job/51f4621a-96e9-4f3c-9173-4404436d9b70'
+$urlB = 'https://app.circleci.com/workflow/5597cbd9-353c-468a-820b-1e84ab91643a/job/ebe5ecc6-3d49-4460-a697-eda4b1639807'
+Assert-Equal (@(Get-PrCheckJobUrls -Statuses @((New-Status 'success' $urlA), (New-Status 'pending' $urlA), (New-Status 'success' $urlB), (New-Status 'success' 'x' 'other'))) -join ',') "$urlA,$urlB" 'job URLs are distinct, newest first, pr-check only'
+Assert-Equal @(Get-PrCheckJobUrls -Statuses @()).Count 0 'no statuses yields no job URLs'
+
+Write-Host '==> pr-check job evidence (Get-CircleJobRefFromStatusUrl, Test-PrCheckJobRanAllSlices)'
+$ref = Get-CircleJobRefFromStatusUrl -Url $urlA
+Assert-Equal $ref.WorkflowId '7a6f391b-68df-4f5c-b1c1-fd125ea9d93c' 'workflow id from a status URL'
+Assert-Equal $ref.JobId '51f4621a-96e9-4f3c-9173-4404436d9b70' 'job id from a status URL'
+foreach ($badUrl in @('', 'https://circleci.com/gh/x/y/12', "$urlA/extra", $urlA.ToUpperInvariant(), $urlA.Replace('app.circleci.com', 'app.circleci.com.evil.example'))) {
+    Assert-True ($null -eq (Get-CircleJobRefFromStatusUrl -Url $badUrl)) "no job ref from '$badUrl'"
+}
+# Fixtures keep only the fields the check reads (live jobs 2489 and 2442 have
+# this shape; their author and committer fields are left out).
+$jobSha = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678'
+$jobId = '51f4621a-96e9-4f3c-9173-4404436d9b70'
+$workflowId = '7a6f391b-68df-4f5c-b1c1-fd125ea9d93c'
+function New-JobStep([string]$Name, [object[]]$Statuses) {
+    $i = 0
+    [pscustomobject]@{ name = $Name; actions = @($Statuses | ForEach-Object { [pscustomobject]@{ index = $i; status = $_ }; $i++ }) }
+}
+function New-CiJob {
+    param([int]$Parallel = 4, [object[]]$Steps, [string]$Status = 'success', [string]$Sha = $jobSha, [string]$JobName = 'pr-check')
+    [pscustomobject]@{
+        vcs_revision = $Sha; status = $Status; parallel = $Parallel
+        workflows = [pscustomobject]@{ job_id = $jobId; job_name = $JobName; workflow_id = $workflowId }
+        steps = $Steps
+    }
+}
+$gateStep = New-JobStep 'Budget, trigger, and docs-only gates; stamp the target cache week' @('success', 'success', 'success', 'success')
+$sliceStep = New-JobStep $PrCheckSliceStepName @('success', 'success', 'success', 'success')
+$ran = New-CiJob -Steps @($gateStep, $sliceStep)
+Assert-True (Test-PrCheckJobRanAllSlices -Job $ran -Sha $jobSha -JobId $jobId -WorkflowId $workflowId) 'a job whose slice step succeeded on every node is evidence'
+Assert-True (Test-PrCheckJobRanAllSlices -Job (New-CiJob -Parallel 3 -Steps @((New-JobStep $PrCheckSliceStepName @('success', 'success', 'success')))) -Sha $jobSha -JobId $jobId -WorkflowId $workflowId) 'node count comes from the job (older 3-node jobs count)'
+Assert-True (-not (Test-PrCheckJobRanAllSlices -Job (New-CiJob -Steps @($gateStep)) -Sha $jobSha -JobId $jobId -WorkflowId $workflowId)) 'a job that halted at a gate (budget-off, docs-only, proven tree) is not evidence'
+Assert-True (-not (Test-PrCheckJobRanAllSlices -Job (New-CiJob -Steps @($gateStep, (New-JobStep $PrCheckSliceStepName @('success', 'failed', 'success', 'success')))) -Sha $jobSha -JobId $jobId -WorkflowId $workflowId)) 'a failed node is not evidence'
+Assert-True (-not (Test-PrCheckJobRanAllSlices -Job (New-CiJob -Steps @($gateStep, (New-JobStep $PrCheckSliceStepName @('success', 'success', 'success')))) -Sha $jobSha -JobId $jobId -WorkflowId $workflowId)) 'a node that never reached the slice step is not evidence'
+$dupStep = [pscustomobject]@{ name = $PrCheckSliceStepName; actions = @(0, 0, 1, 2 | ForEach-Object { [pscustomobject]@{ index = $_; status = 'success' } }) }
+Assert-True (-not (Test-PrCheckJobRanAllSlices -Job (New-CiJob -Steps @($dupStep)) -Sha $jobSha -JobId $jobId -WorkflowId $workflowId)) 'four actions that miss node 3 are not evidence'
+Assert-True (-not (Test-PrCheckJobRanAllSlices -Job (New-CiJob -Steps @($gateStep, $sliceStep, $sliceStep)) -Sha $jobSha -JobId $jobId -WorkflowId $workflowId)) 'a repeated slice step is not evidence'
+Assert-True (-not (Test-PrCheckJobRanAllSlices -Job (New-CiJob -Steps @($gateStep, (New-JobStep "Provision pinned toolchain and run this node's local-check slice" @('success', 'success', 'success', 'success')))) -Sha $jobSha -JobId $jobId -WorkflowId $workflowId)) 'only the exact slice step name counts'
+Assert-True (-not (Test-PrCheckJobRanAllSlices -Job (New-CiJob -Status 'failed' -Steps @($gateStep, $sliceStep)) -Sha $jobSha -JobId $jobId -WorkflowId $workflowId)) 'a failed job is not evidence'
+Assert-True (-not (Test-PrCheckJobRanAllSlices -Job (New-CiJob -JobName 'other' -Steps @($gateStep, $sliceStep)) -Sha $jobSha -JobId $jobId -WorkflowId $workflowId)) 'another job name is not evidence'
+Assert-True (-not (Test-PrCheckJobRanAllSlices -Job $ran -Sha ('0' * 40) -JobId $jobId -WorkflowId $workflowId)) 'a job for another commit is not evidence'
+Assert-True (-not (Test-PrCheckJobRanAllSlices -Job $ran -Sha $jobSha -JobId '00000000-0000-0000-0000-000000000000' -WorkflowId $workflowId)) 'a job other than the one in the status is not evidence'
+Assert-True (-not (Test-PrCheckJobRanAllSlices -Job (New-CiJob -Parallel 0 -Steps @()) -Sha $jobSha -JobId $jobId -WorkflowId $workflowId)) 'a job with no nodes is not evidence'
+Assert-True (-not (Test-PrCheckJobRanAllSlices -Job $null -Sha $jobSha -JobId $jobId -WorkflowId $workflowId)) 'no job is not evidence'
+Assert-True (-not (Test-PrCheckJobRanAllSlices -Job ([pscustomobject]@{ vcs_revision = $jobSha; status = 'success' }) -Sha $jobSha -JobId $jobId -WorkflowId $workflowId)) 'a job record missing fields is not evidence'
+Assert-True (Test-PrCheckJobRanAllSlices -Job (New-CiJob -Status 'fixed' -Steps @($gateStep, $sliceStep)) -Sha $jobSha -JobId $jobId -WorkflowId $workflowId) "a 'fixed' job (green after a red build) is evidence"
+Assert-True (-not (Test-PrCheckJobRanAllSlices -Job $ran -Sha $jobSha -JobId $jobId -WorkflowId '00000000-0000-0000-0000-000000000000')) 'a job from another workflow is not evidence'
+Assert-True (-not (Test-PrCheckJobRanAllSlices -Job (New-CiJob -Parallel 0 -Steps @((New-JobStep $PrCheckSliceStepName @()))) -Sha $jobSha -JobId $jobId -WorkflowId $workflowId)) 'a zero-node job with an empty slice step is not evidence'
+Assert-True (-not (Test-PrCheckJobRanAllSlices -Job (New-CiJob -Steps @((New-JobStep $PrCheckSliceStepName @('success', 'success', 'success', 'success', 'failed')))) -Sha $jobSha -JobId $jobId -WorkflowId $workflowId)) 'an extra failed action on the slice step is not evidence'
+Assert-True ($null -eq (Get-CircleJobRefFromStatusUrl -Url "$urlA`n")) 'no job ref from a URL with a trailing newline'
+
+Write-Host '==> Proven-tree evidence state (Get-PrCheckEvidenceState, Test-PrCheckJobEvidence)'
+$project = 'circleci/NEXu54nDSfmgyJzxZ94jPH/D9XGye15Fdwi1TbFiykFTY'
+$urlHalted = 'https://app.circleci.com/workflow/11111111-1111-4111-8111-111111111111/job/22222222-2222-4222-8222-222222222222'
+$urlBroken = 'https://app.circleci.com/workflow/33333333-3333-4333-8333-333333333333/job/44444444-4444-4444-8444-444444444444'
+$haltedJob = New-CiJob -Steps @($gateStep)
+$haltedJob.workflows = [pscustomobject]@{ job_id = '22222222-2222-4222-8222-222222222222'; job_name = 'pr-check'; workflow_id = '11111111-1111-4111-8111-111111111111' }
+function New-FakeCircle([hashtable]$Responses) {
+    $script:fakeCircleCalls = 0
+    return { param($Uri) $script:fakeCircleCalls++; if (-not $Responses.ContainsKey($Uri)) { throw "404 $Uri" }; $Responses[$Uri] }.GetNewClosure()
+}
+function New-V2Jobs([string]$Id, [object]$Number, [string]$Slug = $project) { [pscustomobject]@{ items = @([pscustomobject]@{ id = $Id; name = 'pr-check'; project_slug = $Slug; job_number = $Number }) } }
+$circle = @{
+    'https://circleci.com/api/v2/workflow/7a6f391b-68df-4f5c-b1c1-fd125ea9d93c/job' = (New-V2Jobs $jobId 2489)
+    "https://circleci.com/api/v1.1/project/$project/2489" = $ran
+    'https://circleci.com/api/v2/workflow/11111111-1111-4111-8111-111111111111/job' = (New-V2Jobs '22222222-2222-4222-8222-222222222222' 2442)
+    "https://circleci.com/api/v1.1/project/$project/2442" = $haltedJob
+}
+$fetch = New-FakeCircle $circle
+Assert-Equal (Get-PrCheckEvidenceState -Statuses @((New-Status 'success' $urlA)) -Sha $jobSha -Project $project -Fetch $fetch) 'success' 'a green job that ran every slice proves the parent'
+Assert-Equal (Get-PrCheckEvidenceState -Statuses @((New-Status 'success' $urlHalted)) -Sha $jobSha -Project $project -Fetch $fetch) 'unproven' 'a parent green only from a gate halt is unproven'
+Assert-Equal (Get-PrCheckEvidenceState -Statuses @((New-Status 'success' ''), (New-Status 'success' $urlBroken), (New-Status 'success' $urlHalted), (New-Status 'success' $urlA)) -Sha $jobSha -Project $project -Fetch $fetch) 'success' 'an empty URL, a failed read and a halted job before the proving job do not stop the search'
+Assert-Equal (Get-PrCheckEvidenceState -Statuses @((New-Status 'success' $urlA)) -Sha ('0' * 40) -Project $project -Fetch $fetch) 'unproven' 'a job for another commit leaves the parent unproven'
+$fetch = New-FakeCircle $circle
+Assert-Equal (Get-PrCheckEvidenceState -Statuses @((New-Status 'success' $urlA), (New-Status 'pending' $urlHalted)) -Sha $jobSha -Project $project -Fetch $fetch) 'pending' 'a pending job blocks before any CircleCI read'
+Assert-Equal $script:fakeCircleCalls 0 'no CircleCI read while a pr-check job is not green'
+$otherSlug = $circle.Clone(); $otherSlug['https://circleci.com/api/v2/workflow/7a6f391b-68df-4f5c-b1c1-fd125ea9d93c/job'] = (New-V2Jobs $jobId 2489 'circleci/other/project')
+Assert-Equal (Get-PrCheckEvidenceState -Statuses @((New-Status 'success' $urlA)) -Sha $jobSha -Project $project -Fetch (New-FakeCircle $otherSlug)) 'unproven' 'a job in another CircleCI project is not evidence'
+$noNumber = $circle.Clone(); $noNumber['https://circleci.com/api/v2/workflow/7a6f391b-68df-4f5c-b1c1-fd125ea9d93c/job'] = (New-V2Jobs $jobId $null)
+Assert-Equal (Get-PrCheckEvidenceState -Statuses @((New-Status 'success' $urlA)) -Sha $jobSha -Project $project -Fetch (New-FakeCircle $noNumber)) 'unproven' 'a v2 job without a job number is not evidence'
+Assert-Equal (Get-PrCheckEvidenceState -Statuses @((New-Status 'success' $urlA)) -Sha $jobSha -Project $project -Fetch (New-FakeCircle @{})) 'unproven' 'CircleCI reads that all fail leave the parent unproven'
+$configText = Get-Content -Raw -LiteralPath (Join-Path $repoRoot '.circleci\config.yml')
+Assert-True ($configText.Contains("name: $PrCheckSliceStepName")) 'config.yml still names the slice step the proven-tree gate looks for'
+Assert-True ($configText -match '(?m)^\s+CBX_CIRCLECI_PROJECT: circleci/NEXu54nDSfmgyJzxZ94jPH/D9XGye15Fdwi1TbFiykFTY\s*$') 'config.yml pins the CircleCI project for the evidence reads'
+
 Write-Host '==> GitHub remote parsing (Get-GitHubRepoFromRemote)'
 Assert-Equal (Get-GitHubRepoFromRemote -Url 'https://github.com/nesszer/Win-CodexBar.git') 'nesszer/Win-CodexBar' 'https remote with .git'
 Assert-Equal (Get-GitHubRepoFromRemote -Url 'https://x-access-token@github.com/nesszer/Win-CodexBar') 'nesszer/Win-CodexBar' 'https remote with a user in the URL'

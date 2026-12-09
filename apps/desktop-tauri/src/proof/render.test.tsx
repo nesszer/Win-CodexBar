@@ -48,6 +48,14 @@ describe("proof build renders App over the mocked bridge", { timeout: 60_000 }, 
     expect((await screen.findAllByText(/personal@example\.com/)).length).toBeGreaterThan(0);
   });
 
+  it("shows the on-pace budget and pace chart for the Codex weekly window", async () => {
+    await renderProof("?window=settings&tab=providers:codex&fixture=two-codex-accounts");
+    expect((await screen.findAllByText(/On-pace budget/)).length).toBeGreaterThan(0);
+    expect(
+      (await screen.findAllByRole("img", { name: /Average usage pace and projection/ })).length,
+    ).toBeGreaterThan(0);
+  });
+
   it("renders the main window with no providers enabled", async () => {
     const router = await renderProof("?window=main&fixture=empty");
     await vi.waitFor(

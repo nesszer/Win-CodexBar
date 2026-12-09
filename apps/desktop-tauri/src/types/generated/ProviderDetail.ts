@@ -10,6 +10,7 @@ import type { ProviderStateKind } from "./ProviderStateKind";
 import type { ProviderUsageItemSnapshot } from "./ProviderUsageItemSnapshot";
 import type { RateWindowSnapshot } from "./RateWindowSnapshot";
 import type { SubscriptionMetadataSnapshot } from "./SubscriptionMetadataSnapshot";
+import type { WindowPaceDetail } from "./WindowPaceDetail";
 
 /**
  * DTO for the provider detail pane in the Settings Providers tab.
@@ -83,4 +84,11 @@ manualCookieMissing: boolean,
  * The provider sends a User-Agent saved with manual cookies (upstream
  * 0.84.0 #4940); offers the User-Agent field under the Cookie header.
  */
-acceptsManualUserAgent: boolean, };
+acceptsManualUserAgent: boolean, 
+/**
+ * Pace budget and chart per rate window (Settings usage details). Filled
+ * from the cached snapshot; `None` (left out of the payload) while there
+ * is no snapshot or no window has a budget or chart. ts-rs only makes
+ * `Option` fields optional, which is why this is not a bare `Vec`.
+ */
+windowPaces?: Array<WindowPaceDetail>, };

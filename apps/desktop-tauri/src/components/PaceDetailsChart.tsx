@@ -1,5 +1,4 @@
-import type { RateWindowSnapshot } from "../types/bridge";
-import { getPaceChartSnapshot } from "../lib/paceBudget";
+import type { PaceChartSnapshot } from "../types/bridge";
 import type { LocaleKey } from "../i18n/keys";
 
 const CHART_WIDTH = 300;
@@ -16,14 +15,12 @@ function chartY(percent: number): number {
 }
 
 export default function PaceDetailsChart({
-  snap,
+  chart,
   t,
 }: {
-  snap: RateWindowSnapshot;
+  chart: PaceChartSnapshot;
   t: (key: LocaleKey) => string;
 }) {
-  const chart = getPaceChartSnapshot(snap);
-  if (!chart) return null;
 
   const startX = chartX(0);
   const startY = chartY(0);
