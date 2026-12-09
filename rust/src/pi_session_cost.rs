@@ -19,6 +19,13 @@ use crate::agent_sessions::pi_family::roots::{
 use crate::core::{CostUsagePricing, ModelsDevPricingSnapshot, pricing_snapshot};
 use crate::cost_scanner::CostSummary;
 
+mod breakdown;
+
+use breakdown::PiFileMeta;
+pub use breakdown::{
+    PiBreakdowns, PiProjectBreakdown, PiSessionBreakdown, PiUsageTotals, UNKNOWN_PROJECT_NAME,
+};
+
 /// The Pi backend that owns a row's pricing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PiMappedProvider {
@@ -154,13 +161,17 @@ pub fn scan_pi_compatible_into(
 /// into their native summaries. This path keeps the same parser and pricing,
 /// but accepts both mapped providers and shares one deduplication set across
 /// both roots so standalone Pi history is not double-counted.
+///
+/// Also fills `breakdowns` with the per-session and per-project rows, built
+/// from the same counted rows as the totals.
 pub fn scan_pi_into(
     summary: &mut CostSummary,
     cutoff: DateTime<Utc>,
     cancel: Option<&AtomicBool>,
     seen_entries: &mut HashSet<String>,
+    breakdowns: &mut PiBreakdowns,
 ) -> PiScanEvidence {
-    scan_roots_into(
+    scan_roots_with_breakdowns(
         summary,
         cutoff,
         cancel,
@@ -168,6 +179,7 @@ pub fn scan_pi_into(
         pi_compatible_session_roots(scan_home()),
         None,
         &pricing_snapshot(),
+        Some(breakdowns),
     )
 }
 
@@ -245,6 +257,29 @@ fn scan_roots_into(
     target: Option<PiMappedProvider>,
     pricing: &ModelsDevPricingSnapshot,
 ) -> PiScanEvidence {
+    scan_roots_with_breakdowns(
+        summary,
+        cutoff,
+        cancel,
+        seen_entries,
+        roots,
+        target,
+        pricing,
+        None,
+    )
+}
+
+/// [`scan_roots_into`] that also records per-session rows when `breakdowns` is set.
+fn scan_roots_with_breakdowns(
+    summary: &mut CostSummary,
+    cutoff: DateTime<Utc>,
+    cancel: Option<&AtomicBool>,
+    seen_entries: &mut HashSet<String>,
+    roots: Vec<PathBuf>,
+    target: Option<PiMappedProvider>,
+    pricing: &ModelsDevPricingSnapshot,
+    mut breakdowns: Option<&mut PiBreakdowns>,
+) -> PiScanEvidence {
     let mut sessions = 0u32;
     let mut evidence = PiScanEvidence::default();
     for root in roots {
@@ -259,9 +294,18 @@ fn scan_roots_into(
                 return false;
             }
             let before = seen_entries.len();
+            let mut totals = PiUsageTotals::default();
+            let mut last_activity: Option<DateTime<Utc>> = None;
             let file = for_each_pi_entry(path, cutoff, target, seen_entries, pricing, |entry| {
                 apply_entry(summary, &entry);
+                if breakdowns.is_some() {
+                    totals.add_entry(&entry);
+                    last_activity = last_activity.max(entry.timestamp);
+                }
             });
+            if let Some(breakdowns) = breakdowns.as_deref_mut() {
+                breakdowns.record_file(path, &file.meta, totals, last_activity);
+            }
             if file.counted > 0 || seen_entries.len() > before {
                 sessions += 1;
             }
@@ -345,10 +389,11 @@ fn walk_jsonl(
     complete
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug)]
 struct PiFileScanResult {
     counted: u32,
     complete: bool,
+    meta: PiFileMeta,
 }
 
 fn for_each_pi_entry(
@@ -363,11 +408,12 @@ fn for_each_pi_entry(
         return PiFileScanResult {
             counted: 0,
             complete: false,
+            meta: PiFileMeta::default(),
         };
     };
     let mut counted = 0u32;
     let mut complete = true;
-    let mut session_id = None;
+    let mut meta = PiFileMeta::default();
     let reader = BufReader::new(file);
     for (ordinal, line_result) in reader.lines().enumerate() {
         let Ok(line) = line_result else {
@@ -381,13 +427,7 @@ fn for_each_pi_entry(
             complete = false;
             continue;
         };
-        if session_id.is_none() {
-            session_id = value
-                .get("id")
-                .and_then(|id| id.as_str())
-                .filter(|_| value.get("type").and_then(Value::as_str) == Some("session"))
-                .map(str::to_string);
-        }
+        meta.apply(&value);
         let Some(entry) = parse_pi_assistant_entry_any(&value, pricing) else {
             // Malformed rows from unsupported backends affect only standalone
             // history, so a native scan keeps its completeness.
@@ -414,14 +454,57 @@ fn for_each_pi_entry(
         if target.is_some_and(|target| entry.provider != Some(target)) {
             continue;
         }
-        let entry_id = entry_dedup_key(&value, path, ordinal, session_id.as_deref());
+        let entry_id = entry_dedup_key(&value, path, ordinal, meta.session_id.as_deref());
         if !seen.insert(entry_id) {
             continue;
         }
         on_entry(entry);
         counted += 1;
     }
-    PiFileScanResult { counted, complete }
+    PiFileScanResult {
+        counted,
+        complete,
+        meta,
+    }
+}
+
+impl PiFileMeta {
+    /// Applies one metadata record. Usage rows carry no metadata, so they fall through.
+    fn apply(&mut self, value: &Value) {
+        let text = |key: &str| {
+            value
+                .get(key)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        };
+        match value.get("type").and_then(Value::as_str) {
+            Some("session") => {
+                if self.session_id.is_none() {
+                    self.session_id = value.get("id").and_then(Value::as_str).map(str::to_string);
+                }
+                if self.cwd.is_none() {
+                    self.cwd = text("cwd");
+                }
+                // A header title counts only until a title record takes the slot.
+                if !self.title_recorded && self.title.is_none() {
+                    self.title = text("title");
+                }
+            }
+            Some("title") => {
+                self.title_recorded = true;
+                self.title = text("title");
+            }
+            Some("session_info") => {
+                if let Some(name) = value.get("name").and_then(Value::as_str) {
+                    self.title_recorded = true;
+                    self.title = Some(name.trim().to_string()).filter(|s| !s.is_empty());
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 fn looks_like_usage_candidate(value: &Value) -> bool {

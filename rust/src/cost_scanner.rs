@@ -164,6 +164,11 @@ pub struct CostSummary {
     /// from list prices (opt-in OpenCode history in the Codex view, upstream
     /// #4786). Zero everywhere else.
     pub recorded_cost_rows: u32,
+    /// Pi conversations (upstream #5025), one row per session, built from the
+    /// same rows as the totals. Empty for every other provider.
+    pub pi_sessions: Vec<crate::pi_session_cost::PiSessionBreakdown>,
+    /// Pi projects: sessions grouped by working directory. Empty for every other provider.
+    pub pi_projects: Vec<crate::pi_session_cost::PiProjectBreakdown>,
     /// Period start date
     pub period_start: Option<NaiveDate>,
     /// Period end date
@@ -515,12 +520,17 @@ impl CostScanner {
             ..CostSummary::default()
         };
         let mut seen_entries = HashSet::new();
+        let mut breakdowns = crate::pi_session_cost::PiBreakdowns::default();
         let evidence = crate::pi_session_cost::scan_pi_into(
             &mut summary,
             window.cutoff,
             cancel,
             &mut seen_entries,
+            &mut breakdowns,
         );
+        let (pi_sessions, pi_projects) = breakdowns.into_rows();
+        summary.pi_sessions = pi_sessions;
+        summary.pi_projects = pi_projects;
         summary.history_coverage_established = evidence.complete && !is_cancelled(cancel);
         summary.known_zero = summary.history_coverage_established
             && summary.sessions_count == 0
