@@ -46,6 +46,7 @@
     "predictivePaceWarningEnabled": false,
     "predictivePaceWarningLeadHours": 0,
     "limitResetNotificationsEnabled": false,
+    "codexResetCreditExpiryNotificationsEnabled": false,
     "credentialExpiryNotificationsEnabled": false,
     "sessionQuotaNotificationsEnabled": false,
     "showPace": false,

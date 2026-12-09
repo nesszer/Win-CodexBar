@@ -170,6 +170,7 @@ Costs are list-price estimates, not billing receipts.
 | Show notifications | `show_notifications` | on |
 | Session quota | `session_quota_notifications_enabled` | on |
 | Credential expiry | `credential_expiry_notifications_enabled` | off |
+| Codex reset credit expiry | `codex_reset_credit_expiry_notifications_enabled` | on |
 | Predictive pace | `predictive_pace_warning_enabled` | off |
 | Warn when the run-out is within | `predictive_pace_warning_lead_hours` (0 = any time, up to 168) | 0 |
 | Warning at % used | `high_usage_threshold` | 70 |
@@ -179,6 +180,7 @@ Costs are list-price estimates, not billing receipts.
 | Sound files per event | `notification_sound_paths` | none |
 
 - Credential expiry and Predictive pace are disabled while **Show notifications** is off.
+- Codex reset credit expiry reminders are a toast per due notice, at 3 days, 1 day and 1 hour before a reset credit expires. Each line shows the credit's time left as a countdown, or its local clock time when **Reset times as countdown** is off. Turning the toggle off stops new toasts but keeps the saved receipts, so the same notice does not repeat if the toggle is turned back on.
 - The two thresholds stay editable when notifications are off, because they also color the bars and the float bar. They range from 0 to 100 in steps of 5.
 - The sound controls show only while sound is on. Each of these events can have its own WAV file: `predictiveWarning`, `highUsage`, `criticalUsage`, `exhausted`, `statusIssue`, `sessionDepleted` and `sessionRestored`.
 - A provider can override the thresholds. See [Quota warnings per provider](#quota-warnings-per-provider).

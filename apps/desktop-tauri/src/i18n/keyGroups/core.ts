@@ -64,6 +64,8 @@ export const CORE_LOCALE_KEYS = [
   "LimitResetNotificationTitle",
   "LimitResetNotificationBody",
   "LimitResetNotificationBodyWithAccount",
+  "CodexResetCreditExpiryNotifications",
+  "CodexResetCreditExpiryNotificationsHelper",
   "NotificationHighUsageTitle",
   "NotificationCriticalUsageTitle",
   "NotificationExhaustedTitle",
