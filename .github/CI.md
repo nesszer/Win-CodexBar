@@ -41,12 +41,14 @@ GitHub still shows one status, `ci/circleci: pr-check`:
   validation and local runs use it.
 
 The test nodes set the run time, because each test build has to finish before
-its tests. Before the split, one node ran every test (about 70 s of lib tests
-in job 2424, plus the other test binaries). Now each test node runs about half
-of them, and both build the full test binaries, so the fourth node costs a
-whole node of credits. Earlier history, from 2026-12-09: two-node runs took
-326 to 545 s and three-node runs 305 to 397 s, for about 11% more credits, and
-the old test node's time varied by about 90 s between runs.
+its tests. Measured on PRs without Rust changes (2026-12-10), the warm
+four-node runs took 240 s (job 2475) and 288 s (job 2476) against 305 s and
+342 s for three-node runs (jobs 2470 and 2459). Node time summed over the
+nodes, which is what credits follow, went from 679 to 735 s to 809 to 890 s,
+or about 10 to 30% more. These are two runs each. The test build alone took
+59 to 120 s between warm runs of the same tree, so it, not the test split, now
+decides most of the run time. Earlier history, from 2026-12-09: two-node runs
+took 326 to 545 s and three-node runs 305 to 397 s.
 The test nodes run the Rust tests with `RUST_TEST_THREADS=8`. Most tests wait on
 processes, sockets or timeouts, so the lib tests take about 70 s with 8 threads
 instead of 84 s with 4. The 16-thread run was faster, but it slowed one
