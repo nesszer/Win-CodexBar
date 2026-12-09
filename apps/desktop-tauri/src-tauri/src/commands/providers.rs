@@ -550,6 +550,7 @@ fn dispatch_usage_updated_hook(
         &primary,
         secondary.as_ref(),
         account,
+        snapshot.plan_observation.as_ref(),
         rate_limit_scope,
     );
 }
