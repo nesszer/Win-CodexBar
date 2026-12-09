@@ -1409,6 +1409,23 @@ fn settings_with_canary_secrets(enabled: bool) -> Settings {
         settings.set_api_token(id, INVENTORY_CANARY);
         settings.set_management_api_token(id, Some(INVENTORY_CANARY.to_string()));
         settings.set_manual_cookie_header(id, format!("sessionKey={INVENTORY_CANARY}"));
+        // The canary must really be stored, or the leak checks below prove nothing.
+        assert_eq!(
+            settings.api_token(id),
+            INVENTORY_CANARY,
+            "{}",
+            id.cli_name()
+        );
+        assert!(
+            settings.management_api_token(id).is_some(),
+            "{}",
+            id.cli_name()
+        );
+        assert!(
+            settings.manual_cookie_header(id).contains(INVENTORY_CANARY),
+            "{}",
+            id.cli_name()
+        );
         if enabled {
             settings.enable_provider(id);
         } else {
