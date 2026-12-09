@@ -126,6 +126,15 @@ fn resolve_route_maps_paths() {
         Some(ServeRoute::Usage {
             provider: Some("codex".to_string()),
             refresh: false,
+            all_accounts: false,
+        })
+    );
+    assert_eq!(
+        resolve_route(&req("/usage?provider=claude&allAccounts=true", &[])),
+        Some(ServeRoute::Usage {
+            provider: Some("claude".to_string()),
+            refresh: false,
+            all_accounts: true,
         })
     );
     assert_eq!(

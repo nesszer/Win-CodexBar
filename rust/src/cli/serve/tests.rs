@@ -50,6 +50,39 @@ fn parses_usage_refresh_query_only_for_exact_one() {
             Some(ServeRoute::Usage {
                 provider: expected_provider,
                 refresh: expected,
+                all_accounts: false,
+            }),
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn parses_usage_all_accounts_query_like_upstream() {
+    for (path, provider, expected) in [
+        ("/usage", None, false),
+        ("/usage?allAccounts=true", None, true),
+        ("/usage?allAccounts=1", None, true),
+        ("/usage?allAccounts=yes", None, true),
+        ("/usage?allAccounts=%20YES%20", None, true),
+        ("/usage?allAccounts=false", None, false),
+        ("/usage?allAccounts=on", None, false),
+        (
+            "/usage?provider=claude&allAccounts=true",
+            Some("claude"),
+            true,
+        ),
+    ] {
+        let request = parse_request(&format!(
+            "GET {path} HTTP/1.1\r\nHost: localhost:8080\r\n\r\n"
+        ))
+        .unwrap();
+        assert_eq!(
+            resolve_route(&request),
+            Some(ServeRoute::Usage {
+                provider: provider.map(str::to_string),
+                refresh: false,
+                all_accounts: expected,
             }),
             "{path}"
         );

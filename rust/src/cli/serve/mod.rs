@@ -518,6 +518,7 @@ enum ServeRoute {
     Usage {
         provider: Option<String>,
         refresh: bool,
+        all_accounts: bool,
     },
     Cost {
         provider: Option<String>,
@@ -539,6 +540,10 @@ fn resolve_route(request: &ServeRequest) -> Option<ServeRoute> {
                 .query
                 .get("refresh")
                 .is_some_and(|value| value == "1"),
+            all_accounts: request
+                .query
+                .get("allAccounts")
+                .is_some_and(|value| query_flag_is_on(value)),
         }),
         "/cost" => Some(ServeRoute::Cost { provider }),
         "/metrics" => Some(ServeRoute::Metrics),
@@ -555,6 +560,15 @@ fn resolve_route(request: &ServeRequest) -> Option<ServeRoute> {
         }
         _ => None,
     }
+}
+
+/// `allAccounts` on: `true`, `1` or `yes` (trimmed, any case). Every
+/// other value, including a missing one, is off.
+fn query_flag_is_on(value: &str) -> bool {
+    matches!(
+        value.trim().to_ascii_lowercase().as_str(),
+        "true" | "1" | "yes"
+    )
 }
 
 fn unauthorized_response() -> String {
@@ -617,14 +631,24 @@ async fn route_request(request: &ServeRequest, config: &ServeConfig) -> String {
             200,
             serde_json::json!({ "status": "ok", "version": env!("CARGO_PKG_VERSION") }),
         ),
-        ServeRoute::Usage { provider, refresh } => {
+        ServeRoute::Usage {
+            provider,
+            refresh,
+            all_accounts,
+        } => {
             if !authorized() {
                 return unauthorized_response();
             }
             let budget = data::RequestBudget::start(config.request_timeout);
             within_request_deadline(
                 budget.request_deadline(),
-                data::usage_response(provider.as_deref(), budget, refresh, &config.operations),
+                data::usage_response(
+                    provider.as_deref(),
+                    budget,
+                    refresh,
+                    all_accounts,
+                    &config.operations,
+                ),
             )
             .await
         }
