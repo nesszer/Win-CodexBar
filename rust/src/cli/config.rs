@@ -574,7 +574,9 @@ struct ConfigProviderAuthentication {
     supports_config_cookie_header: bool,
     /// Sorted, de-duplicated env names from the setup route inputs only.
     environment_variables: Vec<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     login_command: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     token_accounts: Option<ConfigTokenAccounts>,
 }
 
@@ -586,9 +588,13 @@ struct ConfigTokenAccounts {
     setup_hint: &'static str,
 }
 
-/// Providers `config login` signs in to. `login()` dispatches on the same three.
+/// Providers `config login` signs in to. `login()` refuses every other provider before it dispatches.
+/// Grok and Kiro are a Windows addition; upstream sets `loginCommand` for Copilot only.
 const CONFIG_LOGIN_PROVIDERS: [ProviderId; 3] =
     [ProviderId::Copilot, ProviderId::Grok, ProviderId::Kiro];
+
+const LOGIN_UNSUPPORTED_MESSAGE: &str =
+    "Login is supported for copilot, grok and kiro. Use --provider copilot, grok or kiro.";
 
 /// The `config login` command for `id`, when `config login` supports it.
 fn config_login_command(id: ProviderId) -> Option<String> {
@@ -1163,6 +1169,9 @@ fn clear_credential(
 /// the Kiro sign-in link is written from the login thread.
 async fn login(provider: &str, output: ConfigOutputArgs) -> Result<(), ConfigLoginError> {
     let id = parse_provider(provider).map_err(ConfigLoginError::usage)?;
+    if !CONFIG_LOGIN_PROVIDERS.contains(&id) {
+        return Err(ConfigLoginError::usage(LOGIN_UNSUPPORTED_MESSAGE));
+    }
     let json = output.is_json();
     let out = &mut std::io::stdout();
     match id {
@@ -1178,9 +1187,7 @@ async fn login(provider: &str, output: ConfigOutputArgs) -> Result<(), ConfigLog
         }
         ProviderId::Grok => cli_login::login_grok(json, out).await,
         ProviderId::Kiro => cli_login::login_kiro(json, out).await,
-        _ => Err(ConfigLoginError::usage(
-            "Login is supported for copilot, grok and kiro. Use --provider copilot, grok or kiro.",
-        )),
+        _ => Err(ConfigLoginError::usage(LOGIN_UNSUPPORTED_MESSAGE)),
     }
 }
 
