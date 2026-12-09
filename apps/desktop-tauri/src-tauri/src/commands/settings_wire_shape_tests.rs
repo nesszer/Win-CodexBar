@@ -24,6 +24,9 @@ use codexbar::spend_contract::{
     CostCoverageCounts, CostProvenance, ImportedSpendSource, LocalCostEstimate, SpendActivityCell,
     SpendContract, SpendDailyPoint, SpendModelRow, SpendTokenMix,
 };
+use codexbar::spend_model_ranking::{
+    SpendModelCurrencyGroup, SpendModelRankingRow, SpendModelShareBasis,
+};
 use codexbar::spend_trend::{
     SpendTrend, SpendTrendDailyPoint, SpendTrendHourSlot, SpendTrendHourlyDay,
     SpendTrendHourlyPoint, SpendTrendSource,
@@ -322,7 +325,21 @@ fn usage_spend_summary_full_wire_shape() {
                 },
             ],
         }],
-        model_groups: Vec::new(),
+        model_groups: vec![SpendModelCurrencyGroup {
+            currency: "USD".into(),
+            basis: Some(SpendModelShareBasis::Cost),
+            partial: false,
+            model_count: 1,
+            collapsed_row_count: 1,
+            rows: vec![SpendModelRankingRow {
+                provider_id: "codex".into(),
+                provider_name: "Codex".into(),
+                model: "gpt-5".into(),
+                cost_usd: Some(12.0),
+                total_tokens: Some(170),
+                share: Some(1.0),
+            }],
+        }],
         trend: Some(SpendTrend {
             start_day: "2026-11-14".into(),
             end_day: "2026-11-20".into(),

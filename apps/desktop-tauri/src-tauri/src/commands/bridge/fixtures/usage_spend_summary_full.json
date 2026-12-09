@@ -331,5 +331,23 @@
       }
     ]
   },
-  "modelGroups": []
+  "modelGroups": [
+    {
+      "currency": "USD",
+      "basis": "cost",
+      "partial": false,
+      "modelCount": 1,
+      "collapsedRowCount": 1,
+      "rows": [
+        {
+          "providerId": "codex",
+          "providerName": "Codex",
+          "model": "gpt-5",
+          "costUsd": 12.0,
+          "totalTokens": 170,
+          "share": 1.0
+        }
+      ]
+    }
+  ]
 }
