@@ -2190,7 +2190,6 @@ locale_keys! {
     UsageSpendEstimated,
     UsageSpendBreakdownLabel,
     UsageSpendViewProviders,
-    UsageSpendViewModels,
     UsageSpendViewSessions,
     UsageSpendNoSessions,
     UsageSpendSearchSessions,

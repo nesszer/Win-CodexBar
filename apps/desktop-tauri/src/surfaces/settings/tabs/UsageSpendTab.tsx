@@ -374,7 +374,7 @@ function DashboardBody({
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
   const views: { id: BreakdownView; label: string }[] = [
     { id: "providers", label: t("UsageSpendViewProviders") },
-    ...(summary.modelGroups.length > 0 ? [{ id: "models" as const, label: t("UsageSpendViewModels") }] : []),
+    ...(summary.modelGroups.length > 0 ? [{ id: "models" as const, label: t("UsageSpendModels") }] : []),
     { id: "projects", label: t("UsageSpendProjects") },
     { id: "sessions", label: t("UsageSpendViewSessions") },
   ];

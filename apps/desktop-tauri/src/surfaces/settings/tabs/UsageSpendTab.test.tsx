@@ -247,11 +247,11 @@ describe("UsageSpendTab", () => {
     };
     tauriMocks.getUsageSpendSummary.mockResolvedValueOnce(withModels);
     renderTab();
-    fireEvent.click(await screen.findByRole("tab", { name: "UsageSpendViewModels" }));
-    expect(screen.getByRole("tab", { name: "UsageSpendViewModels" })).toHaveAttribute("aria-selected", "true");
+    fireEvent.click(await screen.findByRole("tab", { name: "UsageSpendModels" }));
+    expect(screen.getByRole("tab", { name: "UsageSpendModels" })).toHaveAttribute("aria-selected", "true");
 
     fireEvent.click(screen.getByRole("button", { name: /UsageSpendRefresh/ }));
-    await waitFor(() => expect(screen.queryByRole("tab", { name: "UsageSpendViewModels" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("tab", { name: "UsageSpendModels" })).toBeNull());
     expect(screen.getByRole("tab", { name: "UsageSpendViewProviders" })).toHaveAttribute("aria-selected", "true");
   });
 

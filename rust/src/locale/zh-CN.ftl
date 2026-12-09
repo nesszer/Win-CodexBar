@@ -1771,7 +1771,6 @@ UsageSpendUnmetered = 未计量
 UsageSpendEstimated = 估算
 UsageSpendBreakdownLabel = 明细
 UsageSpendViewProviders = 提供商
-UsageSpendViewModels = 模型
 UsageSpendViewSessions = 会话
 UsageSpendNoSessions = 尚无已索引的 Codex 会话。
 UsageSpendSearchSessions = 搜索会话

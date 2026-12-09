@@ -1771,7 +1771,6 @@ UsageSpendUnmetered = Без учета
 UsageSpendEstimated = Расчетные
 UsageSpendBreakdownLabel = Разбивка
 UsageSpendViewProviders = Провайдеры
-UsageSpendViewModels = Модели
 UsageSpendViewSessions = Сеансы
 UsageSpendNoSessions = Пока нет проиндексированных сеансов Codex.
 UsageSpendSearchSessions = Поиск сеансов

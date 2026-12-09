@@ -1770,7 +1770,6 @@ UsageSpendUnmetered = Sin medición
 UsageSpendEstimated = Estimado
 UsageSpendBreakdownLabel = Desglose
 UsageSpendViewProviders = Proveedores
-UsageSpendViewModels = Modelos
 UsageSpendViewSessions = Sesiones
 UsageSpendNoSessions = Aún no hay sesiones de Codex indexadas.
 UsageSpendSearchSessions = Buscar sesiones
