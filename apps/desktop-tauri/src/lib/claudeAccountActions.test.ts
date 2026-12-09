@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { ProviderUsageSnapshot } from "../types/bridge";
 import { hasSuccessfulClaudeCliQuota } from "./claudeAccountActions";
