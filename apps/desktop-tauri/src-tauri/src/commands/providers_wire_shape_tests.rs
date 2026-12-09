@@ -98,7 +98,7 @@ fn empty_provider_detail() -> ProviderDetail {
         region: None,
         manual_cookie_missing: false,
         accepts_manual_user_agent: false,
-        window_paces: Vec::new(),
+        window_paces: None,
     }
 }
 
@@ -212,7 +212,20 @@ fn full_provider_detail() -> ProviderDetail {
         region: Some("global".to_string()),
         manual_cookie_missing: true,
         accepts_manual_user_agent: true,
-        window_paces: Vec::new(),
+        window_paces: Some(vec![WindowPaceDetail {
+            window_id: "primary".to_string(),
+            budget: Some(PaceBudgetSnapshot {
+                now: 20.0,
+                next_hour: 30.0,
+                next_five_hours: 70.0,
+                today: 50.0,
+            }),
+            chart: Some(PaceChartSnapshot {
+                elapsed_percent: 40.0,
+                used_percent: 20.0,
+                projected_percent: 50.0,
+            }),
+        }]),
     }
 }
 

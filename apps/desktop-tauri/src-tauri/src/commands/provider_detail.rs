@@ -104,8 +104,12 @@ pub struct ProviderDetail {
     /// 0.84.0 #4940); offers the User-Agent field under the Cookie header.
     pub accepts_manual_user_agent: bool,
     /// Pace budget and chart per rate window (Settings usage details). Filled
-    /// from the cached snapshot; empty while there is no snapshot.
-    pub window_paces: Vec<WindowPaceDetail>,
+    /// from the cached snapshot; `None` (left out of the payload) while there
+    /// is no snapshot or no window has a budget or chart. ts-rs only makes
+    /// `Option` fields optional, which is why this is not a bare `Vec`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub window_paces: Option<Vec<WindowPaceDetail>>,
 }
 
 /// A named extra allowance the settings metric picker can offer.
@@ -298,7 +302,7 @@ pub(crate) fn build_provider_detail(
         region: provider_region_lookup(&settings, id.cli_name()),
         manual_cookie_missing: manual_cookie_missing_for(id, &settings),
         accepts_manual_user_agent: provider.accepts_manual_user_agent(),
-        window_paces: Vec::new(),
+        window_paces: None,
     };
 
     Ok((detail, settings, id))
@@ -375,7 +379,8 @@ pub(crate) fn merge_cached_snapshot_at<Tz: TimeZone>(
         detail.cost = snapshot.cost.clone();
         detail.pace = snapshot.pace.clone();
         detail.open_ai_api_usage = snapshot.open_ai_api_usage.clone();
-        detail.window_paces = window_pace_details_in(snapshot, now, tz);
+        let paces = window_pace_details_in(snapshot, now, tz);
+        detail.window_paces = (!paces.is_empty()).then_some(paces);
     }
     // Shown verbatim behind "Show details"; redact again so every cache
     // path (refresh, seed, restore) reaches the pane scrubbed.
