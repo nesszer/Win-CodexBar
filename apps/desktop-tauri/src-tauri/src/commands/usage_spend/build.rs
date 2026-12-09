@@ -1167,7 +1167,7 @@ mod model_source_tests {
     }
 
     #[test]
-    fn pi_row_keeps_native_scans_from_counting_pi_sessions_twice() {
+    fn pi_row_is_selected_when_pi_is_enabled() {
         assert!(pi_row_selected(
             &std::collections::HashSet::from(["pi".to_string()]),
             &[]
@@ -1179,7 +1179,7 @@ mod model_source_tests {
     }
 
     #[test]
-    fn a_cached_pi_snapshot_keeps_native_scans_from_counting_pi_sessions_twice() {
+    fn pi_row_is_selected_when_a_pi_snapshot_is_cached() {
         // Pi is disabled now, but its cached snapshot still has a summary row.
         let cached = ProviderUsageSnapshot {
             provider_id: "pi".to_string(),

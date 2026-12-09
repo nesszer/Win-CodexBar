@@ -957,7 +957,7 @@ fn model_names_are_trimmed_and_blank_rows_keep_their_spend() {
 }
 
 #[test]
-fn unattributed_codex_usage_is_an_unpriced_row_that_partials_the_group() {
+fn unattributed_codex_row_is_unpriced() {
     use crate::codex_costs::{CodexTokenCounts, add_codex_tokens_to_summary};
     let mut summary = crate::cost_scanner::CostSummary::default();
     let priced = add_codex_tokens_to_summary(
@@ -976,4 +976,36 @@ fn unattributed_codex_usage_is_an_unpriced_row_that_partials_the_group() {
         "unattributed usage is never a priced $0 row"
     );
     assert_eq!(coverage_for_models(&rows).unpriced, 1);
+}
+
+#[test]
+fn codex_summary_with_only_unattributed_unknown_row_has_no_known_cost() {
+    use crate::codex_costs::{CodexTokenCounts, add_codex_tokens_to_summary};
+    let mut summary = crate::cost_scanner::CostSummary::default();
+    add_codex_tokens_to_summary(
+        &mut summary,
+        "",
+        CodexTokenCounts::from_values(100, 0, 10),
+        None,
+        None,
+    );
+    let models = model_rows("codex", &summary, &CustomPricing::default());
+    assert_eq!(models.len(), 1);
+    assert_eq!(models[0].model, "unknown");
+    assert_eq!(models[0].cost_usd, None);
+    // Same inputs as build_contract_from_period_summary, minus its disk reads.
+    let resolved = resolve_spend(
+        known_subtotal(&models, &summary),
+        CostProvenance::ListPriceEstimate,
+        models.iter().any(|model| model.cost_usd.is_some()),
+        coverage_for_models(&models),
+        SpendTokenMix::default(),
+        models,
+        Vec::new(),
+        Vec::new(),
+        None,
+        false,
+    );
+    assert_eq!(resolved.known_cost_usd, None);
+    assert_eq!(resolved.price_coverage.unpriced, 1);
 }

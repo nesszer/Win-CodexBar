@@ -1,5 +1,5 @@
 import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { SpendProviderGroup } from "../../../lib/usageSpendBreakdown";
 import type { SpendModelRow } from "../../../types/bridge";
 import { UsageSpendProviderGroups } from "./UsageSpendProviderGroups";
@@ -97,5 +97,26 @@ describe("UsageSpendProviderGroups brand rows", () => {
       />,
     );
     expect(screen.getByText("UsageSpendModels")).not.toBeNull();
+  });
+});
+
+describe("UsageSpendProviderGroups duplicate model names", () => {
+  it("renders two model rows with the same name without a duplicate-key warning", () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const { container } = render(
+        <UsageSpendProviderGroups
+          groups={[group("codex", "Codex", [model("gpt-5"), model("gpt-5")])]}
+          caption="caption"
+          t={t}
+          showHeading={false}
+        />,
+      );
+      expect(container.querySelectorAll(".usage-spend-provider__model")).toHaveLength(2);
+      const keyWarnings = errors.mock.calls.filter((args) => String(args[0]).includes("same key"));
+      expect(keyWarnings).toHaveLength(0);
+    } finally {
+      errors.mockRestore();
+    }
   });
 });

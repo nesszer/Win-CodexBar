@@ -109,7 +109,7 @@ describe("usage spend sharing", () => {
       dashboardTimezone: "UTC",
       costTrackingEnabled: true,
       tokenActivity: [],
-        modelGroups: [],
+      modelGroups: [],
       rows: [
         {
           providerId: "codex",
