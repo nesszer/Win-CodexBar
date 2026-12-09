@@ -306,6 +306,19 @@ impl CodexAccountManager {
         existing: &[CodexAccount],
         before_recheck: impl FnOnce(),
     ) -> Result<CodexPromoteResult, CodexAccountManagerError> {
+        self.promote_account_with_hooks(target, existing, || {}, before_recheck)
+    }
+
+    /// Promote with `before_destination` run just before a reused managed home
+    /// is revalidated and replaced, and `before_recheck` as above. Tests use
+    /// them to simulate a concurrent change.
+    fn promote_account_with_hooks(
+        &self,
+        target: &CodexAccount,
+        existing: &[CodexAccount],
+        before_destination: impl FnOnce(),
+        before_recheck: impl FnOnce(),
+    ) -> Result<CodexPromoteResult, CodexAccountManagerError> {
         // Called by the shell's blocking worker: keep the guards in this frame.
         let _credentials = super::CREDENTIAL_OPERATIONS.blocking_write();
         ensure_directories()?;
@@ -408,7 +421,7 @@ impl CodexAccountManager {
             match (&ambient_account, &live_contents) {
                 (Some(ambient), Some(live)) => {
                     let (preserved, backup) =
-                        self.preserve_displaced_live(ambient, live, target, existing)?;
+                        self.preserve_displaced_live(ambient, live, target, existing, before_destination)?;
                     (Some(preserved), backup)
                 }
                 _ => (None, None),
@@ -524,6 +537,7 @@ impl CodexAccountManager {
         live_contents: &str,
         target: &CodexAccount,
         existing: &[CodexAccount],
+        before_destination: impl FnOnce(),
     ) -> Result<(CodexAccount, Option<PathBuf>), CodexAccountManagerError> {
         // Match against the live auth itself, never a saved fallback hint.
         let live_identity = identity_from_credentials(&parse_credentials_json(live_contents)?);
@@ -625,6 +639,7 @@ impl CodexAccountManager {
             None => {}
         }
 
+        before_destination();
         // Never destroy the bytes a reused home held: back them up first, and
         // replace nothing when the backup fails.
         let auth_path = destination.join("auth.json");
