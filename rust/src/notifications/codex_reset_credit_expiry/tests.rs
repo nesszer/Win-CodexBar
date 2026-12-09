@@ -126,13 +126,35 @@ fn first_run_with_several_credits_posts_one_summary_not_a_burst() {
     // The same moment again posts nothing.
     assert!(decide_reset_credit_notice(&credits, at(now), true, &mut store_in(&dir)).is_none());
 
-    // The 70 h credit is now at 23 h. The other two have expired and stay silent.
+    // The 30 min and 20 h credits have expired, so the live set is new. This matches
+    // upstream: once one of two credits expires, the remaining set is new, so a Summary
+    // posts again. That summary also consumes the 70 h credit's one-day stage, so no
+    // separate Reminder follows.
     let later = at(now + 47 * 3_600);
-    let reminder = decide_reset_credit_notice(&credits, later, true, &mut store_in(&dir))
-        .expect("reminder for the 70 h credit");
-    assert_eq!(reminder.kind, ResetCreditNoticeKind::Reminder);
-    assert_eq!(reminder.expirations, vec![at(far)]);
+    let summary = decide_reset_credit_notice(&credits, later, true, &mut store_in(&dir))
+        .expect("summary for the remaining 70 h credit");
+    assert_eq!(summary.kind, ResetCreditNoticeKind::Summary);
+    assert_eq!(summary.expirations, vec![at(far)]);
     assert!(decide_reset_credit_notice(&credits, later, true, &mut store_in(&dir)).is_none());
+}
+
+/// A single credit: the summary comes first, then its one-day reminder when it reaches 23 h.
+#[test]
+fn single_credit_reminder_follows_its_summary() {
+    let dir = tempfile::tempdir().unwrap();
+    let credits = [credit("solo", EXPIRY)];
+    // 70 h before expiry is inside the three-day window and above the reminder stages.
+    let summary =
+        decide_reset_credit_notice(&credits, at(EXPIRY - 70 * 3_600), true, &mut store_in(&dir))
+            .expect("summary");
+    assert_eq!(summary.kind, ResetCreditNoticeKind::Summary);
+
+    // Same live set, so no second summary. The one-day stage is new.
+    let reminder =
+        decide_reset_credit_notice(&credits, at(EXPIRY - DAY), true, &mut store_in(&dir))
+            .expect("one-day reminder");
+    assert_eq!(reminder.kind, ResetCreditNoticeKind::Reminder);
+    assert_eq!(reminder.expirations, vec![at(EXPIRY)]);
 }
 
 #[test]

@@ -147,9 +147,9 @@ impl ResetCreditReceiptStore {
 ///
 /// Returns `None` without reading or writing the store when `enabled` is false.
 /// Also `None` when nothing new is due, or when no credit has time left.
-/// Credits without an id or an expiry, and credits outside the three-day window, never count.
-/// Expired credits never post. They still count toward the summary fingerprint while they
-/// stay in the window, so one credit running out does not repeat the summary.
+/// Credits without an id or an expiry, credits outside the three-day window, and expired
+/// credits never count. The summary fingerprint covers live credits only, matching
+/// upstream's `availableInventory(at: now)`.
 pub fn decide_reset_credit_notice(
     credits: &[ObservedResetCredit],
     now: DateTime<Utc>,
@@ -160,22 +160,19 @@ pub fn decide_reset_credit_notice(
         return None;
     }
     let window = Duration::seconds(EXPIRY_WINDOW_SECONDS);
-    let mut expiring: Vec<(&str, DateTime<Utc>)> = credits
+    let mut live: Vec<(&str, DateTime<Utc>)> = credits
         .iter()
         .filter_map(|credit| Some((credit.id.as_deref()?, credit.expires_at?)))
-        .filter(|(_, expires_at)| expires_at.signed_duration_since(now) <= window)
-        .collect();
-    expiring.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(b.0)));
-    let live: Vec<(&str, DateTime<Utc>)> = expiring
-        .iter()
-        .copied()
-        .filter(|(_, expires_at)| *expires_at > now)
+        .filter(|(_, expires_at)| {
+            *expires_at > now && expires_at.signed_duration_since(now) <= window
+        })
         .collect();
     if live.is_empty() {
         return None;
     }
+    live.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(b.0)));
 
-    let summary_receipt = receipt(&expiring, None);
+    let summary_receipt = receipt(&live, None);
     let summary_due = !store.contains(&summary_receipt);
 
     let mut due: Vec<DateTime<Utc>> = Vec::new();
