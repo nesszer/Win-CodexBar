@@ -4,91 +4,73 @@ $ErrorActionPreference = 'Continue'
 Set-Location -LiteralPath $RepoRoot
 $t = Join-Path $RepoRoot 'target'
 
-function Get-UsedArtifacts([string[]]$CargoArgs) {
-    $used = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
-    $sw = [Diagnostics.Stopwatch]::StartNew()
-    $lines = & cargo @CargoArgs --message-format=json 2>$null
-    Write-Host ("DIAG cargo {0} no-op took {1:N1} s" -f ($CargoArgs -join ' '), $sw.Elapsed.TotalSeconds)
-    $units = @()
-    foreach ($l in $lines) {
-        if ($l -notlike '{"reason":"compiler-artifact"*') { continue }
-        $m = $l | ConvertFrom-Json
-        $units += $m
-        foreach ($f in $m.filenames) { [void]$used.Add([IO.Path]::GetFileName($f)) }
-        if ($m.executable) { [void]$used.Add([IO.Path]::GetFileName($m.executable)) }
-    }
-    $fresh = ($units | Where-Object { $_.fresh }).Count
-    Write-Host "DIAG units $($units.Count), fresh $fresh"
-    return @{ Used = $used; Units = $units }
-}
+function Get-DirMB([string]$Path) { [math]::Round(((Get-ChildItem -LiteralPath $Path -Recurse -File -Force -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum) / 1MB) }
 
-function Show-Target($used) {
-    if (-not (Test-Path -LiteralPath $t)) { Write-Host 'DIAG no target dir'; return }
-    $all = @(Get-ChildItem -LiteralPath $t -Recurse -File -Force -ErrorAction SilentlyContinue)
-    $total = ($all | Measure-Object Length -Sum).Sum
-    Write-Host ("DIAG target total {0:N0} MB in {1} files" -f ($total / 1MB), $all.Count)
-    $all | Group-Object { (($_.FullName.Substring($t.Length + 1)) -split '\\')[0..1] -join '\' } |
-        ForEach-Object { [pscustomobject]@{ Dir = $_.Name; MB = [math]::Round((($_.Group | Measure-Object Length -Sum).Sum) / 1MB); Files = $_.Count } } |
-        Sort-Object MB -Descending | Select-Object -First 12 | Format-Table -AutoSize | Out-String -Width 200 | Write-Host
-    $deps = Join-Path $t 'debug\deps'
-    if (Test-Path -LiteralPath $deps) {
-        $files = @(Get-ChildItem -LiteralPath $deps -File)
-        $stems = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
-        foreach ($u in $used) { [void]$stems.Add([IO.Path]::GetFileNameWithoutExtension($u)) }
-        $keep = New-Object System.Collections.Generic.List[object]; $orphan = New-Object System.Collections.Generic.List[object]
-        foreach ($f in $files) {
-            if ($used.Contains($f.Name) -or $stems.Contains([IO.Path]::GetFileNameWithoutExtension($f.Name))) { $keep.Add($f) } else { $orphan.Add($f) }
-        }
-        Write-Host ("DIAG deps used {0:N0} MB ({1} files), not produced by this build {2:N0} MB ({3} files)" -f (($keep | Measure-Object Length -Sum).Sum / 1MB), $keep.Count, (($orphan | Measure-Object Length -Sum).Sum / 1MB), $orphan.Count)
-        $orphan | Sort-Object Length -Descending | Select-Object -First 15 | ForEach-Object { Write-Host ("DIAG orphan {0,8:N1} MB {1} {2:u}" -f ($_.Length / 1MB), $_.Name, $_.LastWriteTimeUtc) }
-        $files | Sort-Object Length -Descending | Select-Object -First 10 | ForEach-Object { Write-Host ("DIAG big {0,8:N1} MB {1}" -f ($_.Length / 1MB), $_.Name) }
-    }
+# rustc loads only the newest finalized session of each incremental crate dir;
+# older sessions and their lock files are dead weight in the cache.
+function Remove-OldIncrementalSessions {
     $inc = Join-Path $t 'debug\incremental'
-    if (Test-Path -LiteralPath $inc) {
-        Get-ChildItem -LiteralPath $inc -Directory | ForEach-Object {
-            $sz = (Get-ChildItem -LiteralPath $_.FullName -Recurse -File -Force | Measure-Object Length -Sum).Sum
-            [pscustomobject]@{ Dir = $_.Name; MB = [math]::Round($sz / 1MB); Sessions = @(Get-ChildItem -LiteralPath $_.FullName -Directory).Count; Newest = (Get-ChildItem -LiteralPath $_.FullName -Directory | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1).LastWriteTimeUtc.ToString('u') }
-        } | Sort-Object MB -Descending | Select-Object -First 12 | Format-Table -AutoSize | Out-String -Width 200 | Write-Host
+    if (-not (Test-Path -LiteralPath $inc)) { Write-Host 'DIAG no incremental dir'; return }
+    Write-Host "DIAG incremental before: $(Get-DirMB $inc) MB"
+    $sampled = $false
+    foreach ($crate in Get-ChildItem -LiteralPath $inc -Directory) {
+        $sessions = @(Get-ChildItem -LiteralPath $crate.FullName -Directory | Where-Object { $_.Name -notlike '*-working' } | Sort-Object Name -Descending)
+        $byTime = @($sessions | Sort-Object LastWriteTimeUtc -Descending)
+        if ($sessions.Count -gt 1 -and $byTime[0].Name -ne $sessions[0].Name) { Write-Host "DIAG order mismatch in $($crate.Name): name picks $($sessions[0].Name), mtime picks $($byTime[0].Name)" }
+        $working = @(Get-ChildItem -LiteralPath $crate.FullName -Directory | Where-Object { $_.Name -like '*-working' })
+        if ($working.Count) { Write-Host "DIAG working session dirs in $($crate.Name): $($working.Count)" }
+        if ($sessions.Count -le 1) { continue }
+        $old = $sessions | Select-Object -Skip 1
+        if (-not $sampled -and (Get-DirMB $crate.FullName) -gt 500) {
+            $sampled = $true
+            foreach ($f in (Get-ChildItem -LiteralPath $old[0].FullName -File | Sort-Object Length -Descending | Select-Object -First 3)) {
+                $links = @(& fsutil.exe hardlink list $f.FullName 2>$null).Count
+                Write-Host ("DIAG hardlink sample {0} {1:N1} MB links={2}" -f $f.Name, ($f.Length / 1MB), $links)
+            }
+        }
+        foreach ($s in $old) {
+            $mb = Get-DirMB $s.FullName
+            Remove-Item -LiteralPath $s.FullName -Recurse -Force
+            $lock = Join-Path $crate.FullName ($s.Name.Substring(0, $s.Name.LastIndexOf('-')) + '.lock')
+            if (Test-Path -LiteralPath $lock) { Remove-Item -LiteralPath $lock -Force }
+            Write-Host "DIAG removed old session $($crate.Name)\$($s.Name) ($mb MB)"
+        }
     }
-}
-
-if ($Slice -eq 'ci-rust-checks') {
-    $r = Get-UsedArtifacts @('clippy', '--workspace', '--all-targets')
-    Show-Target $r.Used
+    Write-Host "DIAG incremental after: $(Get-DirMB $inc) MB; target after: $(Get-DirMB $t) MB"
 }
 
 if ($Slice -eq 'ci-tests') {
-    $r = Get-UsedArtifacts @('test', '--workspace', '--no-run')
-    Show-Target $r.Used
-    $tests = $r.Units | Where-Object { $_.executable -and $_.profile.test }
-    foreach ($u in $tests) {
-        $exe = $u.executable
-        $cwd = Split-Path -Parent $u.manifest_path
-        Write-Host "DIAG test exe $($u.target.name) [$($u.target.kind -join ',')] $exe (cwd $cwd)"
-        if (($u.target.kind -notcontains 'lib') -and ($u.target.name -ne 'codexbar-desktop-tauri')) { continue }
-        Push-Location -LiteralPath $cwd
+    $o = & cargo test --workspace --no-run 2>&1 | ForEach-Object { [string]$_ }
+    $lib = $o | Where-Object { $_ -match 'Executable unittests src[\\/]lib\.rs \((.+codexbar-[0-9a-f]+\.exe)\)' } | ForEach-Object { $Matches[1] } | Select-Object -First 1
+    $o | Where-Object { $_ -match 'Executable' } | ForEach-Object { Write-Host "DIAG $($_.Trim())" }
+    if ($lib) {
+        $exe = Join-Path $RepoRoot $lib
+        Push-Location -LiteralPath (Join-Path $RepoRoot 'rust')
         $env:RUSTC_BOOTSTRAP = '1'
         $sw = [Diagnostics.Stopwatch]::StartNew()
         $out = & $exe -Z unstable-options --report-time --test-threads 8 2>&1 | ForEach-Object { [string]$_ }
         $wall = $sw.Elapsed.TotalSeconds
         Remove-Item Env:\RUSTC_BOOTSTRAP
         Pop-Location
-        $rows = foreach ($l in $out) { if ($l -match '^test (\S+) \.\.\. (\w+) <([0-9.]+)s>') { [pscustomobject]@{ Name = $Matches[1]; Result = $Matches[2]; Secs = [double]::Parse($Matches[3], [Globalization.CultureInfo]::InvariantCulture) } } }
-        $rows = @($rows)
+        $rows = @(foreach ($l in $out) { if ($l -match '^test (\S+) \.\.\. (\w+) <([0-9.]+)s>') { [pscustomobject]@{ Name = $Matches[1]; Result = $Matches[2]; Secs = [double]::Parse($Matches[3], [Globalization.CultureInfo]::InvariantCulture) } } })
         $sum = ($rows | Measure-Object Secs -Sum).Sum
-        Write-Host ("DIAG {0}: wall {1:N1} s, {2} timed tests, summed {3:N1} s, over 1 s: {4}, over 5 s: {5}" -f $u.target.name, $wall, $rows.Count, $sum, @($rows | Where-Object Secs -gt 1).Count, @($rows | Where-Object Secs -gt 5).Count)
+        Write-Host ("DIAG codexbar lib: wall {0:N1} s, {1} timed tests, summed {2:N1} s, over 1 s: {3}, over 5 s: {4}, over 10 s: {5}" -f $wall, $rows.Count, $sum, @($rows | Where-Object Secs -gt 1).Count, @($rows | Where-Object Secs -gt 5).Count, @($rows | Where-Object Secs -gt 10).Count)
         if ($rows.Count -eq 0) { $out | Select-Object -Last 15 | ForEach-Object { Write-Host "DIAG raw $_" } }
-        $rows | Sort-Object Secs -Descending | Select-Object -First 40 | ForEach-Object { Write-Host ("DIAG slow {0,8:N2} s {1} {2}" -f $_.Secs, $_.Result, $_.Name) }
+        $rows | Sort-Object Secs -Descending | Select-Object -First 50 | ForEach-Object { Write-Host ("DIAG slow {0,8:N2} s {1} {2}" -f $_.Secs, $_.Result, $_.Name) }
         $rows | Group-Object { ($_.Name -split '::')[0..1] -join '::' } | ForEach-Object { [pscustomobject]@{ Module = $_.Name; Tests = $_.Count; Secs = [math]::Round((($_.Group | Measure-Object Secs -Sum).Sum), 1) } } |
-            Sort-Object Secs -Descending | Select-Object -First 15 | Format-Table -AutoSize | Out-String -Width 200 | Write-Host
-    }
+            Sort-Object Secs -Descending | Select-Object -First 20 | ForEach-Object { Write-Host ("DIAG module {0,8:N1} s {1,5} tests {2}" -f $_.Secs, $_.Tests, $_.Module) }
+    } else { Write-Host 'DIAG codexbar lib test exe not found' }
+    Remove-OldIncrementalSessions
 }
+
+if ($Slice -eq 'ci-rust-checks') { Remove-OldIncrementalSessions }
 
 if ($Slice -eq 'ci-frontend') {
     Push-Location -LiteralPath (Join-Path $RepoRoot 'apps\desktop-tauri')
     $outDir = Join-Path $env:USERPROFILE 'ci-timings'
+    Write-Host "DIAG pnpm at $((Get-Command pnpm -ErrorAction SilentlyContinue).Source); cwd $((Get-Location).Path)"
     $runs = @(
-        @{ Name = 'A baseline json'; Args = @('exec', 'vitest', 'run', '--reporter=json', "--outputFile=$outDir\vitest-a.json") },
+        @{ Name = 'A baseline json'; Args = @('exec', 'vitest', 'run', '--reporter=default', '--reporter=json', "--outputFile.json=$outDir\vitest-a.json") },
         @{ Name = 'B pool threads'; Args = @('exec', 'vitest', 'run', '--pool=threads') },
         @{ Name = 'C forks 4 workers'; Args = @('exec', 'vitest', 'run', '--maxWorkers=4', '--minWorkers=4') },
         @{ Name = 'D baseline again'; Args = @('exec', 'vitest', 'run') },
@@ -97,9 +79,12 @@ if ($Slice -eq 'ci-frontend') {
     foreach ($run in $runs) {
         $sw = [Diagnostics.Stopwatch]::StartNew()
         $o = & pnpm @($run.Args) 2>&1 | ForEach-Object { [string]$_ }
+        $code = $LASTEXITCODE
         $wall = $sw.Elapsed.TotalSeconds
-        $dur = ($o | Where-Object { $_ -match 'Duration|Test Files|Tests ' }) -join ' / '
-        Write-Host ("DIAG vitest {0}: wall {1:N1} s, exit {2} :: {3}" -f $run.Name, $wall, $LASTEXITCODE, ($dur -replace '\x1b\[[0-9;]*m', ''))
+        $clean = $o | ForEach-Object { $_ -replace '\x1b\[[0-9;]*m', '' }
+        $dur = ($clean | Where-Object { $_ -match 'Duration|Test Files|^\s*Tests ' }) -join ' / '
+        Write-Host ("DIAG vitest {0}: wall {1:N1} s, exit {2} :: {3}" -f $run.Name, $wall, $code, $dur)
+        if ($code -ne 0) { $clean | Select-Object -Last 25 | ForEach-Object { Write-Host "DIAG vraw $_" } }
     }
     $jsonPath = Join-Path $outDir 'vitest-a.json'
     if (Test-Path -LiteralPath $jsonPath) {
