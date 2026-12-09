@@ -253,8 +253,9 @@ impl JsonlScanner {
     }
 
     /// Rollouts nested below `root` in legacy folders (upstream
-    /// `listCodexLegacySessionFilesRecursive`). A direct child named as a year
-    /// is a date partition and is left to the dated walk. Hidden names and
+    /// `listCodexLegacySessionFilesRecursive`). Files directly in `root` are
+    /// left to the flat listing, so each is listed once. A direct child named
+    /// as a year is a date partition and is left to the dated walk. Hidden names and
     /// directory links are not traversed; a link to a transcript file is read.
     /// A name dated outside the scan keys is skipped, as for flat files. An
     /// unreadable directory is skipped, so it contributes nothing.
@@ -288,6 +289,7 @@ impl JsonlScanner {
                     }
                     Ok(metadata)
                         if metadata.is_file()
+                            && dir != root
                             && path
                                 .extension()
                                 .is_some_and(|ext| ext.eq_ignore_ascii_case("jsonl"))

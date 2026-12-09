@@ -157,7 +157,10 @@ fn cold_unchanged_and_forced_scans_agree() {
     let forced_root = home.path().join("forced-cache");
     let (forced, _, _) = explicit_scan(&sessions, &forced_root);
 
-    assert_eq!(unchanged_stats.files_parsed, 0, "unchanged rollouts are not reread");
+    assert_eq!(
+        unchanged_stats.files_parsed, 0,
+        "unchanged rollouts are not reread"
+    );
     assert_eq!(fingerprint(&unchanged), fingerprint(&cold));
     assert_eq!(fingerprint(&forced), fingerprint(&cold));
     assert_eq!(cold.input_tokens, 606);
@@ -321,11 +324,16 @@ fn missing_nested_and_archived_rollouts_leave_the_cache() {
     move_dir(&nested, &parked.join("nested.jsonl"));
     move_dir(&archived_dated, &parked.join("archived-dated.jsonl"));
 
-    let (summary, _, cache) = background_scan(&sessions, &cache_root);
+    // Only an app-driven (explicit) scan removes missing files from the cache.
+    let (summary, _, cache) = explicit_scan(&sessions, &cache_root);
     assert_eq!(summary.input_tokens, 404);
     assert_eq!(summary.output_tokens, 40);
     assert!(!cache.files.contains_key(nested.to_string_lossy().as_ref()));
-    assert!(!cache.files.contains_key(archived_dated.to_string_lossy().as_ref()));
+    assert!(
+        !cache
+            .files
+            .contains_key(archived_dated.to_string_lossy().as_ref())
+    );
     assert_eq!(cache.files.len(), 4);
 }
 
