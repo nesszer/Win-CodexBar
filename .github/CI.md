@@ -18,29 +18,37 @@ tags are ignored by that workflow so CircleCI cannot create a competing
 release build or publisher. The validation job has no GitHub release-write
 credential.
 
-The pr-check job runs on three parallel nodes. All nodes run the same job, so
+The pr-check job runs on four parallel nodes. All nodes run the same job, so
 GitHub still shows one status, `ci/circleci: pr-check`:
 
 - Node 0 runs `-Slice ci-rust-checks`: the CI helper tests, format and
   write-safety tests, then `cargo clippy --workspace`.
-- Node 1 runs `-Slice ci-tests`: `cargo test --workspace --no-run --timings`,
-  then `cargo test --workspace`, then the generated bridge types check.
+- Node 1 runs `-Slice ci-tests-providers`: `cargo test --workspace --no-run
+  --timings`, then `cargo test --workspace -- providers::`, then the generated
+  bridge types drift check.
+- Node 3 runs `-Slice ci-tests-rest`: the same test build, then
+  `cargo test --workspace -- --skip providers::`, then the drift and orphan
+  checks. libtest filters match substrings of the test path, so the two halves
+  are complementary and every test runs once. In job 2424 the `providers::`
+  tests and the rest each summed to about 193 s.
 - Node 2 runs `-Slice ci-frontend`: the guard script tests, then the frontend
   install, notices, lint, anti-slop checks, build and tests.
 - `-Slice ci` runs every step once, in the order below: the fast checks,
   then the frontend, then clippy and the Rust tests. Blacksmith, fork
   validation and local runs use it.
 
-Node 1 sets the run time, because its test build has to finish before its
-tests and both must run on one node. Splitting the old node 0 removes its slow
-tail: in 2026-12-09 runs, two-node runs took 326 to 545 s and three-node runs
-305 to 397 s, for about 11% more credits. Expect fewer slow outliers rather
-than a fixed saving; node 1's own time varies by about 90 s between runs.
-Node 1 runs the Rust tests with `RUST_TEST_THREADS=8`. Most tests wait on
+The test nodes set the run time, because each test build has to finish before
+its tests. Before the split, one node ran every test (about 70 s of lib tests
+in job 2424, plus the other test binaries). Now each test node runs about half
+of them, and both build the full test binaries, so the fourth node costs a
+whole node of credits. Earlier history, from 2026-12-09: two-node runs took
+326 to 545 s and three-node runs 305 to 397 s, for about 11% more credits, and
+the old test node's time varied by about 90 s between runs.
+The test nodes run the Rust tests with `RUST_TEST_THREADS=8`. Most tests wait on
 processes, sockets or timeouts, so the lib tests take about 70 s with 8 threads
 instead of 84 s with 4. The 16-thread run was faster, but it slowed one
 timeout-bound PTY test too much. `Get-CiSliceForNode` throws on any split other
-than three nodes, so a parallelism change can't silently drop a slice.
+than four nodes, so a parallelism change can't silently drop a slice.
 
 `scripts/run-circleci-pr-check.ps1` picks the slice from `CIRCLE_NODE_INDEX`
 and `CIRCLE_NODE_TOTAL`. The hosted PR check delegates to

@@ -51,9 +51,11 @@ The hosted Windows check runs this command from the repo root:
 ```
 
 It runs these steps in order. `-Slice ci-rust-checks` runs steps 1 to 3 and 12,
-`-Slice ci-frontend` runs steps 4 to 11, and `-Slice ci-tests` runs steps 13 to
-15. On CircleCI the three slices run on three parallel nodes (nodes 0, 2 and 1
-respectively) and report one `ci/circleci: pr-check` status.
+`-Slice ci-frontend` runs steps 4 to 11, and `-Slice ci-tests-providers` and
+`-Slice ci-tests-rest` each run steps 13 to 15 on half of the tests
+(`providers::` and the rest). On CircleCI the four slices run on four parallel
+nodes (nodes 0, 2, 1 and 3 respectively) and report one `ci/circleci: pr-check`
+status.
 
 1. `scripts/circleci-pr.tests.ps1` (CI gate tests)
 2. `cargo fmt --all --check`

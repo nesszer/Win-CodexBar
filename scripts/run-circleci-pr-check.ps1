@@ -41,7 +41,7 @@ param(
 
     # CI slice this node runs. Empty derives it from CIRCLE_NODE_INDEX and
     # CIRCLE_NODE_TOTAL (see Get-CiSliceForNode in circleci-pr-common.ps1).
-    [ValidateSet('ci', 'ci-rust-checks', 'ci-frontend', 'ci-tests')][string]$Slice = '',
+    [ValidateSet('ci', 'ci-rust-checks', 'ci-frontend', 'ci-tests-providers', 'ci-tests-rest')][string]$Slice = '',
 
     # Repository root; defaults to the checkout this script lives in.
     [AllowEmptyString()][string]$RepoRoot = ''
@@ -104,7 +104,7 @@ try {
     $rustSetupSeconds = [math]::Round($rustStopwatch.Elapsed.TotalSeconds, 1)
 
     # --- Node and pnpm -----------------------------------------------------
-    # Only ci and ci-frontend need Node and pnpm. ci-tests compiles the Tauri
+    # Only ci and ci-frontend need Node and pnpm. The test slices compile the Tauri
     # crate without dist (generate_context! uses devUrl in debug).
     if ($Slice -in @('ci', 'ci-frontend')) {
         $nodeStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
