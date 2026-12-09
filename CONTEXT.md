@@ -82,7 +82,9 @@ job also sets `CARGO_PROFILE_DEV_DEBUG=0` and `rust-lld` as the MSVC linker. Bot
 apply to the CircleCI job only. The job also enables incremental compilation for
 workspace crates (`CARGO_PROFILE_DEV_INCREMENTAL=true`), runs Rust tests with 8
 threads on the 4 vCPUs (`RUST_TEST_THREADS=8`, because most tests wait rather than
-compute), and its target cache key ends with the ISO week from `.circleci-cache-week`.
+compute). Its target cache key ends with the ISO week from `.circleci-cache-week`
+and an epoch from `.circleci-cache-epoch`, which a slow `main` push sets to the
+current 6-hour block to refresh a stale cache.
 
 Toolchains are not cached on CircleCI. Rust is installed fresh on every run, and
 rustup checks components against the release manifest from static.rust-lang.org.

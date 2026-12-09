@@ -183,6 +183,22 @@ Assert-Equal (Get-IsoWeekStamp -Date ([datetime]'2021-01-03')) '2020-W53' 'Sun 2
 Assert-Equal (Get-IsoWeekStamp -Date ([datetime]'2026-12-06')) '2026-W49' 'Sun 2026-12-06 ends 2026-W49'
 Assert-Equal (Get-IsoWeekStamp -Date ([datetime]'2026-12-07')) '2026-W50' 'Mon 2026-12-07 starts 2026-W50'
 
+Write-Host '==> Target cache epoch (Get-TargetCacheEpoch)'
+$now = [datetime]'2026-12-09T13:45:00'
+$staleTests = "step                                                seconds`r`nRust test build (workspace)                           453.9`r`nRust tests (workspace)                                130.3`r`ntotal                                                 589.0`r`n"
+$freshTests = $staleTests.Replace('453.9', '160.7')
+$staleClippy = "Rust clippy (workspace)                               169.7`r`n"
+Assert-Equal (Get-StepTimingSeconds -TimingsText $staleTests -Step 'Rust test build (workspace)') 453.9 'reads one step from a timings table'
+Assert-Equal (Get-StepTimingSeconds -TimingsText 'Rust test build (workspace)      1234.5' -Step 'Rust test build (workspace)') 1234.5 'reads the invariant decimals local-check writes above 1000 seconds'
+Assert-True ((Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'local-check.ps1')) -notmatch '\bN1\b') 'local-check writes step timings without culture-dependent N1 grouping, in either -f or ToString form'
+Assert-True ($null -eq (Get-StepTimingSeconds -TimingsText $staleTests -Step 'Rust clippy (workspace)')) 'a missing step reads as null'
+Assert-Equal (Get-TargetCacheEpoch -Branch 'main' -Slice 'ci-tests' -TimingsText $staleTests -UtcNow $now) '2026-12-09-h12' 'a slow main test build saves the current 6-hour epoch'
+Assert-Equal (Get-TargetCacheEpoch -Branch 'main' -Slice 'ci-rust-checks' -TimingsText $staleClippy -UtcNow ([datetime]'2026-12-09T05:59:00')) '2026-12-09-h00' 'a slow main clippy saves the current 6-hour epoch'
+Assert-Equal (Get-TargetCacheEpoch -Branch 'main' -Slice 'ci-tests' -TimingsText $freshTests -UtcNow $now) 'base' 'a fast main test build keeps base'
+Assert-Equal (Get-TargetCacheEpoch -Branch 'feature/x' -Slice 'ci-tests' -TimingsText $staleTests -UtcNow $now) 'base' 'a PR branch never adds an epoch'
+Assert-Equal (Get-TargetCacheEpoch -Branch 'main' -Slice 'ci-frontend' -TimingsText $staleTests -UtcNow $now) 'base' 'the frontend node keeps base'
+Assert-Equal (Get-TargetCacheEpoch -Branch 'main' -Slice 'ci-tests' -TimingsText '' -UtcNow $now) 'base' 'missing timings keep base'
+
 Write-Host '==> Setup timing rows (Format-SetupTimingLine)'
 Assert-Equal (Format-SetupTimingLine -Name 'Rust toolchain provisioning' -Seconds 12.34) ('Rust toolchain provisioning'.PadRight(32) + ' ' + '12.3'.PadLeft(8)) 'setup timing row is padded and rounded'
 Assert-Equal (Format-SetupTimingLine -Name 'Node and pnpm provisioning' -Seconds 0) ('Node and pnpm provisioning'.PadRight(32) + ' ' + '0.0'.PadLeft(8)) 'zero seconds print as 0.0'
@@ -197,6 +213,8 @@ Assert-True (-not $configText.Contains('pr-check-rustup')) 'config has no rustup
 Assert-True (-not $configText.Contains('pr-check-node')) 'config has no Node install cache key (a)'
 Assert-True (-not ($configText -match '(?m)^\s*-\s*\S*(\.rustup|\.cargo[\\/]bin|node-v|nodejs|corepack)')) 'no cache path holds a Rust or Node toolchain (a)'
 Assert-True ($configText -match 'pr-check-target-v\d+-') 'target cache is still configured (any key generation, so a documented prefix bump passes)'
+Assert-True ($configText -match 'key: pr-check-target-v\d+-.*checksum "\.circleci-cache-week" \}\}-\{\{ checksum "\.circleci-cache-epoch" \}\}') 'target cache saves under week then epoch, so the week restore prefix finds refreshed states'
+Assert-True ($configText -match '(?m)^\s*- pr-check-target-v\d+-.*checksum "\.circleci-cache-week" \}\}-\s*$') 'restore key 1 ends in a dash, so an exact older key cannot shadow a newer epoch'
 Assert-True ($prRunnerText.Contains('circleci-pinned-node.sha256')) 'runner reads the pinned Node checksum file (b)'
 Assert-True ($prRunnerText -match 'Assert-FileSha256 -Path \$zipPath') 'runner verifies the Node zip with Assert-FileSha256 (b)'
 Assert-True (-not ($prRunnerText -match 'msiexec')) 'runner no longer calls msiexec (c)'
