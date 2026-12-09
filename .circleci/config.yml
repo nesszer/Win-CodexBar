@@ -6,11 +6,11 @@ orbs:
 
 jobs:
   pr-check:
-    # Three nodes: node 0 runs ci-rust-checks (helper tests, fmt, clippy), node 1 runs
-    # ci-tests and node 2 runs ci-frontend (see run-circleci-pr-check.ps1). Node 1's
-    # test build and tests must share one node, so it sets the run time. Splitting off
-    # the frontend removes the old node 0's slow tail for about 11% more credits.
-    parallelism: 3
+    # Four nodes: node 0 runs ci-rust-checks (helper tests, fmt, clippy), node 1 runs
+    # ci-tests-a, node 2 runs ci-frontend and node 3 runs ci-tests-b (see
+    # run-circleci-pr-check.ps1). Nodes 1 and 3 each build the full test binaries and
+    # run part of the tests by path, so no node runs all of them.
+    parallelism: 4
     executor:
       name: win/default
       size: medium
