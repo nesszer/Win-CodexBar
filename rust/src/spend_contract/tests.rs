@@ -1009,3 +1009,31 @@ fn codex_summary_with_only_unattributed_unknown_row_has_no_known_cost() {
     assert_eq!(resolved.known_cost_usd, None);
     assert_eq!(resolved.price_coverage.unpriced, 1);
 }
+
+#[test]
+fn recorded_cost_under_shared_unpriced_unknown_key_stays_in_known_subtotal() {
+    use crate::codex_costs::{CodexTokenCounts, add_codex_tokens_to_summary};
+    let mut summary = crate::cost_scanner::CostSummary::default();
+    // Native unattributed Codex usage marks "unknown" unpriced and adds no cost.
+    add_codex_tokens_to_summary(
+        &mut summary,
+        "",
+        CodexTokenCounts::from_values(100, 0, 10),
+        None,
+        None,
+    );
+    // OpenCode Codex history recorded $0.50 for a model-less row under the
+    // same "unknown" key; the recorded cost must stay in the known subtotal.
+    *summary.by_model.entry("unknown".to_string()).or_insert(0.0) += 0.5;
+    summary.recorded_cost_rows = 1;
+
+    let models = model_rows("codex", &summary, &CustomPricing::default());
+    assert_eq!(models.len(), 1);
+    assert_eq!(models[0].model, "unknown");
+    assert_eq!(
+        models[0].cost_usd,
+        Some(0.5),
+        "recorded cost under an unpriced key is still known"
+    );
+    assert_eq!(known_subtotal(&models, &summary), Some(0.5));
+}

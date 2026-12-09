@@ -696,7 +696,9 @@ fn model_rows(
     // Every recorded name keeps its row so provider totals include its spend. Names are
     // trimmed for display; the Models view merges equal names and drops blank ones.
     // Lookups use the raw key so counts stay attached to the name they were recorded under.
-    // A model the scan marked unpriced has no cost, even when its total is zero.
+    // A model the scan marked unpriced has no estimated cost. Its by_model total can
+    // still hold recorded (imported) spend — the unpriced native paths only ever add a
+    // zero placeholder — so a positive total stays known while zero stays unpriced.
     let unpriced_by_scan: HashSet<&str> = match &summary.model_pricing_completeness {
         crate::cost_scanner::ModelPricingCompleteness::Partial { unpriced_models } => {
             unpriced_models.iter().map(String::as_str).collect()
@@ -720,10 +722,14 @@ fn model_rows(
             // remain unknown rather than falling back to built-in/model.dev rates.
             let cost_usd = if let Some(rates) = custom_rates {
                 counts.as_ref().and_then(|counts| rates.cost(counts))
-            } else if summary.unknown_models.contains(&key)
-                || unpriced_by_scan.contains(key.as_str())
-            {
+            } else if summary.unknown_models.contains(&key) {
                 None
+            } else if unpriced_by_scan.contains(key.as_str()) {
+                summary
+                    .by_model
+                    .get(&key)
+                    .copied()
+                    .filter(|value| value.is_finite() && *value > 0.0)
             } else {
                 summary
                     .by_model
