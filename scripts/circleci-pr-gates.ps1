@@ -130,7 +130,8 @@ function Get-PrCheckStatusState {
     $prHeads = @($pulls | Where-Object { $_.head.sha -eq $Sha -and ([string]$_.base.ref -in @('main', 'master')) })
     if ($prHeads.Count -eq 0) { return 'no-pr' }
     $statuses = @(Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/commits/$Sha/statuses?per_page=100" -Headers $headers -Method Get | ForEach-Object { $_ })
-    $circleRead = { param($Uri) Invoke-RestMethod -Uri $Uri -Headers @{ 'User-Agent' = 'codexbar-pr-check' } -Method Get }
+    # A stalled read times out and only drops that job as evidence.
+    $circleRead = { param($Uri) Invoke-RestMethod -Uri $Uri -Headers @{ 'User-Agent' = 'codexbar-pr-check' } -Method Get -TimeoutSec 20 }
     return (Get-PrCheckEvidenceState -Statuses $statuses -Sha $Sha -Project $Project -Fetch $circleRead)
 }
 
