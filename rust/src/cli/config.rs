@@ -558,15 +558,43 @@ struct ConfigProviderStatus {
     enabled: bool,
     default_enabled: bool,
     authentication: ConfigProviderAuthentication,
+    setup: crate::core::ProviderSetup,
 }
 
-/// The part of upstream's `authentication` object this CLI reports.
+/// The `authentication` object upstream reports, for the parts this CLI supports.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ConfigProviderAuthentication {
+    /// Source modes the provider accepts, sorted.
+    source_modes: Vec<&'static str>,
     /// True when `config set-api-key` accepts the provider.
     #[serde(rename = "supportsConfigAPIKey")]
     supports_config_api_key: bool,
+    /// True when `config set-cookie` accepts the provider.
+    supports_config_cookie_header: bool,
+    /// Sorted, de-duplicated env names from the setup route inputs only.
+    environment_variables: Vec<&'static str>,
+    login_command: Option<String>,
+    token_accounts: Option<ConfigTokenAccounts>,
+}
+
+/// Token-account wording the desktop app shows for a provider.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ConfigTokenAccounts {
+    title: &'static str,
+    setup_hint: &'static str,
+}
+
+/// Providers `config login` signs in to. `login()` dispatches on the same three.
+const CONFIG_LOGIN_PROVIDERS: [ProviderId; 3] =
+    [ProviderId::Copilot, ProviderId::Grok, ProviderId::Kiro];
+
+/// The `config login` command for `id`, when `config login` supports it.
+fn config_login_command(id: ProviderId) -> Option<String> {
+    CONFIG_LOGIN_PROVIDERS
+        .contains(&id)
+        .then(|| format!("codexbar config login --provider {}", id.cli_name()))
 }
 
 impl ConfigProviderStatus {
@@ -585,14 +613,43 @@ fn provider_statuses(settings: &Settings) -> Vec<ConfigProviderStatus> {
     ProviderId::all()
         .iter()
         .filter(|id| settings.is_provider_listed(**id))
-        .map(|id| ConfigProviderStatus {
-            provider: id.cli_name().to_string(),
-            display_name: id.display_name().to_string(),
-            enabled: settings.is_provider_enabled(*id),
-            default_enabled: instantiate_provider(*id).metadata().default_enabled,
-            authentication: ConfigProviderAuthentication {
-                supports_config_api_key: api_key_providers.iter().any(|info| info.id == *id),
-            },
+        .map(|id| {
+            let provider = instantiate_provider(*id);
+            let setup = provider.setup();
+            let mut source_modes: Vec<&'static str> = provider
+                .available_sources()
+                .into_iter()
+                .map(source_mode_name)
+                .collect();
+            source_modes.sort_unstable();
+            let mut environment_variables: Vec<&'static str> = setup
+                .routes
+                .iter()
+                .flat_map(|route| route.required_inputs)
+                .flat_map(|input| input.environment_variables.iter().copied())
+                .collect();
+            environment_variables.sort_unstable();
+            environment_variables.dedup();
+            ConfigProviderStatus {
+                provider: id.cli_name().to_string(),
+                display_name: id.display_name().to_string(),
+                enabled: settings.is_provider_enabled(*id),
+                default_enabled: provider.metadata().default_enabled,
+                authentication: ConfigProviderAuthentication {
+                    source_modes,
+                    supports_config_api_key: api_key_providers.iter().any(|info| info.id == *id),
+                    supports_config_cookie_header: id.cookie_domain().is_some(),
+                    environment_variables,
+                    login_command: config_login_command(*id),
+                    token_accounts: crate::core::TokenAccountSupport::for_provider(*id).map(
+                        |support| ConfigTokenAccounts {
+                            title: support.title,
+                            setup_hint: support.subtitle,
+                        },
+                    ),
+                },
+                setup,
+            }
         })
         .collect()
 }

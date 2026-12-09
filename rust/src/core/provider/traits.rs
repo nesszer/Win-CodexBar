@@ -2,7 +2,7 @@
 
 use async_trait::async_trait;
 
-use super::{FetchContext, ProviderError, ProviderId, ProviderMetadata, SourceMode};
+use super::{FetchContext, ProviderError, ProviderId, ProviderMetadata, ProviderSetup, SourceMode};
 use crate::core::ProviderFetchResult;
 use crate::core::ProviderStateKind;
 
@@ -46,6 +46,12 @@ pub trait Provider: Send + Sync {
     /// Get provider metadata
     fn metadata(&self) -> &ProviderMetadata {
         self.id().metadata()
+    }
+
+    /// Static CLI setup guidance for `config providers`. Names only; never reads
+    /// credentials. Providers without declarations report `unknown`.
+    fn setup(&self) -> ProviderSetup {
+        ProviderSetup::UNKNOWN
     }
 
     /// Dashboard link for the signed-in account, given its cached login
