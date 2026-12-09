@@ -758,8 +758,8 @@ mod tests {
     #[cfg(windows)]
     async fn wait_until(mut condition: impl FnMut() -> bool, what: &str) {
         // The bound only matters when the condition never holds. A passing run
-        // returns as soon as the condition is true, so a generous bound costs
-        // nothing on a loaded CI VM where PowerShell startup is slow.
+        // returns as soon as the condition is true. The old 15 s bound was hit
+        // on a loaded CI VM while the probe PowerShell was still starting.
         let deadline = std::time::Instant::now() + Duration::from_secs(60);
         while !condition() {
             assert!(std::time::Instant::now() < deadline, "timed out: {what}");
@@ -772,9 +772,9 @@ mod tests {
     async fn dropping_the_probe_reaps_descendants_but_not_unrelated_processes() {
         let workdir = PrivateWorkdir::create().expect("private working directory");
         let marker = workdir.path().join("descendant.pid");
-        // The descendant is a native PING.EXE instead of a second PowerShell: the
-        // nested PowerShell cold start was the slow, flaky part of this test. Only
-        // the descendant's process identity matters here, not what it runs.
+        // The descendant and the bystander are native PING.EXE processes instead of
+        // extra PowerShells, so they add no cold-start CPU load beside the probe.
+        // Only their process identities matter here, not what they run.
         let script = format!(
             "$p = Start-Process -PassThru -WindowStyle Hidden -FilePath '{}' \
              -ArgumentList '-n','120','127.0.0.1'; \
