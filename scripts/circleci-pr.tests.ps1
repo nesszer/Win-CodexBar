@@ -72,6 +72,8 @@ Write-Host '==> Docs-only diff test (Test-DocsOnlyDiff)'
 Assert-True (Test-DocsOnlyDiff -ChangedFiles @('docs/release/ci-cd.md', 'CONTEXT.md', 'notes.md')) 'docs-only diff detected'
 Assert-True (-not (Test-DocsOnlyDiff -ChangedFiles @('docs/x.md', 'Cargo.toml'))) 'code file breaks docs-only'
 Assert-True (Test-DocsOnlyDiff -ChangedFiles @()) 'empty diff treated as docs-only'
+Assert-True (-not (Test-DocsOnlyDiff -ChangedFiles @('DOCS/a.rs'))) 'paths-ignore is case-sensitive: DOCS/ is code'
+Assert-True (-not (Test-DocsOnlyDiff -ChangedFiles @('x.MD'))) 'paths-ignore is case-sensitive: .MD is code'
 
 Write-Host '==> Trigger trigger gate decisions (Get-TriggerGateDecision)'
 $decision = Get-TriggerGateDecision -BudgetMode 'off' -Branch 'feature/x' -PrUrl 'https://github.com/nesszer/Win-CodexBar/pull/405'
@@ -159,8 +161,6 @@ Assert-Equal (Get-GitHubRepoFromRemote -Url 'ssh://git@github.com/nesszer/Win-Co
 Assert-Equal (Get-GitHubRepoFromRemote -Url 'https://gitlab.com/a/b.git') '' 'non-GitHub remote yields empty'
 
 Write-Host '==> Docs-only gate diff (circleci-pr-gates.ps1)'
-$gatesText = Get-Content -Raw -LiteralPath (Join-Path $scriptRoot 'circleci-pr-gates.ps1')
-Assert-True ($gatesText.Contains('diff --name-only --no-renames "$base..$Sha"')) 'the docs-only gate diff lists both paths of a move, so code moved under docs/ still runs the checks'
 # Behaviour: run the real gate on a rename of lib.rs to lib.md. The probe
 # commits come from a scratch index inside the git dir (overwritten on each
 # run), so the working tree and the real index are never touched.
@@ -180,9 +180,23 @@ try {
 }
 $probeBase = (& git -C $repoRoot @gitId commit-tree $probeTreeRs -m 'gate probe base')
 $probeHead = (& git -C $repoRoot @gitId commit-tree $probeTreeMd -p $probeBase -m 'gate probe rename')
-Assert-Equal (@(& git -C $repoRoot diff --name-only "$probeBase..$probeHead") -join ',') 'lib.md' 'probe: the default diff detects the rename and lists only lib.md'
+Assert-Equal (@(& git -C $repoRoot diff --name-only -M "$probeBase..$probeHead") -join ',') 'lib.md' 'probe: a rename-detecting diff the rename and lists only lib.md'
 $gateOutput = (& (Join-Path $scriptRoot 'circleci-pr-gates.ps1') -BudgetMode '' -Branch 'test/gate-probe' -PrUrl 'https://github.com/nesszer/Win-CodexBar/pull/1' -PrBaseSha $probeBase -Sha $probeHead -PlanOnly -RepoRoot $repoRoot 6>&1 | Out-String)
 Assert-True ($gateOutput -match '2 changed file\(s\), at least one outside paths-ignore') "renaming lib.rs to lib.md runs the checks (gate said: $($gateOutput.Trim()))"
+
+Write-Host '==> Gate git helper (Invoke-GitFirstLine)'
+$gatesAst = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $scriptRoot 'circleci-pr-gates.ps1'), [ref]$null, [ref]$null)
+$gitFirstLine = $gatesAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Invoke-GitFirstLine' }, $true)[0]
+. ([scriptblock]::Create($gitFirstLine.Extent.Text))
+$savedPreference = $ErrorActionPreference
+$ErrorActionPreference = 'Stop'
+try {
+    $missing = Invoke-GitFirstLine -Arguments @('-C', $repoRoot, 'rev-parse', '--verify', 'refs/heads/gate-probe-missing-ref')
+} finally {
+    $ErrorActionPreference = $savedPreference
+}
+Assert-True ($missing.ExitCode -ne 0) 'a failing git call under the Stop preference returns its exit code instead of throwing'
+Assert-Equal $missing.Line '' 'a failing git call returns no line'
 
 Write-Host '==> Local check slices (local-check.ps1 text guard)'
 $localCheckText = Get-Content -Raw -LiteralPath (Join-Path $scriptRoot 'local-check.ps1')

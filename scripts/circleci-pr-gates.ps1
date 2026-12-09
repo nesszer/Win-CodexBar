@@ -85,10 +85,13 @@ function New-FailOpenDecision {
 
 # Runs git and returns its exit code and first output line. Output is captured
 # in an array; piping a native command into Select-Object -First 1 makes
-# $LASTEXITCODE -1 on Windows PowerShell 5.1.
+# $LASTEXITCODE -1 on Windows PowerShell 5.1. Under the script's Stop
+# preference, 5.1 turns a redirected stderr line into a terminating error, so
+# a failing git call would throw instead of returning its exit code.
 function Invoke-GitFirstLine {
     param([Parameter(Mandatory)][string[]]$Arguments)
 
+    $ErrorActionPreference = 'Continue'
     $out = @(& git @Arguments 2>$null)
     $code = $LASTEXITCODE
     $line = ''
