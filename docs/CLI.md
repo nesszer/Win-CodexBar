@@ -396,7 +396,7 @@ codexbar config login --provider grok
 codexbar config login --provider kiro --json
 ```
 
-`config login` supports three providers: `copilot`, `grok` and `kiro`. The output and exit codes are the same for all three. Each provider's own sign-in differs, as described below.
+`config login` signs in to `copilot`, `grok` and `kiro`. The output and exit codes are the same for all three. Each provider's own sign-in differs, as described below. `config login --provider claudeplatform --stdin` is the one exception: it reads a Claude Platform session cookie from stdin, checks it against the Claude Console, and saves it only if it is accepted. It does not open a sign-in.
 
 #### GitHub Copilot
 
@@ -457,7 +457,7 @@ Only exit code `0` guarantees both that the sign-in finished and that the provid
 
 Polling follows the interval GitHub returns. Each `slow_down` response adds 5 seconds for the rest of the login. GitHub's `access_denied` and `expired_token` responses end the login with the friendly errors above, and nothing is saved.
 
-Other providers fail before any network call: `Login is supported for copilot, grok and kiro. Use --provider copilot, grok or kiro.`
+Other providers fail before any network call: `Login is supported for copilot, grok, kiro and claudeplatform. Use --provider copilot, grok or kiro, or --provider claudeplatform --stdin.`
 
 The Copilot login always signs in on github.com. This port has no GitHub Enterprise host option for the login flow, and the desktop app's sign-in behaves the same way.
 
