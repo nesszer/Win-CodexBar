@@ -502,14 +502,15 @@ pub(in crate::cli::serve) async fn usage_account_section(
             });
         }
     };
+    // A passive plan never fetches its accounts; the provider keeps its one
+    // ordinary row, as the dashboard does.
     if plan.passive {
-        return Some(ClaudeAccountsInput {
-            accounts: Ok(passive_account_rows(&plan)),
-            incomplete: false,
-        });
+        return None;
     }
     for (_, ctx) in &mut plan.rows {
         ctx.web_timeout = web_timeout;
+        // Account rows are read as they are now, like the plain /usage row.
+        ctx.requires_optional_usage_completeness = false;
     }
     let (_, section) = fetch_account_plan(plan, None).await;
     Some(section)

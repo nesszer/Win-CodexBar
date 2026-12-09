@@ -178,7 +178,13 @@ pub(super) async fn usage_response(
         selection.as_list(),
         budget.usage_provider_deadline(),
         force,
-        all_accounts,
+        move |provider_id| {
+            usage_operation_key(
+                provider_id,
+                all_accounts,
+                active_token_account_id(provider_id).as_deref(),
+            )
+        },
         operations,
         |provider_id| {
             let mut provider_ctx = ctx.clone();
@@ -301,12 +307,33 @@ fn usage_row(
 /// The single-flight key of one provider's `/usage` measurement. An
 /// `allAccounts` request has its own key, so its account rows never join a
 /// plain fetch of the same provider, and a plain request never joins theirs.
-fn usage_operation_key(provider_id: ProviderId, all_accounts: bool) -> String {
-    if all_accounts {
-        format!("{}:all-accounts", provider_id.cli_name())
-    } else {
-        provider_id.cli_name().to_string()
+fn usage_operation_key(
+    provider_id: ProviderId,
+    all_accounts: bool,
+    active_account: Option<&str>,
+) -> String {
+    let mut key = provider_id.cli_name().to_string();
+    if let Some(account) = active_account {
+        key.push_str(":account=");
+        key.push_str(account);
     }
+    if all_accounts {
+        key.push_str(":all-accounts");
+    }
+    key
+}
+
+/// The id of the provider's active token account, which a plain fetch runs
+/// with. `None` when the provider has no token accounts or the store is
+/// unreadable (the fetch then keys on the provider alone).
+fn active_token_account_id(provider_id: ProviderId) -> Option<String> {
+    if !crate::core::TokenAccountSupport::is_supported(provider_id) {
+        return None;
+    }
+    let data = crate::core::TokenAccountStore::new()
+        .load_provider(provider_id)
+        .ok()?;
+    data.active_account().map(|account| account.id.to_string())
 }
 
 /// `/usage` rows in `providers` order (upstream `serveCollectUsageOutputs`).
@@ -320,7 +347,7 @@ async fn collect_usage_rows<F, Fut>(
     providers: Vec<ProviderId>,
     deadline: Option<Instant>,
     force: bool,
-    all_accounts: bool,
+    key_of: impl Fn(ProviderId) -> String,
     operations: &DataOperations,
     fetch: F,
 ) -> Vec<Value>
@@ -329,8 +356,9 @@ where
     Fut: Future<Output = Value> + Send + 'static,
 {
     let fetch = &fetch;
+    let key_of = &key_of;
     join_all(providers.into_iter().map(|provider_id| async move {
-        let key = usage_operation_key(provider_id, all_accounts);
+        let key = key_of(provider_id);
         let value = operations
             .usage
             .value_gated(
@@ -624,7 +652,7 @@ mod tests {
             vec![ProviderId::Claude, ProviderId::Codex, ProviderId::Pi],
             budget.usage_provider_deadline(),
             false,
-            false,
+            |id| usage_operation_key(id, false, None),
             &operations,
             |provider_id| async move {
                 if provider_id == ProviderId::Claude {
@@ -680,7 +708,7 @@ mod tests {
             vec![ProviderId::Claude],
             None,
             false,
-            false,
+            |id| usage_operation_key(id, false, None),
             &operations,
             |provider_id| async move { ready_row(provider_id) },
         )
@@ -693,7 +721,7 @@ mod tests {
             vec![ProviderId::Claude, ProviderId::Codex],
             None,
             true,
-            false,
+            |id| usage_operation_key(id, false, None),
             &operations,
             move |provider_id| {
                 let recorder = std::sync::Arc::clone(&recorder);
@@ -741,7 +769,7 @@ mod tests {
                 vec![ProviderId::Claude],
                 None,
                 false,
-                false,
+                |id| usage_operation_key(id, false, None),
                 &operations,
                 |provider_id| { slow_counted_row(std::sync::Arc::clone(&runs), provider_id) }
             ),
@@ -751,7 +779,7 @@ mod tests {
                     vec![ProviderId::Claude],
                     None,
                     true,
-                    false,
+                    |id| usage_operation_key(id, false, None),
                     &operations,
                     |provider_id| slow_counted_row(std::sync::Arc::clone(&runs), provider_id),
                 )
@@ -774,7 +802,7 @@ mod tests {
             vec![ProviderId::Claude],
             None,
             false,
-            false,
+            |id| usage_operation_key(id, false, None),
             &operations,
             |provider_id| async move { ready_row(provider_id) },
         )
@@ -785,7 +813,7 @@ mod tests {
             vec![ProviderId::Claude],
             Some(Instant::now() + Duration::from_secs(1)),
             true,
-            false,
+            |id| usage_operation_key(id, false, None),
             &operations,
             |provider_id| counted_row(std::sync::Arc::clone(&runs), provider_id),
         )
@@ -824,7 +852,7 @@ mod tests {
                 vec![ProviderId::Claude],
                 None,
                 false,
-                false,
+                |id| usage_operation_key(id, false, None),
                 &operations,
                 |provider_id| async move { ready_row(provider_id) },
             )
@@ -840,7 +868,7 @@ mod tests {
             vec![ProviderId::Codex, ProviderId::Claude],
             None,
             false,
-            false,
+            |id| usage_operation_key(id, false, None),
             &operations,
             |provider_id| async move {
                 tokio::time::sleep(Duration::from_secs(120)).await;
@@ -858,6 +886,76 @@ mod tests {
     }
 
     /// A plain `/usage` and an `allAccounts` one for the same provider never
+    /// An active token account is part of the key: a request for another
+    /// account runs its own fetch while the first account's fetch is in flight.
+    #[tokio::test]
+    async fn each_active_account_gets_its_own_usage_operation() {
+        let operations = DataOperations::default();
+        let gate = std::sync::Arc::new(tokio::sync::Notify::new());
+        let first = tokio::spawn({
+            let operations = operations.clone();
+            let gate = std::sync::Arc::clone(&gate);
+            async move {
+                collect_usage_rows(
+                    vec![ProviderId::Codex],
+                    None,
+                    false,
+                    |id| usage_operation_key(id, false, Some("account-a")),
+                    &operations,
+                    move |_| {
+                        let gate = std::sync::Arc::clone(&gate);
+                        async move {
+                            gate.notified().await;
+                            json!({ "provider": "codex", "source": "account-a" })
+                        }
+                    },
+                )
+                .await
+            }
+        });
+        while !operations.usage.is_running(&usage_operation_key(
+            ProviderId::Codex,
+            false,
+            Some("account-a"),
+        )) {
+            tokio::task::yield_now().await;
+        }
+
+        let second = collect_usage_rows(
+            vec![ProviderId::Codex],
+            None,
+            false,
+            |id| usage_operation_key(id, false, Some("account-b")),
+            &operations,
+            |_| async { json!({ "provider": "codex", "source": "account-b" }) },
+        )
+        .await;
+        assert_eq!(
+            second,
+            vec![json!({ "provider": "codex", "source": "account-b" })],
+            "account-b's request does not join account-a's fetch"
+        );
+        gate.notify_one();
+        assert_eq!(
+            first.await.unwrap(),
+            vec![json!({ "provider": "codex", "source": "account-a" })]
+        );
+    }
+
+    #[test]
+    fn usage_keys_separate_active_accounts_and_shapes() {
+        let codex = ProviderId::Codex;
+        assert_eq!(usage_operation_key(codex, false, None), "codex");
+        assert_ne!(
+            usage_operation_key(codex, false, Some("account-a")),
+            usage_operation_key(codex, false, Some("account-b")),
+        );
+        assert_ne!(
+            usage_operation_key(codex, false, Some("account-a")),
+            usage_operation_key(codex, true, Some("account-a")),
+        );
+    }
+
     /// share an operation: the all-accounts request runs its own fetch while
     /// the plain one is still in flight, and each request gets its own rows.
     #[tokio::test]
@@ -872,7 +970,7 @@ mod tests {
                     vec![ProviderId::Codex],
                     None,
                     false,
-                    false,
+                    |id| usage_operation_key(id, false, None),
                     &operations,
                     move |_| {
                         let gate = std::sync::Arc::clone(&gate);
@@ -893,7 +991,7 @@ mod tests {
             vec![ProviderId::Codex],
             None,
             false,
-            true,
+            |id| usage_operation_key(id, true, None),
             &operations,
             |_| async {
                 json!([
