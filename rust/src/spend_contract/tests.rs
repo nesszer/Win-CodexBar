@@ -729,7 +729,10 @@ fn coverage_for_models_counts_priced_rows_as_estimated() {
         total_tokens: Some(0),
         custom_pricing: false,
     };
-    let coverage = coverage_for_models(&[make_row(Some(0.0)), make_row(None), make_row(Some(3.0))]);
+    let coverage = coverage_for_models(
+        &[make_row(Some(0.0)), make_row(None), make_row(Some(3.0))],
+        0,
+    );
     assert_eq!(coverage.estimated, 2);
     assert_eq!(coverage.unpriced, 1);
     assert_eq!(coverage.total(), 3);
@@ -975,7 +978,7 @@ fn unattributed_codex_row_is_unpriced() {
         rows[0].cost_usd, None,
         "unattributed usage is never a priced $0 row"
     );
-    assert_eq!(coverage_for_models(&rows).unpriced, 1);
+    assert_eq!(coverage_for_models(&rows, 0).unpriced, 1);
 }
 
 #[test]
@@ -998,7 +1001,7 @@ fn codex_summary_with_only_unattributed_unknown_row_has_no_known_cost() {
         known_subtotal(&models, &summary),
         CostProvenance::ListPriceEstimate,
         models.iter().any(|model| model.cost_usd.is_some()),
-        coverage_for_models(&models),
+        coverage_for_models(&models, 0),
         SpendTokenMix::default(),
         models,
         Vec::new(),
@@ -1036,4 +1039,13 @@ fn recorded_cost_under_shared_unpriced_unknown_key_stays_in_known_subtotal() {
         "recorded cost under an unpriced key is still known"
     );
     assert_eq!(known_subtotal(&models, &summary), Some(0.5));
+
+    // The same key still holds native usage with no price, so coverage keeps
+    // it unpriced and the Models view does not present complete cost shares.
+    let coverage = coverage_for_models(
+        &models,
+        recorded_rows_with_unpriced_usage("codex", &summary, &CustomPricing::default()),
+    );
+    assert_eq!(coverage.estimated, 0);
+    assert_eq!(coverage.unpriced, 1);
 }

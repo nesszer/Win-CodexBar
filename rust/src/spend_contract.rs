@@ -400,7 +400,10 @@ pub fn build_contract_from_period_summary(
     let history_days = period.sidecar_days(Utc::now());
     let custom = CustomPricing::load();
     let native_models = model_rows(provider_id, &summary, &custom);
-    let native_coverage = coverage_for_models(&native_models);
+    let native_coverage = coverage_for_models(
+        &native_models,
+        recorded_rows_with_unpriced_usage(provider_id, &summary, &custom),
+    );
     let native_cost = known_subtotal(&native_models, &summary);
     let native_has_window_costs = native_models.iter().any(|model| model.cost_usd.is_some());
     let native_provenance = CostProvenance::for_window(
@@ -772,7 +775,37 @@ fn model_tokens_unknown(summary: &CostSummary, model: &str) -> bool {
     }
 }
 
-fn coverage_for_models(models: &[SpendModelRow]) -> CostCoverageCounts {
+/// Model keys the scan marked unpriced that still show a recorded cost (see
+/// `model_rows`). Their row is known for the subtotal, but the key also holds
+/// usage with no price, so coverage must still count it as unpriced.
+fn recorded_rows_with_unpriced_usage(
+    provider_id: &str,
+    summary: &CostSummary,
+    custom: &CustomPricing,
+) -> u32 {
+    let crate::cost_scanner::ModelPricingCompleteness::Partial { unpriced_models } =
+        &summary.model_pricing_completeness
+    else {
+        return 0;
+    };
+    let mut keys: Vec<&str> = unpriced_models.iter().map(String::as_str).collect();
+    keys.sort_unstable();
+    keys.dedup();
+    keys.into_iter()
+        .filter(|key| custom.rates(provider_id, key.trim()).is_none())
+        .filter(|key| !summary.unknown_models.contains(*key))
+        .filter(|key| {
+            summary
+                .by_model
+                .get(*key)
+                .is_some_and(|value| value.is_finite() && *value > 0.0)
+        })
+        .count()
+        .try_into()
+        .unwrap_or(u32::MAX)
+}
+
+fn coverage_for_models(models: &[SpendModelRow], recorded_but_unpriced: u32) -> CostCoverageCounts {
     let mut coverage = CostCoverageCounts::default();
     for model in models {
         if model.cost_usd.is_some() {
@@ -781,6 +814,10 @@ fn coverage_for_models(models: &[SpendModelRow]) -> CostCoverageCounts {
             coverage.unpriced = coverage.unpriced.saturating_add(1);
         }
     }
+    // A shared key with recorded spend and unpriced usage counts once, as unpriced.
+    let moved = recorded_but_unpriced.min(coverage.estimated);
+    coverage.estimated -= moved;
+    coverage.unpriced = coverage.unpriced.saturating_add(moved);
     coverage
 }
 
