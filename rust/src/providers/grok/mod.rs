@@ -1,3 +1,4 @@
+// TEMP trial: per-branch cache measurement (revert before merge).
 //! Grok provider implementation.
 //!
 //! Bearer logins (`~/.grok/auth.json` from `grok login`) read credits from the

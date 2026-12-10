@@ -1,3 +1,4 @@
+// TEMP trial: per-branch cache measurement (revert before merge).
 //! Claude provider implementation
 
 pub mod accounts;
