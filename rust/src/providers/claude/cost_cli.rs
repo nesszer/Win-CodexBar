@@ -22,7 +22,9 @@ pub(crate) struct ClaudeCostCli;
 /// Same estimate disclaimer the Pi report prints; Claude rows are local-log
 /// estimates too, never a subscription bill.
 const COST_HINT: &str = "  Estimated from local logs · may differ from your bill";
-const PARTIAL_NOTICE: &str = "  Coverage: partial (cost history catch-up in progress)";
+/// The CLI scans once and exits; nothing catches up afterwards, so the notice
+/// only says some history was unreadable.
+const PARTIAL_NOTICE: &str = "  Coverage: partial (some local history could not be read)";
 const PI_OMITTED_NOTICE: &str = "  Session grouping shows native Claude conversations only; Pi/OMP usage is omitted from this view.";
 
 impl CostCliExtension for ClaudeCostCli {
@@ -136,6 +138,14 @@ fn render_project_lines(context: &CostGroupedReportContext<'_>) -> Vec<String> {
 }
 
 fn push_footer(lines: &mut Vec<String>, summary: &CostSummary) {
+    // Same wording as the default report's note; grouped rows exclude these
+    // requests too.
+    if summary.incomplete_request_count > 0 {
+        lines.push(format!(
+            "  Incomplete: {} requests lacked final usage and were excluded from tokens and cost.",
+            summary.incomplete_request_count
+        ));
+    }
     if !summary.history_coverage_established {
         lines.push(PARTIAL_NOTICE.to_string());
     }
@@ -212,6 +222,28 @@ mod tests {
                 },
             )
             .expect("claude grouped report")
+    }
+
+    #[test]
+    fn grouped_reports_keep_the_excluded_request_note_and_neutral_coverage() {
+        let mut summary = summary();
+        summary.incomplete_request_count = 2;
+        summary.history_coverage_established = false;
+        for grouping in [CostGrouping::Session, CostGrouping::Project] {
+            let lines = render(grouping, &summary, false);
+            assert!(
+                lines.contains(
+                    &"  Incomplete: 2 requests lacked final usage and were excluded from tokens and cost."
+                        .to_string()
+                ),
+                "{lines:?}"
+            );
+            assert!(lines.contains(
+                &"  Coverage: partial (some local history could not be read)".to_string()
+            ));
+        }
+        let clean = render(CostGrouping::Project, &self::summary(), false);
+        assert!(!clean.iter().any(|line| line.starts_with("  Incomplete:")));
     }
 
     #[test]

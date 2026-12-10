@@ -286,5 +286,13 @@ fn session_key_from_path_covers_transcripts_and_subagents() {
         session_key_from_path(Path::new("/p/sess-1/subagents/agent.jsonl")).as_deref(),
         Some("sess-1")
     );
+    assert_eq!(
+        session_key_from_path(Path::new("/d/task-a/audit.jsonl")).as_deref(),
+        Some("task-a/audit")
+    );
+    assert_eq!(
+        session_key_from_path(Path::new("/d/task-b/audit.jsonl")).as_deref(),
+        Some("task-b/audit")
+    );
     assert_eq!(session_key_from_path(Path::new("/")), None);
 }

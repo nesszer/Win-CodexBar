@@ -49,7 +49,9 @@ impl ClaudeUsageTotals {
             .saturating_add(record.cache_read);
         self.cost_usd += record.cost.unwrap_or(0.0);
         self.requests = self.requests.saturating_add(1);
-        if !record.pricing_known {
+        // A known model can still produce no cost (a non-finite price); that
+        // row is unpriced too. A real `Some(0.0)` stays priced.
+        if !record.pricing_known || record.cost.is_none() {
             self.unpriced_requests = self.unpriced_requests.saturating_add(1);
         }
     }
@@ -207,7 +209,7 @@ impl ClaudeBreakdowns {
                 .then_with(|| rhs.session_id.cmp(&lhs.session_id))
         });
 
-        // Keyed by project identity: the cwd (case-insensitive on Windows),
+        // Keyed by project identity: the cwd (Unicode case-insensitive on Windows),
         // "" for sessions without one.
         let mut projects: Vec<(String, ClaudeProjectBreakdown)> = Vec::new();
         for session in &sessions {
@@ -250,8 +252,57 @@ impl ClaudeBreakdowns {
 
 fn project_key(cwd: Option<&str>) -> String {
     match cwd {
-        Some(path) if cfg!(windows) => format!("path:{}", path.to_ascii_lowercase()),
+        Some(path) if cfg!(windows) => format!("path:{}", path.to_lowercase()),
         Some(path) => format!("path:{path}"),
         None => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn record(cost: Option<f64>, pricing_known: bool) -> ClaudeUsageRecord {
+        ClaudeUsageRecord {
+            model: "claude-sonnet-4-6".to_string(),
+            pricing_known,
+            timestamp: None,
+            dedup_key: None,
+            input: 10,
+            output: 5,
+            cache_create: 0,
+            cache_read: 0,
+            cost,
+            session_id: None,
+            cwd: None,
+        }
+    }
+
+    #[test]
+    fn a_known_model_without_a_cost_counts_as_unpriced() {
+        let mut totals = ClaudeUsageTotals::default();
+        totals.add_record(&record(None, true));
+        totals.add_record(&record(Some(0.0), true));
+        assert_eq!(totals.requests, 2);
+        assert_eq!(totals.unpriced_requests, 1);
+        assert_eq!(totals.cost_usd, 0.0);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_project_identity_ignores_unicode_case() {
+        assert_eq!(
+            project_key(Some(r"C:\work\Äpp")),
+            project_key(Some(r"C:\work\äpp"))
+        );
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn project_identity_is_case_sensitive_off_windows() {
+        assert_ne!(
+            project_key(Some("/work/Äpp")),
+            project_key(Some("/work/äpp"))
+        );
     }
 }

@@ -43,7 +43,8 @@ fn session_id_from_value(value: &Value) -> Option<&str> {
 /// Session key recovered from a transcript path when the line carries no
 /// session id (upstream `claudeFallbackSessionKey`). Subagent transcripts
 /// live under `<sessionId>/subagents/`; every other transcript is named
-/// `<sessionId>.jsonl`.
+/// `<sessionId>.jsonl`, except Claude Desktop's per-task `audit.jsonl`,
+/// which is keyed by its task folder so two tasks stay two sessions.
 pub(super) fn session_key_from_path(path: &std::path::Path) -> Option<String> {
     if let Some(parent) = path.parent()
         && parent.file_name().is_some_and(|name| name == "subagents")
@@ -51,6 +52,11 @@ pub(super) fn session_key_from_path(path: &std::path::Path) -> Option<String> {
         && let Some(session_id) = session_dir.file_name()
     {
         return Some(session_id.to_string_lossy().into_owned());
+    }
+    if path.file_name().is_some_and(|name| name == "audit.jsonl")
+        && let Some(task) = path.parent().and_then(|parent| parent.file_name())
+    {
+        return Some(format!("{}/audit", task.to_string_lossy()));
     }
     path.file_stem()
         .map(|stem| stem.to_string_lossy().into_owned())

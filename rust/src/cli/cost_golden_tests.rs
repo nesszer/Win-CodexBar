@@ -354,7 +354,7 @@ Claude Cost (Last 30 days)
   Projects (Last 30 days):
   alpha: $0.50 · 1,200 tokens
     /Users/alice/alpha
-  Coverage: partial (cost history catch-up in progress)
+  Coverage: partial (some local history could not be read)
   Estimated from local logs · may differ from your bill
 "
     );
@@ -371,7 +371,7 @@ Claude Cost (Last 30 days)
   Conversations (Last 30 days):
   Session 9f1c...2c3d4e5f: $0.50 · 1,200 tokens · 1 requests
     <ACTIVITY>
-  Coverage: partial (cost history catch-up in progress)
+  Coverage: partial (some local history could not be read)
   Estimated from local logs · may differ from your bill
 "
     );
@@ -514,7 +514,7 @@ fn golden_mixed_providers_under_project_grouping() {
     let text = render(&results, false, CostGroupBy::Project, false, &fixture);
     assert!(text.contains("  project: $0.04 · 22,100 tokens\n"));
     assert!(text.ends_with(
-        "public API prices\n\nClaude Cost (Last 30 days)\n  Projects (Last 30 days):\n  alpha: $0.50 · 1,200 tokens\n    /Users/alice/alpha\n  Coverage: partial (cost history catch-up in progress)\n  Estimated from local logs · may differ from your bill\n"
+        "public API prices\n\nClaude Cost (Last 30 days)\n  Projects (Last 30 days):\n  alpha: $0.50 · 1,200 tokens\n    /Users/alice/alpha\n  Coverage: partial (some local history could not be read)\n  Estimated from local logs · may differ from your bill\n"
     ));
 }
 
