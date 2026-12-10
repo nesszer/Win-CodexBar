@@ -1,9 +1,11 @@
+use std::collections::HashMap;
 use std::ffi::OsString;
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::time::Duration;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, SystemTime};
 
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Command as AsyncCommand;
@@ -155,10 +157,58 @@ pub(super) async fn managed_spawn_is_csrf_gated(binary: Option<PathBuf>) -> bool
         .is_ok_and(|version| is_csrf_gated_version(&version))
 }
 
-/// `agy --version` output, trimmed.
+/// Identity of an `agy` executable for the version cache: the path plus the
+/// file's modified time and length, so a replaced or upgraded binary misses.
+#[derive(PartialEq, Eq, Hash)]
+struct AgyVersionKey {
+    path: PathBuf,
+    modified: SystemTime,
+    len: u64,
+}
+
+fn agy_version_key(binary: &Path) -> Option<AgyVersionKey> {
+    let metadata = std::fs::metadata(binary).ok()?;
+    Some(AgyVersionKey {
+        path: binary.to_path_buf(),
+        modified: metadata.modified().ok()?,
+        len: metadata.len(),
+    })
+}
+
+fn agy_version_cache() -> &'static Mutex<HashMap<AgyVersionKey, String>> {
+    static CACHE: OnceLock<Mutex<HashMap<AgyVersionKey, String>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn cached_agy_version(binary: &Path) -> Option<String> {
+    let key = agy_version_key(binary)?;
+    agy_version_cache().lock().ok()?.get(&key).cloned()
+}
+
+fn store_agy_version(binary: &Path, version: &str) {
+    let Some(key) = agy_version_key(binary) else {
+        return;
+    };
+    if let Ok(mut cache) = agy_version_cache().lock() {
+        cache.insert(key, version.to_string());
+    }
+}
+
+/// `agy --version` output, trimmed. Every `agy` invocation boots a full
+/// language server, so a resolved version is cached per executable: the CSRF
+/// gate and the print report share one spawn, and an unchanged binary keeps
+/// its version across refreshes. Only a parseable version is stored; failures,
+/// timeouts and unparseable output are retried on the next lookup.
 async fn agy_version(binary: &Path, timeout: Duration) -> Result<String, LiveFailure> {
+    if let Some(version) = cached_agy_version(binary) {
+        return Ok(version);
+    }
     let version = run_cli_command(binary, &VERSION_ARGS, timeout, VERSION_TOO_LARGE).await?;
-    Ok(String::from_utf8_lossy(&version).trim().to_string())
+    let version = String::from_utf8_lossy(&version).trim().to_string();
+    if parse_version(&version).is_some() {
+        store_agy_version(binary, &version);
+    }
+    Ok(version)
 }
 
 /// Verify that Google's OAuth token endpoint is reachable before running a
@@ -492,6 +542,49 @@ mod tests {
         assert!(is_csrf_gated_version("2.0.0"));
         assert!(!is_csrf_gated_version("1.2.2-preview"));
         assert!(!is_csrf_gated_version(""));
+    }
+
+    #[test]
+    fn version_cache_is_keyed_by_path_and_file_metadata() {
+        let dir = tempfile::tempdir().expect("fixture directory");
+        let binary = dir.path().join("agy-fixture.bin");
+        // Whole-second timestamps round-trip on filesystems with coarse
+        // timestamp granularity.
+        let base_time = std::time::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+        let set_mtime = |path: &Path, time: SystemTime| {
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open(path)
+                .and_then(|file| file.set_modified(time))
+                .expect("set fixture mtime");
+        };
+
+        std::fs::write(&binary, b"aaa").expect("write binary");
+        set_mtime(&binary, base_time);
+        store_agy_version(&binary, "1.2.2");
+        assert_eq!(cached_agy_version(&binary).as_deref(), Some("1.2.2"));
+
+        // A new modified time alone misses the cache.
+        set_mtime(&binary, base_time + Duration::from_secs(60));
+        assert_eq!(
+            cached_agy_version(&binary),
+            None,
+            "a changed mtime must miss the cache"
+        );
+
+        // A new length alone misses the cache at the original modified time.
+        std::fs::write(&binary, b"aaaa").expect("rewrite binary");
+        set_mtime(&binary, base_time);
+        assert_eq!(
+            cached_agy_version(&binary),
+            None,
+            "a changed length must miss the cache"
+        );
+
+        // A missing file never hits and never stores.
+        let missing = dir.path().join("missing.bin");
+        store_agy_version(&missing, "9.9.9");
+        assert_eq!(cached_agy_version(&missing), None);
     }
 
     #[tokio::test]
@@ -923,6 +1016,100 @@ mod tests {
         let guards =
             std::fs::read_to_string(dir.path().join("guards.txt")).expect("guard log written");
         assert_eq!(guards, "--version:true\r\n-p:true\r\n");
+    }
+
+    /// Counts `agy` spawns through the `spawns.txt` marker the counting
+    /// fixture appends to, like `spawned.txt` in the offline-gate test.
+    #[cfg(windows)]
+    fn spawn_count(dir: &Path) -> usize {
+        std::fs::read_to_string(dir.join("spawns.txt"))
+            .map(|text| text.lines().count())
+            .unwrap_or(0)
+    }
+
+    /// An `agy.cmd` fixture that appends one `ran` line per invocation, answers
+    /// `--version` with `version_output` and `version_code`, and fails any
+    /// other invocation.
+    #[cfg(windows)]
+    fn counting_agy(dir: &Path, version_output: &str, version_code: i32) -> PathBuf {
+        let binary = dir.join("agy.cmd");
+        std::fs::write(
+            &binary,
+            format!(
+                "@echo off\r\n(echo ran)>>\"%~dp0spawns.txt\"\r\nif \"%~1\"==\"--version\" (\r\n  echo {version_output}\r\n  exit /b {version_code}\r\n)\r\nexit /b 1\r\n"
+            ),
+        )
+        .expect("agy fixture");
+        binary
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn agy_version_spawns_once_per_unchanged_binary() {
+        let dir = tempfile::tempdir().expect("fixture directory");
+        let binary = counting_agy(dir.path(), "1.2.2", 0);
+
+        let version = agy_version(&binary, FIXTURE_VERSION_TIMEOUT)
+            .await
+            .expect("version fixture runs");
+        assert_eq!(version, "1.2.2");
+        // The second lookup in the same refresh, and every later refresh,
+        // reuses the cached version instead of spawning `agy --version` again.
+        let version = agy_version(&binary, FIXTURE_VERSION_TIMEOUT)
+            .await
+            .expect("cached version");
+        assert_eq!(version, "1.2.2");
+        assert!(managed_spawn_is_csrf_gated(Some(binary.clone())).await);
+        assert_eq!(spawn_count(dir.path()), 1);
+
+        // A replaced binary (new length and modified time) misses the cache.
+        std::fs::write(
+            &binary,
+            "@echo off\r\nrem agy upgraded: this fixture is longer\r\n(echo ran)>>\"%~dp0spawns.txt\"\r\nif \"%~1\"==\"--version\" (\r\n  echo 1.3.0\r\n  exit /b 0\r\n)\r\nexit /b 1\r\n",
+        )
+        .expect("replace agy fixture");
+        let version = agy_version(&binary, FIXTURE_VERSION_TIMEOUT)
+            .await
+            .expect("replaced binary is probed again");
+        assert_eq!(version, "1.3.0");
+        assert_eq!(spawn_count(dir.path()), 2);
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_failed_agy_version_lookup_is_retried() {
+        let dir = tempfile::tempdir().expect("fixture directory");
+        let binary = counting_agy(dir.path(), "", 1);
+
+        for _ in 0..2 {
+            agy_version(&binary, FIXTURE_VERSION_TIMEOUT)
+                .await
+                .expect_err("a failing agy cannot report a version");
+        }
+        assert_eq!(
+            spawn_count(dir.path()),
+            2,
+            "failures are not cached; the next lookup retries the spawn"
+        );
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn an_unparseable_agy_version_is_not_cached() {
+        let dir = tempfile::tempdir().expect("fixture directory");
+        let binary = counting_agy(dir.path(), "not-a-version", 0);
+
+        for _ in 0..2 {
+            let version = agy_version(&binary, FIXTURE_VERSION_TIMEOUT)
+                .await
+                .expect("the spawn itself succeeds");
+            assert_eq!(version, "not-a-version");
+        }
+        assert_eq!(
+            spawn_count(dir.path()),
+            2,
+            "only parseable versions are cached"
+        );
     }
 
     #[test]
