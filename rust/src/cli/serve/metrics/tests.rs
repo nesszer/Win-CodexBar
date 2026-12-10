@@ -210,7 +210,6 @@ fn reset_credits_export_count_and_only_future_expiry() {
         .with_reset_credits(ResetCreditsObservation {
             available_count: 2,
             next_expires_at: Some(at(5)),
-            credits: Vec::new(),
         });
     let snapshot = metrics_snapshot(vec![provider("codex", Ok(result))], HashMap::new());
     let body = render_at(&snapshot, at(2)).unwrap();
@@ -232,7 +231,6 @@ fn reset_credits_export_count_and_only_future_expiry() {
         ResetCreditsObservation {
             available_count: 0,
             next_expires_at: Some(at(5)),
-            credits: Vec::new(),
         },
     );
     let empty_body = render_at(

@@ -88,7 +88,6 @@ fn fetch_result(
                 &credits.credits,
                 chrono::Utc::now(),
             ),
-            credits: api::available_reset_credit_observations(&credits.credits),
         });
     }
     result
@@ -335,7 +334,6 @@ mod reset_credit_result_tests {
             Some(ResetCreditsObservation {
                 available_count: 0,
                 next_expires_at: None,
-                credits: Vec::new(),
             })
         );
 
