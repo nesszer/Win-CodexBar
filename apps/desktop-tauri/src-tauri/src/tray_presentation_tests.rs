@@ -1448,7 +1448,7 @@ fn automatic_metric_keeps_headline_text_when_it_selects_the_headline_window() {
     let mut snapshot = fake_snapshot_with("codex", "Codex", 60.0, Some(20.0), None, None);
     snapshot.secondary_label = Some("Weekly".to_string());
 
-    // Automatic still picks the roomier-tighter session lane: no prefix.
+    // The session lane is the tighter one, so Automatic keeps the headline: no prefix.
     assert_eq!(
         metric_status_label(&snapshot, &Settings::default(), Language::English),
         "40% left"
