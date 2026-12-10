@@ -1419,6 +1419,54 @@ fn tied_lanes_name_no_lane() {
     );
 }
 
+/// Codex whose tighter weekly lane Automatic selects over the session lane.
+fn automatic_weekly_codex() -> ProviderUsageSnapshot {
+    let mut snapshot = fake_snapshot_with("codex", "Codex", 20.0, Some(75.0), None, None);
+    snapshot.secondary_label = Some("Weekly".to_string());
+    snapshot
+}
+
+#[test]
+fn automatic_metric_names_the_non_headline_window_it_shows() {
+    let snapshot = automatic_weekly_codex();
+    let settings = Settings::default();
+
+    // The icon draws the tighter weekly lane, so the label names it.
+    assert_eq!(selected_tray_percents(&snapshot, &settings).0, 25.0);
+    assert_eq!(
+        metric_status_label(&snapshot, &settings, Language::English),
+        "Weekly 25% left"
+    );
+    assert_eq!(
+        metric_status_label(&snapshot, &used_view_settings(), Language::English),
+        "Weekly 75% used"
+    );
+}
+
+#[test]
+fn automatic_metric_keeps_headline_text_when_it_selects_the_headline_window() {
+    let mut snapshot = fake_snapshot_with("codex", "Codex", 60.0, Some(20.0), None, None);
+    snapshot.secondary_label = Some("Weekly".to_string());
+
+    // Automatic still picks the roomier-tighter session lane: no prefix.
+    assert_eq!(
+        metric_status_label(&snapshot, &Settings::default(), Language::English),
+        "40% left"
+    );
+}
+
+#[test]
+fn explicit_metric_keeps_headline_text_for_a_non_automatic_lane() {
+    let mut settings = Settings::default();
+    settings.set_provider_metric(ProviderId::Codex, MetricPreference::Session);
+    let snapshot = automatic_weekly_codex();
+
+    assert_eq!(
+        metric_status_label(&snapshot, &settings, Language::English),
+        "80% left"
+    );
+}
+
 #[test]
 fn estimated_marker_skips_an_informational_headline() {
     let mut snapshot = fake_snapshot("opencodego", "OpenCode Go", 0.0);

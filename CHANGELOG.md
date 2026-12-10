@@ -253,6 +253,7 @@
 - Keep saved Grok account usage tied to its login, renew expiring credentials, and coordinate optional account selection and reconnects with Orca. (#749)
 - Show both Codex account quota windows, expand account lists by default, and place Grok refresh in its card header. (#749)
 - Open desktop launches near the cursor while retaining the current foreground activation policy. (#749)
+- Tray status rows and tooltip: under the Automatic metric, the label names the window the tray icon actually draws — for example "Weekly 25% left" when Automatic picks a tighter weekly lane over the session headline — instead of describing the primary window while the icon shows another. When Automatic selects the headline window, and for every explicit metric choice, the text is unchanged. (upstream #4750, #4822)
 
 ## [Windows] 0.70.0 - 2026-10-03
 

@@ -506,6 +506,7 @@ pub(crate) fn metric_status_label(
         .or_else(|| tokens_per_minute_status(snapshot, settings, language))
         .or_else(|| balance_status_label(snapshot))
         .or_else(|| hidden_primary_status_label(snapshot, settings, language))
+        .or_else(|| automatic_lane_status_label(snapshot, settings, language))
         .unwrap_or_else(|| headline_status_label(snapshot, settings.show_as_used, language))
 }
 
@@ -530,6 +531,48 @@ fn hidden_primary_status_label(
     }
     let window = crate::usage_metric::selected_usage_window(snapshot, settings);
     if window.is_informational {
+        return None;
+    }
+    let label =
+        crate::commands::compact_tray_status_label(&window, language, settings.show_as_used);
+    let label = if snapshot.quota_estimated {
+        format!("~{label}")
+    } else {
+        label
+    };
+    Some(match lane_title(snapshot, &window) {
+        Some(title) => format!("{title} {label}"),
+        None => label,
+    })
+}
+
+/// Status text when the Automatic metric selects a lane other than the
+/// headline the fallback would label. The tray icon draws
+/// [`crate::usage_metric::selected_usage_window`], which under Automatic can
+/// be a different lane than [`headline_window`] (a tighter Weekly beside a
+/// roomier session), so the text names that window the same way
+/// [`hidden_primary_status_label`] does ("Weekly 60% left").
+///
+/// An informational headline (a balance or notice) and an informational
+/// selection keep the headline text, as does a selection that is the
+/// headline window itself and every explicit metric choice.
+fn automatic_lane_status_label(
+    snapshot: &ProviderUsageSnapshot,
+    settings: &Settings,
+    language: Language,
+) -> Option<String> {
+    let preference = ProviderId::from_cli_name(&snapshot.provider_id)
+        .map(|id| settings.get_provider_metric(id))
+        .unwrap_or_default();
+    if preference != MetricPreference::Automatic {
+        return None;
+    }
+    let headline = headline_window(snapshot);
+    if headline.is_informational {
+        return None;
+    }
+    let window = crate::usage_metric::selected_usage_window(snapshot, settings);
+    if window.is_informational || crate::usage_metric::same_window(&window, headline) {
         return None;
     }
     let label =
