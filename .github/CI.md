@@ -136,8 +136,10 @@ Restores try these keys in order:
    Rust pin.
 4. A `v4` prefix, kept for the transition and removed after 2026-12-21.
 
-A branch saves once per week per node, Rust pin, lockfile and manifests: a
-change to any of those, or a new week, misses key 1 and allows one more save.
+A branch saves at most once per week per node, Rust pin, lockfile and
+manifests: a change to any of those, or a new week, misses key 1 and allows
+one more save. Unique epochs are for `main` only, so `master` follows the same
+rule.
 There is no older-week fallback in the branch's own scope, so a branch's first
 push of a new week restores from `main`.
 
@@ -180,8 +182,11 @@ never fired; it is now 90 s.
 A PR branch saves its target cache only when that node's compile step (clippy
 on node 0, the test build on nodes 1 and 3) ran past the same 90 s limit; the
 provision step writes the decision to `.circleci-target-save`. A fast branch
-build halts before the save, after the artifacts upload, so small PRs pay no
-save time and add no storage.
+build halts before the target save, after the artifacts upload, so a small PR
+skips the 1.3 GiB, 45-67 s target saves on nodes 1 and 3 and the 0.7 GiB one
+on node 0. Node 2 has no compile limit and still saves its small target cache
+(0 s in jobs 2527 and 2541), and the registry and pnpm saves still run before
+the halt; their lockfile keys usually exist already, so they upload nothing.
 
 Before the save, `Remove-StaleIncrementalSessions` deletes every incremental
 session except the newest of each crate. rustc loads only the newest, and each

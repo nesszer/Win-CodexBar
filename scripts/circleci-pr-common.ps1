@@ -452,7 +452,8 @@ function Get-TargetCacheScope {
 # (the proven-tree gate sent the node here to check the cache age): the
 # restored cache has fallen far enough behind main that a new upload pays for
 # itself, and every slow or checking main run saves, not just the first in a
-# block. Other branches always get 'base'. The limits sit between the fresh and
+# block. Other branches always get 'base', master included: it saves in
+# branch scope, so a unique epoch there would save on every slow build. The limits sit between the fresh and
 # stale runs. Clippy took 40-55 s fresh and 110-170 s stale (2026-12-09). The
 # test build took 55-61 s fresh and 108-186 s stale once the week cache aged
 # (2026-12-10). Its old 220 s limit sat above every stale run, so node 1 never
@@ -484,7 +485,7 @@ function Get-TargetCacheEpoch {
         [switch]$RefreshCheck,
         [AllowEmptyString()][string]$BuildNumber = ''
     )
-    if ($Branch -notin @('main', 'master') -or -not $script:TargetCacheRefreshLimits.ContainsKey($Slice)) { return 'base' }
+    if ($Branch -cne 'main' -or -not $script:TargetCacheRefreshLimits.ContainsKey($Slice)) { return 'base' }
     $limit = $script:TargetCacheRefreshLimits[$Slice]
     $seconds = Get-StepTimingSeconds -TimingsText $TimingsText -Step $limit.Step
     if (-not $RefreshCheck -and ($null -eq $seconds -or $seconds -le $limit.Seconds)) { return 'base' }

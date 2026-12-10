@@ -358,7 +358,7 @@ Assert-Equal (Get-TargetCacheEpoch -Branch 'main' -Slice 'ci-tests-a' -TimingsTe
 Assert-Equal (Get-TargetCacheEpoch -Branch 'main' -Slice 'ci-tests-a' -TimingsText $freshTests -UtcNow $now -RefreshCheck -BuildNumber '2518') '2026-12-09-1345-j2518' 'a proven-tree-skipped main run saves a unique epoch even with fresh timings'
 Assert-Equal (Get-TargetCacheEpoch -Branch 'main' -Slice 'ci-tests-a' -TimingsText '' -UtcNow $now -RefreshCheck -BuildNumber '2518') '2026-12-09-1345-j2518' 'a refresh check needs no timings at all'
 Assert-Equal (Get-TargetCacheEpoch -Branch 'feature/x' -Slice 'ci-tests-a' -TimingsText $staleTests -UtcNow $now -RefreshCheck -BuildNumber '2518') 'base' 'a refresh check on a non-main branch keeps base'
-Assert-Equal (Get-TargetCacheEpoch -Branch 'master' -Slice 'ci-tests-a' -TimingsText $freshTests -UtcNow $now -RefreshCheck -BuildNumber '2518') '2026-12-09-1345-j2518' 'a master refresh check saves a unique epoch like main'
+Assert-Equal (Get-TargetCacheEpoch -Branch 'master' -Slice 'ci-tests-a' -TimingsText $freshTests -UtcNow $now -RefreshCheck -BuildNumber '2518') 'base' 'master gets no unique epoch: it saves in branch scope'
 Assert-Equal (Get-TargetCacheEpoch -Branch 'main' -Slice 'ci' -TimingsText '' -UtcNow $now -RefreshCheck -BuildNumber '2518') 'base' 'a refresh check on a slice outside the limits keeps base'
 Assert-Equal (Get-TargetCacheEpoch -Branch 'main' -Slice 'ci-tests-a' -TimingsText $staleTests -UtcNow $now) '2026-12-09-134500' 'an empty build number falls back to a seconds-precision epoch'
 
@@ -381,29 +381,32 @@ Assert-Equal (Get-TargetCacheScope -Branch 'feature/x' -PrUrl '') 'branch:featur
 Assert-Equal (Get-TargetCacheScope -Branch '' -PrUrl '') 'branch:' 'an empty branch still gets a branch scope'
 Assert-Equal (Get-TargetCacheScope -Branch 'main' -PrUrl '   ') 'main' 'a whitespace PR URL still counts as no PR'
 
-Write-Host '==> Target cache v5 scope keys (config.yml)'
+Write-Host '==> Target cache scope keys (config.yml)'
 $configText = Get-Content -Raw -LiteralPath (Join-Path $repoRoot '.circleci\config.yml')
 $nodeToken = '{{ .Environment.CIRCLE_NODE_INDEX }}'
 $ownScopeToken = '{{ checksum ".circleci-cache-scope" }}'
 $mainScopeToken = '{{ checksum ".circleci-cache-scope-main" }}'
 $scopeSlot = $nodeToken + '-{{ checksum ".circleci-cache-scope'
-$saveMatch = [regex]::Match($configText, '(?m)^\s*key:\s*(pr-check-target-v5-[^\r\n]+)')
-Assert-True $saveMatch.Success 'config.yml saves the target cache under a v5 key'
+# Derive the key generation from the save key, so a recovery prefix bump
+# (.github/CI.md) only has to change config.yml.
+$saveMatch = [regex]::Match($configText, '(?m)^\s*key:\s*(pr-check-target-(v\d+)-[^\r\n]+)')
+Assert-True $saveMatch.Success 'config.yml saves the target cache under a versioned key'
 $saveKey = $saveMatch.Groups[1].Value.Trim()
-Assert-True ($saveKey.StartsWith("pr-check-target-v5-$scopeSlot")) 'the v5 save key puts a scope checksum right after the node index'
-Assert-True ($saveKey.Contains($ownScopeToken)) 'the v5 save key uses the own-scope checksum'
-Assert-True ($saveKey.Contains('checksum ".circleci-cache-week"') -and $saveKey.Contains('checksum ".circleci-cache-epoch"')) 'the v5 save key keeps week then epoch'
+$targetGen = $saveMatch.Groups[2].Value
+Assert-True ($saveKey.StartsWith("pr-check-target-$targetGen-$scopeSlot")) 'the save key puts a scope checksum right after the node index'
+Assert-True ($saveKey.Contains($ownScopeToken)) 'the save key uses the own-scope checksum'
+Assert-True ($saveKey.Contains('checksum ".circleci-cache-week"') -and $saveKey.Contains('checksum ".circleci-cache-epoch"')) 'the save key keeps week then epoch'
 $restoreKeys = @([regex]::Matches($configText, '(?m)^\s*-\s*(pr-check-target-v\d+-[^\r\n]+)') | ForEach-Object { $_.Groups[1].Value.Trim() })
-Assert-Equal $restoreKeys.Count 6 'six target restore keys: five v5 scope keys plus the v4 transition key'
-$v5Keys = @($restoreKeys | Where-Object { $_.StartsWith('pr-check-target-v5-') })
-Assert-Equal $v5Keys.Count 5 'five v5 restore keys'
-foreach ($key in $v5Keys) {
-    Assert-True ($key.StartsWith("pr-check-target-v5-$scopeSlot")) "a v5 restore key keeps a scope checksum right after the node index: $key"
+Assert-Equal $restoreKeys.Count 6 'six target restore keys: five scope keys plus the v4 transition key'
+$scopeKeys = @($restoreKeys | Where-Object { $_.StartsWith("pr-check-target-$targetGen-") })
+Assert-Equal $scopeKeys.Count 5 "five $targetGen restore keys"
+foreach ($key in $scopeKeys) {
+    Assert-True ($key.StartsWith("pr-check-target-$targetGen-$scopeSlot")) "a $targetGen restore key keeps a scope checksum right after the node index: $key"
 }
-Assert-True ($v5Keys[0].Contains($ownScopeToken)) 'restore key a uses the own-scope checksum'
-Assert-True (-not $v5Keys[0].Contains('.circleci-cache-scope-main')) 'restore key a does not use the main scope'
-Assert-True ($v5Keys[0].EndsWith('{{ checksum ".circleci-cache-week" }}-')) 'restore key a is this week under the own scope'
-foreach ($key in @($v5Keys[1..4])) {
+Assert-True ($scopeKeys[0].Contains($ownScopeToken)) 'restore key a uses the own-scope checksum'
+Assert-True (-not $scopeKeys[0].Contains('.circleci-cache-scope-main')) 'restore key a does not use the main scope'
+Assert-True ($scopeKeys[0].EndsWith('{{ checksum ".circleci-cache-week" }}-')) 'restore key a is this week under the own scope'
+foreach ($key in @($scopeKeys[1..4])) {
     Assert-True ($key.Contains($mainScopeToken)) 'restore keys b-e use the main-scope checksum'
 }
 Assert-True ($restoreKeys[5].StartsWith('pr-check-target-v4-') -and $restoreKeys[5].Contains('checksum "scripts/circleci-pinned-rust.txt"')) 'the last restore key is the v4 transition fallback'

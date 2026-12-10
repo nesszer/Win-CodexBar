@@ -87,14 +87,15 @@ threads on the 4 vCPUs (`RUST_TEST_THREADS=8`, because most tests wait rather th
 compute). Its `pr-check-target-v5` key puts a scope checksum right after the
 node index: the gate step writes `main` for a non-PR `main` push and
 `branch:<name>` for every other branch, so through the stock config `main` never
-restores a `v5` cache a PR branch saved (`.github/CI.md` lists the limits) and each branch reuses its own saves (one per branch per week).
+restores a `v5` cache a PR branch saved (`.github/CI.md` lists the limits) and each branch reuses its own saves (at most one per node per week for the
+same Rust pin, lockfile and manifests).
 The key then carries the ISO week from `.circleci-cache-week` and an epoch from
 `.circleci-cache-epoch`, which a slow `main` push — or a
 proven-tree-skipped push whose restored cache stamp is stale — sets to a unique
 per-build value to refresh a stale cache. A PR branch saves its target cache
 only when that node's compile step (clippy on node 0, the test build on nodes 1
 and 3) ran past the 90 s refresh limit; a fast branch build halts before the
-save.
+target save on those nodes.
 
 Toolchains are not cached on CircleCI. Rust is installed fresh on every run, and
 rustup checks components against the release manifest from static.rust-lang.org.
