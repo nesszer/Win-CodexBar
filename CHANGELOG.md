@@ -2,7 +2,7 @@
 
 ## [Windows] Unreleased
 
-- Grok: the weekly limit-reset detector now picks its weekly observation by window length like upstream, instead of reading only the secondary lane. A non-informational primary of 10080 minutes feeds it when the secondary has no weekly lane, so Grok's billing period — and Kimi, Z.ai, Cursor, Alibaba Token Plan, OpenCode, Langdock, GitKraken, Command Code and MiniMax when they report a weekly primary — get reset notifications. (upstream `Sources/CodexBar/UsageStore/UsageStore+PlanUtilization.swift`)
+- Limit resets: the weekly reset detector picks the weekly window by its length (10080 minutes), like upstream, instead of reading only the secondary slot. Grok's weekly billing window, and Kimi, Z.ai, Cursor and other providers when they report their weekly window as the primary, now get weekly reset notifications; a weekly secondary window still wins when present.
 - Antigravity: local cost history prices the recorded `gpt-oss-120b-medium` model at the models.dev Google Vertex entry `openai/gpt-oss-120b-maas`; other gpt-oss effort tiers stay unpriced, and the explicit provider route never borrows another vendor's price. (upstream #4258)
 - Grok: weekly reset notifications now count only a high-to-low usage crossing after the previously observed weekly boundary has elapsed, with a later boundary that was not already announced, so transient zero readings before rollover no longer celebrate a reset; confirmed periods persist across refreshes and restarts while an unconfirmed initial or legacy boundary can still recover. (upstream #4923)
 - Cursor local spend: large tokscale CSV exports are read line by line instead of loading the whole file, so peak memory stays bounded while the same rows are summarized. (upstream 0.84.0)
