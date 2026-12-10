@@ -34,6 +34,8 @@ export default defineConfig(({ mode }) => {
     clearScreen: false,
     test: {
       environment: "jsdom",
+      // TEMP trial: reuse each worker's module graph across test files.
+      isolate: false,
       globals: true,
       setupFiles: ["./src/test/setup.ts"],
       include: ["src/**/*.{test,spec}.{ts,tsx}"],
