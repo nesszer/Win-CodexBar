@@ -185,10 +185,7 @@ fn cached_agy_version(binary: &Path) -> Option<String> {
     agy_version_cache().lock().ok()?.get(&key).cloned()
 }
 
-fn store_agy_version(binary: &Path, version: &str) {
-    let Some(key) = agy_version_key(binary) else {
-        return;
-    };
+fn store_agy_version(key: AgyVersionKey, version: &str) {
     if let Ok(mut cache) = agy_version_cache().lock() {
         cache.insert(key, version.to_string());
     }
@@ -210,8 +207,11 @@ async fn agy_version(binary: &Path, timeout: Duration) -> Result<String, LiveFai
     let key = agy_version_key(binary);
     let version = run_cli_command(binary, &VERSION_ARGS, timeout, VERSION_TOO_LARGE).await?;
     let version = String::from_utf8_lossy(&version).trim().to_string();
-    if parse_version(&version).is_some() && agy_version_key(binary) == key {
-        store_agy_version(binary, &version);
+    if parse_version(&version).is_some()
+        && let Some(key) = key
+        && agy_version_key(binary).as_ref() == Some(&key)
+    {
+        store_agy_version(key, &version);
     }
     Ok(version)
 }
@@ -566,7 +566,8 @@ mod tests {
 
         std::fs::write(&binary, b"aaa").expect("write binary");
         set_mtime(&binary, base_time);
-        store_agy_version(&binary, "1.2.2");
+        let key = agy_version_key(&binary).expect("fixture metadata");
+        store_agy_version(key, "1.2.2");
         assert_eq!(cached_agy_version(&binary).as_deref(), Some("1.2.2"));
 
         // A new modified time alone misses the cache.
@@ -586,10 +587,28 @@ mod tests {
             "a changed length must miss the cache"
         );
 
-        // A missing file never hits and never stores.
+        // A missing file has no metadata key, so it never hits and never stores.
         let missing = dir.path().join("missing.bin");
-        store_agy_version(&missing, "9.9.9");
+        assert!(agy_version_key(&missing).is_none());
         assert_eq!(cached_agy_version(&missing), None);
+    }
+
+    #[test]
+    fn stored_version_is_not_found_under_replacement_metadata() {
+        let dir = tempfile::tempdir().expect("fixture directory");
+        let binary = dir.path().join("agy-fixture.bin");
+        std::fs::write(&binary, b"aaa").expect("write binary");
+        let pre_probe_key = agy_version_key(&binary).expect("fixture metadata");
+        // The binary is replaced after the pre-probe key was taken, so the
+        // insert lands under metadata the file no longer has.
+        std::fs::write(&binary, b"aaaa").expect("replace binary");
+        store_agy_version(pre_probe_key, "1.1.10");
+
+        assert_eq!(
+            cached_agy_version(&binary),
+            None,
+            "a version stored under pre-probe metadata must not be found under the replacement"
+        );
     }
 
     #[tokio::test]

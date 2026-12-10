@@ -391,6 +391,7 @@ mod tests {
         )
     }
 
+    // The billing shape this feeds is pinned by Grok's `weekly_billing_cycle_shape_for_reset_detection` test.
     #[test]
     fn weekly_window_length_not_slot_drives_reset_detection() {
         let sample = grok_limit_reset_sample(&grok_snapshot(10_080));
