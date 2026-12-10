@@ -1,4 +1,3 @@
-// TEMP trial: per-branch cache measurement (revert before merge).
 //! Codex (OpenAI/ChatGPT) provider implementation
 //!
 //! Fetches usage data from ChatGPT's backend API using OAuth credentials

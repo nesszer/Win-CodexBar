@@ -1,4 +1,3 @@
-// TEMP trial: per-branch cache measurement (revert before merge).
 //! CLI module - command-line interface
 //!
 //! Matches the original CodexBar CLI structure:
