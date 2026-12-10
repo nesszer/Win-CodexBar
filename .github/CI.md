@@ -99,7 +99,7 @@ CircleCI cache, so an executable toolchain is never restored from one. Setup
 seconds (Rust, and Node and pnpm on node 2) are written to
 `setup-timings-<slice>.txt` in the `ci-timings` artifact.
 
-The build caches (`pr-check-target-v4`, `pr-check-cargo-v2` and
+The build caches (`pr-check-target-v5`, `pr-check-cargo-v2` and
 `pr-check-pnpm-v2`) still restore code that later runs execute: build-script
 and proc-macro binaries, crate sources and pnpm packages. They are kept on
 purpose (decided 2026-12-09) because of where the trust boundary sits:
@@ -109,21 +109,52 @@ purpose (decided 2026-12-09) because of where the trust boundary sits:
 
 The worst a planted cache can do is fake a green `pr-check`. If any of the
 three is suspect, bump all three key prefixes together (for example
-`pr-check-target-v4` to `-v5`, `pr-check-cargo-v2` to `-v3`, and
+`pr-check-target-v5` to `-v6`, `pr-check-cargo-v2` to `-v3`, and
 `pr-check-pnpm-v2` to `-v3`). A restored target cache runs build scripts and
 proc macros, and those can write into the Cargo registry or pnpm store that the
 same job saves later, so bumping only one prefix is not enough. The bump only
 protects runs whose config has the new prefixes: the old caches stay in place,
 and a run on a commit without the bump still restores them. Cancel runs that
 started before the bump, and merge `main` into open branches before trusting
-their next green check.
+their next green check. Until 2026-12-21 the target restore keys also end with
+a `pr-check-target-v4-` fallback that a bump does not touch: if `v4` entries
+are suspect, delete that restore key in the same change.
 
 The target cache also keeps incremental state for workspace crates
 (`CARGO_PROFILE_DEV_INCREMENTAL=true`; dependencies stay non-incremental). Its
-key ends with the ISO week in `.circleci-cache-week`, which the gates step
-writes, so the first green run each week saves a fresh state.
-A miss restores the newest older state for the same manifests, lockfile or
-pinned Rust.
+key is `pr-check-target-v5-<node>-<scope>-<rust>-<lock>-<manifests>-<week>-<epoch>`.
+The gate step writes `.circleci-cache-scope`. It holds `main` on a non-PR
+`main` push and `branch:<name>` on every other branch, `master` included
+because it is unprotected. The step also always writes `main` to
+`.circleci-cache-scope-main`.
+
+Restores try these keys in order:
+1. The branch's own scope for the same node, Rust pin, lockfile, manifests and
+   ISO week (from `.circleci-cache-week`).
+2. The `main` scope with the same week.
+3. The newest `main`-scope state for the same manifests, then lockfile, then
+   Rust pin.
+4. A `v4` prefix, kept for the transition and removed after 2026-12-21.
+
+A branch saves at most once per week per node, Rust pin, lockfile and
+manifests: a change to any of those, or a new week, misses key 1 and allows
+one more save. Unique epochs are for `main` only, so `master` follows the same
+rule.
+There is no older-week fallback in the branch's own scope, so a branch's first
+push of a new week restores from `main`.
+
+The scope checksum sits right after the node index, so through the stock
+config `main` never restores a `v5` cache that a PR branch saved, and PR
+branches save only into their own scope. Two limits apply:
+- The `v4` fallback is unscoped. Until it is removed, a `main` run that
+  misses every `v5` key can still restore a `v4` cache a branch saved under the
+  old config.
+- This is not a hard boundary. CircleCI runs the branch's own
+  `.circleci/config.yml` and gate scripts, so a pusher who edits them can
+  still write any key, as before.
+
+A branch also prefers its own save from this week, even after it merges a
+much newer `main`, so its first restore after that merge can be stale.
 
 The saved key also ends with an epoch from `.circleci-cache-epoch`. It is
 `base` except on a `main` push whose Rust compile step ran past its limit
@@ -147,6 +178,15 @@ and 2.1 GiB of upload on node 1, and 30 s and 1.1 GiB on node 0 (job 2436). PR
 branches never add an epoch. The test build limit was 220 s until 2026-12-10. A
 fresh build then took 55-61 s and an aged week cache 108-186 s, so the limit
 never fired; it is now 90 s.
+
+A PR branch saves its target cache only when that node's compile step (clippy
+on node 0, the test build on nodes 1 and 3) ran past the same 90 s limit; the
+provision step writes the decision to `.circleci-target-save`. A fast branch
+build halts before the target save, after the artifacts upload, so a small PR
+skips the 1.3 GiB, 45-67 s target saves on nodes 1 and 3 and the 0.7 GiB one
+on node 0. Node 2 has no compile limit and still saves its small target cache
+(0 s in jobs 2527 and 2541), and the registry and pnpm saves still run before
+the halt; their lockfile keys usually exist already, so they upload nothing.
 
 Before the save, `Remove-StaleIncrementalSessions` deletes every incremental
 session except the newest of each crate. rustc loads only the newest, and each
@@ -189,10 +229,10 @@ full checks on its `main` push. Limit: the gate guards against PR runs that halt
 before the checks, not against a reviewed tree whose scripts behave differently on
 PR runs; the gate and the project pin are part of that same tree.
 
-On a proven-tree skip, the nodes whose slice refreshes the target cache
+On a proven-tree skip of a `main` push, the nodes whose slice refreshes the target cache
 (`ci-rust-checks`, `ci-tests-a`, `ci-tests-b`) do not halt: the gate writes
 `.circleci-refresh-check` holding this job's `CIRCLE_WORKFLOW_JOB_ID`, and the
-slice step honors it only on a non-PR `main`/`master` build whose job id
+slice step honors it only on a non-PR `main` build whose job id
 matches, so a marker committed to the tree never skips a slice. It then reads the restored
 `target/.circleci-cache-stamp`. A stamp from the same UTC date and 6-hour block
 as now means the cache is fresh, so the node halts and no save runs; a missing
