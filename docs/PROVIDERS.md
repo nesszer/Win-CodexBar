@@ -1288,6 +1288,15 @@ or an OAuth principal, so it can never read a different account's usage:
   answer for a team login into an identity-only row with an unsupported-team
   usage message. On Windows that case shows the original error.
 
+The weekly limit-reset detector — reset celebrations and notifications, not
+the `QuotaReset` hook — keeps the last high reading as its baseline and
+posts on the first low sample observed at or after the previously observed
+weekly boundary; that sample must carry a later boundary that has not
+already been announced, and a low reading before the boundary is not a
+reset. The detector keeps confirmed periods across refreshes and
+restarts, while allowing an unconfirmed initial or legacy boundary to
+recover from a transient reading. (upstream #4923)
+
 ## Antigravity Gemini quota summary
 
 The Antigravity quota summary picks one Gemini row for the primary and secondary windows (upstream #4659).
@@ -1427,6 +1436,8 @@ Codex local cost prices **Priority (Fast)** turns at the Fast rate.
 - Models without a Fast rate stay Standard.
 - Native Ultrafast turns (`service_tier == "ultrafast"` in a websocket request row of that trace database) price at the published Ultrafast multiplier of the Standard base rate. gpt-6-astra and gpt-6.1-sol: 6x. gpt-6.2-astra and gpt-6.2-sol: 3x before 2027-03-01 00:00 US Pacific and 6x from it (upstream CostUsagePricing.swift:709-716). The cutoff is compared with each usage row's own timestamp (the token-count event, as upstream `CostUsageScanner+PricingRows.swift` does), not with the cost day. gpt-6-astra and gpt-6.1-sol need no time: their 6x is fixed. A gpt-6.2 row without a time, or a row whose model has no Ultrafast multiplier, is grouped under `unknown` and left unpriced rather than guessed. Included Auto-review rows never take the Ultrafast key: they keep their included pricing and show as `codex-auto-review` at $0. Ultrafast turns are read only from trace rows that the retention window still keeps, so older Ultrafast turns stay Standard. Ultrafast rows show as `<model>-ultrafast` in model breakdowns, as Priority rows show as `-priority`; gpt-6.2 rows before the cutoff show as `<model>-ultrafast-promo` (gpt-6-astra and gpt-6.1-sol always use `-ultrafast`).
 - Older cost caches rebuild once from the session files. Usage cached only for a rollout that Codex has since archived as `.jsonl.zst` is not rebuilt, because the compressed files are not decoded. Codex cache schema v4 records each row's turn id.
+
+Codex can post a notification when limit-reset credits are about to expire (upstream #4838). One summary posts when expiring credits are first seen inside the three-day window — a credit first seen later gets its summary then — and reminders follow one day and one hour before expiry. A summary covers any reminder stages already due, so no separate reminder follows it. Settings > Notifications → **Reset credit expiry reminders** controls it and is on by default.
 
 ### Archived Codex rollouts (`.jsonl.zst`)
 

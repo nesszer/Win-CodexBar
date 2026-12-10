@@ -820,3 +820,25 @@ fn limit_reset_toggle_travels_through_patch_and_snapshot() {
     assert!(settings.limit_reset_notifications_enabled);
     assert_eq!(snapshot(&settings), serde_json::Value::Bool(true));
 }
+
+#[test]
+fn codex_reset_credit_expiry_toggle_travels_through_patch_and_snapshot() {
+    let snapshot = |settings: &Settings| {
+        serde_json::to_value(super::super::bridge::SettingsSnapshot::from(
+            settings.clone(),
+        ))
+        .unwrap()["codexResetCreditExpiryNotificationsEnabled"]
+            .clone()
+    };
+    let mut settings = Settings::default();
+    assert_eq!(snapshot(&settings), serde_json::Value::Bool(true));
+
+    serde_json::from_str::<SettingsUpdate>(
+        r#"{"codexResetCreditExpiryNotificationsEnabled":false}"#,
+    )
+    .unwrap()
+    .apply_to(&mut settings)
+    .unwrap();
+    assert!(!settings.codex_reset_credit_expiry_notifications_enabled);
+    assert_eq!(snapshot(&settings), serde_json::Value::Bool(false));
+}

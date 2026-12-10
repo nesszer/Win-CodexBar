@@ -79,9 +79,10 @@ fn make_dir_link(link: &Path, target: &Path) -> bool {
             .unwrap();
         assert!(
             output.status.success(),
-            "mklink /J {} failed: {}",
+            "mklink /J {} failed: {} {}",
             link.display(),
-            String::from_utf8_lossy(&output.stdout).trim()
+            String::from_utf8_lossy(&output.stdout).trim(),
+            String::from_utf8_lossy(&output.stderr).trim()
         );
         true
     }

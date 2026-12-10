@@ -1,6 +1,7 @@
 use chrono::{DateTime, Duration, Local, NaiveDate, NaiveDateTime, TimeZone, Utc};
 use std::{
     fs,
+    io::{BufRead, BufReader, ErrorKind},
     path::{Path, PathBuf},
 };
 
@@ -58,9 +59,9 @@ fn summarize_paths(paths: &[PathBuf], now: DateTime<Utc>, days: u32) -> CursorLo
         (now - Duration::days(i64::from(days.clamp(1, 365).saturating_sub(1)))).date_naive();
     let mut out = CursorLocalSpendSummary::default();
     for p in paths {
-        for r in parse_file(p) {
+        for_each_row(p, |r| {
             if r.at > now || r.at.date_naive() < cutoff {
-                continue;
+                return;
             }
             let t = r.total.unwrap_or(
                 r.input
@@ -71,7 +72,7 @@ fn summarize_paths(paths: &[PathBuf], now: DateTime<Utc>, days: u32) -> CursorLo
             out.total_tokens += t;
             out.total_cost_usd += r.cost;
             out.row_count += 1;
-        }
+        });
     }
     out
 }
@@ -123,21 +124,40 @@ impl CsvSchema {
     }
 }
 
-fn parse_file(path: &Path) -> Vec<Row> {
-    let Ok(text) = fs::read_to_string(path) else {
-        return vec![];
+fn for_each_row(path: &Path, mut visit: impl FnMut(Row)) {
+    let Ok(file) = fs::File::open(path) else {
+        return;
     };
-    let mut lines = text.lines().filter(|line| !line.trim().is_empty());
-    let Some(header_line) = lines.next() else {
-        return vec![];
-    };
-    let Some(header) = parse_csv_line(header_line) else {
-        return vec![];
-    };
-    let Some(schema) = CsvSchema::from_header(&header) else {
-        return vec![];
-    };
-    lines.filter_map(|line| parse_row(line, schema)).collect()
+    let mut reader = BufReader::new(file);
+    let mut raw = String::new();
+    let mut schema = None;
+    loop {
+        raw.clear();
+        match reader.read_line(&mut raw) {
+            Ok(0) => break,
+            Ok(_) => {}
+            Err(error) if error.kind() == ErrorKind::InvalidData => continue,
+            Err(_) => break,
+        }
+        let line = raw.strip_suffix('\n').unwrap_or(raw.as_str());
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        if line.trim().is_empty() {
+            continue;
+        }
+        let Some(current_schema) = schema else {
+            let Some(header) = parse_csv_line(line) else {
+                return;
+            };
+            let Some(parsed) = CsvSchema::from_header(&header) else {
+                return;
+            };
+            schema = Some(parsed);
+            continue;
+        };
+        if let Some(row) = parse_row(line, current_schema) {
+            visit(row);
+        }
+    }
 }
 
 fn parse_row(line: &str, schema: CsvSchema) -> Option<Row> {
@@ -266,6 +286,13 @@ fn parse_date(raw: &str) -> Option<DateTime<Utc>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn parse_file(path: &Path) -> Vec<Row> {
+        let mut rows = Vec::new();
+        for_each_row(path, |row| rows.push(row));
+        rows
+    }
+
     #[test]
     fn v3_total() {
         let d = tempfile::tempdir().unwrap();
@@ -314,6 +341,76 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].total, Some(20));
         assert!((rows[0].cost - 1.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn invalid_utf8_line_is_skipped_without_rejecting_the_file() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("usage.csv");
+        fs::write(
+            &p,
+            b"Date,Model,Input With Cache,Input Without Cache,Cache Read,Output,Total Tokens,Cost\n2026-08-24,test-model,10,8,1,2,20,0.50\n\xff\n2026-08-25,test-model,10,8,1,2,20,0.50\n",
+        )
+        .unwrap();
+        assert_eq!(parse_file(&p).len(), 2);
+    }
+
+    #[test]
+    fn crlf_line_endings_parse_rows() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("usage.csv");
+        fs::write(
+            &p,
+            "Date,Model,Input With Cache,Input Without Cache,Cache Read,Output,Total Tokens,Cost\r\n2026-08-24,test-model,10,8,1,2,20,0.50\r\n2026-08-25,test-model,10,8,1,2,20,0.50\r\n",
+        )
+        .unwrap();
+        let rows = parse_file(&p);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].write, 2);
+        assert_eq!(rows[1].total, Some(20));
+    }
+
+    #[test]
+    fn blank_lines_between_rows_are_skipped() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("usage.csv");
+        fs::write(
+            &p,
+            "Date,Model,Input With Cache,Input Without Cache,Cache Read,Output,Total Tokens,Cost\n\n2026-08-24,test-model,10,8,1,2,20,0.50\n   \n2026-08-25,test-model,10,8,1,2,20,0.50\n\n",
+        )
+        .unwrap();
+        let rows = parse_file(&p);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].write, 2);
+        assert_eq!(rows[1].total, Some(20));
+    }
+
+    #[test]
+    fn quoted_field_newlines_are_not_joined() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("usage.csv");
+        fs::write(
+            &p,
+            "Date,Model,Input With Cache,Input Without Cache,Cache Read,Output,Total Tokens,Cost\n2026-08-24,\"model\nname\",10,8,1,2,20,0.50\n",
+        )
+        .unwrap();
+        assert!(parse_file(&p).is_empty());
+    }
+
+    #[test]
+    fn header_only_missing_and_empty_files_have_no_rows() {
+        let d = tempfile::tempdir().unwrap();
+        let header_only = d.path().join("header-only.csv");
+        fs::write(
+            &header_only,
+            "Date,Model,Input With Cache,Input Without Cache,Cache Read,Output,Total Tokens,Cost\n\n",
+        )
+        .unwrap();
+        let empty = d.path().join("empty.csv");
+        fs::write(&empty, "").unwrap();
+        assert!(parse_file(&header_only).is_empty());
+        assert!(parse_file(&empty).is_empty());
+        assert!(parse_file(&d.path().join("missing.csv")).is_empty());
     }
 
     #[test]

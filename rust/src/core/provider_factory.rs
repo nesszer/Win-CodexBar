@@ -328,9 +328,9 @@ pub fn limit_reset_policy(id: ProviderId) -> ProviderLimitResetPolicy {
         ProviderId::Xapi => p::xapi::LIMIT_RESET_POLICY,
         ProviderId::Langdock => p::langdock::LIMIT_RESET_POLICY,
         ProviderId::Exa => p::exa::LIMIT_RESET_POLICY,
+        ProviderId::Grok => p::grok::LIMIT_RESET_POLICY,
         ProviderId::Copilot
         | ProviderId::Cursor
-        | ProviderId::Grok
         | ProviderId::Kimi
         | ProviderId::Zai
         | ProviderId::Amp
@@ -623,6 +623,16 @@ mod tests {
                 missing_identity: MissingIdentityRule::Skip,
             }
         );
+        assert_eq!(
+            limit_reset_policy(ProviderId::Grok),
+            ProviderLimitResetPolicy {
+                supported: true,
+                weekly: WeeklyResetRule::ElapsedBoundary,
+                missing_identity: MissingIdentityRule::Track {
+                    requires_low_confirmation: false,
+                },
+            }
+        );
         let unsupported = [
             ProviderId::TinyApi,
             ProviderId::Xapi,
@@ -637,7 +647,12 @@ mod tests {
             );
         }
         for &id in ProviderId::all() {
-            if !unsupported.contains(&id) && !matches!(id, ProviderId::Claude | ProviderId::Codex) {
+            if !unsupported.contains(&id)
+                && !matches!(
+                    id,
+                    ProviderId::Claude | ProviderId::Codex | ProviderId::Grok
+                )
+            {
                 assert_eq!(
                     id.limit_reset_policy(),
                     ProviderLimitResetPolicy::DEFAULT,

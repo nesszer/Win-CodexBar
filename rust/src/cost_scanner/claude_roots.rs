@@ -342,7 +342,9 @@ mod tests {
             .unwrap();
         assert!(
             output.status.success(),
-            "Failed to create the shared-history junction fixture."
+            "Failed to create the shared-history junction fixture: {} {}",
+            String::from_utf8_lossy(&output.stdout).trim(),
+            String::from_utf8_lossy(&output.stderr).trim()
         );
         assert!(shared.join("projects").is_dir());
 

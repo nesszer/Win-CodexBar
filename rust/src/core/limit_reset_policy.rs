@@ -24,6 +24,14 @@ pub enum WeeklyResetRule {
         reset_threshold_percent: f64,
         requires_previous_boundary: bool,
     },
+    /// A weekly reset counts only on a high-to-low crossing after the
+    /// previously observed boundary has elapsed in wall-clock time, with a
+    /// strictly later boundary that was not already announced. Samples that do
+    /// not post keep the stored boundary, so a still-high sample cannot
+    /// advertise the next reset early; until the first confirmed reset an
+    /// earlier boundary may replace an unconfirmed seed, and a confirmed
+    /// period cannot be rewound by stale samples.
+    ElapsedBoundary,
 }
 
 /// What the detector does with a sample that carries no account identity.
