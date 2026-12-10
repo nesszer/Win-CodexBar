@@ -1026,14 +1026,12 @@ impl CostScanner {
             }
         };
         let parse_outcome = match archived_source.as_deref() {
+            // An archive is decoded whole, once: its decompressed stream has
+            // no byte cursor to resume from, so the per-refresh allowance
+            // would leave a large archive partial forever. The decompressed
+            // cap bounds the one-time cost instead.
             Some(zst_path) => match JsonlScanner::parse_codex_zst(
-                zst_path,
-                range,
-                parse_mode,
-                cancel,
-                max_bytes_to_read,
-                None,
-                None,
+                zst_path, range, parse_mode, cancel, None, None, None,
             ) {
                 Ok(result) => Ok(result),
                 // An archive that cannot be decoded is treated like an
@@ -1059,6 +1057,11 @@ impl CostScanner {
             Ok(result) => result,
             Err(_) => return charge_replay(CodexFileScanOutcome::default()),
         };
+        // A cancelled archive decode stores nothing: a partial entry would be
+        // kept as authoritative and never decoded again.
+        if archived_source.is_some() && !parse_result.is_complete && is_cancelled(cancel) {
+            return charge_replay(CodexFileScanOutcome::default());
+        }
         stats.token_timestamp_comparisons = stats
             .token_timestamp_comparisons
             .saturating_add(parse_result.token_timestamp_comparisons);

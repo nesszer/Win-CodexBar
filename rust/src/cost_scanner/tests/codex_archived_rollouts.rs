@@ -1747,6 +1747,48 @@ fn a_plain_rollout_wins_over_its_zst_twin() {
 }
 
 #[test]
+fn an_archive_larger_than_the_refresh_allowance_is_counted_whole_once() {
+    let codex = CodexHome::new();
+    let plain = write_archived_fixture_zst(&codex.sessions);
+    let scan = || {
+        let mut options = CostScanOptions::app_driven();
+        options.codex_max_scan_bytes_per_refresh = 1;
+        CostScanner::for_period(crate::cost_reporting_period::CostReportingPeriod::AllAvailable)
+            .with_cache_root(&codex.cache_root)
+            .with_sessions_dirs(codex.dirs())
+            .with_options(options)
+            .scan_codex_detailed_with_cache(None)
+    };
+
+    let (first, _, cache) = scan();
+    assert_eq!(first.input_tokens, ARCHIVED_FIXTURE_INPUT_TOKENS);
+    assert_eq!(cached_file(&cache, &plain).codex_archived, Some(true));
+
+    let (second, second_stats, _) = scan();
+    assert_eq!(second.input_tokens, ARCHIVED_FIXTURE_INPUT_TOKENS);
+    assert_eq!(second.sessions_count, 1);
+    assert!(!second_stats.codex_history_read_paths.contains(&key(&plain)));
+}
+
+#[test]
+fn a_restored_plain_rollout_replaces_its_decoded_archive_entry() {
+    let codex = CodexHome::new();
+    let plain = write_archived_fixture_zst(&codex.sessions);
+    let (first, _, _) = all_available_scan(&codex.dirs(), &codex.cache_root);
+    assert_eq!(first.input_tokens, ARCHIVED_FIXTURE_INPUT_TOKENS);
+
+    write_file(
+        plain.parent().unwrap(),
+        plain.file_name().unwrap().to_str().unwrap(),
+        std::str::from_utf8(ARCHIVED_FIXTURE_JSONL).unwrap(),
+    );
+    let (second, _, cache) = all_available_scan(&codex.dirs(), &codex.cache_root);
+    assert_eq!(second.input_tokens, ARCHIVED_FIXTURE_INPUT_TOKENS);
+    assert_eq!(second.sessions_count, 1);
+    assert_eq!(cached_file(&cache, &plain).codex_archived, None);
+}
+
+#[test]
 fn the_decompressed_cap_stops_an_archive_read_without_panicking() {
     let codex = CodexHome::new();
     let zst_path = codex.base.join("capped-rollout.jsonl.zst");
