@@ -1467,6 +1467,116 @@ fn explicit_metric_keeps_headline_text_for_a_non_automatic_lane() {
     );
 }
 
+/// Japanese localizes the matched lane title the same way the webview's
+/// `localizeWindowLabel` does, instead of prefixing the raw "Weekly".
+#[test]
+fn automatic_lane_title_uses_the_localized_weekly_label() {
+    let snapshot = automatic_weekly_codex();
+
+    let label = metric_status_label(&snapshot, &Settings::default(), Language::Japanese);
+    let weekly = codexbar::locale::get_text(
+        Language::Japanese,
+        codexbar::locale::LocaleKey::ProviderWeeklyLabel,
+    );
+
+    assert!(label.starts_with(&weekly), "{label}");
+    assert!(!label.contains("Weekly"), "{label}");
+}
+
+/// The secondary lane's provider locale key names it in the UI language.
+#[test]
+fn secondary_label_key_localizes_the_lane_title() {
+    let mut snapshot = fake_snapshot_with("notion", "Notion AI", 20.0, Some(75.0), None, None);
+    snapshot.secondary_label = Some("Monthly".to_string());
+    snapshot.secondary_label_key = Some("ProviderLabelMonthly".to_string());
+
+    let label = metric_status_label(&snapshot, &Settings::default(), Language::Japanese);
+    let monthly = codexbar::locale::get_text(
+        Language::Japanese,
+        codexbar::locale::LocaleKey::ProviderLabelMonthly,
+    );
+
+    assert!(label.starts_with(&monthly), "{label}");
+    assert!(!label.contains("Monthly"), "{label}");
+}
+
+/// A custom extra-lane title is not a session/weekly/monthly word, so it
+/// stays verbatim in every locale.
+#[test]
+fn lane_title_keeps_a_custom_extra_title_verbatim() {
+    let mut snapshot = automatic_weekly_codex();
+    snapshot
+        .extra_rate_windows
+        .push(crate::commands::NamedRateWindowSnapshot {
+            id: "codex-spark".to_string(),
+            title: "Codex Spark".to_string(),
+            window: RateWindowSnapshot {
+                used_percent: 90.0,
+                remaining_percent: 10.0,
+                ..Default::default()
+            },
+            fallback_lane: false,
+            icon_fallback: None,
+        });
+
+    let label = metric_status_label(&snapshot, &Settings::default(), Language::Japanese);
+
+    assert!(label.starts_with("Codex Spark"), "{label}");
+}
+
+/// Bridge shape of a Doubao snapshot whose core lanes are absent: the Agent
+/// Plan extras declare the tray icon lanes.
+fn doubao_icon_lane_snapshot() -> ProviderUsageSnapshot {
+    let mut snapshot = fake_snapshot_with("doubao", "Doubao", 0.0, None, None, None);
+    snapshot.primary.is_informational = true;
+    snapshot.extra_rate_windows = [
+        (
+            "doubao-agent-session",
+            42.0,
+            codexbar::core::IconLane::Primary,
+        ),
+        (
+            "doubao-agent-weekly",
+            67.0,
+            codexbar::core::IconLane::Secondary,
+        ),
+    ]
+    .into_iter()
+    .map(
+        |(id, percent, lane)| crate::commands::NamedRateWindowSnapshot {
+            id: id.to_string(),
+            title: id.to_string(),
+            window: RateWindowSnapshot {
+                used_percent: percent,
+                remaining_percent: 100.0 - percent,
+                ..Default::default()
+            },
+            fallback_lane: false,
+            icon_fallback: Some(lane),
+        },
+    )
+    .collect();
+    snapshot
+}
+
+/// Automatic's ranking prefers the fuller weekly lane, but a provider with
+/// declared icon lanes keeps its primary lane for the icon, so the label
+/// keeps the headline text instead of naming a lane the icon does not draw.
+#[test]
+fn automatic_label_follows_the_icon_primary_for_icon_lane_providers() {
+    let snapshot = doubao_icon_lane_snapshot();
+    let settings = Settings::default();
+
+    assert_eq!(
+        crate::usage_metric::selected_usage_window(&snapshot, &settings).used_percent,
+        67.0
+    );
+    assert_eq!(
+        metric_status_label(&snapshot, &settings, Language::English),
+        headline_status_label(&snapshot, settings.show_as_used, Language::English)
+    );
+}
+
 #[test]
 fn estimated_marker_skips_an_informational_headline() {
     let mut snapshot = fake_snapshot("opencodego", "OpenCode Go", 0.0);
