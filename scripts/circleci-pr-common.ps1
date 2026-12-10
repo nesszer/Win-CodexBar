@@ -422,6 +422,28 @@ function Get-IsoWeekStamp {
     return ('{0:0000}-W{1:00}' -f $thursday.Year, $week)
 }
 
+<#
+.SYNOPSIS
+    Scope segment of the Cargo target cache key (.circleci-cache-scope): 'main'
+    only on a non-PR push to main (case-sensitive, like the git branch name);
+    every other branch, master included, gets 'branch:<name>'. master has no
+    branch protection here, so it must not write caches that main restores. The gate step writes the
+    result to .circleci-cache-scope and a constant 'main' to
+    .circleci-cache-scope-main, so the scope checksum sits before every other
+    key segment and main never restores a cache a branch saved.
+#>
+function Get-TargetCacheScope {
+    param(
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Branch,
+        [Parameter(Mandatory)][AllowEmptyString()][string]$PrUrl
+    )
+
+    if ([string]::IsNullOrWhiteSpace($PrUrl) -and $Branch -ceq 'main') {
+        return 'main'
+    }
+    return 'branch:' + $Branch
+}
+
 # Epoch segment of the Cargo target cache key (.circleci-cache-epoch). Target
 # keys are immutable, and restore takes the newest key under the week prefix, so
 # 'base' saves once per week and a new epoch saves a fresh state. A main push
@@ -430,7 +452,8 @@ function Get-IsoWeekStamp {
 # (the proven-tree gate sent the node here to check the cache age): the
 # restored cache has fallen far enough behind main that a new upload pays for
 # itself, and every slow or checking main run saves, not just the first in a
-# block. Other branches always get 'base'. The limits sit between the fresh and
+# block. Other branches always get 'base', master included: it saves in
+# branch scope, so a unique epoch there would save on every slow build. The limits sit between the fresh and
 # stale runs. Clippy took 40-55 s fresh and 110-170 s stale (2026-12-09). The
 # test build took 55-61 s fresh and 108-186 s stale once the week cache aged
 # (2026-12-10). Its old 220 s limit sat above every stale run, so node 1 never
@@ -462,7 +485,7 @@ function Get-TargetCacheEpoch {
         [switch]$RefreshCheck,
         [AllowEmptyString()][string]$BuildNumber = ''
     )
-    if ($Branch -notin @('main', 'master') -or -not $script:TargetCacheRefreshLimits.ContainsKey($Slice)) { return 'base' }
+    if ($Branch -cne 'main' -or -not $script:TargetCacheRefreshLimits.ContainsKey($Slice)) { return 'base' }
     $limit = $script:TargetCacheRefreshLimits[$Slice]
     $seconds = Get-StepTimingSeconds -TimingsText $TimingsText -Step $limit.Step
     if (-not $RefreshCheck -and ($null -eq $seconds -or $seconds -le $limit.Seconds)) { return 'base' }
@@ -471,6 +494,28 @@ function Get-TargetCacheEpoch {
         return $UtcNow.ToString('yyyy-MM-dd-HHmmss', $culture)
     }
     return ('{0}-j{1}' -f $UtcNow.ToString('yyyy-MM-dd-HHmm', $culture), $BuildNumber)
+}
+
+<#
+.SYNOPSIS
+    Decide whether this node saves its own target cache. 'main' scope and
+    slices outside $script:TargetCacheRefreshLimits always save. A branch node
+    saves only when its compile step ran past the same limit the epoch uses;
+    a fast or unmeasured build skips, so small PRs pay no save time and add no
+    storage. The provision step writes the answer to .circleci-target-save and
+    a later step halts before the save on 'skip'.
+#>
+function Get-TargetCacheSaveDecision {
+    param(
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Scope,
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Slice,
+        [Parameter(Mandatory)][AllowEmptyString()][string]$TimingsText
+    )
+    if ($Scope -ceq 'main' -or -not $script:TargetCacheRefreshLimits.ContainsKey($Slice)) { return 'save' }
+    $limit = $script:TargetCacheRefreshLimits[$Slice]
+    $seconds = Get-StepTimingSeconds -TimingsText $TimingsText -Step $limit.Step
+    if ($null -eq $seconds -or $seconds -le $limit.Seconds) { return 'skip' }
+    return 'save'
 }
 
 <#
@@ -493,7 +538,7 @@ function Get-ProvenSkipSliceAction {
 <#
 .SYNOPSIS
     True only when the gate wrote .circleci-refresh-check for this very job: a
-    main/master push that is not a PR build, with marker text equal to the
+    main push that is not a PR build (master never refreshes), with marker text equal to the
     non-empty CIRCLE_WORKFLOW_JOB_ID. A marker committed to the tree cannot know
     that id, so it never turns the cache-age halt on.
 #>
@@ -505,7 +550,7 @@ function Test-RefreshCheckMarker {
         [AllowEmptyString()][string]$PrUrl = ''
     )
 
-    if ($Branch -notin @('main', 'master') -or -not [string]::IsNullOrWhiteSpace($PrUrl)) { return $false }
+    if ($Branch -cne 'main' -or -not [string]::IsNullOrWhiteSpace($PrUrl)) { return $false }
     if ([string]::IsNullOrWhiteSpace($JobId) -or $null -eq $MarkerText) { return $false }
     return ($MarkerText.Trim() -ceq $JobId)
 }
