@@ -102,9 +102,9 @@ jobs:
             - pr-check-pnpm-v2-{{ .Environment.CIRCLE_NODE_INDEX }}-
       # Target keys are immutable and saved once. The scope checksum right after
       # the node index comes from .circleci-cache-scope ('main' on a non-PR
-      # main/master push, 'branch:<name>' otherwise) or the constant
-      # .circleci-cache-scope-main, so main never restores a cache a PR branch
-      # saved while a branch still falls back to main's. Without the week
+      # main push, 'branch:<name>' otherwise, master included) or the constant
+      # .circleci-cache-scope-main, so with this config main never restores a v5
+      # cache a PR branch saved, while a branch still falls back to main's. Without the week
       # segment, the incremental state would freeze until Cargo.lock or a
       # manifest changed, so the first green run each week saves a fresh state.
       # Key 1 ends in a dash so it never equals a saved key: CircleCI prefers an

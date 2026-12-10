@@ -86,8 +86,8 @@ workspace crates (`CARGO_PROFILE_DEV_INCREMENTAL=true`), runs Rust tests with 8
 threads on the 4 vCPUs (`RUST_TEST_THREADS=8`, because most tests wait rather than
 compute). Its `pr-check-target-v5` key puts a scope checksum right after the
 node index: the gate step writes `main` for a non-PR `main` push and
-`branch:<name>` for every other branch, so `main` never restores a cache a PR
-branch saved and each branch reuses its own saves (one per branch per week).
+`branch:<name>` for every other branch, so through the stock config `main` never
+restores a `v5` cache a PR branch saved (`.github/CI.md` lists the limits) and each branch reuses its own saves (one per branch per week).
 The key then carries the ISO week from `.circleci-cache-week` and an epoch from
 `.circleci-cache-epoch`, which a slow `main` push — or a
 proven-tree-skipped push whose restored cache stamp is stale — sets to a unique
