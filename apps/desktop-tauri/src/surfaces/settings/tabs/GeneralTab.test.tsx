@@ -625,7 +625,6 @@ describe("GeneralTab notifications pane", () => {
       "PredictivePaceWarnings",
       "PredictivePaceWarningLeadLabel",
       "LimitResetNotifications",
-      "CodexResetCreditExpiryNotifications",
     ]);
   });
 
@@ -643,27 +642,6 @@ describe("GeneralTab notifications pane", () => {
     expect(toggle).not.toBeChecked();
     fireEvent.click(toggle);
     expect(set).toHaveBeenCalledWith({ limitResetNotificationsEnabled: true });
-  });
-
-  it("defaults the reset credit expiry reminder on and saves a change", () => {
-    const set = vi.fn();
-    render(
-      <GeneralTab
-        mode="notifications"
-        settings={{
-          ...settings,
-          codexResetCreditExpiryNotificationsEnabled: undefined,
-        } as unknown as SettingsSnapshot}
-        set={set}
-        saving={false}
-      />,
-    );
-    const toggle = screen.getByRole("checkbox", {
-      name: "CodexResetCreditExpiryNotifications",
-    });
-    expect(toggle).toBeChecked();
-    fireEvent.click(toggle);
-    expect(set).toHaveBeenCalledWith({ codexResetCreditExpiryNotificationsEnabled: false });
   });
 
   it("keeps the limit reset toggle usable while usage warnings are off", () => {
