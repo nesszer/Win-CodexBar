@@ -654,7 +654,8 @@ pub use codex::priority::{
 };
 pub(crate) use codex::{
     CodexArchiveState, CodexRolloutPresence, codex_archive_state, codex_fork_inherited_totals,
-    codex_paginated_implied_baseline, codex_rollout_presence,
+    codex_listing_rollout_path, codex_paginated_implied_baseline, codex_rollout_presence,
+    codex_rollout_source,
 };
 pub(crate) use codex::{CodexForkParseResume, CodexParseMode};
 mod persistence;

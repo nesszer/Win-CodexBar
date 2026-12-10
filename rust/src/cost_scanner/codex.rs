@@ -2,7 +2,7 @@ use super::*;
 use crate::core::codex_included_pricing::mark_included_records;
 use crate::core::{
     CodexForkAccountingState, CodexParseMode, CodexRequestLedgerState, CodexSessionLineage,
-    CodexSessionMetadata,
+    CodexSessionMetadata, codex_listing_rollout_path, codex_rollout_source,
 };
 
 mod cache_days;
@@ -317,13 +317,9 @@ impl CostScanner {
                     if is_cancelled(cancel) {
                         return (candidates, false);
                     }
-                    let path = entry.path();
-                    if !path
-                        .extension()
-                        .is_some_and(|ext| ext.eq_ignore_ascii_case("jsonl"))
-                    {
+                    let Some(path) = codex_listing_rollout_path(&entry.path()) else {
                         continue;
-                    }
+                    };
                     let path_key = path.to_string_lossy().to_string();
                     if !seen.insert(path_key.clone()) {
                         continue;
@@ -338,7 +334,14 @@ impl CostScanner {
                     let mtime_unix_ms = system_time_to_unix_ms(metadata.modified().ok());
                     let unchanged_complete =
                         cached_codex_file_is_complete_for_range(cache, planner, &path_key, range);
-                    if unchanged_complete {
+                    // An archived rollout with a cached entry keeps it without
+                    // a decode: the twin's compressed size cannot vouch for the
+                    // decompressed prefix, so the entry stays authoritative
+                    // until the plain file returns or the cache resets.
+                    let keep_cached_archive = !unchanged_complete
+                        && cache.files.contains_key(&path_key)
+                        && codex_rollout_source(&path).is_some_and(|(source, _)| source != path);
+                    if unchanged_complete || keep_cached_archive {
                         stats.files_seen = stats.files_seen.saturating_add(1);
                         stats.files_skipped = stats.files_skipped.saturating_add(1);
                         continue;
@@ -367,7 +370,13 @@ impl CostScanner {
                 copies.push(path_key.clone());
                 continue;
             }
-            if cached_codex_file_is_complete_for_range(cache, planner, &path_key, range) {
+            let unchanged_complete =
+                cached_codex_file_is_complete_for_range(cache, planner, &path_key, range);
+            // Same archived-with-cache keep as the dated walk above.
+            let keep_cached_archive = !unchanged_complete
+                && cache.files.contains_key(&path_key)
+                && codex_rollout_source(path).is_some_and(|(source, _)| source != *path);
+            if unchanged_complete || keep_cached_archive {
                 stats.files_seen = stats.files_seen.saturating_add(1);
                 stats.files_skipped = stats.files_skipped.saturating_add(1);
                 continue;
@@ -457,15 +466,33 @@ impl CostScanner {
             stats.files_seen = stats.files_seen.saturating_add(1);
         }
 
-        let metadata = match fs::metadata(path) {
-            Ok(metadata) => metadata,
-            Err(_) => return CodexFileScanOutcome::default(),
+        // The rollout's readable source is the plain file, or its `.zst` twin
+        // when the plain file was archived away. Size, mtime and file identity
+        // then describe the twin, so freshness checks stay consistent.
+        let (source_path, metadata) = match codex_rollout_source(path) {
+            Some(source) => source,
+            None => return CodexFileScanOutcome::default(),
         };
+        let archived_source = (source_path.as_path() != path).then_some(source_path);
         let size = file_len_i64(&metadata);
         let mtime_ms = system_time_to_unix_ms(metadata.modified().ok());
         let path_key = path.to_string_lossy().to_string();
-        let file_identity = JsonlScanner::codex_file_identity(path, &metadata);
+        let file_identity = JsonlScanner::codex_file_identity(
+            archived_source.as_deref().unwrap_or(path),
+            &metadata,
+        );
+        let codex_archived = archived_source.as_ref().map(|_| true);
         let cached = cache.files.get(&path_key).cloned();
+        // An archived rollout whose cache entry exists keeps it: the
+        // compressed twin's size cannot vouch for the decompressed prefix, so
+        // the entry stays authoritative until the plain file returns or the
+        // cache resets. Only a missing entry pays for a decode.
+        if archived_source.is_some() && cached.is_some() {
+            return CodexFileScanOutcome {
+                is_complete: true,
+                ..CodexFileScanOutcome::default()
+            };
+        }
         let cache_covers_range = JsonlScanner::cache_covers_range(cache, range);
         let trace_was_pruned = cached.as_ref().is_some_and(|entry| {
             entry.size > size
@@ -619,7 +646,7 @@ impl CostScanner {
                     codex_fork_timestamp: codex_fork_timestamp.clone(),
                     codex_unresolved_fork_parent: true,
                     codex_request_ledger: None,
-                    codex_archived: None,
+                    codex_archived,
                 },
             );
             stats.files_parsed = stats.files_parsed.saturating_add(1);
@@ -831,6 +858,7 @@ impl CostScanner {
             && let Some(entry) = &cached
             && !restored_from_archive
             && identity_allows_resume
+            && archived_source.is_none()
         {
             let start_offset = entry.parsed_bytes.unwrap_or(0);
             let same_partial =
@@ -940,6 +968,7 @@ impl CostScanner {
                     && cache_covers_range
                     && !cached_identity_changed
                     && identity_matches_cached(entry)
+                    && archived_source.is_none()
             })
             .zip(matching_cached_fork_state)
             .and_then(|(entry, state)| {
@@ -996,14 +1025,37 @@ impl CostScanner {
                 unreachable!("unresolved forks return before parsing")
             }
         };
-        let mut parse_result = match JsonlScanner::parse_codex(
-            path,
-            range,
-            parse_mode,
-            cancel,
-            target_size,
-            max_bytes_to_read,
-        ) {
+        let parse_outcome = match archived_source.as_deref() {
+            Some(zst_path) => match JsonlScanner::parse_codex_zst(
+                zst_path,
+                range,
+                parse_mode,
+                cancel,
+                max_bytes_to_read,
+                None,
+                None,
+            ) {
+                Ok(result) => Ok(result),
+                // An archive that cannot be decoded is treated like an
+                // unseen one: whatever the cache already holds stays, and
+                // the pass does not stall on it.
+                Err(_) => {
+                    return charge_replay(CodexFileScanOutcome {
+                        is_complete: true,
+                        ..CodexFileScanOutcome::default()
+                    });
+                }
+            },
+            None => JsonlScanner::parse_codex(
+                path,
+                range,
+                parse_mode,
+                cancel,
+                target_size,
+                max_bytes_to_read,
+            ),
+        };
+        let mut parse_result = match parse_outcome {
             Ok(result) => result,
             Err(_) => return charge_replay(CodexFileScanOutcome::default()),
         };
@@ -1086,8 +1138,20 @@ impl CostScanner {
                 size,
                 codex_file_identity: file_identity,
                 days,
-                parsed_bytes: Some(parse_result.parsed_bytes),
-                codex_scan_target_size: Some(parse_result.scan_target_size),
+                // An archived parse counts decompressed bytes against a
+                // compressed twin size, so the byte cursor cannot express
+                // completeness: an incomplete pass stores no cursor and is
+                // decoded again from zero on the next refresh.
+                parsed_bytes: Some(if archived_source.is_some() && !parse_result.is_complete {
+                    0
+                } else {
+                    parse_result.parsed_bytes
+                }),
+                codex_scan_target_size: if archived_source.is_some() {
+                    None
+                } else {
+                    Some(parse_result.scan_target_size)
+                },
                 last_model: parse_result.last_model,
                 last_totals: parse_result.last_totals,
                 codex_token_timestamps_monotonic: parse_result.token_timestamps_monotonic,
@@ -1099,7 +1163,7 @@ impl CostScanner {
                 codex_fork_timestamp,
                 codex_unresolved_fork_parent: false,
                 codex_request_ledger: persisted_request_ledger(parse_result.request_ledger),
-                codex_archived: None,
+                codex_archived,
             },
         );
         if resumed {

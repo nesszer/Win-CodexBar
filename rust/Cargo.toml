@@ -76,6 +76,9 @@ regex-lite = "0.1"
 # Which - find executables in PATH
 which = "7"
 
+# Pure-Rust zstd decoder for archived Codex .jsonl.zst rollouts
+ruzstd = "0.9.1"
+
 # Native pseudo-terminal support for interactive CLI probes
 portable-pty = "0.9"
 

@@ -1,9 +1,10 @@
 //! Archived `.jsonl.zst` Codex rollouts keep their cost history (upstream d7a613291).
 //!
 //! Codex compresses a finished rollout `X.jsonl` into `X.jsonl.zst` and removes the
-//! plain file. The scanner never decodes the compressed twin. Rows parsed from the plain
-//! file stay counted, a restored plain file replaces them, and a `.zst` that was never
-//! seen as a plain file is not counted. The `.zst` bytes here are synthetic.
+//! plain file. Rows parsed from the plain file stay counted, a restored plain file
+//! replaces them, and a `.zst` that was never seen as a plain file is decoded only
+//! when the cache has no usable entry for it. Most `.zst` bytes here are synthetic;
+//! the decode tests use a real zstd fixture.
 
 use super::*;
 use crate::core::prune_out_of_window_for_budget;
@@ -1651,4 +1652,125 @@ fn a_replaced_child_with_out_of_order_rows_drops_its_kept_baseline() {
     let (replaced, _, cache) = explicit_scan(7, &codex.dirs(), &codex.cache_root);
     assert!(cached_file(&cache, &child).codex_unresolved_fork_parent);
     assert_eq!(replaced.input_tokens, 100);
+}
+
+// ----- decoding archived .jsonl.zst rollouts -------------------------------
+
+/// A real zstd frame (Python `zstandard`, level 19) over a four-line rollout:
+/// session_meta, turn_context with `gpt-5`, and two token_count rows whose
+/// `total_token_usage` deltas bill 4000 + 500 input tokens on 2025-06-15.
+const ARCHIVED_FIXTURE_JSONL: &[u8] = include_bytes!("fixtures/codex_archived_rollout.jsonl");
+const ARCHIVED_FIXTURE_ZST: &[u8] = include_bytes!("fixtures/codex_archived_rollout.jsonl.zst");
+const ARCHIVED_FIXTURE_INPUT_TOKENS: u64 = 4_500;
+
+fn archived_fixture_day() -> NaiveDate {
+    NaiveDate::from_ymd_opt(2025, 6, 15).unwrap()
+}
+
+/// The fixture rollout's plain path in its date partition (never written).
+fn archived_fixture_rollout(sessions: &Path) -> PathBuf {
+    partition_dir(sessions, archived_fixture_day()).join(rollout_name(archived_fixture_day(), 0xaa))
+}
+
+fn write_archived_fixture_zst(sessions: &Path) -> PathBuf {
+    let plain = archived_fixture_rollout(sessions);
+    let twin = zst_twin(&plain);
+    std::fs::create_dir_all(twin.parent().unwrap()).unwrap();
+    std::fs::write(&twin, ARCHIVED_FIXTURE_ZST).unwrap();
+    plain
+}
+
+/// All-available scan: the fixture's 2025 date is outside every rolling
+/// window, so the period must reach back to the first partition.
+fn all_available_scan(
+    sessions_dirs: &[PathBuf],
+    cache_root: &Path,
+) -> (CostSummary, CostScanStats, CostUsageCache) {
+    CostScanner::for_period(crate::cost_reporting_period::CostReportingPeriod::AllAvailable)
+        .with_cache_root(cache_root)
+        .with_sessions_dirs(sessions_dirs.to_vec())
+        .with_options(CostScanOptions::app_driven())
+        .scan_codex_detailed_with_cache(None)
+}
+
+#[test]
+fn an_archived_rollout_decodes_when_the_cache_has_no_entry() {
+    let codex = CodexHome::new();
+    let plain = write_archived_fixture_zst(&codex.sessions);
+
+    let (summary, stats, cache) = all_available_scan(&codex.dirs(), &codex.cache_root);
+
+    assert_eq!(summary.input_tokens, ARCHIVED_FIXTURE_INPUT_TOKENS);
+    assert_eq!(summary.sessions_count, 1);
+    assert!(stats.codex_history_read_paths.contains(&key(&plain)));
+    let entry = cached_file(&cache, &plain);
+    assert_eq!(entry.codex_archived, Some(true));
+    assert!(!cache.files.keys().any(|path| path.ends_with(".zst")));
+}
+
+#[test]
+fn an_archived_rollout_decodes_once_and_keeps_its_cached_entry() {
+    let codex = CodexHome::new();
+    let plain = write_archived_fixture_zst(&codex.sessions);
+
+    let (first, first_stats, _) = all_available_scan(&codex.dirs(), &codex.cache_root);
+    assert_eq!(first.input_tokens, ARCHIVED_FIXTURE_INPUT_TOKENS);
+    assert!(first_stats.codex_history_read_paths.contains(&key(&plain)));
+
+    let (second, second_stats, cache) = all_available_scan(&codex.dirs(), &codex.cache_root);
+    assert_eq!(second.input_tokens, ARCHIVED_FIXTURE_INPUT_TOKENS);
+    assert_eq!(second.sessions_count, 1);
+    assert!(
+        !second_stats.codex_history_read_paths.contains(&key(&plain)),
+        "the cached archive entry must not be decoded again"
+    );
+    assert_eq!(cached_file(&cache, &plain).codex_archived, Some(true));
+}
+
+#[test]
+fn a_plain_rollout_wins_over_its_zst_twin() {
+    let codex = CodexHome::new();
+    let plain = archived_fixture_rollout(&codex.sessions);
+    write_file(
+        plain.parent().unwrap(),
+        plain.file_name().unwrap().to_str().unwrap(),
+        std::str::from_utf8(ARCHIVED_FIXTURE_JSONL).unwrap(),
+    );
+    std::fs::write(zst_twin(&plain), ARCHIVED_FIXTURE_ZST).unwrap();
+
+    let (summary, _, cache) = all_available_scan(&codex.dirs(), &codex.cache_root);
+
+    assert_eq!(summary.input_tokens, ARCHIVED_FIXTURE_INPUT_TOKENS);
+    assert_eq!(summary.sessions_count, 1);
+    assert!(cache.files.contains_key(&key(&plain)));
+    assert!(!cache.files.keys().any(|path| path.ends_with(".zst")));
+}
+
+#[test]
+fn the_decompressed_cap_stops_an_archive_read_without_panicking() {
+    let codex = CodexHome::new();
+    let zst_path = codex.base.join("capped-rollout.jsonl.zst");
+    std::fs::write(&zst_path, ARCHIVED_FIXTURE_ZST).unwrap();
+    let day = archived_fixture_day();
+    let range = crate::core::CostUsageDayRange::new(day, day);
+
+    let result = JsonlScanner::parse_codex_zst(
+        &zst_path,
+        &range,
+        crate::core::CodexParseMode::Standard {
+            start_offset: 0,
+            initial_model: None,
+            initial_totals: None,
+            previous_token_timestamp: None,
+            token_timestamps_monotonic: None,
+            request_ledger: Some(crate::core::CodexRequestLedgerState::default()),
+        },
+        None,
+        None,
+        None,
+        Some(16),
+    )
+    .expect("a capped decode is a truncated parse, not an error");
+
+    assert!(!result.is_complete);
 }

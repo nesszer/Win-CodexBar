@@ -1,5 +1,5 @@
 use super::*;
-use crate::core::{CodexArchiveState, codex_archive_state};
+use crate::core::{CodexArchiveState, codex_archive_state, codex_rollout_source};
 #[cfg(test)]
 use std::cell::Cell;
 use std::collections::VecDeque;
@@ -686,12 +686,14 @@ pub(super) fn cached_codex_file_is_complete_for_range(
 ) -> bool {
     JsonlScanner::cache_covers_range(cache, range)
         && cache.files.get(path_key).is_some_and(|usage| {
-            let Ok(metadata) = fs::metadata(path_key) else {
+            // An archived rollout's plain path has no file; its `.zst` twin
+            // supplies the metadata and identity the entry was cached with.
+            let Some((source_path, metadata)) = codex_rollout_source(Path::new(path_key)) else {
                 return false;
             };
             let identity_matches = codex_file_identity_matches(
                 usage.codex_file_identity.as_deref(),
-                JsonlScanner::codex_file_identity(Path::new(path_key), &metadata).as_deref(),
+                JsonlScanner::codex_file_identity(&source_path, &metadata).as_deref(),
             );
             let size = file_len_i64(&metadata);
             identity_matches

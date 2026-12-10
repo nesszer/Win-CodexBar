@@ -18,7 +18,7 @@
 use std::cell::RefCell;
 
 use super::*;
-use crate::core::{CodexArchiveState, codex_archive_state};
+use crate::core::{CodexArchiveState, codex_archive_state, codex_rollout_source};
 
 /// Upstream `codexArchivedSessionsRoot`: only a root named `sessions` has an
 /// `archived_sessions` sibling.
@@ -303,11 +303,17 @@ impl CodexFlatListing {
                         &range.scan_until_key,
                     )
                     .into_iter()
-                    .filter(|path| path.is_file()),
+                    // A `.jsonl.zst`-only rollout lists under its plain path,
+                    // which has no file of its own; the twin supplies it.
+                    .filter(|path| {
+                        codex_rollout_source(path).is_some_and(|(_, metadata)| metadata.is_file())
+                    }),
                 );
             }
             for path in paths {
-                let Ok(metadata) = fs::metadata(&path) else {
+                // A `.jsonl.zst`-only rollout lists under its plain path; the
+                // twin supplies the metadata.
+                let Some((_, metadata)) = codex_rollout_source(&path) else {
                     continue;
                 };
                 if !metadata.is_file() {
@@ -542,8 +548,8 @@ pub(super) fn drop_codex_cache_path(cache: &mut CostUsageCache, path: &str) {
 /// set, or whose plain file is gone while its `.jsonl.zst` twin exists. The live
 /// check covers the first refresh after an archive, whose window is chosen
 /// before that refresh sets the marker. This only
-/// widens the all-available window. Archives are never parse candidates. Days
-/// before 1970 are stray names, not sessions, as in `earliest_flat_codex_day`.
+/// widens the all-available window. Days before 1970 are stray names, not
+/// sessions, as in `earliest_flat_codex_day`.
 pub(super) fn earliest_archived_codex_day(cache: &CostUsageCache) -> Option<NaiveDate> {
     let floor = NaiveDate::from_ymd_opt(1970, 1, 1)?;
     cache
