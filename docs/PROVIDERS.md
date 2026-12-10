@@ -1288,6 +1288,15 @@ or an OAuth principal, so it can never read a different account's usage:
   answer for a team login into an identity-only row with an unsupported-team
   usage message. On Windows that case shows the original error.
 
+The weekly limit-reset detector — reset celebrations and notifications, not
+the `QuotaReset` hook — keeps the last high reading as its baseline and
+posts on the first low sample observed at or after the previously observed
+weekly boundary; that sample must carry a later boundary that has not
+already been announced, and a low reading before the boundary is not a
+reset. The detector keeps confirmed periods across refreshes and
+restarts, while allowing an unconfirmed initial or legacy boundary to
+recover from a transient reading. (upstream #4923)
+
 ## Antigravity Gemini quota summary
 
 The Antigravity quota summary picks one Gemini row for the primary and secondary windows (upstream #4659).
