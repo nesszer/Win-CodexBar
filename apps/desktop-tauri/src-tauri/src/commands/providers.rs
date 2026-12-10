@@ -24,6 +24,7 @@ pub(crate) use fetch_context::{build_fetch_context, provider_fetch_timeout};
 #[cfg(test)]
 pub(super) use notify::limit_reset_sample;
 pub(super) use notify::quota_notification_account_identity;
+use notify::upcoming_reset_weekly;
 use notify::update_tray_and_notifications;
 
 const MAX_CONCURRENT_PROVIDER_FETCHES: usize = 8;
@@ -483,6 +484,35 @@ async fn refresh_provider(
                     id,
                     observation,
                     &Settings::load(),
+                );
+            }
+            // Codex upcoming weekly-reset warnings (upstream #4849): warn 24 h
+            // and 1 h before the boundary while quota is unused. Only a fresh
+            // snapshot can move the boundary; the owner key matches the reset
+            // detector's, and receipts commit only after the toast shows.
+            if fresh_snapshot && id == ProviderId::Codex {
+                let settings = Settings::load();
+                let label = snapshot
+                    .account_label
+                    .as_deref()
+                    .filter(|label| !label.trim().is_empty())
+                    .or(snapshot.account_email.as_deref())
+                    .filter(|label| !label.trim().is_empty())
+                    .or(snapshot.account_organization.as_deref());
+                let account = WarningIdentity::new(
+                    id,
+                    &snapshot.source_label,
+                    snapshot.account_email.as_deref(),
+                    snapshot.account_organization.as_deref(),
+                    token_account_id,
+                )
+                .limit_reset_account(label, settings.hide_personal_info);
+                guard.notification_manager.observe_upcoming_reset(
+                    id,
+                    upcoming_reset_weekly(&snapshot),
+                    account.as_ref(),
+                    &settings,
+                    Utc::now(),
                 );
             }
             Some(snapshot)

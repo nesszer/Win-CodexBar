@@ -171,6 +171,7 @@ Costs are list-price estimates, not billing receipts.
 | Session quota | `session_quota_notifications_enabled` | on |
 | Credential expiry | `credential_expiry_notifications_enabled` | off |
 | Codex reset credit expiry | `codex_reset_credit_expiry_notifications_enabled` | on |
+| Upcoming reset warnings | `upcoming_reset_notifications_enabled` | off |
 | Predictive pace | `predictive_pace_warning_enabled` | off |
 | Warn when the run-out is within | `predictive_pace_warning_lead_hours` (0 = any time, up to 168) | 0 |
 | Warning at % used | `high_usage_threshold` | 70 |

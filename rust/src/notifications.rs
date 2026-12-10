@@ -13,6 +13,7 @@ pub mod codex_reset_credit_expiry;
 mod credential;
 mod identity_gaps;
 mod limit_reset;
+mod upcoming_reset;
 
 pub use credential::CredentialAlertPolicy;
 use credential::CredentialEpisodes;
@@ -21,6 +22,7 @@ pub use limit_reset::{
     LimitResetAccount, LimitResetObservation, LimitResetPersistence, LimitResetSample,
     LimitResetWindow, limit_reset_notification_copy, limit_reset_supported,
 };
+pub use upcoming_reset::UpcomingResetWeekly;
 
 /// Notification types
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -163,6 +165,8 @@ pub struct NotificationManager {
     limit_reset: limit_reset::LimitResetTracker,
     /// Codex reset-credit expiry receipts (hashed), under the same config root.
     codex_reset_credits: codex_reset_credit_expiry::ResetCreditReceiptStore,
+    /// Codex upcoming weekly-reset state (hashed owners), same config root.
+    upcoming_reset: upcoming_reset::UpcomingResetStore,
     /// Toasts that would have been shown; tests assert on this instead of popping real toasts.
     #[cfg(test)]
     toasts: std::cell::RefCell<Vec<String>>,
@@ -186,6 +190,9 @@ impl NotificationManager {
                 limit_reset::LimitResetTracker::default_config_root(),
             ),
             codex_reset_credits: codex_reset_credit_expiry::ResetCreditReceiptStore::new(
+                limit_reset::LimitResetTracker::default_config_root(),
+            ),
+            upcoming_reset: upcoming_reset::UpcomingResetStore::new(
                 limit_reset::LimitResetTracker::default_config_root(),
             ),
             #[cfg(test)]
@@ -227,6 +234,46 @@ impl NotificationManager {
         );
         if self.show_toast(&title, &body) {
             self.codex_reset_credits.commit(&decision.receipts);
+        }
+    }
+
+    /// Feed one fresh Codex weekly observation into the upcoming-reset
+    /// notifier and show a toast when the 24 h or 1 h stage is due with quota
+    /// unused. Receipts commit only after `show_toast` accepts the toast —
+    /// our receipt model keeps a rejected toast due for the next observation,
+    /// where upstream persists state before posting.
+    pub fn observe_upcoming_reset(
+        &mut self,
+        provider: ProviderId,
+        weekly: Option<UpcomingResetWeekly>,
+        owner: Option<&LimitResetAccount>,
+        settings: &Settings,
+        now: DateTime<Utc>,
+    ) {
+        if !settings.show_notifications || !settings.upcoming_reset_notifications_enabled {
+            return;
+        }
+        let Some(owner) = owner else {
+            return;
+        };
+        let state_key = upcoming_reset::state_key(provider, &owner.key);
+        let previous = self.upcoming_reset.state(&state_key);
+        let Some((_, new_state)) =
+            upcoming_reset::decide_upcoming_reset(previous.as_ref(), weekly, now)
+        else {
+            return;
+        };
+        let remaining = weekly.map_or(0.0, |weekly| weekly.remaining_percent);
+        let (title, body) = upcoming_reset::upcoming_reset_notification_copy(
+            settings,
+            provider,
+            new_state.resets_at,
+            remaining,
+            owner.label.as_deref(),
+            now,
+        );
+        if self.show_toast(&title, &body) {
+            self.upcoming_reset.commit(state_key, new_state);
         }
     }
 

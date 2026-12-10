@@ -202,6 +202,27 @@ pub(in crate::commands) fn limit_reset_sample<'a>(
     }
 }
 
+/// Weekly lane fields for the upcoming-reset notifier (upstream #4849): the
+/// 7-day window picked by length, secondary preferred and primary fallback,
+/// exactly like the reset detector's weekly lane.
+pub(in crate::commands) fn upcoming_reset_weekly(
+    snapshot: &ProviderUsageSnapshot,
+) -> Option<codexbar::notifications::UpcomingResetWeekly> {
+    let lane = snapshot
+        .secondary
+        .as_ref()
+        .filter(|lane| !lane.is_informational && lane.window_minutes == Some(10_080))
+        .or_else(|| {
+            Some(&snapshot.primary)
+                .filter(|lane| !lane.is_informational && lane.window_minutes == Some(10_080))
+        })?;
+    Some(codexbar::notifications::UpcomingResetWeekly {
+        window_minutes: lane.window_minutes,
+        resets_at: lane.resets_at_utc(),
+        remaining_percent: lane.remaining_percent,
+    })
+}
+
 /// Account key a toast lane is deduped under (see `NotificationManager::resolve_warning_account`).
 /// Informational placeholders are not observed, matching `check_session_lane`.
 fn resolve_toast_account(
