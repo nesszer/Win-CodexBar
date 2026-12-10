@@ -422,17 +422,42 @@ function Get-IsoWeekStamp {
     return ('{0:0000}-W{1:00}' -f $thursday.Year, $week)
 }
 
+<#
+.SYNOPSIS
+    Scope segment of the Cargo target cache key (.circleci-cache-scope): 'main'
+    only on a non-PR push to main (case-sensitive, like the git branch name);
+    every other branch, master included, gets 'branch:<name>'. master has no
+    branch protection here, so it must not write caches that main restores. The gate step writes the
+    result to .circleci-cache-scope and a constant 'main' to
+    .circleci-cache-scope-main, so the scope checksum sits before every other
+    key segment and main never restores a cache a branch saved.
+#>
+function Get-TargetCacheScope {
+    param(
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Branch,
+        [Parameter(Mandatory)][AllowEmptyString()][string]$PrUrl
+    )
+
+    if ([string]::IsNullOrWhiteSpace($PrUrl) -and $Branch -ceq 'main') {
+        return 'main'
+    }
+    return 'branch:' + $Branch
+}
+
 # Epoch segment of the Cargo target cache key (.circleci-cache-epoch). Target
 # keys are immutable, and restore takes the newest key under the week prefix, so
-# 'base' saves once per week and a new epoch saves a fresh state. Only a main
-# push whose Rust compile step ran past its limit gets a new epoch: the restored
-# cache has fallen far enough behind main that a new upload pays for itself.
-# The epoch is the UTC date and 6-hour block, so a node refreshes at most four
-# times a day even if fresh builds outgrow the limits. Other branches always get
-# 'base'. The limits sit between the fresh and stale runs. Clippy took 40-55 s
-# fresh and 110-170 s stale (2026-12-09). The test build took 55-61 s fresh and
-# 108-186 s stale once the week cache aged (2026-12-10). Its old 220 s limit sat
-# above every stale run, so node 1 never refreshed.
+# 'base' saves once per week and a new epoch saves a fresh state. A main push
+# gets a unique epoch (UTC time to the minute plus the CircleCI build number)
+# when its Rust compile step ran past its limit or when -RefreshCheck is set
+# (the proven-tree gate sent the node here to check the cache age): the
+# restored cache has fallen far enough behind main that a new upload pays for
+# itself, and every slow or checking main run saves, not just the first in a
+# block. Other branches always get 'base', master included: it saves in
+# branch scope, so a unique epoch there would save on every slow build. The limits sit between the fresh and
+# stale runs. Clippy took 40-55 s fresh and 110-170 s stale (2026-12-09). The
+# test build took 55-61 s fresh and 108-186 s stale once the week cache aged
+# (2026-12-10). Its old 220 s limit sat above every stale run, so node 1 never
+# refreshed.
 $script:TargetCacheRefreshLimits = @{
     'ci-rust-checks'     = @{ Step = 'Rust clippy (workspace)'; Seconds = 90 }
     'ci-tests-a' = @{ Step = 'Rust test build (workspace)'; Seconds = 90 }
@@ -456,15 +481,104 @@ function Get-TargetCacheEpoch {
         [Parameter(Mandatory)][AllowEmptyString()][string]$Branch,
         [Parameter(Mandatory)][AllowEmptyString()][string]$Slice,
         [Parameter(Mandatory)][AllowEmptyString()][string]$TimingsText,
-        [Parameter(Mandatory)][datetime]$UtcNow
+        [Parameter(Mandatory)][datetime]$UtcNow,
+        [switch]$RefreshCheck,
+        [AllowEmptyString()][string]$BuildNumber = ''
     )
-    if ($Branch -ne 'main' -or -not $script:TargetCacheRefreshLimits.ContainsKey($Slice)) { return 'base' }
+    if ($Branch -cne 'main' -or -not $script:TargetCacheRefreshLimits.ContainsKey($Slice)) { return 'base' }
     $limit = $script:TargetCacheRefreshLimits[$Slice]
     $seconds = Get-StepTimingSeconds -TimingsText $TimingsText -Step $limit.Step
-    if ($null -ne $seconds -and $seconds -gt $limit.Seconds) {
-        return '{0}-h{1:00}' -f $UtcNow.ToString('yyyy-MM-dd', [System.Globalization.CultureInfo]::InvariantCulture), ([math]::Floor($UtcNow.Hour / 6) * 6)
+    if (-not $RefreshCheck -and ($null -eq $seconds -or $seconds -le $limit.Seconds)) { return 'base' }
+    $culture = [System.Globalization.CultureInfo]::InvariantCulture
+    if ([string]::IsNullOrWhiteSpace($BuildNumber)) {
+        return $UtcNow.ToString('yyyy-MM-dd-HHmmss', $culture)
     }
-    return 'base'
+    return ('{0}-j{1}' -f $UtcNow.ToString('yyyy-MM-dd-HHmm', $culture), $BuildNumber)
+}
+
+<#
+.SYNOPSIS
+    Decide whether this node saves its own target cache. 'main' scope and
+    slices outside $script:TargetCacheRefreshLimits always save. A branch node
+    saves only when its compile step ran past the same limit the epoch uses;
+    a fast or unmeasured build skips, so small PRs pay no save time and add no
+    storage. The provision step writes the answer to .circleci-target-save and
+    a later step halts before the save on 'skip'.
+#>
+function Get-TargetCacheSaveDecision {
+    param(
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Scope,
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Slice,
+        [Parameter(Mandatory)][AllowEmptyString()][string]$TimingsText
+    )
+    if ($Scope -ceq 'main' -or -not $script:TargetCacheRefreshLimits.ContainsKey($Slice)) { return 'save' }
+    $limit = $script:TargetCacheRefreshLimits[$Slice]
+    $seconds = Get-StepTimingSeconds -TimingsText $TimingsText -Step $limit.Step
+    if ($null -eq $seconds -or $seconds -le $limit.Seconds) { return 'skip' }
+    return 'save'
+}
+
+<#
+.SYNOPSIS
+    Per-slice choice when the proven-tree gate skips a main push: a slice that
+    refreshes the target cache (a key of $RefreshLimits, the
+    $script:TargetCacheRefreshLimits table) runs a cache-age check instead of
+    halting; every other slice halts exactly as before.
+#>
+function Get-ProvenSkipSliceAction {
+    param(
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Slice,
+        [Parameter(Mandatory)][hashtable]$RefreshLimits
+    )
+
+    if ($RefreshLimits.ContainsKey($Slice)) { return 'refresh-check' }
+    return 'halt'
+}
+
+<#
+.SYNOPSIS
+    True only when the gate wrote .circleci-refresh-check for this very job: a
+    main push that is not a PR build (master never refreshes), with marker text equal to the
+    non-empty CIRCLE_WORKFLOW_JOB_ID. A marker committed to the tree cannot know
+    that id, so it never turns the cache-age halt on.
+#>
+function Test-RefreshCheckMarker {
+    param(
+        [AllowNull()][AllowEmptyString()][string]$MarkerText,
+        [AllowEmptyString()][string]$JobId = '',
+        [AllowEmptyString()][string]$Branch = '',
+        [AllowEmptyString()][string]$PrUrl = ''
+    )
+
+    if ($Branch -cne 'main' -or -not [string]::IsNullOrWhiteSpace($PrUrl)) { return $false }
+    if ([string]::IsNullOrWhiteSpace($JobId) -or $null -eq $MarkerText) { return $false }
+    return ($MarkerText.Trim() -ceq $JobId)
+}
+
+<#
+.SYNOPSIS
+    True only when a target/.circleci-cache-stamp text parses as a UTC time in
+    the same UTC date and 6-hour block (floor(hour/6)) as $UtcNow. Missing,
+    unreadable or unparseable stamp text is stale. $UtcNow is already UTC.
+#>
+function Test-TargetCacheStampFresh {
+    param(
+        [AllowNull()][AllowEmptyString()][string]$StampText,
+        [Parameter(Mandatory)][datetime]$UtcNow
+    )
+
+    if ([string]::IsNullOrWhiteSpace($StampText)) { return $false }
+    try {
+        $stamp = [datetimeoffset]::Parse(
+            $StampText.Trim(),
+            [System.Globalization.CultureInfo]::InvariantCulture,
+            [System.Globalization.DateTimeStyles]::RoundtripKind)
+    } catch {
+        return $false
+    }
+    $stampUtc = $stamp.UtcDateTime
+    if ($stampUtc.Date -ne $UtcNow.Date) { return $false }
+    return ([math]::Floor($stampUtc.Hour / 6) -eq [math]::Floor($UtcNow.Hour / 6))
 }
 
 # One row of setup-timings-<slice>.txt: name padded to 32 columns, seconds to one decimal.
