@@ -166,6 +166,9 @@ pub struct NotificationManager {
     /// Toasts that would have been shown; tests assert on this instead of popping real toasts.
     #[cfg(test)]
     toasts: std::cell::RefCell<Vec<String>>,
+    /// Upcoming `show_toast` calls that report failure; tests inject a rejected toast.
+    #[cfg(test)]
+    toast_failures: std::cell::Cell<usize>,
 }
 
 impl NotificationManager {
@@ -187,20 +190,28 @@ impl NotificationManager {
             ),
             #[cfg(test)]
             toasts: std::cell::RefCell::new(Vec::new()),
+            #[cfg(test)]
+            toast_failures: std::cell::Cell::new(0),
         }
     }
 
     /// Feed one fresh Codex reset-credit observation into the expiry notifier and
     /// show a toast when a summary or reminder is due. Receipts keep each due
-    /// notice to one toast.
+    /// notice to one toast; they are committed only after the toast was shown,
+    /// so a rejected toast stays due for the next observation.
     pub fn observe_reset_credits(
         &mut self,
         provider: ProviderId,
         observation: &ResetCreditsObservation,
         settings: &Settings,
     ) {
+        // `show_notifications` mutes every alert except Quota depleted &
+        // restored, and a muted notice must not consume its receipts.
+        if !settings.show_notifications {
+            return;
+        }
         let now = Utc::now();
-        let Some(notice) = codex_reset_credit_expiry::decide_reset_credit_notice(
+        let Some(decision) = codex_reset_credit_expiry::decide_reset_credit_notice(
             &observation.credits,
             now,
             settings.codex_reset_credit_expiry_notifications_enabled,
@@ -208,9 +219,15 @@ impl NotificationManager {
         ) else {
             return;
         };
-        let (title, body) =
-            codex_reset_credit_expiry::reset_credit_notice_copy(settings, provider, &notice, now);
-        self.show_toast(&title, &body);
+        let (title, body) = codex_reset_credit_expiry::reset_credit_notice_copy(
+            settings,
+            provider,
+            &decision.notice,
+            now,
+        );
+        if self.show_toast(&title, &body) {
+            self.codex_reset_credits.commit(&decision.receipts);
+        }
     }
 
     /// Observe a DeepSeek pricing period and notify once per observed transition.
@@ -639,6 +656,11 @@ impl NotificationManager {
     /// Tests record the toast and report it as handed to the OS.
     #[cfg(test)]
     fn show_toast(&self, title: &str, body: &str) -> bool {
+        let failures = self.toast_failures.get();
+        if failures > 0 {
+            self.toast_failures.set(failures - 1);
+            return false;
+        }
         self.toasts.borrow_mut().push(format!("{title}: {body}"));
         true
     }

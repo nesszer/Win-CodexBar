@@ -2,8 +2,9 @@
 //! `CodexResetCreditExpiryNotifier` (steipete/CodexBar #4838).
 //!
 //! The module decides and records only. It returns the notice that is due and
-//! persists receipts so the same notice does not repeat. Building the text and
-//! showing the toast belongs to the caller.
+//! the receipts that would record it; the caller commits them once the toast
+//! was actually shown, so a rejected toast stays retryable. Building the text
+//! and showing the toast belongs to the caller.
 //!
 //! Receipts are SHA-256 hashes over a credit id and its expiry, so the store
 //! never holds a raw credit id.
@@ -49,6 +50,14 @@ struct ReceiptFile {
     version: u32,
     #[serde(default)]
     receipts: Vec<String>,
+}
+
+/// A notice that is due, plus the receipts that record it. The caller commits
+/// the receipts only after the toast was shown, so a rejected toast can retry.
+#[derive(Debug)]
+pub struct ResetCreditDecision {
+    pub notice: ResetCreditNotice,
+    pub receipts: Vec<String>,
 }
 
 /// Receipts already shown, persisted as hashes in a versioned JSON file.
@@ -117,6 +126,15 @@ impl ResetCreditReceiptStore {
         self.trim();
     }
 
+    /// Commits the receipts a decision returned and persists them. Call only
+    /// after the notice was actually shown; an unshown notice must stay due.
+    pub fn commit(&mut self, receipts: &[String]) {
+        for receipt in receipts {
+            self.insert(receipt.clone());
+        }
+        self.save();
+    }
+
     fn trim(&mut self) {
         if self.receipts.len() > MAX_RECEIPTS {
             let excess = self.receipts.len() - MAX_RECEIPTS;
@@ -145,19 +163,22 @@ impl ResetCreditReceiptStore {
     }
 }
 
-/// Decides which notice is due for `credits` at `now`, and records its receipts.
+/// Decides which notice is due for `credits` at `now`.
 ///
 /// Returns `None` without reading or writing the store when `enabled` is false.
 /// Also `None` when nothing new is due, or when no credit has time left.
 /// Credits without an id or an expiry, credits outside the three-day window, and expired
 /// credits never count. The summary fingerprint covers live credits only, matching
 /// upstream's `availableInventory(at: now)`.
+///
+/// The returned receipts are not recorded yet; the caller commits them after
+/// showing the toast so a rejected toast can be retried on the next observation.
 pub fn decide_reset_credit_notice(
     credits: &[ObservedResetCredit],
     now: DateTime<Utc>,
     enabled: bool,
     store: &mut ResetCreditReceiptStore,
-) -> Option<ResetCreditNotice> {
+) -> Option<ResetCreditDecision> {
     if !enabled {
         return None;
     }
@@ -207,26 +228,26 @@ pub fn decide_reset_credit_notice(
 
     if summary_due {
         // Only the summary posts. The reminder stages above are consumed by it.
-        store.insert(summary_receipt);
-        for stage_receipt in stage_receipts {
-            store.insert(stage_receipt);
-        }
-        store.save();
-        return Some(ResetCreditNotice {
-            kind: ResetCreditNoticeKind::Summary,
-            expirations: live.iter().map(|(_, expires_at)| *expires_at).collect(),
+        let mut receipts = Vec::with_capacity(stage_receipts.len() + 1);
+        receipts.push(summary_receipt);
+        receipts.extend(stage_receipts);
+        return Some(ResetCreditDecision {
+            notice: ResetCreditNotice {
+                kind: ResetCreditNoticeKind::Summary,
+                expirations: live.iter().map(|(_, expires_at)| *expires_at).collect(),
+            },
+            receipts,
         });
     }
     if due.is_empty() {
         return None;
     }
-    for stage_receipt in stage_receipts {
-        store.insert(stage_receipt);
-    }
-    store.save();
-    Some(ResetCreditNotice {
-        kind: ResetCreditNoticeKind::Reminder,
-        expirations: due,
+    Some(ResetCreditDecision {
+        notice: ResetCreditNotice {
+            kind: ResetCreditNoticeKind::Reminder,
+            expirations: due,
+        },
+        receipts: stage_receipts,
     })
 }
 

@@ -20,6 +20,20 @@ fn store_in(dir: &tempfile::TempDir) -> ResetCreditReceiptStore {
     ResetCreditReceiptStore::new(Some(dir.path().to_path_buf()))
 }
 
+/// Decides and commits the receipts, as `observe_reset_credits` does after a
+/// shown toast. Returns the notice, or `None` when nothing is due.
+fn decide_and_commit(
+    credits: &[ObservedResetCredit],
+    now: DateTime<Utc>,
+    enabled: bool,
+    dir: &tempfile::TempDir,
+) -> Option<ResetCreditNotice> {
+    let mut store = store_in(dir);
+    let decision = decide_reset_credit_notice(credits, now, enabled, &mut store)?;
+    store.commit(&decision.receipts);
+    Some(decision.notice)
+}
+
 fn store_file(dir: &tempfile::TempDir) -> PathBuf {
     dir.path().join(STORE_RELATIVE_PATH)
 }
@@ -35,8 +49,7 @@ fn countdown_schedule_posts_summary_then_one_hour_reminder() {
     let credits = [credit("synthetic-credit", EXPIRY)];
     let mut posts = Vec::new();
     for remaining in [86_400, 86_300, 43_200, 3_600, 3_599, 1_800, 600, 0, -1] {
-        let notice =
-            decide_reset_credit_notice(&credits, at(EXPIRY - remaining), true, &mut store_in(&dir));
+        let notice = decide_and_commit(&credits, at(EXPIRY - remaining), true, &dir);
         if let Some(notice) = notice {
             posts.push((remaining, notice));
         }
@@ -61,8 +74,7 @@ fn late_first_sighting_posts_one_notice_and_consumes_earlier_stages() {
     let credits = [credit("late", EXPIRY)];
     let mut posts = 0;
     for remaining in [1_800, 1_700, 7_200, 1_600] {
-        let notice =
-            decide_reset_credit_notice(&credits, at(EXPIRY - remaining), true, &mut store_in(&dir));
+        let notice = decide_and_commit(&credits, at(EXPIRY - remaining), true, &dir);
         posts += usize::from(notice.is_some());
     }
     assert_eq!(posts, 1);
@@ -78,7 +90,7 @@ fn setting_off_writes_nothing_and_on_posts_once_at_the_same_time() {
 
     let mut posts = 0;
     for _ in 0..2 {
-        let notice = decide_reset_credit_notice(&credits, now, true, &mut store_in(&dir));
+        let notice = decide_and_commit(&credits, now, true, &dir);
         posts += usize::from(notice.is_some());
     }
     assert_eq!(posts, 1);
@@ -96,8 +108,7 @@ fn first_run_with_several_credits_posts_one_summary_not_a_burst() {
         credit("soon-30m", soon),
     ];
 
-    let notice = decide_reset_credit_notice(&credits, at(now), true, &mut store_in(&dir))
-        .expect("one summary");
+    let notice = decide_and_commit(&credits, at(now), true, &dir).expect("one summary");
     assert_eq!(notice.kind, ResetCreditNoticeKind::Summary);
     assert_eq!(notice.expirations, vec![at(soon), at(mid), at(far)]);
 
@@ -124,18 +135,18 @@ fn first_run_with_several_credits_posts_one_summary_not_a_burst() {
     }
 
     // The same moment again posts nothing.
-    assert!(decide_reset_credit_notice(&credits, at(now), true, &mut store_in(&dir)).is_none());
+    assert!(decide_and_commit(&credits, at(now), true, &dir).is_none());
 
     // The 30 min and 20 h credits have expired, so the live set is new. This matches
     // upstream: once one of two credits expires, the remaining set is new, so a Summary
     // posts again. That summary also consumes the 70 h credit's one-day stage, so no
     // separate Reminder follows.
     let later = at(now + 47 * 3_600);
-    let summary = decide_reset_credit_notice(&credits, later, true, &mut store_in(&dir))
+    let summary = decide_and_commit(&credits, later, true, &dir)
         .expect("summary for the remaining 70 h credit");
     assert_eq!(summary.kind, ResetCreditNoticeKind::Summary);
     assert_eq!(summary.expirations, vec![at(far)]);
-    assert!(decide_reset_credit_notice(&credits, later, true, &mut store_in(&dir)).is_none());
+    assert!(decide_and_commit(&credits, later, true, &dir).is_none());
 }
 
 /// A single credit: the summary comes first, then its one-day reminder when it reaches 23 h.
@@ -145,14 +156,12 @@ fn single_credit_reminder_follows_its_summary() {
     let credits = [credit("solo", EXPIRY)];
     // 70 h before expiry is inside the three-day window and above the reminder stages.
     let summary =
-        decide_reset_credit_notice(&credits, at(EXPIRY - 70 * 3_600), true, &mut store_in(&dir))
-            .expect("summary");
+        decide_and_commit(&credits, at(EXPIRY - 70 * 3_600), true, &dir).expect("summary");
     assert_eq!(summary.kind, ResetCreditNoticeKind::Summary);
 
     // Same live set, so no second summary. The one-day stage is new.
     let reminder =
-        decide_reset_credit_notice(&credits, at(EXPIRY - DAY), true, &mut store_in(&dir))
-            .expect("one-day reminder");
+        decide_and_commit(&credits, at(EXPIRY - DAY), true, &dir).expect("one-day reminder");
     assert_eq!(reminder.kind, ResetCreditNoticeKind::Reminder);
     assert_eq!(reminder.expirations, vec![at(EXPIRY)]);
 }
@@ -177,8 +186,7 @@ fn credits_without_id_expired_undated_or_ending_now_stay_silent() {
 
     // An id-less credit beside a real one is ignored, and the real one is listed alone.
     let mixed = [no_id, credit("real", EXPIRY)];
-    let notice = decide_reset_credit_notice(&mixed, now, true, &mut store_in(&dir))
-        .expect("summary for the real credit");
+    let notice = decide_and_commit(&mixed, now, true, &dir).expect("summary for the real credit");
     assert_eq!(notice.expirations, vec![at(EXPIRY)]);
 }
 
@@ -186,10 +194,8 @@ fn credits_without_id_expired_undated_or_ending_now_stay_silent() {
 fn stored_receipts_are_hashes_and_never_hold_a_raw_credit_id() {
     let dir = tempfile::tempdir().unwrap();
     let credits = [credit("private-credit-id-42", EXPIRY)];
-    decide_reset_credit_notice(&credits, at(EXPIRY - DAY), true, &mut store_in(&dir))
-        .expect("summary");
-    decide_reset_credit_notice(&credits, at(EXPIRY - 3_600), true, &mut store_in(&dir))
-        .expect("reminder");
+    decide_and_commit(&credits, at(EXPIRY - DAY), true, &dir).expect("summary");
+    decide_and_commit(&credits, at(EXPIRY - 3_600), true, &dir).expect("reminder");
 
     // The file is DPAPI-wrapped on Windows, so check the decrypted payload.
     let contents = secure_file::read_string(&store_file(&dir)).unwrap();
@@ -213,16 +219,32 @@ fn receipts_survive_a_reload_from_disk() {
     let dir = tempfile::tempdir().unwrap();
     let credits = [credit("reload", EXPIRY)];
     let now = at(EXPIRY - DAY);
-    assert!(decide_reset_credit_notice(&credits, now, true, &mut store_in(&dir)).is_some());
+    assert!(decide_and_commit(&credits, now, true, &dir).is_some());
     assert!(store_file(&dir).exists());
 
     // A new store reads the file back, so the same moment is silent.
-    assert!(decide_reset_credit_notice(&credits, now, true, &mut store_in(&dir)).is_none());
+    assert!(decide_and_commit(&credits, now, true, &dir).is_none());
     let file: serde_json::Value =
         serde_json::from_str(&secure_file::read_string(&store_file(&dir)).unwrap()).unwrap();
     assert_eq!(file["version"], STORE_VERSION);
     // Summary and the one-day stage.
     assert_eq!(file["receipts"].as_array().unwrap().len(), 2);
+}
+
+/// Deciding alone records nothing: the notice stays due until the caller
+/// commits the receipts after showing the toast.
+#[test]
+fn decide_without_commit_writes_nothing_and_stays_due() {
+    let dir = tempfile::tempdir().unwrap();
+    let credits = [credit("pending", EXPIRY)];
+    let now = at(EXPIRY - DAY);
+
+    let decision =
+        decide_reset_credit_notice(&credits, now, true, &mut store_in(&dir)).expect("summary");
+    assert_eq!(decision.notice.kind, ResetCreditNoticeKind::Summary);
+    assert!(!decision.receipts.is_empty());
+    assert!(!store_file(&dir).exists());
+    assert!(decide_reset_credit_notice(&credits, now, true, &mut store_in(&dir)).is_some());
 }
 
 #[test]
@@ -341,4 +363,49 @@ fn observe_reset_credits_is_silent_when_the_toggle_is_off() {
     );
 
     assert!(manager.toasts.borrow().is_empty());
+}
+
+#[test]
+fn observe_reset_credits_is_muted_while_show_notifications_is_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut manager = NotificationManager::with_config_root(dir.path());
+    let observation = two_hour_observation(Utc::now());
+    let muted = Settings {
+        show_notifications: false,
+        ..Default::default()
+    };
+
+    manager.observe_reset_credits(ProviderId::Codex, &observation, &muted);
+    manager.observe_reset_credits(ProviderId::Codex, &observation, &muted);
+
+    assert!(manager.toasts.borrow().is_empty());
+    assert!(!store_file(&dir).exists());
+
+    // Unmuting later posts the still-due notice once.
+    let settings = Settings::default();
+    manager.observe_reset_credits(ProviderId::Codex, &observation, &settings);
+    manager.observe_reset_credits(ProviderId::Codex, &observation, &settings);
+
+    let toasts = manager.toasts.borrow();
+    assert_eq!(toasts.len(), 1, "{toasts:?}");
+}
+
+#[test]
+fn observe_reset_credits_retries_a_rejected_toast() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut manager = NotificationManager::with_config_root(dir.path());
+    let observation = two_hour_observation(Utc::now());
+    let settings = Settings::default();
+
+    manager.toast_failures.set(1);
+    manager.observe_reset_credits(ProviderId::Codex, &observation, &settings);
+    assert!(manager.toasts.borrow().is_empty());
+    assert!(!store_file(&dir).exists());
+
+    // The rejected notice stays due, and a shown one is not repeated.
+    manager.observe_reset_credits(ProviderId::Codex, &observation, &settings);
+    manager.observe_reset_credits(ProviderId::Codex, &observation, &settings);
+
+    let toasts = manager.toasts.borrow();
+    assert_eq!(toasts.len(), 1, "{toasts:?}");
 }
