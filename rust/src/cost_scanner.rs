@@ -31,6 +31,7 @@ use crate::core::{
 use crate::cost_reporting_period::{CostReportingPeriod, MAX_ROLLING_DAYS};
 use crate::providers::claude::quota_history::ClaudeQuotaHistoryRecord;
 use crate::providers::opencodego::local as opencodego_local;
+mod claude_breakdowns;
 mod claude_events;
 mod claude_incomplete;
 mod claude_pricing;
@@ -46,6 +47,9 @@ mod stats;
 mod today;
 mod token_activity;
 mod window;
+pub use claude_breakdowns::{
+    ClaudeBreakdowns, ClaudeProjectBreakdown, ClaudeSessionBreakdown, ClaudeUsageTotals,
+};
 use claude_events::{ClaudeEvent, is_preliminary_claude_usage};
 pub use claude_incomplete::ClaudeIncompleteReport;
 use claude_incomplete::ClaudeIncompleteTracker;
@@ -169,6 +173,18 @@ pub struct CostSummary {
     pub pi_sessions: Vec<crate::pi_session_cost::PiSessionBreakdown>,
     /// Pi projects: sessions grouped by working directory. Empty for every other provider.
     pub pi_projects: Vec<crate::pi_session_cost::PiProjectBreakdown>,
+    /// Claude conversations (upstream #5026), one row per session, built
+    /// from the same de-duplicated rows as the totals. Empty for every
+    /// other provider.
+    pub claude_sessions: Vec<ClaudeSessionBreakdown>,
+    /// Claude projects: sessions grouped by their first recorded working
+    /// directory; Pi/OMP-compatible merged usage lands in the unnamed
+    /// project. Empty for every other provider.
+    pub claude_projects: Vec<ClaudeProjectBreakdown>,
+    /// Pi/OMP-compatible rows merged into this Claude summary. They have no
+    /// native session, so session grouping omits them (the text report
+    /// warns) while project grouping folds them into the unnamed project.
+    pub claude_pi_merged: bool,
     /// Period start date
     pub period_start: Option<NaiveDate>,
     /// Period end date
@@ -274,6 +290,11 @@ struct ClaudeUsageRecord {
     /// `None` means pricing was unavailable or produced a non-finite value.
     /// Keep that distinct from a real zero-dollar row.
     cost: Option<f64>,
+    /// The line's session id, or the transcript-path fallback. Set only on
+    /// records that passed de-duplication, for the group breakdowns.
+    session_id: Option<String>,
+    /// The line's working directory, trimmed. Set only on counted records.
+    cwd: Option<String>,
 }
 
 /// Exact Claude request rows retained for quota-window projection.
@@ -568,7 +589,9 @@ impl CostScanner {
         summary.period_start = Some(window.start);
         summary.period_end = Some(window.end);
 
+        let mut breakdowns = ClaudeBreakdowns::default();
         let walk = self.walk_claude_records(&cutoff, cancel, |record| {
+            breakdowns.add_record(record);
             add_claude_record_to_summary(&mut summary, record)
         });
         summary.sessions_count = walk.files_with_usage;
@@ -580,14 +603,29 @@ impl CostScanner {
         // A mapped account directory owns only its own transcripts.
         if include_pi_sessions && !walk.account_mapped {
             let mut seen_pi = HashSet::new();
-            crate::pi_session_cost::scan_pi_compatible_into(
+            let mut pi_breakdowns = crate::pi_session_cost::PiBreakdowns::default();
+            crate::pi_session_cost::scan_pi_compatible_into_with_breakdowns(
                 &mut summary,
                 crate::pi_session_cost::PiMappedProvider::Claude,
                 cutoff,
                 cancel,
                 &mut seen_pi,
+                &mut pi_breakdowns,
             );
+            // Pi/OMP usage has no native Claude session: session grouping
+            // omits it (the text report warns) and project grouping folds it
+            // into the unnamed project, one row like upstream.
+            let (pi_sessions, _) = pi_breakdowns.into_rows();
+            if !pi_sessions.is_empty() {
+                summary.claude_pi_merged = true;
+                for session in &pi_sessions {
+                    breakdowns.add_unattributed_pi(&session.totals);
+                }
+            }
         }
+        let (claude_sessions, claude_projects) = breakdowns.into_rows();
+        summary.claude_sessions = claude_sessions;
+        summary.claude_projects = claude_projects;
 
         // Claude has no persisted provider cost-report cache in the Windows
         // port. Rebuilding from the transcript inventory on every scan makes
@@ -871,6 +909,12 @@ impl CostScanner {
         };
 
         let mut read_failures = 0u32;
+        // Collect first, then visit transcript files before descending into
+        // subdirectories: a session's parent transcript records its first
+        // working directory before the `<sessionId>/subagents/` files do
+        // (upstream `claudeProjectPathsBySession` orders parents first).
+        let mut children: Vec<(PathBuf, fs::Metadata)> = Vec::new();
+        let mut pending_dirs: Vec<(PathBuf, bool)> = Vec::new();
         for entry in entries {
             if is_cancelled(cancel) {
                 break;
@@ -889,18 +933,31 @@ impl CostScanner {
             // are still read. Symlinked roots are followed in `walk_claude_root`.
             let is_link = entry.file_type().is_ok_and(|kind| kind.is_symlink());
             match fs::metadata(&path) {
-                Ok(metadata) if metadata.is_dir() && is_link => {}
-                Ok(metadata) if metadata.is_dir() => {
-                    read_failures = read_failures
-                        .saturating_add(self.walk_claude_files(&path, cutoff, cancel, on_file));
-                }
-                Ok(metadata) if path.extension().is_some_and(|e| e == "jsonl") => {
-                    read_failures = read_failures
-                        .saturating_add(visit_transcript(&path, &metadata, cutoff, on_file));
-                }
-                Ok(_) => {}
+                Ok(metadata) if metadata.is_dir() => pending_dirs.push((path, is_link)),
+                Ok(metadata) => children.push((path, metadata)),
                 Err(_) => read_failures = read_failures.saturating_add(1),
             }
+        }
+        children.sort_by(|lhs, rhs| lhs.0.cmp(&rhs.0));
+        pending_dirs.sort_by(|lhs, rhs| lhs.0.cmp(&rhs.0));
+        for (path, metadata) in children {
+            if is_cancelled(cancel) {
+                break;
+            }
+            if path.extension().is_some_and(|e| e == "jsonl") {
+                read_failures = read_failures
+                    .saturating_add(visit_transcript(&path, &metadata, cutoff, on_file));
+            }
+        }
+        for (path, is_link) in pending_dirs {
+            if is_cancelled(cancel) {
+                break;
+            }
+            if is_link {
+                continue;
+            }
+            read_failures = read_failures
+                .saturating_add(self.walk_claude_files(&path, cutoff, cancel, on_file));
         }
         read_failures
     }

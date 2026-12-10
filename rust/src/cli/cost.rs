@@ -61,7 +61,7 @@ pub struct CostArgs {
     #[arg(long = "provider-native-only")]
     pub provider_native_only: bool,
 
-    /// Group Codex and Pi text output by local project or conversation/session.
+    /// Group Codex, Claude and Pi text output by local project or conversation/session.
     #[arg(long = "group-by", value_parser = ["project", "session"])]
     pub group_by: Option<String>,
 
@@ -343,7 +343,7 @@ fn render_result_text(
             Some(lines) => render_lines(out, &lines),
             None => outln!(
                 out,
-                "  Project grouping is only available for Codex local projects"
+                "  Project grouping is only available for Codex, Claude and Pi local projects"
             ),
         }
     } else if let Some(history) = result.token_history.as_ref() {
@@ -353,7 +353,7 @@ fn render_result_text(
             Some(lines) => render_lines(out, &lines),
             None => outln!(
                 out,
-                "  Session grouping is only available for Codex local conversations"
+                "  Session grouping is only available for Codex, Claude and Pi conversations"
             ),
         }
     } else if !result.supported {

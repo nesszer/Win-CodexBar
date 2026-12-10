@@ -40,12 +40,31 @@ fn codex_summary(history_coverage_established: bool) -> CostSummary {
 }
 
 fn claude_summary() -> CostSummary {
+    use crate::cost_scanner::{ClaudeProjectBreakdown, ClaudeSessionBreakdown, ClaudeUsageTotals};
+    let totals = ClaudeUsageTotals {
+        input_tokens: 1_000,
+        output_tokens: 200,
+        cost_usd: 0.5,
+        requests: 1,
+        ..Default::default()
+    };
     let mut summary = CostSummary {
         total_cost_usd: 0.5,
         input_tokens: 1_000,
         output_tokens: 200,
         sessions_count: 1,
         history_coverage_established: false,
+        claude_sessions: vec![ClaudeSessionBreakdown {
+            session_id: "9f1c2d3e-4a5b-4c6d-8e9f-0a1b2c3d4e5f".to_string(),
+            cwd: Some("/Users/alice/alpha".to_string()),
+            models: vec!["claude-sonnet-4".to_string()],
+            last_activity: None,
+            totals: totals.clone(),
+        }],
+        claude_projects: vec![ClaudeProjectBreakdown {
+            path: Some("/Users/alice/alpha".to_string()),
+            totals,
+        }],
         ..CostSummary::default()
     };
     summary.by_model.insert("claude-sonnet-4".to_string(), 0.5);
@@ -320,17 +339,46 @@ fn golden_codex_and_claude_reports_are_separated_by_a_blank_line() {
     assert_eq!(text.matches("Coverage: partial").count(), 1);
 }
 
-const PROJECT_UNSUPPORTED: &str = "  Project grouping is only available for Codex local projects\n";
+const PROJECT_UNSUPPORTED: &str =
+    "  Project grouping is only available for Codex, Claude and Pi local projects\n";
 const SESSION_UNSUPPORTED: &str =
-    "  Session grouping is only available for Codex local conversations\n";
+    "  Session grouping is only available for Codex, Claude and Pi conversations\n";
 
 #[test]
-fn golden_project_grouping_is_unavailable_for_other_providers() {
+fn golden_claude_project_grouping() {
     let claude = [result(ProviderId::Claude, claude_summary(), true)];
     assert_eq!(
         plain(&claude, CostGroupBy::Project),
-        format!("Claude Cost (Last 30 days)\n{PROJECT_UNSUPPORTED}")
+        "\
+Claude Cost (Last 30 days)
+  Projects (Last 30 days):
+  alpha: $0.50 · 1,200 tokens
+    /Users/alice/alpha
+  Coverage: partial (cost history catch-up in progress)
+  Estimated from local logs · may differ from your bill
+"
     );
+}
+
+#[test]
+fn golden_claude_session_grouping() {
+    let claude = [result(ProviderId::Claude, claude_summary(), true)];
+    // The detail line is normalized like every other activity line.
+    assert_eq!(
+        plain(&claude, CostGroupBy::Session),
+        "\
+Claude Cost (Last 30 days)
+  Conversations (Last 30 days):
+  Session 9f1c...2c3d4e5f: $0.50 · 1,200 tokens · 1 requests
+    <ACTIVITY>
+  Coverage: partial (cost history catch-up in progress)
+  Estimated from local logs · may differ from your bill
+"
+    );
+}
+
+#[test]
+fn golden_project_grouping_is_unavailable_for_other_providers() {
     let cursor = [result(ProviderId::Cursor, CostSummary::default(), false)];
     assert_eq!(
         plain(&cursor, CostGroupBy::Project),
@@ -345,11 +393,6 @@ fn golden_project_grouping_is_unavailable_for_other_providers() {
 
 #[test]
 fn golden_session_grouping_is_unavailable_for_other_providers() {
-    let claude = [result(ProviderId::Claude, claude_summary(), true)];
-    assert_eq!(
-        plain(&claude, CostGroupBy::Session),
-        format!("Claude Cost (Last 30 days)\n{SESSION_UNSUPPORTED}")
-    );
     let cursor = [result(ProviderId::Cursor, CostSummary::default(), false)];
     assert_eq!(
         plain(&cursor, CostGroupBy::Session),
@@ -470,9 +513,9 @@ fn golden_mixed_providers_under_project_grouping() {
     ];
     let text = render(&results, false, CostGroupBy::Project, false, &fixture);
     assert!(text.contains("  project: $0.04 · 22,100 tokens\n"));
-    assert!(text.ends_with(&format!(
-        "public API prices\n\nClaude Cost (Last 30 days)\n{PROJECT_UNSUPPORTED}"
-    )));
+    assert!(text.ends_with(
+        "public API prices\n\nClaude Cost (Last 30 days)\n  Projects (Last 30 days):\n  alpha: $0.50 · 1,200 tokens\n    /Users/alice/alpha\n  Coverage: partial (cost history catch-up in progress)\n  Estimated from local logs · may differ from your bill\n"
+    ));
 }
 
 /// Runs `codexbar cost <argv>` with default settings and returns the error

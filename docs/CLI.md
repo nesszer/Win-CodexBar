@@ -131,6 +131,8 @@ codexbar cost -p codex -f json --pretty
 codexbar cost -p codex --remote user@mac-host
 codexbar cost -p codex --format json --summary-only --provider-native-only --days 30
 codexbar cost -p codex --group-by project
+codexbar cost -p claude --group-by project
+codexbar cost -p claude --group-by session
 codexbar cost -p codex --identified-only --format json --days 30 --remote user@build-host
 codexbar cost --period month-to-date --json
 codexbar cost --period all --json
@@ -194,7 +196,7 @@ JSON output adds:
 
 `--provider-native-only` leaves out pi/OMP agent session mirrors. This Windows build has no such mirrors, so the flag is accepted but changes nothing here.
 
-`--group-by project` lists Codex local projects from the workspace index, and Pi projects from the working directories in its sessions. `--group-by session` lists Codex or Pi conversations; each Pi row shows the top model, the local time of the last activity and the conversation title. Grouping prints text only, and other providers print a not-available line. Pi JSON always includes a `projects` array with `name`, `path`, `sources`, `totalCost` and `totalTokens` per project. When the local cost scan has incomplete coverage, the report shows the same `Coverage: partial (history catch-up in progress)` notice as the default Codex text report, even when no project rows are available. Hide personal information replaces project names and drops paths. For Pi it also drops conversation titles and names JSON projects `Project 1`, `Project 2` and so on.
+`--group-by project` lists Codex local projects from the workspace index, Claude projects from each session's first recorded working directory, and Pi projects from the working directories in its sessions. `--group-by session` lists Codex, Claude or Pi conversations; each Claude or Pi row shows the top model, the local time of the last activity and, for Pi, the conversation title. Claude sessions and projects come from the same de-duplicated transcript rows as the Claude total, so they add up to it; Pi/OMP-compatible usage merged into a Claude scan has no native session, so session grouping omits it with a notice while project grouping folds it into one "Unknown project" row. Grouping prints text only, and other providers print a not-available line. Pi JSON always includes a `projects` array with `name`, `path`, `sources`, `totalCost` and `totalTokens` per project; Claude JSON is unchanged. When the local cost scan has incomplete coverage, the report shows the same `Coverage: partial (history catch-up in progress)` notice as the default Codex text report, even when no project rows are available. Hide personal information replaces project names and drops paths. For Pi it also drops conversation titles and names JSON projects `Project 1`, `Project 2` and so on.
 
 ### Identified-request subtotal (experimental)
 

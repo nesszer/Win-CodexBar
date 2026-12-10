@@ -23,6 +23,7 @@ pub(super) struct ClaudeEvent {
     pub(super) request_id: Option<String>,
     #[serde(rename = "sessionId", alias = "session_id")]
     pub(super) session_id: Option<String>,
+    pub(super) cwd: Option<String>,
     pub(super) message: Option<ClaudeMessage>,
     #[serde(flatten)]
     pub(super) extra: HashMap<String, Value>,
@@ -47,6 +48,14 @@ impl ClaudeEvent {
                     .as_ref()
                     .and_then(|message| session_id_from_entries(message.extra.iter()))
             })
+    }
+
+    /// The line's working directory, trimmed; blank values count as absent.
+    pub(super) fn cwd(&self) -> Option<&str> {
+        self.cwd
+            .as_deref()
+            .map(str::trim)
+            .filter(|cwd| !cwd.is_empty())
     }
 
     pub(super) fn is_vertex_ai_usage_entry(&self) -> bool {

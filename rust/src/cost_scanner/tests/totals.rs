@@ -70,6 +70,8 @@ fn claude_day_total_includes_cache_and_matches_summary_and_model_totals() {
         cache_create: 300,
         cache_read: 4_000,
         cost: Some(0.0),
+        session_id: None,
+        cwd: None,
     };
     let mut summary = CostSummary::default();
     assert!(add_claude_record_to_summary(&mut summary, &record));

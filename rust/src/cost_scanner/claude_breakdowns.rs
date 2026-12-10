@@ -1,0 +1,257 @@
+//! Per-session and per-project Claude rows (upstream #5026).
+//!
+//! The rows are built during the same de-duplicated transcript walk as the
+//! Claude total, so every counted row lands in exactly one session and one
+//! project and the groups sum to the native total. A session keeps its first
+//! recorded working directory as its project; transcripts are walked with
+//! files before directories, so a parent transcript records that cwd before
+//! the session's subagent files do. Pi/OMP-compatible rows merged into the
+//! Claude summary have no native session: they fold into the unnamed project
+//! only, matching upstream's single "Unknown project" row.
+
+use std::collections::HashMap;
+
+use chrono::{DateTime, Utc};
+
+use super::ClaudeUsageRecord;
+
+/// Display name for sessions and Pi/OMP-merged rows without a project path.
+const UNKNOWN_PROJECT_NAME: &str = "Unknown project";
+
+/// Token and cost totals for one group of Claude rows.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ClaudeUsageTotals {
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    /// Cache creation plus cache read tokens; Claude reports cache
+    /// separately from input (same rule as `ModelTokenCounts::total_with_separate_cache`).
+    pub cache_tokens: u64,
+    pub cost_usd: f64,
+    pub requests: u32,
+    /// Requests whose model had no known price. Their fallback-priced cost
+    /// still adds to `cost_usd`, so the report marks the row partial.
+    pub unpriced_requests: u32,
+}
+
+impl ClaudeUsageTotals {
+    pub fn total_tokens(&self) -> u64 {
+        self.input_tokens
+            .saturating_add(self.output_tokens)
+            .saturating_add(self.cache_tokens)
+    }
+
+    fn add_record(&mut self, record: &ClaudeUsageRecord) {
+        self.input_tokens = self.input_tokens.saturating_add(record.input);
+        self.output_tokens = self.output_tokens.saturating_add(record.output);
+        self.cache_tokens = self
+            .cache_tokens
+            .saturating_add(record.cache_create)
+            .saturating_add(record.cache_read);
+        self.cost_usd += record.cost.unwrap_or(0.0);
+        self.requests = self.requests.saturating_add(1);
+        if !record.pricing_known {
+            self.unpriced_requests = self.unpriced_requests.saturating_add(1);
+        }
+    }
+
+    fn merge(&mut self, other: &ClaudeUsageTotals) {
+        self.input_tokens = self.input_tokens.saturating_add(other.input_tokens);
+        self.output_tokens = self.output_tokens.saturating_add(other.output_tokens);
+        self.cache_tokens = self.cache_tokens.saturating_add(other.cache_tokens);
+        self.cost_usd += other.cost_usd;
+        self.requests = self.requests.saturating_add(other.requests);
+        self.unpriced_requests = self
+            .unpriced_requests
+            .saturating_add(other.unpriced_requests);
+    }
+
+    /// Folds one standalone Pi session's totals into the unattributed bucket.
+    fn add_pi_session(&mut self, totals: &crate::pi_session_cost::PiUsageTotals) {
+        self.input_tokens = self.input_tokens.saturating_add(totals.input_tokens);
+        self.output_tokens = self.output_tokens.saturating_add(totals.output_tokens);
+        self.cache_tokens = self
+            .cache_tokens
+            .saturating_add(totals.cache_read_tokens)
+            .saturating_add(totals.cache_write_tokens);
+        self.cost_usd += totals.cost_usd;
+        self.requests = self.requests.saturating_add(totals.requests);
+        self.unpriced_requests = self
+            .unpriced_requests
+            .saturating_add(totals.unpriced_requests);
+    }
+}
+
+/// One native Claude conversation (session id).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ClaudeSessionBreakdown {
+    pub session_id: String,
+    /// The session's first recorded working directory. `None` when no
+    /// counted row carried one.
+    pub cwd: Option<String>,
+    /// Model ids, highest cost first (ties by name).
+    pub models: Vec<String>,
+    /// Newest counted row timestamp.
+    pub last_activity: Option<DateTime<Utc>>,
+    pub totals: ClaudeUsageTotals,
+}
+
+/// One Claude project: the sessions that share a first-recorded working
+/// directory. `path` is `None` for sessions without a cwd and for
+/// Pi/OMP-compatible merged usage.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ClaudeProjectBreakdown {
+    pub path: Option<String>,
+    pub totals: ClaudeUsageTotals,
+}
+
+impl ClaudeProjectBreakdown {
+    /// Last path component of the working directory, or the unnamed label.
+    pub fn name(&self) -> String {
+        match self.path.as_deref() {
+            Some(path) => path
+                .trim_end_matches(['/', '\\'])
+                .rsplit(['/', '\\'])
+                .next()
+                .filter(|name| !name.is_empty())
+                .unwrap_or(path)
+                .to_string(),
+            None => UNKNOWN_PROJECT_NAME.to_string(),
+        }
+    }
+}
+
+/// Trims a transcript cwd for project identity: surrounding whitespace and
+/// trailing separators go; a bare drive root such as `C:\` keeps its
+/// separator.
+fn normalize_project_path(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let without = trimmed.trim_end_matches(['/', '\\']);
+    if without.is_empty() || without.ends_with(':') {
+        trimmed.to_string()
+    } else {
+        without.to_string()
+    }
+}
+
+/// Session rows under construction, with the cost each model contributed.
+#[derive(Debug)]
+struct SessionAccumulator {
+    session: ClaudeSessionBreakdown,
+    model_costs: HashMap<String, f64>,
+}
+
+/// Accumulates per-session rows across transcript files.
+#[derive(Debug, Default)]
+pub struct ClaudeBreakdowns {
+    sessions: HashMap<String, SessionAccumulator>,
+    /// Pi/OMP-compatible usage merged into the Claude totals. It has no
+    /// native session, so it lands in the unnamed project only.
+    unattributed: ClaudeUsageTotals,
+}
+
+impl ClaudeBreakdowns {
+    /// Folds one counted, de-duplicated usage record into its session. The
+    /// first recorded cwd wins for the session's project.
+    pub(super) fn add_record(&mut self, record: &ClaudeUsageRecord) {
+        let Some(session_id) = record.session_id.as_deref() else {
+            return;
+        };
+        let accumulator = self
+            .sessions
+            .entry(session_id.to_string())
+            .or_insert_with(|| SessionAccumulator {
+                session: ClaudeSessionBreakdown {
+                    session_id: session_id.to_string(),
+                    cwd: None,
+                    models: Vec::new(),
+                    last_activity: None,
+                    totals: ClaudeUsageTotals::default(),
+                },
+                model_costs: HashMap::new(),
+            });
+        if accumulator.session.cwd.is_none()
+            && let Some(cwd) = record.cwd.as_deref()
+        {
+            accumulator.session.cwd = Some(normalize_project_path(cwd));
+        }
+        accumulator.session.last_activity = accumulator.session.last_activity.max(record.timestamp);
+        accumulator.session.totals.add_record(record);
+        *accumulator
+            .model_costs
+            .entry(record.model.clone())
+            .or_insert(0.0) += record.cost.unwrap_or(0.0);
+    }
+
+    /// Folds one Pi/OMP-compatible session's totals into the unnamed project.
+    pub(super) fn add_unattributed_pi(&mut self, totals: &crate::pi_session_cost::PiUsageTotals) {
+        self.unattributed.add_pi_session(totals);
+    }
+
+    /// Session rows (newest activity first, then id) and project rows (cost,
+    /// then tokens, then name). Both partition the rows that were recorded;
+    /// unattributed Pi/OMP usage joins the unnamed project.
+    pub fn into_rows(self) -> (Vec<ClaudeSessionBreakdown>, Vec<ClaudeProjectBreakdown>) {
+        let mut sessions: Vec<ClaudeSessionBreakdown> = self
+            .sessions
+            .into_values()
+            .map(|mut accumulator| {
+                let mut models: Vec<(String, f64)> = accumulator.model_costs.into_iter().collect();
+                models.sort_by(|lhs, rhs| rhs.1.total_cmp(&lhs.1).then_with(|| lhs.0.cmp(&rhs.0)));
+                accumulator.session.models = models.into_iter().map(|(model, _)| model).collect();
+                accumulator.session
+            })
+            .collect();
+        sessions.sort_by(|lhs, rhs| {
+            rhs.last_activity
+                .cmp(&lhs.last_activity)
+                .then_with(|| rhs.session_id.cmp(&lhs.session_id))
+        });
+
+        // Keyed by project identity: the cwd (case-insensitive on Windows),
+        // "" for sessions without one.
+        let mut projects: Vec<(String, ClaudeProjectBreakdown)> = Vec::new();
+        for session in &sessions {
+            let key = project_key(session.cwd.as_deref());
+            match projects.iter_mut().find(|(existing, _)| *existing == key) {
+                Some((_, project)) => project.totals.merge(&session.totals),
+                None => projects.push((
+                    key,
+                    ClaudeProjectBreakdown {
+                        path: session.cwd.clone(),
+                        totals: session.totals.clone(),
+                    },
+                )),
+            }
+        }
+        if self.unattributed.requests > 0 {
+            match projects.iter_mut().find(|(key, _)| key.is_empty()) {
+                Some((_, project)) => project.totals.merge(&self.unattributed),
+                None => projects.push((
+                    String::new(),
+                    ClaudeProjectBreakdown {
+                        path: None,
+                        totals: self.unattributed.clone(),
+                    },
+                )),
+            }
+        }
+        let mut projects: Vec<ClaudeProjectBreakdown> =
+            projects.into_iter().map(|(_, project)| project).collect();
+        projects.sort_by(|lhs, rhs| {
+            rhs.totals
+                .cost_usd
+                .total_cmp(&lhs.totals.cost_usd)
+                .then_with(|| rhs.totals.total_tokens().cmp(&lhs.totals.total_tokens()))
+                .then_with(|| lhs.name().cmp(&rhs.name()))
+        });
+        (sessions, projects)
+    }
+}
+
+fn project_key(cwd: Option<&str>) -> String {
+    match cwd {
+        Some(path) if cfg!(windows) => format!("path:{}", path.to_ascii_lowercase()),
+        Some(path) => format!("path:{path}"),
+        None => String::new(),
+    }
+}
