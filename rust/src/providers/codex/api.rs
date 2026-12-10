@@ -17,7 +17,10 @@ mod reset_credits;
 use credentials::CodexCredentials;
 use parse::format_plan_type;
 use reset_credits::apply_reset_credits_window;
-pub(super) use reset_credits::{ResetCredit, ResetCredits, next_available_reset_credit_expiry};
+pub(super) use reset_credits::{
+    ResetCredit, ResetCredits, available_reset_credit_observations,
+    next_available_reset_credit_expiry,
+};
 
 #[path = "subscription.rs"]
 mod subscription;

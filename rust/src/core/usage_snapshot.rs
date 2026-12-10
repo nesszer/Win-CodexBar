@@ -234,11 +234,21 @@ pub struct ProviderInventoryItem {
 /// already shows reset credits in its own rows must not gain a second row,
 /// and an exhausted inventory (`available_count == 0`) stays distinct from
 /// no observation at all.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResetCreditsObservation {
     pub available_count: u32,
     /// Soonest expiry among the available credits.
     pub next_expires_at: Option<DateTime<Utc>>,
+    /// Available credits, for expiry notices. Transient like the rest of this struct.
+    pub credits: Vec<ObservedResetCredit>,
+}
+
+/// One available reset credit, as far as expiry notices need it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObservedResetCredit {
+    /// Provider credit id. `None` when the provider sent none; such credits never notify.
+    pub id: Option<String>,
+    pub expires_at: Option<DateTime<Utc>>,
 }
 
 fn named_rate_window_usage_known_default() -> bool {
@@ -1181,11 +1191,15 @@ mod tests {
             ProviderFetchResult::new(usage, "oauth").with_reset_credits(ResetCreditsObservation {
                 available_count: 0,
                 next_expires_at: Some(expiry),
+                credits: Vec::new(),
             });
 
         assert!(result.inventory.is_empty());
         assert_eq!(
-            result.reset_credits.map(|credits| credits.available_count),
+            result
+                .reset_credits
+                .as_ref()
+                .map(|credits| credits.available_count),
             Some(0)
         );
         let encoded = serde_json::to_value(&result).unwrap();

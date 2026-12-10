@@ -403,7 +403,7 @@ async fn refresh_provider(
     hooks_enabled: bool,
     pace_work_days: Option<u8>,
 ) {
-    let (mut snapshot, account_identity, retention, fresh_usage) =
+    let (mut snapshot, account_identity, retention, fresh_usage, reset_credits) =
         fetch_provider_snapshot(id, ctx, token_account.id, pace_work_days).await;
     snapshot.account_label = token_account.label;
     let token_account_id = token_account.id;
@@ -476,6 +476,15 @@ async fn refresh_provider(
                 &snapshot,
                 cached.as_ref(),
             );
+            // Codex reset-credit expiry notices. Only a fresh, successful fetch that
+            // carries credits can post one; the receipts keep repeats silent.
+            if let (true, Some(observation)) = (fresh_snapshot, reset_credits.as_ref()) {
+                guard.notification_manager.observe_reset_credits(
+                    id,
+                    observation,
+                    &Settings::load(),
+                );
+            }
             Some(snapshot)
         }
     } else {
@@ -694,6 +703,7 @@ async fn fetch_provider_snapshot(
     Option<String>,
     RefreshRetention,
     Option<codexbar::core::UsageSnapshot>,
+    Option<codexbar::core::ResetCreditsObservation>,
 ) {
     let provider = instantiate_provider(id);
     let metadata = provider.metadata().clone();
@@ -703,7 +713,7 @@ async fn fetch_provider_snapshot(
         tokio::time::timeout(provider_fetch_timeout(id, &ctx), provider.fetch_usage(&ctx))
             .await
             .unwrap_or_else(|_| Err(codexbar::core::ProviderError::Timeout));
-    let (mut snapshot, account_identity, retention, fresh_usage) = match outcome {
+    let (mut snapshot, account_identity, retention, fresh_usage, reset_credits) = match outcome {
         Ok(result) => {
             let account_identity = result.account_identity().map(ToOwned::to_owned);
             (
@@ -720,6 +730,7 @@ async fn fetch_provider_snapshot(
                     ..RefreshRetention::default()
                 },
                 Some(result.usage),
+                result.reset_credits,
             )
         }
         Err(e) => (
@@ -736,11 +747,18 @@ async fn fetch_provider_snapshot(
                 fresh_owner: None,
             },
             None,
+            None,
         ),
     };
 
     record_provider_fetch_duration(id, &mut snapshot, started);
-    (snapshot, account_identity, retention, fresh_usage)
+    (
+        snapshot,
+        account_identity,
+        retention,
+        fresh_usage,
+        reset_credits,
+    )
 }
 
 fn record_provider_fetch_duration(

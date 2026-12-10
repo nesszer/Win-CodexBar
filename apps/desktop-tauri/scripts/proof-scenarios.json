@@ -335,6 +335,19 @@
       ]
     },
     {
+      "name": "settings-notifications-reset-credit-expiry",
+      "query": "window=settings&tab=notifications&theme=dark",
+      "size": [880, 620],
+      "steps": [
+        { "expectText": ["Reset credit expiry reminders", "Reminds you 3 days, 1 day and 1 hour before a Codex limit reset credit expires."] },
+        { "expectSelector": "input[aria-label=\"Reset credit expiry reminders\"]:checked" },
+        { "click": { "selector": "input", "label": "Reset credit expiry reminders" } },
+        { "expectCall": { "cmd": "update_settings", "args": { "patch": { "codexResetCreditExpiryNotificationsEnabled": false } } } },
+        { "expectSelector": "input[aria-label=\"Reset credit expiry reminders\"]:not(:checked)" },
+        { "screenshot": "settings-notifications-reset-credit-expiry" }
+      ]
+    },
+    {
       "name": "settings-providers",
       "query": "window=settings&tab=providers&theme=dark",
       "size": [880, 620],

@@ -253,3 +253,44 @@ pub(super) fn apply_reset_credits_window(
     }
     usage
 }
+
+/// Available credits with their ids and expiry, for the expiry notifier.
+/// Used and redeeming credits are dropped; expiry stays here, not in the filter.
+pub(in crate::providers::codex) fn available_reset_credit_observations(
+    credits: &[ResetCredit],
+) -> Vec<crate::core::ObservedResetCredit> {
+    credits
+        .iter()
+        .filter(|credit| is_available_credit(credit))
+        .map(|credit| crate::core::ObservedResetCredit {
+            id: credit.id.clone(),
+            expires_at: credit.expires_at.as_deref().and_then(parse_credit_expiry),
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod observation_tests {
+    use super::*;
+
+    fn credit(json: &str) -> ResetCredit {
+        serde_json::from_str(json).expect("reset credit fixture")
+    }
+
+    #[test]
+    fn observations_keep_available_credits_only_with_their_id_and_expiry() {
+        let credits = vec![
+            credit(r#"{"id":"open","status":"available","expires_at":"2030-01-01T00:00:00Z"}"#),
+            credit(r#"{"id":"used","status":"used","expires_at":"2030-01-01T00:00:00Z"}"#),
+            credit(r#"{"status":"available","expires_at":"2030-01-01T00:00:00Z"}"#),
+            credit(r#"{"id":"undated","status":"available"}"#),
+        ];
+        let observed = available_reset_credit_observations(&credits);
+        assert_eq!(observed.len(), 3);
+        assert_eq!(observed[0].id.as_deref(), Some("open"));
+        assert!(observed[0].expires_at.is_some());
+        assert_eq!(observed[1].id, None);
+        assert_eq!(observed[2].id.as_deref(), Some("undated"));
+        assert_eq!(observed[2].expires_at, None);
+    }
+}
