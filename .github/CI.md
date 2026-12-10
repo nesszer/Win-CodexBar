@@ -124,8 +124,13 @@ key is `pr-check-target-v5-<node>-<scope>-<rust>-<lock>-<manifests>-<week>-<epoc
 The gate step writes `.circleci-cache-scope` as `main` on a non-PR
 `main` push (`master` included in branch scope: it is unprotected) and `branch:<name>` on every other branch, and always
 writes `main` to `.circleci-cache-scope-main`. The scope checksum sits before
-every other segment, so `main` never restores a cache a PR branch saved, and PR
-branches save only into their own scope: one save per branch per week, because
+every other segment, so `main` never restores a cache that a PR branch saved
+through the stock config, and PR branches save only into their own scope. This
+is not a hard boundary: CircleCI runs the branch's own `.circleci/config.yml`
+and gate scripts, so a pusher who edits them can still write any key, as
+before. Branch scopes also have a freshness limit. A branch always prefers its
+own save from this week, even after it merges a much newer `main`, so its first
+restore after that merge can be stale. PR branches save: one save per branch per week, because
 the key then carries the ISO week from `.circleci-cache-week`, which the gates
 step writes, and the first green run each week saves a fresh state. A miss
 restores the newest older state for the same scope and manifests, then the
