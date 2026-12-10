@@ -252,10 +252,26 @@ impl ClaudeBreakdowns {
 
 fn project_key(cwd: Option<&str>) -> String {
     match cwd {
-        Some(path) if cfg!(windows) => format!("path:{}", path.to_lowercase()),
+        Some(path) if cfg!(windows) => format!("path:{}", windows_case_key(path)),
         Some(path) => format!("path:{path}"),
         None => String::new(),
     }
+}
+
+/// Folds a path the way Windows compares names: each character maps on its
+/// own to its single-character uppercase form, so `σ` and `ς` both become
+/// `Σ`. Characters whose uppercase is longer (`ß` → `SS`) stay as they are,
+/// as in the file system's uppercase table.
+fn windows_case_key(path: &str) -> String {
+    path.chars()
+        .map(|ch| {
+            let mut upper = ch.to_uppercase();
+            match (upper.next(), upper.next()) {
+                (Some(single), None) => single,
+                _ => ch,
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -295,6 +311,16 @@ mod tests {
             project_key(Some(r"C:\work\Äpp")),
             project_key(Some(r"C:\work\äpp"))
         );
+        // Final and medial sigma name the same folder on Windows.
+        let sigma = project_key(Some(r"C:\work\ΟΣ"));
+        assert_eq!(sigma, project_key(Some(r"C:\work\οσ")));
+        assert_eq!(sigma, project_key(Some(r"C:\work\ος")));
+    }
+
+    #[test]
+    fn windows_case_key_uses_single_character_uppercase() {
+        assert_eq!(windows_case_key("οσ"), windows_case_key("ος"));
+        assert_eq!(windows_case_key("straße"), "STRAßE");
     }
 
     #[cfg(not(windows))]
