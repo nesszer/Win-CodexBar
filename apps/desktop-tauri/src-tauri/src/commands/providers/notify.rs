@@ -182,10 +182,16 @@ pub(in crate::commands) fn limit_reset_sample<'a>(
             !lane.is_informational && lane.window_minutes.is_some_and(|m| (1..=360).contains(&m))
         })
         .and_then(observe);
+    // The weekly lane is picked by window length, not slot: providers like
+    // Grok publish their weekly billing window as the primary.
     let weekly = snapshot
         .secondary
         .as_ref()
         .filter(|lane| !lane.is_informational && lane.window_minutes == Some(10080))
+        .or_else(|| {
+            Some(&snapshot.primary)
+                .filter(|lane| !lane.is_informational && lane.window_minutes == Some(10080))
+        })
         .and_then(observe);
     LimitResetSample {
         provider,
@@ -350,6 +356,51 @@ mod tests {
         )
         .unwrap()
         .remove(0)
+    }
+
+    /// A Grok `UsageSnapshot` shaped like `result_from_billing`: the billing
+    /// window is the primary lane and `secondary` stays empty.
+    fn grok_snapshot(window_minutes: u32) -> ProviderUsageSnapshot {
+        let metadata = instantiate_provider(ProviderId::Grok).metadata().clone();
+        let primary = codexbar::core::RateWindow::with_details(
+            42.0,
+            Some(window_minutes),
+            Some(chrono::Utc::now() + chrono::Duration::days(3)),
+            None,
+        );
+        let result =
+            ProviderFetchResult::new(codexbar::core::UsageSnapshot::new(primary), "grok-cli");
+        ProviderUsageSnapshot::from_fetch_result(ProviderId::Grok, &metadata, &result, None, None)
+    }
+
+    fn grok_limit_reset_sample(snapshot: &ProviderUsageSnapshot) -> LimitResetSample<'static> {
+        let identity = WarningIdentity::new(
+            ProviderId::Grok,
+            &snapshot.source_label,
+            snapshot.account_email.as_deref(),
+            snapshot.account_organization.as_deref(),
+            None,
+        );
+        limit_reset_sample(
+            ProviderId::Grok,
+            snapshot,
+            &identity,
+            None,
+            "",
+            &Settings::default(),
+        )
+    }
+
+    #[test]
+    fn weekly_window_length_not_slot_drives_reset_detection() {
+        let sample = grok_limit_reset_sample(&grok_snapshot(10_080));
+        assert!(sample.session.is_none());
+        let weekly = sample.weekly.expect("weekly primary observed");
+        assert_eq!(weekly.used_percent, 42.0);
+
+        let sample = grok_limit_reset_sample(&grok_snapshot(300));
+        assert!(sample.session.is_some());
+        assert!(sample.weekly.is_none());
     }
 
     #[test]

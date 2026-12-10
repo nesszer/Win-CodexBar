@@ -1288,12 +1288,13 @@ or an OAuth principal, so it can never read a different account's usage:
   answer for a team login into an identity-only row with an unsupported-team
   usage message. On Windows that case shows the original error.
 
-Weekly reset celebrations, hooks, and notifications require a high-to-low
-usage crossing after the previously observed weekly boundary has elapsed, with
-a later boundary that has not already been announced. Transient zero readings
-before rollover do not count. The detector keeps confirmed periods across
-refreshes and restarts, while allowing an unconfirmed initial or legacy
-boundary to recover from a transient reading. (upstream #4923)
+The weekly limit-reset detector — reset celebrations and notifications, not
+the `QuotaReset` hook — requires a high-to-low usage crossing after the
+previously observed weekly boundary has elapsed, with a later boundary that
+has not already been announced. Transient zero readings before rollover do
+not count. The detector keeps confirmed periods across refreshes and
+restarts, while allowing an unconfirmed initial or legacy boundary to
+recover from a transient reading. (upstream #4923)
 
 ## Antigravity Gemini quota summary
 

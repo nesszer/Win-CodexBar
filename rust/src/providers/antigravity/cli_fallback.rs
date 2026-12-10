@@ -198,14 +198,19 @@ fn store_agy_version(binary: &Path, version: &str) {
 /// language server, so a resolved version is cached per executable: the CSRF
 /// gate and the print report share one spawn, and an unchanged binary keeps
 /// its version across refreshes. Only a parseable version is stored; failures,
-/// timeouts and unparseable output are retried on the next lookup.
+/// timeouts and unparseable output are retried on the next lookup, as is a
+/// version whose binary was replaced while the probe ran.
 async fn agy_version(binary: &Path, timeout: Duration) -> Result<String, LiveFailure> {
     if let Some(version) = cached_agy_version(binary) {
         return Ok(version);
     }
+    // The probe can span an `agy` upgrade; the version then belongs to the
+    // old binary, so it may be stored only under the identity that existed on
+    // both sides of the probe.
+    let key = agy_version_key(binary);
     let version = run_cli_command(binary, &VERSION_ARGS, timeout, VERSION_TOO_LARGE).await?;
     let version = String::from_utf8_lossy(&version).trim().to_string();
-    if parse_version(&version).is_some() {
+    if parse_version(&version).is_some() && agy_version_key(binary) == key {
         store_agy_version(binary, &version);
     }
     Ok(version)
@@ -1072,6 +1077,37 @@ mod tests {
             .await
             .expect("replaced binary is probed again");
         assert_eq!(version, "1.3.0");
+        assert_eq!(spawn_count(dir.path()), 2);
+    }
+
+    /// The fixture appends a line to itself during `--version`, standing in
+    /// for an `agy` upgrade that lands while the probe runs.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn agy_version_changed_during_probe_is_not_cached() {
+        let dir = tempfile::tempdir().expect("fixture directory");
+        let binary = dir.path().join("agy.cmd");
+        std::fs::write(
+            &binary,
+            "@echo off\r\n(echo ran)>>\"%~dp0spawns.txt\"\r\nif \"%~1\"==\"--version\" (\r\n  echo 1.2.2\r\n  (echo upgraded)>>\"%~f0\"\r\n  exit /b 0\r\n)\r\nexit /b 1\r\n",
+        )
+        .expect("agy fixture");
+
+        let version = agy_version(&binary, FIXTURE_VERSION_TIMEOUT)
+            .await
+            .expect("version fixture runs");
+        assert_eq!(version, "1.2.2");
+        assert_eq!(
+            cached_agy_version(&binary),
+            None,
+            "a binary replaced mid-probe must not cache the probed version"
+        );
+
+        // With nothing cached, the next lookup probes the new binary again.
+        let version = agy_version(&binary, FIXTURE_VERSION_TIMEOUT)
+            .await
+            .expect("second probe");
+        assert_eq!(version, "1.2.2");
         assert_eq!(spawn_count(dir.path()), 2);
     }
 
