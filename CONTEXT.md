@@ -91,7 +91,10 @@ restores a `v5` cache a PR branch saved (`.github/CI.md` lists the limits) and e
 The key then carries the ISO week from `.circleci-cache-week` and an epoch from
 `.circleci-cache-epoch`, which a slow `main` push — or a
 proven-tree-skipped push whose restored cache stamp is stale — sets to a unique
-per-build value to refresh a stale cache.
+per-build value to refresh a stale cache. A PR branch saves its target cache
+only when that node's compile step (clippy on node 0, the test build on nodes 1
+and 3) ran past the 90 s refresh limit; a fast branch build halts before the
+save.
 
 Toolchains are not cached on CircleCI. Rust is installed fresh on every run, and
 rustup checks components against the release manifest from static.rust-lang.org.

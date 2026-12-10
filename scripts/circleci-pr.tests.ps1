@@ -362,6 +362,16 @@ Assert-Equal (Get-TargetCacheEpoch -Branch 'master' -Slice 'ci-tests-a' -Timings
 Assert-Equal (Get-TargetCacheEpoch -Branch 'main' -Slice 'ci' -TimingsText '' -UtcNow $now -RefreshCheck -BuildNumber '2518') 'base' 'a refresh check on a slice outside the limits keeps base'
 Assert-Equal (Get-TargetCacheEpoch -Branch 'main' -Slice 'ci-tests-a' -TimingsText $staleTests -UtcNow $now) '2026-12-09-134500' 'an empty build number falls back to a seconds-precision epoch'
 
+Write-Host '==> Target cache save decision (Get-TargetCacheSaveDecision)'
+$atLimitTests = $staleTests.Replace('453.9', '90.0')
+Assert-Equal (Get-TargetCacheSaveDecision -Scope 'main' -Slice 'ci-tests-a' -TimingsText $freshTests) 'save' 'main scope saves even after a fast build'
+Assert-Equal (Get-TargetCacheSaveDecision -Scope 'branch:feature/x' -Slice 'ci-tests-a' -TimingsText $staleTests) 'save' 'a branch saves when its test build ran past the limit'
+Assert-Equal (Get-TargetCacheSaveDecision -Scope 'branch:feature/x' -Slice 'ci-tests-a' -TimingsText $freshTests) 'skip' 'a branch skips the save after a fast test build'
+Assert-Equal (Get-TargetCacheSaveDecision -Scope 'branch:feature/x' -Slice 'ci-tests-a' -TimingsText '') 'skip' 'a branch skips the save when the timing is missing'
+Assert-Equal (Get-TargetCacheSaveDecision -Scope 'branch:feature/x' -Slice 'ci-rust-checks' -TimingsText $staleClippy) 'save' 'a branch saves when clippy ran past the limit'
+Assert-Equal (Get-TargetCacheSaveDecision -Scope 'branch:feature/x' -Slice 'ci-frontend' -TimingsText $freshTests) 'save' 'a slice without a refresh limit always saves'
+Assert-Equal (Get-TargetCacheSaveDecision -Scope 'branch:feature/x' -Slice 'ci-tests-a' -TimingsText $atLimitTests) 'skip' 'exactly the 90 s limit still skips'
+
 Write-Host '==> Target cache scope (Get-TargetCacheScope)'
 Assert-Equal (Get-TargetCacheScope -Branch 'main' -PrUrl '') 'main' 'a main push is main scope'
 Assert-Equal (Get-TargetCacheScope -Branch 'master' -PrUrl '') 'branch:master' 'a master push stays out of main scope (master is unprotected)'
@@ -404,6 +414,14 @@ Assert-True ($configText.Contains("'.circleci-cache-scope-main'")) 'the gate ste
 $gitignoreLines = Get-Content -LiteralPath (Join-Path $repoRoot '.gitignore')
 Assert-True ($gitignoreLines -contains '.circleci-cache-scope') '.gitignore lists .circleci-cache-scope'
 Assert-True ($gitignoreLines -contains '.circleci-cache-scope-main') '.gitignore lists .circleci-cache-scope-main'
+Assert-True ($gitignoreLines -contains '.circleci-target-save') '.gitignore lists .circleci-target-save'
+$storeArtifactsIndex = $configText.IndexOf('store_artifacts:')
+$skipStepIndex = $configText.IndexOf('name: Skip the target cache save after a fast branch build')
+$targetSaveIndex = $configText.IndexOf('name: Save Cargo target cache')
+Assert-True ($storeArtifactsIndex -ge 0 -and $skipStepIndex -gt $storeArtifactsIndex -and $skipStepIndex -lt $targetSaveIndex) 'the fast-build skip step runs after store_artifacts and before the target cache save'
+$skipStepText = $configText.Substring($skipStepIndex, $targetSaveIndex - $skipStepIndex)
+Assert-True ($skipStepText.Contains('circleci-agent step halt')) 'the skip step halts the job before the target cache save'
+Assert-True ($configText.Contains("WriteAllText((Join-Path `$root '.circleci-target-save'")) 'the provision step writes .circleci-target-save'
 
 Write-Host '==> Target cache stamp freshness (Test-TargetCacheStampFresh)'
 $stampNow = [datetime]'2026-12-10T13:45:00'

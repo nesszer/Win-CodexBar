@@ -177,6 +177,12 @@ branches never add an epoch. The test build limit was 220 s until 2026-12-10. A
 fresh build then took 55-61 s and an aged week cache 108-186 s, so the limit
 never fired; it is now 90 s.
 
+A PR branch saves its target cache only when that node's compile step (clippy
+on node 0, the test build on nodes 1 and 3) ran past the same 90 s limit; the
+provision step writes the decision to `.circleci-target-save`. A fast branch
+build halts before the save, after the artifacts upload, so small PRs pay no
+save time and add no storage.
+
 Before the save, `Remove-StaleIncrementalSessions` deletes every incremental
 session except the newest of each crate. rustc loads only the newest, and each
 build leaves the previous one behind, which almost doubled the cache. On node 1

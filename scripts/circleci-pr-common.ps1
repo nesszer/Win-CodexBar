@@ -497,6 +497,28 @@ function Get-TargetCacheEpoch {
 
 <#
 .SYNOPSIS
+    Decide whether this node saves its own target cache. 'main' scope and
+    slices outside $script:TargetCacheRefreshLimits always save. A branch node
+    saves only when its compile step ran past the same limit the epoch uses;
+    a fast or unmeasured build skips, so small PRs pay no save time and add no
+    storage. The provision step writes the answer to .circleci-target-save and
+    a later step halts before the save on 'skip'.
+#>
+function Get-TargetCacheSaveDecision {
+    param(
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Scope,
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Slice,
+        [Parameter(Mandatory)][AllowEmptyString()][string]$TimingsText
+    )
+    if ($Scope -ceq 'main' -or -not $script:TargetCacheRefreshLimits.ContainsKey($Slice)) { return 'save' }
+    $limit = $script:TargetCacheRefreshLimits[$Slice]
+    $seconds = Get-StepTimingSeconds -TimingsText $TimingsText -Step $limit.Step
+    if ($null -eq $seconds -or $seconds -le $limit.Seconds) { return 'skip' }
+    return 'save'
+}
+
+<#
+.SYNOPSIS
     Per-slice choice when the proven-tree gate skips a main push: a slice that
     refreshes the target cache (a key of $RefreshLimits, the
     $script:TargetCacheRefreshLimits table) runs a cache-age check instead of
