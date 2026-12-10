@@ -195,7 +195,7 @@ Write-Host "CI_BUDGET_MODE is '$BudgetMode': hosted pr-check passes budget gate.
 Write-Host $trigger.Reason
 
 # Gate 2b - proven main tree. Only main/master pushes that are not PR builds.
-if (-not $PlanOnly) { # TEMP: force the proven-tree skip path to exercise the refresh check; revert before merge
+if ($true) { # TEMP: force the proven-tree skip path to exercise the refresh check; revert before merge
     $proven = [pscustomobject]@{ Skip = $true; Reason = 'TEMP forced proven-tree skip.' }
     if ($proven.Skip) {
         # A node whose slice refreshes the target cache does not halt: it marks
