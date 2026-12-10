@@ -119,25 +119,54 @@ jobs:
           no_output_timeout: 60m
           command: |
             $ErrorActionPreference = 'Stop'
+            $root = (Get-Location).Path
+            . (Join-Path $root 'scripts\circleci-pr-common.ps1')
             $pinnedRust = (Get-Content -Raw -LiteralPath 'scripts\circleci-pinned-rust.txt').Trim()
             $pinnedNode = (Get-Content -Raw -LiteralPath 'scripts\circleci-pinned-node.txt').Trim()
+            # A main push the proven-tree gate skipped leaves .circleci-refresh-check:
+            # this node then checks the restored target cache's build stamp before
+            # running anything. A stamp from the current UTC 6-hour block means the
+            # cache is fresh: halt so no save runs. A missing or stale stamp means
+            # the cache is old: run the slice and save under a unique epoch.
+            $refreshCheck = $false
+            $markerFile = Join-Path $root '.circleci-refresh-check'
+            $markerText = if (Test-Path -LiteralPath $markerFile) { [string](Get-Content -Raw -LiteralPath $markerFile) } else { $null }
+            if (Test-RefreshCheckMarker -MarkerText $markerText -JobId ([string]$env:CIRCLE_WORKFLOW_JOB_ID) -Branch ([string]$env:CIRCLE_BRANCH) -PrUrl ([string]$env:CBX_PR_URL)) {
+                $stampFile = Join-Path $root 'target\.circleci-cache-stamp'
+                $stampText = ''
+                if (Test-Path -LiteralPath $stampFile) {
+                    try { $stampText = [string](Get-Content -Raw -LiteralPath $stampFile) } catch { $stampText = '' }
+                }
+                if (Test-TargetCacheStampFresh -StampText $stampText -UtcNow ([datetime]::UtcNow)) {
+                    Write-Host 'Target cache stamp is from the current UTC 6-hour block: skipping this node''s slice; no cache save runs.'
+                    & circleci-agent step halt
+                    if ($LASTEXITCODE -ne 0) { throw "circleci-agent step halt exited with code $LASTEXITCODE" }
+                    exit 0
+                }
+                Write-Host 'Target cache stamp is missing or stale: running this node''s slice so the cache refreshes.'
+                $refreshCheck = $true
+            }
             & powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path (Get-Location).Path 'scripts\run-circleci-pr-check.ps1') `
               -RustVersion $pinnedRust `
               -NodeVersion $pinnedNode `
               -NodeMajor 24
             if ($LASTEXITCODE -ne 0) { throw "run-circleci-pr-check.ps1 failed with exit code $LASTEXITCODE" }
-            # A main push whose Rust compile step ran past its limit saves a fresh target
-            # cache under the current UTC 6-hour block, so at most four a day; every
-            # other run keeps 'base' and saves at most once a week (Get-TargetCacheEpoch in scripts/circleci-pr-common.ps1).
-            $root = (Get-Location).Path
-            . (Join-Path $root 'scripts\circleci-pr-common.ps1')
+            # A main push whose Rust compile step ran past its limit, or a
+            # proven-tree-skipped push checking the cache age, saves a fresh target
+            # cache under a unique epoch, so every slow main run saves; every other
+            # run keeps 'base' and saves at most once a week (Get-TargetCacheEpoch in scripts/circleci-pr-common.ps1).
             $slice = Get-CiSliceForNode -NodeIndex ([string]$env:CIRCLE_NODE_INDEX) -NodeTotal ([string]$env:CIRCLE_NODE_TOTAL)
             $timingsFile = Join-Path $env:USERPROFILE "ci-timings\step-timings-$slice.txt"
             $timings = if (Test-Path -LiteralPath $timingsFile) { [string](Get-Content -Raw -LiteralPath $timingsFile) } else { '' }
-            $epoch = Get-TargetCacheEpoch -Branch ([string]$env:CIRCLE_BRANCH) -Slice $slice -TimingsText $timings -UtcNow ([datetime]::UtcNow)
+            $epoch = Get-TargetCacheEpoch -Branch ([string]$env:CIRCLE_BRANCH) -Slice $slice -TimingsText $timings -UtcNow ([datetime]::UtcNow) -RefreshCheck:$refreshCheck -BuildNumber ([string]$env:CIRCLE_BUILD_NUM)
             $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
             [System.IO.File]::WriteAllText((Join-Path $root '.circleci-cache-epoch'), ($epoch + [char]10), $utf8NoBom)
             Write-Host "Target cache epoch ($slice on $env:CIRCLE_BRANCH): $epoch"
+            # The stamp records when this target state was built; a main push the
+            # proven-tree gate skipped restores it to decide whether to refresh.
+            $targetDir = Join-Path $root 'target'
+            if (-not (Test-Path -LiteralPath $targetDir)) { New-Item -ItemType Directory -Force -Path $targetDir | Out-Null }
+            [System.IO.File]::WriteAllText((Join-Path $targetDir '.circleci-cache-stamp'), ([datetime]::UtcNow.ToString('o', [System.Globalization.CultureInfo]::InvariantCulture) + [char]10), $utf8NoBom)
             # Only the newest incremental session of each crate is ever loaded again.
             $pruneStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
             $pruned = Remove-StaleIncrementalSessions -IncrementalDir (Join-Path $root 'target\debug\incremental')

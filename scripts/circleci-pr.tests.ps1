@@ -225,9 +225,26 @@ $circle = @{
     'https://circleci.com/api/v2/workflow/11111111-1111-4111-8111-111111111111/job' = (New-V2Jobs '22222222-2222-4222-8222-222222222222' 2442)
     "https://circleci.com/api/v1.1/project/$project/2442" = $haltedJob
 }
+# A proven-tree-skipped main push: nodes 0, 1 and 3 ran the slice step for a
+# cache-age check while node 2 (ci-frontend) halted in the gate, so the slice
+# step has actions for nodes 0, 1 and 3 only.
+$urlRefreshCheck = 'https://app.circleci.com/workflow/55555555-5555-4555-8555-555555555555/job/66666666-6666-4666-8666-666666666666'
+$refreshCheckSliceStep = [pscustomobject]@{
+    name = $PrCheckSliceStepName
+    actions = @(
+        [pscustomobject]@{ index = 0; status = 'success' },
+        [pscustomobject]@{ index = 1; status = 'success' },
+        [pscustomobject]@{ index = 3; status = 'success' }
+    )
+}
+$refreshCheckJob = New-CiJob -Steps @($gateStep, $refreshCheckSliceStep)
+$refreshCheckJob.workflows = [pscustomobject]@{ job_id = '66666666-6666-4666-8666-666666666666'; job_name = 'pr-check'; workflow_id = '55555555-5555-4555-8555-555555555555' }
+$circle['https://circleci.com/api/v2/workflow/55555555-5555-4555-8555-555555555555/job'] = (New-V2Jobs '66666666-6666-4666-8666-666666666666' 2490)
+$circle["https://circleci.com/api/v1.1/project/$project/2490"] = $refreshCheckJob
 $fetch = New-FakeCircle $circle
 Assert-Equal (Get-PrCheckEvidenceState -Statuses @((New-Status 'success' $urlA)) -Sha $jobSha -Project $project -Fetch $fetch) 'success' 'a green job that ran every slice proves the parent'
 Assert-Equal (Get-PrCheckEvidenceState -Statuses @((New-Status 'success' $urlHalted)) -Sha $jobSha -Project $project -Fetch $fetch) 'unproven' 'a parent green only from a gate halt is unproven'
+Assert-Equal (Get-PrCheckEvidenceState -Statuses @((New-Status 'success' $urlRefreshCheck)) -Sha $jobSha -Project $project -Fetch $fetch) 'unproven' 'a refresh-check job that skipped node 2 never proves the parent'
 Assert-Equal (Get-PrCheckEvidenceState -Statuses @((New-Status 'success' ''), (New-Status 'success' $urlBroken), (New-Status 'success' $urlHalted), (New-Status 'success' $urlA)) -Sha $jobSha -Project $project -Fetch $fetch) 'success' 'an empty URL, a failed read and a halted job before the proving job do not stop the search'
 Assert-Equal (Get-PrCheckEvidenceState -Statuses @((New-Status 'success' $urlA)) -Sha ('0' * 40) -Project $project -Fetch $fetch) 'unproven' 'a job for another commit leaves the parent unproven'
 $fetch = New-FakeCircle $circle
@@ -241,6 +258,8 @@ Assert-Equal (Get-PrCheckEvidenceState -Statuses @((New-Status 'success' $urlA))
 $configText = Get-Content -Raw -LiteralPath (Join-Path $repoRoot '.circleci\config.yml')
 Assert-True ($configText.Contains("name: $PrCheckSliceStepName")) 'config.yml still names the slice step the proven-tree gate looks for'
 Assert-True ($configText -match '(?m)^\s+CBX_CIRCLECI_PROJECT: circleci/NEXu54nDSfmgyJzxZ94jPH/D9XGye15Fdwi1TbFiykFTY\s*$') 'config.yml pins the CircleCI project for the evidence reads'
+Assert-True ($configText.Contains('target\.circleci-cache-stamp') -and $configText.Contains('.circleci-refresh-check')) 'config.yml writes the target cache stamp and honors the refresh-check marker'
+Assert-True ((Get-Content -Raw -LiteralPath (Join-Path $scriptRoot 'circleci-pr-gates.ps1')).Contains('.circleci-refresh-check')) 'the gates write the refresh-check marker the slice step reads'
 
 Write-Host '==> GitHub remote parsing (Get-GitHubRepoFromRemote)'
 Assert-Equal (Get-GitHubRepoFromRemote -Url 'https://github.com/nesszer/Win-CodexBar.git') 'nesszer/Win-CodexBar' 'https remote with .git'
@@ -328,14 +347,51 @@ Assert-Equal (Get-StepTimingSeconds -TimingsText $staleTests -Step 'Rust test bu
 Assert-Equal (Get-StepTimingSeconds -TimingsText 'Rust test build (workspace)      1234.5' -Step 'Rust test build (workspace)') 1234.5 'reads the invariant decimals local-check writes above 1000 seconds'
 Assert-True ((Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'local-check.ps1')) -notmatch '\bN1\b') 'local-check writes step timings without culture-dependent N1 grouping, in either -f or ToString form'
 Assert-True ($null -eq (Get-StepTimingSeconds -TimingsText $staleTests -Step 'Rust clippy (workspace)')) 'a missing step reads as null'
-Assert-Equal (Get-TargetCacheEpoch -Branch 'main' -Slice 'ci-tests-a' -TimingsText $staleTests -UtcNow $now) '2026-12-09-h12' 'a slow main test build saves the current 6-hour epoch'
-Assert-Equal (Get-TargetCacheEpoch -Branch 'main' -Slice 'ci-rust-checks' -TimingsText $staleClippy -UtcNow ([datetime]'2026-12-09T05:59:00')) '2026-12-09-h00' 'a slow main clippy saves the current 6-hour epoch'
-Assert-Equal (Get-TargetCacheEpoch -Branch 'main' -Slice 'ci-tests-b' -TimingsText $staleTests -UtcNow $now) '2026-12-09-h12' 'node 3 refreshes its own test build cache too'
-Assert-Equal (Get-TargetCacheEpoch -Branch 'main' -Slice 'ci-tests-a' -TimingsText $freshTests -UtcNow $now) 'base' 'a fast main test build keeps base'
-Assert-Equal (Get-TargetCacheEpoch -Branch 'main' -Slice 'ci-tests-a' -TimingsText $agedTests -UtcNow $now) '2026-12-09-h12' 'a test build slowed by an aged week cache (108 s, job 2459) refreshes'
-Assert-Equal (Get-TargetCacheEpoch -Branch 'feature/x' -Slice 'ci-tests-a' -TimingsText $staleTests -UtcNow $now) 'base' 'a PR branch never adds an epoch'
-Assert-Equal (Get-TargetCacheEpoch -Branch 'main' -Slice 'ci-frontend' -TimingsText $staleTests -UtcNow $now) 'base' 'the frontend node keeps base'
-Assert-Equal (Get-TargetCacheEpoch -Branch 'main' -Slice 'ci-tests-a' -TimingsText '' -UtcNow $now) 'base' 'missing timings keep base'
+Assert-Equal (Get-TargetCacheEpoch -Branch 'main' -Slice 'ci-tests-a' -TimingsText $staleTests -UtcNow $now -BuildNumber '2518') '2026-12-09-1345-j2518' 'a slow main test build saves a unique epoch'
+Assert-Equal (Get-TargetCacheEpoch -Branch 'main' -Slice 'ci-rust-checks' -TimingsText $staleClippy -UtcNow ([datetime]'2026-12-09T05:59:00') -BuildNumber '2518') '2026-12-09-0559-j2518' 'a slow main clippy saves a unique epoch'
+Assert-Equal (Get-TargetCacheEpoch -Branch 'main' -Slice 'ci-tests-b' -TimingsText $staleTests -UtcNow $now -BuildNumber '2518') '2026-12-09-1345-j2518' 'node 3 refreshes its own test build cache too'
+Assert-Equal (Get-TargetCacheEpoch -Branch 'main' -Slice 'ci-tests-a' -TimingsText $freshTests -UtcNow $now -BuildNumber '2518') 'base' 'a fast main test build keeps base'
+Assert-Equal (Get-TargetCacheEpoch -Branch 'main' -Slice 'ci-tests-a' -TimingsText $agedTests -UtcNow $now -BuildNumber '2518') '2026-12-09-1345-j2518' 'a test build slowed by an aged week cache (108 s, job 2459) refreshes'
+Assert-Equal (Get-TargetCacheEpoch -Branch 'feature/x' -Slice 'ci-tests-a' -TimingsText $staleTests -UtcNow $now -BuildNumber '2518') 'base' 'a PR branch never adds an epoch'
+Assert-Equal (Get-TargetCacheEpoch -Branch 'main' -Slice 'ci-frontend' -TimingsText $staleTests -UtcNow $now -BuildNumber '2518') 'base' 'the frontend node keeps base'
+Assert-Equal (Get-TargetCacheEpoch -Branch 'main' -Slice 'ci-tests-a' -TimingsText '' -UtcNow $now -BuildNumber '2518') 'base' 'missing timings keep base'
+Assert-Equal (Get-TargetCacheEpoch -Branch 'main' -Slice 'ci-tests-a' -TimingsText $freshTests -UtcNow $now -RefreshCheck -BuildNumber '2518') '2026-12-09-1345-j2518' 'a proven-tree-skipped main run saves a unique epoch even with fresh timings'
+Assert-Equal (Get-TargetCacheEpoch -Branch 'main' -Slice 'ci-tests-a' -TimingsText '' -UtcNow $now -RefreshCheck -BuildNumber '2518') '2026-12-09-1345-j2518' 'a refresh check needs no timings at all'
+Assert-Equal (Get-TargetCacheEpoch -Branch 'feature/x' -Slice 'ci-tests-a' -TimingsText $staleTests -UtcNow $now -RefreshCheck -BuildNumber '2518') 'base' 'a refresh check on a non-main branch keeps base'
+Assert-Equal (Get-TargetCacheEpoch -Branch 'master' -Slice 'ci-tests-a' -TimingsText $freshTests -UtcNow $now -RefreshCheck -BuildNumber '2518') '2026-12-09-1345-j2518' 'a master refresh check saves a unique epoch like main'
+Assert-Equal (Get-TargetCacheEpoch -Branch 'main' -Slice 'ci' -TimingsText '' -UtcNow $now -RefreshCheck -BuildNumber '2518') 'base' 'a refresh check on a slice outside the limits keeps base'
+Assert-Equal (Get-TargetCacheEpoch -Branch 'main' -Slice 'ci-tests-a' -TimingsText $staleTests -UtcNow $now) '2026-12-09-134500' 'an empty build number falls back to a seconds-precision epoch'
+
+Write-Host '==> Target cache stamp freshness (Test-TargetCacheStampFresh)'
+$stampNow = [datetime]'2026-12-10T13:45:00'
+Assert-True (Test-TargetCacheStampFresh -StampText '2026-12-10T12:59:59.0000000Z' -UtcNow $stampNow) 'a stamp earlier in the same 6-hour block is fresh'
+Assert-True (Test-TargetCacheStampFresh -StampText '2026-12-10T17:59:00+00:00' -UtcNow $stampNow) 'a stamp later in the same block still counts as fresh'
+Assert-True (Test-TargetCacheStampFresh -StampText "2026-12-10T13:45:00.1234567+00:00`n" -UtcNow $stampNow) 'a round-trip stamp with offset and trailing newline parses'
+Assert-True (-not (Test-TargetCacheStampFresh -StampText '2026-12-10T11:59:59Z' -UtcNow $stampNow)) 'a stamp in the previous 6-hour block is stale'
+Assert-True (-not (Test-TargetCacheStampFresh -StampText '2026-12-10T18:00:00Z' -UtcNow $stampNow)) 'a stamp in the next 6-hour block is stale'
+Assert-True (-not (Test-TargetCacheStampFresh -StampText '2026-12-09T13:30:00Z' -UtcNow $stampNow)) 'the same hour on the previous day is stale'
+Assert-True (-not (Test-TargetCacheStampFresh -StampText '2026-12-11T13:00:00Z' -UtcNow $stampNow)) 'a stamp dated tomorrow is stale'
+Assert-True (-not (Test-TargetCacheStampFresh -StampText 'not-a-timestamp' -UtcNow $stampNow)) 'unparseable stamp text is stale'
+Assert-True (-not (Test-TargetCacheStampFresh -StampText '' -UtcNow $stampNow)) 'empty stamp text is stale'
+Assert-True (-not (Test-TargetCacheStampFresh -StampText '   ' -UtcNow $stampNow)) 'whitespace stamp text is stale'
+
+Write-Host '==> Refresh-check marker (Test-RefreshCheckMarker)'
+$jobId = '66666666-6666-4666-8666-666666666666'
+Assert-True (Test-RefreshCheckMarker -MarkerText $jobId -JobId $jobId -Branch 'main' -PrUrl '') 'the gate marker for this main job turns the check on'
+Assert-True (Test-RefreshCheckMarker -MarkerText ($jobId + "`n") -JobId $jobId -Branch 'master' -PrUrl '') 'a trailing newline is ignored'
+Assert-True (-not (Test-RefreshCheckMarker -MarkerText '' -JobId $jobId -Branch 'main' -PrUrl '')) 'an empty committed marker is ignored'
+Assert-True (-not (Test-RefreshCheckMarker -MarkerText 'other-job' -JobId $jobId -Branch 'main' -PrUrl '')) 'a marker for another job is ignored'
+Assert-True (-not (Test-RefreshCheckMarker -MarkerText '' -JobId '' -Branch 'main' -PrUrl '')) 'an empty job id never matches'
+Assert-True (-not (Test-RefreshCheckMarker -MarkerText $null -JobId $jobId -Branch 'main' -PrUrl '')) 'a missing marker is ignored'
+Assert-True (-not (Test-RefreshCheckMarker -MarkerText $jobId -JobId $jobId -Branch 'feature/x' -PrUrl '')) 'a non-main branch never checks'
+Assert-True (-not (Test-RefreshCheckMarker -MarkerText $jobId -JobId $jobId -Branch 'main' -PrUrl 'https://github.com/o/r/pull/1')) 'a PR build never checks'
+
+Write-Host '==> Proven-tree skip slice choice (Get-ProvenSkipSliceAction)'
+Assert-Equal (Get-ProvenSkipSliceAction -Slice 'ci-rust-checks' -RefreshLimits $script:TargetCacheRefreshLimits) 'refresh-check' 'node 0 checks the target cache age instead of halting'
+Assert-Equal (Get-ProvenSkipSliceAction -Slice 'ci-tests-a' -RefreshLimits $script:TargetCacheRefreshLimits) 'refresh-check' 'node 1 checks the target cache age instead of halting'
+Assert-Equal (Get-ProvenSkipSliceAction -Slice 'ci-tests-b' -RefreshLimits $script:TargetCacheRefreshLimits) 'refresh-check' 'node 3 checks the target cache age instead of halting'
+Assert-Equal (Get-ProvenSkipSliceAction -Slice 'ci-frontend' -RefreshLimits $script:TargetCacheRefreshLimits) 'halt' 'the frontend node still halts'
+Assert-Equal (Get-ProvenSkipSliceAction -Slice 'ci' -RefreshLimits $script:TargetCacheRefreshLimits) 'halt' 'an unsplit run still halts'
 
 Write-Host '==> Setup timing rows (Format-SetupTimingLine)'
 Assert-Equal (Format-SetupTimingLine -Name 'Rust toolchain provisioning' -Seconds 12.34) ('Rust toolchain provisioning'.PadRight(32) + ' ' + '12.3'.PadLeft(8)) 'setup timing row is padded and rounded'
