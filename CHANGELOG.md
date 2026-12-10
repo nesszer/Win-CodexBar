@@ -2,6 +2,7 @@
 
 ## [Windows] Unreleased
 
+- Antigravity: local cost history prices the recorded `gpt-oss-120b-medium` model at the models.dev Google Vertex entry `openai/gpt-oss-120b-maas` ($0.09/$0.36 per 1M input/output tokens, with cache reads at the input rate when the entry has no cache-read rate); other gpt-oss effort tiers stay unpriced, and the explicit provider route never borrows another vendor's price. (upstream #4258)
 - Grok: weekly limit resets, reset hooks and reset notifications now count only a high-to-low usage crossing after the previously observed weekly boundary has elapsed, with a later boundary that was not already announced, so transient zero readings before rollover no longer celebrate a reset; confirmed periods persist across refreshes and restarts while an unconfirmed initial or legacy boundary can still recover. (upstream #4923)
 - Cursor local spend: large tokscale CSV exports are read line by line instead of loading the whole file, so peak memory stays bounded while the same rows are summarized. (upstream 0.84.0)
 - Antigravity: the `agy --version` probe now runs once per executable per process instead of once per lookup, so a refresh no longer spawns it for both the CSRF gate and the print report, and later refreshes reuse the version until the `agy` binary changes on disk. Only a parseable version is kept; a failed or timed-out probe is retried on the next refresh. (upstream #4254, 0.84.0)
