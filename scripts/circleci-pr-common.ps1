@@ -422,6 +422,28 @@ function Get-IsoWeekStamp {
     return ('{0:0000}-W{1:00}' -f $thursday.Year, $week)
 }
 
+<#
+.SYNOPSIS
+    Scope segment of the Cargo target cache key (.circleci-cache-scope): 'main'
+    only on a non-PR push to main (case-sensitive, like the git branch name);
+    every other branch, master included, gets 'branch:<name>'. master has no
+    branch protection here, so it must not write caches that main restores. The gate step writes the
+    result to .circleci-cache-scope and a constant 'main' to
+    .circleci-cache-scope-main, so the scope checksum sits before every other
+    key segment and main never restores a cache a branch saved.
+#>
+function Get-TargetCacheScope {
+    param(
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Branch,
+        [Parameter(Mandatory)][AllowEmptyString()][string]$PrUrl
+    )
+
+    if ([string]::IsNullOrWhiteSpace($PrUrl) -and $Branch -ceq 'main') {
+        return 'main'
+    }
+    return 'branch:' + $Branch
+}
+
 # Epoch segment of the Cargo target cache key (.circleci-cache-epoch). Target
 # keys are immutable, and restore takes the newest key under the week prefix, so
 # 'base' saves once per week and a new epoch saves a fresh state. A main push

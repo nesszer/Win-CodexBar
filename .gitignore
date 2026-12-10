@@ -144,4 +144,6 @@ rust_test*.txt
 tauri_test*.txt
 .circleci-cache-week
 .circleci-cache-epoch
+.circleci-cache-scope
+.circleci-cache-scope-main
 .circleci-refresh-check

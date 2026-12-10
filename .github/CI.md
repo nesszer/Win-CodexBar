@@ -99,7 +99,7 @@ CircleCI cache, so an executable toolchain is never restored from one. Setup
 seconds (Rust, and Node and pnpm on node 2) are written to
 `setup-timings-<slice>.txt` in the `ci-timings` artifact.
 
-The build caches (`pr-check-target-v4`, `pr-check-cargo-v2` and
+The build caches (`pr-check-target-v5`, `pr-check-cargo-v2` and
 `pr-check-pnpm-v2`) still restore code that later runs execute: build-script
 and proc-macro binaries, crate sources and pnpm packages. They are kept on
 purpose (decided 2026-12-09) because of where the trust boundary sits:
@@ -109,7 +109,7 @@ purpose (decided 2026-12-09) because of where the trust boundary sits:
 
 The worst a planted cache can do is fake a green `pr-check`. If any of the
 three is suspect, bump all three key prefixes together (for example
-`pr-check-target-v4` to `-v5`, `pr-check-cargo-v2` to `-v3`, and
+`pr-check-target-v5` to `-v6`, `pr-check-cargo-v2` to `-v3`, and
 `pr-check-pnpm-v2` to `-v3`). A restored target cache runs build scripts and
 proc macros, and those can write into the Cargo registry or pnpm store that the
 same job saves later, so bumping only one prefix is not enough. The bump only
@@ -120,10 +120,18 @@ their next green check.
 
 The target cache also keeps incremental state for workspace crates
 (`CARGO_PROFILE_DEV_INCREMENTAL=true`; dependencies stay non-incremental). Its
-key ends with the ISO week in `.circleci-cache-week`, which the gates step
-writes, so the first green run each week saves a fresh state.
-A miss restores the newest older state for the same manifests, lockfile or
-pinned Rust.
+key is `pr-check-target-v5-<node>-<scope>-<rust>-<lock>-<manifests>-<week>-<epoch>`.
+The gate step writes `.circleci-cache-scope` as `main` on a non-PR
+`main` push (`master` included in branch scope: it is unprotected) and `branch:<name>` on every other branch, and always
+writes `main` to `.circleci-cache-scope-main`. The scope checksum sits before
+every other segment, so `main` never restores a cache a PR branch saved, and PR
+branches save only into their own scope: one save per branch per week, because
+the key then carries the ISO week from `.circleci-cache-week`, which the gates
+step writes, and the first green run each week saves a fresh state. A miss
+restores the newest older state for the same scope and manifests, then the
+newest `main`-scope state for the same manifests, lockfile or pinned Rust; the
+last restore key is a `v4` prefix kept for the transition and removed after
+2026-12-21.
 
 The saved key also ends with an epoch from `.circleci-cache-epoch`. It is
 `base` except on a `main` push whose Rust compile step ran past its limit

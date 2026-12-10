@@ -362,6 +362,49 @@ Assert-Equal (Get-TargetCacheEpoch -Branch 'master' -Slice 'ci-tests-a' -Timings
 Assert-Equal (Get-TargetCacheEpoch -Branch 'main' -Slice 'ci' -TimingsText '' -UtcNow $now -RefreshCheck -BuildNumber '2518') 'base' 'a refresh check on a slice outside the limits keeps base'
 Assert-Equal (Get-TargetCacheEpoch -Branch 'main' -Slice 'ci-tests-a' -TimingsText $staleTests -UtcNow $now) '2026-12-09-134500' 'an empty build number falls back to a seconds-precision epoch'
 
+Write-Host '==> Target cache scope (Get-TargetCacheScope)'
+Assert-Equal (Get-TargetCacheScope -Branch 'main' -PrUrl '') 'main' 'a main push is main scope'
+Assert-Equal (Get-TargetCacheScope -Branch 'master' -PrUrl '') 'branch:master' 'a master push stays out of main scope (master is unprotected)'
+Assert-Equal (Get-TargetCacheScope -Branch 'main' -PrUrl 'https://github.com/nesszer/Win-CodexBar/pull/405') 'branch:main' 'a PR build on main is branch scope'
+Assert-Equal (Get-TargetCacheScope -Branch 'Main' -PrUrl '') 'branch:Main' 'the branch compare is case-sensitive'
+Assert-Equal (Get-TargetCacheScope -Branch 'feature/x' -PrUrl '') 'branch:feature/x' 'a feature branch gets its own scope'
+Assert-Equal (Get-TargetCacheScope -Branch '' -PrUrl '') 'branch:' 'an empty branch still gets a branch scope'
+Assert-Equal (Get-TargetCacheScope -Branch 'main' -PrUrl '   ') 'main' 'a whitespace PR URL still counts as no PR'
+
+Write-Host '==> Target cache v5 scope keys (config.yml)'
+$configText = Get-Content -Raw -LiteralPath (Join-Path $repoRoot '.circleci\config.yml')
+$nodeToken = '{{ .Environment.CIRCLE_NODE_INDEX }}'
+$ownScopeToken = '{{ checksum ".circleci-cache-scope" }}'
+$mainScopeToken = '{{ checksum ".circleci-cache-scope-main" }}'
+$scopeSlot = $nodeToken + '-{{ checksum ".circleci-cache-scope'
+$saveMatch = [regex]::Match($configText, '(?m)^\s*key:\s*(pr-check-target-v5-[^\r\n]+)')
+Assert-True $saveMatch.Success 'config.yml saves the target cache under a v5 key'
+$saveKey = $saveMatch.Groups[1].Value.Trim()
+Assert-True ($saveKey.StartsWith("pr-check-target-v5-$scopeSlot")) 'the v5 save key puts a scope checksum right after the node index'
+Assert-True ($saveKey.Contains($ownScopeToken)) 'the v5 save key uses the own-scope checksum'
+Assert-True ($saveKey.Contains('checksum ".circleci-cache-week"') -and $saveKey.Contains('checksum ".circleci-cache-epoch"')) 'the v5 save key keeps week then epoch'
+$restoreKeys = @([regex]::Matches($configText, '(?m)^\s*-\s*(pr-check-target-v\d+-[^\r\n]+)') | ForEach-Object { $_.Groups[1].Value.Trim() })
+Assert-Equal $restoreKeys.Count 6 'six target restore keys: five v5 scope keys plus the v4 transition key'
+$v5Keys = @($restoreKeys | Where-Object { $_.StartsWith('pr-check-target-v5-') })
+Assert-Equal $v5Keys.Count 5 'five v5 restore keys'
+foreach ($key in $v5Keys) {
+    Assert-True ($key.StartsWith("pr-check-target-v5-$scopeSlot")) "a v5 restore key keeps a scope checksum right after the node index: $key"
+}
+Assert-True ($v5Keys[0].Contains($ownScopeToken)) 'restore key a uses the own-scope checksum'
+Assert-True (-not $v5Keys[0].Contains('.circleci-cache-scope-main')) 'restore key a does not use the main scope'
+Assert-True ($v5Keys[0].EndsWith('{{ checksum ".circleci-cache-week" }}-')) 'restore key a is this week under the own scope'
+foreach ($key in @($v5Keys[1..4])) {
+    Assert-True ($key.Contains($mainScopeToken)) 'restore keys b-e use the main-scope checksum'
+}
+Assert-True ($restoreKeys[5].StartsWith('pr-check-target-v4-') -and $restoreKeys[5].Contains('checksum "scripts/circleci-pinned-rust.txt"')) 'the last restore key is the v4 transition fallback'
+Assert-True ($configText.Contains('2026-12-21')) 'the v4 transition fallback carries its removal date'
+Assert-True ($configText.Contains('Get-TargetCacheScope -Branch')) 'the gate step computes the target cache scope'
+Assert-True ($configText.Contains("'.circleci-cache-scope'")) 'the gate step writes .circleci-cache-scope'
+Assert-True ($configText.Contains("'.circleci-cache-scope-main'")) 'the gate step writes .circleci-cache-scope-main'
+$gitignoreLines = Get-Content -LiteralPath (Join-Path $repoRoot '.gitignore')
+Assert-True ($gitignoreLines -contains '.circleci-cache-scope') '.gitignore lists .circleci-cache-scope'
+Assert-True ($gitignoreLines -contains '.circleci-cache-scope-main') '.gitignore lists .circleci-cache-scope-main'
+
 Write-Host '==> Target cache stamp freshness (Test-TargetCacheStampFresh)'
 $stampNow = [datetime]'2026-12-10T13:45:00'
 Assert-True (Test-TargetCacheStampFresh -StampText '2026-12-10T12:59:59.0000000Z' -UtcNow $stampNow) 'a stamp earlier in the same 6-hour block is fresh'
