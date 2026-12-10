@@ -313,7 +313,7 @@ impl CodexFlatListing {
             for path in paths {
                 // A `.jsonl.zst`-only rollout lists under its plain path; the
                 // twin supplies the metadata.
-                let Some((_, metadata)) = codex_rollout_source(&path) else {
+                let Some((path_source, metadata)) = codex_rollout_source(&path) else {
                     continue;
                 };
                 if !metadata.is_file() {
@@ -339,17 +339,21 @@ impl CodexFlatListing {
                     })
                 } else {
                     let name = path.file_name().and_then(|name| name.to_str());
+                    // The dated twin may itself be archived, leaving only its
+                    // `.zst`; resolve the readable source before testing it.
+                    let dated_source = |sessions_dir: &Path| -> Option<PathBuf> {
+                        let twin = codex_partition_path(sessions_dir, name?)?;
+                        let (source, metadata) = codex_rollout_source(&twin)?;
+                        metadata.is_file().then_some(source)
+                    };
                     let own_home_twin = sessions_dir
                         .zip(name)
-                        .and_then(|(sessions_dir, name)| codex_partition_path(sessions_dir, name))
-                        .is_some_and(|twin| twin.is_file());
+                        .is_some_and(|(sessions_dir, _)| dated_source(sessions_dir).is_some());
                     own_home_twin
-                        || name.is_some_and(|name| {
-                            sessions_dirs
-                                .iter()
-                                .filter_map(|sessions_dir| codex_partition_path(sessions_dir, name))
-                                .any(|twin| is_same_physical_file(&physical, &twin, &path))
-                        })
+                        || sessions_dirs
+                            .iter()
+                            .filter_map(|sessions_dir| dated_source(sessions_dir))
+                            .any(|twin| is_same_physical_file(&physical, &twin, &path_source))
                 };
                 if has_dated_twin {
                     listing.copies.push(path.to_string_lossy().to_string());

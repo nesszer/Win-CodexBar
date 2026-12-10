@@ -718,6 +718,11 @@ fn list_session_files(root: &Path, range: &CostUsageDayRange) -> Vec<PathBuf> {
         return Vec::new();
     }
     JsonlScanner::list_codex_session_files(root, &range.scan_since_key, &range.scan_until_key)
+        .into_iter()
+        // A `.jsonl.zst`-only rollout lists under its absent plain path; the
+        // indexer reads plain files only, so it stays out of the listing.
+        .filter(|path| path.is_file())
+        .collect()
 }
 
 /// Rollouts kept directly in `root`; a missing folder lists nothing.

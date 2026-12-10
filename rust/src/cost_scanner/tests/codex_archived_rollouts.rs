@@ -75,6 +75,13 @@ fn archive_in_place(plain: &Path, graveyard: &Path) -> PathBuf {
     twin
 }
 
+/// `archive_in_place` with real compressed bytes, for archives that must decode.
+fn archive_with_zst(plain: &Path, zst: &[u8], graveyard: &Path) {
+    std::fs::create_dir_all(graveyard).unwrap();
+    std::fs::write(zst_twin(plain), zst).unwrap();
+    std::fs::rename(plain, graveyard.join(plain.file_name().unwrap())).unwrap();
+}
+
 fn explicit_scan(
     days: u32,
     sessions_dirs: &[PathBuf],
@@ -1815,4 +1822,102 @@ fn the_decompressed_cap_stops_an_archive_read_without_panicking() {
     .expect("a capped decode is a truncated parse, not an error");
 
     assert!(!result.is_complete);
+}
+
+#[test]
+fn a_wider_range_re_decodes_an_archived_rollout() {
+    let codex = CodexHome::new();
+    // The plain rollout sits in a recent partition but its rows are all on the
+    // fixture's old day, outside the narrow first window. Its name still dates
+    // that day, so All available reaches it once the archive is in place.
+    let plain = write_file(
+        &partition_dir(&codex.sessions, today() - Duration::days(2)),
+        &rollout_name(archived_fixture_day(), 0xbb),
+        std::str::from_utf8(ARCHIVED_FIXTURE_JSONL).unwrap(),
+    );
+    let (narrow, _, cache) = explicit_scan(7, &codex.dirs(), &codex.cache_root);
+    assert_eq!(narrow.input_tokens, 0);
+    assert!(cache.files.contains_key(&key(&plain)));
+
+    archive_with_zst(&plain, ARCHIVED_FIXTURE_ZST, &codex.graveyard);
+
+    // The cached entry only covers the narrow window, so the archive is a
+    // candidate and is decoded from byte zero: the rows the first scan never
+    // reached are counted, exactly once.
+    let (wide, stats, _) = all_available_scan(&codex.dirs(), &codex.cache_root);
+    assert_eq!(wide.input_tokens, ARCHIVED_FIXTURE_INPUT_TOKENS);
+    assert_eq!(wide.sessions_count, 1);
+    assert!(stats.codex_history_read_paths.contains(&key(&plain)));
+
+    let (again, again_stats, _) = all_available_scan(&codex.dirs(), &codex.cache_root);
+    assert_eq!(again.input_tokens, ARCHIVED_FIXTURE_INPUT_TOKENS);
+    assert_eq!(again.sessions_count, 1);
+    assert!(!again_stats.codex_history_read_paths.contains(&key(&plain)));
+}
+
+/// A real zstd frame over a fork child of "archived-parent-session": it
+/// replays the parent's 100 inherited tokens before the fork, then adds 20.
+const ARCHIVED_FORK_CHILD_JSONL: &[u8] = include_bytes!("fixtures/codex_archived_fork_child.jsonl");
+const ARCHIVED_FORK_CHILD_ZST: &[u8] =
+    include_bytes!("fixtures/codex_archived_fork_child.jsonl.zst");
+
+/// The archived child's fork parent as a plain rollout: a root session whose
+/// single token row bills 100 input one second after its start.
+const ARCHIVED_FORK_PARENT_JSONL: &str = concat!(
+    "{\"timestamp\":\"2025-06-15T10:00:00.000Z\",\"type\":\"session_meta\",\"payload\":{\"session_id\":\"archived-parent-session\"}}\n",
+    "{\"timestamp\":\"2025-06-15T10:00:01.000Z\",\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"info\":{\"model\":\"gpt-5\",\"total_token_usage\":{\"input_tokens\":100,\"cached_input_tokens\":0,\"output_tokens\":5}}}}\n",
+);
+
+#[test]
+fn an_archived_fork_child_re_decodes_once_its_parent_is_cached() {
+    let codex = CodexHome::new();
+    let dir = partition_dir(&codex.sessions, archived_fixture_day());
+    // The child is scanned while its parent is absent, so it stays unresolved.
+    let child = write_file(
+        &dir,
+        "rollout-archived-child.jsonl",
+        std::str::from_utf8(ARCHIVED_FORK_CHILD_JSONL).unwrap(),
+    );
+    let (_, _, cache) = all_available_scan(&codex.dirs(), &codex.cache_root);
+    assert!(cached_file(&cache, &child).codex_unresolved_fork_parent);
+
+    // Codex archives the child, and the parent arrives as a plain rollout.
+    archive_with_zst(&child, ARCHIVED_FORK_CHILD_ZST, &codex.graveyard);
+    let parent = write_file(
+        &dir,
+        "rollout-archived-parent.jsonl",
+        ARCHIVED_FORK_PARENT_JSONL,
+    );
+
+    // The unresolved entry is not reusable, so the archive is decoded again
+    // and resolves against the now-cached parent.
+    let (summary, _, cache) = all_available_scan(&codex.dirs(), &codex.cache_root);
+    assert_eq!(summary.input_tokens, 120);
+    assert_eq!(summary.sessions_count, 2);
+    let entry = cached_file(&cache, &child);
+    assert!(!entry.codex_unresolved_fork_parent);
+    assert_eq!(cached_input_total(entry), 20);
+    assert_eq!(archived_marker(&cache, &child), Some(true));
+    assert_eq!(cached_input_total(cached_file(&cache, &parent)), 100);
+}
+
+#[test]
+fn a_flat_copy_of_a_zst_only_dated_rollout_counts_once() {
+    let codex = CodexHome::new();
+    let day = archived_fixture_day();
+    let name = rollout_name(day, 0xcc);
+    // The dated rollout survives only as its `.zst` twin; the flat archive
+    // still holds a plain copy of the same rollout.
+    let dated_dir = partition_dir(&codex.sessions, day);
+    std::fs::create_dir_all(&dated_dir).unwrap();
+    std::fs::write(zst_twin(&dated_dir.join(&name)), ARCHIVED_FIXTURE_ZST).unwrap();
+    write_file(
+        &codex.archived,
+        &name,
+        std::str::from_utf8(ARCHIVED_FIXTURE_JSONL).unwrap(),
+    );
+
+    let (summary, _, _) = all_available_scan(&codex.dirs(), &codex.cache_root);
+    assert_eq!(summary.input_tokens, ARCHIVED_FIXTURE_INPUT_TOKENS);
+    assert_eq!(summary.sessions_count, 1);
 }
