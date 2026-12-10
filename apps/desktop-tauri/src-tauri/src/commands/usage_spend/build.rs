@@ -228,7 +228,7 @@ pub(super) fn build_usage_spend_summary(
                     provider_id.clone(),
                     PeriodModelSource {
                         models: codexbar::spend_contract::model_rows_for_period_summary(
-                            "claude",
+                            &provider_id,
                             &claude_period_summary,
                         ),
                         history_partial: model_history_partial(
