@@ -174,42 +174,6 @@ pub(super) fn build_usage_spend_summary(
     // Model rows each period scan already produced, keyed by provider id. Nothing
     // here scans again; a provider without an entry has no model rows.
     let mut period_model_sources: HashMap<String, PeriodModelSource> = HashMap::new();
-    period_model_sources.insert(
-        "codex".to_string(),
-        PeriodModelSource {
-            models: codex_period_contract.models.clone(),
-            history_partial: model_history_partial(
-                true,
-                codex_period_contract.history_coverage_established,
-            ),
-            unpriced_requests: codex_period_contract.price_coverage.unpriced > 0,
-        },
-    );
-    period_model_sources.insert(
-        "pi".to_string(),
-        PeriodModelSource {
-            models: pi_period_contract.models.clone(),
-            history_partial: model_history_partial(
-                true,
-                pi_period_contract.history_coverage_established,
-            ),
-            unpriced_requests: pi_period_contract.price_coverage.unpriced > 0,
-        },
-    );
-    period_model_sources.insert(
-        "claude".to_string(),
-        PeriodModelSource {
-            models: codexbar::spend_contract::model_rows_for_period_summary(
-                "claude",
-                &claude_period_summary,
-            ),
-            history_partial: model_history_partial(
-                true,
-                claude_period_summary.history_coverage_established,
-            ),
-            unpriced_requests: false,
-        },
-    );
 
     let mut rows = Vec::new();
     for provider_id in provider_ids {
@@ -231,43 +195,85 @@ pub(super) fn build_usage_spend_summary(
         let mut local_cost_estimates = None;
         let mut token_lower_bounds = (false, false);
         let spend = match provider_id.as_str() {
-            "codex" => SpendValues {
-                seven_day: codex_7_contract.known_cost_usd,
-                thirty_day: codex_30_contract.known_cost_usd,
-                seven_day_tokens: codex_7_contract.token_total,
-                thirty_day_tokens: codex_30_contract.token_total,
-                period_cost: codex_period_contract.known_cost_usd,
-                period_tokens: codex_period_contract.token_total,
-                source: if include_opencodex && !codex_30_contract.imports.is_empty() {
-                    "local logs + OpenCodex".to_string()
-                } else {
-                    "local logs".to_string()
-                },
-                refreshing: codex_stale,
-                stale_updated_at: codex_stale_updated_at.clone(),
-            },
-            "claude" => SpendValues {
-                seven_day: Some(claude_7_summary.total_cost_usd),
-                thirty_day: Some(claude_30_summary.total_cost_usd),
-                seven_day_tokens: Some(claude_7_summary.total_tokens_for_provider("claude")),
-                thirty_day_tokens: Some(claude_30_summary.total_tokens_for_provider("claude")),
-                period_cost: Some(claude_period_summary.total_cost_usd),
-                period_tokens: Some(claude_period_summary.total_tokens_for_provider("claude")),
-                source: "local logs".to_string(),
-                refreshing: false,
-                stale_updated_at: None,
-            },
-            "pi" => SpendValues {
-                seven_day: pi_7_contract.known_cost_usd,
-                thirty_day: pi_30_contract.known_cost_usd,
-                seven_day_tokens: pi_7_contract.token_total,
-                thirty_day_tokens: pi_30_contract.token_total,
-                period_cost: pi_period_contract.known_cost_usd,
-                period_tokens: pi_period_contract.token_total,
-                source: "local Pi/OMP history".to_string(),
-                refreshing: !pi_30_summary.history_coverage_established,
-                stale_updated_at: None,
-            },
+            "codex" => {
+                period_model_sources.insert(
+                    provider_id.clone(),
+                    PeriodModelSource {
+                        models: codex_period_contract.models.clone(),
+                        history_partial: model_history_partial(
+                            true,
+                            codex_period_contract.history_coverage_established,
+                        ),
+                        unpriced_requests: codex_period_contract.price_coverage.unpriced > 0,
+                    },
+                );
+                SpendValues {
+                    seven_day: codex_7_contract.known_cost_usd,
+                    thirty_day: codex_30_contract.known_cost_usd,
+                    seven_day_tokens: codex_7_contract.token_total,
+                    thirty_day_tokens: codex_30_contract.token_total,
+                    period_cost: codex_period_contract.known_cost_usd,
+                    period_tokens: codex_period_contract.token_total,
+                    source: if include_opencodex && !codex_30_contract.imports.is_empty() {
+                        "local logs + OpenCodex".to_string()
+                    } else {
+                        "local logs".to_string()
+                    },
+                    refreshing: codex_stale,
+                    stale_updated_at: codex_stale_updated_at.clone(),
+                }
+            }
+            "claude" => {
+                period_model_sources.insert(
+                    provider_id.clone(),
+                    PeriodModelSource {
+                        models: codexbar::spend_contract::model_rows_for_period_summary(
+                            "claude",
+                            &claude_period_summary,
+                        ),
+                        history_partial: model_history_partial(
+                            true,
+                            claude_period_summary.history_coverage_established,
+                        ),
+                        unpriced_requests: false,
+                    },
+                );
+                SpendValues {
+                    seven_day: Some(claude_7_summary.total_cost_usd),
+                    thirty_day: Some(claude_30_summary.total_cost_usd),
+                    seven_day_tokens: Some(claude_7_summary.total_tokens_for_provider("claude")),
+                    thirty_day_tokens: Some(claude_30_summary.total_tokens_for_provider("claude")),
+                    period_cost: Some(claude_period_summary.total_cost_usd),
+                    period_tokens: Some(claude_period_summary.total_tokens_for_provider("claude")),
+                    source: "local logs".to_string(),
+                    refreshing: false,
+                    stale_updated_at: None,
+                }
+            }
+            "pi" => {
+                period_model_sources.insert(
+                    provider_id.clone(),
+                    PeriodModelSource {
+                        models: pi_period_contract.models.clone(),
+                        history_partial: model_history_partial(
+                            true,
+                            pi_period_contract.history_coverage_established,
+                        ),
+                        unpriced_requests: pi_period_contract.price_coverage.unpriced > 0,
+                    },
+                );
+                SpendValues {
+                    seven_day: pi_7_contract.known_cost_usd,
+                    thirty_day: pi_30_contract.known_cost_usd,
+                    seven_day_tokens: pi_7_contract.token_total,
+                    thirty_day_tokens: pi_30_contract.token_total,
+                    period_cost: pi_period_contract.known_cost_usd,
+                    period_tokens: pi_period_contract.token_total,
+                    source: "local Pi/OMP history".to_string(),
+                    refreshing: !pi_30_summary.history_coverage_established,
+                    stale_updated_at: None,
+                }
+            }
             "opencodego" | "kimi" | "deepseek" | "nous" if include_opencodex => {
                 let seven = build_local_spend_contract(&provider_id, 7, true);
                 let thirty = build_local_spend_contract(&provider_id, 30, true);

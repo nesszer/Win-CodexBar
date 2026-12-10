@@ -47,6 +47,8 @@ pub(crate) struct ProviderSpec {
     /// Cookie sources offered in the Settings picker, in display order. The
     /// first value is the default. Empty when the provider declares no list here (its picker, if any, is still in the shell's per-id table).
     pub(crate) cookie_source_values: &'static [&'static str],
+    /// The provider has its own native local usage scanner whose history coverage the spend Models view can report as partial.
+    pub(crate) has_native_cost_history: bool,
 }
 
 impl ProviderSpec {
@@ -128,6 +130,12 @@ impl ProviderSpec {
         self
     }
 
+    /// Opt this provider into native cost-history partial-coverage reporting.
+    const fn native_cost_history(mut self) -> Self {
+        self.has_native_cost_history = true;
+        self
+    }
+
     /// Cookie sources offered in the Settings picker, in display order. The
     /// first value is the default. This only lists the choices; how each source
     /// is read stays in the fetch path.
@@ -167,6 +175,7 @@ const fn spec(
         balance_detail_ids: &[],
         status_page_polled: false,
         cookie_source_values: &[],
+        has_native_cost_history: false,
     }
 }
 
@@ -192,6 +201,7 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
         .credits()
         .default_enabled()
         .primary()
+        .native_cost_history()
         .dashboard("https://chatgpt.com/settings/usage?tab=overview")
         .status("https://status.openai.com")
         .aliases(&["openai"]),
@@ -202,11 +212,13 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
         .credits()
         .default_enabled()
         .primary()
+        .native_cost_history()
         .dashboard("https://platform.claude.com/usage")
         .status("https://status.claude.com/")
         .aliases(&["anthropic"]),
     spec(P::Pi, "pi", "Pi", "#4D9ABF")
         .labels("Session", "Weekly")
+        .native_cost_history()
         .dashboard("https://github.com/earendil-works/pi")
         .parse_aliases(&["pi-mono"]),
     // Upstream #2338: Cursor has no account credit balance to advertise.
@@ -380,6 +392,7 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
         .labels("5-hour", "Weekly")
         .cookie("opencode.ai")
         .opus()
+        .native_cost_history()
         .dashboard("https://opencode.ai")
         .tertiary("ProviderMonthly")
         .aliases(&["opencode-go"])

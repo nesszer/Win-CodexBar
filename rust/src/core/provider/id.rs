@@ -217,10 +217,7 @@ impl ProviderId {
 
     /// Whether usage spend scans this provider's own local history for cost; import-only providers return false.
     pub fn has_native_cost_history(self) -> bool {
-        matches!(
-            self,
-            ProviderId::Codex | ProviderId::Claude | ProviderId::Pi | ProviderId::OpenCodeGo
-        )
+        self.spec().has_native_cost_history
     }
 
     /// Named extra allowances this provider declares as menu bar metrics
