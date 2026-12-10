@@ -17,9 +17,14 @@
     2b. Proven-tree gate - main/master pushes (not PRs, not merge-queue
                         pushes) whose HEAD tree equals a parent's tree skip
                         when that parent has a success 'ci/circleci: pr-check'
-                        status. Any git or API error runs the full checks.
+                        status. Any git or API error runs the full checks. On a
+                        skip, a node whose slice refreshes the target cache
+                        writes .circleci-refresh-check and continues to a
+                        cache-age check instead of halting; every other node
+                        halts.
 
-    Each true skip calls `circleci-agent step halt`. main/master and
+    Each true skip calls `circleci-agent step halt`, except the proven-tree
+    cache-refresh check above. main/master and
     merge-queue pushes never reach the docs-only gate, so they can never be
     skipped by a multi-commit docs-only diff. Unknown bases fail open (the checks run).
 
@@ -193,6 +198,26 @@ Write-Host $trigger.Reason
 if (($Branch -in @('main', 'master')) -and [string]::IsNullOrWhiteSpace($PrUrl)) {
     $proven = Get-ProvenTreeGateDecision -RepoRoot $RepoRoot -Sha $Sha
     if ($proven.Skip) {
+        # A node whose slice refreshes the target cache does not halt: it marks
+        # the checkout so its slice step can check the restored cache age and
+        # either skip the save (fresh) or rebuild and save under a unique epoch
+        # (stale). Every other slice halts exactly as before.
+        $nodeSlice = 'ci'
+        try {
+            $nodeSlice = Get-CiSliceForNode -NodeIndex ([string]$env:CIRCLE_NODE_INDEX) -NodeTotal ([string]$env:CIRCLE_NODE_TOTAL)
+        } catch {
+            Write-Host "Node slice lookup failed ($($_.Exception.Message)): halting as before."
+        }
+        if ((Get-ProvenSkipSliceAction -Slice $nodeSlice -RefreshLimits $script:TargetCacheRefreshLimits) -eq 'refresh-check') {
+            Write-Host "$($proven.Reason) (checking target cache age)"
+            if (-not $PlanOnly) {
+                $markerPath = Join-Path $RepoRoot '.circleci-refresh-check'
+                # The marker holds this job's id, which no commit can know ahead of time,
+                # so a committed .circleci-refresh-check never passes the slice step's check.
+                [System.IO.File]::WriteAllText($markerPath, [string]$env:CIRCLE_WORKFLOW_JOB_ID, (New-Object System.Text.UTF8Encoding($false)))
+            }
+            exit 0
+        }
         Invoke-GateHalt -Reason $proven.Reason
         exit 0
     }

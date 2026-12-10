@@ -127,21 +127,26 @@ pinned Rust.
 
 The saved key also ends with an epoch from `.circleci-cache-epoch`. It is
 `base` except on a `main` push whose Rust compile step ran past its limit
-(clippy over 90 s on node 0, the test build over 90 s on node 1). That push
-saves its state under the current UTC date and 6-hour block, so a node refreshes
-at most four times a day, and later runs restore it because CircleCI takes the
+(clippy over 90 s on node 0, the test build over 90 s on node 1) or that the
+proven-tree gate sent to a cache-age check. Such a push saves its state under
+a unique epoch — the UTC time to the minute plus the CircleCI build number — so
+every slow `main` run saves. Before 2026-12-10 the epoch was the UTC date and
+6-hour block: the first save in a block took the immutable key, so later slow
+builds in that block (jobs 2509 and 2510) could not save. Later runs restore the
 newest key under the week prefix. That restore key ends in a dash: CircleCI
 prefers an exact match over a newer prefix match, and job 2438 kept restoring an
-older exact week key until the dash made key 1 a pure prefix. A `main` push that the proven-tree gate stops
-compiles nothing and never refreshes. The gate reads GitHub statuses for
+older exact week key until the dash made key 1 a pure prefix. Every save also
+writes `target/.circleci-cache-stamp` with the UTC build time, which the
+cache-age check reads. The gate reads GitHub statuses for
 `CBX_GITHUB_REPO`, set in the config: until 2026-12-10 it built the repo from
 `CIRCLE_PROJECT_USERNAME`/`REPONAME`, which name the CircleCI org, so every
-lookup got a 404 and every merge ran the full checks. Without this, every run
-restored the first save of the week; on 2026-12-09 node 1's test build grew from
-160 s to 450 s within a day as `main` moved on. A refresh costs about 290 s and
-2.1 GiB of upload on node 1, and 30 s and 1.1 GiB on node 0 (job 2436). PR branches never add an
-epoch. The test build limit was 220 s until 2026-12-10. A fresh build then took
-55-61 s and an aged week cache 108-186 s, so the limit never fired; it is now 90 s.
+lookup got a 404 and every merge ran the full checks. Without the epoch, every
+run restored the first save of the week; on 2026-12-09 node 1's test build grew
+from 160 s to 450 s within a day as `main` moved on. A refresh costs about 290 s
+and 2.1 GiB of upload on node 1, and 30 s and 1.1 GiB on node 0 (job 2436). PR
+branches never add an epoch. The test build limit was 220 s until 2026-12-10. A
+fresh build then took 55-61 s and an aged week cache 108-186 s, so the limit
+never fired; it is now 90 s.
 
 Before the save, `Remove-StaleIncrementalSessions` deletes every incremental
 session except the newest of each crate. rustc loads only the newest, and each
@@ -168,7 +173,8 @@ the same git tree as one of its parents, that parent is the head of a PR into
 on it finished green. A branch-push pipeline halts green under the same status
 name, so one green job is not enough: a PR job still running or failed blocks the
 skip. A green status is not proof on its own, because every gate halt (budget-off,
-docs-only, proven tree, scope) also reports green. At least one of those jobs must
+docs-only, proven tree, scope) also reports green — and so does a cache-age
+check that found the target cache fresh. At least one of those jobs must
 have run every node's slice: the gate follows the status link to the CircleCI job
 (public v2 and v1.1 reads in the project pinned by `CBX_CIRCLECI_PROJECT`) and
 needs that job to be pr-check in the workflow and at the commit the status names,
@@ -182,6 +188,17 @@ skip. Cost: merging a docs-only PR (which halted at the docs-only gate) runs the
 full checks on its `main` push. Limit: the gate guards against PR runs that halted
 before the checks, not against a reviewed tree whose scripts behave differently on
 PR runs; the gate and the project pin are part of that same tree.
+
+On a proven-tree skip, the nodes whose slice refreshes the target cache
+(`ci-rust-checks`, `ci-tests-a`, `ci-tests-b`) do not halt: the gate writes
+`.circleci-refresh-check` holding this job's `CIRCLE_WORKFLOW_JOB_ID`, and the
+slice step honors it only on a non-PR `main`/`master` build whose job id
+matches, so a marker committed to the tree never skips a slice. It then reads the restored
+`target/.circleci-cache-stamp`. A stamp from the same UTC date and 6-hour block
+as now means the cache is fresh, so the node halts and no save runs; a missing
+or stale stamp runs the slice as normal and saves under a unique epoch
+(`-RefreshCheck`). Node 2 (`ci-frontend`) and unsplit runs halt as before, so
+such a job reports green but never counts as proof for a later skip.
 
 CircleCI's GitHub App trigger and auto-cancel settings live outside the
 repository. Keep PR, default-branch, and budget rules there; do not add a
