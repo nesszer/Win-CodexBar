@@ -1,4 +1,3 @@
-// TEMP trial 2: one more small edit (revert before merge).
 //! Kiro provider implementation
 //!
 //! Fetches usage data from Kiro (Amazon's AI coding assistant).
