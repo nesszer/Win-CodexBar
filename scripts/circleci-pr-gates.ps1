@@ -208,7 +208,9 @@ if (($Branch -in @('main', 'master')) -and [string]::IsNullOrWhiteSpace($PrUrl))
         } catch {
             Write-Host "Node slice lookup failed ($($_.Exception.Message)): halting as before."
         }
-        if ((Get-ProvenSkipSliceAction -Slice $nodeSlice -RefreshLimits $script:TargetCacheRefreshLimits) -eq 'refresh-check') {
+        # Only main refreshes: master saves under 'base' in branch scope, so a
+        # stale stamp there could never be replaced and every push would rebuild.
+        if ($Branch -ceq 'main' -and (Get-ProvenSkipSliceAction -Slice $nodeSlice -RefreshLimits $script:TargetCacheRefreshLimits) -eq 'refresh-check') {
             Write-Host "$($proven.Reason) (checking target cache age)"
             if (-not $PlanOnly) {
                 $markerPath = Join-Path $RepoRoot '.circleci-refresh-check'

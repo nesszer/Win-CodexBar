@@ -397,7 +397,9 @@ Assert-True ($saveKey.StartsWith("pr-check-target-$targetGen-$scopeSlot")) 'the 
 Assert-True ($saveKey.Contains($ownScopeToken)) 'the save key uses the own-scope checksum'
 Assert-True ($saveKey.Contains('checksum ".circleci-cache-week"') -and $saveKey.Contains('checksum ".circleci-cache-epoch"')) 'the save key keeps week then epoch'
 $restoreKeys = @([regex]::Matches($configText, '(?m)^\s*-\s*(pr-check-target-v\d+-[^\r\n]+)') | ForEach-Object { $_.Groups[1].Value.Trim() })
-Assert-Equal $restoreKeys.Count 6 'six target restore keys: five scope keys plus the v4 transition key'
+# The v4 transition key is optional, so recovery can drop it (.github/CI.md).
+$transitionKeys = @($restoreKeys | Where-Object { $_.StartsWith('pr-check-target-v4-') })
+Assert-True ($transitionKeys.Count -le 1) 'at most one v4 transition restore key'
 $scopeKeys = @($restoreKeys | Where-Object { $_.StartsWith("pr-check-target-$targetGen-") })
 Assert-Equal $scopeKeys.Count 5 "five $targetGen restore keys"
 foreach ($key in $scopeKeys) {
@@ -409,8 +411,12 @@ Assert-True ($scopeKeys[0].EndsWith('{{ checksum ".circleci-cache-week" }}-')) '
 foreach ($key in @($scopeKeys[1..4])) {
     Assert-True ($key.Contains($mainScopeToken)) 'restore keys b-e use the main-scope checksum'
 }
-Assert-True ($restoreKeys[5].StartsWith('pr-check-target-v4-') -and $restoreKeys[5].Contains('checksum "scripts/circleci-pinned-rust.txt"')) 'the last restore key is the v4 transition fallback'
-Assert-True ($configText.Contains('2026-12-21')) 'the v4 transition fallback carries its removal date'
+Assert-Equal $restoreKeys.Count ($scopeKeys.Count + $transitionKeys.Count) "every target restore key is a $targetGen scope key or the v4 transition key"
+if ($transitionKeys.Count -eq 1) {
+    Assert-Equal $restoreKeys[-1] $transitionKeys[0] 'the v4 transition fallback comes last'
+    Assert-True ($transitionKeys[0].Contains('checksum "scripts/circleci-pinned-rust.txt"')) 'the v4 transition fallback keys on the Rust pin'
+    Assert-True ($configText.Contains('2026-12-21')) 'the v4 transition fallback carries its removal date'
+}
 Assert-True ($configText.Contains('Get-TargetCacheScope -Branch')) 'the gate step computes the target cache scope'
 Assert-True ($configText.Contains("'.circleci-cache-scope'")) 'the gate step writes .circleci-cache-scope'
 Assert-True ($configText.Contains("'.circleci-cache-scope-main'")) 'the gate step writes .circleci-cache-scope-main'
@@ -442,7 +448,8 @@ Assert-True (-not (Test-TargetCacheStampFresh -StampText '   ' -UtcNow $stampNow
 Write-Host '==> Refresh-check marker (Test-RefreshCheckMarker)'
 $jobId = '66666666-6666-4666-8666-666666666666'
 Assert-True (Test-RefreshCheckMarker -MarkerText $jobId -JobId $jobId -Branch 'main' -PrUrl '') 'the gate marker for this main job turns the check on'
-Assert-True (Test-RefreshCheckMarker -MarkerText ($jobId + "`n") -JobId $jobId -Branch 'master' -PrUrl '') 'a trailing newline is ignored'
+Assert-True (Test-RefreshCheckMarker -MarkerText ($jobId + "`n") -JobId $jobId -Branch 'main' -PrUrl '') 'a trailing newline is ignored'
+Assert-True (-not (Test-RefreshCheckMarker -MarkerText $jobId -JobId $jobId -Branch 'master' -PrUrl '')) 'master never checks: its base key could never take a fresh stamp'
 Assert-True (-not (Test-RefreshCheckMarker -MarkerText '' -JobId $jobId -Branch 'main' -PrUrl '')) 'an empty committed marker is ignored'
 Assert-True (-not (Test-RefreshCheckMarker -MarkerText 'other-job' -JobId $jobId -Branch 'main' -PrUrl '')) 'a marker for another job is ignored'
 Assert-True (-not (Test-RefreshCheckMarker -MarkerText '' -JobId '' -Branch 'main' -PrUrl '')) 'an empty job id never matches'

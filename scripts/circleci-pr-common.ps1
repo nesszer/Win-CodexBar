@@ -538,7 +538,7 @@ function Get-ProvenSkipSliceAction {
 <#
 .SYNOPSIS
     True only when the gate wrote .circleci-refresh-check for this very job: a
-    main/master push that is not a PR build, with marker text equal to the
+    main push that is not a PR build (master never refreshes), with marker text equal to the
     non-empty CIRCLE_WORKFLOW_JOB_ID. A marker committed to the tree cannot know
     that id, so it never turns the cache-age halt on.
 #>
@@ -550,7 +550,7 @@ function Test-RefreshCheckMarker {
         [AllowEmptyString()][string]$PrUrl = ''
     )
 
-    if ($Branch -notin @('main', 'master') -or -not [string]::IsNullOrWhiteSpace($PrUrl)) { return $false }
+    if ($Branch -cne 'main' -or -not [string]::IsNullOrWhiteSpace($PrUrl)) { return $false }
     if ([string]::IsNullOrWhiteSpace($JobId) -or $null -eq $MarkerText) { return $false }
     return ($MarkerText.Trim() -ceq $JobId)
 }

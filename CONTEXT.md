@@ -109,8 +109,9 @@ trust boundary is described in `.github/CI.md`. Setup timings are written to `se
 A push to `main` or `master` skips the full checks when HEAD has the same tree as a
 parent that is the head of a PR into `main` and whose every `ci/circleci: pr-check`
 job finished green, with at least one of those jobs having run every node's
-local-check slice. On the skip, the nodes that refresh the target cache still
-run a cache-age check instead of halting (see `.github/CI.md`). A PR run halted
+local-check slice. On a `main` skip, the nodes that refresh the target cache
+still run a cache-age check instead of halting (see `.github/CI.md`); `master`
+halts. A PR run halted
 by `CI_BUDGET_MODE` or the docs-only gate
 reports green but doesn't count, so a docs-only merge runs the full checks on
 `main`. The skip fails open, and merge-queue pushes always run the full checks.

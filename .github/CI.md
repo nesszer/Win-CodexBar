@@ -229,10 +229,10 @@ full checks on its `main` push. Limit: the gate guards against PR runs that halt
 before the checks, not against a reviewed tree whose scripts behave differently on
 PR runs; the gate and the project pin are part of that same tree.
 
-On a proven-tree skip, the nodes whose slice refreshes the target cache
+On a proven-tree skip of a `main` push, the nodes whose slice refreshes the target cache
 (`ci-rust-checks`, `ci-tests-a`, `ci-tests-b`) do not halt: the gate writes
 `.circleci-refresh-check` holding this job's `CIRCLE_WORKFLOW_JOB_ID`, and the
-slice step honors it only on a non-PR `main`/`master` build whose job id
+slice step honors it only on a non-PR `main` build whose job id
 matches, so a marker committed to the tree never skips a slice. It then reads the restored
 `target/.circleci-cache-stamp`. A stamp from the same UTC date and 6-hour block
 as now means the cache is fresh, so the node halts and no save runs; a missing
