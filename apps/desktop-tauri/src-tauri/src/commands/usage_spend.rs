@@ -21,12 +21,14 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::{Mutex, OnceLock};
 
 mod build;
+use build::{
+    PeriodModelSource, build_usage_spend_summary, cost_tracking_off_summary, model_groups_for_view,
+};
 #[cfg(test)]
 use build::{
     antigravity_spend_values, cached_spend, include_in_shared_overview, period_cost_from_daily,
     selected_period_scan,
 };
-use build::{build_usage_spend_summary, cost_tracking_off_summary, model_groups_for_view};
 
 #[derive(Debug, Clone, Serialize, ts_rs::TS)]
 #[ts(export, export_to = "../../src/types/generated/")]
@@ -95,6 +97,9 @@ struct SpendValues {
     source: String,
     refreshing: bool,
     stale_updated_at: Option<String>,
+    /// Model rows the provider's period scan already produced, moved into
+    /// `period_model_sources` by the caller after the match.
+    model_source: Option<PeriodModelSource>,
 }
 
 #[derive(Debug, Clone, Serialize, ts_rs::TS)]

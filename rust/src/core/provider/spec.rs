@@ -49,6 +49,8 @@ pub(crate) struct ProviderSpec {
     pub(crate) cookie_source_values: &'static [&'static str],
     /// The provider has its own native local usage scanner whose history coverage the spend Models view can report as partial.
     pub(crate) has_native_cost_history: bool,
+    /// This provider's local history repeats sessions that other providers' native scanners also read, so it stays out of the shared spend overview and, when its row is shown, those scanners skip its sessions.
+    pub(crate) replays_other_provider_sessions: bool,
 }
 
 impl ProviderSpec {
@@ -136,6 +138,12 @@ impl ProviderSpec {
         self
     }
 
+    /// Opt this provider's local history into session-replay exclusion.
+    const fn replays_other_provider_sessions(mut self) -> Self {
+        self.replays_other_provider_sessions = true;
+        self
+    }
+
     /// Cookie sources offered in the Settings picker, in display order. The
     /// first value is the default. This only lists the choices; how each source
     /// is read stays in the fetch path.
@@ -176,6 +184,7 @@ const fn spec(
         status_page_polled: false,
         cookie_source_values: &[],
         has_native_cost_history: false,
+        replays_other_provider_sessions: false,
     }
 }
 
@@ -219,6 +228,7 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
     spec(P::Pi, "pi", "Pi", "#4D9ABF")
         .labels("Session", "Weekly")
         .native_cost_history()
+        .replays_other_provider_sessions()
         .dashboard("https://github.com/earendil-works/pi")
         .parse_aliases(&["pi-mono"]),
     // Upstream #2338: Cursor has no account credit balance to advertise.

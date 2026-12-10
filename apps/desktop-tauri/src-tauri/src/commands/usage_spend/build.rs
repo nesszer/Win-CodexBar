@@ -1,4 +1,5 @@
 use super::*;
+use codexbar::cost_scanner::CostSummary;
 use codexbar::spend_model_ranking::{
     SpendModelCurrencyGroup, SpendModelSource, build_model_currency_groups,
 };
@@ -15,7 +16,7 @@ pub(super) fn build_usage_spend_summary(
     let hide_native = settings.hide_native_codex_cost_when_open_codex_present;
     // Pi rows are model sources too. The native Codex and Claude scans skip Pi
     // sessions whenever a Pi row exists, so no usage appears in two model lists.
-    let include_pi_in_native = !pi_row_selected(&settings.enabled_providers, cached);
+    let include_pi_in_native = !session_replaying_row_selected(&settings.enabled_providers, cached);
 
     // Upstream 0.55.0 #3105: independent provider baselines load in parallel.
     // Keep each provider's 7d/30d scans serial so they can safely share that
@@ -194,122 +195,54 @@ pub(super) fn build_usage_spend_summary(
 
         let mut local_cost_estimates = None;
         let mut token_lower_bounds = (false, false);
-        let spend = match provider_id.as_str() {
-            "codex" => {
-                period_model_sources.insert(
-                    provider_id.clone(),
-                    PeriodModelSource {
-                        models: codex_period_contract.models.clone(),
-                        history_partial: model_history_partial(
-                            true,
-                            codex_period_contract.history_coverage_established,
-                        ),
-                        unpriced_requests: codex_period_contract.price_coverage.unpriced > 0,
-                    },
-                );
-                SpendValues {
-                    seven_day: codex_7_contract.known_cost_usd,
-                    thirty_day: codex_30_contract.known_cost_usd,
-                    seven_day_tokens: codex_7_contract.token_total,
-                    thirty_day_tokens: codex_30_contract.token_total,
-                    period_cost: codex_period_contract.known_cost_usd,
-                    period_tokens: codex_period_contract.token_total,
-                    source: if include_opencodex && !codex_30_contract.imports.is_empty() {
-                        "local logs + OpenCodex".to_string()
-                    } else {
-                        "local logs".to_string()
-                    },
-                    refreshing: codex_stale,
-                    stale_updated_at: codex_stale_updated_at.clone(),
-                }
-            }
-            "claude" => {
-                period_model_sources.insert(
-                    provider_id.clone(),
-                    PeriodModelSource {
-                        models: codexbar::spend_contract::model_rows_for_period_summary(
-                            &provider_id,
-                            &claude_period_summary,
-                        ),
-                        history_partial: model_history_partial(
-                            true,
-                            claude_period_summary.history_coverage_established,
-                        ),
-                        unpriced_requests: false,
-                    },
-                );
-                SpendValues {
-                    seven_day: Some(claude_7_summary.total_cost_usd),
-                    thirty_day: Some(claude_30_summary.total_cost_usd),
-                    seven_day_tokens: Some(claude_7_summary.total_tokens_for_provider("claude")),
-                    thirty_day_tokens: Some(claude_30_summary.total_tokens_for_provider("claude")),
-                    period_cost: Some(claude_period_summary.total_cost_usd),
-                    period_tokens: Some(claude_period_summary.total_tokens_for_provider("claude")),
-                    source: "local logs".to_string(),
-                    refreshing: false,
-                    stale_updated_at: None,
-                }
-            }
-            "pi" => {
-                period_model_sources.insert(
-                    provider_id.clone(),
-                    PeriodModelSource {
-                        models: pi_period_contract.models.clone(),
-                        history_partial: model_history_partial(
-                            true,
-                            pi_period_contract.history_coverage_established,
-                        ),
-                        unpriced_requests: pi_period_contract.price_coverage.unpriced > 0,
-                    },
-                );
-                SpendValues {
-                    seven_day: pi_7_contract.known_cost_usd,
-                    thirty_day: pi_30_contract.known_cost_usd,
-                    seven_day_tokens: pi_7_contract.token_total,
-                    thirty_day_tokens: pi_30_contract.token_total,
-                    period_cost: pi_period_contract.known_cost_usd,
-                    period_tokens: pi_period_contract.token_total,
-                    source: "local Pi/OMP history".to_string(),
-                    refreshing: !pi_30_summary.history_coverage_established,
-                    stale_updated_at: None,
-                }
-            }
+        let mut spend = match provider_id.as_str() {
+            "codex" => contract_spend_values(
+                &codex_7_contract,
+                &codex_30_contract,
+                &codex_period_contract,
+                &provider_id,
+                if include_opencodex && !codex_30_contract.imports.is_empty() {
+                    "local logs + OpenCodex".to_string()
+                } else {
+                    "local logs".to_string()
+                },
+                codex_stale,
+                codex_stale_updated_at.clone(),
+            ),
+            "claude" => claude_spend_values(
+                &claude_7_summary,
+                &claude_30_summary,
+                &claude_period_summary,
+                &provider_id,
+            ),
+            "pi" => contract_spend_values(
+                &pi_7_contract,
+                &pi_30_contract,
+                &pi_period_contract,
+                &provider_id,
+                "local Pi/OMP history".to_string(),
+                !pi_30_summary.history_coverage_established,
+                None,
+            ),
             "opencodego" | "kimi" | "deepseek" | "nous" if include_opencodex => {
                 let seven = build_local_spend_contract(&provider_id, 7, true);
                 let thirty = build_local_spend_contract(&provider_id, 30, true);
                 if !thirty.imports.is_empty() {
                     let selected =
                         build_local_spend_contract_for_period(&provider_id, period, true);
-                    // Only OpenCodex's own scanner is native. The other import-only
-                    // providers have none, so they cannot report a native gap.
-                    let native_scanned = codexbar::core::ProviderId::from_cli_name(&provider_id)
-                        .is_some_and(|id| id.has_native_cost_history());
-                    period_model_sources.insert(
-                        provider_id.clone(),
-                        PeriodModelSource {
-                            models: selected.models.clone(),
-                            history_partial: model_history_partial(
-                                native_scanned,
-                                selected.history_coverage_established,
-                            ),
-                            unpriced_requests: selected.price_coverage.unpriced > 0,
-                        },
-                    );
-                    SpendValues {
-                        seven_day: seven.known_cost_usd,
-                        thirty_day: thirty.known_cost_usd,
-                        seven_day_tokens: seven.token_total,
-                        thirty_day_tokens: thirty.token_total,
-                        period_cost: selected.known_cost_usd,
-                        period_tokens: selected.token_total,
-                        source: if provider_id == "opencodego" {
+                    contract_spend_values(
+                        &seven,
+                        &thirty,
+                        &selected,
+                        &provider_id,
+                        if provider_id == "opencodego" {
                             "local logs + OpenCodex".to_string()
                         } else {
                             "OpenCodex".to_string()
                         },
-                        refreshing: false,
-                        stale_updated_at: None,
-                    }
+                        false,
+                        None,
+                    )
                 } else {
                     cached_spend(cached_snapshot, period, now)
                 }
@@ -342,6 +275,7 @@ pub(super) fn build_usage_spend_summary(
                         source: "local Cursor tokscale cache".to_string(),
                         refreshing: false,
                         stale_updated_at: None,
+                        model_source: None,
                     }
                 } else {
                     cached_spend(cached_snapshot, period, now)
@@ -394,6 +328,9 @@ pub(super) fn build_usage_spend_summary(
             }
             _ => cached_spend(cached_snapshot, period, now),
         };
+        if let Some(model_source) = spend.model_source.take() {
+            period_model_sources.insert(provider_id.clone(), model_source);
+        }
 
         let currency = cached_snapshot
             .and_then(|snapshot| snapshot.cost.as_ref())
@@ -626,11 +563,19 @@ pub(super) fn selected_period_scan<T: Clone>(
     }
 }
 
-/// Pi is an alternate local-history view over rows that may already be
-/// projected into Codex or Claude. Keep it out of the shared denominator so
-/// enabling Pi cannot double-count the same physical usage.
+/// Whether the provider's local history replays sessions that other providers'
+/// native scanners also read, per the provider spec.
+fn replays_other_provider_sessions(provider_id: &str) -> bool {
+    codexbar::core::ProviderId::from_cli_name(provider_id)
+        .is_some_and(codexbar::core::ProviderId::replays_other_provider_sessions)
+}
+
+/// A session-replaying provider (Pi) is an alternate local-history view over
+/// rows that may already be projected into Codex or Claude. Keep it out of the
+/// shared denominator so enabling it cannot double-count the same physical
+/// usage.
 pub(super) fn include_in_shared_overview(provider_id: &str, enabled: bool, cached: bool) -> bool {
-    provider_id != "pi" && (enabled || cached)
+    !replays_other_provider_sessions(provider_id) && (enabled || cached)
 }
 
 fn last_included_reporting_day(contract: &SpendContract) -> String {
@@ -705,6 +650,7 @@ pub(super) fn cached_spend(
             source: "unavailable".to_string(),
             refreshing: false,
             stale_updated_at: None,
+            model_source: None,
         };
     };
     let Some(cost) = snapshot.cost.as_ref() else {
@@ -722,6 +668,7 @@ pub(super) fn cached_spend(
             },
             refreshing: false,
             stale_updated_at: None,
+            model_source: None,
         };
     };
     let period = cost.period.trim();
@@ -780,6 +727,77 @@ pub(super) fn cached_spend(
         },
         refreshing: false,
         stale_updated_at: None,
+        model_source: None,
+    }
+}
+
+/// Whether the provider's own native scanner covers this row, per the spec
+/// flag. Import-only providers have no native gap to report.
+fn native_cost_scanned(provider_id: &str) -> bool {
+    codexbar::core::ProviderId::from_cli_name(provider_id)
+        .is_some_and(|id| id.has_native_cost_history())
+}
+
+/// Spend values for a provider whose 7-day, 30-day and selected-period figures
+/// all come from spend contracts. The period contract's model rows ride along
+/// as the row's `model_source`.
+fn contract_spend_values(
+    seven: &SpendContract,
+    thirty: &SpendContract,
+    period: &SpendContract,
+    provider_id: &str,
+    source: String,
+    refreshing: bool,
+    stale_updated_at: Option<String>,
+) -> SpendValues {
+    SpendValues {
+        seven_day: seven.known_cost_usd,
+        thirty_day: thirty.known_cost_usd,
+        seven_day_tokens: seven.token_total,
+        thirty_day_tokens: thirty.token_total,
+        period_cost: period.known_cost_usd,
+        period_tokens: period.token_total,
+        source,
+        refreshing,
+        stale_updated_at,
+        model_source: Some(PeriodModelSource {
+            models: period.models.clone(),
+            history_partial: model_history_partial(
+                native_cost_scanned(provider_id),
+                period.history_coverage_established,
+            ),
+            unpriced_requests: period.price_coverage.unpriced > 0,
+        }),
+    }
+}
+
+/// Spend values for Claude, whose windows come from `CostSummary` scans rather
+/// than spend contracts. The period summary's model rows ride along as the
+/// row's `model_source`.
+fn claude_spend_values(
+    seven: &CostSummary,
+    thirty: &CostSummary,
+    period: &CostSummary,
+    provider_id: &str,
+) -> SpendValues {
+    SpendValues {
+        seven_day: Some(seven.total_cost_usd),
+        thirty_day: Some(thirty.total_cost_usd),
+        seven_day_tokens: Some(seven.total_tokens_for_provider(provider_id)),
+        thirty_day_tokens: Some(thirty.total_tokens_for_provider(provider_id)),
+        period_cost: Some(period.total_cost_usd),
+        period_tokens: Some(period.total_tokens_for_provider(provider_id)),
+        source: "local logs".to_string(),
+        refreshing: false,
+        stale_updated_at: None,
+        model_source: Some(PeriodModelSource {
+            models: codexbar::spend_contract::model_rows_for_period_summary(provider_id, period),
+            history_partial: model_history_partial(
+                native_cost_scanned(provider_id),
+                period.history_coverage_established,
+            ),
+            unpriced_requests: false,
+        }),
     }
 }
 
@@ -788,6 +806,7 @@ pub(super) fn cached_spend(
 const MODEL_SOURCE_CURRENCY: &str = "USD";
 
 /// Model rows one period scan produced for a provider, with its partiality flags.
+#[derive(Debug, Clone)]
 pub(super) struct PeriodModelSource {
     pub(super) models: Vec<SpendModelRow>,
     pub(super) history_partial: bool,
@@ -815,14 +834,19 @@ pub(super) fn model_history_partial(
     native_scanned && !history_coverage_established
 }
 
-/// Pi has a summary row when it is enabled or has a cached snapshot. When it
-/// does, the native Codex and Claude scans skip Pi sessions (see the caller).
-pub(super) fn pi_row_selected(
+/// A session-replaying provider has a summary row when it is enabled or has a
+/// cached snapshot. When it does, the native Codex and Claude scans skip its
+/// sessions (see the caller).
+pub(super) fn session_replaying_row_selected(
     enabled_providers: &std::collections::HashSet<String>,
     cached: &[ProviderUsageSnapshot],
 ) -> bool {
-    enabled_providers.iter().any(|id| id == "pi")
-        || cached.iter().any(|snapshot| snapshot.provider_id == "pi")
+    enabled_providers
+        .iter()
+        .any(|id| replays_other_provider_sessions(id))
+        || cached
+            .iter()
+            .any(|snapshot| replays_other_provider_sessions(&snapshot.provider_id))
 }
 
 /// One unranked source per overview row, before hidden sources are removed. A row
@@ -1207,11 +1231,11 @@ mod model_source_tests {
 
     #[test]
     fn pi_row_is_selected_when_pi_is_enabled() {
-        assert!(pi_row_selected(
+        assert!(session_replaying_row_selected(
             &std::collections::HashSet::from(["pi".to_string()]),
             &[]
         ));
-        assert!(!pi_row_selected(
+        assert!(!session_replaying_row_selected(
             &std::collections::HashSet::from(["codex".to_string()]),
             &[]
         ));
@@ -1224,7 +1248,7 @@ mod model_source_tests {
             provider_id: "pi".to_string(),
             ..ProviderUsageSnapshot::default()
         };
-        assert!(pi_row_selected(
+        assert!(session_replaying_row_selected(
             &std::collections::HashSet::new(),
             std::slice::from_ref(&cached)
         ));
@@ -1232,7 +1256,7 @@ mod model_source_tests {
             provider_id: "codex".to_string(),
             ..ProviderUsageSnapshot::default()
         };
-        assert!(!pi_row_selected(
+        assert!(!session_replaying_row_selected(
             &std::collections::HashSet::new(),
             std::slice::from_ref(&other)
         ));
