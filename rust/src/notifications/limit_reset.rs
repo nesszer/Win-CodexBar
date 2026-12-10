@@ -110,6 +110,11 @@ pub(super) struct DetectorState {
     pub(super) notification_receipt: Option<NotificationReceipt>,
     #[serde(default)]
     pub(super) last_notified_reset_boundary: Option<DateTime<Utc>>,
+    /// Set once a guarded (`ElapsedBoundary`) weekly reset posts. Until then an
+    /// earlier boundary may rebaseline an unconfirmed seed; afterwards the
+    /// stored boundary is trusted and stale samples cannot rewind it.
+    #[serde(default)]
+    pub(super) boundary_confirmed: bool,
 }
 
 impl DetectorState {
@@ -123,6 +128,7 @@ impl DetectorState {
             pending_low_confirmation: false,
             notification_receipt: None,
             last_notified_reset_boundary: None,
+            boundary_confirmed: false,
         }
     }
 }
@@ -169,6 +175,27 @@ pub(super) fn boundary_advanced(
     !equivalent_boundaries(previous, current) && current > previous
 }
 
+/// Guarded weekly boundary check: the previously observed boundary must have
+/// elapsed, the sample must carry a strictly later boundary, and that boundary
+/// must not be the one already announced.
+fn elapsed_boundary_allows_post(
+    state: Option<&DetectorState>,
+    observation: &LimitResetObservation,
+) -> bool {
+    let (Some(previous_boundary), Some(current_boundary)) = (
+        state.and_then(|state| state.reset_boundary),
+        observation.reset_boundary,
+    ) else {
+        return false;
+    };
+    if observation.observed_at < previous_boundary || current_boundary <= previous_boundary {
+        return false;
+    }
+    !state
+        .and_then(|state| state.last_notified_reset_boundary)
+        .is_some_and(|announced| equivalent_boundaries(announced, current_boundary))
+}
+
 /// Reset detector transition. Ports the upstream detector without the
 /// advanced-boundary weekly delayed-candidate path and plan tracking (deferred
 /// on Windows). Weekly lanes follow the provider's [`WeeklyResetRule`].
@@ -194,6 +221,7 @@ pub(super) fn detector_transition(input: TransitionInput<'_>) -> Transition {
         } => Some((reset_threshold_percent, requires_previous_boundary)),
         _ => None,
     };
+    let elapsed_boundary_rule = matches!(weekly_rule, WeeklyResetRule::ElapsedBoundary);
     let recovery_pending = recovery_observation_count.is_some()
         && previous.is_some_and(|state| state.recovery_above_threshold_count.is_some());
     let previous_boundary = previous.and_then(|state| state.reset_boundary);
@@ -205,6 +233,8 @@ pub(super) fn detector_transition(input: TransitionInput<'_>) -> Transition {
             observation.reset_boundary,
             requires_previous_boundary,
         )
+    } else if elapsed_boundary_rule {
+        elapsed_boundary_allows_post(previous, &observation)
     } else {
         true
     };
@@ -228,8 +258,25 @@ pub(super) fn detector_transition(input: TransitionInput<'_>) -> Transition {
         && !recovery_pending;
     // Sessions keep the last non-regressed boundary on every guarded sample;
     // an advanced-boundary weekly lane adopts a newly appearing boundary so a
-    // later advance counts.
-    let preserve_boundary = !boundary_allows_post && (is_session || previous_boundary.is_some());
+    // later advance counts. A guarded weekly lane keeps the pre-reset boundary
+    // until a crossing actually posts, because a still-high sample can
+    // advertise the next boundary right after rollover. A fresh detector can
+    // first see a transient low sample that advertises a later boundary; let a
+    // later sample whose boundary is earlier replace that untrusted seed, but
+    // only until the first guarded reset confirms the period.
+    let boundary_rebaselines = elapsed_boundary_rule
+        && !should_post
+        && !previous.is_some_and(|state| state.boundary_confirmed)
+        && previous_boundary
+            .zip(observation.reset_boundary)
+            .is_some_and(|(previous, current)| current < previous);
+    let preserve_elapsed_boundary = elapsed_boundary_rule
+        && !should_post
+        && !boundary_rebaselines
+        && previous_boundary.is_some();
+    let preserve_boundary = !boundary_rebaselines
+        && (preserve_elapsed_boundary
+            || (!boundary_allows_post && (is_session || previous_boundary.is_some())));
 
     let previous_recovery_count = previous
         .and_then(|state| state.recovery_above_threshold_count)
@@ -275,6 +322,8 @@ pub(super) fn detector_transition(input: TransitionInput<'_>) -> Transition {
             notification_receipt: previous.and_then(|state| state.notification_receipt),
             last_notified_reset_boundary: previous
                 .and_then(|state| state.last_notified_reset_boundary),
+            boundary_confirmed: previous.is_some_and(|state| state.boundary_confirmed)
+                || (elapsed_boundary_rule && should_post),
         },
         should_post,
     }
