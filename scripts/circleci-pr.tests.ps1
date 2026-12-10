@@ -358,6 +358,7 @@ Assert-Equal (Get-TargetCacheEpoch -Branch 'main' -Slice 'ci-tests-a' -TimingsTe
 Assert-Equal (Get-TargetCacheEpoch -Branch 'main' -Slice 'ci-tests-a' -TimingsText $freshTests -UtcNow $now -RefreshCheck -BuildNumber '2518') '2026-12-09-1345-j2518' 'a proven-tree-skipped main run saves a unique epoch even with fresh timings'
 Assert-Equal (Get-TargetCacheEpoch -Branch 'main' -Slice 'ci-tests-a' -TimingsText '' -UtcNow $now -RefreshCheck -BuildNumber '2518') '2026-12-09-1345-j2518' 'a refresh check needs no timings at all'
 Assert-Equal (Get-TargetCacheEpoch -Branch 'feature/x' -Slice 'ci-tests-a' -TimingsText $staleTests -UtcNow $now -RefreshCheck -BuildNumber '2518') 'base' 'a refresh check on a non-main branch keeps base'
+Assert-Equal (Get-TargetCacheEpoch -Branch 'master' -Slice 'ci-tests-a' -TimingsText $freshTests -UtcNow $now -RefreshCheck -BuildNumber '2518') '2026-12-09-1345-j2518' 'a master refresh check saves a unique epoch like main'
 Assert-Equal (Get-TargetCacheEpoch -Branch 'main' -Slice 'ci' -TimingsText '' -UtcNow $now -RefreshCheck -BuildNumber '2518') 'base' 'a refresh check on a slice outside the limits keeps base'
 Assert-Equal (Get-TargetCacheEpoch -Branch 'main' -Slice 'ci-tests-a' -TimingsText $staleTests -UtcNow $now) '2026-12-09-134500' 'an empty build number falls back to a seconds-precision epoch'
 

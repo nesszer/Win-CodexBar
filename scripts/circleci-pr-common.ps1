@@ -462,7 +462,7 @@ function Get-TargetCacheEpoch {
         [switch]$RefreshCheck,
         [AllowEmptyString()][string]$BuildNumber = ''
     )
-    if ($Branch -ne 'main' -or -not $script:TargetCacheRefreshLimits.ContainsKey($Slice)) { return 'base' }
+    if ($Branch -notin @('main', 'master') -or -not $script:TargetCacheRefreshLimits.ContainsKey($Slice)) { return 'base' }
     $limit = $script:TargetCacheRefreshLimits[$Slice]
     $seconds = Get-StepTimingSeconds -TimingsText $TimingsText -Step $limit.Step
     if (-not $RefreshCheck -and ($null -eq $seconds -or $seconds -le $limit.Seconds)) { return 'base' }
