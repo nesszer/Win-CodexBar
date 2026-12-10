@@ -116,27 +116,43 @@ same job saves later, so bumping only one prefix is not enough. The bump only
 protects runs whose config has the new prefixes: the old caches stay in place,
 and a run on a commit without the bump still restores them. Cancel runs that
 started before the bump, and merge `main` into open branches before trusting
-their next green check.
+their next green check. Until 2026-12-21 the target restore keys also end with
+a `pr-check-target-v4-` fallback that a bump does not touch: if `v4` entries
+are suspect, delete that restore key in the same change.
 
 The target cache also keeps incremental state for workspace crates
 (`CARGO_PROFILE_DEV_INCREMENTAL=true`; dependencies stay non-incremental). Its
 key is `pr-check-target-v5-<node>-<scope>-<rust>-<lock>-<manifests>-<week>-<epoch>`.
-The gate step writes `.circleci-cache-scope` as `main` on a non-PR
-`main` push (`master` included in branch scope: it is unprotected) and `branch:<name>` on every other branch, and always
-writes `main` to `.circleci-cache-scope-main`. The scope checksum sits before
-every other segment, so `main` never restores a cache that a PR branch saved
-through the stock config, and PR branches save only into their own scope. This
-is not a hard boundary: CircleCI runs the branch's own `.circleci/config.yml`
-and gate scripts, so a pusher who edits them can still write any key, as
-before. Branch scopes also have a freshness limit. A branch always prefers its
-own save from this week, even after it merges a much newer `main`, so its first
-restore after that merge can be stale. PR branches save: one save per branch per week, because
-the key then carries the ISO week from `.circleci-cache-week`, which the gates
-step writes, and the first green run each week saves a fresh state. A miss
-restores the newest older state for the same scope and manifests, then the
-newest `main`-scope state for the same manifests, lockfile or pinned Rust; the
-last restore key is a `v4` prefix kept for the transition and removed after
-2026-12-21.
+The gate step writes `.circleci-cache-scope`. It holds `main` on a non-PR
+`main` push and `branch:<name>` on every other branch, `master` included
+because it is unprotected. The step also always writes `main` to
+`.circleci-cache-scope-main`.
+
+Restores try these keys in order:
+1. The branch's own scope for the same node, Rust pin, lockfile, manifests and
+   ISO week (from `.circleci-cache-week`).
+2. The `main` scope with the same week.
+3. The newest `main`-scope state for the same manifests, then lockfile, then
+   Rust pin.
+4. A `v4` prefix, kept for the transition and removed after 2026-12-21.
+
+A branch saves once per week per node, Rust pin, lockfile and manifests: a
+change to any of those, or a new week, misses key 1 and allows one more save.
+There is no older-week fallback in the branch's own scope, so a branch's first
+push of a new week restores from `main`.
+
+The scope checksum sits right after the node index, so through the stock
+config `main` never restores a `v5` cache that a PR branch saved, and PR
+branches save only into their own scope. Two limits apply:
+- The `v4` fallback is unscoped. Until it is removed, a `main` run that
+  misses every `v5` key can still restore a `v4` cache a branch saved under the
+  old config.
+- This is not a hard boundary. CircleCI runs the branch's own
+  `.circleci/config.yml` and gate scripts, so a pusher who edits them can
+  still write any key, as before.
+
+A branch also prefers its own save from this week, even after it merges a
+much newer `main`, so its first restore after that merge can be stale.
 
 The saved key also ends with an epoch from `.circleci-cache-epoch`. It is
 `base` except on a `main` push whose Rust compile step ran past its limit
