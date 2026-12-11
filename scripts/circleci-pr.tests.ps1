@@ -643,11 +643,247 @@ $outsidePrefixes = @($repoSourcePaths | Where-Object {
           $p.StartsWith('vendor/') -or
           $p.StartsWith('.cargo/') -or
           $p -ceq 'Cargo.toml' -or
-          $p -ceq 'Cargo.lock')
+          $p -ceq 'Cargo.lock' -or
+          $p -ceq 'apps/desktop-tauri/src/styles/tray-panel.css' -or
+          $p -ceq 'apps/desktop-tauri/src/lib/trayScale.ts')
 })
 Assert-Equal $outsidePrefixes.Count 0 "every listed path stays under a manifest prefix (unexpected: $($outsidePrefixes -join ', '))"
 Assert-True ($repoSourcePaths -contains 'Cargo.lock') 'the list contains Cargo.lock'
 Assert-True ($repoSourcePaths -contains 'rust/Cargo.toml') 'the list contains rust/Cargo.toml'
+# Every file a Rust crate embeds with include_str!/include_bytes! must be in the
+# manifest list, or its crate rebuilds on every job (slower, never wrong).
+$repoPathSet = [System.Collections.Generic.HashSet[string]]::new([string[]]$repoSourcePaths, [System.StringComparer]::Ordinal)
+$unlistedIncludes = [System.Collections.Generic.List[string]]::new()
+foreach ($rsRel in @(& git -C $repoRoot ls-files -- 'rust/*.rs' 'apps/desktop-tauri/src-tauri/*.rs')) {
+    $rsFull = Join-Path $repoRoot $rsRel
+    $rsText = [IO.File]::ReadAllText($rsFull)
+    foreach ($inc in [regex]::Matches($rsText, 'include_(?:str|bytes)!\(\s*"([^"]+)"\s*\)')) {
+        $target = [IO.Path]::GetFullPath((Join-Path (Split-Path -Parent $rsFull) $inc.Groups[1].Value))
+        $rootFull = [IO.Path]::GetFullPath($repoRoot).TrimEnd('\') + '\'
+        if (-not $target.StartsWith($rootFull, [StringComparison]::OrdinalIgnoreCase)) { continue }
+        $targetRel = $target.Substring($rootFull.Length).Replace('\', '/')
+        if (-not $repoPathSet.Contains($targetRel)) { $unlistedIncludes.Add("$rsRel -> $targetRel") }
+    }
+}
+Assert-Equal $unlistedIncludes.Count 0 "every embedded file is in the source manifest list (unlisted: $($unlistedIncludes -join '; '))"
+
+Write-Host '==> Source folder mtimes'
+$dirBase = Join-Path ([IO.Path]::GetTempPath()) ('win-codexbar-dir-mtime-tests-' + [guid]::NewGuid().ToString('N'))
+$dirRepo = Join-Path $dirBase 'repo'
+New-Item -ItemType Directory -Force -Path (Join-Path $dirRepo 'src\a'), (Join-Path $dirRepo 'src\b') | Out-Null
+$dirFileX = Join-Path $dirRepo 'src\a\x.rs'
+$dirFileY = Join-Path $dirRepo 'src\b\y.rs'
+[IO.File]::WriteAllText($dirFileX, 'fn x() {}')
+[IO.File]::WriteAllText($dirFileY, 'fn y() {}')
+$dirTicksX = [long]638700000001234570
+$dirTicksY = [long]638700000001234571
+[IO.File]::SetLastWriteTimeUtc($dirFileX, [datetime]::new($dirTicksX, [System.DateTimeKind]::Utc))
+[IO.File]::SetLastWriteTimeUtc($dirFileY, [datetime]::new($dirTicksY, [System.DateTimeKind]::Utc))
+$dirSrc = Join-Path $dirRepo 'src'
+$dirDirA = Join-Path $dirRepo 'src\a'
+$dirDirB = Join-Path $dirRepo 'src\b'
+$dirManifest = Join-Path $dirBase 'manifest.txt'
+$dirPaths = @('src/a/x.rs', 'src/b/y.rs')
+
+$written = Write-SourceManifest -RepoRoot $dirRepo -ManifestPath $dirManifest -Paths $dirPaths
+Assert-Equal $written 2 'folder manifest records both files'
+foreach ($f in @($dirFileX, $dirFileY)) { [IO.File]::SetLastWriteTimeUtc($f, [datetime]::UtcNow) }
+$dirRepoMtime = [IO.Directory]::GetLastWriteTimeUtc($dirRepo)
+$dirResult = Restore-SourceMtimes -RepoRoot $dirRepo -ManifestPath $dirManifest -Paths $dirPaths -FolderRoots @('src')
+Assert-True $dirResult.FileSetMatches 'folder test file set matches'
+Assert-Equal $dirResult.DirsRestored 3 'three ancestor folders get their mtime back'
+Assert-Equal ([IO.Directory]::GetLastWriteTimeUtc($dirDirA).Ticks) $dirTicksX 'src\a gets x.rs restored ticks'
+Assert-Equal ([IO.Directory]::GetLastWriteTimeUtc($dirDirB).Ticks) $dirTicksY 'src\b gets y.rs restored ticks'
+Assert-Equal ([IO.Directory]::GetLastWriteTimeUtc($dirSrc).Ticks) ([Math]::Max($dirTicksX, $dirTicksY)) 'src gets the newest descendant ticks'
+Assert-Equal ([IO.Directory]::GetLastWriteTimeUtc($dirRepo).Ticks) $dirRepoMtime.Ticks 'the repo root mtime is untouched'
+
+# A file changed after the manifest was written keeps its fresh mtime, and
+# every folder above it follows that fresh time instead of the saved ticks.
+$written = Write-SourceManifest -RepoRoot $dirRepo -ManifestPath $dirManifest -Paths $dirPaths
+Assert-Equal $written 2 'second folder manifest records both files'
+[IO.File]::WriteAllText($dirFileX, 'fn X() {}')
+$dirFreshTicks = [long]638700000009999999
+[IO.File]::SetLastWriteTimeUtc($dirFileX, [datetime]::new($dirFreshTicks, [System.DateTimeKind]::Utc))
+[IO.File]::SetLastWriteTimeUtc($dirFileY, [datetime]::new($dirFreshTicks, [System.DateTimeKind]::Utc))
+$dirResult = Restore-SourceMtimes -RepoRoot $dirRepo -ManifestPath $dirManifest -Paths $dirPaths -FolderRoots @('src')
+Assert-Equal $dirResult.Restored 1 'only the unchanged file restores in the changed-file case'
+Assert-Equal $dirResult.DirsRestored 3 'folders still restore around the changed file'
+Assert-Equal ([IO.Directory]::GetLastWriteTimeUtc($dirDirA).Ticks) $dirFreshTicks 'src\a follows the changed file'
+Assert-Equal ([IO.Directory]::GetLastWriteTimeUtc($dirSrc).Ticks) $dirFreshTicks 'src follows the changed file over src\b'
+Assert-Equal ([IO.Directory]::GetLastWriteTimeUtc($dirDirB).Ticks) $dirTicksY 'src\b keeps y.rs saved ticks'
+
+# An added file breaks the file set match: no folder mtime is touched.
+$written = Write-SourceManifest -RepoRoot $dirRepo -ManifestPath $dirManifest -Paths @('src/a/x.rs')
+Assert-Equal $written 1 'mismatch manifest records only x.rs'
+$dirSentinel = [datetime]::new([long]638700000005555555, [System.DateTimeKind]::Utc)
+foreach ($d in @($dirSrc, $dirDirA, $dirDirB)) { [IO.Directory]::SetLastWriteTimeUtc($d, $dirSentinel) }
+$dirResult = Restore-SourceMtimes -RepoRoot $dirRepo -ManifestPath $dirManifest -Paths $dirPaths -FolderRoots @('src')
+Assert-True $dirResult.ManifestValid 'the mismatch manifest parses'
+Assert-True (-not $dirResult.FileSetMatches) 'the extra path breaks the file set match'
+Assert-Equal $dirResult.DirsRestored 0 'no folder mtime changes on a file-set mismatch'
+foreach ($d in @($dirSrc, $dirDirA, $dirDirB)) {
+    Assert-Equal ([IO.Directory]::GetLastWriteTimeUtc($d).Ticks) $dirSentinel.Ticks "folder $d keeps its sentinel mtime"
+}
+
+# Folders outside -FolderRoots keep their mtime: an ancestor of a single listed
+# file also holds files the manifest doesn't know about.
+$rootsBase = Join-Path ([IO.Path]::GetTempPath()) ('win-codexbar-dir-roots-tests-' + [guid]::NewGuid().ToString('N'))
+$rootsRepo = Join-Path $rootsBase 'repo'
+New-Item -ItemType Directory -Force -Path (Join-Path $rootsRepo 'rust/src'), (Join-Path $rootsRepo 'web/styles') | Out-Null
+$rootsRs = Join-Path $rootsRepo 'rust/src/lib.rs'
+$rootsCss = Join-Path $rootsRepo 'web/styles/panel.css'
+[IO.File]::WriteAllText($rootsRs, 'fn lib() {}')
+[IO.File]::WriteAllText($rootsCss, 'a {}')
+$rootsTicks = [long]638700000001234570
+foreach ($f in @($rootsRs, $rootsCss)) { [IO.File]::SetLastWriteTimeUtc($f, [datetime]::new($rootsTicks, [System.DateTimeKind]::Utc)) }
+$rootsPaths = @('rust/src/lib.rs', 'web/styles/panel.css')
+$rootsManifest = Join-Path $rootsBase 'manifest.txt'
+$null = Write-SourceManifest -RepoRoot $rootsRepo -ManifestPath $rootsManifest -Paths $rootsPaths
+$rootsSentinel = [datetime]::new([long]638700000005555555, [System.DateTimeKind]::Utc)
+foreach ($d in @((Join-Path $rootsRepo 'web'), (Join-Path $rootsRepo 'web\styles'), (Join-Path $rootsRepo 'rust'), (Join-Path $rootsRepo 'rust\src'))) { [IO.Directory]::SetLastWriteTimeUtc($d, $rootsSentinel) }
+$rootsResult = Restore-SourceMtimes -RepoRoot $rootsRepo -ManifestPath $rootsManifest -Paths $rootsPaths -FolderRoots @('rust')
+Assert-Equal $rootsResult.Restored 2 'both listed files restore'
+Assert-Equal $rootsResult.DirsRestored 2 'only rust and rust\src are folder-restored'
+Assert-Equal ([IO.Directory]::GetLastWriteTimeUtc((Join-Path $rootsRepo 'rust\src')).Ticks) $rootsTicks 'a folder inside the roots gets the restored ticks'
+Assert-Equal ([IO.Directory]::GetLastWriteTimeUtc((Join-Path $rootsRepo 'web\styles')).Ticks) $rootsSentinel.Ticks 'a folder outside the roots keeps its mtime'
+Assert-Equal ([IO.Directory]::GetLastWriteTimeUtc((Join-Path $rootsRepo 'web')).Ticks) $rootsSentinel.Ticks 'an ancestor outside the roots keeps its mtime'
+
+Write-Host '==> Stale workspace outputs (Remove-StaleWorkspaceOutputs)'
+function New-StaleTestFile {
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][datetime]$Mtime)
+    [IO.File]::WriteAllText($Path, 'stale-test-output')
+    [IO.File]::SetLastWriteTimeUtc($Path, $Mtime)
+}
+function New-UnitFingerprint {
+    param([Parameter(Mandatory)][string]$DebugDir, [Parameter(Mandatory)][string]$Hash, [Parameter(Mandatory)][string]$Kind, [Parameter(Mandatory)][datetime]$Mtime)
+    $unitDir = Join-Path (Join-Path $DebugDir '.fingerprint') "codexbar-$Hash"
+    New-Item -ItemType Directory -Force -Path $unitDir | Out-Null
+    New-StaleTestFile -Path (Join-Path $unitDir "$Kind-codexbar") -Mtime $Mtime
+}
+$outBase = Join-Path ([IO.Path]::GetTempPath()) ('win-codexbar-stale-tests-' + [guid]::NewGuid().ToString('N'))
+$outDebug = Join-Path $outBase 'debug'
+$outDeps = Join-Path $outDebug 'deps'
+$outExamples = Join-Path $outDebug 'examples'
+$outIncremental = Join-Path $outDebug 'incremental'
+$jobStart = [datetime]::SpecifyKind([datetime]'2026-12-10T12:00:00', [System.DateTimeKind]::Utc)
+$oldTime = $jobStart.AddHours(-2)
+$newTime = $jobStart.AddHours(2)
+$newHash = '0123456789abcdef'
+$oldHash = 'fedcba9876543210'
+
+# Triggered layout: a fresh lib-codexbar fingerprint means this job rebuilt the library, so every
+# older workspace output goes and every current one stays.
+foreach ($d in @($outDeps, $outExamples, $outIncremental,
+        (Join-Path $outIncremental 'codexbar-oldhash'),
+        (Join-Path $outIncremental 'codexbar-freshsess'),
+        (Join-Path $outIncremental 'serde-oldhash'),
+        (Join-Path $outDebug 'build'),
+        ((Join-Path (Join-Path $outDebug 'build') "codexbar-$oldHash")),
+        (Join-Path $outDebug '.fingerprint'),
+        ((Join-Path (Join-Path $outDebug '.fingerprint') "codexbar-$oldHash")))) {
+    New-Item -ItemType Directory -Force -Path $d | Out-Null
+}
+$staleFiles = @{}
+foreach ($name in @(
+        "libcodexbar-$newHash.rmeta", "codexbar-$newHash.exe", "libcodexbar_desktop_tauri-$newHash.rlib",
+        "libcodexbar-$oldHash.rlib", "codexbar-$oldHash.exe", "codexbar_desktop_tauri-$oldHash.pdb",
+        "serde-$oldHash.rlib", "libserde-$oldHash.rlib")) {
+    $path = Join-Path $outDeps $name
+    $isNew = ($name -match [regex]::Escape($newHash))
+    New-StaleTestFile -Path $path -Mtime $(if ($isNew) { $newTime } else { $oldTime })
+    $staleFiles[$name] = $path
+}
+$staleFiles['examples-old.exe'] = Join-Path $outExamples "fake_grok_cli-$oldHash.exe"
+New-StaleTestFile -Path $staleFiles['examples-old.exe'] -Mtime $oldTime
+$staleFiles['examples-new.exe'] = Join-Path $outExamples "fake_grok_cli-$newHash.exe"
+New-StaleTestFile -Path $staleFiles['examples-new.exe'] -Mtime $newTime
+$staleFiles['build-out.txt'] = Join-Path $outDebug "build\codexbar-$oldHash\out.txt"
+New-StaleTestFile -Path $staleFiles['build-out.txt'] -Mtime $oldTime
+$staleFiles['fingerprint.json'] = Join-Path $outDebug ".fingerprint\codexbar-$oldHash\lib-codexbar.json"
+New-StaleTestFile -Path $staleFiles['fingerprint.json'] -Mtime $oldTime
+$staleFiles['incr-old.bin'] = Join-Path $outIncremental "codexbar-oldhash\session.bin"
+New-StaleTestFile -Path $staleFiles['incr-old.bin'] -Mtime $oldTime
+[IO.Directory]::SetLastWriteTimeUtc((Join-Path $outIncremental 'codexbar-oldhash'), $oldTime)
+$staleFiles['incr-new.bin'] = Join-Path $outIncremental "codexbar-freshsess\session.bin"
+New-StaleTestFile -Path $staleFiles['incr-new.bin'] -Mtime $newTime
+[IO.Directory]::SetLastWriteTimeUtc((Join-Path $outIncremental 'codexbar-freshsess'), $newTime)
+$staleFiles['incr-serde.bin'] = Join-Path $outIncremental "serde-oldhash\session.bin"
+New-StaleTestFile -Path $staleFiles['incr-serde.bin'] -Mtime $oldTime
+[IO.Directory]::SetLastWriteTimeUtc((Join-Path $outIncremental 'serde-oldhash'), $oldTime)
+
+New-UnitFingerprint -DebugDir $outDebug -Hash $newHash -Kind 'lib' -Mtime $newTime
+$expectedBytes = [long]0
+foreach ($p in @($staleFiles['libcodexbar-' + $oldHash + '.rlib'], $staleFiles['codexbar-' + $oldHash + '.exe'],
+        $staleFiles['codexbar_desktop_tauri-' + $oldHash + '.pdb'], $staleFiles['examples-old.exe'], $staleFiles['incr-old.bin'])) {
+    $expectedBytes += ([IO.FileInfo]::new($p)).Length
+}
+$outResult = Remove-StaleWorkspaceOutputs -TargetDebugDir $outDebug -JobStartUtc $jobStart
+Assert-True $outResult.Triggered 'a fresh lib-codexbar fingerprint triggers the prune'
+Assert-Equal $outResult.FilesRemoved 4 'three stale deps files and one stale example are removed'
+Assert-Equal $outResult.DirsRemoved 1 'the stale incremental folder is removed'
+Assert-Equal $outResult.BytesRemoved $expectedBytes 'BytesRemoved counts files and folder contents'
+foreach ($gone in @(
+        (Join-Path $outDeps "libcodexbar-$oldHash.rlib"),
+        (Join-Path $outDeps "codexbar-$oldHash.exe"),
+        (Join-Path $outDeps "codexbar_desktop_tauri-$oldHash.pdb"),
+        (Join-Path $outExamples "fake_grok_cli-$oldHash.exe"),
+        (Join-Path $outIncremental 'codexbar-oldhash'))) {
+    Assert-True (-not (Test-Path -LiteralPath $gone)) "stale output removed: $gone"
+}
+foreach ($kept in @(
+        (Join-Path $outDeps "libcodexbar-$newHash.rmeta"),
+        (Join-Path $outDeps "codexbar-$newHash.exe"),
+        (Join-Path $outDeps "libcodexbar_desktop_tauri-$newHash.rlib"),
+        (Join-Path $outDeps "serde-$oldHash.rlib"),
+        (Join-Path $outDeps "libserde-$oldHash.rlib"),
+        (Join-Path $outExamples "fake_grok_cli-$newHash.exe"),
+        (Join-Path $outIncremental 'codexbar-freshsess'),
+        (Join-Path $outIncremental 'serde-oldhash'),
+        $staleFiles['build-out.txt'],
+        $staleFiles['fingerprint.json'])) {
+    Assert-True (Test-Path -LiteralPath $kept) "current or unrelated output kept: $kept"
+}
+
+# Without a fresh lib-codexbar fingerprint the job did not rebuild the library,
+# so nothing is deleted even though stale-looking outputs exist. This covers
+# node 0's clippy run after a test-only change: the lib test unit writes a fresh
+# libcodexbar-*.rmeta (check mode names every target's output that way) and a
+# fresh test-lib-codexbar fingerprint, while the library stays untouched.
+$outDebug2 = Join-Path $outBase 'debug2'
+foreach ($d in @((Join-Path $outDebug2 'deps'), (Join-Path $outDebug2 'examples'), (Join-Path $outDebug2 'incremental'))) {
+    New-Item -ItemType Directory -Force -Path $d | Out-Null
+}
+New-StaleTestFile -Path ((Join-Path (Join-Path $outDebug2 'deps') "libcodexbar-$oldHash.rmeta")) -Mtime $oldTime
+New-StaleTestFile -Path ((Join-Path (Join-Path $outDebug2 'deps') "libcodexbar-$oldHash.rlib")) -Mtime $oldTime
+New-StaleTestFile -Path ((Join-Path (Join-Path $outDebug2 'deps') "codexbar-$oldHash.exe")) -Mtime $oldTime
+New-StaleTestFile -Path ((Join-Path (Join-Path $outDebug2 'examples') "fake_grok_cli-$oldHash.exe")) -Mtime $oldTime
+New-Item -ItemType Directory -Force -Path ((Join-Path (Join-Path $outDebug2 'incremental') 'codexbar-oldhash')) | Out-Null
+New-StaleTestFile -Path (Join-Path (Join-Path (Join-Path $outDebug2 'incremental') 'codexbar-oldhash') 'session.bin') -Mtime $oldTime
+[IO.Directory]::SetLastWriteTimeUtc(((Join-Path (Join-Path $outDebug2 'incremental') 'codexbar-oldhash')), $oldTime)
+New-StaleTestFile -Path ((Join-Path (Join-Path $outDebug2 'deps') "libcodexbar-$newHash.rmeta")) -Mtime $newTime
+New-UnitFingerprint -DebugDir $outDebug2 -Hash $oldHash -Kind 'lib' -Mtime $oldTime
+New-UnitFingerprint -DebugDir $outDebug2 -Hash $newHash -Kind 'test-lib' -Mtime $newTime
+New-UnitFingerprint -DebugDir $outDebug2 -Hash '1111222233334444' -Kind 'bin' -Mtime $newTime
+$outResult2 = Remove-StaleWorkspaceOutputs -TargetDebugDir $outDebug2 -JobStartUtc $jobStart
+Assert-True (-not $outResult2.Triggered) 'a fresh lib-test or bin output without a fresh library fingerprint does not trigger the prune'
+Assert-Equal $outResult2.FilesRemoved 0 'not triggered removes no files'
+Assert-Equal $outResult2.DirsRemoved 0 'not triggered removes no folders'
+Assert-Equal $outResult2.BytesRemoved 0 'not triggered removes no bytes'
+Assert-True (Test-Path -LiteralPath ((Join-Path (Join-Path $outDebug2 'deps') "libcodexbar-$oldHash.rlib"))) 'stale rlib survives when not triggered'
+Assert-True (Test-Path -LiteralPath ((Join-Path (Join-Path $outDebug2 'incremental') 'codexbar-oldhash'))) 'stale incremental folder survives when not triggered'
+
+# Missing examples/incremental folders and a missing deps folder are fine.
+$outDebug3 = Join-Path $outBase 'debug3'
+New-Item -ItemType Directory -Force -Path (Join-Path $outDebug3 'deps') | Out-Null
+New-StaleTestFile -Path ((Join-Path (Join-Path $outDebug3 'deps') "libcodexbar-$newHash.rmeta")) -Mtime $newTime
+New-StaleTestFile -Path ((Join-Path (Join-Path $outDebug3 'deps') "libcodexbar-$oldHash.rlib")) -Mtime $oldTime
+New-UnitFingerprint -DebugDir $outDebug3 -Hash $newHash -Kind 'lib' -Mtime $newTime
+$outResult3 = Remove-StaleWorkspaceOutputs -TargetDebugDir $outDebug3 -JobStartUtc $jobStart
+Assert-True $outResult3.Triggered 'deps-only debug dir still triggers'
+Assert-Equal $outResult3.FilesRemoved 1 'deps-only prune removes the stale rlib'
+Assert-True (-not (Test-Path -LiteralPath ((Join-Path (Join-Path $outDebug3 'deps') "libcodexbar-$oldHash.rlib")))) 'deps-only stale rlib removed'
+$outResult4 = Remove-StaleWorkspaceOutputs -TargetDebugDir (Join-Path $outBase 'debug-empty') -JobStartUtc $jobStart
+Assert-True (-not $outResult4.Triggered) 'a debug dir without deps or fingerprints does not trigger and does not throw'
 
 Write-Host '==> Source mtime manifest wiring (config.yml)'
 $provisionStart = $configText.IndexOf('name: Provision pinned toolchain')
@@ -659,6 +895,10 @@ $targetSaveAt = $configText.IndexOf('name: Save Cargo target cache')
 Assert-True ($provisionStart -ge 0 -and $restoreAt -gt $provisionStart -and $restoreAt -lt $sliceAt) 'the source mtime restore runs in the provision step before the slice'
 Assert-True ($writeAt -gt $sliceAt -and $writeAt -gt $pruneAt -and $writeAt -lt $targetSaveAt) 'the source manifest is written after the slice and the prune, before the target save'
 Assert-True ($configText.Contains("'target\.circleci-source-manifest'")) 'the source manifest lives inside the saved target directory'
+$jobStartAt = $configText.IndexOf('$jobStartUtc = [datetime]::UtcNow')
+$trimAt = $configText.IndexOf('Remove-StaleWorkspaceOutputs -TargetDebugDir')
+Assert-True ($jobStartAt -gt $provisionStart -and $jobStartAt -lt $sliceAt) 'the job start time is taken before the slice builds anything'
+Assert-True ($trimAt -gt $sliceAt -and $trimAt -lt $pruneAt -and $trimAt -lt $targetSaveAt) 'stale workspace outputs are removed after the slice, before the session prune and the target save'
 Assert-True (-not (Test-Path -LiteralPath (Join-Path $repoRoot 'rust\build.rs'))) 'rust/build.rs stays removed: a per-commit build script rebuilds codexbar on every job'
 
 Write-Host 'CircleCI focused tests passed.'
