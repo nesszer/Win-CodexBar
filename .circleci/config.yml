@@ -214,6 +214,11 @@ jobs:
             $trimStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
             $trim = Remove-StaleWorkspaceOutputs -TargetDebugDir (Join-Path $root 'target\debug') -JobStartUtc $jobStartUtc
             Write-Host ("Stale workspace outputs: triggered {0}, removed {1} files and {2} folders ({3:N2} GiB) in {4:N1} s" -f $trim.Triggered, $trim.FilesRemoved, $trim.DirsRemoved, ($trim.BytesRemoved / 1GB), $trimStopwatch.Elapsed.TotalSeconds)
+            # TEMP diagnostic: the desktop build script's recorded rerun triggers.
+            Get-ChildItem -Path (Join-Path $root 'target\debug\build') -Filter 'codexbar-desktop-tauri-*' -Directory -ErrorAction SilentlyContinue | ForEach-Object {
+                $outFile = Join-Path $_.FullName 'output'
+                if (Test-Path -LiteralPath $outFile) { Get-Content -LiteralPath $outFile | Where-Object { $_ -match 'rerun-if' } | ForEach-Object { Write-Host "RERUN $_" } }
+            }
             # Only the newest incremental session of each crate is ever loaded again.
             $pruneStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
             $pruned = Remove-StaleIncrementalSessions -IncrementalDir (Join-Path $root 'target\debug\incremental')
