@@ -817,3 +817,112 @@ fn prepaid_balance_alone_keeps_the_no_session_placeholder() {
         Some("No active 5h session")
     );
 }
+
+const NO_WINDOWS: &str = r#"{"five_hour":null,"seven_day":null}"#;
+const TEAM_WINDOWS: &str = r#"{"five_hour":{"utilization":12.0,"resets_at":null},"seven_day":{"utilization":34.0,"resets_at":null}}"#;
+const FREE_AND_TEAM: &str = r#"[{"uuid": "free"}, {"uuid": "team"}]"#;
+
+/// Session percent `fetch_with_cookie_header` reads for a login whose
+/// organization list and per-organization usage are mocked. `/account` is not
+/// mocked, so the organization comes from the list, which must be asked exactly
+/// `list_hits` times.
+async fn session_percent(
+    cookie: &str,
+    list: &str,
+    usage: &[(&str, &str)],
+    list_hits: usize,
+) -> f64 {
+    let mut server = mockito::Server::new_async().await;
+    let list_mock = crate::providers::test_support::mock_response_expect(
+        &mut server,
+        "GET",
+        "/organizations",
+        200,
+        list,
+        list_hits,
+    )
+    .await;
+    for (org, body) in usage {
+        crate::providers::test_support::mock_response(
+            &mut server,
+            "GET",
+            format!("/organizations/{org}/usage").as_str(),
+            200,
+            body,
+        )
+        .await;
+    }
+    let fetcher = ClaudeWebApiFetcher::new().with_base_url(server.url());
+    let result = fetcher.fetch_with_cookie_header(cookie).await.unwrap();
+    list_mock.assert_async().await;
+    result.usage.primary.used_percent
+}
+
+#[tokio::test]
+async fn free_plus_team_login_reads_the_team_organization_with_windows() {
+    let got = session_percent(
+        "sessionKey=sk-ant-fixture-token",
+        FREE_AND_TEAM,
+        &[("free", NO_WINDOWS), ("team", TEAM_WINDOWS)],
+        2,
+    )
+    .await;
+
+    assert!((got - 12.0).abs() < f64::EPSILON);
+}
+
+#[tokio::test]
+async fn free_only_login_keeps_the_free_organization_without_windows() {
+    let got = session_percent(
+        "sessionKey=sk-ant-fixture-token",
+        r#"[{"uuid": "free"}]"#,
+        &[("free", NO_WINDOWS)],
+        2,
+    )
+    .await;
+
+    assert!(got.abs() < f64::EPSILON);
+}
+
+#[tokio::test]
+async fn team_listed_first_needs_no_extra_organizations_request() {
+    let got = session_percent(
+        "sessionKey=sk-ant-fixture-token",
+        r#"[{"uuid": "team"}, {"uuid": "free"}]"#,
+        &[("team", TEAM_WINDOWS), ("free", NO_WINDOWS)],
+        1,
+    )
+    .await;
+
+    assert!((got - 12.0).abs() < f64::EPSILON);
+}
+
+#[tokio::test]
+async fn last_active_org_cookie_is_not_overridden() {
+    let mut server = mockito::Server::new_async().await;
+    let list = crate::providers::test_support::mock_response_expect(
+        &mut server,
+        "GET",
+        "/organizations",
+        200,
+        FREE_AND_TEAM,
+        0,
+    )
+    .await;
+    crate::providers::test_support::mock_response(
+        &mut server,
+        "GET",
+        "/organizations/free/usage",
+        200,
+        NO_WINDOWS,
+    )
+    .await;
+    let fetcher = ClaudeWebApiFetcher::new().with_base_url(server.url());
+    let result = fetcher
+        .fetch_with_cookie_header("sessionKey=sk-ant-fixture-token; lastActiveOrg=free")
+        .await
+        .unwrap();
+
+    assert!(result.usage.primary.used_percent.abs() < f64::EPSILON);
+    list.assert_async().await;
+}
