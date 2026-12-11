@@ -154,6 +154,29 @@ pub fn scan_pi_compatible_into(
     )
 }
 
+/// [`scan_pi_compatible_into`] that also records per-session rows, so a
+/// caller folding the merged usage into its own grouping can see how much
+/// Pi/OMP history it absorbed (upstream #5026).
+pub fn scan_pi_compatible_into_with_breakdowns(
+    summary: &mut CostSummary,
+    target: PiMappedProvider,
+    cutoff: DateTime<Utc>,
+    cancel: Option<&AtomicBool>,
+    seen_entries: &mut HashSet<String>,
+    breakdowns: &mut PiBreakdowns,
+) -> PiScanEvidence {
+    scan_roots_with_breakdowns(
+        summary,
+        cutoff,
+        cancel,
+        seen_entries,
+        pi_compatible_session_roots(scan_home()),
+        Some(target),
+        &pricing_snapshot(),
+        Some(breakdowns),
+    )
+}
+
 /// Scan Pi and OMP history as one standalone provider-owned source.
 ///
 /// The compatible Codex/Claude paths above intentionally project these rows
