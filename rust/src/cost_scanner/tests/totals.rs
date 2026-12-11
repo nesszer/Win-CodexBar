@@ -102,6 +102,8 @@ fn claude_model_counts_keep_cache_lanes_for_pricing() {
         cache_create: 300,
         cache_read: 200,
         cost: Some(0.0),
+        session_id: None,
+        cwd: None,
     };
     let mut summary = CostSummary::default();
     assert!(add_claude_record_to_summary(&mut summary, &record));
