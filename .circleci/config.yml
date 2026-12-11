@@ -105,7 +105,7 @@ jobs:
       # Target keys are immutable and saved once. The scope checksum right after
       # the node index comes from .circleci-cache-scope ('main' on a non-PR
       # main push, 'branch:<name>' otherwise, master included) or the constant
-      # .circleci-cache-scope-main, so with this config main never restores a v5
+      # .circleci-cache-scope-main, so with this config main never restores a v6
       # cache a PR branch saved, while a branch still falls back to main's. Without the week
       # segment, the incremental state would freeze until Cargo.lock or a
       # manifest changed, so the first green run each week saves a fresh state.
@@ -115,15 +115,20 @@ jobs:
       # the newest, so a main push that refreshed a stale cache is picked up at
       # once. Keys 2-5 restore the newest main-scope state instead: same
       # manifests this week, then any manifests with the same lockfile, any
-      # lockfile on the same pinned Rust. Key 6 is the v4 transition fallback;
-      # remove it after 2026-12-21.
+      # lockfile on the same pinned Rust. Keys 6 and 7 are transition fallbacks,
+      # removed after 2026-12-21: the newest main-scope v5 state, then v4. v6
+      # replaced v5 on 2026-12-11 because branch caches saved before #1255 still
+      # had rust/build.rs, so branches that merged #1255 restored codexbar
+      # outputs with the wrong hash and rebuilt it cold until the week rolled over.
+      # The v5 fallback is main scope only, so those branch caches are never used.
       - restore_cache:
-          name: Restore Cargo target cache (own scope this week, then main scope, then v4)
+          name: Restore Cargo target cache (own scope this week, then main scope, then v5 main, then v4)
           keys:
-            - pr-check-target-v5-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum ".circleci-cache-scope" }}-{{ checksum "scripts/circleci-pinned-rust.txt" }}-{{ checksum "Cargo.lock" }}-{{ checksum "Cargo.toml" }}-{{ checksum "rust/Cargo.toml" }}-{{ checksum "apps/desktop-tauri/src-tauri/Cargo.toml" }}-{{ checksum ".circleci-cache-week" }}-
-            - pr-check-target-v5-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum ".circleci-cache-scope-main" }}-{{ checksum "scripts/circleci-pinned-rust.txt" }}-{{ checksum "Cargo.lock" }}-{{ checksum "Cargo.toml" }}-{{ checksum "rust/Cargo.toml" }}-{{ checksum "apps/desktop-tauri/src-tauri/Cargo.toml" }}-{{ checksum ".circleci-cache-week" }}-
-            - pr-check-target-v5-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum ".circleci-cache-scope-main" }}-{{ checksum "scripts/circleci-pinned-rust.txt" }}-{{ checksum "Cargo.lock" }}-{{ checksum "Cargo.toml" }}-{{ checksum "rust/Cargo.toml" }}-{{ checksum "apps/desktop-tauri/src-tauri/Cargo.toml" }}-
-            - pr-check-target-v5-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum ".circleci-cache-scope-main" }}-{{ checksum "scripts/circleci-pinned-rust.txt" }}-{{ checksum "Cargo.lock" }}-
+            - pr-check-target-v6-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum ".circleci-cache-scope" }}-{{ checksum "scripts/circleci-pinned-rust.txt" }}-{{ checksum "Cargo.lock" }}-{{ checksum "Cargo.toml" }}-{{ checksum "rust/Cargo.toml" }}-{{ checksum "apps/desktop-tauri/src-tauri/Cargo.toml" }}-{{ checksum ".circleci-cache-week" }}-
+            - pr-check-target-v6-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum ".circleci-cache-scope-main" }}-{{ checksum "scripts/circleci-pinned-rust.txt" }}-{{ checksum "Cargo.lock" }}-{{ checksum "Cargo.toml" }}-{{ checksum "rust/Cargo.toml" }}-{{ checksum "apps/desktop-tauri/src-tauri/Cargo.toml" }}-{{ checksum ".circleci-cache-week" }}-
+            - pr-check-target-v6-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum ".circleci-cache-scope-main" }}-{{ checksum "scripts/circleci-pinned-rust.txt" }}-{{ checksum "Cargo.lock" }}-{{ checksum "Cargo.toml" }}-{{ checksum "rust/Cargo.toml" }}-{{ checksum "apps/desktop-tauri/src-tauri/Cargo.toml" }}-
+            - pr-check-target-v6-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum ".circleci-cache-scope-main" }}-{{ checksum "scripts/circleci-pinned-rust.txt" }}-{{ checksum "Cargo.lock" }}-
+            - pr-check-target-v6-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum ".circleci-cache-scope-main" }}-{{ checksum "scripts/circleci-pinned-rust.txt" }}-
             - pr-check-target-v5-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum ".circleci-cache-scope-main" }}-{{ checksum "scripts/circleci-pinned-rust.txt" }}-
             - pr-check-target-v4-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum "scripts/circleci-pinned-rust.txt" }}-
       - run:
@@ -265,7 +270,7 @@ jobs:
             }
       - save_cache:
           name: Save Cargo target cache
-          key: pr-check-target-v5-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum ".circleci-cache-scope" }}-{{ checksum "scripts/circleci-pinned-rust.txt" }}-{{ checksum "Cargo.lock" }}-{{ checksum "Cargo.toml" }}-{{ checksum "rust/Cargo.toml" }}-{{ checksum "apps/desktop-tauri/src-tauri/Cargo.toml" }}-{{ checksum ".circleci-cache-week" }}-{{ checksum ".circleci-cache-epoch" }}
+          key: pr-check-target-v6-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum ".circleci-cache-scope" }}-{{ checksum "scripts/circleci-pinned-rust.txt" }}-{{ checksum "Cargo.lock" }}-{{ checksum "Cargo.toml" }}-{{ checksum "rust/Cargo.toml" }}-{{ checksum "apps/desktop-tauri/src-tauri/Cargo.toml" }}-{{ checksum ".circleci-cache-week" }}-{{ checksum ".circleci-cache-epoch" }}
           paths:
             - target
 
