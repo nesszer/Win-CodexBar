@@ -967,3 +967,64 @@ fn ultrafast_trace_turns_price_at_the_dated_ultrafast_multiplier() {
     assert_exact_cost(summary.by_speed["fast"], expected);
     assert_exact_cost(summary.by_model[key], expected);
 }
+
+/// The same Priority rollout as a plain file and as an archived `.zst` twin
+/// must price identically: the archive's source rows stay keyed by the plain
+/// path and are validated against the twin's own metadata.
+#[test]
+fn archived_rollout_keeps_priority_pricing() {
+    let write_priority_session = |env: &Env| {
+        env.write_session(
+            "session.jsonl",
+            &[
+                turn_context(&env.iso(0), "gpt-5.5"),
+                task_started(&env.iso(1), "priority-turn"),
+                token_count(&env.iso(1), 100, 20, 10),
+            ],
+        )
+    };
+
+    let plain_env = Env::new();
+    write_priority_session(&plain_env);
+    let plain_db = plain_env.create_db();
+    plain_db.insert(&[(
+        plain_env.epoch(1),
+        trace_request("priority-turn", "gpt-5.5"),
+    )]);
+    let (plain_summary, _, _) = plain_env.scan(CostScanOptions::app_driven(), &plain_db.path);
+    assert_cost(plain_summary.total_cost_usd, GPT55_PRIORITY);
+
+    let archived_env = Env::new();
+    let archived_path = write_priority_session(&archived_env);
+    let body = std::fs::read(&archived_path).unwrap();
+    let twin = PathBuf::from(format!("{}.zst", archived_path.display()));
+    std::fs::write(
+        &twin,
+        ruzstd::encoding::compress_to_vec(
+            body.as_slice(),
+            ruzstd::encoding::CompressionLevel::Fastest,
+        ),
+    )
+    .unwrap();
+    std::fs::rename(&archived_path, archived_env.root.path().join("moved.jsonl")).unwrap();
+    let archived_key = archived_path.to_string_lossy().to_string();
+    let archived_db = archived_env.create_db();
+    archived_db.insert(&[(
+        archived_env.epoch(1),
+        trace_request("priority-turn", "gpt-5.5"),
+    )]);
+
+    let (archived_summary, _, cache) =
+        archived_env.scan(CostScanOptions::app_driven(), &archived_db.path);
+
+    assert_cost(archived_summary.total_cost_usd, GPT55_PRIORITY);
+    assert_cost(
+        archived_summary.by_model["gpt-5.5-priority"],
+        GPT55_PRIORITY,
+    );
+    assert_cost(
+        archived_summary.total_cost_usd,
+        plain_summary.total_cost_usd,
+    );
+    assert!(cache.codex_source_rows.contains_key(&archived_key));
+}

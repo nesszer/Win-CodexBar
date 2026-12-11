@@ -171,7 +171,7 @@ pub(super) fn reconcile_missing_codex_cache_files(
     }
     cache
         .codex_pending_paths
-        .retain(|path| Path::new(path).exists());
+        .retain(|path| codex_cache_path_present(path));
     cache
         .codex_source_rows
         .retain(|path, _| codex_cache_path_present(path));
@@ -475,5 +475,23 @@ mod tests {
         assert!(codex_cache_path_present(&key));
         std::fs::rename(format!("{key}.zst"), root.path().join("moved.zst")).unwrap();
         assert!(!codex_cache_path_present(&key));
+    }
+
+    #[test]
+    fn a_pending_archive_only_path_survives_reconciliation() {
+        let root = tempfile::tempdir().unwrap();
+        let plain = root.path().join("rollout-2026-01-01T10-00-00-x.jsonl");
+        let key = plain.to_string_lossy().to_string();
+        // Only the `.zst` twin exists: the plain key still names readable
+        // content, so the queued path is not pruned.
+        std::fs::write(format!("{key}.zst"), b"synthetic").unwrap();
+        let mut cache = CostUsageCache {
+            codex_pending_paths: vec![key.clone()],
+            ..CostUsageCache::default()
+        };
+
+        reconcile_missing_codex_cache_files(&mut cache, &[], &active_range());
+
+        assert_eq!(cache.codex_pending_paths, vec![key]);
     }
 }
