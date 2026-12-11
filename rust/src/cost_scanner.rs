@@ -176,27 +176,24 @@ pub struct CostSummary {
 }
 
 /// Per-model token counts
-#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ModelTokenCounts {
     pub input_tokens: u64,
     pub output_tokens: u64,
     /// Cache bucket. For Codex it is cached input already inside
     /// `input_tokens`; for Claude/Pi/OpenCode it is the sum of the separate
     /// `cache_read_tokens` + `cache_creation_tokens` lanes (see
-    /// [`cache_is_separate_from_input`]).
+    /// `cache_separate_from_input`).
     pub cached_tokens: u64,
     /// Cache-read lane, recorded only by sources that keep it outside
-    /// `input_tokens`. Defaults keep older serialized counts loadable.
-    #[serde(default)]
+    /// `input_tokens`.
     pub cache_read_tokens: u64,
     /// Cache-creation lane, recorded only by sources that keep it outside
     /// `input_tokens`.
-    #[serde(default)]
     pub cache_creation_tokens: u64,
     /// Whether the cache lanes are classes separate from `input_tokens`.
     /// Scanners set this from what their source records; pricing reads it
     /// instead of branching on a provider id.
-    #[serde(default)]
     pub cache_separate_from_input: bool,
     pub reasoning_tokens: Option<u64>,
 }
