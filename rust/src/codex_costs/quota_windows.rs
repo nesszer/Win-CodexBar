@@ -383,6 +383,14 @@ fn slice_from_row(row: &CodexSourceUsageRow, overlay: Option<&CodexPriorityOverl
         let cached = u64::try_from(row.cached.max(0)).unwrap_or(0).min(input);
         if model.ends_with("-priority") {
             CostUsagePricing::codex_fast_cost_usd_at_date(&model, input, cached, output, date)
+        } else if CostUsagePricing::codex_ultrafast_base_model(&model).is_some() {
+            CostUsagePricing::codex_day_aggregate_cost_usd(
+                &model,
+                input,
+                cached,
+                output,
+                Some(date),
+            )
         } else {
             CostUsagePricing::codex_cost_usd_at_date(&model, input, cached, output, date)
         }

@@ -17,9 +17,14 @@
     2b. Proven-tree gate - main/master pushes (not PRs, not merge-queue
                         pushes) whose HEAD tree equals a parent's tree skip
                         when that parent has a success 'ci/circleci: pr-check'
-                        status. Any git or API error runs the full checks.
+                        status. Any git or API error runs the full checks. On a
+                        skip, a node whose slice refreshes the target cache
+                        writes .circleci-refresh-check and continues to a
+                        cache-age check instead of halting; every other node
+                        halts.
 
-    Each true skip calls `circleci-agent step halt`. main/master and
+    Each true skip calls `circleci-agent step halt`, except the proven-tree
+    cache-refresh check above. main/master and
     merge-queue pushes never reach the docs-only gate, so they can never be
     skipped by a multi-commit docs-only diff. Unknown bases fail open (the checks run).
 
@@ -85,10 +90,13 @@ function New-FailOpenDecision {
 
 # Runs git and returns its exit code and first output line. Output is captured
 # in an array; piping a native command into Select-Object -First 1 makes
-# $LASTEXITCODE -1 on Windows PowerShell 5.1.
+# $LASTEXITCODE -1 on Windows PowerShell 5.1. Under the script's Stop
+# preference, 5.1 turns a redirected stderr line into a terminating error, so
+# a failing git call would throw instead of returning its exit code.
 function Invoke-GitFirstLine {
     param([Parameter(Mandatory)][string[]]$Arguments)
 
+    $ErrorActionPreference = 'Continue'
     $out = @(& git @Arguments 2>$null)
     $code = $LASTEXITCODE
     $line = ''
@@ -96,28 +104,30 @@ function Invoke-GitFirstLine {
     return [pscustomobject]@{ ExitCode = $code; Line = $line }
 }
 
-# Repo for the commit-status lookup: CBX_GITHUB_REPO (owner/repo) first, then the
-# CircleCI project vars, then the origin remote. Returns '' when none resolves.
+# Repo for the GitHub API reads: CBX_GITHUB_REPO (owner/repo), else the origin
+# remote. Returns '' when neither resolves. CIRCLE_PROJECT_USERNAME/REPONAME are
+# not used: on this project they name the CircleCI org, not the GitHub owner.
 function Get-GitHubRepoForStatus {
     param([Parameter(Mandatory)][string]$RepoRoot)
 
     $ownerRepo = '^[^/\s]+/[^/\s]+$'
     if ($env:CBX_GITHUB_REPO -match $ownerRepo) { return $env:CBX_GITHUB_REPO }
-    $circle = "$($env:CIRCLE_PROJECT_USERNAME)/$($env:CIRCLE_PROJECT_REPONAME)"
-    if ($circle -match $ownerRepo) { return $circle }
     $remote = Invoke-GitFirstLine -Arguments @('-C', $RepoRoot, 'remote', 'get-url', 'origin')
     if ($remote.ExitCode -ne 0) { return '' }
     return (Get-GitHubRepoFromRemote -Url $remote.Line)
 }
 
 # Unauthenticated reads. Returns 'success' only when the commit is the head of a
-# PR into main/master (so a full PR pipeline ran for it) and every CircleCI job
-# that reported pr-check on it finished green. Otherwise returns the blocking
-# state ('no-pr', 'pending', 'failure', '' ...). Throws on any API error.
+# PR into main/master, every CircleCI job that reported pr-check on it finished
+# green, and at least one of those jobs provably ran every node's slice (a gate
+# halt also reports green). Otherwise returns the blocking state ('no-pr',
+# 'pending', 'failure', 'unproven', '' ...). Throws on a GitHub API error; a
+# CircleCI read that fails only drops that job as evidence.
 function Get-PrCheckStatusState {
     param(
         [Parameter(Mandatory)][string]$Repo,
-        [Parameter(Mandatory)][string]$Sha
+        [Parameter(Mandatory)][string]$Sha,
+        [Parameter(Mandatory)][string]$Project
     )
 
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
@@ -128,7 +138,9 @@ function Get-PrCheckStatusState {
     $prHeads = @($pulls | Where-Object { $_.head.sha -eq $Sha -and ([string]$_.base.ref -in @('main', 'master')) })
     if ($prHeads.Count -eq 0) { return 'no-pr' }
     $statuses = @(Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/commits/$Sha/statuses?per_page=100" -Headers $headers -Method Get | ForEach-Object { $_ })
-    return (Get-PrCheckAggregateState -Statuses $statuses)
+    # A stalled read times out and only drops that job as evidence.
+    $circleRead = { param($Uri) Invoke-RestMethod -Uri $Uri -Headers @{ 'User-Agent' = 'codexbar-pr-check' } -Method Get -TimeoutSec 20 }
+    return (Get-PrCheckEvidenceState -Statuses $statuses -Sha $Sha -Project $Project -Fetch $circleRead)
 }
 
 # Gate 2b. Fails open: any git or API problem returns a run decision.
@@ -161,8 +173,10 @@ function Get-ProvenTreeGateDecision {
         if ($matchingParents.Count -gt 0) {
             $repo = Get-GitHubRepoForStatus -RepoRoot $RepoRoot
             if ([string]::IsNullOrWhiteSpace($repo)) { return New-FailOpenDecision 'GitHub owner/repo is unknown.' }
+            $project = [string]$env:CBX_CIRCLECI_PROJECT
+            if ($project -cnotmatch '^circleci/[A-Za-z0-9]+/[A-Za-z0-9]+$') { return New-FailOpenDecision 'CircleCI project slug (CBX_CIRCLECI_PROJECT) is unknown.' }
             foreach ($parent in $matchingParents) {
-                $parent.PrCheckState = Get-PrCheckStatusState -Repo $repo -Sha $parent.Sha
+                $parent.PrCheckState = Get-PrCheckStatusState -Repo $repo -Sha $parent.Sha -Project $project
             }
         }
         return Get-ProvenTreeDecision -HeadTree $headTree -Parents $parents
@@ -184,6 +198,28 @@ Write-Host $trigger.Reason
 if (($Branch -in @('main', 'master')) -and [string]::IsNullOrWhiteSpace($PrUrl)) {
     $proven = Get-ProvenTreeGateDecision -RepoRoot $RepoRoot -Sha $Sha
     if ($proven.Skip) {
+        # A node whose slice refreshes the target cache does not halt: it marks
+        # the checkout so its slice step can check the restored cache age and
+        # either skip the save (fresh) or rebuild and save under a unique epoch
+        # (stale). Every other slice halts exactly as before.
+        $nodeSlice = 'ci'
+        try {
+            $nodeSlice = Get-CiSliceForNode -NodeIndex ([string]$env:CIRCLE_NODE_INDEX) -NodeTotal ([string]$env:CIRCLE_NODE_TOTAL)
+        } catch {
+            Write-Host "Node slice lookup failed ($($_.Exception.Message)): halting as before."
+        }
+        # Only main refreshes: master saves under 'base' in branch scope, so a
+        # stale stamp there could never be replaced and every push would rebuild.
+        if ($Branch -ceq 'main' -and (Get-ProvenSkipSliceAction -Slice $nodeSlice -RefreshLimits $script:TargetCacheRefreshLimits) -eq 'refresh-check') {
+            Write-Host "$($proven.Reason) (checking target cache age)"
+            if (-not $PlanOnly) {
+                $markerPath = Join-Path $RepoRoot '.circleci-refresh-check'
+                # The marker holds this job's id, which no commit can know ahead of time,
+                # so a committed .circleci-refresh-check never passes the slice step's check.
+                [System.IO.File]::WriteAllText($markerPath, [string]$env:CIRCLE_WORKFLOW_JOB_ID, (New-Object System.Text.UTF8Encoding($false)))
+            }
+            exit 0
+        }
         Invoke-GateHalt -Reason $proven.Reason
         exit 0
     }
@@ -205,10 +241,8 @@ if ($isMainPush) {
         $prNumber = ''
         if ($PrUrl -match '/pull/(\d+)') { $prNumber = $Matches[1] }
         if ([string]::IsNullOrWhiteSpace($prNumber)) { throw 'PR number not available from pipeline values.' }
-        if ([string]::IsNullOrWhiteSpace($env:CIRCLE_PROJECT_USERNAME) -or [string]::IsNullOrWhiteSpace($env:CIRCLE_PROJECT_REPONAME)) {
-            throw 'CIRCLE_PROJECT_USERNAME/REPONAME unavailable for pulls API fallback.'
-        }
-        $repo = "$($env:CIRCLE_PROJECT_USERNAME)/$($env:CIRCLE_PROJECT_REPONAME)"
+        $repo = Get-GitHubRepoForStatus -RepoRoot $RepoRoot
+        if ([string]::IsNullOrWhiteSpace($repo)) { throw 'GitHub owner/repo is unknown for the pulls API fallback.' }
         $pr = Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/pulls/$prNumber" -Headers @{ 'User-Agent' = 'codexbar-pr-check' }
         $baseSha = [string]$pr.base.sha
         if ([string]::IsNullOrWhiteSpace($baseSha)) { throw 'pulls API returned no base.sha.' }
@@ -225,8 +259,10 @@ if ($isMainPush) {
 if ($isMainPush -or -not [string]::IsNullOrWhiteSpace($base)) {
     if (-not $isMainPush) {
         # Two-dot tree diff: the base fetched at depth 1 may lack a merge
-        # base for a three-dot diff.
-        $changed = & git -C $RepoRoot diff --name-only "$base..$Sha"
+        # base for a three-dot diff. --no-renames lists both paths of a move:
+        # with rename detection on (git's default), moving src/lib.rs to
+        # docs/lib.md lists only docs/lib.md and would pass as docs-only.
+        $changed = & git -C $RepoRoot diff --name-only --no-renames "$base..$Sha"
         if ($LASTEXITCODE -ne 0) {
             Write-Host 'git diff against base failed: cannot evaluate docs-only gate; running full checks (fail open).'
             $changed = $null

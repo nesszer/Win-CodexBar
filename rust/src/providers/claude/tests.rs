@@ -1722,3 +1722,16 @@ fn subscription_login_method_follows_upstream_word_ordering() {
     assert!(is_subscription_login_method(Some("CLAUDE PRO")));
     assert!(!is_subscription_login_method(Some("Maximum API")));
 }
+
+#[tokio::test]
+async fn isolated_claude_account_without_a_credential_never_reads_the_ambient_login() {
+    // No cookie header and no OAuth token: the isolated fetch fails at once,
+    // without the desktop session, browser cookies, ambient OAuth or CLI.
+    let ctx = FetchContext {
+        source_mode: SourceMode::Auto,
+        token_account_isolated: true,
+        ..FetchContext::default()
+    };
+    let error = ClaudeProvider::new().fetch_usage(&ctx).await.unwrap_err();
+    assert!(matches!(error, ProviderError::AuthRequired));
+}

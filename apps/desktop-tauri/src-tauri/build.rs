@@ -16,6 +16,10 @@ fn emit_build_date() {
     println!("cargo:rerun-if-env-changed=SOURCE_DATE_EPOCH");
     println!("cargo:rerun-if-changed=src");
     println!("cargo:rerun-if-changed=../../../rust/src");
+    // generate_context! embeds the bundle icons from tauri.conf.json, but neither
+    // tauri_build nor rustc's dep-info lists them, so an icon-only change left a
+    // stale icon in the crate (CI probe on #1257).
+    println!("cargo:rerun-if-changed=../../../rust/icons");
     let seconds = std::env::var("SOURCE_DATE_EPOCH")
         .ok()
         .and_then(|value| value.trim().parse::<u64>().ok())

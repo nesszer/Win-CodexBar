@@ -400,7 +400,10 @@ pub fn build_contract_from_period_summary(
     let history_days = period.sidecar_days(Utc::now());
     let custom = CustomPricing::load();
     let native_models = model_rows(provider_id, &summary, &custom);
-    let native_coverage = coverage_for_models(&native_models);
+    let native_coverage = coverage_for_models(
+        &native_models,
+        recorded_rows_with_unpriced_usage(provider_id, &summary, &custom),
+    );
     let native_cost = known_subtotal(&native_models, &summary);
     let native_has_window_costs = native_models.iter().any(|model| model.cost_usd.is_some());
     let native_provenance = CostProvenance::for_window(
@@ -674,6 +677,16 @@ fn combine_provenance(left: CostProvenance, right: CostProvenance) -> CostProven
     }
 }
 
+/// Per-model rows for a period summary that was already scanned. Reads the
+/// custom pricing file but never rescans history.
+pub fn model_rows_for_period_summary(
+    provider_id: &str,
+    summary: &CostSummary,
+) -> Vec<SpendModelRow> {
+    let custom = CustomPricing::load();
+    model_rows(provider_id, summary, &custom)
+}
+
 fn model_rows(
     provider_id: &str,
     summary: &CostSummary,
@@ -683,34 +696,52 @@ fn model_rows(
     names.extend(summary.by_model_tokens.keys().cloned());
     names.extend(summary.unknown_models.iter().cloned());
     names.extend(summary.unknown_token_rows_by_model.keys().cloned());
+    // Every recorded name keeps its row so provider totals include its spend. Names are
+    // trimmed for display; the Models view merges equal names and drops blank ones.
+    // Lookups use the raw key so counts stay attached to the name they were recorded under.
+    // A model the scan marked unpriced has no estimated cost. Its by_model total can
+    // still hold recorded (imported) spend — the unpriced native paths only ever add a
+    // zero placeholder — so a positive total stays known while zero stays unpriced.
+    let unpriced_by_scan: HashSet<&str> = match &summary.model_pricing_completeness {
+        crate::cost_scanner::ModelPricingCompleteness::Partial { unpriced_models } => {
+            unpriced_models.iter().map(String::as_str).collect()
+        }
+        crate::cost_scanner::ModelPricingCompleteness::Complete => HashSet::new(),
+    };
     let mut rows: Vec<_> = names
         .into_iter()
-        .map(|model| {
+        .map(|key| {
             // Unknown counts stay `None` and are never summed as zero, so a
             // custom-rate cost is not computed from them either.
-            let counts = (!model_tokens_unknown(summary, &model)).then(|| {
+            let counts = (!model_tokens_unknown(summary, &key)).then(|| {
                 summary
                     .by_model_tokens
-                    .get(&model)
+                    .get(&key)
                     .cloned()
                     .unwrap_or_default()
             });
-            let custom_rates = custom.rates(provider_id, &model);
+            let custom_rates = custom.rates(provider_id, key.trim());
             // Exact-match overlay is authoritative when present. Missing fields
             // remain unknown rather than falling back to built-in/model.dev rates.
             let cost_usd = if let Some(rates) = custom_rates {
                 counts.as_ref().and_then(|counts| rates.cost(counts))
-            } else if summary.unknown_models.contains(&model) {
+            } else if summary.unknown_models.contains(&key) {
                 None
+            } else if unpriced_by_scan.contains(key.as_str()) {
+                summary
+                    .by_model
+                    .get(&key)
+                    .copied()
+                    .filter(|value| value.is_finite() && *value > 0.0)
             } else {
                 summary
                     .by_model
-                    .get(&model)
+                    .get(&key)
                     .copied()
                     .filter(|value| value.is_finite() && *value >= 0.0)
             };
             SpendModelRow {
-                model,
+                model: key.trim().to_string(),
                 cost_usd,
                 input_tokens: counts.as_ref().map(|counts| counts.input_tokens),
                 output_tokens: counts.as_ref().map(|counts| counts.output_tokens),
@@ -744,7 +775,37 @@ fn model_tokens_unknown(summary: &CostSummary, model: &str) -> bool {
     }
 }
 
-fn coverage_for_models(models: &[SpendModelRow]) -> CostCoverageCounts {
+/// Model keys the scan marked unpriced that still show a recorded cost (see
+/// `model_rows`). Their row is known for the subtotal, but the key also holds
+/// usage with no price, so coverage must still count it as unpriced.
+fn recorded_rows_with_unpriced_usage(
+    provider_id: &str,
+    summary: &CostSummary,
+    custom: &CustomPricing,
+) -> u32 {
+    let crate::cost_scanner::ModelPricingCompleteness::Partial { unpriced_models } =
+        &summary.model_pricing_completeness
+    else {
+        return 0;
+    };
+    let mut keys: Vec<&str> = unpriced_models.iter().map(String::as_str).collect();
+    keys.sort_unstable();
+    keys.dedup();
+    keys.into_iter()
+        .filter(|key| custom.rates(provider_id, key.trim()).is_none())
+        .filter(|key| !summary.unknown_models.contains(*key))
+        .filter(|key| {
+            summary
+                .by_model
+                .get(*key)
+                .is_some_and(|value| value.is_finite() && *value > 0.0)
+        })
+        .count()
+        .try_into()
+        .unwrap_or(u32::MAX)
+}
+
+fn coverage_for_models(models: &[SpendModelRow], recorded_but_unpriced: u32) -> CostCoverageCounts {
     let mut coverage = CostCoverageCounts::default();
     for model in models {
         if model.cost_usd.is_some() {
@@ -753,6 +814,10 @@ fn coverage_for_models(models: &[SpendModelRow]) -> CostCoverageCounts {
             coverage.unpriced = coverage.unpriced.saturating_add(1);
         }
     }
+    // A shared key with recorded spend and unpriced usage counts once, as unpriced.
+    let moved = recorded_but_unpriced.min(coverage.estimated);
+    coverage.estimated -= moved;
+    coverage.unpriced = coverage.unpriced.saturating_add(moved);
     coverage
 }
 

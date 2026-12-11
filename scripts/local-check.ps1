@@ -8,7 +8,7 @@ param(
     [switch]$ReleaseDoctor,
     [switch]$All,
     [string]$Version = "",
-    [ValidateSet("ci", "ci-checks", "ci-tests")]
+    [ValidateSet("ci", "ci-rust-checks", "ci-frontend", "ci-tests-a", "ci-tests-b")]
     [string]$Slice = ""
 )
 
@@ -79,9 +79,9 @@ function Write-StepTimings {
     $total = 0.0
     foreach ($timing in $script:StepTimings) {
         $total += $timing.Seconds
-        $lines.Add(($rowFormat -f $timing.Name, ("{0:N1}" -f $timing.Seconds)))
+        $lines.Add(($rowFormat -f $timing.Name, $timing.Seconds.ToString('0.0', [System.Globalization.CultureInfo]::InvariantCulture)))
     }
-    $lines.Add(($rowFormat -f "total", ("{0:N1}" -f $total)))
+    $lines.Add(($rowFormat -f "total", $total.ToString('0.0', [System.Globalization.CultureInfo]::InvariantCulture)))
     Write-Host ""
     Write-Host "==> Step timings ($Slice)" -ForegroundColor Cyan
     $lines | ForEach-Object { Write-Host $_ }
@@ -122,6 +122,7 @@ function Resolve-GitBash {
 # `cargo test --workspace` re-exports the ts-rs bridge types; any change or new
 # file under the generated dir means the committed TS has drifted from Rust.
 function Assert-GeneratedBindingsClean {
+    param([switch]$SkipOrphanCheck)
     $generatedDir = "apps/desktop-tauri/src/types/generated"
     Write-Host ""
     Write-Host "==> Generated bridge types are committed" -ForegroundColor Cyan
@@ -135,6 +136,7 @@ function Assert-GeneratedBindingsClean {
             throw "Generated bridge types in $generatedDir are stale: run cargo test -p codexbar-desktop-tauri export_bindings and commit the result"
         }
     }
+    if ($SkipOrphanCheck) { return }
     Invoke-TimedBlock -Name "Generated bridge types have no orphans" -Block {
         Assert-NoOrphanGeneratedBindings -GeneratedDir $generatedDir
     }
@@ -193,18 +195,20 @@ function Invoke-WorktreeStorageAudit {
     }
 }
 
-# Hosted pr-check slices. CircleCI runs them on two parallel nodes (see
-# .circleci/config.yml): node 0 runs ci-checks, node 1 runs ci-tests. -Slice ci runs
-# both in order; Blacksmith, fork validation and local runs use it. The fast checks
-# run first, so a mistake there fails in about a minute; the Rust test build and
-# tests come after clippy.
+# Hosted pr-check slices. CircleCI runs them on four parallel nodes (see
+# .circleci/config.yml): node 0 runs ci-rust-checks, node 1 runs ci-tests-a,
+# node 2 runs ci-frontend and node 3 runs ci-tests-b. -Slice ci runs every step
+# once; Blacksmith, fork validation and local runs use it. The fast checks run first, so a mistake there fails in about a
+# minute; clippy, the Rust test build and tests come last.
 if ($Slice -ne '') {
     Push-Location $RepoRoot
     try {
-        if ($Slice -in @('ci', 'ci-checks')) {
+        if ($Slice -in @('ci', 'ci-rust-checks')) {
             Invoke-Step "CircleCI helper tests" "powershell.exe" @("-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", "scripts\circleci-pr.tests.ps1")
             Invoke-Step "Rust format check" "cargo" @("fmt", "--all", "--check")
             Invoke-Step "GitHub write-safety tests" (Resolve-GitBash) @("scripts/gh-safe.tests.sh")
+        }
+        if ($Slice -in @('ci', 'ci-frontend')) {
             Invoke-Step "Interaction guard script tests" "node" @("--test", ".github/scripts/interaction-guard.test.mjs")
             Invoke-Step "Frontend install" "pnpm" @("--dir", "apps\desktop-tauri", "install", "--frozen-lockfile")
             Invoke-Step "Third-party notices freshness" "pnpm" @("--dir", "apps\desktop-tauri", "run", "notices:check")
@@ -213,12 +217,31 @@ if ($Slice -ne '') {
             Invoke-Step "Anti-slop rule tests" "pnpm" @("--dir", "apps\desktop-tauri", "run", "test:anti-slop")
             Invoke-Step "Frontend type check / build" "pnpm" @("--dir", "apps\desktop-tauri", "run", "build")
             Invoke-Step "Frontend tests" "pnpm" @("--dir", "apps\desktop-tauri", "test")
+        }
+        # Clippy belongs to ci-rust-checks but runs after the frontend steps, so
+        # -Slice ci keeps its order: fast checks first, workspace compiles last.
+        if ($Slice -in @('ci', 'ci-rust-checks')) {
             Invoke-Step "Rust clippy (workspace)" "cargo" @("clippy", "--workspace", "--all-targets", "--", "-D", "warnings")
         }
-        if ($Slice -in @('ci', 'ci-tests')) {
+        # The two test slices build the same test binaries and split the run by
+        # test path. libtest runs a test that contains any filter and skips a
+        # test that contains any --skip, so the halves are complementary: every
+        # test runs exactly once across the two nodes. ci-tests-b keeps most of
+        # the process-spawning tests, which share the CPU badly, so ci-tests-a
+        # takes more of the test count (warm job 2475: 29 s against 59 s of lib
+        # tests with providers:: alone).
+        if ($Slice -in @('ci', 'ci-tests-a', 'ci-tests-b')) {
+            $testSplit = @("providers::", "cli::", "commands::")
+            $testFilter = @(switch ($Slice) {
+                'ci-tests-a' { @("--") + $testSplit }
+                'ci-tests-b' { @("--") + @($testSplit | ForEach-Object { "--skip", $_ }) }
+                default { @() }
+            })
             Invoke-Step "Rust test build (workspace)" "cargo" @("test", "--workspace", "--no-run", "--timings")
-            Invoke-Step "Rust tests (workspace)" "cargo" @("test", "--workspace")
-            Assert-GeneratedBindingsClean
+            Invoke-Step "Rust tests (workspace)" "cargo" (@("test", "--workspace") + $testFilter)
+            # Each half rewrites only its own export_bindings files, so both check
+            # for drift. The orphan check reruns every export, so one node is enough.
+            Assert-GeneratedBindingsClean -SkipOrphanCheck:($Slice -eq 'ci-tests-a')
         }
     } finally {
         Pop-Location
@@ -254,6 +277,7 @@ try {
         Invoke-Step "Tauri Rust tests" "cargo" @("test", "--manifest-path", "apps\desktop-tauri\src-tauri\Cargo.toml")
     }
     if ($All -or $Frontend) {
+        Invoke-Step "Frontend Oxlint" "pnpm" @("--dir", "apps\desktop-tauri", "run", "lint")
         Invoke-Step "Frontend tests" "pnpm" @("--dir", "apps\desktop-tauri", "test")
         Invoke-Step "Frontend build" "pnpm" @("--dir", "apps\desktop-tauri", "run", "build")
     }

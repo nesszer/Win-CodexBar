@@ -9,10 +9,13 @@ import type {
   ProviderDetail,
   ProviderSummary,
   ProviderUsageSnapshot,
+  RateWindowSnapshot,
   SpendContract,
   UpdateStatePayload,
+  SpendModelCurrencyGroup,
   UsageSpendRow,
   UsageSpendSummary,
+  WindowPaceDetail,
 } from "../../types/bridge";
 import type { LocalSpendFixture, ProofScenario } from "./scenarios";
 import { dayKey } from "./common";
@@ -75,6 +78,43 @@ export function providerSummaries(scenario: ProofScenario): ProviderSummary[] {
   }));
 }
 
+const PROOF_WEEK_WINDOW_MINUTES = 7 * 24 * 60;
+
+/**
+ * Fixture-only pace values. Rust computes the real budget and chart; the proof build
+ * fills each weekly or longer window that has a reset with fixed, synthetic numbers so
+ * the pace UI still shows in proof mode. The chart projects 10 points above current use.
+ */
+function proofWindowPaces(snapshot: ProviderUsageSnapshot | undefined): WindowPaceDetail[] {
+  if (!snapshot) return [];
+  const windows: [string, RateWindowSnapshot | null | undefined][] = [
+    ["primary", snapshot.primary],
+    ["secondary", snapshot.secondary],
+    ["model-specific", snapshot.modelSpecific],
+    ["tertiary", snapshot.tertiary],
+    ...snapshot.extraRateWindows.map((extra): [string, RateWindowSnapshot] => [
+      `extra-${extra.id}`,
+      extra.window,
+    ]),
+  ];
+  const paces: WindowPaceDetail[] = [];
+  for (const [windowId, window] of windows) {
+    if (!window || window.isExhausted || window.isInformational) continue;
+    if (window.windowMinutes == null || window.windowMinutes < PROOF_WEEK_WINDOW_MINUTES) continue;
+    if (window.resetsAt == null) continue;
+    paces.push({
+      windowId,
+      budget: { now: 4, nextHour: 1, nextFiveHours: 3, today: 6 },
+      chart: {
+        elapsedPercent: 60,
+        usedPercent: window.usedPercent,
+        projectedPercent: Math.min(100, window.usedPercent + 10),
+      },
+    });
+  }
+  return paces;
+}
+
 export function providerDetail(
   scenario: ProofScenario,
   providerId: string,
@@ -117,6 +157,7 @@ export function providerDetail(
     subscription: snapshot?.subscription ?? null,
     cost: snapshot?.cost ?? null,
     pace: snapshot?.pace ?? null,
+    paceAuthoritative: snapshot?.paceAuthoritative,
     lastError: snapshot?.error ?? null,
     errorState: snapshot?.errorState ?? null,
     dashboardUrl: `https://${providerId}.example.com/usage`,
@@ -128,6 +169,7 @@ export function providerDetail(
     region: null,
     manualCookieMissing: false,
     acceptsManualUserAgent: entry?.acceptsManualUserAgent ?? false,
+    windowPaces: proofWindowPaces(snapshot),
   };
 }
 
@@ -270,6 +312,50 @@ function usageSpendContract(scenario: ProofScenario, reportingPeriod: string): S
   return spendContract("all", reportingPeriod);
 }
 
+/** Synthetic Models view for the usage-spend-models scenario: one priced USD group and one partial EUR group. */
+function usageSpendModelGroups(): SpendModelCurrencyGroup[] {
+  const priced: Array<[string, string, string, number, number]> = [
+    ["codex", "Codex", "proof-model-a", 3, 300000],
+    ["claude", "Claude", "proof-model-b", 2, 200000],
+    ["codex", "Codex", "proof-model-c", 1.5, 150000],
+    ["pi", "Pi", "proof-model-d", 1, 100000],
+    ["claude", "Claude", "proof-model-e", 1, 100000],
+    ["codex", "Codex", "proof-model-f", 0.8, 80000],
+    ["pi", "Pi", "proof-model-g", 0.7, 70000],
+  ];
+  const pricedTotal = priced.reduce((sum, [, , , cost]) => sum + cost, 0);
+  return [
+    {
+      currency: "USD",
+      basis: "cost",
+      partial: false,
+      modelCount: priced.length,
+      collapsedRowCount: 5,
+      rows: priced.map(([providerId, providerName, model, costUsd, totalTokens]) => ({
+        providerId,
+        providerName,
+        model,
+        costUsd,
+        totalTokens,
+        share: costUsd / pricedTotal,
+      })),
+    },
+    // Rendering-only stress case: the shipped Models view is always USD, so a
+    // non-USD group with model rows never appears in production.
+    {
+      currency: "EUR",
+      basis: "tokens",
+      partial: true,
+      modelCount: 2,
+      collapsedRowCount: 2,
+      rows: [
+        { providerId: "mistral", providerName: "Mistral", model: "proof-model-h", costUsd: null, totalTokens: 52000, share: null },
+        { providerId: "mistral", providerName: "Mistral", model: "proof-model-i", costUsd: null, totalTokens: 18000, share: null },
+      ],
+    },
+  ];
+}
+
 export function usageSpendSummary(scenario: ProofScenario, now: Date): UsageSpendSummary {
   const reportingPeriod = scenario.settings.spendDashboardPeriod ?? "rolling:30";
   const rows: UsageSpendRow[] = scenario.catalog.flatMap((entry) => {
@@ -303,5 +389,6 @@ export function usageSpendSummary(scenario: ProofScenario, now: Date): UsageSpen
     dashboardTimezone: "UTC",
     costTrackingEnabled: scenario.settings.costUsageEnabled ?? true,
     tokenActivity: [],
+    modelGroups: scenario.name === "usage-spend-models" ? usageSpendModelGroups() : [],
   };
 }

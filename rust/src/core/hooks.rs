@@ -3,6 +3,7 @@
 //! Loads rules from `hooks.json` next to `settings.json` and runs matching
 //! binaries with a narrow env whitelist + JSON stdin payload.
 
+use super::ProviderPlanObservation;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::Write;
@@ -94,6 +95,15 @@ pub struct HookEvent {
     /// Secondary quota reset timestamp, when known.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub secondary_reset_at: Option<String>,
+    /// Raw provider plan id (provenance only), when the provider reported one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plan: Option<String>,
+    /// Where `plan` came from: `usage_response`, `oauth_claims`, `pat_whoami` or `local_rpc`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plan_source: Option<String>,
+    /// When `plan` was observed (UTC).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plan_observed_at: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status: Option<String>,
     pub timestamp: String,
@@ -113,6 +123,9 @@ impl HookEvent {
             secondary_usage_percent: None,
             secondary_window_minutes: None,
             secondary_reset_at: None,
+            plan: None,
+            plan_source: None,
+            plan_observed_at: None,
             status: None,
             timestamp: format_utc(chrono::Utc::now()),
         }
@@ -172,6 +185,14 @@ impl HookEvent {
         self
     }
 
+    /// Plan provenance from a sampled observation. Never promotes a display label.
+    pub fn with_plan_observation(mut self, plan: &ProviderPlanObservation) -> Self {
+        self.plan = Some(plan.raw_plan.clone());
+        self.plan_source = Some(plan.source.as_str().to_string());
+        self.plan_observed_at = Some(format_utc(plan.observed_at));
+        self
+    }
+
     pub fn with_timestamp(mut self, ts: chrono::DateTime<chrono::Utc>) -> Self {
         self.timestamp = format_utc(ts);
         self
@@ -218,6 +239,15 @@ impl HookEvent {
                 "CODEXBAR_REMAINING_PERCENT".into(),
                 format_number(remaining),
             );
+        }
+        if let Some(plan) = &self.plan {
+            env.insert("CODEXBAR_PLAN".into(), plan.clone());
+        }
+        if let Some(source) = &self.plan_source {
+            env.insert("CODEXBAR_PLAN_SOURCE".into(), source.clone());
+        }
+        if let Some(observed_at) = &self.plan_observed_at {
+            env.insert("CODEXBAR_PLAN_OBSERVED_AT".into(), observed_at.clone());
         }
         if let Some(status) = &self.status {
             env.insert("CODEXBAR_STATUS".into(), status.clone());

@@ -338,6 +338,65 @@ fn deleted_pending_path_is_pruned_after_complete_discovery() {
 }
 
 #[test]
+fn pending_archived_rollout_stays_queued_while_only_its_twin_remains() {
+    let (root, sessions, cache_root) = codex_scan_dirs();
+    let age = |path: &std::path::Path, secs: u64| {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(secs))
+            .unwrap();
+    };
+    // One admitted file per pass keeps `mid` and the archive queued; the
+    // archive is oldest, so it is always the deferred candidate.
+    let decoy = write_codex_session_fixture(&sessions, "decoy.jsonl", 100);
+    let mid = write_codex_session_fixture(&sessions, "mid.jsonl", 150);
+    let plain = write_codex_session_fixture_with_inputs(&sessions, "archived.jsonl", &[200, 300]);
+    let body = std::fs::read(&plain).unwrap();
+    let twin = std::path::PathBuf::from(format!("{}.zst", plain.display()));
+    let zst = ruzstd::encoding::compress_to_vec(
+        body.as_slice(),
+        ruzstd::encoding::CompressionLevel::Fastest,
+    );
+    std::fs::write(&twin, zst).unwrap();
+    age(&twin, 3600);
+    age(&decoy, 10);
+    age(&mid, 60);
+    std::fs::rename(&plain, root.path().join("archived-plain-moved.jsonl")).unwrap();
+    let key = plain.to_string_lossy().to_string();
+    let mid_key = mid.to_string_lossy().to_string();
+
+    let scan = |candidate_limit: usize| {
+        let mut options = CostScanOptions::app_driven();
+        options.codex_candidate_limit = candidate_limit;
+        CostScanner::new(7)
+            .with_options(options)
+            .with_cache_root(&cache_root)
+            .with_sessions_dirs(vec![sessions.clone()])
+            .scan_codex_detailed_with_cache(None)
+    };
+
+    let (first, _, first_cache) = scan(1);
+    assert_eq!(first.input_tokens, 100);
+    assert!(first_cache.codex_scan_incomplete);
+    assert!(first_cache.codex_pending_paths.contains(&key));
+    assert!(first_cache.codex_pending_paths.contains(&mid_key));
+
+    // The queued path names only the `.zst` twin now; it must survive both
+    // retention passes instead of being pruned as missing while `mid` is
+    // admitted and parsed.
+    let (_, _, second_cache) = scan(1);
+    assert!(second_cache.codex_scan_incomplete);
+    assert_eq!(second_cache.codex_pending_paths, vec![key.clone()]);
+
+    let (third, _, third_cache) = scan(0);
+    assert_eq!(third.sessions_count, 3);
+    assert!(!third_cache.codex_scan_incomplete);
+    assert!(third_cache.codex_pending_paths.is_empty());
+}
+
+#[test]
 fn legacy_cache_json_defaults_bounded_scan_state() {
     let legacy = r#"{"last_scan_unix_ms":0,"files":{},"days":{}}"#;
     let cache: CostUsageCache = serde_json::from_str(legacy).unwrap();

@@ -52,6 +52,7 @@ function provider(extra = true): ProviderDetail {
     region: null,
     manualCookieMissing: false,
     acceptsManualUserAgent: false,
+    windowPaces: [],
   };
 }
 

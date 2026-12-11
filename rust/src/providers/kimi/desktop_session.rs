@@ -440,7 +440,12 @@ mod tests {
             .arg(target_root.path().join(DESKTOP_APP_DIR))
             .output()
             .unwrap();
-        assert!(status.status.success(), "mklink /J failed");
+        assert!(
+            status.status.success(),
+            "mklink /J failed: {} {}",
+            String::from_utf8_lossy(&status.stdout).trim(),
+            String::from_utf8_lossy(&status.stderr).trim()
+        );
         assert!(session(root.path()).access_token().is_none());
     }
 

@@ -96,6 +96,7 @@ pub(super) fn empty_summary() -> UsageSpendSummary {
         cost_tracking_enabled: true,
         token_activity: Vec::new(),
         trend: None,
+        model_groups: Vec::new(),
     }
 }
 
@@ -106,12 +107,36 @@ fn only_a_summary_rebuild_may_refresh_opencodex_pricing() {
     coordinator.cache = Some(CachedUsageSpendSummary {
         key: "day|30".to_string(),
         summary: empty_summary(),
+        model_sources: Vec::new(),
         refresh_owner: None,
     });
     // A cached read starts no network work; a forced or new key rebuilds.
     assert!(coordinator.reusable("day|30", false).is_some());
     assert!(coordinator.reusable("day|30", true).is_none());
     assert!(coordinator.reusable("day|7", false).is_none());
+}
+
+#[test]
+fn hidden_sources_do_not_change_the_usage_spend_cache_key() {
+    // Hidden sources are applied after the cached read, so a hide or show toggle
+    // re-ranks the cached summary instead of rebuilding it.
+    let shown = codexbar::settings::Settings::default();
+    let hidden = codexbar::settings::Settings {
+        spend_dashboard_hidden_source_ids: vec!["codex".to_string()],
+        ..codexbar::settings::Settings::default()
+    };
+    assert_eq!(
+        usage_spend_cache_key(
+            &[],
+            codexbar::cost_reporting_period::CostReportingPeriod::Rolling(30),
+            &shown
+        ),
+        usage_spend_cache_key(
+            &[],
+            codexbar::cost_reporting_period::CostReportingPeriod::Rolling(30),
+            &hidden
+        ),
+    );
 }
 
 #[test]

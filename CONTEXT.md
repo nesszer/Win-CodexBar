@@ -50,9 +50,12 @@ The hosted Windows check runs this command from the repo root:
 .\scripts\local-check.ps1 -Slice ci
 ```
 
-It runs these steps in order. `-Slice ci-checks` runs steps 1 to 12, and
-`-Slice ci-tests` runs steps 13 to 15. On CircleCI the two slices run on two
-parallel nodes (node 0 and node 1) and report one `ci/circleci: pr-check` status.
+It runs these steps in order. `-Slice ci-rust-checks` runs steps 1 to 3 and 12,
+`-Slice ci-frontend` runs steps 4 to 11, and `-Slice ci-tests-a` and
+`-Slice ci-tests-b` each run steps 13 to 15 on half of the tests
+(split by test path; see `.github/CI.md`). On CircleCI the four slices run on four parallel
+nodes (nodes 0, 2, 1 and 3 respectively) and report one `ci/circleci: pr-check`
+status.
 
 1. `scripts/circleci-pr.tests.ps1` (CI gate tests)
 2. `cargo fmt --all --check`
@@ -78,14 +81,42 @@ CircleCI copies that folder to the `ci-timings` artifact.
 
 On CircleCI, Rust uses rustup's `minimal` profile with `rustfmt` and `clippy`. The
 job also sets `CARGO_PROFILE_DEV_DEBUG=0` and `rust-lld` as the MSVC linker. Both
-apply to the CircleCI job only. The job also enables incremental compilation for
-workspace crates (`CARGO_PROFILE_DEV_INCREMENTAL=true`), and its target cache key
-ends with the ISO week from `.circleci-cache-week`.
+apply to the CircleCI job only. The job restores the mtimes of unchanged source
+files from a hash manifest saved with the target cache, so a crate whose inputs
+didn't change isn't rebuilt (`.github/CI.md`). It also enables incremental compilation for
+workspace crates (`CARGO_PROFILE_DEV_INCREMENTAL=true`), runs Rust tests with 8
+threads on the 4 vCPUs (`RUST_TEST_THREADS=8`, because most tests wait rather than
+compute). Its `pr-check-target-v5` key puts a scope checksum right after the
+node index: the gate step writes `main` for a non-PR `main` push and
+`branch:<name>` for every other branch, so through the stock config `main` never
+restores a `v5` cache a PR branch saved (`.github/CI.md` lists the limits) and each branch reuses its own saves (at most one per node per week for the
+same Rust pin, lockfile and manifests).
+The key then carries the ISO week from `.circleci-cache-week` and an epoch from
+`.circleci-cache-epoch`, which a slow `main` push — or a
+proven-tree-skipped push whose restored cache stamp is stale — sets to a unique
+per-build value to refresh a stale cache. A PR branch saves its target cache
+only when that node's compile step (clippy on node 0, the test build on nodes 1
+and 3) ran past the 90 s refresh limit; a fast branch build halts before the
+target save on those nodes.
+
+Toolchains are not cached on CircleCI. Rust is installed fresh on every run, and
+rustup checks components against the release manifest from static.rust-lang.org.
+Node is needed only on node 2. If the CircleCI image already reports the exact pin,
+the image's own Node is used. Otherwise, the official zip is downloaded and checked
+against the SHA-256 pinned in `scripts/circleci-pinned-node.sha256`. Any pipeline can write a CircleCI cache, so
+an executable toolchain is never restored from one. The build caches stay; their
+trust boundary is described in `.github/CI.md`. Setup timings are written to `setup-timings-<slice>.txt` in the
+`ci-timings` artifact (see `.github/CI.md`).
 
 A push to `main` or `master` skips the full checks when HEAD has the same tree as a
 parent that is the head of a PR into `main` and whose every `ci/circleci: pr-check`
-job finished green. The skip fails open, and merge-queue pushes always run the full
-checks. A PR run halted by `CI_BUDGET_MODE` or the docs-only gate also counts as green.
+job finished green, with at least one of those jobs having run every node's
+local-check slice. On a `main` skip, the nodes that refresh the target cache
+still run a cache-age check instead of halting (see `.github/CI.md`); `master`
+halts. A PR run halted
+by `CI_BUDGET_MODE` or the docs-only gate
+reports green but doesn't count, so a docs-only merge runs the full checks on
+`main`. The skip fails open, and merge-queue pushes always run the full checks.
 
 The slice doesn't build the installer or release assets, and it doesn't prove UI behavior.
 

@@ -1,6 +1,7 @@
 use super::CodexApi;
 use crate::core::{
-    CostSnapshot, NamedRateWindow, ProviderError, RateWindow, RateWindowCadence, UsageSnapshot,
+    CostSnapshot, NamedRateWindow, PlanSource, ProviderError, ProviderPlanObservation, RateWindow,
+    RateWindowCadence, UsageSnapshot,
 };
 use chrono::{DateTime, TimeZone, Utc};
 
@@ -44,6 +45,11 @@ impl CodexApi {
         if let Some(method) = login_method {
             usage = usage.with_login_method(method);
         }
+        usage.plan_observation = ProviderPlanObservation::new(
+            plan_type.as_deref(),
+            PlanSource::UsageResponse,
+            usage.updated_at,
+        );
 
         // Extract credits if present
         let cost = self.extract_credits(json);

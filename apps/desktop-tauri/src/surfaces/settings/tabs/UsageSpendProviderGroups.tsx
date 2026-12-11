@@ -79,8 +79,8 @@ export function UsageSpendProviderGroups({ groups, caption, t, showHeading = tru
                     {group.hasPartialModelHistory && (
                       <span className="settings-section__caption">{t("UsageSpendPartialModelBreakdown")}</span>
                     )}
-                    {models.map((model) => (
-                      <div key={model.model} className="usage-spend-provider__model">
+                    {models.map((model, index) => (
+                      <div key={`${index}:${model.model}`} className="usage-spend-provider__model">
                         <SpendProviderIcon providerId={group.providerId} style="monochrome" />
                         <span style={{ minWidth: 0 }}>
                           {model.model}

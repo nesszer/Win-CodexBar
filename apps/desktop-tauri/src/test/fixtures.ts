@@ -99,6 +99,8 @@ export function makeSettings(overrides: Partial<SettingsSnapshot> = {}): Setting
     lowPowerModePreference: "off",
     providerQuotaWarnings: {},
     limitResetNotificationsEnabled: false,
+    codexResetCreditExpiryNotificationsEnabled: true,
+    upcomingResetNotificationsEnabled: false,
     sessionQuotaNotificationsEnabled: true,
     showPace: true,
     stackedTrayTopProvider: null,

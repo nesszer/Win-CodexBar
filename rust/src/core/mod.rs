@@ -23,6 +23,7 @@ mod limit_reset_policy;
 mod models_dev_pricing;
 mod models_dev_targets;
 mod openai_dashboard;
+pub mod pace_budget;
 mod pace_capability;
 mod provider;
 mod provider_factory;

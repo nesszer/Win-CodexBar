@@ -24,6 +24,21 @@ const PRICING_MODEL_ALIASES: [(&str, &str); 6] = [
     ("gemini-3.7-flash-safety-le", "gemini-3.7-flash"),
 ];
 
+const EXPLICIT_CATALOG_ENTRIES: [(&str, &str, &str); 1] = [(
+    "gpt-oss-120b-medium",
+    "google-vertex",
+    "openai/gpt-oss-120b-maas",
+)];
+
+fn explicit_catalog_entry(model: &str) -> Option<(&'static str, &'static str)> {
+    let model = model.trim();
+    EXPLICIT_CATALOG_ENTRIES
+        .iter()
+        .copied()
+        .find(|(name, _, _)| name.eq_ignore_ascii_case(model))
+        .map(|(_, provider_id, model_id)| (provider_id, model_id))
+}
+
 /// models.dev entries worth refreshing for unpriced history, grouped by
 /// models.dev provider: each unpriced model and, for a routing variant or a
 /// product alias, its pricing base model, routed the way a rescan prices them
@@ -39,6 +54,12 @@ fn refresh_targets(estimate: &LocalCostEstimate) -> BTreeMap<&'static str, HashS
             for (provider, model_id) in CostUsagePricing::claude_models_dev_pricing_targets(name) {
                 targets.entry(provider).or_default().insert(model_id);
             }
+        }
+        if let Some((provider, model_id)) = explicit_catalog_entry(model) {
+            targets
+                .entry(provider)
+                .or_default()
+                .insert(model_id.to_string());
         }
     }
     targets
@@ -85,40 +106,83 @@ pub(super) fn estimate_cost_usd(
         cache_read,
         cache_write,
         output,
-        |model, input, cache_read, cache_write, output| {
-            CostUsagePricing::claude_cost_usd_at_date(
+        |model, provider_id, input, cache_read, cache_write, output| match provider_id {
+            Some(provider_id) => explicit_catalog_cost_usd(
+                provider_id,
+                model,
+                input,
+                cache_read,
+                cache_write,
+                output,
+            ),
+            None => CostUsagePricing::claude_cost_usd_at_date(
                 model,
                 Some(pricing_date),
                 input,
                 cache_read,
                 cache_write,
                 output,
-            )
+            ),
         },
     )
 }
 
+fn explicit_catalog_cost_usd(
+    provider_id: &str,
+    model_id: &str,
+    input: i32,
+    cache_read: i32,
+    cache_write: i32,
+    output: i32,
+) -> Option<f64> {
+    let pricing = crate::core::lookup(provider_id, model_id)?;
+    let count = |tokens: i32| u64::try_from(tokens).unwrap_or(0);
+    Some(
+        CostUsagePricing::claude_models_dev_cost_usd_with_one_hour_writes(
+            pricing,
+            count(input),
+            count(cache_read),
+            count(cache_write),
+            0,
+            count(output),
+        ),
+    )
+}
+
 /// Prices the exact recorded model first, so an explicitly catalogued variant keeps its own
-/// price, then the pricing base model of a known routing variant or product alias. The recorded
-/// model name itself is never rewritten; only the price lookup resolves.
+/// price, then the pricing base model of a known routing variant or product alias, then an
+/// explicit catalog entry for a model no first-party vendor prices. The recorded model name
+/// itself is never rewritten; only the price lookup resolves.
 fn estimate_cost_usd_with(
     model: Option<&str>,
     input: u64,
     cache_read: u64,
     cache_write: u64,
     output: u64,
-    price: impl Fn(&str, i32, i32, i32, i32) -> Option<f64>,
+    price: impl Fn(&str, Option<&str>, i32, i32, i32, i32) -> Option<f64>,
 ) -> Option<f64> {
     let model = model.map(str::trim).filter(|value| !value.is_empty())?;
     let input = i32::try_from(input).ok()?;
     let cache_read = i32::try_from(cache_read).ok()?;
     let cache_write = i32::try_from(cache_write).ok()?;
     let output = i32::try_from(output).ok()?;
-    let resolve = |candidate: &str| {
-        price(candidate, input, cache_read, cache_write, output)
-            .filter(|cost| cost.is_finite() && *cost >= 0.0)
+    let resolve = |candidate: &str, provider_id: Option<&str>| {
+        price(
+            candidate,
+            provider_id,
+            input,
+            cache_read,
+            cache_write,
+            output,
+        )
+        .filter(|cost| cost.is_finite() && *cost >= 0.0)
     };
-    resolve(model).or_else(|| pricing_base_model(model).and_then(resolve))
+    resolve(model, None)
+        .or_else(|| pricing_base_model(model).and_then(|base| resolve(base, None)))
+        .or_else(|| {
+            explicit_catalog_entry(model)
+                .and_then(|(provider_id, model_id)| resolve(model_id, Some(provider_id)))
+        })
 }
 
 /// Pricing base for a recorded model: a product alias's catalogued model, or the base of a
@@ -298,8 +362,22 @@ mod pricing_alias_tests {
     /// injected catalog instead of the per-user models.dev cache.
     fn snapshot_price(
         snapshot: &ModelsDevPricingSnapshot,
-    ) -> impl Fn(&str, i32, i32, i32, i32) -> Option<f64> + '_ {
-        move |model, input, cache_read, cache_write, output| {
+    ) -> impl Fn(&str, Option<&str>, i32, i32, i32, i32) -> Option<f64> + '_ {
+        move |model, provider_id, input, cache_read, cache_write, output| {
+            if let Some(provider_id) = provider_id {
+                let pricing = snapshot.lookup(provider_id, model)?;
+                let count = |tokens: i32| u64::try_from(tokens).unwrap_or(0);
+                return Some(
+                    CostUsagePricing::claude_models_dev_cost_usd_with_one_hour_writes(
+                        pricing,
+                        count(input),
+                        count(cache_read),
+                        count(cache_write),
+                        0,
+                        count(output),
+                    ),
+                );
+            }
             let normalized = CostUsagePricing::normalize_claude_model(model);
             CostUsagePricing::resolve_claude_pricing(model, &normalized, Some(snapshot)).map(
                 |resolution| {
@@ -534,6 +612,103 @@ mod pricing_alias_tests {
         assert_eq!(
             CostUsagePricing::claude_models_dev_pricing_targets("gemini-pro-default"),
             [("google", "gemini-pro-default".to_string())]
+        );
+    }
+}
+
+#[cfg(test)]
+mod explicit_catalog_tests {
+    use std::collections::HashSet;
+
+    use super::{estimate_cost_usd, refresh_targets};
+    use crate::spend_contract::LocalCostEstimate;
+    use chrono::{DateTime, TimeZone, Utc};
+
+    const VERTEX_CATALOG: &str = r#"{
+        "google-vertex": {
+            "id": "google-vertex",
+            "name": "Vertex",
+            "models": {
+                "openai/gpt-oss-120b-maas": {
+                    "id": "openai/gpt-oss-120b-maas",
+                    "cost": {"input": 0.09, "output": 0.36}
+                }
+            }
+        }
+    }"#;
+
+    const RESELLER_CATALOG: &str = r#"{
+        "fixture-reseller": {
+            "id": "fixture-reseller",
+            "name": "Fixture Reseller",
+            "models": {
+                "gpt-oss-120b": {
+                    "id": "gpt-oss-120b",
+                    "cost": {"input": 5, "output": 6}
+                }
+            }
+        }
+    }"#;
+
+    fn at() -> DateTime<Utc> {
+        Utc.with_ymd_and_hms(2026, 6, 1, 0, 0, 0).unwrap()
+    }
+
+    fn cost_with_catalog(catalog: &str, model: &str) -> Option<f64> {
+        crate::core::with_catalog_json_for_tests(catalog, || {
+            estimate_cost_usd(at(), Some(model), 100, 50, 0, 37)
+        })
+    }
+
+    #[test]
+    fn gpt_oss_medium_prices_at_the_google_vertex_list_price() {
+        let cost = cost_with_catalog(VERTEX_CATALOG, "gpt-oss-120b-medium")
+            .expect("the Vertex entry should price the recorded model");
+        let expected = 100.0 * 0.09e-6 + 50.0 * 0.09e-6 + 37.0 * 0.36e-6;
+        assert!((cost - expected).abs() < 1e-12, "{cost} != {expected}");
+        assert!(cost_with_catalog(VERTEX_CATALOG, "GPT-OSS-120B-MEDIUM").is_some());
+    }
+
+    #[test]
+    fn gpt_oss_medium_stays_unpriced_without_the_google_vertex_entry() {
+        assert_eq!(
+            cost_with_catalog(RESELLER_CATALOG, "gpt-oss-120b-medium"),
+            None
+        );
+    }
+
+    #[test]
+    fn other_gpt_oss_effort_tiers_stay_unpriced() {
+        for model in [
+            "gpt-oss-120b",
+            "gpt-oss-120b-high",
+            "gpt-oss-120b-medium-thinking",
+        ] {
+            assert_eq!(cost_with_catalog(VERTEX_CATALOG, model), None, "{model}");
+        }
+    }
+
+    #[test]
+    fn gpt_oss_medium_refresh_targets_include_the_google_vertex_entry() {
+        let mut estimate = LocalCostEstimate::default();
+        estimate.record_list_price(Some("gpt-oss-120b-medium"), None);
+        let targets = refresh_targets(&estimate);
+        assert_eq!(
+            targets["openai"],
+            HashSet::from(["gpt-oss-120b-medium".to_string()])
+        );
+        assert_eq!(
+            targets["google-vertex"],
+            HashSet::from(["openai/gpt-oss-120b-maas".to_string()])
+        );
+
+        let mut estimate = LocalCostEstimate::default();
+        estimate.record_list_price(Some("gpt-oss-120b-high"), None);
+        let targets = refresh_targets(&estimate);
+        assert_eq!(targets.keys().copied().collect::<Vec<_>>(), ["openai"]);
+        assert_eq!(
+            targets["openai"],
+            HashSet::from(["gpt-oss-120b-high".to_string()])
         );
     }
 }

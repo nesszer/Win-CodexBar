@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ProviderDetail } from "../../../types/bridge";
@@ -53,6 +54,7 @@ function baseDetail(over: Partial<ProviderDetail> = {}): ProviderDetail {
     region: null,
     manualCookieMissing: false,
     acceptsManualUserAgent: false,
+    windowPaces: [],
     ...over,
   };
 }
