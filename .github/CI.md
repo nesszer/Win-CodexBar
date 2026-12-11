@@ -40,6 +40,13 @@ GitHub still shows one status, `ci/circleci: pr-check`:
   then the frontend, then clippy and the Rust tests. Blacksmith, fork
   validation and local runs use it.
 
+Vitest is split between nodes 0 and 2: node 0 runs the files under
+`src/surfaces/settings/` and node 2 the rest. On job 2596 node 2 took 215 s
+against node 0's 111 s, Vitest was 120 s of that, and the settings files are
+67 of the 176 Vitest files. The share is skipped on `main` refresh-check
+runs, where node 2 halts before its frontend steps anyway; `-Slice ci` runs
+all files.
+
 The test nodes set the run time, because each test build has to finish before
 its tests. Measured on PRs without Rust changes (2026-12-10), the warm
 four-node runs took 240 s (job 2475) and 288 s (job 2476) against 305 s and
@@ -84,19 +91,21 @@ minute. Caches save only after a green run: keys are immutable, so a run that
 fails before the Rust compile must not claim the key with an empty `target`.
 Each node has its own cache keys (the node index is part of the key). Parallel
 nodes that share one immutable key would race: the first finisher keeps a cache
-that lacks the other node's files, for example the pnpm store, which only node 2
-fills.
+that lacks the other node's files, for example the pnpm store, which only
+nodes 0 and 2 fill (node 0 only for the settings Vitest share).
 
 Toolchains are not cached on CircleCI. Rust is installed fresh on every run:
 rustup fetches the pinned Rust version over HTTPS from static.rust-lang.org and
 checks each component against that release's manifest, which comes from the
-same host. Only node 2 (`ci-frontend`) needs Node. If the CircleCI image already
+same host. Node 2 (`ci-frontend`) always needs Node, and node 0
+(`ci-rust-checks`) needs it for the settings Vitest share outside refresh-check
+runs. If the CircleCI image already
 reports the exact pinned version, that image Node is used as part of the trusted
 base image, with no download. Otherwise, the official zip is downloaded fresh
 and checked against the SHA-256 pinned in `scripts/circleci-pinned-node.sha256`
 before it is extracted. Any pipeline can write a
 CircleCI cache, so an executable toolchain is never restored from one. Setup
-seconds (Rust, and Node and pnpm on node 2) are written to
+seconds (Rust, and Node and pnpm on nodes 0 and 2) are written to
 `setup-timings-<slice>.txt` in the `ci-timings` artifact.
 
 The build caches (`pr-check-target-v5`, `pr-check-cargo-v2` and

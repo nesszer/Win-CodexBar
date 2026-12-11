@@ -9,7 +9,8 @@ param(
     [switch]$All,
     [string]$Version = "",
     [ValidateSet("ci", "ci-rust-checks", "ci-frontend", "ci-tests-a", "ci-tests-b")]
-    [string]$Slice = ""
+    [string]$Slice = "",
+    [switch]$SkipFrontendShare
 )
 
 Set-StrictMode -Version 3.0
@@ -200,6 +201,13 @@ function Invoke-WorktreeStorageAudit {
 # node 2 runs ci-frontend and node 3 runs ci-tests-b. -Slice ci runs every step
 # once; Blacksmith, fork validation and local runs use it. The fast checks run first, so a mistake there fails in about a
 # minute; clippy, the Rust test build and tests come last.
+#
+# Vitest is split across nodes 0 and 2: node 0 also runs the files under
+# $frontendShareDir, node 2 runs the rest with --exclude, and -Slice ci runs
+# all of them. Node 0 skips its share on a main refresh-check run
+# (-SkipFrontendShare), where node 2 halts before its frontend steps anyway.
+# An empty share match must fail the step, so neither share command allows it.
+$frontendShareDir = 'src/surfaces/settings'
 if ($Slice -ne '') {
     Push-Location $RepoRoot
     try {
@@ -216,7 +224,18 @@ if ($Slice -ne '') {
             Invoke-Step "Anti-slop tooling type check" "pnpm" @("--dir", "apps\desktop-tauri", "run", "check:anti-slop")
             Invoke-Step "Anti-slop rule tests" "pnpm" @("--dir", "apps\desktop-tauri", "run", "test:anti-slop")
             Invoke-Step "Frontend type check / build" "pnpm" @("--dir", "apps\desktop-tauri", "run", "build")
-            Invoke-Step "Frontend tests" "pnpm" @("--dir", "apps\desktop-tauri", "test")
+            if ($Slice -eq 'ci') {
+                Invoke-Step "Frontend tests" "pnpm" @("--dir", "apps\desktop-tauri", "test")
+            } else {
+                Invoke-Step "Frontend tests" "pnpm" @("--dir", "apps\desktop-tauri", "exec", "vitest", "run", "--exclude", "$frontendShareDir/**")
+            }
+        }
+        # Node 0 also runs the settings Vitest share so node 2 sheds its slowest
+        # files. -SkipFrontendShare is set only on a main refresh-check run,
+        # where node 2 halts before its frontend steps anyway.
+        if ($Slice -eq 'ci-rust-checks' -and -not $SkipFrontendShare) {
+            Invoke-Step "Frontend install" "pnpm" @("--dir", "apps\desktop-tauri", "install", "--frozen-lockfile")
+            Invoke-Step "Frontend tests (settings share)" "pnpm" @("--dir", "apps\desktop-tauri", "exec", "vitest", "run", "$frontendShareDir/")
         }
         # Clippy belongs to ci-rust-checks but runs after the frontend steps, so
         # -Slice ci keeps its order: fast checks first, workspace compiles last.

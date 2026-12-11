@@ -314,7 +314,8 @@ Assert-True ($localCheckText -match '"clippy", "--workspace"') 'local-check runs
 $sliceSteps = @(
     'CircleCI helper tests', 'Rust format check', 'GitHub write-safety tests', 'Interaction guard script tests',
     'Frontend install', 'Third-party notices freshness', 'Frontend Oxlint', 'Anti-slop tooling type check',
-    'Anti-slop rule tests', 'Frontend type check / build', 'Frontend tests', 'Rust clippy (workspace)',
+    'Anti-slop rule tests', 'Frontend type check / build', 'Frontend tests',
+    'Frontend tests (settings share)', 'Rust clippy (workspace)',
     'Rust test build (workspace)', 'Rust tests (workspace)'
 )
 foreach ($step in $sliceSteps) {
@@ -900,5 +901,28 @@ $trimAt = $configText.IndexOf('Remove-StaleWorkspaceOutputs -TargetDebugDir')
 Assert-True ($jobStartAt -gt $provisionStart -and $jobStartAt -lt $sliceAt) 'the job start time is taken before the slice builds anything'
 Assert-True ($trimAt -gt $sliceAt -and $trimAt -lt $pruneAt -and $trimAt -lt $targetSaveAt) 'stale workspace outputs are removed after the slice, before the session prune and the target save'
 Assert-True (-not (Test-Path -LiteralPath (Join-Path $repoRoot 'rust\build.rs'))) 'rust/build.rs stays removed: a per-commit build script rebuilds codexbar on every job'
+
+Write-Host '==> Vitest settings share wiring'
+$localCheckText = Get-Content -Raw -LiteralPath (Join-Path $scriptRoot 'local-check.ps1')
+$shareDefs = @([regex]::Matches($localCheckText, '(?m)^\s*\$frontendShareDir\s*='))
+Assert-Equal $shareDefs.Count 1 'local-check.ps1 defines $frontendShareDir exactly once'
+Assert-True ($localCheckText.Contains("`$frontendShareDir = 'src/surfaces/settings'")) 'the settings share is src/surfaces/settings'
+Assert-True ($localCheckText -match '"--exclude",\s*"\$frontendShareDir/\*\*"') 'ci-frontend runs Vitest with --exclude on $frontendShareDir'
+Assert-True ($localCheckText -match '"vitest",\s*"run",\s*"\$frontendShareDir/"') 'node 0 runs Vitest on $frontendShareDir via the same variable'
+Assert-True ($localCheckText -match [regex]::Escape('$Slice -eq ''ci''')) '-Slice ci keeps its own unsharded frontend test step'
+Assert-True ($localCheckText.Contains('"--dir", "apps\desktop-tauri", "test"')) '-Slice ci still runs pnpm test (every Vitest file)'
+Assert-True ($localCheckText -match 'ci-rust-checks'' -and -not \$SkipFrontendShare') 'node 0 runs the share only on ci-rust-checks without -SkipFrontendShare'
+Assert-Equal @($localCheckText -split "`r?`n" | Where-Object { $_ -match 'passWithNoTests' }).Count 0 'no local-check line may pass with an empty Vitest match'
+$runnerText = Get-Content -Raw -LiteralPath (Join-Path $scriptRoot 'run-circleci-pr-check.ps1')
+Assert-True ($runnerText.Contains("if (`$SkipFrontendShare) { `$shareArgs += '-SkipFrontendShare' }")) 'the runner adds -SkipFrontendShare only when it was set'
+Assert-True ($runnerText -match 'local-check\.ps1''\) -Slice \$Slice @shareArgs') 'the runner passes the share arguments to local-check.ps1'
+# powershell.exe -File passes arguments as strings, and Windows PowerShell 5.1
+# can't bind "-Switch:False" from a string, so the colon form must never appear.
+Assert-True (-not $runnerText.Contains('-SkipFrontendShare:')) 'the runner never passes -SkipFrontendShare:<value> through -File'
+$shareConfigText = Get-Content -Raw -LiteralPath (Join-Path $repoRoot '.circleci\config.yml')
+Assert-True ($shareConfigText.Contains("if (`$refreshCheck) { `$shareArgs += '-SkipFrontendShare' }")) 'config.yml skips the share only on a refresh-check run'
+Assert-True ($shareConfigText -match '-NodeMajor 24 `\s*\r?\n\s*@shareArgs') 'config.yml passes the share arguments to the runner'
+Assert-True (-not $shareConfigText.Contains('-SkipFrontendShare:')) 'config.yml never passes -SkipFrontendShare:<value> through -File'
+Assert-Equal @($shareConfigText -split "`r?`n" | Where-Object { $_ -match 'SkipFrontendShare' }).Count 1 'config.yml mentions SkipFrontendShare only in the runner call'
 
 Write-Host 'CircleCI focused tests passed.'

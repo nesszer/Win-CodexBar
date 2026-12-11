@@ -6,8 +6,9 @@ orbs:
 
 jobs:
   pr-check:
-    # Four nodes: node 0 runs ci-rust-checks (helper tests, fmt, clippy), node 1 runs
-    # ci-tests-a, node 2 runs ci-frontend and node 3 runs ci-tests-b (see
+    # Four nodes: node 0 runs ci-rust-checks (helper tests, fmt, clippy, and the
+    # settings Vitest share), node 1 runs ci-tests-a, node 2 runs ci-frontend
+    # (the rest of Vitest) and node 3 runs ci-tests-b (see
     # run-circleci-pr-check.ps1). Nodes 1 and 3 each build the full test binaries and
     # run part of the tests by path, so no node runs all of them.
     parallelism: 4
@@ -90,8 +91,9 @@ jobs:
             Write-Host "Target cache scope: $scope"
       # Caches are per node (CIRCLE_NODE_INDEX). Parallel nodes that share one
       # immutable key race: the first finisher saves the key, and the other node's
-      # files never reach it. For example, only node 2 fills the pnpm store, so a
-      # node 0 or node 1 save under a shared key would freeze a cache with no pnpm store.
+      # files never reach it. For example, only nodes 0 and 2 fill the pnpm
+      # store (node 0 only for its settings Vitest share), so a node 1 or node
+      # 3 save under a shared key would freeze a cache with no pnpm store.
       - restore_cache:
           name: Restore Cargo registry and git cache
           keys:
@@ -178,10 +180,16 @@ jobs:
                 Write-Host 'Target cache stamp is missing or stale: running this node''s slice so the cache refreshes.'
                 $refreshCheck = $true
             }
+            # A main refresh-check run skips node 0's settings Vitest share (node 2
+            # halts there). powershell.exe -File passes arguments as strings and
+            # can't bind -Switch:$false, so the bare switch is added only when set.
+            $shareArgs = @()
+            if ($refreshCheck) { $shareArgs += '-SkipFrontendShare' }
             & powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path (Get-Location).Path 'scripts\run-circleci-pr-check.ps1') `
               -RustVersion $pinnedRust `
               -NodeVersion $pinnedNode `
-              -NodeMajor 24
+              -NodeMajor 24 `
+              @shareArgs
             if ($LASTEXITCODE -ne 0) { throw "run-circleci-pr-check.ps1 failed with exit code $LASTEXITCODE" }
             # A main push whose Rust compile step ran past its limit, or a
             # proven-tree-skipped push checking the cache age, saves a fresh target

@@ -44,7 +44,11 @@ param(
     [ValidateSet('ci', 'ci-rust-checks', 'ci-frontend', 'ci-tests-a', 'ci-tests-b')][string]$Slice = '',
 
     # Repository root; defaults to the checkout this script lives in.
-    [AllowEmptyString()][string]$RepoRoot = ''
+    [AllowEmptyString()][string]$RepoRoot = '',
+
+    # Set only by .circleci/config.yml on a main refresh-check run: node 0
+    # (ci-rust-checks) then skips the settings Vitest share.
+    [switch]$SkipFrontendShare
 )
 
 Set-StrictMode -Version Latest
@@ -104,9 +108,13 @@ try {
     $rustSetupSeconds = [math]::Round($rustStopwatch.Elapsed.TotalSeconds, 1)
 
     # --- Node and pnpm -----------------------------------------------------
-    # Only ci and ci-frontend need Node and pnpm. The test slices compile the Tauri
-    # crate without dist (generate_context! uses devUrl in debug).
-    if ($Slice -in @('ci', 'ci-frontend')) {
+    # ci and ci-frontend always need Node and pnpm; ci-rust-checks needs them
+    # for the settings Vitest share unless -SkipFrontendShare (a main
+    # refresh-check run, where node 2 halts before its frontend steps anyway).
+    # The test slices compile the Tauri crate without dist (generate_context!
+    # uses devUrl in debug).
+    $needsNode = ($Slice -in @('ci', 'ci-frontend')) -or ($Slice -eq 'ci-rust-checks' -and -not $SkipFrontendShare)
+    if ($needsNode) {
         $nodeStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
         # --- Node ---------------------------------------------------------------
         # The image's own Node may occupy C:\Program Files\nodejs, so probe with
@@ -195,7 +203,7 @@ try {
     # only: a write failure warns and never fails the job.
     $setupLines = New-Object System.Collections.Generic.List[string]
     $setupLines.Add((Format-SetupTimingLine -Name 'Rust toolchain provisioning' -Seconds $rustSetupSeconds))
-    if ($Slice -in @('ci', 'ci-frontend')) {
+    if ($needsNode) {
         $setupLines.Add((Format-SetupTimingLine -Name 'Node and pnpm provisioning' -Seconds $nodeSetupSeconds))
     }
     $setupLines | ForEach-Object { Write-Host $_ }
@@ -204,7 +212,10 @@ try {
     } catch {
         Write-Warning "Could not write setup timings to $($env:CI_TIMINGS_DIR): $($_.Exception.Message)"
     }
-    & powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $RepoRoot 'scripts\local-check.ps1') -Slice $Slice
+    # powershell.exe -File can't bind -Switch:$false, so pass the bare switch only when set.
+    $shareArgs = @()
+    if ($SkipFrontendShare) { $shareArgs += '-SkipFrontendShare' }
+    & powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $RepoRoot 'scripts\local-check.ps1') -Slice $Slice @shareArgs
     if ($LASTEXITCODE -ne 0) { throw "local-check.ps1 -Slice $Slice failed with exit code $LASTEXITCODE" }
 } finally {
     Pop-Location
