@@ -308,9 +308,26 @@ struct AccountMembership {
 #[derive(Debug, Deserialize)]
 struct AccountOrganization {
     uuid: Option<String>,
+    rate_limit_tier: Option<String>,
 }
 
 impl AccountResponse {
+    /// Plan tier of the chosen org's membership (else the first one), like
+    /// upstream `ClaudeWebAPIFetcher`; the top-level tier is the last resort.
+    fn plan_tier(&self, org_id: &str) -> Option<&str> {
+        let chosen = self.memberships.iter().find(|m| {
+            m.organization
+                .as_ref()
+                .and_then(|o| o.uuid.as_deref())
+                .is_some_and(|uuid| uuid.trim() == org_id)
+        });
+        chosen
+            .or(self.memberships.first())
+            .and_then(|m| m.organization.as_ref())
+            .and_then(|o| o.rate_limit_tier.as_deref())
+            .or(self.rate_limit_tier.as_deref())
+    }
+
     fn is_member_of(&self, org_id: &str) -> bool {
         self.memberships.iter().any(|membership| {
             membership
@@ -436,11 +453,7 @@ impl ClaudeWebApiFetcher {
             if let Some(email) = &acc.email_address {
                 snapshot = snapshot.with_email(email.clone());
             }
-            if let Some(label) = acc
-                .rate_limit_tier
-                .as_deref()
-                .and_then(super::claude_plan_label)
-            {
+            if let Some(label) = acc.plan_tier(&org_id).and_then(super::claude_plan_label) {
                 snapshot = snapshot.with_login_method(label);
             }
         }

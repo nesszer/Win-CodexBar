@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { CodexWorkspacesSessionUsage } from "../types/bridge";
 import { formatSessionCost, inspectSessions, sessionCost, sessionMatches } from "./sessionInspector";

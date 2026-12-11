@@ -50,6 +50,7 @@ export const PROOF_SCENARIO_NAMES = [
   "classic-look",
   "codex-tool-activity",
   "usage-spend-unknown-tokens",
+  "usage-spend-models",
   "claude-swap-tcr",
   "claude-swap-tcr-remaining",
   "overview-claude-swap-accounts",
@@ -1122,6 +1123,11 @@ function usageSpendUnknownTokensScenario(now: Date): ProofScenario {
   };
 }
 
+/** Default data plus the synthetic Models groups (see bridgeData usageSpendModelGroups). */
+function usageSpendModelsScenario(now: Date): ProofScenario {
+  return { ...defaultScenario(now), name: "usage-spend-models" };
+}
+
 /** A synthetic tcr pool read through the claude-swap adapter: two read-only cards, no active account. */
 function tcrPoolAccount(
   now: Date,
@@ -2130,6 +2136,7 @@ const BUILDERS: Record<ProofScenarioName, (now: Date) => ProofScenario> = {
   "classic-look": classicLookScenario,
   "codex-tool-activity": codexToolActivityScenario,
   "usage-spend-unknown-tokens": usageSpendUnknownTokensScenario,
+  "usage-spend-models": usageSpendModelsScenario,
   "claude-swap-tcr": claudeSwapTcrScenario,
   "claude-swap-tcr-remaining": claudeSwapTcrRemainingScenario,
   "overview-claude-swap-accounts": (now) => overviewClaudeSwapAccountsScenario(now, false),

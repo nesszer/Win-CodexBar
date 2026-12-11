@@ -210,18 +210,22 @@ fn managed_process_reports_exit_code_259_as_exited() {
     config.program = PathBuf::from("cmd.exe");
     config.args = vec![OsString::from("/C"), OsString::from("exit /B 259")];
     let mut process = ManagedProcess::spawn(&config).expect("start an exit-code test child");
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        if let Some(status) = process.try_wait().expect("poll the exit-code test child") {
-            assert_eq!(status.exit_code(), 259);
-            break;
-        }
+    let pid = process.pid();
+    // Wait on Windows' own view of the child first, so a slow start on a loaded
+    // runner can't fail the test; the check is that try_wait agrees once it has.
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while process_is_alive(pid) {
         assert!(
             Instant::now() < deadline,
-            "the child with exit code 259 was reported as running"
+            "the exit-code test child {pid} never exited"
         );
         std::thread::sleep(Duration::from_millis(25));
     }
+    let status = process
+        .try_wait()
+        .expect("poll the exit-code test child")
+        .expect("the child with exit code 259 was reported as running after it exited");
+    assert_eq!(status.exit_code(), 259);
     drop(process);
 }
 

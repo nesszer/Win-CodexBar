@@ -233,6 +233,44 @@ pub(super) fn usage_fetch_context(
     Ok(ctx)
 }
 
+/// The token account and stored API key a plain fetch of one provider runs
+/// with, as `codexbar usage` applies them. `serve` `/usage` calls this too, so a
+/// login saved by `config login` (Copilot) or a stored key reaches the provider
+/// on the poll path as well.
+pub(crate) fn apply_stored_credentials(
+    provider_id: ProviderId,
+    settings: &Settings,
+    ctx: &mut crate::core::FetchContext,
+) -> anyhow::Result<()> {
+    let accounts = load_cli_accounts(provider_id, None)?;
+    apply_credentials(
+        provider_id,
+        settings,
+        accounts.as_ref(),
+        || {
+            ApiKeys::load()
+                .get(provider_id.cli_name())
+                .map(str::to_string)
+        },
+        ctx,
+    )
+}
+
+pub(super) fn apply_credentials(
+    provider_id: ProviderId,
+    settings: &Settings,
+    accounts: Option<&crate::core::ProviderAccountData>,
+    stored_key: impl FnOnce() -> Option<String>,
+    ctx: &mut crate::core::FetchContext,
+) -> anyhow::Result<()> {
+    let account_projected = project_cli_account(provider_id, accounts, None, ctx)?;
+    populate_api_region_from_settings(provider_id, settings, ctx);
+    if !account_projected && ctx.api_key.is_none() {
+        ctx.api_key = cli_api_key(provider_id, accounts, None, stored_key)?.0;
+    }
+    Ok(())
+}
+
 /// The provider's token accounts, when it supports them. An unreadable store
 /// fails a fetch that names an account and is skipped otherwise.
 fn load_cli_accounts(

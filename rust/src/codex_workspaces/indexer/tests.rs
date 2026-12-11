@@ -391,6 +391,53 @@ fn privacy_redaction_strips_paths_and_titles() {
 }
 
 #[test]
+fn a_zst_only_dated_rollout_does_not_hide_the_flat_namesake() {
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path().join("codex");
+    let sessions = home.join("sessions");
+    let archived = home.join("archived_sessions");
+    // The dated partition keeps only the `.zst` twin, which the plain-only
+    // indexer cannot read; the flat archive still holds the plain file.
+    let dated_dir = sessions.join("2025").join("06").join("15");
+    fs::create_dir_all(&dated_dir).unwrap();
+    fs::write(dated_dir.join("rollout-x.jsonl.zst"), b"zstd").unwrap();
+    fs::create_dir_all(&archived).unwrap();
+
+    let scope = CodexLocalDataScope::from_home(home);
+    let flat = scope.archived_sessions_root.join("rollout-x.jsonl");
+    fs::write(&flat, "{}\n").unwrap();
+    let range = CostUsageDayRange::new(
+        NaiveDate::from_ymd_opt(2025, 6, 14).unwrap(),
+        NaiveDate::from_ymd_opt(2025, 6, 16).unwrap(),
+    );
+
+    assert_eq!(list_rollout_files(&scope, &range), vec![flat]);
+}
+
+#[test]
+fn a_zst_only_flat_rollout_does_not_hide_the_flat_namesake() {
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path().join("codex");
+    let sessions = home.join("sessions");
+    let archived = home.join("archived_sessions");
+    // The sessions root keeps only the `.zst` twin, which the plain-only
+    // indexer cannot read; the flat archive still holds the plain file.
+    fs::create_dir_all(&sessions).unwrap();
+    fs::write(sessions.join("rollout-x.jsonl.zst"), b"zstd").unwrap();
+    fs::create_dir_all(&archived).unwrap();
+
+    let scope = CodexLocalDataScope::from_home(home);
+    let flat = scope.archived_sessions_root.join("rollout-x.jsonl");
+    fs::write(&flat, "{}\n").unwrap();
+    let range = CostUsageDayRange::new(
+        NaiveDate::from_ymd_opt(2025, 6, 14).unwrap(),
+        NaiveDate::from_ymd_opt(2025, 6, 16).unwrap(),
+    );
+
+    assert_eq!(list_rollout_files(&scope, &range), vec![flat]);
+}
+
+#[test]
 fn daily_costs_price_split_requests_per_request_with_same_tokens() {
     let day = "2026-09-08";
     let models = HashMap::from([("gpt-6-astra".to_string(), (400_000u64, 0u64, 0u64))]);

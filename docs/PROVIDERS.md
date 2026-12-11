@@ -1312,6 +1312,15 @@ or an OAuth principal, so it can never read a different account's usage:
   answer for a team login into an identity-only row with an unsupported-team
   usage message. On Windows that case shows the original error.
 
+The weekly limit-reset detector — reset celebrations and notifications, not
+the `QuotaReset` hook — keeps the last high reading as its baseline and
+posts on the first low sample observed at or after the previously observed
+weekly boundary; that sample must carry a later boundary that has not
+already been announced, and a low reading before the boundary is not a
+reset. The detector keeps confirmed periods across refreshes and
+restarts, while allowing an unconfirmed initial or legacy boundary to
+recover from a transient reading. (upstream #4923)
+
 ## Antigravity Gemini quota summary
 
 The Antigravity quota summary picks one Gemini row for the primary and secondary windows (upstream #4659).
@@ -1388,6 +1397,7 @@ Claude local cost reads Claude transcript `.jsonl` files and prices assistant re
 - Desktop discovery stops at 16,384 directory entries or 5 seconds. If it stops early, the Claude scan counts an unreadable root, so cost stays unavailable rather than showing a partial total.
 - Symbolic links are not followed during Desktop discovery.
 - Windows keeps no on-disk Claude cost cache. Each scan rereads the transcripts in the window.
+- `codexbar cost --provider claude --group-by project|session` groups the same de-duplicated rows by project (the first `cwd` on one of a session's counted usage rows) and by conversation (the `sessionId`, with a `<sessionId>.jsonl` or `<sessionId>/subagents/` path fallback). Pi/OMP-compatible usage merged into the Claude scan lands in the unnamed project only.
 
 ### AWS Bedrock monitoring
 
@@ -1449,11 +1459,16 @@ Codex local cost prices **Priority (Fast)** turns at the Fast rate.
 - Only turn ids, model names and timestamps are kept. Row bodies contain prompts and are never stored or logged.
 - A missing or unreadable database keeps Standard pricing. Turn evidence never crosses `CODEX_HOME` scopes.
 - Models without a Fast rate stay Standard.
-- Older cost caches rebuild once. Codex cache schema v4 records each row's turn id.
+- Native Ultrafast turns (`service_tier == "ultrafast"` in a websocket request row of that trace database) price at the published Ultrafast multiplier of the Standard base rate. gpt-6-astra and gpt-6.1-sol: 6x. gpt-6.2-astra and gpt-6.2-sol: 3x before 2027-03-01 00:00 US Pacific and 6x from it (upstream CostUsagePricing.swift:709-716). The cutoff is compared with each usage row's own timestamp (the token-count event, as upstream `CostUsageScanner+PricingRows.swift` does), not with the cost day. gpt-6-astra and gpt-6.1-sol need no time: their 6x is fixed. A gpt-6.2 row without a time, or a row whose model has no Ultrafast multiplier, is grouped under `unknown` and left unpriced rather than guessed. Included Auto-review rows never take the Ultrafast key: they keep their included pricing and show as `codex-auto-review` at $0. Ultrafast turns are read only from trace rows that the retention window still keeps, so older Ultrafast turns stay Standard. Ultrafast rows show as `<model>-ultrafast` in model breakdowns, as Priority rows show as `-priority`; gpt-6.2 rows before the cutoff show as `<model>-ultrafast-promo` (gpt-6-astra and gpt-6.1-sol always use `-ultrafast`).
+- Older cost caches rebuild once from the session files, including rollouts that Codex has since archived as `.jsonl.zst` (see below). Codex cache schema v4 records each row's turn id.
+
+Codex can post a notification when limit-reset credits are about to expire (upstream #4838). One summary posts when expiring credits are first seen inside the three-day window — a credit first seen later gets its summary then — and reminders follow one day and one hour before expiry. A summary covers any reminder stages already due, so no separate reminder follows it. Settings > Notifications → **Reset credit expiry reminders** controls it and is on by default.
+
+Codex can also warn before the weekly limit resets while quota is still unused (upstream #4849). Two stages fire inside the refresh path: an early warning 24 hours before the boundary and a last call 1 hour before it. A stage posts only while the weekly window still has unused remainder — an exhausted quota is silent — and only when the account is identified (a normalized email or token account), so ownerless snapshots never warn. A changed reset boundary re-arms both stages, and each account keeps its own receipts across restarts. Settings > Notifications → **Upcoming reset warnings** controls it and is off by default.
 
 ### Archived Codex rollouts (`.jsonl.zst`)
 
-When Codex compresses a finished rollout `X.jsonl` into `X.jsonl.zst` and removes the plain file, Win-CodexBar keeps the cost rows it already parsed from that rollout. They stay in totals and history across rescans, lookback changes, storage budget trims and home switches. A restored plain `X.jsonl` replaces them and is never counted twice. A `.zst` that was never seen as a plain file is not counted, and no compressed file is decompressed. For a new fork of an archived rollout, the replay check compares the last token row with usage counters at or before the fork against the archived rollout's last parsed counters. A match is one prerequisite for counting the fork's own tokens, not a guarantee. Without it, a fork that is not a subagent counts nothing, as when the parent file is deleted; a subagent fork falls back to local inference, as it does then. Budget trims never drop archived rows, but if what remains after trimming, archived rows included, still encodes above the 320 MiB cap, `jsonl_scanner/persistence.rs` drops the whole cache artifact, and the rows cannot be recovered from the `.zst` files. Clearing the cost cache, a cache-format upgrade, that over-cap drop, a time-zone change, or moving the `.zst` to another folder also loses this history.
+When Codex compresses a finished rollout `X.jsonl` into `X.jsonl.zst` and removes the plain file, Win-CodexBar keeps the cost rows it already parsed from that rollout. They stay in totals and history across rescans, lookback changes, storage budget trims and home switches. A restored plain `X.jsonl` replaces them and is never counted twice. A cached entry is reused only while it covers the requested range and is not waiting on an unresolved fork parent; otherwise the archive is decoded again from the start. A fork whose baseline the child inferred from its own rows keeps reusing it while the parent stays absent, and is decoded again once the parent appears as a plain file, unless its baseline was already validated against the parent. A parent that exists only as a `.zst` counts as absent, so it does not trigger this. That covers a `.zst` that was never seen as a plain file — its usage is rebuilt after a cache reset, a cache-format upgrade or a time-zone change — and a wider lookback that reaches days the cached entry never parsed. A plain file beside its twin always wins. Two limits remain. A cached entry that holds only a prefix of the rollout, because the plain file was archived before it was fully parsed, stays a prefix until the archive is decoded again: after a cache reset, a restored plain file, a lookback reaching days the entry never parsed, or a fork baseline that needs the parent. Decoding stops at 256 MiB of decompressed data, past which the file counts as truncated; a cache reset decodes it again to the same cap, so the rows past it come back only with the plain file. For a new fork of an archived rollout that is not a subagent, the replay check compares the last token row with usage counters at or before the fork against the archived rollout's last parsed counters. A match is one prerequisite for counting that fork's own tokens, not a guarantee; without it the fork counts nothing, as when the parent file is deleted. A new subagent fork of an archived rollout skips the replay check and uses local inference, as it does when the parent file is deleted. Budget trims never drop archived rows, but if what remains after trimming, archived rows included, still encodes above the 320 MiB cap, `jsonl_scanner/persistence.rs` drops the whole cache artifact; the next scan decodes the `.zst` files again. Rows are missing when the `.zst` is gone or cannot be decoded, past the 256 MiB cap, and beyond a cached prefix until the next decode.
 
 ### Cursor app session
 

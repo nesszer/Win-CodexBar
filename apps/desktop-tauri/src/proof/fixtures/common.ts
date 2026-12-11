@@ -180,6 +180,8 @@ export function baseSettings(overrides: Partial<SettingsSnapshot> = {}): Setting
     predictivePaceWarningEnabled: false,
     predictivePaceWarningLeadHours: 0,
     limitResetNotificationsEnabled: false,
+    codexResetCreditExpiryNotificationsEnabled: true,
+    upcomingResetNotificationsEnabled: false,
     credentialExpiryNotificationsEnabled: false,
     sessionQuotaNotificationsEnabled: true,
     showPace: true,

@@ -1,0 +1,4 @@
+{"timestamp":"2025-06-15T10:00:00.000Z","type":"session_meta","payload":{"id":"0199a213-81c0-7800-8aa1-0000000000aa","timestamp":"2025-06-15T10:00:00.000Z","cwd":"/work"}}
+{"timestamp":"2025-06-15T10:00:01.000Z","type":"turn_context","payload":{"model":"gpt-5","cwd":"/work"}}
+{"timestamp":"2025-06-15T10:00:02.000Z","type":"event_msg","payload":{"type":"token_count","info":{"model":"gpt-5","total_token_usage":{"input_tokens":4000,"cached_input_tokens":0,"output_tokens":5}}}}
+{"timestamp":"2025-06-15T10:00:03.000Z","type":"event_msg","payload":{"type":"token_count","info":{"model":"gpt-5","total_token_usage":{"input_tokens":4500,"cached_input_tokens":0,"output_tokens":9}}}}

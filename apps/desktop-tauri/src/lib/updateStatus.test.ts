@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { UpdateStatePayload } from "../types/bridge";
 import { isUpdateStatus, toUpdateState } from "./updateStatus";

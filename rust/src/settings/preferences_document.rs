@@ -89,6 +89,11 @@ const ALLOWED_PREFERENCES: &[(&str, Validator)] = &[
         predictive_pace_warning_lead_hours,
     ),
     ("limit_reset_notifications_enabled", typed::<bool>),
+    (
+        "codex_reset_credit_expiry_notifications_enabled",
+        typed::<bool>,
+    ),
+    ("upcoming_reset_notifications_enabled", typed::<bool>),
     ("show_pace", typed::<bool>),
     ("show_as_used", typed::<bool>),
     ("reset_time_relative", typed::<bool>),

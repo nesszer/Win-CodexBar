@@ -73,6 +73,8 @@ nul
 /docs/adr/*
 !/docs/adr/*.md
 /scripts/*
+!/scripts/circleci-pinned-*.txt
+!/scripts/circleci-pinned-*.sha256
 !/scripts/win-config-tools/
 /scripts/win-config-tools/**/__pycache__/
 /scripts/win-config-tools/**/*.pyc
@@ -140,3 +142,9 @@ clippy_*.txt
 fmt_*.txt
 rust_test*.txt
 tauri_test*.txt
+.circleci-cache-week
+.circleci-cache-epoch
+.circleci-target-save
+.circleci-cache-scope
+.circleci-cache-scope-main
+.circleci-refresh-check

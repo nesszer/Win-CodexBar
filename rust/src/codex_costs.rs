@@ -277,7 +277,7 @@ pub(crate) fn add_codex_days_map_to_summary_split(
 }
 
 #[derive(Clone, Copy)]
-struct CodexTokenCounts {
+pub(crate) struct CodexTokenCounts {
     input: u64,
     cached: u64,
     output: u64,
@@ -285,7 +285,7 @@ struct CodexTokenCounts {
 }
 
 impl CodexTokenCounts {
-    fn from_values(input: i64, cached: i64, output: i64) -> Self {
+    pub(crate) fn from_values(input: i64, cached: i64, output: i64) -> Self {
         let input = u64::try_from(input.max(0)).unwrap_or(0);
         Self {
             input,
@@ -349,7 +349,7 @@ fn merge_reasoning_tokens(
     }
 }
 
-fn add_codex_tokens_to_summary(
+pub(crate) fn add_codex_tokens_to_summary(
     summary: &mut CostSummary,
     model: &str,
     tokens: CodexTokenCounts,

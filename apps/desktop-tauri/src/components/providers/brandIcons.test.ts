@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import claudeRaw from "../../assets/brand-icons/Brand-ProviderIcon-claude.svg?raw";
 import { brandArtworkFor, spendIconScale } from "./brandIcons";

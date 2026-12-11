@@ -2,17 +2,20 @@
 //!
 //! Provides Windows toast notifications for usage alerts
 
-use crate::core::ProviderId;
+use crate::core::{ProviderId, ResetCreditsObservation};
 use crate::core::{RateWindow, UsagePace};
 use crate::locale::{self, LocaleKey};
 use crate::settings::Settings;
 use crate::sound::{NotificationSoundEvent, play_alert};
 use chrono::{DateTime, Utc};
 
+pub mod codex_reset_credit_expiry;
 mod credential;
 mod identity_gaps;
 mod limit_reset;
+mod upcoming_reset;
 
+pub use crate::core::UpcomingResetWeekly;
 pub use credential::CredentialAlertPolicy;
 use credential::CredentialEpisodes;
 pub use identity_gaps::WarningScope;
@@ -160,9 +163,16 @@ pub struct NotificationManager {
     /// while limit reset notifications are on).
     deferred_restored: std::collections::HashSet<SessionTransitionKey>,
     limit_reset: limit_reset::LimitResetTracker,
+    /// Codex reset-credit expiry receipts (hashed), under the same config root.
+    codex_reset_credits: codex_reset_credit_expiry::ResetCreditReceiptStore,
+    /// Codex upcoming weekly-reset state (hashed owners), same config root.
+    upcoming_reset: upcoming_reset::UpcomingResetStore,
     /// Toasts that would have been shown; tests assert on this instead of popping real toasts.
     #[cfg(test)]
     toasts: std::cell::RefCell<Vec<String>>,
+    /// Upcoming `show_toast` calls that report failure; tests inject a rejected toast.
+    #[cfg(test)]
+    toast_failures: std::cell::Cell<usize>,
 }
 
 impl NotificationManager {
@@ -179,8 +189,91 @@ impl NotificationManager {
             limit_reset: limit_reset::LimitResetTracker::new(
                 limit_reset::LimitResetTracker::default_config_root(),
             ),
+            codex_reset_credits: codex_reset_credit_expiry::ResetCreditReceiptStore::new(
+                limit_reset::LimitResetTracker::default_config_root(),
+            ),
+            upcoming_reset: upcoming_reset::UpcomingResetStore::new(
+                limit_reset::LimitResetTracker::default_config_root(),
+            ),
             #[cfg(test)]
             toasts: std::cell::RefCell::new(Vec::new()),
+            #[cfg(test)]
+            toast_failures: std::cell::Cell::new(0),
+        }
+    }
+
+    /// Feed one fresh Codex reset-credit observation into the expiry notifier and
+    /// show a toast when a summary or reminder is due. Receipts keep each due
+    /// notice to one toast; they are committed only after the toast was shown,
+    /// so a rejected toast stays due for the next observation.
+    pub fn observe_reset_credits(
+        &mut self,
+        provider: ProviderId,
+        observation: &ResetCreditsObservation,
+        settings: &Settings,
+    ) {
+        // `show_notifications` mutes every alert except Quota depleted &
+        // restored, and a muted notice must not consume its receipts.
+        if !settings.show_notifications {
+            return;
+        }
+        let now = Utc::now();
+        let Some(decision) = codex_reset_credit_expiry::decide_reset_credit_notice(
+            &observation.credits,
+            now,
+            settings.codex_reset_credit_expiry_notifications_enabled,
+            &mut self.codex_reset_credits,
+        ) else {
+            return;
+        };
+        let (title, body) = codex_reset_credit_expiry::reset_credit_notice_copy(
+            settings,
+            provider,
+            &decision.notice,
+            now,
+        );
+        if self.show_toast(&title, &body) {
+            self.codex_reset_credits.commit(&decision.receipts);
+        }
+    }
+
+    /// Feed one fresh Codex weekly observation into the upcoming-reset
+    /// notifier and show a toast when the 24 h or 1 h stage is due with quota
+    /// unused. Receipts commit only after `show_toast` accepts the toast —
+    /// our receipt model keeps a rejected toast due for the next observation,
+    /// where upstream persists state before posting.
+    pub fn observe_upcoming_reset(
+        &mut self,
+        provider: ProviderId,
+        weekly: Option<UpcomingResetWeekly>,
+        owner: Option<&LimitResetAccount>,
+        settings: &Settings,
+        now: DateTime<Utc>,
+    ) {
+        if !settings.show_notifications || !settings.upcoming_reset_notifications_enabled {
+            return;
+        }
+        let Some(owner) = owner else {
+            return;
+        };
+        let state_key = upcoming_reset::state_key(provider, &owner.key);
+        let previous = self.upcoming_reset.state(&state_key);
+        let Some((_, new_state)) =
+            upcoming_reset::decide_upcoming_reset(previous.as_ref(), weekly, now)
+        else {
+            return;
+        };
+        let remaining = weekly.map_or(0.0, |weekly| weekly.remaining_percent);
+        let (title, body) = upcoming_reset::upcoming_reset_notification_copy(
+            settings,
+            provider,
+            new_state.resets_at,
+            remaining,
+            owner.label.as_deref(),
+            now,
+        );
+        if self.show_toast(&title, &body) {
+            self.upcoming_reset.commit(state_key, new_state);
         }
     }
 
@@ -610,6 +703,11 @@ impl NotificationManager {
     /// Tests record the toast and report it as handed to the OS.
     #[cfg(test)]
     fn show_toast(&self, title: &str, body: &str) -> bool {
+        let failures = self.toast_failures.get();
+        if failures > 0 {
+            self.toast_failures.set(failures - 1);
+            return false;
+        }
         self.toasts.borrow_mut().push(format!("{title}: {body}"));
         true
     }

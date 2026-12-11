@@ -21,7 +21,7 @@ pub(crate) use status::{compact_tray_status_label, friendly_provider_error};
 pub(crate) use throughput::ProviderThroughputSnapshot;
 
 use super::*;
-use codexbar::core::BlockedWindows;
+use codexbar::core::{BlockedWindows, ProviderPlanObservation};
 
 // ── Bridge snapshot types ────────────────────────────────────────────
 
@@ -448,6 +448,11 @@ pub struct ProviderUsageSnapshot {
     pub cost: Option<CostSnapshotBridge>,
     #[serde(default)]
     pub plan_name: Option<String>,
+    /// Raw plan provenance for the usage_updated hook. Not serialized and not
+    /// persisted: only fresh snapshots reach the hook dispatch.
+    #[serde(default, skip)]
+    #[ts(skip)]
+    pub plan_observation: Option<ProviderPlanObservation>,
     #[serde(default)]
     pub account_email: Option<String>,
     /// Header-only label of the active token account (upstream shows it when
@@ -531,6 +536,7 @@ impl Default for ProviderUsageSnapshot {
             display_details: Vec::new(),
             cost: None,
             plan_name: None,
+            plan_observation: None,
             account_email: None,
             account_label: None,
             subscription: None,
@@ -563,11 +569,11 @@ fn default_source_label() -> String {
     "seed".to_string()
 }
 
-fn default_pace_authoritative() -> bool {
+pub(crate) fn default_pace_authoritative() -> bool {
     true
 }
 
-fn is_pace_authoritative(value: &bool) -> bool {
+pub(crate) fn is_pace_authoritative(value: &bool) -> bool {
     *value
 }
 
@@ -840,6 +846,7 @@ impl ProviderUsageSnapshot {
                 .collect(),
             cost: result.cost.as_ref().map(cost_snapshot_bridge),
             plan_name: usage.login_method.clone(),
+            plan_observation: usage.plan_observation.clone(),
             account_email: usage.account_email.clone(),
             account_label: None,
             subscription: usage

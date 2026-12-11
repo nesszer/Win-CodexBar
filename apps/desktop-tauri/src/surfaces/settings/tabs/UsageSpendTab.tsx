@@ -36,13 +36,14 @@ import type { TabProps } from "../settingsTabs";
 import ProjectConversations from "./ProjectConversations";
 import SessionInspector from "./SessionInspector";
 import { UsageSpendProviderGroups } from "./UsageSpendProviderGroups";
+import { UsageSpendModelRanking } from "./UsageSpendModelRanking";
 import { UsageSpendTrendPanel } from "./UsageSpendTrendPanel";
 import { TokenActivityGrid } from "./TokenActivityGrid";
 import { mergeTokenActivity, type TokenActivityPoint } from "../../../lib/tokenActivity";
 import { EVENTS } from "../../../types/generated/bridgeNames";
 
 type Translate = (key: LocaleKey) => string;
-type BreakdownView = "providers" | "projects" | "sessions";
+type BreakdownView = "providers" | "models" | "projects" | "sessions";
 
 /**
  * Settings > Usage & Spend, laid out like the macOS pane: header and refresh,
@@ -373,9 +374,13 @@ function DashboardBody({
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
   const views: { id: BreakdownView; label: string }[] = [
     { id: "providers", label: t("UsageSpendViewProviders") },
+    ...(summary.modelGroups.length > 0 ? [{ id: "models" as const, label: t("UsageSpendModels") }] : []),
     { id: "projects", label: t("UsageSpendProjects") },
     { id: "sessions", label: t("UsageSpendViewSessions") },
   ];
+  // The Models view disappears when its groups do (period change, hidden sources,
+  // tracking off); show Providers then instead of an empty body with no tab selected.
+  const activeView: BreakdownView = view === "models" && summary.modelGroups.length === 0 ? "providers" : view;
 
   return (
     <>
@@ -407,15 +412,15 @@ function DashboardBody({
               key={option.id}
               type="button"
               role="tab"
-              aria-selected={option.id === view}
-              className={`provider-detail-segmented__option${option.id === view ? " is-active" : ""}`}
+              aria-selected={option.id === activeView}
+              className={`provider-detail-segmented__option${option.id === activeView ? " is-active" : ""}`}
               onClick={() => onView(option.id)}
             >
               {option.label}
             </button>
           ))}
         </div>
-        {view === "providers" && (
+        {activeView === "providers" && (
           <UsageSpendProviderGroups
             groups={buildSpendProviderRowGroups(summary.rows, contract)}
             caption={t("UsageSpendModelsPeriodCaption").replace("{}", costPeriodLabel(summary.reportingPeriod, t))}
@@ -423,10 +428,20 @@ function DashboardBody({
             t={t}
           />
         )}
-        {view === "projects" && (
+        {activeView === "models" && (
+          <div className="usage-spend__models">
+            {summary.modelGroups.map((group) => (
+              <div key={group.currency} className="usage-spend__currency">
+                <h4 className="usage-spend__currency-code">{group.currency}</h4>
+                <UsageSpendModelRanking group={group} t={t} />
+              </div>
+            ))}
+          </div>
+        )}
+        {activeView === "projects" && (
           <ProjectsPanel contract={contract} hidePersonalInfo={hidePersonalInfo} t={t} />
         )}
-        {view === "sessions" &&
+        {activeView === "sessions" &&
           (contract.conversations.length === 0 ? (
             <p className="settings-section__caption">{t("UsageSpendNoSessions")}</p>
           ) : (

@@ -188,5 +188,21 @@
   "cookieSource": "manual",
   "region": "global",
   "manualCookieMissing": true,
-  "acceptsManualUserAgent": true
+  "acceptsManualUserAgent": true,
+  "windowPaces": [
+    {
+      "windowId": "primary",
+      "budget": {
+        "now": 20.0,
+        "nextHour": 30.0,
+        "nextFiveHours": 70.0,
+        "today": 50.0
+      },
+      "chart": {
+        "elapsedPercent": 40.0,
+        "usedPercent": 20.0,
+        "projectedPercent": 50.0
+      }
+    }
+  ]
 }

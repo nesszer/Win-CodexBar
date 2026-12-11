@@ -554,6 +554,9 @@ async function runScenario(page, base, scenario, opts) {
   if (!ready) throw new Error(`unknown window ${window}`);
   page.problems = [];
   await page.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+  // Scenarios assert formatted text ("30%", "$0.38"); pin the locale so
+  // Intl output does not follow the machine's language.
+  await page.send("Emulation.setLocaleOverride", { locale: "en-US" });
   await page.send("Page.navigate", { url: `${base}/proof.html?${scenario.query}` });
   if (!(await page.poll(`!!document.querySelector(${js(ready)})`, 20_000))) {
     throw new Error(`surface never became ready (${ready})`);

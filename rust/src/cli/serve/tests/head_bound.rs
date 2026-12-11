@@ -23,6 +23,7 @@ pub(super) fn head_test_config(budget: Duration, token: Option<&str>) -> ServeCo
         dashboard: None,
         request_timeout: None,
         operations: data::DataOperations::default(),
+        forced_spacing: crate::cli::serve::forced_spacing::ForcedSpacing::default(),
     }
 }
 

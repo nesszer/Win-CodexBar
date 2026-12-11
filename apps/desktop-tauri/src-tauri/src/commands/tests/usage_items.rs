@@ -16,6 +16,7 @@ fn claude_snapshot_with_sections(source_label: &str) -> ProviderUsageSnapshot {
         open_ai_api_usage: None,
         inventory: Vec::new(),
         reset_credits: None,
+        upcoming_reset: None,
         display_details: Vec::new(),
         source_label: source_label.to_string(),
         has_successful_claude_cli_quota: false,
@@ -131,6 +132,7 @@ fn usage_item_descriptors_skip_card_hidden_windows() {
         wayfinder_usage: None,
         inventory: Vec::new(),
         reset_credits: None,
+        upcoming_reset: None,
         display_details: vec![
             codexbar::core::ProviderDisplayDetail::new("spend", "Spend", "$1.00")
                 .expect("valid detail"),

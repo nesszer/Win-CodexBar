@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { fromFtl } from "../test/localeHarness";
 import { localizeDates, localizeProviderText } from "./providerText";
