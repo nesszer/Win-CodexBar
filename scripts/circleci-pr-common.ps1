@@ -642,6 +642,93 @@ function Remove-StaleIncrementalSessions {
     return $removed
 }
 
+# CircleCI only, right before the target cache is saved, next to
+# Remove-StaleIncrementalSessions: when this job rebuilt the codexbar library
+# (a libcodexbar-<hash>.rmeta in deps stamped at or after the job start), every
+# current workspace output was rewritten too, so older generations of the
+# workspace crates' deps/examples outputs and incremental folders are dead
+# weight in the saved cache (the cache grew 1.3 -> 3.3 GiB on stale rlibs).
+# Deletes only names matching the workspace output shapes with an mtime older
+# than the job start; registry crates in deps, build/, .fingerprint/ and
+# anything written during this job are never touched. Deleting an output is
+# always safe (cargo rebuilds it), it only costs time, so the trigger keeps
+# the prune off jobs that did not rebuild. Per-item failures skip that item.
+function Remove-StaleWorkspaceOutputs {
+    param(
+        [Parameter(Mandatory)][string]$TargetDebugDir,
+        [Parameter(Mandatory)][datetime]$JobStartUtc
+    )
+
+    $result = [pscustomobject]@{ Triggered = $false; FilesRemoved = 0; DirsRemoved = 0; BytesRemoved = [long]0 }
+    $depsDir = Join-Path $TargetDebugDir 'deps'
+    if (-not [System.IO.Directory]::Exists($depsDir)) { return $result }
+
+    $triggered = $false
+    foreach ($file in [System.IO.Directory]::GetFiles($depsDir)) {
+        $name = [System.IO.Path]::GetFileName($file)
+        if ($name -cnotmatch '^libcodexbar-[0-9a-f]{16}\.rmeta$') { continue }
+        if ([System.IO.File]::GetLastWriteTimeUtc($file) -ge $JobStartUtc) {
+            $triggered = $true
+            break
+        }
+    }
+    if (-not $triggered) { return $result }
+    $result.Triggered = $true
+
+    $depsPattern = '^(lib)?(codexbar|codexbar_desktop_tauri)-[0-9a-f]{16}\.'
+    $examplesPattern = '^fake_[a-z0-9_]+-[0-9a-f]{16}\.'
+    $incrementalPattern = '^(codexbar|codexbar_desktop_tauri|fake_[a-z0-9_]+)-[0-9a-z]+$'
+
+    foreach ($file in [System.IO.Directory]::GetFiles($depsDir)) {
+        $name = [System.IO.Path]::GetFileName($file)
+        if ($name -cnotmatch $depsPattern) { continue }
+        if ([System.IO.File]::GetLastWriteTimeUtc($file) -ge $JobStartUtc) { continue }
+        try {
+            $length = ([System.IO.FileInfo]::new($file)).Length
+            [System.IO.File]::Delete($file)
+            $result.FilesRemoved++
+            $result.BytesRemoved += $length
+        } catch { }
+    }
+
+    $examplesDir = Join-Path $TargetDebugDir 'examples'
+    if ([System.IO.Directory]::Exists($examplesDir)) {
+        foreach ($file in [System.IO.Directory]::GetFiles($examplesDir)) {
+            $name = [System.IO.Path]::GetFileName($file)
+            if ($name -cnotmatch $examplesPattern) { continue }
+            if ([System.IO.File]::GetLastWriteTimeUtc($file) -ge $JobStartUtc) { continue }
+            try {
+                $length = ([System.IO.FileInfo]::new($file)).Length
+                [System.IO.File]::Delete($file)
+                $result.FilesRemoved++
+                $result.BytesRemoved += $length
+            } catch { }
+        }
+    }
+
+    $incrementalDir = Join-Path $TargetDebugDir 'incremental'
+    if ([System.IO.Directory]::Exists($incrementalDir)) {
+        foreach ($dir in [System.IO.Directory]::GetDirectories($incrementalDir)) {
+            $name = [System.IO.Path]::GetFileName($dir)
+            if ($name -cnotmatch $incrementalPattern) { continue }
+            if ([System.IO.Directory]::GetLastWriteTimeUtc($dir) -ge $JobStartUtc) { continue }
+            $size = [long]0
+            try {
+                foreach ($inner in [System.IO.Directory]::EnumerateFiles($dir, '*', [System.IO.SearchOption]::AllDirectories)) {
+                    try { $size += ([System.IO.FileInfo]::new($inner)).Length } catch { }
+                }
+            } catch { }
+            try {
+                [System.IO.Directory]::Delete($dir, $true)
+                $result.DirsRemoved++
+                $result.BytesRemoved += $size
+            } catch { }
+        }
+    }
+
+    return $result
+}
+
 <#
 .SYNOPSIS
     List the git-tracked source files a cargo freshness restore cares about,
@@ -779,9 +866,16 @@ function Read-SourceManifest {
     checkout's own list) are ever considered; manifest entries outside that
     list are ignored, and if a regular file was added or removed since the
     save, nothing is restored at all. Per-file failures skip that file with
-    no rollback.
-    Returns Restored, Kept (paths that kept their checkout mtime), and the
-    ManifestFound / ManifestValid flags.
+    no rollback. When the file set matches, every ancestor folder of a listed
+    path also gets an mtime back (deepest first): the max of its direct child
+    files' post-restore mtimes and its child folders' new mtimes, so a build
+    script watching a folder (cargo:rerun-if-changed=src) sees the same ages
+    cargo recorded. A changed file keeps its checkout mtime, which is never
+    older than the folder mtimes computed above it, so it still forces a
+    rebuild.
+    Returns Restored, Kept (paths that kept their checkout mtime), DirsRestored
+    (ancestor folders whose mtime was set, 0 unless FileSetMatches), and the
+    ManifestFound / ManifestValid / FileSetMatches flags.
 #>
 function Restore-SourceMtimes {
     param(
@@ -855,9 +949,90 @@ function Restore-SourceMtimes {
         }
         if ($didRestore) { $restored++ } else { $kept++ }
     }
+
+    # Cargo's rerun-if-changed on a folder compares the newest mtime inside it,
+    # folder entries included, against the last build. A fresh checkout gives
+    # every folder a new mtime even when every file was restored above, so the
+    # watched crate still rebuilds. Give each ancestor folder of a -Paths entry
+    # (repo root excluded) the max of two things, deepest folders first: the
+    # current mtimes of its direct child files that are in -Paths (read after
+    # the file restore, so a changed file's fresh mtime counts) and the new
+    # mtimes already computed for its direct child folders. The result is never
+    # older than a file below it, so a changed file still makes every folder
+    # above it look fresh.
+    $dirsRestored = 0
+    if ($fileSetMatches) {
+        $folderSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+        $filesByParent = @{}
+        foreach ($path in $Paths) {
+            if ([string]::IsNullOrEmpty($path)) { continue }
+            $slash = $path.LastIndexOf('/')
+            $parent = ''
+            if ($slash -gt 0) { $parent = $path.Substring(0, $slash) }
+            if (-not $filesByParent.ContainsKey($parent)) {
+                $filesByParent[$parent] = [System.Collections.Generic.List[string]]::new()
+            }
+            $filesByParent[$parent].Add($path)
+            $folder = $parent
+            while ($folder.Length -gt 0) {
+                [void]$folderSet.Add($folder)
+                $next = $folder.LastIndexOf('/')
+                if ($next -lt 0) { break }
+                $folder = $folder.Substring(0, $next)
+            }
+        }
+        $childrenOf = @{}
+        foreach ($folder in $folderSet) {
+            $slash = $folder.LastIndexOf('/')
+            $parent = ''
+            if ($slash -gt 0) { $parent = $folder.Substring(0, $slash) }
+            if (-not $childrenOf.ContainsKey($parent)) {
+                $childrenOf[$parent] = [System.Collections.Generic.List[string]]::new()
+            }
+            $childrenOf[$parent].Add($folder)
+        }
+        $folderTicks = @{}
+        # A child folder's path always extends its parent's, so sorting by
+        # segment count descending visits every child before its parent.
+        $foldersByDepth = @($folderSet | Sort-Object { ($_ -split '/').Count } -Descending)
+        foreach ($folder in $foldersByDepth) {
+            $bestTicks = [long]::MinValue
+            $hasTime = $false
+            if ($filesByParent.ContainsKey($folder)) {
+                foreach ($filePath in $filesByParent[$folder]) {
+                    $full = Join-Path $RepoRoot $filePath
+                    try {
+                        if ([System.IO.File]::Exists($full)) {
+                            $fileTicks = [System.IO.File]::GetLastWriteTimeUtc($full).Ticks
+                            if ($fileTicks -gt $bestTicks) { $bestTicks = $fileTicks }
+                            $hasTime = $true
+                        }
+                    } catch { }
+                }
+            }
+            if ($childrenOf.ContainsKey($folder)) {
+                foreach ($child in $childrenOf[$folder]) {
+                    if ($folderTicks.ContainsKey($child)) {
+                        $childTicks = [long]$folderTicks[$child]
+                        if ($childTicks -gt $bestTicks) { $bestTicks = $childTicks }
+                        $hasTime = $true
+                    }
+                }
+            }
+            if (-not $hasTime) { continue }
+            try {
+                [System.IO.Directory]::SetLastWriteTimeUtc(
+                    (Join-Path $RepoRoot $folder),
+                    [datetime]::new($bestTicks, [System.DateTimeKind]::Utc))
+                $folderTicks[$folder] = $bestTicks
+                $dirsRestored++
+            } catch { }
+        }
+    }
     return [pscustomobject]@{
         Restored       = $restored
         Kept           = $kept
+        DirsRestored   = $dirsRestored
         ManifestFound  = $manifestFound
         ManifestValid  = $manifestValid
         FileSetMatches = $fileSetMatches
