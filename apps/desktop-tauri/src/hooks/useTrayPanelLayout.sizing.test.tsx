@@ -27,6 +27,7 @@ const tauriMocks = vi.hoisted(() => ({
 const windowMocks = vi.hoisted(() => ({
   setSize: vi.fn().mockResolvedValue(undefined),
   innerSize: vi.fn().mockResolvedValue({ width: 310, height: 420 }),
+  onScaleChanged: vi.fn<(handler: () => void) => Promise<() => void>>(),
   getCurrentWindow: vi.fn(),
   LogicalSize: vi.fn((width: number, height: number) => ({ width, height })),
   PhysicalSize: vi.fn((width: number, height: number) => ({ width, height })),
@@ -39,6 +40,8 @@ import { useTrayPanelLayout } from "./useTrayPanelLayout";
 
 let surface: HTMLElement;
 let feedbackObserverCallbacks = 0;
+let nativeScale = SCALE;
+const scaleListeners = new Set<() => void>();
 
 class StyleFeedbackResizeObserver {
   private mutationObservers: MutationObserver[] = [];
@@ -111,23 +114,32 @@ describe("useTrayPanelLayout sizing", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     feedbackObserverCallbacks = 0;
+    nativeScale = SCALE;
+    scaleListeners.clear();
+    windowMocks.onScaleChanged.mockImplementation(async (handler) => {
+      scaleListeners.add(handler);
+      return () => {
+        scaleListeners.delete(handler);
+      };
+    });
     mountSurface();
     Object.defineProperty(window, "devicePixelRatio", {
       configurable: true,
       value: SCALE,
     });
-    // Win32 applies integer-physical sizes: readback = round(logical * 1.25).
+    // Win32 uses the native scale in effect when it processes setSize.
     windowMocks.setSize.mockImplementation(
       async (size: { width: number; height: number }) => {
         windowMocks.innerSize.mockResolvedValue({
-          width: Math.round(size.width * SCALE),
-          height: Math.round(size.height * SCALE),
+          width: Math.round(size.width * nativeScale),
+          height: Math.round(size.height * nativeScale),
         });
       },
     );
     windowMocks.getCurrentWindow.mockReturnValue({
       setSize: windowMocks.setSize,
       innerSize: windowMocks.innerSize,
+      onScaleChanged: windowMocks.onScaleChanged,
     } as never);
   });
 
@@ -160,6 +172,39 @@ describe("useTrayPanelLayout sizing", () => {
       { timeout: 3000 },
     );
   }
+
+  it("refits the same logical width when WebView2 adopts the waking monitor's DPI before the native window", async () => {
+    nativeScale = 1;
+    vi.stubGlobal("devicePixelRatio", 1);
+    setScrollHeight(600);
+    const { result, unmount } = renderHook(() => useTrayPanelLayout(hookProps()));
+    await waitFor(() => expect(result.current.layoutReady).toBe(true));
+
+    // WebView2 is back at 150%, but Tauri still applies 310 logical px at 100%.
+    vi.stubGlobal("devicePixelRatio", 1.5);
+    const resizesBeforeWake = windowMocks.setSize.mock.calls.length;
+    await nudgePass(result, 600, "601px");
+    await waitFor(() => {
+      expect(windowMocks.setSize.mock.calls.length).toBeGreaterThan(resizesBeforeWake);
+    });
+    expect(await windowMocks.innerSize()).toEqual({ width: 310, height: 601 });
+
+    // No content change or new layout request accompanies the native DPI event.
+    nativeScale = 1.5;
+    act(() => {
+      for (const notify of scaleListeners) notify();
+    });
+    await waitFor(async () => {
+      expect(await windowMocks.innerSize()).toEqual({ width: 465, height: 902 });
+    });
+    expect(lastResize()).toEqual({ width: 310, height: 601 });
+
+    const resizesAfterRecovery = windowMocks.setSize.mock.calls.length;
+    await nudgePass(result, 600, "601px");
+    expect(windowMocks.setSize).toHaveBeenCalledTimes(resizesAfterRecovery);
+    unmount();
+    await waitFor(() => expect(scaleListeners.size).toBe(0));
+  });
 
   it("does not feed measurement style changes back into another auto-fit pass", async () => {
     vi.stubGlobal("ResizeObserver", StyleFeedbackResizeObserver);
