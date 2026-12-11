@@ -643,11 +643,29 @@ $outsidePrefixes = @($repoSourcePaths | Where-Object {
           $p.StartsWith('vendor/') -or
           $p.StartsWith('.cargo/') -or
           $p -ceq 'Cargo.toml' -or
-          $p -ceq 'Cargo.lock')
+          $p -ceq 'Cargo.lock' -or
+          $p -ceq 'apps/desktop-tauri/src/styles/tray-panel.css' -or
+          $p -ceq 'apps/desktop-tauri/src/lib/trayScale.ts')
 })
 Assert-Equal $outsidePrefixes.Count 0 "every listed path stays under a manifest prefix (unexpected: $($outsidePrefixes -join ', '))"
 Assert-True ($repoSourcePaths -contains 'Cargo.lock') 'the list contains Cargo.lock'
 Assert-True ($repoSourcePaths -contains 'rust/Cargo.toml') 'the list contains rust/Cargo.toml'
+# Every file a Rust crate embeds with include_str!/include_bytes! must be in the
+# manifest list, or its crate rebuilds on every job (slower, never wrong).
+$repoPathSet = [System.Collections.Generic.HashSet[string]]::new([string[]]$repoSourcePaths, [System.StringComparer]::Ordinal)
+$unlistedIncludes = [System.Collections.Generic.List[string]]::new()
+foreach ($rsRel in @(& git -C $repoRoot ls-files -- 'rust/*.rs' 'apps/desktop-tauri/src-tauri/*.rs')) {
+    $rsFull = Join-Path $repoRoot $rsRel
+    $rsText = [IO.File]::ReadAllText($rsFull)
+    foreach ($inc in [regex]::Matches($rsText, 'include_(?:str|bytes)!\(\s*"([^"]+)"\s*\)')) {
+        $target = [IO.Path]::GetFullPath((Join-Path (Split-Path -Parent $rsFull) $inc.Groups[1].Value))
+        $rootFull = [IO.Path]::GetFullPath($repoRoot).TrimEnd('\') + '\'
+        if (-not $target.StartsWith($rootFull, [StringComparison]::OrdinalIgnoreCase)) { continue }
+        $targetRel = $target.Substring($rootFull.Length).Replace('\', '/')
+        if (-not $repoPathSet.Contains($targetRel)) { $unlistedIncludes.Add("$rsRel -> $targetRel") }
+    }
+}
+Assert-Equal $unlistedIncludes.Count 0 "every embedded file is in the source manifest list (unlisted: $($unlistedIncludes -join '; '))"
 
 Write-Host '==> Source folder mtimes'
 $dirBase = Join-Path ([IO.Path]::GetTempPath()) ('win-codexbar-dir-mtime-tests-' + [guid]::NewGuid().ToString('N'))
