@@ -240,6 +240,38 @@ Measured on #1255:
   and 268 s in jobs 2559 and 2564). Node 2 (`ci-frontend`, 140–226 s) is the
   longest node, so the gain is compute on the Rust nodes, not a faster check.
 
+Folders under `rust/`, `apps/desktop-tauri/src-tauri/`, `vendor/` and
+`.cargo/` get the newest mtime among their tracked contents after the file
+restore, but only when the file set matches. Every tracked file in those folders
+is in the manifest. Folders above the two single frontend files below are left
+alone, because they hold files the manifest doesn't list. A build script that watches a
+folder (`rerun-if-changed=src` in the desktop crate) compares that folder's
+newest mtime, folders included, against its last run. A changed file inside
+still makes every folder above it fresh.
+
+The manifest also lists the two frontend files the desktop crate embeds with
+`include_str!` (`apps/desktop-tauri/src/styles/tray-panel.css` and
+`apps/desktop-tauri/src/lib/trayScale.ts`). They are listed one by one, so other
+frontend files can come and go without breaking the file-set match.
+`scripts/circleci-pr.tests.ps1` fails when a crate embeds a file that the
+manifest doesn't list. Probes on #1257 rebuilt the desktop crate for a
+`tauri.conf.json` change and a capability change. An icon change rebuilt
+nothing, because `generate_context!` embeds the bundle icons without telling
+cargo, so the desktop `build.rs` now watches `rust/icons`.
+
+Before the save, `Remove-StaleWorkspaceOutputs` deletes older generations of the
+workspace crates' outputs. The `codexbar` hash changes whenever `Cargo.lock` or
+other inputs change, and nothing removed the old `.rlib`, test `.exe` and
+incremental folders, so the cache grew from 1.3 GiB to 3.3 GiB in a day (job
+2572: `incremental` 7.66 GiB, `deps` 3.53 GiB on node 1). It acts only when
+this job rebuilt the `codexbar` library, because then every current workspace
+output was rewritten after the job started, and it deletes only workspace
+outputs older than that. The library is identified by its
+`.fingerprint/codexbar-<hash>/lib-codexbar` entry, which no other unit writes.
+Output names can't identify it: in clippy's check mode the lib test, binary and
+binary test outputs are also named `libcodexbar-<hash>.rmeta`, so a test-only
+change would otherwise prune the current library on node 0. Deleting a build output can only cost a rebuild.
+
 `rust/build.rs` was removed with it: it embedded a `GIT_COMMIT` that nothing has read
 since the old native UI went, and it rebuilt `codexbar` on every commit.
 
