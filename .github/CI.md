@@ -41,9 +41,12 @@ GitHub still shows one status, `ci/circleci: pr-check`:
   validation and local runs use it.
 
 Vitest is split between nodes 0 and 2: node 0 runs the files under
-`src/surfaces/settings/` and node 2 the rest. On job 2596 node 2 took 215 s
-against node 0's 111 s, Vitest was 120 s of that, and the settings files are
-67 of the 176 Vitest files. The share is skipped on `main` refresh-check
+`src/surfaces/settings/providers/` (40 of 176 files) and node 2 the rest. On job 2596, node 2
+took 215 s against node 0's 111 s, and Vitest was 120 s of that. Vitest's time is
+mostly per-file overhead, but the settings files are heavier than average. With
+the whole `src/surfaces/settings/` folder (67 files), node 0's share took 83.5 s
+and node 0 became the slowest node (job 2601, 274 s), so the share is that
+folder's `providers/` half. The share is skipped on `main` refresh-check
 runs, where node 2 halts before its frontend steps anyway; `-Slice ci` runs
 all files.
 

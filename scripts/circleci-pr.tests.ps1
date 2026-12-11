@@ -906,7 +906,7 @@ Write-Host '==> Vitest settings share wiring'
 $localCheckText = Get-Content -Raw -LiteralPath (Join-Path $scriptRoot 'local-check.ps1')
 $shareDefs = @([regex]::Matches($localCheckText, '(?m)^\s*\$frontendShareDir\s*='))
 Assert-Equal $shareDefs.Count 1 'local-check.ps1 defines $frontendShareDir exactly once'
-Assert-True ($localCheckText.Contains("`$frontendShareDir = 'src/surfaces/settings'")) 'the settings share is src/surfaces/settings'
+Assert-True ($localCheckText.Contains("`$frontendShareDir = 'src/surfaces/settings/providers'")) 'the share is src/surfaces/settings/providers'
 Assert-True ($localCheckText -match '"--exclude",\s*"\$frontendShareDir/\*\*"') 'ci-frontend runs Vitest with --exclude on $frontendShareDir'
 Assert-True ($localCheckText -match '"vitest",\s*"run",\s*"\$frontendShareDir/"') 'node 0 runs Vitest on $frontendShareDir via the same variable'
 Assert-True ($localCheckText -match [regex]::Escape('$Slice -eq ''ci''')) '-Slice ci keeps its own unsharded frontend test step'
