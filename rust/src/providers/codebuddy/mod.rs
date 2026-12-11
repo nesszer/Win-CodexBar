@@ -13,6 +13,8 @@
 //! maintains. It is sent as `Authorization: Bearer` + `X-Domain` and is only
 //! used when it is a plaintext string that has not expired; an encrypted
 //! `$wbEncrypted` envelope or a stale token falls back to the cookie sources.
+//! A token the server rejects (HTTP 401/403) is retried once with browser
+//! cookies, so a revoked token never hides a valid web session.
 //!
 //! Auto mode falls back to the shared `~/.codebuddy/cb_credits.json` cache on
 //! *transient* web failures only (network/429/5xx/WAF-HTML). Expired or invalid
@@ -221,11 +223,45 @@ impl CodeBuddyProvider {
         if let Some(token) = read_login_token() {
             return Ok(Credential::Bearer(token));
         }
+        self.browser_cookie_credential()
+    }
+
+    /// One browser session for `codebuddy.cn`, as a Cookie credential.
+    fn browser_cookie_credential(&self) -> Result<Credential, ProviderError> {
         let header =
             crate::providers::browser_cookie_header(&["codebuddy.cn", "www.codebuddy.cn"])?;
         normalize_cookie_header(&header)
             .map(Credential::Cookie)
             .ok_or(ProviderError::NoCookies)
+    }
+
+    /// Fetch with `credential`; when a login token is rejected, retry once with
+    /// browser cookies. A stale or revoked CLI/IDE token must not hide a valid
+    /// web session, but cookies are only tried after an auth failure so the
+    /// transient retry/cache semantics above are unchanged.
+    async fn fetch_web_with_browser_fallback<F>(
+        &self,
+        credential: Credential,
+        browser_cookie: F,
+    ) -> (Credential, Result<ProviderFetchResult, FetchFailure>)
+    where
+        F: FnOnce() -> Result<Credential, ProviderError>,
+    {
+        let failure = match self.fetch_web(&credential).await {
+            Ok(result) => return (credential, Ok(result)),
+            Err(failure) => failure,
+        };
+        if !matches!(credential, Credential::Bearer(_)) || !is_auth_failure(&failure) {
+            return (credential, Err(failure));
+        }
+        match browser_cookie() {
+            Ok(fallback) => {
+                let result = self.fetch_web(&fallback).await;
+                (fallback, result)
+            }
+            // No browser session to fall back to: report the token rejection.
+            Err(_) => (credential, Err(failure)),
+        }
     }
 }
 
@@ -306,6 +342,15 @@ fn failure_for_status(status: StatusCode) -> Option<FetchFailure> {
     Some(FetchFailure::Permanent(ProviderError::Other(format!(
         "CodeBuddy get-user-resource returned HTTP {status}"
     ))))
+}
+
+/// A rejected credential (401/403 or an auth-flavoured payload) is the only
+/// failure a different credential can heal.
+fn is_auth_failure(failure: &FetchFailure) -> bool {
+    matches!(
+        failure,
+        FetchFailure::Permanent(ProviderError::AuthRequired)
+    )
 }
 
 fn response_too_large() -> ProviderError {
@@ -826,8 +871,16 @@ impl Provider for CodeBuddyProvider {
         match ctx.source_mode {
             SourceMode::Auto | SourceMode::Web => match self.resolve_credential(ctx) {
                 Ok(credential) => {
-                    let fingerprint = credential_fingerprint(credential.secret());
-                    match self.fetch_web(&credential).await {
+                    let (used, outcome) = self
+                        .fetch_web_with_browser_fallback(credential, || {
+                            self.browser_cookie_credential()
+                        })
+                        .await;
+                    // Key the cache by the credential that produced the
+                    // outcome, so a cookie fallback never adopts the token's
+                    // fingerprint.
+                    let fingerprint = credential_fingerprint(used.secret());
+                    match outcome {
                         Ok(result) => Ok(result),
                         Err(fail) => {
                             // Transient flakes in Auto may soft-fail to the

@@ -338,8 +338,9 @@ reads the CN billing API that the signed-in Plans & usage page
   `%LOCALAPPDATA%\CodeBuddyExtension\Data\Public\auth\Tencent-Cloud.coding-copilot.info`
   and sent as `Authorization: Bearer` with `X-Domain: www.codebuddy.cn`. An
   encrypted `$wbEncrypted` envelope or an expired token is treated as
-  unavailable, and the cookie sources are tried. `CB_AUTH_FILE` overrides the
-  path.
+  unavailable, and the cookie sources are tried. A token the billing API
+  rejects (401/403) is retried once with browser cookies, so a revoked token
+  never hides a valid web session. `CB_AUTH_FILE` overrides the path.
 - The request sends a Chrome User-Agent without `Edg/`; EdgeOne rejects the
   Edge UA. `CB_PACKAGE_CODES` overrides the package list and `CB_API_URL`
   overrides the endpoint (loopback `http:` only for local mocks).

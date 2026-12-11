@@ -26,9 +26,11 @@ Tencent **CodeBuddy CN** credit usage for Win-CodexBar.
    (compatible with `D:\workspace\codebuddy-statusline`)
 
 Auth priority: manual Cookie → `cb_cookie.txt` → local CodeBuddy login token →
-browser cookies for `codebuddy.cn`. Credentials are never logged; only a
-truncated SHA-256 fingerprint of the credential reaches the local cache (see
-below).
+browser cookies for `codebuddy.cn`. A token the server rejects (401/403) is
+retried once with browser cookies, so a stale or revoked token never hides a
+valid web session. Credentials are never logged; only a truncated SHA-256
+fingerprint of the credential that produced the data reaches the local cache
+(see below).
 
 ## API
 
@@ -92,7 +94,9 @@ with `X-Domain: www.codebuddy.cn`. It is used only when:
 - `auth.tokenType` is `Bearer` (when present), and
 - `auth.expiresAt` is in the future.
 
-Otherwise the cookie sources are tried. `CB_AUTH_FILE` overrides the path
+Otherwise the cookie sources are tried. A token the billing API rejects
+(HTTP 401/403) is retried once with browser cookies, so a revoked token does
+not break a still-valid browser login. `CB_AUTH_FILE` overrides the path
 (tests and advanced setups). The token is never written or logged.
 
 ## Local cache fallback

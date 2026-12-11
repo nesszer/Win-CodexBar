@@ -626,3 +626,74 @@ async fn bearer_token_fetch_sends_authorization_header() {
     assert_eq!(result.source_label, "web");
     mock.assert_async().await;
 }
+
+#[tokio::test]
+async fn rejected_bearer_token_falls_back_to_browser_cookies_once() {
+    let _env = CODEBUDDY_ENV_LOCK.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let _credits_file = EnvPathGuard::set("CB_CREDITS_FILE", &dir.path().join("cb_credits.json"));
+
+    let body = r#"{"code":0,"msg":"ok","data":{"Response":{"Data":{"Accounts":[{"CapacitySize":2000,"CapacityUsed":100,"CapacityRemain":1900}]}}}}"#;
+    let mut server = mockito::Server::new_async().await;
+    // The stale token is rejected once; browser cookies are then accepted.
+    let rejected = server
+        .mock("POST", USAGE_PATH)
+        .match_header("authorization", "Bearer stale-token")
+        .with_status(401)
+        .expect(1)
+        .create_async()
+        .await;
+    let accepted = server
+        .mock("POST", USAGE_PATH)
+        .match_header("cookie", "session=browser")
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(body)
+        .expect(1)
+        .create_async()
+        .await;
+    let mut provider = CodeBuddyProvider::new();
+    provider.api_url = format!("{}{USAGE_PATH}", server.url());
+
+    let (used, outcome) = provider
+        .fetch_web_with_browser_fallback(Credential::Bearer("stale-token".into()), || {
+            Ok(Credential::Cookie("session=browser".into()))
+        })
+        .await;
+
+    assert!(matches!(used, Credential::Cookie(_)), "used={used:?}");
+    let result = outcome.expect("browser cookie fallback succeeds");
+    assert_eq!(result.source_label, "web");
+    rejected.assert_async().await;
+    accepted.assert_async().await;
+}
+
+#[tokio::test]
+async fn transient_bearer_failure_does_not_read_browser_cookies() {
+    // Only a rejected token may fall back; a flake keeps its retry semantics.
+    let (_server, mock, provider) = mock_usage(500, None, Some(2)).await;
+    let (used, outcome) = provider
+        .fetch_web_with_browser_fallback(Credential::Bearer("flaky-token".into()), || {
+            panic!("browser cookies must not be read after a transient failure")
+        })
+        .await;
+    assert!(matches!(used, Credential::Bearer(_)), "used={used:?}");
+    assert!(outcome.unwrap_err().is_transient());
+    mock.assert_async().await;
+}
+
+#[tokio::test]
+async fn rejected_token_without_a_browser_session_reports_auth_required() {
+    let (_server, mock, provider) = mock_usage(403, None, Some(1)).await;
+    let (used, outcome) = provider
+        .fetch_web_with_browser_fallback(Credential::Bearer("stale-token".into()), || {
+            Err(ProviderError::NoCookies)
+        })
+        .await;
+    assert!(matches!(used, Credential::Bearer(_)), "used={used:?}");
+    assert!(matches!(
+        outcome.unwrap_err().into_error(),
+        ProviderError::AuthRequired
+    ));
+    mock.assert_async().await;
+}
