@@ -28,7 +28,6 @@ fn codex_source_row_plan(
     cache: &CostUsageCache,
     path: &Path,
     scan_range: &CostUsageDayRange,
-    cancel: Option<&AtomicBool>,
 ) -> Option<CodexSourceRowPlan> {
     let usage_safe = cache
         .files
@@ -42,7 +41,7 @@ fn codex_source_row_plan(
         return None;
     }
     let (source_path, metadata) = codex_rollout_source(path)?;
-    let source_rows = read_source_rows(path, scan_range, cancel).ok()?;
+    let source_rows = read_source_rows(path, scan_range).ok()?;
     let recoverable_cache = cache
         .codex_source_rows
         .get(&path.to_string_lossy().to_string())
@@ -490,9 +489,7 @@ pub(super) fn scan_codex_detailed_with_cache(
         if !outcome.is_complete || has_unconsumed_tail {
             incomplete_processed.push(key);
             stats.files_deferred = stats.files_deferred.saturating_add(1);
-        } else if let Some(plan) =
-            codex_source_row_plan(&cache, &candidate.path, scan_range, cancel)
-        {
+        } else if let Some(plan) = codex_source_row_plan(&cache, &candidate.path, scan_range) {
             apply_codex_source_row_plan(&mut cache, &key, plan, scan_range);
         }
     }
