@@ -67,6 +67,7 @@ fn codex_token_counts(tokens: &TokenSums) -> Option<ModelTokenCounts> {
         output_tokens: tokens.output.checked_add(tokens.reasoning)?,
         cached_tokens: tokens.cache_read,
         reasoning_tokens: tokens.complete_reasoning(),
+        ..ModelTokenCounts::default()
     })
 }
 
@@ -74,6 +75,12 @@ fn add_counts(target: &mut ModelTokenCounts, add: &ModelTokenCounts) {
     target.input_tokens = target.input_tokens.saturating_add(add.input_tokens);
     target.output_tokens = target.output_tokens.saturating_add(add.output_tokens);
     target.cached_tokens = target.cached_tokens.saturating_add(add.cached_tokens);
+    target.cache_read_tokens = target
+        .cache_read_tokens
+        .saturating_add(add.cache_read_tokens);
+    target.cache_creation_tokens = target
+        .cache_creation_tokens
+        .saturating_add(add.cache_creation_tokens);
     target.reasoning_tokens = match (target.reasoning_tokens, add.reasoning_tokens) {
         (Some(left), Some(right)) => Some(left.saturating_add(right)),
         _ => None,

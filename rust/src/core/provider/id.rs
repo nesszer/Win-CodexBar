@@ -215,6 +215,16 @@ impl ProviderId {
         matches!(self, ProviderId::OpenAIApi)
     }
 
+    /// Whether usage spend scans this provider's own local history for cost; import-only providers return false.
+    pub fn has_native_cost_history(self) -> bool {
+        self.spec().has_native_cost_history
+    }
+
+    /// Whether this provider's local history repeats sessions that other providers' native scanners also read.
+    pub fn replays_other_provider_sessions(self) -> bool {
+        self.spec().replays_other_provider_sessions
+    }
+
     /// Named extra allowances this provider declares as menu bar metrics
     /// (see [`crate::core::Provider::named_extra_metrics`]). The declarations
     /// are static, so each provider is built at most once for this lookup:
@@ -902,6 +912,32 @@ mod tests {
                 format!("{:?}", id.metadata()),
                 "{id:?}"
             );
+        }
+    }
+
+    #[test]
+    fn native_cost_history_is_codex_claude_pi_and_opencodego() {
+        for id in [
+            ProviderId::Codex,
+            ProviderId::Claude,
+            ProviderId::Pi,
+            ProviderId::OpenCodeGo,
+        ] {
+            assert!(id.has_native_cost_history(), "{id:?}");
+        }
+        for name in ["kimi", "deepseek", "nous"] {
+            let id = ProviderId::from_cli_name(name).expect(name);
+            assert!(!id.has_native_cost_history(), "{name}");
+        }
+    }
+
+    #[test]
+    fn replays_other_provider_sessions_is_only_pi() {
+        assert!(ProviderId::Pi.replays_other_provider_sessions());
+        for &id in ProviderId::all() {
+            if id != ProviderId::Pi {
+                assert!(!id.replays_other_provider_sessions(), "{id:?}");
+            }
         }
     }
 
