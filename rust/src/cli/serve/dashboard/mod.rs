@@ -138,8 +138,8 @@ pub fn icon_response(name: &str) -> String {
 /// `GET /dashboard/v1/snapshot` — the stable v1 JSON contract. Bearer-gated by
 /// the caller; `Cache-Control: no-store` on every `/dashboard/v1/*` response
 /// per upstream. 500 only if the build genuinely errored (never cached).
-pub async fn snapshot_response(state: &DashboardState) -> String {
-    match state.coordinator.get().await {
+pub async fn snapshot_response(state: &DashboardState, force: bool) -> String {
+    match state.coordinator.get_with(force).await {
         Ok(payload) => super::http_response(
             200,
             "application/json; charset=utf-8",
