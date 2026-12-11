@@ -178,6 +178,8 @@ jobs:
                 Write-Host 'Target cache stamp is missing or stale: running this node''s slice so the cache refreshes.'
                 $refreshCheck = $true
             }
+            # TEMP diagnostic: log why cargo considers units dirty, on node 3 only.
+            if ([string]$env:CIRCLE_NODE_INDEX -eq '3') { $env:CARGO_LOG = 'cargo::core::compiler::fingerprint=info' }
             & powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path (Get-Location).Path 'scripts\run-circleci-pr-check.ps1') `
               -RustVersion $pinnedRust `
               -NodeVersion $pinnedNode `
