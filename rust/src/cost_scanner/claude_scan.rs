@@ -12,7 +12,7 @@ use chrono::{DateTime, Utc};
 use super::claude_incomplete::ClaudeIncompleteTracker;
 use super::claude_pricing::ClaudeScanPricingResolver;
 use super::claude_usage::{
-    ClaudeUsageDedupKey, claude_usage_dedup_key, should_count_claude_record,
+    ClaudeUsageDedupKey, claude_usage_dedup_key, session_key_from_path, should_count_claude_record,
 };
 use super::{
     ClaudeEvent, ClaudeFileScanResult, ClaudeUsageRecord, CostSummary, is_cancelled,
@@ -76,9 +76,14 @@ where
             }
             return true;
         }
-        if let Some(record) = claude_usage_record_from_event_with_pricing(&event, pricing)
+        if let Some(mut record) = claude_usage_record_from_event_with_pricing(&event, pricing)
             && should_count_claude_record(&record, cutoff, seen)
         {
+            record.session_id = event
+                .session_id()
+                .map(str::to_string)
+                .or_else(|| session_key_from_path(path));
+            record.cwd = event.cwd().map(str::to_string);
             result.counted += 1;
             on_record(&record);
         }
@@ -195,6 +200,8 @@ pub(super) fn claude_usage_record_from_event_with_pricing(
         cache_create,
         cache_read,
         cost,
+        session_id: None,
+        cwd: None,
     })
 }
 

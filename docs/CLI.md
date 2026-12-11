@@ -131,6 +131,8 @@ codexbar cost -p codex -f json --pretty
 codexbar cost -p codex --remote user@mac-host
 codexbar cost -p codex --format json --summary-only --provider-native-only --days 30
 codexbar cost -p codex --group-by project
+codexbar cost -p claude --group-by project
+codexbar cost -p claude --group-by session
 codexbar cost -p codex --identified-only --format json --days 30 --remote user@build-host
 codexbar cost --period month-to-date --json
 codexbar cost --period all --json
@@ -184,7 +186,7 @@ JSON output adds:
 
 `totalTokens` follows each provider's token rule. Claude and Pi add cache reads and writes to input plus output. Codex input already includes cached input, so its total is input plus output.
 
-`--remote` and `--summary-only` keep the 1 to 365 day protocol. They send month to date as its current day count, and they reject All unless you also pass `--days N`. `--group-by session` lists at most the latest 365 days when All is selected. All reads every available local log, including logs older than a year. Missing or deleted logs can't be recovered, and incomplete scans stay marked incomplete.
+`--remote` and `--summary-only` keep the 1 to 365 day protocol. They send month to date as its current day count, and they reject All unless you also pass `--days N`. All reads every available local log, including logs older than a year. For Claude, `--group-by session` and `--group-by project` rows cover that full history. Missing or deleted logs can't be recovered, and incomplete scans stay marked incomplete.
 
 `serve` `/cost` reads the saved period on every request. `days_scanned`, `totals`, the scanner windows and the `daily` chart rows follow it. `daily` covers at most the latest 365 days for All. The dashboard cost line, the dashboard snapshot and the Prometheus gauge `codexbar_cost_last_30_days_usd` always mean 30 days.
 
@@ -194,7 +196,7 @@ JSON output adds:
 
 `--provider-native-only` leaves out pi/OMP agent session mirrors. This Windows build has no such mirrors, so the flag is accepted but changes nothing here.
 
-`--group-by project` lists Codex local projects from the workspace index, and Pi projects from the working directories in its sessions. `--group-by session` lists Codex or Pi conversations; each Pi row shows the top model, the local time of the last activity and the conversation title. Grouping prints text only, and other providers print a not-available line. Pi JSON always includes a `projects` array with `name`, `path`, `sources`, `totalCost` and `totalTokens` per project. When the local cost scan has incomplete coverage, the report shows the same `Coverage: partial (history catch-up in progress)` notice as the default Codex text report, even when no project rows are available. Hide personal information replaces project names and drops paths. For Pi it also drops conversation titles and names JSON projects `Project 1`, `Project 2` and so on.
+`--group-by project` lists Codex local projects from the workspace index, Claude projects from the first `cwd` on one of each session's counted usage rows (a `cwd` on an uncounted line, such as an earlier user line, does not count), and Pi projects from the working directories in its sessions. `--group-by session` lists Codex, Claude or Pi conversations; each Claude or Pi row shows the top model, the local time of the last activity and, for Pi, the conversation title. Claude sessions and projects come from the same de-duplicated transcript rows as the Claude total, so they add up to it; Pi/OMP-compatible usage merged into a Claude scan has no native session, so session grouping omits it with a notice while project grouping folds it into one "Unknown project" row. Grouping prints text only, and other providers print a not-available line. Pi JSON always includes a `projects` array with `name`, `path`, `sources`, `totalCost` and `totalTokens` per project; Claude JSON is unchanged. When the local cost scan has incomplete coverage, the report shows the same `Coverage: partial (history catch-up in progress)` notice as the default Codex text report, even when no project rows are available; Claude, which scans once and does not catch up, says `Coverage: partial (some local history could not be read)` instead and keeps the `Incomplete:` line for excluded requests. Hide personal information replaces project names and drops paths. For Pi it also drops conversation titles and names JSON projects `Project 1`, `Project 2` and so on.
 
 ### Identified-request subtotal (experimental)
 

@@ -11,6 +11,7 @@ mod cli_screen;
 mod cli_text;
 mod cloud_credits;
 pub mod cost_account;
+pub(crate) mod cost_cli;
 mod desktop_cookies;
 mod oauth;
 pub mod quota_history;
