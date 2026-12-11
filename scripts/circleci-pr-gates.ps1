@@ -279,4 +279,3 @@ if ($isMainPush -or -not [string]::IsNullOrWhiteSpace($base)) {
 }
 
 exit 0
-# TEMP trial push A: no Rust change, the desktop crate should stay fresh on node 1.
