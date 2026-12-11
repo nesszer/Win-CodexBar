@@ -397,9 +397,19 @@ Assert-True ($saveKey.StartsWith("pr-check-target-$targetGen-$scopeSlot")) 'the 
 Assert-True ($saveKey.Contains($ownScopeToken)) 'the save key uses the own-scope checksum'
 Assert-True ($saveKey.Contains('checksum ".circleci-cache-week"') -and $saveKey.Contains('checksum ".circleci-cache-epoch"')) 'the save key keeps week then epoch'
 $restoreKeys = @([regex]::Matches($configText, '(?m)^\s*-\s*(pr-check-target-v\d+-[^\r\n]+)') | ForEach-Object { $_.Groups[1].Value.Trim() })
-# The v4 transition key is optional, so recovery can drop it (.github/CI.md).
+# The transition keys are optional, so recovery can drop them (.github/CI.md):
+# at most one main-scope v5 key, then at most one v4 key, both after every
+# current-generation key.
+$transitionV5 = @($restoreKeys | Where-Object { $_.StartsWith('pr-check-target-v5-') -and $targetGen -ne 'v5' })
 $transitionKeys = @($restoreKeys | Where-Object { $_.StartsWith('pr-check-target-v4-') })
 Assert-True ($transitionKeys.Count -le 1) 'at most one v4 transition restore key'
+Assert-True ($transitionV5.Count -le 1) 'at most one v5 transition restore key'
+foreach ($key in $transitionV5) {
+    # Branch-scope v5 caches include the stale pre-#1255 ones, so the v5
+    # fallback may only ever restore main's states.
+    Assert-True ($key.StartsWith("pr-check-target-v5-$nodeToken-$mainScopeToken")) 'the v5 transition fallback is main scope only'
+    Assert-True (-not $key.Contains($ownScopeToken)) 'the v5 transition fallback never uses the own scope'
+}
 $scopeKeys = @($restoreKeys | Where-Object { $_.StartsWith("pr-check-target-$targetGen-") })
 Assert-Equal $scopeKeys.Count 5 "five $targetGen restore keys"
 foreach ($key in $scopeKeys) {
@@ -411,11 +421,17 @@ Assert-True ($scopeKeys[0].EndsWith('{{ checksum ".circleci-cache-week" }}-')) '
 foreach ($key in @($scopeKeys[1..4])) {
     Assert-True ($key.Contains($mainScopeToken)) 'restore keys b-e use the main-scope checksum'
 }
-Assert-Equal $restoreKeys.Count ($scopeKeys.Count + $transitionKeys.Count) "every target restore key is a $targetGen scope key or the v4 transition key"
+Assert-Equal $restoreKeys.Count ($scopeKeys.Count + $transitionV5.Count + $transitionKeys.Count) "every target restore key is a $targetGen scope key or a transition key"
+for ($i = 0; $i -lt $scopeKeys.Count; $i++) { Assert-Equal $restoreKeys[$i] $scopeKeys[$i] 'the current-generation keys come first' }
+if ($transitionV5.Count -eq 1) {
+    Assert-Equal $restoreKeys[$scopeKeys.Count] $transitionV5[0] 'the v5 transition fallback follows the current-generation keys'
+}
 if ($transitionKeys.Count -eq 1) {
     Assert-Equal $restoreKeys[-1] $transitionKeys[0] 'the v4 transition fallback comes last'
     Assert-True ($transitionKeys[0].Contains('checksum "scripts/circleci-pinned-rust.txt"')) 'the v4 transition fallback keys on the Rust pin'
-    Assert-True ($configText.Contains('2026-12-21')) 'the v4 transition fallback carries its removal date'
+}
+if (($transitionKeys.Count + $transitionV5.Count) -gt 0) {
+    Assert-True ($configText.Contains('2026-12-21')) 'the transition fallbacks carry their removal date'
 }
 Assert-True ($configText.Contains('Get-TargetCacheScope -Branch')) 'the gate step computes the target cache scope'
 Assert-True ($configText.Contains("'.circleci-cache-scope'")) 'the gate step writes .circleci-cache-scope'
