@@ -66,6 +66,17 @@ fn project_label(
     }
 }
 
+/// Label shown for a conversation. Under Hide personal info the session id
+/// can be recovered from the transcript path (`alice/audit`), so rows are
+/// numbered in display order instead; the internal session key is unchanged.
+fn session_label(index: usize, session: &ClaudeSessionBreakdown, hide: bool) -> String {
+    if hide {
+        (index + 1).to_string()
+    } else {
+        short_session_id(&session.session_id)
+    }
+}
+
 /// Model names for a conversation, like the Pi `sessionModelLabel`.
 fn session_model_label(models: &[String]) -> String {
     match models {
@@ -97,11 +108,11 @@ fn render_session_lines(context: &CostGroupedReportContext<'_>) -> Vec<String> {
     if summary.claude_sessions.is_empty() {
         lines.push("  —".to_string());
     }
-    for session in &summary.claude_sessions {
+    for (index, session) in summary.claude_sessions.iter().enumerate() {
         let totals = &session.totals;
         lines.push(format!(
             "  Session {}: {} · {} tokens · {} requests",
-            short_session_id(&session.session_id),
+            session_label(index, session, context.hide_personal_info),
             cost_text(totals),
             format_count(totals.total_tokens()),
             format_count(u64::from(totals.requests)),
@@ -282,6 +293,21 @@ mod tests {
         assert!(!text.contains("alpha"));
         assert!(lines.contains(&"  Project 1: $7.50 · 8,000 tokens".to_string()));
         assert!(lines.contains(&"  Unknown project: — · 2,000 tokens".to_string()));
+    }
+
+    #[test]
+    fn hide_personal_info_replaces_path_derived_session_ids() {
+        let mut summary = summary();
+        summary.claude_sessions[0].session_id = "alice/audit".to_string();
+        let hidden = render(CostGrouping::Session, &summary, true).join("\n");
+        assert!(
+            hidden.contains("  Session 1: $1.50 · 1,500 tokens · 4 requests"),
+            "{hidden}"
+        );
+        assert!(!hidden.contains("alice"));
+        assert!(!hidden.contains("audit"));
+        let shown = render(CostGrouping::Session, &summary, false).join("\n");
+        assert!(shown.contains("  Session alice/audit: $1.50 · 1,500 tokens · 4 requests"));
     }
 
     #[test]

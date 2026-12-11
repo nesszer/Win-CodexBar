@@ -252,10 +252,17 @@ impl ClaudeBreakdowns {
 
 fn project_key(cwd: Option<&str>) -> String {
     match cwd {
-        Some(path) if cfg!(windows) => format!("path:{}", windows_case_key(path)),
+        Some(path) if cfg!(windows) => format!("path:{}", windows_path_key(path)),
         Some(path) => format!("path:{path}"),
         None => String::new(),
     }
+}
+
+/// Windows project identity: `/` and `\` are the same separator, so slashes
+/// fold to backslashes before the case fold. Only the key changes; the
+/// displayed path keeps its original spelling.
+fn windows_path_key(path: &str) -> String {
+    windows_case_key(&path.replace('/', "\\"))
 }
 
 /// Folds a path the way Windows compares names: each character maps on its
@@ -315,6 +322,36 @@ mod tests {
         let sigma = project_key(Some(r"C:\work\ΟΣ"));
         assert_eq!(sigma, project_key(Some(r"C:\work\οσ")));
         assert_eq!(sigma, project_key(Some(r"C:\work\ος")));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_project_identity_merges_slash_forms() {
+        assert_eq!(
+            project_key(Some("C:/work/alpha")),
+            project_key(Some(r"C:\work\alpha"))
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn slash_forms_of_one_windows_path_share_a_project_row() {
+        let mut breakdowns = ClaudeBreakdowns::default();
+        for (session_id, cwd, seconds) in [
+            ("session-a", "C:/work/alpha", 1_750_000_001),
+            ("session-b", r"C:\work\alpha", 1_750_000_000),
+        ] {
+            let mut row = record(Some(0.5), true);
+            row.session_id = Some(session_id.to_string());
+            row.cwd = Some(cwd.to_string());
+            row.timestamp = DateTime::from_timestamp(seconds, 0);
+            breakdowns.add_record(&row);
+        }
+        let (_, projects) = breakdowns.into_rows();
+        assert_eq!(projects.len(), 1);
+        // The displayed path keeps the winning session's original spelling.
+        assert_eq!(projects[0].path.as_deref(), Some("C:/work/alpha"));
+        assert_eq!(projects[0].totals.requests, 2);
     }
 
     #[test]
