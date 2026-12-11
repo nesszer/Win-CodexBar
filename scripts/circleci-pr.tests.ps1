@@ -508,4 +508,144 @@ Assert-True ($pinnedShaText -match ('(?m)^[0-9a-f]{64}\s+\*?' + [regex]::Escape(
 Assert-True ($prRunnerText.Contains('has no entry for $zipName')) 'runner requires a named entry for the zip (d)'
 Assert-True ($prRunnerText.Contains('setup-timings-$Slice.txt')) 'runner writes setup timings per slice'
 
+Write-Host '==> Source mtime manifest'
+$mtimeBase = Join-Path ([IO.Path]::GetTempPath()) ('win-codexbar-mtime-tests-' + [guid]::NewGuid().ToString('N'))
+$mtimeRepo = Join-Path $mtimeBase 'repo'
+New-Item -ItemType Directory -Force -Path (Join-Path $mtimeRepo 'src') | Out-Null
+$mtimeFileA = Join-Path $mtimeRepo 'src\a.rs'
+$mtimeFileB = Join-Path $mtimeRepo 'src\b.rs'
+$mtimeFileC = Join-Path $mtimeRepo 'src\c.rs'
+[IO.File]::WriteAllText($mtimeFileA, 'fn a() {}')
+[IO.File]::WriteAllText($mtimeFileB, 'fn b() {}')
+[IO.File]::WriteAllText($mtimeFileC, 'fn c() {}')
+$mtimeTicksA = [long]638700000001234567
+$mtimeTicksB = [long]638700000001234568
+$mtimeTicksC = [long]638700000001234569
+[IO.File]::SetLastWriteTimeUtc($mtimeFileA, [datetime]::new($mtimeTicksA, [System.DateTimeKind]::Utc))
+[IO.File]::SetLastWriteTimeUtc($mtimeFileB, [datetime]::new($mtimeTicksB, [System.DateTimeKind]::Utc))
+[IO.File]::SetLastWriteTimeUtc($mtimeFileC, [datetime]::new($mtimeTicksC, [System.DateTimeKind]::Utc))
+$mtimeManifest = Join-Path $mtimeBase 'source-manifest.txt'
+$mtimePathsAB = @('src/a.rs', 'src/b.rs')
+
+$written = Write-SourceManifest -RepoRoot $mtimeRepo -ManifestPath $mtimeManifest -Paths $mtimePathsAB
+Assert-Equal $written 2 'manifest records both source files'
+$manifestText = [IO.File]::ReadAllText($mtimeManifest)
+Assert-True ($manifestText.StartsWith("cbx-source-manifest v1`n")) 'manifest starts with the v1 header line'
+Assert-True (-not $manifestText.Contains("`r")) 'manifest uses LF line endings only'
+Assert-True (-not [IO.File]::Exists("$mtimeManifest.tmp")) 'no .tmp file is left behind'
+Assert-True ($manifestText.Contains("`tsrc/a.rs`n") -and $manifestText.Contains("`tsrc/b.rs`n")) 'manifest lines carry the git-relative paths'
+foreach ($f in @($mtimeFileA, $mtimeFileB)) { [IO.File]::SetLastWriteTimeUtc($f, [datetime]::UtcNow) }
+$mtimeResult = Restore-SourceMtimes -RepoRoot $mtimeRepo -ManifestPath $mtimeManifest -Paths $mtimePathsAB
+Assert-True $mtimeResult.ManifestFound 'restore found the manifest'
+Assert-True $mtimeResult.ManifestValid 'restore parsed the manifest'
+Assert-Equal $mtimeResult.Restored 2 'round trip restores both files'
+Assert-Equal $mtimeResult.Kept 0 'round trip keeps nothing'
+Assert-Equal ([IO.File]::GetLastWriteTimeUtc($mtimeFileA).Ticks) $mtimeTicksA 'file a gets its exact saved ticks back'
+Assert-Equal ([IO.File]::GetLastWriteTimeUtc($mtimeFileB).Ticks) $mtimeTicksB 'file b gets its exact saved ticks back'
+Assert-True (-not [IO.File]::Exists($mtimeManifest)) 'a valid manifest is consumed by restore'
+
+# A file whose bytes changed after the manifest was written keeps its fresh mtime.
+[IO.File]::SetLastWriteTimeUtc($mtimeFileA, [datetime]::new($mtimeTicksA, [System.DateTimeKind]::Utc))
+[IO.File]::SetLastWriteTimeUtc($mtimeFileB, [datetime]::new($mtimeTicksB, [System.DateTimeKind]::Utc))
+$written = Write-SourceManifest -RepoRoot $mtimeRepo -ManifestPath $mtimeManifest -Paths $mtimePathsAB
+Assert-Equal $written 2 'second manifest records both files'
+[IO.File]::WriteAllText($mtimeFileA, 'fn A() {}')
+$checkoutNow = [datetime]::UtcNow
+[IO.File]::SetLastWriteTimeUtc($mtimeFileA, $checkoutNow)
+[IO.File]::SetLastWriteTimeUtc($mtimeFileB, $checkoutNow)
+$mtimeResult = Restore-SourceMtimes -RepoRoot $mtimeRepo -ManifestPath $mtimeManifest -Paths $mtimePathsAB
+Assert-Equal $mtimeResult.Restored 1 'only the unchanged file is restored'
+Assert-Equal $mtimeResult.Kept 1 'the changed file is kept'
+Assert-Equal ([IO.File]::GetLastWriteTimeUtc($mtimeFileA).Ticks) $checkoutNow.Ticks 'changed content keeps the checkout mtime'
+Assert-Equal ([IO.File]::GetLastWriteTimeUtc($mtimeFileB).Ticks) $mtimeTicksB 'the unchanged file still restores exactly'
+
+# A path in -Paths that the manifest does not know keeps its mtime.
+$written = Write-SourceManifest -RepoRoot $mtimeRepo -ManifestPath $mtimeManifest -Paths @('src/a.rs')
+Assert-Equal $written 1 'manifest records only a.rs'
+[IO.File]::SetLastWriteTimeUtc($mtimeFileC, [datetime]::UtcNow)
+$cCheckoutTicks = [IO.File]::GetLastWriteTimeUtc($mtimeFileC).Ticks
+$mtimeResult = Restore-SourceMtimes -RepoRoot $mtimeRepo -ManifestPath $mtimeManifest -Paths @('src/a.rs', 'src/c.rs')
+Assert-Equal $mtimeResult.Restored 1 'only the manifested path restores'
+Assert-Equal $mtimeResult.Kept 1 'the unmanifested path is kept'
+Assert-Equal ([IO.File]::GetLastWriteTimeUtc($mtimeFileC).Ticks) $cCheckoutTicks 'a path missing from the manifest keeps its checkout mtime'
+
+# Invalid manifests restore nothing and are still consumed.
+$badHash = 'a' * 64
+$badCases = @(
+    @{ Name = 'wrong header';        Text = "wrong header`n$badHash`t638700000001234567`tsrc/a.rs`n" },
+    @{ Name = 'bad line';            Text = "cbx-source-manifest v1`nthis is not a manifest line`n" },
+    @{ Name = 'duplicate path';      Text = "cbx-source-manifest v1`n$badHash`t638700000001234567`tsrc/a.rs`n$badHash`t638700000001234567`tsrc/a.rs`n" },
+    @{ Name = 'ticks out of range';  Text = "cbx-source-manifest v1`n$badHash`t4000000000000000000`tsrc/a.rs`n" },
+    @{ Name = 'ticks int64 overflow'; Text = "cbx-source-manifest v1`n$badHash`t9999999999999999999`tsrc/a.rs`n" }
+)
+foreach ($case in $badCases) {
+    [IO.File]::WriteAllText($mtimeManifest, $case.Text)
+    $mtimeResult = Restore-SourceMtimes -RepoRoot $mtimeRepo -ManifestPath $mtimeManifest -Paths @('src/a.rs')
+    Assert-True (-not $mtimeResult.ManifestValid) "$($case.Name) manifest is invalid"
+    Assert-Equal $mtimeResult.Restored 0 "$($case.Name) restores nothing"
+    Assert-True (-not [IO.File]::Exists($mtimeManifest)) "$($case.Name) manifest is still consumed"
+}
+
+# A manifest entry outside the checkout's own path list is never touched.
+$outsideFile = Join-Path $mtimeBase 'outside.txt'
+[IO.File]::WriteAllText($outsideFile, 'outside the repo')
+[IO.File]::SetLastWriteTimeUtc($outsideFile, [datetime]::new($mtimeTicksA, [System.DateTimeKind]::Utc))
+$written = Write-SourceManifest -RepoRoot $mtimeRepo -ManifestPath $mtimeManifest -Paths @('src/a.rs', '../outside.txt')
+Assert-Equal $written 2 'manifest records the repo file and the outside file'
+$manifestText = [IO.File]::ReadAllText($mtimeManifest)
+Assert-True ($manifestText.Contains("`t../outside.txt`n")) 'manifest carries the ../outside.txt entry'
+[IO.File]::SetLastWriteTimeUtc($outsideFile, [datetime]::UtcNow)
+$outsideCheckoutTicks = [IO.File]::GetLastWriteTimeUtc($outsideFile).Ticks
+$mtimeResult = Restore-SourceMtimes -RepoRoot $mtimeRepo -ManifestPath $mtimeManifest -Paths @('src/a.rs')
+Assert-Equal $mtimeResult.Restored 1 'only the checkout-listed path restores'
+Assert-Equal ([IO.File]::GetLastWriteTimeUtc($outsideFile).Ticks) $outsideCheckoutTicks 'a manifest path outside -Paths is never touched'
+
+# Manifest keys are case-sensitive: A.rs never matches a checkout path of a.rs.
+$caseFile = Join-Path $mtimeRepo 'a.rs'
+[IO.File]::WriteAllText($caseFile, 'case test')
+[IO.File]::SetLastWriteTimeUtc($caseFile, [datetime]::new($mtimeTicksB, [System.DateTimeKind]::Utc))
+$written = Write-SourceManifest -RepoRoot $mtimeRepo -ManifestPath $mtimeManifest -Paths @('A.rs')
+Assert-Equal $written 1 'manifest records A.rs (the same file on a case-insensitive volume)'
+[IO.File]::SetLastWriteTimeUtc($caseFile, [datetime]::UtcNow)
+$caseCheckoutTicks = [IO.File]::GetLastWriteTimeUtc($caseFile).Ticks
+$mtimeResult = Restore-SourceMtimes -RepoRoot $mtimeRepo -ManifestPath $mtimeManifest -Paths @('a.rs')
+Assert-Equal $mtimeResult.Restored 0 'Ordinal keys: a.rs does not match the A.rs entry'
+Assert-Equal $mtimeResult.Kept 1 'the differently-cased path is kept'
+Assert-Equal ([IO.File]::GetLastWriteTimeUtc($caseFile).Ticks) $caseCheckoutTicks 'a case-mismatched path keeps its checkout mtime'
+
+# Missing files and directories in -Paths are skipped, never errors.
+$written = Write-SourceManifest -RepoRoot $mtimeRepo -ManifestPath $mtimeManifest -Paths @('src/a.rs')
+Assert-Equal $written 1 'manifest records a.rs for the missing-entry test'
+$mtimeResult = Restore-SourceMtimes -RepoRoot $mtimeRepo -ManifestPath $mtimeManifest -Paths @('src/a.rs', 'src/missing.rs', 'src')
+Assert-Equal $mtimeResult.Restored 1 'the existing manifested file restores'
+Assert-Equal $mtimeResult.Kept 2 'the missing file and the directory are kept, not errors'
+
+# The real repo listing stays inside the five manifest pathspecs.
+$repoSourcePaths = @(Get-SourceManifestPaths -RepoRoot $repoRoot)
+Assert-True ($repoSourcePaths.Count -gt 0) 'git ls-files lists the workspace sources'
+$outsidePrefixes = @($repoSourcePaths | Where-Object {
+    $p = $_
+    -not ($p.StartsWith('rust/') -or
+          $p.StartsWith('apps/desktop-tauri/src-tauri/') -or
+          $p.StartsWith('vendor/') -or
+          $p.StartsWith('.cargo/') -or
+          $p -ceq 'Cargo.toml' -or
+          $p -ceq 'Cargo.lock')
+})
+Assert-Equal $outsidePrefixes.Count 0 "every listed path stays under a manifest prefix (unexpected: $($outsidePrefixes -join ', '))"
+Assert-True ($repoSourcePaths -contains 'Cargo.lock') 'the list contains Cargo.lock'
+Assert-True ($repoSourcePaths -contains 'rust/Cargo.toml') 'the list contains rust/Cargo.toml'
+
+Write-Host '==> Source mtime manifest wiring (config.yml)'
+$provisionStart = $configText.IndexOf('name: Provision pinned toolchain')
+$restoreAt = $configText.IndexOf('Restore-SourceMtimes -RepoRoot $root')
+$sliceAt = $configText.IndexOf('scripts\run-circleci-pr-check.ps1')
+$writeAt = $configText.IndexOf('Write-SourceManifest -RepoRoot $root')
+$pruneAt = $configText.IndexOf('Remove-StaleIncrementalSessions -IncrementalDir')
+$targetSaveAt = $configText.IndexOf('name: Save Cargo target cache')
+Assert-True ($provisionStart -ge 0 -and $restoreAt -gt $provisionStart -and $restoreAt -lt $sliceAt) 'the source mtime restore runs in the provision step before the slice'
+Assert-True ($writeAt -gt $sliceAt -and $writeAt -gt $pruneAt -and $writeAt -lt $targetSaveAt) 'the source manifest is written after the slice and the prune, before the target save'
+Assert-True ($configText.Contains("'target\.circleci-source-manifest'")) 'the source manifest lives inside the saved target directory'
+Assert-True (-not (Test-Path -LiteralPath (Join-Path $repoRoot 'rust\build.rs'))) 'rust/build.rs stays removed: a per-commit build script rebuilds codexbar on every job'
+
 Write-Host 'CircleCI focused tests passed.'

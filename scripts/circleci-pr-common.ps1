@@ -641,3 +641,195 @@ function Remove-StaleIncrementalSessions {
     }
     return $removed
 }
+
+<#
+.SYNOPSIS
+    List the git-tracked source files a cargo freshness restore cares about,
+    exactly as git prints them (forward slashes, NUL-separated so unusual
+    names are never quoted). The pathspecs cover the Rust workspace crates,
+    the vendored sources, a .cargo dir when present, and the two workspace
+    manifests. Throws when git fails: an empty list must never pass for
+    "nothing to restore".
+#>
+function Get-SourceManifestPaths {
+    param([Parameter(Mandatory)][string]$RepoRoot)
+
+    $output = @(& git -C $RepoRoot ls-files -z -- rust apps/desktop-tauri/src-tauri vendor .cargo Cargo.toml Cargo.lock)
+    if ($LASTEXITCODE -ne 0) {
+        throw "git ls-files failed for '$RepoRoot' (exit code $LASTEXITCODE)."
+    }
+    $text = $output -join "`n"
+    return @($text.Split([char]0) | Where-Object { -not [string]::IsNullOrEmpty($_) })
+}
+
+<#
+.SYNOPSIS
+    Lowercase hex SHA-256 of a file's bytes. Throws when the file cannot be
+    read; callers decide whether that means skip or fail.
+#>
+function Get-FileSha256Hex {
+    param([Parameter(Mandatory)][string]$Path)
+
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $stream = [System.IO.File]::OpenRead($Path)
+        try {
+            $hashBytes = $sha.ComputeHash($stream)
+        } finally {
+            $stream.Dispose()
+        }
+    } finally {
+        $sha.Dispose()
+    }
+    return ([System.BitConverter]::ToString($hashBytes) -replace '-', '').ToLowerInvariant()
+}
+
+<#
+.SYNOPSIS
+    Save each listed source file's SHA-256 and exact last-write UTC ticks to
+    a manifest beside the cached build, one "hash<TAB>ticks<TAB>path" line
+    per file after a "cbx-source-manifest v1" header. Paths that are missing,
+    not regular files, or reparse points are skipped: a file we cannot hash
+    must keep its checkout mtime so cargo still rebuilds it. The text goes to
+    <ManifestPath>.tmp first (UTF-8 without BOM, LF endings), then replaces
+    the target, so a crash never leaves a half-written manifest. Returns the
+    number of file entries written.
+#>
+function Write-SourceManifest {
+    param(
+        [Parameter(Mandatory)][string]$RepoRoot,
+        [Parameter(Mandatory)][string]$ManifestPath,
+        [Parameter(Mandatory)][AllowEmptyCollection()][string[]]$Paths
+    )
+
+    $lines = [System.Collections.Generic.List[string]]::new()
+    $lines.Add('cbx-source-manifest v1')
+    $written = 0
+    foreach ($path in $Paths) {
+        if ([string]::IsNullOrEmpty($path)) { continue }
+        $hash = $null
+        $ticks = [long]0
+        try {
+            $full = Join-Path $RepoRoot $path
+            if ([System.IO.File]::Exists($full)) {
+                $attributes = [System.IO.File]::GetAttributes($full)
+                if (($attributes -band [System.IO.FileAttributes]::ReparsePoint) -eq 0) {
+                    $hash = Get-FileSha256Hex -Path $full
+                    $ticks = [System.IO.File]::GetLastWriteTimeUtc($full).Ticks
+                }
+            }
+        } catch {
+            $hash = $null
+        }
+        if ($null -ne $hash) {
+            $lines.Add("$hash`t$ticks`t$path")
+            $written++
+        }
+    }
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllText("$ManifestPath.tmp", (($lines -join "`n") + "`n"), $utf8NoBom)
+    if ([System.IO.File]::Exists($ManifestPath)) { [System.IO.File]::Delete($ManifestPath) }
+    [System.IO.File]::Move("$ManifestPath.tmp", $ManifestPath)
+    return $written
+}
+
+<#
+.SYNOPSIS
+    Parse a source manifest written by Write-SourceManifest into an
+    Ordinal (case-sensitive) map of path -> @{ Hash = <hex>; Ticks = <long> }.
+    Returns $null for the whole manifest on any doubt: empty text, a wrong
+    header, a malformed line, ticks outside the Int64 or DateTime range, or
+    a duplicated path. Trailing empty lines are ignored.
+#>
+function Read-SourceManifest {
+    param([AllowNull()][AllowEmptyString()][string]$Text)
+
+    if ([string]::IsNullOrEmpty($Text)) { return $null }
+    $lines = [System.Collections.Generic.List[string]]::new()
+    foreach ($line in ($Text -split "`r?`n")) { $lines.Add([string]$line) }
+    while ($lines.Count -gt 0 -and $lines[$lines.Count - 1].Length -eq 0) {
+        $lines.RemoveAt($lines.Count - 1)
+    }
+    if ($lines.Count -eq 0 -or $lines[0] -cne 'cbx-source-manifest v1') { return $null }
+
+    $entries = [System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+    for ($i = 1; $i -lt $lines.Count; $i++) {
+        $line = $lines[$i]
+        if ($line -cnotmatch '^[0-9a-f]{64}\t[0-9]{1,19}\t[^\t\r\n]+$') { return $null }
+        $parts = $line -split "`t"
+        if ($parts.Count -ne 3) { return $null }
+        $ticks = [long]0
+        if (-not [long]::TryParse($parts[1], [ref]$ticks)) { return $null }
+        if ($ticks -lt [datetime]::MinValue.Ticks -or $ticks -gt [datetime]::MaxValue.Ticks) { return $null }
+        $path = $parts[2]
+        if ($entries.ContainsKey($path)) { return $null }
+        $entries[$path] = @{ Hash = $parts[0]; Ticks = $ticks }
+    }
+    return $entries
+}
+
+<#
+.SYNOPSIS
+    Give each checkout source file back the mtime a cached build recorded for
+    it, but only when the file's current SHA-256 still equals the saved hash:
+    an unchanged file gets its old mtime so cargo sees it as fresh, a changed
+    file keeps its checkout mtime so cargo rebuilds it. The manifest file is
+    deleted as soon as it is read, before parsing, so it can never be
+    restored twice or survive into a later save. Only paths from -Paths (the
+    checkout's own list) are ever considered; manifest entries outside that
+    list are ignored. Per-file failures skip that file with no rollback.
+    Returns Restored, Kept (paths that kept their checkout mtime), and the
+    ManifestFound / ManifestValid flags.
+#>
+function Restore-SourceMtimes {
+    param(
+        [Parameter(Mandatory)][string]$RepoRoot,
+        [Parameter(Mandatory)][string]$ManifestPath,
+        [Parameter(Mandatory)][AllowEmptyCollection()][string[]]$Paths
+    )
+
+    $manifestFound = [System.IO.File]::Exists($ManifestPath)
+    $text = $null
+    if ($manifestFound) {
+        try {
+            $text = [System.IO.File]::ReadAllText($ManifestPath)
+        } catch {
+            $text = $null
+        }
+        [System.IO.File]::Delete($ManifestPath)
+    }
+    $entries = Read-SourceManifest -Text $text
+
+    $restored = 0
+    $kept = 0
+    foreach ($path in $Paths) {
+        if ([string]::IsNullOrEmpty($path)) { $kept++; continue }
+        $didRestore = $false
+        if ($null -ne $entries -and $entries.ContainsKey($path)) {
+            try {
+                $entry = $entries[$path]
+                $full = Join-Path $RepoRoot $path
+                if ([System.IO.File]::Exists($full)) {
+                    $attributes = [System.IO.File]::GetAttributes($full)
+                    if (($attributes -band [System.IO.FileAttributes]::ReparsePoint) -eq 0) {
+                        if ((Get-FileSha256Hex -Path $full) -ceq [string]$entry['Hash']) {
+                            [System.IO.File]::SetLastWriteTimeUtc(
+                                $full,
+                                [datetime]::new([long]$entry['Ticks'], [System.DateTimeKind]::Utc))
+                            $didRestore = $true
+                        }
+                    }
+                }
+            } catch {
+                $didRestore = $false
+            }
+        }
+        if ($didRestore) { $restored++ } else { $kept++ }
+    }
+    return [pscustomobject]@{
+        Restored       = $restored
+        Kept           = $kept
+        ManifestFound  = $manifestFound
+        ManifestValid  = ($null -ne $entries)
+    }
+}

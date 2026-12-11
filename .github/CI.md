@@ -197,6 +197,31 @@ pruned state took 56 s, as before (jobs 2450 and 2451). The saving reaches a run
 only after the next save, so a week's cache saved before this change stays full
 size until the week or epoch changes.
 
+A fresh checkout gives every source file a new mtime, and cargo decides
+freshness by mtime, so without help every workspace crate rebuilds on every job
+even when no Rust changed. The provision step therefore keeps
+`target/.circleci-source-manifest`: the SHA-256 and exact mtime (in ticks) of
+every git-tracked file under `rust/`, `apps/desktop-tauri/src-tauri/`, `vendor/`,
+`.cargo/` and the root `Cargo.*` files.
+- **Restore.** The step reads and deletes the restored manifest before cargo
+  runs. For each file in the checkout's own list (never the manifest's paths)
+  whose current hash matches, it sets the saved mtime back.
+- **Changed files still rebuild.** A changed, new or unlisted file keeps the
+  checkout time, so cargo still rebuilds what depends on it.
+- **Save.** After the slice passes, the step writes a new manifest (temp file,
+  then rename) just before the save. If writing fails, the cache goes out with
+  no manifest and the next job rebuilds everything.
+- **What it's safe on.** Each restored file gets back exactly the content and
+  mtime it had when the saved build was up to date, so cargo makes the same
+  freshness decision it would have made then. The file list affects only
+  speed, never safety.
+- **Recovery.** A planted manifest is part of a planted target cache, and the
+  prefix bump above covers it. A new key has no manifest, so every crate
+  rebuilds.
+
+`rust/build.rs` was removed with it: it embedded a `GIT_COMMIT` that nothing has read
+since the old native UI went, and it rebuilt `codexbar` on every commit.
+
 CI builds use `CARGO_PROFILE_DEV_DEBUG=0` (no PDB files, faster MSVC links) and
 `CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=rust-lld.exe`. Both are set only in
 the CircleCI job; release builds are not affected. A backtrace captured in a CI

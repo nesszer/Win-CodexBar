@@ -33,11 +33,13 @@ jobs:
       # Incremental compilation for workspace crates only: cargo applies
       # CARGO_PROFILE_DEV_INCREMENTAL to workspace members and path deps, while
       # registry deps stay non-incremental. The incremental state is kept in the
-      # target cache, so a workspace crate that rebuilds because checkout changed
-      # the mtimes reuses unchanged codegen units instead of compiling from
-      # scratch. rustc checks every reused result against the current sources, so
-      # a stale state from an older commit costs time, not results. If an
-      # incremental bug is ever suspected, bump the target key version below.
+      # target cache, so a workspace crate that does rebuild reuses unchanged
+      # codegen units instead of compiling from scratch; rustc checks every
+      # reused result against the current sources. Whether a crate rebuilds at
+      # all now depends on the source mtime manifest (provision step): a crate
+      # whose inputs all match it stays fresh. If a stale build or an
+      # incremental bug is ever suspected, bump the target key version below;
+      # a new key has no manifest, so every crate rebuilds.
       CARGO_PROFILE_DEV_INCREMENTAL: "true"
       # Two test threads per vCPU. Many codexbar tests wait on child processes,
       # sockets or timeouts rather than the CPU, so the 5,932 lib tests took
@@ -132,6 +134,22 @@ jobs:
             $ErrorActionPreference = 'Stop'
             $root = (Get-Location).Path
             . (Join-Path $root 'scripts\circleci-pr-common.ps1')
+            # The checkout gives every source file a new mtime, so cargo would
+            # rebuild every workspace crate. A file whose SHA-256 still matches the
+            # manifest saved with the restored target cache gets its mtime from
+            # then back; a changed or unlisted file keeps the checkout time and
+            # rebuilds. The manifest is deleted as it is read and rewritten below
+            # only after the slice passes, so it always describes the target state
+            # it is saved with (Restore-SourceMtimes in scripts/circleci-pr-common.ps1).
+            $sourceManifest = Join-Path $root 'target\.circleci-source-manifest'
+            try {
+                $mtimeStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
+                $mtimeRestore = Restore-SourceMtimes -RepoRoot $root -ManifestPath $sourceManifest -Paths @(Get-SourceManifestPaths -RepoRoot $root)
+                Write-Host ("Source mtimes: restored {0}, kept {1} (manifest found: {2}, valid: {3}) in {4:N1} s" -f $mtimeRestore.Restored, $mtimeRestore.Kept, $mtimeRestore.ManifestFound, $mtimeRestore.ManifestValid, $mtimeStopwatch.Elapsed.TotalSeconds)
+            } catch {
+                Write-Host "Source mtime restore skipped, every crate rebuilds: $($_.Exception.Message)"
+                if (Test-Path -LiteralPath $sourceManifest) { Remove-Item -LiteralPath $sourceManifest -Force }
+            }
             $pinnedRust = (Get-Content -Raw -LiteralPath 'scripts\circleci-pinned-rust.txt').Trim()
             $pinnedNode = (Get-Content -Raw -LiteralPath 'scripts\circleci-pinned-node.txt').Trim()
             # A main push the proven-tree gate skipped leaves .circleci-refresh-check:
@@ -189,6 +207,16 @@ jobs:
             $pruneStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
             $pruned = Remove-StaleIncrementalSessions -IncrementalDir (Join-Path $root 'target\debug\incremental')
             Write-Host ("Removed {0} stale incremental session entries in {1:N1} s" -f $pruned, $pruneStopwatch.Elapsed.TotalSeconds)
+            # Record each source file's hash and mtime for the next job's restore.
+            # Without a manifest the next job rebuilds every crate, which is safe.
+            try {
+                $manifestStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
+                $manifestEntries = Write-SourceManifest -RepoRoot $root -ManifestPath $sourceManifest -Paths @(Get-SourceManifestPaths -RepoRoot $root)
+                Write-Host ("Source manifest: {0} files in {1:N1} s" -f $manifestEntries, $manifestStopwatch.Elapsed.TotalSeconds)
+            } catch {
+                Write-Host "Source manifest not written, the next job rebuilds every crate: $($_.Exception.Message)"
+                if (Test-Path -LiteralPath $sourceManifest) { Remove-Item -LiteralPath $sourceManifest -Force }
+            }
       - save_cache:
           name: Save Cargo registry and git cache
           key: pr-check-cargo-v2-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum "Cargo.lock" }}
