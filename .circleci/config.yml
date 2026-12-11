@@ -175,6 +175,8 @@ jobs:
                 Write-Host 'Target cache stamp is missing or stale: running this node''s slice so the cache refreshes.'
                 $refreshCheck = $true
             }
+            # TEMP diagnostic: log why cargo considers units dirty, on node 3 only.
+            if ([string]$env:CIRCLE_NODE_INDEX -eq '3') { $env:CARGO_LOG = 'cargo::core::compiler::fingerprint=info' }
             & powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path (Get-Location).Path 'scripts\run-circleci-pr-check.ps1') `
               -RustVersion $pinnedRust `
               -NodeVersion $pinnedNode `
@@ -203,6 +205,21 @@ jobs:
             $targetDir = Join-Path $root 'target'
             if (-not (Test-Path -LiteralPath $targetDir)) { New-Item -ItemType Directory -Force -Path $targetDir | Out-Null }
             [System.IO.File]::WriteAllText((Join-Path $targetDir '.circleci-cache-stamp'), ([datetime]::UtcNow.ToString('o', [System.Globalization.CultureInfo]::InvariantCulture) + [char]10), $utf8NoBom)
+            # TEMP diagnostic: what the saved target directory holds.
+            $diagDebug = Join-Path $root 'target\debug'
+            if (Test-Path -LiteralPath $diagDebug) {
+                foreach ($sub in @('deps', 'build', '.fingerprint', 'incremental')) {
+                    $p = Join-Path $diagDebug $sub
+                    if (Test-Path -LiteralPath $p) {
+                        $bytes = (Get-ChildItem -LiteralPath $p -Recurse -File -Force -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum
+                        Write-Host ("TARGET-SIZE {0}: {1:N2} GiB" -f $sub, ($bytes / 1GB))
+                    }
+                }
+                Get-ChildItem -LiteralPath (Join-Path $diagDebug 'deps') -File -ErrorAction SilentlyContinue |
+                    Where-Object { $_.Name -match '^(lib)?codexbar' } |
+                    Sort-Object Length -Descending | Select-Object -First 12 |
+                    ForEach-Object { Write-Host ("TARGET-FILE {0} {1:N0} MB {2:o}" -f $_.Name, ($_.Length / 1MB), $_.LastWriteTimeUtc) }
+            }
             # Only the newest incremental session of each crate is ever loaded again.
             $pruneStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
             $pruned = Remove-StaleIncrementalSessions -IncrementalDir (Join-Path $root 'target\debug\incremental')
