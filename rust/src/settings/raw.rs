@@ -215,6 +215,7 @@ pub(super) struct RawSettings {
     predictive_pace_warning_lead_hours: u16,
     limit_reset_notifications_enabled: bool,
     codex_reset_credit_expiry_notifications_enabled: bool,
+    upcoming_reset_notifications_enabled: bool,
     credential_expiry_notifications_enabled: bool,
     /// `None` when the file predates the key; it then inherits `show_notifications`.
     #[serde(default)]
@@ -442,6 +443,7 @@ impl Default for RawSettings {
             limit_reset_notifications_enabled: s.limit_reset_notifications_enabled,
             codex_reset_credit_expiry_notifications_enabled: s
                 .codex_reset_credit_expiry_notifications_enabled,
+            upcoming_reset_notifications_enabled: s.upcoming_reset_notifications_enabled,
             credential_expiry_notifications_enabled: s.credential_expiry_notifications_enabled,
             session_quota_notifications_enabled: Some(s.session_quota_notifications_enabled),
             show_pace: s.show_pace,
@@ -839,6 +841,7 @@ impl From<RawSettings> for Settings {
             limit_reset_notifications_enabled: raw.limit_reset_notifications_enabled,
             codex_reset_credit_expiry_notifications_enabled: raw
                 .codex_reset_credit_expiry_notifications_enabled,
+            upcoming_reset_notifications_enabled: raw.upcoming_reset_notifications_enabled,
             credential_expiry_notifications_enabled: raw.credential_expiry_notifications_enabled,
             session_quota_notifications_enabled: raw
                 .session_quota_notifications_enabled

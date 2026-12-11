@@ -12,6 +12,7 @@ fn limit_reset_snapshot() -> ProviderUsageSnapshot {
         throughput: None,
         inventory: Vec::new(),
         reset_credits: None,
+        upcoming_reset: None,
         display_details: Vec::new(),
         source_label: "OAuth".to_string(),
         has_successful_claude_cli_quota: false,
