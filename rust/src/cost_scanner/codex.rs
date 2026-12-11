@@ -111,19 +111,42 @@ fn codex_fork_uses_local_inference(usage: &CostUsageFileUsage) -> bool {
 }
 
 /// Whether an archived rollout's cached entry may be reused this pass: the
-/// cache covers the requested range and the entry is not waiting on an
-/// unresolved fork parent. Otherwise the archive is a scan candidate and is
+/// cache covers the requested range, the entry is not waiting on an
+/// unresolved fork parent, and a locally inferred fork baseline is still
+/// authoritative under the lineage planner — the same parent-readiness check
+/// the plain path applies. Otherwise the archive is a scan candidate and is
 /// decoded from byte zero.
 fn cached_archive_is_reusable(
     cache: &CostUsageCache,
+    planner: &CodexLineagePlanner,
     path_key: &str,
     range: &CostUsageDayRange,
 ) -> bool {
     JsonlScanner::cache_covers_range(cache, range)
-        && cache
+        && cache.files.get(path_key).is_some_and(|entry| {
+            !entry.codex_unresolved_fork_parent
+                && (!codex_fork_uses_local_inference(entry)
+                    || planner.cached_usage_is_safe(cache, entry))
+        })
+}
+
+/// Collection-time reuse of an archived rollout's cached entry. Like the
+/// plain path's `cached_codex_file_is_complete_for_range`, a locally inferred
+/// baseline always becomes a candidate again so the full lineage planner can
+/// re-decide it against this pass's files.
+fn keep_cached_archive_entry(
+    cache: &CostUsageCache,
+    planner: &CodexLineagePlanner,
+    path: &Path,
+    path_key: &str,
+    range: &CostUsageDayRange,
+) -> bool {
+    codex_rollout_source(path).is_some_and(|(source, _)| source.as_path() != path)
+        && cached_archive_is_reusable(cache, planner, path_key, range)
+        && !cache
             .files
             .get(path_key)
-            .is_some_and(|entry| !entry.codex_unresolved_fork_parent)
+            .is_some_and(codex_fork_uses_local_inference)
 }
 
 /// `<CODEX_HOME>/logs_2.sqlite`, else `~/.codex/logs_2.sqlite`.
@@ -350,13 +373,9 @@ impl CostScanner {
                     let mtime_unix_ms = system_time_to_unix_ms(metadata.modified().ok());
                     let unchanged_complete =
                         cached_codex_file_is_complete_for_range(cache, planner, &path_key, range);
-                    // An archived rollout reuses its cached entry only while
-                    // the cache covers the requested range and the entry is
-                    // not waiting on an unresolved fork parent; otherwise the
-                    // archive is decoded from byte zero.
+                    // Same archived-reuse rule as the flat listing below.
                     let keep_cached_archive = !unchanged_complete
-                        && codex_rollout_source(&path).is_some_and(|(source, _)| source != path)
-                        && cached_archive_is_reusable(cache, &path_key, range);
+                        && keep_cached_archive_entry(cache, planner, &path, &path_key, range);
                     if unchanged_complete || keep_cached_archive {
                         stats.files_seen = stats.files_seen.saturating_add(1);
                         stats.files_skipped = stats.files_skipped.saturating_add(1);
@@ -390,8 +409,7 @@ impl CostScanner {
                 cached_codex_file_is_complete_for_range(cache, planner, &path_key, range);
             // Same archived-reuse rule as the dated walk above.
             let keep_cached_archive = !unchanged_complete
-                && codex_rollout_source(path).is_some_and(|(source, _)| source != *path)
-                && cached_archive_is_reusable(cache, &path_key, range);
+                && keep_cached_archive_entry(cache, planner, path, &path_key, range);
             if unchanged_complete || keep_cached_archive {
                 stats.files_seen = stats.files_seen.saturating_add(1);
                 stats.files_skipped = stats.files_skipped.saturating_add(1);
@@ -500,11 +518,13 @@ impl CostScanner {
         let codex_archived = archived_source.as_ref().map(|_| true);
         let cached = cache.files.get(&path_key).cloned();
         // An archived rollout reuses its cache entry only while the cache
-        // covers the requested range and the entry is not waiting on an
-        // unresolved fork parent; otherwise the cached entry is ignored and
-        // the archive is decoded from byte zero.
+        // covers the requested range, the entry is not waiting on an
+        // unresolved fork parent, and its baseline is still authoritative
+        // under the lineage planner; otherwise the cached entry is ignored
+        // and the archive is decoded from byte zero.
         let cached = cached.filter(|_| {
-            archived_source.is_none() || cached_archive_is_reusable(cache, &path_key, range)
+            archived_source.is_none()
+                || cached_archive_is_reusable(cache, planner, &path_key, range)
         });
         if archived_source.is_some() && cached.is_some() {
             return CodexFileScanOutcome {

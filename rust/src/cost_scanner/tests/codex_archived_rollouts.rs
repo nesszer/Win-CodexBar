@@ -1901,6 +1901,121 @@ fn an_archived_fork_child_re_decodes_once_its_parent_is_cached() {
     assert_eq!(cached_input_total(cached_file(&cache, &parent)), 100);
 }
 
+/// A subagent rollout body: inherited prefix rows below the fork boundary,
+/// then owned rows — the shape the scanner resolves by local inference while
+/// the parent is absent.
+fn archived_subagent_body(base: DateTime<Utc>) -> String {
+    let token_row = |ordinal: i64, total_input: i64, last_input: i64| {
+        serde_json::json!({
+            "type": "event_msg", "ordinal": ordinal,
+            "timestamp": (base + Duration::seconds(ordinal)).to_rfc3339(),
+            "payload": {"type": "token_count", "info": {
+                "model": "gpt-5.6-sol",
+                "total_token_usage": {
+                    "input_tokens": total_input, "cached_input_tokens": 0, "output_tokens": 5
+                },
+                "last_token_usage": {
+                    "input_tokens": last_input, "cached_input_tokens": 0, "output_tokens": 5
+                }
+            }}
+        })
+    };
+    let rows = [
+        serde_json::json!({
+            "type": "session_meta", "ordinal": 0, "timestamp": base.to_rfc3339(),
+            "payload": {
+                "id": "archived-child-session",
+                "forked_from_id": "parent-id",
+                "subagent_history_start_ordinal": 10,
+                "thread_source": "subagent",
+                "source": {"subagent": {"thread_spawn": {"parent_thread_id": "parent-id"}}}
+            }
+        }),
+        token_row(2, 1_000, 0),
+        serde_json::json!({
+            "type": "turn_context", "ordinal": 10, "timestamp": base.to_rfc3339(),
+            "payload": {"model": "gpt-5.6-sol"}
+        }),
+        token_row(12, 1_000, 1_000),
+        token_row(20, 1_050, 50),
+    ];
+    rows.into_iter()
+        .map(|row| row.to_string())
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n"
+}
+
+/// Write `body` as an `X.jsonl.zst` archive whose plain `X.jsonl` is absent.
+fn write_zst_only(dir: &Path, name: &str, body: &str) -> PathBuf {
+    std::fs::create_dir_all(dir).unwrap();
+    let plain = dir.join(name);
+    let zst = ruzstd::encoding::compress_to_vec(
+        body.as_bytes(),
+        ruzstd::encoding::CompressionLevel::Fastest,
+    );
+    std::fs::write(zst_twin(&plain), zst).unwrap();
+    plain
+}
+
+/// A subagent child whose fork baseline was inferred from its own rows while
+/// its parent was absent is decoded again once the parent is ready — exactly
+/// like a plain child — instead of keeping the local inference forever.
+#[test]
+fn an_archived_subagent_with_an_inferred_baseline_re_decodes_when_the_parent_appears() {
+    let codex = CodexHome::new();
+    let base = recent_codex_fixture_time();
+    // The child exists only as its `.zst` twin. Scanned while the parent is
+    // absent, its baseline is inferred locally and cached.
+    let child = write_zst_only(
+        &partition_dir(&codex.sessions, base.with_timezone(&Local).date_naive()),
+        "rollout-archived-subagent.jsonl",
+        &archived_subagent_body(base + Duration::seconds(10)),
+    );
+
+    let (_, _, inferred) = all_available_scan(&codex.dirs(), &codex.cache_root);
+    let inferred_entry = cached_file(&inferred, &child);
+    assert!(!inferred_entry.codex_unresolved_fork_parent);
+    assert!(
+        inferred_entry
+            .codex_fork_accounting_state
+            .as_ref()
+            .is_some_and(|state| state.locally_resolved)
+    );
+
+    // The parent arrives as a plain rollout, backdated so the archive would
+    // be visited first without lineage ordering.
+    let parent = write_codex_fork_session_fixture(
+        &codex.sessions,
+        "parent.jsonl",
+        "parent-id",
+        None,
+        base,
+        base,
+        &[1_000],
+    );
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&parent)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(10))
+        .unwrap();
+
+    let (_, stats, cache) = all_available_scan(&codex.dirs(), &codex.cache_root);
+    let state = cached_file(&cache, &child)
+        .codex_fork_accounting_state
+        .as_ref()
+        .unwrap();
+    assert!(!state.locally_resolved);
+    assert_eq!(state.inherited_totals.as_ref().unwrap().input, 1_000);
+    assert!(
+        stats.codex_history_read_paths.contains(&key(&child)),
+        "the archived child must be decoded again once its parent is ready"
+    );
+    assert_eq!(archived_marker(&cache, &child), Some(true));
+    assert_eq!(cached_input_total(cached_file(&cache, &parent)), 1_000);
+}
+
 #[test]
 fn a_flat_copy_of_a_zst_only_dated_rollout_counts_once() {
     let codex = CodexHome::new();
