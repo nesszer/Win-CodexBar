@@ -86,10 +86,10 @@ files from a hash manifest saved with the target cache, so a crate whose inputs
 didn't change isn't rebuilt (`.github/CI.md`). It also enables incremental compilation for
 workspace crates (`CARGO_PROFILE_DEV_INCREMENTAL=true`), runs Rust tests with 8
 threads on the 4 vCPUs (`RUST_TEST_THREADS=8`, because most tests wait rather than
-compute). Its `pr-check-target-v5` key puts a scope checksum right after the
+compute). Its `pr-check-target-v6` key puts a scope checksum right after the
 node index: the gate step writes `main` for a non-PR `main` push and
 `branch:<name>` for every other branch, so through the stock config `main` never
-restores a `v5` cache a PR branch saved (`.github/CI.md` lists the limits) and each branch reuses its own saves (at most one per node per week for the
+restores a `v6` cache a PR branch saved (`.github/CI.md` lists the limits) and each branch reuses its own saves (at most one per node per week for the
 same Rust pin, lockfile and manifests).
 The key then carries the ISO week from `.circleci-cache-week` and an epoch from
 `.circleci-cache-epoch`, which a slow `main` push — or a
