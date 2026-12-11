@@ -109,5 +109,4 @@ fn claude_model_counts_keep_cache_lanes_for_pricing() {
     assert_eq!(counts.cache_read_tokens, 200);
     assert_eq!(counts.cache_creation_tokens, 300);
     assert_eq!(counts.cached_tokens, 500);
-    assert!(counts.cache_separate_from_input);
 }

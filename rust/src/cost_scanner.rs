@@ -180,10 +180,15 @@ pub struct CostSummary {
 pub struct ModelTokenCounts {
     pub input_tokens: u64,
     pub output_tokens: u64,
-    /// Cache bucket. For Codex it is cached input already inside
-    /// `input_tokens`; for Claude/Pi/OpenCode it is the sum of the separate
-    /// `cache_read_tokens` + `cache_creation_tokens` lanes (see
-    /// `cache_separate_from_input`).
+    /// Cache bucket: the cached share inside `input_tokens` plus the
+    /// separate `cache_read_tokens` + `cache_creation_tokens` lanes.
+    /// Codex-convention sources keep every cached token inside
+    /// `input_tokens` and leave the lane fields at 0; Claude/Pi/OpenCode
+    /// sources keep the lanes outside `input_tokens` and set
+    /// `cached_tokens` to their sum. Every writer adds to all fields, so
+    /// merged counts stay additive and
+    /// `cached_tokens - cache_read_tokens - cache_creation_tokens` is always
+    /// the inside-input share.
     pub cached_tokens: u64,
     /// Cache-read lane, recorded only by sources that keep it outside
     /// `input_tokens`.
@@ -191,10 +196,6 @@ pub struct ModelTokenCounts {
     /// Cache-creation lane, recorded only by sources that keep it outside
     /// `input_tokens`.
     pub cache_creation_tokens: u64,
-    /// Whether the cache lanes are classes separate from `input_tokens`.
-    /// Scanners set this from what their source records; pricing reads it
-    /// instead of branching on a provider id.
-    pub cache_separate_from_input: bool,
     pub reasoning_tokens: Option<u64>,
 }
 

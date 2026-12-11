@@ -133,7 +133,6 @@ fn separate_cache_lanes_price_each_class_at_its_own_rate() {
             cached_tokens: 500,
             cache_read_tokens: 200,
             cache_creation_tokens: 300,
-            cache_separate_from_input: true,
             reasoning_tokens: None,
         },
     );
@@ -164,6 +163,67 @@ fn codex_cached_input_prices_only_the_cached_share_at_cache_rate() {
     // (1000 - 400)*3 + 10*15 + 400*0.3 per million = 0.00207.
     let cost = rates.cost(&counts).expect("priced");
     assert!((cost - 0.00207).abs() < 1e-9, "cost {cost}");
+}
+
+/// The per-model additions `pi_session_cost::apply_entry` performs when a Pi
+/// row lands on an existing entry: input/output grow, `cached_tokens` grows
+/// by the row's cache read + create, and the two lanes grow by the same
+/// amounts.
+fn apply_pi_row(counts: &mut ModelTokenCounts, input: u64, output: u64, read: u64, create: u64) {
+    counts.input_tokens += input;
+    counts.output_tokens += output;
+    counts.cached_tokens += read + create;
+    counts.cache_read_tokens += read;
+    counts.cache_creation_tokens += create;
+}
+
+fn merged_model_row_cost(counts: ModelTokenCounts, custom: &CustomPricing) -> Option<f64> {
+    let mut summary = CostSummary::default();
+    summary.by_model.insert("gpt-x".to_string(), 0.0);
+    summary.by_model_tokens.insert("gpt-x".to_string(), counts);
+    let rows = model_rows("codex", &summary, custom);
+    rows[0].cost_usd
+}
+
+#[test]
+fn merged_codex_pi_counts_price_only_the_inside_input_cached_share() {
+    // Regression (PR #1237 review): Pi rows merge into the native Codex
+    // summary's per-model counts. A Codex entry keeps cached input inside
+    // input_tokens, and a cache-free Pi row must not push that share to the
+    // full input rate.
+    let mut counts = ModelTokenCounts {
+        input_tokens: 1_000,
+        output_tokens: 0,
+        cached_tokens: 400,
+        ..ModelTokenCounts::default()
+    };
+    apply_pi_row(&mut counts, 100, 0, 0, 0);
+    let custom = CustomPricing::parse(br#"{"gpt-x": {"input": 3, "cacheRead": 0.3}}"#);
+    // inside = 400 - 0 - 0 = 400; (1100 - 400)*3 + 400*0.3 per million
+    // = 0.002220. Billing all 1100 at the input rate gave 0.003300.
+    let cost = merged_model_row_cost(counts, &custom).expect("custom-priced row");
+    assert!((cost - 0.002220).abs() < 1e-9, "cost {cost}");
+}
+
+#[test]
+fn merged_codex_pi_counts_keep_pi_cache_lanes_at_their_own_rates() {
+    // Same merge with the Pi row carrying cache lanes: Codex input=1000
+    // cached=400 (inside input) plus Pi input=100 cache_read=200
+    // cache_create=300 gives input=1100, cached=900, read=200, create=300.
+    // inside = 900 - 200 - 300 = 400, so
+    // (600 + 100)*3 + (400 + 200)*0.3 + 300*3.75 per million = 0.003405.
+    let mut counts = ModelTokenCounts {
+        input_tokens: 1_000,
+        output_tokens: 0,
+        cached_tokens: 400,
+        ..ModelTokenCounts::default()
+    };
+    apply_pi_row(&mut counts, 100, 0, 200, 300);
+    let custom = CustomPricing::parse(
+        br#"{"gpt-x": {"input": 3, "output": 15, "cacheRead": 0.3, "cacheWrite": 3.75}}"#,
+    );
+    let cost = merged_model_row_cost(counts, &custom).expect("custom-priced row");
+    assert!((cost - 0.003405).abs() < 1e-9, "cost {cost}");
 }
 
 #[test]

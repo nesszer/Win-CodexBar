@@ -81,7 +81,6 @@ fn add_counts(target: &mut ModelTokenCounts, add: &ModelTokenCounts) {
     target.cache_creation_tokens = target
         .cache_creation_tokens
         .saturating_add(add.cache_creation_tokens);
-    target.cache_separate_from_input |= add.cache_separate_from_input;
     target.reasoning_tokens = match (target.reasoning_tokens, add.reasoning_tokens) {
         (Some(left), Some(right)) => Some(left.saturating_add(right)),
         _ => None,
