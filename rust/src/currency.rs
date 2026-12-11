@@ -58,7 +58,6 @@ pub const CURRENCIES: &[CurrencyInfo] = &[
 ];
 
 pub fn is_supported_currency(code: &str) -> bool {
-    let trial_unused_lint = 1;
     CURRENCIES.iter().any(|currency| currency.code == code)
 }
 
