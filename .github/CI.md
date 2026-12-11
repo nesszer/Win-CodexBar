@@ -197,6 +197,84 @@ pruned state took 56 s, as before (jobs 2450 and 2451). The saving reaches a run
 only after the next save, so a week's cache saved before this change stays full
 size until the week or epoch changes.
 
+A fresh checkout gives every source file a new mtime, and cargo decides
+freshness by mtime, so without help every workspace crate rebuilds on every job
+even when no Rust changed. The provision step therefore keeps
+`target/.circleci-source-manifest`: the SHA-256 and exact mtime (in ticks) of
+every git-tracked file under `rust/`, `apps/desktop-tauri/src-tauri/`, `vendor/`,
+`.cargo/` and the root `Cargo.*` files.
+- **Restore.** The step reads and deletes the restored manifest before cargo
+  runs. For each file in the checkout's own list (never the manifest's paths)
+  whose current hash matches, it sets the saved mtime back.
+- **Changed files still rebuild.** A changed or unlisted file keeps the
+  checkout time, so cargo still rebuilds what depends on it.
+- **Added or removed files rebuild everything.** If a regular file was added or
+  removed since the save, nothing is restored. A macro that scans a folder at
+  compile time never lists the folder in cargo's dep-info, so a new file there
+  would otherwise go unnoticed. `static_loader!` over `rust/src/locale` is one
+  such macro.
+- **Save.** After the slice passes, the step writes a new manifest (temp file,
+  then rename) just before the save. If writing fails, the cache goes out with
+  no manifest and the next job rebuilds everything.
+- **What it's safe on.** Each restored file gets back exactly the content and
+  mtime it had when the saved build was up to date, so cargo makes the same
+  freshness decision it would have made then. The file list affects only
+  speed, never safety. The guarantee covers inputs cargo tracks: source files,
+  `include_str!`/`include_bytes!` files and build-script triggers. The
+  2026-12-11 audit found no other compile-time file reads in `codexbar`. The
+  desktop crate's `generate_context!` still rebuilds every job, so check it
+  before making that crate fresh.
+- **Recovery.** A planted manifest is part of a planted target cache, and the
+  prefix bump above covers it. A new key has no manifest, so every crate
+  rebuilds.
+
+Measured on #1255:
+- **No Rust change** (job 2559, against job 2540 before this change): clippy
+  went from 40–55 s to 9.5 s and the test build from 53–87 s to 20–21 s.
+- **Remaining rebuild:** only the desktop test binary still rebuilds, about
+  18 s. Its build script watches directories, and those still get fresh times.
+- **Changes still rebuild:** a fixture-only change (job 2560) and one break
+  per Rust node (job 2562) rebuilt `codexbar` and failed as expected.
+- **Cost:** the restore takes 1–9 s and the manifest write under 1 s per node.
+- **Wall time:** the job takes about as long as before (233 s in job 2540; 221
+  and 268 s in jobs 2559 and 2564). Node 2 (`ci-frontend`, 140–226 s) is the
+  longest node, so the gain is compute on the Rust nodes, not a faster check.
+
+Folders under `rust/`, `apps/desktop-tauri/src-tauri/`, `vendor/` and
+`.cargo/` get the newest mtime among their tracked contents after the file
+restore, but only when the file set matches. Every tracked file in those folders
+is in the manifest. Folders above the two single frontend files below are left
+alone, because they hold files the manifest doesn't list. A build script that watches a
+folder (`rerun-if-changed=src` in the desktop crate) compares that folder's
+newest mtime, folders included, against its last run. A changed file inside
+still makes every folder above it fresh.
+
+The manifest also lists the two frontend files the desktop crate embeds with
+`include_str!` (`apps/desktop-tauri/src/styles/tray-panel.css` and
+`apps/desktop-tauri/src/lib/trayScale.ts`). They are listed one by one, so other
+frontend files can come and go without breaking the file-set match.
+`scripts/circleci-pr.tests.ps1` fails when a crate embeds a file that the
+manifest doesn't list. Probes on #1257 rebuilt the desktop crate for a
+`tauri.conf.json` change and a capability change. An icon change rebuilt
+nothing, because `generate_context!` embeds the bundle icons without telling
+cargo, so the desktop `build.rs` now watches `rust/icons`.
+
+Before the save, `Remove-StaleWorkspaceOutputs` deletes older generations of the
+workspace crates' outputs. The `codexbar` hash changes whenever `Cargo.lock` or
+other inputs change, and nothing removed the old `.rlib`, test `.exe` and
+incremental folders, so the cache grew from 1.3 GiB to 3.3 GiB in a day (job
+2572: `incremental` 7.66 GiB, `deps` 3.53 GiB on node 1). It acts only when
+this job rebuilt the `codexbar` library, because then every current workspace
+output was rewritten after the job started, and it deletes only workspace
+outputs older than that. The library is identified by its
+`.fingerprint/codexbar-<hash>/lib-codexbar` entry, which no other unit writes.
+Output names can't identify it: in clippy's check mode the lib test, binary and
+binary test outputs are also named `libcodexbar-<hash>.rmeta`, so a test-only
+change would otherwise prune the current library on node 0. Deleting a build output can only cost a rebuild.
+
+`rust/build.rs` was removed with it: it embedded a `GIT_COMMIT` that nothing has read
+since the old native UI went, and it rebuilt `codexbar` on every commit.
+
 CI builds use `CARGO_PROFILE_DEV_DEBUG=0` (no PDB files, faster MSVC links) and
 `CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=rust-lld.exe`. Both are set only in
 the CircleCI job; release builds are not affected. A backtrace captured in a CI

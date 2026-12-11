@@ -103,6 +103,7 @@ mod tests {
                     output_tokens: 400,
                     cached_tokens: 50,
                     reasoning_tokens: None,
+                    ..ModelTokenCounts::default()
                 },
             )]),
             unknown_token_rows: 2,

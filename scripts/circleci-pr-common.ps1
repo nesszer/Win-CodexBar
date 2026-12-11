@@ -641,3 +641,419 @@ function Remove-StaleIncrementalSessions {
     }
     return $removed
 }
+
+# CircleCI only, right before the target cache is saved, next to
+# Remove-StaleIncrementalSessions: when this job rebuilt the codexbar library
+# (its .fingerprint/codexbar-<hash>/lib-codexbar entry written at or after the job start), every
+# current workspace output was rewritten too, so older generations of the
+# workspace crates' deps/examples outputs and incremental folders are dead
+# weight in the saved cache (the cache grew 1.3 -> 3.3 GiB on stale rlibs).
+# Deletes only names matching the workspace output shapes with an mtime older
+# than the job start; registry crates in deps, build/, .fingerprint/ and
+# anything written during this job are never touched. Deleting an output is
+# always safe (cargo rebuilds it), it only costs time, so the trigger keeps
+# the prune off jobs that did not rebuild. Per-item failures skip that item.
+function Remove-StaleWorkspaceOutputs {
+    param(
+        [Parameter(Mandatory)][string]$TargetDebugDir,
+        [Parameter(Mandatory)][datetime]$JobStartUtc
+    )
+
+    $result = [pscustomobject]@{ Triggered = $false; FilesRemoved = 0; DirsRemoved = 0; BytesRemoved = [long]0 }
+    $depsDir = Join-Path $TargetDebugDir 'deps'
+    if (-not [System.IO.Directory]::Exists($depsDir)) { return $result }
+
+    # Only the library unit writes .fingerprint/codexbar-<hash>/lib-codexbar; the
+    # lib test, binary and binary test write test-lib-, bin- and test-bin-codexbar.
+    # (In clippy's check mode every target's output is named libcodexbar-*.rmeta,
+    # so the output names can't tell the library apart.)
+    $triggered = $false
+    $fingerprintDir = Join-Path $TargetDebugDir '.fingerprint'
+    if ([System.IO.Directory]::Exists($fingerprintDir)) {
+        foreach ($unitDir in [System.IO.Directory]::GetDirectories($fingerprintDir)) {
+            if ([System.IO.Path]::GetFileName($unitDir) -cnotmatch '^codexbar-[0-9a-f]{16}$') { continue }
+            $libFingerprint = Join-Path $unitDir 'lib-codexbar'
+            if ([System.IO.File]::Exists($libFingerprint) -and [System.IO.File]::GetLastWriteTimeUtc($libFingerprint) -ge $JobStartUtc) {
+                $triggered = $true
+                break
+            }
+        }
+    }
+    if (-not $triggered) { return $result }
+    $result.Triggered = $true
+
+    $depsPattern = '^(lib)?(codexbar|codexbar_desktop_tauri)-[0-9a-f]{16}\.'
+    $examplesPattern = '^fake_[a-z0-9_]+-[0-9a-f]{16}\.'
+    $incrementalPattern = '^(codexbar|codexbar_desktop_tauri|fake_[a-z0-9_]+)-[0-9a-z]+$'
+
+    foreach ($file in [System.IO.Directory]::GetFiles($depsDir)) {
+        $name = [System.IO.Path]::GetFileName($file)
+        if ($name -cnotmatch $depsPattern) { continue }
+        if ([System.IO.File]::GetLastWriteTimeUtc($file) -ge $JobStartUtc) { continue }
+        try {
+            $length = ([System.IO.FileInfo]::new($file)).Length
+            [System.IO.File]::Delete($file)
+            $result.FilesRemoved++
+            $result.BytesRemoved += $length
+        } catch { }
+    }
+
+    $examplesDir = Join-Path $TargetDebugDir 'examples'
+    if ([System.IO.Directory]::Exists($examplesDir)) {
+        foreach ($file in [System.IO.Directory]::GetFiles($examplesDir)) {
+            $name = [System.IO.Path]::GetFileName($file)
+            if ($name -cnotmatch $examplesPattern) { continue }
+            if ([System.IO.File]::GetLastWriteTimeUtc($file) -ge $JobStartUtc) { continue }
+            try {
+                $length = ([System.IO.FileInfo]::new($file)).Length
+                [System.IO.File]::Delete($file)
+                $result.FilesRemoved++
+                $result.BytesRemoved += $length
+            } catch { }
+        }
+    }
+
+    $incrementalDir = Join-Path $TargetDebugDir 'incremental'
+    if ([System.IO.Directory]::Exists($incrementalDir)) {
+        foreach ($dir in [System.IO.Directory]::GetDirectories($incrementalDir)) {
+            $name = [System.IO.Path]::GetFileName($dir)
+            if ($name -cnotmatch $incrementalPattern) { continue }
+            if ([System.IO.Directory]::GetLastWriteTimeUtc($dir) -ge $JobStartUtc) { continue }
+            $size = [long]0
+            try {
+                foreach ($inner in [System.IO.Directory]::EnumerateFiles($dir, '*', [System.IO.SearchOption]::AllDirectories)) {
+                    try { $size += ([System.IO.FileInfo]::new($inner)).Length } catch { }
+                }
+            } catch { }
+            try {
+                [System.IO.Directory]::Delete($dir, $true)
+                $result.DirsRemoved++
+                $result.BytesRemoved += $size
+            } catch { }
+        }
+    }
+
+    return $result
+}
+
+<#
+.SYNOPSIS
+    List the git-tracked source files a cargo freshness restore cares about,
+    exactly as git prints them (forward slashes, NUL-separated so unusual
+    names are never quoted). The pathspecs cover the Rust workspace crates,
+    the vendored sources, a .cargo dir when present, and the two workspace
+    manifests. Throws when git fails: an empty list must never pass for
+    "nothing to restore".
+#>
+function Get-SourceManifestPaths {
+    param([Parameter(Mandatory)][string]$RepoRoot)
+
+    # The two frontend files are embedded by the desktop crate with include_str!
+    # (tray-panel.css in shell/flyout_window.rs, trayScale.ts in surface.rs). They
+    # are listed one by one so that adding other frontend files never breaks the
+    # file-set match; the tests fail when a new out-of-tree include appears.
+    $output = @(& git -C $RepoRoot ls-files -z -- rust apps/desktop-tauri/src-tauri vendor .cargo Cargo.toml Cargo.lock apps/desktop-tauri/src/styles/tray-panel.css apps/desktop-tauri/src/lib/trayScale.ts)
+    if ($LASTEXITCODE -ne 0) {
+        throw "git ls-files failed for '$RepoRoot' (exit code $LASTEXITCODE)."
+    }
+    $text = $output -join "`n"
+    return @($text.Split([char]0) | Where-Object { -not [string]::IsNullOrEmpty($_) })
+}
+
+<#
+.SYNOPSIS
+    Lowercase hex SHA-256 of a file's bytes. Throws when the file cannot be
+    read; callers decide whether that means skip or fail.
+#>
+function Get-FileSha256Hex {
+    param([Parameter(Mandatory)][string]$Path)
+
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $stream = [System.IO.File]::OpenRead($Path)
+        try {
+            $hashBytes = $sha.ComputeHash($stream)
+        } finally {
+            $stream.Dispose()
+        }
+    } finally {
+        $sha.Dispose()
+    }
+    return ([System.BitConverter]::ToString($hashBytes) -replace '-', '').ToLowerInvariant()
+}
+
+<#
+.SYNOPSIS
+    Save each listed source file's SHA-256 and exact last-write UTC ticks to
+    a manifest beside the cached build, one "hash<TAB>ticks<TAB>path" line
+    per file after a "cbx-source-manifest v1" header. Paths that are missing,
+    not regular files, or reparse points are skipped: a file we cannot hash
+    must keep its checkout mtime so cargo still rebuilds it. The text goes to
+    <ManifestPath>.tmp first (UTF-8 without BOM, LF endings), then replaces
+    the target, so a crash never leaves a half-written manifest. Returns the
+    number of file entries written.
+#>
+function Write-SourceManifest {
+    param(
+        [Parameter(Mandatory)][string]$RepoRoot,
+        [Parameter(Mandatory)][string]$ManifestPath,
+        [Parameter(Mandatory)][AllowEmptyCollection()][string[]]$Paths
+    )
+
+    $lines = [System.Collections.Generic.List[string]]::new()
+    $lines.Add('cbx-source-manifest v1')
+    $written = 0
+    foreach ($path in $Paths) {
+        if ([string]::IsNullOrEmpty($path)) { continue }
+        $hash = $null
+        $ticks = [long]0
+        try {
+            $full = Join-Path $RepoRoot $path
+            if ([System.IO.File]::Exists($full)) {
+                $attributes = [System.IO.File]::GetAttributes($full)
+                if (($attributes -band [System.IO.FileAttributes]::ReparsePoint) -eq 0) {
+                    $hash = Get-FileSha256Hex -Path $full
+                    $ticks = [System.IO.File]::GetLastWriteTimeUtc($full).Ticks
+                }
+            }
+        } catch {
+            $hash = $null
+        }
+        if ($null -ne $hash) {
+            $lines.Add("$hash`t$ticks`t$path")
+            $written++
+        }
+    }
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllText("$ManifestPath.tmp", (($lines -join "`n") + "`n"), $utf8NoBom)
+    if ([System.IO.File]::Exists($ManifestPath)) { [System.IO.File]::Delete($ManifestPath) }
+    [System.IO.File]::Move("$ManifestPath.tmp", $ManifestPath)
+    return $written
+}
+
+<#
+.SYNOPSIS
+    Parse a source manifest written by Write-SourceManifest into an
+    Ordinal (case-sensitive) map of path -> @{ Hash = <hex>; Ticks = <long> }.
+    Returns $null for the whole manifest on any doubt: empty text, a wrong
+    header, a malformed line, ticks outside the Int64 or DateTime range, or
+    a duplicated path. Trailing empty lines are ignored.
+#>
+function Read-SourceManifest {
+    param([AllowNull()][AllowEmptyString()][string]$Text)
+
+    if ([string]::IsNullOrEmpty($Text)) { return $null }
+    $lines = [System.Collections.Generic.List[string]]::new()
+    foreach ($line in ($Text -split "`r?`n")) { $lines.Add([string]$line) }
+    while ($lines.Count -gt 0 -and $lines[$lines.Count - 1].Length -eq 0) {
+        $lines.RemoveAt($lines.Count - 1)
+    }
+    if ($lines.Count -eq 0 -or $lines[0] -cne 'cbx-source-manifest v1') { return $null }
+
+    $entries = [System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+    for ($i = 1; $i -lt $lines.Count; $i++) {
+        $line = $lines[$i]
+        if ($line -cnotmatch '^[0-9a-f]{64}\t[0-9]{1,19}\t[^\t\r\n]+$') { return $null }
+        $parts = $line -split "`t"
+        if ($parts.Count -ne 3) { return $null }
+        $ticks = [long]0
+        if (-not [long]::TryParse($parts[1], [ref]$ticks)) { return $null }
+        if ($ticks -lt [datetime]::MinValue.Ticks -or $ticks -gt [datetime]::MaxValue.Ticks) { return $null }
+        $path = $parts[2]
+        if ($entries.ContainsKey($path)) { return $null }
+        $entries[$path] = @{ Hash = $parts[0]; Ticks = $ticks }
+    }
+    return $entries
+}
+
+<#
+.SYNOPSIS
+    Give each checkout source file back the mtime a cached build recorded for
+    it, but only when the file's current SHA-256 still equals the saved hash:
+    an unchanged file gets its old mtime so cargo sees it as fresh, a changed
+    file keeps its checkout mtime so cargo rebuilds it. The manifest file is
+    deleted as soon as it is read, before parsing, so it can never be
+    restored twice or survive into a later save. Only paths from -Paths (the
+    checkout's own list) are ever considered; manifest entries outside that
+    list are ignored, and if a regular file was added or removed since the
+    save, nothing is restored at all. Per-file failures skip that file with
+    no rollback. When the file set matches, every ancestor folder of a listed
+    path also gets an mtime back (deepest first): the max of its direct child
+    files' post-restore mtimes and its child folders' new mtimes, so a build
+    script watching a folder (cargo:rerun-if-changed=src) sees the same ages
+    cargo recorded. A changed file keeps its checkout mtime, which is never
+    older than the folder mtimes computed above it, so it still forces a
+    rebuild.
+    Returns Restored, Kept (paths that kept their checkout mtime), DirsRestored
+    (ancestor folders whose mtime was set, 0 unless FileSetMatches), and the
+    ManifestFound / ManifestValid / FileSetMatches flags.
+#>
+function Restore-SourceMtimes {
+    param(
+        [Parameter(Mandatory)][string]$RepoRoot,
+        [Parameter(Mandatory)][string]$ManifestPath,
+        [Parameter(Mandatory)][AllowEmptyCollection()][string[]]$Paths,
+        # Folders are restored only inside these roots, where every tracked file
+        # is in -Paths; ancestors of the single listed frontend files (apps,
+        # apps/desktop-tauri/src, ...) hold files the manifest doesn't know.
+        [string[]]$FolderRoots = @('rust', 'apps/desktop-tauri/src-tauri', 'vendor', '.cargo')
+    )
+
+    $manifestFound = [System.IO.File]::Exists($ManifestPath)
+    $text = $null
+    if ($manifestFound) {
+        try {
+            $text = [System.IO.File]::ReadAllText($ManifestPath)
+        } catch {
+            $text = $null
+        }
+        [System.IO.File]::Delete($ManifestPath)
+    }
+    $entries = Read-SourceManifest -Text $text
+    $manifestValid = ($null -ne $entries)
+
+    # A file added or removed since the save restores nothing. Macros that scan a
+    # folder at compile time (fluent-templates' static_loader! over
+    # rust/src/locale) pick up a new file that cargo's dep-info never listed, so
+    # only the full rebuild is safe. Paths that are not regular files (missing,
+    # directories, reparse points) were never recorded and are left out here too.
+    $fileSetMatches = $false
+    if ($manifestValid) {
+        $fileSetMatches = $true
+        $pathSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+        foreach ($path in $Paths) { if (-not [string]::IsNullOrEmpty($path)) { [void]$pathSet.Add($path) } }
+        foreach ($key in $entries.Keys) {
+            if (-not $pathSet.Contains($key)) { $fileSetMatches = $false; break }
+        }
+        if ($fileSetMatches) {
+            foreach ($path in $pathSet) {
+                if ($entries.ContainsKey($path)) { continue }
+                $full = Join-Path $RepoRoot $path
+                if ([System.IO.File]::Exists($full) -and (([System.IO.File]::GetAttributes($full) -band [System.IO.FileAttributes]::ReparsePoint) -eq 0)) {
+                    $fileSetMatches = $false
+                    break
+                }
+            }
+        }
+        if (-not $fileSetMatches) { $entries = $null }
+    }
+
+    $restored = 0
+    $kept = 0
+    foreach ($path in $Paths) {
+        if ([string]::IsNullOrEmpty($path)) { $kept++; continue }
+        $didRestore = $false
+        if ($null -ne $entries -and $entries.ContainsKey($path)) {
+            try {
+                $entry = $entries[$path]
+                $full = Join-Path $RepoRoot $path
+                if ([System.IO.File]::Exists($full)) {
+                    $attributes = [System.IO.File]::GetAttributes($full)
+                    if (($attributes -band [System.IO.FileAttributes]::ReparsePoint) -eq 0) {
+                        if ((Get-FileSha256Hex -Path $full) -ceq [string]$entry['Hash']) {
+                            [System.IO.File]::SetLastWriteTimeUtc(
+                                $full,
+                                [datetime]::new([long]$entry['Ticks'], [System.DateTimeKind]::Utc))
+                            $didRestore = $true
+                        }
+                    }
+                }
+            } catch {
+                $didRestore = $false
+            }
+        }
+        if ($didRestore) { $restored++ } else { $kept++ }
+    }
+
+    # Cargo's rerun-if-changed on a folder compares the newest mtime inside it,
+    # folder entries included, against the last build. A fresh checkout gives
+    # every folder a new mtime even when every file was restored above, so the
+    # watched crate still rebuilds. Give each ancestor folder of a -Paths entry
+    # (repo root excluded) the max of two things, deepest folders first: the
+    # current mtimes of its direct child files that are in -Paths (read after
+    # the file restore, so a changed file's fresh mtime counts) and the new
+    # mtimes already computed for its direct child folders. The result is never
+    # older than a file below it, so a changed file still makes every folder
+    # above it look fresh.
+    $dirsRestored = 0
+    if ($fileSetMatches) {
+        $folderSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+        $filesByParent = @{}
+        foreach ($path in $Paths) {
+            if ([string]::IsNullOrEmpty($path)) { continue }
+            $slash = $path.LastIndexOf('/')
+            $parent = ''
+            if ($slash -gt 0) { $parent = $path.Substring(0, $slash) }
+            if (-not $filesByParent.ContainsKey($parent)) {
+                $filesByParent[$parent] = [System.Collections.Generic.List[string]]::new()
+            }
+            $filesByParent[$parent].Add($path)
+            $folder = $parent
+            while ($folder.Length -gt 0) {
+                $insideRoot = $false
+                foreach ($root in $FolderRoots) {
+                    if ($folder -ceq $root -or $folder.StartsWith($root + '/', [System.StringComparison]::Ordinal)) { $insideRoot = $true; break }
+                }
+                if ($insideRoot) { [void]$folderSet.Add($folder) }
+                $next = $folder.LastIndexOf('/')
+                if ($next -lt 0) { break }
+                $folder = $folder.Substring(0, $next)
+            }
+        }
+        $childrenOf = @{}
+        foreach ($folder in $folderSet) {
+            $slash = $folder.LastIndexOf('/')
+            $parent = ''
+            if ($slash -gt 0) { $parent = $folder.Substring(0, $slash) }
+            if (-not $childrenOf.ContainsKey($parent)) {
+                $childrenOf[$parent] = [System.Collections.Generic.List[string]]::new()
+            }
+            $childrenOf[$parent].Add($folder)
+        }
+        $folderTicks = @{}
+        # A child folder's path always extends its parent's, so sorting by
+        # segment count descending visits every child before its parent.
+        $foldersByDepth = @($folderSet | Sort-Object { ($_ -split '/').Count } -Descending)
+        foreach ($folder in $foldersByDepth) {
+            $bestTicks = [long]::MinValue
+            $hasTime = $false
+            if ($filesByParent.ContainsKey($folder)) {
+                foreach ($filePath in $filesByParent[$folder]) {
+                    $full = Join-Path $RepoRoot $filePath
+                    try {
+                        if ([System.IO.File]::Exists($full)) {
+                            $fileTicks = [System.IO.File]::GetLastWriteTimeUtc($full).Ticks
+                            if ($fileTicks -gt $bestTicks) { $bestTicks = $fileTicks }
+                            $hasTime = $true
+                        }
+                    } catch { }
+                }
+            }
+            if ($childrenOf.ContainsKey($folder)) {
+                foreach ($child in $childrenOf[$folder]) {
+                    if ($folderTicks.ContainsKey($child)) {
+                        $childTicks = [long]$folderTicks[$child]
+                        if ($childTicks -gt $bestTicks) { $bestTicks = $childTicks }
+                        $hasTime = $true
+                    }
+                }
+            }
+            if (-not $hasTime) { continue }
+            try {
+                [System.IO.Directory]::SetLastWriteTimeUtc(
+                    (Join-Path $RepoRoot $folder),
+                    [datetime]::new($bestTicks, [System.DateTimeKind]::Utc))
+                $folderTicks[$folder] = $bestTicks
+                $dirsRestored++
+            } catch { }
+        }
+    }
+    return [pscustomobject]@{
+        Restored       = $restored
+        Kept           = $kept
+        DirsRestored   = $dirsRestored
+        ManifestFound  = $manifestFound
+        ManifestValid  = $manifestValid
+        FileSetMatches = $fileSetMatches
+    }
+}

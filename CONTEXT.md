@@ -81,7 +81,9 @@ CircleCI copies that folder to the `ci-timings` artifact.
 
 On CircleCI, Rust uses rustup's `minimal` profile with `rustfmt` and `clippy`. The
 job also sets `CARGO_PROFILE_DEV_DEBUG=0` and `rust-lld` as the MSVC linker. Both
-apply to the CircleCI job only. The job also enables incremental compilation for
+apply to the CircleCI job only. The job restores the mtimes of unchanged source
+files from a hash manifest saved with the target cache, so a crate whose inputs
+didn't change isn't rebuilt (`.github/CI.md`). It also enables incremental compilation for
 workspace crates (`CARGO_PROFILE_DEV_INCREMENTAL=true`), runs Rust tests with 8
 threads on the 4 vCPUs (`RUST_TEST_THREADS=8`, because most tests wait rather than
 compute). Its `pr-check-target-v5` key puts a scope checksum right after the

@@ -626,6 +626,7 @@ describe("GeneralTab notifications pane", () => {
       "PredictivePaceWarningLeadLabel",
       "LimitResetNotifications",
       "CodexResetCreditExpiryNotifications",
+      "UpcomingResetNotifications",
     ]);
   });
 
@@ -664,6 +665,46 @@ describe("GeneralTab notifications pane", () => {
     expect(toggle).toBeChecked();
     fireEvent.click(toggle);
     expect(set).toHaveBeenCalledWith({ codexResetCreditExpiryNotificationsEnabled: false });
+  });
+
+  it("upcoming reset toggle defaults off and saves a change", () => {
+    const set = vi.fn();
+    render(
+      <GeneralTab
+        mode="notifications"
+        settings={{
+          ...settings,
+          upcomingResetNotificationsEnabled: undefined,
+        } as unknown as SettingsSnapshot}
+        set={set}
+        saving={false}
+      />,
+    );
+    const toggle = screen.getByRole("checkbox", { name: "UpcomingResetNotifications" });
+    expect(toggle).not.toBeChecked();
+    fireEvent.click(toggle);
+    expect(set).toHaveBeenCalledWith({ upcomingResetNotificationsEnabled: true });
+  });
+
+  it("locks the upcoming reset toggle while usage warnings are off", () => {
+    const { rerender } = render(
+      <GeneralTab
+        mode="notifications"
+        settings={{ ...settings, showNotifications: false }}
+        set={vi.fn()}
+        saving={false}
+      />,
+    );
+    expect(
+      screen.getByRole("checkbox", { name: "UpcomingResetNotifications" }),
+    ).toBeDisabled();
+
+    rerender(
+      <GeneralTab mode="notifications" settings={settings} set={vi.fn()} saving={false} />,
+    );
+    expect(
+      screen.getByRole("checkbox", { name: "UpcomingResetNotifications" }),
+    ).toBeEnabled();
   });
 
   it("keeps the limit reset toggle usable while usage warnings are off", () => {

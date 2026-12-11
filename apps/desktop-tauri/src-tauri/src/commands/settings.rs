@@ -33,6 +33,7 @@ pub struct SettingsUpdate {
     pub predictive_pace_warning_lead_hours: Option<u16>,
     pub limit_reset_notifications_enabled: Option<bool>,
     pub codex_reset_credit_expiry_notifications_enabled: Option<bool>,
+    pub upcoming_reset_notifications_enabled: Option<bool>,
     pub credential_expiry_notifications_enabled: Option<bool>,
     pub session_quota_notifications_enabled: Option<bool>,
     pub show_pace: Option<bool>,
@@ -525,6 +526,9 @@ impl SettingsUpdate {
         }
         if let Some(v) = self.codex_reset_credit_expiry_notifications_enabled {
             settings.codex_reset_credit_expiry_notifications_enabled = v;
+        }
+        if let Some(v) = self.upcoming_reset_notifications_enabled {
+            settings.upcoming_reset_notifications_enabled = v;
         }
         if let Some(v) = self.credential_expiry_notifications_enabled {
             settings.credential_expiry_notifications_enabled = v;

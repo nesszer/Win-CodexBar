@@ -7,9 +7,10 @@ use codexbar::cost_scanner::{
     CostScanner, TOKEN_ACTIVITY_DAYS, TokenActivityDay, daily_token_activity,
 };
 use codexbar::spend_contract::{
-    SpendContract, build_contract_from_period_summary, build_local_spend_contract,
+    SpendContract, SpendModelRow, build_contract_from_period_summary, build_local_spend_contract,
     build_local_spend_contract_for_period, build_local_spend_contract_from_summary,
 };
+use codexbar::spend_model_ranking::{SpendModelCurrencyGroup, SpendModelSource};
 use codexbar::spend_trend::SpendTrend;
 use serde::Serialize;
 use tauri::State;
@@ -20,12 +21,14 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::{Mutex, OnceLock};
 
 mod build;
+use build::{
+    PeriodModelSource, build_usage_spend_summary, cost_tracking_off_summary, model_groups_for_view,
+};
 #[cfg(test)]
 use build::{
     antigravity_spend_values, cached_spend, include_in_shared_overview, period_cost_from_daily,
     selected_period_scan,
 };
-use build::{build_usage_spend_summary, cost_tracking_off_summary};
 
 #[derive(Debug, Clone, Serialize, ts_rs::TS)]
 #[ts(export, export_to = "../../src/types/generated/")]
@@ -94,6 +97,9 @@ struct SpendValues {
     source: String,
     refreshing: bool,
     stale_updated_at: Option<String>,
+    /// Model rows the provider's period scan already produced, moved into
+    /// `period_model_sources` by the caller after the match.
+    model_source: Option<PeriodModelSource>,
 }
 
 #[derive(Debug, Clone, Serialize, ts_rs::TS)]
@@ -117,6 +123,9 @@ pub struct UsageSpendSummary {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub trend: Option<SpendTrend>,
+    /// Cross-provider Models view: one ranked group per currency, built from
+    /// the model rows the period scans already produced.
+    pub model_groups: Vec<SpendModelCurrencyGroup>,
 }
 
 #[derive(Debug, Clone, Serialize, ts_rs::TS)]
@@ -149,6 +158,8 @@ fn token_activity_sources(
 struct CachedUsageSpendSummary {
     key: String,
     summary: UsageSpendSummary,
+    /// Unfiltered by hidden sources; the hidden list is applied on each read.
+    model_sources: Vec<SpendModelSource>,
     refresh_owner: Option<UsageSpendRefreshOwner>,
 }
 
@@ -263,6 +274,7 @@ fn clear_usage_spend_refresh_if_owned(owner: &UsageSpendRefreshOwner) {
 struct BuiltUsageSpendSummary {
     key: String,
     summary: UsageSpendSummary,
+    model_sources: Vec<SpendModelSource>,
     refresh_owner: Option<UsageSpendRefreshOwner>,
 }
 
@@ -297,10 +309,13 @@ pub async fn get_usage_spend_summary(
         .lock()
         .map_err(|e| e.to_string())
         .map(|guard| guard.provider_cache.clone())?;
-    let current_key = usage_spend_cache_key(
-        &current_cached,
-        period,
-        &codexbar::settings::Settings::load(),
+    let current_settings = codexbar::settings::Settings::load();
+    let current_key = usage_spend_cache_key(&current_cached, period, &current_settings);
+    // Hidden sources are not part of the cache key. The Models view is ranked from
+    // the cached sources on every read, so a hidden-list change never rescans.
+    let model_groups = model_groups_for_view(
+        &built.model_sources,
+        &current_settings.spend_dashboard_hidden_source_ids,
     );
     if current_key != built.key {
         if let Some(owner) = built.refresh_owner.as_ref() {
@@ -308,9 +323,12 @@ pub async fn get_usage_spend_summary(
         }
         let mut summary = built.summary;
         clear_summary_refreshing(&mut summary);
+        summary.model_groups = model_groups;
         return Ok(summary);
     }
-    Ok(built.summary)
+    let mut summary = built.summary;
+    summary.model_groups = model_groups;
+    Ok(summary)
 }
 
 /// Refreshes models.dev prices for the OpenCodex ledger when this request
@@ -362,6 +380,7 @@ fn build_usage_spend_summary_cached(
             return Ok(BuiltUsageSpendSummary {
                 key: existing.key.clone(),
                 summary: existing.summary.clone(),
+                model_sources: existing.model_sources.clone(),
                 refresh_owner: existing.refresh_owner.clone(),
             });
         }
@@ -372,7 +391,8 @@ fn build_usage_spend_summary_cached(
             .map_err(|error| error.to_string())?;
         coordinator.begin(key.clone())
     };
-    let summary = build_usage_spend_summary(cached, period, &settings, force_refresh);
+    let (summary, model_sources) =
+        build_usage_spend_summary(cached, period, &settings, force_refresh);
     let refreshing = summary_is_refreshing(&summary);
     // The owner claim may write codex-v1.owner.json beside the legacy artifact.
     let codex_scan_pause_reason = codexbar::core::JsonlScanner::load_cache_status_at(
@@ -399,6 +419,7 @@ fn build_usage_spend_summary_cached(
         return Ok(BuiltUsageSpendSummary {
             key,
             summary,
+            model_sources,
             refresh_owner: Some(owner),
         });
     }
@@ -409,11 +430,13 @@ fn build_usage_spend_summary_cached(
     coordinator.cache = Some(CachedUsageSpendSummary {
         key: key.clone(),
         summary: summary.clone(),
+        model_sources: model_sources.clone(),
         refresh_owner: refresh_owner.clone(),
     });
     Ok(BuiltUsageSpendSummary {
         key,
         summary,
+        model_sources,
         refresh_owner,
     })
 }

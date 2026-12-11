@@ -84,6 +84,7 @@ fn token_breakdown_addition_saturates_without_wrapping() {
         output_tokens: 1,
         cached_tokens: u64::MAX,
         reasoning_tokens: Some(7),
+        ..ModelTokenCounts::default()
     };
     assert_eq!(counts.total(), u64::MAX);
 
@@ -92,6 +93,7 @@ fn token_breakdown_addition_saturates_without_wrapping() {
         output_tokens: u64::MAX,
         cached_tokens: u64::MAX,
         reasoning_tokens: Some(7),
+        ..ModelTokenCounts::default()
     };
     add_tokens(
         &mut merged,
@@ -437,6 +439,7 @@ fn summary_wire_is_versioned_and_path_free() {
                 output_tokens: 50,
                 cached_tokens: 20,
                 reasoning_tokens: None,
+                ..ModelTokenCounts::default()
             },
         )]),
         history_coverage_established: true,

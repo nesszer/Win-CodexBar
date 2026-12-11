@@ -35,6 +35,7 @@ function summary(
   return {
     rows: [],
     tokenActivity: [],
+    modelGroups: [],
     contract: {
       providerId: "codex",
       reportingPeriod: "rolling:30",

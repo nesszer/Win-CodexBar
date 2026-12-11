@@ -251,6 +251,18 @@ pub struct ObservedResetCredit {
     pub expires_at: Option<DateTime<Utc>>,
 }
 
+/// The weekly quota lane fields the upcoming-reset notifier reads, computed
+/// by the provider from its own fetch. Transient like
+/// [`ProviderFetchResult::reset_credits`]: it never serializes and never
+/// crosses the frontend bridge.
+#[derive(Debug, Clone, Copy)]
+pub struct UpcomingResetWeekly {
+    pub window_minutes: Option<u32>,
+    pub resets_at: Option<DateTime<Utc>>,
+    /// Percent of the weekly quota still unused; `0` or non-finite is silent.
+    pub remaining_percent: f64,
+}
+
 fn named_rate_window_usage_known_default() -> bool {
     true
 }
@@ -999,6 +1011,12 @@ pub struct ProviderFetchResult {
     #[serde(skip)]
     pub reset_credits: Option<ResetCreditsObservation>,
 
+    /// Upcoming weekly-reset observation for pre-boundary warnings. Transient
+    /// like [`Self::reset_credits`]: the provider computes it from this fetch's
+    /// usage lanes, and it is never rendered or bridged.
+    #[serde(skip)]
+    pub upcoming_reset: Option<UpcomingResetWeekly>,
+
     /// Transient provider-specific detail rows for display only. They are not
     /// serialized by the core result; use [`Self::display_details`] for an
     /// explicit surface projection.
@@ -1048,6 +1066,7 @@ impl ProviderFetchResult {
             throughput: None,
             inventory: Vec::new(),
             reset_credits: None,
+            upcoming_reset: None,
             display_details: Vec::new(),
             source_label: source_label.into(),
             has_successful_claude_cli_quota: false,
@@ -1124,6 +1143,12 @@ impl ProviderFetchResult {
     /// Record the reset-credit observation behind monitoring exports.
     pub fn with_reset_credits(mut self, observation: ResetCreditsObservation) -> Self {
         self.reset_credits = Some(observation);
+        self
+    }
+
+    /// Record the upcoming weekly-reset observation behind pre-boundary notices.
+    pub fn with_upcoming_reset(mut self, weekly: UpcomingResetWeekly) -> Self {
+        self.upcoming_reset = Some(weekly);
         self
     }
 }
