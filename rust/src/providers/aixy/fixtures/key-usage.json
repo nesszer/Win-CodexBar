@@ -10,7 +10,7 @@
   },
   "usage": {
     "window": "7d",
-    "requests": 13,
+    "requests": 12,
     "input_tokens": 1000,
     "output_tokens": 200,
     "total_tokens": 1200,

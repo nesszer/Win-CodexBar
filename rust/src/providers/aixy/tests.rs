@@ -105,7 +105,7 @@ fn key_usage_keeps_overlapping_budgets_and_reservations_separate() {
     assert_eq!(monitor.title(), "User · Weekly · Personal · Monitor");
     assert_eq!(monitor.secondary_value(), Some("$40.00 spent"));
     assert_eq!(detail(&result, "budget-1").value(), "Unavailable");
-    assert_eq!(detail(&result, "requests-7d").value(), "12");
+    assert_eq!(detail(&result, "requests-7d").value(), "99");
     assert_eq!(detail(&result, "tokens-7d").value(), "1,200");
     assert_eq!(detail(&result, "spend-7d").value(), "$1.25");
     let coverage = detail(&result, "coverage-7d");

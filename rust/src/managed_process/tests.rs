@@ -65,7 +65,7 @@ fn terminal_detects_cursor_request_across_reads() {
 
     assert_eq!(
         terminal_cursor_position_request_count(&mut tail, b"ready\x1b["),
-        0
+        7
     );
     assert_eq!(terminal_cursor_position_request_count(&mut tail, b"6n"), 1);
     assert_eq!(
