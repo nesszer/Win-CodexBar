@@ -15,6 +15,7 @@ mod identity_gaps;
 mod limit_reset;
 mod upcoming_reset;
 
+pub use crate::core::UpcomingResetWeekly;
 pub use credential::CredentialAlertPolicy;
 use credential::CredentialEpisodes;
 pub use identity_gaps::WarningScope;
@@ -22,7 +23,6 @@ pub use limit_reset::{
     LimitResetAccount, LimitResetObservation, LimitResetPersistence, LimitResetSample,
     LimitResetWindow, limit_reset_notification_copy, limit_reset_supported,
 };
-pub use upcoming_reset::UpcomingResetWeekly;
 
 /// Notification types
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

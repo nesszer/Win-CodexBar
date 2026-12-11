@@ -24,7 +24,6 @@ pub(crate) use fetch_context::{build_fetch_context, provider_fetch_timeout};
 #[cfg(test)]
 pub(super) use notify::limit_reset_sample;
 pub(super) use notify::quota_notification_account_identity;
-use notify::upcoming_reset_weekly;
 use notify::update_tray_and_notifications;
 
 const MAX_CONCURRENT_PROVIDER_FETCHES: usize = 8;
@@ -404,7 +403,7 @@ async fn refresh_provider(
     hooks_enabled: bool,
     pace_work_days: Option<u8>,
 ) {
-    let (mut snapshot, account_identity, retention, fresh_usage, reset_credits) =
+    let (mut snapshot, account_identity, retention, fresh_usage, reset_credits, upcoming_reset) =
         fetch_provider_snapshot(id, ctx, token_account.id, pace_work_days).await;
     snapshot.account_label = token_account.label;
     let token_account_id = token_account.id;
@@ -486,11 +485,12 @@ async fn refresh_provider(
                     &Settings::load(),
                 );
             }
-            // Codex upcoming weekly-reset warnings (upstream #4849): warn 24 h
-            // and 1 h before the boundary while quota is unused. Only a fresh
+            // Upcoming weekly-reset warnings (upstream #4849): the provider
+            // attaches the observation to its fetch result; warn 24 h and 1 h
+            // before the boundary while quota is unused. Only a fresh
             // snapshot can move the boundary; the owner key matches the reset
             // detector's, and receipts commit only after the toast shows.
-            if fresh_snapshot && id == ProviderId::Codex {
+            if let (true, Some(weekly)) = (fresh_snapshot, upcoming_reset) {
                 let settings = Settings::load();
                 let label = snapshot
                     .account_label
@@ -509,7 +509,7 @@ async fn refresh_provider(
                 .limit_reset_account(label, settings.hide_personal_info);
                 guard.notification_manager.observe_upcoming_reset(
                     id,
-                    upcoming_reset_weekly(&snapshot),
+                    Some(weekly),
                     account.as_ref(),
                     &settings,
                     Utc::now(),
@@ -734,6 +734,7 @@ async fn fetch_provider_snapshot(
     RefreshRetention,
     Option<codexbar::core::UsageSnapshot>,
     Option<codexbar::core::ResetCreditsObservation>,
+    Option<codexbar::core::UpcomingResetWeekly>,
 ) {
     let provider = instantiate_provider(id);
     let metadata = provider.metadata().clone();
@@ -743,43 +744,46 @@ async fn fetch_provider_snapshot(
         tokio::time::timeout(provider_fetch_timeout(id, &ctx), provider.fetch_usage(&ctx))
             .await
             .unwrap_or_else(|_| Err(codexbar::core::ProviderError::Timeout));
-    let (mut snapshot, account_identity, retention, fresh_usage, reset_credits) = match outcome {
-        Ok(result) => {
-            let account_identity = result.account_identity().map(ToOwned::to_owned);
-            (
-                ProviderUsageSnapshot::from_fetch_result(
+    let (mut snapshot, account_identity, retention, fresh_usage, reset_credits, upcoming_reset) =
+        match outcome {
+            Ok(result) => {
+                let account_identity = result.account_identity().map(ToOwned::to_owned);
+                (
+                    ProviderUsageSnapshot::from_fetch_result(
+                        id,
+                        &metadata,
+                        &result,
+                        token_account_id,
+                        pace_work_days,
+                    ),
+                    account_identity,
+                    RefreshRetention {
+                        fresh_owner: result.last_good_owner.clone(),
+                        ..RefreshRetention::default()
+                    },
+                    Some(result.usage),
+                    result.reset_credits,
+                    result.upcoming_reset,
+                )
+            }
+            Err(e) => (
+                ProviderUsageSnapshot::from_error(
                     id,
                     &metadata,
-                    &result,
-                    token_account_id,
-                    pace_work_days,
+                    codexbar::logging::safe_error_message(&e),
+                    provider.error_state_kind(&e),
                 ),
-                account_identity,
+                None,
                 RefreshRetention {
-                    fresh_owner: result.last_good_owner.clone(),
-                    ..RefreshRetention::default()
+                    policy: Some(provider.last_good_failure_policy_for_error(&e)),
+                    failure_ownership: e.failure_ownership(),
+                    fresh_owner: None,
                 },
-                Some(result.usage),
-                result.reset_credits,
-            )
-        }
-        Err(e) => (
-            ProviderUsageSnapshot::from_error(
-                id,
-                &metadata,
-                codexbar::logging::safe_error_message(&e),
-                provider.error_state_kind(&e),
+                None,
+                None,
+                None,
             ),
-            None,
-            RefreshRetention {
-                policy: Some(provider.last_good_failure_policy_for_error(&e)),
-                failure_ownership: e.failure_ownership(),
-                fresh_owner: None,
-            },
-            None,
-            None,
-        ),
-    };
+        };
 
     record_provider_fetch_duration(id, &mut snapshot, started);
     (
@@ -788,6 +792,7 @@ async fn fetch_provider_snapshot(
         retention,
         fresh_usage,
         reset_credits,
+        upcoming_reset,
     )
 }
 

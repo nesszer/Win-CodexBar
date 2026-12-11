@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 
 use super::NotificationManager;
 use super::limit_reset::{hashed_state_key, write_atomically};
-use crate::core::{ProviderId, format_countdown_until};
+use crate::core::{ProviderId, UpcomingResetWeekly, format_countdown_until};
 use crate::locale::{self, LocaleKey};
 use crate::secure_file;
 use crate::settings::Settings;
@@ -61,16 +61,6 @@ pub struct UpcomingResetState {
     pub resets_at: DateTime<Utc>,
     #[serde(default)]
     pub fired: Vec<UpcomingResetStage>,
-}
-
-/// The weekly quota lane fields the notifier reads, lifted off the bridge
-/// snapshot by the caller.
-#[derive(Debug, Clone, Copy)]
-pub struct UpcomingResetWeekly {
-    pub window_minutes: Option<u32>,
-    pub resets_at: Option<DateTime<Utc>>,
-    /// Percent of the weekly quota still unused; `0` or non-finite is silent.
-    pub remaining_percent: f64,
 }
 
 /// Disk key for one owner's state: the same SHA-256 owner hash the limit

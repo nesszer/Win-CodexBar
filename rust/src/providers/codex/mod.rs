@@ -14,7 +14,7 @@ use std::os::windows::process::CommandExt;
 
 use crate::core::{
     FetchContext, Provider, ProviderDisplayDetail, ProviderError, ProviderFetchResult, ProviderId,
-    ResetCreditsObservation, SourceMode,
+    ResetCreditsObservation, SourceMode, UpcomingResetWeekly,
 };
 
 pub use api::CodexApi;
@@ -54,6 +54,24 @@ impl CodexProvider {
     }
 }
 
+/// Weekly lane fields for the upcoming-reset notifier: the 7-day window
+/// picked by length, secondary preferred and primary fallback.
+fn upcoming_reset_weekly(usage: &crate::core::UsageSnapshot) -> Option<UpcomingResetWeekly> {
+    let lane = usage
+        .secondary
+        .as_ref()
+        .filter(|lane| !lane.is_informational && lane.window_minutes == Some(10_080))
+        .or_else(|| {
+            Some(&usage.primary)
+                .filter(|lane| !lane.is_informational && lane.window_minutes == Some(10_080))
+        })?;
+    Some(UpcomingResetWeekly {
+        window_minutes: lane.window_minutes,
+        resets_at: lane.resets_at,
+        remaining_percent: lane.remaining_percent(),
+    })
+}
+
 fn fetch_result(
     usage: crate::core::UsageSnapshot,
     cost: Option<crate::core::CostSnapshot>,
@@ -63,6 +81,7 @@ fn fetch_result(
 ) -> ProviderFetchResult {
     let account_email = usage.account_email.clone();
     let credits = cost.as_ref().and_then(credits_detail);
+    let upcoming_reset = upcoming_reset_weekly(&usage);
     let mut result = ProviderFetchResult::new(usage, source).with_display_detail(credits);
     if let Some(cost) = cost.map(|cost| {
         if cost.account_id.is_none()
@@ -90,6 +109,9 @@ fn fetch_result(
             ),
             credits: api::available_reset_credit_observations(&credits.credits),
         });
+    }
+    if let Some(weekly) = upcoming_reset {
+        result = result.with_upcoming_reset(weekly);
     }
     result
 }
@@ -375,6 +397,30 @@ mod reset_credit_result_tests {
             Some("api")
         );
         assert!(result.account_identity.is_none());
+    }
+}
+
+#[cfg(test)]
+mod upcoming_reset_tests {
+    use super::*;
+    use crate::core::{RateWindow, UsageSnapshot};
+
+    #[test]
+    fn upcoming_reset_observation_comes_from_the_weekly_lane() {
+        let resets_at = chrono::DateTime::parse_from_rfc3339("2026-12-18T00:00:00Z")
+            .expect("reset boundary")
+            .with_timezone(&chrono::Utc);
+        let weekly = RateWindow::with_details(10.0, Some(10_080), Some(resets_at), None);
+        let usage = UsageSnapshot::new(RateWindow::new(20.0)).with_secondary(weekly);
+        let result = fetch_result(usage, None, "oauth", None, None);
+        let observation = result.upcoming_reset.expect("weekly observation");
+        assert_eq!(observation.window_minutes, Some(10_080));
+        assert_eq!(observation.resets_at, Some(resets_at));
+        assert_eq!(observation.remaining_percent, 90.0);
+
+        let without_weekly = UsageSnapshot::new(RateWindow::new(20.0));
+        let result = fetch_result(without_weekly, None, "oauth", None, None);
+        assert!(result.upcoming_reset.is_none());
     }
 }
 
