@@ -175,6 +175,7 @@ fn summary_merge_adds_recorded_costs_and_codex_convention_tokens() {
             output_tokens: 100,
             cached_tokens: 400,
             reasoning_tokens: None,
+            ..ModelTokenCounts::default()
         },
     );
 

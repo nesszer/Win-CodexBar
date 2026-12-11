@@ -104,6 +104,8 @@ export function visibleUsageSpendSummary(summary: UsageSpendSummary, hidden: rea
     daily: summary.trend.daily.filter((point) => shown(point.sourceId)),
     hourly: summary.trend.hourly.filter((point) => shown(point.sourceId)),
   };
+  // Model groups are not filtered here: Rust ranks them without hidden sources,
+  // shares included, and the pane reloads when the hidden list changes.
   return { ...summary, rows, contract, trend };
 }
 

@@ -105,6 +105,7 @@ fn explicit_zero_custom_rate_is_known_free_but_missing_rate_is_unknown() {
         output_tokens: 0,
         cached_tokens: 0,
         reasoning_tokens: None,
+        ..ModelTokenCounts::default()
     };
     let free = CustomRates {
         input: Some(0.0),
@@ -113,6 +114,116 @@ fn explicit_zero_custom_rate_is_known_free_but_missing_rate_is_unknown() {
     let missing = CustomRates::default();
     assert_eq!(free.cost(&counts), Some(0.0));
     assert_eq!(missing.cost(&counts), None);
+}
+
+#[test]
+fn separate_cache_lanes_price_each_class_at_its_own_rate() {
+    // Claude JSONL keeps cache read and cache creation outside input_tokens,
+    // so custom rates bill each lane on its own. The folded cached_tokens
+    // bucket is the display total, not the priced input.
+    let mut summary = CostSummary::default();
+    summary
+        .by_model
+        .insert("claude-sonnet-4-5".to_string(), 0.0);
+    summary.by_model_tokens.insert(
+        "claude-sonnet-4-5".to_string(),
+        ModelTokenCounts {
+            input_tokens: 100,
+            output_tokens: 10,
+            cached_tokens: 500,
+            cache_read_tokens: 200,
+            cache_creation_tokens: 300,
+            reasoning_tokens: None,
+        },
+    );
+    let custom = CustomPricing::parse(
+        br#"{"claude-sonnet-4-5": {"input": 3, "output": 15, "cacheRead": 0.3, "cacheCreation": 3.75}}"#,
+    );
+    let rows = model_rows("claude", &summary, &custom);
+    let cost = rows[0].cost_usd.expect("custom-priced row");
+    // 100*3 + 10*15 + 200*0.3 + 300*3.75 per million = 0.001635.
+    assert!((cost - 0.001635).abs() < 1e-9, "cost {cost}");
+}
+
+#[test]
+fn codex_cached_input_prices_only_the_cached_share_at_cache_rate() {
+    // Codex folds cached input into input_tokens: the cache-read rate applies
+    // to the cached share and the remainder bills at the input rate.
+    let counts = ModelTokenCounts {
+        input_tokens: 1_000,
+        output_tokens: 10,
+        cached_tokens: 400,
+        reasoning_tokens: None,
+        ..ModelTokenCounts::default()
+    };
+    let custom = CustomPricing::parse(
+        br#"{"gpt-x": {"input": 3, "output": 15, "cacheRead": 0.3, "cacheWrite": 3.75}}"#,
+    );
+    let rates = custom.rates("codex", "gpt-x").expect("rates");
+    // (1000 - 400)*3 + 10*15 + 400*0.3 per million = 0.00207.
+    let cost = rates.cost(&counts).expect("priced");
+    assert!((cost - 0.00207).abs() < 1e-9, "cost {cost}");
+}
+
+/// The per-model additions `pi_session_cost::apply_entry` performs when a Pi
+/// row lands on an existing entry: input/output grow, `cached_tokens` grows
+/// by the row's cache read + create, and the two lanes grow by the same
+/// amounts.
+fn apply_pi_row(counts: &mut ModelTokenCounts, input: u64, output: u64, read: u64, create: u64) {
+    counts.input_tokens += input;
+    counts.output_tokens += output;
+    counts.cached_tokens += read + create;
+    counts.cache_read_tokens += read;
+    counts.cache_creation_tokens += create;
+}
+
+fn merged_model_row_cost(counts: ModelTokenCounts, custom: &CustomPricing) -> Option<f64> {
+    let mut summary = CostSummary::default();
+    summary.by_model.insert("gpt-x".to_string(), 0.0);
+    summary.by_model_tokens.insert("gpt-x".to_string(), counts);
+    let rows = model_rows("codex", &summary, custom);
+    rows[0].cost_usd
+}
+
+#[test]
+fn merged_codex_pi_counts_price_only_the_inside_input_cached_share() {
+    // Regression (PR #1237 review): Pi rows merge into the native Codex
+    // summary's per-model counts. A Codex entry keeps cached input inside
+    // input_tokens, and a cache-free Pi row must not push that share to the
+    // full input rate.
+    let mut counts = ModelTokenCounts {
+        input_tokens: 1_000,
+        output_tokens: 0,
+        cached_tokens: 400,
+        ..ModelTokenCounts::default()
+    };
+    apply_pi_row(&mut counts, 100, 0, 0, 0);
+    let custom = CustomPricing::parse(br#"{"gpt-x": {"input": 3, "cacheRead": 0.3}}"#);
+    // inside = 400 - 0 - 0 = 400; (1100 - 400)*3 + 400*0.3 per million
+    // = 0.002220. Billing all 1100 at the input rate gave 0.003300.
+    let cost = merged_model_row_cost(counts, &custom).expect("custom-priced row");
+    assert!((cost - 0.002220).abs() < 1e-9, "cost {cost}");
+}
+
+#[test]
+fn merged_codex_pi_counts_keep_pi_cache_lanes_at_their_own_rates() {
+    // Same merge with the Pi row carrying cache lanes: Codex input=1000
+    // cached=400 (inside input) plus Pi input=100 cache_read=200
+    // cache_create=300 gives input=1100, cached=900, read=200, create=300.
+    // inside = 900 - 200 - 300 = 400, so
+    // (600 + 100)*3 + (400 + 200)*0.3 + 300*3.75 per million = 0.003405.
+    let mut counts = ModelTokenCounts {
+        input_tokens: 1_000,
+        output_tokens: 0,
+        cached_tokens: 400,
+        ..ModelTokenCounts::default()
+    };
+    apply_pi_row(&mut counts, 100, 0, 200, 300);
+    let custom = CustomPricing::parse(
+        br#"{"gpt-x": {"input": 3, "output": 15, "cacheRead": 0.3, "cacheWrite": 3.75}}"#,
+    );
+    let cost = merged_model_row_cost(counts, &custom).expect("custom-priced row");
+    assert!((cost - 0.003405).abs() < 1e-9, "cost {cost}");
 }
 
 #[test]
@@ -166,6 +277,7 @@ fn included_auto_review_is_free_unless_an_explicit_custom_rate_is_set() {
             output_tokens: 0,
             cached_tokens: 0,
             reasoning_tokens: None,
+            ..ModelTokenCounts::default()
         },
     );
 
@@ -729,7 +841,10 @@ fn coverage_for_models_counts_priced_rows_as_estimated() {
         total_tokens: Some(0),
         custom_pricing: false,
     };
-    let coverage = coverage_for_models(&[make_row(Some(0.0)), make_row(None), make_row(Some(3.0))]);
+    let coverage = coverage_for_models(
+        &[make_row(Some(0.0)), make_row(None), make_row(Some(3.0))],
+        0,
+    );
     assert_eq!(coverage.estimated, 2);
     assert_eq!(coverage.unpriced, 1);
     assert_eq!(coverage.total(), 3);
@@ -866,6 +981,7 @@ fn summary_with_model(model: &str, input: u64, output: u64, cached: u64) -> Cost
                 output_tokens: output,
                 cached_tokens: cached,
                 reasoning_tokens: None,
+                ..ModelTokenCounts::default()
             },
         )]),
         ..CostSummary::default()
@@ -933,4 +1049,116 @@ fn imported_window_total_uses_resolved_import_total() {
         None,
         "an import without token data stays unknown"
     );
+}
+
+#[test]
+fn model_names_are_trimmed_and_blank_rows_keep_their_spend() {
+    let mut summary = summary_with_model("  kimi-k2 ", 1_000, 400, 50);
+    summary.unknown_models.insert("   ".to_string());
+    summary.by_model.insert(String::new(), 0.25);
+    let rows = model_rows("opencodego", &summary, &CustomPricing::default());
+    let mut names: Vec<&str> = rows.iter().map(|row| row.model.as_str()).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["", "", "kimi-k2"]);
+    // Blank-named spend still counts toward the provider's known subtotal.
+    assert!(
+        rows.iter()
+            .any(|row| row.model.is_empty() && row.cost_usd == Some(0.25))
+    );
+    let kimi = rows
+        .iter()
+        .find(|row| row.model == "kimi-k2")
+        .expect("kimi-k2");
+    assert_eq!(kimi.total_tokens, Some(1_450));
+}
+
+#[test]
+fn unattributed_codex_row_is_unpriced() {
+    use crate::codex_costs::{CodexTokenCounts, add_codex_tokens_to_summary};
+    let mut summary = crate::cost_scanner::CostSummary::default();
+    let priced = add_codex_tokens_to_summary(
+        &mut summary,
+        "",
+        CodexTokenCounts::from_values(100, 0, 10),
+        None,
+        None,
+    );
+    assert_eq!(priced, Some(0.0));
+    assert!(summary.model_pricing_completeness.is_partial());
+    let rows = model_rows("codex", &summary, &CustomPricing::default());
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        rows[0].cost_usd, None,
+        "unattributed usage is never a priced $0 row"
+    );
+    assert_eq!(coverage_for_models(&rows, 0).unpriced, 1);
+}
+
+#[test]
+fn codex_summary_with_only_unattributed_unknown_row_has_no_known_cost() {
+    use crate::codex_costs::{CodexTokenCounts, add_codex_tokens_to_summary};
+    let mut summary = crate::cost_scanner::CostSummary::default();
+    add_codex_tokens_to_summary(
+        &mut summary,
+        "",
+        CodexTokenCounts::from_values(100, 0, 10),
+        None,
+        None,
+    );
+    let models = model_rows("codex", &summary, &CustomPricing::default());
+    assert_eq!(models.len(), 1);
+    assert_eq!(models[0].model, "unknown");
+    assert_eq!(models[0].cost_usd, None);
+    // Same inputs as build_contract_from_period_summary, minus its disk reads.
+    let resolved = resolve_spend(
+        known_subtotal(&models, &summary),
+        CostProvenance::ListPriceEstimate,
+        models.iter().any(|model| model.cost_usd.is_some()),
+        coverage_for_models(&models, 0),
+        SpendTokenMix::default(),
+        models,
+        Vec::new(),
+        Vec::new(),
+        None,
+        false,
+    );
+    assert_eq!(resolved.known_cost_usd, None);
+    assert_eq!(resolved.price_coverage.unpriced, 1);
+}
+
+#[test]
+fn recorded_cost_under_shared_unpriced_unknown_key_stays_in_known_subtotal() {
+    use crate::codex_costs::{CodexTokenCounts, add_codex_tokens_to_summary};
+    let mut summary = crate::cost_scanner::CostSummary::default();
+    // Native unattributed Codex usage marks "unknown" unpriced and adds no cost.
+    add_codex_tokens_to_summary(
+        &mut summary,
+        "",
+        CodexTokenCounts::from_values(100, 0, 10),
+        None,
+        None,
+    );
+    // OpenCode Codex history recorded $0.50 for a model-less row under the
+    // same "unknown" key; the recorded cost must stay in the known subtotal.
+    *summary.by_model.entry("unknown".to_string()).or_insert(0.0) += 0.5;
+    summary.recorded_cost_rows = 1;
+
+    let models = model_rows("codex", &summary, &CustomPricing::default());
+    assert_eq!(models.len(), 1);
+    assert_eq!(models[0].model, "unknown");
+    assert_eq!(
+        models[0].cost_usd,
+        Some(0.5),
+        "recorded cost under an unpriced key is still known"
+    );
+    assert_eq!(known_subtotal(&models, &summary), Some(0.5));
+
+    // The same key still holds native usage with no price, so coverage keeps
+    // it unpriced and the Models view does not present complete cost shares.
+    let coverage = coverage_for_models(
+        &models,
+        recorded_rows_with_unpriced_usage("codex", &summary, &CustomPricing::default()),
+    );
+    assert_eq!(coverage.estimated, 0);
+    assert_eq!(coverage.unpriced, 1);
 }

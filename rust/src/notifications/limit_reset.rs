@@ -426,7 +426,7 @@ pub fn limit_reset_notification_copy(
     (title, body)
 }
 
-fn hashed_state_key(provider: ProviderId, account_key: &str) -> String {
+pub(super) fn hashed_state_key(provider: ProviderId, account_key: &str) -> String {
     let mut hasher = Sha256::new();
     for part in [KEY_NAMESPACE, provider.cli_name(), account_key] {
         hasher.update(part.as_bytes());
@@ -644,6 +644,8 @@ impl NotificationManager {
         let config_root = config_root.into();
         let mut manager = Self::new();
         manager.limit_reset = LimitResetTracker::new(Some(config_root.clone()));
+        manager.upcoming_reset =
+            super::upcoming_reset::UpcomingResetStore::new(Some(config_root.clone()));
         manager.codex_reset_credits =
             super::codex_reset_credit_expiry::ResetCreditReceiptStore::new(Some(config_root));
         manager

@@ -89,6 +89,7 @@ pub struct SettingsSnapshot {
     predictive_pace_warning_lead_hours: u16,
     limit_reset_notifications_enabled: bool,
     codex_reset_credit_expiry_notifications_enabled: bool,
+    upcoming_reset_notifications_enabled: bool,
     credential_expiry_notifications_enabled: bool,
     session_quota_notifications_enabled: bool,
     show_pace: bool,
@@ -302,6 +303,7 @@ impl From<Settings> for SettingsSnapshot {
             limit_reset_notifications_enabled: settings.limit_reset_notifications_enabled,
             codex_reset_credit_expiry_notifications_enabled: settings
                 .codex_reset_credit_expiry_notifications_enabled,
+            upcoming_reset_notifications_enabled: settings.upcoming_reset_notifications_enabled,
             credential_expiry_notifications_enabled: settings
                 .credential_expiry_notifications_enabled,
             session_quota_notifications_enabled: settings.session_quota_notifications_enabled,

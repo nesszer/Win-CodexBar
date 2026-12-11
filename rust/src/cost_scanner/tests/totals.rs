@@ -12,6 +12,7 @@ fn provider_totals_add_cache_only_when_it_is_separate_from_input() {
         output_tokens: 5,
         cached_tokens: 90,
         reasoning_tokens: None,
+        ..ModelTokenCounts::default()
     };
     assert_eq!(counts.total_for_provider("codex"), 105);
     assert_eq!(counts.total_for_provider("claude"), 195);
@@ -87,4 +88,27 @@ fn claude_day_total_includes_cache_and_matches_summary_and_model_totals() {
         .map(|counts| counts.total_for_provider("claude"))
         .sum();
     assert_eq!(model_total, window_total);
+}
+
+#[test]
+fn claude_model_counts_keep_cache_lanes_for_pricing() {
+    let record = ClaudeUsageRecord {
+        model: "claude-sonnet-4-5".to_string(),
+        pricing_known: true,
+        timestamp: None,
+        dedup_key: None,
+        input: 100,
+        output: 10,
+        cache_create: 300,
+        cache_read: 200,
+        cost: Some(0.0),
+    };
+    let mut summary = CostSummary::default();
+    assert!(add_claude_record_to_summary(&mut summary, &record));
+    let counts = &summary.by_model_tokens["claude-sonnet-4-5"];
+    assert_eq!(counts.input_tokens, 100);
+    assert_eq!(counts.output_tokens, 10);
+    assert_eq!(counts.cache_read_tokens, 200);
+    assert_eq!(counts.cache_creation_tokens, 300);
+    assert_eq!(counts.cached_tokens, 500);
 }

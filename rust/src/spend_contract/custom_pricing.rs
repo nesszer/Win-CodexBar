@@ -110,24 +110,23 @@ impl CustomRates {
         .then_some(rates)
     }
 
+    /// Custom-rate cost for per-model counts. `cached_tokens` is the whole
+    /// cache bucket: the share inside `input_tokens` plus the separate
+    /// read and creation lanes, so the inside-input share is what remains
+    /// after the lanes are subtracted. Every token lane bills on its own;
+    /// a lane with tokens but no rate leaves the cost unknown.
     pub(super) fn cost(&self, counts: &ModelTokenCounts) -> Option<f64> {
-        self.cost_parts(
-            counts.input_tokens,
+        let inside_input = counts
+            .cached_tokens
+            .saturating_sub(counts.cache_read_tokens)
+            .saturating_sub(counts.cache_creation_tokens)
+            .min(counts.input_tokens);
+        self.lane_cost(
+            counts.input_tokens.saturating_sub(inside_input),
             counts.output_tokens,
-            counts.cached_tokens,
-            0,
+            counts.cache_read_tokens.saturating_add(inside_input),
+            counts.cache_creation_tokens,
         )
-    }
-
-    pub(super) fn cost_parts(
-        &self,
-        input: u64,
-        output: u64,
-        cache_read: u64,
-        cache_write: u64,
-    ) -> Option<f64> {
-        let cached = cache_read.min(input);
-        self.lane_cost(input.saturating_sub(cached), output, cached, cache_write)
     }
 
     /// Upstream `CostUsageCustomPricing.costUSD(rates:...)`: every token lane is

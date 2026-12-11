@@ -236,6 +236,8 @@ pub(super) fn add_claude_record_to_summary(
     complete &= checked_add_assign(&mut model_tokens.output_tokens, record.output);
     complete &=
         cached.is_some_and(|value| checked_add_assign(&mut model_tokens.cached_tokens, value));
+    complete &= checked_add_assign(&mut model_tokens.cache_read_tokens, record.cache_read);
+    complete &= checked_add_assign(&mut model_tokens.cache_creation_tokens, record.cache_create);
     complete
 }
 
