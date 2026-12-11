@@ -358,9 +358,79 @@ Assert-Equal (Get-TargetCacheEpoch -Branch 'main' -Slice 'ci-tests-a' -TimingsTe
 Assert-Equal (Get-TargetCacheEpoch -Branch 'main' -Slice 'ci-tests-a' -TimingsText $freshTests -UtcNow $now -RefreshCheck -BuildNumber '2518') '2026-12-09-1345-j2518' 'a proven-tree-skipped main run saves a unique epoch even with fresh timings'
 Assert-Equal (Get-TargetCacheEpoch -Branch 'main' -Slice 'ci-tests-a' -TimingsText '' -UtcNow $now -RefreshCheck -BuildNumber '2518') '2026-12-09-1345-j2518' 'a refresh check needs no timings at all'
 Assert-Equal (Get-TargetCacheEpoch -Branch 'feature/x' -Slice 'ci-tests-a' -TimingsText $staleTests -UtcNow $now -RefreshCheck -BuildNumber '2518') 'base' 'a refresh check on a non-main branch keeps base'
-Assert-Equal (Get-TargetCacheEpoch -Branch 'master' -Slice 'ci-tests-a' -TimingsText $freshTests -UtcNow $now -RefreshCheck -BuildNumber '2518') '2026-12-09-1345-j2518' 'a master refresh check saves a unique epoch like main'
+Assert-Equal (Get-TargetCacheEpoch -Branch 'master' -Slice 'ci-tests-a' -TimingsText $freshTests -UtcNow $now -RefreshCheck -BuildNumber '2518') 'base' 'master gets no unique epoch: it saves in branch scope'
 Assert-Equal (Get-TargetCacheEpoch -Branch 'main' -Slice 'ci' -TimingsText '' -UtcNow $now -RefreshCheck -BuildNumber '2518') 'base' 'a refresh check on a slice outside the limits keeps base'
 Assert-Equal (Get-TargetCacheEpoch -Branch 'main' -Slice 'ci-tests-a' -TimingsText $staleTests -UtcNow $now) '2026-12-09-134500' 'an empty build number falls back to a seconds-precision epoch'
+
+Write-Host '==> Target cache save decision (Get-TargetCacheSaveDecision)'
+$atLimitTests = $staleTests.Replace('453.9', '90.0')
+Assert-Equal (Get-TargetCacheSaveDecision -Scope 'main' -Slice 'ci-tests-a' -TimingsText $freshTests) 'save' 'main scope saves even after a fast build'
+Assert-Equal (Get-TargetCacheSaveDecision -Scope 'branch:feature/x' -Slice 'ci-tests-a' -TimingsText $staleTests) 'save' 'a branch saves when its test build ran past the limit'
+Assert-Equal (Get-TargetCacheSaveDecision -Scope 'branch:feature/x' -Slice 'ci-tests-a' -TimingsText $freshTests) 'skip' 'a branch skips the save after a fast test build'
+Assert-Equal (Get-TargetCacheSaveDecision -Scope 'branch:feature/x' -Slice 'ci-tests-a' -TimingsText '') 'skip' 'a branch skips the save when the timing is missing'
+Assert-Equal (Get-TargetCacheSaveDecision -Scope 'branch:feature/x' -Slice 'ci-rust-checks' -TimingsText $staleClippy) 'save' 'a branch saves when clippy ran past the limit'
+Assert-Equal (Get-TargetCacheSaveDecision -Scope 'branch:feature/x' -Slice 'ci-frontend' -TimingsText $freshTests) 'save' 'a slice without a refresh limit always saves'
+Assert-Equal (Get-TargetCacheSaveDecision -Scope 'branch:feature/x' -Slice 'ci-tests-a' -TimingsText $atLimitTests) 'skip' 'exactly the 90 s limit still skips'
+
+Write-Host '==> Target cache scope (Get-TargetCacheScope)'
+Assert-Equal (Get-TargetCacheScope -Branch 'main' -PrUrl '') 'main' 'a main push is main scope'
+Assert-Equal (Get-TargetCacheScope -Branch 'master' -PrUrl '') 'branch:master' 'a master push stays out of main scope (master is unprotected)'
+Assert-Equal (Get-TargetCacheScope -Branch 'main' -PrUrl 'https://github.com/nesszer/Win-CodexBar/pull/405') 'branch:main' 'a PR build on main is branch scope'
+Assert-Equal (Get-TargetCacheScope -Branch 'Main' -PrUrl '') 'branch:Main' 'the branch compare is case-sensitive'
+Assert-Equal (Get-TargetCacheScope -Branch 'feature/x' -PrUrl '') 'branch:feature/x' 'a feature branch gets its own scope'
+Assert-Equal (Get-TargetCacheScope -Branch '' -PrUrl '') 'branch:' 'an empty branch still gets a branch scope'
+Assert-Equal (Get-TargetCacheScope -Branch 'main' -PrUrl '   ') 'main' 'a whitespace PR URL still counts as no PR'
+
+Write-Host '==> Target cache scope keys (config.yml)'
+$configText = Get-Content -Raw -LiteralPath (Join-Path $repoRoot '.circleci\config.yml')
+$nodeToken = '{{ .Environment.CIRCLE_NODE_INDEX }}'
+$ownScopeToken = '{{ checksum ".circleci-cache-scope" }}'
+$mainScopeToken = '{{ checksum ".circleci-cache-scope-main" }}'
+$scopeSlot = $nodeToken + '-{{ checksum ".circleci-cache-scope'
+# Derive the key generation from the save key, so a recovery prefix bump
+# (.github/CI.md) only has to change config.yml.
+$saveMatch = [regex]::Match($configText, '(?m)^\s*key:\s*(pr-check-target-(v\d+)-[^\r\n]+)')
+Assert-True $saveMatch.Success 'config.yml saves the target cache under a versioned key'
+$saveKey = $saveMatch.Groups[1].Value.Trim()
+$targetGen = $saveMatch.Groups[2].Value
+Assert-True ($saveKey.StartsWith("pr-check-target-$targetGen-$scopeSlot")) 'the save key puts a scope checksum right after the node index'
+Assert-True ($saveKey.Contains($ownScopeToken)) 'the save key uses the own-scope checksum'
+Assert-True ($saveKey.Contains('checksum ".circleci-cache-week"') -and $saveKey.Contains('checksum ".circleci-cache-epoch"')) 'the save key keeps week then epoch'
+$restoreKeys = @([regex]::Matches($configText, '(?m)^\s*-\s*(pr-check-target-v\d+-[^\r\n]+)') | ForEach-Object { $_.Groups[1].Value.Trim() })
+# The v4 transition key is optional, so recovery can drop it (.github/CI.md).
+$transitionKeys = @($restoreKeys | Where-Object { $_.StartsWith('pr-check-target-v4-') })
+Assert-True ($transitionKeys.Count -le 1) 'at most one v4 transition restore key'
+$scopeKeys = @($restoreKeys | Where-Object { $_.StartsWith("pr-check-target-$targetGen-") })
+Assert-Equal $scopeKeys.Count 5 "five $targetGen restore keys"
+foreach ($key in $scopeKeys) {
+    Assert-True ($key.StartsWith("pr-check-target-$targetGen-$scopeSlot")) "a $targetGen restore key keeps a scope checksum right after the node index: $key"
+}
+Assert-True ($scopeKeys[0].Contains($ownScopeToken)) 'restore key a uses the own-scope checksum'
+Assert-True (-not $scopeKeys[0].Contains('.circleci-cache-scope-main')) 'restore key a does not use the main scope'
+Assert-True ($scopeKeys[0].EndsWith('{{ checksum ".circleci-cache-week" }}-')) 'restore key a is this week under the own scope'
+foreach ($key in @($scopeKeys[1..4])) {
+    Assert-True ($key.Contains($mainScopeToken)) 'restore keys b-e use the main-scope checksum'
+}
+Assert-Equal $restoreKeys.Count ($scopeKeys.Count + $transitionKeys.Count) "every target restore key is a $targetGen scope key or the v4 transition key"
+if ($transitionKeys.Count -eq 1) {
+    Assert-Equal $restoreKeys[-1] $transitionKeys[0] 'the v4 transition fallback comes last'
+    Assert-True ($transitionKeys[0].Contains('checksum "scripts/circleci-pinned-rust.txt"')) 'the v4 transition fallback keys on the Rust pin'
+    Assert-True ($configText.Contains('2026-12-21')) 'the v4 transition fallback carries its removal date'
+}
+Assert-True ($configText.Contains('Get-TargetCacheScope -Branch')) 'the gate step computes the target cache scope'
+Assert-True ($configText.Contains("'.circleci-cache-scope'")) 'the gate step writes .circleci-cache-scope'
+Assert-True ($configText.Contains("'.circleci-cache-scope-main'")) 'the gate step writes .circleci-cache-scope-main'
+$gitignoreLines = Get-Content -LiteralPath (Join-Path $repoRoot '.gitignore')
+Assert-True ($gitignoreLines -contains '.circleci-cache-scope') '.gitignore lists .circleci-cache-scope'
+Assert-True ($gitignoreLines -contains '.circleci-cache-scope-main') '.gitignore lists .circleci-cache-scope-main'
+Assert-True ($gitignoreLines -contains '.circleci-target-save') '.gitignore lists .circleci-target-save'
+$storeArtifactsIndex = $configText.IndexOf('store_artifacts:')
+$skipStepIndex = $configText.IndexOf('name: Skip the target cache save after a fast branch build')
+$targetSaveIndex = $configText.IndexOf('name: Save Cargo target cache')
+Assert-True ($storeArtifactsIndex -ge 0 -and $skipStepIndex -gt $storeArtifactsIndex -and $skipStepIndex -lt $targetSaveIndex) 'the fast-build skip step runs after store_artifacts and before the target cache save'
+$skipStepText = $configText.Substring($skipStepIndex, $targetSaveIndex - $skipStepIndex)
+Assert-True ($skipStepText.Contains('circleci-agent step halt')) 'the skip step halts the job before the target cache save'
+Assert-True ($configText.Contains("WriteAllText((Join-Path `$root '.circleci-target-save'")) 'the provision step writes .circleci-target-save'
 
 Write-Host '==> Target cache stamp freshness (Test-TargetCacheStampFresh)'
 $stampNow = [datetime]'2026-12-10T13:45:00'
@@ -378,7 +448,8 @@ Assert-True (-not (Test-TargetCacheStampFresh -StampText '   ' -UtcNow $stampNow
 Write-Host '==> Refresh-check marker (Test-RefreshCheckMarker)'
 $jobId = '66666666-6666-4666-8666-666666666666'
 Assert-True (Test-RefreshCheckMarker -MarkerText $jobId -JobId $jobId -Branch 'main' -PrUrl '') 'the gate marker for this main job turns the check on'
-Assert-True (Test-RefreshCheckMarker -MarkerText ($jobId + "`n") -JobId $jobId -Branch 'master' -PrUrl '') 'a trailing newline is ignored'
+Assert-True (Test-RefreshCheckMarker -MarkerText ($jobId + "`n") -JobId $jobId -Branch 'main' -PrUrl '') 'a trailing newline is ignored'
+Assert-True (-not (Test-RefreshCheckMarker -MarkerText $jobId -JobId $jobId -Branch 'master' -PrUrl '')) 'master never checks: its base key could never take a fresh stamp'
 Assert-True (-not (Test-RefreshCheckMarker -MarkerText '' -JobId $jobId -Branch 'main' -PrUrl '')) 'an empty committed marker is ignored'
 Assert-True (-not (Test-RefreshCheckMarker -MarkerText 'other-job' -JobId $jobId -Branch 'main' -PrUrl '')) 'a marker for another job is ignored'
 Assert-True (-not (Test-RefreshCheckMarker -MarkerText '' -JobId '' -Branch 'main' -PrUrl '')) 'an empty job id never matches'
