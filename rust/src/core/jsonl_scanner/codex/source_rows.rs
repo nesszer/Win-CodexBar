@@ -100,10 +100,12 @@ pub(crate) fn row_priced_model(
 /// Re-read the bounded reporting partition to obtain request-row order.
 /// The normal scanner still owns aggregate parsing and its byte budget;
 /// this path is used only after a complete file pass has established that
-/// source evidence is safe to retain.
+/// source evidence is safe to retain. A cancelled pass yields no rows: its
+/// partial parse must not be persisted as evidence.
 pub(crate) fn read_source_rows(
     file_path: &Path,
     range: &CostUsageDayRange,
+    cancel: Option<&AtomicBool>,
 ) -> std::io::Result<Vec<CodexSourceUsageRow>> {
     let source_range = CostUsageDayRange {
         since_key: range.scan_since_key.clone(),
@@ -130,14 +132,34 @@ pub(crate) fn read_source_rows(
                     token_timestamps_monotonic: None,
                     request_ledger: Some(CodexRequestLedgerState::default()),
                 },
-                None,
+                cancel,
                 None,
                 None,
                 None,
             )?
         }
-        _ => JsonlScanner::parse_codex_file(file_path, &source_range, 0, None, None)?,
+        _ => JsonlScanner::parse_codex(
+            file_path,
+            &source_range,
+            CodexParseMode::Standard {
+                start_offset: 0,
+                initial_model: None,
+                initial_totals: None,
+                previous_token_timestamp: None,
+                token_timestamps_monotonic: None,
+                request_ledger: Some(CodexRequestLedgerState::default()),
+            },
+            cancel,
+            None,
+            None,
+        )?,
     };
+    if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::Interrupted,
+            "codex source-row decode cancelled",
+        ));
+    }
     let metadata = JsonlScanner::read_codex_session_metadata(file_path).unwrap_or_default();
     crate::core::codex_included_pricing::mark_included_records(
         &mut parsed.records,

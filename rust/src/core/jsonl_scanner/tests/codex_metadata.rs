@@ -100,7 +100,7 @@ fn source_rows_key_auto_review_requests_only_for_chatgpt_rollouts() {
             chrono::NaiveDate::from_ymd_opt(2026, 10, 1).unwrap(),
             chrono::NaiveDate::from_ymd_opt(2026, 10, 31).unwrap(),
         );
-        let rows = read_source_rows(&path, &range).unwrap();
+        let rows = read_source_rows(&path, &range, None).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].model, expected_model, "creator: {creator:?}");
         assert_eq!(rows[0].input, 100);

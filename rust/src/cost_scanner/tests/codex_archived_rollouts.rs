@@ -2036,3 +2036,163 @@ fn a_flat_copy_of_a_zst_only_dated_rollout_counts_once() {
     assert_eq!(summary.input_tokens, ARCHIVED_FIXTURE_INPUT_TOKENS);
     assert_eq!(summary.sessions_count, 1);
 }
+
+// ----- cancellation inside the source-row decode ----------------------------
+
+/// One padding line that costs a full `serde_json::Value` parse but produces
+/// no usage record: `"usage"` keeps it off the cheap non-candidate path and
+/// the top-level `"type"` returns before any record is built. It carries no
+/// token/task markers, so the fast event path never sees it.
+fn rollout_decode_padding_line() -> String {
+    format!(
+        r#"{{"timestamp":"2000-01-01T00:00:00.000Z","type":"event_msg","payload":{{"type":"agent_message","message":"{}","usage":{{"pad":"{}"}}}}}}"#,
+        "x".repeat(500),
+        "y".repeat(500)
+    )
+}
+
+/// A rollout body padded with recordless lines so one decode takes a
+/// measurable fraction of a second — long enough for a test to land a
+/// cancellation inside it.
+fn bulky_rollout_body(day: NaiveDate, session: &str, input: u64, padding_lines: usize) -> String {
+    let mut body = rollout_body(day, session, input);
+    let pad = format!("{}\n", rollout_decode_padding_line());
+    for _ in 0..padding_lines {
+        body.push_str(&pad);
+    }
+    body
+}
+
+const CANCEL_DECODE_PADDING_LINES: usize = 100_000;
+
+/// A `.zst` archive is decoded twice on its first scan — once for usage and
+/// once for source-row evidence. A cancel that lands inside the second
+/// decode must not persist rows from the partial parse.
+#[test]
+fn a_cancelled_source_row_decode_stores_no_rows_for_an_archive() {
+    let codex = CodexHome::new();
+    let day = today() - Duration::days(2);
+    let plain = write_zst_only(
+        &partition_dir(&codex.sessions, day),
+        &rollout_name(day, 0xd1),
+        &bulky_rollout_body(day, &session_id(0xd1), 100, CANCEL_DECODE_PADDING_LINES),
+    );
+    let scan = |cancel: Option<&AtomicBool>| {
+        CostScanner::new(7)
+            .with_cache_root(&codex.cache_root)
+            .with_sessions_dirs(codex.dirs())
+            .with_options(CostScanOptions::app_driven())
+            .scan_codex_detailed_with_cache(cancel)
+    };
+
+    // The calibration pass pays for both decodes; its duration places the
+    // flip inside the second decode of the cancelled pass.
+    let started = std::time::Instant::now();
+    let (_, _, _) = scan(None);
+    let warm = started.elapsed();
+    assert!(
+        warm > std::time::Duration::from_millis(200),
+        "fixture must decode slowly enough to cancel mid-pass: {warm:?}"
+    );
+
+    // An empty cache makes the archive a first-seen decode again.
+    JsonlScanner::save_cache(
+        ProviderId::Codex,
+        &mut CostUsageCache::default(),
+        Some(codex.cache_root.as_path()),
+    );
+
+    let cancel = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            std::thread::sleep(warm.mul_f64(0.6));
+            cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        });
+        let (_, _, cache) = scan(Some(&cancel));
+        assert!(
+            cache.files.contains_key(&key(&plain)),
+            "the usage decode must finish before the cancel lands"
+        );
+        assert!(
+            !cache.codex_source_rows.contains_key(&key(&plain)),
+            "a cancelled source-row decode must not persist rows"
+        );
+    });
+}
+
+/// The plain branch of the same decode: a resumed pass re-reads only the
+/// appended tail for usage, then the source-row decode covers the whole
+/// file — the cancel must land there and keep the earlier evidence.
+#[test]
+fn a_cancelled_source_row_decode_stores_no_rows_for_a_plain_rollout() {
+    let codex = CodexHome::new();
+    let day = today() - Duration::days(2);
+    let plain = write_file(
+        &partition_dir(&codex.sessions, day),
+        &rollout_name(day, 0xd2),
+        &bulky_rollout_body(day, &session_id(0xd2), 100, CANCEL_DECODE_PADDING_LINES),
+    );
+    let scan = |cancel: Option<&AtomicBool>| {
+        CostScanner::new(7)
+            .with_cache_root(&codex.cache_root)
+            .with_sessions_dirs(codex.dirs())
+            .with_options(CostScanOptions::app_driven())
+            .scan_codex_detailed_with_cache(cancel)
+    };
+
+    // The first pass parses the file for usage and again for source rows.
+    let started = std::time::Instant::now();
+    let (_, _, cache) = scan(None);
+    let warm = started.elapsed();
+    assert!(
+        warm > std::time::Duration::from_millis(200),
+        "fixture must decode slowly enough to cancel mid-pass: {warm:?}"
+    );
+    let rows_before = cache
+        .codex_source_rows
+        .get(&key(&plain))
+        .map(|cached| cached.rows.len())
+        .unwrap_or(0);
+    assert_eq!(rows_before, 1);
+
+    // Append one token row. The next pass resumes after the cached prefix,
+    // so almost all of its decode time is the whole-file source-row pass.
+    let later = Local
+        .from_local_datetime(&day.and_hms_opt(13, 0, 0).unwrap())
+        .earliest()
+        .unwrap()
+        .with_timezone(&Utc)
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string();
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&plain)
+        .unwrap();
+    writeln!(
+        file,
+        r#"{{"timestamp":"{later}","type":"event_msg","payload":{{"type":"token_count","info":{{"model":"gpt-5","total_token_usage":{{"input_tokens":200,"cached_input_tokens":0,"output_tokens":10}}}}}}}}"#
+    )
+    .unwrap();
+    drop(file);
+    let full_size = i64::try_from(std::fs::metadata(&plain).unwrap().len()).unwrap();
+
+    let cancel = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            std::thread::sleep(warm.div_f64(4.0));
+            cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        });
+        let (_, _, cache) = scan(Some(&cancel));
+        let entry = cached_file(&cache, &plain);
+        assert_eq!(
+            entry.parsed_bytes,
+            Some(full_size),
+            "the resumed usage parse must finish before the cancel lands"
+        );
+        assert_eq!(
+            cache.codex_source_rows[&key(&plain)].rows.len(),
+            rows_before,
+            "a cancelled source-row decode must keep the previous evidence"
+        );
+    });
+}
