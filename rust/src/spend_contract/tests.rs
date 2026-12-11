@@ -105,6 +105,7 @@ fn explicit_zero_custom_rate_is_known_free_but_missing_rate_is_unknown() {
         output_tokens: 0,
         cached_tokens: 0,
         reasoning_tokens: None,
+        ..ModelTokenCounts::default()
     };
     let free = CustomRates {
         input: Some(0.0),
@@ -113,6 +114,56 @@ fn explicit_zero_custom_rate_is_known_free_but_missing_rate_is_unknown() {
     let missing = CustomRates::default();
     assert_eq!(free.cost(&counts), Some(0.0));
     assert_eq!(missing.cost(&counts), None);
+}
+
+#[test]
+fn separate_cache_lanes_price_each_class_at_its_own_rate() {
+    // Claude JSONL keeps cache read and cache creation outside input_tokens,
+    // so custom rates bill each lane on its own. The folded cached_tokens
+    // bucket is the display total, not the priced input.
+    let mut summary = CostSummary::default();
+    summary
+        .by_model
+        .insert("claude-sonnet-4-5".to_string(), 0.0);
+    summary.by_model_tokens.insert(
+        "claude-sonnet-4-5".to_string(),
+        ModelTokenCounts {
+            input_tokens: 100,
+            output_tokens: 10,
+            cached_tokens: 500,
+            cache_read_tokens: 200,
+            cache_creation_tokens: 300,
+            cache_separate_from_input: true,
+            reasoning_tokens: None,
+        },
+    );
+    let custom = CustomPricing::parse(
+        br#"{"claude-sonnet-4-5": {"input": 3, "output": 15, "cacheRead": 0.3, "cacheCreation": 3.75}}"#,
+    );
+    let rows = model_rows("claude", &summary, &custom);
+    let cost = rows[0].cost_usd.expect("custom-priced row");
+    // 100*3 + 10*15 + 200*0.3 + 300*3.75 per million = 0.001635.
+    assert!((cost - 0.001635).abs() < 1e-9, "cost {cost}");
+}
+
+#[test]
+fn codex_cached_input_prices_only_the_cached_share_at_cache_rate() {
+    // Codex folds cached input into input_tokens: the cache-read rate applies
+    // to the cached share and the remainder bills at the input rate.
+    let counts = ModelTokenCounts {
+        input_tokens: 1_000,
+        output_tokens: 10,
+        cached_tokens: 400,
+        reasoning_tokens: None,
+        ..ModelTokenCounts::default()
+    };
+    let custom = CustomPricing::parse(
+        br#"{"gpt-x": {"input": 3, "output": 15, "cacheRead": 0.3, "cacheWrite": 3.75}}"#,
+    );
+    let rates = custom.rates("codex", "gpt-x").expect("rates");
+    // (1000 - 400)*3 + 10*15 + 400*0.3 per million = 0.00207.
+    let cost = rates.cost(&counts).expect("priced");
+    assert!((cost - 0.00207).abs() < 1e-9, "cost {cost}");
 }
 
 #[test]
@@ -166,6 +217,7 @@ fn included_auto_review_is_free_unless_an_explicit_custom_rate_is_set() {
             output_tokens: 0,
             cached_tokens: 0,
             reasoning_tokens: None,
+            ..ModelTokenCounts::default()
         },
     );
 
@@ -869,6 +921,7 @@ fn summary_with_model(model: &str, input: u64, output: u64, cached: u64) -> Cost
                 output_tokens: output,
                 cached_tokens: cached,
                 reasoning_tokens: None,
+                ..ModelTokenCounts::default()
             },
         )]),
         ..CostSummary::default()

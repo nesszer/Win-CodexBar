@@ -110,13 +110,27 @@ impl CustomRates {
         .then_some(rates)
     }
 
+    /// Custom-rate cost for per-model counts. Counts flagged
+    /// `cache_separate_from_input` price input, output, cache read and cache
+    /// creation as independent lanes; Codex-convention counts keep cached
+    /// input inside `input_tokens` and bill only its cached share at the
+    /// cache-read rate.
     pub(super) fn cost(&self, counts: &ModelTokenCounts) -> Option<f64> {
-        self.cost_parts(
-            counts.input_tokens,
-            counts.output_tokens,
-            counts.cached_tokens,
-            0,
-        )
+        if counts.cache_separate_from_input {
+            self.lane_cost(
+                counts.input_tokens,
+                counts.output_tokens,
+                counts.cache_read_tokens,
+                counts.cache_creation_tokens,
+            )
+        } else {
+            self.cost_parts(
+                counts.input_tokens,
+                counts.output_tokens,
+                counts.cached_tokens,
+                0,
+            )
+        }
     }
 
     pub(super) fn cost_parts(

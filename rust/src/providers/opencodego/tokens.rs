@@ -190,6 +190,9 @@ impl TokenSums {
             input_tokens: self.input,
             output_tokens: self.output,
             cached_tokens,
+            cache_read_tokens: self.cache_read,
+            cache_creation_tokens: self.cache_write,
+            cache_separate_from_input: true,
             reasoning_tokens: self.complete_reasoning(),
         })
     }

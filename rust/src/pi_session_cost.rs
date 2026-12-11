@@ -359,6 +359,9 @@ fn apply_entry(summary: &mut CostSummary, entry: &PiEntry) {
     tokens.input_tokens += entry.input;
     tokens.output_tokens += entry.output;
     tokens.cached_tokens += entry.cache_read + entry.cache_create;
+    tokens.cache_read_tokens += entry.cache_read;
+    tokens.cache_creation_tokens += entry.cache_create;
+    tokens.cache_separate_from_input = true;
 }
 
 fn file_modified(path: &Path) -> Option<DateTime<Utc>> {
