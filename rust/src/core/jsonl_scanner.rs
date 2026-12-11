@@ -61,6 +61,10 @@ pub struct CostScanOptions {
     pub codex_candidate_limit: usize,
     /// Prefer recent Codex rollouts while historical catch-up is pending.
     pub prefer_newest_codex_sessions_first: bool,
+    /// Decompressed-byte cap for one archived `.jsonl.zst` decode. `None`
+    /// uses the production limit; tests set a small value to reach the
+    /// truncated-archive path without a 256 MiB fixture.
+    pub codex_zst_max_decompressed_bytes: Option<u64>,
 }
 
 impl Default for CostScanOptions {
@@ -73,6 +77,7 @@ impl Default for CostScanOptions {
             codex_max_scan_bytes_per_refresh: DEFAULT_CODEX_MAX_SCAN_BYTES_PER_REFRESH,
             codex_candidate_limit: DEFAULT_CODEX_CANDIDATE_LIMIT,
             prefer_newest_codex_sessions_first: true,
+            codex_zst_max_decompressed_bytes: None,
         }
     }
 }

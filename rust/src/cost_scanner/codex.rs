@@ -1070,7 +1070,13 @@ impl CostScanner {
             // would leave a large archive partial forever. The decompressed
             // cap bounds the one-time cost instead.
             Some(zst_path) => match JsonlScanner::parse_codex_zst(
-                zst_path, range, parse_mode, cancel, None, None, None,
+                zst_path,
+                range,
+                parse_mode,
+                cancel,
+                None,
+                None,
+                self.options.codex_zst_max_decompressed_bytes,
             ) {
                 Ok(result) => Ok(result),
                 // An archive that cannot be decoded is treated like an
@@ -1145,9 +1151,15 @@ impl CostScanner {
             add_codex_records_to_summary(summary, &parse_result.records, range)
         };
         bill_codex_session(summary, billed);
+        // An archived decode has no resume cursor: a pass that stops short of
+        // the decompressed end — the size cap or an unterminated tail — hits
+        // the same wall on every retry, so it is terminal rather than pending
+        // work. The entry keeps `parsed_bytes == 0` as its partial-coverage
+        // marker (see the insert below).
+        let terminal_archive_truncation = archived_source.is_some() && !parse_result.is_complete;
         let outcome = charge_replay(CodexFileScanOutcome {
             bytes_read: parse_result.bytes_read,
-            is_complete: parse_result.is_complete,
+            is_complete: parse_result.is_complete || terminal_archive_truncation,
             replay_bytes: 0,
             // A baseline kept through this file's own evidence is saved below
             // with its new identity, so the next scan resumes from it even when
@@ -1182,8 +1194,10 @@ impl CostScanner {
                 days,
                 // An archived parse counts decompressed bytes against a
                 // compressed twin size, so the byte cursor cannot express
-                // completeness: an incomplete pass stores no cursor and is
-                // decoded again from zero on the next refresh.
+                // completeness. A decode stopped short of the decompressed
+                // end is terminal — the next pass would hit the same cap —
+                // so the zero cursor marks kept partial coverage, not work
+                // left to resume.
                 parsed_bytes: Some(if archived_source.is_some() && !parse_result.is_complete {
                     0
                 } else {

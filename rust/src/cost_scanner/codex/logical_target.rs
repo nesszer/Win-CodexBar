@@ -678,6 +678,14 @@ pub(super) fn codex_file_identity_matches(expected: Option<&str>, actual: Option
         .is_some_and(|(expected, actual)| expected == actual)
 }
 
+/// Whether an archived rollout's cached entry is terminally truncated. The
+/// `.zst` decode has no byte cursor, so a pass stopped by the decompressed
+/// cap — or an unterminated tail — stores `parsed_bytes == 0` and can never
+/// advance. Its partial day coverage stays billed; no pending work is queued.
+pub(super) fn codex_archived_entry_is_truncated(usage: &CostUsageFileUsage) -> bool {
+    usage.codex_archived == Some(true) && usage.parsed_bytes == Some(0)
+}
+
 pub(super) fn cached_codex_file_is_complete_for_range(
     cache: &CostUsageCache,
     planner: &CodexLineagePlanner,
@@ -700,7 +708,8 @@ pub(super) fn cached_codex_file_is_complete_for_range(
                 && usage.mtime_unix_ms == system_time_to_unix_ms(metadata.modified().ok())
                 && usage.size == size
                 && codex_scan_target_size(usage) == size
-                && usage.parsed_bytes.unwrap_or(0) >= size
+                && (usage.parsed_bytes.unwrap_or(0) >= size
+                    || codex_archived_entry_is_truncated(usage))
                 && !usage.codex_unresolved_fork_parent
                 // Reconsider locally inferred children after this pass has
                 // had a chance to discover and cache their parent.

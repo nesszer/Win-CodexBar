@@ -2196,3 +2196,82 @@ fn a_cancelled_source_row_decode_stores_no_rows_for_a_plain_rollout() {
         );
     });
 }
+
+/// A `.zst` archive whose decode hits the decompressed cap keeps its partial
+/// coverage, but the cap cannot be resumed past — retrying only re-truncates.
+/// Queueing it as pending work lets a no-progress pass pause every later
+/// background scan, hiding healthy rollouts that arrive afterwards.
+#[test]
+fn a_capped_archive_does_not_pause_background_scans() {
+    let codex = CodexHome::new();
+    let day = today() - Duration::days(2);
+    // meta + one token row + padding; the cap lands after the token row so
+    // the truncated decode still counts its partial coverage.
+    let mut body = rollout_body(day, &session_id(0xe1), 100);
+    let cutoff = u64::try_from(body.len()).unwrap() + 100;
+    let pad = format!("{}\n", rollout_decode_padding_line());
+    for _ in 0..400 {
+        body.push_str(&pad);
+    }
+    let options = CostScanOptions {
+        codex_zst_max_decompressed_bytes: Some(cutoff),
+        ..CostScanOptions::default()
+    };
+    let scan = || {
+        // Same debounce defeat as `background_scan`.
+        let mut cache =
+            JsonlScanner::load_cache(ProviderId::Codex, Some(codex.cache_root.as_path()));
+        cache.last_scan_unix_ms = 1;
+        JsonlScanner::save_cache(
+            ProviderId::Codex,
+            &mut cache,
+            Some(codex.cache_root.as_path()),
+        );
+        CostScanner::new(7)
+            .with_cache_root(&codex.cache_root)
+            .with_sessions_dirs(codex.dirs())
+            .with_options(options)
+            .scan_codex_detailed_with_cache(None)
+    };
+
+    // A completed pass first, so the archive's cached entry is reusable and
+    // later scans skip it instead of decoding it again.
+    let (empty, _, cache) = scan();
+    assert_eq!(empty.input_tokens, 0);
+    assert!(cache.codex_pending_paths.is_empty());
+
+    let plain = write_zst_only(
+        &partition_dir(&codex.sessions, day),
+        &rollout_name(day, 0xe1),
+        &body,
+    );
+
+    let (_, _, cache) = scan();
+    // The incomplete pass keeps the decoded prefix in the entry; the
+    // published summary stays on the preserved report until coverage
+    // completes, so the partial coverage is asserted on the cache entry.
+    assert_eq!(
+        cached_input_total(cached_file(&cache, &plain)),
+        100,
+        "partial coverage is kept"
+    );
+    assert!(
+        !cache.codex_pending_paths.contains(&key(&plain)),
+        "a terminally truncated archive is not resumable pending work"
+    );
+    assert!(cache.codex_scan_pause_reason.is_none());
+
+    // Later background scans must keep running: the archive is skipped as a
+    // reusable cached entry and nothing else is pending.
+    let (_, _, cache) = scan();
+    assert!(cache.codex_pending_paths.is_empty());
+    assert!(cache.codex_scan_pause_reason.is_none());
+    let (_, _, cache) = scan();
+    assert!(cache.codex_scan_pause_reason.is_none());
+
+    // A healthy rollout added after the capped archive is still discovered.
+    let healthy = write_rollout(&partition_dir(&codex.sessions, day), day, 0xe2, 7);
+    let (summary, stats, _) = scan();
+    assert!(stats.codex_history_read_paths.contains(&key(&healthy)));
+    assert_eq!(summary.input_tokens, 107);
+}
