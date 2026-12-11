@@ -1129,6 +1129,57 @@ mod tests {
     }
 
     #[test]
+    fn tooltip_fits_the_windows_budget_with_named_automatic_lanes() {
+        // Four providers whose Automatic metric selects a titled weekly lane;
+        // long reset text pushes every label past the per-line truncation.
+        let mut snapshots = Vec::new();
+        for (id, name, primary_used, weekly_used) in [
+            ("codex", "Codex", 20.0, 75.0),
+            ("claude", "Claude", 30.0, 80.0),
+            ("cursor", "Cursor", 40.0, 85.0),
+            ("copilot", "Copilot", 50.0, 90.0),
+        ] {
+            let mut snapshot =
+                fake_snapshot_with(id, name, primary_used, Some(weekly_used), None, None);
+            snapshot.secondary_label = Some("Weekly".to_string());
+            snapshot
+                .secondary
+                .as_mut()
+                .expect("weekly lane")
+                .reset_description =
+                Some("resets in Jun 10 at 3:00PM with extra noisy suffix".to_string());
+            snapshots.push(snapshot);
+        }
+
+        let tooltip = build_tooltip(
+            &snapshots,
+            &Settings::default(),
+            codexbar::settings::Language::English,
+            false,
+        );
+        assert!(tooltip.contains("Weekly"), "{tooltip}");
+
+        let fitted = fit_tooltip(&tooltip, TRAY_TOOLTIP_MAX_UTF16);
+        assert!(utf16_len(&fitted) <= TRAY_TOOLTIP_MAX_UTF16, "{fitted}");
+
+        for line in fitted.lines().skip(1) {
+            // fit_tooltip's trailing ellipsis is outside the label budget.
+            let line = line.strip_suffix('…').unwrap_or(line);
+            let (name, label) = line.split_once(": ").expect("provider tooltip line");
+            let provider = snapshots
+                .iter()
+                .find(|snapshot| snapshot.display_name == name)
+                .expect("known provider name");
+            // 42 UTF-16 units of label plus the "..." truncation marker.
+            assert!(utf16_len(label) <= 45, "{line}");
+            assert!(
+                utf16_len(line) <= utf16_len(&provider.display_name) + 2 + 45,
+                "{line}"
+            );
+        }
+    }
+
+    #[test]
     fn hidden_personal_info_removes_emails_from_tooltip_errors() {
         let mut codex = fake_snapshot("codex", "Codex", 13.0);
         codex.error = Some("proof@example.com: session expired".to_string());
