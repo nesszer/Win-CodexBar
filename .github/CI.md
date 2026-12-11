@@ -99,7 +99,7 @@ CircleCI cache, so an executable toolchain is never restored from one. Setup
 seconds (Rust, and Node and pnpm on node 2) are written to
 `setup-timings-<slice>.txt` in the `ci-timings` artifact.
 
-The build caches (`pr-check-target-v5`, `pr-check-cargo-v2` and
+The build caches (`pr-check-target-v6`, `pr-check-cargo-v2` and
 `pr-check-pnpm-v2`) still restore code that later runs execute: build-script
 and proc-macro binaries, crate sources and pnpm packages. They are kept on
 purpose (decided 2026-12-09) because of where the trust boundary sits:
@@ -109,7 +109,7 @@ purpose (decided 2026-12-09) because of where the trust boundary sits:
 
 The worst a planted cache can do is fake a green `pr-check`. If any of the
 three is suspect, bump all three key prefixes together (for example
-`pr-check-target-v5` to `-v6`, `pr-check-cargo-v2` to `-v3`, and
+`pr-check-target-v6` to `-v7`, `pr-check-cargo-v2` to `-v3`, and
 `pr-check-pnpm-v2` to `-v3`). A restored target cache runs build scripts and
 proc macros, and those can write into the Cargo registry or pnpm store that the
 same job saves later, so bumping only one prefix is not enough. The bump only
@@ -117,12 +117,13 @@ protects runs whose config has the new prefixes: the old caches stay in place,
 and a run on a commit without the bump still restores them. Cancel runs that
 started before the bump, and merge `main` into open branches before trusting
 their next green check. Until 2026-12-21 the target restore keys also end with
-a `pr-check-target-v4-` fallback that a bump does not touch: if `v4` entries
-are suspect, delete that restore key in the same change.
+`pr-check-target-v5-` (main scope) and `pr-check-target-v4-` fallbacks that a
+bump does not touch: if those entries are suspect, delete those restore keys in
+the same change.
 
 The target cache also keeps incremental state for workspace crates
 (`CARGO_PROFILE_DEV_INCREMENTAL=true`; dependencies stay non-incremental). Its
-key is `pr-check-target-v5-<node>-<scope>-<rust>-<lock>-<manifests>-<week>-<epoch>`.
+key is `pr-check-target-v6-<node>-<scope>-<rust>-<lock>-<manifests>-<week>-<epoch>`.
 The gate step writes `.circleci-cache-scope`. It holds `main` on a non-PR
 `main` push and `branch:<name>` on every other branch, `master` included
 because it is unprotected. The step also always writes `main` to
@@ -134,7 +135,17 @@ Restores try these keys in order:
 2. The `main` scope with the same week.
 3. The newest `main`-scope state for the same manifests, then lockfile, then
    Rust pin.
-4. A `v4` prefix, kept for the transition and removed after 2026-12-21.
+4. The newest `main`-scope `v5` state, then a `v4` prefix. Both are kept for
+   the transition and removed after 2026-12-21.
+
+`v6` replaced `v5` on 2026-12-11. Branch caches saved before #1255 still had
+`rust/build.rs`, and the build script is part of `codexbar`'s build hash. So a
+branch that merged #1255 matched its old weekly key (same lockfile and
+manifests), but found only `codexbar` outputs with the wrong hash. It rebuilt
+the library cold, 158–233 s plus 257–385 s for the library tests (jobs 2599 and
+2600), and couldn't replace the immutable key until the week rolled over. The
+`v5` fallback is `main` scope only, so those branch caches are never
+restored again.
 
 A branch saves at most once per week per node, Rust pin, lockfile and
 manifests: a change to any of those, or a new week, misses key 1 and allows
@@ -144,10 +155,10 @@ There is no older-week fallback in the branch's own scope, so a branch's first
 push of a new week restores from `main`.
 
 The scope checksum sits right after the node index, so through the stock
-config `main` never restores a `v5` cache that a PR branch saved, and PR
+config `main` never restores a `v6` cache that a PR branch saved, and PR
 branches save only into their own scope. Two limits apply:
 - The `v4` fallback is unscoped. Until it is removed, a `main` run that
-  misses every `v5` key can still restore a `v4` cache a branch saved under the
+  misses every `v6` and `v5` key can still restore a `v4` cache a branch saved under the
   old config.
 - This is not a hard boundary. CircleCI runs the branch's own
   `.circleci/config.yml` and gate scripts, so a pusher who edits them can

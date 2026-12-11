@@ -21,6 +21,7 @@ import {
 import { ProviderIcon } from "../components/providers/ProviderIcon";
 import { brandColorOnDark, getProviderIcon } from "../components/providers/providerIcons";
 import { costPeriodShortLabel } from "../lib/costPeriod";
+import { orderProviderSnapshots } from "../lib/providerOrder";
 import { describeProviderState } from "../lib/providerState";
 import { resetDescriptionFallback, windowDetailText } from "../lib/usageWindows";
 import { localizeProviderText } from "../lib/providerText";
@@ -532,6 +533,11 @@ export default function FloatBar({ state }: { state: BootstrapState }) {
   useTauriEvent(EVENTS.FLOAT_BAR_CONFIG_CHANGED, () => {
     void getSettingsSnapshot().then(setSettings).catch(() => {});
   }, []);
+  // A provider reorder only emits settings-changed; re-read so the
+  // provider-order mode follows it live.
+  useTauriEvent(EVENTS.SETTINGS_CHANGED, () => {
+    void getSettingsSnapshot().then(setSettings).catch(() => {});
+  }, []);
 
   // Orientation flips re-lay-out the bar without recreating the window.
   const orientation: "horizontal" | "vertical" =
@@ -542,6 +548,7 @@ export default function FloatBar({ state }: { state: BootstrapState }) {
   const showResetInline = settings.floatBarShowResetInline;
   const showWeekly = settings.floatBarShowWeekly;
   const showCost = settings.floatBarShowCost;
+  const useProviderOrder = settings.floatBarUseProviderOrder;
   const visible = useMemo(() => {
     const enabled = new Set(settings.enabledProviders);
     let list = providers.filter((p) => enabled.has(p.providerId));
@@ -549,11 +556,26 @@ export default function FloatBar({ state }: { state: BootstrapState }) {
       const wanted = new Set(filterIds);
       list = list.filter((p) => wanted.has(p.providerId));
     }
+    if (useProviderOrder) {
+      return orderProviderSnapshots(
+        list,
+        state.providers,
+        settings.enabledProviders,
+        settings.providerOrder,
+      );
+    }
     return [...list].sort(
       (a, b) =>
         b.selectedMetric.usedPercent - a.selectedMetric.usedPercent,
     );
-  }, [providers, settings.enabledProviders, filterIds]);
+  }, [
+    providers,
+    settings.enabledProviders,
+    settings.providerOrder,
+    filterIds,
+    useProviderOrder,
+    state.providers,
+  ]);
 
   const visibleCostTargets = useMemo<FloatBarCostTarget[]>(
     () =>

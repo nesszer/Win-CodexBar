@@ -228,6 +228,7 @@ function settings(overrides: Partial<SettingsSnapshot> = {}): SettingsSnapshot {
     floatBarShowResetInline: false,
     floatBarShowCost: false,
     floatBarShowWeekly: false,
+    floatBarUseProviderOrder: false,
     claudeDailyRoutinesUsageVisible: true,
     claudeAllowReadingClaudeCodeCredentials: false,
     alibabaTokenPlanRegion: "cn",
@@ -306,6 +307,26 @@ describe("FloatBar", () => {
     // Highest used (codex, 75%) shows first; display follows showAsUsed.
     expect(titles[0]).toMatch(/Codex: 75% used/);
     expect(titles[1]).toMatch(/Claude: 20% used/);
+  });
+
+  it("keeps the provider order instead of sorting by usage when enabled", async () => {
+    tauriMocks.getCachedProviders.mockResolvedValue([
+      snapshot("codex", "Codex", 75),
+      snapshot("claude", "Claude", 20),
+    ]);
+    const overrides = { floatBarUseProviderOrder: true, providerOrder: ["claude", "codex"] };
+    tauriMocks.getSettingsSnapshot.mockResolvedValue(settings(overrides));
+
+    const { container } = renderFloatBar(bootstrap(overrides));
+    await waitFor(() => {
+      expect(container.querySelectorAll(".floatbar__pill").length).toBe(2);
+    });
+
+    const titles = Array.from(container.querySelectorAll(".floatbar__pill")).map(
+      (el) => el.getAttribute("title") ?? "",
+    );
+    expect(titles[0]).toMatch(/Claude: 20% used/);
+    expect(titles[1]).toMatch(/Codex: 75% used/);
   });
 
   it("uses the selected session window when a weekly window is available", async () => {
