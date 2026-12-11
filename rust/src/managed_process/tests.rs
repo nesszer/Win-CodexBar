@@ -301,3 +301,4 @@ fn wait_for_exit_within(pid: u32, budget: Duration) {
         std::thread::sleep(Duration::from_millis(25));
     }
 }
+// TEMP probe 2: test-only change.
