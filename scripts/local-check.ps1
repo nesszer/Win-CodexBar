@@ -207,7 +207,7 @@ function Invoke-WorktreeStorageAudit {
 # all of them. Node 0 skips its share on a main refresh-check run
 # (-SkipFrontendShare), where node 2 halts before its frontend steps anyway.
 # An empty share match must fail the step, so neither share command allows it.
-$frontendShareDir = 'src/surfaces/settings/providers'
+$frontendShareDir = 'src/surfaces/settings'
 if ($Slice -ne '') {
     Push-Location $RepoRoot
     try {
@@ -230,8 +230,7 @@ if ($Slice -ne '') {
                 Invoke-Step "Frontend tests" "pnpm" @("--dir", "apps\desktop-tauri", "exec", "vitest", "run", "--exclude", "$frontendShareDir/**")
             }
         }
-        # Node 0 also runs the settings-providers Vitest share so node 2 sheds
-        # part of its load. -SkipFrontendShare is set only on a main refresh-check run,
+        # Node 0 also runs the settings Vitest share so node 2 sheds about 50 s. -SkipFrontendShare is set only on a main refresh-check run,
         # where node 2 halts before its frontend steps anyway.
         if ($Slice -eq 'ci-rust-checks' -and -not $SkipFrontendShare) {
             Invoke-Step "Frontend install" "pnpm" @("--dir", "apps\desktop-tauri", "install", "--frozen-lockfile")
