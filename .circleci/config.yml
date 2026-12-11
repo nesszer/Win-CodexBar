@@ -145,7 +145,7 @@ jobs:
             try {
                 $mtimeStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
                 $mtimeRestore = Restore-SourceMtimes -RepoRoot $root -ManifestPath $sourceManifest -Paths @(Get-SourceManifestPaths -RepoRoot $root)
-                Write-Host ("Source mtimes: restored {0}, kept {1} (manifest found: {2}, valid: {3}) in {4:N1} s" -f $mtimeRestore.Restored, $mtimeRestore.Kept, $mtimeRestore.ManifestFound, $mtimeRestore.ManifestValid, $mtimeStopwatch.Elapsed.TotalSeconds)
+                Write-Host ("Source mtimes: restored {0}, kept {1} (manifest found: {2}, valid: {3}, same files: {4}) in {5:N1} s" -f $mtimeRestore.Restored, $mtimeRestore.Kept, $mtimeRestore.ManifestFound, $mtimeRestore.ManifestValid, $mtimeRestore.FileSetMatches, $mtimeStopwatch.Elapsed.TotalSeconds)
             } catch {
                 Write-Host "Source mtime restore skipped, every crate rebuilds: $($_.Exception.Message)"
                 if (Test-Path -LiteralPath $sourceManifest) { Remove-Item -LiteralPath $sourceManifest -Force }

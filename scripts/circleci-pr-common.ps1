@@ -777,7 +777,9 @@ function Read-SourceManifest {
     deleted as soon as it is read, before parsing, so it can never be
     restored twice or survive into a later save. Only paths from -Paths (the
     checkout's own list) are ever considered; manifest entries outside that
-    list are ignored. Per-file failures skip that file with no rollback.
+    list are ignored, and if a regular file was added or removed since the
+    save, nothing is restored at all. Per-file failures skip that file with
+    no rollback.
     Returns Restored, Kept (paths that kept their checkout mtime), and the
     ManifestFound / ManifestValid flags.
 #>
@@ -799,6 +801,33 @@ function Restore-SourceMtimes {
         [System.IO.File]::Delete($ManifestPath)
     }
     $entries = Read-SourceManifest -Text $text
+    $manifestValid = ($null -ne $entries)
+
+    # A file added or removed since the save restores nothing. Macros that scan a
+    # folder at compile time (fluent-templates' static_loader! over
+    # rust/src/locale) pick up a new file that cargo's dep-info never listed, so
+    # only the full rebuild is safe. Paths that are not regular files (missing,
+    # directories, reparse points) were never recorded and are left out here too.
+    $fileSetMatches = $false
+    if ($manifestValid) {
+        $fileSetMatches = $true
+        $pathSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+        foreach ($path in $Paths) { if (-not [string]::IsNullOrEmpty($path)) { [void]$pathSet.Add($path) } }
+        foreach ($key in $entries.Keys) {
+            if (-not $pathSet.Contains($key)) { $fileSetMatches = $false; break }
+        }
+        if ($fileSetMatches) {
+            foreach ($path in $pathSet) {
+                if ($entries.ContainsKey($path)) { continue }
+                $full = Join-Path $RepoRoot $path
+                if ([System.IO.File]::Exists($full) -and (([System.IO.File]::GetAttributes($full) -band [System.IO.FileAttributes]::ReparsePoint) -eq 0)) {
+                    $fileSetMatches = $false
+                    break
+                }
+            }
+        }
+        if (-not $fileSetMatches) { $entries = $null }
+    }
 
     $restored = 0
     $kept = 0
@@ -830,6 +859,7 @@ function Restore-SourceMtimes {
         Restored       = $restored
         Kept           = $kept
         ManifestFound  = $manifestFound
-        ManifestValid  = ($null -ne $entries)
+        ManifestValid  = $manifestValid
+        FileSetMatches = $fileSetMatches
     }
 }

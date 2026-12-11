@@ -559,15 +559,27 @@ Assert-Equal $mtimeResult.Kept 1 'the changed file is kept'
 Assert-Equal ([IO.File]::GetLastWriteTimeUtc($mtimeFileA).Ticks) $checkoutNow.Ticks 'changed content keeps the checkout mtime'
 Assert-Equal ([IO.File]::GetLastWriteTimeUtc($mtimeFileB).Ticks) $mtimeTicksB 'the unchanged file still restores exactly'
 
-# A path in -Paths that the manifest does not know keeps its mtime.
+# A regular file the manifest does not know (an added file) restores nothing at all.
 $written = Write-SourceManifest -RepoRoot $mtimeRepo -ManifestPath $mtimeManifest -Paths @('src/a.rs')
 Assert-Equal $written 1 'manifest records only a.rs'
 [IO.File]::SetLastWriteTimeUtc($mtimeFileC, [datetime]::UtcNow)
 $cCheckoutTicks = [IO.File]::GetLastWriteTimeUtc($mtimeFileC).Ticks
+[IO.File]::SetLastWriteTimeUtc($mtimeFileA, [datetime]::UtcNow)
+$aCheckoutTicks = [IO.File]::GetLastWriteTimeUtc($mtimeFileA).Ticks
 $mtimeResult = Restore-SourceMtimes -RepoRoot $mtimeRepo -ManifestPath $mtimeManifest -Paths @('src/a.rs', 'src/c.rs')
-Assert-Equal $mtimeResult.Restored 1 'only the manifested path restores'
-Assert-Equal $mtimeResult.Kept 1 'the unmanifested path is kept'
+Assert-True $mtimeResult.ManifestValid 'the added-file manifest itself parses'
+Assert-True (-not $mtimeResult.FileSetMatches) 'an added file breaks the file set match'
+Assert-Equal $mtimeResult.Restored 0 'an added file restores nothing'
+Assert-Equal $mtimeResult.Kept 2 'every path keeps its checkout mtime'
+Assert-Equal ([IO.File]::GetLastWriteTimeUtc($mtimeFileA).Ticks) $aCheckoutTicks 'an unchanged file is not restored when a file was added'
 Assert-Equal ([IO.File]::GetLastWriteTimeUtc($mtimeFileC).Ticks) $cCheckoutTicks 'a path missing from the manifest keeps its checkout mtime'
+
+# A file removed since the save restores nothing at all.
+$written = Write-SourceManifest -RepoRoot $mtimeRepo -ManifestPath $mtimeManifest -Paths $mtimePathsAB
+[IO.File]::SetLastWriteTimeUtc($mtimeFileA, [datetime]::UtcNow)
+$mtimeResult = Restore-SourceMtimes -RepoRoot $mtimeRepo -ManifestPath $mtimeManifest -Paths @('src/a.rs')
+Assert-True (-not $mtimeResult.FileSetMatches) 'a removed file breaks the file set match'
+Assert-Equal $mtimeResult.Restored 0 'a removed file restores nothing'
 
 # Invalid manifests restore nothing and are still consumed.
 $badHash = 'a' * 64
@@ -597,7 +609,7 @@ Assert-True ($manifestText.Contains("`t../outside.txt`n")) 'manifest carries the
 [IO.File]::SetLastWriteTimeUtc($outsideFile, [datetime]::UtcNow)
 $outsideCheckoutTicks = [IO.File]::GetLastWriteTimeUtc($outsideFile).Ticks
 $mtimeResult = Restore-SourceMtimes -RepoRoot $mtimeRepo -ManifestPath $mtimeManifest -Paths @('src/a.rs')
-Assert-Equal $mtimeResult.Restored 1 'only the checkout-listed path restores'
+Assert-Equal $mtimeResult.Restored 0 'a manifest path outside -Paths breaks the file set match'
 Assert-Equal ([IO.File]::GetLastWriteTimeUtc($outsideFile).Ticks) $outsideCheckoutTicks 'a manifest path outside -Paths is never touched'
 
 # Manifest keys are case-sensitive: A.rs never matches a checkout path of a.rs.
@@ -617,6 +629,7 @@ Assert-Equal ([IO.File]::GetLastWriteTimeUtc($caseFile).Ticks) $caseCheckoutTick
 $written = Write-SourceManifest -RepoRoot $mtimeRepo -ManifestPath $mtimeManifest -Paths @('src/a.rs')
 Assert-Equal $written 1 'manifest records a.rs for the missing-entry test'
 $mtimeResult = Restore-SourceMtimes -RepoRoot $mtimeRepo -ManifestPath $mtimeManifest -Paths @('src/a.rs', 'src/missing.rs', 'src')
+Assert-True $mtimeResult.FileSetMatches 'missing paths and directories are left out of the file set check'
 Assert-Equal $mtimeResult.Restored 1 'the existing manifested file restores'
 Assert-Equal $mtimeResult.Kept 2 'the missing file and the directory are kept, not errors'
 

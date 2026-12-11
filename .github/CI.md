@@ -206,15 +206,24 @@ every git-tracked file under `rust/`, `apps/desktop-tauri/src-tauri/`, `vendor/`
 - **Restore.** The step reads and deletes the restored manifest before cargo
   runs. For each file in the checkout's own list (never the manifest's paths)
   whose current hash matches, it sets the saved mtime back.
-- **Changed files still rebuild.** A changed, new or unlisted file keeps the
+- **Changed files still rebuild.** A changed or unlisted file keeps the
   checkout time, so cargo still rebuilds what depends on it.
+- **Added or removed files rebuild everything.** If a regular file was added or
+  removed since the save, nothing is restored. A macro that scans a folder at
+  compile time never lists the folder in cargo's dep-info, so a new file there
+  would otherwise go unnoticed. `static_loader!` over `rust/src/locale` is one
+  such macro.
 - **Save.** After the slice passes, the step writes a new manifest (temp file,
   then rename) just before the save. If writing fails, the cache goes out with
   no manifest and the next job rebuilds everything.
 - **What it's safe on.** Each restored file gets back exactly the content and
   mtime it had when the saved build was up to date, so cargo makes the same
   freshness decision it would have made then. The file list affects only
-  speed, never safety.
+  speed, never safety. The guarantee covers inputs cargo tracks: source files,
+  `include_str!`/`include_bytes!` files and build-script triggers. The
+  2026-12-11 audit found no other compile-time file reads in `codexbar`. The
+  desktop crate's `generate_context!` still rebuilds every job, so check it
+  before making that crate fresh.
 - **Recovery.** A planted manifest is part of a planted target cache, and the
   prefix bump above covers it. A new key has no manifest, so every crate
   rebuilds.
@@ -227,6 +236,9 @@ Measured on #1255:
 - **Changes still rebuild:** a fixture-only change (job 2560) and one break
   per Rust node (job 2562) rebuilt `codexbar` and failed as expected.
 - **Cost:** the restore takes 1–9 s and the manifest write under 1 s per node.
+- **Wall time:** the job takes about as long as before (233 s in job 2540; 221
+  and 268 s in jobs 2559 and 2564). Node 2 (`ci-frontend`, 140–226 s) is the
+  longest node, so the gain is compute on the Rust nodes, not a faster check.
 
 `rust/build.rs` was removed with it: it embedded a `GIT_COMMIT` that nothing has read
 since the old native UI went, and it rebuilt `codexbar` on every commit.
