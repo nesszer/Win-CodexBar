@@ -311,6 +311,22 @@ mod tests {
     }
 
     #[test]
+    fn a_group_whose_cost_cannot_be_summed_shows_unavailable_not_inf() {
+        let mut summary = summary();
+        summary.claude_sessions[0].totals.cost_usd = f64::MAX;
+        summary.claude_sessions[0].totals.requests = 2;
+        summary.claude_sessions[0].totals.unpriced_requests = 2;
+        summary.claude_projects[0].totals.cost_usd = f64::MAX;
+        summary.claude_projects[0].totals.requests = 2;
+        summary.claude_projects[0].totals.unpriced_requests = 2;
+        for grouping in [CostGrouping::Session, CostGrouping::Project] {
+            let text = render(grouping, &summary, false).join("\n");
+            assert!(text.contains("—"), "{text}");
+            assert!(!text.contains("inf"), "{text}");
+        }
+    }
+
+    #[test]
     fn session_grouping_warns_when_pi_usage_was_merged() {
         let mut summary = summary();
         summary.claude_pi_merged = true;

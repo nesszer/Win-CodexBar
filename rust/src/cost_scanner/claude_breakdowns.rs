@@ -14,6 +14,7 @@ use std::collections::HashMap;
 use chrono::{DateTime, Utc};
 
 use super::ClaudeUsageRecord;
+use super::claude_scan::checked_add_finite;
 
 /// Display name for sessions and Pi/OMP-merged rows without a project path.
 const UNKNOWN_PROJECT_NAME: &str = "Unknown project";
@@ -47,24 +48,24 @@ impl ClaudeUsageTotals {
             .cache_tokens
             .saturating_add(record.cache_create)
             .saturating_add(record.cache_read);
-        self.cost_usd += record.cost.unwrap_or(0.0);
         self.requests = self.requests.saturating_add(1);
         // A known model can still produce no cost (a non-finite price); that
         // row is unpriced too. A real `Some(0.0)` stays priced.
         if !record.pricing_known || record.cost.is_none() {
             self.unpriced_requests = self.unpriced_requests.saturating_add(1);
         }
+        self.add_cost(record.cost.unwrap_or(0.0));
     }
 
     fn merge(&mut self, other: &ClaudeUsageTotals) {
         self.input_tokens = self.input_tokens.saturating_add(other.input_tokens);
         self.output_tokens = self.output_tokens.saturating_add(other.output_tokens);
         self.cache_tokens = self.cache_tokens.saturating_add(other.cache_tokens);
-        self.cost_usd += other.cost_usd;
         self.requests = self.requests.saturating_add(other.requests);
         self.unpriced_requests = self
             .unpriced_requests
             .saturating_add(other.unpriced_requests);
+        self.add_cost(other.cost_usd);
     }
 
     /// Folds one standalone Pi session's totals into the unattributed bucket.
@@ -75,11 +76,21 @@ impl ClaudeUsageTotals {
             .cache_tokens
             .saturating_add(totals.cache_read_tokens)
             .saturating_add(totals.cache_write_tokens);
-        self.cost_usd += totals.cost_usd;
         self.requests = self.requests.saturating_add(totals.requests);
         self.unpriced_requests = self
             .unpriced_requests
             .saturating_add(totals.unpriced_requests);
+        self.add_cost(totals.cost_usd);
+    }
+
+    /// Adds `cost` while the group's total stays finite, the same checked
+    /// rule the headline summary applies. A sum that leaves the finite
+    /// range cannot be displayed, so the group's requests count as unpriced
+    /// and the report prints the cost as unavailable.
+    fn add_cost(&mut self, cost: f64) {
+        if !checked_add_finite(&mut self.cost_usd, cost) {
+            self.unpriced_requests = self.requests;
+        }
     }
 }
 
@@ -309,6 +320,52 @@ mod tests {
         assert_eq!(totals.requests, 2);
         assert_eq!(totals.unpriced_requests, 1);
         assert_eq!(totals.cost_usd, 0.0);
+    }
+
+    #[test]
+    fn a_cost_sum_that_overflows_marks_the_group_unavailable() {
+        let mut breakdowns = ClaudeBreakdowns::default();
+        for seconds in [1, 2] {
+            let mut row = record(Some(f64::MAX), true);
+            row.session_id = Some("sess-big".to_string());
+            row.cwd = Some("/work/same".to_string());
+            row.timestamp = DateTime::from_timestamp(seconds, 0);
+            breakdowns.add_record(&row);
+        }
+        let (sessions, projects) = breakdowns.into_rows();
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(projects.len(), 1);
+        for totals in sessions
+            .iter()
+            .map(|session| &session.totals)
+            .chain(projects.iter().map(|project| &project.totals))
+        {
+            assert_eq!(totals.requests, 2);
+            assert_eq!(totals.unpriced_requests, totals.requests);
+            assert!(totals.cost_usd.is_finite());
+        }
+    }
+
+    #[test]
+    fn merging_sessions_whose_costs_overflow_marks_the_project() {
+        let mut breakdowns = ClaudeBreakdowns::default();
+        for (session_id, seconds) in [("sess-a", 1), ("sess-b", 2)] {
+            let mut row = record(Some(f64::MAX), true);
+            row.session_id = Some(session_id.to_string());
+            row.cwd = Some("/work/same".to_string());
+            row.timestamp = DateTime::from_timestamp(seconds, 0);
+            breakdowns.add_record(&row);
+        }
+        let (sessions, projects) = breakdowns.into_rows();
+        // Each session's own sum stays finite.
+        for session in &sessions {
+            assert!(session.totals.cost_usd.is_finite());
+            assert_eq!(session.totals.unpriced_requests, 0);
+        }
+        assert_eq!(projects.len(), 1);
+        assert_eq!(projects[0].totals.requests, 2);
+        assert_eq!(projects[0].totals.unpriced_requests, 2);
+        assert!(projects[0].totals.cost_usd.is_finite());
     }
 
     #[cfg(windows)]
