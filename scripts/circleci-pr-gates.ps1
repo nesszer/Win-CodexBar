@@ -279,3 +279,4 @@ if ($isMainPush -or -not [string]::IsNullOrWhiteSpace($base)) {
 }
 
 exit 0
+# TEMP probe 1: no Rust change.
