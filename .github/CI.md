@@ -219,6 +219,15 @@ every git-tracked file under `rust/`, `apps/desktop-tauri/src-tauri/`, `vendor/`
   prefix bump above covers it. A new key has no manifest, so every crate
   rebuilds.
 
+Measured on #1255:
+- **No Rust change** (job 2559, against job 2540 before this change): clippy
+  went from 40–55 s to 9.5 s and the test build from 53–87 s to 20–21 s.
+- **Remaining rebuild:** only the desktop test binary still rebuilds, about
+  18 s. Its build script watches directories, and those still get fresh times.
+- **Changes still rebuild:** a fixture-only change (job 2560) and one break
+  per Rust node (job 2562) rebuilt `codexbar` and failed as expected.
+- **Cost:** the restore takes 1–9 s and the manifest write under 1 s per node.
+
 `rust/build.rs` was removed with it: it embedded a `GIT_COMMIT` that nothing has read
 since the old native UI went, and it rebuilt `codexbar` on every commit.
 
