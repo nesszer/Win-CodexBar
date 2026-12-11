@@ -686,6 +686,27 @@ describe("GeneralTab notifications pane", () => {
     expect(set).toHaveBeenCalledWith({ upcomingResetNotificationsEnabled: true });
   });
 
+  it("locks the upcoming reset toggle while usage warnings are off", () => {
+    const { rerender } = render(
+      <GeneralTab
+        mode="notifications"
+        settings={{ ...settings, showNotifications: false }}
+        set={vi.fn()}
+        saving={false}
+      />,
+    );
+    expect(
+      screen.getByRole("checkbox", { name: "UpcomingResetNotifications" }),
+    ).toBeDisabled();
+
+    rerender(
+      <GeneralTab mode="notifications" settings={settings} set={vi.fn()} saving={false} />,
+    );
+    expect(
+      screen.getByRole("checkbox", { name: "UpcomingResetNotifications" }),
+    ).toBeEnabled();
+  });
+
   it("keeps the limit reset toggle usable while usage warnings are off", () => {
     render(
       <GeneralTab

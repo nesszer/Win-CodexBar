@@ -335,16 +335,20 @@
       ]
     },
     {
-      "name": "settings-notifications-reset-credit-expiry",
+      "name": "settings-notifications-alert-toggles",
       "query": "window=settings&tab=notifications&theme=dark",
       "size": [880, 620],
       "steps": [
-        { "expectText": ["Reset credit expiry reminders", "Reminds you 3 days, 1 day and 1 hour before a Codex limit reset credit expires."] },
+        { "expectText": ["Reset credit expiry reminders", "Reminds you 3 days, 1 day and 1 hour before a Codex limit reset credit expires.", "Upcoming reset warnings", "Warns for Codex before the weekly limit resets while quota is unused."] },
         { "expectSelector": "input[aria-label=\"Reset credit expiry reminders\"]:checked" },
         { "click": { "selector": "input", "label": "Reset credit expiry reminders" } },
         { "expectCall": { "cmd": "update_settings", "args": { "patch": { "codexResetCreditExpiryNotificationsEnabled": false } } } },
         { "expectSelector": "input[aria-label=\"Reset credit expiry reminders\"]:not(:checked)" },
-        { "screenshot": "settings-notifications-reset-credit-expiry" }
+        { "expectSelector": "input[aria-label=\"Upcoming reset warnings\"]:not(:checked)" },
+        { "click": { "selector": "input", "label": "Upcoming reset warnings" } },
+        { "expectCall": { "cmd": "update_settings", "args": { "patch": { "upcomingResetNotificationsEnabled": true } } } },
+        { "expectSelector": "input[aria-label=\"Upcoming reset warnings\"]:checked" },
+        { "screenshot": "settings-notifications-alert-toggles" }
       ]
     },
     {

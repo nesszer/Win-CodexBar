@@ -616,7 +616,7 @@ function NotificationsPane({
             variant="switch"
             checked={settings.upcomingResetNotificationsEnabled ?? false}
             ariaLabel={t("UpcomingResetNotifications")}
-            disabled={saving}
+            disabled={saving || alertsMuted}
             onChange={(v) => set({ upcomingResetNotificationsEnabled: v })}
           />
         </Field>
