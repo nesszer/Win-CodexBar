@@ -537,7 +537,7 @@ pub(super) fn scan_codex_detailed_with_cache(
         {
             return true;
         }
-        Path::new(path).exists()
+        codex_cache_path_present(path)
             && is_codex_path_in_scan_window(Path::new(path), &sessions_dirs, scan_range)
     });
     if discovery_complete
