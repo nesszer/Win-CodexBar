@@ -240,8 +240,11 @@ Measured on #1255:
   and 268 s in jobs 2559 and 2564). Node 2 (`ci-frontend`, 140–226 s) is the
   longest node, so the gain is compute on the Rust nodes, not a faster check.
 
-Source folders get the newest mtime among their tracked contents after the
-file restore, but only when the file set matches. A build script that watches a
+Folders under `rust/`, `apps/desktop-tauri/src-tauri/`, `vendor/` and
+`.cargo/` get the newest mtime among their tracked contents after the file
+restore, but only when the file set matches. Every tracked file in those folders
+is in the manifest. Folders above the two single frontend files below are left
+alone, because they hold files the manifest doesn't list. A build script that watches a
 folder (`rerun-if-changed=src` in the desktop crate) compares that folder's
 newest mtime, folders included, against its last run. A changed file inside
 still makes every folder above it fresh.
@@ -263,7 +266,11 @@ incremental folders, so the cache grew from 1.3 GiB to 3.3 GiB in a day (job
 2572: `incremental` 7.66 GiB, `deps` 3.53 GiB on node 1). It acts only when
 this job rebuilt the `codexbar` library, because then every current workspace
 output was rewritten after the job started, and it deletes only workspace
-outputs older than that. Deleting a build output can only cost a rebuild.
+outputs older than that. The library is identified by its
+`.fingerprint/codexbar-<hash>/lib-codexbar` entry, which no other unit writes.
+Output names can't identify it: in clippy's check mode the lib test, binary and
+binary test outputs are also named `libcodexbar-<hash>.rmeta`, so a test-only
+change would otherwise prune the current library on node 0. Deleting a build output can only cost a rebuild.
 
 `rust/build.rs` was removed with it: it embedded a `GIT_COMMIT` that nothing has read
 since the old native UI went, and it rebuilt `codexbar` on every commit.

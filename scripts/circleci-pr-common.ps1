@@ -644,7 +644,7 @@ function Remove-StaleIncrementalSessions {
 
 # CircleCI only, right before the target cache is saved, next to
 # Remove-StaleIncrementalSessions: when this job rebuilt the codexbar library
-# (a libcodexbar-<hash>.rmeta in deps stamped at or after the job start), every
+# (its .fingerprint/codexbar-<hash>/lib-codexbar entry written at or after the job start), every
 # current workspace output was rewritten too, so older generations of the
 # workspace crates' deps/examples outputs and incremental folders are dead
 # weight in the saved cache (the cache grew 1.3 -> 3.3 GiB on stale rlibs).
@@ -663,13 +663,20 @@ function Remove-StaleWorkspaceOutputs {
     $depsDir = Join-Path $TargetDebugDir 'deps'
     if (-not [System.IO.Directory]::Exists($depsDir)) { return $result }
 
+    # Only the library unit writes .fingerprint/codexbar-<hash>/lib-codexbar; the
+    # lib test, binary and binary test write test-lib-, bin- and test-bin-codexbar.
+    # (In clippy's check mode every target's output is named libcodexbar-*.rmeta,
+    # so the output names can't tell the library apart.)
     $triggered = $false
-    foreach ($file in [System.IO.Directory]::GetFiles($depsDir)) {
-        $name = [System.IO.Path]::GetFileName($file)
-        if ($name -cnotmatch '^libcodexbar-[0-9a-f]{16}\.rmeta$') { continue }
-        if ([System.IO.File]::GetLastWriteTimeUtc($file) -ge $JobStartUtc) {
-            $triggered = $true
-            break
+    $fingerprintDir = Join-Path $TargetDebugDir '.fingerprint'
+    if ([System.IO.Directory]::Exists($fingerprintDir)) {
+        foreach ($unitDir in [System.IO.Directory]::GetDirectories($fingerprintDir)) {
+            if ([System.IO.Path]::GetFileName($unitDir) -cnotmatch '^codexbar-[0-9a-f]{16}$') { continue }
+            $libFingerprint = Join-Path $unitDir 'lib-codexbar'
+            if ([System.IO.File]::Exists($libFingerprint) -and [System.IO.File]::GetLastWriteTimeUtc($libFingerprint) -ge $JobStartUtc) {
+                $triggered = $true
+                break
+            }
         }
     }
     if (-not $triggered) { return $result }
@@ -885,7 +892,11 @@ function Restore-SourceMtimes {
     param(
         [Parameter(Mandatory)][string]$RepoRoot,
         [Parameter(Mandatory)][string]$ManifestPath,
-        [Parameter(Mandatory)][AllowEmptyCollection()][string[]]$Paths
+        [Parameter(Mandatory)][AllowEmptyCollection()][string[]]$Paths,
+        # Folders are restored only inside these roots, where every tracked file
+        # is in -Paths; ancestors of the single listed frontend files (apps,
+        # apps/desktop-tauri/src, ...) hold files the manifest doesn't know.
+        [string[]]$FolderRoots = @('rust', 'apps/desktop-tauri/src-tauri', 'vendor', '.cargo')
     )
 
     $manifestFound = [System.IO.File]::Exists($ManifestPath)
@@ -979,7 +990,11 @@ function Restore-SourceMtimes {
             $filesByParent[$parent].Add($path)
             $folder = $parent
             while ($folder.Length -gt 0) {
-                [void]$folderSet.Add($folder)
+                $insideRoot = $false
+                foreach ($root in $FolderRoots) {
+                    if ($folder -ceq $root -or $folder.StartsWith($root + '/', [System.StringComparison]::Ordinal)) { $insideRoot = $true; break }
+                }
+                if ($insideRoot) { [void]$folderSet.Add($folder) }
                 $next = $folder.LastIndexOf('/')
                 if ($next -lt 0) { break }
                 $folder = $folder.Substring(0, $next)
