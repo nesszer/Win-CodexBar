@@ -181,9 +181,16 @@ struct UsageResponse {
 
 impl UsageResponse {
     /// A free personal organization answers with no window at all; a Team or
-    /// Pro one has at least the session or the weekly window.
+    /// Pro one has at least one window that `build_rate_windows` shows: a
+    /// `limits[]` session or weekly entry, the legacy session or weekly
+    /// window, or a model-specific weekly window.
     fn has_windows(&self) -> bool {
-        self.five_hour.is_some() || self.seven_day.is_some()
+        self.five_hour.is_some()
+            || self.seven_day.is_some()
+            || self.seven_day_opus.is_some()
+            || self.seven_day_sonnet.is_some()
+            || super::scoped_weekly::session_window(&self.limits).is_some()
+            || super::scoped_weekly::weekly_all_window(&self.limits).is_some()
     }
 }
 

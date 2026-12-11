@@ -897,6 +897,34 @@ async fn team_listed_first_needs_no_extra_organizations_request() {
     assert!((got - 12.0).abs() < f64::EPSILON);
 }
 
+const LIMITS_ONLY: &str = r#"{"five_hour":null,"seven_day":null,"limits":[{"kind":"session","group":"session","percent":7,"resets_at":"2026-08-13T12:49:59Z"}]}"#;
+
+#[tokio::test]
+async fn limits_only_first_organization_keeps_its_window() {
+    let got = session_percent(
+        "sessionKey=sk-ant-fixture-token",
+        FREE_AND_TEAM,
+        &[("free", LIMITS_ONLY), ("team", TEAM_WINDOWS)],
+        1,
+    )
+    .await;
+
+    assert!((got - 7.0).abs() < f64::EPSILON);
+}
+
+#[tokio::test]
+async fn limits_only_other_organization_is_a_fallback_candidate() {
+    let got = session_percent(
+        "sessionKey=sk-ant-fixture-token",
+        FREE_AND_TEAM,
+        &[("free", NO_WINDOWS), ("team", LIMITS_ONLY)],
+        2,
+    )
+    .await;
+
+    assert!((got - 7.0).abs() < f64::EPSILON);
+}
+
 #[tokio::test]
 async fn last_active_org_cookie_is_not_overridden() {
     let mut server = mockito::Server::new_async().await;
