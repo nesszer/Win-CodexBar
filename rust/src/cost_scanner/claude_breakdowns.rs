@@ -121,24 +121,36 @@ impl ClaudeProjectBreakdown {
     /// Last path component of the working directory, or the unnamed label.
     pub fn name(&self) -> String {
         match self.path.as_deref() {
-            Some(path) => path
-                .trim_end_matches(['/', '\\'])
-                .rsplit(['/', '\\'])
-                .next()
-                .filter(|name| !name.is_empty())
-                .unwrap_or(path)
-                .to_string(),
+            Some(path) => folder_name(path, PATH_SEPARATORS),
             None => UNKNOWN_PROJECT_NAME.to_string(),
         }
     }
+}
+
+/// Path separators of the platform that wrote the transcript cwd. A
+/// backslash separates on Windows but is a literal filename character in a
+/// POSIX path.
+const PATH_SEPARATORS: &[char] = if cfg!(windows) { &['/', '\\'] } else { &['/'] };
+
+fn folder_name(path: &str, separators: &[char]) -> String {
+    path.trim_end_matches(separators)
+        .rsplit(separators)
+        .next()
+        .filter(|name| !name.is_empty())
+        .unwrap_or(path)
+        .to_string()
 }
 
 /// Trims a transcript cwd for project identity: surrounding whitespace and
 /// trailing separators go; a bare drive root such as `C:\` keeps its
 /// separator.
 fn normalize_project_path(raw: &str) -> String {
+    normalize_project_path_with(raw, PATH_SEPARATORS)
+}
+
+fn normalize_project_path_with(raw: &str, separators: &[char]) -> String {
     let trimmed = raw.trim();
-    let without = trimmed.trim_end_matches(['/', '\\']);
+    let without = trimmed.trim_end_matches(separators);
     if without.is_empty() || without.ends_with(':') {
         trimmed.to_string()
     } else {
@@ -409,6 +421,49 @@ mod tests {
         // The displayed path keeps the winning session's original spelling.
         assert_eq!(projects[0].path.as_deref(), Some("C:/work/alpha"));
         assert_eq!(projects[0].totals.requests, 2);
+    }
+
+    #[test]
+    fn posix_folder_names_keep_literal_backslashes() {
+        assert_eq!(folder_name("/work/weird\\name", &['/']), "weird\\name");
+        assert_eq!(folder_name("/work/alpha/", &['/']), "alpha");
+        assert_eq!(folder_name(r"C:\work\alpha\", &['/', '\\']), "alpha");
+        assert_eq!(folder_name("C:/work/alpha", &['/', '\\']), "alpha");
+    }
+
+    #[test]
+    fn posix_trailing_backslash_stays_part_of_the_path() {
+        assert_eq!(
+            normalize_project_path_with("/work/alpha\\", &['/']),
+            "/work/alpha\\"
+        );
+        assert_eq!(
+            normalize_project_path_with("/work/alpha/", &['/']),
+            "/work/alpha"
+        );
+        assert_eq!(
+            normalize_project_path_with(r"C:\work\alpha\", &['/', '\\']),
+            r"C:\work\alpha"
+        );
+        assert_eq!(normalize_project_path_with(r"C:\", &['/', '\\']), r"C:\");
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_trailing_backslash_is_a_different_posix_project() {
+        let mut breakdowns = ClaudeBreakdowns::default();
+        for (session_id, cwd, seconds) in [
+            ("session-a", "/work/alpha", 1_750_000_001),
+            ("session-b", "/work/alpha\\", 1_750_000_000),
+        ] {
+            let mut row = record(Some(0.5), true);
+            row.session_id = Some(session_id.to_string());
+            row.cwd = Some(cwd.to_string());
+            row.timestamp = DateTime::from_timestamp(seconds, 0);
+            breakdowns.add_record(&row);
+        }
+        let (_, projects) = breakdowns.into_rows();
+        assert_eq!(projects.len(), 2);
     }
 
     #[test]
