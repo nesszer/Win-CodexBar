@@ -15,9 +15,11 @@
 //! silently reading stale credit data.
 //!
 //! The cache stores typed numeric totals (`CreditTotals`) plus a SHA-256
-//! fingerprint of the cookie that produced them (`accountHash`). A cache
-//! belonging to a different account is rejected, so one account never sees
-//! another account's stale credits. Caches written by external statusline
+//! fingerprint of the cookie that produced them (`accountHash`). After a
+//! cookie was resolved, a cache belonging to a different account is rejected,
+//! so that account never sees another account's stale credits. With no
+//! resolved cookie (Auto) or in CLI mode there is nothing to compare, and the
+//! cache is read as it is. Caches written by external statusline
 //! helpers (no fingerprint) are still accepted.
 //!
 //! Totals prefer the current billing cycle's `CycleCapacity*` fields and fall

@@ -98,7 +98,9 @@ Semantics:
 - Expired/invalid cookies (HTTP 401/403 or an auth-flavoured API response)
   propagate as an auth error; they are **never** masked by the cache.
 - The cache may carry `accountHash` (truncated SHA-256 of the cookie that
-  wrote it); a cache belonging to a different account is rejected. Caches
+  wrote it). After a cookie was resolved, a cache belonging to a different
+  account is rejected. With no resolved cookie (Automatic) or in CLI mode
+  there is no fingerprint to compare, so the cache is read as it is. Caches
   without a fingerprint (external helpers) are accepted.
 - Schema: `{ total, used, remaining, source, updatedAt, resetsAt?, accountHash? }`
   — values are exact `f64` numbers, `resetsAt` RFC 3339.
