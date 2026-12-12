@@ -144,6 +144,7 @@ describe("useTrayPanelLayout sizing", () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     vi.unstubAllGlobals();
     document.body.innerHTML = "";
   });
@@ -204,6 +205,43 @@ describe("useTrayPanelLayout sizing", () => {
     expect(windowMocks.setSize).toHaveBeenCalledTimes(resizesAfterRecovery);
     unmount();
     await waitFor(() => expect(scaleListeners.size).toBe(0));
+  });
+
+  it("reanchors once when another layout pass supersedes the native scale refit", async () => {
+    setScrollHeight(600);
+    const { rerender } = renderHook(useTrayPanelLayout, {
+      initialProps: hookProps(),
+    });
+    await waitFor(() => expect(tauriMocks.revealTrayPanelWindow).toHaveBeenCalled());
+    windowMocks.setSize.mockClear();
+    tauriMocks.reanchorTrayPanel.mockClear();
+
+    vi.useFakeTimers();
+    nativeScale = 1.5;
+    vi.stubGlobal("devicePixelRatio", nativeScale);
+    act(() => {
+      for (const notify of scaleListeners) notify();
+    });
+    // Run the resize timer, leaving the refit waiting for its first frame.
+    await act(async () => {
+      await vi.advanceTimersToNextTimerAsync();
+    });
+    expect(windowMocks.setSize).toHaveBeenCalledTimes(1);
+    expect(tauriMocks.reanchorTrayPanel).not.toHaveBeenCalled();
+
+    // Switching views restarts the effect but leaves the measured height at 601.
+    rerender(hookProps({ detailMode: false }));
+    await act(async () => {
+      await vi.runAllTimersAsync();
+    });
+    expect(tauriMocks.reanchorTrayPanel).toHaveBeenCalledTimes(1);
+
+    rerender(hookProps());
+    await act(async () => {
+      await vi.runAllTimersAsync();
+    });
+    expect(windowMocks.setSize).toHaveBeenCalledTimes(1);
+    expect(tauriMocks.reanchorTrayPanel).toHaveBeenCalledTimes(1);
   });
 
   it("does not feed measurement style changes back into another auto-fit pass", async () => {

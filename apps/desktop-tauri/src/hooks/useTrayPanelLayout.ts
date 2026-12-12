@@ -46,6 +46,7 @@ export function useTrayPanelLayout({
   const [layoutRevision, setLayoutRevision] = useState(0);
   const [nativeScaleRevision, setNativeScaleRevision] = useState(0);
   const fittedScaleRevisionRef = useRef(0);
+  const reanchorPendingRef = useRef(false);
   const layoutReadyRef = useRef(false);
   const resizeRunRef = useRef(0);
   const activeResizeRef = useRef<Promise<void>>(Promise.resolve());
@@ -229,7 +230,11 @@ export function useTrayPanelLayout({
             height,
             window.devicePixelRatio,
           );
-          fittedScaleRevisionRef.current = nativeScaleRevision;
+          if (nativeScaleChanged) {
+            fittedScaleRevisionRef.current = nativeScaleRevision;
+            // A new pass can take over during the frame waits below.
+            reanchorPendingRef.current = true;
+          }
         }
 
         await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
@@ -281,8 +286,13 @@ export function useTrayPanelLayout({
         if (decision.commit) {
           await applySize(new LogicalSize(width, decision.height));
         }
-        if (decision.commit || nativeScaleChanged) {
-          await Promise.resolve(reanchorTrayPanel()).catch(() => {});
+        if (decision.commit || reanchorPendingRef.current) {
+          try {
+            await reanchorTrayPanel();
+            reanchorPendingRef.current = false;
+          } catch {
+            // Keep a pending DPI reanchor for the next layout pass.
+          }
         }
 
         await revealPanel();
