@@ -831,6 +831,206 @@ describe("FloatBar", () => {
     expect(container.querySelector(".floatbar__divider")).toBeNull();
   });
 
+  it("appends a Claude scoped weekly window (such as Fable) beside session and weekly", async () => {
+    const claude = snapshot("claude", "Claude", 20, {
+      windowMinutes: 5 * 60,
+      secondary: { used: 60, windowMinutes: WEEK },
+    });
+    claude.extraRateWindows = [
+      {
+        id: "claude-weekly-scoped-claude-fable-5-promo",
+        title: "Fable only",
+        fallbackLane: false,
+        window: rateWindow(7, {
+          windowMinutes: WEEK,
+          resetDescription: "Resets Sun 3:00 AM",
+        }),
+      },
+    ];
+    tauriMocks.getCachedProviders.mockResolvedValue([claude]);
+    tauriMocks.getSettingsSnapshot.mockResolvedValue(settings({ floatBarShowWeekly: true }));
+
+    const { container } = renderFloatBar(bootstrap({ floatBarShowWeekly: true }));
+
+    await waitFor(() => {
+      const percents = Array.from(container.querySelectorAll(".floatbar__pct")).map(
+        (el) => el.textContent,
+      );
+      expect(percents).toEqual(["20%", "60%", "7%"]);
+    });
+    expect(container.querySelectorAll(".floatbar__divider")).toHaveLength(2);
+    const pill = container.querySelector(".floatbar__pill");
+    // Mocked `t("ClaudeScopedWeeklyLabel")` returns the key verbatim; real locale renders "Fable weekly".
+    expect(pill?.getAttribute("title")).toContain("Claude (ClaudeScopedWeeklyLabel): 7%");
+  });
+
+  it("hides the Claude scoped weekly window when unchecked in Visible usage items", async () => {
+    const claude = snapshot("claude", "Claude", 20, {
+      windowMinutes: 5 * 60,
+      secondary: { used: 60, windowMinutes: WEEK },
+    });
+    claude.extraRateWindows = [
+      {
+        id: "claude-weekly-scoped-claude-fable-5-promo",
+        title: "Fable only",
+        fallbackLane: false,
+        window: rateWindow(7, {
+          windowMinutes: WEEK,
+          resetDescription: "Resets Sun 3:00 AM",
+        }),
+      },
+    ];
+    // Matches the persisted ID format emitted by `commands/usage_items.rs`.
+    claude.hiddenUsageItemIds = ["metric:extra-claude-weekly-scoped-claude-fable-5-promo"];
+    tauriMocks.getCachedProviders.mockResolvedValue([claude]);
+    tauriMocks.getSettingsSnapshot.mockResolvedValue(settings({ floatBarShowWeekly: true }));
+
+    const { container } = renderFloatBar(bootstrap({ floatBarShowWeekly: true }));
+
+    await waitFor(() => {
+      const percents = Array.from(container.querySelectorAll(".floatbar__pct")).map(
+        (el) => el.textContent,
+      );
+      expect(percents).toEqual(["20%", "60%"]);
+    });
+    expect(container.querySelectorAll(".floatbar__divider")).toHaveLength(1);
+  });
+
+  it("picks the most constrained visible Claude scoped weekly model", async () => {
+    const claude = snapshot("claude", "Claude", 20, {
+      windowMinutes: 5 * 60,
+      secondary: { used: 40, windowMinutes: WEEK },
+    });
+    claude.extraRateWindows = [
+      {
+        id: "claude-weekly-scoped-sonnet",
+        title: "Sonnet only",
+        fallbackLane: false,
+        window: rateWindow(15, { windowMinutes: WEEK }),
+      },
+      {
+        id: "claude-weekly-scoped-opus",
+        title: "Opus only",
+        fallbackLane: false,
+        window: rateWindow(82, { windowMinutes: WEEK }),
+      },
+    ];
+    tauriMocks.getCachedProviders.mockResolvedValue([claude]);
+    tauriMocks.getSettingsSnapshot.mockResolvedValue(settings({ floatBarShowWeekly: true }));
+
+    const { container } = renderFloatBar(bootstrap({ floatBarShowWeekly: true }));
+
+    await waitFor(() => {
+      const percents = Array.from(container.querySelectorAll(".floatbar__pct")).map(
+        (el) => el.textContent,
+      );
+      expect(percents).toEqual(["20%", "40%", "82%"]);
+    });
+  });
+
+  it("uses global extra-window warning thresholds for scoped weekly even when Weekly warnings are Off", async () => {
+    const claude = snapshot("claude", "Claude", 10, {
+      windowMinutes: 5 * 60,
+      secondary: { used: 20, windowMinutes: WEEK },
+    });
+    claude.extraRateWindows = [
+      {
+        id: "claude-weekly-scoped-claude-fable-5-promo",
+        title: "Fable only",
+        fallbackLane: false,
+        window: rateWindow(95, { windowMinutes: WEEK }),
+      },
+    ];
+    const cfg = settings({
+      floatBarShowWeekly: true,
+      highUsageThreshold: 70,
+      criticalUsageThreshold: 90,
+      providerQuotaWarnings: {
+        claude: {
+          weekly: { enabled: false },
+        },
+      },
+    });
+    tauriMocks.getCachedProviders.mockResolvedValue([claude]);
+    tauriMocks.getSettingsSnapshot.mockResolvedValue(cfg);
+
+    const { container } = renderFloatBar(bootstrap(cfg));
+
+    await waitFor(() => {
+      expect(container.querySelector(".floatbar__pill--crit")).not.toBeNull();
+    });
+  });
+
+  it("suppresses only the scoped-weekly inline reset when it matches the Weekly reset instant", async () => {
+    const sessionReset = "2026-12-12T15:00:00Z";
+    const sharedWeeklyReset = "2026-12-13T11:00:00Z";
+    const claude = snapshot("claude", "Claude", 20, {
+      windowMinutes: 5 * 60,
+      resetsAt: sessionReset,
+      secondary: { used: 60, windowMinutes: WEEK, resetsAt: sharedWeeklyReset },
+    });
+    claude.extraRateWindows = [
+      {
+        id: "claude-weekly-scoped-claude-fable-5-promo",
+        title: "Fable only",
+        fallbackLane: false,
+        window: rateWindow(7, {
+          windowMinutes: WEEK,
+          resetsAt: sharedWeeklyReset,
+        }),
+      },
+    ];
+    tauriMocks.getCachedProviders.mockResolvedValue([claude]);
+    tauriMocks.getSettingsSnapshot.mockResolvedValue(
+      settings({ floatBarShowWeekly: true, floatBarShowResetInline: true }),
+    );
+
+    const { container } = renderFloatBar(
+      bootstrap({ floatBarShowWeekly: true, floatBarShowResetInline: true }),
+    );
+
+    await waitFor(() => {
+      const segments = Array.from(container.querySelectorAll(".floatbar__segment"));
+      expect(segments).toHaveLength(3);
+      expect(segments[0].querySelector(".floatbar__reset")).not.toBeNull();
+      expect(segments[1].querySelector(".floatbar__reset")).not.toBeNull();
+      expect(segments[2].querySelector(".floatbar__reset")).toBeNull();
+    });
+  });
+
+  it("keeps distinct Weekly and scoped-weekly resets even if their short labels match", async () => {
+    const claude = snapshot("claude", "Claude", 20, {
+      windowMinutes: 5 * 60,
+      secondary: { used: 60, windowMinutes: WEEK, resetsAt: "2026-12-15T11:00:00Z" },
+    });
+    claude.extraRateWindows = [
+      {
+        id: "claude-weekly-scoped-claude-fable-5-promo",
+        title: "Fable only",
+        fallbackLane: false,
+        window: rateWindow(7, {
+          windowMinutes: WEEK,
+          resetsAt: "2026-12-15T11:20:00Z",
+        }),
+      },
+    ];
+    tauriMocks.getCachedProviders.mockResolvedValue([claude]);
+    tauriMocks.getSettingsSnapshot.mockResolvedValue(
+      settings({ floatBarShowWeekly: true, floatBarShowResetInline: true }),
+    );
+
+    const { container } = renderFloatBar(
+      bootstrap({ floatBarShowWeekly: true, floatBarShowResetInline: true }),
+    );
+
+    await waitFor(() => {
+      const segments = Array.from(container.querySelectorAll(".floatbar__segment"));
+      expect(segments).toHaveLength(3);
+      expect(segments[1].querySelector(".floatbar__reset")).not.toBeNull();
+      expect(segments[2].querySelector(".floatbar__reset")).not.toBeNull();
+    });
+  });
+
   it("applies warning tone when remaining drops below the high threshold", async () => {
     // highUsageThreshold = 70 → high-remaining cutoff = 30%.
     // claude at 80% used → 20% remaining → critical (also below crit cutoff 10).
