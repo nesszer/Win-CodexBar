@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import generated from "../../../generated/third-party-notices.json?raw";
 import { authorSummary, loadAcknowledgements, parseNotices, spdxIds, spdxUrl } from "./acknowledgements";

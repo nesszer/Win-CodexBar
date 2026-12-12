@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { CostSnapshotBridge } from "../types/bridge";
 import type { LocaleKey } from "../i18n/keys";

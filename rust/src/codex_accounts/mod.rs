@@ -12,6 +12,7 @@
 //! `auth.json` plus the Codex Desktop MSIX session state.
 
 pub mod account_manager;
+mod accounts_lock;
 pub mod api;
 pub mod codex_desktop;
 pub(crate) mod credentials;
@@ -30,7 +31,9 @@ mod switch_runtime;
 pub(crate) static CREDENTIAL_OPERATIONS: tokio::sync::RwLock<()> =
     tokio::sync::RwLock::const_new(());
 
-pub use account_manager::{CodexAccountManager, CodexAccountManagerError, CodexSwitchResult};
+pub use account_manager::{
+    CodexAccountManager, CodexAccountManagerError, CodexPromoteResult, CodexSwitchResult,
+};
 pub use api::{CodexAccountApi, CodexApiError};
 pub use codex_desktop::{
     CodexDesktopControlError, build_restart_command, build_restart_script,

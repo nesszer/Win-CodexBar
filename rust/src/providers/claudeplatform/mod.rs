@@ -90,7 +90,7 @@ impl ClaudePlatformProvider {
         Self::with_base_url(BASE_URL)
     }
 
-    fn with_base_url(base_url: &str) -> Self {
+    pub(crate) fn with_base_url(base_url: &str) -> Self {
         let client = crate::core::credentialed_http_client_builder()
             .cookie_store(false)
             .redirect(reqwest::redirect::Policy::none())

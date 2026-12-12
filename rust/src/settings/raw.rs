@@ -214,6 +214,8 @@ pub(super) struct RawSettings {
     #[serde(default)]
     predictive_pace_warning_lead_hours: u16,
     limit_reset_notifications_enabled: bool,
+    codex_reset_credit_expiry_notifications_enabled: bool,
+    upcoming_reset_notifications_enabled: bool,
     credential_expiry_notifications_enabled: bool,
     /// `None` when the file predates the key; it then inherits `show_notifications`.
     #[serde(default)]
@@ -362,6 +364,8 @@ pub(super) struct RawSettings {
     float_bar_show_cost: bool,
     #[serde(default)]
     float_bar_show_weekly: bool,
+    #[serde(default)]
+    float_bar_use_provider_order: bool,
     #[serde(default = "default_true")]
     promote_tray_icon: bool,
     #[serde(default = "default_true")]
@@ -439,6 +443,9 @@ impl Default for RawSettings {
             predictive_pace_warning_enabled: s.predictive_pace_warning_enabled,
             predictive_pace_warning_lead_hours: s.predictive_pace_warning_lead_hours,
             limit_reset_notifications_enabled: s.limit_reset_notifications_enabled,
+            codex_reset_credit_expiry_notifications_enabled: s
+                .codex_reset_credit_expiry_notifications_enabled,
+            upcoming_reset_notifications_enabled: s.upcoming_reset_notifications_enabled,
             credential_expiry_notifications_enabled: s.credential_expiry_notifications_enabled,
             session_quota_notifications_enabled: Some(s.session_quota_notifications_enabled),
             show_pace: s.show_pace,
@@ -520,6 +527,7 @@ impl Default for RawSettings {
             float_bar_show_reset_inline: s.float_bar_show_reset_inline,
             float_bar_show_cost: s.float_bar_show_cost,
             float_bar_show_weekly: s.float_bar_show_weekly,
+            float_bar_use_provider_order: s.float_bar_use_provider_order,
             promote_tray_icon: s.promote_tray_icon,
             claude_daily_routines_usage_visible: s.claude_daily_routines_usage_visible,
             claude_allow_reading_claude_code_credentials: s
@@ -834,6 +842,9 @@ impl From<RawSettings> for Settings {
                 raw.predictive_pace_warning_lead_hours,
             ),
             limit_reset_notifications_enabled: raw.limit_reset_notifications_enabled,
+            codex_reset_credit_expiry_notifications_enabled: raw
+                .codex_reset_credit_expiry_notifications_enabled,
+            upcoming_reset_notifications_enabled: raw.upcoming_reset_notifications_enabled,
             credential_expiry_notifications_enabled: raw.credential_expiry_notifications_enabled,
             session_quota_notifications_enabled: raw
                 .session_quota_notifications_enabled
@@ -889,6 +900,7 @@ impl From<RawSettings> for Settings {
             float_bar_show_reset_inline: raw.float_bar_show_reset_inline,
             float_bar_show_cost: raw.float_bar_show_cost,
             float_bar_show_weekly: raw.float_bar_show_weekly,
+            float_bar_use_provider_order: raw.float_bar_use_provider_order,
             promote_tray_icon: raw.promote_tray_icon,
             claude_daily_routines_usage_visible: raw.claude_daily_routines_usage_visible,
             claude_allow_reading_claude_code_credentials: raw

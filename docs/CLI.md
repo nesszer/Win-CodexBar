@@ -131,6 +131,8 @@ codexbar cost -p codex -f json --pretty
 codexbar cost -p codex --remote user@mac-host
 codexbar cost -p codex --format json --summary-only --provider-native-only --days 30
 codexbar cost -p codex --group-by project
+codexbar cost -p claude --group-by project
+codexbar cost -p claude --group-by session
 codexbar cost -p codex --identified-only --format json --days 30 --remote user@build-host
 codexbar cost --period month-to-date --json
 codexbar cost --period all --json
@@ -184,7 +186,7 @@ JSON output adds:
 
 `totalTokens` follows each provider's token rule. Claude and Pi add cache reads and writes to input plus output. Codex input already includes cached input, so its total is input plus output.
 
-`--remote` and `--summary-only` keep the 1 to 365 day protocol. They send month to date as its current day count, and they reject All unless you also pass `--days N`. `--group-by session` lists at most the latest 365 days when All is selected. All reads every available local log, including logs older than a year. Missing or deleted logs can't be recovered, and incomplete scans stay marked incomplete.
+`--remote` and `--summary-only` keep the 1 to 365 day protocol. They send month to date as its current day count, and they reject All unless you also pass `--days N`. All reads every available local log, including logs older than a year. For Claude, `--group-by session` and `--group-by project` rows cover that full history. Missing or deleted logs can't be recovered, and incomplete scans stay marked incomplete.
 
 `serve` `/cost` reads the saved period on every request. `days_scanned`, `totals`, the scanner windows and the `daily` chart rows follow it. `daily` covers at most the latest 365 days for All. The dashboard cost line, the dashboard snapshot and the Prometheus gauge `codexbar_cost_last_30_days_usd` always mean 30 days.
 
@@ -194,7 +196,7 @@ JSON output adds:
 
 `--provider-native-only` leaves out pi/OMP agent session mirrors. This Windows build has no such mirrors, so the flag is accepted but changes nothing here.
 
-`--group-by project` lists Codex local projects from the workspace index. It prints text only; other providers print a not-available line, and JSON output is unchanged. When the local cost scan has incomplete coverage, the report shows the same `Coverage: partial (history catch-up in progress)` notice as the default Codex text report, even when no project rows are available. Hide personal information replaces project names and drops paths.
+`--group-by project` lists Codex local projects from the workspace index, Claude projects from the first `cwd` on one of each session's counted usage rows (a `cwd` on an uncounted line, such as an earlier user line, does not count), and Pi projects from the working directories in its sessions. `--group-by session` lists Codex, Claude or Pi conversations; each Claude or Pi row shows the top model, the local time of the last activity and, for Pi, the conversation title. Claude sessions and projects come from the same de-duplicated transcript rows as the Claude total, so they add up to it; Pi/OMP-compatible usage merged into a Claude scan has no native session, so session grouping omits it with a notice while project grouping folds it into one "Unknown project" row. Grouping prints text only, and other providers print a not-available line. Pi JSON always includes a `projects` array with `name`, `path`, `sources`, `totalCost` and `totalTokens` per project; Claude JSON is unchanged. When the local cost scan has incomplete coverage, the report shows the same `Coverage: partial (history catch-up in progress)` notice as the default Codex text report, even when no project rows are available; Claude, which scans once and does not catch up, says `Coverage: partial (some local history could not be read)` instead and keeps the `Incomplete:` line for excluded requests. Hide personal information replaces project names and drops paths. For Pi it also drops conversation titles and names JSON projects `Project 1`, `Project 2` and so on.
 
 ### Identified-request subtotal (experimental)
 
@@ -257,6 +259,10 @@ The desktop app can run the same server for you from Settings > Advanced > HTTP 
 | `/icons/<name>.svg` | Embedded provider icons. No auth. |
 
 `/usage` fetches the selected providers at the same time. A successful row carries the same optional `pace` object as `usage --json` (`primary` and `secondary`, each with `stage`, `deltaPercent`, `expectedUsedPercent` and `willLastToReset`, following the weekly work-days setting). It is left out when neither window has a pace. Error rows carry the same `errorKind` and `signInUrl` as `usage --json`.
+
+Add `refresh=1` to `/usage` (`/usage?refresh=1`) to ask for a new measurement. Only the exact value `1` counts. Concurrent requests join a running measurement, and forced measurements wait at least five seconds between starts for each provider. A request that times out while it waits keeps its place, as the fetch behind a timed-out row does.
+
+Add `allAccounts=true` to `/usage` (`/usage?allAccounts=true`) to get one row per configured token account of each selected provider. Each account row has an `account` string with the account's label. While hide personal info is on, the label is replaced by `Account N` (1-based), the row's email, organization and cost account id are omitted, and error text is neutral. Hide personal info covers these account rows only; plain rows are unchanged, as in upstream. Claude expands its configured token accounts, including while claude-swap is active. Providers without configured accounts keep one row. Only `true`, `1` or `yes` turn it on (any case, surrounding spaces ignored). Plain and `allAccounts` requests never share a measurement.
 
 `--refresh-interval` sets how many seconds the dashboard snapshot is cached. Default 60.
 
@@ -332,9 +338,12 @@ The metrics leave out unknown, informational, non-finite and dynamic additional-
 ```powershell
 codexbar dashboard --pretty
 codexbar dashboard --output C:\temp\codexbar-snapshot.json
+codexbar dashboard --no-cost --pretty
 ```
 
 `dashboard` prints one dashboard-v1 snapshot. `--output` writes it atomically to a file whose folder must already exist. `--timeout` defaults to 30 seconds, and 0 turns it off. `--identity` defaults to `redacted`. `full` shows real account emails, so use it only where the output stays private.
+
+`--no-cost` skips the local cost scan for quota-only consumers. Usage windows and accounts keep their normal behavior, and the local cost fields are absent. Spend that the provider's usage fetch reports still appears when it is a USD "Last 30 days (UTC)" total. Without the flag, the cost scan and `--timeout` behave as before.
 
 ## Manage settings from the CLI
 
@@ -375,7 +384,7 @@ codexbar config validate
 
 `config providers`, `enable`, `disable`, `set-source`, `set-cookie`, `clear-credential` and `claude-code-credentials` accept `--format text|json`, `--json` and `--pretty`. Their JSON matches upstream:
 
-- `config providers` prints one `{provider, displayName, enabled, defaultEnabled, authentication}` object per provider. `authentication.supportsConfigAPIKey` is true for the providers `config set-api-key` accepts. Retired providers (`kimik2`, `crossmodel`) are listed only while enabled, like in Settings. They still resolve by name, for example `--provider kimik2`.
+- `config providers` prints one `{provider, displayName, enabled, defaultEnabled, authentication, setup}` object per provider. `authentication` has `sourceModes` (sorted), `supportsConfigAPIKey` (true for the providers `config set-api-key` accepts), `supportsConfigCookieHeader`, `environmentVariables` (sorted names from the setup routes only), `loginCommand` (Copilot, Grok and Kiro; Grok and Kiro are a Windows addition, since upstream sets it for Copilot only), and `tokenAccounts` (`{title, setupHint}`). `loginCommand` and `tokenAccounts` are left out of `authentication` when a provider has none. `setup` is static: it never reads credentials and does not change with enablement. `setup.status` is `declared` or `unknown`. A declared `setup` lists `routes`, each with `id`, `method`, `platforms`, `requiredInputs` (`configFields` and `environmentVariables` names only, never values), an optional `command`, and a `hint`, plus `optionalCapabilities`. Unknown means the provider declared no routes, not that no setup is needed. Retired providers (`kimik2`, `crossmodel`) are listed only while enabled, like in Settings. They still resolve by name, for example `--provider kimik2`.
 - `config enable` and `config disable` print `{provider, displayName, enabled, configPath}`.
 - `config set-source` prints `{provider, displayName, enabled, source, configPath}`.
 - `config set-cookie` prints `{provider, enabled, configPath}`.
@@ -396,7 +405,7 @@ codexbar config login --provider grok
 codexbar config login --provider kiro --json
 ```
 
-`config login` supports three providers: `copilot`, `grok` and `kiro`. The output and exit codes are the same for all three. Each provider's own sign-in differs, as described below.
+`config login` signs in to `copilot`, `grok` and `kiro`. The output and exit codes are the same for all three. Each provider's own sign-in differs, as described below. `config login --provider claudeplatform --stdin` is the one exception: it reads a Claude Platform session cookie from stdin, checks it against the Claude Console, and saves it only if it is accepted. It does not open a sign-in.
 
 #### GitHub Copilot
 
@@ -457,7 +466,7 @@ Only exit code `0` guarantees both that the sign-in finished and that the provid
 
 Polling follows the interval GitHub returns. Each `slow_down` response adds 5 seconds for the rest of the login. GitHub's `access_denied` and `expired_token` responses end the login with the friendly errors above, and nothing is saved.
 
-Other providers fail before any network call: `Login is supported for copilot, grok and kiro. Use --provider copilot, grok or kiro.`
+Other providers fail before any network call: `Login is supported for copilot, grok, kiro and claudeplatform. Use --provider copilot, grok or kiro, or --provider claudeplatform --stdin.`
 
 The Copilot login always signs in on github.com. This port has no GitHub Enterprise host option for the login flow, and the desktop app's sign-in behaves the same way.
 
@@ -508,7 +517,7 @@ Hook rules live in `hooks.json` next to `settings.json`. `hooks enable` and `hoo
 
 `hooks watch` polls providers and fires hooks on real changes. `--interval` defaults to 300 seconds, with a minimum of 60. `--provider` takes one or more CLI names, comma-separated or repeated. `both` means Codex and Claude, and `all` means every provider; they can be mixed with names, and duplicates are dropped. Without `--provider`, the enabled providers are polled.
 
-`usage_updated` is opt-in. It fires after a successful refresh and carries the primary and secondary quota usage, the window lengths and the reset times when known. Failed or superseded refreshes don't fire it.
+`usage_updated` is opt-in. It fires after a successful refresh and carries the primary and secondary quota usage, the window lengths and the reset times when known. Failed or superseded refreshes don't fire it. For Codex it also carries `plan`, `plan_source` and `plan_observed_at` when a plan was reported; see [CONFIGURATION.md](./CONFIGURATION.md).
 
 - The desktop app fires it after it publishes a current provider snapshot.
 - `hooks watch` fires it right after `provider.fetch_usage` succeeds, without publishing a snapshot.
@@ -544,14 +553,18 @@ codexbar workspaces --json --pretty --days 7
 
 `workspaces` lists local Codex project usage. `--days` defaults to 30. `--force` rebuilds the index even when a cached snapshot exists.
 
-## List managed Codex accounts
+## List or promote managed Codex accounts
 
 ```powershell
 codexbar codex-accounts list
 codexbar codex-accounts list --json
+codexbar codex-accounts promote <uuid-or-email>
+codexbar codex-accounts promote <uuid-or-email> --json
 ```
 
 `codex-accounts list` is offline and read-only: it lists managed account UUIDs and emails and marks the one whose saved identity matches the live Codex auth (`*` in text, `isSystemAccount` in JSON). A saved account whose `auth.json` is missing or unreadable is listed with `readable: false`. `email` is an empty string (`-` in text) when neither the saved account nor its `auth.json` has one. An invalid `accounts.json` fails with an error that names the file. The command never refreshes or writes auth files and never prints tokens or paths.
+
+`codex-accounts promote` makes a managed account the live Codex account. It is offline, like `list`. It takes an exact account UUID or the email that `list` shows. An email shared by several accounts fails, so use the UUID. Before it replaces the live `auth.json`, it copies the current live account into an app-managed home. If that home held a different `auth.json`, the old file is backed up first and the message names the backup. The copied account is also saved to `accounts.json`, so `list` shows it and it can be promoted back. If either auth file changes before the swap, the live `auth.json` is not replaced, but the copy and its `accounts.json` row may already be written. A token refresh written outside CodexBar's accounts lock can still race with the swap. `--json` prints `{"id":"<uuid>","changedSystemAuth":true|false}`; `false` means the account was already live. Codex processes that are already running may keep the previous account until they restart.
 
 ## Start CodexBar at login
 
@@ -574,6 +587,7 @@ Don't copy upstream CLI docs without checking:
 - There is no Swift CLI product called `CodexBarCLI`. The release ZIP is named `CodexBarCLI-v<version>-windows-x64.zip`, but it holds `codexbar-cli.exe`.
 - There are no macOS Keychain cookie cache flags.
 - There is no Homebrew or Linux tarball install path for Windows.
+- `codex-accounts` prints account UUIDs in lowercase; upstream prints them in uppercase. Both cases are accepted as `promote` selectors.
 - Card and claude-swap behavior from upstream may be missing or different. Trust `codexbar <command> --help` on this binary.
 
 ## Related

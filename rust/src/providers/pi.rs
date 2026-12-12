@@ -7,6 +7,8 @@
 
 use async_trait::async_trait;
 
+pub mod cost_cli;
+
 use crate::core::{
     FetchContext, Provider, ProviderError, ProviderFetchResult, ProviderId, RateWindow, SourceMode,
     UsageSnapshot,

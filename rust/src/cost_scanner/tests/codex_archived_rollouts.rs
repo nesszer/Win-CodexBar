@@ -1,9 +1,10 @@
 //! Archived `.jsonl.zst` Codex rollouts keep their cost history (upstream d7a613291).
 //!
 //! Codex compresses a finished rollout `X.jsonl` into `X.jsonl.zst` and removes the
-//! plain file. The scanner never decodes the compressed twin. Rows parsed from the plain
-//! file stay counted, a restored plain file replaces them, and a `.zst` that was never
-//! seen as a plain file is not counted. The `.zst` bytes here are synthetic.
+//! plain file. Rows parsed from the plain file stay counted, a restored plain file
+//! replaces them, and a `.zst` that was never seen as a plain file is decoded only
+//! when the cache has no usable entry for it. Most `.zst` bytes here are synthetic;
+//! the decode tests use a real zstd fixture.
 
 use super::*;
 use crate::core::prune_out_of_window_for_budget;
@@ -72,6 +73,13 @@ fn archive_in_place(plain: &Path, graveyard: &Path) -> PathBuf {
     std::fs::write(&twin, b"synthetic zstd frame bytes").unwrap();
     std::fs::rename(plain, graveyard.join(plain.file_name().unwrap())).unwrap();
     twin
+}
+
+/// `archive_in_place` with real compressed bytes, for archives that must decode.
+fn archive_with_zst(plain: &Path, zst: &[u8], graveyard: &Path) {
+    std::fs::create_dir_all(graveyard).unwrap();
+    std::fs::write(zst_twin(plain), zst).unwrap();
+    std::fs::rename(plain, graveyard.join(plain.file_name().unwrap())).unwrap();
 }
 
 fn explicit_scan(
@@ -1651,4 +1659,471 @@ fn a_replaced_child_with_out_of_order_rows_drops_its_kept_baseline() {
     let (replaced, _, cache) = explicit_scan(7, &codex.dirs(), &codex.cache_root);
     assert!(cached_file(&cache, &child).codex_unresolved_fork_parent);
     assert_eq!(replaced.input_tokens, 100);
+}
+
+// ----- decoding archived .jsonl.zst rollouts -------------------------------
+
+/// A real zstd frame (Python `zstandard`, level 19) over a four-line rollout:
+/// session_meta, turn_context with `gpt-5`, and two token_count rows whose
+/// `total_token_usage` deltas bill 4000 + 500 input tokens on 2025-06-15.
+const ARCHIVED_FIXTURE_JSONL: &[u8] = include_bytes!("fixtures/codex_archived_rollout.jsonl");
+const ARCHIVED_FIXTURE_ZST: &[u8] = include_bytes!("fixtures/codex_archived_rollout.jsonl.zst");
+const ARCHIVED_FIXTURE_INPUT_TOKENS: u64 = 4_500;
+
+fn archived_fixture_day() -> NaiveDate {
+    NaiveDate::from_ymd_opt(2025, 6, 15).unwrap()
+}
+
+/// The fixture rollout's plain path in its date partition (never written).
+fn archived_fixture_rollout(sessions: &Path) -> PathBuf {
+    partition_dir(sessions, archived_fixture_day()).join(rollout_name(archived_fixture_day(), 0xaa))
+}
+
+fn write_archived_fixture_zst(sessions: &Path) -> PathBuf {
+    let plain = archived_fixture_rollout(sessions);
+    let twin = zst_twin(&plain);
+    std::fs::create_dir_all(twin.parent().unwrap()).unwrap();
+    std::fs::write(&twin, ARCHIVED_FIXTURE_ZST).unwrap();
+    plain
+}
+
+/// All-available scan: the fixture's 2025 date is outside every rolling
+/// window, so the period must reach back to the first partition.
+fn all_available_scan(
+    sessions_dirs: &[PathBuf],
+    cache_root: &Path,
+) -> (CostSummary, CostScanStats, CostUsageCache) {
+    CostScanner::for_period(crate::cost_reporting_period::CostReportingPeriod::AllAvailable)
+        .with_cache_root(cache_root)
+        .with_sessions_dirs(sessions_dirs.to_vec())
+        .with_options(CostScanOptions::app_driven())
+        .scan_codex_detailed_with_cache(None)
+}
+
+#[test]
+fn an_archived_rollout_decodes_when_the_cache_has_no_entry() {
+    let codex = CodexHome::new();
+    let plain = write_archived_fixture_zst(&codex.sessions);
+
+    let (summary, stats, cache) = all_available_scan(&codex.dirs(), &codex.cache_root);
+
+    assert_eq!(summary.input_tokens, ARCHIVED_FIXTURE_INPUT_TOKENS);
+    assert_eq!(summary.sessions_count, 1);
+    assert!(stats.codex_history_read_paths.contains(&key(&plain)));
+    let entry = cached_file(&cache, &plain);
+    assert_eq!(entry.codex_archived, Some(true));
+    assert!(!cache.files.keys().any(|path| path.ends_with(".zst")));
+}
+
+#[test]
+fn an_archived_rollout_decodes_once_and_keeps_its_cached_entry() {
+    let codex = CodexHome::new();
+    let plain = write_archived_fixture_zst(&codex.sessions);
+
+    let (first, first_stats, _) = all_available_scan(&codex.dirs(), &codex.cache_root);
+    assert_eq!(first.input_tokens, ARCHIVED_FIXTURE_INPUT_TOKENS);
+    assert!(first_stats.codex_history_read_paths.contains(&key(&plain)));
+
+    let (second, second_stats, cache) = all_available_scan(&codex.dirs(), &codex.cache_root);
+    assert_eq!(second.input_tokens, ARCHIVED_FIXTURE_INPUT_TOKENS);
+    assert_eq!(second.sessions_count, 1);
+    assert!(
+        !second_stats.codex_history_read_paths.contains(&key(&plain)),
+        "the cached archive entry must not be decoded again"
+    );
+    assert_eq!(cached_file(&cache, &plain).codex_archived, Some(true));
+}
+
+#[test]
+fn a_plain_rollout_wins_over_its_zst_twin() {
+    let codex = CodexHome::new();
+    let plain = archived_fixture_rollout(&codex.sessions);
+    write_file(
+        plain.parent().unwrap(),
+        plain.file_name().unwrap().to_str().unwrap(),
+        std::str::from_utf8(ARCHIVED_FIXTURE_JSONL).unwrap(),
+    );
+    std::fs::write(zst_twin(&plain), ARCHIVED_FIXTURE_ZST).unwrap();
+
+    let (summary, _, cache) = all_available_scan(&codex.dirs(), &codex.cache_root);
+
+    assert_eq!(summary.input_tokens, ARCHIVED_FIXTURE_INPUT_TOKENS);
+    assert_eq!(summary.sessions_count, 1);
+    assert!(cache.files.contains_key(&key(&plain)));
+    assert!(!cache.files.keys().any(|path| path.ends_with(".zst")));
+}
+
+#[test]
+fn an_archive_larger_than_the_refresh_allowance_is_counted_whole_once() {
+    let codex = CodexHome::new();
+    let plain = write_archived_fixture_zst(&codex.sessions);
+    let scan = || {
+        let mut options = CostScanOptions::app_driven();
+        options.codex_max_scan_bytes_per_refresh = 1;
+        CostScanner::for_period(crate::cost_reporting_period::CostReportingPeriod::AllAvailable)
+            .with_cache_root(&codex.cache_root)
+            .with_sessions_dirs(codex.dirs())
+            .with_options(options)
+            .scan_codex_detailed_with_cache(None)
+    };
+
+    let (first, _, cache) = scan();
+    assert_eq!(first.input_tokens, ARCHIVED_FIXTURE_INPUT_TOKENS);
+    assert_eq!(cached_file(&cache, &plain).codex_archived, Some(true));
+
+    let (second, second_stats, _) = scan();
+    assert_eq!(second.input_tokens, ARCHIVED_FIXTURE_INPUT_TOKENS);
+    assert_eq!(second.sessions_count, 1);
+    assert!(!second_stats.codex_history_read_paths.contains(&key(&plain)));
+}
+
+#[test]
+fn a_restored_plain_rollout_replaces_its_decoded_archive_entry() {
+    let codex = CodexHome::new();
+    let plain = write_archived_fixture_zst(&codex.sessions);
+    let (first, _, _) = all_available_scan(&codex.dirs(), &codex.cache_root);
+    assert_eq!(first.input_tokens, ARCHIVED_FIXTURE_INPUT_TOKENS);
+
+    write_file(
+        plain.parent().unwrap(),
+        plain.file_name().unwrap().to_str().unwrap(),
+        std::str::from_utf8(ARCHIVED_FIXTURE_JSONL).unwrap(),
+    );
+    let (second, _, cache) = all_available_scan(&codex.dirs(), &codex.cache_root);
+    assert_eq!(second.input_tokens, ARCHIVED_FIXTURE_INPUT_TOKENS);
+    assert_eq!(second.sessions_count, 1);
+    assert_eq!(cached_file(&cache, &plain).codex_archived, None);
+}
+
+#[test]
+fn the_decompressed_cap_stops_an_archive_read_without_panicking() {
+    let codex = CodexHome::new();
+    let zst_path = codex.base.join("capped-rollout.jsonl.zst");
+    std::fs::write(&zst_path, ARCHIVED_FIXTURE_ZST).unwrap();
+    let day = archived_fixture_day();
+    let range = crate::core::CostUsageDayRange::new(day, day);
+
+    let result = JsonlScanner::parse_codex_zst(
+        &zst_path,
+        &range,
+        crate::core::CodexParseMode::Standard {
+            start_offset: 0,
+            initial_model: None,
+            initial_totals: None,
+            previous_token_timestamp: None,
+            token_timestamps_monotonic: None,
+            request_ledger: Some(crate::core::CodexRequestLedgerState::default()),
+        },
+        None,
+        None,
+        None,
+        Some(16),
+    )
+    .expect("a capped decode is a truncated parse, not an error");
+
+    assert!(!result.is_complete);
+}
+
+#[test]
+fn a_wider_range_re_decodes_an_archived_rollout() {
+    let codex = CodexHome::new();
+    // The plain rollout sits in a recent partition but its rows are all on the
+    // fixture's old day, outside the narrow first window. Its name still dates
+    // that day, so All available reaches it once the archive is in place.
+    let plain = write_file(
+        &partition_dir(&codex.sessions, today() - Duration::days(2)),
+        &rollout_name(archived_fixture_day(), 0xbb),
+        std::str::from_utf8(ARCHIVED_FIXTURE_JSONL).unwrap(),
+    );
+    let (narrow, _, cache) = explicit_scan(7, &codex.dirs(), &codex.cache_root);
+    assert_eq!(narrow.input_tokens, 0);
+    assert!(cache.files.contains_key(&key(&plain)));
+
+    archive_with_zst(&plain, ARCHIVED_FIXTURE_ZST, &codex.graveyard);
+
+    // The cached entry only covers the narrow window, so the archive is a
+    // candidate and is decoded from byte zero: the rows the first scan never
+    // reached are counted, exactly once.
+    let (wide, stats, _) = all_available_scan(&codex.dirs(), &codex.cache_root);
+    assert_eq!(wide.input_tokens, ARCHIVED_FIXTURE_INPUT_TOKENS);
+    assert_eq!(wide.sessions_count, 1);
+    assert!(stats.codex_history_read_paths.contains(&key(&plain)));
+
+    let (again, again_stats, _) = all_available_scan(&codex.dirs(), &codex.cache_root);
+    assert_eq!(again.input_tokens, ARCHIVED_FIXTURE_INPUT_TOKENS);
+    assert_eq!(again.sessions_count, 1);
+    assert!(!again_stats.codex_history_read_paths.contains(&key(&plain)));
+}
+
+/// A real zstd frame over a fork child of "archived-parent-session": it
+/// replays the parent's 100 inherited tokens before the fork, then adds 20.
+const ARCHIVED_FORK_CHILD_JSONL: &[u8] = include_bytes!("fixtures/codex_archived_fork_child.jsonl");
+const ARCHIVED_FORK_CHILD_ZST: &[u8] =
+    include_bytes!("fixtures/codex_archived_fork_child.jsonl.zst");
+
+/// The archived child's fork parent as a plain rollout: a root session whose
+/// single token row bills 100 input one second after its start.
+const ARCHIVED_FORK_PARENT_JSONL: &str = concat!(
+    "{\"timestamp\":\"2025-06-15T10:00:00.000Z\",\"type\":\"session_meta\",\"payload\":{\"session_id\":\"archived-parent-session\"}}\n",
+    "{\"timestamp\":\"2025-06-15T10:00:01.000Z\",\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"info\":{\"model\":\"gpt-5\",\"total_token_usage\":{\"input_tokens\":100,\"cached_input_tokens\":0,\"output_tokens\":5}}}}\n",
+);
+
+#[test]
+fn an_archived_fork_child_re_decodes_once_its_parent_is_cached() {
+    let codex = CodexHome::new();
+    let dir = partition_dir(&codex.sessions, archived_fixture_day());
+    // The child is scanned while its parent is absent, so it stays unresolved.
+    let child = write_file(
+        &dir,
+        "rollout-archived-child.jsonl",
+        std::str::from_utf8(ARCHIVED_FORK_CHILD_JSONL).unwrap(),
+    );
+    let (_, _, cache) = all_available_scan(&codex.dirs(), &codex.cache_root);
+    assert!(cached_file(&cache, &child).codex_unresolved_fork_parent);
+
+    // Codex archives the child, and the parent arrives as a plain rollout.
+    archive_with_zst(&child, ARCHIVED_FORK_CHILD_ZST, &codex.graveyard);
+    let parent = write_file(
+        &dir,
+        "rollout-archived-parent.jsonl",
+        ARCHIVED_FORK_PARENT_JSONL,
+    );
+
+    // The unresolved entry is not reusable, so the archive is decoded again
+    // and resolves against the now-cached parent.
+    let (summary, _, cache) = all_available_scan(&codex.dirs(), &codex.cache_root);
+    assert_eq!(summary.input_tokens, 120);
+    assert_eq!(summary.sessions_count, 2);
+    let entry = cached_file(&cache, &child);
+    assert!(!entry.codex_unresolved_fork_parent);
+    assert_eq!(cached_input_total(entry), 20);
+    assert_eq!(archived_marker(&cache, &child), Some(true));
+    assert_eq!(cached_input_total(cached_file(&cache, &parent)), 100);
+}
+
+/// A subagent rollout body: inherited prefix rows below the fork boundary,
+/// then owned rows — the shape the scanner resolves by local inference while
+/// the parent is absent.
+fn archived_subagent_body(base: DateTime<Utc>) -> String {
+    let token_row = |ordinal: i64, total_input: i64, last_input: i64| {
+        serde_json::json!({
+            "type": "event_msg", "ordinal": ordinal,
+            "timestamp": (base + Duration::seconds(ordinal)).to_rfc3339(),
+            "payload": {"type": "token_count", "info": {
+                "model": "gpt-5.6-sol",
+                "total_token_usage": {
+                    "input_tokens": total_input, "cached_input_tokens": 0, "output_tokens": 5
+                },
+                "last_token_usage": {
+                    "input_tokens": last_input, "cached_input_tokens": 0, "output_tokens": 5
+                }
+            }}
+        })
+    };
+    let rows = [
+        serde_json::json!({
+            "type": "session_meta", "ordinal": 0, "timestamp": base.to_rfc3339(),
+            "payload": {
+                "id": "archived-child-session",
+                "forked_from_id": "parent-id",
+                "subagent_history_start_ordinal": 10,
+                "thread_source": "subagent",
+                "source": {"subagent": {"thread_spawn": {"parent_thread_id": "parent-id"}}}
+            }
+        }),
+        token_row(2, 1_000, 0),
+        serde_json::json!({
+            "type": "turn_context", "ordinal": 10, "timestamp": base.to_rfc3339(),
+            "payload": {"model": "gpt-5.6-sol"}
+        }),
+        token_row(12, 1_000, 1_000),
+        token_row(20, 1_050, 50),
+    ];
+    rows.into_iter()
+        .map(|row| row.to_string())
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n"
+}
+
+/// Write `body` as an `X.jsonl.zst` archive whose plain `X.jsonl` is absent.
+fn write_zst_only(dir: &Path, name: &str, body: &str) -> PathBuf {
+    std::fs::create_dir_all(dir).unwrap();
+    let plain = dir.join(name);
+    let zst = ruzstd::encoding::compress_to_vec(
+        body.as_bytes(),
+        ruzstd::encoding::CompressionLevel::Fastest,
+    );
+    std::fs::write(zst_twin(&plain), zst).unwrap();
+    plain
+}
+
+/// A subagent child whose fork baseline was inferred from its own rows while
+/// its parent was absent is decoded again once the parent is ready — exactly
+/// like a plain child — instead of keeping the local inference forever.
+#[test]
+fn an_archived_subagent_with_an_inferred_baseline_re_decodes_when_the_parent_appears() {
+    let codex = CodexHome::new();
+    let base = recent_codex_fixture_time();
+    // The child exists only as its `.zst` twin. Scanned while the parent is
+    // absent, its baseline is inferred locally and cached.
+    let child = write_zst_only(
+        &partition_dir(&codex.sessions, base.with_timezone(&Local).date_naive()),
+        "rollout-archived-subagent.jsonl",
+        &archived_subagent_body(base + Duration::seconds(10)),
+    );
+
+    let (_, _, inferred) = all_available_scan(&codex.dirs(), &codex.cache_root);
+    let inferred_entry = cached_file(&inferred, &child);
+    assert!(!inferred_entry.codex_unresolved_fork_parent);
+    assert!(
+        inferred_entry
+            .codex_fork_accounting_state
+            .as_ref()
+            .is_some_and(|state| state.locally_resolved)
+    );
+
+    // The parent arrives as a plain rollout, backdated so the archive would
+    // be visited first without lineage ordering.
+    let parent = write_codex_fork_session_fixture(
+        &codex.sessions,
+        "parent.jsonl",
+        "parent-id",
+        None,
+        base,
+        base,
+        &[1_000],
+    );
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&parent)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(10))
+        .unwrap();
+
+    let (_, stats, cache) = all_available_scan(&codex.dirs(), &codex.cache_root);
+    let state = cached_file(&cache, &child)
+        .codex_fork_accounting_state
+        .as_ref()
+        .unwrap();
+    assert!(!state.locally_resolved);
+    assert_eq!(state.inherited_totals.as_ref().unwrap().input, 1_000);
+    assert!(
+        stats.codex_history_read_paths.contains(&key(&child)),
+        "the archived child must be decoded again once its parent is ready"
+    );
+    assert_eq!(archived_marker(&cache, &child), Some(true));
+    assert_eq!(cached_input_total(cached_file(&cache, &parent)), 1_000);
+}
+
+#[test]
+fn a_flat_copy_of_a_zst_only_dated_rollout_counts_once() {
+    let codex = CodexHome::new();
+    let day = archived_fixture_day();
+    let name = rollout_name(day, 0xcc);
+    // The dated rollout survives only as its `.zst` twin; the flat archive
+    // still holds a plain copy of the same rollout.
+    let dated_dir = partition_dir(&codex.sessions, day);
+    std::fs::create_dir_all(&dated_dir).unwrap();
+    std::fs::write(zst_twin(&dated_dir.join(&name)), ARCHIVED_FIXTURE_ZST).unwrap();
+    write_file(
+        &codex.archived,
+        &name,
+        std::str::from_utf8(ARCHIVED_FIXTURE_JSONL).unwrap(),
+    );
+
+    let (summary, _, _) = all_available_scan(&codex.dirs(), &codex.cache_root);
+    assert_eq!(summary.input_tokens, ARCHIVED_FIXTURE_INPUT_TOKENS);
+    assert_eq!(summary.sessions_count, 1);
+}
+
+/// One padding line that costs a full `serde_json::Value` parse but produces
+/// no usage record: `"usage"` keeps it off the cheap non-candidate path and
+/// the top-level `"type"` returns before any record is built. It carries no
+/// token/task markers, so the fast event path never sees it.
+fn rollout_decode_padding_line() -> String {
+    format!(
+        r#"{{"timestamp":"2000-01-01T00:00:00.000Z","type":"event_msg","payload":{{"type":"agent_message","message":"{}","usage":{{"pad":"{}"}}}}}}"#,
+        "x".repeat(500),
+        "y".repeat(500)
+    )
+}
+
+/// A `.zst` archive whose decode hits the decompressed cap keeps its partial
+/// coverage, but the cap cannot be resumed past — retrying only re-truncates.
+/// Queueing it as pending work lets a no-progress pass pause every later
+/// background scan, hiding healthy rollouts that arrive afterwards.
+#[test]
+fn a_capped_archive_does_not_pause_background_scans() {
+    let codex = CodexHome::new();
+    let day = today() - Duration::days(2);
+    // meta + one token row + padding; the cap lands after the token row so
+    // the truncated decode still counts its partial coverage.
+    let mut body = rollout_body(day, &session_id(0xe1), 100);
+    let cutoff = u64::try_from(body.len()).unwrap() + 100;
+    let pad = format!("{}\n", rollout_decode_padding_line());
+    for _ in 0..400 {
+        body.push_str(&pad);
+    }
+    let options = CostScanOptions {
+        codex_zst_max_decompressed_bytes: Some(cutoff),
+        ..CostScanOptions::default()
+    };
+    let scan = || {
+        // Same debounce defeat as `background_scan`.
+        let mut cache =
+            JsonlScanner::load_cache(ProviderId::Codex, Some(codex.cache_root.as_path()));
+        cache.last_scan_unix_ms = 1;
+        JsonlScanner::save_cache(
+            ProviderId::Codex,
+            &mut cache,
+            Some(codex.cache_root.as_path()),
+        );
+        CostScanner::new(7)
+            .with_cache_root(&codex.cache_root)
+            .with_sessions_dirs(codex.dirs())
+            .with_options(options)
+            .scan_codex_detailed_with_cache(None)
+    };
+
+    // A completed pass first, so the archive's cached entry is reusable and
+    // later scans skip it instead of decoding it again.
+    let (empty, _, cache) = scan();
+    assert_eq!(empty.input_tokens, 0);
+    assert!(cache.codex_pending_paths.is_empty());
+
+    let plain = write_zst_only(
+        &partition_dir(&codex.sessions, day),
+        &rollout_name(day, 0xe1),
+        &body,
+    );
+
+    let (_, _, cache) = scan();
+    // The incomplete pass keeps the decoded prefix in the entry; the
+    // published summary stays on the preserved report until coverage
+    // completes, so the partial coverage is asserted on the cache entry.
+    assert_eq!(
+        cached_input_total(cached_file(&cache, &plain)),
+        100,
+        "partial coverage is kept"
+    );
+    assert!(
+        !cache.codex_pending_paths.contains(&key(&plain)),
+        "a terminally truncated archive is not resumable pending work"
+    );
+    assert!(cache.codex_scan_pause_reason.is_none());
+
+    // Later background scans must keep running: the archive is skipped as a
+    // reusable cached entry and nothing else is pending.
+    let (_, _, cache) = scan();
+    assert!(cache.codex_pending_paths.is_empty());
+    assert!(cache.codex_scan_pause_reason.is_none());
+    let (_, _, cache) = scan();
+    assert!(cache.codex_scan_pause_reason.is_none());
+
+    // A healthy rollout added after the capped archive is still discovered.
+    let healthy = write_rollout(&partition_dir(&codex.sessions, day), day, 0xe2, 7);
+    let (summary, stats, _) = scan();
+    assert!(stats.codex_history_read_paths.contains(&key(&healthy)));
+    assert_eq!(summary.input_tokens, 107);
 }

@@ -583,7 +583,10 @@ async fn reads_login_token_from_auth_file_and_resolves_it() {
         manual_cookie_header: Some("session=manual".into()),
         ..Default::default()
     };
-    match CodeBuddyProvider::new().resolve_credential(&manual).unwrap() {
+    match CodeBuddyProvider::new()
+        .resolve_credential(&manual)
+        .unwrap()
+    {
         Credential::Cookie(cookie) => assert_eq!(cookie, "session=manual"),
         other => panic!("expected manual cookie, got {other:?}"),
     }

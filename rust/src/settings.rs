@@ -272,6 +272,15 @@ pub struct Settings {
     #[serde(default)]
     pub limit_reset_notifications_enabled: bool,
 
+    /// Codex reset credits about to expire: a summary when they first fall within
+    /// three days, then reminders at one day and one hour.
+    #[serde(default = "default_true")]
+    pub codex_reset_credit_expiry_notifications_enabled: bool,
+
+    /// Codex weekly reset approaching with quota unused: warn 24 h and 1 h ahead.
+    #[serde(default)]
+    pub upcoming_reset_notifications_enabled: bool,
+
     /// Notify once per failure episode when a provider account needs sign-in again.
     #[serde(default)]
     pub credential_expiry_notifications_enabled: bool,
@@ -495,6 +504,11 @@ pub struct Settings {
     /// window instead of the single menu bar metric.
     #[serde(default)]
     pub float_bar_show_weekly: bool,
+
+    /// When true, the floating bar keeps the user's provider order instead
+    /// of sorting providers by usage.
+    #[serde(default)]
+    pub float_bar_use_provider_order: bool,
 
     /// Promote the tray icon out of the Windows hidden-icons overflow area.
     /// Only has effect on Windows 11 (build ≥ 22000); silently ignored elsewhere.
@@ -872,6 +886,8 @@ impl Default for Settings {
             predictive_pace_warning_enabled: false,
             predictive_pace_warning_lead_hours: 0,
             limit_reset_notifications_enabled: false,
+            codex_reset_credit_expiry_notifications_enabled: true,
+            upcoming_reset_notifications_enabled: false,
             credential_expiry_notifications_enabled: false,
             session_quota_notifications_enabled: true,
             show_pace: true,
@@ -921,6 +937,7 @@ impl Default for Settings {
             float_bar_show_reset_inline: false,
             float_bar_show_cost: false,
             float_bar_show_weekly: false,
+            float_bar_use_provider_order: false,
             promote_tray_icon: true,
             claude_daily_routines_usage_visible: true,
             claude_allow_reading_claude_code_credentials: false,

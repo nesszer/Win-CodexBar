@@ -941,6 +941,7 @@ describe("MenuCard", () => {
     snapshot.providerId = "opencodego";
     snapshot.displayName = "OpenCode Go";
     snapshot.sourceLabel = "local estimate";
+    snapshot.paceAuthoritative = false;
     snapshot.primary = rateWindow(12, {
       windowMinutes: 5 * 60,
       resetsAt: new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString(),

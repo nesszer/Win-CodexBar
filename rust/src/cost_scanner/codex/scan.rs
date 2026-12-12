@@ -2,8 +2,8 @@ use super::cache_days::days_from_codex_source_rows;
 use super::*;
 use crate::codex_costs::{add_codex_days_map_to_summary_split, codex_cache_sessions_in_range};
 use crate::core::{
-    CodexSourceRowCache, CodexSourceUsageRow, read_source_rows, recover_rows, row_cache,
-    row_cache_matches, row_cache_needs_recovery,
+    CodexSourceRowCache, CodexSourceUsageRow, codex_rollout_source, read_source_rows, recover_rows,
+    row_cache, row_cache_matches, row_cache_needs_recovery,
 };
 use crate::cost_reporting_period::cost_bucket_zone;
 use crate::providers::opencodego::local::codex_history;
@@ -11,6 +11,10 @@ use chrono::{Local, NaiveDate};
 
 /// A complete, non-forked file whose source rows may be (re)priced this pass.
 struct CodexSourceRowPlan {
+    /// The readable rollout source: the plain file, or its `.zst` twin when
+    /// the plain file was archived away. Metadata, identity and prefix hash
+    /// describe this file while the evidence stays keyed by the plain path.
+    source_path: PathBuf,
     metadata: fs::Metadata,
     source_rows: Vec<CodexSourceUsageRow>,
     recoverable_cache: Option<CodexSourceRowCache>,
@@ -36,7 +40,7 @@ fn codex_source_row_plan(
     if !usage_safe {
         return None;
     }
-    let metadata = fs::metadata(path).ok()?;
+    let (source_path, metadata) = codex_rollout_source(path)?;
     let source_rows = read_source_rows(path, scan_range).ok()?;
     let recoverable_cache = cache
         .codex_source_rows
@@ -49,9 +53,12 @@ fn codex_source_row_plan(
         // range is checked per entry: the cache-wide range keys describe the
         // last completed scan, and a partial pass can replace entries first.
         .filter(|cached| cached.was_read_for(scan_range))
-        .filter(|cached| !cached.rows.is_empty() && row_cache_matches(path, &metadata, cached))
+        .filter(|cached| {
+            !cached.rows.is_empty() && row_cache_matches(&source_path, &metadata, cached)
+        })
         .cloned();
     Some(CodexSourceRowPlan {
+        source_path,
         metadata,
         source_rows,
         recoverable_cache,
@@ -68,6 +75,7 @@ fn apply_codex_source_row_plan(
     scan_range: &CostUsageDayRange,
 ) {
     let CodexSourceRowPlan {
+        source_path,
         metadata,
         source_rows,
         recoverable_cache,
@@ -81,7 +89,7 @@ fn apply_codex_source_row_plan(
     } else {
         source_rows
     };
-    let Some(mut source_cache) = row_cache(&key_path(key), &metadata, rows) else {
+    let Some(mut source_cache) = row_cache(&source_path, &metadata, rows) else {
         return;
     };
     source_cache.record_scan_range(scan_range);
@@ -95,10 +103,6 @@ fn apply_codex_source_row_plan(
     cache
         .codex_source_rows
         .insert(key.to_string(), source_cache);
-}
-
-fn key_path(key: &str) -> PathBuf {
-    PathBuf::from(key)
 }
 
 /// Artifact one Codex home reads and writes: its own when it has a scope, else the
@@ -336,6 +340,7 @@ pub(super) fn scan_codex_detailed_with_cache(
     relocate_moved_codex_rollouts(&mut cache, &sessions_dirs, &flat_listing, scan_range);
 
     let cached_lineage = CodexLineagePlanner::new(&cache);
+    let mut alias_copies = Vec::new();
     let (mut candidates, discovery_complete) = scanner.collect_codex_candidates(
         &sessions_dirs,
         scan_range,
@@ -344,7 +349,20 @@ pub(super) fn scan_codex_detailed_with_cache(
         &flat_listing,
         cancel,
         &mut stats,
+        &mut alias_copies,
     );
+    // A cached entry under a path that aliases a file already queued this pass
+    // (a root that is now a link to another root) is a stale copy from before
+    // the alias existed. Dropping it keeps each physical file counted once, and
+    // the lineage planner is rebuilt so it no longer sees the dropped entries.
+    let cached_lineage = if alias_copies.is_empty() {
+        cached_lineage
+    } else {
+        for copy in &alias_copies {
+            drop_codex_cache_path(&mut cache, copy);
+        }
+        CodexLineagePlanner::new(&cache)
+    };
     let candidate_limit = if scanner.options.codex_candidate_limit == 0 {
         usize::MAX
     } else {
@@ -523,7 +541,7 @@ pub(super) fn scan_codex_detailed_with_cache(
         {
             return true;
         }
-        Path::new(path).exists()
+        codex_cache_path_present(path)
             && is_codex_path_in_scan_window(Path::new(path), &sessions_dirs, scan_range)
     });
     if discovery_complete

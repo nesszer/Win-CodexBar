@@ -18,19 +18,23 @@ const SCHEMA: &str = "CREATE TABLE projects (id TEXT PRIMARY KEY, name TEXT);
 fn write_database(home: &Path, projects: &[(&str, &str)], roots: &[(&str, &str)]) -> PathBuf {
     fs::create_dir_all(home).unwrap();
     let path = home.join("state_5.sqlite");
-    let conn = Connection::open(&path).unwrap();
+    let mut conn = Connection::open(&path).unwrap();
     conn.execute_batch(SCHEMA).unwrap();
+    // One commit for every row. In autocommit mode each INSERT is its own
+    // journaled, fsync'd transaction, and these fixtures write about 1,000 rows.
+    let tx = conn.transaction().unwrap();
     for (id, name) in projects {
-        conn.execute("INSERT INTO projects VALUES (?1, ?2)", params![id, name])
+        tx.execute("INSERT INTO projects VALUES (?1, ?2)", params![id, name])
             .unwrap();
     }
     for (id, root) in roots {
-        conn.execute(
+        tx.execute(
             "INSERT INTO project_roots VALUES (?1, ?2)",
             params![id, root],
         )
         .unwrap();
     }
+    tx.commit().unwrap();
     path
 }
 

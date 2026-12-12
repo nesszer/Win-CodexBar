@@ -25,6 +25,9 @@ export type { NamedExtraMetricOption } from "../generated/NamedExtraMetricOption
 export type { ProviderAccountUsageBridge } from "../generated/ProviderAccountUsageBridge";
 export type { ProviderChartData } from "../generated/ProviderChartData";
 export type { ProviderDetail } from "../generated/ProviderDetail";
+export type { PaceBudgetSnapshot } from "../generated/PaceBudgetSnapshot";
+export type { PaceChartSnapshot } from "../generated/PaceChartSnapshot";
+export type { WindowPaceDetail } from "../generated/WindowPaceDetail";
 export type { ProviderLocalUsageSummary } from "../generated/ProviderLocalUsageSummary";
 export type { ProviderTokenAccountsBridge } from "../generated/ProviderTokenAccountsBridge";
 export type { QuotaWindowHistoryBridge } from "../generated/QuotaWindowHistoryBridge";

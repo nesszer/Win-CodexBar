@@ -1360,6 +1360,27 @@ fn cli_json_pace_shows_notion_month_end_billing_period() {
     assert!((expected - 100.0 * 18.0 / 28.0).abs() < 0.01, "{expected}");
 }
 
+#[test]
+fn json_usage_carries_codex_plan_observation_when_reported() {
+    let observed_at = chrono::DateTime::from_timestamp(1_800_000_000 - 30, 0).unwrap();
+    let mut usage = UsageSnapshot::new(RateWindow::new(10.0));
+    usage.plan_observation = crate::core::ProviderPlanObservation::new(
+        Some("pro"),
+        crate::core::PlanSource::UsageResponse,
+        observed_at,
+    );
+    let json = render_json_result(ProviderId::Codex, fetch_result(usage), None, None);
+    assert_eq!(json["usage"]["plan_observation"]["raw_plan"], "pro");
+    assert_eq!(
+        json["usage"]["plan_observation"]["source"],
+        "usage_response"
+    );
+
+    let plain = UsageSnapshot::new(RateWindow::new(10.0));
+    let json = render_json_result(ProviderId::Codex, fetch_result(plain), None, None);
+    assert!(json["usage"].get("plan_observation").is_none(), "{json}");
+}
+
 mod app_cache_fallback {
     use super::super::fetch_helpers::{
         AppCacheFallback, app_cache_fallback, render_app_cache_json, render_app_cache_text,
@@ -1569,4 +1590,34 @@ fn usage_cookies_off_keeps_kimi_and_codex_key_lanes() {
         );
         assert!(!ctx.manual_cookie_missing, "{provider:?}");
     }
+}
+
+#[test]
+fn serve_usage_runs_a_provider_with_its_active_token_account_or_stored_key() {
+    let mut openrouter = ProviderAccountData::new();
+    openrouter.add_account(TokenAccount::new("Work", "sk-or-v1-work"));
+    openrouter.set_active(0);
+    let settings = Settings::default();
+
+    let mut ctx = FetchContext::default();
+    super::fetch_helpers::apply_credentials(
+        ProviderId::OpenRouter,
+        &settings,
+        Some(&openrouter),
+        || Some("sk-or-v1-stored".to_string()),
+        &mut ctx,
+    )
+    .unwrap();
+    assert_eq!(ctx.api_key.as_deref(), Some("sk-or-v1-work"));
+
+    let mut ctx = FetchContext::default();
+    super::fetch_helpers::apply_credentials(
+        ProviderId::OpenRouter,
+        &settings,
+        None,
+        || Some("sk-or-v1-stored".to_string()),
+        &mut ctx,
+    )
+    .unwrap();
+    assert_eq!(ctx.api_key.as_deref(), Some("sk-or-v1-stored"));
 }

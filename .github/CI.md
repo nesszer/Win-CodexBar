@@ -18,7 +18,46 @@ tags are ignored by that workflow so CircleCI cannot create a competing
 release build or publisher. The validation job has no GitHub release-write
 credential.
 
-The hosted PR check delegates to scripts/local-check.ps1 -Slice ci:
+The pr-check job runs on four parallel nodes. All nodes run the same job, so
+GitHub still shows one status, `ci/circleci: pr-check`:
+
+- Node 0 runs `-Slice ci-rust-checks`: the CI helper tests, format and
+  write-safety tests, then `cargo clippy --workspace`.
+- Node 1 runs `-Slice ci-tests-a`: `cargo test --workspace --no-run
+  --timings`, then `cargo test --workspace -- providers:: cli:: commands::`,
+  then the generated bridge types drift check.
+- Node 3 runs `-Slice ci-tests-b`: the same test build, then
+  `cargo test --workspace -- --skip providers:: --skip cli:: --skip commands::`,
+  then the drift and orphan checks. libtest runs a test whose path contains any
+  filter and skips one that contains any `--skip`, so the two halves are
+  complementary and every test runs once. The split filters live in one list
+  in `local-check.ps1`. With `providers::` alone, warm job 2475 took 29 s of
+  lib tests on node 1 and 59 s plus 18 s of Tauri tests on node 3, so `cli::`
+  and the Tauri `commands::` tests moved to node 1.
+- Node 2 runs `-Slice ci-frontend`: the guard script tests, then the frontend
+  install, notices, lint, anti-slop checks, build and tests.
+- `-Slice ci` runs every step once, in the order below: the fast checks,
+  then the frontend, then clippy and the Rust tests. Blacksmith, fork
+  validation and local runs use it.
+
+The test nodes set the run time, because each test build has to finish before
+its tests. Measured on PRs without Rust changes (2026-12-10), the warm
+four-node runs took 240 s (job 2475) and 288 s (job 2476) against 305 s and
+342 s for three-node runs (jobs 2470 and 2459). Node time summed over the
+nodes, which is what credits follow, went from 679 to 735 s to 809 to 890 s,
+or about 10 to 30% more. These are two runs each. The test build alone took
+59 to 120 s between warm runs of the same tree, so it, not the test split, now
+decides most of the run time. Earlier history, from 2026-12-09: two-node runs
+took 326 to 545 s and three-node runs 305 to 397 s.
+The test nodes run the Rust tests with `RUST_TEST_THREADS=8`. Most tests wait on
+processes, sockets or timeouts, so the lib tests take about 70 s with 8 threads
+instead of 84 s with 4. The 16-thread run was faster, but it slowed one
+timeout-bound PTY test too much. `Get-CiSliceForNode` throws on any split other
+than four nodes, so a parallelism change can't silently drop a slice.
+
+`scripts/run-circleci-pr-check.ps1` picks the slice from `CIRCLE_NODE_INDEX`
+and `CIRCLE_NODE_TOTAL`. The hosted PR check delegates to
+`scripts/local-check.ps1 -Slice ci` (on CircleCI, one slice per node):
 
 ~~~powershell
 powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File scripts\circleci-pr.tests.ps1
@@ -36,15 +75,259 @@ pnpm --dir apps/desktop-tauri run test:anti-slop
 pnpm --dir apps/desktop-tauri run build
 pnpm --dir apps/desktop-tauri test
 cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace --no-run --timings
 cargo test --workspace
 ~~~
 
 Fast checks run first, so a frontend or format mistake fails in about a
-minute instead of after the full Rust compile. CI builds use
-`CARGO_PROFILE_DEV_DEBUG=line-tables-only` and `CARGO_INCREMENTAL=0` to keep
-linking fast and the target cache small. Caches save only after a green run:
-keys are immutable, so a run that fails before the Rust compile must not
-claim the key with an empty `target`.
+minute. Caches save only after a green run: keys are immutable, so a run that
+fails before the Rust compile must not claim the key with an empty `target`.
+Each node has its own cache keys (the node index is part of the key). Parallel
+nodes that share one immutable key would race: the first finisher keeps a cache
+that lacks the other node's files, for example the pnpm store, which only node 2
+fills.
+
+Toolchains are not cached on CircleCI. Rust is installed fresh on every run:
+rustup fetches the pinned Rust version over HTTPS from static.rust-lang.org and
+checks each component against that release's manifest, which comes from the
+same host. Only node 2 (`ci-frontend`) needs Node. If the CircleCI image already
+reports the exact pinned version, that image Node is used as part of the trusted
+base image, with no download. Otherwise, the official zip is downloaded fresh
+and checked against the SHA-256 pinned in `scripts/circleci-pinned-node.sha256`
+before it is extracted. Any pipeline can write a
+CircleCI cache, so an executable toolchain is never restored from one. Setup
+seconds (Rust, and Node and pnpm on node 2) are written to
+`setup-timings-<slice>.txt` in the `ci-timings` artifact.
+
+The build caches (`pr-check-target-v6`, `pr-check-cargo-v2` and
+`pr-check-pnpm-v2`) still restore code that later runs execute: build-script
+and proc-macro binaries, crate sources and pnpm packages. They are kept on
+purpose (decided 2026-12-09) because of where the trust boundary sits:
+- Only people with push access can start a pipeline that writes them. Fork PRs
+  never run on CircleCI.
+- The job holds no secrets, and nothing it builds ships.
+
+The worst a planted cache can do is fake a green `pr-check`. If any of the
+three is suspect, bump all three key prefixes together (for example
+`pr-check-target-v6` to `-v7`, `pr-check-cargo-v2` to `-v3`, and
+`pr-check-pnpm-v2` to `-v3`). A restored target cache runs build scripts and
+proc macros, and those can write into the Cargo registry or pnpm store that the
+same job saves later, so bumping only one prefix is not enough. The bump only
+protects runs whose config has the new prefixes: the old caches stay in place,
+and a run on a commit without the bump still restores them. Cancel runs that
+started before the bump, and merge `main` into open branches before trusting
+their next green check. Until 2026-12-21 the target restore keys also end with
+`pr-check-target-v5-` (main scope) and `pr-check-target-v4-` fallbacks that a
+bump does not touch: if those entries are suspect, delete those restore keys in
+the same change.
+
+The target cache also keeps incremental state for workspace crates
+(`CARGO_PROFILE_DEV_INCREMENTAL=true`; dependencies stay non-incremental). Its
+key is `pr-check-target-v6-<node>-<scope>-<rust>-<lock>-<manifests>-<week>-<epoch>`.
+The gate step writes `.circleci-cache-scope`. It holds `main` on a non-PR
+`main` push and `branch:<name>` on every other branch, `master` included
+because it is unprotected. The step also always writes `main` to
+`.circleci-cache-scope-main`.
+
+Restores try these keys in order:
+1. The branch's own scope for the same node, Rust pin, lockfile, manifests and
+   ISO week (from `.circleci-cache-week`).
+2. The `main` scope with the same week.
+3. The newest `main`-scope state for the same manifests, then lockfile, then
+   Rust pin.
+4. The newest `main`-scope `v5` state, then a `v4` prefix. Both are kept for
+   the transition and removed after 2026-12-21.
+
+`v6` replaced `v5` on 2026-12-11. Branch caches saved before #1255 still had
+`rust/build.rs`, and the build script is part of `codexbar`'s build hash. So a
+branch that merged #1255 matched its old weekly key (same lockfile and
+manifests), but found only `codexbar` outputs with the wrong hash. It rebuilt
+the library cold, 158–233 s plus 257–385 s for the library tests (jobs 2599 and
+2600), and couldn't replace the immutable key until the week rolled over. The
+`v5` fallback is `main` scope only, so those branch caches are never
+restored again.
+
+A branch saves at most once per week per node, Rust pin, lockfile and
+manifests: a change to any of those, or a new week, misses key 1 and allows
+one more save. Unique epochs are for `main` only, so `master` follows the same
+rule.
+There is no older-week fallback in the branch's own scope, so a branch's first
+push of a new week restores from `main`.
+
+The scope checksum sits right after the node index, so through the stock
+config `main` never restores a `v6` cache that a PR branch saved, and PR
+branches save only into their own scope. Two limits apply:
+- The `v4` fallback is unscoped. Until it is removed, a `main` run that
+  misses every `v6` and `v5` key can still restore a `v4` cache a branch saved under the
+  old config.
+- This is not a hard boundary. CircleCI runs the branch's own
+  `.circleci/config.yml` and gate scripts, so a pusher who edits them can
+  still write any key, as before.
+
+A branch also prefers its own save from this week, even after it merges a
+much newer `main`, so its first restore after that merge can be stale.
+
+The saved key also ends with an epoch from `.circleci-cache-epoch`. It is
+`base` except on a `main` push whose Rust compile step ran past its limit
+(clippy over 90 s on node 0, the test build over 90 s on node 1) or that the
+proven-tree gate sent to a cache-age check. Such a push saves its state under
+a unique epoch — the UTC time to the minute plus the CircleCI build number — so
+every slow `main` run saves. Before 2026-12-10 the epoch was the UTC date and
+6-hour block: the first save in a block took the immutable key, so later slow
+builds in that block (jobs 2509 and 2510) could not save. Later runs restore the
+newest key under the week prefix. That restore key ends in a dash: CircleCI
+prefers an exact match over a newer prefix match, and job 2438 kept restoring an
+older exact week key until the dash made key 1 a pure prefix. Every save also
+writes `target/.circleci-cache-stamp` with the UTC build time, which the
+cache-age check reads. The gate reads GitHub statuses for
+`CBX_GITHUB_REPO`, set in the config: until 2026-12-10 it built the repo from
+`CIRCLE_PROJECT_USERNAME`/`REPONAME`, which name the CircleCI org, so every
+lookup got a 404 and every merge ran the full checks. Without the epoch, every
+run restored the first save of the week; on 2026-12-09 node 1's test build grew
+from 160 s to 450 s within a day as `main` moved on. A refresh costs about 290 s
+and 2.1 GiB of upload on node 1, and 30 s and 1.1 GiB on node 0 (job 2436). PR
+branches never add an epoch. The test build limit was 220 s until 2026-12-10. A
+fresh build then took 55-61 s and an aged week cache 108-186 s, so the limit
+never fired; it is now 90 s.
+
+A PR branch saves its target cache only when that node's compile step (clippy
+on node 0, the test build on nodes 1 and 3) ran past the same 90 s limit; the
+provision step writes the decision to `.circleci-target-save`. A fast branch
+build halts before the target save, after the artifacts upload, so a small PR
+skips the 1.3 GiB, 45-67 s target saves on nodes 1 and 3 and the 0.7 GiB one
+on node 0. Node 2 has no compile limit and still saves its small target cache
+(0 s in jobs 2527 and 2541), and the registry and pnpm saves still run before
+the halt; their lockfile keys usually exist already, so they upload nothing.
+
+Before the save, `Remove-StaleIncrementalSessions` deletes every incremental
+session except the newest of each crate. rustc loads only the newest, and each
+build leaves the previous one behind, which almost doubled the cache. On node 1
+the target fell from 7.7 GB to 5.2 GB, the upload from 2.2 GiB to 1.3 GiB and
+the restore from 52 s to 35 s; an incremental rebuild of `codexbar` from the
+pruned state took 56 s, as before (jobs 2450 and 2451). The saving reaches a run
+only after the next save, so a week's cache saved before this change stays full
+size until the week or epoch changes.
+
+A fresh checkout gives every source file a new mtime, and cargo decides
+freshness by mtime, so without help every workspace crate rebuilds on every job
+even when no Rust changed. The provision step therefore keeps
+`target/.circleci-source-manifest`: the SHA-256 and exact mtime (in ticks) of
+every git-tracked file under `rust/`, `apps/desktop-tauri/src-tauri/`, `vendor/`,
+`.cargo/` and the root `Cargo.*` files.
+- **Restore.** The step reads and deletes the restored manifest before cargo
+  runs. For each file in the checkout's own list (never the manifest's paths)
+  whose current hash matches, it sets the saved mtime back.
+- **Changed files still rebuild.** A changed or unlisted file keeps the
+  checkout time, so cargo still rebuilds what depends on it.
+- **Added or removed files rebuild everything.** If a regular file was added or
+  removed since the save, nothing is restored. A macro that scans a folder at
+  compile time never lists the folder in cargo's dep-info, so a new file there
+  would otherwise go unnoticed. `static_loader!` over `rust/src/locale` is one
+  such macro.
+- **Save.** After the slice passes, the step writes a new manifest (temp file,
+  then rename) just before the save. If writing fails, the cache goes out with
+  no manifest and the next job rebuilds everything.
+- **What it's safe on.** Each restored file gets back exactly the content and
+  mtime it had when the saved build was up to date, so cargo makes the same
+  freshness decision it would have made then. The file list affects only
+  speed, never safety. The guarantee covers inputs cargo tracks: source files,
+  `include_str!`/`include_bytes!` files and build-script triggers. The
+  2026-12-11 audit found no other compile-time file reads in `codexbar`. The
+  desktop crate's `generate_context!` still rebuilds every job, so check it
+  before making that crate fresh.
+- **Recovery.** A planted manifest is part of a planted target cache, and the
+  prefix bump above covers it. A new key has no manifest, so every crate
+  rebuilds.
+
+Measured on #1255:
+- **No Rust change** (job 2559, against job 2540 before this change): clippy
+  went from 40–55 s to 9.5 s and the test build from 53–87 s to 20–21 s.
+- **Remaining rebuild:** only the desktop test binary still rebuilds, about
+  18 s. Its build script watches directories, and those still get fresh times.
+- **Changes still rebuild:** a fixture-only change (job 2560) and one break
+  per Rust node (job 2562) rebuilt `codexbar` and failed as expected.
+- **Cost:** the restore takes 1–9 s and the manifest write under 1 s per node.
+- **Wall time:** the job takes about as long as before (233 s in job 2540; 221
+  and 268 s in jobs 2559 and 2564). Node 2 (`ci-frontend`, 140–226 s) is the
+  longest node, so the gain is compute on the Rust nodes, not a faster check.
+
+Folders under `rust/`, `apps/desktop-tauri/src-tauri/`, `vendor/` and
+`.cargo/` get the newest mtime among their tracked contents after the file
+restore, but only when the file set matches. Every tracked file in those folders
+is in the manifest. Folders above the two single frontend files below are left
+alone, because they hold files the manifest doesn't list. A build script that watches a
+folder (`rerun-if-changed=src` in the desktop crate) compares that folder's
+newest mtime, folders included, against its last run. A changed file inside
+still makes every folder above it fresh.
+
+The manifest also lists the two frontend files the desktop crate embeds with
+`include_str!` (`apps/desktop-tauri/src/styles/tray-panel.css` and
+`apps/desktop-tauri/src/lib/trayScale.ts`). They are listed one by one, so other
+frontend files can come and go without breaking the file-set match.
+`scripts/circleci-pr.tests.ps1` fails when a crate embeds a file that the
+manifest doesn't list. Probes on #1257 rebuilt the desktop crate for a
+`tauri.conf.json` change and a capability change. An icon change rebuilt
+nothing, because `generate_context!` embeds the bundle icons without telling
+cargo, so the desktop `build.rs` now watches `rust/icons`.
+
+Before the save, `Remove-StaleWorkspaceOutputs` deletes older generations of the
+workspace crates' outputs. The `codexbar` hash changes whenever `Cargo.lock` or
+other inputs change, and nothing removed the old `.rlib`, test `.exe` and
+incremental folders, so the cache grew from 1.3 GiB to 3.3 GiB in a day (job
+2572: `incremental` 7.66 GiB, `deps` 3.53 GiB on node 1). It acts only when
+this job rebuilt the `codexbar` library, because then every current workspace
+output was rewritten after the job started, and it deletes only workspace
+outputs older than that. The library is identified by its
+`.fingerprint/codexbar-<hash>/lib-codexbar` entry, which no other unit writes.
+Output names can't identify it: in clippy's check mode the lib test, binary and
+binary test outputs are also named `libcodexbar-<hash>.rmeta`, so a test-only
+change would otherwise prune the current library on node 0. Deleting a build output can only cost a rebuild.
+
+`rust/build.rs` was removed with it: it embedded a `GIT_COMMIT` that nothing has read
+since the old native UI went, and it rebuilt `codexbar` on every commit.
+
+CI builds use `CARGO_PROFILE_DEV_DEBUG=0` (no PDB files, faster MSVC links) and
+`CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=rust-lld.exe`. Both are set only in
+the CircleCI job; release builds are not affected. A backtrace captured in a CI
+test run has no symbols. The Rust toolchain installs with rustup's `minimal`
+profile plus `rustfmt` and `clippy`.
+
+Each node writes `step-timings-<slice>.txt` (seconds per step) and, when cargo
+produced one, `cargo-timing.html` to `~/ci-timings`. CircleCI stores that folder
+as the job artifact `ci-timings`, including when a step fails.
+
+Main-push skip: a push to `main` or `master` skips the full checks when HEAD has
+the same git tree as one of its parents, that parent is the head of a PR into
+`main` or `master`, and every CircleCI job that reported `ci/circleci: pr-check`
+on it finished green. A branch-push pipeline halts green under the same status
+name, so one green job is not enough: a PR job still running or failed blocks the
+skip. A green status is not proof on its own, because every gate halt (budget-off,
+docs-only, proven tree, scope) also reports green — and so does a cache-age
+check that found the target cache fresh. At least one of those jobs must
+have run every node's slice: the gate follows the status link to the CircleCI job
+(public v2 and v1.1 reads in the project pinned by `CBX_CIRCLECI_PROJECT`) and
+needs that job to be pr-check in the workflow and at the commit the status names,
+finished green (`success` or `fixed`), with one green action per node on the step named "Provision pinned toolchain, run this node's
+local-check slice, prepare the target cache". `scripts/circleci-pr.tests.ps1`
+fails if `config.yml` renames that step. Jobs from a branch whose `config.yml` used
+an older step name don't count. The skip runs after the budget and scope gates and
+fails open: any git, API or rate-limit error runs the full checks, and the log says
+why. Merge-queue pushes (`gh-readonly-queue/...`) and PR builds never take this
+skip. Cost: merging a docs-only PR (which halted at the docs-only gate) runs the
+full checks on its `main` push. Limit: the gate guards against PR runs that halted
+before the checks, not against a reviewed tree whose scripts behave differently on
+PR runs; the gate and the project pin are part of that same tree.
+
+On a proven-tree skip of a `main` push, the nodes whose slice refreshes the target cache
+(`ci-rust-checks`, `ci-tests-a`, `ci-tests-b`) do not halt: the gate writes
+`.circleci-refresh-check` holding this job's `CIRCLE_WORKFLOW_JOB_ID`, and the
+slice step honors it only on a non-PR `main` build whose job id
+matches, so a marker committed to the tree never skips a slice. It then reads the restored
+`target/.circleci-cache-stamp`. A stamp from the same UTC date and 6-hour block
+as now means the cache is fresh, so the node halts and no save runs; a missing
+or stale stamp runs the slice as normal and saves under a unique epoch
+(`-RefreshCheck`). Node 2 (`ci-frontend`) and unsplit runs halt as before, so
+such a job reports green but never counts as proof for a later skip.
 
 CircleCI's GitHub App trigger and auto-cancel settings live outside the
 repository. Keep PR, default-branch, and budget rules there; do not add a

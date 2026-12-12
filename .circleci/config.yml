@@ -6,6 +6,11 @@ orbs:
 
 jobs:
   pr-check:
+    # Four nodes: node 0 runs ci-rust-checks (helper tests, fmt, clippy), node 1 runs
+    # ci-tests-a, node 2 runs ci-frontend and node 3 runs ci-tests-b (see
+    # run-circleci-pr-check.ps1). Nodes 1 and 3 each build the full test binaries and
+    # run part of the tests by path, so no node runs all of them.
+    parallelism: 4
     executor:
       name: win/default
       size: medium
@@ -14,13 +19,34 @@ jobs:
       # Stable relative target dir so the target cache below is portable and
       # every cargo invocation in local-check.ps1 shares one cache.
       CARGO_TARGET_DIR: target
-      # Lean CI builds: line tables keep panic backtraces readable while making
-      # test binaries faster to link and the target cache far smaller to save
-      # and restore. Incremental output is useless on a fresh VM and only
-      # bloats the cache. Changing these changes every fingerprint, so the
-      # target cache key below carries its own version.
-      CARGO_PROFILE_DEV_DEBUG: line-tables-only
-      CARGO_INCREMENTAL: "0"
+      # Lean CI builds, CircleCI job only (release builds use their own scripts
+      # and GitHub Actions and are not affected).
+      # debug "0" writes no PDB files, so MSVC links are much faster and the
+      # target cache is smaller. Panic messages still print file:line, but a
+      # backtrace captured in a CI run has no symbols. No test asserts on
+      # symbolized backtraces (checked in rust/src and src-tauri).
+      # rust-lld replaces link.exe as the MSVC linker, which is also faster.
+      # Changing these changes every fingerprint, so the target cache key below
+      # carries its own version.
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld.exe
+      # Incremental compilation for workspace crates only: cargo applies
+      # CARGO_PROFILE_DEV_INCREMENTAL to workspace members and path deps, while
+      # registry deps stay non-incremental. The incremental state is kept in the
+      # target cache, so a workspace crate that does rebuild reuses unchanged
+      # codegen units instead of compiling from scratch; rustc checks every
+      # reused result against the current sources. Whether a crate rebuilds at
+      # all now depends on the source mtime manifest (provision step): a crate
+      # whose inputs all match it stays fresh. If a stale build or an
+      # incremental bug is ever suspected, bump the target key version below;
+      # a new key has no manifest, so every crate rebuilds.
+      CARGO_PROFILE_DEV_INCREMENTAL: "true"
+      # Two test threads per vCPU. Many codexbar tests wait on child processes,
+      # sockets or timeouts rather than the CPU, so the 5,932 lib tests took
+      # 84 s at 4 threads (the default), 70 s at 8 and 62 s at 16 on this
+      # executor (trial job 2424). 16 is not used: under that contention a PTY
+      # test with a 10 s timeout took 5.8 s instead of 1.9 s.
+      RUST_TEST_THREADS: "8"
       # Compile-time pipeline values are exported as environment variables,
       # never passed as command-line arguments: an empty-string argument does
       # not survive the Windows argv handoff to a child powershell.exe -File
@@ -29,56 +55,222 @@ jobs:
       # from the environment with [AllowEmptyString] defaults.
       CBX_PR_URL: << pipeline.event.context.github.pr_url >>
       CBX_PR_BASE_SHA: << pipeline.event.github.pull_request.base.sha >>
+      # GitHub owner/repo for the gates' unauthenticated status and pulls reads.
+      # CIRCLE_PROJECT_USERNAME/REPONAME hold the CircleCI org and project
+      # (Neszr/Win-codexbar), which GitHub answers with 404, so the proven-tree
+      # gate never skipped a main push (job 2457).
+      CBX_GITHUB_REPO: nesszer/Win-CodexBar
+      # CircleCI project for the proven-tree gate's evidence reads: a parent's
+      # green pr-check counts only when its job ran every node's slice step.
+      # Pinned here, never taken from an API response.
+      CBX_CIRCLECI_PROJECT: circleci/NEXu54nDSfmgyJzxZ94jPH/D9XGye15Fdwi1TbFiykFTY
     steps:
       - checkout
       - run:
-          name: Budget, trigger, and docs-only gates
+          name: Budget, trigger, and docs-only gates; stamp the target cache week
           shell: powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass
           command: |
             $ErrorActionPreference = 'Stop'
             & powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path (Get-Location).Path 'scripts\circleci-pr-gates.ps1')
             if ($LASTEXITCODE -ne 0) { throw "circleci-pr-gates.ps1 failed with exit code $LASTEXITCODE" }
+            # The target cache key carries this ISO week, a scope and an epoch
+            # that starts as 'base' (chosen again after the slice runs); see
+            # scripts/circleci-pr-common.ps1. Stamped here, not in a step of its
+            # own: each step costs about 5 s.
+            $root = (Get-Location).Path
+            . (Join-Path $root 'scripts\circleci-pr-common.ps1')
+            $stamp = Get-IsoWeekStamp -Date ([datetime]::UtcNow)
+            $scope = Get-TargetCacheScope -Branch ([string]$env:CIRCLE_BRANCH) -PrUrl ([string]$env:CBX_PR_URL)
+            $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+            [System.IO.File]::WriteAllText((Join-Path $root '.circleci-cache-week'), ($stamp + [char]10), $utf8NoBom)
+            [System.IO.File]::WriteAllText((Join-Path $root '.circleci-cache-epoch'), ('base' + [char]10), $utf8NoBom)
+            [System.IO.File]::WriteAllText((Join-Path $root '.circleci-cache-scope'), ($scope + [char]10), $utf8NoBom)
+            [System.IO.File]::WriteAllText((Join-Path $root '.circleci-cache-scope-main'), ('main' + [char]10), $utf8NoBom)
+            Write-Host "Target cache week: $stamp"
+            Write-Host "Target cache scope: $scope"
+      # Caches are per node (CIRCLE_NODE_INDEX). Parallel nodes that share one
+      # immutable key race: the first finisher saves the key, and the other node's
+      # files never reach it. For example, only node 2 fills the pnpm store, so a
+      # node 0 or node 1 save under a shared key would freeze a cache with no pnpm store.
       - restore_cache:
           name: Restore Cargo registry and git cache
           keys:
-            - pr-check-cargo-{{ checksum "Cargo.lock" }}
-            - pr-check-cargo-
+            - pr-check-cargo-v2-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum "Cargo.lock" }}
+            - pr-check-cargo-v2-{{ .Environment.CIRCLE_NODE_INDEX }}-
       - restore_cache:
           name: Restore pnpm store cache
           keys:
-            - pr-check-pnpm-{{ checksum "apps/desktop-tauri/pnpm-lock.yaml" }}
-            - pr-check-pnpm-
+            - pr-check-pnpm-v2-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum "apps/desktop-tauri/pnpm-lock.yaml" }}
+            - pr-check-pnpm-v2-{{ .Environment.CIRCLE_NODE_INDEX }}-
+      # Target keys are immutable and saved once. The scope checksum right after
+      # the node index comes from .circleci-cache-scope ('main' on a non-PR
+      # main push, 'branch:<name>' otherwise, master included) or the constant
+      # .circleci-cache-scope-main, so with this config main never restores a v6
+      # cache a PR branch saved, while a branch still falls back to main's. Without the week
+      # segment, the incremental state would freeze until Cargo.lock or a
+      # manifest changed, so the first green run each week saves a fresh state.
+      # Key 1 ends in a dash so it never equals a saved key: CircleCI prefers an
+      # exact match over a newer prefix match (job 2438 kept restoring an older
+      # exact key). As a prefix it matches every epoch of this week and restores
+      # the newest, so a main push that refreshed a stale cache is picked up at
+      # once. Keys 2-5 restore the newest main-scope state instead: same
+      # manifests this week, then any manifests with the same lockfile, any
+      # lockfile on the same pinned Rust. Keys 6 and 7 are transition fallbacks,
+      # removed after 2026-12-21: the newest main-scope v5 state, then v4. v6
+      # replaced v5 on 2026-12-11 because branch caches saved before #1255 still
+      # had rust/build.rs, so branches that merged #1255 restored codexbar
+      # outputs with the wrong hash and rebuilt it cold until the week rolled over.
+      # The v5 fallback is main scope only, so those branch caches are never used.
       - restore_cache:
-          name: Restore Cargo target cache (exact or older same-Rust fallback)
+          name: Restore Cargo target cache (own scope this week, then main scope, then v5 main, then v4)
           keys:
-            - pr-check-target-v2-{{ checksum "scripts/circleci-pinned-rust.txt" }}-{{ checksum "Cargo.lock" }}-{{ checksum "Cargo.toml" }}-{{ checksum "rust/Cargo.toml" }}-{{ checksum "apps/desktop-tauri/src-tauri/Cargo.toml" }}
-            - pr-check-target-v2-{{ checksum "scripts/circleci-pinned-rust.txt" }}-{{ checksum "Cargo.lock" }}-
+            - pr-check-target-v6-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum ".circleci-cache-scope" }}-{{ checksum "scripts/circleci-pinned-rust.txt" }}-{{ checksum "Cargo.lock" }}-{{ checksum "Cargo.toml" }}-{{ checksum "rust/Cargo.toml" }}-{{ checksum "apps/desktop-tauri/src-tauri/Cargo.toml" }}-{{ checksum ".circleci-cache-week" }}-
+            - pr-check-target-v6-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum ".circleci-cache-scope-main" }}-{{ checksum "scripts/circleci-pinned-rust.txt" }}-{{ checksum "Cargo.lock" }}-{{ checksum "Cargo.toml" }}-{{ checksum "rust/Cargo.toml" }}-{{ checksum "apps/desktop-tauri/src-tauri/Cargo.toml" }}-{{ checksum ".circleci-cache-week" }}-
+            - pr-check-target-v6-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum ".circleci-cache-scope-main" }}-{{ checksum "scripts/circleci-pinned-rust.txt" }}-{{ checksum "Cargo.lock" }}-{{ checksum "Cargo.toml" }}-{{ checksum "rust/Cargo.toml" }}-{{ checksum "apps/desktop-tauri/src-tauri/Cargo.toml" }}-
+            - pr-check-target-v6-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum ".circleci-cache-scope-main" }}-{{ checksum "scripts/circleci-pinned-rust.txt" }}-{{ checksum "Cargo.lock" }}-
+            - pr-check-target-v6-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum ".circleci-cache-scope-main" }}-{{ checksum "scripts/circleci-pinned-rust.txt" }}-
+            - pr-check-target-v5-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum ".circleci-cache-scope-main" }}-{{ checksum "scripts/circleci-pinned-rust.txt" }}-
+            - pr-check-target-v4-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum "scripts/circleci-pinned-rust.txt" }}-
       - run:
-          name: Provision pinned toolchain and run local-check ci slice
+          name: Provision pinned toolchain, run this node's local-check slice, prepare the target cache
           shell: powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass
           no_output_timeout: 60m
           command: |
             $ErrorActionPreference = 'Stop'
+            $root = (Get-Location).Path
+            . (Join-Path $root 'scripts\circleci-pr-common.ps1')
+            # The checkout gives every source file a new mtime, so cargo would
+            # rebuild every workspace crate. A file whose SHA-256 still matches the
+            # manifest saved with the restored target cache gets its mtime from
+            # then back; a changed or unlisted file keeps the checkout time and
+            # rebuilds. The manifest is deleted as it is read and rewritten below
+            # only after the slice passes, so it always describes the target state
+            # it is saved with (Restore-SourceMtimes in scripts/circleci-pr-common.ps1).
+            $sourceManifest = Join-Path $root 'target\.circleci-source-manifest'
+            # Workspace build outputs written before this moment are an older
+            # generation once this job rebuilds codexbar (Remove-StaleWorkspaceOutputs below).
+            $jobStartUtc = [datetime]::UtcNow
+            try {
+                $mtimeStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
+                $mtimeRestore = Restore-SourceMtimes -RepoRoot $root -ManifestPath $sourceManifest -Paths @(Get-SourceManifestPaths -RepoRoot $root)
+                Write-Host ("Source mtimes: restored {0} files and {1} folders, kept {2} (manifest found: {3}, valid: {4}, same files: {5}) in {6:N1} s" -f $mtimeRestore.Restored, $mtimeRestore.DirsRestored, $mtimeRestore.Kept, $mtimeRestore.ManifestFound, $mtimeRestore.ManifestValid, $mtimeRestore.FileSetMatches, $mtimeStopwatch.Elapsed.TotalSeconds)
+            } catch {
+                Write-Host "Source mtime restore skipped, every crate rebuilds: $($_.Exception.Message)"
+                if (Test-Path -LiteralPath $sourceManifest) { Remove-Item -LiteralPath $sourceManifest -Force }
+            }
             $pinnedRust = (Get-Content -Raw -LiteralPath 'scripts\circleci-pinned-rust.txt').Trim()
+            $pinnedNode = (Get-Content -Raw -LiteralPath 'scripts\circleci-pinned-node.txt').Trim()
+            # A main push the proven-tree gate skipped leaves .circleci-refresh-check:
+            # this node then checks the restored target cache's build stamp before
+            # running anything. A stamp from the current UTC 6-hour block means the
+            # cache is fresh: halt so no save runs. A missing or stale stamp means
+            # the cache is old: run the slice and save under a unique epoch.
+            $refreshCheck = $false
+            $markerFile = Join-Path $root '.circleci-refresh-check'
+            $markerText = if (Test-Path -LiteralPath $markerFile) { [string](Get-Content -Raw -LiteralPath $markerFile) } else { $null }
+            if (Test-RefreshCheckMarker -MarkerText $markerText -JobId ([string]$env:CIRCLE_WORKFLOW_JOB_ID) -Branch ([string]$env:CIRCLE_BRANCH) -PrUrl ([string]$env:CBX_PR_URL)) {
+                $stampFile = Join-Path $root 'target\.circleci-cache-stamp'
+                $stampText = ''
+                if (Test-Path -LiteralPath $stampFile) {
+                    try { $stampText = [string](Get-Content -Raw -LiteralPath $stampFile) } catch { $stampText = '' }
+                }
+                if (Test-TargetCacheStampFresh -StampText $stampText -UtcNow ([datetime]::UtcNow)) {
+                    Write-Host 'Target cache stamp is from the current UTC 6-hour block: skipping this node''s slice; no cache save runs.'
+                    & circleci-agent step halt
+                    if ($LASTEXITCODE -ne 0) { throw "circleci-agent step halt exited with code $LASTEXITCODE" }
+                    exit 0
+                }
+                Write-Host 'Target cache stamp is missing or stale: running this node''s slice so the cache refreshes.'
+                $refreshCheck = $true
+            }
             & powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path (Get-Location).Path 'scripts\run-circleci-pr-check.ps1') `
               -RustVersion $pinnedRust `
-              -NodeVersion '24.22.1' `
+              -NodeVersion $pinnedNode `
               -NodeMajor 24
             if ($LASTEXITCODE -ne 0) { throw "run-circleci-pr-check.ps1 failed with exit code $LASTEXITCODE" }
+            # A main push whose Rust compile step ran past its limit, or a
+            # proven-tree-skipped push checking the cache age, saves a fresh target
+            # cache under a unique epoch, so every slow main run saves; every other
+            # run keeps 'base' and saves at most once a week (Get-TargetCacheEpoch in scripts/circleci-pr-common.ps1).
+            $slice = Get-CiSliceForNode -NodeIndex ([string]$env:CIRCLE_NODE_INDEX) -NodeTotal ([string]$env:CIRCLE_NODE_TOTAL)
+            $timingsFile = Join-Path $env:USERPROFILE "ci-timings\step-timings-$slice.txt"
+            $timings = if (Test-Path -LiteralPath $timingsFile) { [string](Get-Content -Raw -LiteralPath $timingsFile) } else { '' }
+            $epoch = Get-TargetCacheEpoch -Branch ([string]$env:CIRCLE_BRANCH) -Slice $slice -TimingsText $timings -UtcNow ([datetime]::UtcNow) -RefreshCheck:$refreshCheck -BuildNumber ([string]$env:CIRCLE_BUILD_NUM)
+            $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+            [System.IO.File]::WriteAllText((Join-Path $root '.circleci-cache-epoch'), ($epoch + [char]10), $utf8NoBom)
+            Write-Host "Target cache epoch ($slice on $env:CIRCLE_BRANCH): $epoch"
+            # A branch node saves its own target cache only when its compile
+            # step ran past the refresh limit; a fast build skips the save
+            # (Get-TargetCacheSaveDecision in scripts/circleci-pr-common.ps1).
+            $scope = ([string](Get-Content -Raw -LiteralPath (Join-Path $root '.circleci-cache-scope'))).Trim()
+            $saveDecision = Get-TargetCacheSaveDecision -Scope $scope -Slice $slice -TimingsText $timings
+            [System.IO.File]::WriteAllText((Join-Path $root '.circleci-target-save'), ($saveDecision + [char]10), $utf8NoBom)
+            Write-Host "Target cache save ($slice, $scope): $saveDecision"
+            # The stamp records when this target state was built; a main push the
+            # proven-tree gate skipped restores it to decide whether to refresh.
+            $targetDir = Join-Path $root 'target'
+            if (-not (Test-Path -LiteralPath $targetDir)) { New-Item -ItemType Directory -Force -Path $targetDir | Out-Null }
+            [System.IO.File]::WriteAllText((Join-Path $targetDir '.circleci-cache-stamp'), ([datetime]::UtcNow.ToString('o', [System.Globalization.CultureInfo]::InvariantCulture) + [char]10), $utf8NoBom)
+            # Drop older generations of the workspace crates' outputs, which the
+            # cache would otherwise carry forever (1.3 GiB grew to 3.3 GiB in a
+            # day). It acts only when this job rebuilt codexbar, so every current
+            # output was rewritten after $jobStartUtc; deleting an output can only
+            # cost a rebuild, never a wrong result.
+            $trimStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
+            $trim = Remove-StaleWorkspaceOutputs -TargetDebugDir (Join-Path $root 'target\debug') -JobStartUtc $jobStartUtc
+            Write-Host ("Stale workspace outputs: triggered {0}, removed {1} files and {2} folders ({3:N2} GiB) in {4:N1} s" -f $trim.Triggered, $trim.FilesRemoved, $trim.DirsRemoved, ($trim.BytesRemoved / 1GB), $trimStopwatch.Elapsed.TotalSeconds)
+            # Only the newest incremental session of each crate is ever loaded again.
+            $pruneStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
+            $pruned = Remove-StaleIncrementalSessions -IncrementalDir (Join-Path $root 'target\debug\incremental')
+            Write-Host ("Removed {0} stale incremental session entries in {1:N1} s" -f $pruned, $pruneStopwatch.Elapsed.TotalSeconds)
+            # Record each source file's hash and mtime for the next job's restore.
+            # Without a manifest the next job rebuilds every crate, which is safe.
+            try {
+                $manifestStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
+                $manifestEntries = Write-SourceManifest -RepoRoot $root -ManifestPath $sourceManifest -Paths @(Get-SourceManifestPaths -RepoRoot $root)
+                Write-Host ("Source manifest: {0} files in {1:N1} s" -f $manifestEntries, $manifestStopwatch.Elapsed.TotalSeconds)
+            } catch {
+                Write-Host "Source manifest not written, the next job rebuilds every crate: $($_.Exception.Message)"
+                if (Test-Path -LiteralPath $sourceManifest) { Remove-Item -LiteralPath $sourceManifest -Force }
+            }
       - save_cache:
           name: Save Cargo registry and git cache
-          key: pr-check-cargo-{{ checksum "Cargo.lock" }}
+          key: pr-check-cargo-v2-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum "Cargo.lock" }}
           paths:
             - ~/.cargo/registry
             - ~/.cargo/git
       - save_cache:
           name: Save pnpm store cache
-          key: pr-check-pnpm-{{ checksum "apps/desktop-tauri/pnpm-lock.yaml" }}
+          key: pr-check-pnpm-v2-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum "apps/desktop-tauri/pnpm-lock.yaml" }}
           paths:
             - ~/AppData/Local/pnpm/store
+      - store_artifacts:
+          name: Store step timings and cargo timing report
+          path: ~/ci-timings
+          destination: ci-timings
+          when: always
+      # Runs after the artifacts upload so a fast branch build still leaves its
+      # timings behind. 'skip' in .circleci-target-save means the compile step
+      # stayed within its limit: halt before the 45-67 s, 1.3 GiB target save.
+      - run:
+          name: Skip the target cache save after a fast branch build
+          shell: powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass
+          command: |
+            $ErrorActionPreference = 'Stop'
+            $root = (Get-Location).Path
+            $saveFile = Join-Path $root '.circleci-target-save'
+            $saveDecision = 'save'
+            if (Test-Path -LiteralPath $saveFile) {
+                $saveDecision = ([string](Get-Content -Raw -LiteralPath $saveFile)).Trim()
+            }
+            if ($saveDecision -ceq 'skip') {
+                Write-Host 'Branch build finished within its compile limit: no target cache save.'
+                & circleci-agent step halt
+                if ($LASTEXITCODE -ne 0) { throw "circleci-agent step halt exited with code $LASTEXITCODE" }
+            }
       - save_cache:
           name: Save Cargo target cache
-          key: pr-check-target-v2-{{ checksum "scripts/circleci-pinned-rust.txt" }}-{{ checksum "Cargo.lock" }}-{{ checksum "Cargo.toml" }}-{{ checksum "rust/Cargo.toml" }}-{{ checksum "apps/desktop-tauri/src-tauri/Cargo.toml" }}
+          key: pr-check-target-v6-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum ".circleci-cache-scope" }}-{{ checksum "scripts/circleci-pinned-rust.txt" }}-{{ checksum "Cargo.lock" }}-{{ checksum "Cargo.toml" }}-{{ checksum "rust/Cargo.toml" }}-{{ checksum "apps/desktop-tauri/src-tauri/Cargo.toml" }}-{{ checksum ".circleci-cache-week" }}-{{ checksum ".circleci-cache-epoch" }}
           paths:
             - target
 

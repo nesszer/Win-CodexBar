@@ -12,7 +12,6 @@ import { useLocale } from "../hooks/useLocale";
 import { isLocaleKey } from "../i18n/keys";
 import { providerListsConversations, providerSupportsChartData } from "../lib/providerCharts";
 import { cardConversationsModel } from "../lib/cardConversations";
-import { providerAllowsPace } from "../lib/providerPace";
 import { hideOpenAiApiProjectId } from "../lib/openAiApiIdentity";
 import {
   claudePlanDateNote,
@@ -296,9 +295,7 @@ export default function MenuCard({
   const metricDisplay = {
     resetTimeRelative,
     showResetWhenExhausted,
-    showPace:
-      showPace &&
-      providerAllowsPace(provider.providerId, provider.sourceLabel, provider.paceAuthoritative),
+    showPace: showPace && provider.paceAuthoritative !== false,
     showAsUsed,
     compactOverview,
     monthlyLimitBlockNow,

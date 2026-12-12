@@ -393,6 +393,29 @@ fn billing_snapshot_uses_full_weekly_cycle_for_pace() {
 }
 
 #[test]
+fn weekly_billing_cycle_shape_for_reset_detection() {
+    let resets = Utc::now() + chrono::Duration::days(2);
+    let result = result_from_billing(
+        GrokBillingSnapshot {
+            used_percent: Some(42.0),
+            used_percent_is_wire_published: true,
+            used_percent_is_implicit_zero: false,
+            resets_at: Some(resets),
+            window_minutes: Some(10_080),
+            product_usage: Vec::new(),
+        },
+        "grok-cli",
+        None,
+        None,
+        Some("SuperGrok".into()),
+    );
+
+    assert_eq!(result.usage.primary.window_minutes, Some(10_080));
+    assert!(!result.usage.primary.is_informational);
+    assert!(result.usage.secondary.is_none());
+}
+
+#[test]
 fn monthly_cycle_stays_monthly_with_six_days_remaining() {
     let now = Utc::now();
     let resets = now + chrono::Duration::days(6);

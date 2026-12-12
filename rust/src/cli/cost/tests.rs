@@ -311,6 +311,7 @@ fn opencodego_with_unknown_glm_tokens() -> CostResult {
                     output_tokens: 400,
                     cached_tokens: 50,
                     reasoning_tokens: None,
+                    ..ModelTokenCounts::default()
                 },
             )]),
             unknown_token_rows: 2,
@@ -374,4 +375,156 @@ fn known_token_payload_keeps_numeric_fields_and_omits_unknown_count() {
     let payload = &payloads[0];
     assert_eq!(payload["tokens"]["input"], 1000);
     assert!(payload.get("unknownTokenRowCount").is_none());
+}
+
+#[test]
+fn pi_json_projects_withhold_paths_under_hide_personal_info() {
+    use crate::pi_session_cost::{PiProjectBreakdown, PiUsageTotals};
+    let results = [CostResult {
+        provider: "pi".to_string(),
+        display_name: "Pi".to_string(),
+        summary: CostSummary {
+            pi_projects: vec![PiProjectBreakdown {
+                path: Some("/Users/alice/proj".to_string()),
+                slug: None,
+                totals: PiUsageTotals {
+                    requests: 1,
+                    cost_usd: 0.5,
+                    input_tokens: 10,
+                    ..Default::default()
+                },
+            }],
+            ..Default::default()
+        },
+        supported: true,
+        token_history: None,
+    }];
+    let hidden_settings = Settings {
+        hide_personal_info: true,
+        ..Default::default()
+    };
+    let hidden = build_json_payloads(
+        &results,
+        CostReportingPeriod::MonthToDate,
+        12,
+        &hidden_settings,
+    );
+    assert_eq!(hidden[0]["projects"][0]["path"], serde_json::Value::Null);
+    assert_eq!(hidden[0]["projects"][0]["name"], "Project 1");
+    assert!(!hidden[0].to_string().contains("alice"));
+
+    let shown_settings = Settings::default();
+    let shown = build_json_payloads(
+        &results,
+        CostReportingPeriod::MonthToDate,
+        12,
+        &shown_settings,
+    );
+    assert_eq!(shown[0]["projects"][0]["path"], "/Users/alice/proj");
+    assert_eq!(shown[0]["projects"][0]["totalCost"], 0.5);
+}
+
+#[test]
+fn pi_session_text_uses_the_report_period_label() {
+    use crate::pi_session_cost::{PiSessionBreakdown, PiUsageTotals};
+    let result = CostResult {
+        provider: "pi".to_string(),
+        display_name: "Pi".to_string(),
+        summary: CostSummary {
+            pi_sessions: vec![PiSessionBreakdown {
+                session_id: "s-a".to_string(),
+                title: None,
+                project_path: None,
+                project_slug: None,
+                models: Vec::new(),
+                last_activity: None,
+                totals: PiUsageTotals {
+                    requests: 1,
+                    ..Default::default()
+                },
+            }],
+            ..Default::default()
+        },
+        supported: true,
+        token_history: None,
+    };
+    let mut out = String::new();
+    render_result_text(
+        &mut out,
+        &result,
+        false,
+        CostReportingPeriod::MonthToDate,
+        CostGroupBy::Session,
+        false,
+        &registered_extension,
+    );
+    assert!(out.contains("  Conversations (Month to date):"), "{out}");
+    assert!(out.contains("    Unknown model"), "{out}");
+}
+
+fn claude_grouped_result() -> CostResult {
+    use crate::cost_scanner::{ClaudeProjectBreakdown, ClaudeSessionBreakdown, ClaudeUsageTotals};
+    let totals = ClaudeUsageTotals {
+        input_tokens: 1_000,
+        output_tokens: 200,
+        cost_usd: 0.5,
+        requests: 1,
+        ..Default::default()
+    };
+    CostResult {
+        provider: "claude".to_string(),
+        display_name: "Claude".to_string(),
+        summary: CostSummary {
+            total_cost_usd: 0.5,
+            input_tokens: 1_000,
+            output_tokens: 200,
+            sessions_count: 1,
+            history_coverage_established: true,
+            claude_sessions: vec![ClaudeSessionBreakdown {
+                session_id: "9f1c2d3e-4a5b-4c6d-8e9f-0a1b2c3d4e5f".to_string(),
+                cwd: Some("/work/alpha".to_string()),
+                models: vec!["claude-sonnet-4".to_string()],
+                last_activity: None,
+                totals: totals.clone(),
+            }],
+            claude_projects: vec![ClaudeProjectBreakdown {
+                path: Some("/work/alpha".to_string()),
+                totals,
+            }],
+            ..CostSummary::default()
+        },
+        supported: true,
+        token_history: None,
+    }
+}
+
+fn render_claude_grouped(group_by: CostGroupBy) -> String {
+    let result = claude_grouped_result();
+    let mut out = String::new();
+    render_result_text(
+        &mut out,
+        &result,
+        false,
+        CostReportingPeriod::Rolling(30),
+        group_by,
+        false,
+        &registered_extension,
+    );
+    out
+}
+
+#[test]
+fn claude_group_by_project_text() {
+    let out = render_claude_grouped(CostGroupBy::Project);
+    assert!(out.contains("  Projects (Last 30 days):"), "{out}");
+    assert!(out.contains("  alpha: $0.50 · 1,200 tokens"), "{out}");
+    assert!(!out.contains("only available"), "{out}");
+}
+
+#[test]
+fn claude_group_by_session_text_shows_short_id() {
+    let out = render_claude_grouped(CostGroupBy::Session);
+    assert!(out.contains("  Conversations (Last 30 days):"), "{out}");
+    assert!(out.contains("  Session 9f1c...2c3d4e5f:"), "{out}");
+    assert!(!out.contains("only available"), "{out}");
 }

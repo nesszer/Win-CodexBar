@@ -1,4 +1,5 @@
 use super::*;
+use crate::core::{PlanSource, ProviderPlanObservation};
 use chrono::TimeZone;
 use std::path::PathBuf;
 
@@ -648,4 +649,62 @@ fn rate_limiter_suppresses_duplicate_refresh_failed() {
     assert!(HookEventType::UsageUpdated.is_rate_limited());
     assert!(HookEventType::RefreshFailed.is_rate_limited());
     assert!(HookEventType::ProviderUnavailable.is_rate_limited());
+}
+
+fn usage_observation(usage: UsageSnapshot, account: Option<&str>) -> HookProviderObservation {
+    let mut obs = observation(Vec::new(), HookProviderStatus::Unknown, None);
+    obs.successful_usage = Some(usage);
+    obs.account_discriminator = account.map(str::to_string);
+    obs
+}
+
+fn usage_updated_dispatches(usage: UsageSnapshot, account: Option<&str>) -> Vec<HookDispatch> {
+    let mut detector = HookTransitionDetector::new();
+    detector
+        .evaluate(&usage_observation(usage, account), &config(true, None))
+        .into_iter()
+        .filter(|dispatch| dispatch.event.event == HookEventType::UsageUpdated)
+        .collect()
+}
+
+#[test]
+fn usage_updated_hook_carries_raw_plan_observation() {
+    let at = Utc.timestamp_opt(1_800_000_000, 0).unwrap();
+    let mut usage = UsageSnapshot::new(rate_window(12.0, None)).with_login_method("ChatGPT Pro");
+    usage.plan_observation =
+        ProviderPlanObservation::new(Some("pro"), PlanSource::UsageResponse, at);
+    let dispatches = usage_updated_dispatches(usage, None);
+    assert_eq!(dispatches.len(), 1);
+    let event = &dispatches[0].event;
+    assert_eq!(event.plan.as_deref(), Some("pro"));
+    assert_eq!(event.plan_source.as_deref(), Some("usage_response"));
+    assert_eq!(
+        event.plan_observed_at.as_deref(),
+        Some("2027-01-15T08:00:00Z")
+    );
+}
+
+#[test]
+fn display_label_is_never_promoted_to_plan() {
+    let usage = UsageSnapshot::new(rate_window(12.0, None)).with_login_method("ChatGPT Pro");
+    let dispatches = usage_updated_dispatches(usage, None);
+    assert_eq!(dispatches.len(), 1);
+    let event = &dispatches[0].event;
+    assert!(event.plan.is_none());
+    assert!(event.plan_source.is_none());
+    assert!(event.plan_observed_at.is_none());
+}
+
+#[test]
+fn plan_observation_does_not_change_the_rate_limit_scope() {
+    let at = Utc.timestamp_opt(1_800_000_000, 0).unwrap();
+    let plain = usage_updated_dispatches(UsageSnapshot::new(rate_window(12.0, None)), Some("acct"));
+    let mut planned = UsageSnapshot::new(rate_window(12.0, None));
+    planned.plan_observation =
+        ProviderPlanObservation::new(Some("pro"), PlanSource::UsageResponse, at);
+    let with_plan = usage_updated_dispatches(planned, Some("acct"));
+    assert_eq!(plain.len(), 1);
+    assert_eq!(with_plan.len(), 1);
+    assert_eq!(plain[0].rate_limit_scope, with_plan[0].rate_limit_scope);
+    assert_eq!(plain[0].rate_limit_scope.as_deref(), Some("acct"));
 }

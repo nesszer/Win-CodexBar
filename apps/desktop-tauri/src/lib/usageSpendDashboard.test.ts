@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { SpendContract, UsageSpendRow, UsageSpendSummary } from "../types/bridge";
 import {
@@ -51,7 +52,7 @@ function codexContract(): SpendContract {
 }
 
 function summary(rows: UsageSpendRow[]): UsageSpendSummary {
-  return { rows, contract: codexContract(), reportingPeriod: "rolling:30", reportingDay: "2026-10-11", dashboardTimezone: "UTC", costTrackingEnabled: true, tokenActivity: [] };
+  return { rows, contract: codexContract(), reportingPeriod: "rolling:30", reportingDay: "2026-10-11", dashboardTimezone: "UTC", costTrackingEnabled: true, tokenActivity: [], modelGroups: [] };
 }
 
 describe("spendTotalsByCurrency", () => {
@@ -96,6 +97,25 @@ describe("hidden sources", () => {
     expect(noCodex.contract.knownCostUsd).toBeNull();
     expect(noCodex.contract.tokenMix.inputTokens).toBeNull();
     expect(noCodex.contract.reportingPeriod).toBe("rolling:30");
+  });
+
+  it("leaves model groups to Rust, which ranks them again when the hidden list changes", () => {
+    const modelGroups = [
+      {
+        currency: "USD",
+        basis: "cost" as const,
+        partial: false,
+        modelCount: 2,
+        collapsedRowCount: 2,
+        rows: [
+          { providerId: "codex", providerName: "Codex", model: "m", costUsd: 1, totalTokens: 1, share: 0.5 },
+          { providerId: "claude", providerName: "Claude", model: "m", costUsd: 1, totalTokens: 1, share: 0.5 },
+        ],
+      },
+    ];
+    const data = { ...summary([row("codex", 1, 1), row("claude", 1, 1)]), modelGroups };
+    const visible = visibleUsageSpendSummary(data, ["Claude"]);
+    expect(visible.modelGroups).toBe(data.modelGroups);
   });
 
   it("drops hidden sources from the trend series", () => {

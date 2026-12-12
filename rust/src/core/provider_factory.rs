@@ -328,9 +328,9 @@ pub fn limit_reset_policy(id: ProviderId) -> ProviderLimitResetPolicy {
         ProviderId::Xapi => p::xapi::LIMIT_RESET_POLICY,
         ProviderId::Langdock => p::langdock::LIMIT_RESET_POLICY,
         ProviderId::Exa => p::exa::LIMIT_RESET_POLICY,
+        ProviderId::Grok => p::grok::LIMIT_RESET_POLICY,
         ProviderId::Copilot
         | ProviderId::Cursor
-        | ProviderId::Grok
         | ProviderId::Kimi
         | ProviderId::Zai
         | ProviderId::Amp
@@ -454,8 +454,9 @@ pub(crate) fn cost_cli_extension_for(id: ProviderId) -> Option<&'static dyn Cost
         ProviderId::OpenCodeGo => {
             Some(&crate::providers::opencodego::cost_cli::OPENCODEGO_COST_CLI)
         }
-        ProviderId::Claude
-        | ProviderId::TinyApi
+        ProviderId::Pi => Some(&crate::providers::pi::cost_cli::PI_COST_CLI),
+        ProviderId::Claude => Some(&crate::providers::claude::cost_cli::CLAUDE_COST_CLI),
+        ProviderId::TinyApi
         | ProviderId::Xapi
         | ProviderId::Langdock
         | ProviderId::Exa
@@ -473,7 +474,6 @@ pub(crate) fn cost_cli_extension_for(id: ProviderId) -> Option<&'static dyn Cost
         | ProviderId::StepFun
         | ProviderId::Notion
         | ProviderId::Ollama
-        | ProviderId::Pi
         | ProviderId::Gemini
         | ProviderId::Antigravity
         | ProviderId::AtlasCloud
@@ -623,6 +623,16 @@ mod tests {
                 missing_identity: MissingIdentityRule::Skip,
             }
         );
+        assert_eq!(
+            limit_reset_policy(ProviderId::Grok),
+            ProviderLimitResetPolicy {
+                supported: true,
+                weekly: WeeklyResetRule::ElapsedBoundary,
+                missing_identity: MissingIdentityRule::Track {
+                    requires_low_confirmation: false,
+                },
+            }
+        );
         let unsupported = [
             ProviderId::TinyApi,
             ProviderId::Xapi,
@@ -637,7 +647,12 @@ mod tests {
             );
         }
         for &id in ProviderId::all() {
-            if !unsupported.contains(&id) && !matches!(id, ProviderId::Claude | ProviderId::Codex) {
+            if !unsupported.contains(&id)
+                && !matches!(
+                    id,
+                    ProviderId::Claude | ProviderId::Codex | ProviderId::Grok
+                )
+            {
                 assert_eq!(
                     id.limit_reset_policy(),
                     ProviderLimitResetPolicy::DEFAULT,
@@ -655,14 +670,20 @@ mod tests {
     }
 
     #[test]
-    fn only_codex_and_opencodego_register_a_cost_cli_extension() {
+    fn only_codex_opencodego_pi_and_claude_register_a_cost_cli_extension() {
         for &id in ProviderId::all() {
             assert_eq!(
                 cost_cli_extension_for(id).is_some(),
-                matches!(id, ProviderId::Codex | ProviderId::OpenCodeGo),
+                matches!(
+                    id,
+                    ProviderId::Codex
+                        | ProviderId::OpenCodeGo
+                        | ProviderId::Pi
+                        | ProviderId::Claude
+                ),
                 "{id}"
             );
         }
-        assert_eq!(cost_cli_extensions().count(), 2);
+        assert_eq!(cost_cli_extensions().count(), 4);
     }
 }

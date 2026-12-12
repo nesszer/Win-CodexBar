@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { ProviderUsageSnapshot, RateWindowSnapshot } from "../types/bridge";
 import { accountMenuAction } from "./accountMenuRow";

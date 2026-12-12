@@ -872,8 +872,10 @@ fn ranged_days(fixture: &[Value], lines: &[String]) -> Vec<(String, i64, i64)> {
 /// record.
 #[test]
 fn codex_request_rule_table() {
-    let mut failures = Vec::new();
-    for scenario in rule_scenarios() {
+    /// Checks one reviewer scenario and returns its printed `RULE|` line with
+    /// the failure text when a check failed. Each scan writes its own temp root and
+    /// keys its caches by path, so scenarios can be checked on separate threads.
+    fn check_rule_scenario(scenario: &Scenario) -> (String, Option<String>) {
         let lines = fixture_lines(&scenario.lines);
         let one_shot = scan_once(&lines);
         let stripped_rows: Vec<Value> = scenario
@@ -933,7 +935,7 @@ fn codex_request_rule_table() {
                 format!("{day} {alone}/{whole} (stripped alone {floor})")
             })
             .collect();
-        println!(
+        let line = format!(
             "RULE|{}|rule={}|stripped={stripped}|one_shot={total}|resumed={resumed:?}|ranged={}|parity={}|range={}|{}",
             scenario.name,
             scenario.expected,
@@ -945,9 +947,45 @@ fn codex_request_rule_table() {
                 .map_or("holds", |(label, _)| label),
             if problems.is_empty() { "ok" } else { "FAIL" },
         );
-        if !problems.is_empty() {
-            failures.push(format!("{}: {}", scenario.name, problems.join("; ")));
-        }
+        let failure =
+            (!problems.is_empty()).then(|| format!("{}: {}", scenario.name, problems.join("; ")));
+        (line, failure)
+    }
+
+    // Scenarios are independent, so scoped workers check them in parallel.
+    // Results are printed and judged in scenario order below.
+    let scenarios = rule_scenarios();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let workers = std::thread::available_parallelism()
+        .map_or(4, std::num::NonZeroUsize::get)
+        .min(scenarios.len());
+    let mut checked: Vec<(usize, String, Option<String>)> = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..workers)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut done = Vec::new();
+                    loop {
+                        let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(scenario) = scenarios.get(index) else {
+                            break;
+                        };
+                        let (line, failure) = check_rule_scenario(scenario);
+                        done.push((index, line, failure));
+                    }
+                    done
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .flat_map(|handle| handle.join().expect("rule table worker panicked"))
+            .collect()
+    });
+    checked.sort_by_key(|(index, _, _)| *index);
+    let mut failures: Vec<String> = Vec::new();
+    for (_, line, failure) in checked {
+        println!("{line}");
+        failures.extend(failure);
     }
     assert!(failures.is_empty(), "rule table:\n{}", failures.join("\n"));
 }

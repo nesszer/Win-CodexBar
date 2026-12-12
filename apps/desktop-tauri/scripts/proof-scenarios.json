@@ -335,6 +335,23 @@
       ]
     },
     {
+      "name": "settings-notifications-alert-toggles",
+      "query": "window=settings&tab=notifications&theme=dark",
+      "size": [880, 620],
+      "steps": [
+        { "expectText": ["Reset credit expiry reminders", "Reminds you 3 days, 1 day and 1 hour before a Codex limit reset credit expires.", "Upcoming reset warnings", "Warns for Codex before the weekly limit resets while quota is unused."] },
+        { "expectSelector": "input[aria-label=\"Reset credit expiry reminders\"]:checked" },
+        { "click": { "selector": "input", "label": "Reset credit expiry reminders" } },
+        { "expectCall": { "cmd": "update_settings", "args": { "patch": { "codexResetCreditExpiryNotificationsEnabled": false } } } },
+        { "expectSelector": "input[aria-label=\"Reset credit expiry reminders\"]:not(:checked)" },
+        { "expectSelector": "input[aria-label=\"Upcoming reset warnings\"]:not(:checked)" },
+        { "click": { "selector": "input", "label": "Upcoming reset warnings" } },
+        { "expectCall": { "cmd": "update_settings", "args": { "patch": { "upcomingResetNotificationsEnabled": true } } } },
+        { "expectSelector": "input[aria-label=\"Upcoming reset warnings\"]:checked" },
+        { "screenshot": "settings-notifications-alert-toggles" }
+      ]
+    },
+    {
       "name": "settings-providers",
       "query": "window=settings&tab=providers&theme=dark",
       "size": [880, 620],
@@ -596,6 +613,23 @@
         { "expectSelector": "input[aria-label=\"Local sessions only\"]:checked" },
         { "expectSelector": "input[aria-label=\"Additional SSH hosts\"]:disabled" },
         { "screenshot": "settings-menu-agent-sessions-local-only-on" }
+      ]
+    },
+    {
+      "name": "settings-menu-floatbar-provider-order",
+      "query": "window=settings&tab=menu&theme=dark",
+      "size": [880, 900],
+      "steps": [
+        { "expectText": ["Keep Provider Order", "Shows providers in your provider order instead of sorting them by usage."] },
+        { "expectOrder": { "selector": ".settings-section:has(input[aria-label=\"Floating bar opacity\"]) .settings-field:has(input.toggle:disabled) .settings-field__label", "texts": [] } },
+        { "click": { "selector": "input.toggle", "label": "", "near": "Keep Provider Order" } },
+        { "expectCall": { "cmd": "update_settings", "args": { "patch": { "floatBarUseProviderOrder": true } } } },
+        { "screenshot": "settings-menu-floatbar-provider-order-enabled" },
+        { "click": { "selector": "input.toggle", "label": "", "near": "Show Floating Bar" } },
+        { "expectCall": { "cmd": "update_settings", "args": { "patch": { "floatBarEnabled": false } } } },
+        { "expectOrder": { "selector": ".settings-section:has(input[aria-label=\"Floating bar opacity\"]) .settings-field:has(input.toggle:disabled) .settings-field__label", "texts": ["Show Local Cost", "Show Reset Time Inline", "Show Session and Weekly", "Keep Provider Order", "Invert Colors", "Click-Through"] } },
+        { "click": { "selector": "input.toggle", "label": "", "near": "Keep Provider Order" } },
+        { "screenshot": "settings-menu-floatbar-provider-order-disabled" }
       ]
     },
     {
@@ -953,6 +987,49 @@
       "steps": [
         { "expectText": ["gpt-5-codex", "gpt-5-mini", "Unknown"] },
         { "screenshot": "settings-usage-spend-unknown-model-tokens" }
+      ]
+    },
+    {
+      "name": "settings-usage-spend-models",
+      "query": "window=settings&tab=usageSpend&fixture=usage-spend-models&theme=dark",
+      "size": [
+        880,
+        900
+      ],
+      "steps": [
+        {
+          "click": {
+            "selector": "[role=tab]",
+            "label": "Models"
+          }
+        },
+        {
+          "expectText": [
+            "proof-model-a",
+            "30%",
+            "Estimated spend",
+            "Show all (7)",
+            "Tracked tokens"
+          ]
+        },
+        {
+          "expectNoText": "proof-model-g"
+        },
+        {
+          "screenshot": "settings-usage-spend-models-collapsed"
+        },
+        {
+          "click": {
+            "selector": "button",
+            "label": "Show all (7)"
+          }
+        },
+        {
+          "expectText": "proof-model-g"
+        },
+        {
+          "screenshot": "settings-usage-spend-models-all"
+        }
       ]
     },
     {

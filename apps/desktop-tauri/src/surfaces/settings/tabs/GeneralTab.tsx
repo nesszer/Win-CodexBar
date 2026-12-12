@@ -596,6 +596,30 @@ function NotificationsPane({
             onChange={(v) => set({ limitResetNotificationsEnabled: v })}
           />
         </Field>
+        <Field
+          label={t("CodexResetCreditExpiryNotifications")}
+          description={t("CodexResetCreditExpiryNotificationsHelper")}
+        >
+          <Toggle
+            variant="switch"
+            checked={settings.codexResetCreditExpiryNotificationsEnabled ?? true}
+            ariaLabel={t("CodexResetCreditExpiryNotifications")}
+            disabled={saving}
+            onChange={(v) => set({ codexResetCreditExpiryNotificationsEnabled: v })}
+          />
+        </Field>
+        <Field
+          label={t("UpcomingResetNotifications")}
+          description={t("UpcomingResetNotificationsHelper")}
+        >
+          <Toggle
+            variant="switch"
+            checked={settings.upcomingResetNotificationsEnabled ?? false}
+            ariaLabel={t("UpcomingResetNotifications")}
+            disabled={saving || alertsMuted}
+            onChange={(v) => set({ upcomingResetNotificationsEnabled: v })}
+          />
+        </Field>
       </SettingsGroup>
 
       {/* The thresholds stay visible while threshold warnings are off: they also set

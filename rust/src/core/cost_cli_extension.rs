@@ -51,6 +51,8 @@ pub(crate) struct CostGroupedReportContext<'a> {
     pub(crate) summary: &'a CostSummary,
     /// Rolling history window in days (1...365).
     pub(crate) history_days: u32,
+    /// The reporting period's label ("Last 30 days", "All"), the same text the report title uses.
+    pub(crate) period_label: &'a str,
     pub(crate) hide_personal_info: bool,
 }
 
@@ -96,7 +98,12 @@ pub(crate) trait CostCliExtension: Sync {
     }
 
     /// Extra fields merged into the provider's default JSON cost payload.
-    fn json_fields(&self, _summary: &CostSummary) -> Vec<(&'static str, serde_json::Value)> {
+    /// `hide_personal_info` is the app setting: privacy-sensitive values (paths, folder names) must be withheld when it is set.
+    fn json_fields(
+        &self,
+        _summary: &CostSummary,
+        _hide_personal_info: bool,
+    ) -> Vec<(&'static str, serde_json::Value)> {
         Vec::new()
     }
 }

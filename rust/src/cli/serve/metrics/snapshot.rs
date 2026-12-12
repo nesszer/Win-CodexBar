@@ -90,10 +90,11 @@ impl MetricsSnapshot {
                         reset_credits_available: (id == ProviderId::Codex).then(|| {
                             result
                                 .reset_credits
+                                .as_ref()
                                 .map_or(-1, |credits| i64::from(credits.available_count))
                         }),
                         reset_credits_next_expiry: (id == ProviderId::Codex)
-                            .then_some(result.reset_credits)
+                            .then_some(result.reset_credits.clone())
                             .flatten()
                             .filter(|credits| credits.available_count > 0)
                             .and_then(|credits| credits.next_expires_at)

@@ -63,6 +63,9 @@ pub struct SnapshotProducer {
     /// `serve --all-accounts`: add every configured token account as account
     /// rows, private by default (upstream merge a379b25de).
     pub all_accounts: bool,
+    /// `codexbar dashboard --no-cost`: skip the local cost scan and cost
+    /// fields. Serve keeps it on.
+    pub include_cost: bool,
 }
 
 impl SnapshotProducer {
@@ -73,11 +76,17 @@ impl SnapshotProducer {
             version: env!("CARGO_PKG_VERSION").to_string(),
             fetch_timeout: Some(PROVIDER_FETCH_TIMEOUT),
             all_accounts: false,
+            include_cost: true,
         }
     }
 
     pub fn with_all_accounts(mut self, all_accounts: bool) -> Self {
         self.all_accounts = all_accounts;
+        self
+    }
+
+    pub fn with_cost(mut self, include_cost: bool) -> Self {
+        self.include_cost = include_cost;
         self
     }
 
@@ -107,7 +116,7 @@ impl SnapshotProducer {
         let deadline = self.fetch_timeout.map(BuildDeadline::starting_now);
 
         let mut account_plans = if self.all_accounts {
-            plan_token_accounts(&provider_ids, &settings)
+            plan_token_accounts_off_runtime(&provider_ids, &settings).await
         } else {
             HashMap::new()
         };
@@ -169,8 +178,8 @@ impl SnapshotProducer {
         }
 
         let (costs, claude_accounts) = tokio::join!(
-            collect_costs(provider_ids.contains(&ProviderId::Pi)),
-            collect_claude_accounts(provider_ids.contains(&ProviderId::Claude), &settings),
+            costs_when_included(self.include_cost, provider_ids.contains(&ProviderId::Pi)),
+            collect_claude_accounts(provider_ids.contains(&ProviderId::Claude), &settings, None),
         );
 
         let mut indexed = Vec::with_capacity(provider_ids.len());
@@ -348,6 +357,19 @@ fn timeout_error(label: Option<&str>, budget: FetchBudget) -> String {
     }
 }
 
+/// Cost half of the snapshot join. `include_cost == false` (`--no-cost`)
+/// never starts the local log scan.
+async fn costs_when_included(
+    include_cost: bool,
+    pi_selected: bool,
+) -> HashMap<String, RawCostPayload> {
+    if include_cost {
+        collect_costs(pi_selected).await
+    } else {
+        HashMap::new()
+    }
+}
+
 /// Local cost data for the scanned providers, computed off the async
 /// runtime so a large corpus cannot stall dashboard builds.
 async fn collect_costs(pi_selected: bool) -> HashMap<String, RawCostPayload> {
@@ -407,50 +429,127 @@ async fn collect_costs(pi_selected: bool) -> HashMap<String, RawCostPayload> {
     }
 }
 
+/// One Claude token account with the fetch context it runs with.
+struct ClaudeAccountRow {
+    account: TokenAccount,
+    active: bool,
+    ctx: FetchContext,
+}
+
+/// The configured Claude token accounts with their fetch contexts, or `None`
+/// when none is configured. `web_timeout` (seconds) overrides the web fetch
+/// timeout when given, as the `/usage` request budget does.
+fn claude_account_rows(
+    store: &crate::core::TokenAccountStore,
+    settings: &Settings,
+    cookies: &ManualCookies,
+    api_keys: &ApiKeys,
+    web_timeout: Option<u64>,
+) -> Result<Option<Vec<ClaudeAccountRow>>, String> {
+    let data = store
+        .load_provider(ProviderId::Claude)
+        .map_err(|error| format!("claude token accounts unavailable: {error}"))?;
+    if data.accounts.is_empty() {
+        return Ok(None);
+    }
+    let active_index = data.active_account().map(|active| active.id);
+    let rows = data
+        .accounts
+        .into_iter()
+        .map(|account| {
+            let ctx = claude_account_context(&account, settings, cookies, api_keys, web_timeout);
+            let active = active_index == Some(account.id);
+            ClaudeAccountRow {
+                account,
+                active,
+                ctx,
+            }
+        })
+        .collect();
+    Ok(Some(rows))
+}
+
+/// One Claude account's fetch context, marked isolated so its row never
+/// reports the ambient Claude login: a cookie account carries its own cookie
+/// header and an OAuth account its token under OAuth. Unlike the desktop
+/// refresh, the stored manual cookie and stored key are dropped, so one saved
+/// credential never answers for every account. `web_timeout` applies the
+/// `/usage` request budget and its short optional-join grace.
+fn claude_account_context(
+    account: &TokenAccount,
+    settings: &Settings,
+    cookies: &ManualCookies,
+    api_keys: &ApiKeys,
+    web_timeout: Option<u64>,
+) -> FetchContext {
+    let mut ctx = account_fetch_context(ProviderId::Claude, settings, cookies, api_keys, account);
+    populate_api_region_from_settings(ProviderId::Claude, settings, &mut ctx);
+    if let Some(web_timeout) = web_timeout {
+        ctx.web_timeout = web_timeout;
+        ctx.requires_optional_usage_completeness = false;
+    }
+    ctx
+}
+
+/// The Claude account rows with the store, stored cookies and keys read off the
+/// async runtime (file reads, and DPAPI on Windows).
+async fn claude_account_rows_off_runtime(
+    settings: &Settings,
+    web_timeout: Option<u64>,
+) -> Result<Option<Vec<ClaudeAccountRow>>, String> {
+    let settings = settings.clone();
+    tokio::task::spawn_blocking(move || {
+        let cookies = ManualCookies::load();
+        let api_keys = ApiKeys::load();
+        claude_account_rows(
+            &crate::core::TokenAccountStore::new(),
+            &settings,
+            &cookies,
+            &api_keys,
+            web_timeout,
+        )
+    })
+    .await
+    .unwrap_or_else(|error| Err(format!("claude token accounts unavailable: {error}")))
+}
+
 /// Claude token-account rows (upstream "claude-swap" analog): per-account
 /// cookie-override fetches, active flag from the store, errors as rows.
 async fn collect_claude_accounts(
     claude_enabled: bool,
     settings: &Settings,
+    web_timeout: Option<u64>,
 ) -> Option<ClaudeAccountsInput> {
     if !claude_enabled {
         return None;
     }
-    let data = match crate::core::TokenAccountStore::new().load_provider(ProviderId::Claude) {
-        Ok(data) => data,
+    let rows = match claude_account_rows_off_runtime(settings, web_timeout).await {
+        Ok(Some(rows)) => rows,
+        // No accounts: absent section (same as upstream when the adapter is off).
+        Ok(None) => return None,
         Err(error) => {
             return Some(ClaudeAccountsInput {
-                accounts: Err(format!("claude token accounts unavailable: {error}")),
+                accounts: Err(error),
                 incomplete: false,
             });
         }
     };
-    let active_index = data.active_account().map(|active| active.id);
     let mut set = tokio::task::JoinSet::new();
-    for (index, account) in data.accounts.iter().cloned().enumerate() {
-        let header = crate::core::TokenAccountSupport::normalized_cookie_header(
-            ProviderId::Claude,
-            &account.token,
-        );
-        let mut ctx = FetchContext {
-            manual_cookie_header: Some(header),
-            ..FetchContext::default()
-        };
-        populate_api_region_from_settings(ProviderId::Claude, settings, &mut ctx);
+    for (index, row) in rows.into_iter().enumerate() {
         set.spawn(async move {
             let fetch = bounded_fetch(
                 ProviderId::Claude,
-                ctx,
-                Some(&account.label),
+                row.ctx,
+                Some(&row.account.label),
                 Some(FetchBudget::whole(ACCOUNT_FETCH_TIMEOUT)),
             )
             .await;
             (
                 index,
                 AccountFetchEnvelope {
-                    id: account.id.to_string(),
-                    label: account.label.clone(),
-                    active: active_index == Some(account.id),
+                    id: row.account.id.to_string(),
+                    label: row.account.label.clone(),
+                    active: row.active,
                     fetch,
                 },
             )
@@ -474,6 +573,47 @@ async fn collect_claude_accounts(
         accounts: Ok(accounts),
         incomplete,
     })
+}
+
+/// Account rows for `/usage?allAccounts=true` (upstream
+/// `DashboardAccountCollector`). `None` keeps the provider's single row.
+/// Claude reuses the dashboard's Claude account collection and expands its
+/// configured token accounts even while claude-swap is on, as upstream does for
+/// an explicit raw request. Other providers use the dashboard's token-account
+/// plan. No build deadline applies here: the `/usage` provider deadline bounds
+/// these fetches.
+pub(in crate::cli::serve) async fn usage_account_section(
+    provider_id: ProviderId,
+    settings: &Settings,
+    web_timeout: u64,
+) -> Option<ClaudeAccountsInput> {
+    if provider_id == ProviderId::Claude {
+        return collect_claude_accounts(true, settings, Some(web_timeout)).await;
+    }
+    let mut plan = match plan_token_accounts_off_runtime(&[provider_id], settings)
+        .await
+        .remove(&provider_id)?
+    {
+        Ok(plan) => plan,
+        Err(error) => {
+            return Some(ClaudeAccountsInput {
+                accounts: Err(error),
+                incomplete: false,
+            });
+        }
+    };
+    // A passive plan never fetches its accounts; the provider keeps its one
+    // ordinary row, as the dashboard does.
+    if plan.passive {
+        return None;
+    }
+    for (_, ctx) in &mut plan.rows {
+        ctx.web_timeout = web_timeout;
+        // Account rows are read as they are now, like the plain /usage row.
+        ctx.requires_optional_usage_completeness = false;
+    }
+    let (_, section) = fetch_account_plan(plan, None).await;
+    Some(section)
 }
 
 /// The wall-clock budget shared by every fetch in one snapshot build.
@@ -540,6 +680,23 @@ fn token_account_providers(provider_ids: &[ProviderId]) -> Vec<ProviderId> {
         .copied()
         .filter(|id| *id != ProviderId::Claude && TokenAccountSupport::is_supported(*id))
         .collect()
+}
+
+/// Runs [plan_token_accounts] on a blocking thread, since it reads the account
+/// store and the stored cookies and keys from disk. A panicked blocking task
+/// logs a warning and yields no account sections.
+async fn plan_token_accounts_off_runtime(
+    provider_ids: &[ProviderId],
+    settings: &Settings,
+) -> HashMap<ProviderId, Result<AccountPlan, String>> {
+    let provider_ids = provider_ids.to_vec();
+    let settings = settings.clone();
+    tokio::task::spawn_blocking(move || plan_token_accounts(&provider_ids, &settings))
+        .await
+        .unwrap_or_else(|error| {
+            tracing::warn!(error = %error, "token account planning task failed");
+            HashMap::new()
+        })
 }
 
 /// Load the token accounts of every expandable provider. Providers without
@@ -619,9 +776,11 @@ fn passive_account_rows(plan: &AccountPlan) -> Vec<AccountFetchEnvelope> {
     .1
 }
 
-/// The context the desktop refresh would use with `account` selected, marked
-/// isolated: each row describes that one account, so providers must not fall
-/// back to an ambient login (Grok's ~/.grok switch) or another credential.
+/// The context for `account` alone, marked isolated. For providers whose
+/// manual cookie outranks the token account (Claude, Replicate) this differs
+/// from the desktop refresh: the stored cookie and key are dropped. Each row
+/// describes that one account, so providers must not fall back to an ambient
+/// login (Grok's ~/.grok switch) or another credential.
 fn account_fetch_context(
     provider_id: ProviderId,
     settings: &Settings,
@@ -629,6 +788,18 @@ fn account_fetch_context(
     api_keys: &ApiKeys,
     account: &TokenAccount,
 ) -> FetchContext {
+    // A provider whose manual cookie outranks its token account (Claude,
+    // Replicate) would hand the one stored cookie to every account, and a stored
+    // provider key would reach an account under another account's label. An
+    // isolated row therefore sees only the credentials of its own account.
+    let empty_cookies = ManualCookies::default();
+    let empty_keys = ApiKeys::default();
+    let (cookies, api_keys) =
+        if instantiate_provider(provider_id).manual_cookie_precedes_token_account() {
+            (&empty_cookies, &empty_keys)
+        } else {
+            (cookies, api_keys)
+        };
     let mut ctx = build_fetch_context(provider_id, settings, cookies, api_keys, Some(account));
     ctx.token_account_isolated = true;
     ctx
@@ -776,6 +947,20 @@ mod tests {
     }
 
     #[test]
+    fn producer_cost_collection_defaults_on_and_quota_only_turns_it_off() {
+        let producer = SnapshotProducer::new(60, None);
+        assert!(producer.include_cost);
+        assert!(!producer.clone().with_cost(false).include_cost);
+        assert!(producer.with_cost(false).with_cost(true).include_cost);
+    }
+
+    #[tokio::test]
+    async fn quota_only_never_builds_local_cost_payloads() {
+        assert!(costs_when_included(false, false).await.is_empty());
+        assert!(costs_when_included(false, true).await.is_empty());
+    }
+
+    #[test]
     fn producer_none_identity_follows_settings() {
         let producer = SnapshotProducer::new(60, None);
         assert_eq!(producer.identity, None);
@@ -866,6 +1051,113 @@ mod tests {
         );
         assert_eq!(ctx.source_mode, crate::core::SourceMode::OAuth);
         assert_eq!(ctx.api_key.as_deref(), Some("grok-bearer-token"));
+        assert!(ctx.token_account_isolated);
+    }
+
+    #[test]
+    fn claude_oauth_account_context_routes_its_own_token_isolated() {
+        let account = TokenAccount::new("Team", "sk-ant-oat01-team-token");
+        let ctx = claude_account_context(
+            &account,
+            &Settings::default(),
+            &ManualCookies::default(),
+            &ApiKeys::default(),
+            Some(9),
+        );
+        assert_eq!(ctx.source_mode, crate::core::SourceMode::OAuth);
+        assert_eq!(ctx.api_key.as_deref(), Some("sk-ant-oat01-team-token"));
+        assert!(ctx.manual_cookie_header.is_none());
+        assert!(ctx.token_account_isolated);
+        assert_eq!(ctx.web_timeout, 9);
+        assert!(!ctx.requires_optional_usage_completeness);
+    }
+
+    /// Cookie source manual with a stored Claude cookie: the stored login must
+    /// not reach a token-account row, whether the account is a cookie or OAuth.
+    #[test]
+    fn claude_account_contexts_never_inherit_the_stored_manual_cookie() {
+        let mut settings = Settings::default();
+        settings.set_cookie_source(ProviderId::Claude, "manual");
+        let mut cookies = ManualCookies::default();
+        cookies.set("claude", "sessionKey=stored-login");
+        let mut api_keys = ApiKeys::default();
+        api_keys.set("claude", "sk-ant-oat01-stored-key", None);
+        let cookie_account = TokenAccount::new("Cookie", "sessionKey=cookie-account");
+        let oauth_account = TokenAccount::new("Team", "sk-ant-oat01-team-token");
+
+        let cookie_ctx =
+            claude_account_context(&cookie_account, &settings, &cookies, &api_keys, None);
+        let oauth_ctx =
+            claude_account_context(&oauth_account, &settings, &cookies, &api_keys, None);
+
+        let cookie_header = cookie_ctx
+            .manual_cookie_header
+            .as_deref()
+            .unwrap_or_default();
+        assert!(cookie_header.contains("cookie-account"), "own cookie");
+        assert!(cookie_ctx.api_key.is_none(), "no stored provider key");
+        assert_eq!(
+            oauth_ctx.api_key.as_deref(),
+            Some("sk-ant-oat01-team-token")
+        );
+        assert!(oauth_ctx.manual_cookie_header.is_none(), "no stored cookie");
+        for ctx in [&cookie_ctx, &oauth_ctx] {
+            let header = ctx.manual_cookie_header.as_deref().unwrap_or_default();
+            assert!(!header.contains("stored-login"), "stored cookie leaked");
+            assert_ne!(ctx.api_key.as_deref(), Some("sk-ant-oat01-stored-key"));
+            assert!(ctx.token_account_isolated);
+        }
+    }
+
+    #[test]
+    fn replicate_account_contexts_never_inherit_the_stored_manual_cookie() {
+        let mut settings = Settings::default();
+        settings.set_cookie_source(ProviderId::Replicate, "manual");
+        let mut cookies = ManualCookies::default();
+        cookies.set("replicate", "sessionid=stored-login");
+        let first = TokenAccount::new("First", "sessionid=replicate-first");
+        let second = TokenAccount::new("Second", "sessionid=replicate-second");
+
+        for (account, own, other) in [
+            (&first, "replicate-first", "replicate-second"),
+            (&second, "replicate-second", "replicate-first"),
+        ] {
+            let ctx = account_fetch_context(
+                ProviderId::Replicate,
+                &settings,
+                &cookies,
+                &ApiKeys::default(),
+                account,
+            );
+            let header = ctx.manual_cookie_header.as_deref().unwrap_or_default();
+            assert!(header.contains(own), "own account cookie");
+            assert!(!header.contains(other), "other account cookie leaked");
+            assert!(!header.contains("stored-login"), "stored cookie leaked");
+            assert!(ctx.token_account_isolated);
+        }
+    }
+
+    /// Cookie source off with a cookie account and a stored provider key: the
+    /// account fails closed instead of fetching with the provider-level key.
+    #[test]
+    fn claude_cookie_account_with_cookies_off_never_uses_a_stored_key() {
+        let mut settings = Settings::default();
+        settings.set_cookie_source(ProviderId::Claude, "off");
+        let mut api_keys = ApiKeys::default();
+        api_keys.set("claude", "sk-ant-oat01-stored-key", None);
+        let account = TokenAccount::new("Cookie", "sessionKey=cookie-account");
+        let ctx = claude_account_context(
+            &account,
+            &settings,
+            &ManualCookies::default(),
+            &api_keys,
+            None,
+        );
+        assert!(
+            ctx.api_key.is_none(),
+            "stored provider key must not be used"
+        );
+        assert!(ctx.manual_cookie_header.is_none());
         assert!(ctx.token_account_isolated);
     }
 
@@ -1209,5 +1501,115 @@ mod tests {
             timeout_error(Some("Work"), budget),
             "Work: fetch timed out after 75s"
         );
+    }
+}
+
+#[cfg(test)]
+mod usage_account_tests {
+    use super::*;
+    use crate::core::{ProviderAccountData, TokenAccount, TokenAccountStore};
+
+    /// A store file in a temporary directory holding `count` Claude accounts,
+    /// with the account at `active_index` active.
+    fn claude_store(count: usize, active_index: usize) -> (tempfile::TempDir, TokenAccountStore) {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let store = TokenAccountStore::with_path(dir.path().join("token-accounts.json"));
+        let mut data = ProviderAccountData::new();
+        for index in 0..count {
+            data.add_account(TokenAccount::new(
+                format!("Account {index}"),
+                format!("sk-ant-test-{index}"),
+            ));
+        }
+        data.set_active(active_index);
+        store
+            .save_provider(ProviderId::Claude, &data)
+            .expect("save accounts");
+        (dir, store)
+    }
+
+    /// Claude's configured accounts all reach the `/usage` expansion, also with
+    /// claude-swap on: the account collection has no claude-swap exclusion.
+    #[test]
+    fn claude_accounts_expand_with_claude_swap_enabled() {
+        let mut settings = Settings::default();
+        settings.set_claude_swap_enabled(true);
+        let (_dir, store) = claude_store(2, 1);
+        let rows = claude_account_rows(
+            &store,
+            &settings,
+            &ManualCookies::default(),
+            &ApiKeys::default(),
+            Some(7),
+        )
+        .expect("accounts readable")
+        .expect("two configured accounts");
+        assert_eq!(rows.len(), 2, "one row per configured account");
+        assert_eq!(
+            rows.iter().map(|row| row.active).collect::<Vec<_>>(),
+            vec![false, true],
+            "the active account is flagged"
+        );
+        assert!(
+            rows.iter().all(|row| row.ctx.web_timeout == 7),
+            "the request's web timeout reaches each account context"
+        );
+    }
+
+    /// Each account row carries only its own credential when a stored manual
+    /// cookie exists, and the rows come from injected (not ambient) inputs.
+    #[test]
+    fn claude_account_rows_carry_only_their_own_credentials() {
+        let mut settings = Settings::default();
+        settings.set_cookie_source(ProviderId::Claude, "manual");
+        let mut cookies = ManualCookies::default();
+        cookies.set("claude", "sessionKey=stored-login");
+        let dir = tempfile::tempdir().expect("temp dir");
+        let store = TokenAccountStore::with_path(dir.path().join("token-accounts.json"));
+        let mut data = ProviderAccountData::new();
+        data.add_account(TokenAccount::new("Cookie", "sessionKey=cookie-account"));
+        data.add_account(TokenAccount::new("Team", "sk-ant-oat01-team-token"));
+        data.set_active(1);
+        store
+            .save_provider(ProviderId::Claude, &data)
+            .expect("save accounts");
+        let rows = claude_account_rows(&store, &settings, &cookies, &ApiKeys::default(), None)
+            .expect("accounts readable")
+            .expect("two configured accounts");
+        assert_eq!(rows.len(), 2);
+        let cookie_header = rows[0]
+            .ctx
+            .manual_cookie_header
+            .as_deref()
+            .unwrap_or_default();
+        assert!(cookie_header.contains("cookie-account"));
+        assert!(rows.iter().all(|row| {
+            !row.ctx
+                .manual_cookie_header
+                .as_deref()
+                .unwrap_or_default()
+                .contains("stored-login")
+        }));
+        assert_eq!(
+            rows[1].ctx.api_key.as_deref(),
+            Some("sk-ant-oat01-team-token")
+        );
+        assert!(rows[1].ctx.manual_cookie_header.is_none());
+        assert!(rows.iter().all(|row| row.ctx.token_account_isolated));
+    }
+
+    #[test]
+    fn claude_without_configured_accounts_keeps_one_row() {
+        let settings = Settings::default();
+        let (_dir, store) = claude_store(0, 0);
+        let rows = claude_account_rows(
+            &store,
+            &settings,
+            &ManualCookies::default(),
+            &ApiKeys::default(),
+            None,
+        )
+        .expect("accounts readable");
+        assert!(rows.is_none(), "no accounts means no expansion");
     }
 }

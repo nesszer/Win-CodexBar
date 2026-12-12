@@ -10,6 +10,7 @@ import type { ProviderStateKind } from "./ProviderStateKind";
 import type { ProviderUsageItemSnapshot } from "./ProviderUsageItemSnapshot";
 import type { RateWindowSnapshot } from "./RateWindowSnapshot";
 import type { SubscriptionMetadataSnapshot } from "./SubscriptionMetadataSnapshot";
+import type { WindowPaceDetail } from "./WindowPaceDetail";
 
 /**
  * DTO for the provider detail pane in the Settings Providers tab.
@@ -60,6 +61,12 @@ primaryMetricLabel: string | null, extraRateWindows: Array<NamedRateWindowSnapsh
  */
 subscription: SubscriptionMetadataSnapshot | null, cost: CostSnapshotBridge | null, pace: PaceSnapshot | null, 
 /**
+ * Whether the fetch allows pace (the snapshot's `paceAuthoritative`).
+ * Sent only when false, so the Settings pane skips pace advice without
+ * its own copy of the rule.
+ */
+paceAuthoritative?: boolean, 
+/**
  * Per-day OpenAI Admin API history for the Settings daily usage chart.
  */
 openAiApiUsage?: OpenAiApiUsageSnapshot, lastError: string | null, 
@@ -77,4 +84,11 @@ manualCookieMissing: boolean,
  * The provider sends a User-Agent saved with manual cookies (upstream
  * 0.84.0 #4940); offers the User-Agent field under the Cookie header.
  */
-acceptsManualUserAgent: boolean, };
+acceptsManualUserAgent: boolean, 
+/**
+ * Pace budget and chart per rate window (Settings usage details). Filled
+ * from the cached snapshot; `None` (left out of the payload) while there
+ * is no snapshot or no window has a budget or chart. ts-rs only makes
+ * `Option` fields optional, which is why this is not a bare `Vec`.
+ */
+windowPaces?: Array<WindowPaceDetail>, };

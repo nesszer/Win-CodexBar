@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { ProviderStatusEntryWire, SettingsSnapshotWire } from "../types/bridge";
 import { makeSettings } from "../test/fixtures";

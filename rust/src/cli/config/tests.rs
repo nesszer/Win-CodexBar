@@ -1,11 +1,13 @@
 use super::{
-    ClaudeCodeCredentialsConsent, ConfigCommand, ConfigFileError, ConfigOutputArgs,
-    ConfigSetSourceResult, ConsentAction, CredentialField, apply_consent_action, apply_set_cookie,
-    clean_cookie_header, clear_stored_credentials, config_cookie_provider, config_source_selection,
-    consent_text, credential_fields, load_credential_store, provider_statuses, read_json_config,
+    CONFIG_LOGIN_PROVIDERS, ClaudeCodeCredentialsConsent, ConfigCommand, ConfigFileError,
+    ConfigOutputArgs, ConfigSetSourceResult, ConsentAction, CredentialField, apply_consent_action,
+    apply_set_cookie, clean_cookie_header, clear_stored_credentials, config_cookie_provider,
+    config_login_command, config_source_selection, consent_text, credential_fields,
+    ensure_provider_accepts_api_key, load_credential_store, provider_statuses, read_json_config,
     sanitize_settings_for_dump, source_mode_name,
 };
 use crate::cli::{Cli, Commands};
+use crate::core::TokenAccountSupport;
 use crate::core::{ProviderId, SourceMode};
 #[cfg(windows)]
 use crate::secure_file;
@@ -115,7 +117,8 @@ fn provider_status_json_matches_the_upstream_shape() {
             "defaultEnabled",
             "displayName",
             "enabled",
-            "provider"
+            "provider",
+            "setup"
         ]
     );
     assert_eq!(value["displayName"], ProviderId::Codex.display_name());
@@ -485,7 +488,7 @@ fn sanitize_settings_for_dump_show_secrets_keeps_raw() {
 
 #[test]
 fn config_login_parses_the_positional_or_provider_option() {
-    let ConfigCommand::Login { target, output } =
+    let ConfigCommand::Login { target, output, .. } =
         parse_config(&["login", "--provider", "copilot", "--json"]).unwrap()
     else {
         panic!("expected login");
@@ -493,7 +496,7 @@ fn config_login_parses_the_positional_or_provider_option() {
     assert_eq!(target.name(), "copilot");
     assert!(output.is_json());
 
-    let ConfigCommand::Login { target, output } =
+    let ConfigCommand::Login { target, output, .. } =
         parse_config(&["login", "-p", "copilot", "--format", "json", "--pretty"]).unwrap()
     else {
         panic!("expected login");
@@ -501,7 +504,7 @@ fn config_login_parses_the_positional_or_provider_option() {
     assert_eq!(target.name(), "copilot");
     assert!(output.is_json());
 
-    let ConfigCommand::Login { target, output } = parse_config(&["login", "copilot"]).unwrap()
+    let ConfigCommand::Login { target, output, .. } = parse_config(&["login", "copilot"]).unwrap()
     else {
         panic!("expected login");
     };
@@ -513,12 +516,12 @@ fn config_login_parses_the_positional_or_provider_option() {
 
 #[tokio::test]
 async fn config_login_rejects_other_providers_before_any_io() {
-    let error = super::login("cursor", ConfigOutputArgs::default())
+    let error = super::login("cursor", false, ConfigOutputArgs::default())
         .await
         .expect_err("cursor has no CLI login");
     assert_eq!(
         error.to_string(),
-        "Login is supported for copilot, grok and kiro. Use --provider copilot, grok or kiro."
+        "Login is supported for copilot, grok, kiro and claudeplatform. Use --provider copilot, grok or kiro, or --provider claudeplatform --stdin."
     );
     assert_eq!(error.exit_code(), crate::cli::exit_codes::USAGE_ERROR);
 }
@@ -1027,4 +1030,1154 @@ fn credential_results_serialize_with_upstream_field_names_and_no_secrets() {
         value,
         json!({"provider": "cursor", "enabled": true, "configPath": null})
     );
+}
+
+/// One `config providers` row for `id`, as JSON.
+fn inventory_row(settings: &Settings, id: ProviderId) -> serde_json::Value {
+    let statuses = provider_statuses(settings);
+    let row = statuses
+        .iter()
+        .find(|status| status.provider == id.cli_name())
+        .unwrap_or_else(|| panic!("{} row", id.cli_name()));
+    serde_json::to_value(row).unwrap()
+}
+
+/// The setup route `route_id` of a row. Panics with the setup object if it is missing.
+fn setup_route<'a>(row: &'a serde_json::Value, route_id: &str) -> &'a serde_json::Value {
+    row["setup"]["routes"]
+        .as_array()
+        .and_then(|routes| routes.iter().find(|route| route["id"] == route_id))
+        .unwrap_or_else(|| panic!("route {route_id} missing from setup {}", row["setup"]))
+}
+
+fn setup_route_ids(row: &serde_json::Value) -> Vec<String> {
+    row["setup"]["routes"]
+        .as_array()
+        .expect("setup.routes array")
+        .iter()
+        .map(|route| route["id"].as_str().expect("route id").to_string())
+        .collect()
+}
+
+fn input_env_names(route: &serde_json::Value, input_id: &str) -> Vec<String> {
+    route["requiredInputs"]
+        .as_array()
+        .and_then(|inputs| inputs.iter().find(|input| input["id"] == input_id))
+        .unwrap_or_else(|| panic!("input {input_id} missing from {route}"))["environmentVariables"]
+        .as_array()
+        .expect("environmentVariables array")
+        .iter()
+        .map(|value| value.as_str().expect("env name").to_string())
+        .collect()
+}
+
+#[test]
+fn setup_declares_copilot_routes() {
+    let row = inventory_row(&Settings::default(), ProviderId::Copilot);
+    assert_eq!(row["setup"]["status"], "declared");
+    assert_eq!(row["setup"]["optionalCapabilities"], json!([]));
+    assert_eq!(setup_route_ids(&row), ["device-login", "github-token"]);
+
+    let device = setup_route(&row, "device-login");
+    assert_eq!(device["method"], "deviceCode");
+    assert_eq!(
+        device["command"],
+        "codexbar config login --provider copilot"
+    );
+    assert_eq!(device["requiredInputs"], json!([]));
+    assert_eq!(device["platforms"], json!(["windows", "macOS", "linux"]));
+
+    let token = setup_route(&row, "github-token");
+    assert_eq!(token["method"], "token");
+    assert!(token.get("command").is_none(), "token route has no command");
+    let inputs = token["requiredInputs"].as_array().unwrap();
+    assert_eq!(inputs.len(), 1);
+    assert_eq!(inputs[0]["id"], "github-token");
+    assert_eq!(
+        inputs[0]["configFields"],
+        json!(["api_key", "accounts[].token"])
+    );
+    // Copilot reads no GITHUB_TOKEN / COPILOT_API_TOKEN from the environment.
+    assert_eq!(inputs[0]["environmentVariables"], json!([]));
+}
+
+#[test]
+fn setup_declares_openai_api_routes() {
+    let row = inventory_row(&Settings::default(), ProviderId::OpenAIApi);
+    assert_eq!(row["setup"]["status"], "declared");
+    assert_eq!(setup_route_ids(&row), ["admin-api-key", "legacy-api-key"]);
+
+    // Admin usage tries every resolved key, so the Admin route lists all four variables
+    // in resolver order (openaiapi/mod.rs resolve_api_key and its env list).
+    let admin = setup_route(&row, "admin-api-key");
+    assert_eq!(admin["method"], "apiKey");
+    assert_eq!(
+        admin["command"],
+        "codexbar config set-api-key --provider openaiapi --stdin"
+    );
+    assert_eq!(
+        admin["requiredInputs"][0]["configFields"],
+        json!(["api_key"])
+    );
+    assert_eq!(
+        input_env_names(admin, "admin-api-key"),
+        [
+            "OPENAI_ADMIN_KEY",
+            "OPENAI_ADMIN_API_KEY",
+            "OPENAI_API_KEY",
+            "OPENAI_PLATFORM_API_KEY"
+        ]
+    );
+
+    // A stored key counts as an Admin key, but with no project ID it still reaches the
+    // legacy balance (allows_legacy_balance_fallback), so the legacy route takes the stored key.
+    let legacy = setup_route(&row, "legacy-api-key");
+    assert_eq!(legacy["method"], "apiKey");
+    assert!(
+        legacy.get("command").is_none(),
+        "legacy route has no command"
+    );
+    assert_eq!(
+        legacy["requiredInputs"][0]["configFields"],
+        json!(["api_key"])
+    );
+    assert_eq!(
+        input_env_names(legacy, "legacy-api-key"),
+        ["OPENAI_API_KEY", "OPENAI_PLATFORM_API_KEY"]
+    );
+}
+
+#[test]
+fn setup_declares_azure_openai_deployment_route() {
+    let row = inventory_row(&Settings::default(), ProviderId::AzureOpenAI);
+    assert_eq!(row["setup"]["status"], "declared");
+    assert_eq!(setup_route_ids(&row), ["deployment-api-key"]);
+    let route = setup_route(&row, "deployment-api-key");
+    assert_eq!(route["method"], "apiKey");
+    assert!(route.get("command").is_none(), "azure route has no command");
+    let inputs = route["requiredInputs"].as_array().unwrap();
+    let ids: Vec<&str> = inputs.iter().map(|i| i["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["api-key", "endpoint", "deployment"]);
+    let fields: Vec<&serde_json::Value> = inputs.iter().map(|i| &i["configFields"]).collect();
+    assert_eq!(
+        fields,
+        [
+            &json!(["api_key"]),
+            &json!(["endpoint"]),
+            &json!(["deployment"])
+        ]
+    );
+    assert_eq!(input_env_names(route, "api-key"), ["AZURE_OPENAI_API_KEY"]);
+    assert_eq!(
+        input_env_names(route, "endpoint"),
+        ["AZURE_OPENAI_ENDPOINT"]
+    );
+    assert_eq!(
+        input_env_names(route, "deployment"),
+        ["AZURE_OPENAI_DEPLOYMENT", "AZURE_OPENAI_DEPLOYMENT_NAME"]
+    );
+}
+
+#[test]
+fn setup_declares_deepinfra_api_key_route() {
+    let row = inventory_row(&Settings::default(), ProviderId::DeepInfra);
+    assert_eq!(row["setup"]["status"], "declared");
+    assert_eq!(setup_route_ids(&row), ["api-key"]);
+    let route = setup_route(&row, "api-key");
+    assert_eq!(route["method"], "apiKey");
+    assert_eq!(
+        route["command"],
+        "codexbar config set-api-key --provider deepinfra --stdin"
+    );
+    assert_eq!(
+        route["requiredInputs"][0]["configFields"],
+        json!(["api_key", "accounts[].token"])
+    );
+    assert_eq!(
+        input_env_names(route, "api-key"),
+        ["DEEPINFRA_API_KEY", "DEEPINFRA_TOKEN"]
+    );
+    assert!(
+        route["hint"]
+            .as_str()
+            .unwrap()
+            .contains("A selected API token account overrides the standalone key.")
+    );
+}
+
+#[test]
+fn setup_declares_elevenlabs_standalone_key_route_only() {
+    let row = inventory_row(&Settings::default(), ProviderId::ElevenLabs);
+    assert_eq!(row["setup"]["status"], "declared");
+    assert_eq!(setup_route_ids(&row), ["api-key"]);
+    let route = setup_route(&row, "api-key");
+    assert_eq!(route["method"], "apiKey");
+    assert_eq!(
+        route["command"],
+        "codexbar config set-api-key --provider elevenlabs --stdin"
+    );
+    assert_eq!(
+        route["requiredInputs"][0]["configFields"],
+        json!(["api_key"])
+    );
+    assert_eq!(
+        input_env_names(route, "api-key"),
+        ["ELEVENLABS_API_KEY", "XI_API_KEY"]
+    );
+    let hint = route["hint"].as_str().unwrap();
+    assert!(hint.contains("user_read"), "{hint}");
+    assert!(hint.contains("standalone key"), "{hint}");
+    // ElevenLabs has no token accounts in this port, so no account wording.
+    assert!(!hint.contains("account"), "{hint}");
+    assert!(row["authentication"]["tokenAccounts"].is_null());
+}
+
+#[test]
+fn undeclared_setup_is_unknown_even_with_api_key_support() {
+    let row = inventory_row(&Settings::default(), ProviderId::Groq);
+    assert_eq!(row["authentication"]["supportsConfigAPIKey"], true);
+    assert_eq!(
+        row["setup"],
+        json!({"status": "unknown", "routes": [], "optionalCapabilities": []})
+    );
+    assert_eq!(row["authentication"]["environmentVariables"], json!([]));
+}
+
+#[test]
+fn setup_and_authentication_ignore_stored_secrets_and_enablement() {
+    let on = provider_statuses(&settings_with_canary_secrets(true));
+    let off = provider_statuses(&settings_with_canary_secrets(false));
+    for statuses in [&on, &off] {
+        let rendered = serde_json::to_string(statuses).unwrap();
+        assert!(
+            !rendered.contains(INVENTORY_CANARY),
+            "stored secret reached the inventory"
+        );
+    }
+    for id in [
+        ProviderId::Copilot,
+        ProviderId::OpenAIApi,
+        ProviderId::AzureOpenAI,
+    ] {
+        let base = inventory_row(&Settings::default(), id);
+        let on_row = inventory_row(&settings_with_canary_secrets(true), id);
+        let off_row = inventory_row(&settings_with_canary_secrets(false), id);
+        assert_eq!(on_row["enabled"], true, "{}", id.cli_name());
+        assert_eq!(off_row["enabled"], false, "{}", id.cli_name());
+        for row in [&on_row, &off_row] {
+            assert_eq!(row["setup"], base["setup"], "{}", id.cli_name());
+            assert_eq!(
+                row["authentication"],
+                base["authentication"],
+                "{}",
+                id.cli_name()
+            );
+        }
+    }
+}
+
+#[test]
+fn inventory_setup_declares_names_only() {
+    // provider_statuses reads no credentials. The canary test below checks that stored secrets stay out.
+    let statuses = provider_statuses(&Settings::default());
+    let value = serde_json::to_value(&statuses).unwrap();
+    for row in value.as_array().unwrap() {
+        for env in row["authentication"]["environmentVariables"]
+            .as_array()
+            .unwrap()
+        {
+            let name = env.as_str().unwrap();
+            assert!(
+                name.chars()
+                    .all(|c| c.is_ascii_uppercase() || c == '_' || c.is_ascii_digit()),
+                "{name} is not an env var name"
+            );
+        }
+    }
+}
+
+#[test]
+fn authentication_reports_source_modes_cookies_login_and_token_accounts() {
+    let copilot = inventory_row(&Settings::default(), ProviderId::Copilot);
+    let auth = &copilot["authentication"];
+    assert_eq!(auth["supportsConfigCookieHeader"], false);
+    assert_eq!(
+        auth["loginCommand"],
+        "codexbar config login --provider copilot"
+    );
+    assert_eq!(auth["environmentVariables"], json!([]));
+    let mut modes: Vec<&str> = crate::core::instantiate_provider(ProviderId::Copilot)
+        .available_sources()
+        .into_iter()
+        .map(source_mode_name)
+        .collect();
+    modes.sort_unstable();
+    assert_eq!(auth["sourceModes"], json!(modes));
+    let accounts = TokenAccountSupport::for_provider(ProviderId::Copilot).unwrap();
+    assert_eq!(auth["tokenAccounts"]["title"], accounts.title);
+    assert_eq!(auth["tokenAccounts"]["setupHint"], accounts.subtitle);
+
+    let openai = inventory_row(&Settings::default(), ProviderId::OpenAIApi);
+    assert!(openai["authentication"]["tokenAccounts"].is_null());
+    assert!(openai["authentication"]["loginCommand"].is_null());
+    assert_eq!(
+        openai["authentication"]["environmentVariables"],
+        json!([
+            "OPENAI_ADMIN_API_KEY",
+            "OPENAI_ADMIN_KEY",
+            "OPENAI_API_KEY",
+            "OPENAI_PLATFORM_API_KEY"
+        ])
+    );
+
+    let azure = inventory_row(&Settings::default(), ProviderId::AzureOpenAI);
+    assert_eq!(
+        azure["authentication"]["environmentVariables"],
+        json!([
+            "AZURE_OPENAI_API_KEY",
+            "AZURE_OPENAI_DEPLOYMENT",
+            "AZURE_OPENAI_DEPLOYMENT_NAME",
+            "AZURE_OPENAI_ENDPOINT"
+        ])
+    );
+
+    let claude = inventory_row(&Settings::default(), ProviderId::Claude);
+    assert_eq!(claude["authentication"]["supportsConfigCookieHeader"], true);
+
+    for (id, command) in [
+        (ProviderId::Grok, "codexbar config login --provider grok"),
+        (ProviderId::Kiro, "codexbar config login --provider kiro"),
+    ] {
+        let row = inventory_row(&Settings::default(), id);
+        assert_eq!(row["authentication"]["loginCommand"], command);
+    }
+}
+
+#[test]
+fn every_setup_command_parses_and_is_accepted() {
+    // Retired providers are listed only while enabled, so enable every provider first.
+    let mut settings = Settings::default();
+    for id in ProviderId::all().iter().copied() {
+        settings.enable_provider(id);
+    }
+    // One inventory for all providers: building it instantiates every provider,
+    // so a per-provider `inventory_row` call made this test take 67 s.
+    let rows = serde_json::to_value(provider_statuses(&settings)).unwrap();
+    let mut checked = 0;
+    for id in ProviderId::all().iter().copied() {
+        let row = rows
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["provider"] == id.cli_name())
+            .unwrap_or_else(|| panic!("{} row", id.cli_name()));
+        for route in row["setup"]["routes"].as_array().unwrap() {
+            let Some(command) = route["command"].as_str() else {
+                continue;
+            };
+            let argv: Vec<&str> = command.split_whitespace().skip(2).collect();
+            let parsed = parse_config(&argv).unwrap_or_else(|err| panic!("{command}: {err}"));
+            match parsed {
+                ConfigCommand::SetApiKey {
+                    target,
+                    api_key,
+                    stdin,
+                    ..
+                } => {
+                    assert_eq!(target.name(), id.cli_name(), "{command}");
+                    assert!(stdin && api_key.is_none(), "{command}");
+                    ensure_provider_accepts_api_key(id)
+                        .unwrap_or_else(|err| panic!("{command}: {err}"));
+                }
+                ConfigCommand::Login { target, .. } => {
+                    assert_eq!(target.name(), id.cli_name(), "{command}");
+                    assert!(config_login_command(id).is_some(), "{command}");
+                }
+                _ => panic!("setup command is neither set-api-key nor login: {command}"),
+            }
+            checked += 1;
+        }
+    }
+    assert!(
+        checked >= 4,
+        "expected declared setup commands, found {checked}"
+    );
+}
+
+/// A synthetic secret stored in every credential field of `Settings` that the inventory could read.
+const INVENTORY_CANARY: &str = "canary-inventory-secret-7f3a91";
+
+fn settings_with_canary_secrets(enabled: bool) -> Settings {
+    let mut settings = Settings::default();
+    for id in [
+        ProviderId::Copilot,
+        ProviderId::OpenAIApi,
+        ProviderId::AzureOpenAI,
+    ] {
+        settings.set_api_token(id, INVENTORY_CANARY);
+        settings.set_management_api_token(id, Some(INVENTORY_CANARY.to_string()));
+        settings.set_manual_cookie_header(id, format!("sessionKey={INVENTORY_CANARY}"));
+        // The canary must really be stored, or the leak checks below prove nothing.
+        assert_eq!(
+            settings.api_token(id),
+            INVENTORY_CANARY,
+            "{}",
+            id.cli_name()
+        );
+        assert!(
+            settings.management_api_token(id).is_some(),
+            "{}",
+            id.cli_name()
+        );
+        assert!(
+            settings.manual_cookie_header(id).contains(INVENTORY_CANARY),
+            "{}",
+            id.cli_name()
+        );
+        if enabled {
+            settings.enable_provider(id);
+        } else {
+            settings.disable_provider(id);
+        }
+    }
+    settings
+}
+
+#[test]
+fn authentication_omits_login_command_and_token_accounts_when_absent() {
+    let openai = inventory_row(&Settings::default(), ProviderId::OpenAIApi);
+    let auth = openai["authentication"].as_object().unwrap();
+    assert!(!auth.contains_key("loginCommand"), "{auth:?}");
+    assert!(!auth.contains_key("tokenAccounts"), "{auth:?}");
+
+    let copilot = inventory_row(&Settings::default(), ProviderId::Copilot);
+    assert!(copilot["authentication"]["loginCommand"].is_string());
+    assert!(copilot["authentication"]["tokenAccounts"].is_object());
+}
+
+#[tokio::test]
+async fn login_gate_matches_the_advertised_login_commands() {
+    for id in ProviderId::all().iter().copied() {
+        let advertised = config_login_command(id).is_some();
+        assert_eq!(
+            advertised,
+            CONFIG_LOGIN_PROVIDERS.contains(&id),
+            "{}",
+            id.cli_name()
+        );
+        if advertised {
+            continue;
+        }
+        let error = super::login(id.cli_name(), false, ConfigOutputArgs::default())
+            .await
+            .expect_err("a provider without a login command must not start a login");
+        assert_eq!(
+            error.exit_code(),
+            crate::cli::exit_codes::USAGE_ERROR,
+            "{}",
+            id.cli_name()
+        );
+    }
+}
+
+#[test]
+fn droid_missing_key_guidance_names_a_parsable_stdin_command() {
+    use crate::providers::factory::FACTORY_MISSING_API_KEY_MESSAGE;
+
+    let command = FACTORY_MISSING_API_KEY_MESSAGE
+        .split('`')
+        .nth(1)
+        .expect("the guidance quotes the command in backticks");
+    let argv: Vec<&str> = command.split_whitespace().collect();
+    assert_eq!(argv[0], "codexbar");
+    let cli = Cli::try_parse_from(argv).expect("the guided command parses");
+    match cli.command {
+        Some(Commands::Config(args)) => match args.command {
+            ConfigCommand::SetApiKey {
+                target,
+                api_key,
+                stdin,
+                no_enable,
+            } => {
+                assert_eq!(target.name(), "factory");
+                assert!(api_key.is_none());
+                assert!(stdin);
+                assert!(!no_enable);
+            }
+            other => panic!("expected set-api-key, got {other:?}"),
+        },
+        other => panic!("expected the config command, got {other:?}"),
+    }
+}
+
+#[test]
+fn login_parses_stdin_for_claude_platform_aliases() {
+    for raw in ["claudeplatform", "claude-platform"] {
+        let ConfigCommand::Login {
+            target,
+            stdin,
+            output,
+        } = parse_config(&["login", "--provider", raw, "--stdin", "--format", "json"]).unwrap()
+        else {
+            panic!("expected login for {raw}");
+        };
+        assert_eq!(target.name(), raw);
+        assert!(stdin);
+        assert!(output.is_json());
+    }
+}
+
+#[test]
+fn login_stdin_rules_match_each_provider() {
+    use super::config_login_provider;
+
+    assert_eq!(
+        config_login_provider("claudeplatform", true).unwrap(),
+        ProviderId::ClaudePlatform
+    );
+    assert_eq!(
+        config_login_provider("claude-platform", true).unwrap(),
+        ProviderId::ClaudePlatform
+    );
+    assert!(config_login_provider("claudeplatform", false).is_err());
+    assert_eq!(
+        config_login_provider("copilot", false).unwrap(),
+        ProviderId::Copilot
+    );
+    assert!(config_login_provider("copilot", true).is_err());
+    for raw in ["nil", "unknown", "claude"] {
+        assert!(config_login_provider(raw, true).is_err(), "{raw}");
+    }
+}
+
+#[test]
+fn login_cookie_must_carry_a_session_key_and_strips_the_label() {
+    use super::claude_platform_login_cookie;
+
+    for raw in [
+        " ",
+        "sessionKey=",
+        "other=sentinel",
+        "sessionKey=sentinel\nother=value",
+    ] {
+        assert!(claude_platform_login_cookie(raw).is_err(), "{raw:?}");
+    }
+    assert_eq!(
+        claude_platform_login_cookie(" Cookie: sessionKey=synthetic-candidate\n").unwrap(),
+        "sessionKey=synthetic-candidate"
+    );
+}
+
+const CP_ORG: &str = "22222222-2222-4222-8222-222222222222";
+const CP_COOKIE: &str = "sessionKey=sk-ant-sid01-synthetic-candidate";
+const CP_OLD_COOKIE: &str = "sessionKey=sk-ant-sid01-synthetic-old";
+const CP_ORGS: &str = r#"[{"uuid":"22222222-2222-4222-8222-222222222222","capabilities":["api"]}]"#;
+const CP_ZERO_CREDITS: &str = r#"{"amount":0,"currency":"USD"}"#;
+
+/// Paths for one login run. The directory lives as long as the value.
+struct CpStores {
+    _dir: tempfile::TempDir,
+    settings: std::path::PathBuf,
+    cookies: std::path::PathBuf,
+}
+
+fn cp_stores() -> CpStores {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let settings = dir.path().join("settings.json");
+    let cookies = dir.path().join("manual_cookies.json");
+    CpStores {
+        _dir: dir,
+        settings,
+        cookies,
+    }
+}
+
+/// Saves the previous session that a failed login must leave in place.
+fn cp_seed_previous(stores: &CpStores) {
+    let mut cookies = ManualCookies::default();
+    cookies.set("claudeplatform", CP_OLD_COOKIE);
+    cookies.save_to_path(&stores.cookies).expect("seed cookies");
+    Settings::default()
+        .save_to_path(&stores.settings)
+        .expect("seed settings");
+}
+
+fn cp_read(path: &std::path::Path) -> Option<String> {
+    std::fs::read_to_string(path).ok()
+}
+
+async fn cp_login(
+    base: &str,
+    stores: &CpStores,
+    cookie: &str,
+    json: bool,
+    cancel: impl std::future::Future<Output = ()>,
+) -> (Result<(), super::ConfigLoginError>, String) {
+    use super::cli_login::{ClaudePlatformPaths, login_claude_platform};
+    use crate::providers::claudeplatform::ClaudePlatformProvider;
+
+    let provider = ClaudePlatformProvider::with_base_url(base);
+    let paths = ClaudePlatformPaths {
+        settings: &stores.settings,
+        cookies: &stores.cookies,
+    };
+    let mut out = Vec::new();
+    let result = login_claude_platform(&provider, cookie, json, &mut out, cancel, paths).await;
+    (result, String::from_utf8(out).expect("utf8 output"))
+}
+
+#[tokio::test]
+async fn claude_platform_login_saves_only_the_validated_candidate() {
+    let mut server = mockito::Server::new_async().await;
+    let orgs = server
+        .mock("GET", "/api/organizations")
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(CP_ORGS)
+        .expect(1)
+        .create_async()
+        .await;
+    let credits = server
+        .mock(
+            "GET",
+            format!("/api/organizations/{CP_ORG}/prepaid/credits").as_str(),
+        )
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(CP_ZERO_CREDITS)
+        .expect(1)
+        .create_async()
+        .await;
+    let spend = server
+        .mock(
+            "GET",
+            format!("/api/organizations/{CP_ORG}/current_spend").as_str(),
+        )
+        .with_status(401)
+        .expect(1)
+        .create_async()
+        .await;
+    let stores = cp_stores();
+    let (result, out) = cp_login(
+        &server.url(),
+        &stores,
+        CP_COOKIE,
+        true,
+        std::future::pending(),
+    )
+    .await;
+
+    result.expect("login succeeds although spend failed");
+    assert_eq!(out, "{\"status\":\"authorized\"}\n");
+    assert!(!out.contains("sk-ant"), "output must not echo the cookie");
+    orgs.assert_async().await;
+    credits.assert_async().await;
+    spend.assert_async().await;
+
+    let settings = Settings::load_from_path(Some(&stores.settings));
+    assert_eq!(settings.cookie_source(ProviderId::ClaudePlatform), "manual");
+    assert!(settings.is_provider_enabled(ProviderId::ClaudePlatform));
+    let saved: ManualCookies = crate::secure_file::read_string(&stores.cookies)
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .expect("cookies saved");
+    assert_eq!(saved.get("claudeplatform"), Some(CP_COOKIE));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&stores.cookies)
+            .expect("meta")
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+}
+
+#[tokio::test]
+async fn claude_platform_login_text_mode_prints_the_upstream_sentence() {
+    let mut server = mockito::Server::new_async().await;
+    let _orgs = server
+        .mock("GET", "/api/organizations")
+        .with_status(200)
+        .with_body(CP_ORGS)
+        .create_async()
+        .await;
+    let _credits = server
+        .mock(
+            "GET",
+            format!("/api/organizations/{CP_ORG}/prepaid/credits").as_str(),
+        )
+        .with_status(200)
+        .with_body(CP_ZERO_CREDITS)
+        .create_async()
+        .await;
+    let _spend = server
+        .mock(
+            "GET",
+            format!("/api/organizations/{CP_ORG}/current_spend").as_str(),
+        )
+        .with_status(200)
+        .with_body(r#"{"amount":0}"#)
+        .create_async()
+        .await;
+    let stores = cp_stores();
+    let (result, out) = cp_login(
+        &server.url(),
+        &stores,
+        CP_COOKIE,
+        false,
+        std::future::pending(),
+    )
+    .await;
+    result.expect("login succeeds");
+    assert_eq!(out, "Claude Platform session validated and saved.\n");
+}
+
+#[tokio::test]
+async fn claude_platform_rejected_session_saves_nothing() {
+    let mut server = mockito::Server::new_async().await;
+    let orgs = server
+        .mock("GET", "/api/organizations")
+        .with_status(401)
+        .with_body(r#"{"error":"upstream-private-response"}"#)
+        .expect(1)
+        .create_async()
+        .await;
+    let credits = server
+        .mock(
+            "GET",
+            format!("/api/organizations/{CP_ORG}/prepaid/credits").as_str(),
+        )
+        .with_status(200)
+        .with_body(CP_ZERO_CREDITS)
+        .expect(0)
+        .create_async()
+        .await;
+    let stores = cp_stores();
+    cp_seed_previous(&stores);
+    let before = (cp_read(&stores.settings), cp_read(&stores.cookies));
+
+    let (result, out) = cp_login(
+        &server.url(),
+        &stores,
+        CP_COOKIE,
+        true,
+        std::future::pending(),
+    )
+    .await;
+    let error = result.expect_err("a rejected session must fail");
+    let message = error.to_string();
+    assert!(!message.contains("synthetic-candidate"), "{message}");
+    assert!(!message.contains("upstream-private-response"), "{message}");
+    assert!(!out.contains("synthetic-candidate"), "{out:?}");
+    assert!(!out.contains("upstream-private-response"), "{out:?}");
+    assert!(!out.contains("upstream-private-response"), "{out:?}");
+    assert!(!out.contains("authorized"), "{out:?}");
+    orgs.assert_async().await;
+    credits.assert_async().await;
+    assert_eq!(
+        (cp_read(&stores.settings), cp_read(&stores.cookies)),
+        before
+    );
+}
+
+#[tokio::test]
+async fn claude_platform_login_does_not_overwrite_a_concurrent_edit() {
+    let mut server = mockito::Server::new_async().await;
+    let stores = cp_stores();
+    cp_seed_previous(&stores);
+    let cookies_path = stores.cookies.clone();
+    let _orgs = server
+        .mock("GET", "/api/organizations")
+        .with_status(200)
+        .with_body_from_request(move |_| {
+            let mut concurrent = ManualCookies::default();
+            concurrent.set(
+                "claudeplatform",
+                "sessionKey=sk-ant-sid01-synthetic-concurrent",
+            );
+            concurrent
+                .save_to_path(&cookies_path)
+                .unwrap_or_else(|error| panic!("concurrent write failed: {error:#}"));
+            CP_ORGS.as_bytes().to_vec()
+        })
+        .create_async()
+        .await;
+
+    let _credits = server
+        .mock(
+            "GET",
+            format!("/api/organizations/{CP_ORG}/prepaid/credits").as_str(),
+        )
+        .with_status(200)
+        .with_body(CP_ZERO_CREDITS)
+        .create_async()
+        .await;
+    let _spend = server
+        .mock(
+            "GET",
+            format!("/api/organizations/{CP_ORG}/current_spend").as_str(),
+        )
+        .with_status(200)
+        .with_body(r#"{"amount":0}"#)
+        .create_async()
+        .await;
+
+    let (result, out) = cp_login(
+        &server.url(),
+        &stores,
+        CP_COOKIE,
+        true,
+        std::future::pending(),
+    )
+    .await;
+    let error = result.expect_err("a changed config must stop the login");
+    assert_eq!(
+        error.to_string(),
+        "Config changed during login. Please try again."
+    );
+    assert!(!out.contains("authorized"), "{out:?}");
+    let kept: ManualCookies = crate::secure_file::read_string(&stores.cookies)
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .expect("cookies stay readable");
+    assert_eq!(
+        kept.get("claudeplatform"),
+        Some("sessionKey=sk-ant-sid01-synthetic-concurrent")
+    );
+}
+
+#[tokio::test]
+async fn claude_platform_cancelled_login_keeps_the_previous_session() {
+    let mut server = mockito::Server::new_async().await;
+    let _orgs = server
+        .mock("GET", "/api/organizations")
+        .with_status(200)
+        .with_body(CP_ORGS)
+        .expect(0)
+        .create_async()
+        .await;
+    let stores = cp_stores();
+    cp_seed_previous(&stores);
+    let before = (cp_read(&stores.settings), cp_read(&stores.cookies));
+
+    let (result, out) = cp_login(
+        &server.url(),
+        &stores,
+        CP_COOKIE,
+        true,
+        std::future::ready(()),
+    )
+    .await;
+    assert_eq!(
+        result.expect_err("cancelled").to_string(),
+        "Login cancelled."
+    );
+    assert!(!out.contains("authorized"), "{out:?}");
+    assert_eq!(
+        (cp_read(&stores.settings), cp_read(&stores.cookies)),
+        before
+    );
+}
+
+#[tokio::test]
+async fn claude_platform_failed_settings_save_restores_the_previous_cookie() {
+    use super::cli_login::{ClaudePlatformPaths, login_claude_platform_with};
+    use crate::providers::claudeplatform::ClaudePlatformProvider;
+
+    let mut server = mockito::Server::new_async().await;
+    let orgs = server
+        .mock("GET", "/api/organizations")
+        .with_status(200)
+        .with_body(CP_ORGS)
+        .expect(1)
+        .create_async()
+        .await;
+    let credits = server
+        .mock(
+            "GET",
+            format!("/api/organizations/{CP_ORG}/prepaid/credits").as_str(),
+        )
+        .with_status(200)
+        .with_body(CP_ZERO_CREDITS)
+        .expect(1)
+        .create_async()
+        .await;
+    let spend = server
+        .mock(
+            "GET",
+            format!("/api/organizations/{CP_ORG}/current_spend").as_str(),
+        )
+        .with_status(200)
+        .with_body(r#"{"amount":0}"#)
+        .expect(1)
+        .create_async()
+        .await;
+    let stores = cp_stores();
+    cp_seed_previous(&stores);
+    let provider = ClaudePlatformProvider::with_base_url(&server.url());
+    let paths = ClaudePlatformPaths {
+        settings: &stores.settings,
+        cookies: &stores.cookies,
+    };
+    let mut out = Vec::new();
+    let result = login_claude_platform_with(
+        &provider,
+        CP_COOKIE,
+        true,
+        &mut out,
+        std::future::pending(),
+        paths,
+        |_, _| anyhow::bail!("settings write failed"),
+    )
+    .await;
+    let out = String::from_utf8(out).expect("utf8 output");
+
+    let error = result.expect_err("a failed settings save must fail the login");
+    assert!(!error.to_string().contains("synthetic-candidate"));
+    assert!(
+        error.to_string().contains("nothing was changed."),
+        "{error}"
+    );
+    assert!(!out.contains("authorized"), "{out:?}");
+    assert!(!out.contains("synthetic-candidate"), "{out:?}");
+    orgs.assert_async().await;
+    credits.assert_async().await;
+    spend.assert_async().await;
+    let raw = crate::secure_file::read_string(&stores.cookies).expect("cookies stay readable");
+    let restored: ManualCookies = serde_json::from_str(&raw).expect("cookies parse");
+    assert_eq!(restored.get("claudeplatform"), Some(CP_OLD_COOKIE));
+}
+
+#[tokio::test]
+async fn claude_platform_unreadable_settings_stops_before_the_console_call() {
+    let mut server = mockito::Server::new_async().await;
+    let orgs = server
+        .mock("GET", "/api/organizations")
+        .with_status(200)
+        .with_body(CP_ORGS)
+        .expect(0)
+        .create_async()
+        .await;
+    let stores = cp_stores();
+    cp_seed_previous(&stores);
+    std::fs::remove_file(&stores.settings).expect("remove seeded settings file");
+    std::fs::create_dir(&stores.settings).expect("settings path as a directory");
+    let before_cookies = cp_read(&stores.cookies);
+
+    let (result, out) = cp_login(
+        &server.url(),
+        &stores,
+        CP_COOKIE,
+        true,
+        std::future::pending(),
+    )
+    .await;
+    assert!(result.is_err());
+    assert!(!out.contains("authorized"), "{out:?}");
+    orgs.assert_async().await;
+    assert_eq!(cp_read(&stores.cookies), before_cookies);
+}
+
+#[test]
+fn claude_platform_oversized_stdin_reports_a_failed_event_in_json_mode() {
+    use super::read_claude_platform_stdin;
+
+    let oversized = vec![b'a'; super::MAX_COOKIE_HEADER_LEN + 1];
+    let mut json_out = Vec::new();
+    let error = read_claude_platform_stdin(oversized.as_slice(), true, &mut json_out)
+        .expect_err("an oversized Cookie header must fail");
+    assert_eq!(error.to_string(), "The piped Cookie header is too large.");
+    let json_out = String::from_utf8(json_out).expect("utf8 output");
+    assert_eq!(json_out.lines().count(), 1, "{json_out:?}");
+    let event: serde_json::Value = serde_json::from_str(json_out.trim()).expect("json event");
+    assert_eq!(event["status"], "failed");
+    assert_eq!(event["error"], "The piped Cookie header is too large.");
+    assert!(!json_out.contains("aaaa"), "input must not be echoed");
+
+    let mut text_out = Vec::new();
+    let _ = read_claude_platform_stdin(oversized.as_slice(), false, &mut text_out)
+        .expect_err("an oversized Cookie header must fail in text mode too");
+    assert!(text_out.is_empty(), "text mode writes nothing to stdout");
+}
+
+#[tokio::test]
+async fn claude_platform_shared_settings_and_cookie_file_stops_before_the_console_call() {
+    use super::cli_login::{ClaudePlatformPaths, login_claude_platform};
+    use crate::providers::claudeplatform::ClaudePlatformProvider;
+
+    let mut server = mockito::Server::new_async().await;
+    let orgs = server
+        .mock("GET", "/api/organizations")
+        .with_status(200)
+        .with_body(CP_ORGS)
+        .expect(0)
+        .create_async()
+        .await;
+    let stores = cp_stores();
+    let shared = stores.cookies.clone();
+    let mut seeded = ManualCookies::default();
+    seeded.set("claudeplatform", CP_OLD_COOKIE);
+    seeded.save_to_path(&shared).expect("seed the shared file");
+    let before = cp_read(&shared);
+
+    let provider = ClaudePlatformProvider::with_base_url(&server.url());
+    let paths = ClaudePlatformPaths {
+        settings: &shared,
+        cookies: &shared,
+    };
+    let mut out = Vec::new();
+    let result = login_claude_platform(
+        &provider,
+        CP_COOKIE,
+        true,
+        &mut out,
+        std::future::pending(),
+        paths,
+    )
+    .await;
+    let out = String::from_utf8(out).expect("utf8 output");
+
+    let error = result.expect_err("a shared settings and cookie file must stop the login");
+    let message = error.to_string();
+    assert!(message.contains("nothing was changed."), "{message}");
+    assert!(!message.contains("synthetic-candidate"), "{message}");
+    assert!(out.contains("\"status\":\"failed\""), "{out:?}");
+    assert!(!out.contains("synthetic-candidate"), "{out:?}");
+    assert!(!out.contains("authorized"), "{out:?}");
+    orgs.assert_async().await;
+    assert_eq!(cp_read(&shared), before);
+}
+
+#[tokio::test]
+async fn claude_platform_failed_restore_says_the_new_session_may_remain() {
+    use super::cli_login::{ClaudePlatformPaths, login_claude_platform_with};
+    use crate::providers::claudeplatform::ClaudePlatformProvider;
+
+    let mut server = mockito::Server::new_async().await;
+    let orgs = server
+        .mock("GET", "/api/organizations")
+        .with_status(200)
+        .with_body(CP_ORGS)
+        .expect(1)
+        .create_async()
+        .await;
+    let credits = server
+        .mock(
+            "GET",
+            format!("/api/organizations/{CP_ORG}/prepaid/credits").as_str(),
+        )
+        .with_status(200)
+        .with_body(CP_ZERO_CREDITS)
+        .expect(1)
+        .create_async()
+        .await;
+    let spend = server
+        .mock(
+            "GET",
+            format!("/api/organizations/{CP_ORG}/current_spend").as_str(),
+        )
+        .with_status(200)
+        .with_body(r#"{"amount":0}"#)
+        .expect(1)
+        .create_async()
+        .await;
+    let stores = cp_stores();
+    cp_seed_previous(&stores);
+    let cookies_path = stores.cookies.clone();
+    let provider = ClaudePlatformProvider::with_base_url(&server.url());
+    let paths = ClaudePlatformPaths {
+        settings: &stores.settings,
+        cookies: &stores.cookies,
+    };
+    let mut out = Vec::new();
+    let result = login_claude_platform_with(
+        &provider,
+        CP_COOKIE,
+        true,
+        &mut out,
+        std::future::pending(),
+        paths,
+        |_, _| {
+            // Make the restore fail: the cookie path becomes a directory, so
+            // writing the previous store onto it cannot succeed.
+            std::fs::remove_file(&cookies_path)?;
+            std::fs::create_dir(&cookies_path)?;
+            anyhow::bail!("settings write failed")
+        },
+    )
+    .await;
+    let out = String::from_utf8(out).expect("utf8 output");
+
+    let error = result.expect_err("a failed settings save must fail the login");
+    let message = error.to_string();
+    assert!(
+        message.contains("may still hold the new session"),
+        "{message}"
+    );
+    assert!(!message.contains("nothing was changed"), "{message}");
+    assert!(!message.contains("sk-ant"), "{message}");
+    assert!(!message.contains("synthetic-candidate"), "{message}");
+    assert!(!out.contains("authorized"), "{out:?}");
+    assert!(!out.contains("sk-ant"), "{out:?}");
+    orgs.assert_async().await;
+    credits.assert_async().await;
+    spend.assert_async().await;
+}
+
+#[tokio::test]
+async fn claude_platform_successful_login_replaces_the_previous_cookie() {
+    let mut server = mockito::Server::new_async().await;
+    let orgs = server
+        .mock("GET", "/api/organizations")
+        .match_header("cookie", CP_COOKIE)
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(CP_ORGS)
+        .expect(1)
+        .create_async()
+        .await;
+    let credits = server
+        .mock(
+            "GET",
+            format!("/api/organizations/{CP_ORG}/prepaid/credits").as_str(),
+        )
+        .match_header("cookie", CP_COOKIE)
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(CP_ZERO_CREDITS)
+        .expect(1)
+        .create_async()
+        .await;
+    let spend = server
+        .mock(
+            "GET",
+            format!("/api/organizations/{CP_ORG}/current_spend").as_str(),
+        )
+        .with_status(200)
+        .with_body(r#"{"amount":0}"#)
+        .expect(1)
+        .create_async()
+        .await;
+    let stores = cp_stores();
+    cp_seed_previous(&stores);
+    let (result, out) = cp_login(
+        &server.url(),
+        &stores,
+        CP_COOKIE,
+        true,
+        std::future::pending(),
+    )
+    .await;
+
+    result.expect("login succeeds with the candidate cookie");
+    assert_eq!(out, "{\"status\":\"authorized\"}\n");
+    orgs.assert_async().await;
+    credits.assert_async().await;
+    spend.assert_async().await;
+    let saved: ManualCookies = crate::secure_file::read_string(&stores.cookies)
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .expect("cookies saved");
+    assert_eq!(saved.get("claudeplatform"), Some(CP_COOKIE));
 }

@@ -32,6 +32,12 @@ pub struct DashboardArgs {
     /// rename) instead of stdout. The parent directory must already exist.
     #[arg(long, value_name = "PATH")]
     pub output: Option<PathBuf>,
+
+    /// Skip the local cost scan and its cost fields; quota windows and accounts
+    /// are unchanged. Provider-reported spend still shows when it is a USD
+    /// "Last 30 days (UTC)" total.
+    #[arg(long = "no-cost", default_value_t = false)]
+    pub no_cost: bool,
 }
 
 pub async fn run(args: DashboardArgs) -> anyhow::Result<()> {
@@ -40,7 +46,9 @@ pub async fn run(args: DashboardArgs) -> anyhow::Result<()> {
     };
     let fetch_timeout = parse_timeout(args.timeout)?;
 
-    let producer = SnapshotProducer::new(60, Some(identity)).with_fetch_timeout(fetch_timeout);
+    let producer = SnapshotProducer::new(60, Some(identity))
+        .with_fetch_timeout(fetch_timeout)
+        .with_cost(!args.no_cost);
     let payload = producer.collect().await.map_err(anyhow::Error::msg)?;
 
     let body = super::to_json(&payload, args.pretty)?;
@@ -76,6 +84,35 @@ mod tests {
     /// (harness policy: no delete APIs in tests either).
     fn scratch(name: &str) -> PathBuf {
         std::env::temp_dir().join(format!("codexbar-dashboard-{name}-{}", std::process::id()))
+    }
+
+    #[test]
+    fn no_cost_flag_parses_and_defaults_off() {
+        use clap::Parser;
+
+        #[derive(clap::Parser, Debug)]
+        struct DashboardCli {
+            #[command(flatten)]
+            args: DashboardArgs,
+        }
+
+        let on = DashboardCli::try_parse_from([
+            "dashboard",
+            "--pretty",
+            "--timeout",
+            "45",
+            "--output",
+            "snapshot.json",
+            "--no-cost",
+        ])
+        .unwrap()
+        .args;
+        assert!(on.no_cost);
+        assert!(on.pretty);
+        assert_eq!(on.timeout, 45.0);
+
+        let off = DashboardCli::try_parse_from(["dashboard"]).unwrap().args;
+        assert!(!off.no_cost);
     }
 
     #[test]

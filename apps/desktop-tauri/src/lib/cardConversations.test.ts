@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { fromFtl } from "../test/localeHarness";
 import type { CodexWorkspacesSessionUsage, SpendContract, UsageSpendSummary } from "../types/bridge";
@@ -34,6 +35,7 @@ function summary(
   return {
     rows: [],
     tokenActivity: [],
+    modelGroups: [],
     contract: {
       providerId: "codex",
       reportingPeriod: "rolling:30",

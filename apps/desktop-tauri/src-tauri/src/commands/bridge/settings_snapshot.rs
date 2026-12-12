@@ -88,6 +88,8 @@ pub struct SettingsSnapshot {
     predictive_pace_warning_enabled: bool,
     predictive_pace_warning_lead_hours: u16,
     limit_reset_notifications_enabled: bool,
+    codex_reset_credit_expiry_notifications_enabled: bool,
+    upcoming_reset_notifications_enabled: bool,
     credential_expiry_notifications_enabled: bool,
     session_quota_notifications_enabled: bool,
     show_pace: bool,
@@ -184,6 +186,7 @@ pub struct SettingsSnapshot {
     float_bar_show_reset_inline: bool,
     float_bar_show_cost: bool,
     float_bar_show_weekly: bool,
+    float_bar_use_provider_order: bool,
     promote_tray_icon: bool,
     claude_daily_routines_usage_visible: bool,
     claude_allow_reading_claude_code_credentials: bool,
@@ -299,6 +302,9 @@ impl From<Settings> for SettingsSnapshot {
             predictive_pace_warning_enabled: settings.predictive_pace_warning_enabled,
             predictive_pace_warning_lead_hours: settings.predictive_pace_warning_lead_hours,
             limit_reset_notifications_enabled: settings.limit_reset_notifications_enabled,
+            codex_reset_credit_expiry_notifications_enabled: settings
+                .codex_reset_credit_expiry_notifications_enabled,
+            upcoming_reset_notifications_enabled: settings.upcoming_reset_notifications_enabled,
             credential_expiry_notifications_enabled: settings
                 .credential_expiry_notifications_enabled,
             session_quota_notifications_enabled: settings.session_quota_notifications_enabled,
@@ -388,6 +394,7 @@ impl From<Settings> for SettingsSnapshot {
             float_bar_show_reset_inline: settings.float_bar_show_reset_inline,
             float_bar_show_cost: settings.float_bar_show_cost,
             float_bar_show_weekly: settings.float_bar_show_weekly,
+            float_bar_use_provider_order: settings.float_bar_use_provider_order,
             promote_tray_icon: settings.promote_tray_icon,
             claude_daily_routines_usage_visible: settings.claude_daily_routines_usage_visible,
             claude_allow_reading_claude_code_credentials: settings

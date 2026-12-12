@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, it, expect } from "vitest";
 import { paceCategory } from "./paceCategory";
 import type { PaceSnapshot } from "../../types/bridge";

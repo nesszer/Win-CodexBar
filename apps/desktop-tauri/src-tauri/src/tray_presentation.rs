@@ -506,6 +506,7 @@ pub(crate) fn metric_status_label(
         .or_else(|| tokens_per_minute_status(snapshot, settings, language))
         .or_else(|| balance_status_label(snapshot))
         .or_else(|| hidden_primary_status_label(snapshot, settings, language))
+        .or_else(|| automatic_lane_status_label(snapshot, settings, language))
         .unwrap_or_else(|| headline_status_label(snapshot, settings.show_as_used, language))
 }
 
@@ -540,9 +541,68 @@ fn hidden_primary_status_label(
         label
     };
     Some(match lane_title(snapshot, &window) {
-        Some(title) => format!("{title} {label}"),
+        Some(lane) => {
+            let title = lane_title_text(snapshot, language, lane);
+            format!("{title} {label}")
+        }
         None => label,
     })
+}
+
+/// Status text when the Automatic metric selects a lane other than the
+/// headline the fallback would label. The tray icon draws the primary lane
+/// of [`crate::usage_metric::selected_usage_icon_windows_at`], which under
+/// Automatic can be a different lane than [`headline_window`] (a tighter
+/// Weekly beside a roomier session), so the text names that window the same
+/// way [`hidden_primary_status_label`] does ("Weekly 60% left"). A provider
+/// with declared icon lanes keeps its own primary lane there, so its label
+/// stays the headline text.
+///
+/// An informational headline (a balance or notice) and an informational
+/// selection keep the headline text, as does a selection that is the
+/// headline window itself and every explicit metric choice.
+fn automatic_lane_status_label(
+    snapshot: &ProviderUsageSnapshot,
+    settings: &Settings,
+    language: Language,
+) -> Option<String> {
+    let preference = ProviderId::from_cli_name(&snapshot.provider_id)
+        .map(|id| settings.get_provider_metric(id))
+        .unwrap_or_default();
+    if preference != MetricPreference::Automatic {
+        return None;
+    }
+    let headline = headline_window(snapshot);
+    if headline.is_informational {
+        return None;
+    }
+    let window =
+        crate::usage_metric::selected_usage_icon_windows_at(snapshot, settings, Utc::now()).0;
+    if window.is_informational || crate::usage_metric::same_window(&window, headline) {
+        return None;
+    }
+    let label =
+        crate::commands::compact_tray_status_label(&window, language, settings.show_as_used);
+    let label = if snapshot.quota_estimated {
+        format!("~{label}")
+    } else {
+        label
+    };
+    Some(match lane_title(snapshot, &window) {
+        Some(lane) => {
+            let title = lane_title_text(snapshot, language, lane);
+            format!("{title} {label}")
+        }
+        None => label,
+    })
+}
+
+/// A lane title matched to the selected window, tagged with whether it
+/// labels the secondary lane — the only lane that can carry a provider-owned
+/// locale key.
+struct LaneTitle<'a> {
+    title: &'a str,
+    secondary: bool,
 }
 
 /// Title of the one snapshot lane `window` was selected from. `None` when
@@ -551,32 +611,68 @@ fn hidden_primary_status_label(
 fn lane_title<'a>(
     snapshot: &'a ProviderUsageSnapshot,
     window: &RateWindowSnapshot,
-) -> Option<&'a str> {
+) -> Option<LaneTitle<'a>> {
     let lanes = [
         (
             snapshot.secondary.as_ref(),
             snapshot.secondary_label.as_deref(),
+            true,
         ),
-        (snapshot.model_specific.as_ref(), None),
+        (snapshot.model_specific.as_ref(), None, false),
         (
             snapshot.tertiary.as_ref(),
             snapshot.tertiary_label.as_deref(),
+            false,
         ),
     ]
     .into_iter()
-    .filter_map(|(lane, title)| lane.map(|lane| (lane, title)))
+    .filter_map(|(lane, title, secondary)| lane.map(|lane| (secondary, lane, title)))
     .chain(
         snapshot
             .extra_rate_windows
             .iter()
-            .map(|extra| (&extra.window, Some(extra.title.as_str()))),
+            .map(|extra| (false, &extra.window, Some(extra.title.as_str()))),
     );
-    let mut matches = lanes.filter(|(lane, _)| crate::usage_metric::same_window(lane, window));
-    let (_, title) = matches.next()?;
+    let mut matches = lanes.filter(|(_, lane, _)| crate::usage_metric::same_window(lane, window));
+    let (secondary, _, title) = matches.next()?;
     if matches.next().is_some() {
         return None;
     }
-    title.filter(|title| !title.trim().is_empty())
+    title
+        .filter(|title| !title.trim().is_empty())
+        .map(|title| LaneTitle { title, secondary })
+}
+
+/// Display text for a matched lane title: the secondary lane's provider
+/// locale key when it names one, else the localized session/weekly/monthly
+/// word (the same mapping as the webview's `localizeWindowLabel`), else the
+/// provider's custom title unchanged.
+fn lane_title_text(
+    snapshot: &ProviderUsageSnapshot,
+    language: Language,
+    lane: LaneTitle<'_>,
+) -> String {
+    use codexbar::locale::{LocaleKey, get_text};
+    if lane.secondary
+        && let Some(key) = snapshot.secondary_label_key.as_deref().and_then(|name| {
+            LocaleKey::ALL
+                .iter()
+                .find_map(|entry| (entry.1 == name).then_some(entry.0))
+        })
+    {
+        return get_text(language, key);
+    }
+    let title = lane.title.trim();
+    let key = if title.eq_ignore_ascii_case("session") {
+        Some(LocaleKey::ProviderSessionLabel)
+    } else if title.eq_ignore_ascii_case("weekly") {
+        Some(LocaleKey::ProviderWeeklyLabel)
+    } else if title.eq_ignore_ascii_case("monthly") {
+        Some(LocaleKey::ProviderMonthly)
+    } else {
+        None
+    };
+    key.map_or_else(|| lane.title.to_string(), |key| get_text(language, key))
 }
 
 /// Compact status text for [`headline_window`]. A locally estimated quota

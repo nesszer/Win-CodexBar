@@ -32,6 +32,8 @@ pub struct SettingsUpdate {
     pub predictive_pace_warning_enabled: Option<bool>,
     pub predictive_pace_warning_lead_hours: Option<u16>,
     pub limit_reset_notifications_enabled: Option<bool>,
+    pub codex_reset_credit_expiry_notifications_enabled: Option<bool>,
+    pub upcoming_reset_notifications_enabled: Option<bool>,
     pub credential_expiry_notifications_enabled: Option<bool>,
     pub session_quota_notifications_enabled: Option<bool>,
     pub show_pace: Option<bool>,
@@ -133,6 +135,7 @@ pub struct SettingsUpdate {
     pub float_bar_show_reset_inline: Option<bool>,
     pub float_bar_show_cost: Option<bool>,
     pub float_bar_show_weekly: Option<bool>,
+    pub float_bar_use_provider_order: Option<bool>,
     pub promote_tray_icon: Option<bool>,
     pub claude_daily_routines_usage_visible: Option<bool>,
     pub alibaba_token_plan_region: Option<String>,
@@ -522,6 +525,12 @@ impl SettingsUpdate {
         if let Some(v) = self.limit_reset_notifications_enabled {
             settings.limit_reset_notifications_enabled = v;
         }
+        if let Some(v) = self.codex_reset_credit_expiry_notifications_enabled {
+            settings.codex_reset_credit_expiry_notifications_enabled = v;
+        }
+        if let Some(v) = self.upcoming_reset_notifications_enabled {
+            settings.upcoming_reset_notifications_enabled = v;
+        }
         if let Some(v) = self.credential_expiry_notifications_enabled {
             settings.credential_expiry_notifications_enabled = v;
         }
@@ -680,6 +689,7 @@ impl SettingsUpdate {
             show_reset_inline: self.float_bar_show_reset_inline,
             show_cost: self.float_bar_show_cost,
             show_weekly: self.float_bar_show_weekly,
+            use_provider_order: self.float_bar_use_provider_order,
         }
     }
 

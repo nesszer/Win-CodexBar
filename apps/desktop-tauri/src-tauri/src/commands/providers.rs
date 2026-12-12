@@ -6,7 +6,9 @@ use super::provider_refresh::{
 use super::warning_identity::WarningIdentity;
 use super::*;
 use chrono::{Local, Utc};
-use codexbar::core::{HookUsageWindow, RefreshInteraction, scope_refresh_interaction};
+use codexbar::core::{
+    HookUsageWindow, ProviderPlanObservation, RefreshInteraction, scope_refresh_interaction,
+};
 use codexbar::notifications::{LimitResetObservation, LimitResetSample, WarningScope};
 use serde::Serialize;
 use std::sync::Arc;
@@ -401,7 +403,7 @@ async fn refresh_provider(
     hooks_enabled: bool,
     pace_work_days: Option<u8>,
 ) {
-    let (mut snapshot, account_identity, retention, fresh_usage) =
+    let (mut snapshot, account_identity, retention, fresh_usage, reset_credits, upcoming_reset) =
         fetch_provider_snapshot(id, ctx, token_account.id, pace_work_days).await;
     snapshot.account_label = token_account.label;
     let token_account_id = token_account.id;
@@ -474,6 +476,45 @@ async fn refresh_provider(
                 &snapshot,
                 cached.as_ref(),
             );
+            // Codex reset-credit expiry notices. Only a fresh, successful fetch that
+            // carries credits can post one; the receipts keep repeats silent.
+            if let (true, Some(observation)) = (fresh_snapshot, reset_credits.as_ref()) {
+                guard.notification_manager.observe_reset_credits(
+                    id,
+                    observation,
+                    &Settings::load(),
+                );
+            }
+            // Upcoming weekly-reset warnings (upstream #4849): the provider
+            // attaches the observation to its fetch result; warn 24 h and 1 h
+            // before the boundary while quota is unused. Only a fresh
+            // snapshot can move the boundary; the owner key matches the reset
+            // detector's, and receipts commit only after the toast shows.
+            if let (true, Some(weekly)) = (fresh_snapshot, upcoming_reset) {
+                let settings = Settings::load();
+                let label = snapshot
+                    .account_label
+                    .as_deref()
+                    .filter(|label| !label.trim().is_empty())
+                    .or(snapshot.account_email.as_deref())
+                    .filter(|label| !label.trim().is_empty())
+                    .or(snapshot.account_organization.as_deref());
+                let account = WarningIdentity::new(
+                    id,
+                    &snapshot.source_label,
+                    snapshot.account_email.as_deref(),
+                    snapshot.account_organization.as_deref(),
+                    token_account_id,
+                )
+                .limit_reset_account(label, settings.hide_personal_info);
+                guard.notification_manager.observe_upcoming_reset(
+                    id,
+                    Some(weekly),
+                    account.as_ref(),
+                    &settings,
+                    Utc::now(),
+                );
+            }
             Some(snapshot)
         }
     } else {
@@ -532,6 +573,27 @@ fn dispatch_usage_updated_hook(
     } else {
         Some(format!("provider-account:{rate_limit_scope}"))
     };
+    let (primary, secondary, plan) = usage_updated_hook_inputs(snapshot);
+    codexbar::core::dispatch_usage_updated_hook(
+        hooks_enabled,
+        provider.cli_name(),
+        &primary,
+        secondary.as_ref(),
+        account,
+        plan.as_ref(),
+        rate_limit_scope,
+    );
+}
+
+/// Quota windows and plan provenance for the usage_updated hook. Split out of
+/// the dispatch so tests can check that the plan reaches the hook inputs.
+fn usage_updated_hook_inputs(
+    snapshot: &ProviderUsageSnapshot,
+) -> (
+    HookUsageWindow,
+    Option<HookUsageWindow>,
+    Option<ProviderPlanObservation>,
+) {
     let primary = HookUsageWindow {
         used_percent: snapshot.primary.used_percent,
         window_minutes: snapshot.primary.window_minutes,
@@ -544,14 +606,7 @@ fn dispatch_usage_updated_hook(
         resets_at: window.resets_at.clone(),
         is_informational: window.is_informational,
     });
-    codexbar::core::dispatch_usage_updated_hook(
-        hooks_enabled,
-        provider.cli_name(),
-        &primary,
-        secondary.as_ref(),
-        account,
-        rate_limit_scope,
-    );
+    (primary, secondary, snapshot.plan_observation.clone())
 }
 
 #[cfg(test)]
@@ -678,6 +733,8 @@ async fn fetch_provider_snapshot(
     Option<String>,
     RefreshRetention,
     Option<codexbar::core::UsageSnapshot>,
+    Option<codexbar::core::ResetCreditsObservation>,
+    Option<codexbar::core::UpcomingResetWeekly>,
 ) {
     let provider = instantiate_provider(id);
     let metadata = provider.metadata().clone();
@@ -687,44 +744,56 @@ async fn fetch_provider_snapshot(
         tokio::time::timeout(provider_fetch_timeout(id, &ctx), provider.fetch_usage(&ctx))
             .await
             .unwrap_or_else(|_| Err(codexbar::core::ProviderError::Timeout));
-    let (mut snapshot, account_identity, retention, fresh_usage) = match outcome {
-        Ok(result) => {
-            let account_identity = result.account_identity().map(ToOwned::to_owned);
-            (
-                ProviderUsageSnapshot::from_fetch_result(
+    let (mut snapshot, account_identity, retention, fresh_usage, reset_credits, upcoming_reset) =
+        match outcome {
+            Ok(result) => {
+                let account_identity = result.account_identity().map(ToOwned::to_owned);
+                (
+                    ProviderUsageSnapshot::from_fetch_result(
+                        id,
+                        &metadata,
+                        &result,
+                        token_account_id,
+                        pace_work_days,
+                    ),
+                    account_identity,
+                    RefreshRetention {
+                        fresh_owner: result.last_good_owner.clone(),
+                        ..RefreshRetention::default()
+                    },
+                    Some(result.usage),
+                    result.reset_credits,
+                    result.upcoming_reset,
+                )
+            }
+            Err(e) => (
+                ProviderUsageSnapshot::from_error(
                     id,
                     &metadata,
-                    &result,
-                    token_account_id,
-                    pace_work_days,
+                    codexbar::logging::safe_error_message(&e),
+                    provider.error_state_kind(&e),
                 ),
-                account_identity,
+                None,
                 RefreshRetention {
-                    fresh_owner: result.last_good_owner.clone(),
-                    ..RefreshRetention::default()
+                    policy: Some(provider.last_good_failure_policy_for_error(&e)),
+                    failure_ownership: e.failure_ownership(),
+                    fresh_owner: None,
                 },
-                Some(result.usage),
-            )
-        }
-        Err(e) => (
-            ProviderUsageSnapshot::from_error(
-                id,
-                &metadata,
-                codexbar::logging::safe_error_message(&e),
-                provider.error_state_kind(&e),
+                None,
+                None,
+                None,
             ),
-            None,
-            RefreshRetention {
-                policy: Some(provider.last_good_failure_policy_for_error(&e)),
-                failure_ownership: e.failure_ownership(),
-                fresh_owner: None,
-            },
-            None,
-        ),
-    };
+        };
 
     record_provider_fetch_duration(id, &mut snapshot, started);
-    (snapshot, account_identity, retention, fresh_usage)
+    (
+        snapshot,
+        account_identity,
+        retention,
+        fresh_usage,
+        reset_credits,
+        upcoming_reset,
+    )
 }
 
 fn record_provider_fetch_duration(
@@ -823,5 +892,36 @@ mod refresh_scope_tests {
         assert!(!RefreshScope::AutoResume.polls_status());
     }
 }
+#[cfg(test)]
+mod usage_updated_hook_tests {
+    use super::*;
+    use codexbar::core::PlanSource;
+
+    #[test]
+    fn hook_inputs_carry_plan_provenance_but_not_the_display_label() {
+        let observed = ProviderUsageSnapshot {
+            plan_observation: ProviderPlanObservation::new(
+                Some("pro"),
+                PlanSource::UsageResponse,
+                chrono::Utc::now(),
+            ),
+            ..Default::default()
+        };
+        let (_, _, plan) = usage_updated_hook_inputs(&observed);
+        assert_eq!(plan, observed.plan_observation);
+        assert_eq!(
+            plan.as_ref().map(|plan| plan.raw_plan.as_str()),
+            Some("pro")
+        );
+
+        let labelled = ProviderUsageSnapshot {
+            plan_name: Some("ChatGPT Pro".to_string()),
+            ..Default::default()
+        };
+        let (_, _, plan) = usage_updated_hook_inputs(&labelled);
+        assert!(plan.is_none());
+    }
+}
+
 #[cfg(test)]
 mod predictive_warning_tests;

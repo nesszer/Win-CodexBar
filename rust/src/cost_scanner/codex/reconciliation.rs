@@ -127,11 +127,13 @@ pub(super) fn missing_codex_cache_paths(
     sessions_dirs: &[PathBuf],
     range: &CostUsageDayRange,
 ) -> Vec<String> {
-    let scanned_date_dirs: Vec<PathBuf> = sessions_dirs
+    // Each sessions root and its archive sibling hold dated partitions.
+    let dated_roots = codex_dated_roots(sessions_dirs);
+    let scanned_date_dirs: Vec<PathBuf> = dated_roots
         .iter()
-        .flat_map(|sessions_dir| {
+        .flat_map(|dated_root| {
             codex_scan_dates(range).into_iter().map(|date| {
-                sessions_dir
+                dated_root
                     .join(date.format("%Y").to_string())
                     .join(date.format("%m").to_string())
                     .join(date.format("%d").to_string())
@@ -144,14 +146,14 @@ pub(super) fn missing_codex_cache_paths(
         .keys()
         .filter(|path_key| {
             let path = Path::new(path_key.as_str());
-            let in_scanned_root = sessions_dirs
-                .iter()
-                .any(|sessions_dir| path.starts_with(sessions_dir));
+            let in_scanned_root = dated_roots.iter().any(|root| path.starts_with(root));
             let in_scanned_date = scanned_date_dirs
                 .iter()
                 .any(|date_dir| path.starts_with(date_dir));
             let in_scanned_flat_dir = is_flat_codex_path_in_scan_window(path, sessions_dirs, range);
-            ((in_scanned_root && in_scanned_date) || in_scanned_flat_dir)
+            let in_scanned_legacy =
+                is_nested_legacy_codex_path_in_scan_window(path, sessions_dirs, range);
+            ((in_scanned_root && in_scanned_date) || in_scanned_flat_dir || in_scanned_legacy)
                 && !codex_cache_path_present(path_key)
         })
         .cloned()
@@ -169,7 +171,7 @@ pub(super) fn reconcile_missing_codex_cache_files(
     }
     cache
         .codex_pending_paths
-        .retain(|path| Path::new(path).exists());
+        .retain(|path| codex_cache_path_present(path));
     cache
         .codex_source_rows
         .retain(|path, _| codex_cache_path_present(path));
@@ -473,5 +475,23 @@ mod tests {
         assert!(codex_cache_path_present(&key));
         std::fs::rename(format!("{key}.zst"), root.path().join("moved.zst")).unwrap();
         assert!(!codex_cache_path_present(&key));
+    }
+
+    #[test]
+    fn a_pending_archive_only_path_survives_reconciliation() {
+        let root = tempfile::tempdir().unwrap();
+        let plain = root.path().join("rollout-2026-01-01T10-00-00-x.jsonl");
+        let key = plain.to_string_lossy().to_string();
+        // Only the `.zst` twin exists: the plain key still names readable
+        // content, so the queued path is not pruned.
+        std::fs::write(format!("{key}.zst"), b"synthetic").unwrap();
+        let mut cache = CostUsageCache {
+            codex_pending_paths: vec![key.clone()],
+            ..CostUsageCache::default()
+        };
+
+        reconcile_missing_codex_cache_files(&mut cache, &[], &active_range());
+
+        assert_eq!(cache.codex_pending_paths, vec![key]);
     }
 }

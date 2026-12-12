@@ -170,6 +170,8 @@ Costs are list-price estimates, not billing receipts.
 | Show notifications | `show_notifications` | on |
 | Session quota | `session_quota_notifications_enabled` | on |
 | Credential expiry | `credential_expiry_notifications_enabled` | off |
+| Codex reset credit expiry | `codex_reset_credit_expiry_notifications_enabled` | on |
+| Upcoming reset warnings | `upcoming_reset_notifications_enabled` | off |
 | Predictive pace | `predictive_pace_warning_enabled` | off |
 | Warn when the run-out is within | `predictive_pace_warning_lead_hours` (0 = any time, up to 168) | 0 |
 | Warning at % used | `high_usage_threshold` | 70 |
@@ -179,6 +181,7 @@ Costs are list-price estimates, not billing receipts.
 | Sound files per event | `notification_sound_paths` | none |
 
 - Credential expiry and Predictive pace are disabled while **Show notifications** is off.
+- Codex reset credit expiry reminders are a toast per due notice. The summary window opens three days before a reset credit expires; a credit first seen later gets its summary then. Reminders follow one day and one hour before expiry. A summary covers any reminder stages already due, so no separate reminder follows it — a new credit entering the window while another has under an hour left yields one summary, not a summary plus a one-hour reminder. Each line shows the credit's time left as a countdown, or its local clock time when **Reset times as countdown** is off. **Show notifications** off mutes it, and turning the toggle off stops new toasts but keeps the saved receipts, so the same notice does not repeat if it is turned back on.
 - The two thresholds stay editable when notifications are off, because they also color the bars and the float bar. They range from 0 to 100 in steps of 5.
 - The sound controls show only while sound is on. Each of these events can have its own WAV file: `predictiveWarning`, `highUsage`, `criticalUsage`, `exhausted`, `statusIssue`, `sessionDepleted` and `sessionRestored`.
 - A provider can override the thresholds. See [Quota warnings per provider](#quota-warnings-per-provider).
@@ -251,6 +254,7 @@ The float bar section is on this pane too. Every control except the first is dis
 | `float_bar_show_cost` | on, off | off |
 | `float_bar_show_reset_inline` | on, off | off |
 | `float_bar_show_weekly` (Show Session and Weekly) | on, off | off |
+| `float_bar_use_provider_order` (Keep Provider Order) | on, off | off |
 | `float_bar_dark_text` (Invert Colors) | on, off | off |
 | `float_bar_click_through` | on, off | off |
 
@@ -357,7 +361,7 @@ These keys are exported (`ALLOWED_PREFERENCES` in `rust/src/settings/preferences
 | Display | `show_pace`, `show_as_used`, `reset_time_relative`, `show_reset_when_exhausted`, `hide_personal_info`, `menu_bar_shows_highest_usage`, `menu_bar_shows_percent`, `menu_bar_icon_style`, `merged_overview_selected_providers`, `merged_overview_all_accounts`, `quota_warning_markers_visible`, `workday_tick_style`, `tray_icon_mode`, `switcher_shows_icons`, `providers_sorted_alphabetically`, `overview_layout`, `menu_bar_display_mode` |
 | Providers | `provider_order`, `enabled_providers`, `provider_metrics`, `provider_quota_warnings` |
 | Look | `theme`, `ui_language`, `ui_language_follows_system`, `window_scale_percent`, `tray_scale_percent`, `tray_panel_style`, `tray_panel_width` |
-| Float bar | `float_bar_opacity`, `float_bar_scale`, `float_bar_orientation`, `float_bar_style`, `float_bar_dark_text`, `float_bar_show_reset_inline`, `float_bar_show_cost`, `float_bar_show_weekly` |
+| Float bar | `float_bar_opacity`, `float_bar_scale`, `float_bar_orientation`, `float_bar_style`, `float_bar_dark_text`, `float_bar_show_reset_inline`, `float_bar_show_cost`, `float_bar_show_weekly`, `float_bar_use_provider_order` |
 | Cost | `cost_reporting_period`, `cost_usage_enabled`, `spend_dashboard_period`, `spend_dashboard_hidden_source_ids`, `preferred_currency_code` |
 | Shortcuts | `switcher_shortcuts` |
 
@@ -517,6 +521,7 @@ The events are `quota_low`, `quota_reached`, `quota_reset`, `usage_updated`, `pr
 - `usage_updated`, `provider_unavailable` and `refresh_failed` fire at most once per provider account every 600 seconds. The account key used for that limit is kept in memory and never passed to the hook.
 - The desktop app sends `usage_updated` after a successful, current refresh. `codexbar hooks watch` sends it after `fetch_usage` succeeds. A failed or replaced refresh sends nothing.
 - The `usage_updated` payload can include the primary and secondary usage fractions, the window lengths and the reset times.
+- For Codex, `usage_updated` can also carry the raw plan id as `plan` (for example `pro`), its source as `plan_source` (`usage_response`, `oauth_claims` or `pat_whoami`) and, as `plan_observed_at`, the time of the usage snapshot it came with (for a PAT, whoami is read just before that snapshot). The same values reach the hook as `CODEXBAR_PLAN`, `CODEXBAR_PLAN_SOURCE` and `CODEXBAR_PLAN_OBSERVED_AT`. These fields are provenance only: the displayed plan is unchanged, they are omitted when no plan was reported, and they never change the 600-second limit.
 
 Point hooks only at programs you trust.
 

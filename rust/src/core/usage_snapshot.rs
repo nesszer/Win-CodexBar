@@ -1,7 +1,7 @@
 //! Usage snapshot model - represents a point-in-time usage state for a provider
 
 use chrono::{DateTime, Utc};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use super::LastGoodOwner;
 use super::ProviderDisplayDetail;
@@ -234,11 +234,33 @@ pub struct ProviderInventoryItem {
 /// already shows reset credits in its own rows must not gain a second row,
 /// and an exhausted inventory (`available_count == 0`) stays distinct from
 /// no observation at all.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResetCreditsObservation {
     pub available_count: u32,
     /// Soonest expiry among the available credits.
     pub next_expires_at: Option<DateTime<Utc>>,
+    /// Available credits, for expiry notices. Transient like the rest of this struct.
+    pub credits: Vec<ObservedResetCredit>,
+}
+
+/// One available reset credit, as far as expiry notices need it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObservedResetCredit {
+    /// Provider credit id. `None` when the provider sent none; such credits never notify.
+    pub id: Option<String>,
+    pub expires_at: Option<DateTime<Utc>>,
+}
+
+/// The weekly quota lane fields the upcoming-reset notifier reads, computed
+/// by the provider from its own fetch. Transient like
+/// [`ProviderFetchResult::reset_credits`]: it never serializes and never
+/// crosses the frontend bridge.
+#[derive(Debug, Clone, Copy)]
+pub struct UpcomingResetWeekly {
+    pub window_minutes: Option<u32>,
+    pub resets_at: Option<DateTime<Utc>>,
+    /// Percent of the weekly quota still unused; `0` or non-finite is silent.
+    pub remaining_percent: f64,
 }
 
 fn named_rate_window_usage_known_default() -> bool {
@@ -275,6 +297,72 @@ impl NamedRateWindow {
         self.fallback_lane = fallback_lane;
         self
     }
+}
+
+/// Raw plan id a provider reported, with where it came from. Provenance only:
+/// display plan labels stay in `login_method` and nothing is derived from this.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProviderPlanObservation {
+    /// Trimmed provider plan id, such as `pro` or `team`.
+    pub raw_plan: String,
+    pub source: PlanSource,
+    pub observed_at: DateTime<Utc>,
+}
+
+/// Where a [`ProviderPlanObservation`] came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlanSource {
+    /// The usage endpoint response (`plan_type`).
+    UsageResponse,
+    /// The OAuth id_token `chatgpt_plan_type` claim.
+    OauthClaims,
+    /// The PAT whoami response (`plan_type`).
+    PatWhoami,
+    /// A local app-server RPC. No Windows producer exists yet.
+    LocalRpc,
+}
+
+impl PlanSource {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::UsageResponse => "usage_response",
+            Self::OauthClaims => "oauth_claims",
+            Self::PatWhoami => "pat_whoami",
+            Self::LocalRpc => "local_rpc",
+        }
+    }
+}
+
+impl ProviderPlanObservation {
+    /// Records a raw plan id, or `None` when it is missing or blank.
+    pub fn new(
+        raw_plan: Option<&str>,
+        source: PlanSource,
+        observed_at: DateTime<Utc>,
+    ) -> Option<Self> {
+        let trimmed = raw_plan?.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        Some(Self {
+            raw_plan: trimmed.to_string(),
+            source,
+            observed_at,
+        })
+    }
+}
+
+/// Reads a plan observation leniently: an unknown source or malformed value
+/// decodes to `None` instead of discarding the whole snapshot.
+fn lenient_plan_observation<'de, D>(
+    deserializer: D,
+) -> Result<Option<ProviderPlanObservation>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(value.and_then(|value| serde_json::from_value(value).ok()))
 }
 
 /// A snapshot of usage data for a provider at a point in time
@@ -335,6 +423,14 @@ pub struct UsageSnapshot {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub login_method: Option<String>,
 
+    /// Raw plan id and its source, for usage_updated hook provenance. Not shown in the UI.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "lenient_plan_observation"
+    )]
+    pub plan_observation: Option<ProviderPlanObservation>,
+
     /// Subscription dates explicitly reported by the provider's authenticated
     /// dashboard/API. These are not derived from quota reset windows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -358,6 +454,7 @@ impl UsageSnapshot {
             account_email: None,
             account_organization: None,
             login_method: None,
+            plan_observation: None,
             subscription: None,
         }
     }
@@ -914,6 +1011,12 @@ pub struct ProviderFetchResult {
     #[serde(skip)]
     pub reset_credits: Option<ResetCreditsObservation>,
 
+    /// Upcoming weekly-reset observation for pre-boundary warnings. Transient
+    /// like [`Self::reset_credits`]: the provider computes it from this fetch's
+    /// usage lanes, and it is never rendered or bridged.
+    #[serde(skip)]
+    pub upcoming_reset: Option<UpcomingResetWeekly>,
+
     /// Transient provider-specific detail rows for display only. They are not
     /// serialized by the core result; use [`Self::display_details`] for an
     /// explicit surface projection.
@@ -963,6 +1066,7 @@ impl ProviderFetchResult {
             throughput: None,
             inventory: Vec::new(),
             reset_credits: None,
+            upcoming_reset: None,
             display_details: Vec::new(),
             source_label: source_label.into(),
             has_successful_claude_cli_quota: false,
@@ -1041,6 +1145,12 @@ impl ProviderFetchResult {
         self.reset_credits = Some(observation);
         self
     }
+
+    /// Record the upcoming weekly-reset observation behind pre-boundary notices.
+    pub fn with_upcoming_reset(mut self, weekly: UpcomingResetWeekly) -> Self {
+        self.upcoming_reset = Some(weekly);
+        self
+    }
 }
 
 #[cfg(test)]
@@ -1106,11 +1216,15 @@ mod tests {
             ProviderFetchResult::new(usage, "oauth").with_reset_credits(ResetCreditsObservation {
                 available_count: 0,
                 next_expires_at: Some(expiry),
+                credits: Vec::new(),
             });
 
         assert!(result.inventory.is_empty());
         assert_eq!(
-            result.reset_credits.map(|credits| credits.available_count),
+            result
+                .reset_credits
+                .as_ref()
+                .map(|credits| credits.available_count),
             Some(0)
         );
         let encoded = serde_json::to_value(&result).unwrap();
@@ -1348,5 +1462,57 @@ mod tests {
         assert_eq!(decoded.routes[0].name, "cheap");
 
         assert_eq!(serde_json::to_value(&decoded).unwrap(), bridge);
+    }
+}
+
+#[cfg(test)]
+mod plan_observation_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn observed_at() -> DateTime<Utc> {
+        DateTime::from_timestamp(1_800_000_000, 0).unwrap()
+    }
+
+    #[test]
+    fn plan_observation_trims_raw_plan_and_drops_empty_values() {
+        let obs =
+            ProviderPlanObservation::new(Some("  pro "), PlanSource::UsageResponse, observed_at())
+                .expect("observation");
+        assert_eq!(obs.raw_plan, "pro");
+        assert_eq!(obs.source, PlanSource::UsageResponse);
+        assert!(
+            ProviderPlanObservation::new(None, PlanSource::OauthClaims, observed_at()).is_none()
+        );
+        assert!(
+            ProviderPlanObservation::new(Some("   "), PlanSource::OauthClaims, observed_at())
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn plan_observation_round_trips_and_unknown_source_decodes_to_none() {
+        let mut usage = UsageSnapshot::new(RateWindow::new(12.0));
+        usage.plan_observation =
+            ProviderPlanObservation::new(Some("pro"), PlanSource::UsageResponse, observed_at());
+        let value = serde_json::to_value(&usage).unwrap();
+        assert_eq!(value["plan_observation"]["source"], json!("usage_response"));
+
+        let decoded: UsageSnapshot = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(decoded.plan_observation, usage.plan_observation);
+
+        let mut without_key = value.clone();
+        without_key
+            .as_object_mut()
+            .unwrap()
+            .remove("plan_observation");
+        let decoded: UsageSnapshot = serde_json::from_value(without_key).unwrap();
+        assert!(decoded.plan_observation.is_none());
+
+        let mut future = value;
+        future["plan_observation"]["source"] = json!("future_source");
+        let decoded: UsageSnapshot = serde_json::from_value(future).unwrap();
+        assert!(decoded.plan_observation.is_none());
+        assert_eq!(decoded.primary.used_percent, 12.0);
     }
 }

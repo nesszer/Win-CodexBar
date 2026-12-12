@@ -89,7 +89,10 @@ impl CodeBuddyProvider {
         }
     }
 
-    async fn fetch_web(&self, credential: &Credential) -> Result<ProviderFetchResult, FetchFailure> {
+    async fn fetch_web(
+        &self,
+        credential: &Credential,
+    ) -> Result<ProviderFetchResult, FetchFailure> {
         // One retry for transient proxy/WAF/network flakes (common on EdgeOne).
         let mut last_failure: Option<FetchFailure> = None;
         for attempt in 0..2u8 {

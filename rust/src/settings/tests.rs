@@ -531,6 +531,7 @@ fn float_bar_settings_round_trip_through_raw() {
         float_bar_show_reset_inline: true,
         float_bar_show_cost: true,
         float_bar_show_weekly: true,
+        float_bar_use_provider_order: true,
         ..Settings::default()
     };
 
@@ -546,6 +547,7 @@ fn float_bar_settings_round_trip_through_raw() {
     assert!(back.float_bar_show_reset_inline);
     assert!(back.float_bar_show_cost);
     assert!(back.float_bar_show_weekly);
+    assert!(back.float_bar_use_provider_order);
 }
 
 #[test]
@@ -1000,6 +1002,31 @@ fn limit_reset_notifications_default_off_and_round_trip_when_enabled() {
     let path = dir.path().join("settings.json");
     settings.save_to_path(&path).unwrap();
     assert!(Settings::load_from_path(Some(&path)).limit_reset_notifications_enabled);
+}
+
+#[test]
+fn codex_reset_credit_expiry_notifications_default_on_and_round_trip() {
+    assert!(Settings::default().codex_reset_credit_expiry_notifications_enabled);
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    for enabled in [false, true] {
+        let settings = Settings {
+            codex_reset_credit_expiry_notifications_enabled: enabled,
+            ..Settings::default()
+        };
+        settings.save_to_path(&path).unwrap();
+        assert_eq!(
+            Settings::load_from_path(Some(&path)).codex_reset_credit_expiry_notifications_enabled,
+            enabled
+        );
+    }
+}
+
+#[test]
+fn codex_reset_credit_expiry_key_missing_from_older_file_loads_as_true() {
+    // A settings file written before the key existed.
+    assert!(load_settings_json("{}").codex_reset_credit_expiry_notifications_enabled);
 }
 
 fn load_settings_json(json: &str) -> Settings {

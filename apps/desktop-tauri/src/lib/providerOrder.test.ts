@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { orderProviderSnapshots } from "./providerOrder";
 import { makeUsageSnapshot } from "../test/fixtures";
