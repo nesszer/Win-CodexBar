@@ -207,6 +207,26 @@ struct UsageResponse {
     iguana_necktie: Option<serde_json::Value>,
 }
 
+impl UsageResponse {
+    /// A free personal organization answers with no window at all; a Team or
+    /// Pro one has at least one window that `build_usage_and_cost` shows: a
+    /// `limits[]` session, weekly or scoped weekly entry, the legacy session
+    /// or weekly window, a model-specific weekly window, or the OAuth apps or
+    /// Routines window. `seven_day_design` is left out because the web card
+    /// doesn't show it, and Extra usage spend is not a window.
+    fn has_windows(&self) -> bool {
+        self.five_hour.is_some()
+            || self.seven_day.is_some()
+            || self.seven_day_opus.is_some()
+            || self.seven_day_sonnet.is_some()
+            || self.seven_day_oauth_apps.is_some()
+            || self.seven_day_routines.is_some()
+            || super::scoped_weekly::session_window(&self.limits).is_some()
+            || super::scoped_weekly::weekly_all_window(&self.limits).is_some()
+            || !super::scoped_weekly::scoped_weekly_windows(&self.limits).is_empty()
+    }
+}
+
 /// Display row for the promotional cloud-credits block, when present and valid.
 fn cloud_credits_row(usage: &UsageResponse, now: DateTime<Utc>) -> Option<ProviderDisplayDetail> {
     usage
@@ -448,8 +468,23 @@ impl ClaudeWebApiFetcher {
         let org_id = self.get_organization_id(cookie_header, &headers).await?;
         tracing::debug!("Got organization ID: {}", org_id);
 
-        // Step 2: Fetch usage data
-        let usage = self.get_usage(&org_id, &headers).await?;
+        // Step 2: Fetch usage data. A Free plus a Team login can pick the Free
+        // organization, which has no window: then the first other organization
+        // with windows is read; else the first stays. A `lastActiveOrg` cookie
+        // is the user's own choice and stays.
+        let mut org_id = org_id;
+        let mut usage = self.get_usage(&org_id, &headers).await?;
+        if !usage.has_windows() && cookie_value(cookie_header, "lastActiveOrg").is_none() {
+            for other in self.other_organization_ids(&org_id, &headers).await {
+                if let Ok(other_usage) = self.get_usage(&other, &headers).await
+                    && other_usage.has_windows()
+                {
+                    org_id = other;
+                    usage = other_usage;
+                    break;
+                }
+            }
+        }
 
         // Step 3: Fetch extra usage (credits) - optional
         let extra_usage = self
@@ -587,6 +622,27 @@ impl ClaudeWebApiFetcher {
 
         select_organization(orgs)
             .ok_or_else(|| ProviderError::Parse("No organizations found".to_string()))
+    }
+
+    /// The organizations besides `chosen`, in list order; empty when the list
+    /// cannot be read.
+    async fn other_organization_ids(
+        &self,
+        chosen: &str,
+        headers: &reqwest::header::HeaderMap,
+    ) -> Vec<String> {
+        let url = format!("{}/organizations", self.base_url);
+        match self
+            .get_json::<Vec<Organization>>(&url, headers, "organizations")
+            .await
+        {
+            Ok(orgs) => orgs
+                .into_iter()
+                .map(|o| o.uuid)
+                .filter(|uuid| uuid != chosen)
+                .collect(),
+            Err(_) => Vec::new(),
+        }
     }
 
     /// Get usage data.
