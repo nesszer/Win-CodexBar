@@ -1022,6 +1022,81 @@ async fn extra_window_only_other_organization_is_a_fallback_candidate() {
     }
 }
 
+/// A $50 monthly Extra usage cap with $12.50 spent (cents on the wire).
+const SPEND_CAP: &str =
+    r#"{"monthly_credit_limit":5000,"used_credits":1250,"currency":"USD","is_enabled":true}"#;
+
+/// Usage read for a login whose organization list, per-organization usage and
+/// per-organization Extra usage cap are mocked. The list must be asked exactly
+/// `list_hits` times.
+async fn fetch_with_caps(
+    usage: &[(&str, &str)],
+    caps: &[(&str, &str)],
+    list_hits: usize,
+) -> UsageSnapshot {
+    let mut server = mockito::Server::new_async().await;
+    let list = crate::providers::test_support::mock_response_expect(
+        &mut server,
+        "GET",
+        "/organizations",
+        200,
+        FREE_AND_TEAM,
+        list_hits,
+    )
+    .await;
+    for (org, body) in usage {
+        crate::providers::test_support::mock_response(
+            &mut server,
+            "GET",
+            format!("/organizations/{org}/usage").as_str(),
+            200,
+            body,
+        )
+        .await;
+    }
+    for (org, body) in caps {
+        crate::providers::test_support::mock_response(
+            &mut server,
+            "GET",
+            format!("/organizations/{org}/overage_spend_limit").as_str(),
+            200,
+            body,
+        )
+        .await;
+    }
+    let fetcher = ClaudeWebApiFetcher::new().with_base_url(server.url());
+    let result = fetcher
+        .fetch_with_cookie_header("sessionKey=sk-ant-fixture-token")
+        .await
+        .unwrap();
+    list.assert_async().await;
+    result.usage
+}
+
+#[tokio::test]
+async fn spend_only_first_organization_keeps_its_cap() {
+    let usage = fetch_with_caps(
+        &[("free", NO_WINDOWS), ("team", TEAM_WINDOWS)],
+        &[("free", SPEND_CAP)],
+        1,
+    )
+    .await;
+
+    assert!((usage.primary.used_percent - 25.0).abs() < f64::EPSILON);
+}
+
+#[tokio::test]
+async fn spend_only_other_organization_is_not_a_fallback_candidate() {
+    let usage = fetch_with_caps(
+        &[("free", NO_WINDOWS), ("team", NO_WINDOWS)],
+        &[("team", SPEND_CAP)],
+        2,
+    )
+    .await;
+
+    assert!(usage.primary.used_percent.abs() < f64::EPSILON);
+}
+
 #[tokio::test]
 async fn last_active_org_cookie_is_not_overridden() {
     let mut server = mockito::Server::new_async().await;

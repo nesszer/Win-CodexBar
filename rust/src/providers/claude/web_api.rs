@@ -471,27 +471,33 @@ impl ClaudeWebApiFetcher {
         // Step 2: Fetch usage data. A Free plus a Team login can pick the Free
         // organization, which has no window: then the first other organization
         // with windows is read; else the first stays. A `lastActiveOrg` cookie
-        // is the user's own choice and stays.
+        // is the user's own choice and stays, and so does a spend-only
+        // organization, whose Extra usage cap becomes its meter.
         let mut org_id = org_id;
         let mut usage = self.get_usage(&org_id, &headers).await?;
+        let mut first_extra_usage = None;
         if !usage.has_windows() && cookie_value(cookie_header, "lastActiveOrg").is_none() {
-            for other in self.other_organization_ids(&org_id, &headers).await {
-                if let Ok(other_usage) = self.get_usage(&other, &headers).await
-                    && other_usage.has_windows()
-                {
-                    org_id = other;
-                    usage = other_usage;
-                    break;
+            let first_org = org_id.clone();
+            let extra = self.extra_usage_for(&org_id, &headers, &usage).await;
+            if !has_spend_cap(extra.as_ref()) {
+                for other in self.other_organization_ids(&org_id, &headers).await {
+                    if let Ok(other_usage) = self.get_usage(&other, &headers).await
+                        && other_usage.has_windows()
+                    {
+                        org_id = other;
+                        usage = other_usage;
+                        break;
+                    }
                 }
             }
+            first_extra_usage = Some((first_org, extra));
         }
 
         // Step 3: Fetch extra usage (credits) - optional
-        let extra_usage = self
-            .get_extra_usage(&org_id, &headers)
-            .await
-            .ok()
-            .or_else(|| usage.extra_usage.clone());
+        let extra_usage = match first_extra_usage {
+            Some((first_org, extra)) if first_org == org_id => extra,
+            _ => self.extra_usage_for(&org_id, &headers, &usage).await,
+        };
 
         // Step 4: Fetch account info - optional
         let account = self.get_account_info(&headers).await.ok();
@@ -707,6 +713,20 @@ impl ClaudeWebApiFetcher {
             )));
         }
         parse_json_with_body(response, label).await
+    }
+
+    /// Extra usage for `org_id`: the spend-limit endpoint, else the block in
+    /// its usage response. `None` when neither answers.
+    async fn extra_usage_for(
+        &self,
+        org_id: &str,
+        headers: &reqwest::header::HeaderMap,
+        usage: &UsageResponse,
+    ) -> Option<ExtraUsageResponse> {
+        self.get_extra_usage(org_id, headers)
+            .await
+            .ok()
+            .or_else(|| usage.extra_usage.clone())
     }
 
     /// Get extra usage (credits)
@@ -955,6 +975,15 @@ fn parse_prepaid_balance(body: &str) -> Option<PrepaidBalance> {
         amount_dollars: response.amount / 100.0,
         currency_code: currency,
     })
+}
+
+/// Whether `extra` carries the capped monthly spend that
+/// `spend_window::project_spend_only` turns into a meter.
+fn has_spend_cap(extra: Option<&ExtraUsageResponse>) -> bool {
+    web_extra_cost(extra.cloned())
+        .as_ref()
+        .and_then(spend_window::monthly_cap_meter)
+        .is_some()
 }
 
 /// Monthly Extra usage cost from the web credits block (cents → dollars).
