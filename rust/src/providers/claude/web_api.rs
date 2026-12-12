@@ -209,16 +209,21 @@ struct UsageResponse {
 
 impl UsageResponse {
     /// A free personal organization answers with no window at all; a Team or
-    /// Pro one has at least one window that `build_rate_windows` shows: a
-    /// `limits[]` session or weekly entry, the legacy session or weekly
-    /// window, or a model-specific weekly window.
+    /// Pro one has at least one window that `build_usage_and_cost` shows: a
+    /// `limits[]` session, weekly or scoped weekly entry, the legacy session
+    /// or weekly window, a model-specific weekly window, or the OAuth apps or
+    /// Routines window. `seven_day_design` is left out because the web card
+    /// doesn't show it, and Extra usage spend is not a window.
     fn has_windows(&self) -> bool {
         self.five_hour.is_some()
             || self.seven_day.is_some()
             || self.seven_day_opus.is_some()
             || self.seven_day_sonnet.is_some()
+            || self.seven_day_oauth_apps.is_some()
+            || self.seven_day_routines.is_some()
             || super::scoped_weekly::session_window(&self.limits).is_some()
             || super::scoped_weekly::weekly_all_window(&self.limits).is_some()
+            || !super::scoped_weekly::scoped_weekly_windows(&self.limits).is_empty()
     }
 }
 

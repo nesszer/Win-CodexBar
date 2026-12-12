@@ -869,15 +869,29 @@ const TEAM_WINDOWS: &str = r#"{"five_hour":{"utilization":12.0,"resets_at":null}
 const FREE_AND_TEAM: &str = r#"[{"uuid": "free"}, {"uuid": "team"}]"#;
 
 /// Session percent `fetch_with_cookie_header` reads for a login whose
-/// organization list and per-organization usage are mocked. `/account` is not
-/// mocked, so the organization comes from the list, which must be asked exactly
-/// `list_hits` times.
+/// organization list and per-organization usage are mocked.
 async fn session_percent(
     cookie: &str,
     list: &str,
     usage: &[(&str, &str)],
     list_hits: usize,
 ) -> f64 {
+    fetch_for_login(cookie, list, usage, list_hits)
+        .await
+        .primary
+        .used_percent
+}
+
+/// Usage `fetch_with_cookie_header` reads for a login whose organization list
+/// and per-organization usage are mocked. `/account` is not mocked, so the
+/// organization comes from the list, which must be asked exactly `list_hits`
+/// times.
+async fn fetch_for_login(
+    cookie: &str,
+    list: &str,
+    usage: &[(&str, &str)],
+    list_hits: usize,
+) -> UsageSnapshot {
     let mut server = mockito::Server::new_async().await;
     let list_mock = crate::providers::test_support::mock_response_expect(
         &mut server,
@@ -901,7 +915,7 @@ async fn session_percent(
     let fetcher = ClaudeWebApiFetcher::new().with_base_url(server.url());
     let result = fetcher.fetch_with_cookie_header(cookie).await.unwrap();
     list_mock.assert_async().await;
-    result.usage.primary.used_percent
+    result.usage
 }
 
 #[tokio::test]
@@ -969,6 +983,43 @@ async fn limits_only_other_organization_is_a_fallback_candidate() {
     .await;
 
     assert!((got - 7.0).abs() < f64::EPSILON);
+}
+
+/// Usage bodies whose only window is one the card shows as an extra row.
+const EXTRA_ONLY: [&str; 3] = [
+    r#"{"seven_day_oauth_apps":{"utilization":30.0,"resets_at":null}}"#,
+    r#"{"seven_day_routines":{"utilization":5.0,"resets_at":null}}"#,
+    r#"{"limits":[{"kind":"weekly_scoped","group":"weekly","percent":8,"scope":{"model":{"display_name":"Fable"}}}]}"#,
+];
+
+#[tokio::test]
+async fn extra_window_only_first_organization_keeps_its_window() {
+    for body in EXTRA_ONLY {
+        let usage = fetch_for_login(
+            "sessionKey=sk-ant-fixture-token",
+            FREE_AND_TEAM,
+            &[("free", body), ("team", TEAM_WINDOWS)],
+            1,
+        )
+        .await;
+
+        assert_eq!(usage.extra_rate_windows.len(), 1, "{body}");
+    }
+}
+
+#[tokio::test]
+async fn extra_window_only_other_organization_is_a_fallback_candidate() {
+    for body in EXTRA_ONLY {
+        let usage = fetch_for_login(
+            "sessionKey=sk-ant-fixture-token",
+            FREE_AND_TEAM,
+            &[("free", NO_WINDOWS), ("team", body)],
+            2,
+        )
+        .await;
+
+        assert_eq!(usage.extra_rate_windows.len(), 1, "{body}");
+    }
 }
 
 #[tokio::test]
