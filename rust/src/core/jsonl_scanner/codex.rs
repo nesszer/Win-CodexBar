@@ -970,10 +970,17 @@ fn scan_codex_token_rows_with<R: BufRead>(
         };
         consumed_total = consumed_total.saturating_add(i64::try_from(consumed).unwrap_or(i64::MAX));
         if !terminated {
-            // The file ends here unless the allowance cut the line.
-            let at_allowance = max_bytes.is_some_and(|limit| consumed_total >= limit);
+            // The file ends here unless the allowance cut the line. The line is
+            // cut only when the allowance is spent and bytes are still unread.
+            let cut_by_allowance = match max_bytes {
+                Some(limit) if consumed_total >= limit => match reader.fill_buf() {
+                    Ok(rest) => !rest.is_empty(),
+                    Err(_) => true,
+                },
+                _ => false,
+            };
             let last = bytes
-                .filter(|_| !at_allowance)
+                .filter(|_| !cut_by_allowance)
                 .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
             let result = last.and_then(|obj| {
                 let payload = helpers::token_count_payload(&obj)?;
