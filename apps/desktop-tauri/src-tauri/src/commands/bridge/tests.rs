@@ -43,6 +43,20 @@ fn tray_status_normalizes_fallback_reset_description() {
 }
 
 #[test]
+fn tray_status_countdown_minutes_are_not_zero_padded() {
+    // 30 seconds of slack keeps the floored minute count at 125 even when the
+    // test runs a few seconds after the timestamp is taken.
+    let resets_at =
+        chrono::Utc::now() + chrono::Duration::minutes(125) + chrono::Duration::seconds(30);
+    let window = snapshot_window_with(13.0, Some(300), Some(resets_at), None);
+
+    assert_eq!(
+        compact_tray_status_label(&window, Language::English, true),
+        "13% used • Resets in 2h 5m"
+    );
+}
+
+#[test]
 fn credit_balance_detail_crosses_the_bridge_and_is_not_a_reset_phrase() {
     let rw = RateWindow::with_details(25.0, None, None, Some("750 / 1000 credits left".into()))
         .with_description_as_detail();

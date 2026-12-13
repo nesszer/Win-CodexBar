@@ -76,7 +76,7 @@ fn format_compact_reset_countdown(
         locale::format_locale(
             lang,
             locale::LocaleKey::ResetsInHoursMinutes,
-            &[&hours.to_string(), &format!("{minutes:02}")],
+            &[&hours.to_string(), &minutes.to_string()],
         )
     }
 }
