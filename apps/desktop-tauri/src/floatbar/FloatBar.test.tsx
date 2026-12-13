@@ -281,6 +281,7 @@ describe("FloatBar", () => {
         CostPeriodShortDays: "{}d",
         FloatBarNoProviders: "No providers",
         FloatBarRemainingSuffix: "remaining",
+        PanelLeftSuffix: "left",
       }),
     );
     eventMocks.listen.mockResolvedValue(() => {});
@@ -687,7 +688,7 @@ describe("FloatBar", () => {
       const title = container
         .querySelector(".floatbar__pill")
         ?.getAttribute("title");
-      expect(title).toContain("Claude: 80% remaining");
+      expect(title).toContain("Claude: 80% left");
     });
   });
 

@@ -105,3 +105,29 @@ describe("modern tray stylesheet", () => {
     expect(tray).not.toMatch(/\.menu-metric__progress\s*\{/);
   });
 });
+
+describe("update banner progress and settings ok status styles", () => {
+  it("draws the download progress as a 4px track with a width-transition fill", () => {
+    const track = ruleBlock(base, ".update-banner__progress");
+    expect(track).toContain("height: 4px");
+    expect(track).toContain("border-radius: 2px");
+    expect(track).toContain("background: var(--usage-bar-track)");
+    const fill = ruleBlock(base, ".update-banner__progress-bar");
+    expect(fill).toContain("background: var(--usage-bar-normal)");
+    expect(fill).toContain("transition: width 0.3s ease");
+  });
+
+  it("lays out the downloading text and the action buttons", () => {
+    const downloading = ruleBlock(base, ".update-banner__downloading");
+    expect(downloading).toContain("display: flex");
+    expect(downloading).toContain("flex-direction: column");
+    expect(downloading).toContain("gap: 6px");
+    const actions = ruleBlock(base, ".update-banner__actions");
+    expect(actions).toContain("display: flex");
+    expect(actions).toContain("gap: 6px");
+  });
+
+  it("colors the ok settings status with the positive status token", () => {
+    expect(ruleBlock(base, ".settings-status--ok")).toContain("color: var(--provider-status-ok)");
+  });
+});

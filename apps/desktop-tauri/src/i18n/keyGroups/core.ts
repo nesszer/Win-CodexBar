@@ -729,6 +729,7 @@ export const CORE_LOCALE_KEYS = [
   "UsageSpendRefresh",
   "UsageSpendLoading",
   "UsageSpendRefreshing",
+  "UsageSpendStaleAsOf",
   "UsageSpendEmpty",
   "UsageSpendColProvider",
   "UsageSpendCol7d",

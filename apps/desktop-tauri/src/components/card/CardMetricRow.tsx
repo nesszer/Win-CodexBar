@@ -42,7 +42,8 @@ export interface MetricRowDisplay {
 /** Bar thickness in px; the tray card passes a thicker bar. */
 const DEFAULT_BAR_HEIGHT = 6;
 
-function useCountdownNow(ticking: boolean): number {
+/** Re-renders every 30 s while a countdown shows; shared with the Extra usage block. */
+export function useCountdownNow(ticking: boolean): number {
   const [, setTick] = useState(0);
   useEffect(() => {
     if (!ticking) return;
