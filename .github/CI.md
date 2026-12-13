@@ -116,27 +116,30 @@ same job saves later, so bumping only one prefix is not enough. The bump only
 protects runs whose config has the new prefixes: the old caches stay in place,
 and a run on a commit without the bump still restores them. Cancel runs that
 started before the bump, and merge `main` into open branches before trusting
-their next green check. Until 2026-12-21 the target restore keys also end with
-`pr-check-target-v5-` (main scope) and `pr-check-target-v4-` fallbacks that a
-bump does not touch: if those entries are suspect, delete those restore keys in
-the same change.
+their next green check.
 
 The target cache also keeps incremental state for workspace crates
 (`CARGO_PROFILE_DEV_INCREMENTAL=true`; dependencies stay non-incremental). Its
-key is `pr-check-target-v6-<node>-<scope>-<rust>-<lock>-<manifests>-<week>-<epoch>`.
+key is `pr-check-target-v6-<node>-<scope>-<rust>-<lock>-<manifests>-<build scripts>-<week>-<epoch>`.
 The gate step writes `.circleci-cache-scope`. It holds `main` on a non-PR
 `main` push and `branch:<name>` on every other branch, `master` included
 because it is unprotected. The step also always writes `main` to
 `.circleci-cache-scope-main`.
 
+The gate step also writes `.circleci-cache-buildrs`: the build scripts next to
+each tracked `Cargo.toml`, either an explicit `build =` line or a sibling
+`build.rs`. Adding or removing a build script changes a crate's build hash
+without touching `Cargo.lock` or a manifest (#1255, jobs 2599/2600), so keys
+1-3 and the save key checksum it and such a change misses the stale cache.
+Keys 4-5 leave it out so a build-script change still restores `main`'s
+dependencies.
+
 Restores try these keys in order:
-1. The branch's own scope for the same node, Rust pin, lockfile, manifests and
-   ISO week (from `.circleci-cache-week`).
+1. The branch's own scope for the same node, Rust pin, lockfile, manifests,
+   build scripts and ISO week (from `.circleci-cache-week`).
 2. The `main` scope with the same week.
-3. The newest `main`-scope state for the same manifests, then lockfile, then
-   Rust pin.
-4. The newest `main`-scope `v5` state, then a `v4` prefix. Both are kept for
-   the transition and removed after 2026-12-21.
+3. The newest `main`-scope state for the same manifests and build scripts,
+   then lockfile, then Rust pin.
 
 `v6` replaced `v5` on 2026-12-11. Branch caches saved before #1255 still had
 `rust/build.rs`, and the build script is part of `codexbar`'s build hash. So a
@@ -144,11 +147,11 @@ branch that merged #1255 matched its old weekly key (same lockfile and
 manifests), but found only `codexbar` outputs with the wrong hash. It rebuilt
 the library cold, 158–233 s plus 257–385 s for the library tests (jobs 2599 and
 2600), and couldn't replace the immutable key until the week rolled over. The
-`v5` fallback is `main` scope only, so those branch caches are never
-restored again.
+`v5`/`v4` fallbacks were removed on 2026-12-13, once `main`'s `v6` caches
+existed on every node.
 
-A branch saves at most once per week per node, Rust pin, lockfile and
-manifests: a change to any of those, or a new week, misses key 1 and allows
+A branch saves at most once per week per node, Rust pin, lockfile,
+manifests and build scripts: a change to any of those, or a new week, misses key 1 and allows
 one more save. Unique epochs are for `main` only, so `master` follows the same
 rule.
 There is no older-week fallback in the branch's own scope, so a branch's first
@@ -156,13 +159,9 @@ push of a new week restores from `main`.
 
 The scope checksum sits right after the node index, so through the stock
 config `main` never restores a `v6` cache that a PR branch saved, and PR
-branches save only into their own scope. Two limits apply:
-- The `v4` fallback is unscoped. Until it is removed, a `main` run that
-  misses every `v6` and `v5` key can still restore a `v4` cache a branch saved under the
-  old config.
-- This is not a hard boundary. CircleCI runs the branch's own
-  `.circleci/config.yml` and gate scripts, so a pusher who edits them can
-  still write any key, as before.
+branches save only into their own scope. This is not a hard boundary: CircleCI
+runs the branch's own `.circleci/config.yml` and gate scripts, so a pusher who
+edits them can still write any key, as before.
 
 A branch also prefers its own save from this week, even after it merges a
 much newer `main`, so its first restore after that merge can be stale.
