@@ -124,7 +124,7 @@ function RowDetail({ row, t }: { row: NonNullable<SpendProviderGroup["row"]>; t:
     <span className="settings-section__caption usage-spend-provider__detail">
       {t("UsageSpendCol7d")}: {sevenDay} · {t("UsageSpendCol30d")}: {thirtyDay} · {row.source}
       {row.refreshing && (
-        <span title={row.staleUpdatedAt ? `Stale as of ${row.staleUpdatedAt}` : undefined}>
+        <span title={row.staleUpdatedAt ? t("UsageSpendStaleAsOf").replace("{}", row.staleUpdatedAt) : undefined}>
           {" · "}{t("UsageSpendRefreshing")}
         </span>
       )}

@@ -19,8 +19,10 @@ describe("CredentialsDispatcher", () => {
   });
 
   it.each([
-    ["flora", "FLORA workspace"],
-    ["fireworks", "Fireworks account"],
+    ["flora", "FloraWorkspaceTitle"],
+    ["xai", "XaiTeamTitle"],
+    ["gitkraken", "GitKrakenOrgTitle"],
+    ["fireworks", "FireworksAccountTitle"],
     ["cosmic", "CosmicProjectIdTitle"],
     ["openaiapi", "OpenAiAdminApiTitle"],
   ])("shows the workspace field for %s", async (providerId, title) => {
