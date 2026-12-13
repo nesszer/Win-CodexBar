@@ -554,7 +554,7 @@ function ProviderPill({
         <ProviderIcon providerId={provider.providerId} size={iconSize} />
       </span>
       {metrics.map((metric, index) => (
-        <span key={metric.id} className="floatbar__segment" data-tauri-drag-region>
+        <span key={metric.lane ?? metric.id} className="floatbar__segment" data-tauri-drag-region>
           {index > 0 && <span className="floatbar__divider" aria-hidden="true" data-tauri-drag-region />}
           <MetricSegment
             label={labels[index]}
