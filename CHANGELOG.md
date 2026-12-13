@@ -5,7 +5,7 @@
 - Tray card: the Extra usage reset line no longer reads "Resets: Resets in 2h 59m". It uses the same wording, rounding and date format as the quota rows on the same card, including "Resets now" and the today/tomorrow forms when Settings shows reset times as a clock.
 - Settings > Providers: a custom accent color is now saved. Before, the color reverted as soon as the settings were saved, because the patch never reached the settings file. Invalid colors (anything but `#RRGGBB`) are ignored.
 - Tray panel: the update download progress bar is drawn while an update downloads (it had no style and was invisible). A successful cookie import message in Settings is shown in the success color.
-- Tray tooltip: a provider whose menu bar metric is Monthly plan shows its spend in the tooltip, as the tray menu row already did, instead of a percent. Both convert the amount to the Display currency when a rate is available. Reset countdowns read "2h 5m" like the card and float bar, not "2h 05m".
+- Tray tooltip: a provider whose menu bar metric is Monthly plan shows its spend in the tooltip, as the tray menu row already did, instead of a percent. Reset countdowns read "2h 5m" like the card and float bar, not "2h 05m".
 - Tray account menus: the Codex, Claude Code and Grok account dialogs use the app language for their titles and for the messages that have translations.
 - Float bar: the pill tooltip says "left" (for example "Claude: 80% left"), like the card and the tray tooltip, instead of "remaining".
 - Translations: the Azure OpenAI API version section, the xAI, Fireworks, GitKraken and FLORA credential fields, the Usage & Spend "Stale as of" tooltip and the upcoming weekly reset notification settings and toasts are translated in all 10 languages.

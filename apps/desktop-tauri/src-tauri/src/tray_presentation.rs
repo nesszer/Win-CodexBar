@@ -489,8 +489,13 @@ pub(crate) fn metric_status_label(
     if preference == MetricPreference::MonthlyPlan
         && let Some(cost) = snapshot.cost.as_ref()
     {
-        // Converts to the Display currency first; falls back to the stored amount.
-        return crate::commands::format_cost_amount(cost, rates_cache);
+        // Prefer the stored amount: converting takes the currency cache's blocking
+        // lock, which an async tray refresh can reach (as on the base branch).
+        return if !cost.formatted_used.is_empty() {
+            cost.formatted_used.clone()
+        } else {
+            crate::commands::format_cost_amount(cost, rates_cache)
+        };
     }
     named_extra_status(snapshot, &preference, settings.show_as_used, language)
         .or_else(|| tokens_per_minute_status(snapshot, settings, language))
