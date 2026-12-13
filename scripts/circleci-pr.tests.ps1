@@ -456,7 +456,11 @@ $stampBuildPath = Get-BuildScriptStamp -TrackedFiles @('vendor/t/Cargo.toml', 'v
 Assert-Equal $stampBuildPath "vendor/t/Cargo.toml: build = `"gen/b.rs`"`n" 'a build = path is listed as written'
 $stampNone = Get-BuildScriptStamp -TrackedFiles @('Cargo.toml', 'apps/x/src/build.rs') -ManifestText $plainManifests
 Assert-Equal $stampNone "none`n" 'no manifest build script reads as none'
-foreach ($stamp in @($stampBuildRs, $stampNoRustRs, $stampBuildFalse, $stampBuildPath, $stampNone)) {
+$stampMetadata = Get-BuildScriptStamp -TrackedFiles @('vendor/t/Cargo.toml', 'vendor/t/build.rs') -ManifestText @{ 'vendor/t/Cargo.toml' = "[package]`nname = `"t`"`n`n[package.metadata.x]`nbuild = `"foo`"`n" }
+Assert-Equal $stampMetadata "vendor/t/build.rs`n" 'a build key under [package.metadata] is not a build declaration'
+$stampCrlf = Get-BuildScriptStamp -TrackedFiles @('vendor/t/Cargo.toml', 'vendor/t/build.rs') -ManifestText @{ 'vendor/t/Cargo.toml' = "[lib]`r`nname = `"t`"`r`n[package]`r`nname = `"t`"`r`nbuild = false`r`n[dependencies]`r`n" }
+Assert-Equal $stampCrlf "vendor/t/Cargo.toml: build = false`n" 'a CRLF [package] table after another table still yields its build key'
+foreach ($stamp in @($stampBuildRs, $stampNoRustRs, $stampBuildFalse, $stampBuildPath, $stampNone, $stampMetadata, $stampCrlf)) {
     Assert-True (-not $stamp.Contains("`r")) 'the stamp never contains a CR'
 }
 $repoStamp = Get-BuildScriptStampFromRepo -Root $repoRoot
