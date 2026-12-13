@@ -299,7 +299,7 @@ export function ClaudeSwapAccountsSection({
             formatCurrency,
             showAsUsed,
           );
-          const forecast = formatSessionEquivalentEstimate(account.sessionEquivalentForecast);
+          const forecast = formatSessionEquivalentEstimate(account.sessionEquivalentForecast, t);
           return (
             <li className="credential-card" key={account.id}>
               <div className="credential-card__header">

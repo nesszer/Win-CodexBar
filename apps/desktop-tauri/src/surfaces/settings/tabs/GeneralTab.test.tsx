@@ -149,9 +149,9 @@ describe("GeneralTab language picker", () => {
       />,
     );
 
-    const select = screen.getByDisplayValue("System") as HTMLSelectElement;
+    const select = screen.getByDisplayValue("InterfaceLanguageSystem") as HTMLSelectElement;
     expect(select.value).toBe("system");
-    expect(select.querySelectorAll("option")[0].textContent).toBe("System");
+    expect(select.querySelectorAll("option")[0].textContent).toBe("InterfaceLanguageSystem");
   });
 
   it("picking System follows the system; picking a language stops following", () => {
@@ -415,7 +415,7 @@ describe("GeneralTab preferred currency picker", () => {
     const select = screen.getByLabelText("PreferredCurrencyLabel");
     const options = Array.from(select.querySelectorAll("option"), (option) => option.textContent);
     expect(options).toEqual([
-      "AUTO", "USD ($)", "GBP (£)", "EUR (€)", "CZK (Kč)", "CNY (¥)", "JPY (¥)", "KRW (₩)",
+      "PreferredCurrencyAuto", "USD ($)", "GBP (£)", "EUR (€)", "CZK (Kč)", "CNY (¥)", "JPY (¥)", "KRW (₩)",
       "CAD ($)", "AUD ($)", "HKD ($)", "TWD (NT$)", "SGD ($)", "INR (₹)", "CHF (Fr.)",
       "AED (د.إ)", "TRY (₺)", "NZD ($)", "SEK (kr)", "NOK (kr)", "DKK (kr)", "PLN (zł)",
       "BRL (R$)", "MXN ($)", "ZAR (R)", "THB (฿)", "IDR (Rp)", "VND (₫)", "UAH (₴)", "ILS (₪)",
@@ -516,7 +516,7 @@ describe("GeneralTab Mac grouped layout", () => {
     );
     const select = screen.getByRole("combobox", { name: "RefreshIntervalLabel" });
     expect(select).toHaveValue("45");
-    expect(within(select).getByText("45 s")).toBeInTheDocument();
+    expect(within(select).getByText("45 UsageSpendSeconds")).toBeInTheDocument();
   });
 
   it("shows the Manual footer only when auto-refresh is off", () => {
