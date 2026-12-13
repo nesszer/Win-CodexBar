@@ -472,8 +472,10 @@ function Get-BuildScriptStamp {
         $text = ''
         if ($ManifestText.Contains($path)) { $text = [string]$ManifestText[$path] }
         # Only the [package] table's own build key counts, not one under
-        # [package.metadata] or another table.
-        $packageMatch = [regex]::Match($text, '(?ms)^[ \t]*\[package\][ \t]*\r?$(.*?)(?=^[ \t]*\[|\z)')
+        # [package.metadata] or another table. The header may carry spaces and a
+        # trailing comment. A line scan, not a TOML parser: Windows PowerShell
+        # has none, and the repo takes no new dependency for this.
+        $packageMatch = [regex]::Match($text, '(?ms)^[ \t]*\[[ \t]*package[ \t]*\][ \t]*(?:#[^\r\n]*)?\r?$(.*?)(?=^[ \t]*\[|\z)')
         $packageText = ''
         if ($packageMatch.Success) { $packageText = $packageMatch.Groups[1].Value }
         $buildMatch = [regex]::Match($packageText, '(?m)^[ \t]*build[ \t]*=[ \t]*(.+?)\s*$')

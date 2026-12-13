@@ -460,7 +460,11 @@ $stampMetadata = Get-BuildScriptStamp -TrackedFiles @('vendor/t/Cargo.toml', 've
 Assert-Equal $stampMetadata "vendor/t/build.rs`n" 'a build key under [package.metadata] is not a build declaration'
 $stampCrlf = Get-BuildScriptStamp -TrackedFiles @('vendor/t/Cargo.toml', 'vendor/t/build.rs') -ManifestText @{ 'vendor/t/Cargo.toml' = "[lib]`r`nname = `"t`"`r`n[package]`r`nname = `"t`"`r`nbuild = false`r`n[dependencies]`r`n" }
 Assert-Equal $stampCrlf "vendor/t/Cargo.toml: build = false`n" 'a CRLF [package] table after another table still yields its build key'
-foreach ($stamp in @($stampBuildRs, $stampNoRustRs, $stampBuildFalse, $stampBuildPath, $stampNone, $stampMetadata, $stampCrlf)) {
+$stampCommentB = Get-BuildScriptStamp -TrackedFiles @('vendor/t/Cargo.toml') -ManifestText @{ 'vendor/t/Cargo.toml' = "[ package ] # the crate`nname = `"t`"`nbuild = `"gen/b.rs`"`n" }
+$stampCommentC = Get-BuildScriptStamp -TrackedFiles @('vendor/t/Cargo.toml') -ManifestText @{ 'vendor/t/Cargo.toml' = "[ package ] # the crate`nname = `"t`"`nbuild = `"gen/c.rs`"`n" }
+Assert-Equal $stampCommentB "vendor/t/Cargo.toml: build = `"gen/b.rs`"`n" 'a [package] header with spaces and a trailing comment still yields its build key'
+Assert-True ($stampCommentB -cne $stampCommentC) 'changing the build path under a commented header changes the stamp'
+foreach ($stamp in @($stampBuildRs, $stampNoRustRs, $stampBuildFalse, $stampBuildPath, $stampNone, $stampMetadata, $stampCrlf, $stampCommentB)) {
     Assert-True (-not $stamp.Contains("`r")) 'the stamp never contains a CR'
 }
 $repoStamp = Get-BuildScriptStampFromRepo -Root $repoRoot
