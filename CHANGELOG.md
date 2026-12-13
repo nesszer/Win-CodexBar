@@ -2,6 +2,12 @@
 
 ## [Windows] Unreleased
 
+- Tray card: Extra usage, spend and balance amounts follow Settings > General > Display currency, as the Overview total and Settings already did. "AUTO" keeps each provider's own currency; Codex credits and quota counts are unchanged.
+- Tray: a provider still waiting for its first reading shows a neutral "Fetching provider data…" line instead of a red "Loading provider data..." error with a copy button.
+- Tray tooltip and status rows: when Settings shows reset times as a clock, they show the local reset time ("Resets 3:30 PM", "Resets tomorrow, 9:05 AM", or a date) instead of a countdown. A provider whose menu bar metric is Monthly plan shows its spend in the Display currency.
+- Currency rates: fetching new rates no longer refreshes the tray while the rate cache is locked, and the tray reads the cache without blocking, so a rate refresh can no longer stall or crash the tray update.
+- Codex cost history: a rollout whose last line has no trailing newline and ends exactly at the read allowance now counts that line, instead of treating it as cut off (#1185).
+- Settings: the "System" language option, the "AUTO" display currency option, the refresh interval unit and the Claude session-equivalent estimate are translated.
 - Tray card: the Extra usage reset line no longer reads "Resets: Resets in 2h 59m". It uses the same wording, rounding and date format as the quota rows on the same card, including "Resets now" and the today/tomorrow forms when Settings shows reset times as a clock.
 - Settings > Providers: a custom accent color is now saved. Before, the color reverted as soon as the settings were saved, because the patch never reached the settings file. Invalid colors (anything but `#RRGGBB`) are ignored.
 - Tray panel: the update download progress bar is drawn while an update downloads (it had no style and was invisible). A successful cookie import message in Settings is shown in the success color.
