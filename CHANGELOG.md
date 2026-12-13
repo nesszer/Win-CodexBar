@@ -2,6 +2,13 @@
 
 ## [Windows] Unreleased
 
+- Tray card: the Extra usage reset line no longer reads "Resets: Resets in 2h 59m". It uses the same wording, rounding and date format as the quota rows on the same card, including "Resets now" and the today/tomorrow forms when Settings shows reset times as a clock.
+- Settings > Providers: a custom accent color is now saved. Before, the color reverted as soon as the settings were saved, because the patch never reached the settings file. Invalid colors (anything but `#RRGGBB`) are ignored.
+- Tray panel: the update download progress bar is drawn while an update downloads (it had no style and was invisible). A successful cookie import message in Settings is shown in the success color.
+- Tray tooltip: a provider whose menu bar metric is Monthly plan shows its spend in the tooltip, as the tray menu row already did, instead of a percent. Reset countdowns read "2h 5m" like the card and float bar, not "2h 05m".
+- Tray account menus: the Codex, Claude Code and Grok account dialogs use the app language for their titles and for the messages that have translations.
+- Float bar: the pill tooltip says "left" (for example "Claude: 80% left"), like the card and the tray tooltip, instead of "remaining".
+- Translations: the Azure OpenAI API version section, the xAI, Fireworks, GitKraken and FLORA credential fields, the Usage & Spend "Stale as of" tooltip and the upcoming weekly reset notification settings and toasts are translated in all 10 languages.
 - Claude web: when the chosen organization reports no usage window (a personal Free organization next to a Team one), the first other organization that reports one is read instead. A `lastActiveOrg` cookie still wins, and an organization whose only meter is a capped Extra usage spend is kept. (#1209)
 - Claude web: without a `lastActiveOrg` cookie, the organization is chosen the way CodexBar 0.84.0 does: the first with the `chat` capability, else the first that is not API-only, else the first. A login that lists its API (Console) organization first no longer reports "Authentication required". (upstream 0.84.0, #1078)
 - Ollama: a settings page with a weekly block but no monthly or session block keeps the weekly meter and no longer draws a 0% primary meter. Antigravity: a status answer with no model quota shows "Limits not available" instead of 0%. (#1192)
