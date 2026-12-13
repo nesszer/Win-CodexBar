@@ -790,6 +790,13 @@ fn settings_update_full_fixture_populates_every_field() {
     assert!(!debug.contains("None"), "unpopulated field in {debug}");
     assert_eq!(update.copilot_seat_credit_entitlement, Some(Some(300.0)));
     assert_eq!(update.weekly_progress_work_days, Some(Some(5)));
+    assert_eq!(
+        update.provider_accent_colors,
+        Some(std::collections::HashMap::from([(
+            "codex".to_string(),
+            Some("#3B82F6".to_string())
+        )]))
+    );
 }
 
 #[test]
