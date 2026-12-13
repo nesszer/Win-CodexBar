@@ -461,31 +461,13 @@ fn ordered_snapshot_refs<'a>(
     ordered
 }
 
-fn provider_status_label(
+pub(crate) fn provider_status_label(
     snapshot: &ProviderUsageSnapshot,
     settings: &Settings,
     language: Language,
     rates_cache: Option<&crate::commands::CurrencyRateCache>,
 ) -> (String, String) {
-    let provider = codexbar::core::ProviderId::from_cli_name(&snapshot.provider_id);
-    let preference = provider
-        .map(|id| settings.get_provider_metric(id))
-        .unwrap_or_default();
-    if preference == MetricPreference::MonthlyPlan
-        && let Some(cost) = snapshot.cost.as_ref()
-    {
-        let amount = if !cost.formatted_used.is_empty() {
-            cost.formatted_used.clone()
-        } else {
-            crate::commands::format_cost_amount(cost, rates_cache)
-        };
-        return (
-            snapshot.provider_id.clone(),
-            format!("{} {}", snapshot.display_name, amount),
-        );
-    }
-
-    let label = metric_status_label(snapshot, settings, language);
+    let label = metric_status_label(snapshot, settings, language, rates_cache);
     (
         snapshot.provider_id.clone(),
         format!("{} {}", snapshot.display_name, label),
@@ -498,10 +480,21 @@ pub(crate) fn metric_status_label(
     snapshot: &ProviderUsageSnapshot,
     settings: &Settings,
     language: Language,
+    rates_cache: Option<&crate::commands::CurrencyRateCache>,
 ) -> String {
     let preference = ProviderId::from_cli_name(&snapshot.provider_id)
         .map(|id| settings.get_provider_metric(id))
         .unwrap_or_default();
+    // A monthly plan with a cost reading shows the spend amount, not a percent.
+    if preference == MetricPreference::MonthlyPlan
+        && let Some(cost) = snapshot.cost.as_ref()
+    {
+        return if !cost.formatted_used.is_empty() {
+            cost.formatted_used.clone()
+        } else {
+            crate::commands::format_cost_amount(cost, rates_cache)
+        };
+    }
     named_extra_status(snapshot, &preference, settings.show_as_used, language)
         .or_else(|| tokens_per_minute_status(snapshot, settings, language))
         .or_else(|| balance_status_label(snapshot))
