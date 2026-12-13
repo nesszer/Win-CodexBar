@@ -33,6 +33,7 @@ import WayfinderBlock from "./card/WayfinderBlock";
 import { OpenAILiveSpendChart } from "./OpenAILiveSpendChart";
 import { describeCard } from "./card/describeCard";
 import { hideEmailsInText } from "../lib/personalInfo";
+import { isProviderPlaceholder } from "../lib/trayProviders";
 
 export interface MenuCardDisplayOptions {
   hideEmail: boolean;
@@ -183,6 +184,7 @@ export default function MenuCard({
   } = display;
   const { t, language } = useLocale();
   const provider = projectClaudeSections(reportedProvider.providerId, reportedProvider);
+  const loading = isProviderPlaceholder(provider);
   const [chartData, setChartData] = useState<ProviderChartData | null>(null);
 
   // Another provider or account must not show the previous card's chart.
@@ -435,6 +437,7 @@ export default function MenuCard({
         error={hideEmail ? hideEmailsInText(provider.error) : provider.error}
         updatedAt={provider.updatedAt}
         isRefreshing={isRefreshing}
+        loading={loading}
       />
 
       {presence.hasDetails && <div className="menu-card__divider" />}
