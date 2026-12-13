@@ -490,14 +490,17 @@ function Get-BuildScriptStamp {
 <#
 .SYNOPSIS
     Get-BuildScriptStamp for a real checkout: the tracked file list and the
-    text of every tracked Cargo.toml come from git -C $Root ls-files and
+    text of every tracked Cargo.toml come from git -C $Root ls-files -z and
     [System.IO.File]::ReadAllText. Throws when git fails.
 #>
 function Get-BuildScriptStampFromRepo {
     param([Parameter(Mandatory)][string]$Root)
 
-    $tracked = @(& git -C $Root ls-files)
+    # -z: with the default core.quotePath, a non-ASCII path prints quoted, and
+    # its file name would no longer read as Cargo.toml (same as Get-SourceManifestPaths).
+    $output = @(& git -C $Root ls-files -z)
     if ($LASTEXITCODE -ne 0) { throw "git -C $Root ls-files failed with exit code $LASTEXITCODE" }
+    $tracked = @(($output -join "`n").Split([char]0) | Where-Object { -not [string]::IsNullOrEmpty($_) })
     $manifestText = @{}
     foreach ($path in $tracked) {
         if ($path.Split('/')[-1] -cne 'Cargo.toml') { continue }
