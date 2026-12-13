@@ -35,6 +35,22 @@ export function formatCostAmount(amount: number, code: string): string {
   }
 }
 
+/**
+ * The Settings display currency from `useCurrency()`. Card costs convert to it
+ * the way the tray total and Settings CostSection do; "AUTO" keeps each cost's
+ * own currency.
+ */
+export interface CostDisplay {
+  preferredCode: string;
+  format: (amount: number | null | undefined, sourceCode: string, sourceSymbol?: string | null) => string;
+}
+
+/** The display to convert with, or null when costs keep their own currency. */
+export function convertingCostDisplay(display: CostDisplay | null | undefined): CostDisplay | null {
+  const code = display?.preferredCode.trim().toUpperCase() ?? "";
+  return display && code !== "" && code !== "AUTO" ? display : null;
+}
+
 function clampPercent(value: number): number {
   return Math.min(100, Math.max(0, value));
 }
@@ -76,6 +92,7 @@ export function cardCostSection(
   style: CostSummaryDisplayStyle | undefined,
   t: Translate,
   providerId?: string,
+  display?: CostDisplay | null,
 ): CardCostSection | null {
   if (!cost) return null;
   // Pay-as-you-go spend is the provider's own usage, not an optional summary.
@@ -84,12 +101,15 @@ export function cardCostSection(
 
   const isQuota = cost.currencyCode === "Quota";
   const isCredits = providerId !== undefined && CREDIT_COST_PROVIDERS.has(providerId);
+  const converting = convertingCostDisplay(display);
   const money = (value: number, formatted?: string | null) =>
     isQuota
       ? value.toFixed(0)
       : isCredits
         ? formatCreditsNumber(value)
-        : formatted || formatCostAmount(value, cost.currencyCode);
+        : converting
+          ? converting.format(value, cost.currencyCode, cost.currencySymbol)
+          : formatted || formatCostAmount(value, cost.currencyCode);
   const balanceText = (value: number) =>
     `${t("DetailCostBalance")}: ${money(value, cost.formattedBalance)}`;
   const limit = cost.limit ?? 0;
