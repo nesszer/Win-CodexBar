@@ -1573,7 +1573,7 @@ fn automatic_label_follows_the_icon_primary_for_icon_lane_providers() {
     );
     assert_eq!(
         metric_status_label(&snapshot, &settings, Language::English, None),
-        headline_status_label(&snapshot, settings.show_as_used, Language::English)
+        headline_status_label(&snapshot, settings.show_as_used, Language::English, true)
     );
 }
 
@@ -1585,7 +1585,7 @@ fn estimated_marker_skips_an_informational_headline() {
     snapshot.primary.reset_description = Some("No usage yet".to_string());
 
     assert_eq!(
-        headline_status_label(&snapshot, true, Language::English),
+        headline_status_label(&snapshot, true, Language::English, true),
         "No usage yet"
     );
 }
@@ -1875,7 +1875,7 @@ fn named_extra_metric_labels_status_and_meter_with_the_allowance() {
     let zero = grok_bot_cursor(Some(0.0));
     let preference = settings.get_provider_metric(ProviderId::Cursor);
     assert_eq!(
-        named_extra_status(&zero, &preference, true, Language::English).as_deref(),
+        named_extra_status(&zero, &preference, true, Language::English, true).as_deref(),
         Some("Grok Bot 0% used")
     );
 }
@@ -1891,7 +1891,7 @@ fn named_extra_metric_without_a_reading_shows_a_labeled_dash() {
     let missing = grok_bot_cursor(None);
 
     assert_eq!(
-        named_extra_status(&missing, &preference, true, Language::English).as_deref(),
+        named_extra_status(&missing, &preference, true, Language::English, true).as_deref(),
         Some("Grok Bot \u{2013}")
     );
     // The meter is unknown instead of borrowing the 30% core lane.
@@ -1913,7 +1913,7 @@ fn saved_grok_bot_shows_the_promoted_weekly_pool_in_the_tray() {
     weekly.primary_label = Some("Weekly".to_string());
 
     assert_eq!(
-        named_extra_status(&weekly, &preference, true, Language::English).as_deref(),
+        named_extra_status(&weekly, &preference, true, Language::English, true).as_deref(),
         Some("Grok Bot 10% used")
     );
     assert_eq!(selected_tray_percents(&weekly, &settings).0, 10.0);
@@ -1975,14 +1975,14 @@ fn named_extra_metric_marks_an_estimated_reading_but_not_a_dash() {
     let mut estimated = grok_bot_cursor(Some(42.0));
     estimated.quota_estimated = true;
     assert_eq!(
-        named_extra_status(&estimated, &preference, true, Language::English).as_deref(),
+        named_extra_status(&estimated, &preference, true, Language::English, true).as_deref(),
         Some("Grok Bot ~42% used")
     );
 
     let mut missing = grok_bot_cursor(None);
     missing.quota_estimated = true;
     assert_eq!(
-        named_extra_status(&missing, &preference, true, Language::English).as_deref(),
+        named_extra_status(&missing, &preference, true, Language::English, true).as_deref(),
         Some("Grok Bot \u{2013}")
     );
 }
@@ -1993,7 +1993,7 @@ fn named_extra_metric_never_labels_another_provider_or_an_unknown_id() {
     let mut codex = grok_bot_cursor(Some(42.0));
     codex.provider_id = "codex".to_string();
     assert_eq!(
-        named_extra_status(&codex, &grok, true, Language::English),
+        named_extra_status(&codex, &grok, true, Language::English, true),
         None
     );
 
@@ -2003,7 +2003,8 @@ fn named_extra_metric_never_labels_another_provider_or_an_unknown_id() {
             &grok_bot_cursor(Some(42.0)),
             &retired,
             true,
-            Language::English
+            Language::English,
+            true
         ),
         None
     );
@@ -2012,7 +2013,8 @@ fn named_extra_metric_never_labels_another_provider_or_an_unknown_id() {
             &grok_bot_cursor(Some(42.0)),
             &MetricPreference::Automatic,
             true,
-            Language::English
+            Language::English,
+            true
         ),
         None
     );
