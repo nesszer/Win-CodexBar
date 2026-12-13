@@ -90,7 +90,8 @@ compute). Its `pr-check-target-v6` key puts a scope checksum right after the
 node index: the gate step writes `main` for a non-PR `main` push and
 `branch:<name>` for every other branch, so through the stock config `main` never
 restores a `v6` cache a PR branch saved (`.github/CI.md` lists the limits) and each branch reuses its own saves (at most one per node per week for the
-same Rust pin, lockfile and manifests).
+same Rust pin, lockfile, manifests and build scripts; the gate step lists the
+build scripts next to each tracked `Cargo.toml` in `.circleci-cache-buildrs`).
 The key then carries the ISO week from `.circleci-cache-week` and an epoch from
 `.circleci-cache-epoch`, which a slow `main` push — or a
 proven-tree-skipped push whose restored cache stamp is stale — sets to a unique

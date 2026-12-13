@@ -86,6 +86,10 @@ jobs:
             [System.IO.File]::WriteAllText((Join-Path $root '.circleci-cache-epoch'), ('base' + [char]10), $utf8NoBom)
             [System.IO.File]::WriteAllText((Join-Path $root '.circleci-cache-scope'), ($scope + [char]10), $utf8NoBom)
             [System.IO.File]::WriteAllText((Join-Path $root '.circleci-cache-scope-main'), ('main' + [char]10), $utf8NoBom)
+            $buildrs = Get-BuildScriptStampFromRepo -Root $root
+            [System.IO.File]::WriteAllText((Join-Path $root '.circleci-cache-buildrs'), $buildrs, $utf8NoBom)
+            $buildrsLines = @($buildrs -split "`n" | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+            Write-Host ("Target cache build scripts: " + ($buildrsLines -join ', '))
             Write-Host "Target cache week: $stamp"
             Write-Host "Target cache scope: $scope"
       # Caches are per node (CIRCLE_NODE_INDEX). Parallel nodes that share one
@@ -115,22 +119,22 @@ jobs:
       # the newest, so a main push that refreshed a stale cache is picked up at
       # once. Keys 2-5 restore the newest main-scope state instead: same
       # manifests this week, then any manifests with the same lockfile, any
-      # lockfile on the same pinned Rust. Keys 6 and 7 are transition fallbacks,
-      # removed after 2026-12-21: the newest main-scope v5 state, then v4. v6
-      # replaced v5 on 2026-12-11 because branch caches saved before #1255 still
-      # had rust/build.rs, so branches that merged #1255 restored codexbar
-      # outputs with the wrong hash and rebuilt it cold until the week rolled over.
-      # The v5 fallback is main scope only, so those branch caches are never used.
+      # lockfile on the same pinned Rust. Keys 1-3 and the save key also carry
+      # a checksum of .circleci-cache-buildrs, the build scripts next to each
+      # Cargo.toml: adding or removing a build script changes a crate's build
+      # hash without changing Cargo.lock or a manifest (#1255, jobs 2599/2600).
+      # Keys 4-5 leave it out so a build-script change keeps the dependencies
+      # warm. v6 replaced v5 on 2026-12-11: branch caches saved before #1255
+      # still had rust/build.rs, so merged branches restored codexbar outputs
+      # with the wrong build hash and rebuilt it cold.
       - restore_cache:
-          name: Restore Cargo target cache (own scope this week, then main scope, then v5 main, then v4)
+          name: Restore Cargo target cache (own scope this week, then main scope)
           keys:
-            - pr-check-target-v6-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum ".circleci-cache-scope" }}-{{ checksum "scripts/circleci-pinned-rust.txt" }}-{{ checksum "Cargo.lock" }}-{{ checksum "Cargo.toml" }}-{{ checksum "rust/Cargo.toml" }}-{{ checksum "apps/desktop-tauri/src-tauri/Cargo.toml" }}-{{ checksum ".circleci-cache-week" }}-
-            - pr-check-target-v6-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum ".circleci-cache-scope-main" }}-{{ checksum "scripts/circleci-pinned-rust.txt" }}-{{ checksum "Cargo.lock" }}-{{ checksum "Cargo.toml" }}-{{ checksum "rust/Cargo.toml" }}-{{ checksum "apps/desktop-tauri/src-tauri/Cargo.toml" }}-{{ checksum ".circleci-cache-week" }}-
-            - pr-check-target-v6-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum ".circleci-cache-scope-main" }}-{{ checksum "scripts/circleci-pinned-rust.txt" }}-{{ checksum "Cargo.lock" }}-{{ checksum "Cargo.toml" }}-{{ checksum "rust/Cargo.toml" }}-{{ checksum "apps/desktop-tauri/src-tauri/Cargo.toml" }}-
+            - pr-check-target-v6-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum ".circleci-cache-scope" }}-{{ checksum "scripts/circleci-pinned-rust.txt" }}-{{ checksum "Cargo.lock" }}-{{ checksum "Cargo.toml" }}-{{ checksum "rust/Cargo.toml" }}-{{ checksum "apps/desktop-tauri/src-tauri/Cargo.toml" }}-{{ checksum ".circleci-cache-buildrs" }}-{{ checksum ".circleci-cache-week" }}-
+            - pr-check-target-v6-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum ".circleci-cache-scope-main" }}-{{ checksum "scripts/circleci-pinned-rust.txt" }}-{{ checksum "Cargo.lock" }}-{{ checksum "Cargo.toml" }}-{{ checksum "rust/Cargo.toml" }}-{{ checksum "apps/desktop-tauri/src-tauri/Cargo.toml" }}-{{ checksum ".circleci-cache-buildrs" }}-{{ checksum ".circleci-cache-week" }}-
+            - pr-check-target-v6-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum ".circleci-cache-scope-main" }}-{{ checksum "scripts/circleci-pinned-rust.txt" }}-{{ checksum "Cargo.lock" }}-{{ checksum "Cargo.toml" }}-{{ checksum "rust/Cargo.toml" }}-{{ checksum "apps/desktop-tauri/src-tauri/Cargo.toml" }}-{{ checksum ".circleci-cache-buildrs" }}-
             - pr-check-target-v6-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum ".circleci-cache-scope-main" }}-{{ checksum "scripts/circleci-pinned-rust.txt" }}-{{ checksum "Cargo.lock" }}-
             - pr-check-target-v6-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum ".circleci-cache-scope-main" }}-{{ checksum "scripts/circleci-pinned-rust.txt" }}-
-            - pr-check-target-v5-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum ".circleci-cache-scope-main" }}-{{ checksum "scripts/circleci-pinned-rust.txt" }}-
-            - pr-check-target-v4-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum "scripts/circleci-pinned-rust.txt" }}-
       - run:
           name: Provision pinned toolchain, run this node's local-check slice, prepare the target cache
           shell: powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass
@@ -270,7 +274,7 @@ jobs:
             }
       - save_cache:
           name: Save Cargo target cache
-          key: pr-check-target-v6-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum ".circleci-cache-scope" }}-{{ checksum "scripts/circleci-pinned-rust.txt" }}-{{ checksum "Cargo.lock" }}-{{ checksum "Cargo.toml" }}-{{ checksum "rust/Cargo.toml" }}-{{ checksum "apps/desktop-tauri/src-tauri/Cargo.toml" }}-{{ checksum ".circleci-cache-week" }}-{{ checksum ".circleci-cache-epoch" }}
+          key: pr-check-target-v6-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum ".circleci-cache-scope" }}-{{ checksum "scripts/circleci-pinned-rust.txt" }}-{{ checksum "Cargo.lock" }}-{{ checksum "Cargo.toml" }}-{{ checksum "rust/Cargo.toml" }}-{{ checksum "apps/desktop-tauri/src-tauri/Cargo.toml" }}-{{ checksum ".circleci-cache-buildrs" }}-{{ checksum ".circleci-cache-week" }}-{{ checksum ".circleci-cache-epoch" }}
           paths:
             - target
 
