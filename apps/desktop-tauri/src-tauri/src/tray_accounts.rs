@@ -165,7 +165,7 @@ pub(crate) fn handle_action(app: &AppHandle, action: AccountMenuAction) {
                 let (result, message) = match action {
                     AccountMenuAction::AddGrokAccount => (
                         crate::commands::grok_account_add(handle.clone()).await,
-                        locale::get_text(lang, LocaleKey::GrokAccountsAdded),
+                        "Grok account added. Select it to switch.".to_string(),
                     ),
                     AccountMenuAction::SaveGrokAccount => (
                         crate::commands::grok_account_save_current(handle.clone()).await,
@@ -193,7 +193,7 @@ pub(crate) fn handle_action(app: &AppHandle, action: AccountMenuAction) {
                 let (result, message) = match action {
                     AccountMenuAction::AddClaudeAccount => (
                         crate::commands::claude_account_add(handle.clone(), None).await,
-                        locale::get_text(lang, LocaleKey::ClaudeAccountsAdded),
+                        "Claude Code account added. Select it to switch.".to_string(),
                     ),
                     AccountMenuAction::SaveClaudeAccount => (
                         crate::commands::claude_account_save_current(handle.clone()).await,
