@@ -820,3 +820,114 @@ fn limit_reset_toggle_travels_through_patch_and_snapshot() {
     assert!(settings.limit_reset_notifications_enabled);
     assert_eq!(snapshot(&settings), serde_json::Value::Bool(true));
 }
+
+#[test]
+fn codex_reset_credit_expiry_toggle_travels_through_patch_and_snapshot() {
+    let snapshot = |settings: &Settings| {
+        serde_json::to_value(super::super::bridge::SettingsSnapshot::from(
+            settings.clone(),
+        ))
+        .unwrap()["codexResetCreditExpiryNotificationsEnabled"]
+            .clone()
+    };
+    let mut settings = Settings::default();
+    assert_eq!(snapshot(&settings), serde_json::Value::Bool(true));
+
+    serde_json::from_str::<SettingsUpdate>(
+        r#"{"codexResetCreditExpiryNotificationsEnabled":false}"#,
+    )
+    .unwrap()
+    .apply_to(&mut settings)
+    .unwrap();
+    assert!(!settings.codex_reset_credit_expiry_notifications_enabled);
+    assert_eq!(snapshot(&settings), serde_json::Value::Bool(false));
+}
+
+#[test]
+fn upcoming_reset_toggle_round_trips() {
+    let snapshot = |settings: &Settings| {
+        serde_json::to_value(super::super::bridge::SettingsSnapshot::from(
+            settings.clone(),
+        ))
+        .unwrap()["upcomingResetNotificationsEnabled"]
+            .clone()
+    };
+    let mut settings = Settings::default();
+    assert_eq!(snapshot(&settings), serde_json::Value::Bool(false));
+
+    serde_json::from_str::<SettingsUpdate>(r#"{"upcomingResetNotificationsEnabled":true}"#)
+        .unwrap()
+        .apply_to(&mut settings)
+        .unwrap();
+    assert!(settings.upcoming_reset_notifications_enabled);
+    assert_eq!(snapshot(&settings), serde_json::Value::Bool(true));
+}
+
+#[test]
+fn provider_accent_color_patch_stores_then_clears_override() {
+    let mut settings = Settings::default();
+    serde_json::from_str::<SettingsUpdate>(r##"{"providerAccentColors":{"codex":"#3B82F6"}}"##)
+        .unwrap()
+        .apply_to(&mut settings)
+        .unwrap();
+    assert_eq!(
+        settings.accent_color(codexbar::core::ProviderId::Codex),
+        Some("#3B82F6")
+    );
+    let snapshot = |settings: &Settings| {
+        serde_json::to_value(super::super::bridge::SettingsSnapshot::from(
+            settings.clone(),
+        ))
+        .unwrap()["providerAccentColors"]
+            .clone()
+    };
+    assert_eq!(
+        snapshot(&settings),
+        serde_json::json!({ "codex": "#3B82F6" })
+    );
+
+    serde_json::from_str::<SettingsUpdate>(r#"{"providerAccentColors":{"codex":null}}"#)
+        .unwrap()
+        .apply_to(&mut settings)
+        .unwrap();
+    assert_eq!(
+        settings.accent_color(codexbar::core::ProviderId::Codex),
+        None
+    );
+    assert_eq!(snapshot(&settings), serde_json::json!({}));
+}
+
+#[test]
+fn provider_accent_color_patch_rejects_malformed_hex_and_keeps_stored_color() {
+    let mut settings = Settings::default();
+    let codex = codexbar::core::ProviderId::Codex;
+    settings.set_accent_color(codex, Some("#112233"));
+    for bad in ["red", "#12345", "#1234567", "#GGGGGG", "3B82F6", "#12345é"] {
+        SettingsUpdate {
+            provider_accent_colors: Some(std::collections::HashMap::from([(
+                "codex".to_string(),
+                Some(bad.to_string()),
+            )])),
+            ..Default::default()
+        }
+        .apply_to(&mut settings)
+        .unwrap();
+        assert_eq!(settings.accent_color(codex), Some("#112233"), "input {bad}");
+    }
+}
+
+#[test]
+fn provider_accent_color_patch_ignores_unknown_provider() {
+    let mut settings = Settings::default();
+    serde_json::from_str::<SettingsUpdate>(
+        r##"{"providerAccentColors":{"not-a-provider":"#3B82F6"}}"##,
+    )
+    .unwrap()
+    .apply_to(&mut settings)
+    .unwrap();
+    let snapshot = serde_json::to_value(super::super::bridge::SettingsSnapshot::from(
+        settings.clone(),
+    ))
+    .unwrap();
+    assert_eq!(snapshot["providerAccentColors"], serde_json::json!({}));
+}

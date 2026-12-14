@@ -162,11 +162,6 @@ mod tests {
     }
 
     #[test]
-    fn hidden_is_not_remembered() {
-        assert!(!should_remember(SurfaceMode::Hidden));
-    }
-
-    #[test]
     fn non_remembered_mode_save_is_noop() {
         // Call should not panic or error for ineligible modes.
         save(

@@ -41,6 +41,16 @@ pub(crate) struct ProviderSpec {
     /// when the headline window is informational, so a balance-only account
     /// never reads as a generic label. Empty for providers without a balance.
     pub(crate) balance_detail_ids: &'static [&'static str],
+    /// Whether the status-page URL in `metadata` is polled by the status
+    /// module. Off by default: a `status(...)` URL alone is only a UI link.
+    pub(crate) status_page_polled: bool,
+    /// Cookie sources offered in the Settings picker, in display order. The
+    /// first value is the default. Empty when the provider declares no list here (its picker, if any, is still in the shell's per-id table).
+    pub(crate) cookie_source_values: &'static [&'static str],
+    /// The provider has its own native local usage scanner whose history coverage the spend Models view can report as partial.
+    pub(crate) has_native_cost_history: bool,
+    /// This provider's local history repeats sessions that other providers' native scanners also read, so it stays out of the shared spend overview and, when its row is shown, those scanners skip its sessions.
+    pub(crate) replays_other_provider_sessions: bool,
 }
 
 impl ProviderSpec {
@@ -115,6 +125,32 @@ impl ProviderSpec {
         self.balance_detail_ids = ids;
         self
     }
+
+    /// Opt this provider's `status_page_url` into status polling.
+    const fn poll_status_page(mut self) -> Self {
+        self.status_page_polled = true;
+        self
+    }
+
+    /// Opt this provider into native cost-history partial-coverage reporting.
+    const fn native_cost_history(mut self) -> Self {
+        self.has_native_cost_history = true;
+        self
+    }
+
+    /// Opt this provider's local history into session-replay exclusion.
+    const fn replays_other_provider_sessions(mut self) -> Self {
+        self.replays_other_provider_sessions = true;
+        self
+    }
+
+    /// Cookie sources offered in the Settings picker, in display order. The
+    /// first value is the default. This only lists the choices; how each source
+    /// is read stays in the fetch path.
+    const fn cookie_sources(mut self, values: &'static [&'static str]) -> Self {
+        self.cookie_source_values = values;
+        self
+    }
 }
 
 const fn spec(
@@ -145,14 +181,18 @@ const fn spec(
         aliases: &[],
         parse_aliases: &[],
         balance_detail_ids: &[],
+        status_page_polled: false,
+        cookie_source_values: &[],
+        has_native_cost_history: false,
+        replays_other_provider_sessions: false,
     }
 }
 
-const COUNT: usize = 115;
+const COUNT: usize = 120;
 
 pub(crate) static ALL: [ProviderId; COUNT] = {
     // Indexing SPECS by discriminant relies on rows following declaration order.
-    assert!(P::Abliteration as usize + 1 == COUNT);
+    assert!(P::GoogleDeveloper as usize + 1 == COUNT);
     let mut ids = [P::Codex; COUNT];
     let mut i = 0;
     while i < COUNT {
@@ -170,6 +210,7 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
         .credits()
         .default_enabled()
         .primary()
+        .native_cost_history()
         .dashboard("https://chatgpt.com/settings/usage?tab=overview")
         .status("https://status.openai.com")
         .aliases(&["openai"]),
@@ -180,11 +221,14 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
         .credits()
         .default_enabled()
         .primary()
+        .native_cost_history()
         .dashboard("https://platform.claude.com/usage")
         .status("https://status.claude.com/")
         .aliases(&["anthropic"]),
     spec(P::Pi, "pi", "Pi", "#4D9ABF")
         .labels("Session", "Weekly")
+        .native_cost_history()
+        .replays_other_provider_sessions()
         .dashboard("https://github.com/earendil-works/pi")
         .parse_aliases(&["pi-mono"]),
     // Upstream #2338: Cursor has no account credit balance to advertise.
@@ -358,6 +402,7 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
         .labels("5-hour", "Weekly")
         .cookie("opencode.ai")
         .opus()
+        .native_cost_history()
         .dashboard("https://opencode.ai")
         .tertiary("ProviderMonthly")
         .aliases(&["opencode-go"])
@@ -718,7 +763,8 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
     spec(P::LithosAI, "lithosai", "LithosAI", "#6B7280")
         .labels("Balance", "Spend")
         .cookie("console.lithosai.cloud")
-        .dashboard("https://console.lithosai.cloud"),
+        .dashboard("https://console.lithosai.cloud")
+        .balance_details(&["balance"]),
     spec(P::Linkup, "linkup", "Linkup", "#202020")
         .labels("Balance", "Balance")
         .dashboard("https://app.linkup.so/organization/billing"),
@@ -801,4 +847,41 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
     .labels("Credits", "Usage")
     .dashboard("https://abliteration.ai")
     .parse_aliases(&["abliteration.ai"]),
+    spec(
+        P::TrustedRouter,
+        "trustedrouter",
+        "TrustedRouter",
+        "#A9CDB9",
+    )
+    .labels("Limit", "Usage")
+    .dashboard("https://trustedrouter.com/console")
+    .balance_details(&["remaining"]),
+    spec(P::Tripo, "tripo", "Tripo", "#F8CF00")
+        .labels("Credits", "Credits")
+        .dashboard("https://developers.tripo3d.ai/en/billing")
+        .status("https://tripo3d.statuspage.io")
+        .poll_status_page()
+        .balance_details(&["balance"]),
+    spec(P::SiliconFlow, "siliconflow", "SiliconFlow", "#6E29F5")
+        .labels("Balance", "Balance")
+        .dashboard("https://cloud.siliconflow.cn")
+        .balance_details(&["balance"]),
+    spec(P::OpenDesign, "opendesign", "OpenDesign", "#202020")
+        .labels("Session", "Weekly")
+        .cookie("amr-api.open-design.ai")
+        .dashboard("https://open-design.ai/cloud/dashboard")
+        .cookie_sources(&["auto", "manual", "off"])
+        .aliases(&["open-design"]),
+    spec(
+        P::GoogleDeveloper,
+        "googledeveloper",
+        "Google Developer Program",
+        "#5B8DEF",
+    )
+    .labels("Cloud credits", "Balance")
+    .cookie("me.developers.google.com")
+    .dashboard("https://me.developers.google.com/benefits")
+    .cookie_sources(&["auto", "manual", "off"])
+    .aliases(&["google-developer"])
+    .parse_aliases(&["google developer program"]),
 ];

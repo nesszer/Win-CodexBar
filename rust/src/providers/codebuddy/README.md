@@ -5,8 +5,10 @@ Tencent **CodeBuddy CN** credit usage for Win-CodexBar.
 ## What it shows
 
 - Primary meter: **Credits** used % across all returned resource packages
+  (`CycleCapacity*` when present, else lifetime `Capacity*`)
 - Description: compact `remaining / total left` (fits the tray metric row)
-- Reset time: earliest package expire time when present
+- Reset time: earliest package end (`DeductionEndTime`, then the legacy expiry
+  fields, then the China-time `CycleEndTime`)
 
 ## Setup
 
@@ -49,7 +51,10 @@ Content-Type: application/json
 }
 ```
 
-Sums `CapacitySize* / CapacityUsed* / CapacityRemain*` over `data.Response.Data.Accounts`.
+Sums `CycleCapacity*` over `data.Response.Data.Accounts`, falling back to
+`Capacity*` for packages without cycle counters. A monthly package
+(`CapacityType = 4`) keeps its lifetime `CapacityUsed` at 0 while the cycle is
+in use, so the cycle fields are the accurate source.
 
 ### EdgeOne 401
 
@@ -77,7 +82,8 @@ values are ignored with a warning and the default CN endpoint is used.
 
 ## Local cache fallback
 
-Source mode **Auto** (transient web failures only) / **CLI** can read:
+Source mode **Auto** (after a transient web failure, or when no credential
+resolves) / **CLI** can read:
 
 ```
 %USERPROFILE%\.codebuddy\cb_credits.json
@@ -92,7 +98,9 @@ Semantics:
 - Expired/invalid cookies (HTTP 401/403 or an auth-flavoured API response)
   propagate as an auth error; they are **never** masked by the cache.
 - The cache may carry `accountHash` (truncated SHA-256 of the cookie that
-  wrote it); a cache belonging to a different account is rejected. Caches
+  wrote it). After a cookie was resolved, a cache belonging to a different
+  account is rejected. With no resolved cookie (Automatic) or in CLI mode
+  there is no fingerprint to compare, so the cache is read as it is. Caches
   without a fingerprint (external helpers) are accepted.
 - Schema: `{ total, used, remaining, source, updatedAt, resetsAt?, accountHash? }`
   — values are exact `f64` numbers, `resetsAt` RFC 3339.

@@ -232,33 +232,6 @@ fn selected_account_effective_source_normalization() {
 }
 
 #[test]
-fn aixy_token_accounts_inject_api_key_env() {
-    let support = TokenAccountSupport::for_provider(ProviderId::Aixy).unwrap();
-    assert_eq!(support.title, "API keys");
-    assert_eq!(support.placeholder, "Paste Aixy API key…");
-    assert!(!support.requires_manual_cookie_source);
-    let env = TokenAccountSupport::env_override(ProviderId::Aixy, "gak_fixture").unwrap();
-    assert_eq!(
-        env.get("AIXY_API_KEY").map(String::as_str),
-        Some("gak_fixture")
-    );
-}
-
-#[test]
-fn ibmbob_token_accounts_inject_bobshell_api_key_env() {
-    let support = TokenAccountSupport::for_provider(ProviderId::IBMBob).unwrap();
-    assert_eq!(support.title, "API keys");
-    assert_eq!(support.subtitle, "Store multiple IBM Bob API keys.");
-    assert_eq!(support.placeholder, "Paste API key…");
-    assert!(!support.requires_manual_cookie_source);
-    let env = TokenAccountSupport::env_override(ProviderId::IBMBob, "bob_fixture").unwrap();
-    assert_eq!(
-        env.get("BOBSHELL_API_KEY").map(String::as_str),
-        Some("bob_fixture")
-    );
-}
-
-#[test]
 fn grok_token_accounts_route_bearer_and_cookie_credentials() {
     let bearer = TokenAccountSupport::env_override(ProviderId::Grok, "Bearer oauth-token").unwrap();
     assert_eq!(

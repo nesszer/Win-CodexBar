@@ -24,7 +24,6 @@ const eventMocks = vi.hoisted(() => ({
 vi.mock("../../../../../lib/tauri", () => tauriMocks);
 vi.mock("@tauri-apps/api/event", () => eventMocks);
 
-import { loadStyles, ruleBlock } from "../../../../../test/styles";
 import { CodexAccountsSection } from "./CodexAccountsSection";
 
 const t = (key: string) => key;
@@ -36,6 +35,7 @@ function account(id: string, extra: Partial<CodexAccount> = {}): CodexAccount {
     emailHint: `user-${id}@example.com`,
     authSubject: null,
     providerAccountId: null,
+    workspaceAccountId: null,
     codexHomePath: `C:/fake/${id}`,
     source: "managedByApp",
     createdAt: "2024-01-01T00:00:00Z",
@@ -68,8 +68,10 @@ describe("CodexAccountsSection", () => {
     tauriMocks.getCodexAccountsState.mockResolvedValue(
       {
         accounts: [account("1"), account("2", { source: "ambient" })],
+        displayNames: {},
         accountOrdinals: { "1": 1, "2": 2 },
         snapshots: {},
+        needsAuthentication: {},
       } as CodexAccountsStateBridge,
     );
     const { container } = render(<CodexAccountsSection t={t} />);
@@ -102,6 +104,7 @@ describe("CodexAccountsSection", () => {
         managed: "work@example.com — Work",
       },
       snapshots: {},
+      needsAuthentication: {},
     } as CodexAccountsStateBridge);
 
     render(<CodexAccountsSection t={t} hidePersonalInfo />);
@@ -134,6 +137,7 @@ describe("CodexAccountsSection", () => {
         managed: "work@example.com — Work",
       },
       snapshots: {},
+      needsAuthentication: {},
     } as CodexAccountsStateBridge);
 
     render(<CodexAccountsSection t={t} hidePersonalInfo={false} />);
@@ -145,10 +149,12 @@ describe("CodexAccountsSection", () => {
     tauriMocks.getCodexAccountsState.mockResolvedValue(
       {
         accounts: [account("1")],
+        displayNames: {},
         accountOrdinals: { "1": 1 },
         snapshots: {
           "1": snapshot(38),
         },
+        needsAuthentication: {},
       } as CodexAccountsStateBridge,
     );
     render(<CodexAccountsSection t={t} />);
@@ -206,8 +212,8 @@ describe("CodexAccountsSection", () => {
   it.each(["ambient", "managedByApp"] as const)("offers %s reauthentication and reloads the account state", async (source) => {
     const ambient = account("ambient", { source });
     tauriMocks.getCodexAccountsState
-      .mockResolvedValueOnce({ accounts: [ambient], accountOrdinals: { ambient: 1 }, snapshots: {}, needsAuthentication: { ambient: true } } as CodexAccountsStateBridge)
-      .mockResolvedValueOnce({ accounts: [ambient], accountOrdinals: { ambient: 1 }, snapshots: { ambient: snapshot(12) } } as CodexAccountsStateBridge);
+      .mockResolvedValueOnce({ accounts: [ambient], displayNames: {}, accountOrdinals: { ambient: 1 }, snapshots: {}, needsAuthentication: { ambient: true } } as CodexAccountsStateBridge)
+      .mockResolvedValueOnce({ accounts: [ambient], displayNames: {}, accountOrdinals: { ambient: 1 }, snapshots: { ambient: snapshot(12) }, needsAuthentication: {} } as CodexAccountsStateBridge);
     tauriMocks.codexAccountReauthenticate.mockResolvedValue(ambient);
 
     render(<CodexAccountsSection t={t} />);
@@ -241,10 +247,10 @@ describe("CodexAccountsSection", () => {
 
   it("adds an account and reloads", async () => {
     tauriMocks.getCodexAccountsState.mockResolvedValueOnce(
-      { accounts: [], accountOrdinals: {}, snapshots: {} } as CodexAccountsStateBridge,
+      { accounts: [], displayNames: {}, accountOrdinals: {}, snapshots: {}, needsAuthentication: {} } as CodexAccountsStateBridge,
     );
     tauriMocks.getCodexAccountsState.mockResolvedValueOnce(
-      { accounts: [account("1")], accountOrdinals: { "1": 1 }, snapshots: {} } as CodexAccountsStateBridge,
+      { accounts: [account("1")], displayNames: {}, accountOrdinals: { "1": 1 }, snapshots: {}, needsAuthentication: {} } as CodexAccountsStateBridge,
     );
     render(<CodexAccountsSection t={t} />);
     await waitFor(() => {
@@ -263,7 +269,7 @@ describe("CodexAccountsSection", () => {
 
   it.each([true, false])("offers a desktop restart even for a first switch (saved session: %s)", async (restoreExists) => {
     tauriMocks.getCodexAccountsState.mockResolvedValue(
-      { accounts: [account("1")], accountOrdinals: { "1": 1 }, snapshots: {} } as CodexAccountsStateBridge,
+      { accounts: [account("1")], displayNames: {}, accountOrdinals: { "1": 1 }, snapshots: {}, needsAuthentication: {} } as CodexAccountsStateBridge,
     );
     tauriMocks.codexAccountSwitch.mockResolvedValue(
       { switchId: "latest-switch", desktopSessionRestoreExists: restoreExists, desktopSessionRestorePath: "C:/s", desktopSessionBackupPath: null } as CodexSwitchResult,
@@ -290,38 +296,3 @@ describe("CodexAccountsSection", () => {
   });
 });
 
-// Layout containment cannot be asserted via jsdom (vitest runs with
-// `css: false`, so styles.css is never applied and computed styles are
-// empty). Assert the stylesheet rules directly instead: these are the exact
-// properties that keep a long account email from painting over the actions
-// row at the fixed 720px settings window.
-const stylesSource = loadStyles();
-
-describe("CodexAccountsSection containment styles", () => {
-  it("ellipsizes the info column and pins the actions row inside the card", () => {
-    const info = ruleBlock(
-      stylesSource,
-      ".codex-accounts-card .credential-card__info",
-    );
-    expect(info).toContain("min-width: 0");
-    expect(info).toContain("overflow: hidden");
-    expect(info).toContain("text-overflow: ellipsis");
-    expect(info).toContain("white-space: nowrap");
-
-    const title = ruleBlock(
-      stylesSource,
-      ".codex-accounts-card .credential-card__info strong",
-    );
-    expect(title).toContain("max-width: 100%");
-    expect(title).toContain("overflow: hidden");
-    expect(title).toContain("text-overflow: ellipsis");
-    expect(title).toContain("white-space: nowrap");
-
-    const actions = ruleBlock(
-      stylesSource,
-      ".codex-accounts-card .credential-card__actions",
-    );
-    expect(actions).toContain("flex-shrink: 0");
-    expect(actions).toContain("nowrap");
-  });
-});

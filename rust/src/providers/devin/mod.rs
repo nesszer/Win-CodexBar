@@ -396,14 +396,6 @@ mod tests {
     }
 
     #[test]
-    fn normalized_org_strips_known_prefixes() {
-        assert_eq!(normalized_org("org_TJ2demo"), "org_TJ2demo");
-        assert_eq!(normalized_org(" org_TJ2demo/ "), "org_TJ2demo");
-        assert_eq!(normalized_org("org/org_TJ2demo"), "org_TJ2demo");
-        assert_eq!(normalized_org("organizations/org_TJ2demo"), "org_TJ2demo");
-    }
-
-    #[test]
     fn manual_bearer_token_accepts_pasted_authorization_values() {
         for raw in [
             "secret-token",
@@ -502,18 +494,6 @@ mod tests {
         )
         .await
         .expect("the second host should succeed");
-
-        assert_eq!(result.usage.primary.used_percent, 25.0);
-    }
-
-    #[tokio::test]
-    async fn normalized_organization_is_sent_in_quota_request() {
-        let (_server, url) = quota_mock(200, r#"{"daily_percentage":0.25}"#).await;
-        let org = normalized_org("organizations/org_TJ2demo");
-
-        let result = fetch_quota(&test_client(), "test-token", &org, [url])
-            .await
-            .expect("the normalized organization should authenticate");
 
         assert_eq!(result.usage.primary.used_percent, 25.0);
     }

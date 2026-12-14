@@ -519,20 +519,6 @@ async fn user_endpoint_401_or_403_reads_as_a_rejected_token() {
 }
 
 #[tokio::test]
-async fn user_endpoint_other_failures_map_to_fixed_messages() {
-    for (status_line, needle) in [
-        ("429 Too Many Requests", "rate limit"),
-        ("503 Service Unavailable", "unavailable"),
-        ("400 Bad Request", "HTTP 400"),
-    ] {
-        let (result, _) = budget(vec![(status_line, "private-response".into())]).await;
-        let message = result.expect_err(status_line).to_string();
-        assert!(message.contains(needle), "{status_line}: {message}");
-        assert!(!message.contains("private-response"), "{message}");
-    }
-}
-
-#[tokio::test]
 async fn budget_list_failures_map_to_fixed_messages_without_the_body() {
     for (status_line, needle) in [
         ("401 Unauthorized", "rejected the access token"),

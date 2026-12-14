@@ -1,4 +1,4 @@
-import { act, render, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const tauriMocks = vi.hoisted(() => ({
@@ -35,6 +35,7 @@ vi.mock("@tauri-apps/api/core", () => coreMocks);
 import FloatBar from "./FloatBar";
 import { LocaleProvider } from "../i18n/LocaleProvider";
 import { buildBundle } from "../test/localeHarness";
+import { makeSettings } from "../test/fixtures";
 import type {
   BootstrapState,
   ProviderUsageSnapshot,
@@ -65,10 +66,14 @@ function rateWindow(
     resetsAt: opts.resetsAt ?? null,
     resetDescription: opts.resetDescription ?? null,
     isExhausted: opts.exhausted ?? false,
-    isInformational: opts.informational,
-    descriptionIsDetail: opts.descriptionIsDetail,
+    isInformational: opts.informational ?? false,
+    descriptionIsDetail: opts.descriptionIsDetail ?? false,
     reservePercent: null,
     reserveDescription: null,
+    reserveWillLastToReset: false,
+    reserveEtaSeconds: null,
+    pace: null,
+    monthlyLimitBlock: null,
   };
 }
 
@@ -131,11 +136,19 @@ function snapshot(
     pace: null,
     accountOrganization: null,
     trayStatusLabel: null,
+    primaryLabel: null,
+    secondaryLabel: null,
+    tertiaryLabel: null,
+    accountLabel: null,
+    subscription: null,
+    hasSuccessfulClaudeCliQuota: false,
+    fetchDurationMs: null,
+    wayfinderUsage: null,
   };
 }
 
 function settings(overrides: Partial<SettingsSnapshot> = {}): SettingsSnapshot {
-  return {
+  return makeSettings({
     enabledProviders: ["claude", "codex"],
     refreshIntervalSecs: 300,
     adaptiveRefresh: false,
@@ -215,6 +228,7 @@ function settings(overrides: Partial<SettingsSnapshot> = {}): SettingsSnapshot {
     floatBarShowResetInline: false,
     floatBarShowCost: false,
     floatBarShowWeekly: false,
+    floatBarUseProviderOrder: false,
     claudeDailyRoutinesUsageVisible: true,
     claudeAllowReadingClaudeCodeCredentials: false,
     alibabaTokenPlanRegion: "cn",
@@ -222,7 +236,7 @@ function settings(overrides: Partial<SettingsSnapshot> = {}): SettingsSnapshot {
     costSummaryDisplayStyle: "compact",
     providerAccentColors: {},
     ...overrides,
-  };
+  });
 }
 
 function bootstrap(settingsOverrides: Partial<SettingsSnapshot> = {}): BootstrapState {
@@ -267,6 +281,7 @@ describe("FloatBar", () => {
         CostPeriodShortDays: "{}d",
         FloatBarNoProviders: "No providers",
         FloatBarRemainingSuffix: "remaining",
+        PanelLeftSuffix: "left",
       }),
     );
     eventMocks.listen.mockResolvedValue(() => {});
@@ -293,6 +308,26 @@ describe("FloatBar", () => {
     // Highest used (codex, 75%) shows first; display follows showAsUsed.
     expect(titles[0]).toMatch(/Codex: 75% used/);
     expect(titles[1]).toMatch(/Claude: 20% used/);
+  });
+
+  it("keeps the provider order instead of sorting by usage when enabled", async () => {
+    tauriMocks.getCachedProviders.mockResolvedValue([
+      snapshot("codex", "Codex", 75),
+      snapshot("claude", "Claude", 20),
+    ]);
+    const overrides = { floatBarUseProviderOrder: true, providerOrder: ["claude", "codex"] };
+    tauriMocks.getSettingsSnapshot.mockResolvedValue(settings(overrides));
+
+    const { container } = renderFloatBar(bootstrap(overrides));
+    await waitFor(() => {
+      expect(container.querySelectorAll(".floatbar__pill").length).toBe(2);
+    });
+
+    const titles = Array.from(container.querySelectorAll(".floatbar__pill")).map(
+      (el) => el.getAttribute("title") ?? "",
+    );
+    expect(titles[0]).toMatch(/Claude: 20% used/);
+    expect(titles[1]).toMatch(/Codex: 75% used/);
   });
 
   it("uses the selected session window when a weekly window is available", async () => {
@@ -653,7 +688,7 @@ describe("FloatBar", () => {
       const title = container
         .querySelector(".floatbar__pill")
         ?.getAttribute("title");
-      expect(title).toContain("Claude: 80% remaining");
+      expect(title).toContain("Claude: 80% left");
     });
   });
 
@@ -1046,6 +1081,37 @@ describe("FloatBar", () => {
       expect(title).toContain("Claude: 20% used");
       expect(title).toMatch(/Resets in 3h 4[12]m/);
       expect(title).not.toContain("Resets in due now");
+    });
+  });
+
+  it("names a normal pill for screen readers with its provider, value and reset", async () => {
+    const resetsAt = new Date(Date.now() + 3 * 60 * 60_000 + 42 * 60_000).toISOString();
+    tauriMocks.getCachedProviders.mockResolvedValue([
+      snapshot("claude", "Claude", 20, { resetsAt }),
+    ]);
+    tauriMocks.getSettingsSnapshot.mockResolvedValue(settings());
+
+    renderFloatBar(bootstrap());
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("group", { name: /^Claude, 20% used, Resets in 3h 4[12]m$/ }),
+      ).toHaveClass("floatbar__pill");
+    });
+  });
+
+  it("keeps the problem label in the accessible name of a problem pill", async () => {
+    tauriMocks.getCachedProviders.mockResolvedValue([
+      snapshot("gemini", "Gemini", 12, { error: "boom", errorState: "unknown" }),
+    ]);
+    tauriMocks.getSettingsSnapshot.mockResolvedValue(settings({ enabledProviders: ["gemini"] }));
+
+    renderFloatBar(bootstrap({ enabledProviders: ["gemini"] }));
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("group", { name: "Gemini, Usage unavailable" }),
+      ).toHaveClass("floatbar__pill--crit");
     });
   });
 

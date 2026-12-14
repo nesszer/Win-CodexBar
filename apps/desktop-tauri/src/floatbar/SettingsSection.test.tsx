@@ -13,6 +13,7 @@ const settings = {
   floatBarStyle: "floating",
   floatBarShowCost: false,
   floatBarShowWeekly: false,
+  floatBarUseProviderOrder: false,
   claudeDailyRoutinesUsageVisible: true,
   claudeAllowReadingClaudeCodeCredentials: false,
   alibabaTokenPlanRegion: "cn",

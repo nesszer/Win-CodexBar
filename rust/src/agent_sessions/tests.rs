@@ -185,126 +185,28 @@ bad line
         );
     }
 
+    #[cfg(windows)]
     #[test]
-    fn remote_session_result_round_trips() {
-        let result = AgentSessionHostResult {
-            host: "devbox".to_string(),
-            sessions: vec![AgentSession {
-                id: "session-1".to_string(),
-                provider: AgentSessionProvider::Claude,
-                dialect: None,
-                session_name: None,
-                source: AgentSessionSource::Cli,
-                state: AgentSessionState::Idle,
-                pid: None,
-                transcript_path: None,
-                host: "devbox".to_string(),
-                workspace: AgentSessionWorkspace {
-                    cwd: None,
-                    project_name: None,
-                },
-                activity: AgentSessionActivity {
-                    started_at: None,
-                    last_activity_at: None,
-                },
-                focus_target: AgentSessionFocusTarget::None,
-            }],
-            error: Some("ssh not found".to_string()),
-        };
+    fn native_record_for_a_renamed_agent_process_classifies_as_agent() {
+        use crate::host::processes;
 
-        let json = serde_json::to_string(&result).unwrap();
-        let decoded: AgentSessionHostResult = serde_json::from_str(&json).unwrap();
-        assert_eq!(decoded, result);
-    }
-
-    #[test]
-    fn windows_process_parser_uses_metadata_and_ignores_command_lines() {
-        let output = r#"[
-            {
-                "ProcessId": 101,
-                "ParentProcessId": 1,
-                "CreationDate": "/Date(1783773458193)/",
-                "Name": "claude.exe",
-                "ExecutablePath": "C:\\Tools\\claude.exe",
-                "CommandLine": "claude.exe --api-key super-secret"
-            },
-            {
-                "ProcessId": 202,
-                "ParentProcessId": 1,
-                "CreationDate": "2026-07-12T00:02:03Z",
-                "Name": "codex.exe",
-                "ExecutablePath": "C:\\Tools\\codex.exe"
-            }
-        ]"#;
-
-        let records = WindowsProcessOutputParser::parse(output).unwrap();
-
-        assert_eq!(records.len(), 2);
-        assert_eq!(records[0].provider, Some(AgentSessionProvider::Claude));
-        assert_eq!(records[1].provider, Some(AgentSessionProvider::Codex));
-        assert!(records[0].started_at.is_some());
-        assert_eq!(records[0].executable, "claude.exe");
-        assert!(!records[0].executable.contains("super-secret"));
-    }
-
-    #[test]
-    fn windows_process_parser_treats_empty_array_as_empty_result() {
-        let records = WindowsProcessOutputParser::parse("[]").unwrap();
-        assert!(records.is_empty());
-    }
-
-    #[test]
-    fn windows_process_parser_reports_unparseable_output() {
-        let error = WindowsProcessOutputParser::parse("<html>gateway timeout</html>")
-            .expect_err("malformed JSON must be an error");
-        assert!(error.contains("JSON"), "{error}");
-
-        let error = WindowsProcessOutputParser::parse("   ")
-            .expect_err("empty output must be an error");
-        assert!(error.contains("no output"), "{error}");
-    }
-
-    #[test]
-    fn error_tail_caps_line_length_and_redacts() {
-        let stderr = "Authorization: Bearer sk-secret-token\nshort line\n";
-        let tail = LocalAgentSessionScanner::error_tail(stderr);
-
-        assert!(!tail.contains("sk-secret-token"), "{tail}");
-        assert!(tail.contains("[REDACTED]"), "{tail}");
-        for line in tail.split("; ") {
-            assert!(line.chars().count() <= CommandRunner::MAX_LINE_CHARS + 1);
-        }
-    }
-
-    #[test]
-    fn error_tail_truncates_long_lines() {
-        let long_line = "x".repeat(CommandRunner::MAX_LINE_CHARS + 50);
-        let tail = LocalAgentSessionScanner::error_tail(&long_line);
-
-        assert!(tail.ends_with('\u{2026}'), "{tail}");
-        assert!(
-            tail.chars().count() <= CommandRunner::MAX_LINE_CHARS + 1,
-            "{tail}"
+        let child = processes::test_support::RenamedPing::spawn();
+        let entry = processes::snapshot()
+            .expect("process snapshot")
+            .into_iter()
+            .find(|entry| entry.pid == child.pid())
+            .expect("child is in the snapshot");
+        let record = WindowsProcessOutputParser::record(
+            entry.pid,
+            entry.ppid,
+            processes::start_time(entry.pid),
+            Some(entry.name),
+            processes::image_path(entry.pid).as_deref(),
         );
-    }
 
-    #[test]
-    fn exit_code_label_is_human_readable() {
-        assert_eq!(LocalAgentSessionScanner::exit_code_label(Some(1)), "1");
-        assert_eq!(
-            LocalAgentSessionScanner::exit_code_label(None),
-            "unknown"
-        );
-    }
-
-    #[test]
-    fn windows_process_query_never_requests_raw_command_lines() {
-        let options = LocalAgentSessionScanner::process_options(Duration::from_secs(2));
-        let script = options.extra_args.last().unwrap();
-
-        assert!(script.contains("ProcessId"));
-        assert!(script.contains("ExecutablePath"));
-        assert!(!script.contains("CommandLine"));
+        assert!(record.is_agent(), "{record:?}");
+        assert_eq!(record.provider, Some(AgentSessionProvider::Codex));
+        assert!(record.command.is_none());
     }
 
     #[test]
@@ -1135,6 +1037,49 @@ bad line
         assert_eq!(
             super::remote::tailscale_cli_path(Some(path_var.as_os_str())),
             None
+        );
+    }
+
+    /// Re-runs this test in a child whose working directory holds a fake Tailscale CLI with an
+    /// MZ header, and whose PATH has only `.` and a relative directory. Resolution must return
+    /// None: relative entries are dropped, so nothing is joined onto the working directory.
+    #[test]
+    fn tailscale_cli_resolution_ignores_planted_cli_in_working_directory() {
+        const CHILD_ENV: &str = "CODEXBAR_TAILSCALE_RELATIVE_PATH_PROBE_CHILD";
+        const CHILD_DONE: &str = "CODEXBAR_TAILSCALE_RELATIVE_PATH_PROBE_DONE";
+        if std::env::var_os(CHILD_ENV).is_some() {
+            assert_eq!(
+                super::remote::tailscale_cli_path(std::env::var_os("PATH").as_deref()),
+                None,
+                "a relative PATH entry resolved a CLI in the working directory"
+            );
+            println!("{CHILD_DONE}");
+            return;
+        }
+        let working_dir = tempfile::tempdir().unwrap();
+        fs::write(
+            working_dir.path().join(super::remote::TAILSCALE_CLI_FILE_NAME),
+            b"MZ\x90\x00",
+        )
+        .unwrap();
+        let path_var = std::env::join_paths([".", "relative-tailscale-dir"]).unwrap();
+        let test_name = std::thread::current()
+            .name()
+            .expect("test harness names this thread")
+            .to_string();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &test_name, "--nocapture", "--test-threads=1"])
+            .current_dir(working_dir.path())
+            .env(CHILD_ENV, "1")
+            .env("PATH", &path_var)
+            .output()
+            .expect("spawn probe child");
+        assert!(
+            output.status.success()
+                && String::from_utf8_lossy(&output.stdout).contains(CHILD_DONE),
+            "probe child failed\nstdout:\n{}\nstderr:\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
         );
     }
 }

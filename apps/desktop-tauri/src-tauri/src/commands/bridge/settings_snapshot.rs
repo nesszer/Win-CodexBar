@@ -1,6 +1,7 @@
 use super::*;
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct BootstrapState {
     pub(crate) contract_version: &'static str,
@@ -8,14 +9,16 @@ pub struct BootstrapState {
     pub(crate) settings: SettingsSnapshot,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct CurrentSurfaceState {
     pub mode: String,
     pub target: SurfaceTarget,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderCatalogEntry {
     pub(crate) id: String,
@@ -27,20 +30,23 @@ pub struct ProviderCatalogEntry {
 
 /// One provider's service status for the sidebar dot and the tray panel.
 /// `status` is `None` until the first successful poll.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderStatusEntry {
     pub provider_id: String,
     pub status: Option<ProviderServiceStatus>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderServiceStatus {
     /// Upstream raw indicator: none, minor, major, critical, maintenance, unknown.
     pub indicator: &'static str,
     pub description: Option<String>,
     /// Unix milliseconds of the feed's last update.
+    #[ts(type = "number | null")]
     pub updated_at: Option<i64>,
 }
 
@@ -54,12 +60,14 @@ impl From<&codexbar::status::ProviderStatus> for ProviderServiceStatus {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct SettingsSnapshot {
     preferred_currency_code: String,
     enabled_providers: Vec<String>,
     provider_order: Vec<String>,
+    #[ts(type = "number")]
     refresh_interval_secs: u64,
     adaptive_refresh: bool,
     refresh_all_providers_on_menu_open: bool,
@@ -80,6 +88,8 @@ pub struct SettingsSnapshot {
     predictive_pace_warning_enabled: bool,
     predictive_pace_warning_lead_hours: u16,
     limit_reset_notifications_enabled: bool,
+    codex_reset_credit_expiry_notifications_enabled: bool,
+    upcoming_reset_notifications_enabled: bool,
     credential_expiry_notifications_enabled: bool,
     session_quota_notifications_enabled: bool,
     show_pace: bool,
@@ -124,7 +134,9 @@ pub struct SettingsSnapshot {
     http_proxy_enabled: bool,
     http_proxy_url: String,
     http_proxy_username: String,
-    http_proxy_password: String,
+    /// Whether a proxy password is saved. The password itself never reaches
+    /// the webview; `update_settings` takes a new one, and `""` clears it.
+    has_proxy_password: bool,
     ui_language: &'static str,
     ui_language_follows_system: bool,
     theme: &'static str,
@@ -154,6 +166,12 @@ pub struct SettingsSnapshot {
     /// Manual per-model organization limits, read by the card's limit line and the editor.
     #[serde(rename = "openAiModelRateLimits")]
     openai_model_rate_limits: Vec<ModelRateLimitSnapshot>,
+    /// OpenAI API organization for the legacy balance request, or `""`.
+    #[serde(rename = "openAiOrganizationId")]
+    openai_organization_id: String,
+    /// WorkBuddy User-Agent sent with manual cookies, as saved, or `""`.
+    #[serde(rename = "workBuddyUserAgent")]
+    workbuddy_user_agent: String,
     disable_keychain_access: bool,
     wayfinder_gateway_url: String,
     provider_metrics: std::collections::HashMap<String, String>,
@@ -168,6 +186,7 @@ pub struct SettingsSnapshot {
     float_bar_show_reset_inline: bool,
     float_bar_show_cost: bool,
     float_bar_show_weekly: bool,
+    float_bar_use_provider_order: bool,
     promote_tray_icon: bool,
     claude_daily_routines_usage_visible: bool,
     claude_allow_reading_claude_code_credentials: bool,
@@ -224,6 +243,10 @@ impl From<Settings> for SettingsSnapshot {
             .iter()
             .map(ModelRateLimitSnapshot::from)
             .collect();
+        let openai_organization_id = settings.organization_id(ProviderId::OpenAIApi).to_string();
+        let workbuddy_user_agent = settings
+            .manual_user_agent(ProviderId::WorkBuddy)
+            .to_string();
         let codex_openai_web_extras = settings.codex_openai_web_extras();
         let codex_historical_tracking = settings.codex_historical_tracking();
         let codex_local_session_cost_ledger_enabled =
@@ -279,6 +302,9 @@ impl From<Settings> for SettingsSnapshot {
             predictive_pace_warning_enabled: settings.predictive_pace_warning_enabled,
             predictive_pace_warning_lead_hours: settings.predictive_pace_warning_lead_hours,
             limit_reset_notifications_enabled: settings.limit_reset_notifications_enabled,
+            codex_reset_credit_expiry_notifications_enabled: settings
+                .codex_reset_credit_expiry_notifications_enabled,
+            upcoming_reset_notifications_enabled: settings.upcoming_reset_notifications_enabled,
             credential_expiry_notifications_enabled: settings
                 .credential_expiry_notifications_enabled,
             session_quota_notifications_enabled: settings.session_quota_notifications_enabled,
@@ -325,10 +351,12 @@ impl From<Settings> for SettingsSnapshot {
             hooks_enabled: settings.hooks_enabled,
             openai_live_usage_enabled,
             openai_model_rate_limits,
+            openai_organization_id,
+            workbuddy_user_agent,
             http_proxy_enabled: settings.http_proxy_enabled,
             http_proxy_url: settings.http_proxy_url,
             http_proxy_username: settings.http_proxy_username,
-            http_proxy_password: settings.http_proxy_password,
+            has_proxy_password: !settings.http_proxy_password.is_empty(),
             ui_language: language_label(settings.ui_language),
             ui_language_follows_system: settings.ui_language_follows_system,
             theme: theme_label(settings.theme),
@@ -366,6 +394,7 @@ impl From<Settings> for SettingsSnapshot {
             float_bar_show_reset_inline: settings.float_bar_show_reset_inline,
             float_bar_show_cost: settings.float_bar_show_cost,
             float_bar_show_weekly: settings.float_bar_show_weekly,
+            float_bar_use_provider_order: settings.float_bar_use_provider_order,
             promote_tray_icon: settings.promote_tray_icon,
             claude_daily_routines_usage_visible: settings.claude_daily_routines_usage_visible,
             claude_allow_reading_claude_code_credentials: settings
@@ -483,6 +512,9 @@ pub(in crate::commands) fn parse_metric_preference(s: &str) -> Option<MetricPref
 }
 
 #[cfg(test)]
+mod wire_shape_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -499,5 +531,28 @@ mod tests {
         let json = serde_json::to_value(SettingsSnapshot::from(on)).expect("serialize snapshot");
         assert_eq!(json["mergedOverviewAllAccounts"], serde_json::json!(true));
         assert!(json.get("merged_overview_all_accounts").is_none());
+    }
+
+    #[test]
+    fn snapshot_reports_a_saved_proxy_password_without_its_value() {
+        let password = "synthetic-proxy-password";
+        let saved = Settings {
+            http_proxy_password: password.into(),
+            ..Settings::default()
+        };
+        let json = serde_json::to_value(SettingsSnapshot::from(saved)).expect("serialize snapshot");
+        assert_eq!(json["hasProxyPassword"], serde_json::json!(true));
+        assert!(json.get("httpProxyPassword").is_none());
+        assert!(json.get("http_proxy_password").is_none());
+        let text = json.to_string();
+        assert!(
+            !text.contains(password),
+            "snapshot must not carry the proxy password"
+        );
+
+        let empty = serde_json::to_value(SettingsSnapshot::from(Settings::default()))
+            .expect("serialize snapshot");
+        assert_eq!(empty["hasProxyPassword"], serde_json::json!(false));
+        assert!(empty.get("httpProxyPassword").is_none());
     }
 }

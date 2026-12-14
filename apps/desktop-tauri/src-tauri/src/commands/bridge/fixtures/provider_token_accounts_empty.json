@@ -1,0 +1,12 @@
+{
+  "providerId": "claude",
+  "support": {
+    "providerId": "claude",
+    "displayName": "Claude",
+    "title": "Session tokens",
+    "subtitle": "Paste a session key",
+    "placeholder": "sk-ant-..."
+  },
+  "accounts": [],
+  "activeIndex": 0
+}

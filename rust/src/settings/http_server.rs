@@ -19,6 +19,11 @@ pub const HTTP_SERVER_IDENTITY_REDACTED: &str = "redacted";
 pub const HTTP_SERVER_IDENTITY_FULL: &str = "full";
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase", default)]
 pub struct HttpServerConfig {
     pub enabled: bool,
@@ -67,6 +72,11 @@ impl Default for HttpServerConfig {
 /// Why a configuration cannot be started. Serialized as a stable code the UI
 /// maps to a localized message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub enum HttpServerValidationError {
     InvalidHost,

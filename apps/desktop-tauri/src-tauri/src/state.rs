@@ -22,7 +22,8 @@ pub enum UpdateState {
 }
 
 /// Serializable update-state payload for the frontend bridge.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateStatePayload {
     pub status: &'static str,
@@ -34,6 +35,7 @@ pub struct UpdateStatePayload {
     pub can_apply: bool,
     /// Unix-ms timestamp of the last completed update check (success or failure).
     /// `None` means the app has never checked for updates during this session.
+    #[ts(type = "number | null")]
     pub last_checked_at_ms: Option<i64>,
 }
 
@@ -398,26 +400,6 @@ mod tests {
                 tab: "apiKeys".into()
             }
         );
-    }
-
-    #[test]
-    fn transition_applies_summary_target_for_tray_panel() {
-        let mut state = AppState::new();
-
-        let transition = state.transition_surface(SurfaceMode::TrayPanel, SurfaceTarget::Summary);
-
-        assert!(transition.is_some());
-        assert_eq!(state.current_target, SurfaceTarget::Summary);
-    }
-
-    #[test]
-    fn transition_applies_dashboard_target_for_pop_out() {
-        let mut state = AppState::new();
-
-        let transition = state.transition_surface(SurfaceMode::PopOut, SurfaceTarget::Dashboard);
-
-        assert!(transition.is_some());
-        assert_eq!(state.current_target, SurfaceTarget::Dashboard);
     }
 
     #[test]

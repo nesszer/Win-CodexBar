@@ -29,12 +29,16 @@ const USAGE_INSIGHTS_HEADING: &str = "what's contributing to your limits usage?"
 /// quota text and whether an insights list was present. ASCII lowercasing
 /// keeps byte offsets aligned with `rendered`.
 pub(super) fn split_usage_insights(mut rendered: String) -> (String, bool) {
-    match rendered.to_ascii_lowercase().find(USAGE_INSIGHTS_HEADING) {
-        Some(index) => {
-            rendered.truncate(index);
-            (rendered, true)
-        }
-        None => (rendered, false),
+    let quota_len = without_usage_insights(&rendered).len();
+    let has_insights = quota_len < rendered.len();
+    rendered.truncate(quota_len);
+    (rendered, has_insights)
+}
+
+fn without_usage_insights(text: &str) -> &str {
+    match text.to_ascii_lowercase().find(USAGE_INSIGHTS_HEADING) {
+        Some(index) => &text[..index],
+        None => text,
     }
 }
 
@@ -72,6 +76,34 @@ fn find_near_label<T>(
         .find_map(|(idx, _)| {
             label_section(&lines, idx, &label_normalized, max_lines).find_map(&mut find)
         })
+}
+
+/// Whether a "Current session" heading is on screen, allowing one garbled
+/// character from a TUI redraw ("Curretsession"). Upstream #4914: without it
+/// the panel is weekly-only.
+pub(super) fn has_session_label(text: &str) -> bool {
+    text.lines()
+        .any(|line| edit_distance(&normalized_for_label_search(line), "currentsession") <= 1)
+}
+
+/// Levenshtein distance over chars; inputs are short normalized labels.
+fn edit_distance(lhs: &str, rhs: &str) -> usize {
+    let rhs: Vec<char> = rhs.chars().collect();
+    let mut row: Vec<usize> = (0..=rhs.len()).collect();
+    for (i, left) in lhs.chars().enumerate() {
+        let mut diagonal = row[0];
+        row[0] = i + 1;
+        for (j, right) in rhs.iter().enumerate() {
+            let above = row[j + 1];
+            row[j + 1] = if left == *right {
+                diagonal
+            } else {
+                1 + diagonal.min(above).min(row[j])
+            };
+            diagonal = above;
+        }
+    }
+    row[rhs.len()]
 }
 
 /// Percentage near a label (e.g. "Current session"), as "used".
@@ -140,6 +172,29 @@ pub(super) fn extract_reset_description(text: &str, label: &str) -> Option<Strin
 pub(super) fn extract_inline_reset_description(text: &str) -> Option<String> {
     let pos = text.to_ascii_lowercase().find("resets")?;
     Some(text[pos..].trim().to_string())
+}
+
+/// The latest `/usage` panel without its insights: the tail from the last
+/// settings header ("Settings:" or the colon-free tab bar), when it carries
+/// usage data or a loading placeholder (upstream `trimToLatestUsagePanel`).
+fn latest_usage_panel(text: &str) -> Option<&str> {
+    let header = Regex::new(r"(?i)settings(?::|\s+status\s+config\s+usage)").ok()?;
+    let start = header.find_iter(text).last()?.start();
+    let panel = without_usage_insights(&text[start..]);
+    let lower = panel.to_ascii_lowercase();
+    let has_usage_words = ["used", "left", "remaining", "available"]
+        .iter()
+        .any(|word| lower.contains(word));
+    let has_data = (lower.contains('%') && has_usage_words) || lower.contains("loading usage");
+    (lower.contains("usage") && has_data).then_some(panel)
+}
+
+/// Claude Code's "Per-model breakdown unavailable (…)" notice from the latest
+/// panel of the uncut capture, without the CLI's interactive retry shortcut.
+pub(super) fn model_breakdown_notice(rendered: &str) -> Option<String> {
+    let re = Regex::new(r"(?i)Per-model breakdown unavailable(?:[ \t]*\([^\r\n)]*\))?").ok()?;
+    let panel = latest_usage_panel(rendered).unwrap_or_else(|| without_usage_insights(rendered));
+    Some(re.find(panel)?.as_str().trim().to_string())
 }
 
 /// Clean up a plan name from rendered (escape-free) text: drop bracketed

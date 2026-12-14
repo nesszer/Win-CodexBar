@@ -12,7 +12,6 @@ use super::placement::{self, MonitorLayout, MoveKind};
 use crate::geometry_store;
 
 pub const FLOATBAR_LABEL: &str = "floatbar";
-pub const FLOAT_BAR_CONFIG_CHANGED_EVENT: &str = "float-bar-config-changed";
 const FLOATBAR_DEFAULT_WIDTH_H: f64 = 360.0;
 const FLOATBAR_DEFAULT_HEIGHT_H: f64 = 36.0;
 const FLOATBAR_DEFAULT_WIDTH_V: f64 = 80.0;

@@ -24,9 +24,21 @@ function provider(extra = true): ProviderDetail {
     weekly: null,
     modelSpecific: null,
     tertiary: null,
+    primaryLabel: null,
+    secondaryLabel: null,
+    tertiaryLabelKey: null,
+    monthlyPlanWindowId: null,
+    tokensPerMinuteMetric: false,
+    namedExtraMetrics: [],
+    primaryMetricLabel: null,
     extraRateWindows: extra
-      ? [{ id: "additional_budget", title: "Additional Budget", window: makeRateWindow(42) }]
+      ? [{ id: "additional_budget", title: "Additional Budget", window: makeRateWindow(42), fallbackLane: false }]
       : [],
+    usageItems: [],
+    hiddenUsageItemIds: [],
+    inventory: [],
+    displayDetails: [],
+    subscription: null,
     cost: null,
     pace: null,
     lastError: null,
@@ -35,8 +47,12 @@ function provider(extra = true): ProviderDetail {
     statusPageUrl: null,
     buyCreditsUrl: null,
     hasSnapshot: true,
+    usageSource: null,
     cookieSource: null,
     region: null,
+    manualCookieMissing: false,
+    acceptsManualUserAgent: false,
+    windowPaces: [],
   };
 }
 
@@ -49,7 +65,7 @@ function mistral(observed = true): ProviderDetail {
     monthlyPlanWindowId: "mistral-monthly-plan",
     session: observed ? makeRateWindow(2) : null,
     extraRateWindows: observed
-      ? [{ id: "mistral-monthly-plan", title: "Monthly Plan", window: makeRateWindow(42) }]
+      ? [{ id: "mistral-monthly-plan", title: "Monthly Plan", window: makeRateWindow(42), fallbackLane: false }]
       : [],
     hasSnapshot: observed,
   };
@@ -258,6 +274,76 @@ describe("MenuBarMetricSection", () => {
     expect(onChange).toHaveBeenCalledWith({
       providerMetrics: { cursor: "extra:cursor-grok-bot" },
     });
+  });
+
+  it("localizes a generic named allowance title", () => {
+    const perplexity: ProviderDetail = {
+      ...provider(false),
+      id: "perplexity",
+      displayName: "Perplexity",
+      hasSnapshot: false,
+      namedExtraMetrics: [{ id: "org-credits", label: "Organization" }],
+    };
+    render(
+      <MenuBarMetricSection
+        provider={perplexity}
+        providerMetrics={{}}
+        disabled={false}
+        t={(key) => key}
+        onChange={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole("option", { name: "DevinOrganizationLabel" })).toHaveValue(
+      "extra:org-credits",
+    );
+  });
+
+  it("offers a live named allowance by name instead of as Extra usage", () => {
+    const perplexity: ProviderDetail = {
+      ...provider(false),
+      id: "perplexity",
+      displayName: "Perplexity",
+      namedExtraMetrics: [{ id: "org-credits", label: "Organization" }],
+      extraRateWindows: [
+        { id: "org-credits", title: "Organization", window: makeRateWindow(88), fallbackLane: false },
+      ],
+    };
+    render(
+      <MenuBarMetricSection
+        provider={perplexity}
+        providerMetrics={{}}
+        disabled={false}
+        t={(key) => key}
+        onChange={vi.fn()}
+      />,
+    );
+
+    expect(optionNames()).toEqual(["Automatic", "ProviderSessionLabel", "DevinOrganizationLabel"]);
+  });
+
+  it("keeps Extra usage for Cursor next to its live named allowance", () => {
+    const cursor: ProviderDetail = {
+      ...provider(false),
+      id: "cursor",
+      displayName: "Cursor",
+      namedExtraMetrics: [{ id: "cursor-grok-bot", label: "Grok Bot" }],
+      extraRateWindows: [
+        { id: "cursor-grok-bot", title: "Grok Bot", window: makeRateWindow(30), fallbackLane: false },
+        { id: "cursor-on-demand", title: "On-Demand", window: makeRateWindow(10), fallbackLane: false },
+      ],
+    };
+    render(
+      <MenuBarMetricSection
+        provider={cursor}
+        providerMetrics={{}}
+        disabled={false}
+        t={(key) => key}
+        onChange={vi.fn()}
+      />,
+    );
+
+    expect(optionNames()).toEqual(["Automatic", "ProviderSessionLabel", "ExtraUsage", "Grok Bot"]);
   });
 
   it("selects a saved named allowance and keeps a retired one readable", () => {

@@ -95,13 +95,18 @@ pub(crate) fn resolve_action(id: &str) -> Option<AccountMenuAction> {
 }
 
 pub(crate) fn handle_action(app: &AppHandle, action: AccountMenuAction) {
+    let lang = Settings::load().ui_language;
     match action {
         AccountMenuAction::AddCodexAccount => {
             let handle = app.clone();
             tauri::async_runtime::spawn(async move {
                 match crate::commands::codex_account_add(handle.clone()).await {
-                    Ok(_) => show_codex_message(&handle, "Codex account added."),
-                    Err(error) => show_codex_message(&handle, &error),
+                    Ok(_) => show_codex_message(
+                        &handle,
+                        lang,
+                        &locale::get_text(lang, LocaleKey::AccountAdded),
+                    ),
+                    Err(error) => show_codex_message(&handle, lang, &error),
                 }
             });
         }
@@ -117,7 +122,7 @@ pub(crate) fn handle_action(app: &AppHandle, action: AccountMenuAction) {
                                 dialog_handle
                                     .dialog()
                                     .message("Account switched. Restart Codex Desktop to use it? This stops running desktop tasks.")
-                                    .title("Codex Accounts")
+                                    .title(locale::get_text(lang, LocaleKey::CodexAccountsTitle))
                                     .buttons(MessageDialogButtons::OkCancelCustom(
                                         "Restart".into(),
                                         "Later".into(),
@@ -134,14 +139,18 @@ pub(crate) fn handle_action(app: &AppHandle, action: AccountMenuAction) {
                                     )
                                     .await;
                                 if let Err(error) = restart_result {
-                                    show_codex_message(&handle, &error);
+                                    show_codex_message(&handle, lang, &error);
                                 }
                             }
                         } else {
-                            show_codex_message(&handle, "Codex account switched.");
+                            show_codex_message(
+                                &handle,
+                                lang,
+                                &locale::get_text(lang, LocaleKey::CodexSwitchSuccess),
+                            );
                         }
                     }
-                    Err(error) => show_codex_message(&handle, &error),
+                    Err(error) => show_codex_message(&handle, lang, &error),
                 }
             });
         }
@@ -156,22 +165,22 @@ pub(crate) fn handle_action(app: &AppHandle, action: AccountMenuAction) {
                 let (result, message) = match action {
                     AccountMenuAction::AddGrokAccount => (
                         crate::commands::grok_account_add(handle.clone()).await,
-                        "Grok account added. Select it to switch.",
+                        "Grok account added. Select it to switch.".to_string(),
                     ),
                     AccountMenuAction::SaveGrokAccount => (
                         crate::commands::grok_account_save_current(handle.clone()).await,
-                        "Current Grok account saved.",
+                        "Current Grok account saved.".to_string(),
                     ),
                     AccountMenuAction::SwitchGrokAccount(id) => (
                         crate::commands::grok_account_switch(handle.clone(), id).await,
-                        "Grok account switched. Restart Grok CLI sessions to use it.",
+                        "Grok account switched. Restart Grok CLI sessions to use it.".to_string(),
                     ),
                     _ => unreachable!(),
                 };
                 handle
                     .dialog()
                     .message(result.err().unwrap_or_else(|| message.to_string()))
-                    .title("Grok accounts")
+                    .title(locale::get_text(lang, LocaleKey::GrokAccountsTitle))
                     .show(|_| {});
             });
         }
@@ -184,35 +193,35 @@ pub(crate) fn handle_action(app: &AppHandle, action: AccountMenuAction) {
                 let (result, message) = match action {
                     AccountMenuAction::AddClaudeAccount => (
                         crate::commands::claude_account_add(handle.clone(), None).await,
-                        "Claude Code account added. Select it to switch.",
+                        "Claude Code account added. Select it to switch.".to_string(),
                     ),
                     AccountMenuAction::SaveClaudeAccount => (
                         crate::commands::claude_account_save_current(handle.clone()).await,
-                        "Current Claude Code account saved.",
+                        "Current Claude Code account saved.".to_string(),
                     ),
                     AccountMenuAction::SwitchClaudeAccount(id) => (
                         crate::commands::claude_account_switch(handle.clone(), id)
                             .await
                             .map(|_| ()),
-                        "Claude Code account switched. Reopen the Claude Code CLI to use it.",
+                        locale::get_text(lang, LocaleKey::ClaudeAccountsSwitched),
                     ),
                     _ => unreachable!(),
                 };
                 handle
                     .dialog()
                     .message(result.err().unwrap_or_else(|| message.to_string()))
-                    .title("Claude Code accounts")
+                    .title(locale::get_text(lang, LocaleKey::ClaudeAccountsTitle))
                     .show(|_| {});
             });
         }
     }
 }
 
-fn show_codex_message(app: &AppHandle, message: &str) {
+fn show_codex_message(app: &AppHandle, lang: Language, message: &str) {
     use tauri_plugin_dialog::DialogExt;
     app.dialog()
         .message(message)
-        .title("Codex Accounts")
+        .title(locale::get_text(lang, LocaleKey::CodexAccountsTitle))
         .show(|_| {});
 }
 

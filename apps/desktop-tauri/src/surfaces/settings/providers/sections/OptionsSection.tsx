@@ -12,12 +12,14 @@ import { OptionalDetailsSection } from "./OptionalDetailsSection";
 import { ClaudeSwapPathField } from "./credentials/ClaudeSwapPathField";
 import { AntigravityProfileHomesField } from "./AntigravityProfileHomesField";
 import { OpenAiLiveUsageSection } from "./OpenAiLiveUsageSection";
+import { OpenAiOrganizationField } from "./OpenAiOrganizationField";
 
 export type OptionSettings = Pick<
   SettingsSnapshot,
   | "antigravityAdditionalProfileHomes"
   | "openAiLiveUsageEnabled"
   | "openAiModelRateLimits"
+  | "openAiOrganizationId"
   | "codexOpenaiWebExtras"
   | "codexHistoricalTracking"
   | "codexExternalOauthSourcesAllowed"
@@ -243,12 +245,20 @@ export function OptionsSection({
         </Fragment>
       ))}
       {detail.id === "openaiapi" && (
-        <OpenAiLiveUsageSection
-          settings={settings}
-          disabled={disabled}
-          t={t}
-          onSettingsChange={onSettingsChange}
-        />
+        <>
+          <OpenAiOrganizationField
+            value={settings.openAiOrganizationId ?? ""}
+            disabled={disabled}
+            t={t}
+            onSettingsChange={onSettingsChange}
+          />
+          <OpenAiLiveUsageSection
+            settings={settings}
+            disabled={disabled}
+            t={t}
+            onSettingsChange={onSettingsChange}
+          />
+        </>
       )}
       {detail.id === "antigravity" && (
         <AntigravityProfileHomesField

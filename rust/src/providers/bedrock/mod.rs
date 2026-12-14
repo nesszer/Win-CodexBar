@@ -3,17 +3,21 @@
 //! Fetches current-month Bedrock spend from AWS Cost Explorer using SigV4.
 
 use async_trait::async_trait;
-use chrono::{Datelike, Duration, TimeZone, Utc};
+use chrono::{DateTime, Datelike, Duration, TimeZone, Utc};
 use reqwest::Client;
 use serde_json::{Value, json};
+use std::path::PathBuf;
 
 use crate::core::{
     CostDailyPoint, CostSnapshot, FetchContext, Provider, ProviderError, ProviderFetchResult,
-    ProviderId, RateWindow, SourceMode, UsageSnapshot, hex, hmac_sha256, sha256_hex,
+    ProviderId, RateWindow, RefreshInteraction, SourceMode, UsageSnapshot,
+    current_refresh_interaction, hex, hmac_sha256, sha256_hex,
 };
 
+mod cost_cache;
 mod daily;
 
+use cost_cache::{CostCacheKey, SHARED_COST_CACHE};
 use daily::{all_available_range, current_month_range, parse_daily_costs};
 
 const COST_EXPLORER_URL: &str = "https://ce.us-east-1.amazonaws.com";
@@ -231,7 +235,20 @@ impl BedrockProvider {
     }
 
     fn credentials_from_profile(profile: &str) -> Result<AwsCredentials, ProviderError> {
-        let aws = aws_cli_path();
+        Self::credentials_from_profile_using(profile, aws_cli_path())
+    }
+
+    /// Runs `export-credentials` with the resolved AWS CLI path (`None` when not installed).
+    fn credentials_from_profile_using(
+        profile: &str,
+        aws: Option<PathBuf>,
+    ) -> Result<AwsCredentials, ProviderError> {
+        let aws = aws.ok_or_else(|| {
+            ProviderError::NotInstalled(
+                "AWS CLI is not installed or not on PATH. Install it or set CODEXBAR_AWS_CLI_PATH."
+                    .to_string(),
+            )
+        })?;
         let mut command = std::process::Command::new(&aws);
         command
             .args([
@@ -285,28 +302,50 @@ impl BedrockProvider {
         })
     }
 
+    /// Month-to-date Bedrock spend and when it was measured. Background
+    /// refreshes reuse a measurement up to six hours old; user-initiated
+    /// refreshes and the CLI always measure (upstream #4874).
     async fn fetch_monthly_spend(
         &self,
         credentials: &AwsCredentials,
-    ) -> Result<f64, ProviderError> {
-        let (start_date, end_date) = current_month_range();
-        let pages = self
-            .fetch_cost_pages(credentials, &start_date, &end_date, "MONTHLY")
-            .await?;
-        Ok(pages.iter().map(parse_bedrock_cost).sum())
+        region: &str,
+        now: DateTime<Utc>,
+    ) -> Result<(f64, DateTime<Utc>), ProviderError> {
+        let (start_date, end_date) = current_month_range(now);
+        let key = cost_cache_key(credentials, region, &start_date, &end_date);
+        let reuse = current_refresh_interaction() == RefreshInteraction::Background;
+        SHARED_COST_CACHE
+            .monthly
+            .load_or_fetch(key, now, reuse, || async {
+                let pages = self
+                    .fetch_cost_pages(credentials, &start_date, &end_date, "MONTHLY")
+                    .await?;
+                Ok(pages.iter().map(parse_bedrock_cost).sum())
+            })
+            .await
     }
 
     /// Daily Bedrock spend over every month Cost Explorer exposes, so a
     /// month-to-date or all-available selection can be answered from it.
+    /// Reused for up to six hours within the process.
     async fn fetch_daily_spend(
         &self,
         credentials: &AwsCredentials,
+        region: &str,
+        now: DateTime<Utc>,
     ) -> Result<Vec<CostDailyPoint>, ProviderError> {
-        let (start_date, end_date) = all_available_range();
-        let pages = self
-            .fetch_cost_pages(credentials, &start_date, &end_date, "DAILY")
+        let (start_date, end_date) = all_available_range(now);
+        let key = cost_cache_key(credentials, region, &start_date, &end_date);
+        let (daily, _) = SHARED_COST_CACHE
+            .daily
+            .load_or_fetch(key, now, true, || async {
+                let pages = self
+                    .fetch_cost_pages(credentials, &start_date, &end_date, "DAILY")
+                    .await?;
+                Ok(parse_daily_costs(&pages))
+            })
             .await?;
-        Ok(parse_daily_costs(&pages))
+        Ok(daily)
     }
 
     async fn fetch_cost_pages(
@@ -451,7 +490,15 @@ impl BedrockProvider {
     ) -> Result<ProviderFetchResult, ProviderError> {
         let credentials = Self::resolve_credentials(ctx)?;
         let budget = Self::monthly_budget();
-        let spend = self.fetch_monthly_spend(&credentials).await?;
+        let env_region = cleaned_env("AWS_REGION");
+        let region = ctx
+            .api_region
+            .as_deref()
+            .or(env_region.as_deref())
+            .unwrap_or("us-east-1")
+            .to_string();
+        let now = Utc::now();
+        let (spend, measured_at) = self.fetch_monthly_spend(&credentials, &region, now).await?;
         let resets_at = end_of_current_month();
 
         let used_percent = budget
@@ -475,7 +522,8 @@ impl BedrockProvider {
         }
 
         let mut cost = CostSnapshot::new(spend, "USD", "Monthly");
-        match self.fetch_daily_spend(&credentials).await {
+        cost.updated_at = measured_at;
+        match self.fetch_daily_spend(&credentials, &region, now).await {
             Ok(daily) => cost = cost.with_daily(daily),
             Err(error) => tracing::debug!(%error, "Bedrock daily cost history unavailable"),
         }
@@ -492,13 +540,7 @@ impl BedrockProvider {
         }
 
         let mut usage = UsageSnapshot::new(primary).with_login_method(login_method);
-        let env_region = cleaned_env("AWS_REGION");
-        let region = ctx
-            .api_region
-            .as_deref()
-            .or(env_region.as_deref())
-            .unwrap_or("us-east-1")
-            .to_string();
+        usage.updated_at = measured_at;
         if let Ok(activity) = self.fetch_claude_activity(&credentials, &region).await
             && activity.request_count > 0.0
         {
@@ -591,6 +633,20 @@ fn extract_next_page_token(page: &Value) -> Option<String> {
         .filter(|s| !s.trim().is_empty())
 }
 
+fn cost_cache_key(
+    credentials: &AwsCredentials,
+    region: &str,
+    start: &str,
+    end: &str,
+) -> CostCacheKey {
+    CostCacheKey {
+        access_key_id: credentials.access_key_id.clone(),
+        region: region.to_string(),
+        start: start.to_string(),
+        end: end.to_string(),
+    }
+}
+
 fn cleaned_env(key: &str) -> Option<String> {
     std::env::var(key)
         .ok()
@@ -618,10 +674,23 @@ fn json_profile_name(json: &Value) -> Option<String> {
     json_str(json, &["profile", "aws_profile", "AWS_PROFILE"]).map(str::to_string)
 }
 
-fn aws_cli_path() -> String {
-    cleaned_env("CODEXBAR_AWS_CLI_PATH")
-        .or_else(|| cleaned_env("AWS_CLI_PATH"))
-        .unwrap_or_else(|| "aws".to_string())
+/// Path to the AWS CLI. `None` when it is not installed.
+fn aws_cli_path() -> Option<PathBuf> {
+    let configured = cleaned_env("CODEXBAR_AWS_CLI_PATH").or_else(|| cleaned_env("AWS_CLI_PATH"));
+    aws_cli_from(configured, crate::host::helper_lookup::find_helper)
+}
+
+/// A configured path with a directory part is used as given. A bare name (configured, or the
+/// default `aws`) goes through `find`, which must ignore the working directory.
+fn aws_cli_from(
+    configured: Option<String>,
+    find: impl Fn(&str) -> Option<PathBuf>,
+) -> Option<PathBuf> {
+    match configured {
+        Some(path) if path.contains(['/', '\\']) => Some(PathBuf::from(path)),
+        Some(name) => find(&name),
+        None => find("aws"),
+    }
 }
 
 fn map_aws_profile_error(profile: &str, stderr: &str) -> ProviderError {
@@ -771,3 +840,47 @@ fn sanitized_body(body: &str) -> String {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod aws_cli_path_tests {
+    use super::aws_cli_from;
+    use std::path::PathBuf;
+
+    #[test]
+    fn default_name_is_looked_up_and_a_missing_cli_is_none() {
+        assert_eq!(aws_cli_from(None, |_| None), None);
+        assert_eq!(
+            aws_cli_from(None, |name| Some(PathBuf::from(format!("/opt/bin/{name}")))),
+            Some(PathBuf::from("/opt/bin/aws"))
+        );
+    }
+
+    #[test]
+    fn configured_path_with_a_directory_is_used_as_given() {
+        assert_eq!(
+            aws_cli_from(Some("/custom/aws".to_string()), |_| None),
+            Some(PathBuf::from("/custom/aws"))
+        );
+    }
+
+    #[test]
+    fn configured_bare_name_is_looked_up() {
+        let found = aws_cli_from(Some("aws2".to_string()), |name| {
+            (name == "aws2").then(|| PathBuf::from("/bin/aws2"))
+        });
+        assert_eq!(found, Some(PathBuf::from("/bin/aws2")));
+    }
+
+    #[test]
+    fn missing_cli_resolution_returns_not_installed() {
+        // The real resolution (`aws_cli_from` with the default name) with a lookup that finds
+        // nothing. A bare "aws" fallback in that resolution would hand a name to the spawn
+        // below, and the test would then not see NotInstalled.
+        let aws = aws_cli_from(None, |_| None);
+        let error = super::BedrockProvider::credentials_from_profile_using("default", aws).err();
+        assert!(matches!(
+            error,
+            Some(crate::core::ProviderError::NotInstalled(_))
+        ));
+    }
+}

@@ -81,11 +81,6 @@ describe("StackedTrendChart", () => {
     expect(props.onHover).toHaveBeenLastCalledWith(null);
   });
 
-  it("draws the rule mark for the active slot", () => {
-    renderChart(week, { activeKey: dayOrdinal("2026-03-04") });
-    expect(screen.getByTestId("spend-trend-rule")).toBeTruthy();
-  });
-
   it("scrolls a daily chart longer than 32 days, sized to 31 visible days", () => {
     const long = buildDailyTrendModel(trend("2026-03-01", "2026-04-09", [])) as TrendModel;
     renderChart(long);

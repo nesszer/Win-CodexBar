@@ -10,7 +10,7 @@ use serde::Serialize;
 
 use crate::core::{
     CostSnapshot, FetchContext, ProviderError, ProviderFetchResult, ProviderId, RateWindow,
-    SourceMode, instantiate_provider,
+    SourceMode, instantiate_provider, manual_cookie_fails_closed,
 };
 use crate::settings::{ApiKeys, ManualCookies, Settings};
 
@@ -152,26 +152,50 @@ fn select_providers(provider: &str, settings: &Settings) -> anyhow::Result<Vec<P
     Ok(vec![id])
 }
 
-async fn collect_provider_diagnostic(
+/// The diagnostic's fetch settings, read from saved settings the same way as the app.
+fn diagnostic_fetch_context(
     provider_id: ProviderId,
     settings: &Settings,
     api_keys: &ApiKeys,
     manual_cookies: &ManualCookies,
     source_mode: SourceMode,
     web_timeout: u64,
-) -> ProviderDiagnosticExport {
-    let provider = instantiate_provider(provider_id);
-    let source_mode = configured_source_mode(provider_id, settings, source_mode);
-    let ctx = FetchContext {
+) -> FetchContext {
+    // The saved cookie is passed under every cookie source. Without one, Manual
+    // and off fail closed by the provider's rule, so neither scans browsers.
+    let manual_cookie_header = manual_cookies
+        .get(provider_id.cli_name())
+        .map(ToOwned::to_owned);
+    let saved_cookie = manual_cookie_header
+        .as_deref()
+        .is_some_and(|cookie| !cookie.trim().is_empty());
+    let cookie_source = settings.cookie_source(provider_id);
+    let manual_source = cookie_source == "manual";
+    let saved_manual_cookie = manual_source && saved_cookie;
+    let manual_cookie_missing = (manual_source || cookie_source == "off")
+        && !saved_cookie
+        && manual_cookie_fails_closed(
+            instantiate_provider(provider_id).as_ref(),
+            "manual",
+            None,
+            source_mode,
+        );
+    FetchContext {
         source_mode,
         web_timeout,
-        manual_cookie_header: manual_cookies
-            .get(provider_id.cli_name())
-            .map(ToOwned::to_owned),
+        manual_cookie_header,
+        manual_cookie_missing,
         api_key: api_keys.get(provider_id.cli_name()).map(ToOwned::to_owned),
         workspace_id: settings
             .provider_config(provider_id)
             .and_then(|config| config.workspace_id.clone()),
+        organization_id: Some(settings.organization_id(provider_id))
+            .filter(|id| !id.is_empty())
+            .map(str::to_string),
+        // The User-Agent saved with manual cookies goes only with that saved cookie.
+        manual_user_agent: Some(settings.manual_user_agent(provider_id))
+            .filter(|agent| saved_manual_cookie && !agent.is_empty())
+            .map(str::to_string),
         seat_credit_entitlement: settings.seat_credit_entitlement(provider_id),
         api_region: settings
             .provider_config(provider_id)
@@ -183,8 +207,27 @@ async fn collect_provider_diagnostic(
         requires_optional_usage_completeness: false,
         optional_details_enabled: settings.optional_details_enabled(provider_id),
         ..FetchContext::default()
-    };
+    }
+}
 
+async fn collect_provider_diagnostic(
+    provider_id: ProviderId,
+    settings: &Settings,
+    api_keys: &ApiKeys,
+    manual_cookies: &ManualCookies,
+    source_mode: SourceMode,
+    web_timeout: u64,
+) -> ProviderDiagnosticExport {
+    let provider = instantiate_provider(provider_id);
+    let source_mode = configured_source_mode(provider_id, settings, source_mode);
+    let ctx = diagnostic_fetch_context(
+        provider_id,
+        settings,
+        api_keys,
+        manual_cookies,
+        source_mode,
+        web_timeout,
+    );
     let fetch_result = provider.fetch_usage(&ctx).await;
     let (usage, source, error, fetch_attempts) = match fetch_result {
         Ok(result) => {
@@ -429,6 +472,221 @@ mod tests {
             sign_in_url: "https://example.test/login".to_string(),
         };
         assert_eq!(error_category(&error), "auth");
+    }
+
+    #[test]
+    fn diagnostic_context_carries_the_saved_openai_organization() {
+        let mut settings = Settings::default();
+        settings.set_organization_id(ProviderId::OpenAIApi, " org-fixture ");
+        let ctx = diagnostic_fetch_context(
+            ProviderId::OpenAIApi,
+            &settings,
+            &ApiKeys::default(),
+            &ManualCookies::default(),
+            SourceMode::Auto,
+            30,
+        );
+        assert_eq!(ctx.organization_id.as_deref(), Some("org-fixture"));
+
+        let unset = diagnostic_fetch_context(
+            ProviderId::OpenAIApi,
+            &Settings::default(),
+            &ApiKeys::default(),
+            &ManualCookies::default(),
+            SourceMode::Auto,
+            30,
+        );
+        assert_eq!(unset.organization_id, None);
+    }
+
+    fn manual_cookie_context(
+        provider_id: ProviderId,
+        cookie_source: &str,
+        saved_cookie: Option<&str>,
+        source_mode: SourceMode,
+    ) -> FetchContext {
+        let mut settings = Settings::default();
+        settings.set_manual_user_agent(provider_id, " Mozilla/5.0 Edge fixture ");
+        settings.set_cookie_source(provider_id, cookie_source);
+        let mut cookies = ManualCookies::default();
+        if let Some(cookie) = saved_cookie {
+            cookies.set(provider_id.cli_name(), cookie);
+        }
+        diagnostic_fetch_context(
+            provider_id,
+            &settings,
+            &ApiKeys::default(),
+            &cookies,
+            source_mode,
+            30,
+        )
+    }
+
+    /// Cookies off: diagnose keeps the requested source and sends no saved
+    /// User-Agent. A saved cookie is passed, so WorkBuddy reads only that
+    /// header; without one the gate is set. Either way it never scans browsers.
+    fn assert_workbuddy_cookies_off_reads_no_browser(saved: Option<&str>, requested: SourceMode) {
+        let ctx = manual_cookie_context(ProviderId::WorkBuddy, "off", saved, requested);
+        assert_eq!(ctx.source_mode, requested);
+        assert_eq!(ctx.manual_user_agent, None);
+        assert_eq!(ctx.manual_cookie_header.as_deref(), saved);
+        assert_eq!(ctx.manual_cookie_missing, saved.is_none());
+        assert!(ctx.manual_cookie_header.is_some() || ctx.manual_cookie_missing);
+    }
+
+    #[test]
+    fn diagnose_workbuddy_cookies_off_auto_with_a_saved_cookie_reads_no_browser() {
+        assert_workbuddy_cookies_off_reads_no_browser(
+            Some("synthetic-workbuddy-cookie"),
+            SourceMode::Auto,
+        );
+    }
+
+    #[test]
+    fn diagnose_workbuddy_cookies_off_auto_without_a_saved_cookie_reads_no_browser() {
+        assert_workbuddy_cookies_off_reads_no_browser(None, SourceMode::Auto);
+    }
+
+    #[test]
+    fn diagnose_workbuddy_cookies_off_web_with_a_saved_cookie_reads_no_browser() {
+        assert_workbuddy_cookies_off_reads_no_browser(
+            Some("synthetic-workbuddy-cookie"),
+            SourceMode::Web,
+        );
+    }
+
+    #[test]
+    fn diagnose_workbuddy_cookies_off_web_without_a_saved_cookie_reads_no_browser() {
+        assert_workbuddy_cookies_off_reads_no_browser(None, SourceMode::Web);
+    }
+
+    /// Under cookies off, both CLI fetch contexts (diagnose, and usage/hooks via
+    /// populate_saved_cookie) leave WorkBuddy no browser session to read, with
+    /// or without a saved cookie, for Auto and Web.
+    #[tokio::test]
+    async fn cookies_off_cli_contexts_read_no_workbuddy_browser_session() {
+        for requested in [SourceMode::Auto, SourceMode::Web] {
+            for saved in [None, Some("synthetic-workbuddy-cookie")] {
+                let ctx = manual_cookie_context(ProviderId::WorkBuddy, "off", saved, requested);
+                assert_eq!(
+                    crate::providers::workbuddy::tests::browser_session_reads(&ctx).await,
+                    0,
+                    "diagnose {requested:?} saved={}",
+                    saved.is_some()
+                );
+
+                let mut settings = Settings::default();
+                settings.set_cookie_source(ProviderId::WorkBuddy, "off");
+                let mut cookies = ManualCookies::default();
+                if let Some(cookie) = saved {
+                    cookies.set(ProviderId::WorkBuddy.cli_name(), cookie);
+                }
+                let mut usage_ctx = FetchContext {
+                    source_mode: requested,
+                    ..FetchContext::default()
+                };
+                crate::cli::fetch_context::populate_saved_cookie(
+                    ProviderId::WorkBuddy,
+                    &settings,
+                    || cookies,
+                    &mut usage_ctx,
+                );
+                assert_eq!(
+                    crate::providers::workbuddy::tests::browser_session_reads(&usage_ctx).await,
+                    0,
+                    "usage {requested:?} saved={}",
+                    saved.is_some()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn diagnose_cookies_off_keeps_kimi_and_codex_key_lanes() {
+        for provider in [ProviderId::Kimi, ProviderId::Codex] {
+            let mut settings = Settings::default();
+            settings.set_cookie_source(provider, "off");
+            let mut keys = ApiKeys::default();
+            keys.set(provider.cli_name(), "synthetic-key", None);
+            let ctx = diagnostic_fetch_context(
+                provider,
+                &settings,
+                &keys,
+                &ManualCookies::default(),
+                SourceMode::Auto,
+                30,
+            );
+            assert_eq!(ctx.source_mode, SourceMode::Auto, "{provider:?}");
+            assert_eq!(
+                ctx.api_key.as_deref(),
+                Some("synthetic-key"),
+                "{provider:?}"
+            );
+            assert!(!ctx.manual_cookie_missing, "{provider:?}");
+        }
+    }
+
+    #[test]
+    fn diagnostic_context_sends_the_user_agent_only_with_the_saved_manual_cookie() {
+        let manual = manual_cookie_context(
+            ProviderId::WorkBuddy,
+            "manual",
+            Some("synthetic-workbuddy-cookie"),
+            SourceMode::Web,
+        );
+        assert_eq!(
+            manual.manual_user_agent.as_deref(),
+            Some(" Mozilla/5.0 Edge fixture ")
+        );
+        assert!(!manual.manual_cookie_missing);
+
+        let automatic = manual_cookie_context(
+            ProviderId::WorkBuddy,
+            "auto",
+            Some("synthetic-workbuddy-cookie"),
+            SourceMode::Web,
+        );
+        assert_eq!(automatic.manual_user_agent, None);
+    }
+
+    #[test]
+    fn diagnostic_context_passes_the_saved_cookie_under_every_source() {
+        for (cookie_source, expected) in [
+            ("manual", Some("synthetic-workbuddy-cookie")),
+            ("auto", Some("synthetic-workbuddy-cookie")),
+            ("browser", Some("synthetic-workbuddy-cookie")),
+            ("web", Some("synthetic-workbuddy-cookie")),
+            ("off", Some("synthetic-workbuddy-cookie")),
+        ] {
+            let ctx = manual_cookie_context(
+                ProviderId::WorkBuddy,
+                cookie_source,
+                Some("synthetic-workbuddy-cookie"),
+                SourceMode::Web,
+            );
+            assert_eq!(
+                ctx.manual_cookie_header.as_deref(),
+                expected,
+                "{cookie_source}"
+            );
+        }
+    }
+
+    #[test]
+    fn diagnostic_context_fails_closed_without_a_saved_manual_cookie() {
+        let missing = manual_cookie_context(ProviderId::WorkBuddy, "manual", None, SourceMode::Web);
+        assert!(missing.manual_cookie_missing);
+        assert_eq!(missing.manual_user_agent, None);
+
+        // Automatic keeps its browser fallback.
+        let automatic = manual_cookie_context(ProviderId::WorkBuddy, "auto", None, SourceMode::Web);
+        assert!(!automatic.manual_cookie_missing);
+
+        // As in the app, an opt-in web provider fails closed only when Web is selected.
+        let opt_in_auto = manual_cookie_context(ProviderId::Zed, "manual", None, SourceMode::Auto);
+        assert!(!opt_in_auto.manual_cookie_missing);
+        let opt_in_web = manual_cookie_context(ProviderId::Zed, "manual", None, SourceMode::Web);
+        assert!(opt_in_web.manual_cookie_missing);
     }
 
     #[test]

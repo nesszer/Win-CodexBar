@@ -11,6 +11,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "lowercase")]
 pub enum AgentSessionProvider {
     Codex,
@@ -23,6 +28,11 @@ pub enum AgentSessionProvider {
 /// `pi` is the standalone coding agent; `omp` (Oh My Pi) wraps the same
 /// session file family with its own root/profile resolution.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "lowercase")]
 pub enum PiSessionDialect {
     Pi,
@@ -39,6 +49,11 @@ impl PiSessionDialect {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub enum AgentSessionSource {
     Cli,
@@ -48,6 +63,11 @@ pub enum AgentSessionSource {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "lowercase")]
 pub enum AgentSessionState {
     Active,
@@ -55,6 +75,11 @@ pub enum AgentSessionState {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentSessionWorkspace {
     pub cwd: Option<String>,
@@ -62,13 +87,25 @@ pub struct AgentSessionWorkspace {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentSessionActivity {
+    #[cfg_attr(feature = "ts", ts(as = "Option<String>"))]
     pub started_at: Option<DateTime<Utc>>,
+    #[cfg_attr(feature = "ts", ts(as = "Option<String>"))]
     pub last_activity_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase", tag = "kind")]
 pub enum AgentSessionFocusTarget {
     Process { pid: u32 },
@@ -77,6 +114,11 @@ pub enum AgentSessionFocusTarget {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentSession {
     pub id: String,
@@ -84,9 +126,11 @@ pub struct AgentSession {
     /// Pi-family dialect; absent for Codex/Claude sessions (kept optional for
     /// the legacy v1 remote JSON sniffed by older hosts).
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub dialect: Option<PiSessionDialect>,
     /// Optional human title (Pi-family `session_info`/`title` records).
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub session_name: Option<String>,
     pub source: AgentSessionSource,
     pub state: AgentSessionState,
@@ -99,6 +143,11 @@ pub struct AgentSession {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentSessionHostResult {
     pub host: String,
@@ -270,6 +319,11 @@ impl CodexRolloutMetadata {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase", tag = "status")]
 pub enum SessionFocusResult {
     Focused,
@@ -325,16 +379,20 @@ pub enum AgentSessionDiscoveryMode {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase", tag = "status", content = "hosts")]
 pub enum AgentSessionDiscoveryResult {
     Disabled,
     Hosts(Vec<AgentSessionHostResult>),
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct LocalAgentSessionScanner {
     pub config: SessionScanConfig,
-    pub command_timeout: Duration,
 }
 
 #[derive(Debug, Clone)]
@@ -365,72 +423,19 @@ struct ClaudeTranscriptCandidate {
     metadata: ClaudeTranscriptMetadata,
 }
 
-impl Default for LocalAgentSessionScanner {
-    fn default() -> Self {
-        Self {
-            config: SessionScanConfig::default(),
-            command_timeout: Duration::from_secs(5),
-        }
-    }
-}
-
 impl LocalAgentSessionScanner {
-    pub fn new(config: SessionScanConfig, command_timeout: Duration) -> Self {
-        Self {
-            config,
-            command_timeout,
-        }
+    pub fn new(config: SessionScanConfig) -> Self {
+        Self { config }
     }
 
     pub async fn scan(&self) -> AgentSessionHostResult {
         let host = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "localhost".to_string());
-        let options = Self::process_options(self.command_timeout);
-        let process_result = CommandRunner::new()
-            .run_async("powershell.exe", None, &options)
-            .await;
-        let (processes, error) = match process_result {
-            Ok(result) if result.timed_out => (
+        let (processes, error) = match tokio::task::spawn_blocking(Self::process_records).await {
+            Ok(Ok(processes)) => (processes, None),
+            Ok(Err(reason)) => (Vec::new(), Some(Self::process_discovery_error(&reason))),
+            Err(join_error) => (
                 Vec::new(),
-                Some(
-                    "Windows process discovery timed out; file-only sessions may still appear."
-                        .to_string(),
-                ),
-            ),
-            Ok(result) if result.exit_code == Some(0) => {
-                match WindowsProcessOutputParser::parse(&result.text) {
-                    Ok(processes) => (processes, None),
-                    Err(parse_error) => (
-                        Vec::new(),
-                        Some(format!(
-                            "Windows process discovery could not parse its output \
-                             ({parse_error}); file-only sessions may still appear."
-                        )),
-                    ),
-                }
-            }
-            Ok(result) => {
-                let stderr_tail = Self::error_tail(&result.stderr);
-                let hint = if stderr_tail.is_empty() {
-                    String::new()
-                } else {
-                    format!(": {stderr_tail}")
-                };
-                (
-                    Vec::new(),
-                    Some(format!(
-                        "Windows process discovery failed with exit code {}{}; \
-                         file-only sessions may still appear.",
-                        Self::exit_code_label(result.exit_code),
-                        hint
-                    )),
-                )
-            }
-            Err(_) => (
-                Vec::new(),
-                Some(
-                    "Unable to launch PowerShell for process discovery; file-only sessions may still appear."
-                        .to_string(),
-                ),
+                Some(Self::process_discovery_error(&join_error.to_string())),
             ),
         };
 
@@ -449,49 +454,36 @@ impl LocalAgentSessionScanner {
         }
     }
 
-    fn process_options(timeout: Duration) -> CommandOptions {
-        CommandOptions {
-            timeout,
-            initial_delay: Duration::ZERO,
-            extra_args: vec![
-                "-NoProfile".to_string(),
-                "-NonInteractive".to_string(),
-                "-Command".to_string(),
-                concat!(
-                    "$ErrorActionPreference='Stop';",
-                    "$processes=@(Get-CimInstance Win32_Process | ",
-                    "Select-Object ProcessId,ParentProcessId,CreationDate,Name,ExecutablePath);",
-                    "ConvertTo-Json -Compress -InputObject $processes"
+    /// Reads the process table natively and classifies each live process.
+    /// Runs on a blocking thread because it opens each process for its metadata.
+    fn process_records() -> Result<Vec<AgentProcessRecord>, String> {
+        Ok(crate::host::processes::snapshot()?
+            .into_iter()
+            .filter(|entry| entry.pid > 0)
+            .map(|entry| {
+                let started_at = crate::host::processes::start_time(entry.pid);
+                // `record` uses the image path only as a fallback for a blank name,
+                // so skip that query for the usual named entry.
+                let image = entry
+                    .name
+                    .trim()
+                    .is_empty()
+                    .then(|| crate::host::processes::image_path(entry.pid))
+                    .flatten();
+                WindowsProcessOutputParser::record(
+                    entry.pid,
+                    entry.ppid,
+                    started_at,
+                    Some(entry.name),
+                    image.as_deref(),
                 )
-                .to_string(),
-            ],
-            ..CommandOptions::default()
-        }
-    }
-
-    /// Redacted, length-bounded tail of captured stderr for error messages.
-    fn error_tail(stderr: &str) -> String {
-        let tail = crate::logging::safe_error_message(stderr);
-        tail.lines()
-            .map(|line| {
-                if line.chars().count() > CommandRunner::MAX_LINE_CHARS {
-                    let cut: String = line.chars().take(CommandRunner::MAX_LINE_CHARS).collect();
-                    format!("{cut}\u{2026}")
-                } else {
-                    line.to_string()
-                }
             })
-            .rev()
-            .take(3)
-            .collect::<Vec<_>>()
-            .join("; ")
+            .collect())
     }
 
-    /// Human-readable exit-code label for user-facing messages.
-    fn exit_code_label(exit_code: Option<i32>) -> String {
-        exit_code
-            .map(|code| code.to_string())
-            .unwrap_or_else(|| "unknown".to_string())
+    fn process_discovery_error(reason: &str) -> String {
+        let reason = crate::logging::safe_error_message(reason);
+        format!("Windows process discovery failed: {reason}; file-only sessions may still appear.")
     }
 
     fn scan_files(

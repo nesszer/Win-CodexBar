@@ -461,31 +461,13 @@ fn ordered_snapshot_refs<'a>(
     ordered
 }
 
-fn provider_status_label(
+pub(crate) fn provider_status_label(
     snapshot: &ProviderUsageSnapshot,
     settings: &Settings,
     language: Language,
     rates_cache: Option<&crate::commands::CurrencyRateCache>,
 ) -> (String, String) {
-    let provider = codexbar::core::ProviderId::from_cli_name(&snapshot.provider_id);
-    let preference = provider
-        .map(|id| settings.get_provider_metric(id))
-        .unwrap_or_default();
-    if preference == MetricPreference::MonthlyPlan
-        && let Some(cost) = snapshot.cost.as_ref()
-    {
-        let amount = if !cost.formatted_used.is_empty() {
-            cost.formatted_used.clone()
-        } else {
-            crate::commands::format_cost_amount(cost, rates_cache)
-        };
-        return (
-            snapshot.provider_id.clone(),
-            format!("{} {}", snapshot.display_name, amount),
-        );
-    }
-
-    let label = metric_status_label(snapshot, settings, language);
+    let label = metric_status_label(snapshot, settings, language, rates_cache);
     (
         snapshot.provider_id.clone(),
         format!("{} {}", snapshot.display_name, label),
@@ -498,14 +480,212 @@ pub(crate) fn metric_status_label(
     snapshot: &ProviderUsageSnapshot,
     settings: &Settings,
     language: Language,
+    rates_cache: Option<&crate::commands::CurrencyRateCache>,
 ) -> String {
     let preference = ProviderId::from_cli_name(&snapshot.provider_id)
         .map(|id| settings.get_provider_metric(id))
         .unwrap_or_default();
-    named_extra_status(snapshot, &preference, settings.show_as_used, language)
-        .or_else(|| tokens_per_minute_status(snapshot, settings, language))
-        .or_else(|| balance_status_label(snapshot))
-        .unwrap_or_else(|| headline_status_label(snapshot, settings.show_as_used, language))
+    // A monthly plan with a cost reading shows the spend amount, not a percent.
+    if preference == MetricPreference::MonthlyPlan
+        && let Some(cost) = snapshot.cost.as_ref()
+    {
+        // Converts to the Display currency like the rest of the app. The
+        // conversion reads the currency cache with `try_lock`, so it never blocks
+        // an async tray refresh; a busy cache falls back to persisted rates.
+        return crate::commands::format_cost_amount(cost, rates_cache);
+    }
+    named_extra_status(
+        snapshot,
+        &preference,
+        settings.show_as_used,
+        language,
+        settings.reset_time_relative,
+    )
+    .or_else(|| tokens_per_minute_status(snapshot, settings, language))
+    .or_else(|| balance_status_label(snapshot))
+    .or_else(|| hidden_primary_status_label(snapshot, settings, language))
+    .or_else(|| automatic_lane_status_label(snapshot, settings, language))
+    .unwrap_or_else(|| {
+        headline_status_label(
+            snapshot,
+            settings.show_as_used,
+            language,
+            settings.reset_time_relative,
+        )
+    })
+}
+
+/// Status text when the primary is a hidden placeholder for an unmeasured
+/// lane (a weekly-only Claude plan's "No active 5h session"): the
+/// measured lane the tray icon draws, led by its lane title when exactly one
+/// lane matches ("Weekly 60% left").
+///
+/// Only a hidden synthetic placeholder (`is_placeholder`, set by
+/// `RateWindow::no_active_session()`) is such a notice. Other hidden
+/// informational rows hold the provider's value or label ("Balance: $12.00",
+/// "Spend: $3.10", "Account plan") and keep today's headline text, as do
+/// visible informational rows.
+fn hidden_primary_status_label(
+    snapshot: &ProviderUsageSnapshot,
+    settings: &Settings,
+    language: Language,
+) -> Option<String> {
+    let primary = &snapshot.primary;
+    if !(primary.is_informational && primary.hidden_on_card && primary.is_placeholder) {
+        return None;
+    }
+    let window = crate::usage_metric::selected_usage_window(snapshot, settings);
+    if window.is_informational {
+        return None;
+    }
+    let label = crate::commands::compact_tray_status_label(
+        &window,
+        language,
+        settings.show_as_used,
+        settings.reset_time_relative,
+    );
+    let label = if snapshot.quota_estimated {
+        format!("~{label}")
+    } else {
+        label
+    };
+    Some(match lane_title(snapshot, &window) {
+        Some(lane) => {
+            let title = lane_title_text(snapshot, language, lane);
+            format!("{title} {label}")
+        }
+        None => label,
+    })
+}
+
+/// Status text when the Automatic metric selects a lane other than the
+/// headline the fallback would label. The tray icon draws the primary lane
+/// of [`crate::usage_metric::selected_usage_icon_windows_at`], which under
+/// Automatic can be a different lane than [`headline_window`] (a tighter
+/// Weekly beside a roomier session), so the text names that window the same
+/// way [`hidden_primary_status_label`] does ("Weekly 60% left"). A provider
+/// with declared icon lanes keeps its own primary lane there, so its label
+/// stays the headline text.
+///
+/// An informational headline (a balance or notice) and an informational
+/// selection keep the headline text, as does a selection that is the
+/// headline window itself and every explicit metric choice.
+fn automatic_lane_status_label(
+    snapshot: &ProviderUsageSnapshot,
+    settings: &Settings,
+    language: Language,
+) -> Option<String> {
+    let preference = ProviderId::from_cli_name(&snapshot.provider_id)
+        .map(|id| settings.get_provider_metric(id))
+        .unwrap_or_default();
+    if preference != MetricPreference::Automatic {
+        return None;
+    }
+    let headline = headline_window(snapshot);
+    if headline.is_informational {
+        return None;
+    }
+    let window =
+        crate::usage_metric::selected_usage_icon_windows_at(snapshot, settings, Utc::now()).0;
+    if window.is_informational || crate::usage_metric::same_window(&window, headline) {
+        return None;
+    }
+    let label = crate::commands::compact_tray_status_label(
+        &window,
+        language,
+        settings.show_as_used,
+        settings.reset_time_relative,
+    );
+    let label = if snapshot.quota_estimated {
+        format!("~{label}")
+    } else {
+        label
+    };
+    Some(match lane_title(snapshot, &window) {
+        Some(lane) => {
+            let title = lane_title_text(snapshot, language, lane);
+            format!("{title} {label}")
+        }
+        None => label,
+    })
+}
+
+/// A lane title matched to the selected window, tagged with whether it
+/// labels the secondary lane — the only lane that can carry a provider-owned
+/// locale key.
+struct LaneTitle<'a> {
+    title: &'a str,
+    secondary: bool,
+}
+
+/// Title of the one snapshot lane `window` was selected from. `None` when
+/// no lane or more than one lane matches (a Sonnet lane equal to Weekly), or
+/// when the matching lane has no title (the model-specific lane).
+fn lane_title<'a>(
+    snapshot: &'a ProviderUsageSnapshot,
+    window: &RateWindowSnapshot,
+) -> Option<LaneTitle<'a>> {
+    let lanes = [
+        (
+            snapshot.secondary.as_ref(),
+            snapshot.secondary_label.as_deref(),
+            true,
+        ),
+        (snapshot.model_specific.as_ref(), None, false),
+        (
+            snapshot.tertiary.as_ref(),
+            snapshot.tertiary_label.as_deref(),
+            false,
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(lane, title, secondary)| lane.map(|lane| (secondary, lane, title)))
+    .chain(
+        snapshot
+            .extra_rate_windows
+            .iter()
+            .map(|extra| (false, &extra.window, Some(extra.title.as_str()))),
+    );
+    let mut matches = lanes.filter(|(_, lane, _)| crate::usage_metric::same_window(lane, window));
+    let (secondary, _, title) = matches.next()?;
+    if matches.next().is_some() {
+        return None;
+    }
+    title
+        .filter(|title| !title.trim().is_empty())
+        .map(|title| LaneTitle { title, secondary })
+}
+
+/// Display text for a matched lane title: the secondary lane's provider
+/// locale key when it names one, else the localized session/weekly/monthly
+/// word (the same mapping as the webview's `localizeWindowLabel`), else the
+/// provider's custom title unchanged.
+fn lane_title_text(
+    snapshot: &ProviderUsageSnapshot,
+    language: Language,
+    lane: LaneTitle<'_>,
+) -> String {
+    use codexbar::locale::{LocaleKey, get_text};
+    if lane.secondary
+        && let Some(key) = snapshot.secondary_label_key.as_deref().and_then(|name| {
+            LocaleKey::ALL
+                .iter()
+                .find_map(|entry| (entry.1 == name).then_some(entry.0))
+        })
+    {
+        return get_text(language, key);
+    }
+    let title = lane.title.trim();
+    let key = if title.eq_ignore_ascii_case("session") {
+        Some(LocaleKey::ProviderSessionLabel)
+    } else if title.eq_ignore_ascii_case("weekly") {
+        Some(LocaleKey::ProviderWeeklyLabel)
+    } else if title.eq_ignore_ascii_case("monthly") {
+        Some(LocaleKey::ProviderMonthly)
+    } else {
+        None
+    };
+    key.map_or_else(|| lane.title.to_string(), |key| get_text(language, key))
 }
 
 /// Compact status text for [`headline_window`]. A locally estimated quota
@@ -514,9 +694,15 @@ pub(crate) fn headline_status_label(
     snapshot: &ProviderUsageSnapshot,
     show_as_used: bool,
     language: Language,
+    reset_time_relative: bool,
 ) -> String {
     let window = headline_window(snapshot);
-    let label = crate::commands::compact_tray_status_label(window, language, show_as_used);
+    let label = crate::commands::compact_tray_status_label(
+        window,
+        language,
+        show_as_used,
+        reset_time_relative,
+    );
     if snapshot.quota_estimated && !window.is_informational {
         format!("~{label}")
     } else {
@@ -534,6 +720,7 @@ pub(crate) fn named_extra_status(
     preference: &MetricPreference,
     show_as_used: bool,
     language: Language,
+    reset_time_relative: bool,
 ) -> Option<String> {
     let provider = ProviderId::from_cli_name(&snapshot.provider_id)?;
     let declared = provider.named_extra_metric(preference.named_extra_id()?)?;
@@ -547,7 +734,12 @@ pub(crate) fn named_extra_status(
         .unwrap_or(declared.label);
     let reading = crate::usage_metric::named_extra_reading(snapshot, declared)
         .map(|window| {
-            let label = crate::commands::compact_tray_status_label(window, language, show_as_used);
+            let label = crate::commands::compact_tray_status_label(
+                window,
+                language,
+                show_as_used,
+                reset_time_relative,
+            );
             if snapshot.quota_estimated {
                 format!("~{label}")
             } else {
@@ -590,10 +782,11 @@ pub(crate) fn tokens_per_minute_status(
 }
 
 /// Balance text for a balance-carrying provider whose headline window is
-/// informational (no monthly meter), such as `$6.76` for Nous Portal. It is the
-/// first reported `display_details` row in the provider's declared order
-/// (upstream #4319). `None` when the headline is a real meter, which keeps its
-/// percentage, or when the provider declares or reports no balance.
+/// informational (no monthly meter), such as `$6.76` for Nous Portal or the
+/// LithosAI prepaid balance. It is the first reported `display_details` row in
+/// the provider's declared order (upstream #4319, #4240). `None` when the
+/// headline is a real meter, which keeps its percentage, or when the provider
+/// declares or reports no balance.
 pub(crate) fn balance_status_label(snapshot: &ProviderUsageSnapshot) -> Option<String> {
     let provider = ProviderId::from_cli_name(&snapshot.provider_id)?;
     let ids = provider.balance_display_detail_ids();

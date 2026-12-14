@@ -94,60 +94,9 @@ impl AgentPSOutputParser {
     }
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "PascalCase")]
-struct WindowsProcessMetadata {
-    process_id: u32,
-    #[serde(default)]
-    parent_process_id: u32,
-    creation_date: Option<String>,
-    name: Option<String>,
-    executable_path: Option<String>,
-}
-
 impl WindowsProcessOutputParser {
-    /// Parse `ConvertTo-Json` output from the Windows process query.
-    ///
-    /// Distinguishes "legitimately no processes" (empty array) from an
-    /// unparseable response: only genuinely malformed JSON is an error, so
-    /// callers can surface parse failures instead of silently reporting an
-    /// empty discovery result.
-    pub fn parse(output: &str) -> Result<Vec<AgentProcessRecord>, String> {
-        let trimmed = output.trim();
-        if trimmed.is_empty() {
-            return Err("process query produced no output".to_string());
-        }
-        let Ok(value) = serde_json::from_str::<Value>(trimmed) else {
-            return Err("process query output was not valid JSON".to_string());
-        };
-        let values = match value {
-            Value::Array(values) => values,
-            Value::Object(_) => vec![value],
-            _ => return Err("process query output was not a JSON array".to_string()),
-        };
-        let mut seen = HashSet::new();
-
-        Ok(values
-            .into_iter()
-            .filter_map(|value| serde_json::from_value::<WindowsProcessMetadata>(value).ok())
-            .filter(|process| process.process_id > 0 && seen.insert(process.process_id))
-            .map(|process| {
-                Self::record(
-                    process.process_id,
-                    process.parent_process_id,
-                    process
-                        .creation_date
-                        .as_deref()
-                        .and_then(parse_windows_creation_date),
-                    process.name,
-                    process.executable_path.as_deref(),
-                )
-            })
-            .collect())
-    }
-
     /// Classify one Windows process. The image name is preferred over the
-    /// executable path, matching the CIM query and the native snapshot.
+    /// executable path, matching the native snapshot.
     pub(super) fn record(
         pid: u32,
         ppid: u32,
@@ -175,28 +124,6 @@ impl WindowsProcessOutputParser {
             command: None,
         }
     }
-}
-
-fn parse_windows_creation_date(value: &str) -> Option<DateTime<Utc>> {
-    DateTime::parse_from_rfc3339(value)
-        .ok()
-        .map(|date| date.with_timezone(&Utc))
-        .or_else(|| {
-            let value = value.strip_prefix("/Date(")?;
-            let milliseconds = value
-                .trim_end_matches(")/")
-                .split(['+', '-'])
-                .next()?
-                .parse()
-                .ok()?;
-            DateTime::<Utc>::from_timestamp_millis(milliseconds)
-        })
-        .or_else(|| {
-            let core = value.get(..21)?;
-            chrono::NaiveDateTime::parse_from_str(core, "%Y%m%d%H%M%S%.f")
-                .ok()
-                .map(|date| DateTime::<Utc>::from_naive_utc_and_offset(date, Utc))
-        })
 }
 
 struct ProcessClassification {

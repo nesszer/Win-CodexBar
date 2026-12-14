@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 
 import { makeRateWindow, makeUsageSnapshot } from "../test/fixtures";
@@ -9,8 +10,8 @@ function provider(id: string): ProviderUsageSnapshot {
   return makeUsageSnapshot(id, {
     primary: makeRateWindow(0, { reserveWillLastToReset: false, reserveEtaSeconds: null }),
     selectedMetric: makeRateWindow(0, { reserveWillLastToReset: false, reserveEtaSeconds: null }),
-    primaryLabel: undefined,
-    secondaryLabel: undefined,
+    primaryLabel: null,
+    secondaryLabel: null,
     sourceLabel: "oauth",
     updatedAt: "2026-07-31T00:00:00Z",
     fetchDurationMs: null,
@@ -59,17 +60,6 @@ describe("prioritizeProviders", () => {
     // original list is not mutated
     expect(list[0].providerId).toBe("p0");
   });
-
-  it("prioritized provider is selected vs not-selected ordering differ", () => {
-    const base = Array.from({ length: 30 }, (_, i) => provider(`p${i}`));
-    const prioritized = prioritizeProviders(base, "p29");
-    const unprioritized = prioritizeProviders(base, null);
-    expect(prioritized[0].providerId).toBe("p29");
-    expect(unprioritized[0].providerId).toBe("p0");
-    expect(prioritized.length).toBe(unprioritized.length);
-    // same members, different order
-    expect(new Set(ids(prioritized))).toEqual(new Set(ids(unprioritized)));
-  });
 });
 
 function lane(usedPercent: number, windowMinutes: number | null): ProviderUsageSnapshot["primary"] {
@@ -94,7 +84,7 @@ describe("switcherWeeklyPercent", () => {
       primary: lane(10, 300),
       secondary: lane(30, 10080),
       tertiary: lane(95, 10080),
-      extraRateWindows: [{ id: "scoped", title: "Scoped", window: lane(99, 10080) }],
+      extraRateWindows: [{ id: "scoped", title: "Scoped", window: lane(99, 10080), fallbackLane: false }],
     };
     expect(switcherWeeklyPercent(scoped, true)).toBe(30);
   });

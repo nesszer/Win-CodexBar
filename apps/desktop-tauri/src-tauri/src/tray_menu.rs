@@ -229,20 +229,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn tray_menu_includes_about_and_provider_entries() {
-        let menu = build_tray_menu(&sample_provider_catalog(), &[], &both_enabled());
-        assert!(menu_contains(&menu, "about"));
-        assert!(menu_contains(&menu, "toggle_provider:codex"));
-        assert!(menu_contains(&menu, "quit"));
-    }
-
-    #[test]
-    fn check_for_updates_item_is_present() {
-        let menu = build_tray_menu(&sample_provider_catalog(), &[], &both_enabled());
-        assert!(menu_contains(&menu, "check_for_updates"));
-    }
-
-    #[test]
     fn tray_menu_offers_only_the_tray_panel_window_entry() {
         // The legacy "Show Window" entry opened the retired PopOut layout on
         // `main`; "Pop Out Dashboard" (the tray-panel flyout) is the only

@@ -49,8 +49,8 @@ impl AugmentProvider {
     /// Find Augment CLI
     fn which_augment() -> Option<PathBuf> {
         let possible_paths = [
-            which::which("augment").ok(),
-            which::which("auggie").ok(),
+            crate::host::helper_lookup::find_helper("augment"),
+            crate::host::helper_lookup::find_helper("auggie"),
             #[cfg(target_os = "windows")]
             dirs::data_local_dir().map(|p| p.join("Programs").join("Augment").join("augment.exe")),
             #[cfg(target_os = "windows")]

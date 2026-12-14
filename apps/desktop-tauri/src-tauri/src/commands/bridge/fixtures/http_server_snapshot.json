@@ -1,0 +1,16 @@
+{
+  "config": {
+    "enabled": true,
+    "host": "127.0.0.1",
+    "port": 8787,
+    "token": "synthetic-http-token",
+    "refreshIntervalSecs": 60.0,
+    "requestTimeoutSecs": 5.0,
+    "identity": "codexbar-synthetic",
+    "allowPlainHttp": false
+  },
+  "status": {
+    "state": "running",
+    "url": "http://127.0.0.1:8787"
+  }
+}

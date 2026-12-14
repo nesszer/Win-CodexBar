@@ -9,6 +9,8 @@
 //! snapshot always has a primary lane, so the windows that exist fill the
 //! lanes in that order (personal, then team) with their own labels, and a key
 //! with no budget at all shows an informational "No budget set" lane.
+//! A team key without a personal budget shows its member budget in the team
+//! as the personal budget instead (upstream #4843).
 //! Budget amounts are detail lines, never reset wording (upstream #3631).
 
 use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
@@ -76,6 +78,100 @@ struct Budget {
     /// Type-checked like upstream, but not otherwise used.
     #[serde(rename = "budget_duration")]
     _budget_duration: Option<String>,
+    /// Read leniently: only the member budget depends on these rows.
+    team_memberships: Option<Value>,
+}
+
+/// `/team/info` read to complete a member budget. Unlike
+/// [`TeamInfoResponse`], a failure here drops only the member budget.
+#[derive(Deserialize)]
+pub(super) struct MemberTeamInfoResponse {
+    team_id: Option<String>,
+    team_info: MemberTeamInfo,
+    team_memberships: Option<Value>,
+}
+
+#[derive(Deserialize)]
+struct MemberTeamInfo {
+    team_id: Option<String>,
+    team_memberships: Option<Value>,
+    team_member_budget_table: Option<MemberTable>,
+}
+
+#[derive(Deserialize)]
+struct Membership {
+    user_id: Option<String>,
+    team_id: Option<String>,
+    spend: Option<f64>,
+    litellm_budget_table: Option<MemberTable>,
+}
+
+#[derive(Default, Deserialize)]
+struct MemberTable {
+    max_budget: Option<f64>,
+    budget_reset_at: Option<String>,
+}
+
+/// The first row for this user in the key's team; a row without a `team_id`
+/// belongs to the team that lists it. Malformed rows are an error.
+fn find_member(
+    rows: Option<Value>,
+    user_id: &str,
+    team_id: &str,
+) -> Result<Option<Membership>, serde_json::Error> {
+    let Some(rows @ Value::Array(_)) = rows else {
+        return Ok(None);
+    };
+    let rows: Vec<Membership> = serde_json::from_value(rows)?;
+    Ok(rows.into_iter().find(|row| {
+        row.user_id.as_deref() == Some(user_id)
+            && row.team_id.as_deref().is_none_or(|id| id == team_id)
+    }))
+}
+
+/// A team member's budget: the member's own limit, else the team default,
+/// paired only with spend in that team, never the user-wide spend.
+struct MemberBudget {
+    user_id: String,
+    team_id: String,
+    table: MemberTable,
+    spend: Option<f64>,
+}
+
+impl MemberBudget {
+    fn is_complete(&self) -> bool {
+        self.table.max_budget.is_some() && self.spend.is_some()
+    }
+
+    /// Fill what `/user/info` lacked: the `/team/info` membership's own
+    /// limit first, then the team default. `None` drops the member budget.
+    fn completed_by(mut self, response: MemberTeamInfoResponse) -> Option<Self> {
+        let info = response.team_info;
+        let response_id = info.team_id.as_deref().or(response.team_id.as_deref());
+        if response_id.is_some_and(|id| id != self.team_id) {
+            return None;
+        }
+        let rows = info.team_memberships.or(response.team_memberships);
+        let row = find_member(rows, &self.user_id, &self.team_id).ok()?;
+        let (table, spend) = row.map_or((None, None), |row| (row.litellm_budget_table, row.spend));
+        if self.table.max_budget.is_none() {
+            self.table = table
+                .filter(|table| table.max_budget.is_some())
+                .or(info.team_member_budget_table)
+                .unwrap_or_default();
+        }
+        self.spend = self.spend.or(spend);
+        Some(self)
+    }
+
+    fn into_spend(self) -> Option<Spend> {
+        let limit = self.table.max_budget.filter(|limit| *limit > 0.0)?;
+        Some(Spend {
+            spend: self.spend?,
+            limit: Some(limit),
+            reset: parse_date(self.table.budget_reset_at.as_deref()),
+        })
+    }
 }
 
 /// Identity and routing data read from `/key/info`.
@@ -166,12 +262,20 @@ pub(super) fn bind_key(response: KeyInfoResponse) -> Result<KeyBinding, Provider
     })
 }
 
-/// Project a user-bound key: personal budget plus the key's matching team.
-pub(super) fn result_from_user(
+/// `/user/info` read for a user-bound key, before the optional
+/// `/team/info` read that completes a member budget.
+pub(super) struct UserUsage {
+    email: Option<String>,
+    team: Option<TeamBudget>,
+    personal: Spend,
+    member: Option<MemberBudget>,
+}
+
+pub(super) fn read_user(
     key: &KeyBinding,
     user_id: &str,
     response: UserInfoResponse,
-) -> Result<ProviderFetchResult, ProviderError> {
+) -> Result<UserUsage, ProviderError> {
     let user = response.user_info;
     let response_id = user.user_id.as_deref().or(response.user_id.as_deref());
     if response_id.is_some_and(|id| id != user_id) {
@@ -185,12 +289,14 @@ pub(super) fn result_from_user(
         .or_else(|| nonempty(user.user_alias))
         .or_else(|| nonempty(preferred));
     let mut team = None;
-    for wire in response.teams.unwrap_or_default() {
+    let mut memberships = None;
+    for mut wire in response.teams.unwrap_or_default() {
         let id = wire
             .team_id
             .as_deref()
             .ok_or_else(|| parse_error("missing team_id"))?;
         if team.is_none() && key.team_id.as_deref() == Some(id) {
+            memberships = wire.team_memberships.take();
             team = Some(TeamBudget::from_wire(&wire));
         }
     }
@@ -199,25 +305,79 @@ pub(super) fn result_from_user(
         limit: user.max_budget,
         reset: parse_date(user.budget_reset_at.as_deref()),
     };
-    let team_window = team.as_ref().and_then(TeamBudget::window);
-    let mut snapshot = match (personal.window(None), team_window) {
-        (Some(personal), team) => {
-            let mut snapshot = UsageSnapshot::new(personal);
-            if let Some(team) = team {
-                snapshot = snapshot.with_secondary(team);
-            }
-            snapshot
+    let member = match key.team_id.as_deref() {
+        Some(team_id) if personal.budget().is_none() => {
+            find_member(memberships, user_id, team_id).ok().map(|row| {
+                let (table, spend) =
+                    row.map_or((None, None), |row| (row.litellm_budget_table, row.spend));
+                MemberBudget {
+                    user_id: user_id.to_string(),
+                    team_id: team_id.to_string(),
+                    table: table.unwrap_or_default(),
+                    spend,
+                }
+            })
         }
-        (None, Some(team)) => UsageSnapshot::new(team).with_primary_label(TEAM_BUDGET),
-        (None, None) => UsageSnapshot::new(RateWindow::informational(NO_BUDGET)),
+        _ => None,
     };
-    if let Some(email) = email {
-        snapshot = snapshot.with_email(email);
+    Ok(UserUsage {
+        email,
+        team,
+        personal,
+        member,
+    })
+}
+
+impl UserUsage {
+    /// The team whose `/team/info` would complete the member budget.
+    pub(super) fn member_team_to_read(&self) -> Option<&str> {
+        self.member
+            .as_ref()
+            .filter(|member| !member.is_complete())
+            .map(|member| member.team_id.as_str())
     }
-    if let Some(alias) = team.as_ref().and_then(|team| team.alias.as_deref()) {
-        snapshot = snapshot.with_organization(alias);
+
+    /// Complete the member budget; a failed read (`None`) drops it and keeps
+    /// the budgets already read.
+    pub(super) fn complete_member(&mut self, response: Option<MemberTeamInfoResponse>) {
+        self.member = self
+            .member
+            .take()
+            .zip(response)
+            .and_then(|(member, response)| member.completed_by(response));
     }
-    Ok(finish(snapshot, key, &personal, "Personal"))
+
+    /// Project the personal (or member) budget plus the key's matching team.
+    pub(super) fn into_result(self, key: &KeyBinding) -> ProviderFetchResult {
+        let Self {
+            email,
+            team,
+            personal,
+            member,
+        } = self;
+        let personal = member
+            .and_then(MemberBudget::into_spend)
+            .unwrap_or(personal);
+        let team_window = team.as_ref().and_then(TeamBudget::window);
+        let mut snapshot = match (personal.window(None), team_window) {
+            (Some(personal), team) => {
+                let mut snapshot = UsageSnapshot::new(personal);
+                if let Some(team) = team {
+                    snapshot = snapshot.with_secondary(team);
+                }
+                snapshot
+            }
+            (None, Some(team)) => UsageSnapshot::new(team).with_primary_label(TEAM_BUDGET),
+            (None, None) => UsageSnapshot::new(RateWindow::informational(NO_BUDGET)),
+        };
+        if let Some(email) = email {
+            snapshot = snapshot.with_email(email);
+        }
+        if let Some(alias) = team.as_ref().and_then(|team| team.alias.as_deref()) {
+            snapshot = snapshot.with_organization(alias);
+        }
+        finish(snapshot, key, &personal, "Personal")
+    }
 }
 
 /// Project a team-only key: the team budget is the sole usage window.

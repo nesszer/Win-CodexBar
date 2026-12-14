@@ -18,6 +18,7 @@
 pub(crate) mod collection;
 pub mod dashboard;
 mod data;
+mod forced_spacing;
 mod metrics;
 mod operations;
 
@@ -117,7 +118,8 @@ pub struct ServeArgs {
 
     /// Include all local accounts in dashboard snapshots: every configured
     /// token account, with neutral labels and no identity unless --identity
-    /// is set. /usage keeps its single-account rows.
+    /// is set. /usage expands the same accounts per request with
+    /// `?allAccounts=true`; without it /usage keeps one row per provider.
     #[arg(long = "all-accounts", default_value_t = false)]
     pub all_accounts: bool,
 }
@@ -145,6 +147,8 @@ struct ServeConfig {
     request_timeout: Option<Duration>,
     /// In-flight `/usage` fetches and `/cost` scans, shared by all requests.
     operations: data::DataOperations,
+    /// Least gap between forced measurements of one provider, shared by the routes.
+    forced_spacing: forced_spacing::ForcedSpacing,
 }
 
 pub async fn run(args: ServeArgs) -> anyhow::Result<()> {
@@ -274,6 +278,7 @@ fn validate_serve_args(args: &ServeArgs) -> anyhow::Result<ServeConfig> {
         dashboard: None,
         request_timeout,
         operations: data::DataOperations::default(),
+        forced_spacing: forced_spacing::ForcedSpacing::default(),
     })
 }
 
@@ -517,6 +522,8 @@ enum ServeRoute {
     Health,
     Usage {
         provider: Option<String>,
+        refresh: bool,
+        all_accounts: bool,
     },
     Cost {
         provider: Option<String>,
@@ -532,7 +539,17 @@ fn resolve_route(request: &ServeRequest) -> Option<ServeRoute> {
     match request.path.as_str() {
         "/" => Some(ServeRoute::DashboardHome),
         "/health" => Some(ServeRoute::Health),
-        "/usage" => Some(ServeRoute::Usage { provider }),
+        "/usage" => Some(ServeRoute::Usage {
+            provider,
+            refresh: request
+                .query
+                .get("refresh")
+                .is_some_and(|value| value == "1"),
+            all_accounts: request
+                .query
+                .get("allAccounts")
+                .is_some_and(|value| query_flag_is_on(value)),
+        }),
         "/cost" => Some(ServeRoute::Cost { provider }),
         "/metrics" => Some(ServeRoute::Metrics),
         "/dashboard/v1/snapshot" => Some(ServeRoute::DashboardSnapshot),
@@ -548,6 +565,15 @@ fn resolve_route(request: &ServeRequest) -> Option<ServeRoute> {
         }
         _ => None,
     }
+}
+
+/// `allAccounts` on: `true`, `1` or `yes` (trimmed, any case). Every
+/// other value, including a missing one, is off.
+fn query_flag_is_on(value: &str) -> bool {
+    matches!(
+        value.trim().to_ascii_lowercase().as_str(),
+        "true" | "1" | "yes"
+    )
 }
 
 fn unauthorized_response() -> String {
@@ -610,14 +636,25 @@ async fn route_request(request: &ServeRequest, config: &ServeConfig) -> String {
             200,
             serde_json::json!({ "status": "ok", "version": env!("CARGO_PKG_VERSION") }),
         ),
-        ServeRoute::Usage { provider } => {
+        ServeRoute::Usage {
+            provider,
+            refresh,
+            all_accounts,
+        } => {
             if !authorized() {
                 return unauthorized_response();
             }
             let budget = data::RequestBudget::start(config.request_timeout);
             within_request_deadline(
                 budget.request_deadline(),
-                data::usage_response(provider.as_deref(), budget, &config.operations),
+                data::usage_response(
+                    provider.as_deref(),
+                    budget,
+                    refresh,
+                    all_accounts,
+                    &config.operations,
+                    &config.forced_spacing,
+                ),
             )
             .await
         }

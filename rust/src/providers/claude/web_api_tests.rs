@@ -1,6 +1,6 @@
 use super::{
-    AccountResponse, ClaudeWebApiFetcher, UsageWindow, classify_web_http_error, cookie_value,
-    describe_json_body_shape, is_cookie_authentication_failure,
+    ClaudeWebApiFetcher, Organization, UsageWindow, classify_web_http_error, cookie_value,
+    describe_json_body_shape, is_cookie_authentication_failure, select_organization,
 };
 use crate::core::{CostSnapshot, ProviderError, UsageSnapshot};
 use reqwest::StatusCode;
@@ -182,24 +182,6 @@ fn extracts_last_active_org_from_cookie_header() {
     );
 
     assert_eq!(org.as_deref(), Some("org-123"));
-}
-
-#[test]
-fn account_membership_prefers_nested_organization_uuid() {
-    let account: AccountResponse = serde_json::from_str(
-        r#"{
-                "email_address": "user@example.com",
-                "memberships": [
-                    {
-                        "uuid": "membership-id",
-                        "organization": { "uuid": "org-id" }
-                    }
-                ]
-            }"#,
-    )
-    .unwrap();
-
-    assert_eq!(account.first_membership_org_id().as_deref(), Some("org-id"));
 }
 
 #[test]
@@ -507,6 +489,67 @@ fn web_response_without_valid_cloud_credits_yields_no_row() {
     assert!(super::cloud_credits_row(&malformed, chrono::Utc::now()).is_none());
 }
 
+/// Upstream #4914: a weekly-only web answer shows only its weekly rows.
+#[test]
+fn weekly_only_web_response_hides_the_missing_session_row() {
+    let fetcher = ClaudeWebApiFetcher::new();
+    for json in [
+        r#"{"five_hour": null, "seven_day": {"utilization": 30}}"#,
+        r#"{"five_hour": null, "seven_day_oauth_apps": {"utilization": 30}}"#,
+        r#"{"five_hour": null, "seven_day_opus": {"utilization": 30}}"#,
+        r#"{"five_hour": null, "limits": [{"kind": "weekly_scoped", "group": "weekly",
+            "percent": 30, "scope": {"model": {"id": "fable", "display_name": "Fable"}}}]}"#,
+    ] {
+        let usage: super::UsageResponse = serde_json::from_str(json).unwrap();
+        let (snapshot, _) = fetcher.build_usage_and_cost(&usage, None);
+        assert!(snapshot.primary.is_informational, "{json}");
+        assert!(snapshot.primary.hidden_on_card, "{json}");
+    }
+
+    let routines_only: super::UsageResponse =
+        serde_json::from_str(r#"{"seven_day_routines": {"utilization": 30}}"#).unwrap();
+    let (snapshot, _) = fetcher.build_usage_and_cost(&routines_only, None);
+    assert!(snapshot.primary.is_informational);
+    assert!(!snapshot.primary.hidden_on_card);
+}
+
+/// A weekly lane without `utilization` converts to 0% but reports nothing, so
+/// it does not stand in for the missing session; an explicit 0 does.
+#[test]
+fn unreported_weekly_utilization_keeps_the_session_row() {
+    let fetcher = ClaudeWebApiFetcher::new();
+    for (json, hidden) in [
+        (r#"{"five_hour": null, "seven_day": {}}"#, false),
+        (
+            r#"{"five_hour": null, "seven_day": {"utilization": 0}}"#,
+            true,
+        ),
+        (r#"{"five_hour": null, "seven_day_opus": {}}"#, false),
+        (
+            r#"{"five_hour": null, "seven_day_opus": {"utilization": 0}}"#,
+            true,
+        ),
+        (r#"{"five_hour": null, "seven_day_oauth_apps": {}}"#, false),
+        (
+            r#"{"five_hour": null, "seven_day_oauth_apps": {"utilization": 0}}"#,
+            true,
+        ),
+        (
+            r#"{"five_hour": null, "seven_day": {}, "seven_day_opus": {"utilization": 0}}"#,
+            true,
+        ),
+    ] {
+        let usage: super::UsageResponse = serde_json::from_str(json).unwrap();
+        let (snapshot, _) = fetcher.build_usage_and_cost(&usage, None);
+        assert!(snapshot.primary.is_informational, "{json}");
+        assert_eq!(snapshot.primary.hidden_on_card, hidden, "{json}");
+        // Other consumers still see the converted lanes as before.
+        if let Some(secondary) = snapshot.secondary.as_ref() {
+            assert!(secondary.usage_known(), "{json}");
+        }
+    }
+}
+
 #[test]
 fn spend_only_web_response_projects_capped_spend_into_one_meter() {
     let usage: super::UsageResponse = serde_json::from_str(
@@ -533,6 +576,39 @@ fn spend_only_web_response_projects_capped_spend_into_one_meter() {
     assert!(cost.folded_into_primary);
     assert_eq!(cost.limit, Some(50.0));
     assert!((cost.used - 12.34).abs() < f64::EPSILON);
+}
+
+/// Upstream #4989: a Daily Routines lane does not keep a capped spend-only
+/// account off the monthly meter.
+#[test]
+fn spend_only_web_response_with_routines_projects_the_cap() {
+    let usage: super::UsageResponse = serde_json::from_str(
+        r#"{
+            "seven_day_routines": { "utilization": 30 },
+            "extra_usage": {
+                "is_enabled": true,
+                "monthly_credit_limit": 5000,
+                "used_credits": 2400,
+                "currency": "USD"
+            }
+        }"#,
+    )
+    .unwrap();
+
+    let fetcher = ClaudeWebApiFetcher::new();
+    let (snapshot, cost) = fetcher.build_usage_and_cost(&usage, usage.extra_usage.clone());
+    let cost = cost.expect("capped spend cost");
+
+    assert!(!snapshot.primary.is_informational);
+    assert!((snapshot.primary.used_percent - 48.0).abs() < 0.01);
+    assert_eq!(snapshot.primary_label.as_deref(), Some("Monthly"));
+    let ids: Vec<_> = snapshot
+        .extra_rate_windows
+        .iter()
+        .map(|window| window.id.as_str())
+        .collect();
+    assert_eq!(ids, ["claude-routines"]);
+    assert!(cost.folded_into_primary);
 }
 
 #[test]
@@ -604,6 +680,7 @@ fn null_quota_web_answer_reports_limits_unavailable() {
 
     assert!(cost.is_none());
     assert!(snapshot.primary.is_informational);
+    assert!(snapshot.primary.is_placeholder);
     assert_eq!(
         snapshot.primary.reset_description.as_deref(),
         Some("Limits not available")
@@ -721,4 +798,331 @@ fn prepaid_balance_alone_keeps_the_no_session_placeholder() {
         snapshot.primary.reset_description.as_deref(),
         Some("No active 5h session")
     );
+}
+
+fn orgs(json: &str) -> Vec<Organization> {
+    serde_json::from_str(json).unwrap()
+}
+
+#[test]
+fn organization_choice_follows_codexbar_chat_then_not_api_only_then_first() {
+    // A Console (API) organization listed before the claude.ai one answers 403 on /usage.
+    let api_first = orgs(
+        r#"[{"uuid": "api", "capabilities": ["api", "api_individual"]},
+            {"uuid": "chat", "capabilities": ["chat", "claude_max"]}]"#,
+    );
+    assert_eq!(select_organization(api_first).as_deref(), Some("chat"));
+
+    let api_only_first = orgs(
+        r#"[{"uuid": "api", "capabilities": ["API"]},
+            {"uuid": "other", "capabilities": ["raven"]}]"#,
+    );
+    assert_eq!(
+        select_organization(api_only_first).as_deref(),
+        Some("other")
+    );
+
+    let only_api = orgs(r#"[{"uuid": "api", "capabilities": ["api"]}]"#);
+    assert_eq!(select_organization(only_api).as_deref(), Some("api"));
+
+    let no_capabilities = orgs(r#"[{"uuid": "one"}, {"uuid": "two", "capabilities": []}]"#);
+    assert_eq!(select_organization(no_capabilities).as_deref(), Some("one"));
+
+    assert_eq!(select_organization(orgs("[]")), None);
+}
+
+#[tokio::test]
+async fn session_without_last_active_org_reads_the_chat_organization_from_the_organization_list() {
+    let mut server = mockito::Server::new_async().await;
+    let list = crate::providers::test_support::mock_response(
+        &mut server,
+        "GET",
+        "/organizations",
+        200,
+        r#"[{"uuid": "api-org", "capabilities": ["api"]},
+            {"uuid": "chat-org", "capabilities": ["chat"]}]"#,
+    )
+    .await;
+    // The account's own membership order (API organization first) is not consulted.
+    let account = crate::providers::test_support::mock_response_expect(
+        &mut server,
+        "GET",
+        "/account",
+        200,
+        r#"{"memberships": [{"organization": {"uuid": "api-org"}}]}"#,
+        0,
+    )
+    .await;
+    let fetcher = ClaudeWebApiFetcher::new().with_base_url(server.url());
+    let cookie = "sessionKey=sk-ant-fixture-token";
+    let headers = ClaudeWebApiFetcher::build_headers(cookie);
+
+    let org = fetcher.get_organization_id(cookie, &headers).await.unwrap();
+
+    assert_eq!(org, "chat-org");
+    list.assert_async().await;
+    account.assert_async().await;
+}
+
+const NO_WINDOWS: &str = r#"{"five_hour":null,"seven_day":null}"#;
+const TEAM_WINDOWS: &str = r#"{"five_hour":{"utilization":12.0,"resets_at":null},"seven_day":{"utilization":34.0,"resets_at":null}}"#;
+const FREE_AND_TEAM: &str = r#"[{"uuid": "free"}, {"uuid": "team"}]"#;
+
+/// Session percent `fetch_with_cookie_header` reads for a login whose
+/// organization list and per-organization usage are mocked.
+async fn session_percent(
+    cookie: &str,
+    list: &str,
+    usage: &[(&str, &str)],
+    list_hits: usize,
+) -> f64 {
+    fetch_for_login(cookie, list, usage, list_hits)
+        .await
+        .primary
+        .used_percent
+}
+
+/// Usage `fetch_with_cookie_header` reads for a login whose organization list
+/// and per-organization usage are mocked. `/account` is not mocked, so the
+/// organization comes from the list, which must be asked exactly `list_hits`
+/// times.
+async fn fetch_for_login(
+    cookie: &str,
+    list: &str,
+    usage: &[(&str, &str)],
+    list_hits: usize,
+) -> UsageSnapshot {
+    let mut server = mockito::Server::new_async().await;
+    let list_mock = crate::providers::test_support::mock_response_expect(
+        &mut server,
+        "GET",
+        "/organizations",
+        200,
+        list,
+        list_hits,
+    )
+    .await;
+    for (org, body) in usage {
+        crate::providers::test_support::mock_response(
+            &mut server,
+            "GET",
+            format!("/organizations/{org}/usage").as_str(),
+            200,
+            body,
+        )
+        .await;
+    }
+    let fetcher = ClaudeWebApiFetcher::new().with_base_url(server.url());
+    let result = fetcher.fetch_with_cookie_header(cookie).await.unwrap();
+    list_mock.assert_async().await;
+    result.usage
+}
+
+#[tokio::test]
+async fn free_plus_team_login_reads_the_team_organization_with_windows() {
+    let got = session_percent(
+        "sessionKey=sk-ant-fixture-token",
+        FREE_AND_TEAM,
+        &[("free", NO_WINDOWS), ("team", TEAM_WINDOWS)],
+        2,
+    )
+    .await;
+
+    assert!((got - 12.0).abs() < f64::EPSILON);
+}
+
+#[tokio::test]
+async fn free_only_login_keeps_the_free_organization_without_windows() {
+    let got = session_percent(
+        "sessionKey=sk-ant-fixture-token",
+        r#"[{"uuid": "free"}]"#,
+        &[("free", NO_WINDOWS)],
+        2,
+    )
+    .await;
+
+    assert!(got.abs() < f64::EPSILON);
+}
+
+#[tokio::test]
+async fn team_listed_first_needs_no_extra_organizations_request() {
+    let got = session_percent(
+        "sessionKey=sk-ant-fixture-token",
+        r#"[{"uuid": "team"}, {"uuid": "free"}]"#,
+        &[("team", TEAM_WINDOWS), ("free", NO_WINDOWS)],
+        1,
+    )
+    .await;
+
+    assert!((got - 12.0).abs() < f64::EPSILON);
+}
+
+const LIMITS_ONLY: &str = r#"{"five_hour":null,"seven_day":null,"limits":[{"kind":"session","group":"session","percent":7,"resets_at":"2026-08-13T12:49:59Z"}]}"#;
+
+#[tokio::test]
+async fn limits_only_first_organization_keeps_its_window() {
+    let got = session_percent(
+        "sessionKey=sk-ant-fixture-token",
+        FREE_AND_TEAM,
+        &[("free", LIMITS_ONLY), ("team", TEAM_WINDOWS)],
+        1,
+    )
+    .await;
+
+    assert!((got - 7.0).abs() < f64::EPSILON);
+}
+
+#[tokio::test]
+async fn limits_only_other_organization_is_a_fallback_candidate() {
+    let got = session_percent(
+        "sessionKey=sk-ant-fixture-token",
+        FREE_AND_TEAM,
+        &[("free", NO_WINDOWS), ("team", LIMITS_ONLY)],
+        2,
+    )
+    .await;
+
+    assert!((got - 7.0).abs() < f64::EPSILON);
+}
+
+/// Usage bodies whose only window is one the card shows as an extra row.
+const EXTRA_ONLY: [&str; 3] = [
+    r#"{"seven_day_oauth_apps":{"utilization":30.0,"resets_at":null}}"#,
+    r#"{"seven_day_routines":{"utilization":5.0,"resets_at":null}}"#,
+    r#"{"limits":[{"kind":"weekly_scoped","group":"weekly","percent":8,"scope":{"model":{"display_name":"Fable"}}}]}"#,
+];
+
+#[tokio::test]
+async fn extra_window_only_first_organization_keeps_its_window() {
+    for body in EXTRA_ONLY {
+        let usage = fetch_for_login(
+            "sessionKey=sk-ant-fixture-token",
+            FREE_AND_TEAM,
+            &[("free", body), ("team", TEAM_WINDOWS)],
+            1,
+        )
+        .await;
+
+        assert_eq!(usage.extra_rate_windows.len(), 1, "{body}");
+    }
+}
+
+#[tokio::test]
+async fn extra_window_only_other_organization_is_a_fallback_candidate() {
+    for body in EXTRA_ONLY {
+        let usage = fetch_for_login(
+            "sessionKey=sk-ant-fixture-token",
+            FREE_AND_TEAM,
+            &[("free", NO_WINDOWS), ("team", body)],
+            2,
+        )
+        .await;
+
+        assert_eq!(usage.extra_rate_windows.len(), 1, "{body}");
+    }
+}
+
+/// A $50 monthly Extra usage cap with $12.50 spent (cents on the wire).
+const SPEND_CAP: &str =
+    r#"{"monthly_credit_limit":5000,"used_credits":1250,"currency":"USD","is_enabled":true}"#;
+
+/// Usage read for a login whose organization list, per-organization usage and
+/// per-organization Extra usage cap are mocked. The list must be asked exactly
+/// `list_hits` times.
+async fn fetch_with_caps(
+    usage: &[(&str, &str)],
+    caps: &[(&str, &str)],
+    list_hits: usize,
+) -> UsageSnapshot {
+    let mut server = mockito::Server::new_async().await;
+    let list = crate::providers::test_support::mock_response_expect(
+        &mut server,
+        "GET",
+        "/organizations",
+        200,
+        FREE_AND_TEAM,
+        list_hits,
+    )
+    .await;
+    for (org, body) in usage {
+        crate::providers::test_support::mock_response(
+            &mut server,
+            "GET",
+            format!("/organizations/{org}/usage").as_str(),
+            200,
+            body,
+        )
+        .await;
+    }
+    for (org, body) in caps {
+        crate::providers::test_support::mock_response(
+            &mut server,
+            "GET",
+            format!("/organizations/{org}/overage_spend_limit").as_str(),
+            200,
+            body,
+        )
+        .await;
+    }
+    let fetcher = ClaudeWebApiFetcher::new().with_base_url(server.url());
+    let result = fetcher
+        .fetch_with_cookie_header("sessionKey=sk-ant-fixture-token")
+        .await
+        .unwrap();
+    list.assert_async().await;
+    result.usage
+}
+
+#[tokio::test]
+async fn spend_only_first_organization_keeps_its_cap() {
+    let usage = fetch_with_caps(
+        &[("free", NO_WINDOWS), ("team", TEAM_WINDOWS)],
+        &[("free", SPEND_CAP)],
+        1,
+    )
+    .await;
+
+    assert!((usage.primary.used_percent - 25.0).abs() < f64::EPSILON);
+}
+
+#[tokio::test]
+async fn spend_only_other_organization_is_not_a_fallback_candidate() {
+    let usage = fetch_with_caps(
+        &[("free", NO_WINDOWS), ("team", NO_WINDOWS)],
+        &[("team", SPEND_CAP)],
+        2,
+    )
+    .await;
+
+    assert!(usage.primary.used_percent.abs() < f64::EPSILON);
+}
+
+#[tokio::test]
+async fn last_active_org_cookie_is_not_overridden() {
+    let mut server = mockito::Server::new_async().await;
+    let list = crate::providers::test_support::mock_response_expect(
+        &mut server,
+        "GET",
+        "/organizations",
+        200,
+        FREE_AND_TEAM,
+        0,
+    )
+    .await;
+    crate::providers::test_support::mock_response(
+        &mut server,
+        "GET",
+        "/organizations/free/usage",
+        200,
+        NO_WINDOWS,
+    )
+    .await;
+    let fetcher = ClaudeWebApiFetcher::new().with_base_url(server.url());
+    let result = fetcher
+        .fetch_with_cookie_header("sessionKey=sk-ant-fixture-token; lastActiveOrg=free")
+        .await
+        .unwrap();
+
+    assert!(result.usage.primary.used_percent.abs() < f64::EPSILON);
+    list.assert_async().await;
 }

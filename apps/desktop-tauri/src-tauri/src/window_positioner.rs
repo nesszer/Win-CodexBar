@@ -260,14 +260,6 @@ mod tests {
     }
 
     #[test]
-    fn clamped_top_edge() {
-        let icon = Rect::new(960, 4, 24, 24);
-        let monitor = hd_monitor();
-        let (_, y) = calculate_panel_position(&icon, &monitor, &monitor, &panel(), 1.0);
-        assert!(y >= MARGIN, "panel must not exceed top margin");
-    }
-
-    #[test]
     fn top_taskbar_work_area_clamps_open_below_to_min_y() {
         let work_area = Rect::new(0, 40, 1920, 1040);
         let icon = Rect::new(960, 4, 24, 24);

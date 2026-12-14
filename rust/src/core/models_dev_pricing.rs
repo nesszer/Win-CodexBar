@@ -645,8 +645,39 @@ fn pricing_snapshot_at(now: SystemTime, cache_root: Option<&Path>) -> ModelsDevP
     ModelsDevPricingSnapshot { artifact }
 }
 
+#[cfg(test)]
+thread_local! {
+    static CATALOG_OVERRIDE_FOR_TESTS: std::cell::RefCell<Option<ModelsDevPricingSnapshot>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `run` with `json` standing in for the models.dev cache of the global
+/// `lookup` on this thread. The Codex aggregate path reads that global lookup.
+#[cfg(test)]
+pub(crate) fn with_catalog_json_for_tests<T>(json: &str, run: impl FnOnce() -> T) -> T {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            CATALOG_OVERRIDE_FOR_TESTS.with(|slot| *slot.borrow_mut() = None);
+        }
+    }
+    let snapshot =
+        ModelsDevPricingSnapshot::from_catalog_json_for_tests(json).expect("test catalog decodes");
+    CATALOG_OVERRIDE_FOR_TESTS.with(|slot| *slot.borrow_mut() = Some(snapshot));
+    let _reset = Reset;
+    run()
+}
+
 /// Looks up a cached models.dev price for a provider/model pair.
 pub fn lookup(provider_id: &str, model_id: &str) -> Option<DynamicModelPricing> {
+    #[cfg(test)]
+    if let Some(found) = CATALOG_OVERRIDE_FOR_TESTS.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .map(|snapshot| snapshot.lookup(provider_id, model_id))
+    }) {
+        return found;
+    }
     let load = ModelsDevCache::load(SystemTime::now(), None);
     (!load.is_stale)
         .then_some(load.artifact)

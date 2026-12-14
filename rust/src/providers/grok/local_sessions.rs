@@ -1,6 +1,6 @@
 //! Local Grok CLI session-token activity for Usage & Spend (upstream 0.54 #3085).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -39,86 +39,44 @@ fn grok_home() -> PathBuf {
 
 fn summarize_root(root: &Path, lookback_days: u32, now: DateTime<Local>) -> Summary {
     let (first_day, last_day) = calendar_day_window(now, lookback_days);
-    let mut stack = vec![root.to_path_buf()];
     let mut session_count = 0u32;
     let mut total_tokens = 0u64;
     let mut daily_tokens: BTreeMap<String, u64> = BTreeMap::new();
     let mut daily_sessions: BTreeMap<String, u32> = BTreeMap::new();
     let mut daily_models: HashMap<String, HashMap<String, u32>> = HashMap::new();
 
-    while let Some(dir) = stack.pop() {
-        let Ok(entries) = fs::read_dir(dir) else {
+    for session in session_dirs(root) {
+        let turns: Vec<Turn> = usage_turns(&session, first_day)
+            .unwrap_or_else(|| {
+                signals_turn(&session, first_day, last_day)
+                    .into_iter()
+                    .collect()
+            })
+            .into_iter()
+            .filter(|turn| (first_day..=last_day).contains(&turn.ended_at.date_naive()))
+            .collect();
+        if turns.is_empty() {
             continue;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                stack.push(path);
-                continue;
-            }
-            if path.file_name().and_then(|name| name.to_str()) != Some("signals.json") {
-                continue;
-            }
-            let Ok(metadata) = entry.metadata() else {
-                continue;
-            };
-            let Ok(modified) = metadata.modified() else {
-                continue;
-            };
-            let modified: DateTime<Local> = modified.into();
-            let modified_day = modified.date_naive();
-            if modified_day < first_day || modified_day > last_day {
-                continue;
-            }
-            let Ok(text) = fs::read_to_string(&path) else {
-                continue;
-            };
-            let Ok(json) = serde_json::from_str::<Value>(&text) else {
-                continue;
-            };
-            let before = json
-                .get("totalTokensBeforeCompaction")
-                .and_then(nonnegative_u64)
-                .unwrap_or(0);
-            let context = json
-                .get("contextTokensUsed")
-                .and_then(nonnegative_u64)
-                .unwrap_or(0);
-            let tokens = before.saturating_add(context);
-            session_count = session_count.saturating_add(1);
-            total_tokens = total_tokens.saturating_add(tokens);
-            let day = modified.format("%Y-%m-%d").to_string();
+        }
+        session_count = session_count.saturating_add(1);
+        let mut session_days = BTreeSet::new();
+        for turn in turns {
+            total_tokens = total_tokens.saturating_add(turn.tokens);
+            let day = turn.ended_at.format("%Y-%m-%d").to_string();
             let day_total = daily_tokens.entry(day.clone()).or_default();
-            *day_total = day_total.saturating_add(tokens);
-            let day_sessions = daily_sessions.entry(day.clone()).or_default();
-            *day_sessions = day_sessions.saturating_add(1);
-
-            let mut models = Vec::new();
-            if let Some(model) = json
-                .get("primaryModelId")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-            {
-                models.push(model.to_string());
-            }
-            if let Some(extra) = json.get("modelsUsed").and_then(Value::as_array) {
-                models.extend(
-                    extra
-                        .iter()
-                        .filter_map(Value::as_str)
-                        .map(str::trim)
-                        .filter(|value| !value.is_empty())
-                        .map(str::to_string),
-                );
-            }
-            for model in models {
+            *day_total = day_total.saturating_add(turn.tokens);
+            for model in turn.models {
                 *daily_models
                     .entry(day.clone())
                     .or_default()
                     .entry(model)
                     .or_default() += 1;
             }
+            session_days.insert(day);
+        }
+        for day in session_days {
+            let day_sessions = daily_sessions.entry(day).or_default();
+            *day_sessions = day_sessions.saturating_add(1);
         }
     }
 
@@ -144,6 +102,115 @@ fn summarize_root(root: &Path, lookback_days: u32, now: DateTime<Local>) -> Summ
         total_tokens,
         daily,
     }
+}
+
+/// Token activity attributed to one local instant.
+struct Turn {
+    ended_at: DateTime<Local>,
+    tokens: u64,
+    models: Vec<String>,
+}
+
+/// Session directories at `sessions/<encoded_cwd>/<session_id>/`. Their subtrees
+/// (artifacts) are never walked, so nested files do not count as sessions.
+fn session_dirs(root: &Path) -> impl Iterator<Item = PathBuf> + use<> {
+    child_dirs(root).flat_map(|cwd| child_dirs(&cwd))
+}
+
+fn child_dirs(dir: &Path) -> impl Iterator<Item = PathBuf> + use<> {
+    fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| !entry.file_name().to_string_lossy().starts_with('.'))
+        .map(|entry| entry.path())
+        .filter(|path| path.is_dir())
+}
+
+/// Every turn in `usage.json`, dated by its `endedAt`. `None` when the file is
+/// missing, last written before the window, or holds no readable turn.
+fn usage_turns(session: &Path, first_day: NaiveDate) -> Option<Vec<Turn>> {
+    let path = session.join("usage.json");
+    let modified: DateTime<Local> = fs::metadata(&path).ok()?.modified().ok()?.into();
+    if modified.date_naive() < first_day {
+        return None;
+    }
+    let json = serde_json::from_str::<Value>(&fs::read_to_string(&path).ok()?).ok()?;
+    let records = json.get("turns")?.as_array()?;
+    if !records.iter().all(Value::is_object) {
+        return None;
+    }
+    let turns: Vec<Turn> = records.iter().filter_map(usage_turn).collect();
+    (!turns.is_empty()).then_some(turns)
+}
+
+fn usage_turn(record: &Value) -> Option<Turn> {
+    let ended_at = DateTime::parse_from_rfc3339(record.get("endedAt")?.as_str()?)
+        .ok()?
+        .with_timezone(&Local);
+    let tokens = record.get("totalTokens").and_then(nonnegative_u64)?;
+    let usage_models: Vec<&str> = record
+        .get("modelUsage")
+        .and_then(Value::as_object)
+        .map(|models| models.keys().map(String::as_str).collect())
+        .unwrap_or_default();
+    let models = if usage_models.is_empty() {
+        record
+            .get("primaryModelId")
+            .and_then(Value::as_str)
+            .into_iter()
+            .collect()
+    } else {
+        usage_models
+    };
+    Some(Turn {
+        ended_at,
+        tokens,
+        models: models
+            .into_iter()
+            .map(str::trim)
+            .filter(|model| !model.is_empty())
+            .map(str::to_string)
+            .collect(),
+    })
+}
+
+/// The session-level figure in `signals.json`, dated by the file's modification time.
+fn signals_turn(session: &Path, first_day: NaiveDate, last_day: NaiveDate) -> Option<Turn> {
+    let path = session.join("signals.json");
+    let modified: DateTime<Local> = fs::metadata(&path).ok()?.modified().ok()?.into();
+    if !(first_day..=last_day).contains(&modified.date_naive()) {
+        return None;
+    }
+    let json = serde_json::from_str::<Value>(&fs::read_to_string(&path).ok()?).ok()?;
+    let before = json
+        .get("totalTokensBeforeCompaction")
+        .and_then(nonnegative_u64)
+        .unwrap_or(0);
+    let context = json
+        .get("contextTokensUsed")
+        .and_then(nonnegative_u64)
+        .unwrap_or(0);
+    let models = json
+        .get("primaryModelId")
+        .and_then(Value::as_str)
+        .into_iter()
+        .chain(
+            json.get("modelsUsed")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str),
+        )
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+        .collect();
+    Some(Turn {
+        ended_at: modified,
+        tokens: before.saturating_add(context),
+        models,
+    })
 }
 
 /// Inclusive local-date window covering `max(1, days)` days through today.
@@ -231,6 +298,223 @@ mod tests {
             assert_eq!(summary.total_tokens, 200, "days={days}");
             let daily_total: u64 = summary.daily.iter().map(|d| d.total_tokens).sum();
             assert_eq!(daily_total, summary.total_tokens, "days={days}");
+        }
+    }
+
+    fn fixture_now() -> DateTime<Local> {
+        Local.timestamp_opt(1_787_079_600, 0).unwrap()
+    }
+
+    fn write_signals(path: &Path, tokens: u64, model: &str, modified: DateTime<Local>) {
+        fs::write(
+            path,
+            format!(
+                r#"{{"contextTokensUsed":{tokens},"totalTokensBeforeCompaction":0,"primaryModelId":"{model}","modelsUsed":["{model}"]}}"#
+            ),
+        )
+        .unwrap();
+        fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(modified.into())
+            .unwrap();
+    }
+
+    #[test]
+    fn only_session_root_signals_contribute_to_local_usage() {
+        let root = tempfile::tempdir().unwrap();
+        let session = root.path().join("project").join("session");
+        let nested = session.join("artifacts").join("nested-session");
+        fs::create_dir_all(&nested).unwrap();
+        let now = fixture_now();
+        write_signals(&session.join("signals.json"), 100, "example-model", now);
+        write_signals(&nested.join("signals.json"), 900, "artifact-model", now);
+        for hidden in [
+            root.path().join(".hidden-project").join("session"),
+            root.path().join("project").join(".hidden-session"),
+        ] {
+            fs::create_dir_all(&hidden).unwrap();
+            write_signals(&hidden.join("signals.json"), 700, "hidden-model", now);
+        }
+        fs::write(
+            root.path().join("project").join("unrelated.txt"),
+            "unrelated",
+        )
+        .unwrap();
+
+        let summary = summarize_root(root.path(), 30, now);
+        assert_eq!(summary.session_count, 1);
+        assert_eq!(summary.total_tokens, 100);
+        assert_eq!(
+            summary.daily,
+            vec![DailyBucket {
+                day: now.format("%Y-%m-%d").to_string(),
+                total_tokens: 100,
+                session_count: 1,
+                models: vec!["example-model".to_string()],
+            }]
+        );
+    }
+
+    fn write_usage(
+        session: &Path,
+        turns: &[(DateTime<Local>, u64, &str)],
+        modified: DateTime<Local>,
+    ) {
+        let records: Vec<Value> = turns
+            .iter()
+            .enumerate()
+            .map(|(index, (ended_at, tokens, model))| {
+                serde_json::json!({
+                    "turnNumber": index + 1,
+                    "endedAt": ended_at
+                        .with_timezone(&chrono::Utc)
+                        .format("%Y-%m-%dT%H:%M:%S%.3f176+00:00")
+                        .to_string(),
+                    "totalTokens": tokens,
+                    "costUsdTicks": 10_000_000_000u64,
+                    "primaryModelId": model,
+                    "modelUsage": { *model: { "totalTokens": tokens, "costUsdTicks": 10_000_000_000u64 } },
+                })
+            })
+            .collect();
+        let path = session.join("usage.json");
+        fs::write(
+            &path,
+            serde_json::json!({ "sessionId": "session-a", "turns": records }).to_string(),
+        )
+        .unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(modified.into())
+            .unwrap();
+    }
+
+    fn session_a(root: &Path) -> PathBuf {
+        let session = root.join("project").join("session-a");
+        fs::create_dir_all(&session).unwrap();
+        session
+    }
+
+    #[test]
+    fn usage_file_turns_count_tokens_the_signals_file_has_compacted_away() {
+        let root = tempfile::tempdir().unwrap();
+        let session = session_a(root.path());
+        let now = fixture_now();
+        write_signals(
+            &session.join("signals.json"),
+            100,
+            "grok-fixture-primary",
+            now,
+        );
+        write_usage(
+            &session,
+            &[
+                (now, 4000, "grok-fixture-primary"),
+                (now, 1000, "grok-fixture-secondary"),
+            ],
+            now,
+        );
+
+        let summary = summarize_root(root.path(), 7, now);
+        assert_eq!(summary.session_count, 1);
+        assert_eq!(summary.total_tokens, 5000);
+        assert_eq!(
+            summary
+                .daily
+                .iter()
+                .map(|d| d.session_count)
+                .collect::<Vec<_>>(),
+            vec![1]
+        );
+        assert_eq!(
+            summary.daily[0].models,
+            vec!["grok-fixture-primary", "grok-fixture-secondary"]
+        );
+    }
+
+    #[test]
+    fn usage_file_turns_land_on_the_day_they_ended_and_respect_the_window() {
+        let root = tempfile::tempdir().unwrap();
+        let session = session_a(root.path());
+        let day = fixture_now().date_naive();
+        let now = local_at(day, 0, 12);
+        write_usage(
+            &session,
+            &[
+                (local_at(day, -7, 12), 9000, "grok-fixture-secondary"),
+                (local_at(day, -1, 12), 300, "grok-fixture-primary"),
+                (now, 200, "grok-fixture-primary"),
+            ],
+            now,
+        );
+
+        let summary = summarize_root(root.path(), 7, now);
+        assert_eq!(summary.total_tokens, 500);
+        assert_eq!(
+            summary
+                .daily
+                .iter()
+                .map(|d| d.total_tokens)
+                .collect::<Vec<_>>(),
+            vec![300, 200]
+        );
+        assert_eq!(
+            summary
+                .daily
+                .iter()
+                .map(|d| d.session_count)
+                .collect::<Vec<_>>(),
+            vec![1, 1]
+        );
+        assert_eq!(summary.session_count, 1);
+        assert!(
+            summary
+                .daily
+                .iter()
+                .all(|d| !d.models.iter().any(|m| m == "grok-fixture-secondary"))
+        );
+    }
+
+    #[test]
+    fn completed_turns_outside_the_window_do_not_count_a_fresh_signals_snapshot_again() {
+        let root = tempfile::tempdir().unwrap();
+        let session = session_a(root.path());
+        let now = fixture_now();
+        write_signals(&session.join("signals.json"), 100, "grok-test", now);
+        write_usage(&session, &[(now - Days::new(7), 5000, "grok-test")], now);
+
+        let summary = summarize_root(root.path(), 7, now);
+        assert_eq!(summary.total_tokens, 0);
+        assert_eq!(summary.session_count, 0);
+        assert!(summary.daily.is_empty());
+    }
+
+    #[test]
+    fn unusable_usage_file_falls_back_to_the_signals_file() {
+        for contents in [
+            "not json",
+            r#"{"session":{}}"#,
+            r#"{"turns":[]}"#,
+            r#"{"turns":[{"totalTokens":5}]}"#,
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let session = session_a(root.path());
+            let now = fixture_now();
+            write_signals(
+                &session.join("signals.json"),
+                100,
+                "grok-fixture-primary",
+                now,
+            );
+            fs::write(session.join("usage.json"), contents).unwrap();
+
+            let summary = summarize_root(root.path(), 7, now);
+            assert_eq!(summary.session_count, 1, "{contents}");
+            assert_eq!(summary.total_tokens, 100, "{contents}");
         }
     }
 

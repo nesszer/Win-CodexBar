@@ -405,6 +405,8 @@ fn char_literal_end(bytes: &[u8], index: usize) -> Option<usize> {
 fn environment_aliases<'a>(sources: impl IntoIterator<Item = &'a str>) -> BTreeSet<String> {
     let definitions: Vec<(String, String)> = sources
         .into_iter()
+        // The alias pattern needs the literal `type`, so other sources cannot define an alias.
+        .filter(|source| source.contains("type"))
         .flat_map(|source| {
             patterns()
                 .alias
@@ -430,6 +432,12 @@ fn environment_aliases<'a>(sources: impl IntoIterator<Item = &'a str>) -> BTreeS
 /// Environment-named fields of every struct, union and enum variant in `source` whose type is an
 /// unwrapped environment.
 fn unprotected_fields(source: &str, aliases: &BTreeSet<String>) -> Vec<Field> {
+    // Every reported name is a substring of `source` that contains "env" ignoring ASCII case (see
+    // `fields_in`), so a source without it cannot report anything. Skipping it avoids the regex
+    // scan over the whole file.
+    if !source.to_ascii_lowercase().contains("env") {
+        return Vec::new();
+    }
     let mut fields = Vec::new();
     for captures in patterns().item.captures_iter(source) {
         let keyword = &captures[1];

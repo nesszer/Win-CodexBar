@@ -10,12 +10,15 @@ use codexbar::settings::ModelRateLimit;
 use serde::{Deserialize, Serialize};
 
 /// One manual organization limit, as stored in settings and sent by the editor.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct ModelRateLimitSnapshot {
     pub model: String,
+    #[ts(type = "number")]
     pub tokens_per_minute: u64,
     #[serde(default)]
+    #[ts(type = "number | null")]
     pub requests_per_minute: Option<u64>,
 }
 

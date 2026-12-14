@@ -1,16 +1,23 @@
 use super::*;
 
+mod codex_zst;
 mod helpers;
+pub(crate) mod home_scope;
 mod parser;
 pub(crate) mod priority;
+mod request_ledger;
 pub(crate) mod source_rows;
 
+use self::codex_zst::{CODEX_ZST_MAX_DECOMPRESSED_BYTES, CodexZstReader, codex_zst_twin_path};
+pub(crate) use self::codex_zst::{codex_listing_rollout_path, codex_rollout_source};
 use helpers::{
     BoundedJsonlLine, CODEX_JSONL_MAX_LINE_BYTES, nonempty_json_string, parse_rfc3339_timestamp,
     read_bounded_jsonl_line, read_bounded_jsonl_line_until, session_meta_field,
 };
 pub(crate) use parser::CodexParseMode;
 use parser::CodexParserState;
+pub use request_ledger::CodexRequestLedgerState;
+use std::io::BufRead;
 
 /// Saved cursor and parser state of an unfinished parent-baseline fork parse.
 /// Restoring all of it accounts the remaining bytes exactly as one
@@ -31,6 +38,7 @@ pub(crate) struct CodexForkParseResume {
 }
 
 use crate::cost_reporting_period::cost_bucket_zone;
+use std::ops::ControlFlow;
 
 /// Persisted Codex cache schema version. Version 0 predates 64-bit totals;
 /// version 1 can retain a terminal pause after treating a paginated v2
@@ -43,8 +51,13 @@ use crate::cost_reporting_period::cost_bucket_zone;
 /// Version 7 keys ChatGPT-plan Auto-review requests apart (upstream #4452) so
 /// cached day aggregates from older parsers, which priced them as unpriced,
 /// are rebuilt. Version 8 rebuilds model pricing corrupted by source-row recovery across
-/// different reporting partitions. Rebuild older artifacts.
-pub(crate) const CODEX_CACHE_SCHEMA_VERSION: u32 = 8;
+/// different reporting partitions. Version 9 counts owned typed request records
+/// after a resumed session's counter reset (upstream #4195), so day totals that
+/// older parsers left at zero are rebuilt. Version 10 keeps native Ultrafast
+/// trace requests (`service_tier == "ultrafast"`) apart from Standard and
+/// Priority turns, so version 9 caches rescan the trace database. Rebuild older
+/// artifacts.
+pub(crate) const CODEX_CACHE_SCHEMA_VERSION: u32 = 10;
 
 /// Whether a persisted Codex cache artifact matches the current schema.
 /// A mismatched artifact (e.g. a pre-64-bit cache from an older release) is
@@ -80,14 +93,52 @@ pub(crate) fn codex_cache_apply_load_policy(
         };
     }
     cache.loaded_stamp = Some(Some(stamp));
+    if !codex_pricing_fingerprint_is_current(cache.codex_pricing_fingerprint.as_deref()) {
+        codex_drop_stale_pricing_report(&mut cache);
+    }
     cache
 }
 
-/// Stamp the current schema version and bucket zone before a Codex cache is
-/// persisted.
+/// Stamp the current schema version, bucket zone and pricing fingerprint before
+/// a Codex cache is persisted.
 pub(crate) fn codex_cache_stamp_schema_version(cache: &mut CostUsageCache) {
     cache.codex_cache_schema_version = CODEX_CACHE_SCHEMA_VERSION;
     cache.bucket_time_zone = Some(cost_bucket_zone().identifier());
+    cache.codex_pricing_fingerprint = Some(codex_pricing_fingerprint().to_string());
+}
+
+/// Fingerprint of the built-in Codex price data, computed once per process.
+static CODEX_PRICING_FINGERPRINT: std::sync::LazyLock<String> =
+    std::sync::LazyLock::new(crate::core::CostUsagePricing::codex_builtin_pricing_fingerprint);
+
+/// The current built-in Codex pricing fingerprint.
+pub(crate) fn codex_pricing_fingerprint() -> &'static str {
+    CODEX_PRICING_FINGERPRINT.as_str()
+}
+
+/// Whether a retained dollar report was priced under the current built-in Codex
+/// rates. A missing fingerprint (a cache written before the field existed) is stale.
+pub(crate) fn codex_pricing_fingerprint_is_current(stored: Option<&str>) -> bool {
+    stored == Some(codex_pricing_fingerprint())
+}
+
+/// The retained dollar report, or `None` when it was priced under other built-in
+/// Codex rates (the status projection's form of the load policy).
+pub(crate) fn codex_report_if_priced_currently(
+    report: Option<CachedCostReport>,
+    stored_fingerprint: Option<&str>,
+) -> Option<CachedCostReport> {
+    report.filter(|_| codex_pricing_fingerprint_is_current(stored_fingerprint))
+}
+
+/// Drop the retained dollar report after a built-in pricing change. Token days
+/// are kept and re-priced at read time. A dropped report marks the window
+/// incomplete, so the next pass re-establishes coverage instead of presenting
+/// the rebuilt totals as a complete validated history.
+pub(crate) fn codex_drop_stale_pricing_report(cache: &mut CostUsageCache) {
+    if cache.previous_report.take().is_some() {
+        cache.codex_scan_incomplete = true;
+    }
 }
 
 #[cfg(test)]
@@ -158,11 +209,7 @@ impl JsonlScanner {
 
             if let Ok(entries) = fs::read_dir(&day_dir) {
                 for entry in entries.flatten() {
-                    let path = entry.path();
-                    if path
-                        .extension()
-                        .is_some_and(|e| e.eq_ignore_ascii_case("jsonl"))
-                    {
+                    if let Some(path) = codex_listing_rollout_path(&entry.path()) {
                         files.push(path);
                     }
                 }
@@ -191,21 +238,67 @@ impl JsonlScanner {
                 continue;
             }
             let path = entry.path();
-            if !path
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("jsonl"))
-            {
+            let Some(rollout) = codex_listing_rollout_path(&path) else {
                 continue;
-            }
+            };
             let name = entry.file_name();
             let name = name.to_string_lossy();
             if !name.starts_with('.')
                 && Self::codex_flat_name_in_range(&name, scan_since_key, scan_until_key)
             {
-                files.push(path);
+                files.push(rollout);
             }
         }
         Ok(files)
+    }
+
+    /// Rollouts nested below `root` in legacy folders (upstream
+    /// `listCodexLegacySessionFilesRecursive`). Files directly in `root` are
+    /// left to the flat listing, so each is listed once. A direct child named
+    /// as a year is a date partition and is left to the dated walk. Hidden names and
+    /// directory links are not traversed; a link to a transcript file is read.
+    /// A name dated outside the scan keys is skipped, as for flat files. An
+    /// unreadable directory is skipped, so it contributes nothing.
+    pub(crate) fn list_codex_legacy_session_files_recursive(
+        root: &Path,
+        scan_since_key: &str,
+        scan_until_key: &str,
+    ) -> Vec<PathBuf> {
+        let mut files = Vec::new();
+        let mut pending = vec![root.to_path_buf()];
+        while let Some(dir) = pending.pop() {
+            let Ok(entries) = fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                if name.starts_with('.') {
+                    continue;
+                }
+                let path = entry.path();
+                let is_link = entry.file_type().is_ok_and(|kind| kind.is_symlink());
+                match fs::metadata(&path) {
+                    Ok(metadata) if metadata.is_dir() => {
+                        let year_partition = dir == root
+                            && name.len() == 4
+                            && name.bytes().all(|byte| byte.is_ascii_digit());
+                        if !is_link && !year_partition {
+                            pending.push(path);
+                        }
+                    }
+                    Ok(metadata) if metadata.is_file() && dir != root => {
+                        if let Some(rollout) = codex_listing_rollout_path(&path)
+                            && Self::codex_flat_name_in_range(&name, scan_since_key, scan_until_key)
+                        {
+                            files.push(rollout);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        files
     }
 
     /// Whether a flat session file name stays in the scan keys: true when the
@@ -238,17 +331,34 @@ impl JsonlScanner {
 
     /// Read only a bounded prefix until the first authoritative `session_meta`
     /// row is found. Fork decisions must not require parsing the child usage
-    /// stream before a safe parent baseline is selected.
+    /// stream before a safe parent baseline is selected. An archived rollout
+    /// whose plain file is gone is read through its `.zst` twin.
     pub(crate) fn read_codex_session_metadata(
         file_path: &Path,
     ) -> std::io::Result<CodexSessionMetadata> {
-        let file = File::open(file_path)?;
-        let mut reader = BufReader::new(file);
+        match File::open(file_path) {
+            Ok(file) => Self::read_codex_session_metadata_prefix(&mut BufReader::new(file)),
+            Err(error)
+                if error.kind() == std::io::ErrorKind::NotFound
+                    && file_path
+                        .extension()
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("jsonl")) =>
+            {
+                let mut reader =
+                    CodexZstReader::open(&codex_zst_twin_path(file_path)).map_err(|_| error)?;
+                Self::read_codex_session_metadata_prefix(&mut reader)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    fn read_codex_session_metadata_prefix<R: BufRead>(
+        reader: &mut R,
+    ) -> std::io::Result<CodexSessionMetadata> {
         let mut bytes_examined = 0_usize;
 
         while bytes_examined < CODEX_JSONL_MAX_LINE_BYTES {
-            let Some(line) = read_bounded_jsonl_line(&mut reader, CODEX_JSONL_MAX_LINE_BYTES)?
-            else {
+            let Some(line) = read_bounded_jsonl_line(reader, CODEX_JSONL_MAX_LINE_BYTES)? else {
                 break;
             };
             let (line_bytes, consumed) = match line {
@@ -409,6 +519,7 @@ impl JsonlScanner {
                 initial_totals,
                 previous_token_timestamp: None,
                 token_timestamps_monotonic: None,
+                request_ledger: Some(CodexRequestLedgerState::default()),
             },
             None,
             None,
@@ -470,17 +581,91 @@ impl JsonlScanner {
             reader.seek(SeekFrom::Start(safe_start_offset as u64))?;
         }
 
+        Self::parse_codex_reader(
+            &mut reader,
+            range,
+            mode,
+            cancel,
+            safe_start_offset,
+            Some(requested_target_size),
+            max_bytes_to_read,
+            max_records,
+        )
+    }
+
+    /// Parse an archived `X.jsonl.zst` rollout through its `.zst` twin. The
+    /// decoded stream has no seekable size, so the pass runs to EOF — or the
+    /// decompressed-byte cap and `max_bytes_to_read` — with no resume cursor:
+    /// callers only reach this when no usable cache entry exists. The caller
+    /// keys the result by the plain rollout path. `decompressed_limit` is the
+    /// cap in bytes; `None` uses the production limit.
+    pub(crate) fn parse_codex_zst(
+        zst_path: &Path,
+        range: &CostUsageDayRange,
+        mode: CodexParseMode,
+        cancel: Option<&AtomicBool>,
+        max_bytes_to_read: Option<i64>,
+        max_records: Option<usize>,
+        decompressed_limit: Option<u64>,
+    ) -> std::io::Result<CodexParseResult> {
+        let mut reader = CodexZstReader::open_with_limit(
+            zst_path,
+            decompressed_limit.unwrap_or(CODEX_ZST_MAX_DECOMPRESSED_BYTES),
+        )?;
+        let mut result = Self::parse_codex_reader(
+            &mut reader,
+            range,
+            mode,
+            cancel,
+            0,
+            None,
+            max_bytes_to_read,
+            max_records,
+        )?;
+        if reader.truncated() {
+            let name = zst_path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("rollout");
+            tracing::warn!(
+                "Codex rollout archive {name} exceeds the decompressed size limit; treating it as truncated"
+            );
+            result.is_complete = false;
+        }
+        Ok(result)
+    }
+
+    /// Parse Codex JSONL lines from `reader`, positioned at `start_offset` of
+    /// the rollout's logical byte stream. `target_size` freezes the pass's
+    /// end below the stream's real end; `None` reads to EOF and treats EOF as
+    /// the complete pass — the shape an archived `.jsonl.zst` stream has,
+    /// since its decompressed size is unknown until it is read.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the parse loop carries the same bounded-scan state as the file entry points"
+    )]
+    fn parse_codex_reader<R: BufRead>(
+        reader: &mut R,
+        range: &CostUsageDayRange,
+        mode: CodexParseMode,
+        cancel: Option<&AtomicBool>,
+        start_offset: i64,
+        target_size: Option<i64>,
+        max_bytes_to_read: Option<i64>,
+        max_records: Option<usize>,
+    ) -> std::io::Result<CodexParseResult> {
         let mut parser = CodexParserState::from_mode(mode);
-        let mut parsed_bytes = safe_start_offset;
-        let mut committed_bytes = safe_start_offset;
+        let mut parsed_bytes = start_offset;
+        let mut committed_bytes = start_offset;
         let mut cancelled = false;
         let mut budget_exhausted = false;
         let mut incomplete_tail = false;
+        let mut reached_eof = false;
 
         loop {
             if max_bytes_to_read.is_some_and(|limit| {
-                parsed_bytes.saturating_sub(safe_start_offset) >= limit.max(0)
-                    && parsed_bytes < requested_target_size
+                parsed_bytes.saturating_sub(start_offset) >= limit.max(0)
+                    && target_size.is_none_or(|target| parsed_bytes < target)
             }) {
                 budget_exhausted = true;
                 break;
@@ -489,17 +674,20 @@ impl JsonlScanner {
                 cancelled = true;
                 break;
             }
-            let remaining_to_target = requested_target_size.saturating_sub(parsed_bytes);
-            if remaining_to_target == 0 {
-                break;
-            }
-            let max_total_bytes = usize::try_from(remaining_to_target).ok();
-            let Some(line) = read_bounded_jsonl_line_until(
-                &mut reader,
-                CODEX_JSONL_MAX_LINE_BYTES,
-                max_total_bytes,
-            )?
+            let max_total_bytes = match target_size {
+                Some(target) => {
+                    let remaining_to_target = target.saturating_sub(parsed_bytes);
+                    if remaining_to_target == 0 {
+                        break;
+                    }
+                    usize::try_from(remaining_to_target).ok()
+                }
+                None => None,
+            };
+            let Some(line) =
+                read_bounded_jsonl_line_until(reader, CODEX_JSONL_MAX_LINE_BYTES, max_total_bytes)?
             else {
+                reached_eof = true;
                 break;
             };
             if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
@@ -556,26 +744,35 @@ impl JsonlScanner {
             }
         }
 
-        let effective_target_size = if incomplete_tail && !cancelled && !budget_exhausted {
-            committed_bytes
-        } else {
-            requested_target_size
-        };
-        let is_complete = !cancelled && !budget_exhausted && parsed_bytes >= effective_target_size;
-        let bytes_read = parsed_bytes.saturating_sub(safe_start_offset).max(0);
+        let effective_target_size = target_size.map(|target| {
+            if incomplete_tail && !cancelled && !budget_exhausted {
+                committed_bytes
+            } else {
+                target
+            }
+        });
+        let is_complete = !cancelled
+            && !budget_exhausted
+            && match effective_target_size {
+                Some(target) => parsed_bytes >= target,
+                None => reached_eof,
+            };
+        let bytes_read = parsed_bytes.saturating_sub(start_offset).max(0);
         let fork_baseline_locally_resolved = parser.fork_baseline_locally_resolved();
         let fork_resume_state = if is_complete {
             None
         } else {
             parser.fork_resume_state()
         };
+        let request_ledger = parser.finish_request_ledger();
         Ok(CodexParseResult {
             records: parser.records,
+            retracted_records: parser.retracted,
             parsed_bytes,
-            scan_target_size: if is_complete {
-                effective_target_size
-            } else {
-                requested_target_size
+            scan_target_size: match target_size {
+                Some(target) if !is_complete => target,
+                Some(_) => effective_target_size.unwrap_or(parsed_bytes),
+                None => parsed_bytes,
             },
             last_model: parser.current_model,
             last_totals: parser.previous_totals,
@@ -590,6 +787,7 @@ impl JsonlScanner {
             remaining_inherited_totals: parser.remaining_inherited_totals,
             fork_baseline_locally_resolved,
             fork_resume_state,
+            request_ledger,
         })
     }
 
@@ -625,6 +823,268 @@ impl JsonlScanner {
         let mut prev_byte = [0u8; 1];
         probe.read_exact(&mut prev_byte).is_ok() && prev_byte[0] == b'\n'
     }
+}
+
+/// Live archive state of a cached Codex rollout path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CodexArchiveState {
+    /// The plain `X.jsonl` is gone and its `X.jsonl.zst` twin is a regular file.
+    Archived,
+    /// Not an archived rollout: the plain file is present, the path is not a
+    /// rollout, or both the plain file and a regular-file twin are confirmed
+    /// absent.
+    NotArchived,
+    /// A metadata call failed with something other than `NotFound`, so the
+    /// state cannot be told. Callers must not clear markers, invalidate days or
+    /// allow a budget prune on it.
+    Unknown,
+}
+
+/// One observation of a cached Codex rollout path: its plain file, then (only
+/// when that is confirmed missing) its `.zst` twin.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CodexRolloutPresence {
+    /// The plain file is present.
+    Plain,
+    /// The plain `X.jsonl` is gone and its `X.jsonl.zst` twin is a regular file.
+    Archived,
+    /// The plain file and a regular-file twin are both confirmed absent.
+    Absent,
+    /// A metadata call failed with something other than `NotFound`.
+    Unknown,
+}
+
+impl CodexRolloutPresence {
+    pub(crate) fn archive_state(self) -> CodexArchiveState {
+        match self {
+            Self::Archived => CodexArchiveState::Archived,
+            Self::Unknown => CodexArchiveState::Unknown,
+            Self::Plain | Self::Absent => CodexArchiveState::NotArchived,
+        }
+    }
+}
+
+/// Presence of a cached Codex path from one look at the plain file. Only a
+/// `*.jsonl` rollout has a `.zst` twin. Presence alone never decodes the
+/// twin; the bytes are read only when no usable cache entry exists.
+pub(crate) fn codex_rollout_presence(path: &Path) -> CodexRolloutPresence {
+    let is_rollout = path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("jsonl"));
+    classify_codex_rollout(fs::metadata(path).map(|_| ()), || {
+        if !is_rollout {
+            return Err(std::io::Error::from(std::io::ErrorKind::NotFound));
+        }
+        let mut twin = path.as_os_str().to_os_string();
+        twin.push(".zst");
+        fs::metadata(PathBuf::from(twin)).map(|metadata| metadata.is_file())
+    })
+}
+
+/// Whether a Codex rollout was archived by compressing it to `X.jsonl.zst`.
+pub(crate) fn codex_archive_state(path: &Path) -> CodexArchiveState {
+    let is_rollout = path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("jsonl"));
+    if !is_rollout {
+        return CodexArchiveState::NotArchived;
+    }
+    codex_rollout_presence(path).archive_state()
+}
+
+/// Presence from the plain file's metadata and, once that file is confirmed
+/// missing, its `.zst` twin's (`Ok(is_file)`). Only `NotFound` confirms that a
+/// file is absent.
+pub(crate) fn classify_codex_rollout(
+    plain: std::io::Result<()>,
+    twin_is_file: impl FnOnce() -> std::io::Result<bool>,
+) -> CodexRolloutPresence {
+    match plain {
+        Ok(()) => return CodexRolloutPresence::Plain,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return CodexRolloutPresence::Unknown,
+    }
+    match twin_is_file() {
+        Ok(true) => CodexRolloutPresence::Archived,
+        Ok(false) => CodexRolloutPresence::Absent,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => CodexRolloutPresence::Absent,
+        Err(_) => CodexRolloutPresence::Unknown,
+    }
+}
+
+/// Read complete JSONL lines of `path`, at most `max_bytes`, and hand each
+/// token-count row (the whole object and its payload) to `visit` until it
+/// breaks with a result. The end of the file, a read error, a line cut short by
+/// the allowance, or the allowance itself gives `None`. A final line without a
+/// newline is handed over only when it is complete JSON, as the parser bills
+/// it. Also returns the bytes read.
+fn scan_codex_token_rows(
+    path: &Path,
+    max_bytes: Option<i64>,
+    visit: impl FnMut(&Value, &Value) -> ControlFlow<Option<CodexTotals>>,
+) -> (Option<CodexTotals>, i64) {
+    match File::open(path) {
+        Ok(file) => scan_codex_token_rows_with(&mut BufReader::new(file), max_bytes, true, visit),
+        Err(error)
+            if error.kind() == std::io::ErrorKind::NotFound
+                && path
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("jsonl")) =>
+        {
+            match CodexZstReader::open(&codex_zst_twin_path(path)) {
+                // A capped archive reports EOF at its cap, so its EOF is not final.
+                Ok(mut reader) => scan_codex_token_rows_with(&mut reader, max_bytes, false, visit),
+                Err(_) => (None, 0),
+            }
+        }
+        Err(_) => (None, 0),
+    }
+}
+
+fn scan_codex_token_rows_with<R: BufRead>(
+    reader: &mut R,
+    max_bytes: Option<i64>,
+    eof_is_final: bool,
+    mut visit: impl FnMut(&Value, &Value) -> ControlFlow<Option<CodexTotals>>,
+) -> (Option<CodexTotals>, i64) {
+    let mut consumed_total = 0_i64;
+    loop {
+        let remaining = match max_bytes {
+            Some(limit) if consumed_total >= limit => return (None, consumed_total),
+            Some(limit) => usize::try_from(limit - consumed_total).ok(),
+            None => None,
+        };
+        let line =
+            match read_bounded_jsonl_line_until(reader, CODEX_JSONL_MAX_LINE_BYTES, remaining) {
+                Ok(Some(line)) => line,
+                Ok(None) | Err(_) => return (None, consumed_total),
+            };
+        let (bytes, consumed, terminated) = match line {
+            BoundedJsonlLine::Retained {
+                bytes,
+                consumed,
+                terminated_by_newline,
+            } => (Some(bytes), consumed, terminated_by_newline),
+            BoundedJsonlLine::Discarded {
+                consumed,
+                terminated_by_newline,
+            } => (None, consumed, terminated_by_newline),
+        };
+        consumed_total = consumed_total.saturating_add(i64::try_from(consumed).unwrap_or(i64::MAX));
+        if !terminated {
+            // The file ends here unless the allowance cut the line. The line is
+            // cut only when the allowance is spent and bytes are still unread.
+            // A reader whose EOF may be its own cap (archives) keeps treating a
+            // line at the allowance as cut.
+            let cut_by_allowance = match max_bytes {
+                Some(limit) if consumed_total >= limit => {
+                    !eof_is_final
+                        || match reader.fill_buf() {
+                            Ok(rest) => !rest.is_empty(),
+                            Err(_) => true,
+                        }
+                }
+                _ => false,
+            };
+            let last = bytes
+                .filter(|_| !cut_by_allowance)
+                .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+            let result = last.and_then(|obj| {
+                let payload = helpers::token_count_payload(&obj)?;
+                match visit(&obj, payload) {
+                    ControlFlow::Break(result) => result,
+                    ControlFlow::Continue(()) => None,
+                }
+            });
+            return (result, consumed_total);
+        }
+        let Some(Ok(obj)) = bytes.map(|bytes| serde_json::from_slice::<Value>(&bytes)) else {
+            continue;
+        };
+        let Some(payload) = helpers::token_count_payload(&obj) else {
+            continue;
+        };
+        if let ControlFlow::Break(result) = visit(&obj, payload) {
+            return (result, consumed_total);
+        }
+    }
+}
+
+/// Cumulative counters of a fork's last counted token row at or before its fork
+/// time: the counters it inherited from its parent. The counters are `None` when
+/// no such row exists, a row in that prefix has no `total_token_usage` or no
+/// comparable timestamp, or the prefix does not end within `max_bytes`. A row
+/// cut short by that allowance is never evidence. Rows without counters (such as
+/// rate-limit updates with `info: null`) are skipped, as the parser skips them. Reading stops at the first counted row after the
+/// fork. Also returns the bytes read, which the caller charges to its budget.
+pub(crate) fn codex_fork_inherited_totals(
+    path: &Path,
+    fork_timestamp: &str,
+    max_bytes: Option<i64>,
+) -> (Option<CodexTotals>, i64) {
+    let mut inherited = None;
+    scan_codex_token_rows(path, max_bytes, |obj, payload| {
+        let info = payload.get("info");
+        let total = info.and_then(|info| info.get("total_token_usage"));
+        let direct = helpers::read_token_totals(payload);
+        let counted = total.is_some()
+            || info.and_then(|info| info.get("last_token_usage")).is_some()
+            || direct.input != 0
+            || direct.cached != 0
+            || direct.output != 0;
+        if !counted {
+            return ControlFlow::Continue(());
+        }
+        let after_fork = obj
+            .get("timestamp")
+            .and_then(Value::as_str)
+            .and_then(|timestamp| JsonlScanner::codex_timestamp_cmp(timestamp, fork_timestamp))
+            .map(std::cmp::Ordering::is_gt);
+        match (after_fork, total) {
+            (Some(true), _) => ControlFlow::Break(inherited.take()),
+            (Some(false), Some(total)) => {
+                inherited = Some(helpers::read_token_totals(total));
+                ControlFlow::Continue(())
+            }
+            _ => ControlFlow::Break(None),
+        }
+    })
+}
+
+/// The inherited counters a paginated continuation's first row with both
+/// `total_token_usage` and `last_token_usage` implies (total minus last usage).
+/// That is the row the parser raises the continuation's baseline from. `None`
+/// when the file has no such row, the row's last usage exceeds its total, or the
+/// read does not reach it within `max_bytes`. Also returns the bytes read.
+pub(crate) fn codex_paginated_implied_baseline(
+    path: &Path,
+    max_bytes: Option<i64>,
+) -> (Option<CodexTotals>, i64) {
+    scan_codex_token_rows(path, max_bytes, |_, payload| {
+        let info = payload.get("info");
+        let (Some(total), Some(last)) = (
+            info.and_then(|info| info.get("total_token_usage")),
+            info.and_then(|info| info.get("last_token_usage")),
+        ) else {
+            return ControlFlow::Continue(());
+        };
+        let (total, last) = (
+            helpers::read_token_totals(total),
+            helpers::read_token_totals(last),
+        );
+        if total.input < last.input || total.cached < last.cached || total.output < last.output {
+            return ControlFlow::Break(None);
+        }
+        ControlFlow::Break(Some(CodexTotals {
+            input: total.input - last.input,
+            cached: total.cached - last.cached,
+            output: total.output - last.output,
+            reasoning: total
+                .reasoning
+                .zip(last.reasoning)
+                .map(|(total, last)| total.saturating_sub(last)),
+        }))
+    })
 }
 
 #[cfg(test)]

@@ -1,5 +1,7 @@
 import type { ProviderDetail } from "../../../../types/bridge";
 import type { LocaleKey } from "../../../../i18n/keys";
+import type { LoginProgress } from "../../../../hooks/useLoginPhase";
+import { LoginProgressNotice } from "../../LoginProgressNotice";
 
 interface Props {
   provider: Pick<ProviderDetail, "dashboardUrl" | "statusPageUrl" | "buyCreditsUrl">;
@@ -8,6 +10,10 @@ interface Props {
   onOpenDashboard: () => void;
   onOpenStatusPage: () => void;
   onBuyCredits: () => void;
+  /** Sign-in progress for "Switch account…", shown under the link row. */
+  loginProgress?: LoginProgress | null;
+  /** Records a manual Copy code for the progress above. */
+  onCodeCopied?: (code: string) => void;
   t: (key: LocaleKey) => string;
 }
 
@@ -23,6 +29,8 @@ export function QuickActionsSection({
   onOpenDashboard,
   onOpenStatusPage,
   onBuyCredits,
+  loginProgress = null,
+  onCodeCopied,
   t,
 }: Props) {
   const links: { key: string; label: LocaleKey; onClick: () => void; disabled?: boolean }[] = [];
@@ -39,18 +47,31 @@ export function QuickActionsSection({
   if (links.length === 0) return null;
 
   return (
-    <div className="provider-detail-links">
-      {links.map((link) => (
-        <button
-          key={link.key}
-          type="button"
-          className="provider-detail-link-btn"
-          disabled={link.disabled}
-          onClick={link.onClick}
-        >
-          {t(link.label)}
-        </button>
-      ))}
-    </div>
+    <>
+      <div className="provider-detail-links">
+        {links.map((link) => (
+          <button
+            key={link.key}
+            type="button"
+            className="provider-detail-link-btn"
+            disabled={link.disabled}
+            onClick={link.onClick}
+          >
+            {t(link.label)}
+          </button>
+        ))}
+      </div>
+      {/* Upstream shows the progress as the "Switch account" subtitle. */}
+      {loginProgress && (
+        <LoginProgressNotice
+          progress={loginProgress}
+          t={t}
+          textClassName="provider-detail-helper"
+          buttonClassName="provider-detail-link-btn"
+          blockClassName="provider-detail-login-progress"
+          onCodeCopied={onCodeCopied}
+        />
+      )}
+    </>
   );
 }

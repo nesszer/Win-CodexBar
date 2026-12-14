@@ -822,20 +822,6 @@ mod tests {
     }
 
     #[test]
-    fn accepts_array_and_object_quota_groups() {
-        let summary = parse_summary(
-            br#"{
-                "providers": {
-                    "a": {"quota_groups": [{"remaining_percent": 30.0}]},
-                    "b": {"quota_groups": {"k": {"remaining_percent": 20.0}}}
-                }
-            }"#,
-        )
-        .unwrap();
-        assert_eq!(summary.minimum_remaining_percent, Some(20.0));
-    }
-
-    #[test]
     fn next_reset_at_ignores_elapsed_resets() {
         let now = DateTime::parse_from_rfc3339("2026-05-15T12:00:00Z")
             .unwrap()

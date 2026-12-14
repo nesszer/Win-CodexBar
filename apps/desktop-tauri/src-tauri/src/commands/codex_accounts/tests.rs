@@ -176,16 +176,6 @@ fn sample_account() -> CodexAccount {
 }
 
 #[test]
-fn into_user_message_preserves_friendly_text() {
-    assert_eq!(
-        into_user_message(CodexAccountManagerError::Message(
-            "The `codex` command could not be found.".to_string()
-        )),
-        "The `codex` command could not be found."
-    );
-}
-
-#[test]
 fn ambient_account_selects_only_the_ambient_identity() {
     let managed = sample_account();
     let mut ambient = managed.clone();

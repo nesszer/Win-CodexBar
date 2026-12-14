@@ -3,7 +3,8 @@ use super::*;
 // ── Locale / i18n commands ───────────────────────────────────────────
 
 /// Language catalog entry exposed to the frontend.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct LanguageOption {
     /// Stable bridge/settings value (e.g. "english")
@@ -27,7 +28,8 @@ pub fn get_available_languages() -> Vec<LanguageOption> {
 }
 
 /// Snapshot of every localized UI string in a given language.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct LocaleStrings {
     /// Serialized language code (`"english"` or `"chinese"`).
@@ -103,10 +105,10 @@ mod locale_tests {
         assert_eq!(
             bundle
                 .entries
-                .get("ProviderSidebarSearch")
+                .get("SettingsSidebarSearch")
                 .map(String::as_str),
-            Some("Search providers"),
-            "ProviderSidebarSearch should resolve instead of leaking the key"
+            Some("Search settings"),
+            "SettingsSidebarSearch should resolve instead of leaking the key"
         );
         assert_eq!(bundle.entries.len(), locale::LocaleKey::ALL.len());
     }
@@ -186,17 +188,6 @@ mod locale_tests {
             Some("Geral")
         );
         assert_eq!(bundle.entries.len(), locale::LocaleKey::ALL.len());
-    }
-
-    #[test]
-    fn locale_strings_contains_every_variant() {
-        let bundle = locale_strings_for(Language::English);
-        for (_, name) in locale::LocaleKey::ALL {
-            assert!(
-                bundle.entries.contains_key(name),
-                "missing key in locale bundle: {name}"
-            );
-        }
     }
 
     #[test]

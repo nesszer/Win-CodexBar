@@ -323,13 +323,8 @@ pub(super) fn summarize_with_identity(
             });
             let model = event.turn.model.as_deref().or(inherited_model);
             let estimated_cost = event.turn.usage.as_ref().and_then(|usage| {
-                let input = usage.system_prompt.checked_add(usage.new_input);
-                let output = usage.output.checked_add(usage.reasoning);
-                if let (Some(input), Some(output)) = (input, output) {
-                    estimate_cost_usd(at, model, input, usage.cache_read, 0, output)
-                } else {
-                    None
-                }
+                let output = usage.output.checked_add(usage.reasoning)?;
+                estimate_cost_usd(at, model, usage.new_input, usage.cache_read, 0, output)
             });
             cost_estimate.record_list_price(model, estimated_cost);
         }
@@ -688,9 +683,8 @@ fn read_generation_rows(
 
 fn token_total(usage: &super::local_proto::ParsedUsage) -> Option<u64> {
     usage
-        .system_prompt
-        .checked_add(usage.new_input)
-        .and_then(|value| value.checked_add(usage.output))
+        .new_input
+        .checked_add(usage.output)
         .and_then(|value| value.checked_add(usage.cache_read))
         .and_then(|value| value.checked_add(usage.reasoning))
 }

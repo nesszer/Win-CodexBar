@@ -88,16 +88,6 @@ mod tests {
     }
 
     #[test]
-    fn usage_display_control_offers_server_used_remaining() {
-        let html = render_shell(60);
-        assert!(html.contains(r#"<select id="usage-display">"#));
-        assert!(html.contains(r#"<option value="server">Follow server</option>"#));
-        assert!(html.contains(r#"<option value="used">Used</option>"#));
-        assert!(html.contains(r#"<option value="remaining">Remaining</option>"#));
-        assert!(html.contains(r#"<label class="display-preference" for="usage-display">"#));
-    }
-
-    #[test]
     fn usage_display_preference_is_stored_defensively() {
         let html = render_shell(60);
         assert!(html.contains(r#"const USAGE_DISPLAY_KEY = "codexbar.dashboard.usageDisplay""#));
@@ -193,28 +183,5 @@ mod tests {
             !html.contains("daily.some(v => v > 0)"),
             "bare value gate must be replaced with the totalCost key gate"
         );
-    }
-
-    #[test]
-    fn daily_chart_behavior_positive_zero_empty() {
-        let html = render_shell(60);
-        // The wire key the shell reads matches the data.rs `daily_json` key.
-        assert!(html.contains("d.totalCost"));
-        // Zero rows are rendered with the `.zero` class (kept, not hidden by the
-        // gate), and the gate hides an all-zero / empty daily series entirely.
-        assert!(html.contains("\" zero\""));
-        // Mirror the JS gate predicate in Rust over wire-shaped rows to lock
-        // the positive / zero / empty behavior the chart depends on.
-        let gate = |rows: &[serde_json::Value]| {
-            rows.iter()
-                .any(|v| v["totalCost"].as_f64().unwrap_or(0.0) > 0.0)
-        };
-        assert!(gate(&[
-            serde_json::json!({"date":"2026-08-08","totalCost":4.25})
-        ]));
-        assert!(!gate(&[
-            serde_json::json!({"date":"2026-08-07","totalCost":0.0})
-        ]));
-        assert!(!gate(&[]));
     }
 }

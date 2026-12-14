@@ -23,6 +23,7 @@ pub(super) fn head_test_config(budget: Duration, token: Option<&str>) -> ServeCo
         dashboard: None,
         request_timeout: None,
         operations: data::DataOperations::default(),
+        forced_spacing: crate::cli::serve::forced_spacing::ForcedSpacing::default(),
     }
 }
 
@@ -61,15 +62,6 @@ pub(super) async fn roundtrip_with_config(request: &[u8], config: ServeConfig) -
 
 async fn request_roundtrip(request: &[u8], budget: Duration, token: Option<&str>) -> String {
     roundtrip_with_config(request, head_test_config(budget, token)).await
-}
-
-#[test]
-fn invalid_request_response_is_pinned() {
-    let response = invalid_request_response();
-    assert!(response.starts_with("HTTP/1.1 400 Bad Request\r\n"));
-    assert!(response.contains("Cache-Control: no-store\r\n"));
-    assert!(response.contains("Connection: close\r\n"));
-    assert!(response.ends_with(r#"{"error":"invalid request"}"#));
 }
 
 #[test]

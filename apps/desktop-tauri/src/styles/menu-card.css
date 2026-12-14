@@ -138,6 +138,11 @@
   fill: var(--provider-accent, var(--usage-bar-normal));
 }
 
+/* A retained reading after a failed quota refresh. Uses the panel secondary-text token (macOS secondaryLabel in the classic look). */
+.menu-metric__progress-fill--retained {
+  fill: var(--text-secondary);
+}
+
 .menu-metric__progress-warning {
   fill: color-mix(in srgb, var(--text-primary) 68%, transparent);
 }

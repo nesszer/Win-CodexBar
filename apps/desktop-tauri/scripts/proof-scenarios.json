@@ -65,6 +65,18 @@
       ]
     },
     {
+      "name": "tray-claude-weekly-only",
+      "query": "window=main&fixture=claude-weekly-only",
+      "size": [310, 1032],
+      "steps": [
+        { "expectNoText": "No active 5h session" },
+        { "click": { "selector": ".provider-grid__item", "label": "Claude" } },
+        { "expectText": ["claude.user@example.com", "Weekly"] },
+        { "expectNoText": ["Session (5h)", "No active 5h session"] },
+        { "screenshot": "tray-claude-weekly-only", "clip": "panel" }
+      ]
+    },
+    {
       "name": "tray-codex-conversations",
       "query": "window=main&fixture=codex-conversations",
       "size": [310, 1032],
@@ -100,6 +112,16 @@
         { "click": { "selector": ".provider-grid__item", "label": "Claude" } },
         { "expectText": ["claude.user@example.com", "Limit Reset Credits", "2 available"] },
         { "screenshot": "tray-claude-reset-credits", "clip": "panel" }
+      ]
+    },
+    {
+      "name": "tray-claude-enterprise-compact",
+      "query": "window=main&fixture=claude-enterprise-compact",
+      "size": [310, 1032],
+      "steps": [
+        { "expectText": ["Claude", "Enterprise", "$9.95", "Limit Reset Credits", "2 available", "Plan renews: Dec 1, 2026"] },
+        { "expectSelector": ".menu-card .card-extra" },
+        { "screenshot": "tray-claude-enterprise-compact", "clip": "panel" }
       ]
     },
     {
@@ -154,6 +176,17 @@
       "steps": [
         { "expectText": ["Your Claude session has expired.", "cursor.user@example.com"] },
         { "screenshot": "tray-errors", "clip": "panel" }
+      ]
+    },
+    {
+      "name": "tray-retained-quota-failed",
+      "query": "window=main&fixture=retained-quota-failed",
+      "size": [310, 1032],
+      "steps": [
+        { "expectSelector": ".menu-metric__progress-fill--retained" },
+        { "expectSelector": ".menu-metric__progress-fill:not(.menu-metric__progress-fill--retained)" },
+        { "expectStyle": { "selector": ".menu-metric__progress-fill--retained", "property": "fill", "value": "rgba(40, 40, 84, 0.6)" } },
+        { "screenshot": "tray-retained-quota-failed", "clip": "panel" }
       ]
     },
     {
@@ -302,6 +335,23 @@
       ]
     },
     {
+      "name": "settings-notifications-alert-toggles",
+      "query": "window=settings&tab=notifications&theme=dark",
+      "size": [880, 620],
+      "steps": [
+        { "expectText": ["Reset credit expiry reminders", "Reminds you 3 days, 1 day and 1 hour before a Codex limit reset credit expires.", "Upcoming reset warnings", "Warns for Codex before the weekly limit resets while quota is unused."] },
+        { "expectSelector": "input[aria-label=\"Reset credit expiry reminders\"]:checked" },
+        { "click": { "selector": "input", "label": "Reset credit expiry reminders" } },
+        { "expectCall": { "cmd": "update_settings", "args": { "patch": { "codexResetCreditExpiryNotificationsEnabled": false } } } },
+        { "expectSelector": "input[aria-label=\"Reset credit expiry reminders\"]:not(:checked)" },
+        { "expectSelector": "input[aria-label=\"Upcoming reset warnings\"]:not(:checked)" },
+        { "click": { "selector": "input", "label": "Upcoming reset warnings" } },
+        { "expectCall": { "cmd": "update_settings", "args": { "patch": { "upcomingResetNotificationsEnabled": true } } } },
+        { "expectSelector": "input[aria-label=\"Upcoming reset warnings\"]:checked" },
+        { "screenshot": "settings-notifications-alert-toggles" }
+      ]
+    },
+    {
       "name": "settings-providers",
       "query": "window=settings&tab=providers&theme=dark",
       "size": [880, 620],
@@ -325,6 +375,22 @@
         { "click": { "selector": "button", "label": "Provider list options" } },
         { "expectSelector": ".providers-sidebar-menu > button:nth-of-type(2):not(:disabled)" },
         { "screenshot": "settings-provider-sidebar-restore-default-sorted" }
+      ]
+    },
+    {
+      "name": "settings-sidebar-search-pane-titles",
+      "query": "window=settings&tab=general&theme=dark",
+      "size": [880, 620],
+      "steps": [
+        { "type": { "selector": "input", "label": "Search settings", "text": "menu bar" } },
+        { "expectOrder": { "selector": ".settings-sidebar__pane .settings-sidebar__label", "texts": ["Menu Bar"] } },
+        { "expectNoText": ["No matching settings or providers", "No matching providers"] },
+        { "screenshot": "settings-sidebar-search-pane-titles" },
+        { "click": { "selector": "button", "label": "Menu Bar" } },
+        { "expectSelector": "[data-pane-id=menuBar][aria-current=page]" },
+        { "type": { "selector": "input", "label": "Search settings", "text": "no such setting" } },
+        { "expectText": ["No matching settings or providers"] },
+        { "screenshot": "settings-sidebar-search-no-match" }
       ]
     },
     {
@@ -385,6 +451,59 @@
       ]
     },
     {
+      "name": "settings-openaiapi-organization-id",
+      "query": "window=settings&tab=providers:openaiapi&theme=dark",
+      "size": [880, 620],
+      "steps": [
+        { "expectText": ["OpenAI API", "Organization ID", "Sent as OpenAI-Organization on the legacy credit balance request only."] },
+        { "type": { "selector": "input", "label": "Organization ID", "text": " org-proof " } },
+        { "click": { "selector": ".provider-detail-helper", "label": "Optional. Sent as OpenAI-Organization on the legacy credit balance request only. Leave blank to use OPENAI_ORGANIZATION_ID if set, then OPENAI_ORG_ID, otherwise the key's default organization." } },
+        { "expectCall": { "cmd": "update_settings", "args": { "patch": { "openAiOrganizationId": "org-proof" } } } },
+        { "screenshot": "settings-openaiapi-organization-id" }
+      ]
+    },
+    {
+      "name": "settings-workbuddy-manual-user-agent",
+      "query": "window=settings&tab=providers:workbuddy&fixture=workbuddy-manual-cookies&theme=dark",
+      "size": [880, 620],
+      "steps": [
+        { "expectText": ["WorkBuddy", "Cookie source", "Automatic", "Manual", "Off"] },
+        { "expectNoText": "User-Agent" },
+        { "click": { "selector": "button", "label": "Manual", "near": "Cookie source" } },
+        { "expectCall": { "cmd": "set_provider_cookie_source", "args": { "providerId": "workbuddy", "source": "manual" } } },
+        { "expectText": ["User-Agent", "Optional. Paste the User-Agent value from the same request as the Cookie."] },
+        { "type": { "selector": "input", "label": "User-Agent", "text": "Mozilla/5.0 Edge fixture" } },
+        { "click": { "selector": ".provider-detail-helper", "label": "Optional. Paste the User-Agent value from the same request as the Cookie." } },
+        { "expectCall": { "cmd": "update_settings", "args": { "patch": { "workBuddyUserAgent": "Mozilla/5.0 Edge fixture" } } } },
+        { "screenshot": "settings-workbuddy-manual-user-agent" }
+      ]
+    },
+    {
+      "name": "settings-mimo-token-plan-key",
+      "query": "window=settings&tab=providers:mimo&fixture=mimo-token-plan-key&theme=dark",
+      "size": [880, 760],
+      "steps": [
+        { "expectText": ["Xiaomi MiMo", "Usage source", "Auto", "API", "Browser cookies", "Uses the configured Token Plan API key; browser cookies are read only when no key is saved in Settings."] },
+        { "expectText": ["Region", "China mainland", "Singapore", "API Key", "Optional: a Token Plan API key (tp-…) reads Token Plan quota without browser cookies. Pick the API region that matches your Token Plan base URL."] },
+        { "expectSelector": ".provider-detail-region select[aria-label=\"Region\"] option[value=\"sgp\"]" },
+        { "click": { "selector": "button", "label": "API", "near": "Usage source" } },
+        { "expectCall": { "cmd": "set_provider_usage_source", "args": { "providerId": "mimo", "source": "oauth" } } },
+        { "screenshot": "settings-mimo-token-plan-key" }
+      ]
+    },
+    {
+      "name": "settings-pi-block-logo",
+      "query": "window=settings&tab=providers:pi&fixture=pi-icon&theme=dark",
+      "size": [880, 620],
+      "steps": [
+        { "expectText": "Pi" },
+        { "expectSelector": "[data-provider-id=\"pi\"] .provider-icon--svg svg path[d=\"M420 280H280V140H0V0H420V280Z\"]" },
+        { "click": { "selector": "[data-provider-id=\"pi\"] .providers-sidebar__name", "label": "Pi" } },
+        { "expectInView": { "selector": "[data-provider-id=\"pi\"]", "container": ".settings-sidebar__scroll" } },
+        { "screenshot": "settings-pi-block-logo" }
+      ]
+    },
+    {
       "name": "settings-cursor-named-extra-metric",
       "query": "window=settings&tab=providers:cursor&theme=dark",
       "size": [880, 620],
@@ -403,6 +522,21 @@
       ]
     },
     {
+      "name": "settings-perplexity-named-extra-metric",
+      "query": "window=settings&tab=providers:perplexity&fixture=perplexity-org-credits&theme=dark",
+      "size": [880, 620],
+      "steps": [
+        { "expectText": ["Perplexity", "Menu and floating bar metric", "Organization"] },
+        { "expectField": { "label": "Menu and floating bar metric", "value": "automatic", "options": ["Automatic", "Credits", "Bonus credits", "Tertiary", "Organization"] } },
+        { "expectNoText": "Extra usage" },
+        { "select": { "label": "Menu and floating bar metric", "value": "extra:org-credits" } },
+        { "expectCall": { "cmd": "update_settings", "args": { "patch": { "providerMetrics": { "perplexity": "extra:org-credits" } } } } },
+        { "expectField": { "label": "Menu and floating bar metric", "value": "extra:org-credits" } },
+        { "click": { "selector": ".settings-field__label", "label": "Menu and floating bar metric" } },
+        { "screenshot": "settings-perplexity-named-extra-metric" }
+      ]
+    },
+    {
       "name": "settings-claudeplatform-cookie-source",
       "query": "window=settings&tab=providers:claudeplatform&fixture=claudeplatform&theme=dark",
       "size": [880, 620],
@@ -418,6 +552,33 @@
         { "expectCall": { "cmd": "set_provider_cookie_source", "args": { "providerId": "claudeplatform", "source": "auto" } } },
         { "expectSelector": ".provider-detail-cookie-source .provider-detail-segmented__option.is-active" },
         { "screenshot": "settings-claudeplatform-cookie-source" }
+      ]
+    },
+    {
+      "name": "settings-googledeveloper-cookie-source",
+      "query": "window=settings&tab=providers:googledeveloper&fixture=googledeveloper&theme=dark",
+      "size": [880, 620],
+      "steps": [
+        { "expectText": ["Google Developer Program", "Cookie source", "Automatic", "Manual", "Off"] },
+        { "expectSelector": "[data-provider-id=\"googledeveloper\"] .provider-icon--svg svg" },
+        { "screenshot": "settings-googledeveloper" },
+        { "click": { "selector": "button", "label": "Manual", "near": "Cookie source" } },
+        { "expectCall": { "cmd": "set_provider_cookie_source", "args": { "providerId": "googledeveloper", "source": "manual" } } },
+        { "click": { "selector": "button", "label": "Off", "near": "Cookie source" } },
+        { "expectCall": { "cmd": "set_provider_cookie_source", "args": { "providerId": "googledeveloper", "source": "off" } } },
+        { "click": { "selector": "button", "label": "Automatic", "near": "Cookie source" } },
+        { "expectCall": { "cmd": "set_provider_cookie_source", "args": { "providerId": "googledeveloper", "source": "auto" } } },
+        { "expectSelector": ".provider-detail-cookie-source .provider-detail-segmented__option.is-active" },
+        { "screenshot": "settings-googledeveloper-cookie-source" }
+      ]
+    },
+    {
+      "name": "flyout-googledeveloper-credit",
+      "query": "window=flyout&fixture=googledeveloper&theme=dark",
+      "size": [310, 1032],
+      "steps": [
+        { "expectText": ["Google Developer Program", "Cloud credits", "Credits", "$12.50 of $20.00 left", "Expires 2027-11-07"] },
+        { "screenshot": "flyout-googledeveloper-credit", "clip": "panel" }
       ]
     },
     {
@@ -452,6 +613,23 @@
         { "expectSelector": "input[aria-label=\"Local sessions only\"]:checked" },
         { "expectSelector": "input[aria-label=\"Additional SSH hosts\"]:disabled" },
         { "screenshot": "settings-menu-agent-sessions-local-only-on" }
+      ]
+    },
+    {
+      "name": "settings-menu-floatbar-provider-order",
+      "query": "window=settings&tab=menu&theme=dark",
+      "size": [880, 900],
+      "steps": [
+        { "expectText": ["Keep Provider Order", "Shows providers in your provider order instead of sorting them by usage."] },
+        { "expectOrder": { "selector": ".settings-section:has(input[aria-label=\"Floating bar opacity\"]) .settings-field:has(input.toggle:disabled) .settings-field__label", "texts": [] } },
+        { "click": { "selector": "input.toggle", "label": "", "near": "Keep Provider Order" } },
+        { "expectCall": { "cmd": "update_settings", "args": { "patch": { "floatBarUseProviderOrder": true } } } },
+        { "screenshot": "settings-menu-floatbar-provider-order-enabled" },
+        { "click": { "selector": "input.toggle", "label": "", "near": "Show Floating Bar" } },
+        { "expectCall": { "cmd": "update_settings", "args": { "patch": { "floatBarEnabled": false } } } },
+        { "expectOrder": { "selector": ".settings-section:has(input[aria-label=\"Floating bar opacity\"]) .settings-field:has(input.toggle:disabled) .settings-field__label", "texts": ["Show Local Cost", "Show Reset Time Inline", "Show Session and Weekly", "Keep Provider Order", "Invert Colors", "Click-Through"] } },
+        { "click": { "selector": "input.toggle", "label": "", "near": "Keep Provider Order" } },
+        { "screenshot": "settings-menu-floatbar-provider-order-disabled" }
       ]
     },
     {
@@ -524,6 +702,35 @@
       ]
     },
     {
+      "name": "flyout-trustedrouter-limit",
+      "query": "window=flyout&fixture=trustedrouter&theme=dark",
+      "size": [310, 1032],
+      "steps": [
+        { "expectText": ["TrustedRouter", "Limit", "$3.40 / $10.00", "Remaining", "$6.60", "Spending limit", "$10.00"] },
+        { "expectNoText": ["Lasts until reset", "Available balance"] },
+        { "screenshot": "flyout-trustedrouter-limit", "clip": "panel" }
+      ]
+    },
+    {
+      "name": "flyout-trustedrouter-unlimited",
+      "query": "window=flyout&fixture=trustedrouter-unlimited&theme=dark",
+      "size": [310, 1032],
+      "steps": [
+        { "expectText": ["TrustedRouter", "Today", "This week", "Total usage"] },
+        { "expectNoText": ["Remaining", "Spending limit", "$3.40 / $10.00", "$3.25 spent"] },
+        { "screenshot": "flyout-trustedrouter-unlimited", "clip": "panel" }
+      ]
+    },
+    {
+      "name": "settings-trustedrouter",
+      "query": "window=settings&tab=providers:trustedrouter&fixture=trustedrouter&theme=dark",
+      "size": [880, 1400],
+      "steps": [
+        { "expectText": ["TrustedRouter", "Remaining", "$6.60", "Total usage"] },
+        { "screenshot": "settings-trustedrouter" }
+      ]
+    },
+    {
       "name": "flyout-vercel-budget",
       "query": "window=flyout&fixture=vercel&theme=dark",
       "size": [310, 1032],
@@ -573,6 +780,56 @@
         { "expectText": ["Kimi", "Total usage", "Bonus credits", "Invite to Earn Credit", "75% left", "Expires Dec 31, 2026", "Welcome Credit", "40% left"] },
         { "expectNoText": ["Reservation Bonus", "Expired grant"] },
         { "screenshot": "flyout-kimi-bonus-credits", "clip": "panel" }
+      ]
+    },
+    {
+      "name": "flyout-notion-personal-allowances",
+      "query": "window=flyout&fixture=notion-personal-allowances&theme=dark",
+      "size": [310, 1032],
+      "steps": [
+        { "expectText": ["Notion AI", "Standard", "Select", "Personal credits", "Standard remaining", "1,365.331 credits", "134.669 / 1,500 used", "Select remaining", "500 credits", "Notion Credits", "Remaining credits", "300"] },
+        { "expectNoText": ["Rolling", "Monthly"] },
+        { "screenshot": "flyout-notion-personal-allowances", "clip": "panel" }
+      ]
+    },
+    {
+      "name": "tray-long-detail-rows",
+      "query": "window=main&fixture=long-detail-rows",
+      "size": [310, 1032],
+      "steps": [
+        { "click": { "selector": ".provider-grid__item", "label": "Claude" } },
+        { "expectText": ["Status", "Per-model breakdown unavailable (rate limited until 2:32pm)"] },
+        { "screenshot": "tray-long-detail-status", "clip": "panel" },
+        { "expectNoOverflow": ".card-kv__label" },
+        { "expectNoOverflow": ".card-kv__value" },
+        { "click": { "selector": ".provider-grid__item", "label": "Kimi" } },
+        { "expectText": ["Invite to Earn Credit", "75% left", "Expires Dec 31, 2026 at 11:59 PM"] },
+        { "screenshot": "tray-long-detail-label", "clip": "panel" },
+        { "expectNoOverflow": ".card-kv__label" },
+        { "expectNoOverflow": ".card-kv__secondary" },
+        { "click": { "selector": ".provider-grid__item", "label": "z.ai" } },
+        { "expectText": ["Coding Plan usage", "Unavailable", "Check Usage Dashboard for complete plan usage."] },
+        { "screenshot": "tray-long-detail-hint", "clip": "panel" },
+        { "expectNoOverflow": ".card-kv__label" },
+        { "expectNoOverflow": ".card-kv__secondary" }
+      ]
+    },
+    {
+      "name": "flyout-opendesign-subscription",
+      "query": "window=flyout&fixture=opendesign-subscription&theme=dark",
+      "size": [310, 1032],
+      "steps": [
+        { "expectText": ["OpenDesign", "Session", "Weekly", "35% used", "58% used"] },
+        { "screenshot": "flyout-opendesign-subscription", "clip": "panel" }
+      ]
+    },
+    {
+      "name": "flyout-workbuddy-reward-credits",
+      "query": "window=flyout&fixture=workbuddy-reward-credits&theme=dark",
+      "size": [310, 1032],
+      "steps": [
+        { "expectText": ["WorkBuddy", "3,250.5 / 5,000 credits left", "Rewards", "400 / 1,500 credits left", "Reward expiry", "Nov 11"] },
+        { "screenshot": "flyout-workbuddy-reward-credits", "clip": "panel" }
       ]
     },
     {
@@ -733,6 +990,49 @@
       ]
     },
     {
+      "name": "settings-usage-spend-models",
+      "query": "window=settings&tab=usageSpend&fixture=usage-spend-models&theme=dark",
+      "size": [
+        880,
+        900
+      ],
+      "steps": [
+        {
+          "click": {
+            "selector": "[role=tab]",
+            "label": "Models"
+          }
+        },
+        {
+          "expectText": [
+            "proof-model-a",
+            "30%",
+            "Estimated spend",
+            "Show all (7)",
+            "Tracked tokens"
+          ]
+        },
+        {
+          "expectNoText": "proof-model-g"
+        },
+        {
+          "screenshot": "settings-usage-spend-models-collapsed"
+        },
+        {
+          "click": {
+            "selector": "button",
+            "label": "Show all (7)"
+          }
+        },
+        {
+          "expectText": "proof-model-g"
+        },
+        {
+          "screenshot": "settings-usage-spend-models-all"
+        }
+      ]
+    },
+    {
       "name": "settings-claude-token-account-edit-reorder",
       "query": "window=settings&tab=providers:claude&fixture=default&theme=dark",
       "size": [
@@ -890,6 +1190,45 @@
         { "expectText": ["WORKSTATION-A — 2", "BUILD-BOX — 1", "LAB-HOST — unreachable", "ssh: connection timed out", "example-project"] },
         { "expectNoText": "LAB-HOST — 0" },
         { "screenshot": "tray-agent-sessions-hosts", "clip": "panel" }
+      ]
+    },
+    {
+      "name": "flyout-siliconflow-balance",
+      "query": "window=flyout&fixture=siliconflow-balance&theme=dark",
+      "size": [310, 1032],
+      "steps": [
+        { "expectText": ["SiliconFlow", "Balance", "CN¥42.50", "Purchased", "CN¥40.00", "Bonus", "CN¥2.50"] },
+        { "screenshot": "flyout-siliconflow-balance", "clip": "panel" }
+      ]
+    },
+    {
+      "name": "settings-siliconflow-api-key",
+      "query": "window=settings&tab=providers:siliconflow&fixture=siliconflow-balance&theme=dark",
+      "size": [880, 1040],
+      "steps": [
+        { "expectText": ["SiliconFlow", "API Key", "Not set", "China (siliconflow.cn, CNY)", "International (siliconflow.com, USD)"] },
+        { "screenshot": "settings-siliconflow-api-key" }
+      ]
+    },
+    {
+      "name": "flyout-tripo-credits",
+      "query": "window=flyout&fixture=tripo-credits&theme=dark",
+      "size": [310, 1032],
+      "steps": [
+        { "expectText": ["Tripo", "Balance", "842.75", "Reserved", "60.25"] },
+        { "screenshot": "flyout-tripo-credits", "clip": "panel" }
+      ]
+    },
+    {
+      "name": "settings-tripo-credits",
+      "query": "window=settings&tab=providers:tripo&fixture=tripo-credits&theme=dark",
+      "size": [880, 620],
+      "steps": [
+        { "expectText": ["Tripo", "Balance", "842.75", "Reserved"] },
+        { "expectSelector": "[data-provider-id=\"tripo\"] .provider-icon--svg svg path[d^=\"M91.473\"]" },
+        { "click": { "selector": "[data-provider-id=\"tripo\"] .providers-sidebar__name", "label": "Tripo" } },
+        { "expectInView": { "selector": "[data-provider-id=\"tripo\"]", "container": ".settings-sidebar__scroll" } },
+        { "screenshot": "settings-tripo-credits" }
       ]
     }
   ]

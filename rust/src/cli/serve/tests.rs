@@ -32,6 +32,64 @@ fn parses_usage_route_provider_query() {
 }
 
 #[test]
+fn parses_usage_refresh_query_only_for_exact_one() {
+    for (path, expected) in [
+        ("/usage", false),
+        ("/usage?refresh=1", true),
+        ("/usage?refresh=0", false),
+        ("/usage?refresh=true", false),
+        ("/usage?provider=codex&refresh=1", true),
+    ] {
+        let request = parse_request(&format!(
+            "GET {path} HTTP/1.1\r\nHost: localhost:8080\r\n\r\n"
+        ))
+        .unwrap();
+        let expected_provider = path.contains("provider=codex").then(|| "codex".to_string());
+        assert_eq!(
+            resolve_route(&request),
+            Some(ServeRoute::Usage {
+                provider: expected_provider,
+                refresh: expected,
+                all_accounts: false,
+            }),
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn parses_usage_all_accounts_query_like_upstream() {
+    for (path, provider, expected) in [
+        ("/usage", None, false),
+        ("/usage?allAccounts=true", None, true),
+        ("/usage?allAccounts=1", None, true),
+        ("/usage?allAccounts=yes", None, true),
+        ("/usage?allAccounts=%20YES%20", None, true),
+        ("/usage?allAccounts=false", None, false),
+        ("/usage?allAccounts=on", None, false),
+        (
+            "/usage?provider=claude&allAccounts=true",
+            Some("claude"),
+            true,
+        ),
+    ] {
+        let request = parse_request(&format!(
+            "GET {path} HTTP/1.1\r\nHost: localhost:8080\r\n\r\n"
+        ))
+        .unwrap();
+        assert_eq!(
+            resolve_route(&request),
+            Some(ServeRoute::Usage {
+                provider: provider.map(str::to_string),
+                refresh: false,
+                all_accounts: expected,
+            }),
+            "{path}"
+        );
+    }
+}
+
+#[test]
 fn parses_authorization_header() {
     let request = parse_request(
         "GET /usage HTTP/1.1\r\nHost: localhost:8080\r\nAuthorization: Bearer secret-token\r\n\r\n",

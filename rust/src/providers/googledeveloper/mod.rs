@@ -1,0 +1,646 @@
+//! Google Developer Program: the monthly Gen AI credit that Google AI Pro and
+//! Ultra include, read with the signed-in Google session at
+//! me.developers.google.com/benefits.
+//!
+//! Ported from upstream CodexBar (`Resources/Plugins/googledeveloper.ts`,
+//! `Providers/GoogleDeveloper/GoogleDeveloperProviderDescriptor.swift`, #5035).
+//! The benefits page and its batchexecute RPC are undocumented, so any drift is
+//! a parse failure, never a guessed value. Cookies, tokens and account emails
+//! are never logged or echoed in errors.
+
+#[cfg(test)]
+mod tests;
+
+use std::time::Duration;
+
+use async_trait::async_trait;
+use chrono::{DateTime, Local, Utc};
+use reqwest::{
+    Client, StatusCode, Url,
+    header::{ACCEPT, CONTENT_TYPE, COOKIE, ORIGIN, REFERER},
+};
+use serde_json::{Value, json};
+
+use crate::browser::cookies::CookieRequestScope;
+use crate::browser::session_scan::{BrowserCookieStore, SystemCookieStore};
+use crate::core::{
+    CostSnapshot, FetchContext, ManualEmptyCookiePolicy, Provider, ProviderDisplayDetail,
+    ProviderError, ProviderFetchResult, ProviderId, ProviderMetadata, ProviderStateKind,
+    RateWindow, SourceMode, UsageSnapshot,
+};
+use crate::locale::LocaleKey;
+use crate::providers::{
+    BoundedBodyError, BrowserCookieSessions, browser_cookie_request_sessions_from, format,
+    normalize_cookie_header, read_bounded_response,
+};
+
+const BASE_URL: &str = "https://me.developers.google.com";
+const BENEFITS_PATH: &str = "/benefits";
+const DASHBOARD_URL: &str = "https://me.developers.google.com/benefits";
+const BENEFITS_HINT: &str = "me.developers.google.com/benefits";
+const SIGN_IN_URL: &str = "https://me.developers.google.com/";
+/// Google session cookies live on `.google.com`; only the ones a browser
+/// sends to me.developers.google.com are used.
+pub(crate) const COOKIE_SCOPE: CookieRequestScope = CookieRequestScope {
+    scan_domain: "google.com",
+    host: "me.developers.google.com",
+};
+const TOKEN_KEY: &str = "SNlM0e";
+const EMAIL_KEY: &str = "oPEP7c";
+const RPC_ID: &str = "Ro0AYc";
+/// Benefit type of the monthly Gen AI and Cloud credit of Google AI Pro/Ultra.
+const CREDIT_BENEFIT_TYPE: i64 = 19;
+/// Accounts a profile can expose through the `authuser` index.
+const MAX_ACCOUNTS: u32 = 8;
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
+const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
+const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
+const NANOS_PER_UNIT: i128 = 1_000_000_000;
+const NANOS_PER_UNIT_F64: f64 = 1_000_000_000.0;
+const BILLING_SECTION: &str = "Billing";
+const CLOUD_CREDITS_SECTION: &str = "Cloud credits";
+
+const COOKIES_OFF: &str = "Google Developer Program cookies are disabled.";
+const MISSING_SESSION: &str = "No Google Developer Program session cookies found. Sign in at me.developers.google.com/benefits or paste a Cookie header.";
+const SESSION_EXPIRED: &str = "Google session expired or invalid. Sign in at me.developers.google.com/benefits or paste a Cookie header.";
+const NO_CREDIT: &str = "No Cloud credit found. Check your Google Developer Program benefits.";
+const PARSE_FAILED: &str =
+    "Google Developer Program returned an unrecognized response. Update CodexBar and try again.";
+const RATE_LIMITED: &str = "Google Developer Program is rate limiting requests. Try again later.";
+const UNAVAILABLE: &str = "Google Developer Program request failed. Try refreshing later.";
+
+pub struct GoogleDeveloperProvider {
+    metadata: ProviderMetadata,
+    client: Option<Client>,
+    base_url: String,
+}
+
+/// What one browser session produced.
+enum SessionOutcome {
+    Usage(Box<ProviderFetchResult>),
+    /// Signed out or rejected; the next browser session may be tried.
+    Rejected,
+}
+
+/// The batchexecute reply for one account.
+enum Rpc {
+    /// The Google session was rejected while reading benefits.
+    Denied,
+    /// The RPC returned an error entry for this account; the account is skipped.
+    Failed,
+    Payload(String),
+}
+
+/// A Google Money value in nano-units of its currency.
+struct Money {
+    currency: String,
+    nanos: i128,
+}
+
+struct AppliedCredit {
+    granted: Money,
+    remaining: Money,
+    billing_id: Option<String>,
+    expires: Option<DateTime<Utc>>,
+    granted_at: Option<DateTime<Utc>>,
+}
+
+enum Credit {
+    Applied(Box<AppliedCredit>),
+    /// The credit exists but no billing account carries it yet.
+    Unapplied,
+    /// The account has no Cloud credit benefit.
+    Absent,
+}
+
+impl GoogleDeveloperProvider {
+    pub fn new() -> Self {
+        Self::with_base_url(BASE_URL)
+    }
+
+    fn with_base_url(base_url: &str) -> Self {
+        let client = crate::core::credentialed_http_client_builder()
+            .cookie_store(false)
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(REQUEST_TIMEOUT)
+            .build()
+            .ok();
+        Self {
+            metadata: ProviderMetadata {
+                id: ProviderId::GoogleDeveloper,
+                display_name: "Google Developer Program",
+                session_label: "Cloud credits",
+                weekly_label: "Balance",
+                supports_opus: false,
+                supports_credits: false,
+                default_enabled: false,
+                is_primary: false,
+                dashboard_url: Some(DASHBOARD_URL),
+                status_page_url: None,
+                tertiary_label_key: None,
+            },
+            client,
+            base_url: base_url.trim_end_matches('/').to_owned(),
+        }
+    }
+
+    fn client(&self) -> Result<&Client, ProviderError> {
+        self.client.as_ref().ok_or_else(|| {
+            ProviderError::Other(
+                "Could not create a secure Google Developer Program HTTP client.".into(),
+            )
+        })
+    }
+
+    /// A pasted header is the only session tried. Otherwise each browser's
+    /// session is tried in turn, moving on only after a rejected session.
+    async fn fetch_web<S: BrowserCookieStore>(
+        &self,
+        ctx: &FetchContext,
+        store: S,
+    ) -> Result<ProviderFetchResult, ProviderError> {
+        if let Some(raw) = ctx.manual_cookie_header.as_deref() {
+            let cookie = normalize_cookie_header(raw).ok_or_else(missing_session)?;
+            return match self.fetch_session(&cookie).await? {
+                SessionOutcome::Usage(result) => Ok(*result),
+                SessionOutcome::Rejected => Err(session_expired()),
+            };
+        }
+        if ctx.manual_cookie_missing {
+            return Err(missing_session());
+        }
+        let sessions = browser_cookie_request_sessions_from(store, ctx, COOKIE_SCOPE);
+        self.fetch_sessions(sessions).await
+    }
+
+    async fn fetch_sessions<S: BrowserCookieStore>(
+        &self,
+        mut sessions: BrowserCookieSessions<S>,
+    ) -> Result<ProviderFetchResult, ProviderError> {
+        let mut rejected = false;
+        for header in sessions.by_ref() {
+            let Some(cookie) = normalize_cookie_header(&header) else {
+                continue;
+            };
+            match self.fetch_session(&cookie).await? {
+                SessionOutcome::Usage(result) => return Ok(*result),
+                SessionOutcome::Rejected => rejected = true,
+            }
+        }
+        if rejected {
+            return Err(session_expired());
+        }
+        Err(match sessions.exhaustion_error() {
+            ProviderError::NoCookies => missing_session(),
+            error => error,
+        })
+    }
+
+    /// Walks the account indexes of one browser profile. The first account
+    /// with an applied Cloud credit wins. An unapplied credit is used only if
+    /// no later account has an applied one. A signed-out profile is rejected.
+    async fn fetch_session(&self, cookie: &str) -> Result<SessionOutcome, ProviderError> {
+        let client = self.client()?;
+        let mut seen: Vec<String> = Vec::new();
+        let mut unapplied_email: Option<String> = None;
+        let mut signed_in = false;
+        for authuser in 0..MAX_ACCOUNTS {
+            let Some((token, email)) = self.account_page(client, cookie, authuser).await? else {
+                break;
+            };
+            if seen.contains(&email) {
+                break;
+            }
+            let rpc = self.benefits_rpc(client, cookie, authuser, &token).await?;
+            if matches!(rpc, Rpc::Denied) {
+                // A rejected account ends this profile's walk. Accounts already
+                // signed in keep their result, as upstream's `break` does.
+                break;
+            }
+            seen.push(email.clone());
+            signed_in = true;
+            let Rpc::Payload(payload) = rpc else {
+                continue;
+            };
+            match parse_credit(&payload)? {
+                Credit::Applied(credit) => {
+                    return Ok(SessionOutcome::Usage(Box::new(applied_result(
+                        &credit, &email,
+                    ))));
+                }
+                Credit::Unapplied => {
+                    if unapplied_email.is_none() {
+                        unapplied_email = Some(email);
+                    }
+                }
+                Credit::Absent => {}
+            }
+        }
+        if let Some(email) = unapplied_email {
+            return Ok(SessionOutcome::Usage(Box::new(unapplied_result(&email))));
+        }
+        if signed_in {
+            return Err(ProviderError::Other(NO_CREDIT.into()));
+        }
+        Ok(SessionOutcome::Rejected)
+    }
+
+    /// The page's XSRF token and signed-in email, or `None` when the account
+    /// index is signed out or the session was rejected.
+    async fn account_page(
+        &self,
+        client: &Client,
+        cookie: &str,
+        authuser: u32,
+    ) -> Result<Option<(String, String)>, ProviderError> {
+        let response = client
+            .get(format!(
+                "{}{BENEFITS_PATH}?authuser={authuser}",
+                self.base_url
+            ))
+            .header(ACCEPT, "text/html")
+            .header(COOKIE, cookie)
+            .send()
+            .await?;
+        if !accepted(response.status())? {
+            return Ok(None);
+        }
+        let html = read_text(response).await?;
+        let token = page_value(&html, TOKEN_KEY)?;
+        let email = page_value(&html, EMAIL_KEY)?;
+        Ok(token.zip(email))
+    }
+
+    async fn benefits_rpc(
+        &self,
+        client: &Client,
+        cookie: &str,
+        authuser: u32,
+        token: &str,
+    ) -> Result<Rpc, ProviderError> {
+        let url = format!(
+            "{}/_/GoogleDeveloperProfile/data/batchexecute?rpcids={RPC_ID}&source-path=%2Fbenefits&hl=en&authuser={authuser}&rt=c",
+            self.base_url
+        );
+        let request = json!([[[RPC_ID, "[]", null, "generic"]]]).to_string();
+        let form = Url::parse_with_params(
+            "https://form.invalid/",
+            [("f.req", request.as_str()), ("at", token)],
+        )
+        .map_err(|_| parse_failed())?;
+        let response = client
+            .post(url)
+            .header(ORIGIN, BASE_URL)
+            .header(REFERER, DASHBOARD_URL)
+            .header(COOKIE, cookie)
+            .header(
+                CONTENT_TYPE,
+                "application/x-www-form-urlencoded;charset=UTF-8",
+            )
+            .body(form.query().unwrap_or_default().to_owned())
+            .send()
+            .await?;
+        if !accepted(response.status())? {
+            return Ok(Rpc::Denied);
+        }
+        let text = read_text(response).await?;
+        Ok(match rpc_payload(&text)? {
+            Some(payload) => Rpc::Payload(payload),
+            None => Rpc::Failed,
+        })
+    }
+}
+
+impl Default for GoogleDeveloperProvider {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[async_trait]
+impl Provider for GoogleDeveloperProvider {
+    fn id(&self) -> ProviderId {
+        ProviderId::GoogleDeveloper
+    }
+
+    fn metadata(&self) -> &ProviderMetadata {
+        &self.metadata
+    }
+
+    async fn fetch_usage(&self, ctx: &FetchContext) -> Result<ProviderFetchResult, ProviderError> {
+        match ctx.source_mode {
+            SourceMode::Auto | SourceMode::Web => self.fetch_web(ctx, SystemCookieStore).await,
+            // The shell maps an Off cookie source to Cli for web-only
+            // providers; upstream reports that cookies are disabled.
+            SourceMode::Cli => Err(ProviderError::Other(COOKIES_OFF.into())),
+            SourceMode::OAuth => Err(ProviderError::UnsupportedSource(SourceMode::OAuth)),
+        }
+    }
+
+    fn menu_bar_primary_label(&self) -> Option<&'static str> {
+        Some("Cloud credits")
+    }
+
+    fn available_sources(&self) -> Vec<SourceMode> {
+        vec![SourceMode::Auto, SourceMode::Web]
+    }
+
+    fn supports_web(&self) -> bool {
+        true
+    }
+
+    /// Manual mode sends only the pasted header, so an empty manual source
+    /// must not fall back to a browser session.
+    fn manual_empty_cookie_policy(&self) -> ManualEmptyCookiePolicy {
+        ManualEmptyCookiePolicy::FailClosedWeb
+    }
+
+    /// The provider walks browsers itself so a rejected session can move on
+    /// to the next browser.
+    fn owns_browser_cookie_resolution(&self) -> bool {
+        true
+    }
+
+    fn cookie_request_scope(&self) -> Option<CookieRequestScope> {
+        Some(COOKIE_SCOPE)
+    }
+
+    fn error_state_kind(&self, error: &ProviderError) -> ProviderStateKind {
+        match error {
+            ProviderError::Other(message) if message == SESSION_EXPIRED => {
+                ProviderStateKind::ExpiredSession
+            }
+            _ => error.state_kind(),
+        }
+    }
+}
+
+fn missing_session() -> ProviderError {
+    ProviderError::BrowserSignInRequired {
+        message: MISSING_SESSION.into(),
+        sign_in_url: SIGN_IN_URL.into(),
+    }
+}
+
+fn session_expired() -> ProviderError {
+    ProviderError::Other(SESSION_EXPIRED.into())
+}
+
+fn parse_failed() -> ProviderError {
+    ProviderError::Parse(PARSE_FAILED.into())
+}
+
+/// `Ok(true)` for 200, `Ok(false)` when the session was rejected (3xx,
+/// 401, 403), and an error for every other status.
+fn accepted(status: StatusCode) -> Result<bool, ProviderError> {
+    match status {
+        StatusCode::OK => Ok(true),
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Ok(false),
+        StatusCode::TOO_MANY_REQUESTS => Err(ProviderError::Other(RATE_LIMITED.into())),
+        status if status.is_redirection() => Ok(false),
+        _ => Err(ProviderError::Other(UNAVAILABLE.into())),
+    }
+}
+
+async fn read_text(response: reqwest::Response) -> Result<String, ProviderError> {
+    let body = read_bounded_response(response, MAX_RESPONSE_BYTES)
+        .await
+        .map_err(|error| match error {
+            BoundedBodyError::Read(error) => ProviderError::Network(error),
+            BoundedBodyError::TooLarge => parse_failed(),
+        })?;
+    Ok(String::from_utf8_lossy(&body).into_owned())
+}
+
+/// A JSON string stored as "key":"..." in the benefits page, decoded. A missing
+/// marker is Ok(None). A matched literal that does not decode is a parse
+/// failure, as upstream's json() treats it.
+fn page_value(html: &str, key: &str) -> Result<Option<String>, ProviderError> {
+    let marker = format!("\"{key}\":\"");
+    let Some(found) = html.find(&marker) else {
+        return Ok(None);
+    };
+    let start = found + marker.len() - 1;
+    let bytes = html.as_bytes();
+    let mut end = start + 1;
+    let mut escaped = false;
+    while end < bytes.len() {
+        match bytes[end] {
+            _ if escaped => escaped = false,
+            b'\\' => escaped = true,
+            b'"' => break,
+            _ => {}
+        }
+        end += 1;
+    }
+    // An unclosed literal matches nothing upstream's pattern, so it is absent.
+    if end >= bytes.len() {
+        return Ok(None);
+    }
+    let literal = html.get(start..=end).ok_or_else(parse_failed)?;
+    let value = serde_json::from_str::<String>(literal).map_err(|_| parse_failed())?;
+    let value = value.trim();
+    Ok((!value.is_empty()).then(|| value.to_owned()))
+}
+
+/// The RPC entry's payload string. `Ok(None)` when the entry carries an error
+/// (no string payload). Any chunk that is not JSON, or no entry at all, fails.
+fn rpc_payload(body: &str) -> Result<Option<String>, ProviderError> {
+    for line in body.lines() {
+        let line = line.trim();
+        if !line.starts_with('[') {
+            continue;
+        }
+        let chunk: Value = serde_json::from_str(line).map_err(|_| parse_failed())?;
+        let entries = chunk.as_array().ok_or_else(parse_failed)?;
+        for entry in entries {
+            let is_rpc = entry.get(0).and_then(Value::as_str) == Some("wrb.fr")
+                && entry.get(1).and_then(Value::as_str) == Some(RPC_ID);
+            if is_rpc {
+                return Ok(entry.get(2).and_then(Value::as_str).map(str::to_owned));
+            }
+        }
+    }
+    Err(parse_failed())
+}
+
+fn parse_credit(payload: &str) -> Result<Credit, ProviderError> {
+    let value: Value = serde_json::from_str(payload).map_err(|_| parse_failed())?;
+    let top = value.as_array().ok_or_else(parse_failed)?;
+    // A missing or null benefit list is an empty one, as upstream reads it.
+    let benefits = match top.first() {
+        None | Some(Value::Null) => return Ok(Credit::Absent),
+        Some(list) => list.as_array().ok_or_else(parse_failed)?,
+    };
+    // Upstream maps every benefit entry through array(), so a non-array entry
+    // is drift, not a row to skip.
+    if benefits.iter().any(|benefit| !benefit.is_array()) {
+        return Err(parse_failed());
+    }
+    let Some(benefit) = benefits
+        .iter()
+        .find(|benefit| benefit.get(0).and_then(Value::as_i64) == Some(CREDIT_BENEFIT_TYPE))
+    else {
+        return Ok(Credit::Absent);
+    };
+    // A non-array offer is drift; upstream reads it through array() too.
+    let offer = match benefit.get(9) {
+        None | Some(Value::Null) => None,
+        Some(offer) if offer.is_array() => Some(offer),
+        Some(_) => return Err(parse_failed()),
+    };
+    let Some(billing) = offer
+        .and_then(|offer| offer.get(6))
+        .filter(|billing| !billing.is_null())
+    else {
+        return Ok(Credit::Unapplied);
+    };
+    let parts = billing.as_array().ok_or_else(parse_failed)?;
+    let granted = parse_money(parts.first().ok_or_else(parse_failed)?)?;
+    let remaining = parse_money(parts.get(1).ok_or_else(parse_failed)?)?;
+    if granted.nanos <= 0 || remaining.currency != granted.currency {
+        return Err(parse_failed());
+    }
+    let billing_id = parts
+        .get(2)
+        .and_then(Value::as_str)
+        .map(|id| id.strip_prefix("billingAccounts/").unwrap_or(id).to_owned());
+    Ok(Credit::Applied(Box::new(AppliedCredit {
+        granted,
+        remaining,
+        billing_id,
+        expires: timestamp(offer.and_then(|offer| offer.get(1))),
+        granted_at: timestamp(offer.and_then(|offer| offer.get(16))),
+    })))
+}
+
+/// `[currency, units, nanos]`: the currency is three uppercase letters and
+/// missing units or nanos count as zero.
+fn parse_money(value: &Value) -> Result<Money, ProviderError> {
+    let parts = value.as_array().ok_or_else(parse_failed)?;
+    let currency = parts
+        .first()
+        .and_then(Value::as_str)
+        .filter(|code| code.len() == 3 && code.bytes().all(|byte| byte.is_ascii_uppercase()))
+        .ok_or_else(parse_failed)?;
+    let units = optional_integer(parts.get(1))?;
+    let nanos = optional_integer(parts.get(2))?;
+    Ok(Money {
+        currency: currency.to_owned(),
+        nanos: i128::from(units) * NANOS_PER_UNIT + i128::from(nanos),
+    })
+}
+
+fn optional_integer(value: Option<&Value>) -> Result<i64, ProviderError> {
+    match value {
+        None | Some(Value::Null) => Ok(0),
+        Some(value) => value
+            .as_i64()
+            .filter(|integer| integer.unsigned_abs() <= MAX_SAFE_INTEGER)
+            .ok_or_else(parse_failed),
+    }
+}
+
+/// `[seconds, nanos]`; a non-positive or malformed time is unknown.
+fn timestamp(value: Option<&Value>) -> Option<DateTime<Utc>> {
+    let parts = value?.as_array()?;
+    let seconds = parts.first()?.as_i64().filter(|seconds| *seconds > 0)?;
+    let nanos = parts.get(1).and_then(Value::as_i64).unwrap_or(0);
+    DateTime::from_timestamp(seconds, u32::try_from(nanos).ok()?)
+}
+
+/// Whole currency units from nano-units.
+fn major_units(nanos: i128) -> f64 {
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "nano amounts are display values, not exact accounting"
+    )]
+    let nanos = nanos as f64;
+    nanos / NANOS_PER_UNIT_F64
+}
+
+/// Percent of the grant already used, clamped to 0..=100.
+fn percent_used(granted: &Money, remaining: &Money) -> f64 {
+    let left = remaining.nanos.max(0);
+    let used = granted.nanos - left;
+    (major_units(used) / major_units(granted.nanos) * 100.0).clamp(0.0, 100.0)
+}
+
+fn money(amount: f64, currency: &str) -> String {
+    if currency == "USD" {
+        format::usd(amount)
+    } else {
+        crate::core::format_currency(amount, currency)
+    }
+}
+
+fn day(at: DateTime<Utc>) -> String {
+    at.with_timezone(&Local).format("%Y-%m-%d").to_string()
+}
+
+fn applied_result(credit: &AppliedCredit, email: &str) -> ProviderFetchResult {
+    let currency = credit.granted.currency.as_str();
+    let left = credit.remaining.nanos.max(0);
+    let left_amount = major_units(left);
+    let amounts = format!(
+        "{} of {} left",
+        money(left_amount, currency),
+        money(major_units(credit.granted.nanos), currency)
+    );
+    // The expiry is a detail line, not a reset: the credit does not reset.
+    let description = match credit.expires {
+        Some(expires) => format!("{amounts} · Expires {}", day(expires)),
+        None => amounts,
+    };
+    let primary = RateWindow::with_details(
+        percent_used(&credit.granted, &credit.remaining),
+        None,
+        None,
+        Some(description),
+    )
+    .with_description_as_detail();
+    let usage = UsageSnapshot::new(primary)
+        .with_login_method("Browser session")
+        .with_email(email);
+
+    let mut rows = Vec::new();
+    if let Some(id) = &credit.billing_id {
+        rows.push(
+            ProviderDisplayDetail::new("billing-account", "Billing account", id.as_str())
+                .and_then(|row| row.with_section_title(BILLING_SECTION)),
+        );
+    }
+    if let Some(granted_at) = credit.granted_at {
+        rows.push(
+            ProviderDisplayDetail::new("granted", "Granted", day(granted_at))
+                .and_then(|row| row.with_section_title(BILLING_SECTION)),
+        );
+    }
+    // Windows labels `used` as spend ("Used" in Settings, "Cost" in the CLI), so
+    // it carries the consumed part of the grant; the remaining part is the balance.
+    // Upstream puts the remaining amount in both.
+    let used_amount = major_units((credit.granted.nanos - left).max(0));
+    ProviderFetchResult::new(usage, "web")
+        .with_cost(
+            CostSnapshot::new(used_amount, currency.to_owned(), "Monthly credits")
+                .with_balance(left_amount)
+                .with_card_title(LocaleKey::CreditsTitle),
+        )
+        .with_display_details(rows.into_iter().flatten())
+}
+
+/// A credit that exists but is not applied to a billing account: no spend
+/// lane and no cost, only a status row.
+fn unapplied_result(email: &str) -> ProviderFetchResult {
+    let primary = RateWindow::informational("Not applied")
+        .hidden_on_card()
+        .placeholder()
+        .with_description_as_detail();
+    let usage = UsageSnapshot::new(primary)
+        .with_login_method("Browser session")
+        .with_email(email);
+    let status = ProviderDisplayDetail::new("status", "Status", "Not applied")
+        .and_then(|row| row.with_section_title(CLOUD_CREDITS_SECTION))
+        .and_then(|row| row.with_secondary_value(BENEFITS_HINT));
+    ProviderFetchResult::new(usage, "web").with_display_details(status)
+}

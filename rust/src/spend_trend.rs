@@ -13,6 +13,11 @@ use crate::cost_reporting_period::{CostDayBounds, CostTimeZone};
 use crate::cost_scanner::HourlyCostPoint;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub struct SpendTrendSource {
     pub id: String,
@@ -23,6 +28,11 @@ pub struct SpendTrendSource {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub struct SpendTrendDailyPoint {
     pub source_id: String,
@@ -32,6 +42,11 @@ pub struct SpendTrendDailyPoint {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub struct SpendTrendHourlyPoint {
     pub source_id: String,
@@ -41,6 +56,11 @@ pub struct SpendTrendHourlyPoint {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub struct SpendTrendHourSlot {
     pub start: String,
@@ -49,6 +69,11 @@ pub struct SpendTrendHourSlot {
 
 /// One local calendar day with hourly data, as its real hour slots.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub struct SpendTrendHourlyDay {
     pub day: String,
@@ -58,6 +83,11 @@ pub struct SpendTrendHourlyDay {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub struct SpendTrend {
     /// First reporting day of the window, inclusive.

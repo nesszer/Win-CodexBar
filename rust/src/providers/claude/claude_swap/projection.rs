@@ -17,6 +17,11 @@ use super::{
 pub const HISTORICAL_USAGE_PROVENANCE: &str = "source_reported_last_good";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub enum ClaudeSwapAccountAction {
     Switch,
@@ -27,6 +32,11 @@ pub enum ClaudeSwapAccountAction {
 /// slot (`claude-swap:<slot>` or `tcr:<slot>`), never email or
 /// credential-derived values.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub struct ClaudeSwapAccount {
     pub id: String,
@@ -48,6 +58,7 @@ pub struct ClaudeSwapAccount {
     pub spend: Option<ClaudeSwapSpendWindowDto>,
     /// When the live measurement above was fetched (claude-swap's per-account
     /// cache can be minutes old). `None` when the row reported no live usage.
+    #[cfg_attr(feature = "ts", ts(as = "Option<String>"))]
     pub usage_fetched_at: Option<chrono::DateTime<chrono::Utc>>,
     pub historical_usage: Option<ClaudeSwapHistoricalUsageDto>,
     /// Filled by [`super::attach_session_forecasts`]; projection alone never
@@ -56,37 +67,61 @@ pub struct ClaudeSwapAccount {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub struct ClaudeSwapUsageWindowDto {
     pub used_percent: f64,
+    #[cfg_attr(feature = "ts", ts(as = "Option<String>"))]
     pub resets_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub struct ClaudeSwapScopedWindowDto {
     pub name: String,
     pub used_percent: f64,
+    #[cfg_attr(feature = "ts", ts(as = "Option<String>"))]
     pub resets_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub struct ClaudeSwapSpendWindowDto {
     pub used: f64,
     pub limit: f64,
     pub used_percent: f64,
     pub currency_code: Option<String>,
+    #[cfg_attr(feature = "ts", ts(as = "Option<String>"))]
     pub resets_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub struct ClaudeSwapHistoricalUsageDto {
     pub five_hour: Option<ClaudeSwapUsageWindowDto>,
     pub seven_day: Option<ClaudeSwapUsageWindowDto>,
     pub scoped: Vec<ClaudeSwapScopedWindowDto>,
     pub spend: Option<ClaudeSwapSpendWindowDto>,
+    #[cfg_attr(feature = "ts", ts(as = "String"))]
     pub fetched_at: chrono::DateTime<chrono::Utc>,
     pub provenance: &'static str,
 }

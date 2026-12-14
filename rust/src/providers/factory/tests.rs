@@ -428,3 +428,15 @@ async fn missing_manual_cookie_gate_reports_no_cookies_without_any_request() {
         "no browser cookie store may be read while import is forbidden"
     );
 }
+
+#[test]
+fn missing_key_guidance_points_to_settings_and_stdin_without_config_paths() {
+    let msg = FACTORY_MISSING_API_KEY_MESSAGE;
+    assert!(msg.contains("Settings → Providers → Droid"), "{msg}");
+    assert!(
+        msg.contains("`codexbar config set-api-key --provider factory --stdin`"),
+        "{msg}"
+    );
+    assert!(!msg.contains("api_keys.json"), "{msg}");
+    assert!(!msg.contains(".codexbar"), "{msg}");
+}

@@ -7,9 +7,10 @@ use codexbar::cost_scanner::{
     CostScanner, TOKEN_ACTIVITY_DAYS, TokenActivityDay, daily_token_activity,
 };
 use codexbar::spend_contract::{
-    SpendContract, build_contract_from_period_summary, build_local_spend_contract,
+    SpendContract, SpendModelRow, build_contract_from_period_summary, build_local_spend_contract,
     build_local_spend_contract_for_period, build_local_spend_contract_from_summary,
 };
+use codexbar::spend_model_ranking::{SpendModelCurrencyGroup, SpendModelSource};
 use codexbar::spend_trend::SpendTrend;
 use serde::Serialize;
 use tauri::State;
@@ -21,21 +22,25 @@ use std::sync::{Condvar, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 mod build;
+use build::{
+    PeriodModelSource, build_usage_spend_summary, cost_tracking_off_summary, model_groups_for_view,
+};
 #[cfg(test)]
 use build::{
     antigravity_spend_values, cached_spend, include_in_shared_overview, period_cost_from_daily,
     selected_period_scan,
 };
-use build::{build_usage_spend_summary, cost_tracking_off_summary};
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct UsageSpendDailyPoint {
     pub day: String,
     pub amount: f64,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct UsageSpendRow {
     pub provider_id: String,
@@ -43,19 +48,26 @@ pub struct UsageSpendRow {
     pub seven_day: Option<f64>,
     pub thirty_day: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub seven_day_estimate: Option<codexbar::spend_contract::LocalCostEstimate>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub thirty_day_estimate: Option<codexbar::spend_contract::LocalCostEstimate>,
+    #[ts(type = "number | null")]
     pub seven_day_tokens: Option<u64>,
+    #[ts(type = "number | null")]
     pub thirty_day_tokens: Option<u64>,
     /// The token figure is a floor from an incomplete scan ("at least N").
     #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional = nullable)]
     pub seven_day_tokens_lower_bound: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional = nullable)]
     pub thirty_day_tokens_lower_bound: bool,
     /// Cost over the selected reporting period (History window).
     pub period_cost: Option<f64>,
     /// Tokens over the selected reporting period.
+    #[ts(type = "number | null")]
     pub period_tokens: Option<u64>,
     pub currency: String,
     pub source: String,
@@ -67,9 +79,11 @@ pub struct UsageSpendRow {
     /// while a background re-scan rebuilds the artifact. Frontend shows a
     /// "refreshing" indicator.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional = nullable)]
     pub refreshing: bool,
     /// ISO 8601 timestamp of the stale snapshot (when `refreshing` is true).
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub stale_updated_at: Option<String>,
 }
 
@@ -84,9 +98,13 @@ struct SpendValues {
     source: String,
     refreshing: bool,
     stale_updated_at: Option<String>,
+    /// Model rows the provider's period scan already produced, moved into
+    /// `period_model_sources` by the caller after the match.
+    model_source: Option<PeriodModelSource>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct UsageSpendSummary {
     pub rows: Vec<UsageSpendRow>,
@@ -104,10 +122,15 @@ pub struct UsageSpendSummary {
     /// Per-source spend series for the trend explorer; absent while
     /// "Track costs" is off.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub trend: Option<SpendTrend>,
+    /// Cross-provider Models view: one ranked group per currency, built from
+    /// the model rows the period scans already produced.
+    pub model_groups: Vec<SpendModelCurrencyGroup>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct TokenActivitySource {
     pub provider_id: String,
@@ -136,6 +159,8 @@ fn token_activity_sources(
 struct CachedUsageSpendSummary {
     key: String,
     summary: UsageSpendSummary,
+    /// Unfiltered by hidden sources; the hidden list is applied on each read.
+    model_sources: Vec<SpendModelSource>,
     refresh_owner: Option<UsageSpendRefreshOwner>,
 }
 
@@ -250,6 +275,7 @@ impl UsageSpendCoordinator {
             return UsageSpendBuildClaim::Reuse(Box::new(BuiltUsageSpendSummary {
                 key: existing.key.clone(),
                 summary: existing.summary.clone(),
+                model_sources: existing.model_sources.clone(),
                 refresh_owner: existing.refresh_owner.clone(),
             }));
         }
@@ -258,6 +284,7 @@ impl UsageSpendCoordinator {
                 return UsageSpendBuildClaim::Reuse(Box::new(BuiltUsageSpendSummary {
                     key: existing.key.clone(),
                     summary: existing.summary.clone(),
+                    model_sources: existing.model_sources.clone(),
                     refresh_owner: None,
                 }));
             }
@@ -320,6 +347,7 @@ fn clear_usage_spend_refresh_if_owned(owner: &UsageSpendRefreshOwner) {
 struct BuiltUsageSpendSummary {
     key: String,
     summary: UsageSpendSummary,
+    model_sources: Vec<SpendModelSource>,
     refresh_owner: Option<UsageSpendRefreshOwner>,
 }
 
@@ -354,10 +382,13 @@ pub async fn get_usage_spend_summary(
         .lock()
         .map_err(|e| e.to_string())
         .map(|guard| guard.provider_cache.clone())?;
-    let current_key = usage_spend_cache_key(
-        &current_cached,
-        period,
-        &codexbar::settings::Settings::load(),
+    let current_settings = codexbar::settings::Settings::load();
+    let current_key = usage_spend_cache_key(&current_cached, period, &current_settings);
+    // Hidden sources are not part of the cache key. The Models view is ranked from
+    // the cached sources on every read, so a hidden-list change never rescans.
+    let model_groups = model_groups_for_view(
+        &built.model_sources,
+        &current_settings.spend_dashboard_hidden_source_ids,
     );
     if current_key != built.key {
         if let Some(owner) = built.refresh_owner.as_ref() {
@@ -365,9 +396,12 @@ pub async fn get_usage_spend_summary(
         }
         let mut summary = built.summary;
         clear_summary_refreshing(&mut summary);
+        summary.model_groups = model_groups;
         return Ok(summary);
     }
-    Ok(built.summary)
+    let mut summary = built.summary;
+    summary.model_groups = model_groups;
+    Ok(summary)
 }
 
 /// Refreshes models.dev prices for the OpenCodex ledger when this request
@@ -437,11 +471,18 @@ fn build_usage_spend_summary_cached(
     };
     // Declared before the coordinator guard below, so it is dropped after it.
     let _build_slot = UsageSpendBuildSlot;
-    let summary = build_usage_spend_summary(cached, period, &settings, force_refresh);
+    let (summary, model_sources) =
+        build_usage_spend_summary(cached, period, &settings, force_refresh);
     let refreshing = summary_is_refreshing(&summary);
-    let codex_scan_pause_reason =
-        codexbar::core::JsonlScanner::load_cache_status(codexbar::core::ProviderId::Codex, None)
-            .codex_scan_pause_reason;
+    // The owner claim may write codex-v1.owner.json beside the legacy artifact.
+    let codex_scan_pause_reason = codexbar::core::JsonlScanner::load_cache_status_at(
+        codexbar::core::ProviderId::Codex,
+        &codexbar::core::CodexHomeScope::current().map_or_else(
+            || codexbar::core::JsonlScanner::cache_path(codexbar::core::ProviderId::Codex, None),
+            |scope| scope.artifact_path(None),
+        ),
+    )
+    .codex_scan_pause_reason;
 
     let mut coordinator = usage_spend_coordinator()
         .lock()
@@ -458,6 +499,7 @@ fn build_usage_spend_summary_cached(
         return Ok(BuiltUsageSpendSummary {
             key,
             summary,
+            model_sources,
             refresh_owner: Some(owner),
         });
     }
@@ -468,11 +510,13 @@ fn build_usage_spend_summary_cached(
     coordinator.cache = Some(CachedUsageSpendSummary {
         key: key.clone(),
         summary: summary.clone(),
+        model_sources: model_sources.clone(),
         refresh_owner: refresh_owner.clone(),
     });
     Ok(BuiltUsageSpendSummary {
         key,
         summary,
+        model_sources,
         refresh_owner,
     })
 }

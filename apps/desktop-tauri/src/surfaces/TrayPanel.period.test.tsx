@@ -127,7 +127,7 @@ describe("TrayPanel History window", () => {
       releaseUrl: null,
       canDownload: false,
       canApply: false,
-      lastCheckedAt: null,
+      lastCheckedAtMs: null,
     });
     tauriMocks.getProviderChartData.mockResolvedValue({
       providerId: "codex",

@@ -308,30 +308,4 @@ mod tests {
         ));
         assert!(!state.is_refreshing);
     }
-
-    #[test]
-    fn public_outcome_preserves_generation_ownership_and_skip_reason() {
-        assert_eq!(
-            ProviderRefreshOutcome::Published { generation: 42 },
-            ProviderRefreshOutcome::Published { generation: 42 }
-        );
-        assert_eq!(
-            ProviderRefreshOutcome::Superseded {
-                generation: 41,
-                current_generation: 42,
-            },
-            ProviderRefreshOutcome::Superseded {
-                generation: 41,
-                current_generation: 42,
-            }
-        );
-        assert_eq!(
-            ProviderRefreshOutcome::Skipped {
-                reason: ProviderRefreshSkipReason::Active { generation: 42 },
-            },
-            ProviderRefreshOutcome::Skipped {
-                reason: ProviderRefreshSkipReason::Active { generation: 42 },
-            }
-        );
-    }
 }

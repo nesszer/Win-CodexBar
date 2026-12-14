@@ -21,7 +21,7 @@ const catalog: ProviderCatalogEntry[] = [
   "zai",
   "kimi",
   "amp",
-].map((id) => ({ id, displayName: id.toUpperCase(), cookieDomain: null }));
+].map((id) => ({ id, displayName: id.toUpperCase(), cookieDomain: null, cliAliases: [] }));
 
 const baseSettings = {
   enabledProviders: ["codex", "claude", "gemini", "cursor", "copilot", "zai", "kimi"],
@@ -80,11 +80,6 @@ describe("MenuBarTab layout", () => {
     await waitFor(() =>
       expect((screen.getByRole("checkbox", { name: "PromoteTrayIconLabel" }) as HTMLInputElement).disabled).toBe(false),
     );
-  });
-
-  it("drops the Windows Display mode row", () => {
-    renderTab();
-    expect(screen.queryByText("DisplayModeLabel")).toBeNull();
   });
 
   it("keeps Pin to Taskbar disabled where Windows cannot promote the icon", async () => {

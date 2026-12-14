@@ -20,9 +20,13 @@ pub(crate) fn stage_str(stage: codexbar::core::PaceStage) -> &'static str {
 /// Pace of one rate window against the time elapsed in it.
 /// `delta_percent` is actual minus expected used percent, so a positive delta
 /// is a deficit and a negative one a reserve.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct WindowPaceSnapshot {
+    #[ts(
+        type = "\"on_track\" | \"slightly_ahead\" | \"ahead\" | \"far_ahead\" | \"slightly_behind\" | \"behind\" | \"far_behind\""
+    )]
     pub stage: String,
     pub delta_percent: f64,
     pub expected_used_percent: f64,
@@ -40,7 +44,8 @@ pub struct WindowPaceSnapshot {
 
 /// Remaining allowance divided by the local calendar days left, in the
 /// allowance's own unit (`%`, `credits` or `requests`).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct DailyTargetSnapshot {
     pub amount: f64,
@@ -484,11 +489,11 @@ mod tests {
         assert_eq!(provider_pace.expected_used_percent, 50.0);
     }
 
-    /// A 30-day sentinel resolves to February's 28 days: 50% expected, not
-    /// the flat-30-day 53.33%. The provider-level pace resolves too.
+    /// Notion carries February's real 28 days in the window: 50% expected,
+    /// not the flat-30-day 53.33%. The provider-level pace agrees.
     #[test]
-    fn notion_sentinel_window_is_scored_against_the_real_month() {
-        let usage = UsageSnapshot::new(monthly(50.0, Some(43_200)));
+    fn notion_month_window_is_scored_against_its_real_length() {
+        let usage = UsageSnapshot::new(monthly(50.0, Some(40_320)));
 
         let snap = snapshot_at(ProviderId::Notion, usage);
 
@@ -499,6 +504,20 @@ mod tests {
         assert!(pace.reset_window);
         let provider_pace = snap.pace.as_ref().expect("provider pace");
         assert_eq!(provider_pace.expected_used_percent, 50.0);
+    }
+
+    /// A measured 30-day Notion period keeps its own length: it is not
+    /// stretched to the calendar month that ends at its reset.
+    #[test]
+    fn notion_measured_thirty_day_period_is_not_stretched() {
+        let usage = UsageSnapshot::new(monthly(50.0, Some(43_200)));
+
+        let snap = snapshot_at(ProviderId::Notion, usage);
+
+        let pace = lane_pace(&snap.primary);
+        assert!((pace.expected_used_percent - 53.333).abs() < 0.01);
+        let provider_pace = snap.pace.as_ref().expect("provider pace");
+        assert!((provider_pace.expected_used_percent - 53.333).abs() < 0.01);
     }
 
     /// Alibaba's monthly quota sits on the tertiary lane, which has no pace

@@ -33,6 +33,9 @@ pub struct CodexPriorityTurnMetadata {
     /// Trace row timestamp in Unix seconds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timestamp: Option<i64>,
+    /// True when the turn's latest trace request is `service_tier == "ultrafast"`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ultrafast: bool,
 }
 
 /// Digest of one trace row, used to detect a replaced or rewritten database.
@@ -109,9 +112,23 @@ impl CodexPriorityOverlay<'_> {
     /// lane keeps Standard pricing, as upstream does.
     pub(crate) fn priority_model(&self, turn_id: Option<&str>, row_model: &str) -> Option<String> {
         let turn_id = turn_id?;
-        self.cursor.turn(turn_id)?;
-        if row_model.ends_with("-priority") {
+        let turn = self.cursor.turn(turn_id)?;
+        // Included Auto-review rows are $0 before any tier applies (upstream
+        // #5139, PricingRows.swift:15 before :30), so they never take a tier key.
+        if row_model.ends_with("-priority")
+            || CostUsagePricing::codex_ultrafast_base_model(row_model).is_some()
+            || crate::core::codex_included_pricing::is_included_model_key(row_model)
+        {
             return None;
+        }
+        if turn.ultrafast {
+            // Upstream prices an Ultrafast row under its own model, not the trace's.
+            // The key is era-neutral; `row_priced_model` picks the promo or plain key
+            // from the row time.
+            return Some(format!(
+                "{}-ultrafast",
+                CostUsagePricing::codex_fast_base_model(row_model)
+            ));
         }
         let priced = self
             .cursor

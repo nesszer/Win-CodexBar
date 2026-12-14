@@ -11,7 +11,8 @@ use super::*;
 /// so an unknown name is rejected by `save_hooks_config` with a clear error.
 /// `events` and `timeoutSecs` are not edited by the pane; they are carried
 /// through so a hand-edited `hooks.json` survives a save.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct HookRulePayload {
     pub enabled: bool,
@@ -28,6 +29,7 @@ pub struct HookRulePayload {
     #[serde(default)]
     pub arguments: Vec<String>,
     #[serde(default = "default_timeout_secs")]
+    #[ts(type = "number")]
     pub timeout_secs: u64,
 }
 
@@ -83,7 +85,8 @@ impl HookRulePayload {
 }
 
 /// What the Hooks pane shows.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct HooksConfigSnapshot {
     /// On only when both `settings.hooks_enabled` and `hooks.json` `enabled` are on.
@@ -118,10 +121,13 @@ fn snapshot(hooks_path: &Path, settings_enabled: bool) -> HooksConfigSnapshot {
 
 /// A save from the Hooks pane. `enabled` is set only by the Enable switch,
 /// which writes both master flags; rule edits leave both flags as they are.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct HooksConfigSave {
+    /// Omitted (or null) leaves both master flags unchanged.
     #[serde(default)]
+    #[ts(optional = nullable)]
     pub enabled: Option<bool>,
     pub rules: Vec<HookRulePayload>,
 }

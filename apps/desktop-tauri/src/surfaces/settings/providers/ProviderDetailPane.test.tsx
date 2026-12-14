@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { ProviderDetail, SettingsSnapshot } from "../../../types/bridge";
+import type { ProviderDetail, SettingsSnapshot, WindowPaceDetail } from "../../../types/bridge";
 
 const tauri = vi.hoisted(() => ({
   getCredentialStorageStatus: vi.fn(),
@@ -19,7 +19,15 @@ const tauri = vi.hoisted(() => ({
   setProviderOptionalDetails: vi.fn(),
 }));
 vi.mock("../../../lib/tauri", () => tauri);
-vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(() => Promise.resolve(() => {})) }));
+const eventListeners = vi.hoisted(
+  () => new Map<string, (event: { payload: unknown }) => void>(),
+);
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: vi.fn((name: string, handler: (event: { payload: unknown }) => void) => {
+    eventListeners.set(name, handler);
+    return Promise.resolve(() => {});
+  }),
+}));
 vi.mock("../../../hooks/useLocale", () => ({
   useLocale: () => ({ t: (key: string) => key, language: "english" }),
 }));
@@ -30,7 +38,12 @@ const { stub } = vi.hoisted(() => ({
   stub: (name: string) => () => <div data-testid={name} />,
 }));
 vi.mock("./sections/charts/ChartsSection", () => ({ ChartsSection: stub("charts") }));
-vi.mock("./sections/UsageDetailsSection", () => ({ UsageDetailsSection: () => null }));
+vi.mock("./sections/UsageDetailsSection", () => ({
+  // Shows the budget it was handed, so a test can see whether a reload reached it.
+  UsageDetailsSection: ({ paces }: { paces: WindowPaceDetail[] }) => (
+    <div data-testid="usage-details" data-budget={paces[0]?.budget?.now ?? ""} />
+  ),
+}));
 vi.mock("./sections/UsageSourceSection", () => ({ UsageSourceSection: stub("usage-source") }));
 vi.mock("./sections/CookieSourceSection", () => ({ CookieSourceSection: () => null }));
 vi.mock("./sections/RegionSection", () => ({ RegionSection: () => null }));
@@ -76,6 +89,12 @@ function rateWindow(usedPercent: number) {
     isExhausted: false,
     reservePercent: null,
     reserveDescription: null,
+    isInformational: false,
+    descriptionIsDetail: false,
+    reserveWillLastToReset: false,
+    reserveEtaSeconds: null,
+    pace: null,
+    monthlyLimitBlock: null,
   };
 }
 
@@ -98,7 +117,19 @@ function detail(id: string, extra: Partial<ProviderDetail> = {}): ProviderDetail
     weekly: rateWindow(50),
     modelSpecific: null,
     tertiary: null,
+    primaryLabel: null,
+    secondaryLabel: null,
+    tertiaryLabelKey: null,
+    monthlyPlanWindowId: null,
+    tokensPerMinuteMetric: false,
+    namedExtraMetrics: [],
+    primaryMetricLabel: null,
     extraRateWindows: [],
+    usageItems: [],
+    hiddenUsageItemIds: [],
+    inventory: [],
+    displayDetails: [],
+    subscription: null,
     cost: null,
     pace: null,
     lastError: null,
@@ -107,8 +138,12 @@ function detail(id: string, extra: Partial<ProviderDetail> = {}): ProviderDetail
     statusPageUrl: null,
     buyCreditsUrl: null,
     hasSnapshot: true,
+    usageSource: null,
     cookieSource: null,
     region: null,
+    manualCookieMissing: false,
+    acceptsManualUserAgent: false,
+    windowPaces: [],
     ...extra,
   };
 }
@@ -134,6 +169,33 @@ const baseSettings = {
 } as unknown as SettingsSnapshot;
 
 const catalog = [{ id: "codex" }, { id: "claude" }, { id: "gemini" }];
+
+function paceEntry(now: number): WindowPaceDetail {
+  return {
+    windowId: "primary",
+    budget: { now, nextHour: now + 1, nextFiveHours: now + 40, today: now + 5 },
+    chart: null,
+  };
+}
+
+// Mounts without waiting for the first load, so fake timers can drive it.
+function mountPane(providerId: string) {
+  return render(
+    <ProviderDetailPane
+      providerId={providerId}
+      settings={baseSettings}
+      catalog={catalog}
+      resetTimeRelative
+      providerMetrics={baseSettings.providerMetrics}
+      copilotSeatCreditEntitlement={baseSettings.copilotSeatCreditEntitlement}
+      providerAccentColors={baseSettings.providerAccentColors}
+      wayfinderGatewayUrl="http://127.0.0.1:8088"
+      hidePersonalInfo={false}
+      settingsDisabled={false}
+      onSettingsChange={vi.fn()}
+    />,
+  );
+}
 
 async function renderPane(
   providerId: string,
@@ -169,35 +231,40 @@ describe("ProviderDetailPane", () => {
     tauri.refreshProviders.mockResolvedValue(undefined);
   });
 
-  it("orders header, usage, error, connection, fields, accounts and the trailing groups", async () => {
+  it.each([false, true])(
+    "offers the manual User-Agent field from the provider capability (%s)",
+    async (accepts) => {
+      tauri.getProviderDetail.mockResolvedValue(
+        detail("codex", { cookieSource: "manual", acceptsManualUserAgent: accepts }),
+      );
+      await renderPane("codex");
+      const field = screen.queryByRole("textbox", { name: "WorkBuddyUserAgentLabel" });
+      expect(field !== null).toBe(accepts);
+    },
+  );
+
+  it.each<[string, Partial<ProviderDetail>, boolean]>([
+    ["hides session pace when the fetch is not authoritative", { paceAuthoritative: false }, false],
+    ["shows session pace when the paceAuthoritative field is absent", {}, true],
+  ])("%s", async (_label, extra, shown) => {
     tauri.getProviderDetail.mockResolvedValue(
-      detail("codex", { lastError: "boom", errorState: "unknown" }),
+      detail("codex", {
+        session: {
+          ...rateWindow(40),
+          pace: {
+            stage: "behind",
+            deltaPercent: -10,
+            expectedUsedPercent: 40,
+            actualUsedPercent: 30,
+            etaSeconds: null,
+            willLastToReset: false,
+          },
+        },
+        ...extra,
+      }),
     );
-    const { container } = await renderPane("codex");
-    const order = [
-      ".provider-detail-header-group",
-      ".provider-usage-group",
-      ".provider-detail-error-group",
-      ".provider-metric-group",
-      ".provider-connection-group",
-      ".provider-fields-group",
-      ".provider-accounts-group",
-      ".provider-accent-color-group",
-      ".provider-quota-warnings",
-      ".provider-options-group",
-    ].map((selector) => container.querySelector(selector));
-    expect(order.every(Boolean)).toBe(true);
-    for (let i = 1; i < order.length; i += 1) {
-      expect(
-        order[i - 1]!.compareDocumentPosition(order[i]!) & Node.DOCUMENT_POSITION_FOLLOWING,
-      ).toBeTruthy();
-    }
-    const usage = container.querySelector(".provider-usage-group")!;
-    expect(within(usage as HTMLElement).getByTestId("charts")).toBeTruthy();
-    expect(within(usage as HTMLElement).getByText("ActionUsageDashboard")).toBeTruthy();
-    expect(within(usage as HTMLElement).queryByText("ActionRefresh")).toBeNull();
-    const accounts = container.querySelector(".provider-accounts-group")!;
-    expect(within(accounts as HTMLElement).getByTestId("codex-accounts")).toBeTruthy();
+    await renderPane("codex");
+    expect(screen.queryByText("PaceInReserve") !== null).toBe(shown);
   });
 
   it("leaves out the error group when the last fetch recorded no error", async () => {
@@ -225,11 +292,25 @@ describe("ProviderDetailPane", () => {
     expect(onSettingsChange).toHaveBeenCalledWith({ enabledProviders: ["codex", "claude"] });
   });
 
-  it("refreshes from the header button", async () => {
+  it("shows sign-in progress under Switch account and clears it when the login fails", async () => {
     tauri.getProviderDetail.mockResolvedValue(detail("codex"));
+    let rejectLogin: (reason: Error) => void = () => {};
+    tauri.triggerProviderLogin.mockImplementation(
+      () => new Promise<void>((_, reject) => (rejectLogin = reject)),
+    );
     await renderPane("codex");
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "ActionRefresh" })));
-    expect(tauri.refreshProviders).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(eventListeners.has("login-phase")).toBe(true));
+
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "ActionSwitchAccount" })));
+    act(() => {
+      eventListeners.get("login-phase")?.({
+        payload: { providerId: "codex", phase: "waiting-browser", authLink: null },
+      });
+    });
+    expect(screen.getByText("LoginPhaseWaitingBrowser")).toHaveAttribute("role", "status");
+
+    await act(async () => rejectLogin(new Error("fixture login failure")));
+    expect(screen.queryByText("LoginPhaseWaitingBrowser")).toBeNull();
   });
 
   it("shows the claude-swap path field under its Options toggle only while claude-swap is on", async () => {
@@ -318,6 +399,99 @@ describe("ProviderDetailPane", () => {
 
     expect(screen.getByText("Claude")).toBeInTheDocument();
     expect(screen.queryByText("Codex")).toBeNull();
+  });
+
+  it("re-requests the detail about once a minute and draws the new budget", async () => {
+    vi.useFakeTimers();
+    try {
+      tauri.getProviderDetail
+        .mockResolvedValueOnce(detail("codex", { windowPaces: [paceEntry(20)] }))
+        .mockResolvedValue(detail("codex", { windowPaces: [paceEntry(35)] }));
+      mountPane("codex");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(screen.getByTestId("usage-details")).toHaveAttribute("data-budget", "20");
+
+      // 45 s: three clock ticks, but a minute has not passed since the first request.
+      await act(() => vi.advanceTimersByTimeAsync(45_000));
+      expect(tauri.getProviderDetail).toHaveBeenCalledTimes(1);
+
+      // 60 s: the tick reaches a minute, so the detail is asked for again.
+      await act(() => vi.advanceTimersByTimeAsync(15_000));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(tauri.getProviderDetail).toHaveBeenCalledTimes(2);
+      expect(tauri.getProviderDetail).toHaveBeenLastCalledWith("codex");
+      expect(screen.getByTestId("usage-details")).toHaveAttribute("data-budget", "35");
+
+      // The reload only swaps the detail: no second credential or cookie load.
+      expect(tauri.getCredentialStorageStatus).toHaveBeenCalledTimes(1);
+      expect(tauri.getProviderCookieSourceOptions).toHaveBeenCalledTimes(1);
+
+      // 75 s is inside the next minute, so no request; 120 s is.
+      await act(() => vi.advanceTimersByTimeAsync(15_000));
+      expect(tauri.getProviderDetail).toHaveBeenCalledTimes(2);
+      await act(() => vi.advanceTimersByTimeAsync(45_000));
+      expect(tauri.getProviderDetail).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps the shown detail when a silent reload fails", async () => {
+    vi.useFakeTimers();
+    try {
+      tauri.getProviderDetail
+        .mockResolvedValueOnce(detail("codex", { windowPaces: [paceEntry(20)] }))
+        .mockRejectedValue(new Error("offline"));
+      mountPane("codex");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(tauri.getProviderDetail).toHaveBeenCalledTimes(2);
+      expect(screen.getByTestId("usage-details")).toHaveAttribute("data-budget", "20");
+      expect(screen.queryByText(/offline/)).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("skips the silent request while the Settings window is hidden", async () => {
+    vi.useFakeTimers();
+    let visibility = "hidden";
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      get: () => visibility,
+    });
+    try {
+      tauri.getProviderDetail.mockResolvedValue(detail("codex", { windowPaces: [paceEntry(20)] }));
+      mountPane("codex");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(tauri.getProviderDetail).toHaveBeenCalledTimes(1);
+
+      // Three minutes of ticks while hidden: no request.
+      await act(() => vi.advanceTimersByTimeAsync(180_000));
+      expect(tauri.getProviderDetail).toHaveBeenCalledTimes(1);
+
+      // Shown again: the next tick is past a minute, so the detail is asked for.
+      visibility = "visible";
+      await act(() => vi.advanceTimersByTimeAsync(15_000));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(tauri.getProviderDetail).toHaveBeenCalledTimes(2);
+    } finally {
+      Reflect.deleteProperty(document, "visibilityState");
+      vi.useRealTimers();
+    }
   });
 
   it("locks Avoid keychain prompts while Credential Manager access is disabled", async () => {

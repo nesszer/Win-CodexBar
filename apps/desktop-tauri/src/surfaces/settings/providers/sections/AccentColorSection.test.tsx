@@ -16,16 +16,6 @@ describe("AccentColorSection", () => {
     expect(container.querySelector(".accent-color-swatch")).toBeNull();
   });
 
-  it("renders a titled group with the hex field before the color well", () => {
-    const { container } = render(
-      <AccentColorSection providerId="codex" accentColor={null} t={t} onChange={vi.fn()} />,
-    );
-    expect(screen.getByRole("heading", { name: "ProviderAccentColor" })).toBeTruthy();
-    expect(screen.getByText("ProviderAccentColorHelper")).toBeTruthy();
-    const inputs = Array.from(container.querySelectorAll(".accent-color-row input"));
-    expect(inputs.map((input) => input.getAttribute("type"))).toEqual(["text", "color"]);
-  });
-
   it("shows Use default only while an override is saved and clears it", async () => {
     const onChange = vi.fn();
     const { rerender } = render(

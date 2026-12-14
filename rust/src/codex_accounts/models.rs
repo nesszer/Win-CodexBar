@@ -77,6 +77,11 @@ fn user_identity_conflicts(
 
 /// Where an account's `CODEX_HOME` lives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub enum CodexAccountSource {
     /// The environment's `~/.codex` (the identity the Codex CLI/Desktop uses).
@@ -109,8 +114,14 @@ impl CodexAccountSource {
 
 /// A stored Codex account.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub struct CodexAccount {
+    #[cfg_attr(feature = "ts", ts(as = "String"))]
     pub id: Uuid,
     pub nickname: Option<String>,
     pub email_hint: Option<String>,
@@ -125,8 +136,11 @@ pub struct CodexAccount {
     pub workspace_account_id: Option<String>,
     pub codex_home_path: PathBuf,
     pub source: CodexAccountSource,
+    #[cfg_attr(feature = "ts", ts(as = "String"))]
     pub created_at: DateTime<Utc>,
+    #[cfg_attr(feature = "ts", ts(as = "String"))]
     pub updated_at: DateTime<Utc>,
+    #[cfg_attr(feature = "ts", ts(as = "Option<String>"))]
     pub last_authenticated_at: Option<DateTime<Utc>>,
 }
 
@@ -400,10 +414,17 @@ impl RemovedAccountIdentity {
 
 /// A single quota window (session or weekly).
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub struct UsageWindowSnapshot {
     pub used_percent: f64,
+    #[cfg_attr(feature = "ts", ts(as = "Option<String>"))]
     pub reset_at: Option<DateTime<Utc>>,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub limit_window_seconds: i64,
 }
 
@@ -446,6 +467,11 @@ pub enum WindowRole {
 
 /// Codex credits balance.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub struct CreditsBalanceSnapshot {
     pub has_credits: bool,
@@ -455,6 +481,11 @@ pub struct CreditsBalanceSnapshot {
 
 /// A fetched snapshot for one Codex account.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub struct AccountUsageSnapshot {
     pub email: Option<String>,
@@ -467,11 +498,14 @@ pub struct AccountUsageSnapshot {
     pub credits: Option<CreditsBalanceSnapshot>,
     /// Account-scoped extra-usage cost persisted with the account lane.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub cost: Option<crate::core::CostSnapshot>,
     /// Subscription dates observed from the same account-scoped OpenAI
     /// dashboard/API request as this quota snapshot.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub subscription: Option<crate::core::SubscriptionMetadata>,
+    #[cfg_attr(feature = "ts", ts(as = "String"))]
     pub updated_at: DateTime<Utc>,
 }
 

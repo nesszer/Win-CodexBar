@@ -1,7 +1,7 @@
 //! Usage snapshot model - represents a point-in-time usage state for a provider
 
 use chrono::{DateTime, Utc};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use super::LastGoodOwner;
 use super::ProviderDisplayDetail;
@@ -14,20 +14,30 @@ use crate::spend_contract::CostProvenance;
 /// a reset is not evidence of a subscription boundary, and a missing date is
 /// kept missing rather than inferred.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub struct SubscriptionMetadata {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<String>", optional))]
     pub starts_at: Option<DateTime<Utc>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<String>", optional))]
     pub expires_at: Option<DateTime<Utc>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<String>", optional))]
     pub renews_at: Option<DateTime<Utc>>,
     /// The provider sent a calendar date (`YYYY-MM-DD`) for `renews_at`,
     /// stored as UTC midnight; display it in UTC so it stays on that day.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub renews_at_is_date_only: bool,
     /// Calendar-date precision for `expires_at`, as for `renews_at`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub expires_at_is_date_only: bool,
 }
 
@@ -64,6 +74,11 @@ impl SubscriptionMetadata {
 /// Serialized as camelCase because the frontend bridge (`WayfinderUsageSnapshot`
 /// in `bridge.ts`) reads it that way.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub struct WayfinderUsageSnapshot {
     pub gateway_status: String,
@@ -72,8 +87,11 @@ pub struct WayfinderUsageSnapshot {
     pub missing_keys: Vec<String>,
     pub model_count: usize,
     pub models: Vec<String>,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub requests: u64,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub estimated_requests: u64,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub tokens: u64,
     pub realized: f64,
     pub baseline: f64,
@@ -86,15 +104,23 @@ pub struct WayfinderUsageSnapshot {
     /// Mean router decision latency from `/metrics`, in milliseconds. `None`
     /// when the gateway exposes no latency histogram or has routed nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub avg_decision_ms: Option<f64>,
 }
 
 /// Per-route savings data reported by Wayfinder.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub struct WayfinderRouteSummary {
     pub name: String,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub requests: u64,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub tokens: u64,
     pub realized: f64,
     pub baseline: f64,
@@ -176,6 +202,11 @@ pub struct NamedRateWindow {
 
 /// Core lane of the tray icon that a provider-declared extra window may fill.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub enum IconLane {
     Primary,
@@ -203,11 +234,33 @@ pub struct ProviderInventoryItem {
 /// already shows reset credits in its own rows must not gain a second row,
 /// and an exhausted inventory (`available_count == 0`) stays distinct from
 /// no observation at all.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResetCreditsObservation {
     pub available_count: u32,
     /// Soonest expiry among the available credits.
     pub next_expires_at: Option<DateTime<Utc>>,
+    /// Available credits, for expiry notices. Transient like the rest of this struct.
+    pub credits: Vec<ObservedResetCredit>,
+}
+
+/// One available reset credit, as far as expiry notices need it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObservedResetCredit {
+    /// Provider credit id. `None` when the provider sent none; such credits never notify.
+    pub id: Option<String>,
+    pub expires_at: Option<DateTime<Utc>>,
+}
+
+/// The weekly quota lane fields the upcoming-reset notifier reads, computed
+/// by the provider from its own fetch. Transient like
+/// [`ProviderFetchResult::reset_credits`]: it never serializes and never
+/// crosses the frontend bridge.
+#[derive(Debug, Clone, Copy)]
+pub struct UpcomingResetWeekly {
+    pub window_minutes: Option<u32>,
+    pub resets_at: Option<DateTime<Utc>>,
+    /// Percent of the weekly quota still unused; `0` or non-finite is silent.
+    pub remaining_percent: f64,
 }
 
 fn named_rate_window_usage_known_default() -> bool {
@@ -244,6 +297,72 @@ impl NamedRateWindow {
         self.fallback_lane = fallback_lane;
         self
     }
+}
+
+/// Raw plan id a provider reported, with where it came from. Provenance only:
+/// display plan labels stay in `login_method` and nothing is derived from this.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProviderPlanObservation {
+    /// Trimmed provider plan id, such as `pro` or `team`.
+    pub raw_plan: String,
+    pub source: PlanSource,
+    pub observed_at: DateTime<Utc>,
+}
+
+/// Where a [`ProviderPlanObservation`] came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlanSource {
+    /// The usage endpoint response (`plan_type`).
+    UsageResponse,
+    /// The OAuth id_token `chatgpt_plan_type` claim.
+    OauthClaims,
+    /// The PAT whoami response (`plan_type`).
+    PatWhoami,
+    /// A local app-server RPC. No Windows producer exists yet.
+    LocalRpc,
+}
+
+impl PlanSource {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::UsageResponse => "usage_response",
+            Self::OauthClaims => "oauth_claims",
+            Self::PatWhoami => "pat_whoami",
+            Self::LocalRpc => "local_rpc",
+        }
+    }
+}
+
+impl ProviderPlanObservation {
+    /// Records a raw plan id, or `None` when it is missing or blank.
+    pub fn new(
+        raw_plan: Option<&str>,
+        source: PlanSource,
+        observed_at: DateTime<Utc>,
+    ) -> Option<Self> {
+        let trimmed = raw_plan?.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        Some(Self {
+            raw_plan: trimmed.to_string(),
+            source,
+            observed_at,
+        })
+    }
+}
+
+/// Reads a plan observation leniently: an unknown source or malformed value
+/// decodes to `None` instead of discarding the whole snapshot.
+fn lenient_plan_observation<'de, D>(
+    deserializer: D,
+) -> Result<Option<ProviderPlanObservation>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(value.and_then(|value| serde_json::from_value(value).ok()))
 }
 
 /// A snapshot of usage data for a provider at a point in time
@@ -304,6 +423,14 @@ pub struct UsageSnapshot {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub login_method: Option<String>,
 
+    /// Raw plan id and its source, for usage_updated hook provenance. Not shown in the UI.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "lenient_plan_observation"
+    )]
+    pub plan_observation: Option<ProviderPlanObservation>,
+
     /// Subscription dates explicitly reported by the provider's authenticated
     /// dashboard/API. These are not derived from quota reset windows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -327,6 +454,7 @@ impl UsageSnapshot {
             account_email: None,
             account_organization: None,
             login_method: None,
+            plan_observation: None,
             subscription: None,
         }
     }
@@ -482,6 +610,11 @@ mod internal_projection_tests {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 pub struct CostDailyPoint {
     pub day: String,
     pub amount: f64,
@@ -489,12 +622,18 @@ pub struct CostDailyPoint {
 
 /// Cost/credits snapshot for providers that support it
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 pub struct CostSnapshot {
     /// Amount used in the current period
     pub used: f64,
 
     /// Limit for the current period (if any)
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub limit: Option<f64>,
 
     /// Currency code (e.g., "USD")
@@ -504,6 +643,7 @@ pub struct CostSnapshot {
     /// surfaces carry it to the UI for localized currency rendering instead
     /// of deriving the symbol from the code.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub currency_symbol: Option<String>,
 
     /// Period description (e.g., "Monthly", "Daily")
@@ -511,32 +651,39 @@ pub struct CostSnapshot {
 
     /// When the period resets
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<String>", optional))]
     pub resets_at: Option<DateTime<Utc>>,
 
     /// When this snapshot was captured
+    #[cfg_attr(feature = "ts", ts(as = "String"))]
     pub updated_at: DateTime<Utc>,
 
     /// Remaining prepaid balance (currency units), separate from used/limit spend.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub balance: Option<f64>,
 
     /// When the prepaid balance was successfully observed. This is independent
     /// from `updated_at`, which belongs to the usage/limit observation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<String>", optional))]
     pub balance_updated_at: Option<DateTime<Utc>>,
 
     /// Provider account that owns this cost observation, when the provider
     /// exposes a stable account identifier.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub account_id: Option<String>,
 
     /// Exact daily spend points when the provider supplies them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub daily: Vec<CostDailyPoint>,
 
     /// Provider-owned presentation hint for spend that is itself a primary
     /// usage signal and must remain visible when optional local summaries are hidden.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub always_visible: bool,
 
     /// Input-plus-output token total for the same reporting window as `used`,
@@ -567,6 +714,19 @@ pub struct CostSnapshot {
     /// with no bar even when a limit is set. Presentation only; not serialized.
     #[serde(skip)]
     pub pay_as_you_go: bool,
+
+    /// Provider-owned presentation hint: `balance` is exported data (the
+    /// JSON `cost.balance`) that the card does not draw, as with upstream's
+    /// generic cost style. Presentation only; not serialized.
+    #[serde(skip)]
+    pub balance_off_card: bool,
+
+    /// Provider-owned text hint (upstream's per-provider descriptor switch that
+    /// turns off the generic cost line): the CLI text output prints no `Cost:`
+    /// line for this snapshot, because the provider reports the amount another
+    /// way. Text rendering only; not serialized.
+    #[serde(skip)]
+    pub hides_cli_cost_line: bool,
 }
 
 impl CostSnapshot {
@@ -590,7 +750,32 @@ impl CostSnapshot {
             card_title_key: None,
             folded_into_primary: false,
             pay_as_you_go: false,
+            balance_off_card: false,
+            hides_cli_cost_line: false,
         }
+    }
+
+    /// Builder pattern: export the balance as data only, off the card.
+    pub fn balance_off_card(mut self) -> Self {
+        self.balance_off_card = true;
+        self
+    }
+
+    /// Builder pattern: the CLI text output omits this cost's `Cost:` line.
+    pub fn without_cli_cost_line(mut self) -> Self {
+        self.hides_cli_cost_line = true;
+        self
+    }
+
+    /// This cost as the card reads it: a balance the provider keeps off the
+    /// card is dropped, so the card draws no balance line for it.
+    pub fn for_card(&self) -> Self {
+        let mut card = self.clone();
+        if card.balance_off_card {
+            card.balance = None;
+            card.balance_updated_at = None;
+        }
+        card
     }
 
     /// Builder pattern: present this cost as pay-as-you-go spend plus balance.
@@ -826,6 +1011,12 @@ pub struct ProviderFetchResult {
     #[serde(skip)]
     pub reset_credits: Option<ResetCreditsObservation>,
 
+    /// Upcoming weekly-reset observation for pre-boundary warnings. Transient
+    /// like [`Self::reset_credits`]: the provider computes it from this fetch's
+    /// usage lanes, and it is never rendered or bridged.
+    #[serde(skip)]
+    pub upcoming_reset: Option<UpcomingResetWeekly>,
+
     /// Transient provider-specific detail rows for display only. They are not
     /// serialized by the core result; use [`Self::display_details`] for an
     /// explicit surface projection.
@@ -875,6 +1066,7 @@ impl ProviderFetchResult {
             throughput: None,
             inventory: Vec::new(),
             reset_credits: None,
+            upcoming_reset: None,
             display_details: Vec::new(),
             source_label: source_label.into(),
             has_successful_claude_cli_quota: false,
@@ -953,6 +1145,12 @@ impl ProviderFetchResult {
         self.reset_credits = Some(observation);
         self
     }
+
+    /// Record the upcoming weekly-reset observation behind pre-boundary notices.
+    pub fn with_upcoming_reset(mut self, weekly: UpcomingResetWeekly) -> Self {
+        self.upcoming_reset = Some(weekly);
+        self
+    }
 }
 
 #[cfg(test)]
@@ -1018,11 +1216,15 @@ mod tests {
             ProviderFetchResult::new(usage, "oauth").with_reset_credits(ResetCreditsObservation {
                 available_count: 0,
                 next_expires_at: Some(expiry),
+                credits: Vec::new(),
             });
 
         assert!(result.inventory.is_empty());
         assert_eq!(
-            result.reset_credits.map(|credits| credits.available_count),
+            result
+                .reset_credits
+                .as_ref()
+                .map(|credits| credits.available_count),
             Some(0)
         );
         let encoded = serde_json::to_value(&result).unwrap();
@@ -1191,6 +1393,20 @@ mod tests {
     }
 
     #[test]
+    fn card_view_drops_only_a_balance_kept_off_the_card() {
+        let cost = CostSnapshot::new(25.0, "USD", "API credits")
+            .with_limit(100.0)
+            .with_balance(75.0);
+        assert_eq!(cost.for_card().balance, Some(75.0));
+
+        let data_only = cost.balance_off_card();
+        let card = data_only.for_card();
+        assert_eq!((card.balance, card.balance_updated_at), (None, None));
+        assert_eq!((card.used, card.limit), (25.0, Some(100.0)));
+        assert_eq!(serde_json::to_value(&data_only).unwrap()["balance"], 75.0);
+    }
+
+    #[test]
     fn cost_provenance_survives_persistence_roundtrip() {
         let observed_at = DateTime::<Utc>::from_timestamp(123, 0).unwrap();
         let cost = CostSnapshot::new(2.0, "Credits", "Extra usage")
@@ -1246,5 +1462,57 @@ mod tests {
         assert_eq!(decoded.routes[0].name, "cheap");
 
         assert_eq!(serde_json::to_value(&decoded).unwrap(), bridge);
+    }
+}
+
+#[cfg(test)]
+mod plan_observation_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn observed_at() -> DateTime<Utc> {
+        DateTime::from_timestamp(1_800_000_000, 0).unwrap()
+    }
+
+    #[test]
+    fn plan_observation_trims_raw_plan_and_drops_empty_values() {
+        let obs =
+            ProviderPlanObservation::new(Some("  pro "), PlanSource::UsageResponse, observed_at())
+                .expect("observation");
+        assert_eq!(obs.raw_plan, "pro");
+        assert_eq!(obs.source, PlanSource::UsageResponse);
+        assert!(
+            ProviderPlanObservation::new(None, PlanSource::OauthClaims, observed_at()).is_none()
+        );
+        assert!(
+            ProviderPlanObservation::new(Some("   "), PlanSource::OauthClaims, observed_at())
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn plan_observation_round_trips_and_unknown_source_decodes_to_none() {
+        let mut usage = UsageSnapshot::new(RateWindow::new(12.0));
+        usage.plan_observation =
+            ProviderPlanObservation::new(Some("pro"), PlanSource::UsageResponse, observed_at());
+        let value = serde_json::to_value(&usage).unwrap();
+        assert_eq!(value["plan_observation"]["source"], json!("usage_response"));
+
+        let decoded: UsageSnapshot = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(decoded.plan_observation, usage.plan_observation);
+
+        let mut without_key = value.clone();
+        without_key
+            .as_object_mut()
+            .unwrap()
+            .remove("plan_observation");
+        let decoded: UsageSnapshot = serde_json::from_value(without_key).unwrap();
+        assert!(decoded.plan_observation.is_none());
+
+        let mut future = value;
+        future["plan_observation"]["source"] = json!("future_source");
+        let decoded: UsageSnapshot = serde_json::from_value(future).unwrap();
+        assert!(decoded.plan_observation.is_none());
+        assert_eq!(decoded.primary.used_percent, 12.0);
     }
 }

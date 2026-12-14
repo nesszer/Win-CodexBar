@@ -44,6 +44,74 @@ fn parses_get_user_resource_payload_into_typed_totals() {
 }
 
 #[test]
+fn prefers_cycle_capacity_fields_over_lifetime() {
+    // Monthly package (`CapacityType = 4`) as the billing API returns it:
+    // lifetime used/remaining stay at 0/500 while the cycle is in use.
+    let payload = serde_json::json!({
+        "code": 0,
+        "data": { "Response": { "Data": { "Accounts": [
+            {
+                "CapacityType": 4,
+                "CapacitySize": 500,
+                "CapacityUsed": 0,
+                "CapacityRemain": 500,
+                "CycleCapacitySize": 500,
+                "CycleCapacityUsed": 233,
+                "CycleCapacityRemain": 267,
+                "CycleCapacitySizePrecise": 500,
+                "CycleCapacityUsedPrecise": 232.13999998,
+                "CycleCapacityRemainPrecise": 267.86000002
+            }
+        ] } } }
+    });
+    let totals = totals_from_api_payload(&payload).unwrap();
+    assert!((totals.total - 500.0).abs() < 1e-9);
+    assert!((totals.used - 232.139_999_98).abs() < 1e-6);
+    assert!((totals.remaining - 267.860_000_02).abs() < 1e-6);
+
+    let snapshot = snapshot_from_totals(&totals);
+    assert!((snapshot.primary.used_percent - 46.428).abs() < 0.01);
+}
+
+#[test]
+fn sums_cycle_fields_across_one_off_and_monthly_packages() {
+    // 1500 + 100 one-off credits plus the 500-credit monthly plan use
+    // 232.14 of 2100 (11.05%), not 0%.
+    let payload = serde_json::json!({
+        "code": 0,
+        "data": { "Response": { "Data": { "Accounts": [
+            {
+                "CapacitySize": 1500, "CapacityUsed": 0, "CapacityRemain": 1500,
+                "CycleCapacitySizePrecise": 1500,
+                "CycleCapacityUsedPrecise": 0,
+                "CycleCapacityRemainPrecise": 1500
+            },
+            {
+                "CapacitySize": 100, "CapacityUsed": 0, "CapacityRemain": 100,
+                "CycleCapacitySizePrecise": 100,
+                "CycleCapacityUsedPrecise": 0,
+                "CycleCapacityRemainPrecise": 100
+            },
+            {
+                "CapacitySize": 500, "CapacityUsed": 0, "CapacityRemain": 500,
+                "CycleCapacitySizePrecise": 500,
+                "CycleCapacityUsedPrecise": 232.13999998,
+                "CycleCapacityRemainPrecise": 267.86000002
+            }
+        ] } } }
+    });
+    let totals = totals_from_api_payload(&payload).unwrap();
+    assert!((totals.total - 2100.0).abs() < 1e-9);
+    assert!((totals.used - 232.139_999_98).abs() < 1e-6);
+    let snapshot = snapshot_from_totals(&totals);
+    assert!((snapshot.primary.used_percent - 11.054).abs() < 0.01);
+    assert_eq!(
+        snapshot.primary.reset_description.as_deref(),
+        Some("1,867.86 / 2,100 left")
+    );
+}
+
+#[test]
 fn auth_flavoured_payload_maps_to_auth_required() {
     for msg in ["未登录", "登录已过期", "auth token expired"] {
         let payload = serde_json::json!({ "code": 14001, "msg": msg });
@@ -281,6 +349,33 @@ fn parse_datetime_accepts_rfc3339_naive_and_epochs() {
         parse_datetime("1767225600")
     );
     assert!(parse_datetime("garbage").is_none());
+}
+
+#[test]
+fn expire_time_reads_deduction_end_before_cycle_end() {
+    let account = serde_json::json!({
+        "DeductionEndTime": 1799182530000i64,
+        "ExpiredTime": "",
+        "CycleEndTime": "2035-01-01 00:00:00"
+    });
+    assert_eq!(
+        expire_time(&account).unwrap().to_rfc3339(),
+        "2027-01-05T20:55:30+00:00"
+    );
+}
+
+#[test]
+fn expire_time_falls_back_to_china_cycle_end() {
+    // `ExpiredTime` is an empty string on auto-renewing packages; the cycle
+    // end is China Standard Time with no zone suffix.
+    let account = serde_json::json!({
+        "ExpiredTime": "",
+        "CycleEndTime": "2026-12-31 23:59:59"
+    });
+    assert_eq!(
+        expire_time(&account).unwrap().to_rfc3339(),
+        "2026-12-31T15:59:59+00:00"
+    );
 }
 
 #[test]

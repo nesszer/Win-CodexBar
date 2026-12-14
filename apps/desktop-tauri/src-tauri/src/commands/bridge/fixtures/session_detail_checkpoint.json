@@ -1,0 +1,12 @@
+{
+  "totals": {
+    "inputTokens": 120000,
+    "cachedInputTokens": 64000,
+    "outputTokens": 8000,
+    "totalTokens": 128000
+  },
+  "costEstimate": {
+    "knownUsd": 1.25,
+    "unknownTokens": 3000
+  }
+}

@@ -35,13 +35,17 @@ impl ManualCookies {
     pub fn save(&self) -> anyhow::Result<()> {
         let path = Self::cookies_path()
             .ok_or_else(|| anyhow::anyhow!("Could not determine cookies path"))?;
+        self.save_to_path(&path)
+    }
 
+    /// Save manual cookies to `path`, creating its folder first.
+    pub(crate) fn save_to_path(&self, path: &std::path::Path) -> anyhow::Result<()> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
 
         let json = serde_json::to_string_pretty(self)?;
-        crate::secure_file::write_string(&path, &json)?;
+        crate::secure_file::write_string(path, &json)?;
 
         Ok(())
     }

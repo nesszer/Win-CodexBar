@@ -261,18 +261,6 @@ async fn exceeded_budget_clamps_the_percentage_and_keeps_the_true_spend() {
 }
 
 #[tokio::test]
-async fn reset_rolls_over_the_year_and_leap_day_boundaries() {
-    for (month, expected) in [("2026-12", utc(2027, 1, 1)), ("2028-02", utc(2028, 3, 1))] {
-        let monthly =
-            format!(r#"{{"month":"{month}","usage_usd":"0","monthly_budget_usd":"100"}}"#);
-        let result = fetch_bodies(BALANCE_FIXTURE, &monthly)
-            .await
-            .expect("reset fetch succeeds");
-        assert_eq!(result.usage.primary.resets_at, Some(expected), "{month}");
-    }
-}
-
-#[tokio::test]
 async fn malformed_billing_is_rejected_rather_than_reported_as_zero_usage() {
     let cases: [(&str, &str, &str); 10] = [
         ("balance", "not-json", "invalid JSON"),

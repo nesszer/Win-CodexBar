@@ -17,7 +17,7 @@ vi.mock("../../../../../hooks/useLocale", () => ({ useLocale: () => ({ t: (key: 
 import { ClaudeAccountsSection } from "./ClaudeAccountsSection";
 
 const t = (key: string) => key;
-const current: ClaudeAccount = { id: "one:org", email: "one@example.com", organization: "Work", plan: "max", isActive: true, isSaved: false };
+const current: ClaudeAccount = { id: "one:org", email: "one@example.com", organization: "Work", plan: "max", isActive: true, isSaved: false, usage: null, usageError: null, needsAuthentication: false };
 const other: ClaudeAccount = { ...current, id: "two:org", email: "two@example.com", isActive: false, isSaved: true };
 
 describe("ClaudeAccountsSection", () => {

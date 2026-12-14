@@ -52,7 +52,7 @@ vi.mock("../../../hooks/useUpdateState", () => ({
       releaseUrl: null,
       canDownload: false,
       canApply: false,
-      lastCheckedAt: null,
+      lastCheckedAtMs: null,
     },
     ...updateMocks,
   }),

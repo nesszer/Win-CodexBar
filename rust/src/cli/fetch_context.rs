@@ -1,5 +1,5 @@
-use crate::core::{FetchContext, ProviderId};
-use crate::settings::Settings;
+use crate::core::{FetchContext, ProviderId, SourceMode, instantiate_provider};
+use crate::settings::{ManualCookies, Settings};
 
 /// Fill a missing API region from the saved provider settings.
 ///
@@ -12,6 +12,47 @@ pub(crate) fn populate_api_region_from_settings(
     if ctx.api_region.is_none() {
         let region = settings.api_region(provider_id);
         ctx.api_region = (!region.is_empty()).then(|| region.to_string());
+    }
+}
+
+/// The saved manual cookie, under a Manual cookie source, for Auto or Web
+/// fetches without another credential. With none saved, the provider's
+/// fail-closed rule (shared with the app) applies, also next to a token
+/// account's key, so no fallback reads a browser. Cookies off sends no saved
+/// cookie and gets the same gate, keeping the requested source and key.
+pub(crate) fn populate_saved_cookie(
+    provider: ProviderId,
+    settings: &Settings,
+    load_cookies: impl FnOnce() -> ManualCookies,
+    ctx: &mut FetchContext,
+) {
+    let cookies_off = settings.cookie_source(provider) == "off";
+    if !(cookies_off || settings.cookie_source(provider) == "manual")
+        || !matches!(ctx.source_mode, SourceMode::Auto | SourceMode::Web)
+        || ctx.manual_cookie_header.is_some()
+        || ctx.manual_cookie_missing
+        || ctx.token_account_isolated
+    {
+        return;
+    }
+    ctx.manual_cookie_header = (!cookies_off).then(load_cookies).and_then(|cookies| {
+        cookies
+            .get(provider.cli_name())
+            .filter(|cookie| !cookie.trim().is_empty())
+            .map(str::to_owned)
+    });
+    // The User-Agent saved with manual cookies goes only with that saved cookie.
+    if ctx.manual_cookie_header.is_some() {
+        ctx.manual_user_agent = Some(settings.manual_user_agent(provider))
+            .filter(|agent| !agent.is_empty())
+            .map(str::to_owned);
+    } else {
+        ctx.manual_cookie_missing = crate::core::manual_cookie_fails_closed(
+            instantiate_provider(provider).as_ref(),
+            "manual",
+            None,
+            ctx.source_mode,
+        );
     }
 }
 
@@ -32,6 +73,8 @@ mod tests {
             token_account_kind: None,
             token_account_isolated: false,
             workspace_id: None,
+            organization_id: None,
+            manual_user_agent: None,
             seat_credit_entitlement: None,
             api_region: api_region.map(str::to_string),
             gateway_url: None,

@@ -1,4 +1,5 @@
 use super::*;
+use crate::core::{PlanSource, ProviderPlanObservation};
 use std::sync::Arc;
 
 #[test]
@@ -362,4 +363,52 @@ fn save_to_replaces_an_existing_file_and_leaves_no_staging_file() {
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())
         .collect();
     assert_eq!(names, vec!["hooks.json".to_string()]);
+}
+
+#[test]
+fn usage_updated_plan_fields_surface_in_env_and_payload() {
+    let at = chrono::DateTime::from_timestamp(1_800_000_000 - 30, 0).unwrap();
+    let plan =
+        ProviderPlanObservation::new(Some("pro"), PlanSource::UsageResponse, at).expect("plan");
+    let event = HookEvent::new(HookEventType::UsageUpdated, "codex").with_plan_observation(&plan);
+
+    let env = event.environment_variables();
+    assert_eq!(env.get("CODEXBAR_PLAN").map(String::as_str), Some("pro"));
+    assert_eq!(
+        env.get("CODEXBAR_PLAN_SOURCE").map(String::as_str),
+        Some("usage_response")
+    );
+    assert_eq!(
+        env.get("CODEXBAR_PLAN_OBSERVED_AT").map(String::as_str),
+        Some("2027-01-15T07:59:30Z")
+    );
+
+    let payload = event.json_payload().unwrap();
+    let parsed: serde_json::Value = serde_json::from_slice(&payload).unwrap();
+    assert_eq!(parsed["plan"], "pro");
+    assert_eq!(parsed["plan_source"], "usage_response");
+    assert_eq!(parsed["plan_observed_at"], "2027-01-15T07:59:30Z");
+}
+
+#[test]
+fn usage_updated_omits_plan_fields_without_observation() {
+    let event = HookEvent::new(HookEventType::UsageUpdated, "codex");
+    let env = event.environment_variables();
+    assert!(env.keys().all(|key| !key.starts_with("CODEXBAR_PLAN")));
+    let parsed: serde_json::Value = serde_json::from_slice(&event.json_payload().unwrap()).unwrap();
+    assert!(parsed.get("plan").is_none());
+    assert!(parsed.get("plan_source").is_none());
+    assert!(parsed.get("plan_observed_at").is_none());
+}
+
+#[test]
+fn plan_observation_does_not_change_the_throttle_key_without_scope() {
+    let limiter = HookRateLimiter::new(Duration::from_secs(600));
+    let at = chrono::DateTime::from_timestamp(1_800_000_000 - 30, 0).unwrap();
+    let plan =
+        ProviderPlanObservation::new(Some("pro"), PlanSource::UsageResponse, at).expect("plan");
+    let plain = HookEvent::new(HookEventType::UsageUpdated, "codex");
+    let planned = HookEvent::new(HookEventType::UsageUpdated, "codex").with_plan_observation(&plan);
+    assert!(limiter.allow(&plain, None));
+    assert!(!limiter.allow(&planned, None));
 }

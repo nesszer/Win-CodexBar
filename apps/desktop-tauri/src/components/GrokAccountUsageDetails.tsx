@@ -1,10 +1,10 @@
-import type { GrokAccountUsage } from "../types/bridge";
+import type { GrokAccountUsageState } from "../types/bridge";
 import type { LocaleKey } from "../i18n/keys";
 import { useFormattedResetTime } from "../hooks/useFormattedResetTime";
 
 export default function GrokAccountUsageDetails({ snapshot, status = snapshot?.status, t, relative = true }: {
-  snapshot?: GrokAccountUsage;
-  status?: GrokAccountUsage["status"];
+  snapshot?: GrokAccountUsageState;
+  status?: GrokAccountUsageState["status"];
   t: (key: LocaleKey) => string;
   relative?: boolean;
 }) {

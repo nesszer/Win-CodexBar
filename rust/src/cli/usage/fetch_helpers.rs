@@ -5,12 +5,13 @@ use super::render::{
     render_brief_text, render_json_result, render_text_error, render_text_with_status,
 };
 use crate::cli::fetch_context::populate_api_region_from_settings;
+pub(super) use crate::cli::fetch_context::populate_saved_cookie;
 use crate::cli_usage_cache;
 use crate::core::{
     ProviderFetchResult, ProviderId, TokenAccountKind, TokenAccountOverride, TokenAccountStore,
     TokenAccountSupport, instantiate_provider,
 };
-use crate::settings::{ApiKeys, Settings};
+use crate::settings::{ApiKeys, ManualCookies, Settings};
 use crate::status::{ProviderStatus as StatusInfo, fetch_provider_status};
 
 /// `source_label_suffix` is appended to the source label of the usage that
@@ -161,12 +162,20 @@ pub async fn fetch_provider_result(
     let status_future = command
         .fetch_status
         .then(|| fetch_provider_status(provider_id));
-    let mut ctx = command.ctx.clone();
-    let account_projected = project_cli_account(provider_id, command.account.as_deref(), &mut ctx)?;
-    populate_api_region_from_settings(provider_id, &Settings::load(), &mut ctx);
-    if !account_projected && ctx.api_key.is_none() {
-        ctx.api_key = resolve_cli_api_key(provider_id, command.account.as_deref())?;
-    }
+    let settings = Settings::load();
+    let accounts = load_cli_accounts(provider_id, command.account.as_deref())?;
+    let ctx = usage_fetch_context(
+        provider_id,
+        command,
+        &settings,
+        accounts.as_ref(),
+        || {
+            ApiKeys::load()
+                .get(provider_id.cli_name())
+                .map(str::to_string)
+        },
+        ManualCookies::load,
+    )?;
     let mut result = provider.fetch_usage(&ctx).await?;
     result.source_label.push_str(source_label_suffix);
     let status = if let Some(fut) = status_future {
@@ -177,11 +186,126 @@ pub async fn fetch_provider_result(
     Ok((result, status))
 }
 
+/// The context `codexbar usage` fetches with, from the command, saved
+/// settings, the provider's token accounts, the stored API key and the saved
+/// manual cookies.
+pub(super) fn usage_fetch_context(
+    provider_id: ProviderId,
+    command: &UsageCommand,
+    settings: &Settings,
+    accounts: Option<&crate::core::ProviderAccountData>,
+    stored_key: impl FnOnce() -> Option<String>,
+    saved_cookies: impl FnOnce() -> ManualCookies,
+) -> anyhow::Result<crate::core::FetchContext> {
+    let mut ctx = command.ctx.clone();
+    let account_ref = command.account.as_deref();
+    let account_projected = project_cli_account(provider_id, accounts, account_ref, &mut ctx)?;
+    populate_api_region_from_settings(provider_id, settings, &mut ctx);
+    let mut account_supplied_key = false;
+    if !account_projected && ctx.api_key.is_none() {
+        let (api_key, account_kind) = cli_api_key(provider_id, accounts, account_ref, stored_key)?;
+        ctx.api_key = api_key;
+        account_supplied_key = account_kind.is_some();
+    }
+    // After the account step, so a selected account's credential is known.
+    // Every selection runs the same cookie step; only a plain fetch may use
+    // the saved manual cookie.
+    let saved_cookie_allowed =
+        !account_projected && command.account.is_none() && !command.all_accounts;
+    populate_saved_cookie(
+        provider_id,
+        settings,
+        || {
+            if saved_cookie_allowed {
+                saved_cookies()
+            } else {
+                ManualCookies::default()
+            }
+        },
+        &mut ctx,
+    );
+    populate_saved_organization(
+        provider_id,
+        settings,
+        account_projected || account_supplied_key,
+        &mut ctx,
+    );
+    Ok(ctx)
+}
+
+/// The token account and stored API key a plain fetch of one provider runs
+/// with, as `codexbar usage` applies them. `serve` `/usage` calls this too, so a
+/// login saved by `config login` (Copilot) or a stored key reaches the provider
+/// on the poll path as well.
+pub(crate) fn apply_stored_credentials(
+    provider_id: ProviderId,
+    settings: &Settings,
+    ctx: &mut crate::core::FetchContext,
+) -> anyhow::Result<()> {
+    let accounts = load_cli_accounts(provider_id, None)?;
+    apply_credentials(
+        provider_id,
+        settings,
+        accounts.as_ref(),
+        || {
+            ApiKeys::load()
+                .get(provider_id.cli_name())
+                .map(str::to_string)
+        },
+        ctx,
+    )
+}
+
+pub(super) fn apply_credentials(
+    provider_id: ProviderId,
+    settings: &Settings,
+    accounts: Option<&crate::core::ProviderAccountData>,
+    stored_key: impl FnOnce() -> Option<String>,
+    ctx: &mut crate::core::FetchContext,
+) -> anyhow::Result<()> {
+    let account_projected = project_cli_account(provider_id, accounts, None, ctx)?;
+    populate_api_region_from_settings(provider_id, settings, ctx);
+    if !account_projected && ctx.api_key.is_none() {
+        ctx.api_key = cli_api_key(provider_id, accounts, None, stored_key)?.0;
+    }
+    Ok(())
+}
+
+/// The provider's token accounts, when it supports them. An unreadable store
+/// fails a fetch that names an account and is skipped otherwise.
+fn load_cli_accounts(
+    provider_id: ProviderId,
+    account_ref: Option<&str>,
+) -> anyhow::Result<Option<crate::core::ProviderAccountData>> {
+    if !TokenAccountSupport::is_supported(provider_id) {
+        return Ok(None);
+    }
+    match TokenAccountStore::new().load_provider(provider_id) {
+        Ok(data) => Ok(Some(data)),
+        Err(error) if account_ref.is_some() => Err(error.into()),
+        Err(_) => Ok(None),
+    }
+}
+
+/// The saved organization, trimmed, as the app sends it. A selected token
+/// account clears it (upstream: an account never inherits an organization).
+pub(super) fn populate_saved_organization(
+    provider: ProviderId,
+    settings: &Settings,
+    account_selected: bool,
+    ctx: &mut crate::core::FetchContext,
+) {
+    let organization = settings.organization_id(provider).trim();
+    ctx.organization_id =
+        (!account_selected && !organization.is_empty()).then(|| organization.to_owned());
+}
+
 /// Apply the selected labeled account to the same route used by the desktop
 /// shell. The three v0.65 account-source ports require provider-specific route
 /// selection in addition to the shared credential injection.
 fn project_cli_account(
     provider: ProviderId,
+    accounts: Option<&crate::core::ProviderAccountData>,
     account_ref: Option<&str>,
     ctx: &mut crate::core::FetchContext,
 ) -> anyhow::Result<bool> {
@@ -191,13 +315,8 @@ fn project_cli_account(
     ) {
         return Ok(false);
     }
-    let store = TokenAccountStore::new();
-    let data = match store.load_provider(provider) {
-        Ok(data) => data,
-        Err(error) if account_ref.is_some() => {
-            return Err(error.into());
-        }
-        Err(_) => return Ok(false),
+    let Some(data) = accounts else {
+        return Ok(false);
     };
     if data.accounts.is_empty() {
         if account_ref.is_some() {
@@ -209,7 +328,7 @@ fn project_cli_account(
         return Ok(false);
     }
     let account = if let Some(account_ref) = account_ref {
-        find_token_account(&data, account_ref)?
+        find_token_account(data, account_ref)?
     } else {
         data.active_account().ok_or_else(|| {
             anyhow::anyhow!("No active token account for {}", provider.display_name())
@@ -241,35 +360,40 @@ pub(super) fn project_token_account(
     }
 }
 
-/// Resolve an API key from token accounts (active or `--account`) then stored keys.
+/// Resolve an API key from token accounts (active or `--account`) then stored
+/// keys, with the selected account's kind when the account supplied the key.
 ///
 /// Token-account env injection takes precedence over `api_keys.json` so multi-key
 /// providers (OpenRouter, z.ai, ...) honor the selected labeled account.
-fn resolve_cli_api_key(
+pub(super) fn cli_api_key(
     provider_id: ProviderId,
+    accounts: Option<&crate::core::ProviderAccountData>,
     account_ref: Option<&str>,
-) -> anyhow::Result<Option<String>> {
-    if TokenAccountSupport::is_supported(provider_id)
-        && let Ok(data) = TokenAccountStore::new().load_provider(provider_id)
-        && !data.accounts.is_empty()
-    {
-        let account = if let Some(account_ref) = account_ref {
-            find_token_account(&data, account_ref)?
-        } else {
-            data.active_account().ok_or_else(|| {
-                anyhow::anyhow!("No active token account for {}", provider_id.display_name())
-            })?
-        };
-        if let Some(env) = TokenAccountSupport::env_override(provider_id, &account.token)
-            && let Some(key) = env.into_values().next()
-        {
-            return Ok(Some(key));
-        }
+    stored_key: impl FnOnce() -> Option<String>,
+) -> anyhow::Result<(Option<String>, Option<TokenAccountKind>)> {
+    let Some(data) = accounts.filter(|data| !data.accounts.is_empty()) else {
+        return Ok((stored_key(), None));
+    };
+    let account = if let Some(account_ref) = account_ref {
+        find_token_account(data, account_ref)?
+    } else {
+        data.active_account().ok_or_else(|| {
+            anyhow::anyhow!("No active token account for {}", provider_id.display_name())
+        })?
+    };
+    let key = TokenAccountSupport::env_override(provider_id, &account.token)
+        .and_then(|env| env.into_values().next());
+    // The account's kind goes along only when its key is the one used.
+    match key {
+        Some(key) => Ok((
+            Some(key),
+            Some(TokenAccountSupport::account_kind(
+                provider_id,
+                &account.token,
+            )),
+        )),
+        None => Ok((stored_key(), None)),
     }
-
-    Ok(ApiKeys::load()
-        .get(provider_id.cli_name())
-        .map(|s| s.to_string()))
 }
 
 pub(super) fn find_token_account<'a>(

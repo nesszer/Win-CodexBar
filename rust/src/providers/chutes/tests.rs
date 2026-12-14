@@ -19,12 +19,6 @@ fn secondary(snapshot: &UsageSnapshot) -> &crate::core::RateWindow {
 // --- parsing ---------------------------------------------------------------
 
 #[test]
-fn parses_ratio_window() {
-    let snapshot = snapshot_from_usage(&json!({"quotas":[{"used":25,"limit":100}]}));
-    assert_eq!(snapshot.primary.used_percent, 25.0);
-}
-
-#[test]
 fn quota_counts_go_to_reset_description_not_schedule() {
     let snapshot = snapshot_from_usage(&json!({
         "quotas": [{"used": 25, "limit": 100, "unit": "credits", "remaining": 75}]

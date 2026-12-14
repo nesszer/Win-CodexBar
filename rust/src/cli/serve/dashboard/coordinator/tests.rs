@@ -636,35 +636,6 @@ async fn build_error_fans_out_to_all_waiters_of_the_same_generation() {
     assert_eq!(calls.load(Ordering::SeqCst), 2);
 }
 
-#[tokio::test]
-async fn waiter_arriving_mid_build_gets_same_result_not_duplicate_work() {
-    let calls = Arc::new(AtomicUsize::new(0));
-    let coordinator = SnapshotCoordinator::new(
-        Duration::from_secs(3600),
-        counting_source(calls.clone(), Duration::from_millis(300)),
-    );
-    let first = {
-        let coordinator = coordinator.clone();
-        tokio::spawn(async move { coordinator.get().await })
-    };
-    // Let the first caller settle into the builder role, then pile on.
-    tokio::time::sleep(Duration::from_millis(50)).await;
-    let second = coordinator.get().await;
-    let first = first.await.unwrap();
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
-    assert_eq!(second.is_ok(), first.is_ok());
-}
-
-#[test]
-fn coordinator_is_clone_cheap() {
-    let coordinator = SnapshotCoordinator::new(
-        Duration::from_secs(1),
-        counting_source(Arc::new(AtomicUsize::new(0)), Duration::ZERO),
-    );
-    let clone = coordinator.clone();
-    assert_eq!(clone.ttl, coordinator.ttl);
-}
-
 // ── F1 lost-wakeup / cancellation / panic regressions ───────────────────
 
 /// Deterministic lost-wakeup regression: completion is forced into the

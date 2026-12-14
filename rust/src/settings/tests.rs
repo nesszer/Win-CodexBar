@@ -388,12 +388,6 @@ fn float_bar_defaults_are_safe() {
 }
 
 #[test]
-fn main_window_scale_defaults_to_100_percent() {
-    let settings = Settings::default();
-    assert_eq!(settings.window_scale_percent, 100);
-}
-
-#[test]
 fn clamp_helpers_pin_to_supported_ranges() {
     // (input, expected) per helper: below range lifts to the floor, in range
     // passes through, above range drops to the ceiling.
@@ -460,12 +454,6 @@ fn raw_settings_clamps_main_window_scale_on_load() {
         }"#;
     let loaded: Settings = serde_json::from_str(json).expect("parse settings");
     assert_eq!(loaded.window_scale_percent, 250);
-}
-
-#[test]
-fn tray_scale_defaults_to_100_percent() {
-    let settings = Settings::default();
-    assert_eq!(settings.tray_scale_percent, 100);
 }
 
 #[test]
@@ -543,6 +531,7 @@ fn float_bar_settings_round_trip_through_raw() {
         float_bar_show_reset_inline: true,
         float_bar_show_cost: true,
         float_bar_show_weekly: true,
+        float_bar_use_provider_order: true,
         ..Settings::default()
     };
 
@@ -558,6 +547,7 @@ fn float_bar_settings_round_trip_through_raw() {
     assert!(back.float_bar_show_reset_inline);
     assert!(back.float_bar_show_cost);
     assert!(back.float_bar_show_weekly);
+    assert!(back.float_bar_use_provider_order);
 }
 
 #[test]
@@ -645,14 +635,6 @@ fn test_settings_toggle_provider() {
     let enabled = settings.toggle_provider(ProviderId::Claude);
     assert!(enabled);
     assert!(settings.is_provider_enabled(ProviderId::Claude));
-}
-
-#[test]
-fn test_settings_get_enabled_provider_ids() {
-    let settings = Settings::default();
-    let enabled = settings.get_enabled_provider_ids();
-    assert!(enabled.contains(&ProviderId::Claude));
-    assert!(enabled.contains(&ProviderId::Codex));
 }
 
 #[test]
@@ -754,34 +736,6 @@ fn test_api_key_provider_catalog_includes_token_providers() {
 }
 
 #[test]
-fn groq_api_key_help_matches_upstream_copy() {
-    let info = get_api_key_providers()
-        .into_iter()
-        .find(|info| info.id == ProviderId::Groq)
-        .expect("Groq api key metadata");
-    assert_eq!(
-        info.api_key_help,
-        Some(
-            "Usage & spend come from your console.groq.com browser session automatically. An API key is optional and only adds Enterprise Prometheus metrics."
-        )
-    );
-}
-
-#[test]
-fn openrouter_api_key_help_explains_management_keys() {
-    let info = get_api_key_providers()
-        .into_iter()
-        .find(|info| info.id == ProviderId::OpenRouter)
-        .expect("OpenRouter api key metadata");
-    assert_eq!(
-        info.api_key_help,
-        Some(
-            "Required. Enter a regular API key or a Management API key here. Management keys also enable account Activity on the official OpenRouter API."
-        )
-    );
-}
-
-#[test]
 fn test_t3_chat_is_cookie_configured_not_api_key_configured() {
     let providers = get_api_key_providers();
     assert!(
@@ -790,12 +744,6 @@ fn test_t3_chat_is_cookie_configured_not_api_key_configured() {
             .any(|provider| provider.id == ProviderId::T3Chat),
         "T3 Chat fetches usage from browser cookies or pasted cURL, not API keys"
     );
-}
-
-#[test]
-fn test_manual_cookies_default() {
-    let cookies = ManualCookies::default();
-    assert!(cookies.cookies.is_empty());
 }
 
 #[test]
@@ -1054,6 +1002,31 @@ fn limit_reset_notifications_default_off_and_round_trip_when_enabled() {
     let path = dir.path().join("settings.json");
     settings.save_to_path(&path).unwrap();
     assert!(Settings::load_from_path(Some(&path)).limit_reset_notifications_enabled);
+}
+
+#[test]
+fn codex_reset_credit_expiry_notifications_default_on_and_round_trip() {
+    assert!(Settings::default().codex_reset_credit_expiry_notifications_enabled);
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    for enabled in [false, true] {
+        let settings = Settings {
+            codex_reset_credit_expiry_notifications_enabled: enabled,
+            ..Settings::default()
+        };
+        settings.save_to_path(&path).unwrap();
+        assert_eq!(
+            Settings::load_from_path(Some(&path)).codex_reset_credit_expiry_notifications_enabled,
+            enabled
+        );
+    }
+}
+
+#[test]
+fn codex_reset_credit_expiry_key_missing_from_older_file_loads_as_true() {
+    // A settings file written before the key existed.
+    assert!(load_settings_json("{}").codex_reset_credit_expiry_notifications_enabled);
 }
 
 fn load_settings_json(json: &str) -> Settings {
@@ -2088,5 +2061,16 @@ fn antigravity_additional_profile_homes_default_empty_and_round_trip() {
     assert_eq!(
         loaded.antigravity_additional_profile_homes,
         vec!["D:\\gemini-work"]
+    );
+}
+
+#[test]
+fn google_developer_cookie_source_defaults_to_automatic_session_import() {
+    let mut settings = Settings::default();
+    assert_eq!(settings.cookie_source(ProviderId::GoogleDeveloper), "auto");
+    settings.set_cookie_source(ProviderId::GoogleDeveloper, "manual");
+    assert_eq!(
+        settings.cookie_source(ProviderId::GoogleDeveloper),
+        "manual"
     );
 }

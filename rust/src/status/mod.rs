@@ -134,7 +134,10 @@ const GEMINI_WORKSPACE_PRODUCT_ID: &str = "npdyhgECDJ6tB66MxXyo";
 const FETCH_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The providers upstream polls (`statusPageURL` / `statusWorkspaceProductID`
-/// in each provider descriptor). Every other provider has no status source.
+/// in each provider descriptor). The arms below are the shared-status
+/// mappings. The remaining providers opt in through their spec: a
+/// `status(...)` URL plus `poll_status_page()` in `core/provider/spec.rs`.
+/// Every other provider has no status source.
 pub fn status_source(provider: ProviderId) -> Option<StatusSource> {
     use StatusSource::{GoogleWorkspace, Statuspage};
     Some(match provider {
@@ -149,7 +152,12 @@ pub fn status_source(provider: ProviderId) -> Option<StatusSource> {
         ProviderId::Gemini | ProviderId::Antigravity => {
             GoogleWorkspace(GEMINI_WORKSPACE_PRODUCT_ID)
         }
-        _ => return None,
+        _ => {
+            if !provider.status_page_polled() {
+                return None;
+            }
+            Statuspage(provider.metadata().status_page_url?)
+        }
     })
 }
 

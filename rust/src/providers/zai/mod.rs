@@ -39,6 +39,11 @@ struct ZaiQuotaResponse {
     #[serde(default)]
     message: Option<String>,
     #[serde(default)]
+    success: Option<bool>,
+    /// Upstream reads `msg`; only the no-Coding-Plan check uses it.
+    #[serde(default)]
+    msg: Option<String>,
+    #[serde(default)]
     data: Option<ZaiQuotaData>,
     /// Legacy flat limits array (backwards compat). Entries stay raw so an
     /// unknown limit type is skipped without requiring the legacy fields.
@@ -114,6 +119,33 @@ const ZAI_UNSUPPORTED_FORMAT: &str =
 const ZAI_UNSUPPORTED_ENTRY: &str =
     "Unsupported z.ai quota entry. Check Usage Dashboard for plan usage.";
 const ZAI_UNAVAILABLE_HINT: &str = "Check Usage Dashboard for complete plan usage.";
+
+/// Upstream `zai.js` (#4856): the quota reply's `msg` for an account with no
+/// Coding Plan.
+const ZAI_NO_CODING_PLAN_MESSAGE: &str = "当前用户不存在coding plan";
+
+impl ZaiQuotaResponse {
+    /// A personal BigModel CN account with no Coding Plan. It has no quota,
+    /// but its prepaid balance can still be shown (upstream #4856).
+    fn is_prepaid_only(&self, region: ZaiRegion, team: Option<&ZaiTeamContext>) -> bool {
+        region == ZaiRegion::BigModelCn
+            && team.is_none()
+            && self.success == Some(false)
+            && self.code == Some(500)
+            && self.msg.as_deref() == Some(ZAI_NO_CODING_PLAN_MESSAGE)
+    }
+
+    fn without_limits() -> Self {
+        Self {
+            code: None,
+            message: None,
+            success: None,
+            msg: None,
+            data: None,
+            limits: Some(Vec::new()),
+        }
+    }
+}
 
 /// Parsed quota plus the display detail explaining any unavailable quota.
 #[derive(Debug)]
@@ -353,14 +385,40 @@ impl ZaiProvider {
         }
 
         let quota = parse_quota_body(&resp_bytes)?;
+        let prepaid_only = quota.is_prepaid_only(region, team_context.as_ref());
+        let balance = if region == ZaiRegion::BigModelCn {
+            balance::fetch_cn_balance(&client, &authorization).await
+        } else {
+            None
+        };
+        self.quota_result(&quota, prepaid_only, balance)
+    }
 
+    /// The snapshot for a quota reply plus the optional BigModel CN balance.
+    /// A prepaid-only account shows its balance as an empty quota; without a
+    /// balance it keeps the quota reply's error.
+    fn quota_result(
+        &self,
+        quota: &ZaiQuotaResponse,
+        prepaid_only: bool,
+        balance: Option<f64>,
+    ) -> Result<ProviderFetchResult, ProviderError> {
+        let prepaid_balance = balance.filter(|_| prepaid_only);
+        let quota = if prepaid_balance.is_some() {
+            &ZaiQuotaResponse::without_limits()
+        } else {
+            quota
+        };
         let ZaiParsedQuota {
             mut usage,
             unavailable_detail,
-        } = self.parse_quota_response(&quota)?;
-        if region == ZaiRegion::BigModelCn
-            && let Some(balance) = balance::fetch_cn_balance(&client, &authorization).await
-        {
+        } = self.parse_quota_response(quota)?;
+        if let Some(balance) = prepaid_balance {
+            // Upstream's automatic menu bar text is the balance; the card shows
+            // it in the Account balance row only.
+            usage.primary = RateWindow::informational(format!("¥{balance:.2}")).hidden_on_card();
+        }
+        if let Some(balance) = balance {
             let mut row = RateWindow::informational(format!("¥{balance:.2}"));
             row.reset_description = Some(format!("¥{balance:.2} available"));
             usage = usage.with_extra_rate_window("zai-account-balance", "Account balance", row);

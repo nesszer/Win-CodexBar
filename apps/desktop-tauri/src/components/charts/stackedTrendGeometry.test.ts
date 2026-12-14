@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { barRect, fractionAt, niceTicks, PLOT_EDGE_PADDING, segmentPath, slotRect, valueY } from "./stackedTrendGeometry";
 

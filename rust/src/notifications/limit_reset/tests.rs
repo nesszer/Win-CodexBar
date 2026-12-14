@@ -292,19 +292,6 @@ fn weekly_reset_boundary_is_notified_once_across_refreshes_and_restarts() {
 }
 
 #[test]
-fn a_restored_confirmation_after_restart_does_not_repeat_a_reset_banner() {
-    let mut h = Harness::new();
-    h.record(60.0, 20.0, 0);
-    h.record(0.0, 20.0, 60);
-    h.restart();
-    h.settings.session_quota_notifications_enabled = true;
-    h.session_transition(EMAIL, 100.0);
-    h.refresh(EMAIL, 0.0, 20.0, 120);
-    assert_eq!(h.resets().len(), 1);
-    assert_eq!(h.transitions(), [DEPLETED]);
-}
-
-#[test]
 fn reset_notices_recover_when_a_provider_stops_reporting_reset_boundaries() {
     for missing_from in [2usize, 4] {
         let mut h = Harness::new();
@@ -701,6 +688,159 @@ fn claude_weekly_rearms_only_after_two_samples_above_one_percent() {
     h.record(20.0, 30.0, 300);
     h.record(20.0, 0.0, 360);
     assert_eq!(h.resets().len(), 2);
+}
+
+fn ts(value: &str) -> DateTime<Utc> {
+    value.parse().expect("rfc3339 timestamp")
+}
+
+/// Upstream `GrokWeeklyResetDetectorTests.posts`: feed weekly samples through
+/// the detector and round-trip the state through JSON every step, like the
+/// upstream test's encode/decode, so only persisted state can carry over.
+fn grok_weekly_posts(samples: &[(f64, &str, &str)], initial: Option<DetectorState>) -> Vec<String> {
+    let mut state = initial;
+    let mut posts = Vec::new();
+    for &(used, at, resets_at) in samples {
+        let transition = detector_transition(TransitionInput {
+            provider: ProviderId::Grok,
+            window: LimitResetWindow::Weekly,
+            observation: LimitResetObservation {
+                used_percent: used,
+                observed_at: ts(at),
+                reset_boundary: Some(ts(resets_at)),
+            },
+            previous: state.as_ref(),
+            requires_low_confirmation: false,
+        });
+        if transition.should_post {
+            posts.push(at.to_string());
+        }
+        state = serde_json::from_str(&serde_json::to_string(&transition.state).unwrap())
+            .expect("round-trip detector state");
+    }
+    posts
+}
+
+#[test]
+fn grok_replaying_flipped_weekly_samples_posts_no_reset() {
+    let samples: [(f64, &str, &str); 9] = [
+        (84.0, "2026-11-02T07:08:40Z", "2026-11-05T01:24:54Z"),
+        (0.0, "2026-11-02T07:08:43Z", "2026-11-09T05:19:10Z"),
+        (97.0, "2026-11-02T18:59:50Z", "2026-11-05T01:24:54Z"),
+        (0.0, "2026-11-03T01:42:51Z", "2026-11-09T05:19:10Z"),
+        (100.0, "2026-11-03T01:59:51Z", "2026-11-05T01:24:54Z"),
+        (100.0, "2026-11-03T02:00:52Z", "2026-11-05T01:24:54Z"),
+        (0.0, "2026-11-03T02:01:49Z", "2026-11-09T05:19:10Z"),
+        (100.0, "2026-11-03T02:06:51Z", "2026-11-09T05:19:10Z"),
+        (0.0, "2026-11-03T02:07:51Z", "2026-11-09T05:19:10Z"),
+    ];
+    assert!(grok_weekly_posts(&samples, None).is_empty());
+}
+
+#[test]
+fn grok_genuine_weekly_reset_posts_once() {
+    let samples: [(f64, &str, &str); 2] = [
+        (100.0, "2026-10-29T01:24:39Z", "2026-10-29T01:24:54Z"),
+        (1.0, "2026-10-29T01:59:39Z", "2026-11-05T01:24:54Z"),
+    ];
+    assert_eq!(grok_weekly_posts(&samples, None), ["2026-10-29T01:59:39Z"]);
+}
+
+#[test]
+fn grok_advanced_boundary_from_a_still_high_sample_does_not_steal_the_later_reset() {
+    let samples: [(f64, &str, &str); 3] = [
+        (100.0, "2026-10-29T01:24:39Z", "2026-10-29T01:24:54Z"),
+        (100.0, "2026-10-29T01:30:00Z", "2026-11-05T01:24:54Z"),
+        (1.0, "2026-10-29T01:59:39Z", "2026-11-05T01:24:54Z"),
+    ];
+    assert_eq!(grok_weekly_posts(&samples, None), ["2026-10-29T01:59:39Z"]);
+}
+
+#[test]
+fn grok_initial_transient_low_boundary_is_rebaselined_by_later_high_samples() {
+    let samples: [(f64, &str, &str); 3] = [
+        (0.0, "2026-11-02T07:08:43Z", "2026-11-09T05:19:10Z"),
+        (97.0, "2026-11-02T18:59:50Z", "2026-11-05T01:24:54Z"),
+        (1.0, "2026-11-05T02:00:00Z", "2026-11-12T01:24:54Z"),
+    ];
+    assert_eq!(grok_weekly_posts(&samples, None), ["2026-11-05T02:00:00Z"]);
+}
+
+#[test]
+fn grok_early_low_waits_until_the_exact_weekly_boundary() {
+    let samples: [(f64, &str, &str); 3] = [
+        (100.0, "2026-10-29T01:24:00Z", "2026-10-29T01:24:54Z"),
+        (0.0, "2026-10-29T01:24:24Z", "2026-11-05T01:24:54Z"),
+        (0.0, "2026-10-29T01:24:54Z", "2026-11-05T01:24:54Z"),
+    ];
+    assert_eq!(grok_weekly_posts(&samples, None), ["2026-10-29T01:24:54Z"]);
+}
+
+#[test]
+fn grok_stale_samples_cannot_rewind_a_confirmed_period_or_steal_the_next_reset() {
+    let samples: [(f64, &str, &str); 6] = [
+        (100.0, "2026-10-29T01:24:00Z", "2026-10-29T01:24:54Z"),
+        (0.0, "2026-10-29T01:25:00Z", "2026-11-05T01:24:54Z"),
+        (100.0, "2026-10-30T01:00:00Z", "2026-10-29T01:24:54Z"),
+        (0.0, "2026-10-30T01:01:00Z", "2026-11-09T05:19:10Z"),
+        (100.0, "2026-11-05T01:24:00Z", "2026-11-05T01:24:54Z"),
+        (0.0, "2026-11-05T01:25:00Z", "2026-11-12T01:24:54Z"),
+    ];
+    assert_eq!(
+        grok_weekly_posts(&samples, None),
+        ["2026-10-29T01:25:00Z", "2026-11-05T01:25:00Z"]
+    );
+}
+
+#[test]
+fn grok_legacy_phantom_post_does_not_prevent_rebaselining_and_a_genuine_reset() {
+    let phantom = ts("2026-11-09T05:19:10Z");
+    let legacy = DetectorState {
+        reset_boundary: Some(phantom),
+        last_notified_reset_boundary: Some(phantom),
+        ..DetectorState::new(false, ts("2026-11-03T02:07:51Z"))
+    };
+    let samples: [(f64, &str, &str); 2] = [
+        (100.0, "2026-11-04T01:00:00Z", "2026-11-05T01:24:54Z"),
+        (0.0, "2026-11-05T01:25:00Z", "2026-11-12T01:24:54Z"),
+    ];
+    assert_eq!(
+        grok_weekly_posts(&samples, Some(legacy)),
+        ["2026-11-05T01:25:00Z"]
+    );
+}
+
+#[test]
+fn grok_weekly_reset_survives_a_restart_without_repeating() {
+    let mut h = Harness::new();
+    let observe = |h: &mut Harness, used: f64, offset: i64, boundary: i64| {
+        h.manager.observe_limit_reset(
+            LimitResetSample {
+                provider: ProviderId::Grok,
+                account: Some(account(EMAIL)),
+                session_transition_account: EMAIL,
+                session: None,
+                weekly: Some(LimitResetObservation {
+                    used_percent: used,
+                    observed_at: at(offset),
+                    reset_boundary: Some(at(boundary)),
+                }),
+            },
+            &h.settings,
+        );
+        h.finish_batch(at(offset));
+    };
+    observe(&mut h, 80.0, 0, 3600);
+    // A transient zero before the observed boundary elapses does not count.
+    observe(&mut h, 0.0, 1800, 7200);
+    assert!(h.resets().is_empty());
+    h.restart();
+    // Once the prior boundary elapsed, a later boundary plus a low crossing
+    // celebrates once; replaying the same sample announces nothing new.
+    observe(&mut h, 0.0, 3700, 7200);
+    assert_eq!(h.resets().len(), 1);
+    observe(&mut h, 0.0, 3700, 7200);
+    assert_eq!(h.resets().len(), 1);
 }
 
 #[test]

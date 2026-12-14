@@ -177,6 +177,163 @@ fn missing_or_non_numeric_fields_are_parse_failures() {
     assert!(serde_json::from_value::<CreditsResponse>(bad_grant).is_err());
 }
 
+// ---- organization pool ----
+
+fn org_payload(
+    balance: f64,
+    recurring: f64,
+    usage: f64,
+    draws: serde_json::Value,
+    cap: serde_json::Value,
+    depleted: serde_json::Value,
+) -> serde_json::Value {
+    json!({
+        "balance_cents": balance,
+        "renewal_date_ts": RENEWAL,
+        "current_period_purchased_cents": 0,
+        "org_pool_draws_cents": draws,
+        "org_user_cap_cents": cap,
+        "is_org_pool_depleted": depleted,
+        "credit_grants": [{ "type": "recurring", "amount_cents": recurring }],
+        "total_usage_cents": usage,
+    })
+}
+
+fn org_window(snap: &UsageSnapshot) -> &crate::core::NamedRateWindow {
+    assert_eq!(snap.extra_rate_windows.len(), 1, "one organization lane");
+    &snap.extra_rate_windows[0]
+}
+
+#[test]
+fn org_member_with_exhausted_seat_credits_shows_available_org_credits() {
+    let snap = snapshot(org_payload(
+        3342.28,
+        500.0,
+        24870.74,
+        json!(24371),
+        json!(300000),
+        json!(false),
+    ));
+    assert!((snap.primary.used_percent - 100.0).abs() < 1e-9);
+    let org = org_window(&snap);
+    assert_eq!(org.id, "org-credits");
+    assert_eq!(org.title, "Organization");
+    let expected = 24371.0 / (24371.0 + 3342.28) * 100.0;
+    assert!((org.window.used_percent - expected).abs() < 1e-4);
+    assert_eq!(description(&org.window), "24371/27713 credits");
+    assert!(org.window.description_is_detail);
+    assert!(!org.window.is_informational);
+}
+
+#[test]
+fn org_member_with_seat_credits_left_counts_only_the_org_share_of_the_balance() {
+    let snap = snapshot(org_payload(
+        11000.0,
+        10000.0,
+        4000.0,
+        json!(0),
+        json!(300000),
+        json!(false),
+    ));
+    assert!((snap.primary.used_percent - 40.0).abs() < 1e-9);
+    let org = org_window(&snap);
+    assert!(org.window.used_percent.abs() < 1e-9);
+    assert_eq!(description(&org.window), "0/5000 credits");
+}
+
+#[test]
+fn org_lane_appears_when_only_one_org_field_is_reported() {
+    let snap = snapshot(org_payload(
+        1000.0,
+        500.0,
+        3500.0,
+        json!(3000),
+        json!(null),
+        json!(null),
+    ));
+    let org = org_window(&snap);
+    assert!((org.window.used_percent - 75.0).abs() < 1e-9);
+    assert_eq!(description(&org.window), "3000/4000 credits");
+}
+
+#[test]
+fn null_or_missing_org_fields_add_no_org_lane() {
+    let nulls = snapshot(org_payload(
+        0.0,
+        500.0,
+        500.0,
+        json!(null),
+        json!(null),
+        json!(null),
+    ));
+    assert!(nulls.extra_rate_windows.is_empty());
+    let missing = snapshot(base(
+        json!([{ "type": "recurring", "amount_cents": 500 }]),
+        500.0,
+        0.0,
+    ));
+    assert!(missing.extra_rate_windows.is_empty());
+}
+
+#[test]
+fn depleted_org_pool_reads_as_exhausted() {
+    let snap = snapshot(org_payload(
+        120.0,
+        500.0,
+        300500.0,
+        json!(300000),
+        json!(300000),
+        json!(true),
+    ));
+    let org = org_window(&snap);
+    assert!((org.window.used_percent - 100.0).abs() < 1e-9);
+    assert_eq!(description(&org.window), "300000/300000 credits");
+}
+
+#[test]
+fn camel_case_org_fields_are_read_and_wrong_types_fail() {
+    let camel = snapshot(json!({
+        "balanceCents": 1000,
+        "renewalDateTs": RENEWAL,
+        "currentPeriodPurchasedCents": 0,
+        "orgPoolDrawsCents": 3000,
+        "orgUserCapCents": 300000,
+        "isOrgPoolDepleted": false,
+        "creditGrants": [{ "type": "recurring", "amountCents": 500 }],
+        "totalUsageCents": 3500,
+    }));
+    assert_eq!(description(&org_window(&camel).window), "3000/4000 credits");
+
+    for (field, value) in [
+        ("org_pool_draws_cents", json!("3000")),
+        ("org_user_cap_cents", json!(true)),
+        ("is_org_pool_depleted", json!("false")),
+    ] {
+        let mut payload = org_payload(
+            1000.0,
+            500.0,
+            3500.0,
+            json!(3000),
+            json!(300000),
+            json!(false),
+        );
+        payload[field] = value;
+        assert!(
+            serde_json::from_value::<CreditsResponse>(payload).is_err(),
+            "wrong-typed {field} must fail"
+        );
+    }
+}
+
+#[test]
+fn organization_is_a_named_extra_menu_bar_metric() {
+    let metric = ProviderId::Perplexity
+        .named_extra_metric("org-credits")
+        .expect("organization metric");
+    assert_eq!(metric.label, "Organization");
+    assert_eq!(metric.promoted_primary_label, None);
+}
+
 // ---- lanes ----
 
 fn base(grants: serde_json::Value, usage: f64, purchased: f64) -> serde_json::Value {

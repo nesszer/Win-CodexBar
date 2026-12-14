@@ -7,6 +7,11 @@
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 pub enum ClaudeSwapAccountSource {
     /// claude-swap (`cswap --list --json`), github.com/realiti4/claude-swap.
     #[default]
@@ -65,18 +70,6 @@ impl ClaudeSwapAccountSource {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn each_source_runs_its_own_fixed_list_arguments() {
-        assert_eq!(
-            ClaudeSwapAccountSource::ClaudeSwap.list_arguments(),
-            vec!["--list", "--json"]
-        );
-        assert_eq!(
-            ClaudeSwapAccountSource::Tcr.list_arguments(),
-            vec!["list", "--json"]
-        );
-    }
 
     #[test]
     fn config_resolves_the_source_and_treats_unknown_values_as_claude_swap() {

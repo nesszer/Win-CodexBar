@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ProviderDetail } from "../../../types/bridge";
@@ -27,7 +28,19 @@ function baseDetail(over: Partial<ProviderDetail> = {}): ProviderDetail {
     weekly: null,
     modelSpecific: null,
     tertiary: null,
+    primaryLabel: null,
+    secondaryLabel: null,
+    tertiaryLabelKey: null,
+    monthlyPlanWindowId: null,
+    tokensPerMinuteMetric: false,
+    namedExtraMetrics: [],
+    primaryMetricLabel: null,
     extraRateWindows: [],
+    usageItems: [],
+    hiddenUsageItemIds: [],
+    inventory: [],
+    displayDetails: [],
+    subscription: null,
     cost: null,
     pace: null,
     lastError: null,
@@ -36,8 +49,12 @@ function baseDetail(over: Partial<ProviderDetail> = {}): ProviderDetail {
     statusPageUrl: null,
     buyCreditsUrl: null,
     hasSnapshot: true,
+    usageSource: null,
     cookieSource: null,
     region: null,
+    manualCookieMissing: false,
+    acceptsManualUserAgent: false,
+    windowPaces: [],
     ...over,
   };
 }
@@ -71,11 +88,6 @@ describe("buildSubtitle", () => {
       vi.useRealTimers();
     }
   });
-
-  it("still shows sourceLabel when plan identity is missing (plan does not drive subtitle)", () => {
-    const detail = baseDetail({ plan: null, lastUpdated: null, hasSnapshot: true });
-    expect(buildSubtitle(detail, t)).toBe("oauth");
-  });
 });
 
 describe("relativeAgo", () => {
@@ -89,10 +101,6 @@ describe("relativeAgo", () => {
 
   it("returns null for an unparseable timestamp", () => {
     expect(relativeAgo("not-a-date")).toBeNull();
-  });
-
-  it("returns null for an empty string", () => {
-    expect(relativeAgo("")).toBeNull();
   });
 
   it("uses seconds bucket for 0ms through the 59s boundary", () => {

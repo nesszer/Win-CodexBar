@@ -1,0 +1,36 @@
+{
+  "enabled": true,
+  "settingsEnabled": true,
+  "fileEnabled": true,
+  "rules": [
+    {
+      "enabled": true,
+      "event": "quota_low",
+      "events": [
+        "quota_reached"
+      ],
+      "provider": "codex",
+      "threshold": 0.8,
+      "executable": "C:/tools/notify.exe",
+      "arguments": [
+        "--title",
+        "Quota"
+      ],
+      "timeoutSecs": 30
+    },
+    {
+      "enabled": false,
+      "event": null,
+      "events": [],
+      "provider": null,
+      "threshold": null,
+      "executable": "notify",
+      "arguments": [],
+      "timeoutSecs": 10
+    }
+  ],
+  "path": "C:/Users/user/AppData/Roaming/CodexBar/hooks.json",
+  "error": "hooks.json could not be read",
+  "maxRules": 32,
+  "maxArguments": 16
+}

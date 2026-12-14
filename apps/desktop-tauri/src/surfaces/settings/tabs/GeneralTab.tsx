@@ -21,16 +21,19 @@ import { ShortcutCapture } from "../../../components/ShortcutCapture";
 import type {
   Language,
   LanguageOption,
+  LanguageOptionWire,
   NotificationSoundEvent,
   NotificationSoundPaths,
   NotificationSoundTheme,
   ThemePreference,
 } from "../../../types/bridge";
 import type { LocaleKey } from "../../../i18n/keys";
+import { toLanguageOptions } from "../../../lib/settingsWire";
 import { CURRENCY_PICKER_OPTIONS } from "../../../lib/currency";
 import type { TabProps } from "../settingsTabs";
 import PreferencesTransferSection from "./PreferencesTransferSection";
 import SwitcherShortcutsDialog from "../SwitcherShortcutsDialog";
+import { COMMANDS } from "../../../types/generated/bridgeNames";
 
 /** Select value for Language "System" (follow the Windows display language). */
 const SYSTEM_LANGUAGE = "system";
@@ -167,8 +170,11 @@ export default function GeneralTab({
   );
 
   useEffect(() => {
-    invoke<LanguageOption[]>("get_available_languages")
-      .then(setLanguageOptions)
+    invoke<LanguageOptionWire[]>(COMMANDS.get_available_languages)
+      .then((options) => {
+        const known = toLanguageOptions(options);
+        if (Array.isArray(known) && known.length > 0) setLanguageOptions(known);
+      })
       .catch(() => {}); // graceful fallback to static default
   }, []);
 
@@ -299,7 +305,7 @@ export default function GeneralTab({
   if (!refreshOptions.some((o) => o.value === refreshValue)) {
     refreshOptions.push({
       value: refreshValue,
-      label: `${settings.refreshIntervalSecs} s`,
+      label: `${settings.refreshIntervalSecs} ${t("UsageSpendSeconds")}`,
     });
   }
   const manualRefresh = !settings.adaptiveRefresh && settings.refreshIntervalSecs === 0;
@@ -314,8 +320,8 @@ export default function GeneralTab({
             disabled={saving}
             ariaLabel={t("InterfaceLanguage")}
             options={[
-              // Mac PreferencesGeneralPane.swift:6 lists "System" first, labelled in English.
-              { value: SYSTEM_LANGUAGE, label: "System" },
+              // Mac PreferencesGeneralPane.swift:6 lists "System" first.
+              { value: SYSTEM_LANGUAGE, label: t("InterfaceLanguageSystem") },
               ...languageOptions.map((opt) => ({
                 value: opt.value,
                 label: opt.display,
@@ -337,7 +343,7 @@ export default function GeneralTab({
             disabled={saving}
             ariaLabel={t("PreferredCurrencyLabel")}
             options={[
-              { value: "AUTO", label: "AUTO" },
+              { value: "AUTO", label: t("PreferredCurrencyAuto") },
               ...CURRENCY_PICKER_OPTIONS,
             ]}
             onChange={(value) => set({ preferredCurrencyCode: value })}
@@ -588,6 +594,30 @@ function NotificationsPane({
             ariaLabel={t("LimitResetNotifications")}
             disabled={saving}
             onChange={(v) => set({ limitResetNotificationsEnabled: v })}
+          />
+        </Field>
+        <Field
+          label={t("CodexResetCreditExpiryNotifications")}
+          description={t("CodexResetCreditExpiryNotificationsHelper")}
+        >
+          <Toggle
+            variant="switch"
+            checked={settings.codexResetCreditExpiryNotificationsEnabled ?? true}
+            ariaLabel={t("CodexResetCreditExpiryNotifications")}
+            disabled={saving}
+            onChange={(v) => set({ codexResetCreditExpiryNotificationsEnabled: v })}
+          />
+        </Field>
+        <Field
+          label={t("UpcomingResetNotifications")}
+          description={t("UpcomingResetNotificationsHelper")}
+        >
+          <Toggle
+            variant="switch"
+            checked={settings.upcomingResetNotificationsEnabled ?? false}
+            ariaLabel={t("UpcomingResetNotifications")}
+            disabled={saving || alertsMuted}
+            onChange={(v) => set({ upcomingResetNotificationsEnabled: v })}
           />
         </Field>
       </SettingsGroup>

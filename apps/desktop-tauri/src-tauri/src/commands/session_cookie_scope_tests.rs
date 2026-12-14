@@ -497,3 +497,54 @@ fn claude_platform_exposes_a_cookie_source_picker_and_routes_each_choice() {
     assert_eq!(ctx.source_mode, SourceMode::Cli);
     assert!(ctx.manual_cookie_header.is_none());
 }
+
+/// Google Developer Program is web-only like Claude Platform: a pasted header
+/// always wins, an empty manual source fails closed, and off reaches the
+/// provider as Cli.
+#[test]
+fn google_developer_exposes_a_cookie_source_picker_and_routes_each_choice() {
+    let settings = Settings::default();
+    assert_eq!(
+        super::provider_cookie_source_lookup(&settings, "googledeveloper").as_deref(),
+        Some("auto")
+    );
+    let values: Vec<_> = super::cookie_source_options_for("googledeveloper", Language::English)
+        .into_iter()
+        .map(|option| option.value)
+        .collect();
+    assert_eq!(values, vec!["auto", "manual", "off"]);
+
+    let cookie = "SID=synthetic-1";
+    for source in ["auto", "manual"] {
+        let ctx = session_context(
+            ProviderId::GoogleDeveloper,
+            Some(source),
+            "auto",
+            Some(cookie),
+        );
+        assert!(
+            matches!(ctx.source_mode, SourceMode::Auto | SourceMode::Web),
+            "{source}"
+        );
+        assert_eq!(
+            ctx.manual_cookie_header.as_deref(),
+            Some(cookie),
+            "{source}"
+        );
+        assert!(!ctx.manual_cookie_missing, "{source}");
+    }
+
+    let ctx = session_context(ProviderId::GoogleDeveloper, Some("manual"), "auto", None);
+    assert_eq!(ctx.source_mode, SourceMode::Web);
+    assert!(ctx.manual_cookie_header.is_none());
+    assert!(ctx.manual_cookie_missing);
+
+    let ctx = session_context(
+        ProviderId::GoogleDeveloper,
+        Some("off"),
+        "auto",
+        Some(cookie),
+    );
+    assert_eq!(ctx.source_mode, SourceMode::Cli);
+    assert!(ctx.manual_cookie_header.is_none());
+}

@@ -1,0 +1,16 @@
+[
+  {
+    "kind": "summary"
+  },
+  {
+    "kind": "dashboard"
+  },
+  {
+    "kind": "provider",
+    "providerId": "codex"
+  },
+  {
+    "kind": "settings",
+    "tab": "providers"
+  }
+]

@@ -48,6 +48,20 @@ pub(crate) const PACE_CAPABILITY: crate::core::ProviderPaceCapability =
         reset_window_pace_matches,
     ));
 
+/// Limit reset detection (upstream `UsageStore+LimitResetCelebration.swift`,
+/// #4923): a weekly reset counts only on a high-to-low crossing after the
+/// previously observed boundary has elapsed, with a later boundary that was
+/// not already announced; transient zero readings before rollover do not
+/// count.
+pub(crate) const LIMIT_RESET_POLICY: crate::core::ProviderLimitResetPolicy =
+    crate::core::ProviderLimitResetPolicy {
+        supported: true,
+        weekly: crate::core::WeeklyResetRule::ElapsedBoundary,
+        missing_identity: crate::core::MissingIdentityRule::Track {
+            requires_low_confirmation: false,
+        },
+    };
+
 pub struct GrokProvider {
     client: Client,
     billing_endpoint: String,

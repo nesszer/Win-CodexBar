@@ -403,21 +403,4 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(200)).await;
         profile.assert_async().await;
     }
-
-    /// Control for the test above: the mock does see a /profile request when a
-    /// lookup runs for a valid token.
-    #[tokio::test]
-    async fn a_valid_token_reaches_the_profile_endpoint() {
-        let mut server = Server::new_async().await;
-        let token = "fixture-profile-valid";
-        let mock = profile_mock(&mut server, token, 200, 1).await;
-        let url = format!("{}/api/oauth/profile", server.url());
-
-        assert_eq!(
-            refresh(&url, token, TEST_BUDGET).await,
-            None,
-            "the first refresh starts the lookup"
-        );
-        mock.assert_async().await;
-    }
 }

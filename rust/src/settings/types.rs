@@ -14,6 +14,11 @@ pub struct UsageThresholds {
 
 /// WAV files assigned to individual notification events.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(default, rename_all = "camelCase")]
 pub struct NotificationSoundPaths {
     pub predictive_warning: Option<String>,
@@ -27,6 +32,11 @@ pub struct NotificationSoundPaths {
 
 /// Sound theme used when an event has no custom WAV file.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub enum NotificationSoundTheme {
     /// Use the existing Windows system-sound mapping.
@@ -70,13 +80,21 @@ pub const QUOTA_WARNING_WINDOWS: [&str; 2] = ["session", "weekly"];
 /// - Custom: `high` and/or `critical` is set; a missing value inherits global.
 /// - Off: `enabled == Some(false)`; saved values are kept for a later Custom.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(default)]
 pub struct QuotaWarningWindow {
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub enabled: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub high: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub critical: Option<f64>,
 }
 
@@ -103,11 +121,18 @@ impl QuotaWarningWindow {
 
 /// Per-provider quota warning settings for the session and weekly windows.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(default)]
 pub struct ProviderQuotaWarnings {
     #[serde(skip_serializing_if = "QuotaWarningWindow::is_global")]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub session: QuotaWarningWindow,
     #[serde(skip_serializing_if = "QuotaWarningWindow::is_global")]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub weekly: QuotaWarningWindow,
 }
 
@@ -639,6 +664,14 @@ pub struct ProviderConfig {
     pub management_api_token: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub workspace_id: Option<String>,
+    /// OpenAI API-only: organization sent as `OpenAI-Organization` on the legacy
+    /// balance request (upstream `OPENAI_ORGANIZATION_ID`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub organization_id: Option<String>,
+    /// WorkBuddy-only: User-Agent sent with a manual Cookie header (upstream
+    /// `workBuddyUserAgent`), kept as typed; the provider validates and trims it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub manual_user_agent: Option<String>,
     /// Wayfinder gateway URL override.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gateway_url: Option<String>,
@@ -727,6 +760,11 @@ pub struct ProviderConfig {
 
 /// How the single tray icon is drawn (Mac "Menu bar style").
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "snake_case")]
 pub enum MenuBarIconStyle {
     /// Two-row usage meter.
@@ -762,6 +800,11 @@ impl MenuBarIconStyle {
 
 /// How workday boundaries appear on weekly usage bars.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "snake_case")]
 pub enum WorkdayTickStyle {
     Hidden,

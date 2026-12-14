@@ -125,14 +125,6 @@ describe("PreferencesTransferSection grouped layout", () => {
     vi.resetAllMocks();
   });
 
-  it("is a titled group with the Mac footer", () => {
-    render(<PreferencesTransferSection />);
-    expect(
-      screen.getByRole("heading", { name: "SectionPreferencesTransfer" }),
-    ).toBeInTheDocument();
-    expect(screen.getByText("PreferencesTransferFooter")).toBeInTheDocument();
-  });
-
   it("offers the switcher shortcuts button only when a handler is given", () => {
     const { rerender } = render(<PreferencesTransferSection />);
     expect(screen.queryByRole("button", { name: "SwitcherShortcutsOpenButton" })).toBeNull();

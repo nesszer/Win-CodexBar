@@ -10,7 +10,7 @@ import { formatRelativeUpdated } from "../../../lib/relativeTime";
 import { nextEnabledProviders } from "../settingsTabs";
 import { useLocale } from "../../../hooks/useLocale";
 import { useNow } from "../../../hooks/useNow";
-import { providerAllowsPace } from "../../../lib/providerPace";
+import { useLoginPhase } from "../../../hooks/useLoginPhase";
 import { providerBarAccent } from "../../../components/providers/providerIcons";
 import {
   getCredentialStorageStatus,
@@ -50,6 +50,7 @@ import { GrokAccountsSection } from "./sections/credentials/GrokAccountsSection"
 import { TokenAccountsPanel } from "../tokens/TokenAccountsPanel";
 import { ApiKeySection } from "./ApiKeySection";
 import { CookieSection } from "./CookieSection";
+import { WorkBuddyUserAgentField } from "./sections/WorkBuddyUserAgentField";
 import { MenuBarMetricSection } from "./sections/MenuBarMetricSection";
 import { AccentColorSection } from "./sections/AccentColorSection";
 import { ProviderIssueNotice } from "./sections/ProviderIssueNotice";
@@ -63,6 +64,7 @@ import { AzureApiVersionSection } from "./sections/AzureApiVersionSection";
 import { MuseBrowserTeamSection } from "./sections/MuseBrowserTeamSection";
 import { QuotaWarningsSection } from "./sections/QuotaWarningsSection";
 import { OptionsSection } from "./sections/OptionsSection";
+import { EVENTS } from "../../../types/generated/bridgeNames";
 
 interface Props {
   providerId: string | null;
@@ -93,6 +95,8 @@ interface Props {
  * credential storage), Fields, Accounts, Accent color, Quota warnings and
  * Options. Groups whose sections render nothing are hidden by CSS.
  */
+const DETAIL_RELOAD_MS = 60_000;
+
 export function ProviderDetailPane({
   providerId,
   settings,
@@ -147,13 +151,21 @@ export function ProviderDetailPane({
   // A load started for another provider (e.g. a credential save that finished
   // after the selection changed) must not replace the current provider.
   const selectedProviderId = useRef(providerId);
+  // When the detail was last requested; drives the once-a-minute silent reload.
+  const detailRequestedAt = useRef(0);
   selectedProviderId.current = providerId;
   // Keeps "Updated N ago" advancing while the pane stays open.
   const nowMs = useNow();
+  const {
+    progress: loginProgress,
+    clear: clearLoginProgress,
+    markCodeCopied: markLoginCodeCopied,
+  } = useLoginPhase(providerId);
 
   const load = useCallback(async (id: string, signal?: { stale: boolean }) => {
     const isStale = () => signal?.stale === true || selectedProviderId.current !== id;
     dispatch({ type: "LOAD_START" });
+    detailRequestedAt.current = Date.now();
     try {
       const [next, cookieOpts, regionOpts, storageStatus] = await Promise.all([
         getProviderDetail(id),
@@ -247,12 +259,33 @@ export function ProviderDetailPane({
     };
   }, [providerId, load]);
 
+  // Pace budgets and charts are computed when the detail is requested, so ask
+  // again about once a minute while this provider stays open. The reply swaps
+  // only the detail: no busy or loading state, and a failure keeps what is shown.
+  // Skipped while a full load runs and while the Settings window is hidden; the
+  // first tick after it is shown again asks.
+  useEffect(() => {
+    if (!providerId || loading || document.visibilityState !== "visible") return;
+    if (nowMs - detailRequestedAt.current < DETAIL_RELOAD_MS) return;
+    detailRequestedAt.current = nowMs;
+    void getProviderDetail(providerId).then(
+      (next) => {
+        if (selectedProviderId.current === providerId) {
+          dispatch({ type: "DETAIL_RELOADED", detail: next });
+        }
+      },
+      () => {
+        // Silent: the next minute tick asks again.
+      },
+    );
+  }, [nowMs, providerId, loading]);
+
   // Live-refresh when a new snapshot lands for this provider.
   useEffect(() => {
     if (!providerId) return;
     const signal = { stale: false };
     const unlistenPromise = listen<{ providerId?: string }>(
-      "provider-updated",
+      EVENTS.PROVIDER_UPDATED,
       (event) => {
         const pid = event.payload?.providerId;
         if (!pid || pid === providerId) void load(providerId, signal);
@@ -270,7 +303,7 @@ export function ProviderDetailPane({
   useEffect(() => {
     if (!providerId) return;
     const signal = { stale: false };
-    const unlistenPromise = listen("settings-changed", () => {
+    const unlistenPromise = listen(EVENTS.SETTINGS_CHANGED, () => {
       void load(providerId, signal);
     });
     return () => {
@@ -309,10 +342,12 @@ export function ProviderDetailPane({
     setBusy(true);
     try {
       await triggerProviderLogin(detail.id);
+      clearLoginProgress();
       dispatch({ type: "BUMP_CREDENTIAL_REVISION" });
       await refreshProviders();
       await load(detail.id);
     } catch (e) {
+      clearLoginProgress();
       setErr(e);
     } finally {
       setBusy(false);
@@ -385,9 +420,7 @@ export function ProviderDetailPane({
           resetTimeRelative={resetTimeRelative}
           display={{
             showResetWhenExhausted: settings.showResetWhenExhausted,
-            showPace:
-              (settings.showPace ?? true) &&
-              providerAllowsPace(detail.id, detail.sourceLabel),
+            showPace: (settings.showPace ?? true) && detail.paceAuthoritative !== false,
             showAsUsed,
             usageThresholds: settings,
             quotaWarningMarkersVisible: settings.quotaWarningMarkersVisible ?? true,
@@ -400,6 +433,7 @@ export function ProviderDetailPane({
         <CostSection cost={detail.cost} t={t} />
         <UsageDetailsSection
           provider={liveSnapshot?.providerId === detail.id ? liveSnapshot : null}
+          paces={detail.windowPaces ?? []}
           paceReservePositive={settings.menuBarPaceReservePositive ?? false}
         />
         <ChartsSection
@@ -416,6 +450,8 @@ export function ProviderDetailPane({
           onOpenDashboard={handleOpenDashboard}
           onOpenStatusPage={handleOpenStatusPage}
           onBuyCredits={handleBuyCredits}
+          loginProgress={loginProgress}
+          onCodeCopied={markLoginCodeCopied}
           t={t}
         />
       </SettingsGroup>
@@ -531,6 +567,15 @@ export function ProviderDetailPane({
           cookieDomain={cookieDomain}
           onChanged={reload}
         />
+        {detail.acceptsManualUserAgent && (
+          <WorkBuddyUserAgentField
+            value={settings.workBuddyUserAgent ?? ""}
+            cookieSource={detail.cookieSource}
+            disabled={settingsDisabled}
+            t={t}
+            onSettingsChange={onSettingsChange}
+          />
+        )}
       </SettingsGroup>
 
       <SettingsGroup className="provider-detail-group provider-accounts-group">

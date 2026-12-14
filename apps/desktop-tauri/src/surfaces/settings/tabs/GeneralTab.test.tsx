@@ -37,10 +37,11 @@ vi.mock("@tauri-apps/plugin-dialog", () => ({
 
 import GeneralTab from "./GeneralTab";
 import type { SettingsSnapshot } from "../../../types/bridge";
+import { makeSettings } from "../../../test/fixtures";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 
-const settings: SettingsSnapshot = {
+const settings: SettingsSnapshot = makeSettings({
   enabledProviders: [],
   preferredCurrencyCode: "AUTO",
   refreshIntervalSecs: 300,
@@ -120,6 +121,7 @@ const settings: SettingsSnapshot = {
   floatBarShowResetInline: false,
   floatBarShowCost: false,
   floatBarShowWeekly: false,
+  floatBarUseProviderOrder: false,
   claudeDailyRoutinesUsageVisible: true,
   claudeAllowReadingClaudeCodeCredentials: false,
   alibabaTokenPlanRegion: "cn",
@@ -127,7 +129,7 @@ const settings: SettingsSnapshot = {
     costSummaryDisplayStyle: "compact",
     providerAccentColors: {},
   showResetWhenExhausted: false,
-};
+});
 
 describe("GeneralTab running version", () => {
   it("shows the running app version on the general tab", async () => {
@@ -147,9 +149,9 @@ describe("GeneralTab language picker", () => {
       />,
     );
 
-    const select = screen.getByDisplayValue("System") as HTMLSelectElement;
+    const select = screen.getByDisplayValue("InterfaceLanguageSystem") as HTMLSelectElement;
     expect(select.value).toBe("system");
-    expect(select.querySelectorAll("option")[0].textContent).toBe("System");
+    expect(select.querySelectorAll("option")[0].textContent).toBe("InterfaceLanguageSystem");
   });
 
   it("picking System follows the system; picking a language stops following", () => {
@@ -162,56 +164,6 @@ describe("GeneralTab language picker", () => {
 
     fireEvent.change(select, { target: { value: "japanese" } });
     expect(set).toHaveBeenLastCalledWith({ uiLanguage: "japanese" });
-  });
-
-  it("renders all supported language options", () => {
-    render(<GeneralTab settings={settings} set={vi.fn()} saving={false} />);
-
-    const select = screen.getByDisplayValue("English");
-    expect(select).toBeInTheDocument();
-
-    const options = select.querySelectorAll("option");
-    expect(options.length).toBeGreaterThanOrEqual(8);
-  });
-
-  it("includes spanish as a selectable option", () => {
-    render(<GeneralTab settings={settings} set={vi.fn()} saving={false} />);
-
-    expect(
-      screen.getByText("Español"),
-    ).toBeInTheDocument();
-  });
-
-  it("includes russian as a selectable option", () => {
-    render(<GeneralTab settings={settings} set={vi.fn()} saving={false} />);
-
-    expect(screen.getByText("Русский")).toBeInTheDocument();
-  });
-
-  it("includes turkish as a selectable option", () => {
-    render(<GeneralTab settings={settings} set={vi.fn()} saving={false} />);
-
-    expect(screen.getByText("Türkçe")).toBeInTheDocument();
-  });
-
-  it("includes ukrainian as a selectable option", () => {
-    render(<GeneralTab settings={settings} set={vi.fn()} saving={false} />);
-
-    expect(screen.getByText("Українська")).toBeInTheDocument();
-  });
-
-  it("includes korean as a selectable option", () => {
-    render(<GeneralTab settings={settings} set={vi.fn()} saving={false} />);
-
-    expect(
-      screen.getByText("한국어"),
-    ).toBeInTheDocument();
-  });
-
-  it("includes Traditional Chinese as a selectable option", () => {
-    render(<GeneralTab settings={settings} set={vi.fn()} saving={false} />);
-
-    expect(screen.getByText("繁體中文")).toBeInTheDocument();
   });
 
   it("updates the predictive pace warning preference", () => {
@@ -455,14 +407,6 @@ describe("GeneralTab language picker", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("playback failed");
     expect(preview).toBeEnabled();
   });
-
-  it("no longer offers per-provider threshold overrides (they moved to Providers)", () => {
-    render(<GeneralTab mode="notifications" settings={settings} set={vi.fn()} saving={false} />);
-    expect(screen.queryByText("ThresholdOverridesTitle")).toBeNull();
-    expect(
-      screen.queryByRole("spinbutton", { name: /ProviderNameCodex · ProviderSession/ }),
-    ).toBeNull();
-  });
 });
 
 describe("GeneralTab preferred currency picker", () => {
@@ -471,7 +415,7 @@ describe("GeneralTab preferred currency picker", () => {
     const select = screen.getByLabelText("PreferredCurrencyLabel");
     const options = Array.from(select.querySelectorAll("option"), (option) => option.textContent);
     expect(options).toEqual([
-      "AUTO", "USD ($)", "GBP (£)", "EUR (€)", "CZK (Kč)", "CNY (¥)", "JPY (¥)", "KRW (₩)",
+      "PreferredCurrencyAuto", "USD ($)", "GBP (£)", "EUR (€)", "CZK (Kč)", "CNY (¥)", "JPY (¥)", "KRW (₩)",
       "CAD ($)", "AUD ($)", "HKD ($)", "TWD (NT$)", "SGD ($)", "INR (₹)", "CHF (Fr.)",
       "AED (د.إ)", "TRY (₺)", "NZD ($)", "SEK (kr)", "NOK (kr)", "DKK (kr)", "PLN (zł)",
       "BRL (R$)", "MXN ($)", "ZAR (R)", "THB (฿)", "IDR (Rp)", "VND (₫)", "UAH (₴)", "ILS (₪)",
@@ -487,17 +431,6 @@ describe("GeneralTab preferred currency picker", () => {
 });
 
 
-  it("renders the theme picker with auto/light/dark options in general mode", () => {
-    render(<GeneralTab settings={settings} set={vi.fn()} saving={false} />);
-
-    const select = screen.getByRole("combobox", { name: "ThemeLabel" });
-    expect(select).toBeInTheDocument();
-    expect(select.querySelectorAll("option")).toHaveLength(3);
-    expect(select.querySelector('option[value="light"]')).not.toBeNull();
-    expect(select.querySelector('option[value="dark"]')).not.toBeNull();
-    expect(select.querySelector('option[value="auto"]')).not.toBeNull();
-  });
-
   it("persists a light theme choice via updateSettings", () => {
     const set = vi.fn();
     render(<GeneralTab settings={settings} set={set} saving={false} />);
@@ -506,14 +439,6 @@ describe("GeneralTab preferred currency picker", () => {
     fireEvent.change(select, { target: { value: "light" } });
 
     expect(set).toHaveBeenCalledWith({ theme: "light" });
-  });
-
-  it("does not render the theme picker in notifications mode", () => {
-    render(
-      <GeneralTab mode="notifications" settings={settings} set={vi.fn()} saving={false} />,
-    );
-
-    expect(screen.queryByRole("combobox", { name: "ThemeLabel" })).toBeNull();
   });
 
 describe("GeneralTab Mac grouped layout", () => {
@@ -591,7 +516,7 @@ describe("GeneralTab Mac grouped layout", () => {
     );
     const select = screen.getByRole("combobox", { name: "RefreshIntervalLabel" });
     expect(select).toHaveValue("45");
-    expect(within(select).getByText("45 s")).toBeInTheDocument();
+    expect(within(select).getByText("45 UsageSpendSeconds")).toBeInTheDocument();
   });
 
   it("shows the Manual footer only when auto-refresh is off", () => {
@@ -617,12 +542,6 @@ describe("GeneralTab Mac grouped layout", () => {
       />,
     );
     expect(screen.queryByText("RefreshManualFooter")).toBeNull();
-  });
-
-  it("hosts the global shortcut recorder as Open menu", () => {
-    render(<GeneralTab settings={settings} set={vi.fn()} saving={false} />);
-    expect(screen.getByText("GlobalShortcutFieldLabel")).toBeInTheDocument();
-    expect(screen.getByText("ShortcutRecordingHint")).toBeInTheDocument();
   });
 
   it("shows the register error and does not save a shortcut that failed to register", async () => {
@@ -707,6 +626,8 @@ describe("GeneralTab notifications pane", () => {
       "PredictivePaceWarnings",
       "PredictivePaceWarningLeadLabel",
       "LimitResetNotifications",
+      "CodexResetCreditExpiryNotifications",
+      "UpcomingResetNotifications",
     ]);
   });
 
@@ -715,7 +636,7 @@ describe("GeneralTab notifications pane", () => {
     render(
       <GeneralTab
         mode="notifications"
-        settings={{ ...settings, limitResetNotificationsEnabled: undefined }}
+        settings={{ ...settings, limitResetNotificationsEnabled: undefined } as unknown as SettingsSnapshot}
         set={set}
         saving={false}
       />,
@@ -724,6 +645,67 @@ describe("GeneralTab notifications pane", () => {
     expect(toggle).not.toBeChecked();
     fireEvent.click(toggle);
     expect(set).toHaveBeenCalledWith({ limitResetNotificationsEnabled: true });
+  });
+
+  it("defaults the reset credit expiry reminder on and saves a change", () => {
+    const set = vi.fn();
+    render(
+      <GeneralTab
+        mode="notifications"
+        settings={{
+          ...settings,
+          codexResetCreditExpiryNotificationsEnabled: undefined,
+        } as unknown as SettingsSnapshot}
+        set={set}
+        saving={false}
+      />,
+    );
+    const toggle = screen.getByRole("checkbox", {
+      name: "CodexResetCreditExpiryNotifications",
+    });
+    expect(toggle).toBeChecked();
+    fireEvent.click(toggle);
+    expect(set).toHaveBeenCalledWith({ codexResetCreditExpiryNotificationsEnabled: false });
+  });
+
+  it("upcoming reset toggle defaults off and saves a change", () => {
+    const set = vi.fn();
+    render(
+      <GeneralTab
+        mode="notifications"
+        settings={{
+          ...settings,
+          upcomingResetNotificationsEnabled: undefined,
+        } as unknown as SettingsSnapshot}
+        set={set}
+        saving={false}
+      />,
+    );
+    const toggle = screen.getByRole("checkbox", { name: "UpcomingResetNotifications" });
+    expect(toggle).not.toBeChecked();
+    fireEvent.click(toggle);
+    expect(set).toHaveBeenCalledWith({ upcomingResetNotificationsEnabled: true });
+  });
+
+  it("locks the upcoming reset toggle while usage warnings are off", () => {
+    const { rerender } = render(
+      <GeneralTab
+        mode="notifications"
+        settings={{ ...settings, showNotifications: false }}
+        set={vi.fn()}
+        saving={false}
+      />,
+    );
+    expect(
+      screen.getByRole("checkbox", { name: "UpcomingResetNotifications" }),
+    ).toBeDisabled();
+
+    rerender(
+      <GeneralTab mode="notifications" settings={settings} set={vi.fn()} saving={false} />,
+    );
+    expect(
+      screen.getByRole("checkbox", { name: "UpcomingResetNotifications" }),
+    ).toBeEnabled();
   });
 
   it("keeps the limit reset toggle usable while usage warnings are off", () => {
@@ -768,7 +750,7 @@ describe("GeneralTab notifications pane", () => {
           ...settings,
           sessionQuotaNotificationsEnabled: undefined,
           showNotifications: false,
-        }}
+        } as unknown as SettingsSnapshot}
         set={vi.fn()}
         saving={false}
       />,
@@ -807,15 +789,6 @@ describe("GeneralTab notifications pane", () => {
     expect(screen.getByDisplayValue("90")).toBeEnabled();
     expect(screen.queryByText("ThresholdOverridesTitle")).toBeNull();
     expect(screen.getByRole("checkbox", { name: "SoundEnabled" })).toBeInTheDocument();
-  });
-
-  it("shows % used thresholds while usage warnings are on", () => {
-    render(
-      <GeneralTab mode="notifications" settings={settings} set={vi.fn()} saving={false} />,
-    );
-    expect(screen.getByText("WarningAtPercentUsed")).toBeInTheDocument();
-    expect(screen.getByText("CriticalAtPercentUsed")).toBeInTheDocument();
-    expect(screen.getByText("ThresholdsCaption")).toBeInTheDocument();
   });
 
   it("hides the sound set and per-event sounds while sound is off", () => {

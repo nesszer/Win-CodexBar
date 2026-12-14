@@ -1,7 +1,8 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { CostSnapshotBridge } from "../types/bridge";
 import type { LocaleKey } from "../i18n/keys";
-import { cardCostSection } from "./cardCost";
+import { cardCostSection, type CostDisplay } from "./cardCost";
 
 const STRINGS: Partial<Record<LocaleKey, string>> = {
   ExtraUsage: "Extra usage",
@@ -32,6 +33,12 @@ function cost(overrides: Partial<CostSnapshotBridge>): CostSnapshotBridge {
     resetsAt: null,
     formattedUsed: "",
     formattedLimit: null,
+    balance: null,
+    balanceUpdatedAt: null,
+    accountId: null,
+    formattedBalance: null,
+    daily: [],
+    alwaysVisible: false,
     ...overrides,
   };
 }
@@ -254,5 +261,101 @@ describe("cardCostSection", () => {
     );
     expect(credits?.title).toBe("Credits");
     expect(credits?.spendLine).toBe("Balance: $42.37");
+  });
+});
+
+describe("cardCostSection display currency", () => {
+  const usdFromEur: CostDisplay = {
+    preferredCode: "USD",
+    format: (amount, sourceCode) =>
+      `US$${((amount ?? 0) * (sourceCode === "EUR" ? 2 : 1)).toFixed(2)}`,
+  };
+  const autoDisplay: CostDisplay = { preferredCode: "AUTO", format: usdFromEur.format };
+
+  it("converts a EUR cost to the preferred display currency", () => {
+    const section = cardCostSection(
+      cost({
+        used: 10,
+        limit: 40,
+        period: "This month",
+        currencyCode: "EUR",
+        currencySymbol: "€",
+        formattedUsed: "€10.00",
+        formattedLimit: "€40.00",
+      }),
+      "detailed",
+      t,
+      undefined,
+      usdFromEur,
+    );
+    expect(section?.spendLine).toBe("This month: US$20.00 / US$80.00");
+    expect(section?.percentLine).toBe("25% used");
+  });
+
+  it("keeps the original formatted string when the display currency is AUTO", () => {
+    const section = cardCostSection(
+      cost({
+        used: 10,
+        limit: 40,
+        period: "This month",
+        currencyCode: "EUR",
+        currencySymbol: "€",
+        formattedUsed: "€10.00",
+        formattedLimit: "€40.00",
+      }),
+      "detailed",
+      t,
+      undefined,
+      autoDisplay,
+    );
+    expect(section?.spendLine).toBe("This month: €10.00 / €40.00");
+  });
+
+  it("converts the balance line too", () => {
+    const section = cardCostSection(
+      cost({
+        used: 2,
+        period: "Monthly",
+        currencyCode: "EUR",
+        currencySymbol: "€",
+        formattedUsed: "€2.00",
+        balance: 8,
+        formattedBalance: "€8.00",
+      }),
+      "detailed",
+      t,
+      undefined,
+      usdFromEur,
+    );
+    expect(section?.spendLine).toBe("Balance: US$16.00");
+  });
+
+  it("keeps Codex credits unitless under a display currency", () => {
+    const section = cardCostSection(
+      cost({
+        used: 125.5,
+        period: "Credits",
+        currencyCode: "EUR",
+        currencySymbol: "€",
+        formattedUsed: "€125.50",
+      }),
+      "detailed",
+      t,
+      "codex",
+      usdFromEur,
+    );
+    expect(section?.spendLine).toBe("Balance: 125.5");
+  });
+
+  it("keeps Quota unchanged under a display currency", () => {
+    const section = cardCostSection(
+      cost({ used: 120.4, limit: 500, currencyCode: "Quota", period: "This month" }),
+      "detailed",
+      t,
+      undefined,
+      usdFromEur,
+    );
+    expect(section?.spendLine).toBe("This month: 120 / 500");
+    expect(section?.percentLine).toBe("24% used");
   });
 });

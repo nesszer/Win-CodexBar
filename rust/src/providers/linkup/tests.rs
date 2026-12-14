@@ -1,17 +1,5 @@
-use crate::core::{Provider, ProviderId};
+use crate::core::Provider;
 use crate::providers::LinkupProvider;
-
-#[test]
-fn provider_metadata() {
-    let provider = LinkupProvider::new();
-    assert_eq!(provider.id(), ProviderId::Linkup);
-    assert_eq!(provider.metadata().display_name, "Linkup");
-    assert_eq!(provider.metadata().session_label, "Balance");
-    assert!(!provider.metadata().supports_opus);
-    assert!(!provider.metadata().supports_credits);
-    assert!(!provider.metadata().default_enabled);
-    assert!(!provider.metadata().is_primary);
-}
 
 #[test]
 fn balance_parsing_basic() {

@@ -3,17 +3,21 @@
 //! Ported from upstream CodexBar v0.73.0 `workbuddy.ts`. Amounts arrive as
 //! decimal strings ("500"); non-negative numbers are accepted too.
 
-use chrono::{DateTime, Duration, FixedOffset, NaiveDateTime, Utc};
+use chrono::{DateTime, Datelike, Duration, FixedOffset, NaiveDateTime, TimeZone, Utc};
 use serde_json::{Map, Value};
 
 use crate::core::{
-    ProviderDisplayDetail, ProviderError, ProviderFetchResult, RateWindow, UsageSnapshot,
+    NamedRateWindow, ProviderDisplayDetail, ProviderError, ProviderFetchResult, RateWindow,
+    UsageSnapshot,
 };
 use crate::providers::format;
 
 const SECTION: &str = "Credits";
 /// China Standard Time; cycle timestamps carry no zone.
 const CYCLE_OFFSET_SECONDS: i32 = 8 * 60 * 60;
+/// Package code of the platform reward grants (upstream #4799). The summary
+/// aggregates them; only the free listing carries each grant's own cycle.
+pub(super) const REWARD_PACKAGE_CODE: &str = "TCACA_code_007_nzdH5h4Nl0";
 
 /// Upstream `fail(field)`: names the field, never the body.
 pub(super) fn invalid(field: &str) -> ProviderError {
@@ -111,6 +115,16 @@ pub(super) struct Summary {
     pub remaining: f64,
     pub frozen: f64,
     pub plan: Option<String>,
+    /// Platform reward credits, already inside `total`; `None` when the
+    /// account has none.
+    pub rewards: Option<Rewards>,
+}
+
+/// The `benefit` credit groups: the reward share of the allowance.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Rewards {
+    pub total: f64,
+    pub remaining: f64,
 }
 
 /// Sums the `credits` packages of `get-user-resource-summary`; other units
@@ -124,6 +138,7 @@ pub(super) fn parse_summary(data: &Map<String, Value>) -> Result<Summary, Provid
         remaining: 0.0,
         frozen: 0.0,
         plan: text(data.get("SubscriptionPackageName")),
+        rewards: None,
     };
     for raw in packages {
         let Value::Object(item) = raw else {
@@ -138,7 +153,37 @@ pub(super) fn parse_summary(data: &Map<String, Value>) -> Result<Summary, Provid
             summary.frozen += amount(Some(frozen), "CycleFrozenCapacity")?;
         }
     }
+    summary.rewards = rewards(data.get("CreditGroups"));
     Ok(summary)
+}
+
+/// Sums the `benefit` groups of `CreditGroups`, which split the same
+/// allowance by origin. Rewards are optional, so a group of another shape is
+/// skipped instead of failing the balance.
+fn rewards(groups: Option<&Value>) -> Option<Rewards> {
+    let Some(Value::Array(groups)) = groups else {
+        return None;
+    };
+    let mut rewards = Rewards {
+        total: 0.0,
+        remaining: 0.0,
+    };
+    for group in groups.iter().filter_map(Value::as_object) {
+        if group.get("Kind").and_then(Value::as_str) != Some("benefit")
+            || group.get("CapacityUnit").and_then(Value::as_str) != Some("credits")
+        {
+            continue;
+        }
+        let (Ok(total), Ok(remaining)) = (
+            amount(group.get("CycleTotalCapacity"), "CycleTotalCapacity"),
+            amount(group.get("CycleRemainCapacity"), "CycleRemainCapacity"),
+        ) else {
+            continue;
+        };
+        rewards.total += total;
+        rewards.remaining += remaining;
+    }
+    (rewards.total > 0.0).then_some(rewards)
 }
 
 /// Upstream `cycleEnd`: "YYYY-MM-DD HH:MM:SS" read as China Standard Time,
@@ -162,21 +207,62 @@ pub(super) fn cycle_end(value: Option<&Value>) -> Option<DateTime<Utc>> {
     Some(end.with_timezone(&Utc) + Duration::seconds(1))
 }
 
-/// The earliest future `credits` cycle end in one package listing.
-pub(super) fn earliest_reset(
+/// What one package listing answers.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(super) struct ListingEnds {
+    /// The earliest future cycle end that refills or bounds the allowance.
+    pub reset: Option<DateTime<Utc>>,
+    /// The earliest future end of a reward grant that still holds credits.
+    pub reward_expiry: Option<DateTime<Utc>>,
+}
+
+/// The earliest future `credits` cycle ends in one package listing. In the
+/// free listing, reward grants expire instead of refilling the allowance, so
+/// they never supply the reset; they bound the reward expiry instead, and
+/// only while they still hold a readable, non-zero balance (spent grants stay
+/// listed until their cycle ends).
+pub(super) fn listing_ends(
     data: &Map<String, Value>,
     now: DateTime<Utc>,
-) -> Option<DateTime<Utc>> {
+    free_listing: bool,
+) -> ListingEnds {
     let Some(Value::Array(accounts)) = data.get("Accounts") else {
-        return None;
+        return ListingEnds::default();
     };
-    accounts
-        .iter()
-        .filter_map(Value::as_object)
-        .filter(|account| account.get("CapacityUnit").and_then(Value::as_str) == Some("credits"))
-        .filter_map(|account| cycle_end(account.get("CycleEndTime")))
-        .filter(|end| *end > now)
-        .min()
+    let mut ends = ListingEnds::default();
+    let earliest = |slot: &mut Option<DateTime<Utc>>, end: DateTime<Utc>| {
+        if slot.is_none_or(|current| end < current) {
+            *slot = Some(end);
+        }
+    };
+    for account in accounts.iter().filter_map(Value::as_object) {
+        if account.get("CapacityUnit").and_then(Value::as_str) != Some("credits") {
+            continue;
+        }
+        let Some(end) = cycle_end(account.get("CycleEndTime")).filter(|end| *end > now) else {
+            continue;
+        };
+        let is_reward = free_listing
+            && account.get("PackageCode").and_then(Value::as_str) == Some(REWARD_PACKAGE_CODE);
+        if !is_reward {
+            earliest(&mut ends.reset, end);
+        } else if amount(account.get("CycleCapacityRemain"), "CycleCapacityRemain")
+            .is_ok_and(|left| left > 0.0)
+        {
+            earliest(&mut ends.reward_expiry, end);
+        }
+    }
+    ends
+}
+
+/// Upstream `ctx.format.monthDay`: the English month and day of `at` in
+/// `zone` (the host's local zone in production), as in "Nov 11".
+pub(super) fn month_day<Tz: TimeZone>(at: DateTime<Utc>, zone: &Tz) -> String
+where
+    Tz::Offset: std::fmt::Display,
+{
+    let local = at.with_timezone(zone);
+    format!("{} {}", local.format("%b"), local.day())
 }
 
 /// `ctx.format.number(value, { maximumFractionDigits: 2 })`.
@@ -194,15 +280,24 @@ fn row(id: &str, title: &str, value: String) -> Option<ProviderDisplayDetail> {
 }
 
 /// One Credits meter when the allowance is above zero, else Left and Total
-/// rows. Reserved (frozen) credits are listed as reported.
-pub(super) fn result(summary: &Summary, resets_at: Option<DateTime<Utc>>) -> ProviderFetchResult {
+/// rows. Reserved (frozen) credits are listed as reported. Reward credits get
+/// their own Rewards window; their expiry, when known, is a Reward expiry row
+/// dated in `zone`.
+pub(super) fn result<Tz: TimeZone>(
+    summary: &Summary,
+    ends: ListingEnds,
+    zone: &Tz,
+) -> ProviderFetchResult
+where
+    Tz::Offset: std::fmt::Display,
+{
     let left = credits(summary.remaining);
     let primary = if summary.total > 0.0 {
         let used = (summary.total - summary.remaining).max(0.0);
         RateWindow::with_details(
             percent(used, summary.total),
             None,
-            resets_at,
+            ends.reset,
             Some(format!("{left} / {} credits left", credits(summary.total))),
         )
         .with_description_as_detail()
@@ -220,12 +315,43 @@ pub(super) fn result(summary: &Summary, resets_at: Option<DateTime<Utc>>) -> Pro
     if summary.frozen > 0.0 {
         rows.push(row("reserved", "Reserved", credits(summary.frozen)));
     }
+    if let (Some(_), Some(expiry)) = (summary.rewards, ends.reward_expiry) {
+        rows.push(row(
+            "reward-expiry",
+            "Reward expiry",
+            month_day(expiry, zone),
+        ));
+    }
 
     let mut usage = UsageSnapshot::new(primary);
     if let Some(plan) = &summary.plan {
         usage = usage.with_login_method(plan.clone());
     }
+    if let Some(rewards) = summary.rewards {
+        usage.extra_rate_windows.push(rewards_window(rewards));
+    }
     ProviderFetchResult::new(usage, "web").with_display_details(rows.into_iter().flatten())
+}
+
+/// The reward share of the allowance with its own bar. Reward credits lapse
+/// grant by grant instead of resetting, so the window has no countdown and the
+/// balance is its detail line. The rewards are already inside the Credits
+/// meter, so the window is a fallback lane: it never stands in for that meter
+/// in Automatic metric selection.
+fn rewards_window(rewards: Rewards) -> NamedRateWindow {
+    let used = (rewards.total - rewards.remaining).max(0.0);
+    let window = RateWindow::with_details(
+        percent(used, rewards.total),
+        None,
+        None,
+        Some(format!(
+            "{} / {} credits left",
+            credits(rewards.remaining),
+            credits(rewards.total)
+        )),
+    )
+    .with_description_as_detail();
+    NamedRateWindow::new("rewards", "Rewards", window).with_fallback_lane(true)
 }
 
 /// The major version of a Chrome version string ("143.0.7499.170" → 143),

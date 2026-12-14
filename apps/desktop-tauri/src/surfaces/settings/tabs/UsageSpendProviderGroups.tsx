@@ -79,8 +79,8 @@ export function UsageSpendProviderGroups({ groups, caption, t, showHeading = tru
                     {group.hasPartialModelHistory && (
                       <span className="settings-section__caption">{t("UsageSpendPartialModelBreakdown")}</span>
                     )}
-                    {models.map((model) => (
-                      <div key={model.model} className="usage-spend-provider__model">
+                    {models.map((model, index) => (
+                      <div key={`${index}:${model.model}`} className="usage-spend-provider__model">
                         <SpendProviderIcon providerId={group.providerId} style="monochrome" />
                         <span style={{ minWidth: 0 }}>
                           {model.model}
@@ -124,7 +124,7 @@ function RowDetail({ row, t }: { row: NonNullable<SpendProviderGroup["row"]>; t:
     <span className="settings-section__caption usage-spend-provider__detail">
       {t("UsageSpendCol7d")}: {sevenDay} · {t("UsageSpendCol30d")}: {thirtyDay} · {row.source}
       {row.refreshing && (
-        <span title={row.staleUpdatedAt ? `Stale as of ${row.staleUpdatedAt}` : undefined}>
+        <span title={row.staleUpdatedAt ? t("UsageSpendStaleAsOf").replace("{}", row.staleUpdatedAt) : undefined}>
           {" · "}{t("UsageSpendRefreshing")}
         </span>
       )}

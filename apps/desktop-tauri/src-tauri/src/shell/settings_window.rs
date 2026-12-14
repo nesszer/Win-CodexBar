@@ -23,7 +23,7 @@ pub fn open_or_focus(app: &tauri::AppHandle, tab: &str) -> Result<(), String> {
     if let Some(window) = app.get_webview_window(SETTINGS_LABEL) {
         window.show().map_err(|e| e.to_string())?;
         activation::apply(&window, Activation::UserAction)?;
-        app.emit_to(SETTINGS_LABEL, "settings-change-tab", tab)
+        app.emit_to(SETTINGS_LABEL, crate::events::SETTINGS_CHANGE_TAB, tab)
             .map_err(|e| e.to_string())?;
         return Ok(());
     }

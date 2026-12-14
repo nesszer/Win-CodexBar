@@ -21,6 +21,7 @@ import {
 import { ProviderIcon } from "../components/providers/ProviderIcon";
 import { brandColorOnDark, getProviderIcon } from "../components/providers/providerIcons";
 import { costPeriodShortLabel } from "../lib/costPeriod";
+import { orderProviderSnapshots } from "../lib/providerOrder";
 import { describeProviderState } from "../lib/providerState";
 import { resetDescriptionFallback, windowDetailText } from "../lib/usageWindows";
 import { localizeProviderText } from "../lib/providerText";
@@ -38,8 +39,9 @@ import type {
   RateWindowSnapshot,
   SettingsSnapshot,
 } from "../types/bridge";
-import { FLOAT_BAR_CONFIG_CHANGED_EVENT, resizeFloatBar } from "./api";
+import { resizeFloatBar } from "./api";
 import "./FloatBar.css";
+import { EVENTS } from "../types/generated/bridgeNames";
 
 function sameWindow(a: RateWindowSnapshot, b: RateWindowSnapshot): boolean {
   return (
@@ -256,7 +258,7 @@ function metricTone(
   thresholds: QuotaWarningSettings,
 ): PillTone {
   const rateWindow = metric.window;
-  if (rateWindow.isInformational === true) return "ok";
+  if (rateWindow.isInformational) return "ok";
   // Tone follows this provider's quota warning thresholds for the shown lane;
   // a window outside the lanes keeps the global thresholds.
   const warningWindow = metric.lane ? quotaWarningWindowForLane(metric.lane) : null;
@@ -282,7 +284,7 @@ function metricLabel(
   showAsUsed: boolean,
   t: ReturnType<typeof useLocale>["t"],
 ): string {
-  if (rateWindow.isInformational === true) {
+  if (rateWindow.isInformational) {
     return localizeProviderText(rateWindow.resetDescription?.trim(), t) || "—";
   }
   const percent = showAsUsed ? rateWindow.usedPercent : rateWindow.remainingPercent;
@@ -324,7 +326,7 @@ function MetricSegment({
   // Only percentages size the warning placeholder; informational text would
   // widen the pill after an error.
   const lastPercentageLabel = useRef("0%");
-  if (!problemLabel && rateWindow.isInformational !== true) lastPercentageLabel.current = label;
+  if (!problemLabel && !rateWindow.isInformational) lastPercentageLabel.current = label;
   const inlineReset = resetText
     ? inlineResetTime(resetText, rateWindow.resetsAt, resetRelative)
     : null;
@@ -418,12 +420,28 @@ function ProviderPill({
           const resetText = resetTexts[index];
           const detailText = localizeProviderText(windowDetailText(metric.window), t) || null;
           const head =
-            metric.window.isInformational === true
+            metric.window.isInformational
               ? `${provider.displayName}: ${labels[index]}`
               : `${provider.displayName}: ${labels[index]} ${displaySuffix}`;
           return [head, resetText, detailText].filter(Boolean).join("\n");
         })
         .join("\n");
+
+  // Screen readers get the provider, the same value text and the reset text
+  // the pill shows. A problem keeps its state label in the name.
+  const accessibleName = state.isProblem
+    ? `${provider.displayName}, ${stateLabel}`
+    : [
+        provider.displayName,
+        ...metrics.flatMap((metric, index) => [
+          metric.window.isInformational
+            ? labels[index]
+            : `${labels[index]} ${displaySuffix}`,
+          resetTexts[index],
+        ]),
+      ]
+        .filter(Boolean)
+        .join(", ");
 
   const brand = getProviderIcon(provider.providerId).brandColor;
   const iconSize = Math.round(11 * scale);
@@ -432,6 +450,8 @@ function ProviderPill({
   return (
     <div
       className={`floatbar__pill floatbar__pill--${tone}`}
+      role="group"
+      aria-label={accessibleName}
       title={title}
       data-tauri-drag-region
       style={brandStyle(brand)}
@@ -510,7 +530,12 @@ export default function FloatBar({ state }: { state: BootstrapState }) {
     return () => clearInterval(id);
   }, [settings.refreshIntervalSecs, settings.lowPowerMode]);
 
-  useTauriEvent(FLOAT_BAR_CONFIG_CHANGED_EVENT, () => {
+  useTauriEvent(EVENTS.FLOAT_BAR_CONFIG_CHANGED, () => {
+    void getSettingsSnapshot().then(setSettings).catch(() => {});
+  }, []);
+  // A provider reorder only emits settings-changed; re-read so the
+  // provider-order mode follows it live.
+  useTauriEvent(EVENTS.SETTINGS_CHANGED, () => {
     void getSettingsSnapshot().then(setSettings).catch(() => {});
   }, []);
 
@@ -523,6 +548,7 @@ export default function FloatBar({ state }: { state: BootstrapState }) {
   const showResetInline = settings.floatBarShowResetInline;
   const showWeekly = settings.floatBarShowWeekly;
   const showCost = settings.floatBarShowCost;
+  const useProviderOrder = settings.floatBarUseProviderOrder;
   const visible = useMemo(() => {
     const enabled = new Set(settings.enabledProviders);
     let list = providers.filter((p) => enabled.has(p.providerId));
@@ -530,11 +556,26 @@ export default function FloatBar({ state }: { state: BootstrapState }) {
       const wanted = new Set(filterIds);
       list = list.filter((p) => wanted.has(p.providerId));
     }
+    if (useProviderOrder) {
+      return orderProviderSnapshots(
+        list,
+        state.providers,
+        settings.enabledProviders,
+        settings.providerOrder,
+      );
+    }
     return [...list].sort(
       (a, b) =>
         b.selectedMetric.usedPercent - a.selectedMetric.usedPercent,
     );
-  }, [providers, settings.enabledProviders, filterIds]);
+  }, [
+    providers,
+    settings.enabledProviders,
+    settings.providerOrder,
+    filterIds,
+    useProviderOrder,
+    state.providers,
+  ]);
 
   const visibleCostTargets = useMemo<FloatBarCostTarget[]>(
     () =>
@@ -699,7 +740,7 @@ export default function FloatBar({ state }: { state: BootstrapState }) {
               showWeekly={showWeekly}
               resetRelative={settings.resetTimeRelative}
               usedSuffix={t("PanelUsedSuffix")}
-              remainingSuffix={t("FloatBarRemainingSuffix")}
+              remainingSuffix={t("PanelLeftSuffix")}
               stateLabel={t(describeProviderState(p.errorState).labelKey)}
             />
           ))}
