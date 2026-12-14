@@ -9,7 +9,7 @@ use std::sync::{LazyLock, Mutex};
 use chrono::{DateTime, Utc};
 
 use crate::settings::Settings;
-use crate::spend_contract::{LocalHistoryCoverage, LocalTokenHistorySummary};
+use crate::spend_contract::{CustomPricing, LocalHistoryCoverage, LocalTokenHistorySummary};
 
 /// One opt-in entry from settings. Empty, NUL-containing, and relative entries
 /// are ignored; `~` and `~/` expand against the refresh environment's home.
@@ -101,9 +101,10 @@ fn summarize_local_usage_from(
     identity: SessionIdentity,
     now: DateTime<Utc>,
     days: u32,
+    custom: &CustomPricing,
     jsonl_fallback: impl FnOnce() -> LocalTokenHistorySummary,
 ) -> LocalTokenHistorySummary {
-    match local_sqlite::summarize_with_identity(roots, now, days, identity) {
+    match local_sqlite::summarize_with_identity(roots, now, days, identity, custom) {
         local_sqlite::SQLiteScan::Summary(summary) => summary,
         local_sqlite::SQLiteScan::NoDatabases | local_sqlite::SQLiteScan::Unsupported => {
             jsonl_fallback()
@@ -159,12 +160,16 @@ pub fn summarize_local_usage(days: u32) -> LocalTokenHistorySummary {
     let homes = gemini_home_directories(&home, gemini_cli_home.as_deref(), &additional);
     let roots = roots_for_homes(&homes);
     let tokscale_sessions = local_sessions::configured_tokscale_sessions(&home);
+    // One overlay read per priced scan. Edits apply on the next complete read; a partial
+    // read can still return the last complete total, priced under the overlay active then.
+    let custom = CustomPricing::load();
     let fresh = summarize_local_usage_from(
         &roots,
         session_identity_for_homes(homes.len()),
         now,
         days,
-        || local_sessions::summarize_jsonl_at(&tokscale_sessions, now, days),
+        &custom,
+        || local_sessions::summarize_jsonl_at(&tokscale_sessions, now, days, &custom),
     );
     COMPLETE_HISTORY.resolve(&retention_scope(&roots, &tokscale_sessions, days), fresh)
 }
@@ -240,12 +245,20 @@ fn offline_conversation_count_in(home: &Path) -> usize {
     offline_conversation_count_with_roots(&roots, &tokscale_sessions)
 }
 
+/// T3 Code's ACP root is read by the history scan only. Upstream
+/// `AntigravityOfflineStore.countConversations` counts the CLI and app roots,
+/// so an ACP-only home must not look like offline history.
+fn is_acp_conversation_root(root: &Path) -> bool {
+    root.ends_with(Path::new("antigravity-acp").join("conversations"))
+}
+
 fn offline_conversation_count_with_roots(
     database_roots: &[PathBuf],
     tokscale_sessions: &Path,
 ) -> usize {
     let db_count = database_roots
         .iter()
+        .filter(|root| !is_acp_conversation_root(root))
         .map(|root| count_extension(root, "db"))
         .sum::<usize>();
     if db_count > 0 {
@@ -298,14 +311,22 @@ mod tests {
 
         let roots = local_sqlite::database_roots(&gemini_base);
         let now = Utc.timestamp_millis_opt(1787576400000).single().unwrap();
-        let summary = summarize_local_usage_from(&roots, SessionIdentity::Path, now, 7, || {
-            local_sessions::summarize_jsonl_paths(
-                std::slice::from_ref(&session_path),
-                now,
-                7,
-                false,
-            )
-        });
+        let summary = summarize_local_usage_from(
+            &roots,
+            SessionIdentity::Path,
+            now,
+            7,
+            &CustomPricing::default(),
+            || {
+                local_sessions::summarize_jsonl_paths(
+                    std::slice::from_ref(&session_path),
+                    now,
+                    7,
+                    false,
+                    &CustomPricing::default(),
+                )
+            },
+        );
 
         assert_eq!(summary.total_tokens, 120);
         assert_eq!(summary.session_count, 1);
@@ -330,6 +351,7 @@ mod tests {
             SessionIdentity::Path,
             now,
             7,
+            &CustomPricing::default(),
             LocalTokenHistorySummary::default,
         );
 
@@ -389,6 +411,21 @@ mod tests {
             .join("sessions");
         fs::create_dir_all(&cache).unwrap();
         fs::write(cache.join("one.jsonl"), b"{}\n").unwrap();
+        assert_eq!(offline_conversation_count_in(dir.path()), 1);
+    }
+
+    #[test]
+    fn offline_count_ignores_t3_code_acp_databases() {
+        let dir = tempfile::tempdir().unwrap();
+        let gemini_base = dir.path().join(".gemini");
+        let acp_root = gemini_base.join("antigravity-acp").join("conversations");
+        fs::create_dir_all(&acp_root).unwrap();
+        fs::write(acp_root.join("acp.db"), b"not sqlite").unwrap();
+        assert_eq!(offline_conversation_count_in(dir.path()), 0);
+
+        let cli_root = gemini_base.join("antigravity-cli").join("conversations");
+        fs::create_dir_all(&cli_root).unwrap();
+        fs::write(cli_root.join("cli.db"), b"not sqlite").unwrap();
         assert_eq!(offline_conversation_count_in(dir.path()), 1);
     }
 
@@ -564,7 +601,7 @@ mod tests {
     }
 
     #[test]
-    fn each_home_contributes_the_three_recognized_roots() {
+    fn each_home_contributes_the_four_recognized_roots() {
         let dir = tempfile::tempdir().unwrap();
         let profile = dir.path().join("profile").join(".gemini");
         let roots = configured_database_roots_from_values(
@@ -572,12 +609,16 @@ mod tests {
             None,
             &[profile.to_string_lossy().into_owned()],
         );
-        assert_eq!(roots.len(), 6);
+        assert_eq!(roots.len(), 8);
         assert_eq!(
-            roots[3],
+            roots[4],
             profile.join("antigravity-cli").join("conversations")
         );
-        assert_eq!(roots[4], profile.join("antigravity"));
-        assert_eq!(roots[5], profile.join("antigravity").join("conversations"));
+        assert_eq!(roots[5], profile.join("antigravity"));
+        assert_eq!(roots[6], profile.join("antigravity").join("conversations"));
+        assert_eq!(
+            roots[7],
+            profile.join("antigravity-acp").join("conversations")
+        );
     }
 }

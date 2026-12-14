@@ -378,7 +378,7 @@ async fn a_missing_cli_login_is_answered_by_the_real_child() {
         GrokProvider::new().with_acp_process_for_tests(fake_grok(), run.args("ok"), generous());
 
     let result = provider
-        .fetch_cli_acp_without_login(missing_login_error(), &FetchContext::default())
+        .fetch_cli_acp_without_login(missing_login_error(), false, &FetchContext::default())
         .await
         .expect("ACP answers without a login");
 
@@ -398,7 +398,7 @@ async fn an_expired_cli_login_is_answered_by_the_real_child() {
         GrokProvider::new().with_acp_process_for_tests(fake_grok(), run.args("ok"), generous());
 
     let result = provider
-        .fetch_cli_acp_without_login(expired, &FetchContext::default())
+        .fetch_cli_acp_without_login(expired, false, &FetchContext::default())
         .await
         .expect("ACP answers for an expired login");
 
@@ -416,7 +416,7 @@ async fn a_failing_child_keeps_the_original_login_error() {
     );
 
     let error = provider
-        .fetch_cli_acp_without_login(missing_login_error(), &FetchContext::default())
+        .fetch_cli_acp_without_login(missing_login_error(), false, &FetchContext::default())
         .await
         .unwrap_err();
 
@@ -438,7 +438,7 @@ async fn an_isolated_account_never_starts_the_child() {
     };
 
     let error = provider
-        .fetch_cli_acp_without_login(missing_login_error(), &isolated)
+        .fetch_cli_acp_without_login(missing_login_error(), false, &isolated)
         .await
         .unwrap_err();
 

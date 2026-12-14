@@ -10,12 +10,12 @@ use chrono::{DateTime, Duration, TimeZone, Utc};
 use rusqlite::{Connection, OpenFlags, TransactionBehavior, types::ValueRef};
 
 use self::local_bot_id::{ExactStepTimestamp, embedded_timestamps_agree, record_exact_bot_id};
-use super::cost::estimate_cost_usd;
+use super::cost::estimate_cost_usd_with_overlay;
 use super::local_proto::{ParsedTurn, parse_step_metadata, parse_turn};
 use super::local_step_resolver::{StepOccurrence, resolve_step_timestamps};
 #[cfg(test)]
 use crate::spend_contract::LocalTokenHistorySummary as LocalSessionSummary;
-use crate::spend_contract::{LocalHistoryCoverage, LocalTokenHistorySummary};
+use crate::spend_contract::{CustomPricing, LocalHistoryCoverage, LocalTokenHistorySummary};
 
 const MAX_DATABASES: usize = 500;
 const MAX_DIRECTORY_ENTRIES: usize = 10_000;
@@ -151,11 +151,12 @@ struct StepTimestampScan {
     complete: bool,
 }
 
-pub(super) fn database_roots(gemini_base: &Path) -> [PathBuf; 3] {
+pub(super) fn database_roots(gemini_base: &Path) -> [PathBuf; 4] {
     [
         gemini_base.join("antigravity-cli").join("conversations"),
         gemini_base.join("antigravity"),
         gemini_base.join("antigravity").join("conversations"),
+        gemini_base.join("antigravity-acp").join("conversations"),
     ]
 }
 
@@ -171,7 +172,13 @@ pub(super) enum SessionIdentity {
 }
 
 pub(super) fn summarize(roots: &[PathBuf], now: DateTime<Utc>, days: u32) -> SQLiteScan {
-    summarize_with_identity(roots, now, days, SessionIdentity::Path)
+    summarize_with_identity(
+        roots,
+        now,
+        days,
+        SessionIdentity::Path,
+        &CustomPricing::default(),
+    )
 }
 
 pub(super) fn summarize_with_identity(
@@ -179,6 +186,7 @@ pub(super) fn summarize_with_identity(
     now: DateTime<Utc>,
     days: u32,
     identity: SessionIdentity,
+    custom: &CustomPricing,
 ) -> SQLiteScan {
     let mut budget = Budget::new();
     let (paths, discovery_complete) = discover_databases(roots, &mut budget);
@@ -324,7 +332,15 @@ pub(super) fn summarize_with_identity(
             let model = event.turn.model.as_deref().or(inherited_model);
             let estimated_cost = event.turn.usage.as_ref().and_then(|usage| {
                 let output = usage.output.checked_add(usage.reasoning)?;
-                estimate_cost_usd(at, model, usage.new_input, usage.cache_read, 0, output)
+                estimate_cost_usd_with_overlay(
+                    custom,
+                    at,
+                    model,
+                    usage.new_input,
+                    usage.cache_read,
+                    0,
+                    output,
+                )
             });
             cost_estimate.record_list_price(model, estimated_cost);
         }
@@ -359,11 +375,12 @@ struct DiscoveredDatabase {
     root_label: String,
 }
 
-/// The three roots from `database_roots`, relative to a Gemini home.
-const RELATIVE_ROOTS: [&str; 3] = [
+/// The four roots from `database_roots`, relative to a Gemini home.
+const RELATIVE_ROOTS: [&str; 4] = [
     "antigravity-cli/conversations",
     "antigravity",
     "antigravity/conversations",
+    "antigravity-acp/conversations",
 ];
 
 /// Matches a root on its trailing components, so the label is the same for

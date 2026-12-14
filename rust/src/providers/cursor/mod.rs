@@ -5,6 +5,7 @@
 mod api;
 mod app_auth;
 mod cost_cooldown;
+mod list_prices;
 pub mod local_csv;
 mod team_budget;
 mod token_cost;

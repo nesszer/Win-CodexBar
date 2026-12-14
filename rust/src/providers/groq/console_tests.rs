@@ -630,9 +630,20 @@ async fn api_source_uses_only_metrics() {
     assert_eq!(result.source_label, "api");
 }
 
+/// The default Stytch mock: the JWT arrives in the response body.
 fn stytch_mock(server: &mut ServerGuard, status: usize) -> mockito::Mock {
+    let body = format!(r#"{{"data":{{"session_jwt":"{PACK_JWT}"}}}}"#);
+    stytch_mock_with(server, status, &body, &[])
+}
+
+fn stytch_mock_with(
+    server: &mut ServerGuard,
+    status: usize,
+    body: &str,
+    set_cookies: &[&str],
+) -> mockito::Mock {
     let credential = STANDARD.encode("public-token-test:opaque-session");
-    server
+    let mut mock = server
         .mock("POST", "/sdk/v1/b2b/sessions/authenticate")
         .match_header("authorization", format!("Basic {credential}").as_str())
         .match_header("origin", "https://console.groq.com")
@@ -648,8 +659,11 @@ fn stytch_mock(server: &mut ServerGuard, status: usize) -> mockito::Mock {
             "session_duration_minutes": 30,
         })))
         .with_status(status)
-        .with_body(format!(r#"{{"data":{{"session_jwt":"{PACK_JWT}"}}}}"#))
-        .expect(1)
+        .with_body(body);
+    for cookie in set_cookies {
+        mock = mock.with_header("set-cookie", cookie);
+    }
+    mock.expect(1)
 }
 
 #[tokio::test]
@@ -701,6 +715,62 @@ async fn failed_refresh_uses_the_direct_jwt_or_falls_back() {
     stytch.assert_async().await;
     metrics.assert_async().await;
     assert_eq!(result.source_label, "api");
+}
+
+#[test]
+fn stytch_session_jwt_comes_from_the_body_or_the_set_cookie() {
+    let body_jwt = format!(r#"{{"data":{{"session_jwt":"{PACK_JWT}"}}}}"#);
+    let jwt_cookie = format!("stytch_session_jwt={PACK_JWT}; Path=/; Secure; HttpOnly");
+    let session_cookie = "stytch_session=opaque-session; Path=/; Secure; HttpOnly".to_owned();
+
+    assert_eq!(
+        console::session_jwt_from_body(body_jwt.as_bytes()).as_deref(),
+        Some(PACK_JWT)
+    );
+    assert_eq!(
+        console::session_jwt_from_body(br#"{"data":{"session_jwt":""}}"#).as_deref(),
+        None
+    );
+    assert_eq!(
+        console::session_jwt_from_set_cookies(&[session_cookie.clone(), jwt_cookie]).as_deref(),
+        Some(PACK_JWT)
+    );
+    assert_eq!(
+        console::session_jwt_from_set_cookies(&[session_cookie]),
+        None
+    );
+    assert_eq!(
+        console::session_jwt_from_set_cookies(&["stytch_session_jwt=; Path=/".to_owned()]),
+        None
+    );
+    assert_eq!(console::session_jwt_from_set_cookies(&[]), None);
+}
+
+#[tokio::test]
+async fn stytch_refresh_reads_the_set_cookie_when_the_body_jwt_is_empty() {
+    let mut server = mockito::Server::new_async().await;
+    let jwt_cookie = format!("stytch_session_jwt={PACK_JWT}; Path=/; Secure; HttpOnly");
+    let stytch = stytch_mock_with(
+        &mut server,
+        200,
+        r#"{"data":{"session_jwt":""}}"#,
+        &[
+            "stytch_session=opaque-session; Path=/; Secure; HttpOnly",
+            jwt_cookie.as_str(),
+        ],
+    )
+    .create_async()
+    .await;
+    let activity = activity_mock(&mut server, PACK_JWT, 200, 1).await;
+    let env = |name: &str| (name == "GROQ_SESSION_TOKEN").then(|| "opaque-session".to_owned());
+
+    let result = fetch(&server, &context(SourceMode::Web, None), &env)
+        .await
+        .unwrap();
+
+    stytch.assert_async().await;
+    activity.assert_async().await;
+    assert_eq!(result.source_label, "console");
 }
 
 /// Org `org_parity_0008`, but a different token the activity mock rejects.

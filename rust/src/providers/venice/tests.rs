@@ -749,3 +749,275 @@ async fn guest_session_with_quota_claims_falls_through_to_the_next_browser() {
     .await;
     assert!(matches!(only_guest, Err(ProviderError::AuthRequired)));
 }
+
+fn rate_limits_balance(
+    status: reqwest::StatusCode,
+    body: &str,
+) -> Result<VeniceBalanceResponse, ProviderError> {
+    balance_from_rate_limits(status, body.as_bytes())
+}
+
+#[test]
+fn inference_key_fallback_infers_diem_while_diem_is_positive() {
+    let balance = rate_limits_balance(
+        reqwest::StatusCode::OK,
+        r#"{"data":{"accessPermitted":true,"balances":{"DIEM":25.0,"USD":3.0}}}"#,
+    )
+    .expect("inference-key rate limits should parse");
+    assert!(balance.can_consume);
+    assert_eq!(balance.consumption_currency.as_deref(), Some("DIEM"));
+    let primary = snapshot_from_balance(&balance).primary;
+    assert_eq!(primary.used_percent, 0.0);
+    assert_eq!(
+        primary.reset_description.as_deref(),
+        Some("DIEM 25.00 remaining")
+    );
+}
+
+#[test]
+fn inference_key_fallback_infers_usd_when_diem_is_zero_or_missing() {
+    let cases = [
+        (
+            r#"{"data":{"accessPermitted":true,"balances":{"DIEM":0,"USD":3.5}}}"#,
+            "$3.50 USD remaining",
+        ),
+        (
+            r#"{"data":{"accessPermitted":true,"balances":{"DIEM":null,"USD":3.5}}}"#,
+            "$3.50 USD remaining",
+        ),
+    ];
+    for (body, expected) in cases {
+        let balance = rate_limits_balance(reqwest::StatusCode::OK, body)
+            .expect("inference-key rate limits should parse");
+        assert_eq!(
+            balance.consumption_currency.as_deref(),
+            Some("USD"),
+            "{body}"
+        );
+        let primary = snapshot_from_balance(&balance).primary;
+        assert_eq!(
+            primary.reset_description.as_deref(),
+            Some(expected),
+            "{body}"
+        );
+    }
+}
+
+#[test]
+fn inference_key_fallback_with_negative_usd_keeps_usd_and_blocks_calls() {
+    let balance = rate_limits_balance(
+        reqwest::StatusCode::OK,
+        r#"{"data":{"accessPermitted":false,"balances":{"DIEM":0,"USD":-0.25}}}"#,
+    )
+    .expect("inference-key rate limits should parse");
+    assert!(!balance.can_consume);
+    assert_eq!(balance.consumption_currency.as_deref(), Some("USD"));
+    let primary = snapshot_from_balance(&balance).primary;
+    assert_eq!(primary.used_percent, 100.0);
+    assert_eq!(primary.reset_description.as_deref(), Some("-$0.25"));
+}
+
+#[test]
+fn inference_key_fallback_without_any_balance_has_no_currency() {
+    let balance = rate_limits_balance(
+        reqwest::StatusCode::OK,
+        r#"{"data":{"accessPermitted":true,"balances":{"DIEM":null,"USD":null}}}"#,
+    )
+    .expect("inference-key rate limits should parse");
+    assert!(balance.consumption_currency.is_none());
+    let primary = snapshot_from_balance(&balance).primary;
+    assert_eq!(primary.used_percent, 100.0);
+    assert_eq!(
+        primary.reset_description.as_deref(),
+        Some("No Venice API balance available")
+    );
+}
+
+#[test]
+fn rate_limits_rejection_requires_authentication() {
+    use reqwest::StatusCode;
+    for fallback in [StatusCode::UNAUTHORIZED, StatusCode::FORBIDDEN] {
+        assert!(
+            matches!(
+                balance_from_rate_limits(fallback, b"{}"),
+                Err(ProviderError::AuthRequired)
+            ),
+            "a key rejected by both endpoints must ask to sign in again"
+        );
+    }
+}
+
+#[tokio::test]
+async fn fetch_api_reads_the_key_balance_only_after_a_billing_rejection() {
+    let mut server = mockito::Server::new_async().await;
+    let billing = server
+        .mock("GET", "/billing/balance")
+        .match_header("authorization", "Bearer venice-test")
+        .with_status(403)
+        .expect(1)
+        .create_async()
+        .await;
+    let rate_limits = server
+        .mock("GET", "/rate_limits")
+        .match_header("authorization", "Bearer venice-test")
+        .with_status(200)
+        .with_body(r#"{"data":{"accessPermitted":true,"balances":{"USD":0,"DIEM":3.5}}}"#)
+        .expect(1)
+        .create_async()
+        .await;
+    let provider = VeniceProvider::with_urls(
+        &format!("{}/billing/balance", server.url()),
+        &format!("{}/rate_limits", server.url()),
+    );
+
+    let usage = provider
+        .fetch_api("venice-test")
+        .await
+        .expect("a rejected billing call should fall back to the key balance");
+
+    billing.assert_async().await;
+    rate_limits.assert_async().await;
+    assert_eq!(usage.primary.used_percent, 0.0);
+}
+
+#[tokio::test]
+async fn fetch_api_rejected_fallback_requires_authentication() {
+    let mut server = mockito::Server::new_async().await;
+    let billing = server
+        .mock("GET", "/billing/balance")
+        .with_status(401)
+        .expect(1)
+        .create_async()
+        .await;
+    let rate_limits = server
+        .mock("GET", "/rate_limits")
+        .with_status(403)
+        .expect(1)
+        .create_async()
+        .await;
+    let provider = VeniceProvider::with_urls(
+        &format!("{}/billing/balance", server.url()),
+        &format!("{}/rate_limits", server.url()),
+    );
+
+    let result = provider.fetch_api("venice-test").await;
+
+    billing.assert_async().await;
+    rate_limits.assert_async().await;
+    assert!(
+        matches!(result, Err(ProviderError::AuthRequired)),
+        "a key rejected by both endpoints must ask to sign in again"
+    );
+}
+
+/// The fallback rejects the key but its body ends early. The rejection is
+/// reported before the body is read, so the truncated body cannot turn it into
+/// a network error.
+#[tokio::test]
+async fn fetch_api_rejected_fallback_with_a_truncated_body_requires_authentication() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .expect("bind");
+    let port = listener.local_addr().expect("addr").port();
+    let server = tokio::spawn(async move {
+        for status in ["401 Unauthorized", "403 Forbidden"] {
+            let (mut socket, _) = listener.accept().await.expect("accept");
+            // Read the whole request head first: closing with unread bytes
+            // can reset the connection on Windows instead of ending the body.
+            let mut request = Vec::new();
+            let mut chunk = [0_u8; 1024];
+            while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                let read = socket.read(&mut chunk).await.expect("read");
+                if read == 0 {
+                    break;
+                }
+                request.extend_from_slice(&chunk[..read]);
+            }
+            // Content-Length promises more than is sent before the close.
+            let reply = format!(
+                "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: 64\r\nconnection: close\r\n\r\n{{\"err"
+            );
+            socket.write_all(reply.as_bytes()).await.expect("write");
+            socket.shutdown().await.ok();
+        }
+    });
+    // A direct client keeps this loopback test independent of the app proxy
+    // that `with_urls` reads from the saved settings.
+    let provider = VeniceProvider {
+        client: Client::builder()
+            .no_proxy()
+            .timeout(std::time::Duration::from_secs(15))
+            .build()
+            .expect("client"),
+        balance_url: format!("http://127.0.0.1:{port}/billing/balance"),
+        rate_limits_url: format!("http://127.0.0.1:{port}/rate_limits"),
+    };
+    let result = provider.fetch_api("venice-test").await;
+
+    // A request that never reached the mock (for example through a saved
+    // proxy) must fail the test, not leave it waiting in `accept`.
+    let served = tokio::time::timeout(std::time::Duration::from_secs(5), server).await;
+    assert!(
+        matches!(result, Err(ProviderError::AuthRequired)),
+        "a truncated rejection body must still ask to sign in again: {result:?}"
+    );
+    assert!(
+        matches!(served, Ok(Ok(()))),
+        "the mock must serve both requests"
+    );
+}
+
+#[tokio::test]
+async fn fetch_api_billing_server_errors_do_not_fall_back() {
+    let mut server = mockito::Server::new_async().await;
+    let billing = server
+        .mock("GET", "/billing/balance")
+        .with_status(500)
+        .expect(1)
+        .create_async()
+        .await;
+    let rate_limits = server
+        .mock("GET", "/rate_limits")
+        .with_status(200)
+        .expect(0)
+        .create_async()
+        .await;
+    let provider = VeniceProvider::with_urls(
+        &format!("{}/billing/balance", server.url()),
+        &format!("{}/rate_limits", server.url()),
+    );
+
+    let Err(ProviderError::Other(message)) = provider.fetch_api("venice-test").await else {
+        panic!("a billing server error must not fall back");
+    };
+
+    billing.assert_async().await;
+    rate_limits.assert_async().await;
+    assert!(message.contains("returned status 500"), "{message}");
+}
+
+#[test]
+fn rate_limits_other_failures_do_not_fall_back_to_auth() {
+    for status in [
+        reqwest::StatusCode::TOO_MANY_REQUESTS,
+        reqwest::StatusCode::SERVICE_UNAVAILABLE,
+    ] {
+        assert!(matches!(
+            rate_limits_balance(status, r#"{"data":{}}"#),
+            Err(ProviderError::Other(_))
+        ));
+    }
+}
+
+#[test]
+fn rate_limits_malformed_success_body_is_a_parse_error() {
+    assert!(matches!(
+        rate_limits_balance(
+            reqwest::StatusCode::OK,
+            r#"{"data":{"accessPermitted":true}}"#
+        ),
+        Err(ProviderError::Parse(_))
+    ));
+}

@@ -10,6 +10,8 @@ use serde_json::{Value, json};
 
 use crate::core::{CostSnapshot, CostUsagePricing, NamedRateWindow, ProviderError, RateWindow};
 
+use super::list_prices;
+
 const EVENTS_PATH: &str = "/api/dashboard/get-filtered-usage-events";
 const PAGE_SIZE: usize = 200;
 /// Keep fetches bounded for menu-bar refresh latency.
@@ -462,6 +464,23 @@ fn estimated_list_price_cents(
         return cents.is_finite().then_some(cents);
     }
 
+    if let Some(cents) =
+        claude_list_price_cents(model, input, output, cache_write, cache_read, event_at)
+    {
+        return Some(cents);
+    }
+    grok_and_composer_list_price_cents(model, input, output, cache_write, cache_read)
+}
+
+/// Claude-routed list price in cents, or None when the Claude catalog has no row.
+fn claude_list_price_cents(
+    model: &str,
+    input: u64,
+    output: u64,
+    cache_write: u64,
+    cache_read: u64,
+    event_at: DateTime<Utc>,
+) -> Option<f64> {
     let alias = cursor_claude_catalog_model(model);
     let input = i32::try_from(input).ok()?;
     let output = i32::try_from(output).ok()?;
@@ -479,6 +498,39 @@ fn estimated_list_price_cents(
         let cents = usd * 100.0;
         cents.is_finite().then_some(cents)
     })
+}
+
+/// Grok and Composer list price in cents, tried after the Codex and Claude routes miss.
+/// Grok uses the models.dev `xai` row first, then exact-ID bundled rows. Bundled rows have
+/// no cache-write rate, so a bundled price is skipped when the event wrote cache tokens.
+fn grok_and_composer_list_price_cents(
+    model: &str,
+    input: u64,
+    output: u64,
+    cache_write: u64,
+    cache_read: u64,
+) -> Option<f64> {
+    // The inclusive prompt size (cache reads and writes are subsets) selects the tier.
+    let prompt = input.checked_add(cache_read)?.checked_add(cache_write)?;
+    let catalog_pricing = if model.starts_with("grok-") {
+        list_prices::xai_catalog_pricing(model)
+    } else {
+        None
+    };
+    let usd = match catalog_pricing {
+        Some(pricing) => {
+            CostUsagePricing::models_dev_cost_usd(&pricing, prompt, cache_read, cache_write, output)
+        }
+        None => {
+            if cache_write > 0 {
+                return None;
+            }
+            let pricing = list_prices::bundled_pricing(model)?;
+            CostUsagePricing::models_dev_cost_usd(&pricing, prompt, cache_read, 0, output)
+        }
+    };
+    let cents = usd * 100.0;
+    cents.is_finite().then_some(cents)
 }
 
 fn cursor_claude_catalog_model(model: &str) -> String {
@@ -820,5 +872,90 @@ mod tests {
         assert_eq!(report.estimated_requests, 0);
         assert_eq!(report.unpriced_requests, 1);
         assert_eq!(report.metered_usd, Some(0.05));
+    }
+
+    #[test]
+    fn grok_prices_from_the_xai_catalog_before_bundled_rates() {
+        let catalog = r#"{"xai":{"models":{"grok-4.6":{"id":"grok-4.6","cost":{"input":10,"output":20,"cache_read":1}}}}}"#;
+        let usage = EventTokenUsage {
+            input_tokens: 100,
+            output_tokens: 50,
+            cache_write_tokens: 0,
+            cache_read_tokens: 200,
+            cost: EventCost::Omitted,
+        };
+        let cents = crate::core::with_catalog_json_for_tests(catalog, || {
+            estimated_list_price_cents(&usage, "grok-4.6", 1_700_000_000_000)
+        })
+        .expect("xai catalog price");
+        // 100 * $10/M + 200 * $1/M + 50 * $20/M = $0.0022, not the bundled $0.0006.
+        assert!((cents - 0.22).abs() < 1e-9, "{cents}");
+    }
+
+    #[test]
+    fn grok_bundled_rates_switch_tier_at_an_inclusive_200k_prompt() {
+        let timestamp = 1_700_000_000_000;
+        crate::core::with_catalog_json_for_tests("{}", || {
+            // 150k input + 50k cached read = 200k prompt: long tier. Output does not count.
+            let long = EventTokenUsage {
+                input_tokens: 150_000,
+                output_tokens: 1_000,
+                cache_write_tokens: 0,
+                cache_read_tokens: 50_000,
+                cost: EventCost::Omitted,
+            };
+            let cents = estimated_list_price_cents(&long, "grok-4.6", timestamp)
+                .expect("bundled grok long-context price");
+            // 150k * $4/M + 50k * $1/M + 1k * $12/M = $0.662
+            assert!((cents - 66.2).abs() < 1e-9, "{cents}");
+
+            // 199,999 prompt tokens stays on the base tier: 199,999 * $2/M = $0.399998
+            let base = EventTokenUsage {
+                input_tokens: 199_999,
+                output_tokens: 0,
+                cache_write_tokens: 0,
+                cache_read_tokens: 0,
+                cost: EventCost::Omitted,
+            };
+            let cents = estimated_list_price_cents(&base, "grok-4.5", timestamp)
+                .expect("bundled grok base price");
+            assert!((cents - 39.9998).abs() < 1e-9, "{cents}");
+        });
+    }
+
+    #[test]
+    fn composer_bundled_list_prices_price_omitted_cost_but_not_cache_writes() {
+        let timestamp = 1_700_000_000_000;
+        crate::core::with_catalog_json_for_tests("{}", || {
+            let usage = EventTokenUsage {
+                input_tokens: 100,
+                output_tokens: 50,
+                cache_write_tokens: 0,
+                cache_read_tokens: 200,
+                cost: EventCost::Omitted,
+            };
+            // 100 * $0.5/M + 200 * $0.2/M + 50 * $2.5/M = $0.000215
+            let composer = estimated_list_price_cents(&usage, "composer-2.5", timestamp)
+                .expect("composer list price");
+            assert!((composer - 0.0215).abs() < 1e-9, "{composer}");
+
+            // 100 * $3/M + 200 * $0.5/M + 50 * $15/M = $0.00115
+            let fast = estimated_list_price_cents(&usage, "composer-2.5-fast", timestamp)
+                .expect("composer fast list price");
+            assert!((fast - 0.115).abs() < 1e-9, "{fast}");
+
+            // Cursor publishes no cache-write rate, so these events stay unpriced.
+            let written = EventTokenUsage {
+                input_tokens: 100,
+                output_tokens: 50,
+                cache_write_tokens: 10,
+                cache_read_tokens: 200,
+                cost: EventCost::Omitted,
+            };
+            assert!(estimated_list_price_cents(&written, "composer-2.5", timestamp).is_none());
+            assert!(estimated_list_price_cents(&written, "grok-4.6", timestamp).is_none());
+            // Unknown IDs are not aliased to a listed model.
+            assert!(estimated_list_price_cents(&usage, "composer-2", timestamp).is_none());
+        });
     }
 }

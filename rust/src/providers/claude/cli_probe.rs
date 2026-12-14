@@ -474,11 +474,28 @@ pub(super) fn claude_cli_error_from_output(output: &str) -> Option<ProviderError
 
 /// Environment overrides for passive Claude CLI PTY probes.
 pub(super) fn claude_passive_probe_env(
+    base: std::collections::HashMap<String, String>,
+) -> std::collections::HashMap<String, String> {
+    claude_passive_probe_env_for(base, cfg!(windows))
+}
+
+/// `case_insensitive_env_keys` is true on Windows, where environment names are
+/// case-insensitive: an inherited lowercase key would otherwise survive the insert.
+pub(super) fn claude_passive_probe_env_for(
     mut base: std::collections::HashMap<String, String>,
+    case_insensitive_env_keys: bool,
 ) -> std::collections::HashMap<String, String> {
     // Passive status/usage probes must not mutate or update the user's Claude CLI installation.
     base.insert("NO_COLOR".to_string(), "1".to_string());
     base.insert("DISABLE_AUTOUPDATER".to_string(), "1".to_string());
+    // Claude Code's fullscreen renderer diffs the first /usage frame against a startup screen the capture has
+    // already dropped, so unchanged cells such as "Current week (all models)" are lost. The classic renderer
+    // draws the panel into fresh rows. This variable overrides CLAUDE_CODE_NO_FLICKER and the `tui` setting.
+    const ALTERNATE_SCREEN_KEY: &str = "CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN";
+    if case_insensitive_env_keys {
+        base.retain(|key, _| !key.eq_ignore_ascii_case(ALTERNATE_SCREEN_KEY));
+    }
+    base.insert(ALTERNATE_SCREEN_KEY.to_string(), "1".to_string());
     // Issue #778 (Claude Code 2.1.293): stops the "Claude in Chrome extension
     // detected" offer, which would swallow `/usage`. Claude Code reads this
     // variable; older builds ignore it. Probe launch only; config is untouched.

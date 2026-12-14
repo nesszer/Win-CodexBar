@@ -20,7 +20,7 @@ fn write_conversation(root: &Path, name: &str, rows: &[(i64, Vec<u8>)]) {
 }
 
 fn complete_summary(roots: &[PathBuf], identity: SessionIdentity) -> LocalTokenHistorySummary {
-    match summarize_with_identity(roots, Utc::now(), 30, identity) {
+    match summarize_with_identity(roots, Utc::now(), 30, identity, &CustomPricing::default()) {
         SQLiteScan::Summary(summary) => summary,
         _ => panic!("supported databases should produce a summary"),
     }
@@ -183,4 +183,29 @@ fn path_identity_still_keeps_same_named_databases_in_one_home_distinct() {
     let summary = complete_summary(&home, SessionIdentity::Path);
     assert_eq!(summary.coverage, LocalHistoryCoverage::Complete);
     assert_eq!(summary.session_count, 2);
+}
+
+#[test]
+fn acp_conversations_root_counts_a_selected_profile_copy_once() {
+    // T3 Code stores conversations in antigravity-acp/conversations (index 3).
+    let dir = tempfile::tempdir().unwrap();
+    let timestamp = u64::try_from(Utc::now().timestamp()).unwrap();
+    let rows = [(1_i64, valid_turn_blob(100, timestamp))];
+    let primary = conversation_roots(&dir.path().join("primary"));
+    let profile = conversation_roots(&dir.path().join("profile"));
+    write_conversation(&profile[3], "acp-session", &rows);
+
+    let profile_alone = complete_summary(&profile, SessionIdentity::FileStem);
+    assert_eq!(profile_alone.coverage, LocalHistoryCoverage::Complete);
+    assert_eq!(profile_alone.session_count, 1);
+    assert!(profile_alone.total_tokens > 0);
+
+    // The same ACP conversation copied into the primary home is one conversation.
+    write_conversation(&primary[3], "acp-session", &rows);
+    let union = [primary, profile].concat();
+    let summary = complete_summary(&union, SessionIdentity::FileStem);
+
+    assert_eq!(summary.coverage, LocalHistoryCoverage::Complete);
+    assert_eq!(summary.session_count, 1);
+    assert_eq!(summary.total_tokens, profile_alone.total_tokens);
 }

@@ -3,7 +3,9 @@ use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 
 use super::legacy_status::slug;
-use crate::core::{NamedRateWindow, ProviderError, RateWindow, UsageSnapshot};
+use crate::core::{
+    HookQuotaWindow, NamedRateWindow, ProviderError, ProviderId, RateWindow, UsageSnapshot,
+};
 
 const WINDOW_ID_PREFIX: &str = "antigravity-quota-summary-";
 const SESSION_MINUTES: u32 = 300;
@@ -182,6 +184,7 @@ fn build_usage_snapshot(groups: Vec<QuotaSummaryGroup>) -> Result<UsageSnapshot,
             .with_secondary_label(label);
     }
 
+    snapshot.quota_family_windows = all_windows.clone();
     snapshot.extra_rate_windows = all_windows
         .into_iter()
         .filter(|window| !selected_ids.iter().any(|id| id == &window.id))
@@ -462,6 +465,49 @@ fn parse_reset_time(raw: &str) -> Option<DateTime<Utc>> {
             let whole_seconds = whole as i64;
             Utc.timestamp_opt(whole_seconds, 0).single()
         })
+}
+
+/// Quota-summary family windows as hook lanes, one per known five-hour or weekly family.
+///
+/// Returns `None` unless the snapshot carries quota-summary family windows, so callers
+/// keep the aggregate session and weekly lanes. When family windows are present the
+/// aggregate minimum is not a lane: each family owns its own baseline. Unknown usage
+/// and cadences other than five hours or one week are skipped.
+pub(crate) fn family_quota_lanes(
+    provider: ProviderId,
+    usage: &UsageSnapshot,
+) -> Option<Vec<(HookQuotaWindow, &NamedRateWindow)>> {
+    if provider != ProviderId::Antigravity {
+        return None;
+    }
+    // Snapshots cached before `quota_family_windows` existed carry the
+    // families only in the extras.
+    let source = if usage.quota_family_windows.is_empty() {
+        &usage.extra_rate_windows
+    } else {
+        &usage.quota_family_windows
+    };
+    let families: Vec<&NamedRateWindow> = source
+        .iter()
+        .filter(|named| named.id.starts_with(WINDOW_ID_PREFIX))
+        .collect();
+    if families.is_empty() {
+        return None;
+    }
+    Some(
+        families
+            .into_iter()
+            .filter(|named| named.usage_known)
+            .filter_map(|named| {
+                let window = match named.window.window_minutes {
+                    Some(SESSION_MINUTES) => HookQuotaWindow::Session,
+                    Some(WEEKLY_MINUTES) => HookQuotaWindow::Weekly,
+                    _ => return None,
+                };
+                Some((window, named))
+            })
+            .collect(),
+    )
 }
 
 #[cfg(test)]
@@ -860,6 +906,35 @@ mod tests {
         assert_eq!(
             snapshot.extra_rate_windows[0].window.window_minutes,
             Some(WEEKLY_MINUTES)
+        );
+    }
+
+    #[test]
+    fn promoted_gemini_windows_stay_in_family_windows() {
+        let data = br#"{
+          "response": {"groups": [
+            {"displayName":"Gemini Models","buckets":[
+              {"bucketId":"gemini-5h","displayName":"5h","remainingFraction":0.1},
+              {"bucketId":"gemini-weekly","displayName":"Weekly","remainingFraction":0.9}
+            ]},
+            {"displayName":"Claude and GPT","buckets":[
+              {"bucketId":"3p-5h","displayName":"5-hour limit","remainingFraction":0.8}
+            ]}
+          ]}
+        }"#;
+        let snapshot = parse_usage_snapshot(data).unwrap();
+        assert_eq!(snapshot.quota_family_windows.len(), 3);
+        assert!(
+            snapshot
+                .quota_family_windows
+                .iter()
+                .any(|named| named.title == "Gemini 5-hour")
+        );
+        assert!(
+            snapshot
+                .extra_rate_windows
+                .iter()
+                .all(|named| named.title != "Gemini 5-hour" && named.title != "Gemini weekly")
         );
     }
 }

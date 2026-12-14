@@ -59,6 +59,10 @@ pub(crate) struct ProviderSpec {
     pub(crate) has_native_cost_history: bool,
     /// This provider's local history repeats sessions that other providers' native scanners also read, so it stays out of the shared spend overview and, when its row is shown, those scanners skip its sessions.
     pub(crate) replays_other_provider_sessions: bool,
+    /// Upstream `usageDecreaseTolerance`: the used-percent drop the burndown
+    /// history keeps between readings that share the same known reset. Zero
+    /// keeps every decrease a reset boundary.
+    pub(crate) usage_decrease_tolerance_percent: f64,
 }
 
 impl ProviderSpec {
@@ -162,6 +166,12 @@ impl ProviderSpec {
         self
     }
 
+    /// Keep burndown history across same-reset usage corrections up to `percent`.
+    const fn usage_decrease_tolerance(mut self, percent: f64) -> Self {
+        self.usage_decrease_tolerance_percent = percent;
+        self
+    }
+
     /// Cookie sources offered in the Settings picker, in display order. The
     /// first value is the default. This only lists the choices; how each source
     /// is read stays in the fetch path.
@@ -205,6 +215,7 @@ const fn spec(
         cookie_source_values: &[],
         has_native_cost_history: false,
         replays_other_provider_sessions: false,
+        usage_decrease_tolerance_percent: 0.0,
     }
 }
 
@@ -276,7 +287,8 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
         .labels("Claude", "Gemini Pro")
         .cookie("antigravity.ai")
         .opus()
-        .aliases(&["agy"]),
+        .aliases(&["agy"])
+        .usage_decrease_tolerance(crate::providers::antigravity::USAGE_DECREASE_TOLERANCE_PERCENT),
     spec(P::Copilot, "copilot", "Copilot", "#A855F7")
         .labels("Premium", "Chat")
         .metadata_name("GitHub Copilot")
