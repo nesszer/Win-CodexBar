@@ -21,7 +21,8 @@ use crate::cost_scanner::{
     CostScanner, CostSummary, get_daily_cost_history, get_daily_token_history,
 };
 
-use custom_pricing::{CustomPricing, CustomRates};
+pub(crate) use custom_pricing::CustomPricing;
+use custom_pricing::CustomRates;
 use merge::{
     ActivityHistogram, activity_from_sessions, add_known_tokens, add_optional, merge_activity,
     merge_coverage, merge_daily, merge_models, merge_token_mix, sum_optional_cost,

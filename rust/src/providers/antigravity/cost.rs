@@ -4,7 +4,7 @@ use std::future::Future;
 use chrono::{DateTime, Utc};
 
 use crate::core::CostUsagePricing;
-use crate::spend_contract::LocalCostEstimate;
+use crate::spend_contract::{CustomPricing, LocalCostEstimate};
 
 /// Antigravity records routing variants of a vendor model that bill at the base model's public
 /// price. The alias stays provider-local so shared Claude pricing keeps unknown variants unpriced.
@@ -90,6 +90,25 @@ async fn refresh_pricing_targets(targets: BTreeMap<&'static str, HashSet<String>
             .iter()
             .any(|model_id| snapshot.lookup(provider, model_id).is_some())
     })
+}
+
+/// Exact \`custom-pricing.json\` overrides for Antigravity local history (upstream #5277). A bare or
+/// \`antigravity/<model>\` key that matches the recorded model prices every consumed token lane from
+/// the override and never falls through to the catalog or built-in prices, so a matching override
+/// with a missing rate stays unpriced.
+pub(super) fn estimate_cost_usd_with_overlay(
+    custom: &CustomPricing,
+    pricing_date: DateTime<Utc>,
+    model: Option<&str>,
+    input: u64,
+    cache_read: u64,
+    cache_write: u64,
+    output: u64,
+) -> Option<f64> {
+    match model.and_then(|model| custom.overlay_rates("antigravity", model)) {
+        Some(rates) => rates.lane_cost(input, output, cache_read, cache_write),
+        None => estimate_cost_usd(pricing_date, model, input, cache_read, cache_write, output),
+    }
 }
 
 pub(super) fn estimate_cost_usd(
@@ -215,13 +234,51 @@ mod tests {
     use std::collections::HashSet;
 
     use super::{
-        estimate_cost_usd, pricing_base_model, refresh_targets, unpriced_model_pricing_refresh,
+        estimate_cost_usd, estimate_cost_usd_with_overlay, pricing_base_model, refresh_targets,
+        unpriced_model_pricing_refresh,
     };
-    use crate::spend_contract::LocalCostEstimate;
+    use crate::spend_contract::{CustomPricing, LocalCostEstimate};
     use chrono::{DateTime, TimeZone, Utc};
 
     fn at() -> DateTime<Utc> {
         Utc.with_ymd_and_hms(2026, 6, 1, 0, 0, 0).unwrap()
+    }
+
+    #[test]
+    fn exact_custom_override_prices_before_catalog_and_stays_unpriced_when_partial() {
+        let overlay = CustomPricing::parse(
+            br#"{"antigravity/fixture-custom":{"input":2,"output":3,"cacheRead":5,"cacheWrite":7},"antigravity/claude-sonnet-4-6":{"input":1}}"#,
+        );
+        let priced =
+            estimate_cost_usd_with_overlay(&overlay, at(), Some("fixture-custom"), 100, 50, 10, 30)
+                .expect("the overlay prices the recorded model");
+        assert!((priced - 0.00061).abs() < 1e-12);
+        assert_eq!(
+            estimate_cost_usd_with_overlay(
+                &CustomPricing::default(),
+                at(),
+                Some("fixture-custom"),
+                100,
+                50,
+                10,
+                30,
+            ),
+            None
+        );
+        // A matching partial override does not borrow the catalog rate for cache reads.
+        assert_eq!(
+            estimate_cost_usd_with_overlay(
+                &overlay,
+                at(),
+                Some("claude-sonnet-4-6"),
+                100,
+                50,
+                0,
+                37
+            ),
+            None
+        );
+        assert!(estimate_cost_usd(at(), Some("claude-sonnet-4-6"), 100, 50, 0, 37).is_some());
     }
 
     fn ids(values: &[&str]) -> HashSet<String> {

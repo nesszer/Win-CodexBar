@@ -9,7 +9,7 @@ use std::sync::{LazyLock, Mutex};
 use chrono::{DateTime, Utc};
 
 use crate::settings::Settings;
-use crate::spend_contract::{LocalHistoryCoverage, LocalTokenHistorySummary};
+use crate::spend_contract::{CustomPricing, LocalHistoryCoverage, LocalTokenHistorySummary};
 
 /// One opt-in entry from settings. Empty, NUL-containing, and relative entries
 /// are ignored; `~` and `~/` expand against the refresh environment's home.
@@ -101,9 +101,10 @@ fn summarize_local_usage_from(
     identity: SessionIdentity,
     now: DateTime<Utc>,
     days: u32,
+    custom: &CustomPricing,
     jsonl_fallback: impl FnOnce() -> LocalTokenHistorySummary,
 ) -> LocalTokenHistorySummary {
-    match local_sqlite::summarize_with_identity(roots, now, days, identity) {
+    match local_sqlite::summarize_with_identity(roots, now, days, identity, custom) {
         local_sqlite::SQLiteScan::Summary(summary) => summary,
         local_sqlite::SQLiteScan::NoDatabases | local_sqlite::SQLiteScan::Unsupported => {
             jsonl_fallback()
@@ -159,12 +160,15 @@ pub fn summarize_local_usage(days: u32) -> LocalTokenHistorySummary {
     let homes = gemini_home_directories(&home, gemini_cli_home.as_deref(), &additional);
     let roots = roots_for_homes(&homes);
     let tokscale_sessions = local_sessions::configured_tokscale_sessions(&home);
+    // One overlay read per priced scan, so edits apply on the next local-history read.
+    let custom = CustomPricing::load();
     let fresh = summarize_local_usage_from(
         &roots,
         session_identity_for_homes(homes.len()),
         now,
         days,
-        || local_sessions::summarize_jsonl_at(&tokscale_sessions, now, days),
+        &custom,
+        || local_sessions::summarize_jsonl_at(&tokscale_sessions, now, days, &custom),
     );
     COMPLETE_HISTORY.resolve(&retention_scope(&roots, &tokscale_sessions, days), fresh)
 }
@@ -298,14 +302,22 @@ mod tests {
 
         let roots = local_sqlite::database_roots(&gemini_base);
         let now = Utc.timestamp_millis_opt(1787576400000).single().unwrap();
-        let summary = summarize_local_usage_from(&roots, SessionIdentity::Path, now, 7, || {
-            local_sessions::summarize_jsonl_paths(
-                std::slice::from_ref(&session_path),
-                now,
-                7,
-                false,
-            )
-        });
+        let summary = summarize_local_usage_from(
+            &roots,
+            SessionIdentity::Path,
+            now,
+            7,
+            &CustomPricing::default(),
+            || {
+                local_sessions::summarize_jsonl_paths(
+                    std::slice::from_ref(&session_path),
+                    now,
+                    7,
+                    false,
+                    &CustomPricing::default(),
+                )
+            },
+        );
 
         assert_eq!(summary.total_tokens, 120);
         assert_eq!(summary.session_count, 1);
@@ -330,6 +342,7 @@ mod tests {
             SessionIdentity::Path,
             now,
             7,
+            &CustomPricing::default(),
             LocalTokenHistorySummary::default,
         );
 

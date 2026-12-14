@@ -20,7 +20,7 @@ fn write_conversation(root: &Path, name: &str, rows: &[(i64, Vec<u8>)]) {
 }
 
 fn complete_summary(roots: &[PathBuf], identity: SessionIdentity) -> LocalTokenHistorySummary {
-    match summarize_with_identity(roots, Utc::now(), 30, identity) {
+    match summarize_with_identity(roots, Utc::now(), 30, identity, &CustomPricing::default()) {
         SQLiteScan::Summary(summary) => summary,
         _ => panic!("supported databases should produce a summary"),
     }
