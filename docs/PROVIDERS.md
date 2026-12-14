@@ -341,8 +341,10 @@ reads the CN billing API that the signed-in Plans & usage page
   unavailable, and the cookie sources are tried. A token the billing API
   rejects (401/403) is retried once with browser cookies. `AuthRequired` surfaces
   only when that fallback does not recover: no browser session can be read, or
-  the cookie retry is rejected too. A successful retry returns its data, so a
-  revoked token never hides a valid web session. `CB_AUTH_FILE` overrides the path.
+  the cookie retry is rejected too. The retry uses one browser session, the
+  first one found, so it recovers only when that session is accepted.
+  `CB_AUTH_FILE` overrides the path. A token account selected in Settings never
+  uses this machine-wide login token.
 - The meter is one pool: every returned package's `CycleCapacity*` fields (the
   current billing cycle) are summed, falling back per field to the lifetime
   `Capacity*` fields. A monthly package (`CapacityType = 4`) keeps its lifetime
@@ -355,7 +357,9 @@ reads the CN billing API that the signed-in Plans & usage page
   `CycleEndTime` or `cycleEndTime` is used.
 - Timestamps are epoch numbers (values above 10 billion are milliseconds) or
   RFC 3339 strings with their offset. A `YYYY-MM-DD HH:MM:SS` string with no
-  offset is read as UTC, except `CycleEndTime`, which is China Standard Time.
+  offset is read as UTC. `CycleEndTime` and `cycleEndTime` are the exception:
+  they accept only the `YYYY-MM-DD HH:MM:SS` form, read as China Standard Time,
+  so an epoch number or an RFC 3339 string there gives no reset.
 - The request sends a Chrome User-Agent without `Edg/`; EdgeOne rejects the
   Edge UA. `CB_PACKAGE_CODES` overrides the package list and `CB_API_URL`
   overrides the endpoint (loopback `http:` only for local mocks).
