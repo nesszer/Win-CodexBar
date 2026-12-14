@@ -1690,10 +1690,12 @@ fn balance_only_deepseek_status_row_reads_its_balance() {
     // description is the balance itself.
     let mut deepseek = fake_snapshot("deepseek", "DeepSeek", 0.0);
     deepseek.primary.reset_description = Some("¥231.01".to_string());
-    // A window with a real length keeps its percentage.
+    // A window with a real length keeps its percentage. The description is a
+    // detail here, so the status row does not read it as reset text.
     let mut metered = fake_snapshot("deepseek", "DeepSeek", 25.0);
     metered.primary.window_minutes = Some(300);
     metered.primary.reset_description = Some("¥231.01".to_string());
+    metered.primary.description_is_detail = true;
 
     let balance_only = vec![deepseek];
     let plan = TrayPresentationPlan::resolve(&settings, &balance_only, None);

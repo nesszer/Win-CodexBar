@@ -90,6 +90,7 @@ fn full_snapshot() -> ProviderUsageSnapshot {
                 total: 500.0,
             }),
         }],
+        balance_text: None,
         cost: Some(CostSnapshotBridge {
             used: 12.5,
             limit: Some(100.0),
