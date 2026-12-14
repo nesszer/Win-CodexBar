@@ -7,7 +7,7 @@
 
 use chrono::{DateTime, Utc};
 use reqwest::{Client, StatusCode};
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 use crate::browser::cookies::CookieRequestScope;
 use crate::browser::session_scan::{BrowserCookieStore, SystemCookieStore};

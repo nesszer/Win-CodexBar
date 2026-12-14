@@ -386,7 +386,7 @@ const NESTED_BODY: &str = r#")]}'
      "gxu":{"windowRefreshesAt":"2026-10-15T05:43:53.558200Z"}},
     {"poolType":"GXU_WEEKLY","percentageUsed":0.01786011,
      "gxu":{"windowRefreshesAt":"2026-10-21T04:43:53.558273Z"}}
-  ]}},
+  ]}}},
   "if_extra_usage_enabled":{"rpcs":{"getUsageInfo":{"pools":[
     {"poolType":"GXU_WEEKLY","remainingCredits":"9001"}
   ]}}}
