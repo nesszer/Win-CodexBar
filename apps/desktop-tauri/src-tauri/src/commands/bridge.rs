@@ -419,6 +419,11 @@ pub struct ProviderDisplayDetailSnapshot {
 pub struct ProviderUsageSnapshot {
     #[serde(default)]
     pub tertiary_label: Option<String>,
+    /// Locale key that names the tertiary lane instead of `tertiary_label`
+    /// (provider-owned, see `ProviderMetadata::tertiary_label_key`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub tertiary_label_key: Option<String>,
     pub provider_id: String,
     #[serde(default = "default_display_name")]
     pub display_name: String,
@@ -528,6 +533,7 @@ impl Default for ProviderUsageSnapshot {
     fn default() -> Self {
         Self {
             tertiary_label: None,
+            tertiary_label_key: None,
             provider_id: String::new(),
             display_name: String::new(),
             primary: RateWindowSnapshot::default(),
@@ -807,6 +813,11 @@ impl ProviderUsageSnapshot {
                     other => other.to_string(),
                 }
             }),
+            tertiary_label_key: usage
+                .tertiary
+                .as_ref()
+                .and(metadata.tertiary_label_key)
+                .map(str::to_string),
             extra_rate_windows: usage
                 .extra_rate_windows
                 .iter()

@@ -66,16 +66,22 @@ pub(crate) fn monthly_cap_meter(cost: &CostSnapshot) -> Option<RateWindow> {
 /// lane, and a weekly lane blocks its spend-limit guard
 /// (`claudeSpendLimitWindow`). Here it stays an extra lane, so it is counted
 /// as the weekly quota it stands for.
-pub(crate) fn project_spend_only(usage: &mut UsageSnapshot, cost: &mut CostSnapshot) -> bool {
-    let has_quota_lane = !usage.primary.is_informational
+/// True when the account has a quota lane (session, weekly, model, scoped
+/// weekly, or the OAuth-apps lane). Spend-only accounts have none; the Daily
+/// Routines carve-out does not count.
+pub(crate) fn has_quota_lane(usage: &UsageSnapshot) -> bool {
+    !usage.primary.is_informational
         || usage.secondary.is_some()
         || usage.model_specific.is_some()
         || usage.tertiary.is_some()
         || usage
             .extra_rate_windows
             .iter()
-            .any(|window| window.id != ROUTINES_WINDOW_ID);
-    if has_quota_lane {
+            .any(|window| window.id != ROUTINES_WINDOW_ID)
+}
+
+pub(crate) fn project_spend_only(usage: &mut UsageSnapshot, cost: &mut CostSnapshot) -> bool {
+    if has_quota_lane(usage) {
         return false;
     }
     let Some(meter) = monthly_cap_meter(cost) else {

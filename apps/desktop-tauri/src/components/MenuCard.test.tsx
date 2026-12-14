@@ -549,6 +549,21 @@ describe("MenuCard", () => {
     expect(await metricTitle("30-Day")).toBeInTheDocument();
   });
 
+  it("names the Nous month lane Monthly from its provider key (upstream NousProviderDescriptor)", async () => {
+    tauriMocks.getLocaleStrings.mockResolvedValue(
+      buildBundle({ ProviderLabelMonthly: "Monthly", ProviderMonthly: "30-Day" }),
+    );
+    const nous = provider(null, 20);
+    nous.providerId = "nous";
+    nous.displayName = "Nous Portal";
+    nous.tertiary = rateWindow(50, { windowMinutes: 43_200 });
+    nous.tertiaryLabel = "monthly";
+    nous.tertiaryLabelKey = "ProviderLabelMonthly";
+    renderCard(nous);
+    expect(await metricTitle("Monthly")).toBeInTheDocument();
+    expect(screen.queryByText("30-Day")).not.toBeInTheDocument();
+  });
+
   it("shows every quota row in compact Overview (upstream 0.62.0 #2616)", async () => {
     const snapshot = provider(null, 20, { resetDescription: "Resets in 2h" });
     snapshot.secondary = rateWindow(42, { windowMinutes: 7 * 24 * 60 });

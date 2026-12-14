@@ -277,6 +277,12 @@ impl ProviderId {
         self.spec().balance_only
     }
 
+    /// Whether the Automatic tray status shows the prepaid wallet balance when
+    /// the provider reports no quota meter (upstream #5134, Grok).
+    pub fn shows_prepaid_balance_in_auto_status(self) -> bool {
+        self.spec().prepaid_balance_in_auto_status
+    }
+
     /// Parse from CLI name string
     pub fn from_cli_name(name: &str) -> Option<Self> {
         let name = name.to_lowercase();
@@ -982,6 +988,16 @@ mod tests {
                 && id != ProviderId::Tripo
             {
                 assert!(id.balance_display_detail_ids().is_empty(), "{id:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn only_grok_shows_prepaid_balance_in_auto_status() {
+        assert!(ProviderId::Grok.shows_prepaid_balance_in_auto_status());
+        for &id in ProviderId::all() {
+            if id != ProviderId::Grok {
+                assert!(!id.shows_prepaid_balance_in_auto_status(), "{id:?}");
             }
         }
     }

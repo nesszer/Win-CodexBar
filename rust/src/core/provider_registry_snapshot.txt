@@ -328,7 +328,7 @@ Replicate cli=replicate display="Replicate" cookie=Some("replicate.com") color=#
   sources=[Auto, Web] oauth=false web=true cli=false
 Nous cli=nous display="Nous Portal" cookie=None color=#D6A55C deprecated=false blocking=None
   map=["hermes", "nous", "nous portal", "nous-portal"]
-  metadata=ProviderMetadata { id: Nous, display_name: "Nous Portal", session_label: "Monthly credits", weekly_label: "Weekly", supports_opus: false, supports_credits: false, default_enabled: false, is_primary: false, dashboard_url: Some("https://portal.nousresearch.com/usage"), status_page_url: None, tertiary_label_key: None }
+  metadata=ProviderMetadata { id: Nous, display_name: "Nous Portal", session_label: "Daily", weekly_label: "Weekly", supports_opus: false, supports_credits: false, default_enabled: false, is_primary: false, dashboard_url: Some("https://portal.nousresearch.com/usage"), status_page_url: None, tertiary_label_key: Some("ProviderLabelMonthly") }
   sources=[Auto, OAuth] oauth=true web=false cli=false
 Hyper cli=hyper display="Charm Hyper" cookie=Some("hyper.charm.land") color=#FF60FF deprecated=false blocking=None
   map=["hyper"]

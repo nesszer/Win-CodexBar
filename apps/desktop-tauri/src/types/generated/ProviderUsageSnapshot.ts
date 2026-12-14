@@ -16,7 +16,12 @@ import type { WayfinderUsageSnapshot } from "./WayfinderUsageSnapshot";
 /**
  * A frontend-friendly snapshot of one provider's usage data.
  */
-export type ProviderUsageSnapshot = { tertiaryLabel: string | null, providerId: string, displayName: string, primary: RateWindowSnapshot, primaryLabel: string | null, secondary: RateWindowSnapshot | null, secondaryLabel: string | null, 
+export type ProviderUsageSnapshot = { tertiaryLabel: string | null, 
+/**
+ * Locale key that names the tertiary lane instead of `tertiary_label`
+ * (provider-owned, see `ProviderMetadata::tertiary_label_key`).
+ */
+tertiaryLabelKey?: string, providerId: string, displayName: string, primary: RateWindowSnapshot, primaryLabel: string | null, secondary: RateWindowSnapshot | null, secondaryLabel: string | null, 
 /**
  * Locale key that names the secondary lane instead of `secondary_label`
  * (provider-owned, see `UsageSnapshot::secondary_label_key`).

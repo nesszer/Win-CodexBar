@@ -5,6 +5,8 @@
 //! refreshing or writing them, then projects the account endpoint into the
 //! monthly subscription-credit display used by the rest of the app.
 
+use std::collections::HashSet;
+
 use async_trait::async_trait;
 use chrono::{DateTime, Datelike, Utc};
 use futures::StreamExt;
@@ -13,8 +15,8 @@ use serde_json::{Map, Value};
 use tokio::time::{Duration, timeout};
 
 use crate::core::{
-    FetchContext, Provider, ProviderDisplayDetail, ProviderError, ProviderFetchResult, ProviderId,
-    RateWindow, SourceMode, SubscriptionMetadata, UsageSnapshot,
+    FetchContext, NamedRateWindow, Provider, ProviderDisplayDetail, ProviderError,
+    ProviderFetchResult, ProviderId, RateWindow, SourceMode, SubscriptionMetadata, UsageSnapshot,
 };
 
 const PORTAL_ACCOUNT_PATH: &str = "api/oauth/account";
@@ -178,18 +180,33 @@ fn parse_response(body: &[u8]) -> Result<ProviderFetchResult, ProviderError> {
     let rollover = field_number(subscription, "rollover_credits")?;
     let purchased = first_number(&[Some(root), access], &["purchased_credits_remaining"])?;
     let total = field_number(access, "total_usable_credits")?;
-    if [monthly, remaining, rollover, purchased, total]
-        .iter()
-        .all(Option::is_none)
+    let windows = parse_usage_windows(root.get("usage_window"), Utc::now());
+    let has_windows = windows.is_some();
+    if !has_windows
+        && [monthly, remaining, rollover, purchased, total]
+            .iter()
+            .all(Option::is_none)
     {
         return Err(parse_failure("no credit amounts"));
     }
+    // Plans billed by usage windows report a zero legacy credit grant, and
+    // "$0.00 left" would misread as exhausted, so the legacy rows are shown
+    // only without windows or when the grant is positive.
+    let shows_legacy_credits = !has_windows || monthly.is_some_and(|value| value > 0.0);
+    let legacy_monthly = monthly.filter(|_| shows_legacy_credits);
+    let legacy_remaining = remaining.filter(|_| shows_legacy_credits);
+    let UsageWindows {
+        day,
+        week,
+        month,
+        extra,
+    } = windows.unwrap_or_default();
 
     let renewal = optional_date(
         field(subscription, "current_period_end"),
         "current_period_end",
     )?;
-    let primary = if let (Some(monthly), Some(remaining)) =
+    let legacy_primary = if let (Some(monthly), Some(remaining)) =
         (monthly.filter(|value| *value > 0.0), remaining)
     {
         let used = (monthly - remaining.max(0.0)).clamp(0.0, monthly);
@@ -201,7 +218,7 @@ fn parse_response(body: &[u8]) -> Result<ProviderFetchResult, ProviderError> {
         )
     } else {
         RateWindow::informational(
-            monthly
+            legacy_monthly
                 .map(|value| format!("{} monthly grant", format_usd(value)))
                 .or_else(|| total.map(|value| format!("{} total usable", format_usd(value))))
                 .unwrap_or_else(|| "Nous Portal credits".to_string()),
@@ -217,7 +234,24 @@ fn parse_response(body: &[u8]) -> Result<ProviderFetchResult, ProviderError> {
     let email = text(field(user, "email"), "user.email")?;
     let organization_name = text(field(organization, "name"), "organisation.name")?;
 
-    let mut usage = UsageSnapshot::new(primary);
+    // The day gauge is the Daily meter and takes the spec's "Daily" label. The
+    // legacy primary is a monthly credit meter (or an informational grant row),
+    // so it carries its own label. Upstream takes the primary from the day
+    // gauge whenever usage windows exist, so with windows but no day gauge the
+    // legacy row stays off the card.
+    let mut usage = match day {
+        Some(day) => UsageSnapshot::new(day),
+        None if has_windows => UsageSnapshot::new(legacy_primary.hidden_on_card())
+            .with_primary_label("Monthly credits"),
+        None => UsageSnapshot::new(legacy_primary).with_primary_label("Monthly credits"),
+    };
+    if let Some(week) = week {
+        usage = usage.with_secondary(week);
+    }
+    if let Some(month) = month {
+        usage = usage.with_tertiary(month);
+    }
+    usage.extra_rate_windows = extra;
     if let Some(plan) = login_method {
         usage = usage.with_login_method(plan);
     }
@@ -232,7 +266,7 @@ fn parse_response(body: &[u8]) -> Result<ProviderFetchResult, ProviderError> {
     }
 
     let mut result = ProviderFetchResult::new(usage, "api");
-    if let Some(remaining) = remaining {
+    if let Some(remaining) = legacy_remaining {
         let remaining = remaining.max(0.0);
         let detail = ProviderDisplayDetail::new(
             "subscription-credits",
@@ -249,7 +283,7 @@ fn parse_response(body: &[u8]) -> Result<ProviderFetchResult, ProviderError> {
             detail
         };
         result = result.with_display_detail(detail);
-    } else if let Some(monthly) = monthly {
+    } else if let Some(monthly) = legacy_monthly {
         result = result.with_display_detail(ProviderDisplayDetail::new(
             "monthly-grant",
             "Monthly grant",
@@ -285,6 +319,119 @@ fn parse_response(body: &[u8]) -> Result<ProviderFetchResult, ProviderError> {
         ));
     }
     Ok(result)
+}
+
+/// Subscription allowance gauges from `usage_window.gauges`. The rules follow
+/// Hermes Agent (agent/usage_gauges.py): `used_bp` is an integer from 0 to
+/// 10000 (basis points), `scope` is `all` or `top_tier`, and an entry with an
+/// unknown scope, a repeated id or a bad percent is dropped rather than failing
+/// the whole account.
+#[derive(Default)]
+struct UsageWindows {
+    day: Option<RateWindow>,
+    week: Option<RateWindow>,
+    month: Option<RateWindow>,
+    extra: Vec<NamedRateWindow>,
+}
+
+/// Largest reset lead accepted from a gauge: one year plus a day.
+const MAX_GAUGE_RESET_LEAD_MS: i64 = 366 * 86_400_000;
+
+/// Longest gauge id kept, so `nous-{id}` fits the 64-character window id.
+const MAX_GAUGE_ID_CHARS: usize = 64 - "nous-".len();
+
+fn parse_usage_windows(value: Option<&Value>, now: DateTime<Utc>) -> Option<UsageWindows> {
+    let gauges = value?.as_object()?.get("gauges")?.as_array()?;
+    let latest_reset_ms = now.timestamp_millis() + MAX_GAUGE_RESET_LEAD_MS;
+    let mut windows = UsageWindows::default();
+    let mut seen = HashSet::new();
+    for item in gauges {
+        let Some(gauge) = item.as_object() else {
+            continue;
+        };
+        let Some(id) = gauge
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            // The id doubles as the row title and, prefixed, as a 64-char window
+            // id: control characters would reach the terminal, and a longer id
+            // would be cut into another gauge's identity.
+            .filter(|id| {
+                !id.is_empty()
+                    && id.chars().count() <= MAX_GAUGE_ID_CHARS
+                    && !id.chars().any(char::is_control)
+            })
+        else {
+            continue;
+        };
+        let scope = gauge.get("scope").and_then(Value::as_str);
+        if seen.contains(id) || !matches!(scope, Some("all" | "top_tier")) {
+            continue;
+        }
+        let Some(used_bp) = gauge
+            .get("used_bp")
+            .and_then(integer_value)
+            .filter(|bp| (0..=10_000_i64).contains(bp))
+        else {
+            continue;
+        };
+        seen.insert(id.to_string());
+        let resets_at = gauge
+            .get("resets_at_ms")
+            .and_then(integer_value)
+            .filter(|ms| *ms > 0 && *ms <= latest_reset_ms)
+            .and_then(DateTime::<Utc>::from_timestamp_millis);
+        let window_minutes = match id {
+            "day" => Some(1_440),
+            "week" => Some(10_080),
+            "month" => Some(43_200),
+            _ => None,
+        };
+        let window =
+            RateWindow::with_details(used_bp as f64 / 100.0, window_minutes, resets_at, None);
+        match (scope, id) {
+            (Some("all"), "day") => windows.day = Some(window),
+            (Some("all"), "week") => windows.week = Some(window),
+            (Some("all"), "month") => windows.month = Some(window),
+            _ => {
+                let title = if id == "top_tier" {
+                    "Large models (monthly)".to_string()
+                } else {
+                    gauge
+                        .get("label")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|label| {
+                            !label.is_empty()
+                                && label.chars().count() <= 256
+                                && !label.chars().any(char::is_control)
+                        })
+                        .unwrap_or(id)
+                        .to_string()
+                };
+                let window_id = format!("nous-{id}");
+                windows
+                    .extra
+                    .push(NamedRateWindow::new(window_id, title, window));
+            }
+        }
+    }
+    let usable = windows.day.is_some()
+        || windows.week.is_some()
+        || windows.month.is_some()
+        || !windows.extra.is_empty();
+    usable.then_some(windows)
+}
+
+/// JSON number as an integer, matching JavaScript's `Number.isInteger`.
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "the value is finite, integral and within ±2^53, so the cast is exact"
+)]
+fn integer_value(value: &Value) -> Option<i64> {
+    let number = value.as_f64()?;
+    (number.is_finite() && number.fract() == 0.0 && number.abs() <= 9_007_199_254_740_991.0)
+        .then_some(number as i64)
 }
 
 /// Numeric value of one field on an optional object; the name appears once.
@@ -577,6 +724,203 @@ mod tests {
             let error = parse_response(&serde_json::to_vec(&payload).unwrap()).unwrap_err();
             assert!(matches!(error, ProviderError::Parse(_)));
             assert!(!error.to_string().contains("nope"));
+        }
+    }
+
+    /// Gauge resets are relative to now, so the reset assertions stay meaningful.
+    fn windows_account() -> Value {
+        let now = Utc::now().timestamp_millis();
+        serde_json::json!({
+            "subscription": {
+                "plan": "Ultra", "tier": 9, "monthly_credits": 0, "credits_remaining": 0,
+                "rollover_credits": 0, "current_period_end": "2026-12-31T23:57:39.000Z"
+            },
+            "purchased_credits_remaining": 2.5,
+            "paid_service_access": {"has_active_subscription": true, "total_usable_credits": 2.5},
+            "usage_window": {
+                "gauges": [
+                    {"id": "day", "scope": "all", "label": "Today", "used_bp": 8, "resets_at_ms": now + 6 * 3_600_000},
+                    {"id": "week", "scope": "all", "label": "This week", "used_bp": 3915, "resets_at_ms": now + 3 * 86_400_000},
+                    {"id": "month", "scope": "all", "label": "This month", "used_bp": 4041, "resets_at_ms": now + 20 * 86_400_000}
+                ],
+                "day_used_bp": 8, "week_used_bp": 3915, "month_used_bp": 4041
+            }
+        })
+    }
+
+    #[test]
+    fn gauge_ids_with_control_characters_or_over_the_window_id_budget_are_dropped() {
+        let now = Utc::now();
+        let long_a = format!("{}x", "a".repeat(59));
+        let long_b = format!("{}y", "a".repeat(59));
+        let fits = "b".repeat(59);
+        let value = serde_json::json!({"gauges": [
+            {"id": "bad\u{1b}[2Jname", "scope": "top_tier", "used_bp": 10},
+            {"id": long_a, "scope": "top_tier", "used_bp": 20},
+            {"id": long_b, "scope": "top_tier", "used_bp": 30},
+            {"id": fits, "scope": "top_tier", "used_bp": 40}
+        ]});
+        let windows = parse_usage_windows(Some(&value), now).expect("one usable gauge");
+        let ids: Vec<&str> = windows
+            .extra
+            .iter()
+            .map(|named| named.id.as_str())
+            .collect();
+        assert_eq!(ids, vec![format!("nous-{fits}").as_str()]);
+        assert_eq!(windows.extra[0].title, fits);
+    }
+
+    #[test]
+    fn gauge_reset_more_than_a_year_ahead_is_dropped() {
+        let now = Utc::now();
+        let too_far = now.timestamp_millis() + MAX_GAUGE_RESET_LEAD_MS + 60_000;
+        let value = serde_json::json!({"gauges": [
+            {"id": "day", "scope": "all", "used_bp": 8, "resets_at_ms": too_far}
+        ]});
+        let windows = parse_usage_windows(Some(&value), now).expect("day gauge");
+        assert!(windows.day.expect("day gauge").resets_at.is_none());
+    }
+
+    #[test]
+    fn legacy_primary_keeps_its_monthly_label_without_a_day_gauge() {
+        let mut payload = windows_account();
+        payload["subscription"]["monthly_credits"] = serde_json::json!(20);
+        payload["subscription"]["credits_remaining"] = serde_json::json!(5);
+        payload["usage_window"]["gauges"] = serde_json::json!([
+            {"id": "week", "scope": "all", "used_bp": 3915, "resets_at_ms": Utc::now().timestamp_millis() + 86_400_000}
+        ]);
+        let result = parse_response(&serde_json::to_vec(&payload).unwrap()).unwrap();
+        assert!((result.usage.primary.used_percent - 75.0).abs() < 0.001);
+        assert_eq!(
+            result.usage.primary_label.as_deref(),
+            Some("Monthly credits")
+        );
+        // Upstream takes the primary from the day gauge once windows exist.
+        assert!(result.usage.primary.hidden_on_card);
+    }
+
+    #[test]
+    fn zero_grant_with_week_only_gauge_keeps_the_legacy_row_off_the_card() {
+        let mut payload = windows_account();
+        payload["usage_window"]["gauges"] = serde_json::json!([
+            {"id": "week", "scope": "all", "used_bp": 3915, "resets_at_ms": Utc::now().timestamp_millis() + 86_400_000}
+        ]);
+        let result = parse_response(&serde_json::to_vec(&payload).unwrap()).unwrap();
+        assert!(result.usage.primary.hidden_on_card);
+        assert!(result.usage.secondary.is_some());
+    }
+
+    #[test]
+    fn legacy_primary_stays_on_the_card_without_usage_windows() {
+        let mut payload = windows_account();
+        payload["subscription"]["monthly_credits"] = serde_json::json!(20);
+        payload["subscription"]["credits_remaining"] = serde_json::json!(5);
+        payload["usage_window"] = serde_json::Value::Null;
+        let result = parse_response(&serde_json::to_vec(&payload).unwrap()).unwrap();
+        assert!(!result.usage.primary.hidden_on_card);
+    }
+
+    #[test]
+    fn usage_windows_map_to_daily_weekly_and_monthly_meters() {
+        let result = parse_response(&serde_json::to_vec(&windows_account()).unwrap()).unwrap();
+        let usage = &result.usage;
+        assert!((usage.primary.used_percent - 0.08).abs() < 0.001);
+        assert_eq!(usage.primary.window_minutes, Some(1_440));
+        let day_reset_ms = usage
+            .primary
+            .resets_at
+            .expect("day reset")
+            .timestamp_millis();
+        assert!(day_reset_ms > Utc::now().timestamp_millis());
+        assert!(day_reset_ms <= Utc::now().timestamp_millis() + 6 * 3_600_000);
+        // The day gauge is the Daily meter, so the spec's Daily label applies.
+        let meta = ProviderId::Nous.metadata();
+        assert_eq!(meta.session_label, "Daily");
+        assert_eq!(meta.weekly_label, "Weekly");
+        assert_eq!(meta.tertiary_label_key, Some("ProviderLabelMonthly"));
+        assert!(usage.primary_label.is_none());
+        let week = usage.secondary.as_ref().expect("weekly meter");
+        assert!((week.used_percent - 39.15).abs() < 0.001);
+        assert_eq!(week.window_minutes, Some(10_080));
+        let month = usage.tertiary.as_ref().expect("monthly meter");
+        assert!((month.used_percent - 40.41).abs() < 0.001);
+        assert_eq!(month.window_minutes, Some(43_200));
+        assert!(usage.extra_rate_windows.is_empty());
+        assert_eq!(usage.login_method.as_deref(), Some("Ultra"));
+        let details: Vec<_> = result.display_details().iter().collect();
+        // The zero legacy grant is not shown as "$0.00 left"; top-up credits stay.
+        assert!(
+            !details
+                .iter()
+                .any(|detail| detail.id() == "subscription-credits"
+                    || detail.id() == "monthly-grant")
+        );
+        assert!(
+            details
+                .iter()
+                .any(|detail| detail.id() == "top-up-credits" && detail.value() == "$2.50")
+        );
+        assert!(details.iter().any(|detail| detail.id() == "renewal"));
+    }
+
+    #[test]
+    fn usage_window_gauges_follow_hermes_parsing_rules() {
+        let payload = serde_json::json!({
+            "subscription": {"plan": "Plus", "monthly_credits": 0, "credits_remaining": 0},
+            "usage_window": {"gauges": [
+                {"id": "day", "scope": "all", "used_bp": 10000},
+                {"id": "day", "scope": "all", "used_bp": 5},
+                {"id": "week", "scope": "all", "used_bp": 12.5},
+                {"id": "month", "scope": "workspace", "used_bp": 10},
+                {"id": "month", "scope": "all", "used_bp": 10001},
+                {"id": "top_tier", "scope": "top_tier", "label": "Large models", "used_bp": 2500, "resets_at_ms": 1798761459000_i64},
+                "bad"
+            ]}
+        });
+        let result = parse_response(&serde_json::to_vec(&payload).unwrap()).unwrap();
+        let usage = &result.usage;
+        assert_eq!(usage.primary.used_percent, 100.0);
+        assert!(usage.primary.resets_at.is_none());
+        assert!(usage.secondary.is_none());
+        assert!(usage.tertiary.is_none());
+        let lanes: Vec<_> = usage
+            .extra_rate_windows
+            .iter()
+            .map(|lane| {
+                (
+                    lane.id.as_str(),
+                    lane.title.as_str(),
+                    lane.window.used_percent,
+                )
+            })
+            .collect();
+        assert_eq!(
+            lanes,
+            vec![("nous-top_tier", "Large models (monthly)", 25.0)]
+        );
+        let details: Vec<_> = result.display_details().iter().collect();
+        assert!(details.is_empty());
+    }
+
+    #[test]
+    fn unusable_usage_windows_fall_back_to_legacy_credits() {
+        for usage_window in [
+            serde_json::json!(null),
+            serde_json::json!({"gauges": []}),
+            serde_json::json!({"gauges": [{"id": "day", "scope": "other", "used_bp": 5}]}),
+        ] {
+            let mut payload = success_payload();
+            payload["usage_window"] = usage_window;
+            let result = parse_response(&serde_json::to_vec(&payload).unwrap()).unwrap();
+            assert!((result.usage.primary.used_percent - 12.142857).abs() < 0.001);
+            assert!(result.usage.secondary.is_none());
+            assert!(result.usage.extra_rate_windows.is_empty());
+            assert!(
+                result
+                    .display_details()
+                    .iter()
+                    .any(|detail| detail.id() == "subscription-credits")
+            );
         }
     }
 

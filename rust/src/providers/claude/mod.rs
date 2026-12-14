@@ -22,6 +22,7 @@ mod spend_window;
 mod subscription_details;
 mod trust_dialog;
 mod web_api;
+mod weekly_breakdown;
 mod weekly_only;
 
 pub(crate) use spend_window::PACE_CAPABILITY;

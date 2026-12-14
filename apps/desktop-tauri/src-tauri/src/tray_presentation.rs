@@ -506,6 +506,7 @@ pub(crate) fn metric_status_label(
     .or_else(|| balance_status_label(snapshot))
     .or_else(|| hidden_primary_status_label(snapshot, settings, language))
     .or_else(|| automatic_lane_status_label(snapshot, settings, language))
+    .or_else(|| prepaid_wallet_status_label(snapshot, settings))
     .unwrap_or_else(|| {
         headline_status_label(
             snapshot,
@@ -782,6 +783,34 @@ pub(crate) fn tokens_per_minute_status(
     )
 }
 
+/// Automatic status text for a provider whose only reading is a prepaid
+/// wallet (upstream #5134, Grok): the wallet amount in place of the
+/// informational headline ("Usage unavailable"). Opt-in per provider through
+/// `prepaid_balance_in_auto_status`. A headline with a quota meter, and any
+/// other metric preference, keep their own text.
+fn prepaid_wallet_status_label(
+    snapshot: &ProviderUsageSnapshot,
+    settings: &Settings,
+) -> Option<String> {
+    let provider = ProviderId::from_cli_name(&snapshot.provider_id)?;
+    if !provider.shows_prepaid_balance_in_auto_status()
+        || settings.get_provider_metric(provider) != MetricPreference::Automatic
+        || !headline_window(snapshot).is_informational
+    {
+        return None;
+    }
+    let cost = snapshot.cost.as_ref()?;
+    let balance = cost.balance.filter(|balance| balance.is_finite())?;
+    Some(
+        cost.formatted_balance
+            .as_deref()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| codexbar::core::format_currency(balance, &cost.currency_code)),
+    )
+}
+
 /// Balance text for a balance-only provider (upstream
 /// `ProviderMetadata.balanceOnly`), such as DeepSeek's account balance. The
 /// headline window carries no quota length or reset, so its description is the
@@ -803,6 +832,22 @@ pub(crate) fn balance_only_status_text(snapshot: &ProviderUsageSnapshot) -> Opti
         .map(str::trim)
         .filter(|text| !text.is_empty())
         .map(str::to_string)
+}
+
+/// Upstream #5308: a balance-only provider whose headline is only a binary
+/// availability flag is not a quota. The headline must be the balance text (see
+/// [`balance_only_status_text`]), carry no window length or reset, sit at 0% or
+/// 100% used, and have no other lanes. Its tray icon is then the neutral dash
+/// instead of a full or empty meter. Real windows keep their meter.
+pub(crate) fn uses_neutral_balance_glyph(snapshot: &ProviderUsageSnapshot) -> bool {
+    let headline = &snapshot.primary;
+    balance_only_status_text(snapshot).is_some()
+        && headline.window_minutes.is_none()
+        && headline.resets_at.is_none()
+        && (headline.used_percent <= 0.0 || headline.used_percent >= 100.0)
+        && snapshot.secondary.is_none()
+        && snapshot.tertiary.is_none()
+        && snapshot.extra_rate_windows.is_empty()
 }
 
 /// Balance text for a balance-carrying provider whose headline window is
@@ -937,6 +982,10 @@ fn selected_tray_percents_at(
     settings: &Settings,
     now: DateTime<Utc>,
 ) -> (f64, Option<f64>) {
+    if uses_neutral_balance_glyph(snapshot) {
+        // A balance is not a quota meter, so draw the neutral dash (upstream #5308).
+        return (codexbar::tray::UNKNOWN_PERCENT, None);
+    }
     let (selected, companion) =
         crate::usage_metric::selected_usage_icon_windows_at(snapshot, settings, now);
     let primary = if crate::usage_metric::selected_named_extra_is_unknown(snapshot, settings) {

@@ -57,6 +57,7 @@ fn full_window(used_percent: f64) -> RateWindowSnapshot {
 fn full_snapshot() -> ProviderUsageSnapshot {
     ProviderUsageSnapshot {
         tertiary_label: Some("monthly".to_string()),
+        tertiary_label_key: Some("monthlyLabel".to_string()),
         provider_id: "codex".to_string(),
         display_name: "Codex".to_string(),
         primary: full_window(25.0),

@@ -896,6 +896,23 @@ fn unflagged_balance_only_cost_keeps_the_zero_cost_line() {
 }
 
 #[test]
+fn zero_limit_cost_keeps_its_denominator_in_cli_text() {
+    // Upstream #5266 keeps the CLI line as "spend / 0" for an uncapped Claude
+    // seat (only the menu card drops the cap), and a provider that reports a
+    // genuine zero spending limit, such as Zed, must keep its "/ $0.00".
+    let result = fetch_result(UsageSnapshot::new(RateWindow::no_active_session()))
+        .with_cost(CostSnapshot::new(42.5, "USD", "This month").with_limit(0.0));
+
+    for provider in [ProviderId::Claude, ProviderId::Zed] {
+        let output = render_text_with_status(provider, &result, None, false, None);
+        assert!(
+            output.contains("Cost:    $42.50 / $0.00 (This month)"),
+            "{output}"
+        );
+    }
+}
+
+#[test]
 fn inventory_is_rendered_in_full_text_but_not_brief_text() {
     let result = fetch_result(UsageSnapshot::new(RateWindow::new(10.0))).with_inventory_item(
         ProviderInventoryItem {

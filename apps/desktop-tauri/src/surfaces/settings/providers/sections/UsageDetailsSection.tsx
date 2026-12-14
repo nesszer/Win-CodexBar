@@ -9,7 +9,7 @@ import type {
   SessionEquivalentForecastSnapshot,
   WindowPaceDetail,
 } from "../../../../types/bridge";
-import type { LocaleKey } from "../../../../i18n/keys";
+import { isLocaleKey, type LocaleKey } from "../../../../i18n/keys";
 import { useLocale } from "../../../../hooks/useLocale";
 import { useMonthlyLimitBlockNow } from "../../../../hooks/useMonthlyLimitBlockNow";
 import { DEEPSEEK_PRICING_EVENT } from "../../../../hooks/useDeepSeekPricingStatus";
@@ -82,7 +82,9 @@ export function weeklyBudgets(
     { id: "model-specific", label: t("DetailWindowModelSpecific"), snap: provider.modelSpecific },
     {
       id: "tertiary",
-      label: localizeWindowLabel(provider.tertiaryLabel, t) || t("DetailWindowTertiary"),
+      label: isLocaleKey(provider.tertiaryLabelKey)
+        ? t(provider.tertiaryLabelKey)
+        : localizeWindowLabel(provider.tertiaryLabel, t) || t("DetailWindowTertiary"),
       snap: provider.tertiary,
     },
     ...provider.extraRateWindows.map((extra) => ({

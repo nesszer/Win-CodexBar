@@ -188,6 +188,51 @@ fn oauth_cloud_credits_block_becomes_display_row_and_leaves_windows_alone() {
 }
 
 #[test]
+fn oauth_weekly_product_shares_need_the_seven_day_window() {
+    let breakdown = r#""seven_day_breakdown": {"rows": [
+        {"key": "claude_code", "display_name": "Claude Code", "percent": 100}
+    ]}"#;
+    let fetcher = ClaudeOAuthFetcher::new();
+
+    let with_weekly: OAuthUsageResponse = serde_json::from_str(&format!(
+        r#"{{"five_hour": {{"utilization": 10.0}}, "seven_day": {{"utilization": 71.0}}, {breakdown}}}"#
+    ))
+    .expect("parse");
+    let usage = fetcher.build_usage_snapshot(&with_weekly, &test_credentials("token"));
+    let rows = super::weekly_breakdown_rows(&with_weekly, &usage);
+    assert_eq!(
+        rows.iter().map(|row| row.value()).collect::<Vec<_>>(),
+        ["100%"]
+    );
+
+    // The OAuth-apps fallback supplies the weekly bar, but never the shares.
+    let apps_only: OAuthUsageResponse = serde_json::from_str(&format!(
+        r#"{{"five_hour": {{"utilization": 10.0}}, "seven_day": null, "seven_day_oauth_apps": {{"utilization": 71.0}}, {breakdown}}}"#
+    ))
+    .expect("parse");
+    let usage = fetcher.build_usage_snapshot(&apps_only, &test_credentials("token"));
+    assert!(
+        (usage
+            .secondary
+            .as_ref()
+            .expect("fallback weekly")
+            .used_percent
+            - 71.0)
+            .abs()
+            < f64::EPSILON
+    );
+    assert!(super::weekly_breakdown_rows(&apps_only, &usage).is_empty());
+
+    let no_weekly: OAuthUsageResponse = serde_json::from_str(&format!(
+        r#"{{"five_hour": {{"utilization": 10.0}}, {breakdown}}}"#
+    ))
+    .expect("parse");
+    let usage = fetcher.build_usage_snapshot(&no_weekly, &test_credentials("token"));
+    assert!(usage.secondary.is_none());
+    assert!(super::weekly_breakdown_rows(&no_weekly, &usage).is_empty());
+}
+
+#[test]
 fn oauth_response_without_valid_cloud_credits_yields_no_row() {
     let absent: OAuthUsageResponse =
         serde_json::from_str(r#"{"five_hour": {"utilization": 1.0}}"#).expect("parse");
@@ -386,18 +431,46 @@ fn quota_oauth_response_keeps_its_session_and_attaches_no_cost() {
 }
 
 #[test]
-fn uncapped_spend_only_oauth_response_stays_without_a_meter() {
+fn uncapped_spend_only_oauth_response_attaches_monthly_spend_without_a_meter() {
+    // Upstream #5266: an uncapped Enterprise seat reports a null monthly limit
+    // and no quota windows. Its spend must show, with no meter and no cap.
     let response: OAuthUsageResponse = serde_json::from_str(
         r#"{
-            "extra_usage": {"is_enabled": true, "used_credits": 1234, "currency": "USD"}
+            "five_hour": null,
+            "seven_day": null,
+            "limits": [],
+            "extra_usage": {"is_enabled": true, "monthly_limit": null, "used_credits": 4250, "currency": "USD"}
         }"#,
     )
     .expect("uncapped OAuth response should parse");
 
     let mut usage =
         ClaudeOAuthFetcher::new().build_usage_snapshot(&response, &test_credentials("token"));
-    assert!(super::apply_spend_only_extra_usage(&mut usage, &response).is_none());
+    let cost = super::apply_spend_only_extra_usage(&mut usage, &response)
+        .expect("uncapped spend should attach a cost");
+
     assert!(usage.primary.is_informational);
+    assert!(usage.primary_label.is_none());
+    assert!(!cost.folded_into_primary);
+    assert_eq!(cost.limit, Some(0.0));
+    assert_eq!(cost.period, "This month");
+    assert!((cost.used - 42.5).abs() < f64::EPSILON);
+}
+
+#[test]
+fn uncapped_quota_oauth_response_attaches_no_cost() {
+    let response: OAuthUsageResponse = serde_json::from_str(
+        r#"{
+            "five_hour": {"utilization": 10.0, "resets_at": "2026-05-22T22:10:00Z"},
+            "extra_usage": {"is_enabled": true, "monthly_limit": null, "used_credits": 4250, "currency": "USD"}
+        }"#,
+    )
+    .expect("uncapped quota OAuth response should parse");
+
+    let mut usage =
+        ClaudeOAuthFetcher::new().build_usage_snapshot(&response, &test_credentials("token"));
+    assert!(super::apply_spend_only_extra_usage(&mut usage, &response).is_none());
+    assert!((usage.primary.used_percent - 10.0).abs() < f64::EPSILON);
 }
 
 #[test]

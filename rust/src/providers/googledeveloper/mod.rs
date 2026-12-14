@@ -539,13 +539,18 @@ fn parse_credit(payload: &str, now: DateTime<Utc>) -> Result<Credit, ProviderErr
         else {
             continue;
         };
+        let parts = billing.as_array().ok_or_else(parse_failed)?;
+        // Unclaimed grants either omit billing details or have no remaining
+        // amount yet; upstream skips both without counting them as applied.
+        if parts.get(1).is_none_or(Value::is_null) {
+            continue;
+        }
         applied = true;
         let expiry = timestamp(offer.and_then(|offer| offer.get(1)));
         // An expired grant is no longer spendable, so its amounts are not read.
         if expiry.is_some_and(|expiry| expiry <= now) {
             continue;
         }
-        let parts = billing.as_array().ok_or_else(parse_failed)?;
         let granted = parse_money(parts.first().ok_or_else(parse_failed)?)?;
         let remaining = parse_money(parts.get(1).ok_or_else(parse_failed)?)?;
         if granted.nanos <= 0 || remaining.currency != granted.currency {

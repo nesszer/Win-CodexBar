@@ -112,18 +112,8 @@ impl WindsurfProvider {
         let mut secondary = None;
 
         if let Some(quota) = plan.quota_usage {
-            if let Some(daily) = quota.daily_remaining_percent {
-                primary = Some(window_from_remaining_percent(
-                    daily,
-                    quota.daily_reset_at_unix,
-                ));
-            }
-            if let Some(weekly) = quota.weekly_remaining_percent {
-                secondary = Some(window_from_remaining_percent(
-                    weekly,
-                    quota.weekly_reset_at_unix,
-                ));
-            }
+            primary = quota_window(quota.daily_remaining_percent, quota.daily_reset_at_unix);
+            secondary = quota_window(quota.weekly_remaining_percent, quota.weekly_reset_at_unix);
         }
 
         if let Some(usage) = plan.usage {
@@ -244,10 +234,23 @@ fn valid_json_text(text: &str) -> Option<String> {
     None
 }
 
-fn window_from_remaining_percent(remaining: f64, reset_unix: Option<i64>) -> RateWindow {
-    let resets_at = reset_unix.and_then(|ts| DateTime::<Utc>::from_timestamp(ts, 0));
+/// Builds one quota window from its own remaining percent and positive reset timestamp.
+/// A missing remaining percent counts as exhausted when the window's reset is known, so an
+/// exhausted quota keeps its reset row. Neither field means the window is absent.
+fn quota_window(remaining: Option<f64>, reset_unix: Option<i64>) -> Option<RateWindow> {
+    let resets_at = reset_unix
+        .filter(|ts| *ts > 0)
+        .and_then(|ts| DateTime::<Utc>::from_timestamp(ts, 0));
+    if remaining.is_none() && resets_at.is_none() {
+        return None;
+    }
     // Reset countdowns are localized at render time; keep cached snapshots language-neutral.
-    RateWindow::with_details((100.0 - remaining).clamp(0.0, 100.0), None, resets_at, None)
+    Some(RateWindow::with_details(
+        (100.0 - remaining.unwrap_or(0.0)).clamp(0.0, 100.0),
+        None,
+        resets_at,
+        None,
+    ))
 }
 
 fn usage_window(
@@ -309,6 +312,45 @@ mod tests {
     }
 
     #[test]
+    fn exhausted_quota_keeps_reset_when_percent_is_omitted() {
+        let future = Utc::now() + chrono::Duration::hours(4);
+        let snapshot = WindsurfProvider::snapshot_from_plan(CachedPlanInfo {
+            plan_name: None,
+            end_timestamp: None,
+            usage: None,
+            quota_usage: Some(QuotaUsage {
+                daily_remaining_percent: None,
+                weekly_remaining_percent: None,
+                daily_reset_at_unix: Some(future.timestamp()),
+                weekly_reset_at_unix: Some(future.timestamp() + 86_400),
+            }),
+        });
+
+        assert_eq!(snapshot.primary.used_percent, 100.0);
+        assert_eq!(
+            snapshot.primary.resets_at.map(|t| t.timestamp()),
+            Some(future.timestamp())
+        );
+        assert_eq!(
+            snapshot.secondary.as_ref().map(|w| w.used_percent),
+            Some(100.0)
+        );
+        assert!(
+            snapshot
+                .secondary
+                .as_ref()
+                .and_then(|w| w.resets_at)
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn quota_window_is_omitted_without_percent_or_positive_reset() {
+        assert!(quota_window(None, None).is_none());
+        assert!(quota_window(None, Some(0)).is_none());
+    }
+
+    #[test]
     fn decodes_utf16_state_value() {
         let json = r#"{"planName":"Free"}"#;
         let bytes: Vec<u8> = json.encode_utf16().flat_map(|c| c.to_le_bytes()).collect();
@@ -329,7 +371,7 @@ mod tests {
     #[test]
     fn quota_window_with_resets_at_has_no_pre_localized_description() {
         let future = Utc::now() + chrono::Duration::hours(4);
-        let window = window_from_remaining_percent(80.0, Some(future.timestamp()));
+        let window = quota_window(Some(80.0), Some(future.timestamp())).unwrap();
 
         assert!(window.resets_at.is_some());
         assert!(

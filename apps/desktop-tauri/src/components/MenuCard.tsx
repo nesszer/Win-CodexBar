@@ -125,8 +125,10 @@ function cardMetrics(
   if (provider.tertiary) {
     metrics.push({
       id: "tertiary",
-      // Upstream 0.48.0: the cadence label (e.g. "Monthly") when the provider names one.
-      label: localizeWindowLabel(provider.tertiaryLabel, t) || t("DetailWindowTertiary"),
+      // The provider's own lane name wins; otherwise the cadence label (upstream 0.48.0).
+      label: isLocaleKey(provider.tertiaryLabelKey)
+        ? t(provider.tertiaryLabelKey)
+        : localizeWindowLabel(provider.tertiaryLabel, t) || t("DetailWindowTertiary"),
       snap: provider.tertiary,
       lane: "tertiary",
     });
