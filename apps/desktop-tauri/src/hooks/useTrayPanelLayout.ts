@@ -44,6 +44,9 @@ export function useTrayPanelLayout({
 }: TrayPanelLayoutOptions): TrayPanelLayout {
   const [layoutReady, setLayoutReady] = useState(false);
   const [layoutRevision, setLayoutRevision] = useState(0);
+  const [nativeScaleRevision, setNativeScaleRevision] = useState(0);
+  const fittedScaleRevisionRef = useRef(0);
+  const reanchorPendingRef = useRef(false);
   const layoutReadyRef = useRef(false);
   const resizeRunRef = useRef(0);
   const activeResizeRef = useRef<Promise<void>>(Promise.resolve());
@@ -90,6 +93,17 @@ export function useTrayPanelLayout({
   useEffect(() => {
     requestLayout();
   }, [layoutKey, requestLayout]);
+
+  useEffect(() => {
+    let active = true;
+    const stop = getCurrentWindow().onScaleChanged(() => {
+      if (active) setNativeScaleRevision((revision) => revision + 1);
+    }).catch(() => undefined);
+    return () => {
+      active = false;
+      void stop.then((unlisten) => unlisten?.());
+    };
+  }, []);
 
   useEffect(() => {
     const surface = document.querySelector<HTMLElement>(".menu-surface--tray");
@@ -203,16 +217,24 @@ export function useTrayPanelLayout({
       programmaticInFlightRef.current += 1;
       try {
         const committed = sizingStateRef.current.committed;
-        if (!layoutReadyRef.current || committed?.width !== width) {
+        // On wake WebView2 can adopt the new DPI before Tauri converts
+        // LogicalSize at that DPI. Refit once the native window catches up.
+        const nativeScaleChanged = fittedScaleRevisionRef.current !== nativeScaleRevision;
+        if (!layoutReadyRef.current || committed?.width !== width || nativeScaleChanged) {
           const height =
             layoutReadyRef.current && committed ? committed.height : minHeight;
+          await applySize(new LogicalSize(width, height));
           sizingStateRef.current = recordAutoFitCommit(
-            sizingStateRef.current,
+            nativeScaleChanged ? EMPTY_AUTOFIT_STATE : sizingStateRef.current,
             width,
             height,
             window.devicePixelRatio,
           );
-          await applySize(new LogicalSize(width, height));
+          if (nativeScaleChanged) {
+            fittedScaleRevisionRef.current = nativeScaleRevision;
+            // A new pass can take over during the frame waits below.
+            reanchorPendingRef.current = true;
+          }
         }
 
         await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
@@ -263,7 +285,14 @@ export function useTrayPanelLayout({
 
         if (decision.commit) {
           await applySize(new LogicalSize(width, decision.height));
-          await Promise.resolve(reanchorTrayPanel()).catch(() => {});
+        }
+        if (decision.commit || reanchorPendingRef.current) {
+          try {
+            await reanchorTrayPanel();
+            reanchorPendingRef.current = false;
+          } catch {
+            // Keep a pending DPI reanchor for the next layout pass.
+          }
         }
 
         await revealPanel();
@@ -305,7 +334,7 @@ export function useTrayPanelLayout({
       window.clearTimeout(timer);
       resizeRunRef.current += 1;
     };
-  }, [canMeasure, denseOverview, detailMode, layoutRevision, applySize, zoom, baseWidth]);
+  }, [canMeasure, denseOverview, detailMode, layoutRevision, nativeScaleRevision, applySize, zoom, baseWidth]);
 
   return { layoutReady, requestLayout };
 }

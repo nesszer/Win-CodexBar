@@ -70,7 +70,13 @@ const windowMocks = vi.hoisted(() => ({
 
 vi.mock("../lib/tauri", () => tauriMocks);
 vi.mock("@tauri-apps/api/event", () => eventMocks);
-vi.mock("@tauri-apps/api/window", () => windowMocks);
+vi.mock("@tauri-apps/api/window", () => ({
+  ...windowMocks,
+  getCurrentWindow: () => ({
+    onScaleChanged: vi.fn().mockResolvedValue(() => {}),
+    ...windowMocks.getCurrentWindow(),
+  }),
+}));
 
 import TrayPanel from "./TrayPanel";
 import { LocaleProvider } from "../i18n/LocaleProvider";
