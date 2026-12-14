@@ -696,6 +696,25 @@ async fn reads_login_token_from_auth_file_and_resolves_it() {
         other => panic!("expected bearer token, got {other:?}"),
     }
 
+    // Built the way the shell builds it, with Automatic cookies: browser
+    // cookies are not imported up front as a manual cookie, so a stale browser
+    // session cannot hide the local token.
+    let mut settings = crate::settings::Settings::default();
+    settings.set_cookie_source(ProviderId::CodeBuddy, "auto");
+    settings.set_usage_source(ProviderId::CodeBuddy, "auto");
+    let shell = crate::core::build_fetch_context(
+        ProviderId::CodeBuddy,
+        &settings,
+        &crate::settings::ManualCookies::default(),
+        &crate::settings::ApiKeys::default(),
+        None,
+    );
+    assert_eq!(shell.manual_cookie_header, None);
+    match CodeBuddyProvider::new().resolve_credential(&shell).unwrap() {
+        Credential::Bearer(token) => assert_eq!(token, "local-token"),
+        other => panic!("expected bearer token, got {other:?}"),
+    }
+
     // An isolated token account never uses the machine's own login token.
     let isolated = FetchContext {
         source_mode: SourceMode::Auto,
