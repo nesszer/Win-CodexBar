@@ -117,6 +117,9 @@ mod tests {
     const EMPTY_PATH_PROBE_CHILD_ENV: &str = "CODEXBAR_HELPER_LOOKUP_EMPTY_PATH_PROBE_CHILD";
     #[cfg(windows)]
     const PS_PROBE_CHILD_ENV: &str = "CODEXBAR_HELPER_LOOKUP_PS_PROBE_CHILD";
+    /// Set to let the directory-symlink test skip where symlinks cannot be created.
+    #[cfg(windows)]
+    const SYMLINK_SKIP_ENV: &str = "CODEXBAR_ALLOW_SYMLINK_TEST_SKIP";
 
     fn probe_file_name() -> String {
         if cfg!(windows) {
@@ -290,6 +293,13 @@ mod tests {
         std::fs::create_dir(&target).unwrap();
         let link = dir.path().join(format!("{PROBE_NAME}.exe"));
         if let Err(err) = std::os::windows::fs::symlink_dir(&target, &link) {
+            // Without the opt-in skip, a missing symlink privilege fails the test instead of
+            // passing it with no assertion.
+            assert!(
+                std::env::var_os(SYMLINK_SKIP_ENV).is_some(),
+                "cannot create a directory symlink here ({err}); enable developer mode or run \
+                 elevated, or set {SYMLINK_SKIP_ENV}=1 to skip this test"
+            );
             eprintln!("skipping: cannot create a directory symlink here: {err}");
             return;
         }
