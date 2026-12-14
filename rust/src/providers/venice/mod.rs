@@ -167,6 +167,13 @@ impl VeniceProvider {
                 .send()
                 .await?;
             let fallback_status = fallback.status();
+            // Both endpoints rejected the key: report it before reading a
+            // body that may not arrive intact.
+            if fallback_status == reqwest::StatusCode::UNAUTHORIZED
+                || fallback_status == reqwest::StatusCode::FORBIDDEN
+            {
+                return Err(ProviderError::AuthRequired);
+            }
             let body = fallback.bytes().await?;
             let balance = balance_from_rate_limits(fallback_status, &body)?;
             return Ok(snapshot_from_balance(&balance));
