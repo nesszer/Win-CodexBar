@@ -236,9 +236,13 @@ fn parse_response(body: &[u8]) -> Result<ProviderFetchResult, ProviderError> {
 
     // The day gauge is the Daily meter and takes the spec's "Daily" label. The
     // legacy primary is a monthly credit meter (or an informational grant row),
-    // so it carries its own label.
+    // so it carries its own label. Upstream takes the primary from the day
+    // gauge whenever usage windows exist, so with windows but no day gauge the
+    // legacy row stays off the card.
     let mut usage = match day {
         Some(day) => UsageSnapshot::new(day),
+        None if has_windows => UsageSnapshot::new(legacy_primary.hidden_on_card())
+            .with_primary_label("Monthly credits"),
         None => UsageSnapshot::new(legacy_primary).with_primary_label("Monthly credits"),
     };
     if let Some(week) = week {
@@ -791,6 +795,29 @@ mod tests {
             result.usage.primary_label.as_deref(),
             Some("Monthly credits")
         );
+        // Upstream takes the primary from the day gauge once windows exist.
+        assert!(result.usage.primary.hidden_on_card);
+    }
+
+    #[test]
+    fn zero_grant_with_week_only_gauge_keeps_the_legacy_row_off_the_card() {
+        let mut payload = windows_account();
+        payload["usage_window"]["gauges"] = serde_json::json!([
+            {"id": "week", "scope": "all", "used_bp": 3915, "resets_at_ms": Utc::now().timestamp_millis() + 86_400_000}
+        ]);
+        let result = parse_response(&serde_json::to_vec(&payload).unwrap()).unwrap();
+        assert!(result.usage.primary.hidden_on_card);
+        assert!(result.usage.secondary.is_some());
+    }
+
+    #[test]
+    fn legacy_primary_stays_on_the_card_without_usage_windows() {
+        let mut payload = windows_account();
+        payload["subscription"]["monthly_credits"] = serde_json::json!(20);
+        payload["subscription"]["credits_remaining"] = serde_json::json!(5);
+        payload["usage_window"] = serde_json::Value::Null;
+        let result = parse_response(&serde_json::to_vec(&payload).unwrap()).unwrap();
+        assert!(!result.usage.primary.hidden_on_card);
     }
 
     #[test]
