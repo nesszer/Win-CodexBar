@@ -1424,8 +1424,7 @@ async fn cloudflare_challenge_on_a_fallback_organization_ends_the_fetch() {
     let error = fetcher
         .fetch_with_cookie_header("sessionKey=sk-ant-fixture-token")
         .await
-        .err()
-        .expect("a Cloudflare challenge on a fallback organization is terminal");
+        .expect_err("a Cloudflare challenge on a fallback organization is terminal");
 
     assert!(matches!(
         &error,
