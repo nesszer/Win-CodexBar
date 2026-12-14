@@ -485,6 +485,7 @@ impl QuotaBurndownModel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::ProviderId;
     use tempfile::tempdir;
 
     fn at(value: &str) -> DateTime<Utc> {
@@ -664,9 +665,46 @@ mod tests {
         let model =
             QuotaBurndownModel::build_with_usage_decrease_tolerance(&entries, &live, now, 2.5)
                 .unwrap();
-        assert_eq!(model.samples.len(), 1, "cross-reset 2.5 drop must start a segment");
+        assert_eq!(
+            model.samples.len(),
+            1,
+            "cross-reset 2.5 drop must start a segment"
+        );
         assert_eq!(model.samples[0].captured_at, now);
         assert!((model.samples[0].remaining_percent - 22.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn provider_tolerance_keeps_same_reset_correction_only_for_antigravity() {
+        let now = at("2026-09-30T12:00:00Z");
+        let reset = now + chrono::Duration::hours(2);
+        let entries = vec![entry(
+            "2026-09-30T10:00:00Z",
+            80.0,
+            Some("2026-09-30T14:00:00Z"),
+        )];
+        let live = window(77.73, 300, reset);
+
+        let antigravity = ProviderId::Antigravity.usage_decrease_tolerance_percent();
+        let kept = QuotaBurndownModel::build_with_usage_decrease_tolerance(
+            &entries,
+            &live,
+            now,
+            antigravity,
+        )
+        .unwrap();
+        assert_eq!(kept.samples.len(), 2);
+        assert!((kept.samples[0].remaining_percent - 20.0).abs() < 1e-9);
+
+        for provider in [ProviderId::Codex, ProviderId::Claude] {
+            let tolerance = provider.usage_decrease_tolerance_percent();
+            assert_eq!(tolerance, 0.0);
+            let strict = QuotaBurndownModel::build_with_usage_decrease_tolerance(
+                &entries, &live, now, tolerance,
+            )
+            .unwrap();
+            assert_eq!(strict.samples.len(), 1, "{provider:?} must stay strict");
+        }
     }
 
     #[test]

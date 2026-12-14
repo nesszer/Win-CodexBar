@@ -989,10 +989,11 @@ fn quota_burndown_for(
     let histories = codexbar::core::load_persisted_history(provider_id, account_key);
 
     let live = |series: &str, window: &RateWindow| -> Option<QuotaBurndownSnapshot> {
-        let model = codexbar::core::QuotaBurndownModel::build(
+        let model = codexbar::core::QuotaBurndownModel::build_with_usage_decrease_tolerance(
             &series_entries(&histories, series),
             window,
             now,
+            id.usage_decrease_tolerance_percent(),
         )?;
         Some(QuotaBurndownSnapshot {
             series: series.to_string(),
