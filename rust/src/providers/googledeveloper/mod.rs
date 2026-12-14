@@ -496,6 +496,10 @@ fn parse_credit(payload: &str) -> Result<Credit, ProviderError> {
         return Ok(Credit::Unapplied);
     };
     let parts = billing.as_array().ok_or_else(parse_failed)?;
+    // A granted credit with no remaining amount is not applied yet, as upstream reads it.
+    if parts.get(1).is_none_or(Value::is_null) {
+        return Ok(Credit::Unapplied);
+    }
     let granted = parse_money(parts.first().ok_or_else(parse_failed)?)?;
     let remaining = parse_money(parts.get(1).ok_or_else(parse_failed)?)?;
     if granted.nanos <= 0 || remaining.currency != granted.currency {

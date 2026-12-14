@@ -342,6 +342,35 @@ async fn unapplied_credit_reports_status_and_stops_the_profile() {
 }
 
 #[tokio::test]
+async fn granted_credit_without_remaining_amount_is_not_applied() {
+    let mut server = Server::new_async().await;
+    // Google sends the granted amount with a null remaining amount and an empty billing account.
+    let billing = json!([["USD", 100], null, ""]);
+    let benefit = credit(offer(Value::Null, billing));
+    let mocks = vec![
+        page_mock(&mut server, 0, 200, &page(SOMEONE), 1).await,
+        rpc_mock(&mut server, 0, 200, &envelope(Some(payload(&[benefit]))), 1).await,
+        page_mock(&mut server, 1, 302, "", 1).await,
+    ];
+    let result = walk(&server).await.unwrap();
+    for mock in &mocks {
+        mock.assert_async().await;
+    }
+    assert!(result.cost.is_none());
+    let primary = &result.usage.primary;
+    assert!(primary.is_informational);
+    assert!(primary.is_placeholder);
+    assert!(primary.hidden_on_card);
+    assert_eq!(primary.reset_description.as_deref(), Some("Not applied"));
+    let status = row(&result, "Status").expect("status row");
+    assert_eq!(status.value(), "Not applied");
+    assert_eq!(
+        status.secondary_value(),
+        Some("me.developers.google.com/benefits")
+    );
+}
+
+#[tokio::test]
 async fn signed_in_without_a_credit_is_a_visible_error() {
     // An empty or null benefit list is no credit, not a parse failure, so the
     // walk reaches the next account (upstream `array(list ?? [])`).
