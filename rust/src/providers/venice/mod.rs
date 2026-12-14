@@ -18,6 +18,7 @@ use crate::core::{
 };
 
 const VENICE_BALANCE_URL: &str = "https://api.venice.ai/api/v1/billing/balance";
+const VENICE_RATE_LIMITS_URL: &str = "https://api.venice.ai/api/v1/api_keys/rate_limits";
 const VENICE_SESSION_URL: &str = "https://outerface.venice.ai/api/user/session";
 const VENICE_CREDENTIAL_TARGET: &str = "codexbar-venice";
 const VENICE_SESSION_COOKIE: &str = "__venice-auth.session-token";
@@ -42,6 +43,28 @@ struct VeniceBalanceResponse {
 #[derive(Debug, Deserialize)]
 struct VeniceBalances {
     diem: Option<f64>,
+    usd: Option<f64>,
+}
+
+/// `GET /api_keys/rate_limits` reply. Inference keys can read this endpoint
+/// even when the billing endpoint requires an Admin key.
+#[derive(Debug, Deserialize)]
+struct VeniceRateLimitsEnvelope {
+    data: VeniceRateLimitsData,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct VeniceRateLimitsData {
+    access_permitted: bool,
+    balances: VeniceRateLimitBalances,
+}
+
+#[derive(Debug, Deserialize)]
+struct VeniceRateLimitBalances {
+    #[serde(rename = "DIEM")]
+    diem: Option<f64>,
+    #[serde(rename = "USD")]
     usd: Option<f64>,
 }
 
@@ -123,16 +146,26 @@ impl VeniceProvider {
             .header("Accept", "application/json")
             .send()
             .await?;
+        let status = response.status();
 
-        if response.status() == reqwest::StatusCode::UNAUTHORIZED
-            || response.status() == reqwest::StatusCode::FORBIDDEN
-        {
-            return Err(ProviderError::AuthRequired);
+        if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
+            // Billing needs an Admin key. An inference key can still read its
+            // balance from the rate-limits endpoint, so try that before giving up.
+            let fallback = self
+                .client
+                .get(VENICE_RATE_LIMITS_URL)
+                .bearer_auth(api_key)
+                .header("Accept", "application/json")
+                .send()
+                .await?;
+            let fallback_status = fallback.status();
+            let body = fallback.bytes().await?;
+            let balance = balance_from_rate_limits(fallback_status, &body)?;
+            return Ok(snapshot_from_balance(&balance));
         }
-        if !response.status().is_success() {
+        if !status.is_success() {
             return Err(ProviderError::Other(format!(
-                "Venice API returned status {}",
-                response.status()
+                "Venice API returned status {status}"
             )));
         }
 
@@ -225,6 +258,44 @@ fn snapshot_from_session_body(
         ))
     })?;
     snapshot_from_web_claims(&claims, now)
+}
+
+/// Maps the rate-limits reply used after billing rejects the key. The reply
+/// does not name the consumption currency, so it is inferred the way upstream
+/// does: DIEM while DIEM is positive, otherwise USD whenever a USD balance is
+/// reported (zero or negative included). A rejected rate-limits call is an
+/// auth failure; any other non-200 is an error and does not fall back further.
+fn balance_from_rate_limits(
+    status: reqwest::StatusCode,
+    body: &[u8],
+) -> Result<VeniceBalanceResponse, ProviderError> {
+    if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
+        return Err(ProviderError::AuthRequired);
+    }
+    if !status.is_success() {
+        return Err(ProviderError::Other(format!(
+            "Venice API returned status {status}"
+        )));
+    }
+    let envelope: VeniceRateLimitsEnvelope = serde_json::from_slice(body)
+        .map_err(|e| ProviderError::Parse(format!("Failed to parse Venice rate limits: {e}")))?;
+    let data = envelope.data;
+    let consumption_currency = if data.balances.diem.is_some_and(|diem| diem > 0.0) {
+        Some("DIEM".to_string())
+    } else if data.balances.usd.is_some() {
+        Some("USD".to_string())
+    } else {
+        None
+    };
+    Ok(VeniceBalanceResponse {
+        can_consume: data.access_permitted,
+        consumption_currency,
+        balances: VeniceBalances {
+            diem: data.balances.diem,
+            usd: data.balances.usd,
+        },
+        diem_epoch_allocation: None,
+    })
 }
 
 fn snapshot_from_balance(balance: &VeniceBalanceResponse) -> UsageSnapshot {

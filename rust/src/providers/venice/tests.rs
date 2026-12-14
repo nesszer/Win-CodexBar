@@ -749,3 +749,123 @@ async fn guest_session_with_quota_claims_falls_through_to_the_next_browser() {
     .await;
     assert!(matches!(only_guest, Err(ProviderError::AuthRequired)));
 }
+
+fn rate_limits_balance(
+    status: reqwest::StatusCode,
+    body: &str,
+) -> Result<VeniceBalanceResponse, ProviderError> {
+    balance_from_rate_limits(status, body.as_bytes())
+}
+
+#[test]
+fn inference_key_fallback_infers_diem_while_diem_is_positive() {
+    let balance = rate_limits_balance(
+        reqwest::StatusCode::OK,
+        r#"{"data":{"accessPermitted":true,"balances":{"DIEM":25.0,"USD":3.0}}}"#,
+    )
+    .expect("inference-key rate limits should parse");
+    assert!(balance.can_consume);
+    assert_eq!(balance.consumption_currency.as_deref(), Some("DIEM"));
+    let primary = snapshot_from_balance(&balance).primary;
+    assert_eq!(primary.used_percent, 0.0);
+    assert_eq!(
+        primary.reset_description.as_deref(),
+        Some("DIEM 25.00 remaining")
+    );
+}
+
+#[test]
+fn inference_key_fallback_infers_usd_when_diem_is_zero_or_missing() {
+    let cases = [
+        (
+            r#"{"data":{"accessPermitted":true,"balances":{"DIEM":0,"USD":3.5}}}"#,
+            "$3.50 USD remaining",
+        ),
+        (
+            r#"{"data":{"accessPermitted":true,"balances":{"DIEM":null,"USD":3.5}}}"#,
+            "$3.50 USD remaining",
+        ),
+    ];
+    for (body, expected) in cases {
+        let balance = rate_limits_balance(reqwest::StatusCode::OK, body)
+            .expect("inference-key rate limits should parse");
+        assert_eq!(
+            balance.consumption_currency.as_deref(),
+            Some("USD"),
+            "{body}"
+        );
+        let primary = snapshot_from_balance(&balance).primary;
+        assert_eq!(
+            primary.reset_description.as_deref(),
+            Some(expected),
+            "{body}"
+        );
+    }
+}
+
+#[test]
+fn inference_key_fallback_with_negative_usd_keeps_usd_and_blocks_calls() {
+    let balance = rate_limits_balance(
+        reqwest::StatusCode::OK,
+        r#"{"data":{"accessPermitted":false,"balances":{"DIEM":0,"USD":-0.25}}}"#,
+    )
+    .expect("inference-key rate limits should parse");
+    assert!(!balance.can_consume);
+    assert_eq!(balance.consumption_currency.as_deref(), Some("USD"));
+    let primary = snapshot_from_balance(&balance).primary;
+    assert_eq!(primary.used_percent, 100.0);
+    assert_eq!(primary.reset_description.as_deref(), Some("-$0.25"));
+}
+
+#[test]
+fn inference_key_fallback_without_any_balance_has_no_currency() {
+    let balance = rate_limits_balance(
+        reqwest::StatusCode::OK,
+        r#"{"data":{"accessPermitted":true,"balances":{"DIEM":null,"USD":null}}}"#,
+    )
+    .expect("inference-key rate limits should parse");
+    assert!(balance.consumption_currency.is_none());
+    let primary = snapshot_from_balance(&balance).primary;
+    assert_eq!(primary.used_percent, 100.0);
+    assert_eq!(
+        primary.reset_description.as_deref(),
+        Some("No Venice API balance available")
+    );
+}
+
+#[test]
+fn rate_limits_rejection_stays_an_auth_failure() {
+    for status in [
+        reqwest::StatusCode::UNAUTHORIZED,
+        reqwest::StatusCode::FORBIDDEN,
+    ] {
+        assert!(matches!(
+            rate_limits_balance(status, "{}"),
+            Err(ProviderError::AuthRequired)
+        ));
+    }
+}
+
+#[test]
+fn rate_limits_other_failures_do_not_fall_back_to_auth() {
+    for status in [
+        reqwest::StatusCode::TOO_MANY_REQUESTS,
+        reqwest::StatusCode::SERVICE_UNAVAILABLE,
+    ] {
+        assert!(matches!(
+            rate_limits_balance(status, r#"{"data":{}}"#),
+            Err(ProviderError::Other(_))
+        ));
+    }
+}
+
+#[test]
+fn rate_limits_malformed_success_body_is_a_parse_error() {
+    assert!(matches!(
+        rate_limits_balance(
+            reqwest::StatusCode::OK,
+            r#"{"data":{"accessPermitted":true}}"#
+        ),
+        Err(ProviderError::Parse(_))
+    ));
+}
