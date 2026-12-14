@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, Duration, Local, TimeZone, Utc};
 use serde_json::Value;
 
-use super::cost::estimate_cost_usd;
-use crate::spend_contract::{LocalHistoryCoverage, LocalTokenHistorySummary};
+use super::cost::estimate_cost_usd_with_overlay;
+use crate::spend_contract::{CustomPricing, LocalHistoryCoverage, LocalTokenHistorySummary};
 
 const MAX_SESSION_FILES: usize = 2048;
 const MAX_SESSION_DISCOVERY_ENTRIES: usize = 16 * 1024;
@@ -48,9 +48,10 @@ pub(super) fn summarize_jsonl_at(
     tokscale_sessions: &Path,
     now: DateTime<Utc>,
     days: u32,
+    custom: &CustomPricing,
 ) -> LocalTokenHistorySummary {
     let (paths, truncated) = tokscale_paths(tokscale_sessions);
-    summarize_jsonl_paths(&paths, now, days, truncated)
+    summarize_jsonl_paths(&paths, now, days, truncated, custom)
 }
 
 pub(super) fn summarize_jsonl_paths(
@@ -58,11 +59,12 @@ pub(super) fn summarize_jsonl_paths(
     now: DateTime<Utc>,
     days: u32,
     truncated: bool,
+    custom: &CustomPricing,
 ) -> LocalTokenHistorySummary {
     if paths.is_empty() {
         LocalTokenHistorySummary::default()
     } else {
-        summarize_paths(paths, now, days, truncated)
+        summarize_paths(paths, now, days, truncated, custom)
     }
 }
 
@@ -127,8 +129,9 @@ fn summarize_paths(
     now: DateTime<Utc>,
     days: u32,
     truncated: bool,
+    custom: &CustomPricing,
 ) -> LocalTokenHistorySummary {
-    summarize_paths_with_budget(paths, now, days, truncated, MAX_TOTAL_SESSION_BYTES)
+    summarize_paths_with_budget(paths, now, days, truncated, MAX_TOTAL_SESSION_BYTES, custom)
 }
 
 fn summarize_paths_with_budget(
@@ -137,6 +140,7 @@ fn summarize_paths_with_budget(
     days: u32,
     truncated: bool,
     total_byte_budget: usize,
+    custom: &CustomPricing,
 ) -> LocalTokenHistorySummary {
     let first_day = now.with_timezone(&Local).date_naive()
         - Duration::days(i64::from(days.clamp(1, 365).saturating_sub(1)));
@@ -273,7 +277,8 @@ fn summarize_paths_with_budget(
             total_tokens = next_total_tokens;
             cost_estimate.record_list_price(
                 model.as_deref(),
-                estimate_cost_usd(
+                estimate_cost_usd_with_overlay(
+                    custom,
                     at,
                     model.as_deref(),
                     input,
@@ -423,7 +428,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("session-a.jsonl");
         fs::write(&path, text).unwrap();
-        summarize_paths(&[path], now(), 7, false)
+        summarize_paths(&[path], now(), 7, false, &CustomPricing::default())
     }
 
     #[test]
@@ -466,13 +471,42 @@ mod tests {
         )
         .unwrap();
 
-        let summary = summarize_paths(&[known, unknown], now(), 7, false);
+        let summary = summarize_paths(
+            &[known, unknown],
+            now(),
+            7,
+            false,
+            &CustomPricing::default(),
+        );
 
         assert_eq!(summary.cost_estimate.coverage.estimated, 1);
         assert_eq!(summary.cost_estimate.coverage.unpriced, 1);
         assert!(summary.cost_estimate.known_subtotal_usd.is_some());
         assert_eq!(summary.total_usd(), None);
     }
+    #[test]
+    fn exact_custom_override_prices_jsonl_lanes_at_their_own_rates() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("session-a.jsonl");
+        fs::write(
+            &path,
+            concat!(
+                "{\"type\":\"session_meta\",\"modelId\":\"fixture-custom\"}\n",
+                "{\"type\":\"usage\",\"responseId\":\"r1\",\"timestamp\":1787572800000,\"input\":100,\"output\":20,\"reasoning\":10,\"cacheRead\":50,\"cacheWrite\":10}\n"
+            ),
+        )
+        .unwrap();
+        let overlay = CustomPricing::parse(
+            br#"{"antigravity/fixture-custom":{"input":2,"output":3,"cacheRead":5,"cacheWrite":7}}"#,
+        );
+        let summary = summarize_paths(&[path], now(), 7, false, &overlay);
+        assert_eq!(summary.total_tokens, 190);
+        let total = summary
+            .total_usd()
+            .expect("the overlay prices the recorded model");
+        assert!((total - 0.00061).abs() < 1e-12);
+    }
+
     #[test]
     fn summarizes_tokscale_jsonl_and_deduplicates_response_ids() {
         let summary = summarize_lines(concat!(
@@ -494,10 +528,22 @@ mod tests {
             b"{\"type\":\"usage\",\"timestamp\":1787572800000,\"input\":10}\n",
         )
         .unwrap();
-        let truncated = summarize_paths(std::slice::from_ref(&path), now(), 7, true);
+        let truncated = summarize_paths(
+            std::slice::from_ref(&path),
+            now(),
+            7,
+            true,
+            &CustomPricing::default(),
+        );
         assert_eq!(truncated.coverage, LocalHistoryCoverage::Partial);
 
-        let missing = summarize_paths(&[dir.path().join("missing.jsonl")], now(), 7, false);
+        let missing = summarize_paths(
+            &[dir.path().join("missing.jsonl")],
+            now(),
+            7,
+            false,
+            &CustomPricing::default(),
+        );
         assert_eq!(missing.coverage, LocalHistoryCoverage::Partial);
     }
     #[test]
@@ -554,8 +600,14 @@ mod tests {
         )
         .unwrap();
 
-        let summary =
-            summarize_paths_with_budget(&[first_path, second_path], now(), 7, false, first.len());
+        let summary = summarize_paths_with_budget(
+            &[first_path, second_path],
+            now(),
+            7,
+            false,
+            first.len(),
+            &CustomPricing::default(),
+        );
 
         // A hard budget stop is withheld: no total is published from it.
         assert_eq!(summary.total_tokens, 0);

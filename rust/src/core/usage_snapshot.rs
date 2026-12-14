@@ -408,6 +408,12 @@ pub struct UsageSnapshot {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub extra_rate_windows: Vec<NamedRateWindow>,
 
+    /// Antigravity quota-family windows, including the ones promoted to
+    /// primary/secondary. Hook lane selection reads this list; display readers
+    /// keep using `extra_rate_windows`, which excludes the promoted windows.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub quota_family_windows: Vec<NamedRateWindow>,
+
     /// When this snapshot was captured
     pub updated_at: DateTime<Utc>,
 
@@ -450,6 +456,7 @@ impl UsageSnapshot {
             model_specific_is_code_review: false,
             tertiary: None,
             extra_rate_windows: Vec::new(),
+            quota_family_windows: Vec::new(),
             updated_at: Utc::now(),
             account_email: None,
             account_organization: None,

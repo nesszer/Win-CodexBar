@@ -17,6 +17,7 @@ mod local_sqlite;
 mod local_step_resolver;
 mod offline_reason;
 mod quota_summary;
+pub(crate) use quota_summary::family_quota_lanes;
 mod remote;
 
 use legacy_status::UserStatusResponse;
