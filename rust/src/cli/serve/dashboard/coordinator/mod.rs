@@ -133,6 +133,15 @@ impl<S: Clone + Send + Sync + 'static> SnapshotCoordinator<S> {
     /// generation's outcome — shared success or the same error), or start a
     /// new build generation otherwise.
     pub async fn get(&self) -> Result<Arc<SnapshotPayload>, String> {
+        self.get_with(false).await
+    }
+
+    /// Like [`Self::get`]; `force` skips the TTL cache (`?refresh=1`, as in
+    /// CodexBar 0.83.0). A build already running started before the request
+    /// (e.g. before an account switch): a forced call waits for it, then
+    /// joins or starts a build that began after the request.
+    pub async fn get_with(&self, force: bool) -> Result<Arc<SnapshotPayload>, String> {
+        let requested_at = Instant::now();
         loop {
             // Decide under the lock; the guard is always dropped before awaits.
             //
@@ -157,11 +166,13 @@ impl<S: Clone + Send + Sync + 'static> SnapshotCoordinator<S> {
             }
             let decision = {
                 let mut state = self.state.lock().expect("coordinator poisoned");
-                if let Some(cached) = state
-                    .cached
-                    .as_ref()
-                    .filter(|cached| cached.built_at.elapsed() < self.ttl)
-                {
+                if let Some(cached) = state.cached.as_ref().filter(|cached| {
+                    if force {
+                        cached.started_at >= requested_at
+                    } else {
+                        cached.built_at.elapsed() < self.ttl
+                    }
+                }) {
                     Decision::Serve(cached.payload.clone())
                 } else if let Some(flight) = &state.flight {
                     // Register AND enable the waiter on THIS flight's Notify
@@ -185,6 +196,11 @@ impl<S: Clone + Send + Sync + 'static> SnapshotCoordinator<S> {
                     // the flight; await after unlock — no lock is held
                     // across this await.
                     notified.await;
+                    if force && flight.started_at < requested_at {
+                        // Built before this request, so its result may predate
+                        // it: start or join a newer build instead.
+                        continue;
+                    }
                     // The builder stores the flight outcome BEFORE notifying,
                     // so `Some` is the resolution of the exact generation we
                     // joined: every waiter of it fans out to the same success
@@ -252,6 +268,7 @@ impl<S: Clone + Send + Sync + 'static> SnapshotCoordinator<S> {
                     payload: payload.clone(),
                     sidecar: sidecar.clone(),
                     built_at: Instant::now(),
+                    started_at: flight.started_at,
                 });
             }
             // Failed refreshes leave the last successful cache intact. Errors
