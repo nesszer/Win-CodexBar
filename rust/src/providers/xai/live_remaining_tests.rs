@@ -54,6 +54,12 @@ fn invoice_body(amount: &str) -> String {
     format!(r#"{{"coreInvoice":{{"amountAfterVat":"{amount}","totalWithCorr":{{"val":"999"}}}}}}"#)
 }
 
+fn invoice_body_with_prepaid(amount: &str, prepaid_val: &str) -> String {
+    format!(
+        r#"{{"coreInvoice":{{"amountAfterVat":"{amount}","prepaidCreditsUsed":{{"val":"{prepaid_val}"}}}}}}"#
+    )
+}
+
 fn live_row(result: &ProviderFetchResult) -> Option<&ProviderDisplayDetail> {
     result
         .display_details()
@@ -122,8 +128,36 @@ fn live_estimate_subtracts_documented_invoice_cents() {
 }
 
 #[test]
+fn live_estimate_subtracts_prepaid_credits_used() {
+    // (posted balance USD, amountAfterVat cents, prepaidCreditsUsed.val cents, row value)
+    let cases = [
+        (41.04, "0", "-7", "$40.97"),
+        (41.04, "0", "0", "$41.04"),
+        (10.0, "500", "-1000", "$-5.00"),
+        (10.0, "0", "100", "$11.00"),
+    ];
+    for (balance, due, used, expected_value) in cases {
+        let remaining =
+            live_remaining_usd_from_preview(balance, 200, &invoice_body_with_prepaid(due, used))
+                .unwrap_or_else(|| panic!("expected an estimate for due {due} used {used}"));
+        let row = live_remaining_detail(Some(remaining)).expect("estimate row");
+        assert_eq!(row.value(), expected_value, "due {due} used {used}");
+    }
+}
+
+#[test]
+fn prepaid_credits_used_defaults_to_zero_when_absent_or_null() {
+    let absent = invoice_body("350");
+    let null = r#"{"coreInvoice":{"amountAfterVat":"350","prepaidCreditsUsed":null}}"#;
+    for body in [absent.as_str(), null] {
+        let remaining = live_remaining_usd_from_preview(10.0, 200, body).expect("estimate");
+        assert!((remaining - 6.5).abs() < 1e-9, "body {body:?}: {remaining}");
+    }
+}
+
+#[test]
 fn unavailable_invoice_preview_yields_no_estimate() {
-    let cases: [(u16, &str); 16] = [
+    let cases: [(u16, &str); 19] = [
         (403, PREVIEW_350),
         (404, PREVIEW_350),
         (500, PREVIEW_350),
@@ -143,6 +177,18 @@ fn unavailable_invoice_preview_yields_no_estimate() {
         (200, r#"{"coreInvoice":"350"}"#),
         (200, r#"{"coreInvoice":{"totalWithCorr":{"val":"350"}}}"#),
         (200, "not json"),
+        (
+            200,
+            r#"{"coreInvoice":{"amountAfterVat":"0","prepaidCreditsUsed":{"val":"n/a"}}}"#,
+        ),
+        (
+            200,
+            r#"{"coreInvoice":{"amountAfterVat":"0","prepaidCreditsUsed":{}}}"#,
+        ),
+        (
+            200,
+            r#"{"coreInvoice":{"amountAfterVat":"0","prepaidCreditsUsed":{"val":"9007199254740993"}}}"#,
+        ),
     ];
     for (status, body) in cases {
         assert_eq!(
