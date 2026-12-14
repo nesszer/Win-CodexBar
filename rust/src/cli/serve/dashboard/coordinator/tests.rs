@@ -115,6 +115,89 @@ async fn forced_get_waits_for_a_running_build_and_measures_again() {
 }
 
 #[tokio::test]
+async fn forced_waiters_reuse_a_replacement_build_started_after_their_request() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let (release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();
+    let release_rx = Arc::new(StdMutex::new(Some(release_rx)));
+    let build: SnapshotBuildFn = {
+        let calls = calls.clone();
+        let release_rx = release_rx.clone();
+        Arc::new(move || {
+            let attempt = calls.fetch_add(1, Ordering::SeqCst);
+            // Only the first build is gated; replacement builds finish at once.
+            let gate = if attempt == 0 {
+                release_rx.lock().expect("poisoned").take()
+            } else {
+                None
+            };
+            Box::pin(async move {
+                if let Some(gate) = gate {
+                    let _released = gate.await;
+                }
+                Ok(build_snapshot(&stub_input()))
+            })
+        })
+    };
+    let coordinator = SnapshotCoordinator::new(Duration::from_secs(3600), build);
+
+    let running = tokio::spawn({
+        let coordinator = coordinator.clone();
+        async move { coordinator.get().await }
+    });
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while calls.load(Ordering::SeqCst) < 1 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("first build never started");
+
+    // Forced callers A and B both wait on the running build (flight 0).
+    let forced_a = tokio::spawn({
+        let coordinator = coordinator.clone();
+        async move { coordinator.get_with(true).await }
+    });
+    let forced_b = tokio::spawn({
+        let coordinator = coordinator.clone();
+        async move { coordinator.get_with(true).await }
+    });
+    for _ in 0..16 {
+        tokio::task::yield_now().await;
+    }
+    let _released = release_tx.send(());
+
+    let original = tokio::time::timeout(Duration::from_secs(5), running)
+        .await
+        .expect("running build never finished")
+        .expect("running task panicked")
+        .unwrap();
+    let a = tokio::time::timeout(Duration::from_secs(5), forced_a)
+        .await
+        .expect("forced caller A never finished")
+        .expect("forced caller A panicked")
+        .unwrap();
+    let b = tokio::time::timeout(Duration::from_secs(5), forced_b)
+        .await
+        .expect("forced caller B never finished")
+        .expect("forced caller B panicked")
+        .unwrap();
+
+    assert!(
+        !Arc::ptr_eq(&original, &a),
+        "forced callers must not accept the build that started before their request"
+    );
+    assert!(
+        Arc::ptr_eq(&a, &b),
+        "forced waiter B must reuse the replacement build that A started"
+    );
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        2,
+        "the replacement build must be shared, not rebuilt by B"
+    );
+}
+
+#[tokio::test]
 async fn expired_ttl_rebuilds() {
     let calls = Arc::new(AtomicUsize::new(0));
     let coordinator = SnapshotCoordinator::new(
@@ -420,6 +503,7 @@ fn dropping_unpolled_claimed_build_task_clears_only_its_flight() {
             payload: old.clone(),
             sidecar: None,
             built_at: Instant::now(),
+            started_at: Instant::now(),
         });
         state.flight = Some(flight.clone());
     }
@@ -466,6 +550,7 @@ async fn cancelled_background_refresh_preserves_cached_metrics() {
             payload: old_payload.clone(),
             sidecar: Some(old_metrics.clone()),
             built_at: Instant::now(),
+            started_at: Instant::now(),
         });
         state.flight = Some(flight.clone());
     }
@@ -507,6 +592,7 @@ async fn panicked_background_refresh_preserves_cached_metrics() {
             payload: old_payload.clone(),
             sidecar: Some(old_metrics.clone()),
             built_at: Instant::now(),
+            started_at: Instant::now(),
         });
         state.flight = Some(flight.clone());
     }
@@ -722,6 +808,7 @@ async fn completion_in_decision_window_sets_waiter_notified() {
             payload: payload.clone(),
             sidecar: None,
             built_at: Instant::now(),
+            started_at: Instant::now(),
         });
         state.flight = None;
     }

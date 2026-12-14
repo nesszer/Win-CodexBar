@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 use std::sync::Mutex as StdMutex;
+use std::time::Instant;
 
 use tokio::sync::Notify;
 
@@ -24,12 +25,16 @@ pub(in crate::cli::serve::dashboard::coordinator) struct Flight {
     /// `None` only when the builder was cancelled/dropped mid-flight.
     pub(in crate::cli::serve::dashboard::coordinator) outcome:
         StdMutex<Option<Result<Arc<SnapshotPayload>, String>>>,
+    /// When this build generation started. Forced (`?refresh=1`) callers use it
+    /// to tell builds that began before their request from newer ones.
+    pub(in crate::cli::serve::dashboard::coordinator) started_at: Instant,
 }
 
 pub(in crate::cli::serve::dashboard::coordinator) fn new_flight() -> Arc<Flight> {
     Arc::new(Flight {
         notify: Arc::new(Notify::new()),
         outcome: StdMutex::new(None),
+        started_at: Instant::now(),
     })
 }
 
