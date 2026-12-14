@@ -83,7 +83,10 @@ enum CliBillingRunner {
         timeouts: acp::AcpTimeouts,
     },
     #[cfg(test)]
-    Fake(std::sync::Arc<dyn Fn() -> Result<BearerBilling, ProviderError> + Send + Sync>),
+    Fake {
+        run: std::sync::Arc<dyn Fn() -> Result<BearerBilling, ProviderError> + Send + Sync>,
+        usage: std::sync::Arc<dyn Fn() -> Option<BearerBilling> + Send + Sync>,
+    },
 }
 
 impl CliBillingRunner {
@@ -107,7 +110,7 @@ impl CliBillingRunner {
                 acp::fetch_billing(program, &args, *timeouts).await
             }
             #[cfg(test)]
-            Self::Fake(run) => run(),
+            Self::Fake { run, .. } => run(),
         }
     }
 
@@ -120,7 +123,9 @@ impl CliBillingRunner {
                 usage_command::fetch(&program).await
             }
             #[cfg(test)]
-            Self::Process { .. } | Self::Fake(_) => None,
+            Self::Process { .. } => None,
+            #[cfg(test)]
+            Self::Fake { usage, .. } => usage(),
         }
     }
 }
@@ -184,7 +189,24 @@ impl GrokProvider {
         mut self,
         run: impl Fn() -> Result<BearerBilling, ProviderError> + Send + Sync + 'static,
     ) -> Self {
-        self.cli_billing = CliBillingRunner::Fake(std::sync::Arc::new(run));
+        self.cli_billing = CliBillingRunner::Fake {
+            run: std::sync::Arc::new(run),
+            usage: std::sync::Arc::new(|| None::<BearerBilling>),
+        };
+        self
+    }
+
+    /// Scripts the `grok usage --json` answer on a runner set by
+    /// [`Self::with_cli_billing_for_tests`].
+    #[cfg(test)]
+    fn with_cli_usage_for_tests(
+        mut self,
+        usage: impl Fn() -> Option<BearerBilling> + Send + Sync + 'static,
+    ) -> Self {
+        match &mut self.cli_billing {
+            CliBillingRunner::Fake { usage: slot, .. } => *slot = std::sync::Arc::new(usage),
+            _ => panic!("set the scripted ACP runner before its usage answer"),
+        }
         self
     }
 
@@ -317,7 +339,11 @@ impl GrokProvider {
             Err(acp_error) => {
                 // Grok Build 2.0.15 dropped `_x.ai/billing`. `grok usage --json`
                 // still reports the weekly quota under the CLI's own sign-in.
-                // A team principal is left alone, as upstream does.
+                // A team principal is left alone, as upstream does. The answer
+                // carries no identity; the auth.json email and team are attached
+                // below, as upstream's credentialsForSnapshot does. That assumes
+                // the usage command and the ambient login are the same sign-in,
+                // which upstream also assumes and this code does not check.
                 if acp::is_billing_method_unavailable(&acp_error)
                     && !credentials.is_team_principal()
                     && let Some(usage) = self.cli_billing.usage().await
@@ -352,6 +378,15 @@ impl GrokProvider {
                 Ok(result_from_acp_billing(bearer))
             }
             Err(acp_error) => {
+                // Same fallback as the bearer path (upstream #5427). No login
+                // means no team principal to exclude, so only the ACP
+                // method-not-found answer is checked.
+                if acp::is_billing_method_unavailable(&acp_error)
+                    && let Some(usage) = self.cli_billing.usage().await
+                {
+                    tracing::debug!("Grok billing answered by `grok usage --json` without a login");
+                    return Ok(result_from_acp_billing(usage));
+                }
                 tracing::debug!("Grok CLI ACP billing fallback failed: {acp_error}");
                 Err(login_error)
             }
