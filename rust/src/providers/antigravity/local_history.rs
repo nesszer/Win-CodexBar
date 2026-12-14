@@ -160,7 +160,8 @@ pub fn summarize_local_usage(days: u32) -> LocalTokenHistorySummary {
     let homes = gemini_home_directories(&home, gemini_cli_home.as_deref(), &additional);
     let roots = roots_for_homes(&homes);
     let tokscale_sessions = local_sessions::configured_tokscale_sessions(&home);
-    // One overlay read per priced scan, so edits apply on the next local-history read.
+    // One overlay read per priced scan. Edits apply on the next complete read; a partial
+    // read can still return the last complete total, priced under the overlay active then.
     let custom = CustomPricing::load();
     let fresh = summarize_local_usage_from(
         &roots,
