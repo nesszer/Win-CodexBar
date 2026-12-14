@@ -407,6 +407,12 @@ impl ClaudeWebApiFetcher {
         // A signed-out browser session moves on to the next browser's session.
         let mut rejected = None;
         for cookie_header in sessions.by_ref() {
+            // App-Bound Encryption can leave `sessionKey` unreadable while
+            // other cookies stay readable. Such a header is no live session,
+            // so it must not block the saved header below.
+            if cookie_value(&cookie_header, "sessionKey").is_none() {
+                continue;
+            }
             match self.fetch_with_cookie_header(&cookie_header).await {
                 Ok(result) => {
                     store(&cookie_header);

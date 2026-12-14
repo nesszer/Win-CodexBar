@@ -159,3 +159,40 @@ async fn signed_out_browser_is_not_replaced_by_the_saved_session() {
     assert!(matches!(got.result, Err(ProviderError::AuthRequired)));
     personal.assert_async().await;
 }
+
+#[tokio::test]
+async fn live_header_without_session_key_falls_back_to_the_saved_one() {
+    let mut server = Server::new_async().await;
+    let team = mock_response_expect(
+        &mut server,
+        "GET",
+        "/organizations/org-team/usage",
+        401,
+        "{}",
+        0,
+    )
+    .await;
+    let personal = mock_response_expect(
+        &mut server,
+        "GET",
+        "/organizations/org-personal/usage",
+        200,
+        USAGE_BODY,
+        1,
+    )
+    .await;
+
+    let got = run(
+        &server,
+        vec!["lastActiveOrg=org-team".into()],
+        Some(SAVED),
+        ProviderError::NoCookies,
+    )
+    .await;
+
+    assert!(got.result.is_ok());
+    assert_eq!(got.stored, None);
+    assert!(!got.cleared);
+    team.assert_async().await;
+    personal.assert_async().await;
+}
