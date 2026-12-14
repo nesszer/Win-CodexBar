@@ -479,6 +479,13 @@ pub(super) fn claude_passive_probe_env(
     // Passive status/usage probes must not mutate or update the user's Claude CLI installation.
     base.insert("NO_COLOR".to_string(), "1".to_string());
     base.insert("DISABLE_AUTOUPDATER".to_string(), "1".to_string());
+    // Claude Code's fullscreen renderer diffs the first /usage frame against a startup screen the capture has
+    // already dropped, so unchanged cells such as "Current week (all models)" are lost. The classic renderer
+    // draws the panel into fresh rows. This variable overrides CLAUDE_CODE_NO_FLICKER and the `tui` setting.
+    base.insert(
+        "CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN".to_string(),
+        "1".to_string(),
+    );
     // Issue #778 (Claude Code 2.1.293): stops the "Claude in Chrome extension
     // detected" offer, which would swallow `/usage`. Claude Code reads this
     // variable; older builds ignore it. Probe launch only; config is untouched.

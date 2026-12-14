@@ -198,6 +198,16 @@ fn passive_probe_env_disables_autoupdater_color_and_chrome() {
 }
 
 #[test]
+fn passive_probe_env_forces_classic_claude_renderer() {
+    let env = claude_passive_probe_env(HashMap::new());
+    assert_eq!(
+        env.get("CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN")
+            .map(String::as_str),
+        Some("1")
+    );
+}
+
+#[test]
 fn probe_session_id_is_reused_from_probe_directory() {
     let dir = tempfile::tempdir().unwrap();
     let first = load_or_create_probe_session_id(dir.path());
