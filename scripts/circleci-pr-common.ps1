@@ -444,6 +444,89 @@ function Get-TargetCacheScope {
     return 'branch:' + $Branch
 }
 
+<#
+.SYNOPSIS
+    Build-script segment of the Cargo target cache key
+    (.circleci-cache-buildrs). For every tracked path whose file name is
+    exactly Cargo.toml: an explicit 'build = <value>' line in the manifest
+    text wins and is emitted as '<manifest>: build = <value>'; otherwise a
+    tracked build.rs directly beside the manifest is emitted. Only a build.rs
+    next to a Cargo.toml counts, so a source module such as
+    src/commands/usage_spend/build.rs never appears. Lines sort ordinally and
+    join with LF; 'none' when no manifest has a build script. Adding or
+    removing a build script changes a crate's build hash without touching
+    Cargo.lock or a manifest (#1255), so this segment makes such a change miss
+    the cache instead of restoring a stale state.
+#>
+function Get-BuildScriptStamp {
+    param(
+        [Parameter(Mandatory)][AllowEmptyCollection()][string[]]$TrackedFiles,
+        [Parameter(Mandatory)][hashtable]$ManifestText
+    )
+
+    $trackedSet = @{}
+    foreach ($file in $TrackedFiles) { $trackedSet[$file] = $true }
+    $lines = New-Object System.Collections.Generic.List[string]
+    foreach ($path in $TrackedFiles) {
+        if ($path.Split('/')[-1] -cne 'Cargo.toml') { continue }
+        $text = ''
+        if ($ManifestText.Contains($path)) { $text = [string]$ManifestText[$path] }
+        # Only the [package] table's own build key counts, not one under
+        # [package.metadata] or another table. The header may carry spaces and a
+        # trailing comment. A line scan, not a TOML parser: Windows PowerShell
+        # has none, and the repo takes no new dependency for this.
+        $packageMatch = [regex]::Match($text, '(?ms)^[ \t]*\[[ \t]*package[ \t]*\][ \t]*(?:#[^\r\n]*)?\r?$(.*?)(?=^[ \t]*\[|\z)')
+        $packageText = ''
+        if ($packageMatch.Success) { $packageText = $packageMatch.Groups[1].Value }
+        $buildMatch = [regex]::Match($packageText, '(?m)^[ \t]*build[ \t]*=[ \t]*(.+?)\s*$')
+        if ($buildMatch.Success) {
+            $lines.Add($path + ': build = ' + $buildMatch.Groups[1].Value.Trim())
+            continue
+        }
+        $dir = $path.Substring(0, $path.Length - 'Cargo.toml'.Length).TrimEnd('/')
+        $candidate = 'build.rs'
+        if ($dir.Length -gt 0) { $candidate = $dir + '/build.rs' }
+        if ($trackedSet.Contains($candidate)) { $lines.Add($candidate) }
+    }
+    if ($lines.Count -eq 0) { return ("none`n") }
+    $sorted = [string[]]$lines.ToArray()
+    [Array]::Sort($sorted, [System.StringComparer]::Ordinal)
+    return ([string]::Join("`n", $sorted) + "`n")
+}
+
+<#
+.SYNOPSIS
+    Get-BuildScriptStamp for a real checkout: the tracked file list and the
+    text of every tracked Cargo.toml come from git -C $Root ls-files -z and
+    [System.IO.File]::ReadAllText. Throws when git fails.
+#>
+function Get-BuildScriptStampFromRepo {
+    param([Parameter(Mandatory)][string]$Root)
+
+    # -z: with the default core.quotePath, a non-ASCII path prints quoted, and
+    # its file name would no longer read as Cargo.toml (same as Get-SourceManifestPaths).
+    # Read git's stdout as UTF-8 directly: Windows PowerShell decodes native
+    # output with the console code page, which garbles non-ASCII paths.
+    $startInfo = New-Object System.Diagnostics.ProcessStartInfo
+    $startInfo.FileName = 'git'
+    $startInfo.Arguments = '-C "' + $Root + '" ls-files -z'
+    $startInfo.UseShellExecute = $false
+    $startInfo.CreateNoWindow = $true
+    $startInfo.RedirectStandardOutput = $true
+    $startInfo.StandardOutputEncoding = New-Object System.Text.UTF8Encoding($false)
+    $process = [System.Diagnostics.Process]::Start($startInfo)
+    $output = $process.StandardOutput.ReadToEnd()
+    $process.WaitForExit()
+    if ($process.ExitCode -ne 0) { throw "git -C $Root ls-files failed with exit code $($process.ExitCode)" }
+    $tracked = @($output.Split([char]0) | Where-Object { -not [string]::IsNullOrEmpty($_) })
+    $manifestText = @{}
+    foreach ($path in $tracked) {
+        if ($path.Split('/')[-1] -cne 'Cargo.toml') { continue }
+        $manifestText[$path] = [System.IO.File]::ReadAllText((Join-Path $Root $path))
+    }
+    return (Get-BuildScriptStamp -TrackedFiles ([string[]]$tracked) -ManifestText $manifestText)
+}
+
 # Epoch segment of the Cargo target cache key (.circleci-cache-epoch). Target
 # keys are immutable, and restore takes the newest key under the week prefix, so
 # 'base' saves once per week and a new epoch saves a fresh state. A main push

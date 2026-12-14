@@ -435,3 +435,98 @@ fn bounded_jsonl_reader_accepts_exact_limit_without_retaining_larger_input() {
     assert_eq!(exact.len(), CODEX_JSONL_MAX_LINE_BYTES);
     assert_eq!(later, br#"{"type":"event_msg"}"#);
 }
+
+fn token_row_json(timestamp: &str) -> String {
+    format!(
+        r#"{{"timestamp":"{timestamp}","type":"event_msg","payload":{{"type":"token_count","info":{{"total_token_usage":{{"input_tokens":1,"cached_input_tokens":0,"output_tokens":1}}}}}}}}"#
+    )
+}
+
+#[test]
+fn test_codex_scan_counts_unterminated_last_row_ending_exactly_at_allowance() {
+    // A rollout whose size equals the allowance and whose last token row has
+    // no trailing newline: the row is complete, so it must be counted.
+    let first_ts = "2026-05-31T10:00:01.000Z";
+    let last_ts = "2026-05-31T10:00:02.000Z";
+    let first = token_row_json(first_ts);
+    let last = token_row_json(last_ts);
+    let bytes = format!("{first}\n{last}");
+    let mut seen: Vec<String> = Vec::new();
+    let (result, consumed) = scan_codex_token_rows_with(
+        &mut std::io::Cursor::new(bytes.as_bytes()),
+        Some(i64::try_from(bytes.len()).unwrap()),
+        true,
+        |obj, _| {
+            seen.push(
+                obj.get("timestamp")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or_default()
+                    .to_string(),
+            );
+            std::ops::ControlFlow::Continue(())
+        },
+    );
+
+    assert!(result.is_none());
+    assert_eq!(consumed, i64::try_from(bytes.len()).unwrap());
+    assert_eq!(seen, vec![first_ts, last_ts]);
+}
+
+#[test]
+fn test_codex_scan_drops_unterminated_row_cut_by_allowance_with_bytes_after() {
+    // The allowance stops inside the second row. The cut row is complete JSON,
+    // but more bytes follow the allowance, so it is still a cut and is dropped.
+    let first_ts = "2026-05-31T10:00:01.000Z";
+    let first = token_row_json(first_ts);
+    let second = token_row_json("2026-05-31T10:00:02.000Z");
+    let third = token_row_json("2026-05-31T10:00:03.000Z");
+    let bytes = format!("{first}\n{second}\n{third}");
+    let limit = first.len() + 1 + second.len();
+    let mut seen: Vec<String> = Vec::new();
+    let (result, consumed) = scan_codex_token_rows_with(
+        &mut std::io::Cursor::new(bytes.as_bytes()),
+        Some(i64::try_from(limit).unwrap()),
+        true,
+        |obj, _| {
+            seen.push(
+                obj.get("timestamp")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or_default()
+                    .to_string(),
+            );
+            std::ops::ControlFlow::Continue(())
+        },
+    );
+
+    assert!(result.is_none());
+    assert_eq!(consumed, i64::try_from(limit).unwrap());
+    assert_eq!(seen, vec![first_ts]);
+}
+
+#[test]
+fn test_codex_scan_keeps_dropping_a_row_at_the_allowance_when_eof_may_be_a_cap() {
+    // A capped archive reports EOF at its cap, so a row ending exactly at the
+    // allowance there may still be cut: it stays excluded, as before #1185.
+    let first_ts = "2026-05-31T10:00:01.000Z";
+    let first = token_row_json(first_ts);
+    let last = token_row_json("2026-05-31T10:00:02.000Z");
+    let bytes = format!("{first}\n{last}");
+    let mut seen: Vec<String> = Vec::new();
+    let (_, consumed) = scan_codex_token_rows_with(
+        &mut std::io::Cursor::new(bytes.as_bytes()),
+        Some(i64::try_from(bytes.len()).unwrap()),
+        false,
+        |obj, _| {
+            seen.push(
+                obj.get("timestamp")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or_default()
+                    .to_string(),
+            );
+            std::ops::ControlFlow::Continue(())
+        },
+    );
+
+    assert_eq!(consumed, i64::try_from(bytes.len()).unwrap());
+    assert_eq!(seen, vec![first_ts]);
+}

@@ -33,6 +33,7 @@ import { formatCreditsNumber } from "../lib/cardCost";
 import { expandOverviewAccountRows } from "../lib/overviewAccountRows";
 // The exact bytes the Rust wire-shape test asserts for get_codex_accounts_state.
 import codexAccountsStateFull from "../../src-tauri/src/commands/bridge/fixtures/codex_accounts_state_full.json";
+import { providerPlaceholder } from "../lib/trayProviders";
 import MenuCard from "./MenuCard";
 
 function rateWindow(
@@ -270,6 +271,23 @@ describe("MenuCard", () => {
     expect(screen.queryByRole("button", { name: "CodexAccountsSignInButton" })).not.toBeInTheDocument();
     expect(container.querySelector(".codex-menu-accounts")).not.toBeInTheDocument();
     expect(tauriMocks.getCodexAccountsState).not.toHaveBeenCalled();
+  });
+
+  it("shows a loading placeholder as a neutral loading line, with no error, copy button or meters", async () => {
+    const { container } = renderCard(providerPlaceholder("codex", "Codex"));
+    expect(await screen.findByText("FetchingProviderData")).toHaveClass("card-header__subtitle");
+    expect(container.querySelector(".card-header__line--error")).toBeNull();
+    expect(container.querySelector(".card-header__error")).toBeNull();
+    expect(container.querySelector(".menu-card__copy-btn")).toBeNull();
+    expect(container.querySelector(".menu-metric__title")).toBeNull();
+    expect(container.querySelector(".menu-card__divider")).toBeNull();
+  });
+
+  it("still shows a real error snapshot as the red error line with its copy button", async () => {
+    const { container } = renderCard(provider("Session expired"));
+    expect(await screen.findByText("Session expired")).toHaveClass("card-header__error");
+    expect(container.querySelector(".card-header__line--error")).not.toBeNull();
+    expect(container.querySelector(".menu-card__copy-btn")).not.toBeNull();
   });
 
   it("keeps Fireworks vendor API spend visible when local cost summaries are hidden", async () => {

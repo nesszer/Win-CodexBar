@@ -100,6 +100,37 @@ describe("UsageSpendProviderGroups brand rows", () => {
   });
 });
 
+describe("UsageSpendProviderGroups stale row", () => {
+  it("builds the stale-as-of tooltip from the localized template", () => {
+    const row = {
+      providerId: "codex",
+      displayName: "Codex",
+      sevenDay: 1,
+      thirtyDay: 2,
+      sevenDayTokens: 10,
+      thirtyDayTokens: 20,
+      periodCost: 2,
+      periodTokens: 20,
+      currency: "USD",
+      source: "local",
+      includedInOverview: true,
+      daily: [],
+      refreshing: true,
+      staleUpdatedAt: "2026-12-12 10:00",
+    } as unknown as NonNullable<SpendProviderGroup["row"]>;
+    const localized = (key: string) => (key === "UsageSpendStaleAsOf" ? "Veraltet seit {}" : key);
+    const { container } = render(
+      <UsageSpendProviderGroups
+        groups={[group("codex", "Codex", [model("gpt-5")], { row })]}
+        caption="caption"
+        t={localized}
+        showHeading={false}
+      />,
+    );
+    expect(container.querySelector('[title="Veraltet seit 2026-12-12 10:00"]')).not.toBeNull();
+  });
+});
+
 describe("UsageSpendProviderGroups duplicate model names", () => {
   it("renders two model rows with the same name without a duplicate-key warning", () => {
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});

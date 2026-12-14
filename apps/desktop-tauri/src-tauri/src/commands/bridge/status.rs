@@ -7,6 +7,7 @@ pub(crate) fn compact_tray_status_label(
     window: &RateWindowSnapshot,
     lang: codexbar::settings::Language,
     show_as_used: bool,
+    reset_time_relative: bool,
 ) -> String {
     if window.is_informational {
         return window
@@ -25,7 +26,7 @@ pub(crate) fn compact_tray_status_label(
     );
     let percent = crate::tray_presentation::display_metric_percent(window, show_as_used);
     let pct = format!("{percent:.0}% {suffix}");
-    if let Some(reset) = compact_reset_description(window, lang) {
+    if let Some(reset) = compact_reset_description(window, lang, reset_time_relative) {
         format!("{pct} • {reset}")
     } else {
         pct
@@ -35,10 +36,15 @@ pub(crate) fn compact_tray_status_label(
 fn compact_reset_description(
     window: &RateWindowSnapshot,
     lang: codexbar::settings::Language,
+    reset_time_relative: bool,
 ) -> Option<String> {
     if let Some(ref resets_at) = window.resets_at {
         let dt = super::parse_utc(resets_at)?;
-        return Some(format_compact_reset_countdown(dt, lang));
+        return Some(if reset_time_relative {
+            format_compact_reset_countdown(dt, lang)
+        } else {
+            format_compact_reset_clock(dt, lang)
+        });
     }
 
     if window.description_is_detail {
@@ -76,9 +82,56 @@ fn format_compact_reset_countdown(
         locale::format_locale(
             lang,
             locale::LocaleKey::ResetsInHoursMinutes,
-            &[&hours.to_string(), &format!("{minutes:02}")],
+            &[&hours.to_string(), &minutes.to_string()],
         )
     }
+}
+
+/// Absolute reset time for the tray when Settings shows clock times. Matches the
+/// card: today shows the time, tomorrow says so, later days add the date.
+fn format_compact_reset_clock(
+    resets_at: chrono::DateTime<chrono::Utc>,
+    lang: codexbar::settings::Language,
+) -> String {
+    format_compact_reset_clock_at(
+        resets_at.with_timezone(&chrono::Local),
+        chrono::Local::now(),
+        lang,
+    )
+}
+
+fn format_compact_reset_clock_at(
+    resets_at: chrono::DateTime<chrono::Local>,
+    now: chrono::DateTime<chrono::Local>,
+    lang: codexbar::settings::Language,
+) -> String {
+    // No shared Rust helper formats a local reset clock (the card formats it
+    // with Intl in the webview), so English gets 12-hour time and the other
+    // languages 24-hour time.
+    let english = lang == codexbar::settings::Language::English;
+    let day = resets_at.date_naive();
+    if day == now.date_naive() {
+        let time = resets_at
+            .format(if english { "%-I:%M %p" } else { "%H:%M" })
+            .to_string();
+        return locale::format_locale(lang, locale::LocaleKey::ResetsAtLabel, &[&time]);
+    }
+    if now.date_naive().succ_opt() == Some(day) {
+        let time = resets_at
+            .format(if english { "%-I:%M %p" } else { "%H:%M" })
+            .to_string();
+        let tomorrow = locale::format_locale(lang, locale::LocaleKey::ResetTomorrowAt, &[&time]);
+        return locale::format_locale(lang, locale::LocaleKey::ResetsAtLabel, &[&tomorrow]);
+    }
+    let when = resets_at
+        .format(if english {
+            "%b %-d, %-I:%M %p"
+        } else {
+            // Numeric month and day: chrono month names are English only.
+            "%m-%d %H:%M"
+        })
+        .to_string();
+    locale::format_locale(lang, locale::LocaleKey::ResetsAtLabel, &[&when])
 }
 
 fn normalize_reset_description(desc: &str, lang: codexbar::settings::Language) -> String {
@@ -230,7 +283,7 @@ mod tests {
 
         assert!(window.description_is_detail);
         assert_eq!(
-            compact_tray_status_label(&window, Language::English, true),
+            compact_tray_status_label(&window, Language::English, true, true),
             "13% used"
         );
     }
@@ -247,7 +300,7 @@ mod tests {
             .with_description_as_detail(),
         );
 
-        let label = compact_tray_status_label(&window, Language::English, true);
+        let label = compact_tray_status_label(&window, Language::English, true, true);
 
         assert!(label.starts_with("13% used • "), "{label}");
         assert!(!label.contains("EUR"), "{label}");
@@ -280,5 +333,59 @@ mod tests {
             normalize_reset_description("Resets at 23:30 (UTC)", ru),
             "Сброс в 23:30 (UTC)"
         );
+    }
+
+    #[test]
+    fn clock_reset_mode_shows_the_local_time_for_today_tomorrow_and_later() {
+        use chrono::TimeZone;
+        let now = chrono::Local
+            .with_ymd_and_hms(2026, 6, 15, 10, 0, 0)
+            .unwrap();
+        let at = |day: u32, hour: u32, minute: u32| {
+            chrono::Local
+                .with_ymd_and_hms(2026, 6, day, hour, minute, 0)
+                .unwrap()
+        };
+
+        assert_eq!(
+            format_compact_reset_clock_at(at(15, 15, 30), now, Language::English),
+            "Resets 3:30 PM"
+        );
+        assert_eq!(
+            format_compact_reset_clock_at(at(16, 9, 5), now, Language::English),
+            "Resets tomorrow, 9:05 AM"
+        );
+        assert_eq!(
+            format_compact_reset_clock_at(at(20, 18, 45), now, Language::English),
+            "Resets Jun 20, 6:45 PM"
+        );
+        let japanese = format_compact_reset_clock_at(at(15, 15, 30), now, Language::Japanese);
+        assert!(
+            japanese.contains("15:30") && !japanese.contains("PM"),
+            "{japanese}"
+        );
+        let later = format_compact_reset_clock_at(at(20, 18, 45), now, Language::Japanese);
+        assert!(
+            later.contains("06-20 18:45") && !later.contains("Jun"),
+            "{later}"
+        );
+    }
+
+    #[test]
+    fn clock_reset_mode_replaces_the_countdown_in_the_tray_label() {
+        let window = RateWindowSnapshot::from_rate_window(&RateWindow::with_details(
+            13.0,
+            None,
+            Some(chrono::Utc::now() + chrono::Duration::minutes(125)),
+            None,
+        ));
+
+        let countdown = compact_tray_status_label(&window, Language::English, true, true);
+        let clock = compact_tray_status_label(&window, Language::English, true, false);
+
+        assert!(countdown.starts_with("13% used • "), "{countdown}");
+        assert!(clock.starts_with("13% used • "), "{clock}");
+        assert_ne!(clock, countdown);
+        assert!(!clock.contains("Resets in"), "{clock}");
     }
 }

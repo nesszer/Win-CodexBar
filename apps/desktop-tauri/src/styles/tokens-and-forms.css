@@ -433,6 +433,11 @@ html {
   background: rgba(255, 108, 108, 0.1);
 }
 
+.settings-status--ok {
+  color: var(--provider-status-ok);
+  background: color-mix(in srgb, var(--provider-status-ok) 12%, transparent);
+}
+
 /* section grouping */
 .settings-section {
   display: flex;

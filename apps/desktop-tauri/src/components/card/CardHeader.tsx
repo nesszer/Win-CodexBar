@@ -89,6 +89,7 @@ export function splitForMiddleTruncation(text: string): [string, string] {
  * Card header, following upstream `MenuCardView.swift:325-410`:
  * line 1 is the name (left) and the email (right, middle-truncated);
  * line 2 is the subtitle or the red error with a copy button, and the plan.
+ * A loading placeholder shows a neutral loading line instead of the subtitle.
  */
 export default function CardHeader({
   name,
@@ -97,6 +98,7 @@ export default function CardHeader({
   error,
   updatedAt,
   isRefreshing,
+  loading = false,
 }: {
   name: string;
   email: string | null;
@@ -104,6 +106,7 @@ export default function CardHeader({
   error: string | null;
   updatedAt: string | null | undefined;
   isRefreshing: boolean;
+  loading?: boolean;
 }) {
   const { t } = useLocale();
   const nowMs = useNow();
@@ -132,7 +135,7 @@ export default function CardHeader({
           </>
         ) : (
           <span className="card-header__subtitle">
-            {headerSubtitle(updatedAt, isRefreshing, t, nowMs)}
+            {loading ? t("FetchingProviderData") : headerSubtitle(updatedAt, isRefreshing, t, nowMs)}
           </span>
         )}
         {plan && <span className="card-header__plan">{plan}</span>}

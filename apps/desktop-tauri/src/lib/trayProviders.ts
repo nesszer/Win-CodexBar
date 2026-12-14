@@ -64,6 +64,18 @@ export function orderedEnabledProviderSlots(
   return slots;
 }
 
+/** Marks a slot whose first snapshot is still pending; no backend snapshot carries these values. */
+const PLACEHOLDER_SOURCE_LABEL = "pending";
+const PLACEHOLDER_UPDATED_AT = new Date(0).toISOString();
+
+/** True for a slot filled by `providerPlaceholder` that is still waiting for its first snapshot. */
+export function isProviderPlaceholder(provider: ProviderUsageSnapshot): boolean {
+  return (
+    provider.sourceLabel === PLACEHOLDER_SOURCE_LABEL &&
+    provider.updatedAt === PLACEHOLDER_UPDATED_AT
+  );
+}
+
 export function providerPlaceholder(
   providerId: string,
   displayName: string,
@@ -85,10 +97,11 @@ export function providerPlaceholder(
     accountEmail: null,
     accountLabel: null,
     subscription: null,
-    sourceLabel: "pending",
+    sourceLabel: PLACEHOLDER_SOURCE_LABEL,
     hasSuccessfulClaudeCliQuota: false,
-    updatedAt: new Date(0).toISOString(),
-    error: "Loading provider data...",
+    updatedAt: PLACEHOLDER_UPDATED_AT,
+    // Loading is not an error: the card draws a neutral loading line for this slot.
+    error: null,
     errorState: "unknown",
     pace: null,
     accountOrganization: null,

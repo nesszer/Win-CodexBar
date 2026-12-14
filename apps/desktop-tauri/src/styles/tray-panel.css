@@ -525,6 +525,35 @@ body:has(.tray-panel-reveal),
   background: rgba(var(--surface-tint-rgb), 0.06);
 }
 
+.update-banner__actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.update-banner__downloading {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+}
+
+.update-banner__progress {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--usage-bar-track);
+  overflow: hidden;
+}
+
+.update-banner__progress-bar {
+  height: 100%;
+  border-radius: 2px;
+  background: var(--usage-bar-normal);
+  transition: width 0.3s ease;
+}
+
 /* ── Provider detail: org label ─────────────────────────────────────── */
 
 .tray-detail__org {

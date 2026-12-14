@@ -124,6 +124,8 @@ pub struct SettingsUpdate {
     pub provider_metrics: Option<std::collections::HashMap<String, String>>,
     /// Map of provider CLI name → stable raw usage-item IDs hidden in the UI.
     pub provider_hidden_usage_item_ids: Option<std::collections::HashMap<String, Vec<String>>>,
+    /// Map of provider CLI name → accent color `#RRGGBB`; `null` clears the override.
+    pub provider_accent_colors: Option<std::collections::HashMap<String, Option<String>>>,
     pub float_bar_enabled: Option<bool>,
     pub float_bar_opacity: Option<u8>,
     pub float_bar_scale: Option<u8>,
@@ -229,6 +231,7 @@ impl SettingsUpdate {
             || self.overview_layout.is_some()
             || self.provider_metrics.is_some()
             || self.provider_hidden_usage_item_ids.is_some()
+            || self.provider_accent_colors.is_some()
             || self.provider_quota_warnings.is_some()
             || self.preferred_currency_code.is_some()
             || self.codex_spark_usage_visible.is_some()
@@ -355,6 +358,9 @@ impl SettingsUpdate {
         }
         if let Some(values) = self.provider_hidden_usage_item_ids.clone() {
             apply_provider_hidden_usage_item_ids(settings, values);
+        }
+        if let Some(values) = self.provider_accent_colors.clone() {
+            apply_provider_accent_colors(settings, values);
         }
         self
     }
@@ -797,6 +803,32 @@ fn apply_provider_hidden_usage_item_ids(
             settings.set_hidden_usage_item_ids(provider_id, ids);
         }
     }
+}
+
+fn apply_provider_accent_colors(
+    settings: &mut Settings,
+    values: std::collections::HashMap<String, Option<String>>,
+) {
+    for (provider, color) in values {
+        let Ok(provider_id) = super::parse_provider_arg(&provider) else {
+            continue;
+        };
+        match color {
+            None => settings.set_accent_color(provider_id, None::<String>),
+            Some(hex) if is_valid_accent_hex(&hex) => {
+                settings.set_accent_color(provider_id, Some(hex));
+            }
+            Some(_) => {
+                tracing::warn!(provider = %provider, "ignoring accent color that is not #RRGGBB");
+            }
+        }
+    }
+}
+
+fn is_valid_accent_hex(value: &str) -> bool {
+    value
+        .strip_prefix('#')
+        .is_some_and(|hex| hex.len() == 6 && hex.chars().all(|c| c.is_ascii_hexdigit()))
 }
 
 fn parse_tray_icon_mode(s: &str) -> Option<TrayIconMode> {

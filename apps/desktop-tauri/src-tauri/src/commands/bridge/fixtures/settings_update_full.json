@@ -142,6 +142,9 @@
       "credits"
     ]
   },
+  "providerAccentColors": {
+    "codex": "#3B82F6"
+  },
   "floatBarEnabled": true,
   "floatBarOpacity": 85,
   "floatBarScale": 120,

@@ -25,7 +25,7 @@ fn tray_status_prefers_relative_reset_countdown() {
         Some("Jun 10 at 3:00PM".to_string()),
     );
 
-    let label = compact_tray_status_label(&window, Language::English, true);
+    let label = compact_tray_status_label(&window, Language::English, true, true);
 
     assert!(label.starts_with("13% used • Resets in 2h "));
     assert!(label.ends_with('m'));
@@ -37,8 +37,22 @@ fn tray_status_normalizes_fallback_reset_description() {
     let window = snapshot_window_with(8.0, Some(300), None, Some("2h 05m".to_string()));
 
     assert_eq!(
-        compact_tray_status_label(&window, Language::English, true),
+        compact_tray_status_label(&window, Language::English, true, true),
         "8% used • Resets in 2h 05m"
+    );
+}
+
+#[test]
+fn tray_status_countdown_minutes_are_not_zero_padded() {
+    // 30 seconds of slack keeps the floored minute count at 125 even when the
+    // test runs a few seconds after the timestamp is taken.
+    let resets_at =
+        chrono::Utc::now() + chrono::Duration::minutes(125) + chrono::Duration::seconds(30);
+    let window = snapshot_window_with(13.0, Some(300), Some(resets_at), None);
+
+    assert_eq!(
+        compact_tray_status_label(&window, Language::English, true, true),
+        "13% used • Resets in 2h 5m"
     );
 }
 
@@ -56,7 +70,7 @@ fn credit_balance_detail_crosses_the_bridge_and_is_not_a_reset_phrase() {
     let json = serde_json::to_value(&window).unwrap();
     assert_eq!(json["descriptionIsDetail"], true);
     assert_eq!(
-        compact_tray_status_label(&window, Language::English, true),
+        compact_tray_status_label(&window, Language::English, true, true),
         "25% used"
     );
 
@@ -76,7 +90,7 @@ fn japanese_tray_status_label_has_no_english_reset_text() {
         None,
     );
 
-    let label = compact_tray_status_label(&window, Language::Japanese, true);
+    let label = compact_tray_status_label(&window, Language::Japanese, true, true);
 
     assert!(label.contains("リセットまで"), "{label}");
     assert!(!label.to_ascii_lowercase().contains("resets in"), "{label}");
@@ -89,7 +103,7 @@ fn japanese_tray_status_strips_english_fallback_reset_prefix() {
 
     let window = snapshot_window_with(8.0, Some(300), None, Some("Resets in 2h 05m".to_string()));
 
-    let label = compact_tray_status_label(&window, Language::Japanese, true);
+    let label = compact_tray_status_label(&window, Language::Japanese, true, true);
 
     assert!(label.contains("リセットまで"), "{label}");
     assert!(!label.to_ascii_lowercase().contains("resets in"), "{label}");
@@ -101,15 +115,15 @@ fn tray_status_label_names_remaining_or_used_percent() {
     let window = snapshot_window_with(13.0, Some(300), None, None);
 
     assert_eq!(
-        compact_tray_status_label(&window, Language::English, false),
+        compact_tray_status_label(&window, Language::English, false, true),
         "87% left"
     );
     assert_eq!(
-        compact_tray_status_label(&window, Language::English, true),
+        compact_tray_status_label(&window, Language::English, true, true),
         "13% used"
     );
     assert_eq!(
-        compact_tray_status_label(&window, Language::Japanese, false),
+        compact_tray_status_label(&window, Language::Japanese, false, true),
         "87% 残り"
     );
 
@@ -118,7 +132,7 @@ fn tray_status_label_names_remaining_or_used_percent() {
         ..snapshot_window_with(100.0, Some(300), None, None)
     };
     assert_eq!(
-        compact_tray_status_label(&exhausted, Language::English, false),
+        compact_tray_status_label(&exhausted, Language::English, false, true),
         "0% left"
     );
 }

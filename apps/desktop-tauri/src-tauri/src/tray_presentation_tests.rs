@@ -1341,11 +1341,11 @@ fn hidden_placeholder_status_names_the_measured_weekly_lane() {
     let snapshot = weekly_only_claude();
 
     assert_eq!(
-        metric_status_label(&snapshot, &Settings::default(), Language::English),
+        metric_status_label(&snapshot, &Settings::default(), Language::English, None),
         "Weekly 60% left"
     );
     assert_eq!(
-        metric_status_label(&snapshot, &used_view_settings(), Language::English),
+        metric_status_label(&snapshot, &used_view_settings(), Language::English, None),
         "Weekly 40% used"
     );
     // The icon draws the same lane.
@@ -1362,7 +1362,7 @@ fn visible_informational_primary_keeps_its_own_status() {
     snapshot.primary.reset_description = Some("Balance: $5.00".to_string());
 
     assert_eq!(
-        metric_status_label(&snapshot, &Settings::default(), Language::English),
+        metric_status_label(&snapshot, &Settings::default(), Language::English, None),
         "Balance: $5.00"
     );
 }
@@ -1385,7 +1385,7 @@ fn hidden_balance_primary_keeps_its_balance_text() {
     snapshot.secondary_label = Some("Purchased credit".to_string());
 
     assert_eq!(
-        metric_status_label(&snapshot, &Settings::default(), Language::English),
+        metric_status_label(&snapshot, &Settings::default(), Language::English, None),
         "Balance: $12.00"
     );
 }
@@ -1402,7 +1402,7 @@ fn hidden_timed_notice_reads_the_measured_lane_for_any_provider() {
     snapshot.secondary_label = Some("Weekly".to_string());
 
     assert_eq!(
-        metric_status_label(&snapshot, &Settings::default(), Language::English),
+        metric_status_label(&snapshot, &Settings::default(), Language::English, None),
         "Weekly 75% left"
     );
 }
@@ -1414,7 +1414,7 @@ fn tied_lanes_name_no_lane() {
     snapshot.model_specific = snapshot.secondary.clone();
 
     assert_eq!(
-        metric_status_label(&snapshot, &Settings::default(), Language::English),
+        metric_status_label(&snapshot, &Settings::default(), Language::English, None),
         "60% left"
     );
 }
@@ -1434,11 +1434,11 @@ fn automatic_metric_names_the_non_headline_window_it_shows() {
     // The icon draws the tighter weekly lane, so the label names it.
     assert_eq!(selected_tray_percents(&snapshot, &settings).0, 25.0);
     assert_eq!(
-        metric_status_label(&snapshot, &settings, Language::English),
+        metric_status_label(&snapshot, &settings, Language::English, None),
         "Weekly 25% left"
     );
     assert_eq!(
-        metric_status_label(&snapshot, &used_view_settings(), Language::English),
+        metric_status_label(&snapshot, &used_view_settings(), Language::English, None),
         "Weekly 75% used"
     );
 }
@@ -1450,7 +1450,7 @@ fn automatic_metric_keeps_headline_text_when_it_selects_the_headline_window() {
 
     // The session lane is the tighter one, so Automatic keeps the headline: no prefix.
     assert_eq!(
-        metric_status_label(&snapshot, &Settings::default(), Language::English),
+        metric_status_label(&snapshot, &Settings::default(), Language::English, None),
         "40% left"
     );
 }
@@ -1462,7 +1462,7 @@ fn explicit_metric_keeps_headline_text_for_a_non_automatic_lane() {
     let snapshot = automatic_weekly_codex();
 
     assert_eq!(
-        metric_status_label(&snapshot, &settings, Language::English),
+        metric_status_label(&snapshot, &settings, Language::English, None),
         "80% left"
     );
 }
@@ -1473,7 +1473,7 @@ fn explicit_metric_keeps_headline_text_for_a_non_automatic_lane() {
 fn automatic_lane_title_uses_the_localized_weekly_label() {
     let snapshot = automatic_weekly_codex();
 
-    let label = metric_status_label(&snapshot, &Settings::default(), Language::Japanese);
+    let label = metric_status_label(&snapshot, &Settings::default(), Language::Japanese, None);
     let weekly = codexbar::locale::get_text(
         Language::Japanese,
         codexbar::locale::LocaleKey::ProviderWeeklyLabel,
@@ -1490,7 +1490,7 @@ fn secondary_label_key_localizes_the_lane_title() {
     snapshot.secondary_label = Some("Monthly".to_string());
     snapshot.secondary_label_key = Some("ProviderLabelMonthly".to_string());
 
-    let label = metric_status_label(&snapshot, &Settings::default(), Language::Japanese);
+    let label = metric_status_label(&snapshot, &Settings::default(), Language::Japanese, None);
     let monthly = codexbar::locale::get_text(
         Language::Japanese,
         codexbar::locale::LocaleKey::ProviderLabelMonthly,
@@ -1519,7 +1519,7 @@ fn lane_title_keeps_a_custom_extra_title_verbatim() {
             icon_fallback: None,
         });
 
-    let label = metric_status_label(&snapshot, &Settings::default(), Language::Japanese);
+    let label = metric_status_label(&snapshot, &Settings::default(), Language::Japanese, None);
 
     assert!(label.starts_with("Codex Spark"), "{label}");
 }
@@ -1572,8 +1572,8 @@ fn automatic_label_follows_the_icon_primary_for_icon_lane_providers() {
         67.0
     );
     assert_eq!(
-        metric_status_label(&snapshot, &settings, Language::English),
-        headline_status_label(&snapshot, settings.show_as_used, Language::English)
+        metric_status_label(&snapshot, &settings, Language::English, None),
+        headline_status_label(&snapshot, settings.show_as_used, Language::English, true)
     );
 }
 
@@ -1585,7 +1585,7 @@ fn estimated_marker_skips_an_informational_headline() {
     snapshot.primary.reset_description = Some("No usage yet".to_string());
 
     assert_eq!(
-        headline_status_label(&snapshot, true, Language::English),
+        headline_status_label(&snapshot, true, Language::English, true),
         "No usage yet"
     );
 }
@@ -1875,7 +1875,7 @@ fn named_extra_metric_labels_status_and_meter_with_the_allowance() {
     let zero = grok_bot_cursor(Some(0.0));
     let preference = settings.get_provider_metric(ProviderId::Cursor);
     assert_eq!(
-        named_extra_status(&zero, &preference, true, Language::English).as_deref(),
+        named_extra_status(&zero, &preference, true, Language::English, true).as_deref(),
         Some("Grok Bot 0% used")
     );
 }
@@ -1891,7 +1891,7 @@ fn named_extra_metric_without_a_reading_shows_a_labeled_dash() {
     let missing = grok_bot_cursor(None);
 
     assert_eq!(
-        named_extra_status(&missing, &preference, true, Language::English).as_deref(),
+        named_extra_status(&missing, &preference, true, Language::English, true).as_deref(),
         Some("Grok Bot \u{2013}")
     );
     // The meter is unknown instead of borrowing the 30% core lane.
@@ -1913,7 +1913,7 @@ fn saved_grok_bot_shows_the_promoted_weekly_pool_in_the_tray() {
     weekly.primary_label = Some("Weekly".to_string());
 
     assert_eq!(
-        named_extra_status(&weekly, &preference, true, Language::English).as_deref(),
+        named_extra_status(&weekly, &preference, true, Language::English, true).as_deref(),
         Some("Grok Bot 10% used")
     );
     assert_eq!(selected_tray_percents(&weekly, &settings).0, 10.0);
@@ -1975,14 +1975,14 @@ fn named_extra_metric_marks_an_estimated_reading_but_not_a_dash() {
     let mut estimated = grok_bot_cursor(Some(42.0));
     estimated.quota_estimated = true;
     assert_eq!(
-        named_extra_status(&estimated, &preference, true, Language::English).as_deref(),
+        named_extra_status(&estimated, &preference, true, Language::English, true).as_deref(),
         Some("Grok Bot ~42% used")
     );
 
     let mut missing = grok_bot_cursor(None);
     missing.quota_estimated = true;
     assert_eq!(
-        named_extra_status(&missing, &preference, true, Language::English).as_deref(),
+        named_extra_status(&missing, &preference, true, Language::English, true).as_deref(),
         Some("Grok Bot \u{2013}")
     );
 }
@@ -1993,7 +1993,7 @@ fn named_extra_metric_never_labels_another_provider_or_an_unknown_id() {
     let mut codex = grok_bot_cursor(Some(42.0));
     codex.provider_id = "codex".to_string();
     assert_eq!(
-        named_extra_status(&codex, &grok, true, Language::English),
+        named_extra_status(&codex, &grok, true, Language::English, true),
         None
     );
 
@@ -2003,7 +2003,8 @@ fn named_extra_metric_never_labels_another_provider_or_an_unknown_id() {
             &grok_bot_cursor(Some(42.0)),
             &retired,
             true,
-            Language::English
+            Language::English,
+            true
         ),
         None
     );
@@ -2012,7 +2013,8 @@ fn named_extra_metric_never_labels_another_provider_or_an_unknown_id() {
             &grok_bot_cursor(Some(42.0)),
             &MetricPreference::Automatic,
             true,
-            Language::English
+            Language::English,
+            true
         ),
         None
     );

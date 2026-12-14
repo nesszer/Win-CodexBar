@@ -397,18 +397,9 @@ Assert-True ($saveKey.StartsWith("pr-check-target-$targetGen-$scopeSlot")) 'the 
 Assert-True ($saveKey.Contains($ownScopeToken)) 'the save key uses the own-scope checksum'
 Assert-True ($saveKey.Contains('checksum ".circleci-cache-week"') -and $saveKey.Contains('checksum ".circleci-cache-epoch"')) 'the save key keeps week then epoch'
 $restoreKeys = @([regex]::Matches($configText, '(?m)^\s*-\s*(pr-check-target-v\d+-[^\r\n]+)') | ForEach-Object { $_.Groups[1].Value.Trim() })
-# The transition keys are optional, so recovery can drop them (.github/CI.md):
-# at most one main-scope v5 key, then at most one v4 key, both after every
-# current-generation key.
-$transitionV5 = @($restoreKeys | Where-Object { $_.StartsWith('pr-check-target-v5-') -and $targetGen -ne 'v5' })
-$transitionKeys = @($restoreKeys | Where-Object { $_.StartsWith('pr-check-target-v4-') })
-Assert-True ($transitionKeys.Count -le 1) 'at most one v4 transition restore key'
-Assert-True ($transitionV5.Count -le 1) 'at most one v5 transition restore key'
-foreach ($key in $transitionV5) {
-    # Branch-scope v5 caches include the stale pre-#1255 ones, so the v5
-    # fallback may only ever restore main's states.
-    Assert-True ($key.StartsWith("pr-check-target-v5-$nodeToken-$mainScopeToken")) 'the v5 transition fallback is main scope only'
-    Assert-True (-not $key.Contains($ownScopeToken)) 'the v5 transition fallback never uses the own scope'
+Assert-Equal $restoreKeys.Count 5 'exactly five pr-check-target restore keys'
+foreach ($key in $restoreKeys) {
+    Assert-True ($key.StartsWith("pr-check-target-$targetGen-")) "every pr-check-target restore key is ${targetGen}: $key"
 }
 $scopeKeys = @($restoreKeys | Where-Object { $_.StartsWith("pr-check-target-$targetGen-") })
 Assert-Equal $scopeKeys.Count 5 "five $targetGen restore keys"
@@ -421,24 +412,24 @@ Assert-True ($scopeKeys[0].EndsWith('{{ checksum ".circleci-cache-week" }}-')) '
 foreach ($key in @($scopeKeys[1..4])) {
     Assert-True ($key.Contains($mainScopeToken)) 'restore keys b-e use the main-scope checksum'
 }
-Assert-Equal $restoreKeys.Count ($scopeKeys.Count + $transitionV5.Count + $transitionKeys.Count) "every target restore key is a $targetGen scope key or a transition key"
-for ($i = 0; $i -lt $scopeKeys.Count; $i++) { Assert-Equal $restoreKeys[$i] $scopeKeys[$i] 'the current-generation keys come first' }
-if ($transitionV5.Count -eq 1) {
-    Assert-Equal $restoreKeys[$scopeKeys.Count] $transitionV5[0] 'the v5 transition fallback follows the current-generation keys'
+$manifestsThenBuildrs = '{{ checksum "apps/desktop-tauri/src-tauri/Cargo.toml" }}-{{ checksum ".circleci-cache-buildrs" }}-'
+Assert-True ($saveKey.Contains($manifestsThenBuildrs)) 'the save key checksums the build scripts right after the manifests'
+foreach ($key in @($scopeKeys[0..2])) {
+    Assert-True ($key.Contains($manifestsThenBuildrs)) "a $targetGen restore key checksums the build scripts right after the manifests: $key"
 }
-if ($transitionKeys.Count -eq 1) {
-    Assert-Equal $restoreKeys[-1] $transitionKeys[0] 'the v4 transition fallback comes last'
-    Assert-True ($transitionKeys[0].Contains('checksum "scripts/circleci-pinned-rust.txt"')) 'the v4 transition fallback keys on the Rust pin'
+foreach ($key in @($scopeKeys[3..4])) {
+    Assert-True (-not $key.Contains('.circleci-cache-buildrs')) "restore keys 4-5 leave the build scripts out so dependencies stay warm: $key"
 }
-if (($transitionKeys.Count + $transitionV5.Count) -gt 0) {
-    Assert-True ($configText.Contains('2026-12-21')) 'the transition fallbacks carry their removal date'
-}
+for ($i = 0; $i -lt $scopeKeys.Count; $i++) { Assert-Equal $restoreKeys[$i] $scopeKeys[$i] 'the restore keys keep their config order' }
 Assert-True ($configText.Contains('Get-TargetCacheScope -Branch')) 'the gate step computes the target cache scope'
 Assert-True ($configText.Contains("'.circleci-cache-scope'")) 'the gate step writes .circleci-cache-scope'
 Assert-True ($configText.Contains("'.circleci-cache-scope-main'")) 'the gate step writes .circleci-cache-scope-main'
+Assert-True ($configText.Contains("'.circleci-cache-buildrs'")) 'the gate step writes .circleci-cache-buildrs'
+Assert-True ($configText.Contains('Get-BuildScriptStampFromRepo -Root')) 'the gate step computes the build script stamp'
 $gitignoreLines = Get-Content -LiteralPath (Join-Path $repoRoot '.gitignore')
 Assert-True ($gitignoreLines -contains '.circleci-cache-scope') '.gitignore lists .circleci-cache-scope'
 Assert-True ($gitignoreLines -contains '.circleci-cache-scope-main') '.gitignore lists .circleci-cache-scope-main'
+Assert-True ($gitignoreLines -contains '.circleci-cache-buildrs') '.gitignore lists .circleci-cache-buildrs'
 Assert-True ($gitignoreLines -contains '.circleci-target-save') '.gitignore lists .circleci-target-save'
 $storeArtifactsIndex = $configText.IndexOf('store_artifacts:')
 $skipStepIndex = $configText.IndexOf('name: Skip the target cache save after a fast branch build')
@@ -447,6 +438,39 @@ Assert-True ($storeArtifactsIndex -ge 0 -and $skipStepIndex -gt $storeArtifactsI
 $skipStepText = $configText.Substring($skipStepIndex, $targetSaveIndex - $skipStepIndex)
 Assert-True ($skipStepText.Contains('circleci-agent step halt')) 'the skip step halts the job before the target cache save'
 Assert-True ($configText.Contains("WriteAllText((Join-Path `$root '.circleci-target-save'")) 'the provision step writes .circleci-target-save'
+
+Write-Host '==> Build script stamp (Get-BuildScriptStamp)'
+$plainManifests = @{
+    'Cargo.toml' = "[package]`nname = `"root`"`n"
+    'rust/Cargo.toml' = "[package]`nname = `"codexbar`"`n"
+    'apps/x/Cargo.toml' = "[package]`nname = `"x`"`n"
+}
+$trackedBuildRs = @('Cargo.toml', 'rust/Cargo.toml', 'rust/build.rs', 'apps/x/Cargo.toml', 'apps/x/build.rs', 'apps/x/src/build.rs')
+$stampBuildRs = Get-BuildScriptStamp -TrackedFiles $trackedBuildRs -ManifestText $plainManifests
+Assert-Equal $stampBuildRs "apps/x/build.rs`nrust/build.rs`n" 'a build.rs next to a tracked Cargo.toml is listed, sorted'
+$stampNoRustRs = Get-BuildScriptStamp -TrackedFiles @($trackedBuildRs | Where-Object { $_ -cne 'rust/build.rs' }) -ManifestText $plainManifests
+Assert-True ($stampNoRustRs -cne $stampBuildRs -and $stampNoRustRs.Contains('apps/x/build.rs') -and -not $stampNoRustRs.Contains('rust/build.rs')) 'losing rust/build.rs changes the stamp (#1255)'
+$stampBuildFalse = Get-BuildScriptStamp -TrackedFiles @('vendor/t/Cargo.toml', 'vendor/t/build.rs') -ManifestText @{ 'vendor/t/Cargo.toml' = "[package]`nname = `"t`"`nbuild = false`n" }
+Assert-Equal $stampBuildFalse "vendor/t/Cargo.toml: build = false`n" 'an explicit build = line wins over a sibling build.rs'
+$stampBuildPath = Get-BuildScriptStamp -TrackedFiles @('vendor/t/Cargo.toml', 'vendor/t/build.rs') -ManifestText @{ 'vendor/t/Cargo.toml' = "[package]`nname = `"t`"`nbuild = `"gen/b.rs`"`n" }
+Assert-Equal $stampBuildPath "vendor/t/Cargo.toml: build = `"gen/b.rs`"`n" 'a build = path is listed as written'
+$stampNone = Get-BuildScriptStamp -TrackedFiles @('Cargo.toml', 'apps/x/src/build.rs') -ManifestText $plainManifests
+Assert-Equal $stampNone "none`n" 'no manifest build script reads as none'
+$stampMetadata = Get-BuildScriptStamp -TrackedFiles @('vendor/t/Cargo.toml', 'vendor/t/build.rs') -ManifestText @{ 'vendor/t/Cargo.toml' = "[package]`nname = `"t`"`n`n[package.metadata.x]`nbuild = `"foo`"`n" }
+Assert-Equal $stampMetadata "vendor/t/build.rs`n" 'a build key under [package.metadata] is not a build declaration'
+$stampCrlf = Get-BuildScriptStamp -TrackedFiles @('vendor/t/Cargo.toml', 'vendor/t/build.rs') -ManifestText @{ 'vendor/t/Cargo.toml' = "[lib]`r`nname = `"t`"`r`n[package]`r`nname = `"t`"`r`nbuild = false`r`n[dependencies]`r`n" }
+Assert-Equal $stampCrlf "vendor/t/Cargo.toml: build = false`n" 'a CRLF [package] table after another table still yields its build key'
+$stampCommentB = Get-BuildScriptStamp -TrackedFiles @('vendor/t/Cargo.toml') -ManifestText @{ 'vendor/t/Cargo.toml' = "[ package ] # the crate`nname = `"t`"`nbuild = `"gen/b.rs`"`n" }
+$stampCommentC = Get-BuildScriptStamp -TrackedFiles @('vendor/t/Cargo.toml') -ManifestText @{ 'vendor/t/Cargo.toml' = "[ package ] # the crate`nname = `"t`"`nbuild = `"gen/c.rs`"`n" }
+Assert-Equal $stampCommentB "vendor/t/Cargo.toml: build = `"gen/b.rs`"`n" 'a [package] header with spaces and a trailing comment still yields its build key'
+Assert-True ($stampCommentB -cne $stampCommentC) 'changing the build path under a commented header changes the stamp'
+foreach ($stamp in @($stampBuildRs, $stampNoRustRs, $stampBuildFalse, $stampBuildPath, $stampNone, $stampMetadata, $stampCrlf, $stampCommentB)) {
+    Assert-True (-not $stamp.Contains("`r")) 'the stamp never contains a CR'
+}
+$repoStamp = Get-BuildScriptStampFromRepo -Root $repoRoot
+Assert-True ($repoStamp.Contains('apps/desktop-tauri/src-tauri/build.rs')) 'the real checkout lists the Tauri build script'
+Assert-True ($repoStamp.Contains('vendor/tray-icon/Cargo.toml: build = false')) 'the real checkout lists the vendored build = false manifest'
+Assert-True (-not $repoStamp.Contains('usage_spend')) 'a build.rs source module is not a build script'
 
 Write-Host '==> Target cache stamp freshness (Test-TargetCacheStampFresh)'
 $stampNow = [datetime]'2026-12-10T13:45:00'

@@ -207,6 +207,26 @@ struct UsageResponse {
     iguana_necktie: Option<serde_json::Value>,
 }
 
+impl UsageResponse {
+    /// A free personal organization answers with no window at all; a Team or
+    /// Pro one has at least one window that `build_usage_and_cost` shows: a
+    /// `limits[]` session, weekly or scoped weekly entry, the legacy session
+    /// or weekly window, a model-specific weekly window, or the OAuth apps or
+    /// Routines window. `seven_day_design` is left out because the web card
+    /// doesn't show it, and Extra usage spend is not a window.
+    fn has_windows(&self) -> bool {
+        self.five_hour.is_some()
+            || self.seven_day.is_some()
+            || self.seven_day_opus.is_some()
+            || self.seven_day_sonnet.is_some()
+            || self.seven_day_oauth_apps.is_some()
+            || self.seven_day_routines.is_some()
+            || super::scoped_weekly::session_window(&self.limits).is_some()
+            || super::scoped_weekly::weekly_all_window(&self.limits).is_some()
+            || !super::scoped_weekly::scoped_weekly_windows(&self.limits).is_empty()
+    }
+}
+
 /// Display row for the promotional cloud-credits block, when present and valid.
 fn cloud_credits_row(usage: &UsageResponse, now: DateTime<Utc>) -> Option<ProviderDisplayDetail> {
     usage
@@ -448,15 +468,36 @@ impl ClaudeWebApiFetcher {
         let org_id = self.get_organization_id(cookie_header, &headers).await?;
         tracing::debug!("Got organization ID: {}", org_id);
 
-        // Step 2: Fetch usage data
-        let usage = self.get_usage(&org_id, &headers).await?;
+        // Step 2: Fetch usage data. A Free plus a Team login can pick the Free
+        // organization, which has no window: then the first other organization
+        // with windows is read; else the first stays. A `lastActiveOrg` cookie
+        // is the user's own choice and stays, and so does a spend-only
+        // organization, whose Extra usage cap becomes its meter.
+        let mut org_id = org_id;
+        let mut usage = self.get_usage(&org_id, &headers).await?;
+        let mut first_extra_usage = None;
+        if !usage.has_windows() && cookie_value(cookie_header, "lastActiveOrg").is_none() {
+            let first_org = org_id.clone();
+            let extra = self.extra_usage_for(&org_id, &headers, &usage).await;
+            if !has_spend_cap(extra.as_ref()) {
+                for other in self.other_organization_ids(&org_id, &headers).await {
+                    if let Ok(other_usage) = self.get_usage(&other, &headers).await
+                        && other_usage.has_windows()
+                    {
+                        org_id = other;
+                        usage = other_usage;
+                        break;
+                    }
+                }
+            }
+            first_extra_usage = Some((first_org, extra));
+        }
 
         // Step 3: Fetch extra usage (credits) - optional
-        let extra_usage = self
-            .get_extra_usage(&org_id, &headers)
-            .await
-            .ok()
-            .or_else(|| usage.extra_usage.clone());
+        let extra_usage = match first_extra_usage {
+            Some((first_org, extra)) if first_org == org_id => extra,
+            _ => self.extra_usage_for(&org_id, &headers, &usage).await,
+        };
 
         // Step 4: Fetch account info - optional
         let account = self.get_account_info(&headers).await.ok();
@@ -589,6 +630,27 @@ impl ClaudeWebApiFetcher {
             .ok_or_else(|| ProviderError::Parse("No organizations found".to_string()))
     }
 
+    /// The organizations besides `chosen`, in list order; empty when the list
+    /// cannot be read.
+    async fn other_organization_ids(
+        &self,
+        chosen: &str,
+        headers: &reqwest::header::HeaderMap,
+    ) -> Vec<String> {
+        let url = format!("{}/organizations", self.base_url);
+        match self
+            .get_json::<Vec<Organization>>(&url, headers, "organizations")
+            .await
+        {
+            Ok(orgs) => orgs
+                .into_iter()
+                .map(|o| o.uuid)
+                .filter(|uuid| uuid != chosen)
+                .collect(),
+            Err(_) => Vec::new(),
+        }
+    }
+
     /// Get usage data.
     ///
     /// The first request opts in to the `cedar_ember` limit-reset block. A
@@ -651,6 +713,20 @@ impl ClaudeWebApiFetcher {
             )));
         }
         parse_json_with_body(response, label).await
+    }
+
+    /// Extra usage for `org_id`: the spend-limit endpoint, else the block in
+    /// its usage response. `None` when neither answers.
+    async fn extra_usage_for(
+        &self,
+        org_id: &str,
+        headers: &reqwest::header::HeaderMap,
+        usage: &UsageResponse,
+    ) -> Option<ExtraUsageResponse> {
+        self.get_extra_usage(org_id, headers)
+            .await
+            .ok()
+            .or_else(|| usage.extra_usage.clone())
     }
 
     /// Get extra usage (credits)
@@ -899,6 +975,15 @@ fn parse_prepaid_balance(body: &str) -> Option<PrepaidBalance> {
         amount_dollars: response.amount / 100.0,
         currency_code: currency,
     })
+}
+
+/// Whether `extra` carries the capped monthly spend that
+/// `spend_window::project_spend_only` turns into a meter.
+fn has_spend_cap(extra: Option<&ExtraUsageResponse>) -> bool {
+    web_extra_cost(extra.cloned())
+        .as_ref()
+        .and_then(spend_window::monthly_cap_meter)
+        .is_some()
 }
 
 /// Monthly Extra usage cost from the web credits block (cents → dollars).

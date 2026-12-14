@@ -7,6 +7,7 @@ mod cli_fallback;
 mod cli_print_failure;
 mod cli_resolution;
 mod cost;
+mod hub_daemon;
 mod legacy_status;
 mod local_history;
 mod local_proto;
@@ -212,7 +213,7 @@ impl AntigravityProvider {
     #[cfg(windows)]
     fn detect_process_info() -> Result<Option<ProcessInfo>, ProviderError> {
         let lines = native_antigravity_process_lines().map_err(ProviderError::NotInstalled)?;
-        Ok(Self::parse_process_info(&lines))
+        Ok(Self::parse_process_info(&lines, hub_daemon::find_for_pid))
     }
 
     #[cfg(not(windows))]
@@ -238,10 +239,15 @@ impl AntigravityProvider {
         }
 
         let stdout = String::from_utf8_lossy(&output.stdout);
-        Ok(Self::parse_process_info(&stdout))
+        Ok(Self::parse_process_info(&stdout, hub_daemon::find_for_pid))
     }
 
-    fn parse_process_info(stdout: &str) -> Option<ProcessInfo> {
+    /// `hub_lookup` resolves the hub daemon file for a tokenless desktop
+    /// language server; see [`hub_daemon`].
+    fn parse_process_info(
+        stdout: &str,
+        hub_lookup: impl Fn(u32) -> Option<hub_daemon::HubDaemon>,
+    ) -> Option<ProcessInfo> {
         // Shared argument parser: handles `--flag value` and `--flag=value` forms
         let csrf_re = flag_re("csrf_token");
         let ext_csrf_re = flag_re("extension_server_csrf_token");
@@ -277,6 +283,22 @@ impl AntigravityProvider {
                     extension_server_csrf_token: ext_csrf_token,
                     extension_port: port,
                     pid,
+                    api_port: None,
+                    source: ProcessSource::Ide,
+                });
+            }
+
+            // Antigravity 2.x hub mode: no --csrf_token on the command line; the
+            // hub publishes the token and its API port in a daemon file (#1134).
+            if !is_agy_cli_command(line)
+                && let Some(daemon) = pid.and_then(&hub_lookup)
+            {
+                return Some(ProcessInfo {
+                    csrf_token: daemon.csrf_token,
+                    extension_server_csrf_token: None,
+                    extension_port: None,
+                    pid,
+                    api_port: Some(daemon.https_port),
                     source: ProcessSource::Ide,
                 });
             }
@@ -289,6 +311,7 @@ impl AntigravityProvider {
                     extension_server_csrf_token: None,
                     extension_port: port,
                     pid,
+                    api_port: None,
                     source: ProcessSource::Cli,
                 });
             }
@@ -410,7 +433,10 @@ impl AntigravityProvider {
         let Some(process_info) = process_info else {
             return Ok(None);
         };
-        let api_port = Self::find_api_port(process_info.extension_port, process_info.pid).await?;
+        let api_port = match process_info.api_port {
+            Some(port) => port,
+            None => Self::find_api_port(process_info.extension_port, process_info.pid).await?,
+        };
         self.fetch_user_status_at_port(&process_info, api_port)
             .await
             .map(Some)
@@ -534,6 +560,7 @@ impl AntigravityProvider {
             extension_server_csrf_token: None,
             extension_port: None,
             pid: Some(pid),
+            api_port: None,
             source: ProcessSource::Cli,
         };
 
@@ -994,6 +1021,8 @@ struct ProcessInfo {
     extension_server_csrf_token: Option<String>,
     extension_port: Option<u16>,
     pid: Option<u32>,
+    /// API port the process published itself (hub daemon file); skips probing.
+    api_port: Option<u16>,
     /// Whether the process is the desktop IDE/app server (CSRF required) or the
     /// `agy` CLI (no CSRF). See [`ProcessSource`].
     source: ProcessSource,

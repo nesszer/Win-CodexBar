@@ -740,7 +740,7 @@ export default function FloatBar({ state }: { state: BootstrapState }) {
               showWeekly={showWeekly}
               resetRelative={settings.resetTimeRelative}
               usedSuffix={t("PanelUsedSuffix")}
-              remainingSuffix={t("FloatBarRemainingSuffix")}
+              remainingSuffix={t("PanelLeftSuffix")}
               stateLabel={t(describeProviderState(p.errorState).labelKey)}
             />
           ))}

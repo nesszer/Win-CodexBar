@@ -147,4 +147,5 @@ tauri_test*.txt
 .circleci-target-save
 .circleci-cache-scope
 .circleci-cache-scope-main
+.circleci-cache-buildrs
 .circleci-refresh-check

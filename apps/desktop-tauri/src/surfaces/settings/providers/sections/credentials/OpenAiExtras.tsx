@@ -194,24 +194,24 @@ function extraConfig(providerId: string, t: Props["t"]) {
       };
     case "xai":
       return {
-        title: "xAI team",
-        label: "Team ID",
+        title: t("XaiTeamTitle"),
+        label: t("XaiTeamIdLabel"),
         placeholder: "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
-        help: "Required. Shown in the xAI Console URL and team settings. Or set XAI_TEAM_ID. Pair with a Management API key (not an inference key).",
+        help: t("XaiTeamIdHelp"),
       };
     case "fireworks":
       return {
-        title: "Fireworks account",
-        label: "Account slug",
+        title: t("FireworksAccountTitle"),
+        label: t("FireworksAccountSlugLabel"),
         placeholder: "your-account-slug",
-        help: "From app.fireworks.ai/accounts/<slug>. Or set FIREWORKS_ACCOUNT_SLUG. Pair with a Fireworks API key to read 30-day rated billing spend.",
+        help: t("FireworksAccountHelp"),
       };
     case "gitkraken":
       return {
-        title: "GitKraken organization",
-        label: "Organization ID (optional)",
+        title: t("GitKrakenOrgTitle"),
+        label: t("GitKrakenOrgIdLabel"),
         placeholder: "organization-id",
-        help: "Adds the organization ID to shared-pool usage requests. Or set GITKRAKEN_ORG_ID.",
+        help: t("GitKrakenOrgHelp"),
       };
     case "exa":
       return {
@@ -236,10 +236,10 @@ function extraConfig(providerId: string, t: Props["t"]) {
       };
     case "flora":
       return {
-        title: "FLORA workspace",
-        label: "Workspace ID",
+        title: t("FloraWorkspaceTitle"),
+        label: t("FloraWorkspaceIdLabel"),
         placeholder: "ws_…",
-        help: "Required. The ws_… ID of the workspace the key can bill. Or set FLORA_WORKSPACE_ID.",
+        help: t("FloraWorkspaceHelp"),
       };
     default:
       return null;

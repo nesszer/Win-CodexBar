@@ -56,6 +56,7 @@ pub async fn get_currency_rates(
     preferred_currency_code: String,
 ) -> Result<CurrencyRatesSnapshot, String> {
     let preferred = PreferredCurrency::parse(&preferred_currency_code);
+    let mut refreshed_tray = false;
     let mut state = cache.inner.lock().await;
     if !state.loaded {
         state.persisted = read_persisted_rates();
@@ -79,7 +80,7 @@ pub async fn get_currency_rates(
                     persist_rates(&entry);
                     state.persisted = Some(entry);
                     state.rates = merged_rates(state.persisted.as_ref());
-                    crate::tray_bridge::refresh_tray_presentation(&app);
+                    refreshed_tray = true;
                 }
                 Err(error) => {
                     tracing::debug!(%error, "currency rates unavailable; using cached or offline rates")
@@ -88,22 +89,31 @@ pub async fn get_currency_rates(
         }
     }
     state.preferred_code = preferred.raw();
-
-    Ok(CurrencyRatesSnapshot {
+    let snapshot = CurrencyRatesSnapshot {
         rates: state.rates.clone(),
         supported_codes: CURRENCIES.iter().map(|c| c.code).collect(),
         preferred_code: preferred.raw(),
-    })
+    };
+    // Release the cache before the tray refresh: the tray reads this cache
+    // (`cached_rates_and_preference`) and would find it busy.
+    drop(state);
+    if refreshed_tray {
+        let handle = app.clone();
+        let _dispatch =
+            app.run_on_main_thread(move || crate::tray_bridge::refresh_tray_presentation(&handle));
+    }
+    Ok(snapshot)
 }
 
-/// Read the shared cache for the tray path (blocking on the async mutex; the
-/// tray runs off the async runtime). Returns merged rates plus the last
-/// command-observed preference, or `None` when the cache was never loaded —
-/// the caller then falls back to offline fallback rates via `merged_rates`.
+/// Read the shared cache for the tray path without blocking, so it is safe from
+/// any context (async commands, the tray, the runtime). Returns merged rates plus
+/// the last command-observed preference, or `None` when the cache was never
+/// loaded or is busy (`get_currency_rates` holds the lock while it fetches). The
+/// caller then falls back to persisted or offline rates via `merged_rates`.
 pub(crate) fn cached_rates_and_preference(
     cache: &CurrencyRateCache,
 ) -> Option<(HashMap<String, f64>, String)> {
-    let state = cache.inner.blocking_lock();
+    let state = cache.inner.try_lock().ok()?;
     (!state.rates.is_empty() || state.loaded)
         .then(|| (state.rates.clone(), state.preferred_code.clone()))
         .filter(|_| state.loaded)
@@ -228,5 +238,40 @@ mod tests {
     fn cache_reads_return_loaded_state_and_skip_when_empty() {
         let cache = CurrencyRateCache::default();
         assert!(cached_rates_and_preference(&cache).is_none());
+    }
+
+    fn current_thread_runtime() -> tokio::runtime::Runtime {
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("current-thread runtime")
+    }
+
+    #[test]
+    fn cached_rates_return_none_while_the_lock_is_busy_without_panicking() {
+        // Held inside a runtime: the old blocking_lock panics here, and the
+        // lock is never released, so a regression fails instead of hanging.
+        current_thread_runtime().block_on(async {
+            let cache = CurrencyRateCache::default();
+            cache.inner.lock().await.loaded = true;
+            let _held = cache.inner.lock().await;
+            assert!(cached_rates_and_preference(&cache).is_none());
+        });
+    }
+
+    #[test]
+    fn cached_rates_read_inside_a_tokio_runtime() {
+        current_thread_runtime().block_on(async {
+            let cache = CurrencyRateCache::default();
+            {
+                let mut state = cache.inner.lock().await;
+                state.loaded = true;
+                state.rates = HashMap::from([("USD".to_string(), 1.0), ("EUR".to_string(), 0.9)]);
+                state.preferred_code = "EUR".to_string();
+            }
+            let (rates, preferred) =
+                cached_rates_and_preference(&cache).expect("loaded cache reads");
+            assert_eq!(preferred, "EUR");
+            assert_eq!(rates.get("EUR"), Some(&0.9));
+        });
     }
 }

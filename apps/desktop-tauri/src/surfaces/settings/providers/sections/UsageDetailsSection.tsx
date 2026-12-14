@@ -26,6 +26,7 @@ const WEEKLY_WINDOW_MINUTES = 7 * 24 * 60;
 /** Upstream session-quota estimate: "Estimated: {n} session quota(s) left". */
 export function formatSessionEquivalentEstimate(
   forecast: SessionEquivalentForecastSnapshot | null | undefined,
+  t: (key: LocaleKey) => string,
 ): string | null {
   if (!forecast) return null;
   const raw = forecast.estimatedWindowsToExhaustWeekly;
@@ -35,8 +36,9 @@ export function formatSessionEquivalentEstimate(
     Number.isInteger(rounded) || Math.abs(rounded - Math.round(rounded)) < 1e-9
       ? String(Math.round(rounded))
       : rounded.toFixed(1);
-  const unit = rounded > 0 && rounded <= 1 ? "session quota" : "session quotas";
-  return `Estimated: ${display} ${unit} left`;
+  const unit =
+    rounded > 0 && rounded <= 1 ? t("SessionQuotaLeftSingular") : t("SessionQuotaLeftPlural");
+  return t("SessionEquivalentEstimate").replace("{}", display).replace("{}", unit);
 }
 
 export function formatBudget(value: number): string {
@@ -222,7 +224,7 @@ export function UsageDetailsSection({
   const paceAllowed = provider.paceAuthoritative !== false;
   const budgets = paceAllowed ? weeklyBudgets(provider, paces, t, language, monthlyLimitBlockNow) : [];
   const forecast = paceAllowed
-    ? formatSessionEquivalentEstimate(provider.sessionEquivalentForecast)
+    ? formatSessionEquivalentEstimate(provider.sessionEquivalentForecast, t)
     : null;
   const pace =
     paceAllowed &&

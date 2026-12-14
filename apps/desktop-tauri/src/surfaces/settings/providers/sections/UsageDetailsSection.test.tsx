@@ -24,6 +24,9 @@ const STRINGS: Record<string, string> = {
   DeepSeekPricingNext: "Next transition:",
   DeepSeekPricingEffective: "Effective local time:",
   DeepSeekPricingAdvice: "Official schedule",
+  SessionEquivalentEstimate: "Estimated: {} {}",
+  SessionQuotaLeftSingular: "session quota left",
+  SessionQuotaLeftPlural: "session quotas left",
 };
 vi.mock("../../../../hooks/useLocale", () => ({
   useLocale: () => ({ t: (key: string) => STRINGS[key] ?? key, language: "english" }),
@@ -84,12 +87,17 @@ function snapshot(overrides: Partial<ProviderUsageSnapshot> = {}): ProviderUsage
 }
 
 describe("formatSessionEquivalentEstimate", () => {
+  const t = (key: string) => STRINGS[key] ?? key;
+  const forecast = (n: number) =>
+    ({ estimatedWindowsToExhaustWeekly: n }) as ProviderUsageSnapshot["sessionEquivalentForecast"];
   it("rounds to one decimal and pluralizes", () => {
-    const forecast = (n: number) =>
-      ({ estimatedWindowsToExhaustWeekly: n }) as ProviderUsageSnapshot["sessionEquivalentForecast"];
-    expect(formatSessionEquivalentEstimate(forecast(3.04))).toBe("Estimated: 3 session quotas left");
-    expect(formatSessionEquivalentEstimate(forecast(0.5))).toBe("Estimated: 0.5 session quota left");
-    expect(formatSessionEquivalentEstimate(null)).toBeNull();
+    expect(formatSessionEquivalentEstimate(forecast(3.04), t)).toBe("Estimated: 3 session quotas left");
+    expect(formatSessionEquivalentEstimate(forecast(0.5), t)).toBe("Estimated: 0.5 session quota left");
+    expect(formatSessionEquivalentEstimate(null, t)).toBeNull();
+  });
+  it("takes its wording from the locale strings", () => {
+    const tagged = (key: string) => `[${key}]`;
+    expect(formatSessionEquivalentEstimate(forecast(3.04), tagged)).toBe("[SessionEquivalentEstimate]");
   });
 });
 
