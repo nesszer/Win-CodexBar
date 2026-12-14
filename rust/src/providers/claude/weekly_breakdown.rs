@@ -19,6 +19,9 @@ use crate::core::ProviderDisplayDetail;
 /// Section title shared by every product row.
 pub(super) const DETAIL_SECTION: &str = "Usage breakdown";
 const DETAIL_ID_PREFIX: &str = "claude-product-";
+/// Row id and title bounds of `ProviderDisplayDetail::new` and `with_section_title`.
+const DETAIL_ID_MAX_CHARS: usize = 64;
+const DETAIL_TITLE_MAX_CHARS: usize = 128;
 /// Whole-number shares of four products can round up to 2 points away from 100.
 const COMPOSITION_TOLERANCE_PERCENT: f64 = 2.0;
 
@@ -52,18 +55,29 @@ impl BreakdownBlock {
         for row in self.rows {
             let key = row.key.trim().to_string();
             let share_percent = row.percent;
+            // The row id is the prefix plus the key and must pass the display shape check.
             if key.is_empty()
+                || key.chars().any(char::is_control)
+                || DETAIL_ID_PREFIX.chars().count() + key.chars().count() > DETAIL_ID_MAX_CHARS
                 || !(share_percent.is_finite() && (0.0..=100.0).contains(&share_percent))
             {
                 return None;
             }
+            // The name is the row title. Strip control characters and cap the length here,
+            // so a long remote name cannot fail the row check and drop the whole breakdown.
             let name = row
                 .display_name
                 .as_deref()
-                .map(str::trim)
+                .map(|name| {
+                    name.chars()
+                        .filter(|c| !c.is_control())
+                        .take(DETAIL_TITLE_MAX_CHARS)
+                        .collect::<String>()
+                        .trim()
+                        .to_string()
+                })
                 .filter(|name| !name.is_empty())
-                .unwrap_or(key.as_str())
-                .to_string();
+                .unwrap_or_else(|| key.clone());
             products.push(ProductShare {
                 key,
                 name,
@@ -172,6 +186,31 @@ mod tests {
             rows.iter()
                 .all(|row| row.section_title() == Some("Usage breakdown"))
         );
+    }
+
+    #[test]
+    fn long_or_control_name_is_capped_so_the_row_survives() {
+        let block = json!({"rows": [
+            {"key": "claude_code", "display_name": format!("{}\u{7}", "A".repeat(200)), "percent": 100}
+        ]});
+        let rows = detail_rows(Some(&block), true);
+
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].title().chars().count(), 128);
+    }
+
+    #[test]
+    fn overlong_or_control_key_drops_the_whole_breakdown() {
+        let overlong = json!({"rows": [
+            {"key": "claude_code", "percent": 60},
+            {"key": "k".repeat(60), "percent": 40}
+        ]});
+        let control = json!({"rows": [
+            {"key": "claude\u{7}code", "percent": 100}
+        ]});
+
+        assert!(detail_rows(Some(&overlong), true).is_empty());
+        assert!(detail_rows(Some(&control), true).is_empty());
     }
 
     #[test]
