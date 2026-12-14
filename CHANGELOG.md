@@ -1,5 +1,45 @@
 # Changelog
 
+## [Windows] 0.87.0 - 2026-12-15
+
+Windows port of upstream CodexBar 0.86.0 and 0.87.0 changes: this release ports 0.86/0.87 fixes for Antigravity, Claude, Venice, Groq, xAI, Doubao, Google Developer, Cursor, Gemini, Grok, Nous Portal and Windsurf, plus Claude cost and tray display changes. 28 upstream 0.86/0.87 items are not ported yet, including the Antigravity switch to `agy usage --json` (U87-010).
+
+### Added
+
+- Antigravity: T3 Code ACP conversations under the Antigravity profile folders are read as local history; the offline count leaves them out. (upstream #5153, #1270)
+- Claude: the weekly product shares from `seven_day_breakdown` are shown as a detail row, largest first, with zero shares left out. (upstream #5170, #1275)
+- Nous Portal: plans billed by usage windows show Daily, Weekly and Monthly meters plus a "Large models (monthly)" row. Gauge ids that are repeated, too long, or contain control characters are skipped. When usage windows are present, the legacy monthly-credit row and a zero "$0.00 left" grant are not shown. (upstream #5241, #1275)
+
+### Fixed
+
+- Codex: GPT-6.3 Astra usage is priced at GPT-6.2 Astra rates, including the Fast multiplier and the long-context allowance, so its local cost estimates are no longer missing. (#1272)
+- Antigravity: an exact custom pricing override for the model (`antigravity/<model>` or the bare model name) prices local cost estimates. Incomplete overrides and models without a price stay unpriced. (upstream #5277, #1270)
+- Claude: the Team organization fallback tries at most 4 organizations within a shared time budget, and stops probing after a primary billing 429. (upstream #5444, #1271)
+- Claude: reset text such as "Resets 1:30pm (Europe/Paris) · 1h 15m of 5h" is parsed up to the " · " separator, so the reset time is read correctly. (upstream #5447, #1271)
+- Claude: passive usage probes start the Claude CLI with the classic renderer (`CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN=1`). Not yet checked against a live Claude CLI on Windows. (upstream #5244, #1271)
+- Claude: uncapped extra usage (no monthly limit) shows spend with no bar or cap, labelled "This month". The menu card drops the cap; the CLI keeps "/ $0.00" after the spend. (upstream #5266, #1275)
+- Venice: when the billing endpoint rejects the key (401 or 403), the balance is read from the key's own endpoint. When both endpoints reject it, CodexBar asks you to sign in again. (upstream #5235, #1273)
+- Groq: the `stytch_session_jwt` cookie is read from the Set-Cookie response when the login body has no token. (upstream #5179, #1273)
+- xAI: prepaid credits used are subtracted before the remaining balance is computed; a missing or null value counts as zero. (upstream #5180, #1273)
+- Google Developer Program: all applied monthly credit grants are summed, and the earliest expiry is kept. (upstream #5404, #1273)
+- Google Developer Program: a credit with no remaining amount shows "Not applied" instead of an error. (upstream #5291, #1275)
+- Cursor: usage events that Cursor reports without a cost are priced for grok-* and composer-* models from published list prices when the Codex and Claude price lists have no match. Composer events with cache-write tokens stay unpriced, because the bundled Composer prices have no cache-write rate. (upstream #5240, #1274)
+- Gemini: the Gemini app usage query reads the nested usage container first and falls back to the legacy response. (upstream #5429, #1274)
+- Grok: when ACP billing reports method-not-found and the credentials are not a Team principal, usage is read from `grok usage --json` as the weekly window. (upstream #5427, #1274)
+- Grok: a wallet-only snapshot (prepaid balance, no quota percent) shows the wallet amount as the tray status. (upstream #5134, #1275)
+- Windsurf: an exhausted quota with a reset time but no percent shows 0% left and keeps the reset. A window with neither is omitted. (upstream #5286, #1275)
+- CLI helper lookup: directory symlinks no longer count as matches when CodexBar looks for a helper program. (upstream #5457, #1274)
+
+### Changed
+
+- CLI: `codexbar usage --json` rows for Antigravity gain `usage.quota_family_windows`, the per-family quota windows (including the ones shown as the session and weekly meters) that warning lanes read. Other providers' rows are unchanged. (#1270)
+- Antigravity: each quota-summary window feeds its own notification lane (5-hour windows to the session lane, weekly windows to the weekly lane), with its own threshold state, and the aggregate minimum is no longer used. (upstream #5160, #1270)
+- Doubao: the key is checked with one model, `ark-code-latest`, instead of a list of probe models. (upstream #5291, #1273)
+- Tray: a balance-only provider whose headline is a 0% or 100% window with no window length, reset or other lanes shows the neutral provider glyph instead of bars or a percent. (upstream #5308, #1275)
+- Claude cost scan: project lookup uses an index instead of a linear search, so large histories scan faster. Output is unchanged. (upstream #5466, #1271)
+
+> Release artifacts are unsigned (SignPath onboarding pending); verify them against the attached `.sha256` sidecar files.
+
 ## [Windows] 0.85.0 - 2026-12-14
 
 Windows port of upstream CodexBar **0.70.0 → 0.85.0**: this release includes most upstream changes from 0.71.0 through 0.85.0, plus Windows fixes and community pull requests. Some upstream items are not ported yet (18 from 0.71–0.80 and 22 from 0.81–0.85), and upstream 0.86 is not started.
