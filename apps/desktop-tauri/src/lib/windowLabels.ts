@@ -1,5 +1,12 @@
 import type { LocaleKey } from "../i18n/keys";
 
+const CLAUDE_SCOPED_WEEKLY_ID_PREFIX = "claude-weekly-scoped-";
+
+/** Whether an extra window ID represents a Claude model-scoped weekly limit. */
+export function isClaudeScopedWeeklyWindowId(windowId: string | null | undefined): boolean {
+  return Boolean(windowId?.startsWith(CLAUDE_SCOPED_WEEKLY_ID_PREFIX));
+}
+
 /** Localize raw provider window labels using the active locale. */
 export function localizeWindowLabel(
   raw: string | null | undefined,
@@ -9,7 +16,7 @@ export function localizeWindowLabel(
   windowId?: string,
 ): string {
   const normalized = raw?.trim().toLowerCase();
-  if (windowId?.startsWith("claude-weekly-scoped-")) {
+  if (isClaudeScopedWeeklyWindowId(windowId)) {
     const modelName = raw?.trim().replace(/\s+only\s*$/i, "").trim();
     const template = t("ClaudeScopedWeeklyLabel");
     return modelName ? template.replace("{}", modelName) : template.replace("{}", "");
