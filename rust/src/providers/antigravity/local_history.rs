@@ -577,7 +577,7 @@ mod tests {
     }
 
     #[test]
-    fn each_home_contributes_the_three_recognized_roots() {
+    fn each_home_contributes_the_four_recognized_roots() {
         let dir = tempfile::tempdir().unwrap();
         let profile = dir.path().join("profile").join(".gemini");
         let roots = configured_database_roots_from_values(
@@ -585,12 +585,16 @@ mod tests {
             None,
             &[profile.to_string_lossy().into_owned()],
         );
-        assert_eq!(roots.len(), 6);
+        assert_eq!(roots.len(), 8);
         assert_eq!(
-            roots[3],
+            roots[4],
             profile.join("antigravity-cli").join("conversations")
         );
-        assert_eq!(roots[4], profile.join("antigravity"));
-        assert_eq!(roots[5], profile.join("antigravity").join("conversations"));
+        assert_eq!(roots[5], profile.join("antigravity"));
+        assert_eq!(roots[6], profile.join("antigravity").join("conversations"));
+        assert_eq!(
+            roots[7],
+            profile.join("antigravity-acp").join("conversations")
+        );
     }
 }

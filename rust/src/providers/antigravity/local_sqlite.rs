@@ -151,11 +151,12 @@ struct StepTimestampScan {
     complete: bool,
 }
 
-pub(super) fn database_roots(gemini_base: &Path) -> [PathBuf; 3] {
+pub(super) fn database_roots(gemini_base: &Path) -> [PathBuf; 4] {
     [
         gemini_base.join("antigravity-cli").join("conversations"),
         gemini_base.join("antigravity"),
         gemini_base.join("antigravity").join("conversations"),
+        gemini_base.join("antigravity-acp").join("conversations"),
     ]
 }
 
@@ -374,11 +375,12 @@ struct DiscoveredDatabase {
     root_label: String,
 }
 
-/// The three roots from `database_roots`, relative to a Gemini home.
-const RELATIVE_ROOTS: [&str; 3] = [
+/// The four roots from `database_roots`, relative to a Gemini home.
+const RELATIVE_ROOTS: [&str; 4] = [
     "antigravity-cli/conversations",
     "antigravity",
     "antigravity/conversations",
+    "antigravity-acp/conversations",
 ];
 
 /// Matches a root on its trailing components, so the label is the same for
