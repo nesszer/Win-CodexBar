@@ -489,20 +489,30 @@ pub(crate) fn metric_status_label(
     if preference == MetricPreference::MonthlyPlan
         && let Some(cost) = snapshot.cost.as_ref()
     {
-        // Prefer the stored amount: converting takes the currency cache's blocking
-        // lock, which an async tray refresh can reach (as on the base branch).
-        return if !cost.formatted_used.is_empty() {
-            cost.formatted_used.clone()
-        } else {
-            crate::commands::format_cost_amount(cost, rates_cache)
-        };
+        // Converts to the Display currency like the rest of the app. The
+        // conversion reads the currency cache with `try_lock`, so it never blocks
+        // an async tray refresh; a busy cache falls back to persisted rates.
+        return crate::commands::format_cost_amount(cost, rates_cache);
     }
-    named_extra_status(snapshot, &preference, settings.show_as_used, language)
-        .or_else(|| tokens_per_minute_status(snapshot, settings, language))
-        .or_else(|| balance_status_label(snapshot))
-        .or_else(|| hidden_primary_status_label(snapshot, settings, language))
-        .or_else(|| automatic_lane_status_label(snapshot, settings, language))
-        .unwrap_or_else(|| headline_status_label(snapshot, settings.show_as_used, language))
+    named_extra_status(
+        snapshot,
+        &preference,
+        settings.show_as_used,
+        language,
+        settings.reset_time_relative,
+    )
+    .or_else(|| tokens_per_minute_status(snapshot, settings, language))
+    .or_else(|| balance_status_label(snapshot))
+    .or_else(|| hidden_primary_status_label(snapshot, settings, language))
+    .or_else(|| automatic_lane_status_label(snapshot, settings, language))
+    .unwrap_or_else(|| {
+        headline_status_label(
+            snapshot,
+            settings.show_as_used,
+            language,
+            settings.reset_time_relative,
+        )
+    })
 }
 
 /// Status text when the primary is a hidden placeholder for an unmeasured
@@ -528,8 +538,12 @@ fn hidden_primary_status_label(
     if window.is_informational {
         return None;
     }
-    let label =
-        crate::commands::compact_tray_status_label(&window, language, settings.show_as_used);
+    let label = crate::commands::compact_tray_status_label(
+        &window,
+        language,
+        settings.show_as_used,
+        settings.reset_time_relative,
+    );
     let label = if snapshot.quota_estimated {
         format!("~{label}")
     } else {
@@ -576,8 +590,12 @@ fn automatic_lane_status_label(
     if window.is_informational || crate::usage_metric::same_window(&window, headline) {
         return None;
     }
-    let label =
-        crate::commands::compact_tray_status_label(&window, language, settings.show_as_used);
+    let label = crate::commands::compact_tray_status_label(
+        &window,
+        language,
+        settings.show_as_used,
+        settings.reset_time_relative,
+    );
     let label = if snapshot.quota_estimated {
         format!("~{label}")
     } else {
@@ -676,9 +694,15 @@ pub(crate) fn headline_status_label(
     snapshot: &ProviderUsageSnapshot,
     show_as_used: bool,
     language: Language,
+    reset_time_relative: bool,
 ) -> String {
     let window = headline_window(snapshot);
-    let label = crate::commands::compact_tray_status_label(window, language, show_as_used);
+    let label = crate::commands::compact_tray_status_label(
+        window,
+        language,
+        show_as_used,
+        reset_time_relative,
+    );
     if snapshot.quota_estimated && !window.is_informational {
         format!("~{label}")
     } else {
@@ -696,6 +720,7 @@ pub(crate) fn named_extra_status(
     preference: &MetricPreference,
     show_as_used: bool,
     language: Language,
+    reset_time_relative: bool,
 ) -> Option<String> {
     let provider = ProviderId::from_cli_name(&snapshot.provider_id)?;
     let declared = provider.named_extra_metric(preference.named_extra_id()?)?;
@@ -709,7 +734,12 @@ pub(crate) fn named_extra_status(
         .unwrap_or(declared.label);
     let reading = crate::usage_metric::named_extra_reading(snapshot, declared)
         .map(|window| {
-            let label = crate::commands::compact_tray_status_label(window, language, show_as_used);
+            let label = crate::commands::compact_tray_status_label(
+                window,
+                language,
+                show_as_used,
+                reset_time_relative,
+            );
             if snapshot.quota_estimated {
                 format!("~{label}")
             } else {

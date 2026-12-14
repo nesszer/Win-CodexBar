@@ -4,7 +4,8 @@ import type {
   RateWindowSnapshot,
 } from "../../types/bridge";
 import { useLocale } from "../../hooks/useLocale";
-import { cardCostSection } from "../../lib/cardCost";
+import { cardCostSection, convertingCostDisplay } from "../../lib/cardCost";
+import { useCurrency } from "../../hooks/CurrencyProvider";
 import { metricResetText } from "../../lib/metricRowModel";
 import { useCountdownNow } from "./CardMetricRow";
 
@@ -45,7 +46,8 @@ export default function ExtraUsageBlock({
   resetTimeRelative: boolean;
 }) {
   const { t } = useLocale();
-  const section = cardCostSection(cost, style, t, providerId);
+  const currency = useCurrency();
+  const section = cardCostSection(cost, style, t, providerId, currency);
   // The reset line uses the quota rows' wording (metricResetText) for the same resetsAt.
   const resetsAt = section && !section.inline && style !== "compact" ? cost.resetsAt : null;
   const now = useCountdownNow(Boolean(resetsAt));
@@ -54,12 +56,15 @@ export default function ExtraUsageBlock({
     : null;
   if (!section) return null;
 
+  const converting = convertingCostDisplay(currency);
+  const originalSpend = cost.currencySymbol
+    ? `${cost.currencySymbol}${cost.used.toFixed(2)}`
+    : cost.formattedUsed;
+  const spendText = converting
+    ? converting.format(cost.used, cost.currencyCode, cost.currencySymbol)
+    : originalSpend;
   const monthlySpend =
-    providerId === "mistral"
-      ? `${t("MistralMonthlySpend")}: ${
-          cost.currencySymbol ? `${cost.currencySymbol}${cost.used.toFixed(2)}` : cost.formattedUsed
-        }`
-      : null;
+    providerId === "mistral" ? `${t("MistralMonthlySpend")}: ${spendText}` : null;
 
   if (section.inline) {
     return (

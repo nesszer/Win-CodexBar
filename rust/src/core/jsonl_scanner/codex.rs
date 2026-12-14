@@ -924,7 +924,7 @@ fn scan_codex_token_rows(
     visit: impl FnMut(&Value, &Value) -> ControlFlow<Option<CodexTotals>>,
 ) -> (Option<CodexTotals>, i64) {
     match File::open(path) {
-        Ok(file) => scan_codex_token_rows_with(&mut BufReader::new(file), max_bytes, visit),
+        Ok(file) => scan_codex_token_rows_with(&mut BufReader::new(file), max_bytes, true, visit),
         Err(error)
             if error.kind() == std::io::ErrorKind::NotFound
                 && path
@@ -932,7 +932,8 @@ fn scan_codex_token_rows(
                     .is_some_and(|ext| ext.eq_ignore_ascii_case("jsonl")) =>
         {
             match CodexZstReader::open(&codex_zst_twin_path(path)) {
-                Ok(mut reader) => scan_codex_token_rows_with(&mut reader, max_bytes, visit),
+                // A capped archive reports EOF at its cap, so its EOF is not final.
+                Ok(mut reader) => scan_codex_token_rows_with(&mut reader, max_bytes, false, visit),
                 Err(_) => (None, 0),
             }
         }
@@ -943,6 +944,7 @@ fn scan_codex_token_rows(
 fn scan_codex_token_rows_with<R: BufRead>(
     reader: &mut R,
     max_bytes: Option<i64>,
+    eof_is_final: bool,
     mut visit: impl FnMut(&Value, &Value) -> ControlFlow<Option<CodexTotals>>,
 ) -> (Option<CodexTotals>, i64) {
     let mut consumed_total = 0_i64;
@@ -970,10 +972,22 @@ fn scan_codex_token_rows_with<R: BufRead>(
         };
         consumed_total = consumed_total.saturating_add(i64::try_from(consumed).unwrap_or(i64::MAX));
         if !terminated {
-            // The file ends here unless the allowance cut the line.
-            let at_allowance = max_bytes.is_some_and(|limit| consumed_total >= limit);
+            // The file ends here unless the allowance cut the line. The line is
+            // cut only when the allowance is spent and bytes are still unread.
+            // A reader whose EOF may be its own cap (archives) keeps treating a
+            // line at the allowance as cut.
+            let cut_by_allowance = match max_bytes {
+                Some(limit) if consumed_total >= limit => {
+                    !eof_is_final
+                        || match reader.fill_buf() {
+                            Ok(rest) => !rest.is_empty(),
+                            Err(_) => true,
+                        }
+                }
+                _ => false,
+            };
             let last = bytes
-                .filter(|_| !at_allowance)
+                .filter(|_| !cut_by_allowance)
                 .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
             let result = last.and_then(|obj| {
                 let payload = helpers::token_count_payload(&obj)?;

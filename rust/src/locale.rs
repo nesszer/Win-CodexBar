@@ -204,9 +204,11 @@ locale_keys! {
 
     // General settings (Preferences)
     InterfaceLanguage,
+    InterfaceLanguageSystem,
     GeneralLanguageHelper,
     PreferredCurrencyLabel,
     PreferredCurrencyHelper,
+    PreferredCurrencyAuto,
     StartupSettings,
     StartAtLogin,
     StartMinimized,
@@ -1379,6 +1381,9 @@ locale_keys! {
     AddAccountEllipsis,
     PanelLatest,
     PanelEstimatedValue,
+    SessionEquivalentEstimate,
+    SessionQuotaLeftSingular,
+    SessionQuotaLeftPlural,
     PanelCurrentWindow,
     PanelCurrentWindowTokens,
     PanelPreviousWindow,

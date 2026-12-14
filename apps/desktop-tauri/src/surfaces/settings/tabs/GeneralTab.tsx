@@ -305,7 +305,7 @@ export default function GeneralTab({
   if (!refreshOptions.some((o) => o.value === refreshValue)) {
     refreshOptions.push({
       value: refreshValue,
-      label: `${settings.refreshIntervalSecs} s`,
+      label: `${settings.refreshIntervalSecs} ${t("UsageSpendSeconds")}`,
     });
   }
   const manualRefresh = !settings.adaptiveRefresh && settings.refreshIntervalSecs === 0;
@@ -320,8 +320,8 @@ export default function GeneralTab({
             disabled={saving}
             ariaLabel={t("InterfaceLanguage")}
             options={[
-              // Mac PreferencesGeneralPane.swift:6 lists "System" first, labelled in English.
-              { value: SYSTEM_LANGUAGE, label: "System" },
+              // Mac PreferencesGeneralPane.swift:6 lists "System" first.
+              { value: SYSTEM_LANGUAGE, label: t("InterfaceLanguageSystem") },
               ...languageOptions.map((opt) => ({
                 value: opt.value,
                 label: opt.display,
@@ -343,7 +343,7 @@ export default function GeneralTab({
             disabled={saving}
             ariaLabel={t("PreferredCurrencyLabel")}
             options={[
-              { value: "AUTO", label: "AUTO" },
+              { value: "AUTO", label: t("PreferredCurrencyAuto") },
               ...CURRENCY_PICKER_OPTIONS,
             ]}
             onChange={(value) => set({ preferredCurrencyCode: value })}

@@ -18,7 +18,12 @@ vi.mock("@tauri-apps/api/event", () => events);
 import { ClaudeSwapAccountsSection } from "./ClaudeSwapAccountsSection";
 import { CurrencyProvider } from "../../../../../hooks/CurrencyProvider";
 
-const t = (key: string) => key;
+const ESTIMATE_STRINGS: Record<string, string> = {
+  SessionEquivalentEstimate: "Estimated: {} {}",
+  SessionQuotaLeftSingular: "session quota left",
+  SessionQuotaLeftPlural: "session quotas left",
+};
+const t = (key: string) => ESTIMATE_STRINGS[key] ?? key;
 
 const active: ClaudeSwapAccount = {
   id: "claude-swap:1",

@@ -709,8 +709,16 @@ mod tests {
             None,
         );
 
-        assert_eq!(native_row, "Codex $12.30");
-        assert_eq!(tooltip, "CodexBar\nCodex: $12.30");
+        // The amount follows the saved Display currency on this machine, so
+        // assert no amount; compare the two surfaces with each other.
+        let label = native_row
+            .strip_prefix("Codex ")
+            .unwrap_or_else(|| panic!("row names the provider: {native_row}"));
+        assert!(
+            label.chars().any(|c| c.is_ascii_digit()) && !label.contains('%'),
+            "spend, not a percent: {label}"
+        );
+        assert_eq!(tooltip, format!("CodexBar\nCodex: {label}"));
     }
 
     #[test]
