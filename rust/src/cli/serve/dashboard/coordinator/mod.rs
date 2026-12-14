@@ -166,17 +166,13 @@ impl<S: Clone + Send + Sync + 'static> SnapshotCoordinator<S> {
             }
             let decision = {
                 let mut state = self.state.lock().expect("coordinator poisoned");
-                if let Some(cached) = state
-                    .cached
-                    .as_ref()
-                    .filter(|cached| {
-                        if force {
-                            cached.started_at >= requested_at
-                        } else {
-                            cached.built_at.elapsed() < self.ttl
-                        }
-                    })
-                {
+                if let Some(cached) = state.cached.as_ref().filter(|cached| {
+                    if force {
+                        cached.started_at >= requested_at
+                    } else {
+                        cached.built_at.elapsed() < self.ttl
+                    }
+                }) {
                     Decision::Serve(cached.payload.clone())
                 } else if let Some(flight) = &state.flight {
                     // Register AND enable the waiter on THIS flight's Notify
