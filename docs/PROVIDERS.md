@@ -339,8 +339,10 @@ reads the CN billing API that the signed-in Plans & usage page
   and sent as `Authorization: Bearer` with `X-Domain: www.codebuddy.cn`. An
   encrypted `$wbEncrypted` envelope or an expired token is treated as
   unavailable, and the cookie sources are tried. A token the billing API
-  rejects (401/403) is retried once with browser cookies, so a revoked token
-  never hides a valid web session. `CB_AUTH_FILE` overrides the path.
+  rejects (401/403) is retried once with browser cookies. `AuthRequired` surfaces
+  only when that fallback does not recover: no browser session can be read, or
+  the cookie retry is rejected too. A successful retry returns its data, so a
+  revoked token never hides a valid web session. `CB_AUTH_FILE` overrides the path.
 - The meter is one pool: every returned package's `CycleCapacity*` fields (the
   current billing cycle) are summed, falling back per field to the lifetime
   `Capacity*` fields. A monthly package (`CapacityType = 4`) keeps its lifetime
@@ -359,7 +361,8 @@ reads the CN billing API that the signed-in Plans & usage page
   overrides the endpoint (loopback `http:` only for local mocks).
 - Automatic mode soft-fails to `%USERPROFILE%\.codebuddy\cb_credits.json` after
   a transient web failure only; when no credential resolves at all it reads
-  that cache without a web request. Auth failures always surface.
+  that cache without a web request. Auth failures surface unless the
+  browser-cookie fallback recovers.
 
 ### llmman daemon
 
