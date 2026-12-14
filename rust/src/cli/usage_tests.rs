@@ -896,6 +896,19 @@ fn unflagged_balance_only_cost_keeps_the_zero_cost_line() {
 }
 
 #[test]
+fn uncapped_claude_spend_prints_no_zero_cap_denominator() {
+    // Upstream #5266: an uncapped Enterprise seat has no monthly cap, so the
+    // cost line shows the spend alone rather than "/ $0.00".
+    let result = fetch_result(UsageSnapshot::new(RateWindow::no_active_session()))
+        .with_cost(CostSnapshot::new(42.5, "USD", "This month").with_limit(0.0));
+
+    let output = render_text_with_status(ProviderId::Claude, &result, None, false, None);
+
+    assert!(output.contains("Cost:    $42.50 (This month)"), "{output}");
+    assert!(!output.contains("/ $0.00"), "{output}");
+}
+
+#[test]
 fn inventory_is_rendered_in_full_text_but_not_brief_text() {
     let result = fetch_result(UsageSnapshot::new(RateWindow::new(10.0))).with_inventory_item(
         ProviderInventoryItem {

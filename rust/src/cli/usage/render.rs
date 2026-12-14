@@ -557,7 +557,11 @@ fn append_cost_line(lines: &mut Vec<String>, cost: Option<&CostSnapshot>) {
         return;
     }
 
-    if let Some(limit) = cost.format_limit() {
+    // Upstream #5266: an uncapped spend has limit 0, so the line omits "/ limit".
+    let capped_limit = cost
+        .format_limit()
+        .filter(|_| cost.limit.is_some_and(|limit| limit > 0.0));
+    if let Some(limit) = capped_limit {
         lines.push(format!(
             "  Cost:    {} / {} ({})",
             cost.format_used(),

@@ -52,6 +52,21 @@ describe("cardCostSection", () => {
     expect(cardCostSection(cost({ used: 3, limit: 10 }), "hidden", t)).toBeNull();
   });
 
+  it("shows uncapped monthly spend as extra usage with no bar or cap", () => {
+    const section = cardCostSection(
+      cost({ used: 25, limit: 0, period: "This month", currencyCode: "USD" }),
+      "detailed",
+      t,
+    );
+    expect(section).toMatchObject({
+      title: "Extra usage",
+      spendLine: "This month: $25.00",
+      percentUsed: null,
+      percentLine: null,
+    });
+    expect(section?.spendLine).not.toContain("/");
+  });
+
   it("keeps always-visible API spend under the hidden style", () => {
     const section = cardCostSection(
       cost({ used: 4, period: "Last 30 days", alwaysVisible: true }),

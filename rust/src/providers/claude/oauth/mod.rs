@@ -1159,7 +1159,10 @@ impl Default for ClaudeOAuthFetcher {
 }
 
 /// Upstream #4480: a spend-only OAuth account's monthly cap becomes the
-/// primary meter. Returns the cost to attach, or `None` when not projected.
+/// primary meter. Upstream #5266: a spend-only account with no monthly cap
+/// (uncapped Enterprise) keeps its spend as a cost with `limit` 0 and the
+/// "This month" period, and no meter. Returns the cost to attach, or `None`
+/// when not projected.
 fn apply_spend_only_extra_usage(
     usage: &mut UsageSnapshot,
     response: &OAuthUsageResponse,
@@ -1170,14 +1173,20 @@ fn apply_spend_only_extra_usage(
     }
     // Extra usage amounts are reported in cents.
     let currency = extra.currency.clone().unwrap_or_else(|| "USD".to_string());
+    let Some(limit) = extra.monthly_limit else {
+        // Uncapped: only a spend-only account (no quota lane) reports this spend.
+        if spend_window::has_quota_lane(usage) {
+            return None;
+        }
+        let used = extra.used_credits?;
+        return Some(CostSnapshot::new(used / 100.0, currency, "This month").with_limit(0.0));
+    };
     let mut cost = CostSnapshot::new(
         extra.used_credits.unwrap_or(0.0) / 100.0,
         currency,
         "Monthly",
-    );
-    if let Some(limit) = extra.monthly_limit {
-        cost = cost.with_limit(limit / 100.0);
-    }
+    )
+    .with_limit(limit / 100.0);
     spend_window::project_spend_only(usage, &mut cost).then_some(cost)
 }
 
