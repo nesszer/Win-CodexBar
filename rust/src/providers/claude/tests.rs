@@ -199,7 +199,12 @@ fn passive_probe_env_disables_autoupdater_color_and_chrome() {
 
 #[test]
 fn passive_probe_env_forces_classic_claude_renderer() {
-    let env = claude_passive_probe_env(HashMap::new());
+    // Seed a user-set value so the test proves the forced "1" overrides it.
+    let base = HashMap::from([(
+        "CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN".to_string(),
+        "0".to_string(),
+    )]);
+    let env = claude_passive_probe_env(base);
     assert_eq!(
         env.get("CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN")
             .map(String::as_str),
