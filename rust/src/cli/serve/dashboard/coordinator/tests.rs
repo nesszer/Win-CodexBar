@@ -152,34 +152,39 @@ async fn forced_waiters_reuse_a_replacement_build_started_after_their_request() 
     .await
     .expect("first build never started");
 
-    // Forced callers A and B both wait on the running build (flight 0).
-    let forced_a = tokio::spawn({
-        let coordinator = coordinator.clone();
-        async move { coordinator.get_with(true).await }
-    });
-    let forced_b = tokio::spawn({
-        let coordinator = coordinator.clone();
-        async move { coordinator.get_with(true).await }
-    });
-    for _ in 0..16 {
-        tokio::task::yield_now().await;
-    }
+    // Forced callers A and B are pinned and polled by hand so their progress is
+    // controlled: both must park on the running build (flight 0) before it is
+    // released.
+    let waker = futures::task::noop_waker();
+    let mut cx = std::task::Context::from_waker(&waker);
+    let mut forced_a = Box::pin(coordinator.get_with(true));
+    let mut forced_b = Box::pin(coordinator.get_with(true));
+    assert!(
+        forced_a.as_mut().poll(&mut cx).is_pending(),
+        "forced caller A must wait on the running build"
+    );
+    assert!(
+        forced_b.as_mut().poll(&mut cx).is_pending(),
+        "forced caller B must wait on the running build"
+    );
+
+    // Release flight 0. A rejects it, starts replacement flight 1 and finishes
+    // it. Only after A completes is B polled again, so B accepts the completed
+    // replacement cache.
     let _released = release_tx.send(());
+    let a = tokio::time::timeout(Duration::from_secs(5), forced_a.as_mut())
+        .await
+        .expect("forced caller A never finished")
+        .unwrap();
+    let b = tokio::time::timeout(Duration::from_secs(5), forced_b.as_mut())
+        .await
+        .expect("forced caller B never finished")
+        .unwrap();
 
     let original = tokio::time::timeout(Duration::from_secs(5), running)
         .await
         .expect("running build never finished")
         .expect("running task panicked")
-        .unwrap();
-    let a = tokio::time::timeout(Duration::from_secs(5), forced_a)
-        .await
-        .expect("forced caller A never finished")
-        .expect("forced caller A panicked")
-        .unwrap();
-    let b = tokio::time::timeout(Duration::from_secs(5), forced_b)
-        .await
-        .expect("forced caller B never finished")
-        .expect("forced caller B panicked")
         .unwrap();
 
     assert!(
