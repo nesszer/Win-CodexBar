@@ -307,19 +307,41 @@ try {
     Write-Host "Cargo target cache: $DesktopCargoTargetDir"
     Write-Host "pnpm store cache: $PnpmStoreDir"
 
-    Invoke-Native $pnpm.Source @(
-        "--dir", "apps\desktop-tauri",
-        "install",
-        "--frozen-lockfile",
-        "--store-dir", $PnpmStoreDir
-    )
+    # Corepack picks the pnpm version from the package.json above the working
+    # directory. The source root has none, so a run from there gets Corepack's
+    # last-known-good pnpm instead of the pinned one. Run pnpm from the app
+    # folder, where packageManager pins it, and stop if another version answers.
+    $desktopAppDir = Join-Path $SourceDir "apps\desktop-tauri"
+    $packageManager = [string](Get-Content -Raw -LiteralPath (Join-Path $desktopAppDir "package.json") | ConvertFrom-Json).packageManager
+    if (-not ($packageManager -match '^pnpm@(\d+\.\d+\.\d+)$')) {
+        throw "Unexpected packageManager '$packageManager'; expected an exact pnpm pin."
+    }
+    $expectedPnpm = $Matches[1]
+    # Without CI, pnpm asks before it rebuilds node_modules, and a hidden or
+    # redirected run waits for an answer that never comes.
+    if (-not $env:CI) {
+        $env:CI = "true"
+    }
+    Push-Location $desktopAppDir
+    try {
+        $activePnpm = ((& $pnpm.Source --version) | Out-String).Trim()
+        if ($activePnpm -ne $expectedPnpm) {
+            throw "pnpm $activePnpm answers in apps\desktop-tauri; packageManager pins $expectedPnpm. Run scripts\install-release-prerequisites.ps1 or put a Corepack pnpm shim first on PATH."
+        }
+        Write-Host "pnpm $activePnpm (pinned by packageManager)"
+        Invoke-Native $pnpm.Source @(
+            "install",
+            "--frozen-lockfile",
+            "--store-dir", $PnpmStoreDir
+        )
+    } finally {
+        Pop-Location
+    }
 
     $tauriBuildLog = Join-Path $AssetsDir "tauri-build.log"
     $tauriBuildErrLog = Join-Path $AssetsDir "tauri-build.err.log"
     Write-Host "Running Tauri build. Logs: $tauriBuildLog and $tauriBuildErrLog"
     $tauriBuildArgs = @(
-        "--dir",
-        "apps\desktop-tauri",
         "exec",
         "tauri",
         "build",
@@ -340,6 +362,7 @@ try {
     $commandLine = "pnpm " + ($quotedArgs -join " ")
     $process = Start-Process -FilePath "cmd.exe" `
         -ArgumentList @("/d", "/s", "/c", $commandLine) `
+        -WorkingDirectory $desktopAppDir `
         -NoNewWindow `
         -PassThru `
         -RedirectStandardOutput $tauriBuildLog `

@@ -108,6 +108,10 @@ function Add-PrerequisitePath {
     if (@($env:Path -split ';' | Where-Object { $_ }) -notcontains $Path) {
         $env:Path = "$Path;$env:Path"
     }
+    # AssertOnly only checks this machine; it must not rewrite the saved PATH.
+    if ($AssertOnly) {
+        return
+    }
     foreach ($scope in @('Machine', 'User')) {
         try {
             $scopePath = [Environment]::GetEnvironmentVariable('Path', $scope)
@@ -544,7 +548,13 @@ if (-not $pnpm) {
 if (-not $pnpm) {
     throw "pnpm $expectedPnpm is unavailable after Corepack provisioning."
 }
-$pnpmVersion = (& $pnpm --version).Trim()
+# Ask from the app folder: Corepack resolves the version from packageManager there.
+Push-Location (Split-Path -Parent $packageJsonPath)
+try {
+    $pnpmVersion = (& $pnpm --version).Trim()
+} finally {
+    Pop-Location
+}
 if ($pnpmVersion -ne $expectedPnpm) {
     throw "pnpm $pnpmVersion is active; expected exact $expectedPnpm."
 }
