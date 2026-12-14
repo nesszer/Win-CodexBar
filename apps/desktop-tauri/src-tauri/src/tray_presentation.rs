@@ -805,6 +805,22 @@ pub(crate) fn balance_only_status_text(snapshot: &ProviderUsageSnapshot) -> Opti
         .map(str::to_string)
 }
 
+/// Upstream #5308: a balance-only provider whose headline is only a binary
+/// availability flag is not a quota. The headline must be the balance text (see
+/// [`balance_only_status_text`]), carry no window length or reset, sit at 0% or
+/// 100% used, and have no other lanes. Its tray icon is then the neutral dash
+/// instead of a full or empty meter. Real windows keep their meter.
+pub(crate) fn uses_neutral_balance_glyph(snapshot: &ProviderUsageSnapshot) -> bool {
+    let headline = &snapshot.primary;
+    balance_only_status_text(snapshot).is_some()
+        && headline.window_minutes.is_none()
+        && headline.resets_at.is_none()
+        && (headline.used_percent <= 0.0 || headline.used_percent >= 100.0)
+        && snapshot.secondary.is_none()
+        && snapshot.tertiary.is_none()
+        && snapshot.extra_rate_windows.is_empty()
+}
+
 /// Balance text for a balance-carrying provider whose headline window is
 /// informational (no monthly meter), such as `$6.76` for Nous Portal or the
 /// LithosAI prepaid balance. It is the first reported `display_details` row in
@@ -937,6 +953,10 @@ fn selected_tray_percents_at(
     settings: &Settings,
     now: DateTime<Utc>,
 ) -> (f64, Option<f64>) {
+    if uses_neutral_balance_glyph(snapshot) {
+        // A balance is not a quota meter, so draw the neutral dash (upstream #5308).
+        return (codexbar::tray::UNKNOWN_PERCENT, None);
+    }
     let (selected, companion) =
         crate::usage_metric::selected_usage_icon_windows_at(snapshot, settings, now);
     let primary = if crate::usage_metric::selected_named_extra_is_unknown(snapshot, settings) {
