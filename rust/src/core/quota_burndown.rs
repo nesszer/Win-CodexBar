@@ -421,36 +421,31 @@ impl QuotaBurndownModel {
             .map(|entry| (entry.captured_at, entry.used_percent, entry.resets_at))
             .collect();
 
-        // Same-timestamp entries collapse to the latest value (the live
-        // reading wins a tie), matching upstream's overwrite rule.
+        // Historical entries and the live reading share one timeline. The sort
+        // is stable and the live reading is pushed last, so it wins a timestamp
+        // tie before any decrease is judged. Judging the live reading apart from
+        // history let a decrease across different resets survive when a
+        // historical point shared its timestamp.
+        historical.push((now, window.used_percent, Some(reset)));
         historical.sort_by_key(|(captured_at, _, _)| *captured_at);
-        let mut deduped: Vec<(DateTime<Utc>, f64, Option<DateTime<Utc>>)> =
+        let mut timeline: Vec<(DateTime<Utc>, f64, Option<DateTime<Utc>>)> =
             Vec::with_capacity(historical.len());
         for (date, used, resets_at) in historical {
-            if let Some(last) = deduped.last_mut()
+            if let Some(last) = timeline.last_mut()
                 && last.0 == date
             {
                 *last = (date, used, resets_at);
                 continue;
             }
-            deduped.push((date, used, resets_at));
+            timeline.push((date, used, resets_at));
         }
 
-        // Walk history + the live reading: a decrease in used percent starts
-        // a new segment (upstream's reset-boundary segmentation). A decrease
-        // within the tolerance is kept when both readings share the same known
-        // reset timestamp.
+        // Walk the timeline: a decrease in used percent starts a new segment
+        // (upstream's reset-boundary segmentation). A decrease within the
+        // tolerance is kept only when both readings share the same known reset.
         let mut current: Vec<(DateTime<Utc>, f64, Option<DateTime<Utc>>)> = Vec::new();
-        for (date, used, resets_at) in
-            deduped
-                .into_iter()
-                .chain(std::iter::once((now, window.used_percent, Some(reset))))
-        {
-            if let Some(last) = current.last_mut() {
-                if last.0 == date {
-                    *last = (date, used, resets_at);
-                    continue;
-                }
+        for (date, used, resets_at) in timeline {
+            if let Some(last) = current.last() {
                 let allowed_drop = if resets_at.is_some() && resets_at == last.2 {
                     usage_decrease_tolerance
                 } else {
@@ -653,6 +648,25 @@ mod tests {
         assert!((tolerant.samples[1].remaining_percent - 22.27).abs() < 1e-9);
         assert_eq!(tolerant.samples[2].captured_at, now);
         assert!((tolerant.samples[2].remaining_percent - 20.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn live_reading_wins_timestamp_tie_before_cross_reset_decrease() {
+        let now = at("2026-09-30T12:00:00Z");
+        let reset = now + chrono::Duration::hours(2);
+        let entries = vec![
+            entry("2026-09-30T10:00:00Z", 80.0, Some("2026-09-30T14:01:00Z")),
+            entry("2026-09-30T12:00:00Z", 77.5, Some("2026-09-30T14:01:00Z")),
+        ];
+        // Live reading at the same timestamp with a different (14:00) reset.
+        let live = window(77.5, 300, reset);
+
+        let model =
+            QuotaBurndownModel::build_with_usage_decrease_tolerance(&entries, &live, now, 2.5)
+                .unwrap();
+        assert_eq!(model.samples.len(), 1, "cross-reset 2.5 drop must start a segment");
+        assert_eq!(model.samples[0].captured_at, now);
+        assert!((model.samples[0].remaining_percent - 22.5).abs() < 1e-9);
     }
 
     #[test]
