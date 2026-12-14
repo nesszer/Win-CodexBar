@@ -615,6 +615,151 @@ async fn denied_account_after_an_unapplied_one_keeps_the_status_row() {
 }
 
 #[tokio::test]
+async fn monthly_renewals_sum_applied_grants_and_expire_the_spendable_balance() {
+    let mut server = Server::new_async().await;
+    // The used-up grant comes first and expires sooner. It adds neither balance
+    // nor expiry, and its billing account still appears in the list.
+    let spent = credit(offer(
+        json!([1_825_588_800, 0]),
+        json!([
+            ["USD", 100],
+            ["USD", 0],
+            "billingAccounts/000000-AAAAAA-BBBBBB"
+        ]),
+    ));
+    let renewal = credit(offer(
+        json!([1_827_835_200, 0]),
+        json!([
+            ["USD", 100],
+            ["USD", 57],
+            "billingAccounts/000000-CCCCCC-DDDDDD"
+        ]),
+    ));
+    let mocks = vec![
+        page_mock(&mut server, 0, 200, &page(SOMEONE), 1).await,
+        rpc_mock(
+            &mut server,
+            0,
+            200,
+            &envelope(Some(payload(&[spent, renewal]))),
+            1,
+        )
+        .await,
+    ];
+    let result = walk(&server).await.unwrap();
+    for mock in &mocks {
+        mock.assert_async().await;
+    }
+    assert!((result.usage.primary.used_percent - 71.5).abs() < 1e-6);
+    let expiry = day(DateTime::from_timestamp(1_827_835_200, 0).unwrap());
+    let detail = format!("$57.00 of $200.00 left · Expires {expiry}");
+    assert_eq!(
+        result.usage.primary.reset_description.as_deref(),
+        Some(detail.as_str())
+    );
+    let cost = result.cost.as_ref().expect("monthly cost");
+    assert_eq!(cost.balance, Some(57.0));
+    assert!((cost.used - 143.0).abs() < 1e-9, "used: {}", cost.used);
+    assert_eq!(
+        row(&result, "Billing account").unwrap().value(),
+        "000000-AAAAAA-BBBBBB, 000000-CCCCCC-DDDDDD"
+    );
+}
+
+#[tokio::test]
+async fn expired_and_unapplied_grants_do_not_mask_or_add_to_spendable_credit() {
+    let mut server = Server::new_async().await;
+    // The unapplied grant and the expired grant come before the spendable one.
+    let expired = credit(offer(
+        json!([1, 0]),
+        json!([
+            ["USD", 100],
+            ["USD", 90],
+            "billingAccounts/000000-CCCCCC-DDDDDD"
+        ]),
+    ));
+    let mocks = vec![
+        page_mock(&mut server, 0, 200, &page(SOMEONE), 1).await,
+        rpc_mock(
+            &mut server,
+            0,
+            200,
+            &envelope(Some(payload(&[unapplied(), expired, applied()]))),
+            1,
+        )
+        .await,
+    ];
+    let result = walk(&server).await.unwrap();
+    for mock in &mocks {
+        mock.assert_async().await;
+    }
+    assert!((result.usage.primary.used_percent - 18.3).abs() < 1e-6);
+    assert!(!result.usage.primary.is_informational);
+    assert_eq!(result.cost.as_ref().unwrap().balance, Some(81.7));
+    assert!(row(&result, "Status").is_none());
+    assert_eq!(
+        row(&result, "Billing account").unwrap().value(),
+        "000000-AAAAAA-BBBBBB"
+    );
+}
+
+#[tokio::test]
+async fn lapsed_grants_keep_the_no_credit_error_and_hide_the_status_row() {
+    // Account 0 holds an unapplied grant. Account 1 holds only an expired one,
+    // so the walk ends with no spendable credit and no "Not applied" status.
+    let expired = credit(offer(json!([1, 0]), applied_billing()));
+    let mut server = Server::new_async().await;
+    let mocks = vec![
+        page_mock(&mut server, 0, 200, &page(SOMEONE), 1).await,
+        rpc_mock(
+            &mut server,
+            0,
+            200,
+            &envelope(Some(payload(&[unapplied()]))),
+            1,
+        )
+        .await,
+        page_mock(&mut server, 1, 200, &page("\"second@example.com\""), 1).await,
+        rpc_mock(&mut server, 1, 200, &envelope(Some(payload(&[expired]))), 1).await,
+        page_mock(&mut server, 2, 302, "", 1).await,
+    ];
+    let error = walk(&server).await.unwrap_err();
+    for mock in &mocks {
+        mock.assert_async().await;
+    }
+    assert_eq!(message(error), NO_CREDIT);
+}
+
+#[tokio::test]
+async fn grants_in_different_currencies_fail_closed() {
+    let mut server = Server::new_async().await;
+    let eur = credit(offer(
+        json!([1_825_588_800, 0]),
+        json!([
+            ["EUR", 90],
+            ["EUR", 10],
+            "billingAccounts/000000-AAAAAA-BBBBBB"
+        ]),
+    ));
+    let mocks = vec![
+        page_mock(&mut server, 0, 200, &page(SOMEONE), 1).await,
+        rpc_mock(
+            &mut server,
+            0,
+            200,
+            &envelope(Some(payload(&[applied(), eur]))),
+            1,
+        )
+        .await,
+    ];
+    let error = walk(&server).await.unwrap_err();
+    for mock in &mocks {
+        mock.assert_async().await;
+    }
+    assert!(matches!(error, ProviderError::Parse(_)));
+}
+
+#[tokio::test]
 async fn drifted_benefit_shapes_fail_closed() {
     let string_offer = json!([19, 2, null, null, null, null, null, null, [1], "drift"]);
     let payloads = [
