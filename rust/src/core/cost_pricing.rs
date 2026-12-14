@@ -220,6 +220,13 @@ static CODEX_PRICING: LazyLock<HashMap<&'static str, CodexPricing>> = LazyLock::
                 .with_cache_write(2.5e-6)
                 .with_long_context(4e-6, 1.5e-5, 2e-7, Some(5e-6)),
         ),
+        // GPT-6.3 Astra (upstream CostUsagePricing.swift:169-170). Same rates as GPT-6.2 Astra.
+        (
+            "gpt-6.3-astra",
+            CodexPricing::new(8e-6, 4e-5, 4e-7)
+                .with_cache_write(1e-5)
+                .with_long_context(1.6e-5, 6e-5, 8e-7, Some(2e-5)),
+        ),
         // GPT-6.2 Astra and Sol (upstream CostUsagePricing.swift:167-170). Sol's rates
         // equal GPT-6.1 Sol's; Astra's are higher. Long-context rates apply to the whole
         // request above 272K input tokens, as for GPT-6.1 Sol.
@@ -416,14 +423,15 @@ impl CostUsagePricing {
     /// cost × multiplier. Returns `None` for models without a Fast lane.
     ///
     /// Multipliers: gpt-5.4, gpt-5.4-mini, gpt-5.6-sol, gpt-5.6-terra,
-    /// gpt-5.6-luna, gpt-6-astra, gpt-6.1-sol, gpt-6.1-terra, gpt-6-luna, gpt-6.2-astra, gpt-6.2-sol → 2.0;
+    /// gpt-5.6-luna, gpt-6-astra, gpt-6.1-sol, gpt-6.1-terra, gpt-6-luna, gpt-6.2-astra, gpt-6.2-sol,
+    /// gpt-6.3-astra → 2.0;
     /// gpt-5.5 → 2.5; else nil.
     pub fn codex_api_fast_multiplier(model: &str) -> Option<f64> {
         let base = Self::codex_fast_base_model(model);
         match base.as_str() {
             "gpt-5.4" | "gpt-5.4-mini" | "gpt-5.6-sol" | "gpt-5.6-terra" | "gpt-5.6-luna"
             | "gpt-6-astra" | "gpt-6.1-sol" | "gpt-6.1-terra" | "gpt-6-luna" | "gpt-6.2-astra"
-            | "gpt-6.2-sol" => Some(2.0),
+            | "gpt-6.2-sol" | "gpt-6.3-astra" => Some(2.0),
             "gpt-5.5" => Some(2.5),
             _ => None,
         }

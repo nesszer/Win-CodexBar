@@ -166,6 +166,7 @@ pub(super) fn codex_fast_allows_long_context(model: &str) -> bool {
             | "gpt-6-luna"
             | "gpt-6.2-astra"
             | "gpt-6.2-sol"
+            | "gpt-6.3-astra"
     )
 }
 
