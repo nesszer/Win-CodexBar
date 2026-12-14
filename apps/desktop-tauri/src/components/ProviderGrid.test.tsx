@@ -71,3 +71,22 @@ describe("ProviderGrid", () => {
     expect(container.querySelector(".provider-grid__icon-overview")?.textContent).toBe("⊞");
   });
 });
+
+describe("ProviderGrid loading placeholders", () => {
+  it("draws no quota track for a provider still waiting for its first reading", () => {
+    const loaded = {
+      ...providerPlaceholder("claude", "Claude"),
+      sourceLabel: "oauth",
+      updatedAt: new Date().toISOString(),
+    };
+    const { container } = render(
+      <ProviderGrid
+        providers={[providerPlaceholder("codex", "Codex"), loaded]}
+        selectedProviderId={null}
+        showAsUsed={false}
+        onSelect={() => {}}
+      />,
+    );
+    expect(container.querySelectorAll(".provider-grid__weekly-track")).toHaveLength(1);
+  });
+});
