@@ -655,6 +655,38 @@ fn resolves_cli_reset_occurrences_in_the_reported_timezone() {
 }
 
 #[test]
+fn window_progress_suffix_does_not_hide_reset_dates() {
+    let now = "2026-03-12T09:45:00Z".parse::<DateTime<Utc>>().unwrap();
+
+    assert_eq!(
+        parse_claude_reset_date("Resets 1:30pm (Europe/Paris) · 1h 15m of 5h", now, None),
+        Some("2026-03-12T12:30:00Z".parse().unwrap())
+    );
+    assert_eq!(
+        parse_claude_reset_date(
+            "Resets Mar 17 at 8am (Europe/Paris) · day 2 of 7",
+            now,
+            None
+        ),
+        Some("2026-03-17T07:00:00Z".parse().unwrap())
+    );
+
+    let limits = extract_cli_scoped_weekly_limits(
+        "Current week (Sonnet only)\n14% used\nResets Mar 17 at 8am (Europe/Paris) · day 2 of 7",
+        now,
+    );
+    assert_eq!(limits.len(), 1);
+    assert_eq!(
+        limits[0].window.resets_at,
+        Some("2026-03-17T07:00:00Z".parse().unwrap())
+    );
+    assert_eq!(
+        limits[0].window.reset_description.as_deref(),
+        Some("Resets Mar 17 at 8am (Europe/Paris) · day 2 of 7")
+    );
+}
+
+#[test]
 fn timezone_less_resets_use_the_supplied_system_zone() {
     let now = "2026-03-07T18:00:00Z".parse::<DateTime<Utc>>().unwrap();
 

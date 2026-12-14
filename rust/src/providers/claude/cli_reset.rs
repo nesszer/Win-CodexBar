@@ -207,6 +207,11 @@ fn normalize_claude_reset_text(text: &str, system_timezone: Tz) -> Option<(Strin
         .unwrap_or(text)
         .trim()
         .to_string();
+    // Newer CLIs append window progress after the reset ("· day 2 of 7", "· 1h 15m of 5h").
+    if let Some(separator) = raw.find('·') {
+        raw.truncate(separator);
+        raw = raw.trim_end().to_string();
+    }
     let timezone = raw
         .rfind('(')
         .filter(|_| raw.ends_with(')'))
