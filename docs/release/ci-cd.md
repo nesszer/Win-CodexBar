@@ -83,13 +83,18 @@ through this manual path instead:
 2. Build from that exact commit with the local release builder:
 
    ~~~powershell
-   .\scripts\windows-release-build.ps1 -Ref <full-40-character-sha> -SmokeInstall
+   .\scripts\windows-release-build.ps1 -Ref <full-40-character-sha>
    ~~~
 
    It writes the installer, the portable exe and the CLI zip, each with a
    `.sha256` sidecar, to `<WorkRoot>\assets`. Recompute each hash and compare
-   it with its sidecar before uploading.
-3. Create the tag and a draft release on that same commit, with the six assets.
+   it with its sidecar before uploading. Add `-SmokeInstall` only on a
+   disposable Windows VM: it stops CodexBar, installs over an existing install
+   and then uninstalls it.
+3. Check the tag first. `gh release create` reuses an existing `vX.Y.Z` tag and
+   ignores `--target` then. If the tag exists, it must point to the build SHA;
+   if it points elsewhere, stop and resolve that before going on. Then create
+   the tag and a draft release on that commit, with the six assets.
    Use the title `Win-CodexBar X.Y.Z` and the changelog entry as the body (see
    NOTES_TEMPLATE.md):
 
@@ -99,9 +104,12 @@ through this manual path instead:
 
 4. Download the draft's assets, compare their hashes with the sidecars, then
    publish the draft. Keep the unsigned-artifacts footer in the notes.
-5. The tag push also starts `.github/workflows/release.yml`. It fails at
-   "Verify SignPath production configuration", before it builds or uploads
-   anything. That failure is expected while signing is not configured.
+5. The tag push also starts `.github/workflows/release.yml`. While the SignPath
+   credentials (`SIGNPATH_API_TOKEN`, `SIGNPATH_RELEASE_CERT_THUMBPRINT`) are
+   missing, it fails at "Verify SignPath production configuration", before it
+   builds or uploads anything; that failure is expected. A failure at any other
+   step means the credentials exist but signing is not ready: read that run
+   before publishing, and check that it left no draft or assets behind.
 
 ## Local checks
 
