@@ -276,7 +276,7 @@ fn plan_observation_is_carried_from_fetch_result_for_the_hook() {
 
 /// U87-006: Nous Portal leaves its day and week lane labels to the provider
 /// spec (`nous::tests` asserts the snapshot carries none), so the bridge must
-/// name them Daily and Weekly and label the month lane by its cadence.
+/// name them Daily and Weekly and carry the provider's Monthly key for the month lane.
 #[test]
 fn nous_lanes_take_daily_weekly_and_monthly_labels_at_the_bridge() {
     let now = chrono::Utc::now();
@@ -307,4 +307,6 @@ fn nous_lanes_take_daily_weekly_and_monthly_labels_at_the_bridge() {
     assert_eq!(bridged["primaryLabel"], "Daily");
     assert_eq!(bridged["secondaryLabel"], "Weekly");
     assert_eq!(bridged["tertiaryLabel"], "monthly");
+    // Upstream names the Nous month lane "Monthly", not the generic cadence.
+    assert_eq!(bridged["tertiaryLabelKey"], "ProviderLabelMonthly");
 }

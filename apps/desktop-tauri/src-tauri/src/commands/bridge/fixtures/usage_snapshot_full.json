@@ -1,5 +1,6 @@
 {
   "tertiaryLabel": "monthly",
+  "tertiaryLabelKey": "monthlyLabel",
   "providerId": "codex",
   "displayName": "Codex",
   "primary": {

@@ -16,7 +16,12 @@ import type { WayfinderUsageSnapshot } from "./WayfinderUsageSnapshot";
 /**
  * Provider payload after applying settings-driven cross-surface presentation.
  */
-export type ProviderUsagePresentationSnapshot = { selectedMetric: RateWindowSnapshot, hiddenUsageItemIds?: Array<string>, tertiaryLabel: string | null, providerId: string, displayName: string, primary: RateWindowSnapshot, primaryLabel: string | null, secondary: RateWindowSnapshot | null, secondaryLabel: string | null, 
+export type ProviderUsagePresentationSnapshot = { selectedMetric: RateWindowSnapshot, hiddenUsageItemIds?: Array<string>, tertiaryLabel: string | null, 
+/**
+ * Locale key that names the tertiary lane instead of `tertiary_label`
+ * (provider-owned, see `ProviderMetadata::tertiary_label_key`).
+ */
+tertiaryLabelKey?: string, providerId: string, displayName: string, primary: RateWindowSnapshot, primaryLabel: string | null, secondary: RateWindowSnapshot | null, secondaryLabel: string | null, 
 /**
  * Locale key that names the secondary lane instead of `secondary_label`
  * (provider-owned, see `UsageSnapshot::secondary_label_key`).
