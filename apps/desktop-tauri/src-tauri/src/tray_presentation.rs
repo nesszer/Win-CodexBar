@@ -506,6 +506,7 @@ pub(crate) fn metric_status_label(
     .or_else(|| balance_status_label(snapshot))
     .or_else(|| hidden_primary_status_label(snapshot, settings, language))
     .or_else(|| automatic_lane_status_label(snapshot, settings, language))
+    .or_else(|| prepaid_wallet_status_label(snapshot, settings))
     .unwrap_or_else(|| {
         headline_status_label(
             snapshot,
@@ -779,6 +780,34 @@ pub(crate) fn tokens_per_minute_status(
                 codexbar::locale::LocaleKey::TrayTokensPerMinuteUnavailable,
             ),
         },
+    )
+}
+
+/// Automatic status text for a provider whose only reading is a prepaid
+/// wallet (upstream #5134, Grok): the wallet amount in place of the
+/// informational headline ("Usage unavailable"). Opt-in per provider through
+/// `prepaid_balance_in_auto_status`. A headline with a quota meter, and any
+/// other metric preference, keep their own text.
+fn prepaid_wallet_status_label(
+    snapshot: &ProviderUsageSnapshot,
+    settings: &Settings,
+) -> Option<String> {
+    let provider = ProviderId::from_cli_name(&snapshot.provider_id)?;
+    if !provider.shows_prepaid_balance_in_auto_status()
+        || settings.get_provider_metric(provider) != MetricPreference::Automatic
+        || !headline_window(snapshot).is_informational
+    {
+        return None;
+    }
+    let cost = snapshot.cost.as_ref()?;
+    let balance = cost.balance.filter(|balance| balance.is_finite())?;
+    Some(
+        cost.formatted_balance
+            .as_deref()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| codexbar::core::format_currency(balance, &cost.currency_code)),
     )
 }
 

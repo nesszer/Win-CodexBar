@@ -45,6 +45,10 @@ pub(crate) struct ProviderSpec {
     /// `ProviderMetadata.balanceOnly`). Surfaces show the headline description
     /// as the balance text where a percentage would otherwise appear.
     pub(crate) balance_only: bool,
+    /// Automatic tray status reads the prepaid wallet (the cost snapshot's
+    /// balance) when the headline has no quota meter (upstream #5134, Grok).
+    /// A reported quota window keeps its percentage.
+    pub(crate) prepaid_balance_in_auto_status: bool,
     /// Whether the status-page URL in `metadata` is polled by the status
     /// module. Off by default: a `status(...)` URL alone is only a UI link.
     pub(crate) status_page_polled: bool,
@@ -135,6 +139,11 @@ impl ProviderSpec {
         self
     }
 
+    const fn prepaid_balance_in_auto_status(mut self) -> Self {
+        self.prepaid_balance_in_auto_status = true;
+        self
+    }
+
     /// Opt this provider's `status_page_url` into status polling.
     const fn poll_status_page(mut self) -> Self {
         self.status_page_polled = true;
@@ -191,6 +200,7 @@ const fn spec(
         parse_aliases: &[],
         balance_detail_ids: &[],
         balance_only: false,
+        prepaid_balance_in_auto_status: false,
         status_page_polled: false,
         cookie_source_values: &[],
         has_native_cost_history: false,
@@ -504,6 +514,7 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
         .cookie("grok.com")
         .dashboard("https://grok.com/?_s=usage")
         .status("https://status.x.ai")
+        .prepaid_balance_in_auto_status()
         .aliases(&["supergrok"])
         .parse_aliases(&["super-grok"]),
     spec(P::ElevenLabs, "elevenlabs", "ElevenLabs", "#111827")

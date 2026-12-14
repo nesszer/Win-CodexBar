@@ -1712,6 +1712,53 @@ fn balance_only_deepseek_status_row_reads_its_balance() {
     );
 }
 
+/// A Grok snapshot with a prepaid wallet of `$12.34`. `used_percent` is the
+/// quota reading, or the informational headline when `quota` is false.
+fn grok_wallet_snapshot(used_percent: f64, quota: bool) -> ProviderUsageSnapshot {
+    let mut snapshot =
+        fake_snapshot_with("grok", "Grok", used_percent, None, None, Some((0.0, 0.0)));
+    if quota {
+        snapshot.primary.window_minutes = Some(10080);
+    } else {
+        snapshot.primary.is_informational = true;
+        snapshot.primary.reset_description = Some("Usage unavailable".to_string());
+    }
+    if let Some(cost) = snapshot.cost.as_mut() {
+        cost.limit = None;
+        cost.remaining = None;
+        cost.formatted_limit = None;
+        cost.period = "Prepaid balance".to_string();
+        cost.balance = Some(12.34);
+        cost.formatted_balance = Some("$12.34".to_string());
+    }
+    snapshot
+}
+
+#[test]
+fn automatic_status_shows_grok_prepaid_wallet_without_quota() {
+    let settings = Settings {
+        tray_icon_mode: TrayIconMode::PerProvider,
+        show_as_used: true,
+        ..Settings::default()
+    };
+    // Upstream #5134: a wallet-only Grok answer has no quota percent, so the
+    // automatic row reads the wallet instead of the informational headline.
+    let wallet = vec![grok_wallet_snapshot(0.0, false)];
+    let plan = TrayPresentationPlan::resolve(&settings, &wallet, None);
+    assert_eq!(
+        plan.status_labels(Language::English),
+        vec![("grok".to_string(), "Grok $12.34".to_string())]
+    );
+
+    // A reported quota window keeps its percentage over the wallet.
+    let metered = vec![grok_wallet_snapshot(25.0, true)];
+    let plan = TrayPresentationPlan::resolve(&settings, &metered, None);
+    assert_eq!(
+        plan.status_labels(Language::English),
+        vec![("grok".to_string(), "Grok 25% used".to_string())]
+    );
+}
+
 #[test]
 fn balance_only_deepseek_icon_is_a_neutral_dash_not_a_meter() {
     // Upstream #5308: a balance is not a quota. A binary 0% headline with the
