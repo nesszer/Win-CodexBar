@@ -123,6 +123,10 @@ describe("ExtraUsageBlock reset line", () => {
 });
 
 describe("ExtraUsageBlock display currency", () => {
+  // The display formatter follows the runtime locale, so build expectations with it.
+  const usd = (amount: number) =>
+    new Intl.NumberFormat(undefined, { style: "currency", currency: "USD" }).format(amount);
+
   afterEach(() => {
     currency.preferredCode = "AUTO";
     currency.rates = {};
@@ -143,10 +147,12 @@ describe("ExtraUsageBlock display currency", () => {
   it("converts a EUR cost to the preferred USD display currency", () => {
     currency.preferredCode = "USD";
     currency.rates = { EUR: 0.5 };
-    render(
+    const { container } = render(
       <ExtraUsageBlock providerId="claude" cost={eurCost()} style="detailed" resetTimeRelative={false} />,
     );
-    expect(screen.getByText(/\$20\.00 \/ \$80\.00/)).toHaveClass("card-extra__spend");
+    expect(container.querySelector(".card-extra__spend")?.textContent).toContain(
+      `${usd(20)} / ${usd(80)}`,
+    );
     expect(screen.queryByText(/€/)).toBeNull();
   });
 
@@ -169,7 +175,7 @@ describe("ExtraUsageBlock display currency", () => {
         resetTimeRelative={false}
       />,
     );
-    expect(container.querySelector(".card-extra__caption")?.textContent).toMatch(/\$20\.00$/);
+    expect(container.querySelector(".card-extra__caption")?.textContent?.endsWith(usd(20))).toBe(true);
   });
 
   it("keeps the Mistral caption in the cost currency under AUTO", () => {
