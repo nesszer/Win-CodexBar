@@ -725,6 +725,19 @@ async fn reads_login_token_from_auth_file_and_resolves_it() {
         CodeBuddyProvider::new().resolve_credential(&isolated),
         Ok(Credential::Bearer(_))
     ));
+
+    // Nor does an account selected in Settings whose cookie is unusable, as
+    // the shell builds it (the desktop does not mark CodeBuddy as isolated).
+    let selected = FetchContext {
+        source_mode: SourceMode::Auto,
+        token_account_kind: Some(crate::core::TokenAccountKind::Cookie),
+        manual_cookie_header: Some("   ".into()),
+        ..Default::default()
+    };
+    assert!(!matches!(
+        CodeBuddyProvider::new().resolve_credential(&selected),
+        Ok(Credential::Bearer(_))
+    ));
 }
 
 #[test]

@@ -230,10 +230,9 @@ impl CodeBuddyProvider {
         if let Some(from_file) = read_cookie_file() {
             return Ok(Credential::Cookie(from_file));
         }
-        // An isolated token account must not pick up the machine's own login.
-        if !ctx.token_account_isolated
-            && let Some(token) = read_login_token()
-        {
+        // A selected token account must not pick up the machine's own login.
+        let account_selected = ctx.token_account_isolated || ctx.token_account_kind.is_some();
+        if !account_selected && let Some(token) = read_login_token() {
             return Ok(Credential::Bearer(token));
         }
         self.browser_cookie_credential()
