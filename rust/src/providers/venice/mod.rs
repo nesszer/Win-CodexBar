@@ -97,6 +97,8 @@ fn session_token_from_body(body: &[u8]) -> Result<String, SessionTokenError> {
 
 pub struct VeniceProvider {
     client: Client,
+    balance_url: String,
+    rate_limits_url: String,
 }
 
 #[derive(Debug)]
@@ -126,11 +128,17 @@ impl VeniceWebFailure {
 
 impl VeniceProvider {
     pub fn new() -> Self {
+        Self::with_urls(VENICE_BALANCE_URL, VENICE_RATE_LIMITS_URL)
+    }
+
+    fn with_urls(balance_url: &str, rate_limits_url: &str) -> Self {
         Self {
             client: crate::core::credentialed_http_client_builder()
                 .timeout(std::time::Duration::from_secs(15))
                 .build()
                 .unwrap_or_else(|_| Client::new()),
+            balance_url: balance_url.to_string(),
+            rate_limits_url: rate_limits_url.to_string(),
         }
     }
 
@@ -141,7 +149,7 @@ impl VeniceProvider {
     async fn fetch_api(&self, api_key: &str) -> Result<UsageSnapshot, ProviderError> {
         let response = self
             .client
-            .get(VENICE_BALANCE_URL)
+            .get(&self.balance_url)
             .bearer_auth(api_key)
             .header("Accept", "application/json")
             .send()
@@ -153,14 +161,14 @@ impl VeniceProvider {
             // balance from the rate-limits endpoint, so try that before giving up.
             let fallback = self
                 .client
-                .get(VENICE_RATE_LIMITS_URL)
+                .get(&self.rate_limits_url)
                 .bearer_auth(api_key)
                 .header("Accept", "application/json")
                 .send()
                 .await?;
             let fallback_status = fallback.status();
             let body = fallback.bytes().await?;
-            let balance = balance_from_rate_limits(fallback_status, &body)?;
+            let balance = balance_from_rate_limits(status, fallback_status, &body)?;
             return Ok(snapshot_from_balance(&balance));
         }
         if !status.is_success() {
@@ -263,14 +271,19 @@ fn snapshot_from_session_body(
 /// Maps the rate-limits reply used after billing rejects the key. The reply
 /// does not name the consumption currency, so it is inferred the way upstream
 /// does: DIEM while DIEM is positive, otherwise USD whenever a USD balance is
-/// reported (zero or negative included). A rejected rate-limits call is an
-/// auth failure; any other non-200 is an error and does not fall back further.
+/// reported (zero or negative included). A rejected rate-limits call reports the
+/// billing status, as upstream does; any other non-200 is an error and does not
+/// fall back further.
 fn balance_from_rate_limits(
+    billing_status: reqwest::StatusCode,
     status: reqwest::StatusCode,
     body: &[u8],
 ) -> Result<VeniceBalanceResponse, ProviderError> {
     if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
-        return Err(ProviderError::AuthRequired);
+        return Err(ProviderError::Other(format!(
+            "Venice API error: HTTP {}",
+            billing_status.as_u16()
+        )));
     }
     if !status.is_success() {
         return Err(ProviderError::Other(format!(

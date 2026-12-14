@@ -754,7 +754,7 @@ fn rate_limits_balance(
     status: reqwest::StatusCode,
     body: &str,
 ) -> Result<VeniceBalanceResponse, ProviderError> {
-    balance_from_rate_limits(status, body.as_bytes())
+    balance_from_rate_limits(reqwest::StatusCode::UNAUTHORIZED, status, body.as_bytes())
 }
 
 #[test]
@@ -834,16 +834,114 @@ fn inference_key_fallback_without_any_balance_has_no_currency() {
 }
 
 #[test]
-fn rate_limits_rejection_stays_an_auth_failure() {
-    for status in [
-        reqwest::StatusCode::UNAUTHORIZED,
-        reqwest::StatusCode::FORBIDDEN,
+fn rate_limits_rejection_reports_the_billing_status() {
+    use reqwest::StatusCode;
+    for (billing, fallback) in [
+        (StatusCode::UNAUTHORIZED, StatusCode::UNAUTHORIZED),
+        (StatusCode::UNAUTHORIZED, StatusCode::FORBIDDEN),
+        (StatusCode::FORBIDDEN, StatusCode::UNAUTHORIZED),
+        (StatusCode::FORBIDDEN, StatusCode::FORBIDDEN),
     ] {
-        assert!(matches!(
-            rate_limits_balance(status, "{}"),
-            Err(ProviderError::AuthRequired)
-        ));
+        let Err(ProviderError::Other(message)) = balance_from_rate_limits(billing, fallback, b"{}")
+        else {
+            panic!("a rejected key must fail with the billing status");
+        };
+        assert_eq!(
+            message,
+            format!("Venice API error: HTTP {}", billing.as_u16())
+        );
     }
+}
+
+#[tokio::test]
+async fn fetch_api_reads_the_key_balance_only_after_a_billing_rejection() {
+    let mut server = mockito::Server::new_async().await;
+    let billing = server
+        .mock("GET", "/billing/balance")
+        .match_header("authorization", "Bearer venice-test")
+        .with_status(403)
+        .expect(1)
+        .create_async()
+        .await;
+    let rate_limits = server
+        .mock("GET", "/rate_limits")
+        .match_header("authorization", "Bearer venice-test")
+        .with_status(200)
+        .with_body(r#"{"data":{"accessPermitted":true,"balances":{"USD":0,"DIEM":3.5}}}"#)
+        .expect(1)
+        .create_async()
+        .await;
+    let provider = VeniceProvider::with_urls(
+        &format!("{}/billing/balance", server.url()),
+        &format!("{}/rate_limits", server.url()),
+    );
+
+    let usage = provider
+        .fetch_api("venice-test")
+        .await
+        .expect("a rejected billing call should fall back to the key balance");
+
+    billing.assert_async().await;
+    rate_limits.assert_async().await;
+    assert_eq!(usage.primary.used_percent, 0.0);
+}
+
+#[tokio::test]
+async fn fetch_api_rejected_fallback_reports_the_billing_status() {
+    let mut server = mockito::Server::new_async().await;
+    let billing = server
+        .mock("GET", "/billing/balance")
+        .with_status(401)
+        .expect(1)
+        .create_async()
+        .await;
+    let rate_limits = server
+        .mock("GET", "/rate_limits")
+        .with_status(403)
+        .expect(1)
+        .create_async()
+        .await;
+    let provider = VeniceProvider::with_urls(
+        &format!("{}/billing/balance", server.url()),
+        &format!("{}/rate_limits", server.url()),
+    );
+
+    let Err(ProviderError::Other(message)) = provider.fetch_api("venice-test").await else {
+        panic!("a rejected key must fail with the billing status");
+    };
+
+    billing.assert_async().await;
+    rate_limits.assert_async().await;
+    assert_eq!(message, "Venice API error: HTTP 401");
+}
+
+#[tokio::test]
+async fn fetch_api_billing_server_errors_do_not_fall_back() {
+    let mut server = mockito::Server::new_async().await;
+    let billing = server
+        .mock("GET", "/billing/balance")
+        .with_status(500)
+        .expect(1)
+        .create_async()
+        .await;
+    let rate_limits = server
+        .mock("GET", "/rate_limits")
+        .with_status(200)
+        .expect(0)
+        .create_async()
+        .await;
+    let provider = VeniceProvider::with_urls(
+        &format!("{}/billing/balance", server.url()),
+        &format!("{}/rate_limits", server.url()),
+    );
+
+    let Err(ProviderError::Other(message)) = provider.fetch_api("venice-test").await else {
+        panic!("a billing server error must not fall back");
+    };
+
+    billing.assert_async().await;
+    rate_limits.assert_async().await;
+    assert!(message.contains("returned status 500"), "{message}");
 }
 
 #[test]
