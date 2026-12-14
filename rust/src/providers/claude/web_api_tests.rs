@@ -932,6 +932,131 @@ async fn free_plus_team_login_reads_the_team_organization_with_windows() {
 }
 
 #[tokio::test]
+async fn fallback_probes_at_most_four_other_organizations() {
+    let mut server = mockito::Server::new_async().await;
+    let list = crate::providers::test_support::mock_response_expect(
+        &mut server,
+        "GET",
+        "/organizations",
+        200,
+        r#"[{"uuid": "free"}, {"uuid": "a"}, {"uuid": "b"}, {"uuid": "c"}, {"uuid": "d"}, {"uuid": "team"}]"#,
+        2,
+    )
+    .await;
+    let free = crate::providers::test_support::mock_response_expect(
+        &mut server,
+        "GET",
+        "/organizations/free/usage",
+        200,
+        NO_WINDOWS,
+        1,
+    )
+    .await;
+    let mut probed = Vec::new();
+    for org in ["a", "b", "c", "d"] {
+        let path = format!("/organizations/{org}/usage");
+        probed.push(
+            crate::providers::test_support::mock_response_expect(
+                &mut server,
+                "GET",
+                path.as_str(),
+                200,
+                NO_WINDOWS,
+                1,
+            )
+            .await,
+        );
+    }
+    // The fifth other organization is past the cap, so it is never asked.
+    let team = crate::providers::test_support::mock_response_expect(
+        &mut server,
+        "GET",
+        "/organizations/team/usage",
+        200,
+        TEAM_WINDOWS,
+        0,
+    )
+    .await;
+    let fetcher = ClaudeWebApiFetcher::new().with_base_url(server.url());
+    let result = fetcher
+        .fetch_with_cookie_header("sessionKey=sk-ant-fixture-token")
+        .await
+        .unwrap();
+
+    assert!(result.usage.primary.used_percent.abs() < f64::EPSILON);
+    list.assert_async().await;
+    free.assert_async().await;
+    for mock in probed {
+        mock.assert_async().await;
+    }
+    team.assert_async().await;
+}
+
+#[tokio::test]
+async fn primary_billing_rate_limit_stops_organization_probes() {
+    let mut server = mockito::Server::new_async().await;
+    let list = crate::providers::test_support::mock_response_expect(
+        &mut server,
+        "GET",
+        "/organizations",
+        200,
+        FREE_AND_TEAM,
+        1,
+    )
+    .await;
+    let free = crate::providers::test_support::mock_response_expect(
+        &mut server,
+        "GET",
+        "/organizations/free/usage",
+        200,
+        NO_WINDOWS,
+        1,
+    )
+    .await;
+    let billing = crate::providers::test_support::mock_response_expect(
+        &mut server,
+        "GET",
+        "/organizations/free/overage_spend_limit",
+        429,
+        "{}",
+        1,
+    )
+    .await;
+    let team = crate::providers::test_support::mock_response_expect(
+        &mut server,
+        "GET",
+        "/organizations/team/usage",
+        200,
+        TEAM_WINDOWS,
+        0,
+    )
+    .await;
+    // Prepaid credits are not read after a billing 429 (upstream #5444).
+    let prepaid = crate::providers::test_support::mock_response_expect(
+        &mut server,
+        "GET",
+        "/organizations/free/prepaid/credits",
+        200,
+        "{}",
+        0,
+    )
+    .await;
+    let fetcher = ClaudeWebApiFetcher::new().with_base_url(server.url());
+
+    let result = fetcher
+        .fetch_with_cookie_header("sessionKey=sk-ant-fixture-token")
+        .await
+        .unwrap();
+
+    assert!(result.usage.primary.used_percent.abs() < f64::EPSILON);
+    list.assert_async().await;
+    free.assert_async().await;
+    billing.assert_async().await;
+    team.assert_async().await;
+    prepaid.assert_async().await;
+}
+
+#[tokio::test]
 async fn free_only_login_keeps_the_free_organization_without_windows() {
     let got = session_percent(
         "sessionKey=sk-ant-fixture-token",

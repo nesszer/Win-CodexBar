@@ -18,6 +18,10 @@ use super::subscription_details;
 const CLOUDFLARE_BODY_PREFIX_BYTES: usize = 64 * 1024;
 /// Session-lane text for a successful answer with nothing measurable (upstream #4687).
 const LIMITS_NOT_AVAILABLE: &str = "Limits not available";
+/// Most other organizations probed after an empty first one (upstream #5444).
+const FALLBACK_MAX_ORGS: usize = 4;
+/// Shared time budget for the fallback organization probes (upstream #5444).
+const FALLBACK_BUDGET: std::time::Duration = std::time::Duration::from_secs(5);
 
 fn is_cloudflare_challenge_response(
     status: StatusCode,
@@ -359,17 +363,18 @@ struct AccountOrganization {
 }
 
 impl AccountResponse {
-    /// Plan tier of the chosen org's membership (else the first one), like
-    /// upstream `ClaudeWebAPIFetcher`; the top-level tier is the last resort.
+    /// Plan tier of the chosen org's membership; the top-level tier is the
+    /// last resort. Another organization's membership never supplies the plan
+    /// (upstream #5444).
     fn plan_tier(&self, org_id: &str) -> Option<&str> {
-        let chosen = self.memberships.iter().find(|m| {
-            m.organization
-                .as_ref()
-                .and_then(|o| o.uuid.as_deref())
-                .is_some_and(|uuid| uuid.trim() == org_id)
-        });
-        chosen
-            .or(self.memberships.first())
+        self.memberships
+            .iter()
+            .find(|m| {
+                m.organization
+                    .as_ref()
+                    .and_then(|o| o.uuid.as_deref())
+                    .is_some_and(|uuid| uuid.trim() == org_id)
+            })
             .and_then(|m| m.organization.as_ref())
             .and_then(|o| o.rate_limit_tier.as_deref())
             .or(self.rate_limit_tier.as_deref())
@@ -505,24 +510,42 @@ impl ClaudeWebApiFetcher {
         tracing::debug!("Got organization ID: {}", org_id);
 
         // Step 2: Fetch usage data. A Free plus a Team login can pick the Free
-        // organization, which has no window: then the first other organization
-        // with windows is read; else the first stays. A `lastActiveOrg` cookie
+        // organization, which has no window: then up to FALLBACK_MAX_ORGS other
+        // organizations are probed, in list order, within FALLBACK_BUDGET, and
+        // the first with windows is read. The probes stop on a 429 from the
+        // primary billing or a fallback usage request. A `lastActiveOrg` cookie
         // is the user's own choice and stays, and so does a spend-only
         // organization, whose Extra usage cap becomes its meter.
         let mut org_id = org_id;
         let mut usage = self.get_usage(&org_id, &headers).await?;
         let mut first_extra_usage = None;
+        let mut billing_limited = false;
         if !usage.has_windows() && cookie_value(cookie_header, "lastActiveOrg").is_none() {
             let first_org = org_id.clone();
-            let extra = self.extra_usage_for(&org_id, &headers, &usage).await;
-            if !has_spend_cap(extra.as_ref()) {
-                for other in self.other_organization_ids(&org_id, &headers).await {
-                    if let Ok(other_usage) = self.get_usage(&other, &headers).await
-                        && other_usage.has_windows()
-                    {
-                        org_id = other;
-                        usage = other_usage;
+            let (extra, limited) = self.extra_usage_for(&org_id, &headers, &usage).await;
+            billing_limited = limited;
+            if !billing_limited && !has_spend_cap(extra.as_ref()) {
+                let deadline = std::time::Instant::now() + FALLBACK_BUDGET;
+                let listed = tokio::time::timeout(
+                    deadline.saturating_duration_since(std::time::Instant::now()),
+                    self.other_organization_ids(&org_id, &headers),
+                )
+                .await
+                .unwrap_or_default();
+                for other in listed.into_iter().take(FALLBACK_MAX_ORGS) {
+                    let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+                    if remaining.is_zero() {
                         break;
+                    }
+                    match tokio::time::timeout(remaining, self.get_usage(&other, &headers)).await {
+                        Ok(Ok(other_usage)) if other_usage.has_windows() => {
+                            org_id = other;
+                            usage = other_usage;
+                            break;
+                        }
+                        Ok(Err(error)) if is_rate_limited(&error) => break,
+                        Ok(_) => {}
+                        Err(_) => break,
                     }
                 }
             }
@@ -532,7 +555,11 @@ impl ClaudeWebApiFetcher {
         // Step 3: Fetch extra usage (credits) - optional
         let extra_usage = match first_extra_usage {
             Some((first_org, extra)) if first_org == org_id => extra,
-            _ => self.extra_usage_for(&org_id, &headers, &usage).await,
+            _ => {
+                let (extra, limited) = self.extra_usage_for(&org_id, &headers, &usage).await;
+                billing_limited |= limited;
+                extra
+            }
         };
 
         // Step 4: Fetch account info - optional
@@ -567,7 +594,9 @@ impl ClaudeWebApiFetcher {
         let settings = crate::settings::Settings::load();
         let cookie_source = settings.claude_cookie_source();
         let cookie_source_on = !cookie_source.eq_ignore_ascii_case("off");
-        if cookie_source_on && let Some(balance) = self.get_prepaid_credits(&org_id, &headers).await
+        if cookie_source_on
+            && !billing_limited
+            && let Some(balance) = self.get_prepaid_credits(&org_id, &headers).await
         {
             cost = Some(apply_prepaid_balance(balance, cost));
         }
@@ -680,8 +709,8 @@ impl ClaudeWebApiFetcher {
         {
             Ok(orgs) => orgs
                 .into_iter()
+                .filter(|o| o.uuid != chosen && !o.is_api_only())
                 .map(|o| o.uuid)
-                .filter(|uuid| uuid != chosen)
                 .collect(),
             Err(_) => Vec::new(),
         }
@@ -752,17 +781,18 @@ impl ClaudeWebApiFetcher {
     }
 
     /// Extra usage for `org_id`: the spend-limit endpoint, else the block in
-    /// its usage response. `None` when neither answers.
+    /// its usage response. `None` when neither answers. The flag is true when
+    /// the spend-limit endpoint answered 429.
     async fn extra_usage_for(
         &self,
         org_id: &str,
         headers: &reqwest::header::HeaderMap,
         usage: &UsageResponse,
-    ) -> Option<ExtraUsageResponse> {
-        self.get_extra_usage(org_id, headers)
-            .await
-            .ok()
-            .or_else(|| usage.extra_usage.clone())
+    ) -> (Option<ExtraUsageResponse>, bool) {
+        match self.get_extra_usage(org_id, headers).await {
+            Ok(extra) => (Some(extra), false),
+            Err(error) => (usage.extra_usage.clone(), is_rate_limited(&error)),
+        }
     }
 
     /// Get extra usage (credits)
@@ -1011,6 +1041,13 @@ fn parse_prepaid_balance(body: &str) -> Option<PrepaidBalance> {
         amount_dollars: response.amount / 100.0,
         currency_code: currency,
     })
+}
+
+/// Whether a failed web request was answered with HTTP 429. `get_json` reports
+/// it as `Failed to get <label>: 429 Too Many Requests`.
+fn is_rate_limited(error: &ProviderError) -> bool {
+    let status = StatusCode::TOO_MANY_REQUESTS.to_string();
+    matches!(error, ProviderError::Other(message) if message.ends_with(status.as_str()))
 }
 
 /// Whether `extra` carries the capped monthly spend that
