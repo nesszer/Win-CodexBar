@@ -549,11 +549,20 @@ if (-not $pnpm) {
     throw "pnpm $expectedPnpm is unavailable after Corepack provisioning."
 }
 # Ask from the app folder: Corepack resolves the version from packageManager there.
-Push-Location (Split-Path -Parent $packageJsonPath)
+# Under -AssertOnly, Corepack must not download the pinned pnpm if it isn't
+# cached; with network off, a missing version fails instead.
+$previousCorepackNetwork = $env:COREPACK_ENABLE_NETWORK
+if ($AssertOnly) {
+    $env:COREPACK_ENABLE_NETWORK = '0'
+}
+Push-Location -LiteralPath (Split-Path -Parent $packageJsonPath)
 try {
-    $pnpmVersion = (& $pnpm --version).Trim()
+    $pnpmVersion = ((& $pnpm --version) | Out-String).Trim()
 } finally {
     Pop-Location
+    if ($AssertOnly) {
+        $env:COREPACK_ENABLE_NETWORK = $previousCorepackNetwork
+    }
 }
 if ($pnpmVersion -ne $expectedPnpm) {
     throw "pnpm $pnpmVersion is active; expected exact $expectedPnpm."

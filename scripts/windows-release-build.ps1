@@ -83,6 +83,8 @@ foreach ($nodeRoot in @($env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:LOCALA
         Add-PathIfPresent (Join-Path $nodeRoot 'nodejs')
     }
 }
+# install-release-prerequisites.ps1 also accepts a per-user Node here.
+if ($env:LOCALAPPDATA) { Add-PathIfPresent (Join-Path $env:LOCALAPPDATA 'Programs\nodejs') }
 if ($env:APPDATA) { Add-PathIfPresent (Join-Path $env:APPDATA 'npm') }
 if ($env:LOCALAPPDATA) { Add-PathIfPresent (Join-Path $env:LOCALAPPDATA 'pnpm') }
 if ($env:LOCALAPPDATA) { Add-PathIfPresent (Join-Path $env:LOCALAPPDATA 'CodexBar\release-toolchain\pnpm') }
@@ -322,7 +324,7 @@ try {
     if (-not $env:CI) {
         $env:CI = "true"
     }
-    Push-Location $desktopAppDir
+    Push-Location -LiteralPath $desktopAppDir
     try {
         $activePnpm = ((& $pnpm.Source --version) | Out-String).Trim()
         if ($activePnpm -ne $expectedPnpm) {
