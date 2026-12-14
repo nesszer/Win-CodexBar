@@ -910,6 +910,53 @@ async fn fetch_api_rejected_fallback_requires_authentication() {
     );
 }
 
+/// The fallback rejects the key but its body ends early. The rejection is
+/// reported before the body is read, so the truncated body cannot turn it into
+/// a network error.
+#[tokio::test]
+async fn fetch_api_rejected_fallback_with_a_truncated_body_requires_authentication() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .expect("bind");
+    let port = listener.local_addr().expect("addr").port();
+    let server = tokio::spawn(async move {
+        for status in ["401 Unauthorized", "403 Forbidden"] {
+            let (mut socket, _) = listener.accept().await.expect("accept");
+            // Read the whole request head first: closing with unread bytes
+            // can reset the connection on Windows instead of ending the body.
+            let mut request = Vec::new();
+            let mut chunk = [0_u8; 1024];
+            while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                let read = socket.read(&mut chunk).await.expect("read");
+                if read == 0 {
+                    break;
+                }
+                request.extend_from_slice(&chunk[..read]);
+            }
+            // Content-Length promises more than is sent before the close.
+            let reply = format!(
+                "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: 64\r\nconnection: close\r\n\r\n{{\"err"
+            );
+            socket.write_all(reply.as_bytes()).await.expect("write");
+            socket.shutdown().await.ok();
+        }
+    });
+    let provider = VeniceProvider::with_urls(
+        &format!("http://127.0.0.1:{port}/billing/balance"),
+        &format!("http://127.0.0.1:{port}/rate_limits"),
+    );
+
+    let result = provider.fetch_api("venice-test").await;
+
+    server.await.expect("server");
+    assert!(
+        matches!(result, Err(ProviderError::AuthRequired)),
+        "a truncated rejection body must still ask to sign in again: {result:?}"
+    );
+}
+
 #[tokio::test]
 async fn fetch_api_billing_server_errors_do_not_fall_back() {
     let mut server = mockito::Server::new_async().await;
