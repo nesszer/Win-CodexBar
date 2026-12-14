@@ -105,7 +105,13 @@ pub(super) fn estimate_cost_usd_with_overlay(
     cache_write: u64,
     output: u64,
 ) -> Option<f64> {
-    match model.and_then(|model| custom.overlay_rates("antigravity", model)) {
+    // Upstream normalizes an empty model to "unknown" before pricing, so a bare
+    // "unknown" override prices those rows too. Only the overlay lookup uses it.
+    let overlay_model = model
+        .map(str::trim)
+        .filter(|model| !model.is_empty())
+        .unwrap_or("unknown");
+    match custom.overlay_rates("antigravity", overlay_model) {
         Some(rates) => rates.lane_cost(input, output, cache_read, cache_write),
         None => estimate_cost_usd(pricing_date, model, input, cache_read, cache_write, output),
     }
@@ -279,6 +285,52 @@ mod tests {
             None
         );
         assert!(estimate_cost_usd(at(), Some("claude-sonnet-4-6"), 100, 50, 0, 37).is_some());
+    }
+
+    #[test]
+    fn overlay_lookup_prefers_bare_key_and_ignores_other_providers_and_variants() {
+        let overlay = CustomPricing::parse(
+            br#"{"fixture-shared":{"input":2,"output":3},"antigravity/fixture-shared":{"input":9,"output":9},"google/fixture-other":{"input":4,"output":4},"claude-sonnet-4-6":{"input":1}}"#,
+        );
+        // Bare key wins over antigravity/<model>: 100 * 2 + 10 * 3 = 230 per million.
+        let bare =
+            estimate_cost_usd_with_overlay(&overlay, at(), Some("fixture-shared"), 100, 0, 0, 10)
+                .expect("the bare override prices the model");
+        assert!((bare - 0.00023).abs() < 1e-12);
+        // A google/<model> key is not an Antigravity override and the model has no catalog price.
+        assert_eq!(
+            estimate_cost_usd_with_overlay(&overlay, at(), Some("fixture-other"), 100, 0, 0, 10),
+            None
+        );
+        // A base-model override does not price a routing variant, which keeps its catalog price.
+        let variant = estimate_cost_usd_with_overlay(
+            &overlay,
+            at(),
+            Some("claude-sonnet-4-6-thinking"),
+            100,
+            50,
+            0,
+            37,
+        );
+        assert!(variant.is_some());
+        assert_eq!(
+            variant,
+            estimate_cost_usd(at(), Some("claude-sonnet-4-6-thinking"), 100, 50, 0, 37)
+        );
+    }
+
+    #[test]
+    fn bare_unknown_override_prices_missing_or_blank_models_like_upstream() {
+        let overlay = CustomPricing::parse(br#"{"unknown":{"input":2,"output":3}}"#);
+        for model in [None, Some(""), Some("  ")] {
+            let priced = estimate_cost_usd_with_overlay(&overlay, at(), model, 100, 0, 0, 10)
+                .expect("the normalized unknown model takes the bare override");
+            assert!((priced - 0.00023).abs() < 1e-12);
+        }
+        assert_eq!(
+            estimate_cost_usd_with_overlay(&CustomPricing::default(), at(), None, 100, 0, 0, 10),
+            None
+        );
     }
 
     fn ids(values: &[&str]) -> HashSet<String> {
