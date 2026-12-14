@@ -83,6 +83,9 @@ function row(providerId: string, displayName: string, periodCost: number | null,
     currency,
     source: "local",
     includedInOverview: true,
+    sevenDayTokens: null,
+    thirtyDayTokens: null,
+    daily: [],
   };
 }
 
@@ -96,6 +99,8 @@ function summary(reportingPeriod: string, costTrackingEnabled = true): UsageSpen
     reportingDay: "2026-10-11",
     dashboardTimezone: "UTC",
     costTrackingEnabled,
+    tokenActivity: [],
+    modelGroups: [],
   };
 }
 
@@ -226,6 +231,30 @@ describe("UsageSpendTab", () => {
     expect(copied.contract.knownCostUsd).toBeNull();
   });
 
+  it("falls back to Providers when a refresh leaves no Models groups", async () => {
+    const withModels: UsageSpendSummary = {
+      ...summary("month-to-date"),
+      modelGroups: [
+        {
+          currency: "USD",
+          basis: "cost",
+          partial: false,
+          modelCount: 1,
+          collapsedRowCount: 1,
+          rows: [{ providerId: "codex", providerName: "Codex", model: "gpt-5", costUsd: 9, totalTokens: 900, share: 1 }],
+        },
+      ],
+    };
+    tauriMocks.getUsageSpendSummary.mockResolvedValueOnce(withModels);
+    renderTab();
+    fireEvent.click(await screen.findByRole("tab", { name: "UsageSpendModels" }));
+    expect(screen.getByRole("tab", { name: "UsageSpendModels" })).toHaveAttribute("aria-selected", "true");
+
+    fireEvent.click(screen.getByRole("button", { name: /UsageSpendRefresh/ }));
+    await waitFor(() => expect(screen.queryByRole("tab", { name: "UsageSpendModels" })).toBeNull());
+    expect(screen.getByRole("tab", { name: "UsageSpendViewProviders" })).toHaveAttribute("aria-selected", "true");
+  });
+
   it("shows Cost tracking is off and keeps the switch to turn it back on", async () => {
     tauriMocks.getUsageSpendSummary.mockImplementation(async (options?: { period?: string }) =>
       summary(options?.period ?? "rolling:30", false),
@@ -262,14 +291,6 @@ describe("UsageSpendTab", () => {
     expect(screen.getByText("UsageSpendHideNativeCodex")).toBeInTheDocument();
     expect(screen.getByRole("group", { name: "Sources" })).toBeInTheDocument();
     expect(screen.getByRole("checkbox", { name: "Codex" })).toBeChecked();
-  });
-
-  it("leaves the History window and Cost summary pickers to Settings > Menu", async () => {
-    renderTab();
-    await waitFor(() => expect(tauriMocks.getUsageSpendSummary).toHaveBeenCalledTimes(1));
-
-    expect(screen.queryByLabelText("CostPeriodHistoryWindow")).toBeNull();
-    expect(screen.queryByText("CostSummaryDisplayStyle")).toBeNull();
   });
 
   it("lists independent chats in their own region, apart from the project rows", async () => {

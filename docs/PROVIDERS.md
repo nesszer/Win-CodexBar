@@ -242,8 +242,8 @@ to `https://muse.ai/` with the session cookies and `Sec-Fetch-*` headers.
   under Browser Cookies (from the browser you choose) or pasted there. Without
   one, Automatic reads the `muse.ai` cookies from the first detected browser
   that has them and Manual fails closed. Off reads nothing.
-- The action ID changes on every deploy. A `404 Server action not found.`
-  starts a bounded discovery: the signed-in page's chunks (at most 96, eight
+- The action ID changes on every deploy. A stale ID answered with HTTP 400,
+  404 or 409 starts one bounded discovery: the signed-in page's chunks (at most 96, eight
   at a time, 8 MiB in total) lead to the lazy settings module, whose chunks
   (at most 32) hold the new ID. Static chunks receive no cookies. The ID is
   kept in memory after a successful response; upstream stores it on disk.
@@ -323,6 +323,30 @@ Plans & usage page (`https://www.workbuddy.cn/profile/plans-usage`) uses:
   403, 429, server errors,
   non-zero API codes and malformed payloads stop at once. Response bodies and
   cookies are never logged or echoed in errors.
+
+### CodeBuddy credits
+
+CodeBuddy is Tencent's coding assistant. The provider is off by default and
+reads the CN billing API that the signed-in Plans & usage page
+(`https://www.codebuddy.cn/profile/plans-usage`) uses:
+`POST /billing/meter/get-user-resource`.
+
+- The meter is one pool: every returned package's `CycleCapacity*` fields (the
+  current billing cycle) are summed, falling back to the lifetime `Capacity*`
+  fields. A monthly package (`CapacityType = 4`) keeps its lifetime
+  `CapacityUsed` at 0 while the cycle is in use, so the cycle fields are the
+  accurate source. The card shows `remaining / total left`.
+- The reset is the earliest package end: `DeductionEndTime`, then the legacy
+  expiry fields (`ExpiredTime`, `ExpireTime`, `ExpireTimeStamp`, `EndTime`,
+  `endTime`, `ValidEndTime`), then `CycleEndTime` (China Standard Time).
+- Auth: a manual Cookie header, `%USERPROFILE%\.codebuddy\cb_cookie.txt`, or
+  browser cookies for `codebuddy.cn` / `www.codebuddy.cn`. The request sends a
+  Chrome User-Agent without `Edg/`; EdgeOne rejects the Edge UA.
+  `CB_PACKAGE_CODES` overrides the package list and `CB_API_URL` overrides the
+  endpoint (loopback `http:` only for local mocks).
+- Automatic mode soft-fails to `%USERPROFILE%\.codebuddy\cb_credits.json` after
+  a transient web failure only; when no credential resolves at all it reads
+  that cache without a web request. Auth failures always surface.
 
 ### llmman daemon
 
@@ -839,6 +863,42 @@ GET https://platform.claude.com/api/organizations/<uuid>/current_spend
   showing $0. 429 reports rate limiting and 5xx reports the Console as
   unavailable. Response bodies are never echoed in errors.
 
+### Google Developer Program
+
+Google Developer Program is disabled by default and shows the current monthly Gen AI and
+Cloud credit that Google AI Pro and Ultra include, read from the
+me.developers.google.com benefits page. It is separate from the Gemini provider.
+Sign in at https://me.developers.google.com/benefits in your browser, and CodexBar
+reads that session's Google cookies for me.developers.google.com and google.com.
+
+- **Automatic:** CodexBar tries the detected browsers in its default order. Each
+  browser can hold several signed-in Google accounts; CodexBar walks them in order
+  and uses the first account whose credit is applied to a billing account.
+- **Manual:** Paste a Cookie header from a signed-in me.developers.google.com
+  request. Manual mode does not fall back to browser sessions.
+- **Off:** Cookies are disabled.
+
+In the CLI, Automatic reads browser cookies as the app does. Off (disabled) and an
+empty Manual source read no browser and fail closed.
+
+Within one browser profile, CodexBar checks at most eight accounts (indexes 0 to 7)
+in order, and stops earlier at the first account index that is signed out, repeats an earlier account, or
+whose benefits request is denied (401 or 403); later accounts in that profile are not
+checked, as upstream does. If that stop happens at account 0, so no account in the
+profile was read, the profile counts as rejected and CodexBar moves on to the next
+browser. A credit in a later account behind a denied one can therefore be missed.
+Once any account in a profile has been read, that profile ends the search: CodexBar
+reports its applied credit, else Not applied when an account has an unapplied credit,
+else no Cloud credit, and does not try the next browser. When every candidate is rejected, the error asks you
+to sign in again at me.developers.google.com/benefits.
+
+The menu card shows the remaining part of the monthly grant as a used-percent bar
+with its expiry (`$87.50 of $100.00 left · Expires 2027-11-07`), the remaining
+monthly amount, and the billing account the credit is applied to. A credit that is
+not applied to a billing account yet shows **Status: Not applied**; it is not an
+error. The endpoints are undocumented and may change without notice. The grant covers
+only the current monthly credit shown on the benefits page, not every valid Cloud grant.
+
 ### Trae CN
 
 Trae CN is disabled by default and shows the credit allowance of a Trae CN
@@ -928,6 +988,41 @@ rejected before any request.
   only for a loopback host (`127.0.0.1`, `localhost`, `[::1]`), with no
   credentials, query, or fragment. Any other value is ignored with a warning.
 
+### OpenDesign
+
+OpenDesign is the Open Design cloud workspace. CodexBar shows the five-hour and
+weekly subscription allowance of the active workspace: credits used against the
+limit, with the reset time when the server reports one. The dashboard is
+`https://open-design.ai/cloud/dashboard`.
+
+- The cookie source in Settings → Providers → OpenDesign picks the session.
+  Automatic reads the browser cookies that `amr-api.open-design.ai` would
+  receive and tries each browser's session in turn, moving on only after the
+  server rejects one (401). In the app, a stored or imported cookie header is
+  sent alone, and a 401 on it does not fall through to the browsers. Manual uses
+  a pasted Cookie header. Off, and Manual with no saved header, read no browser
+  in both the app and the CLI.
+- Which CLI commands send the stored cookie:
+  - `codexbar usage` sends it only when the cookie source is Manual. Under
+    Automatic it reads browsers and ignores the stored cookie.
+  - `codexbar hooks watch` follows the same rule as `usage`.
+  - `codexbar diagnose -p opendesign --source auto` sends the saved header
+    under any cookie source, Automatic included, even when the source is Off.
+    It reads no browser while a header is saved, and a 401 on that header is
+    reported without trying another session.
+- There is no API key fallback. A request sends every cookie a browser would
+  send to `amr-api.open-design.ai`, with no name filter.
+- Refresh makes two GET requests: `/api/v1/workspaces/current` for the active
+  workspace, then `/api/v1/workspaces/{workspaceId}/billing/coding-plan-usage`
+  with the `X-Vela-Workspace-Id` header.
+- Windows are matched by duration (18000 seconds for the five-hour window,
+  604800 seconds for the weekly one), not by their order in the response. A
+  window that is absent is left out, except that a weekly-only workspace keeps
+  a hidden session placeholder (the brief prints `Session unavailable`) so the
+  weekly window stays the secondary. A malformed response, or a workspace that
+  is not eligible for subscription usage, fails with a message that says so; no
+  value is guessed. A measured zero stays zero.
+
 ### abliteration.ai
 
 abliteration.ai is disabled by default. In Settings → Providers →
@@ -960,6 +1055,97 @@ both counters are USD.
   403 ask you to check the API key in Settings, 429 reports rate limiting, and
   any other status reports a failed request. Response bodies are never echoed
   in errors.
+
+### SiliconFlow
+
+SiliconFlow is disabled by default. In Settings → Providers → SiliconFlow, enter
+your **API key**, or set `SILICONFLOW_API_KEY`; the saved key wins. The region
+picker in the same pane chooses **China (siliconflow.cn, CNY)**, the default, or
+**International (siliconflow.com, USD)**. The key is stored with the other API
+keys and is never written to logs or errors.
+
+The provider makes one non-billable request per refresh. It never sends
+inference requests, imports browser cookies, or starts a login flow:
+
+```text
+GET https://api.siliconflow.cn/v1/user/info
+Authorization: Bearer <API key>
+```
+
+The international region uses `https://api.siliconflow.com` instead. A region saved in the picker always wins, and `SILICONFLOW_BASE_URL` is then ignored, even when it is invalid. With no saved region, `SILICONFLOW_BASE_URL` picks the host when set and must be one of those two origins (a trailing `/v1` is allowed); any other value fails the refresh with an error and sends no request. While nothing is saved, the picker and the dashboard link follow a valid `SILICONFLOW_BASE_URL`; with neither, they use the China host.
+
+- The **Balance** row is the total balance and the tray value. **Purchased** and
+  **Bonus** rows appear when the account reports them. A **Status** row appears
+  when the account status is not `normal`.
+- Amounts use CNY for the China region and USD for the international region.
+- The provider has no quota window, so it shows no reset time.
+- The dashboard link follows the region picker: `https://cloud.siliconflow.cn`
+  for China and `https://cloud.siliconflow.com` for international. The API-key
+  link stays on `https://cloud.siliconflow.cn/account/ak` in both regions, so an
+  international user creates the key on the international console instead.
+
+### TrustedRouter
+
+TrustedRouter is disabled by default. In Settings → Providers →
+TrustedRouter, enter your **API key**, or set `TRUSTEDROUTER_API_KEY`; the
+saved key wins. The key is stored with the other API keys and is never written
+to logs or errors.
+
+The provider makes one request per refresh. It never sends inference requests,
+imports browser cookies, or starts a login flow:
+
+```text
+GET https://api.trustedrouter.com/v1/key
+Authorization: Bearer <API key>
+```
+
+Only the `*_microdollars` fields of the response are read.
+
+- A key with a spending limit shows the **Limit** meter: spend over the limit in
+  dollars (for example `$3.40 / $10.00`), capped at 100%. It has no reset date
+  and no pace. Its detail rows are **Remaining** (taken from the endpoint, which
+  already excludes in-flight reservations) and **Spending limit**. The row is not
+  named **Limit**, so it does not share a name with the meter in Settings →
+  Visible usage items.
+- Every key also lists **Today**, **This week**, **This month** and **Total
+  usage**. A key without a limit shows only these spend rows on the card.
+  The CLI prints its meter as "Spend:   $X spent" (for example "Spend:
+  $3.25 spent"). The tray status row reads "TrustedRouter $X spent" (for
+  example "TrustedRouter $3.25 spent").
+- Card bars use the label color, as on the Mac (`progressColorStyle: .label`).
+- Missing, negative, fractional or non-numeric amounts fail parsing, and so does
+  a limit without a remaining amount (or the reverse). 401 and 403 ask you to
+  check the API key in Settings, 429 reports rate limiting, and any other status
+  reports a failed request. Response bodies are never echoed in errors.
+
+### Tripo
+
+Tripo is disabled by default. In Settings → Providers → Tripo, enter your
+**API key**, or set `TRIPO_API_KEY`; the saved key wins. The key is stored with
+the other API keys and is never written to logs or errors.
+
+The provider makes one non-billable request per refresh. It never sends
+generation requests, imports browser cookies, or starts a login flow:
+
+```text
+GET https://openapi.tripo3d.ai/v3/account/balance
+Authorization: Bearer <API key>
+```
+
+The response contract is `{"code":0,"data":{"balance":125.75,"frozen":20.25}}`.
+`balance` is the available credit balance and `frozen` is the reserved credit
+balance. Both are credits, not dollars, so no currency symbol is shown.
+
+- The **Credits** section shows **Balance** (`balance`) and **Reserved**
+  (`frozen`). Reserved credits are not subtracted from Balance again.
+- There is no meter, reset date, pace, cost or history, because the endpoint
+  reports no quota.
+- Missing, negative, non-numeric or non-finite values fail parsing, and a
+  non-zero `code` reports a failed request. 401 and 403 ask you to check the
+  API key in Settings, 429 reports rate limiting, and other HTTP statuses report
+  that the request failed. A connection or DNS failure shows a network error
+  instead. Response bodies are never echoed in errors.
+
 ### Aerostack
 
 Aerostack is disabled by default. In Settings → Providers → Aerostack, enter an
@@ -1126,6 +1312,15 @@ or an OAuth principal, so it can never read a different account's usage:
   answer for a team login into an identity-only row with an unsupported-team
   usage message. On Windows that case shows the original error.
 
+The weekly limit-reset detector — reset celebrations and notifications, not
+the `QuotaReset` hook — keeps the last high reading as its baseline and
+posts on the first low sample observed at or after the previously observed
+weekly boundary; that sample must carry a later boundary that has not
+already been announced, and a low reading before the boundary is not a
+reset. The detector keeps confirmed periods across refreshes and
+restarts, while allowing an unconfirmed initial or legacy boundary to
+recover from a transient reading. (upstream #4923)
+
 ## Antigravity Gemini quota summary
 
 The Antigravity quota summary picks one Gemini row for the primary and secondary windows (upstream #4659).
@@ -1202,6 +1397,7 @@ Claude local cost reads Claude transcript `.jsonl` files and prices assistant re
 - Desktop discovery stops at 16,384 directory entries or 5 seconds. If it stops early, the Claude scan counts an unreadable root, so cost stays unavailable rather than showing a partial total.
 - Symbolic links are not followed during Desktop discovery.
 - Windows keeps no on-disk Claude cost cache. Each scan rereads the transcripts in the window.
+- `codexbar cost --provider claude --group-by project|session` groups the same de-duplicated rows by project (the first `cwd` on one of a session's counted usage rows) and by conversation (the `sessionId`, with a `<sessionId>.jsonl` or `<sessionId>/subagents/` path fallback). Pi/OMP-compatible usage merged into the Claude scan lands in the unnamed project only.
 
 ### AWS Bedrock monitoring
 
@@ -1263,7 +1459,16 @@ Codex local cost prices **Priority (Fast)** turns at the Fast rate.
 - Only turn ids, model names and timestamps are kept. Row bodies contain prompts and are never stored or logged.
 - A missing or unreadable database keeps Standard pricing. Turn evidence never crosses `CODEX_HOME` scopes.
 - Models without a Fast rate stay Standard.
-- Older cost caches rebuild once. Codex cache schema v4 records each row's turn id.
+- Native Ultrafast turns (`service_tier == "ultrafast"` in a websocket request row of that trace database) price at the published Ultrafast multiplier of the Standard base rate. gpt-6-astra and gpt-6.1-sol: 6x. gpt-6.2-astra and gpt-6.2-sol: 3x before 2027-03-01 00:00 US Pacific and 6x from it (upstream CostUsagePricing.swift:709-716). The cutoff is compared with each usage row's own timestamp (the token-count event, as upstream `CostUsageScanner+PricingRows.swift` does), not with the cost day. gpt-6-astra and gpt-6.1-sol need no time: their 6x is fixed. A gpt-6.2 row without a time, or a row whose model has no Ultrafast multiplier, is grouped under `unknown` and left unpriced rather than guessed. Included Auto-review rows never take the Ultrafast key: they keep their included pricing and show as `codex-auto-review` at $0. Ultrafast turns are read only from trace rows that the retention window still keeps, so older Ultrafast turns stay Standard. Ultrafast rows show as `<model>-ultrafast` in model breakdowns, as Priority rows show as `-priority`; gpt-6.2 rows before the cutoff show as `<model>-ultrafast-promo` (gpt-6-astra and gpt-6.1-sol always use `-ultrafast`).
+- Older cost caches rebuild once from the session files, including rollouts that Codex has since archived as `.jsonl.zst` (see below). Codex cache schema v4 records each row's turn id.
+
+Codex can post a notification when limit-reset credits are about to expire (upstream #4838). One summary posts when expiring credits are first seen inside the three-day window — a credit first seen later gets its summary then — and reminders follow one day and one hour before expiry. A summary covers any reminder stages already due, so no separate reminder follows it. Settings > Notifications → **Reset credit expiry reminders** controls it and is on by default.
+
+Codex can also warn before the weekly limit resets while quota is still unused (upstream #4849). Two stages fire inside the refresh path: an early warning 24 hours before the boundary and a last call 1 hour before it. A stage posts only while the weekly window still has unused remainder — an exhausted quota is silent — and only when the account is identified (a normalized email or token account), so ownerless snapshots never warn. A changed reset boundary re-arms both stages, and each account keeps its own receipts across restarts. Settings > Notifications → **Upcoming reset warnings** controls it and is off by default.
+
+### Archived Codex rollouts (`.jsonl.zst`)
+
+When Codex compresses a finished rollout `X.jsonl` into `X.jsonl.zst` and removes the plain file, Win-CodexBar keeps the cost rows it already parsed from that rollout. They stay in totals and history across rescans, lookback changes, storage budget trims and home switches. A restored plain `X.jsonl` replaces them and is never counted twice. A cached entry is reused only while it covers the requested range and is not waiting on an unresolved fork parent; otherwise the archive is decoded again from the start. A fork whose baseline the child inferred from its own rows keeps reusing it while the parent stays absent, and is decoded again once the parent appears as a plain file, unless its baseline was already validated against the parent. A parent that exists only as a `.zst` counts as absent, so it does not trigger this. That covers a `.zst` that was never seen as a plain file — its usage is rebuilt after a cache reset, a cache-format upgrade or a time-zone change — and a wider lookback that reaches days the cached entry never parsed. A plain file beside its twin always wins. Two limits remain. A cached entry that holds only a prefix of the rollout, because the plain file was archived before it was fully parsed, stays a prefix until the archive is decoded again: after a cache reset, a restored plain file, a lookback reaching days the entry never parsed, or a fork baseline that needs the parent. Decoding stops at 256 MiB of decompressed data, past which the file counts as truncated; a cache reset decodes it again to the same cap, so the rows past it come back only with the plain file. For a new fork of an archived rollout that is not a subagent, the replay check compares the last token row with usage counters at or before the fork against the archived rollout's last parsed counters. A match is one prerequisite for counting that fork's own tokens, not a guarantee; without it the fork counts nothing, as when the parent file is deleted. A new subagent fork of an archived rollout skips the replay check and uses local inference, as it does when the parent file is deleted. Budget trims never drop archived rows, but if what remains after trimming, archived rows included, still encodes above the 320 MiB cap, `jsonl_scanner/persistence.rs` drops the whole cache artifact; the next scan decodes the `.zst` files again. Rows are missing when the `.zst` is gone or cannot be decoded, past the 256 MiB cap, and beyond a cached prefix until the next decode.
 
 ### Cursor app session
 

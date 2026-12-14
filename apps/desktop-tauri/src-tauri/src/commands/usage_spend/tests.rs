@@ -40,53 +40,135 @@ fn trend_row(provider_id: &str, currency: &str, daily: &[(&str, f64)]) -> UsageS
     }
 }
 
-#[test]
-fn invalidated_owner_clears_orphaned_indexing_activity() {
-    let mut coordinator = UsageSpendCoordinator::default();
-    let owner = coordinator.begin("account:old".to_string());
-
-    assert!(coordinator.clear_if_indexing(&owner));
-    assert!(!coordinator.is_current(&owner));
+fn cached_summary(key: &str, owner: Option<UsageSpendRefreshOwner>) -> CachedUsageSpendSummary {
+    CachedUsageSpendSummary {
+        key: key.to_string(),
+        summary: empty_summary(),
+        model_sources: Vec::new(),
+        refresh_owner: owner,
+    }
 }
 
 #[test]
-fn old_owner_cleanup_cannot_clear_a_replacement() {
+fn only_one_summary_build_runs_at_a_time() {
     let mut coordinator = UsageSpendCoordinator::default();
-    let old = coordinator.begin("account:old".to_string());
-    let replacement = coordinator.begin("account:new".to_string());
 
-    assert!(!coordinator.clear_if_indexing(&old));
-    assert!(coordinator.is_current(&replacement));
+    assert!(matches!(
+        coordinator.claim_build("key:a", false),
+        UsageSpendBuildClaim::Build
+    ));
+    // Nothing to serve yet: a second request waits instead of scanning again.
+    assert!(matches!(
+        coordinator.claim_build("key:b", false),
+        UsageSpendBuildClaim::Wait
+    ));
+
+    coordinator.release_build();
+    assert!(matches!(
+        coordinator.claim_build("key:b", false),
+        UsageSpendBuildClaim::Build
+    ));
 }
 
 #[test]
-fn settings_replacement_preserves_an_intentional_pause() {
+fn request_with_another_key_waits_for_the_running_build() {
     let mut coordinator = UsageSpendCoordinator::default();
-    let old = coordinator.begin("settings:old".to_string());
-    let replacement = coordinator.begin("settings:new".to_string());
-    let status = codexbar::core::CachedCostReadStatus {
-        codex_scan_pause_reason: Some(codexbar::core::CodexScanPauseReason::NoProgress),
-        ..Default::default()
+    let owner = coordinator.begin("key:old".to_string());
+    coordinator.cache = Some(cached_summary("key:old", Some(owner)));
+    assert!(matches!(
+        coordinator.claim_build("key:new", false),
+        UsageSpendBuildClaim::Build
+    ));
+
+    // The cached summary was built for another period or privacy setting, so
+    // it must not be served while the build runs.
+    assert!(matches!(
+        coordinator.claim_build("key:newer", false),
+        UsageSpendBuildClaim::Wait
+    ));
+    assert!(coordinator.building);
+
+    coordinator.release_build();
+    assert!(matches!(
+        coordinator.claim_build("key:newer", false),
+        UsageSpendBuildClaim::Build
+    ));
+}
+
+#[test]
+fn request_with_only_new_provider_revisions_reuses_the_last_summary_while_building() {
+    // Real keys: the period identity itself contains `|`.
+    let period = "rolling:7|local|2026-12-08|2026-12-14";
+    let key = |period: &str, hide_personal_info: bool, revision: &str| {
+        format!(
+            "{}{revision}",
+            usage_spend_cache_key_with_privacy(&[], period, true, false, hide_personal_info)
+        )
     };
-    mark_refresh_paused_if_codex_scan_paused(
-        &mut coordinator,
-        &replacement,
-        true,
-        status.codex_scan_pause_reason.as_ref(),
-    );
+    let mut coordinator = UsageSpendCoordinator::default();
+    let owner = coordinator.begin(key(period, false, "codex:1"));
+    coordinator.cache = Some(cached_summary(&key(period, false, "codex:1"), Some(owner)));
+    assert!(matches!(
+        coordinator.claim_build(&key(period, false, "codex:2"), false),
+        UsageSpendBuildClaim::Build
+    ));
 
-    assert!(!coordinator.clear_if_indexing(&old));
-    assert_eq!(
-        coordinator.current.as_ref().map(|(_, phase)| *phase),
-        Some(UsageSpendRefreshPhase::Paused)
-    );
+    // Same day, period and privacy settings: serve the last summary without
+    // its refresh owner instead of queueing another full scan.
+    match coordinator.claim_build(&key(period, false, "codex:3"), false) {
+        UsageSpendBuildClaim::Reuse(built) => {
+            assert_eq!(built.key, key(period, false, "codex:1"));
+            assert!(built.refresh_owner.is_none());
+        }
+        _ => panic!("expected the last summary while the build runs"),
+    }
+    // Another privacy setting must not get it.
+    assert!(matches!(
+        coordinator.claim_build(&key(period, true, "codex:3"), false),
+        UsageSpendBuildClaim::Wait
+    ));
+    // Nor another reporting period.
+    assert!(matches!(
+        coordinator.claim_build(
+            &key("rolling:30|local|2026-11-15|2026-12-14", false, "codex:3"),
+            false
+        ),
+        UsageSpendBuildClaim::Wait
+    ));
 }
 
 #[test]
-fn privacy_mode_is_part_of_usage_spend_cache_identity() {
-    let public = usage_spend_cache_key_with_privacy(&[], "rolling:30", false, false, false);
-    let private = usage_spend_cache_key_with_privacy(&[], "rolling:30", false, false, true);
-    assert_ne!(public, private);
+fn forced_request_waits_for_the_running_build() {
+    let mut coordinator = UsageSpendCoordinator {
+        cache: Some(cached_summary("key:a", None)),
+        ..UsageSpendCoordinator::default()
+    };
+    assert!(matches!(
+        coordinator.claim_build("key:b", false),
+        UsageSpendBuildClaim::Build
+    ));
+
+    assert!(matches!(
+        coordinator.claim_build("key:a", true),
+        UsageSpendBuildClaim::Wait
+    ));
+}
+
+#[test]
+fn matching_cache_is_reused_even_while_building() {
+    let mut coordinator = UsageSpendCoordinator {
+        cache: Some(cached_summary("key:a", None)),
+        ..UsageSpendCoordinator::default()
+    };
+    assert!(matches!(
+        coordinator.claim_build("key:b", false),
+        UsageSpendBuildClaim::Build
+    ));
+
+    match coordinator.claim_build("key:a", false) {
+        UsageSpendBuildClaim::Reuse(built) => assert_eq!(built.key, "key:a"),
+        other => panic!("expected the cached summary, got {other:?}"),
+    }
 }
 
 #[test]
@@ -210,14 +292,6 @@ fn long_provider_daily_history_does_not_widen_the_fixed_columns() {
     assert_eq!(spend.seven_day, Some(2.0));
     assert_eq!(spend.thirty_day, Some(4.0));
     assert_eq!(spend.period_cost, Some(6.0));
-}
-
-#[test]
-fn pi_history_is_an_alternate_view_not_a_shared_overview_source() {
-    assert!(!include_in_shared_overview("pi", true, true));
-    assert!(include_in_shared_overview("codex", true, false));
-    assert!(include_in_shared_overview("claude", false, true));
-    assert!(!include_in_shared_overview("codex", false, false));
 }
 
 #[test]

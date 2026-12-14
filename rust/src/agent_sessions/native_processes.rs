@@ -24,62 +24,13 @@ impl LocalAgentSessionScanner {
     }
 }
 
-#[cfg(windows)]
 fn snapshot_processes() -> Result<Vec<AgentProcessRecord>, String> {
-    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-    use windows::Win32::Foundation::{ERROR_NO_MORE_FILES, HANDLE};
-    use windows::Win32::System::Diagnostics::ToolHelp::{
-        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
-        TH32CS_SNAPPROCESS,
-    };
-
-    // SAFETY: a successful call returns a unique snapshot handle owned below.
-    let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }
-        .map_err(|error| format!("process snapshot failed: {error}"))?;
-    // SAFETY: `snapshot` is a valid, unique handle returned just above; the
-    // `OwnedHandle` closes it when dropped.
-    let snapshot = unsafe { OwnedHandle::from_raw_handle(snapshot.0) };
-    let handle = HANDLE(snapshot.as_raw_handle());
-
-    let mut entry = PROCESSENTRY32W {
-        dwSize: u32::try_from(std::mem::size_of::<PROCESSENTRY32W>())
-            .map_err(|error| format!("invalid process entry size: {error}"))?,
-        ..Default::default()
-    };
-    let mut records = Vec::new();
-    // SAFETY: the snapshot handle is live and `entry.dwSize` is correct.
-    match unsafe { Process32FirstW(handle, &mut entry) } {
-        Ok(()) => {}
-        Err(error) if error.code() == ERROR_NO_MORE_FILES.to_hresult() => return Ok(records),
-        Err(error) => return Err(format!("process enumeration failed: {error}")),
-    }
-    loop {
-        let len = entry
-            .szExeFile
-            .iter()
-            .position(|&unit| unit == 0)
-            .unwrap_or(entry.szExeFile.len());
-        let name = String::from_utf16_lossy(&entry.szExeFile[..len]);
-        records.push(WindowsProcessOutputParser::record(
-            entry.th32ProcessID,
-            entry.th32ParentProcessID,
-            None,
-            Some(name),
-            None,
-        ));
-        // SAFETY: `entry` is valid for the next snapshot entry.
-        match unsafe { Process32NextW(handle, &mut entry) } {
-            Ok(()) => {}
-            Err(error) if error.code() == ERROR_NO_MORE_FILES.to_hresult() => break,
-            Err(error) => return Err(format!("process enumeration failed: {error}")),
-        }
-    }
-    Ok(records)
-}
-
-#[cfg(not(windows))]
-fn snapshot_processes() -> Result<Vec<AgentProcessRecord>, String> {
-    Err("native process snapshots are only available on Windows".to_string())
+    Ok(crate::host::processes::snapshot()?
+        .into_iter()
+        .map(|entry| {
+            WindowsProcessOutputParser::record(entry.pid, entry.ppid, None, Some(entry.name), None)
+        })
+        .collect())
 }
 
 #[cfg(test)]

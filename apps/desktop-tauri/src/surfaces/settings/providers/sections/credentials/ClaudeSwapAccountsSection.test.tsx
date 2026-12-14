@@ -18,7 +18,12 @@ vi.mock("@tauri-apps/api/event", () => events);
 import { ClaudeSwapAccountsSection } from "./ClaudeSwapAccountsSection";
 import { CurrencyProvider } from "../../../../../hooks/CurrencyProvider";
 
-const t = (key: string) => key;
+const ESTIMATE_STRINGS: Record<string, string> = {
+  SessionEquivalentEstimate: "Estimated: {} {}",
+  SessionQuotaLeftSingular: "session quota left",
+  SessionQuotaLeftPlural: "session quotas left",
+};
+const t = (key: string) => ESTIMATE_STRINGS[key] ?? key;
 
 const active: ClaudeSwapAccount = {
   id: "claude-swap:1",
@@ -37,7 +42,9 @@ const active: ClaudeSwapAccount = {
   sevenDay: null,
   scoped: [],
   spend: null,
+  usageFetchedAt: null,
   historicalUsage: null,
+  sessionEquivalentForecast: null,
 };
 
 const switchable: ClaudeSwapAccount = {
@@ -61,7 +68,7 @@ const blocked: ClaudeSwapAccount = {
 };
 
 function enabledState(accounts: ClaudeSwapAccount[]): ClaudeSwapAccountsState {
-  return { enabled: true, executableConfigured: true, accounts, error: null };
+  return { enabled: true, source: "claude-swap", executableConfigured: true, accounts, error: null };
 }
 
 describe("ClaudeSwapAccountsSection", () => {

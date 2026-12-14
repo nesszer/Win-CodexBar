@@ -41,9 +41,21 @@ function provider(): ProviderDetail {
     weekly: null,
     modelSpecific: null,
     tertiary: null,
+    primaryLabel: null,
+    secondaryLabel: null,
+    tertiaryLabelKey: null,
+    monthlyPlanWindowId: null,
+    tokensPerMinuteMetric: false,
+    namedExtraMetrics: [],
+    primaryMetricLabel: null,
     extraRateWindows: [
-      { id: "additional_budget", title: "Additional Budget", window: makeRateWindow(42) },
+      { id: "additional_budget", title: "Additional Budget", window: makeRateWindow(42), fallbackLane: false },
     ],
+    usageItems: [],
+    hiddenUsageItemIds: [],
+    inventory: [],
+    displayDetails: [],
+    subscription: null,
     cost: null,
     pace: null,
     lastError: null,
@@ -52,8 +64,12 @@ function provider(): ProviderDetail {
     statusPageUrl: null,
     buyCreditsUrl: null,
     hasSnapshot: true,
+    usageSource: null,
     cookieSource: null,
     region: null,
+    manualCookieMissing: false,
+    acceptsManualUserAgent: false,
+    windowPaces: [],
   };
 }
 
@@ -119,6 +135,7 @@ describe("UsageSection", () => {
         {
           id: "mistral-monthly-plan",
           title: "Monthly Plan",
+          fallbackLane: false,
           window: {
             ...makeRateWindow(13),
             resetsAt,
@@ -199,6 +216,7 @@ describe("UsageSection", () => {
       {
         id: "kimi-monthly",
         title: "Total usage",
+        fallbackLane: false,
         window: { ...makeRateWindow(100), isExhausted: true, resetsAt: blockResetsAt },
       },
     ];
@@ -395,7 +413,7 @@ describe("UsageSection", () => {
     expect(Array.from(grid?.querySelectorAll("dt") ?? []).map((dt) => dt.textContent)).toEqual([
       "Spend",
       "Limit",
-      "Remaining",
+      "DetailCostRemaining",
     ]);
     expect(Array.from(grid?.querySelectorAll("dd") ?? []).map((dd) => dd.textContent)).toEqual([
       "$42.00",

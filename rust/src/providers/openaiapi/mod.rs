@@ -25,6 +25,7 @@
 //! last hour of tokens per minute ([`live`]); manual organization rate-limit headroom and
 //! project caps live in [`org_limits`].
 
+use crate::core::{ALL_PLATFORMS, ProviderSetup, SetupInput, SetupMethod, SetupRoute, SetupStatus};
 use async_trait::async_trait;
 use chrono::{DateTime, TimeZone, Utc};
 use reqwest::Client;
@@ -48,6 +49,9 @@ const OPENAI_ORG_COSTS_URL: &str = "https://api.openai.com/v1/organization/costs
 const OPENAI_ORG_COMPLETIONS_URL: &str = "https://api.openai.com/v1/organization/usage/completions";
 const OPENAI_ORG_PROJECTS_URL: &str = "https://api.openai.com/v1/organization/projects";
 const OPENAI_API_CREDENTIAL_TARGET: &str = "codexbar-openaiapi";
+/// Environment fallbacks for the organization setting, in upstream's order (the second is
+/// the OpenAI SDK alias).
+const ORGANIZATION_ENV_KEYS: [&str; 2] = ["OPENAI_ORGANIZATION_ID", "OPENAI_ORG_ID"];
 
 /// Days of history requested from the Admin API (period label `Last 30 days`).
 const HISTORY_DAYS: u32 = 30;
@@ -223,14 +227,20 @@ impl OpenAIApiProvider {
         )
     }
 
-    async fn fetch_api(&self, api_key: &str) -> Result<ProviderFetchResult, ProviderError> {
-        let response = self
+    async fn fetch_api(
+        &self,
+        api_key: &str,
+        organization_id: Option<&str>,
+    ) -> Result<ProviderFetchResult, ProviderError> {
+        let mut request = self
             .client
             .get(&self.endpoints.credit_grants)
             .bearer_auth(api_key)
-            .header("Accept", "application/json")
-            .send()
-            .await?;
+            .header("Accept", "application/json");
+        if let Some(organization_id) = organization_id {
+            request = request.header("OpenAI-Organization", organization_id);
+        }
+        let response = request.send().await?;
 
         if response.status() == reqwest::StatusCode::FORBIDDEN {
             return Err(ProviderError::AuthRequired);
@@ -289,11 +299,13 @@ impl OpenAIApiProvider {
     }
 
     /// Admin usage first; the legacy balance endpoint only when
-    /// [`allows_legacy_balance_fallback`] permits it.
+    /// [`allows_legacy_balance_fallback`] permits it. Only that balance request carries
+    /// `organization_id`.
     async fn fetch_admin_or_balance(
         &self,
         credential: &ApiCredential,
         project_id: Option<&str>,
+        organization_id: Option<&str>,
         now: DateTime<Utc>,
     ) -> Result<ProviderFetchResult, ProviderError> {
         let admin_error = match self
@@ -306,7 +318,7 @@ impl OpenAIApiProvider {
         if !allows_legacy_balance_fallback(project_id, credential.is_admin) {
             return Err(admin_error);
         }
-        match self.fetch_api(&credential.key).await {
+        match self.fetch_api(&credential.key, organization_id).await {
             Ok(result) => Ok(ProviderFetchResult {
                 source_label: "billing-api".to_string(),
                 ..result
@@ -464,7 +476,9 @@ fn result_from_grants(grants: &CreditGrantsResponse) -> ProviderFetchResult {
         grants.total_available.max(0.0)
     ));
     let cost = CostSnapshot::new(grants.total_used.max(0.0), "USD", "API credits")
-        .with_limit(grants.total_granted.max(0.0));
+        .with_limit(grants.total_granted.max(0.0))
+        .with_balance(grants.total_available)
+        .balance_off_card();
     let cost = if let Some(expiry) = next_expiry {
         cost.with_resets_at(expiry)
     } else {
@@ -670,11 +684,12 @@ impl OpenAIApiProvider {
         &self,
         credential: &ApiCredential,
         project_id: Option<&str>,
+        organization_id: Option<&str>,
         now: DateTime<Utc>,
         live_usage_enabled: bool,
     ) -> Result<ProviderFetchResult, ProviderError> {
         let mut result = self
-            .fetch_admin_or_balance(credential, project_id, now)
+            .fetch_admin_or_balance(credential, project_id, organization_id, now)
             .await?;
         // The balance fallback has no organization usage, so no live minutes either.
         if live_usage_enabled && result.source_label == "admin-api" {
@@ -692,8 +707,50 @@ impl Default for OpenAIApiProvider {
     }
 }
 
+/// Setup routes shown by `config providers`. Names only, never values. A stored key
+/// counts as an Admin key (`resolve_api_key`). Admin usage tries every resolved key, so the
+/// Admin route lists all four variables in resolver order.
+const SETUP: ProviderSetup = ProviderSetup {
+    status: SetupStatus::Declared,
+    routes: &[
+        SetupRoute {
+            id: "admin-api-key",
+            method: SetupMethod::ApiKey,
+            platforms: ALL_PLATFORMS,
+            required_inputs: &[SetupInput {
+                id: "admin-api-key",
+                config_fields: &["api_key"],
+                environment_variables: &[
+                    "OPENAI_ADMIN_KEY",
+                    "OPENAI_ADMIN_API_KEY",
+                    "OPENAI_API_KEY",
+                    "OPENAI_PLATFORM_API_KEY",
+                ],
+            }],
+            command: Some("codexbar config set-api-key --provider openaiapi --stdin"),
+            hint: "Use an organization Admin API key for organization costs and usage. A project-scoped Admin key does not get the legacy balance fallback.",
+        },
+        SetupRoute {
+            id: "legacy-api-key",
+            method: SetupMethod::ApiKey,
+            platforms: ALL_PLATFORMS,
+            required_inputs: &[SetupInput {
+                id: "legacy-api-key",
+                config_fields: &["api_key"],
+                environment_variables: &["OPENAI_API_KEY", "OPENAI_PLATFORM_API_KEY"],
+            }],
+            command: None,
+            hint: "A normal API key supports only the best-effort legacy balance, not organization usage. With a project ID set, a stored key gets no legacy balance fallback.",
+        },
+    ],
+    optional_capabilities: &[],
+};
+
 #[async_trait]
 impl Provider for OpenAIApiProvider {
+    fn setup(&self) -> ProviderSetup {
+        SETUP
+    }
     fn id(&self) -> ProviderId {
         ProviderId::OpenAIApi
     }
@@ -703,9 +760,11 @@ impl Provider for OpenAIApiProvider {
             SourceMode::Auto | SourceMode::OAuth => {
                 let credential = Self::credential(ctx.api_key.as_deref())?;
                 let project_id = clean_project_id(ctx.workspace_id.as_deref());
+                let organization_id = organization_id(ctx, |key| std::env::var(key).ok());
                 self.fetch_refresh(
                     &credential,
                     project_id.as_deref(),
+                    organization_id.as_deref(),
                     Utc::now(),
                     ctx.live_usage_enabled,
                 )
@@ -720,6 +779,29 @@ impl Provider for OpenAIApiProvider {
     fn available_sources(&self) -> Vec<SourceMode> {
         vec![SourceMode::Auto, SourceMode::OAuth]
     }
+}
+
+/// Upstream `OPENAI_ORGANIZATION_ID` (#5135): the saved setting, then each of
+/// [`ORGANIZATION_ENV_KEYS`], each cleaned like upstream `SettingsValue.cleaned`. A selected
+/// token account never inherits an organization.
+fn organization_id(ctx: &FetchContext, env: impl Fn(&str) -> Option<String>) -> Option<String> {
+    if ctx.token_account_kind.is_some() {
+        return None;
+    }
+    std::iter::once(ctx.organization_id.clone())
+        .chain(ORGANIZATION_ENV_KEYS.iter().map(|key| env(key)))
+        .find_map(|value| cleaned_setting(value.as_deref()))
+}
+
+/// Trimmed, with one pair of matching quotes removed; blank is unset.
+fn cleaned_setting(raw: Option<&str>) -> Option<String> {
+    let value = raw?.trim();
+    let unquoted = ['"', '\'']
+        .into_iter()
+        .find(|quote| value.starts_with(*quote) && value.ends_with(*quote))
+        .map_or(value, |_| value.get(1..value.len() - 1).unwrap_or(""))
+        .trim();
+    (!unquoted.is_empty()).then(|| unquoted.to_string())
 }
 
 /// Resolve the key from Preferences, the credential store, then the environment.

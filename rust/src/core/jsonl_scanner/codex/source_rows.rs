@@ -38,6 +38,8 @@ pub(crate) fn pricing_evidence(model: &str) -> CodexSourcePricingEvidence {
 pub(crate) fn pricing_mode_of_model(model: &str) -> &'static str {
     if model.ends_with("-priority") {
         "priority"
+    } else if CostUsagePricing::codex_ultrafast_base_model(model).is_some() {
+        "ultrafast"
     } else {
         "standard"
     }
@@ -83,6 +85,9 @@ pub(crate) fn row_priced_model(
     overlay: Option<&CodexPriorityOverlay<'_>>,
 ) -> Option<String> {
     let model = priced_model(&row.pricing, row.turn_id.as_deref(), overlay)?;
+    if let Some(base) = CostUsagePricing::codex_ultrafast_base_model(&model) {
+        return CostUsagePricing::codex_ultrafast_row_model(&base, row.timestamp);
+    }
     let input = u64::try_from(row.input.max(0)).unwrap_or(0);
     if pricing_mode_of_model(&model) == "priority"
         && !CostUsagePricing::codex_fast_lane_covers(&model, input)
@@ -106,7 +111,33 @@ pub(crate) fn read_source_rows(
         scan_since_key: range.scan_since_key.clone(),
         scan_until_key: range.scan_until_key.clone(),
     };
-    let mut parsed = JsonlScanner::parse_codex_file(file_path, &source_range, 0, None, None)?;
+    // An archived rollout's readable source is its `.zst` twin; the rows are
+    // still evidence for the plain path the caller keys them under.
+    let mut parsed = match codex_rollout_source(file_path) {
+        Some((source, _))
+            if source
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("zst")) =>
+        {
+            JsonlScanner::parse_codex_zst(
+                &source,
+                &source_range,
+                CodexParseMode::Standard {
+                    start_offset: 0,
+                    initial_model: None,
+                    initial_totals: None,
+                    previous_token_timestamp: None,
+                    token_timestamps_monotonic: None,
+                    request_ledger: Some(CodexRequestLedgerState::default()),
+                },
+                None,
+                None,
+                None,
+                None,
+            )?
+        }
+        _ => JsonlScanner::parse_codex_file(file_path, &source_range, 0, None, None)?,
+    };
     let metadata = JsonlScanner::read_codex_session_metadata(file_path).unwrap_or_default();
     crate::core::codex_included_pricing::mark_included_records(
         &mut parsed.records,
@@ -241,25 +272,30 @@ pub(crate) fn row_cache_matches(
 /// A normal append keeps the native parser's model attribution. Recovery
 /// is reserved for a cached prefix whose pricing evidence no longer agrees
 /// with the current source; only that path leaves appended rows
-/// intentionally unattributed until their pricing is validated.
+/// intentionally unattributed until their pricing is validated. The caller
+/// has verified the prefix bytes, so a cached row the source no longer
+/// produces was replaced by a later twin row (upstream #4195) and needs no
+/// recovery.
 pub(crate) fn row_cache_needs_recovery(
     cached: &CodexSourceRowCache,
     source: &[CodexSourceUsageRow],
 ) -> bool {
-    let source_prefix: Vec<_> = source
+    let cached_rows: HashMap<i64, &CodexSourceUsageRow> = cached
+        .rows
+        .iter()
+        .map(|row| (row.source_end_offset, row))
+        .collect();
+    source
         .iter()
         .filter(|row| offset_is_within_cached_prefix(row.source_end_offset, cached.size))
-        .collect();
-    source_prefix.len() != cached.rows.len()
-        || cached
-            .rows
-            .iter()
-            .zip(source_prefix)
-            .any(|(cached_row, source_row)| {
-                cached_row.source_end_offset != source_row.source_end_offset
-                    || CodexSourceRowKey::from(cached_row) != CodexSourceRowKey::from(source_row)
-                    || cached_row.pricing != source_row.pricing
-            })
+        .any(|source_row| {
+            cached_rows
+                .get(&source_row.source_end_offset)
+                .is_none_or(|cached_row| {
+                    CodexSourceRowKey::from(*cached_row) != CodexSourceRowKey::from(source_row)
+                        || cached_row.pricing != source_row.pricing
+                })
+        })
 }
 
 fn offset_is_within_cached_prefix(offset: i64, cached_size: i64) -> bool {

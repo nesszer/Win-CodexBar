@@ -64,6 +64,11 @@ impl LocalTokenHistorySummary {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalCostEstimate {
     /// Sum of requests whose models have public API list prices. This remains

@@ -11,6 +11,7 @@ mod cli_screen;
 mod cli_text;
 mod cloud_credits;
 pub mod cost_account;
+pub(crate) mod cost_cli;
 mod desktop_cookies;
 mod oauth;
 pub mod quota_history;
@@ -21,6 +22,7 @@ mod spend_window;
 mod subscription_details;
 mod trust_dialog;
 mod web_api;
+mod weekly_only;
 
 pub(crate) use spend_window::PACE_CAPABILITY;
 
@@ -31,8 +33,8 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use crate::core::{
-    FetchContext, LastGoodFailurePolicy, Provider, ProviderError, ProviderFetchResult, ProviderId,
-    RateWindow, SourceMode, UsageSnapshot,
+    FetchContext, LastGoodFailurePolicy, Provider, ProviderDisplayDetail, ProviderError,
+    ProviderFetchResult, ProviderId, RateWindow, SourceMode, UsageSnapshot,
 };
 
 use admin_api::ClaudeAdminApiFetcher;
@@ -48,8 +50,8 @@ use cli_reset::{extract_cli_scoped_weekly_limits, parse_claude_reset_date, perce
 use cli_text::{
     WEEKLY_LABELS, extract_email, extract_inline_reset_description, extract_login_method,
     extract_percent_near_label, extract_reset_description, has_plan_limit_section,
-    is_cli_activity_stats_response, is_exhausted_short_form,
-    is_non_interactive_slash_command_response, split_usage_insights,
+    has_session_label, is_cli_activity_stats_response, is_exhausted_short_form,
+    is_non_interactive_slash_command_response, model_breakdown_notice, split_usage_insights,
 };
 
 /// Limit reset detection (upstream `UsageStore+LimitResetCelebration.swift`):
@@ -416,6 +418,9 @@ impl Provider for ClaudeProvider {
     async fn fetch_usage(&self, ctx: &FetchContext) -> Result<ProviderFetchResult, ProviderError> {
         // Budget clock for the shell's per-provider timeout; see `cli_retry_timeout`.
         let started = Instant::now();
+        if ctx.token_account_isolated {
+            return self.fetch_isolated_account(ctx).await;
+        }
         match ctx.source_mode {
             SourceMode::Auto => self
                 .fetch_via_auto(ctx, started)
@@ -425,12 +430,12 @@ impl Provider for ClaudeProvider {
             SourceMode::Web => self.fetch_via_web(ctx).await,
             SourceMode::Cli => match self.fetch_via_cli(ctx, started).await {
                 Ok(result) => Ok(result),
-                Err(error) if should_fallback_from_claude_cli_error(&error) => {
+                Err(cli_error) if should_fallback_from_claude_cli_error(&cli_error) => {
                     tracing::debug!(
-                        error = %error,
+                        error = %cli_error,
                         "Claude CLI usage probe failed with a fallback-safe error; trying OAuth"
                     );
-                    self.fetch_via_oauth(ctx).await
+                    oauth_fallback_result(cli_error, self.fetch_via_oauth(ctx).await)
                 }
                 Err(error) => Err(error),
             },
@@ -478,6 +483,35 @@ impl Provider for ClaudeProvider {
 }
 
 impl ClaudeProvider {
+    /// An isolated token account (`ctx.token_account_isolated`) reads only its
+    /// own credential: its cookie header, else its OAuth token under OAuth. The
+    /// desktop session, browser cookies, the ambient OAuth login, the Admin API
+    /// and the CLI are never tried, so a rejected account cannot report another
+    /// login's usage under its label. Auto's precision flooring
+    /// (`auto_precision`) does not apply here: this path never runs the Auto
+    /// chain, so its values stay fractional like the other single-source modes.
+    async fn fetch_isolated_account(
+        &self,
+        ctx: &FetchContext,
+    ) -> Result<ProviderFetchResult, ProviderError> {
+        if let Some(header) = ctx
+            .manual_cookie_header
+            .as_deref()
+            .filter(|header| !header.trim().is_empty())
+        {
+            return self.web_fetcher.fetch_with_cookie_header(header).await;
+        }
+        if ctx.source_mode == SourceMode::OAuth
+            && let Some(token) = ctx
+                .api_key
+                .as_deref()
+                .filter(|token| !token.trim().is_empty())
+        {
+            return self.oauth_fetcher.fetch_with_access_token(token).await;
+        }
+        Err(ProviderError::AuthRequired)
+    }
+
     async fn fetch_via_auto(
         &self,
         ctx: &FetchContext,
@@ -636,6 +670,7 @@ impl ClaudeProvider {
     /// Parse Claude CLI /usage output
     fn parse_cli_output(&self, output: &str) -> Result<ProviderFetchResult, ProviderError> {
         let rendered = cli_screen::render(output, true);
+        let breakdown_notice = model_breakdown_notice(&rendered);
         // Insights carry arbitrary tool names and usage shares, never quota or
         // account fields, so nothing below the heading may feed the parsers.
         let (clean, has_insights) = split_usage_insights(rendered);
@@ -670,7 +705,10 @@ impl ClaudeProvider {
 
         // Fallback: collect all percentages in order. Activity stats carry
         // their own percentages, which must never be read as plan limits.
-        if session_percent.is_none() && !activity_stats {
+        // Upstream #4914: only a (possibly garbled) session heading allows it;
+        // without one the panel is weekly-only and the first percentage is
+        // a weekly limit, not a session.
+        if session_percent.is_none() && !activity_stats && has_session_label(&clean) {
             let all_percents: Vec<f64> = percent_matches(&clean).collect();
             if !all_percents.is_empty() {
                 session_percent = Some(all_percents[0]);
@@ -680,8 +718,12 @@ impl ClaudeProvider {
             }
         }
 
+        let now = Utc::now();
+        let scoped_weekly_limits = extract_cli_scoped_weekly_limits(&clean, now);
+
         if session_percent.is_none()
             && weekly_percent.is_none()
+            && scoped_weekly_limits.is_empty()
             && !is_exhausted_short_form(&clean_lower)
         {
             let message = if has_insights {
@@ -707,23 +749,23 @@ impl ClaudeProvider {
             None
         };
         let session_reset = session_reset.or(short_form_reset);
-        let now = Utc::now();
-        let scoped_weekly_limits = extract_cli_scoped_weekly_limits(&clean, now);
 
         if session_percent.is_none() && is_exhausted_short_form(&clean_lower) {
             session_percent = Some(100.0);
         }
 
-        // Build usage snapshot
-        let session_used = session_percent.unwrap_or(0.0);
-        let primary = RateWindow::with_details(
-            session_used,
-            Some(300), // 5 hour session window
-            session_reset
-                .as_deref()
-                .and_then(|reset| parse_claude_reset_date(reset, now, Some(300))),
-            session_reset,
-        );
+        // Build usage snapshot. A panel without a session row is weekly-only.
+        let primary = match session_percent {
+            Some(session_used) => RateWindow::with_details(
+                session_used,
+                Some(300), // 5 hour session window
+                session_reset
+                    .as_deref()
+                    .and_then(|reset| parse_claude_reset_date(reset, now, Some(300))),
+                session_reset,
+            ),
+            None => RateWindow::no_active_session(),
+        };
 
         let mut usage = UsageSnapshot::new(primary);
 
@@ -742,6 +784,7 @@ impl ClaudeProvider {
         for limit in scoped_weekly_limits {
             usage.extra_rate_windows.push(limit);
         }
+        weekly_only::hide_missing_session_row(&mut usage);
 
         if let Some(method) = login_method {
             usage = usage.with_login_method(&method);
@@ -753,7 +796,10 @@ impl ClaudeProvider {
             usage = usage.with_email(&email);
         }
 
-        Ok(ProviderFetchResult::new(usage, "cli"))
+        let breakdown_notice = breakdown_notice.and_then(|notice| {
+            ProviderDisplayDetail::new("claude-model-breakdown", "Status", notice)
+        });
+        Ok(ProviderFetchResult::new(usage, "cli").with_display_detail(breakdown_notice))
     }
 }
 
@@ -860,6 +906,21 @@ fn should_fallback_from_claude_cli_error(error: &ProviderError) -> bool {
         }
         _ => false,
     }
+}
+
+/// Upstream #4332 (issue #4083): the CLI source keeps its own error when the
+/// OAuth fallback fails too; the OAuth error only goes to the debug log.
+fn oauth_fallback_result(
+    cli_error: ProviderError,
+    fallback: Result<ProviderFetchResult, ProviderError>,
+) -> Result<ProviderFetchResult, ProviderError> {
+    fallback.map_err(|oauth_error| {
+        tracing::debug!(
+            error = %oauth_error,
+            "Claude OAuth fallback failed; keeping the CLI error"
+        );
+        cli_error
+    })
 }
 
 #[cfg(test)]

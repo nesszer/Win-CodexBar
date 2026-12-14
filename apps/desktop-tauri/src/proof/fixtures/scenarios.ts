@@ -2,6 +2,7 @@ import type {
   AccountUsageEntryBridge,
   AgentSession,
   AgentSessionDiscoveryResult,
+  ApiKeyProviderInfoBridge,
   ClaudeAccount,
   ClaudeSwapAccount,
   ClaudeSwapAccountsState,
@@ -15,18 +16,20 @@ import type {
   CodexToolOperation,
   CodexWorkspacesSessionUsage,
   DetectedBrowserBridge,
-  ProviderCatalogEntry,
   ProviderUsageSnapshot,
   QuotaWindowHistoryBridge,
   RateWindowSnapshot,
+  RegionOption,
   SettingsSnapshot,
   SpendModelRow,
   TokenAccountBridge,
 } from "../../types/bridge";
 import { ukLocaleOverrides } from "../locale";
 import {
+  type ProofCatalogEntry,
   PROOF_PROVIDER_CATALOG,
   baseSettings,
+  catalogOrder,
   isoAfter,
   isoBefore,
   providerSnapshot,
@@ -39,13 +42,16 @@ export const PROOF_SCENARIO_NAMES = [
   "overview-all-accounts",
   "overview-all-accounts-private",
   "errors",
+  "retained-quota-failed",
   "empty",
   "cursor-weekly",
   "openai-live-spend",
   "claude-plan-hidden",
+  "claude-weekly-only",
   "classic-look",
   "codex-tool-activity",
   "usage-spend-unknown-tokens",
+  "usage-spend-models",
   "claude-swap-tcr",
   "claude-swap-tcr-remaining",
   "overview-claude-swap-accounts",
@@ -60,13 +66,27 @@ export const PROOF_SCENARIO_NAMES = [
   "kpi-long-titles",
   "uk-regen-countdown",
   "claudeplatform",
+  "googledeveloper",
+  "trustedrouter",
+  "trustedrouter-unlimited",
   "cookie-no-browsers",
   "vercel",
   "vercel-team-id-invalid",
   "kimi-bonus-credits",
   "deepseek-balance",
+  "notion-personal-allowances",
+  "long-detail-rows",
   "agent-sessions-hosts",
   "copilot-daily-target",
+  "perplexity-org-credits",
+  "workbuddy-manual-cookies",
+  "mimo-token-plan-key",
+  "claude-enterprise-compact",
+  "workbuddy-reward-credits",
+  "pi-icon",
+  "siliconflow-balance",
+  "tripo-credits",
+  "opendesign-subscription",
 ] as const;
 
 export type ProofScenarioName = (typeof PROOF_SCENARIO_NAMES)[number];
@@ -75,7 +95,7 @@ export type ProofScenarioName = (typeof PROOF_SCENARIO_NAMES)[number];
 export interface ProofScenario {
   name: ProofScenarioName;
   settings: SettingsSnapshot;
-  catalog: ProviderCatalogEntry[];
+  catalog: ProofCatalogEntry[];
   providers: ProviderUsageSnapshot[];
   codexAccounts: CodexAccountsStateBridge;
   claudeAccounts: ClaudeAccount[];
@@ -109,6 +129,10 @@ export interface ProofScenario {
   workspaceIds?: Record<string, string>;
   /** Error a workspace-value save rejects with, by provider id; absent means saves succeed. */
   workspaceIdSaveErrors?: Record<string, string>;
+  /** API-region picker options by provider id; absent means none. */
+  regionOptions?: Record<string, RegionOption[]>;
+  /** Providers the API-key section serves; absent means none. */
+  apiKeyProviders?: ApiKeyProviderInfoBridge[];
   /** Agent-session discovery served by `list_agent_sessions`; absent means disabled. */
   agentSessions?: AgentSessionDiscoveryResult;
 }
@@ -149,6 +173,7 @@ function codexSnapshot(now: Date, email: string): ProviderUsageSnapshot {
       accountEmail: email,
       sourceLabel: "oauth",
       pace: {
+        monthlyLimitBlock: null,
         stage: "slightly_behind",
         deltaPercent: 4,
         willLastToReset: true,
@@ -178,6 +203,7 @@ function claudeSnapshot(now: Date): ProviderUsageSnapshot {
       sourceLabel: "oauth",
       // Synthetic renewal date; calendar-only, so it renders as "Plan renews: Dec 1, 2026".
       subscription: {
+        expiresAtIsDateOnly: false,
         startsAt: null,
         expiresAt: null,
         renewsAt: "2026-12-01T00:00:00Z",
@@ -223,6 +249,12 @@ function cursorWeeklySnapshot(now: Date): ProviderUsageSnapshot {
       accountEmail: "cursor.user@example.com",
       sourceLabel: "web",
       cost: {
+        balance: null,
+        balanceUpdatedAt: null,
+        accountId: null,
+        formattedBalance: null,
+        daily: [],
+        alwaysVisible: false,
         used: 4.47,
         limit: null,
         remaining: null,
@@ -270,7 +302,11 @@ function copilotSnapshot(now: Date): ProviderUsageSnapshot {
   );
 }
 
-/** Console prepaid credits; siloed from Claude: no plan or email, ever. */
+/**
+ * Console prepaid credits (synthetic: invented amounts, not real billing);
+ * siloed from Claude: no plan or email, ever. The cost is balance-only, as the
+ * Rust fetch sets it: used 0, the $187.25 balance in `balance`.
+ */
 function claudePlatformSnapshot(now: Date): ProviderUsageSnapshot {
   return providerSnapshot(
     {
@@ -285,6 +321,87 @@ function claudePlatformSnapshot(now: Date): ProviderUsageSnapshot {
       secondaryLabel: "Purchased credit",
       accountOrganization: "Example Studio",
       sourceLabel: "web",
+      cost: {
+        titleKey: "CreditsTitle",
+        balance: 187.25,
+        balanceUpdatedAt: isoBefore(now, 2),
+        accountId: null,
+        formattedBalance: "$187.25",
+        daily: [],
+        alwaysVisible: false,
+        used: 0,
+        limit: null,
+        remaining: null,
+        currencyCode: "USD",
+        period: "Prepaid credits",
+        resetsAt: null,
+        formattedUsed: "$0.00",
+        formattedLimit: null,
+      },
+    },
+  );
+}
+
+/**
+ * Google Developer Program prepaid Gen AI credit (synthetic: invented amounts,
+ * $20.00 granted and $12.50 left, not real billing). Mirrors the fields the Rust
+ * fetch sets: "Browser session" login method as the plan label, the credit as
+ * the primary meter with its description as a detail line, and the monthly cost
+ * (used is the consumed $7.50; the $12.50 left is the balance).
+ * The email is a placeholder.
+ */
+function googleDeveloperSnapshot(now: Date): ProviderUsageSnapshot {
+  return providerSnapshot(
+    {
+      providerId: "googledeveloper",
+      displayName: "Google Developer Program",
+      primary: {
+        ...rateWindow(now, 37.5, null, null),
+        resetDescription: "$12.50 of $20.00 left \u00b7 Expires 2027-11-07",
+        descriptionIsDetail: true,
+      },
+      primaryLabel: "Cloud credits",
+      updatedAt: isoBefore(now, 2),
+    },
+    {
+      planName: "Browser session",
+      accountEmail: "google.user@example.com",
+      displayDetails: [
+        {
+          id: "billing-account",
+          sectionTitle: "Billing",
+          title: "Billing account",
+          value: "000000-AAAAAA-BBBBBB",
+          secondaryValue: null,
+          progress: null,
+        },
+        {
+          id: "granted",
+          sectionTitle: "Billing",
+          title: "Granted",
+          value: "2026-11-07",
+          secondaryValue: null,
+          progress: null,
+        },
+      ],
+      sourceLabel: "web",
+      cost: {
+        titleKey: "CreditsTitle",
+        balance: 12.5,
+        balanceUpdatedAt: isoBefore(now, 2),
+        accountId: null,
+        formattedBalance: "$12.50",
+        daily: [],
+        alwaysVisible: false,
+        used: 7.5,
+        limit: null,
+        remaining: null,
+        currencyCode: "USD",
+        period: "Monthly credits",
+        resetsAt: null,
+        formattedUsed: "$7.50",
+        formattedLimit: null,
+      },
     },
   );
 }
@@ -338,6 +455,48 @@ function vercelSnapshot(now: Date): ProviderUsageSnapshot {
 }
 
 /**
+ * Synthetic TrustedRouter key with a spending limit. Not real account data:
+ * the amounts are the upstream test values, invented for this proof fixture.
+ * a limit meter with the dollar text in the detail slot, and spend rows.
+ */
+function trustedRouterSnapshot(now: Date): ProviderUsageSnapshot {
+  const row = (id: string, title: string, value: string) => ({
+    id,
+    sectionTitle: "Usage",
+    title,
+    value,
+    secondaryValue: null,
+    progress: null,
+  });
+  return providerSnapshot(
+    {
+      providerId: "trustedrouter",
+      displayName: "TrustedRouter",
+      primary: {
+        ...rateWindow(now, 34, null, null),
+        resetDescription: "$3.40 / $10.00",
+        descriptionIsDetail: true,
+      },
+      primaryLabel: "Limit",
+      updatedAt: isoBefore(now, 2),
+    },
+    {
+      secondary: null,
+      sourceLabel: "api",
+      paceAuthoritative: false,
+      displayDetails: [
+        row("remaining", "Remaining", "$6.60"),
+        row("spending-limit", "Spending limit", "$10.00"),
+        row("today", "Today", "$0.40"),
+        row("this-week", "This week", "$1.10"),
+        row("this-month", "This month", "$3.25"),
+        row("total-usage", "Total usage", "$3.25"),
+      ],
+    },
+  );
+}
+
+/**
  * Lapsed Kimi plan (upstream #4700): no Code pool, so the weekly lane is
  * informational. The membership "Total usage" pool and two live gift pools
  * (upstream #4691) remain. Expired and malformed gifts never reach the fixture.
@@ -354,6 +513,7 @@ function kimiSnapshot(now: Date): ProviderUsageSnapshot {
     {
       extraRateWindows: [
         {
+          fallbackLane: false,
           id: "kimi-monthly",
           title: "Total usage",
           window: rateWindow(now, 36, MONTH_MINUTES, 14 * DAY_MINUTES),
@@ -383,6 +543,52 @@ function kimiSnapshot(now: Date): ProviderUsageSnapshot {
   );
 }
 
+/**
+ * A Perplexity organization member whose own credits are spent: the recurring
+ * lane is full, the bonus and purchased pools are empty, and the organization
+ * pool (upstream 0.83.0) has 3342 of 27713 credits left.
+ */
+function perplexitySnapshot(now: Date): ProviderUsageSnapshot {
+  const emptyPool = (resetDescription: string) => ({
+    ...rateWindow(now, 0, null, null),
+    isInformational: true,
+    resetDescription,
+  });
+  // Automatic spends pools in order: recurring credits are spent, so the
+  // backend selects the Organization pool.
+  const organization = {
+    ...rateWindow(now, (24371 / 27713.28) * 100, null, null),
+    resetDescription: "24371/27713 credits",
+    descriptionIsDetail: true,
+  };
+  return providerSnapshot(
+    {
+      providerId: "perplexity",
+      displayName: "Perplexity",
+      primary: { ...rateWindow(now, 100, null, 20 * DAY_MINUTES), resetDescription: "500/500 credits" },
+      primaryLabel: "Credits",
+      updatedAt: isoBefore(now, 1),
+    },
+    {
+      secondaryLabel: "Bonus credits",
+      secondary: emptyPool("0/0 bonus"),
+      tertiary: emptyPool("0/0 credits"),
+      extraRateWindows: [
+        {
+          fallbackLane: false,
+          id: "org-credits",
+          title: "Organization",
+          window: organization,
+        },
+      ],
+      selectedMetric: organization,
+      accountEmail: null,
+      planName: "Pro",
+      sourceLabel: "web",
+    },
+  );
+}
+
 function codexAccount(
   now: Date,
   id: string,
@@ -396,6 +602,7 @@ function codexAccount(
     emailHint: email,
     authSubject: null,
     providerAccountId: null,
+    workspaceAccountId: null,
     codexHomePath: source === "ambient" ? "C:\\Users\\proof\\.codex" : `C:\\proof\\codex-homes\\${id}`,
     source,
     createdAt: isoBefore(now, 30 * DAY_MINUTES),
@@ -436,8 +643,10 @@ function singleCodexAccount(now: Date): CodexAccountsStateBridge {
   const email = "dev@example.com";
   return {
     accounts: [codexAccount(now, "proof-codex-ambient", email, "ambient", null)],
+    displayNames: {},
     accountOrdinals: { "proof-codex-ambient": 1 },
     snapshots: { "proof-codex-ambient": codexAccountUsage(now, email, "Plus", 34, 58) },
+    needsAuthentication: {},
   };
 }
 
@@ -455,6 +664,8 @@ function claudeAccounts(now: Date): ClaudeAccount[] {
         sevenDay: { usedPercent: 41, resetsAt: isoAfter(now, 5 * DAY_MINUTES + 30) },
         updatedAt: isoBefore(now, 2),
       },
+      usageError: null,
+      needsAuthentication: false,
     },
   ];
 }
@@ -486,7 +697,7 @@ function claudeTokenAccounts(): TokenAccountBridge[] {
 }
 
 function emptyCodexAccounts(): CodexAccountsStateBridge {
-  return { accounts: [], accountOrdinals: {}, snapshots: {} };
+  return { accounts: [], displayNames: {}, accountOrdinals: {}, snapshots: {}, needsAuthentication: {} };
 }
 
 const DEFAULT_ENABLED = ["codex", "claude", "cursor", "gemini", "copilot"];
@@ -523,7 +734,9 @@ function twoCodexAccountsScenario(now: Date): ProofScenario {
         codexAccount(now, "proof-codex-work", work, "ambient", "Work"),
         codexAccount(now, "proof-codex-personal", personal, "managedByApp", "Personal"),
       ],
+      displayNames: {},
       accountOrdinals: { "proof-codex-work": 1, "proof-codex-personal": 2 },
+      needsAuthentication: {},
       snapshots: {
         "proof-codex-work": codexAccountUsage(now, work, "Plus", 34, 58),
         "proof-codex-personal": codexAccountUsage(now, personal, "Pro", 9, 17),
@@ -559,6 +772,38 @@ function overviewAllAccountsScenario(now: Date, hidePersonalInfo: boolean): Proo
         updatedAt: isoBefore(now, 2),
       },
     },
+  };
+}
+
+/**
+ * Claude keeps its last good reading after a failed quota refresh (the port
+ * clears the error on this path, so the card shows bars), so its quota bars go
+ * neutral. Codex is a fresh reading and keeps the provider tint.
+ */
+function retainedQuotaFailedScenario(now: Date): ProofScenario {
+  const claude = providerSnapshot(
+    {
+      providerId: "claude",
+      displayName: "Claude",
+      primary: rateWindow(now, 34, SESSION_MINUTES, null),
+      primaryLabel: "Session (5h)",
+      updatedAt: isoBefore(now, 25),
+    },
+    {
+      secondary: rateWindow(now, 61, 10_080, null),
+      secondaryLabel: "Weekly",
+      quotaRefreshFailed: true,
+      sourceLabel: "oauth",
+    },
+  );
+  return {
+    name: "retained-quota-failed",
+    settings: baseSettings({ enabledProviders: ["codex", "claude"] }),
+    catalog: PROOF_PROVIDER_CATALOG,
+    providers: [codexSnapshot(now, "dev@example.com"), claude],
+    codexAccounts: singleCodexAccount(now),
+    claudeAccounts: [],
+    localSpend: [codexSpend(), claudeSpend()],
   };
 }
 
@@ -724,6 +969,41 @@ function claudePlanHiddenScenario(now: Date): ProofScenario {
   };
 }
 
+/**
+ * Weekly-only Claude plan (upstream #4914): `five_hour` is null, so the backend
+ * sends its missing-session placeholder hidden on the card and the card shows
+ * only the Weekly row.
+ */
+function claudeWeeklyOnlyScenario(now: Date): ProofScenario {
+  const base = defaultScenario(now);
+  return {
+    ...base,
+    name: "claude-weekly-only",
+    providers: [
+      codexSnapshot(now, "dev@example.com"),
+      weeklyOnlySnapshot(now, claudeSnapshot(now)),
+      cursorSnapshot(now),
+      geminiSnapshot(now),
+      copilotSnapshot(now),
+    ],
+  };
+}
+
+/** A snapshot whose session lane is the hidden "No active 5h session" placeholder. */
+function weeklyOnlySnapshot(now: Date, snapshot: ProviderUsageSnapshot): ProviderUsageSnapshot {
+  if (!snapshot.secondary) return snapshot;
+  return {
+    ...snapshot,
+    primary: {
+      ...rateWindow(now, 0, SESSION_MINUTES, null),
+      resetDescription: "No active 5h session",
+      isInformational: true,
+      hiddenOnCard: true,
+    },
+    selectedMetric: snapshot.secondary,
+  };
+}
+
 function toolOperation(
   now: Date,
   index: number,
@@ -845,6 +1125,11 @@ function usageSpendUnknownTokensScenario(now: Date): ProofScenario {
   };
 }
 
+/** Default data plus the synthetic Models groups (see bridgeData usageSpendModelGroups). */
+function usageSpendModelsScenario(now: Date): ProofScenario {
+  return { ...defaultScenario(now), name: "usage-spend-models" };
+}
+
 /** A synthetic tcr pool read through the claude-swap adapter: two read-only cards, no active account. */
 function tcrPoolAccount(
   now: Date,
@@ -870,7 +1155,9 @@ function tcrPoolAccount(
     sevenDay: { usedPercent: sevenDay, resetsAt: isoAfter(now, 4 * 24 * 60) },
     scoped: [],
     spend: null,
+    usageFetchedAt: null,
     historicalUsage: null,
+    sessionEquivalentForecast: null,
   };
 }
 
@@ -1222,6 +1509,82 @@ function claudePlatformScenario(now: Date): ProofScenario {
   };
 }
 
+/**
+ * Synthetic TrustedRouter key without a spending limit. The informational
+ * headline is hidden on the card, so only the spend rows show.
+ */
+function trustedRouterUnlimitedSnapshot(now: Date): ProviderUsageSnapshot {
+  const row = (id: string, title: string, value: string) => ({
+    id,
+    sectionTitle: "Usage",
+    title,
+    value,
+    secondaryValue: null,
+    progress: null,
+  });
+  return providerSnapshot(
+    {
+      providerId: "trustedrouter",
+      displayName: "TrustedRouter",
+      primary: {
+        ...rateWindow(now, 0, null, null),
+        isInformational: true,
+        hiddenOnCard: true,
+        resetDescription: "$3.25 spent",
+        descriptionIsDetail: true,
+      },
+      primaryLabel: "Spend",
+      updatedAt: isoBefore(now, 2),
+    },
+    {
+      secondary: null,
+      sourceLabel: "api",
+      paceAuthoritative: false,
+      displayDetails: [
+        row("today", "Today", "$0.40"),
+        row("this-week", "This week", "$1.10"),
+        row("this-month", "This month", "$3.25"),
+        row("total-usage", "Total usage", "$3.25"),
+      ],
+    },
+  );
+}
+
+/** Synthetic TrustedRouter card for a key without a spending limit. */
+function trustedRouterUnlimitedScenario(now: Date): ProofScenario {
+  return {
+    ...trustedRouterScenario(now),
+    name: "trustedrouter-unlimited",
+    providers: [trustedRouterUnlimitedSnapshot(now)],
+  };
+}
+
+/** Synthetic TrustedRouter card with a spending limit. */
+function trustedRouterScenario(now: Date): ProofScenario {
+  return {
+    name: "trustedrouter",
+    settings: baseSettings({ enabledProviders: ["trustedrouter"] }),
+    catalog: PROOF_PROVIDER_CATALOG,
+    providers: [trustedRouterSnapshot(now)],
+    codexAccounts: emptyCodexAccounts(),
+    claudeAccounts: [],
+    localSpend: [],
+  };
+}
+
+/** Synthetic Google Developer Program credit card and settings pane (invented amounts). */
+function googleDeveloperScenario(now: Date): ProofScenario {
+  return {
+    name: "googledeveloper",
+    settings: baseSettings({ enabledProviders: ["googledeveloper"] }),
+    catalog: PROOF_PROVIDER_CATALOG,
+    providers: [googleDeveloperSnapshot(now)],
+    codexAccounts: emptyCodexAccounts(),
+    claudeAccounts: [],
+    localSpend: [],
+  };
+}
+
 /** Synthetic personal-budget card and settings pane for the opt-in Vercel budget. */
 function vercelScenario(now: Date): ProofScenario {
   return {
@@ -1254,6 +1617,216 @@ function cookieNoBrowsersScenario(now: Date): ProofScenario {
     ...defaultScenario(now),
     name: "cookie-no-browsers",
     detectedBrowsers: [],
+  };
+}
+
+/** WorkBuddy with automatic cookies; switching to Manual shows its User-Agent field. */
+function workBuddyManualCookiesScenario(now: Date): ProofScenario {
+  const order = [...catalogOrder(), "workbuddy"];
+  return {
+    ...defaultScenario(now),
+    name: "workbuddy-manual-cookies",
+    settings: baseSettings({
+      enabledProviders: ["workbuddy"],
+      providerOrder: order,
+      providerDefaultOrder: order,
+    }),
+    catalog: [
+      ...PROOF_PROVIDER_CATALOG,
+      {
+        id: "workbuddy",
+        displayName: "WorkBuddy",
+        cookieDomain: "workbuddy.cn",
+        cliAliases: [],
+        acceptsManualUserAgent: true,
+      },
+    ],
+    providers: [],
+  };
+}
+
+/** MiMo with its Token Plan API key field, API region and usage sources (upstream #5138). */
+function mimoTokenPlanKeyScenario(now: Date): ProofScenario {
+  const order = [...catalogOrder(), "mimo"];
+  return {
+    ...defaultScenario(now),
+    name: "mimo-token-plan-key",
+    settings: baseSettings({
+      enabledProviders: ["mimo"],
+      providerOrder: order,
+      providerDefaultOrder: order,
+    }),
+    catalog: [
+      ...PROOF_PROVIDER_CATALOG,
+      {
+        id: "mimo",
+        displayName: "Xiaomi MiMo",
+        cookieDomain: "platform.xiaomimimo.com",
+        cliAliases: [],
+      },
+    ],
+    providers: [],
+    regionOptions: {
+      mimo: [
+        { value: "cn", label: "China mainland" },
+        { value: "sgp", label: "Singapore" },
+      ],
+    },
+    apiKeyProviders: [
+      {
+        id: "mimo",
+        displayName: "Xiaomi MiMo",
+        envVar: "MIMO_API_KEY",
+        help: "Optional: a Token Plan API key (tp-…) reads Token Plan quota without browser cookies. Pick the API region that matches your Token Plan base URL.",
+        dashboardUrl: "https://mimo.mi.com/docs/en-US/api/asset/credits-get",
+      },
+    ],
+  };
+}
+
+/**
+ * WorkBuddy with platform reward credits (upstream #4799): the Credits meter
+ * keeps the whole allowance, the reward share has its own Rewards bar with the
+ * balance as its detail line, and the earliest reward grant still holding
+ * credits is a Reward expiry row. Amounts are invented for this proof.
+ */
+function workBuddyRewardCreditsScenario(now: Date): ProofScenario {
+  const scenario = workBuddyManualCookiesScenario(now);
+  return {
+    ...scenario,
+    name: "workbuddy-reward-credits",
+    providers: [
+      providerSnapshot(
+        {
+          providerId: "workbuddy",
+          displayName: "WorkBuddy",
+          primary: {
+            ...rateWindow(now, ((5000 - 3250.5) / 5000) * 100, null, 27 * DAY_MINUTES),
+            resetDescription: "3,250.5 / 5,000 credits left",
+            descriptionIsDetail: true,
+          },
+          primaryLabel: "Credits",
+          updatedAt: isoBefore(now, 1),
+        },
+        {
+          extraRateWindows: [
+            {
+              fallbackLane: true,
+              id: "rewards",
+              title: "Rewards",
+              window: {
+                ...rateWindow(now, ((1500 - 400) / 1500) * 100, null, null),
+                resetDescription: "400 / 1,500 credits left",
+                descriptionIsDetail: true,
+              },
+            },
+          ],
+          planName: "标准版",
+          sourceLabel: "web",
+          displayDetails: [
+            {
+              id: "reward-expiry",
+              sectionTitle: "Credits",
+              title: "Reward expiry",
+              value: "Nov 11",
+              secondaryValue: null,
+              progress: null,
+            },
+          ],
+        },
+      ),
+    ],
+  };
+}
+
+/** SiliconFlow prepaid balance (API key, CNY region). All amounts are invented for the proof. */
+function siliconflowSnapshot(now: Date): ProviderUsageSnapshot {
+  const detail = (id: string, title: string, value: string) => ({
+    id,
+    sectionTitle: "Balance",
+    title,
+    value,
+    secondaryValue: null,
+    progress: null,
+  });
+  return providerSnapshot(
+    {
+      providerId: "siliconflow",
+      displayName: "SiliconFlow",
+      primary: {
+        ...rateWindow(now, 0, null, null),
+        isInformational: true,
+        hiddenOnCard: true,
+        descriptionIsDetail: true,
+        resetDescription: "CN¥42.50",
+      },
+      primaryLabel: "Balance",
+      updatedAt: isoBefore(now, 1),
+    },
+    {
+      sourceLabel: "api",
+      planName: "API key",
+      displayDetails: [
+        detail("balance", "Balance", "CN¥42.50"),
+        detail("purchased", "Purchased", "CN¥40.00"),
+        detail("bonus", "Bonus", "CN¥2.50"),
+      ],
+    },
+  );
+}
+
+/** SiliconFlow with its API key field, showing the balance rows the tray reads from "balance". */
+function siliconflowBalanceScenario(now: Date): ProofScenario {
+  const order = [...catalogOrder(), "siliconflow"];
+  return {
+    name: "siliconflow-balance",
+    settings: baseSettings({
+      enabledProviders: ["siliconflow"],
+      providerOrder: order,
+      providerDefaultOrder: order,
+    }),
+    catalog: [
+      ...PROOF_PROVIDER_CATALOG,
+      { id: "siliconflow", displayName: "SiliconFlow", cookieDomain: null, cliAliases: [] },
+    ],
+    providers: [siliconflowSnapshot(now)],
+    codexAccounts: emptyCodexAccounts(),
+    claudeAccounts: [],
+    localSpend: [],
+    apiKeyProviders: [
+      {
+        id: "siliconflow",
+        displayName: "SiliconFlow",
+        envVar: "SILICONFLOW_API_KEY",
+        help: "API key from your SiliconFlow account. Or set SILICONFLOW_API_KEY. Refresh only reads the balance.",
+        dashboardUrl: "https://cloud.siliconflow.cn/account/ak",
+      },
+    ],
+    regionOptions: {
+      siliconflow: [
+        { value: "cn", label: "China (siliconflow.cn, CNY)" },
+        { value: "global", label: "International (siliconflow.com, USD)" },
+      ],
+    },
+  };
+}
+
+/** Pi in the Providers list, showing its block logo instead of a letter. */
+function piIconScenario(now: Date): ProofScenario {
+  const order = [...catalogOrder(), "pi"];
+  return {
+    ...defaultScenario(now),
+    name: "pi-icon",
+    settings: baseSettings({
+      enabledProviders: ["pi"],
+      providerOrder: order,
+      providerDefaultOrder: order,
+    }),
+    catalog: [
+      ...PROOF_PROVIDER_CATALOG,
+      { id: "pi", displayName: "Pi", cookieDomain: null, cliAliases: [] },
+    ],
+    providers: [],
   };
 }
 
@@ -1291,6 +1864,120 @@ function deepseekBalanceScenario(now: Date): ProofScenario {
     settings: baseSettings({ enabledProviders: ["deepseek"], floatBarProviderIds: ["deepseek"] }),
     catalog: PROOF_PROVIDER_CATALOG,
     providers: [snapshot],
+    codexAccounts: emptyCodexAccounts(),
+    claudeAccounts: [],
+    localSpend: [],
+  };
+}
+
+/**
+ * Notion personal allowances (upstream #5102), shaped like its sanitized real
+ * capture: Standard 134.669 of 1,500 credits, Select 0 of 500, and the separate
+ * workspace Notion Credits balance of 300.
+ */
+function notionPersonalAllowancesScenario(now: Date): ProofScenario {
+  const detail = (id: string, sectionTitle: string, title: string, value: string, secondaryValue: string | null) => ({
+    id,
+    sectionTitle,
+    title,
+    value,
+    secondaryValue,
+    progress: null,
+  });
+  const notion = providerSnapshot(
+    {
+      providerId: "notion",
+      displayName: "Notion AI",
+      primary: rateWindow(now, (134.66869 / 1500) * 100, 31 * DAY_MINUTES, 15 * DAY_MINUTES),
+      primaryLabel: "Standard",
+      updatedAt: isoBefore(now, 2),
+    },
+    {
+      secondary: rateWindow(now, 0, 31 * DAY_MINUTES, 15 * DAY_MINUTES),
+      secondaryLabel: "Select",
+      planName: "Business",
+      accountEmail: "notion.user@example.com",
+      accountOrganization: "Example Workspace",
+      sourceLabel: "web",
+      displayDetails: [
+        detail("notion-standard-remaining", "Personal credits", "Standard remaining", "1,365.331 credits", "134.669 / 1,500 used"),
+        detail("notion-select-remaining", "Personal credits", "Select remaining", "500 credits", "0 / 500 used"),
+        detail("notion-credits", "Notion Credits", "Remaining credits", "300", null),
+      ],
+    },
+  );
+  return {
+    name: "notion-personal-allowances",
+    settings: baseSettings({ enabledProviders: ["notion"] }),
+    catalog: PROOF_PROVIDER_CATALOG,
+    providers: [notion],
+    codexAccounts: emptyCodexAccounts(),
+    claudeAccounts: [],
+    localSpend: [],
+  };
+}
+
+/**
+ * Default data plus Kimi and z.ai, with detail rows wider than the 310 px card:
+ * Claude's CLI "Status" notice (short label, long value), Kimi's gift rows
+ * (medium label, short value, long expiry under it), and z.ai's unavailable
+ * quota row (medium label, short value, long hint under it).
+ */
+function longDetailRowsScenario(now: Date): ProofScenario {
+  const base = defaultScenario(now);
+  const status = {
+    id: "claude-model-breakdown",
+    sectionTitle: null,
+    title: "Status",
+    value: "Per-model breakdown unavailable (rate limited until 2:32pm)",
+    secondaryValue: null,
+    progress: null,
+  };
+  const zai = providerSnapshot(
+    {
+      providerId: "zai",
+      displayName: "z.ai",
+      primary: { ...rateWindow(now, 0, null, null), isInformational: true, resetDescription: "¥8.66 available" },
+      primaryLabel: "Account balance",
+      updatedAt: isoBefore(now, 1),
+    },
+    {
+      sourceLabel: "api",
+      displayDetails: [
+        {
+          id: "coding-plan-usage",
+          sectionTitle: null,
+          title: "Coding Plan usage",
+          value: "Unavailable",
+          secondaryValue: "Check Usage Dashboard for complete plan usage.",
+          progress: null,
+        },
+      ],
+    },
+  );
+  return {
+    ...base,
+    name: "long-detail-rows",
+    settings: baseSettings({ enabledProviders: [...DEFAULT_ENABLED, "kimi", "zai"] }),
+    providers: [
+      ...base.providers.map((snapshot) =>
+        snapshot.providerId === "claude"
+          ? { ...snapshot, displayDetails: [...(snapshot.displayDetails ?? []), status] }
+          : snapshot,
+      ),
+      kimiSnapshot(now),
+      zai,
+    ],
+  };
+}
+
+/** Perplexity with its organization pool, the only named menu bar metric it declares. */
+function perplexityOrgCreditsScenario(now: Date): ProofScenario {
+  return {
+    name: "perplexity-org-credits",
+    settings: baseSettings({ enabledProviders: ["perplexity"] }),
+    catalog: PROOF_PROVIDER_CATALOG,
+    providers: [perplexitySnapshot(now)],
     codexAccounts: emptyCodexAccounts(),
     claudeAccounts: [],
     localSpend: [],
@@ -1362,19 +2049,123 @@ function agentSessionsHostsScenario(now: Date): ProofScenario {
   };
 }
 
+/**
+ * Compact Overview with a Claude Enterprise seat that reports uncapped monthly
+ * Extra usage and no quota window, only the session placeholder (upstream
+ * #4332). The card draws in full: Limit Reset Credits, the plan date and the
+ * Extra usage block. Amounts are synthetic.
+ */
+function claudeEnterpriseCompactScenario(now: Date): ProofScenario {
+  const base = defaultScenario(now);
+  return {
+    ...base,
+    name: "claude-enterprise-compact",
+    settings: { ...base.settings, overviewLayout: "compact" },
+    providers: base.providers.map((snapshot) =>
+      snapshot.providerId === "claude"
+        ? {
+            ...snapshot,
+            primary: {
+              ...snapshot.primary,
+              usedPercent: 0,
+              remainingPercent: 100,
+              resetsAt: null,
+              resetDescription: "No active 5h session",
+              isInformational: true,
+              isPlaceholder: true,
+            },
+            secondary: null,
+            secondaryLabel: null,
+            planName: "Enterprise",
+            sourceLabel: "web",
+            inventory: [
+              {
+                id: "reset-credits",
+                title: "Limit Reset Credits",
+                availableCount: 2,
+                nextExpiresAt: isoAfter(now, 3 * DAY_MINUTES),
+              },
+            ],
+            cost: {
+              balance: null,
+              balanceUpdatedAt: null,
+              accountId: null,
+              formattedBalance: null,
+              daily: [],
+              alwaysVisible: false,
+              used: 9.95,
+              limit: null,
+              remaining: null,
+              currencyCode: "USD",
+              period: "Monthly",
+              resetsAt: null,
+              formattedUsed: "$9.95",
+              formattedLimit: null,
+            },
+          }
+        : snapshot,
+    ),
+  };
+}
+
+/**
+ * Tripo credits. The amounts are invented for the proof, not account data:
+ * 842.75 available and 60.25 reserved. The headline value is the balance (an
+ * informational primary, hidden on the card); the balance rows carry both.
+ */
+function tripoSnapshot(now: Date): ProviderUsageSnapshot {
+  return providerSnapshot(
+    {
+      providerId: "tripo",
+      displayName: "Tripo",
+      primary: {
+        ...rateWindow(now, 0, null, null),
+        isInformational: true,
+        hiddenOnCard: true,
+        resetDescription: "842.75",
+        descriptionIsDetail: true,
+      },
+      primaryLabel: "Balance",
+      updatedAt: isoBefore(now, 1),
+    },
+    {
+      sourceLabel: "api",
+      displayDetails: [
+        { id: "balance", sectionTitle: "Credits", title: "Balance", value: "842.75", secondaryValue: null, progress: null },
+        { id: "reserved", sectionTitle: "Credits", title: "Reserved", value: "60.25", secondaryValue: null, progress: null },
+      ],
+    },
+  );
+}
+
+function tripoCreditsScenario(now: Date): ProofScenario {
+  return {
+    name: "tripo-credits",
+    settings: baseSettings({ enabledProviders: ["tripo"] }),
+    catalog: PROOF_PROVIDER_CATALOG,
+    providers: [tripoSnapshot(now)],
+    codexAccounts: emptyCodexAccounts(),
+    claudeAccounts: [],
+    localSpend: [],
+  };
+}
+
 const BUILDERS: Record<ProofScenarioName, (now: Date) => ProofScenario> = {
   default: defaultScenario,
   "two-codex-accounts": twoCodexAccountsScenario,
   "overview-all-accounts": (now) => overviewAllAccountsScenario(now, false),
   "overview-all-accounts-private": (now) => overviewAllAccountsScenario(now, true),
   errors: errorsScenario,
+  "retained-quota-failed": retainedQuotaFailedScenario,
   empty: emptyScenario,
   "cursor-weekly": cursorWeeklyScenario,
   "openai-live-spend": openAiLiveSpendScenario,
   "claude-plan-hidden": claudePlanHiddenScenario,
+  "claude-weekly-only": claudeWeeklyOnlyScenario,
   "classic-look": classicLookScenario,
   "codex-tool-activity": codexToolActivityScenario,
   "usage-spend-unknown-tokens": usageSpendUnknownTokensScenario,
+  "usage-spend-models": usageSpendModelsScenario,
   "claude-swap-tcr": claudeSwapTcrScenario,
   "claude-swap-tcr-remaining": claudeSwapTcrRemainingScenario,
   "overview-claude-swap-accounts": (now) => overviewClaudeSwapAccountsScenario(now, false),
@@ -1389,14 +2180,73 @@ const BUILDERS: Record<ProofScenarioName, (now: Date) => ProofScenario> = {
   "kpi-long-titles": kpiLongTitlesScenario,
   "uk-regen-countdown": ukRegenCountdownScenario,
   claudeplatform: claudePlatformScenario,
+  trustedrouter: trustedRouterScenario,
+  "trustedrouter-unlimited": trustedRouterUnlimitedScenario,
+  googledeveloper: googleDeveloperScenario,
   "cookie-no-browsers": cookieNoBrowsersScenario,
   vercel: vercelScenario,
   "vercel-team-id-invalid": vercelTeamIdInvalidScenario,
   "kimi-bonus-credits": kimiBonusCreditsScenario,
   "deepseek-balance": deepseekBalanceScenario,
+  "notion-personal-allowances": notionPersonalAllowancesScenario,
+  "long-detail-rows": longDetailRowsScenario,
   "agent-sessions-hosts": agentSessionsHostsScenario,
   "copilot-daily-target": copilotDailyTargetScenario,
+  "perplexity-org-credits": perplexityOrgCreditsScenario,
+  "workbuddy-manual-cookies": workBuddyManualCookiesScenario,
+  "mimo-token-plan-key": mimoTokenPlanKeyScenario,
+  "claude-enterprise-compact": claudeEnterpriseCompactScenario,
+  "workbuddy-reward-credits": workBuddyRewardCreditsScenario,
+  "pi-icon": piIconScenario,
+  "siliconflow-balance": siliconflowBalanceScenario,
+  "tripo-credits": tripoCreditsScenario,
+  "opendesign-subscription": openDesignSubscriptionScenario,
 };
+
+/**
+ * OpenDesign subscription allowances (upstream #4859): the five-hour Session and
+ * the weekly Weekly credit windows for the active workspace. The workspace name,
+ * tier and percentages are invented for this proof; no real account is shown.
+ */
+function openDesignSubscriptionScenario(now: Date): ProofScenario {
+  const order = [...catalogOrder(), "opendesign"];
+  return {
+    ...defaultScenario(now),
+    name: "opendesign-subscription",
+    settings: baseSettings({
+      enabledProviders: ["opendesign"],
+      providerOrder: order,
+      providerDefaultOrder: order,
+    }),
+    catalog: [
+      ...PROOF_PROVIDER_CATALOG,
+      {
+        id: "opendesign",
+        displayName: "OpenDesign",
+        cookieDomain: "amr-api.open-design.ai",
+        cliAliases: ["open-design"],
+      },
+    ],
+    providers: [
+      providerSnapshot(
+        {
+          providerId: "opendesign",
+          displayName: "OpenDesign",
+          primary: rateWindow(now, 35, SESSION_MINUTES, 96),
+          primaryLabel: "Session",
+          updatedAt: isoBefore(now, 1),
+        },
+        {
+          secondary: rateWindow(now, 58, WEEK_MINUTES, 3 * DAY_MINUTES + 190),
+          secondaryLabel: "Weekly",
+          planName: "go",
+          accountOrganization: "Example Workspace",
+          sourceLabel: "web",
+        },
+      ),
+    ],
+  };
+}
 
 export function isProofScenarioName(value: string): value is ProofScenarioName {
   return (PROOF_SCENARIO_NAMES as readonly string[]).includes(value);

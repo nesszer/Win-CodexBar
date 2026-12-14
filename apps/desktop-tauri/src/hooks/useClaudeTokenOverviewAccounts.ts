@@ -3,6 +3,7 @@ import type { ProviderUsageSnapshot } from "../types/bridge";
 import { getProviderAccountUsage, getTokenAccounts } from "../lib/tauri";
 import type { ClaudeTokenOverviewAccounts } from "../lib/overviewAccountRows";
 import { useTauriEvent } from "./useTauriEvent";
+import { EVENTS } from "../types/generated/bridgeNames";
 
 type ClaudeTokenView = ClaudeTokenOverviewAccounts;
 
@@ -49,7 +50,7 @@ export function useClaudeTokenOverviewAccounts({ enabled = true }: { enabled?: b
   }, [enabled, load]);
 
   useTauriEvent<ProviderUsageSnapshot>(
-    "provider-updated",
+    EVENTS.PROVIDER_UPDATED,
     (event) => {
       if (enabled && event.payload.providerId === CLAUDE_PROVIDER_ID) void load();
     },
@@ -57,7 +58,7 @@ export function useClaudeTokenOverviewAccounts({ enabled = true }: { enabled?: b
   );
 
   useTauriEvent(
-    "refresh-complete",
+    EVENTS.REFRESH_COMPLETE,
     () => {
       if (enabled) void load();
     },
@@ -65,7 +66,7 @@ export function useClaudeTokenOverviewAccounts({ enabled = true }: { enabled?: b
   );
 
   useTauriEvent(
-    "settings-changed",
+    EVENTS.SETTINGS_CHANGED,
     () => {
       if (enabled) void load();
     },

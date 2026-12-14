@@ -22,7 +22,10 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 
-use crate::core::{CostUsageDayRange, CostUsageFileUsage, CostUsagePricing, ProviderId};
+use crate::core::{
+    CodexArchiveState, CodexRequestLedgerState, CostUsageDayRange, CostUsageFileUsage,
+    CostUsagePricing, ProviderId, codex_archive_state,
+};
 
 /// Persistence budget for the Codex cost cache.
 ///
@@ -57,10 +60,16 @@ impl CostUsageCacheBudget {
 /// `parsed_bytes` is behind `size` — its cached offset is catch-up progress
 /// that a later append-only resume still needs (upstream #2648). Upstream also
 /// protects fork-parent lineages; the Windows port has no fork lineage state.
-fn is_protected(entry: &CostUsageFileUsage) -> bool {
-    entry
-        .parsed_bytes
-        .is_some_and(|parsed| parsed > 0 && parsed < entry.size)
+fn is_protected(path: &str, entry: &CostUsageFileUsage) -> bool {
+    // An archived rollout has no plain file left to re-read, so its cached
+    // usage is the only copy of its cost (upstream keeps archived rows). The
+    // live check covers entries whose marker a save has not set yet. A state it
+    // cannot tell (an I/O error other than NotFound) is kept as well.
+    entry.codex_archived == Some(true)
+        || codex_archive_state(Path::new(path)) != CodexArchiveState::NotArchived
+        || entry
+            .parsed_bytes
+            .is_some_and(|parsed| parsed > 0 && parsed < entry.size)
 }
 
 /// Whether any of `entry`'s usage days fall inside the active scan window.
@@ -86,7 +95,11 @@ fn estimated_entry_bytes(entry: &CostUsageFileUsage) -> usize {
         + entry
             .codex_file_identity
             .as_ref()
-            .map_or(0, |identity| identity.len() + 32);
+            .map_or(0, |identity| identity.len() + 32)
+        + entry
+            .codex_request_ledger
+            .as_ref()
+            .map_or(0, CodexRequestLedgerState::estimated_bytes);
     for (day, models) in &entry.days {
         bytes += day.len() + 32;
         for (model, packed) in models {
@@ -150,7 +163,7 @@ pub fn prune_out_of_window_for_budget(
             if touches_window(entry, since_key, until_key) {
                 return None;
             }
-            if is_protected(entry) {
+            if is_protected(key, entry) {
                 return None;
             }
             Some(key.clone())
@@ -195,7 +208,7 @@ pub fn trim_in_window_for_budget(
             if !touches_window(entry, since_key, until_key) {
                 return None;
             }
-            if is_protected(entry) {
+            if is_protected(key, entry) {
                 return None;
             }
             Some(key.clone())
@@ -346,7 +359,27 @@ mod tests {
             codex_lineage: CodexSessionLineage::Root,
             codex_fork_timestamp: None,
             codex_unresolved_fork_parent: false,
+            codex_request_ledger: None,
+            codex_archived: None,
         }
+    }
+
+    #[test]
+    fn request_ledger_state_counts_toward_the_entry_estimate() {
+        let plain = entry(&["2026-08-29"], Some(10), 10);
+        let ledger: CodexRequestLedgerState = serde_json::from_value(serde_json::json!({
+            "thread_id": "synthetic-thread",
+            "response_ids": (0..200u64).map(|id| u64::MAX - id).collect::<Vec<_>>(),
+            "mirrored": (0..200u64).map(|id| u64::MAX - id).collect::<Vec<_>>(),
+            "legacy_rows": {"18446744073709551615": i64::MAX},
+        }))
+        .unwrap();
+        let ledger_bytes = serde_json::to_string(&ledger).unwrap().len();
+        let mut with_ledger = plain.clone();
+        with_ledger.codex_request_ledger = Some(ledger);
+        assert!(
+            estimated_entry_bytes(&with_ledger) - estimated_entry_bytes(&plain) >= ledger_bytes
+        );
     }
 
     type TestCache = (
@@ -612,5 +645,29 @@ mod tests {
         assert!(CostUsageCacheBudget::should_refuse_persistence(
             10_000, 1024
         ));
+    }
+
+    #[test]
+    fn archived_twin_entry_without_marker_survives_budget_prune() {
+        // The marker is not set yet, but the plain file is gone and its twin exists.
+        let root = tempfile::tempdir().unwrap();
+        let plain = root
+            .path()
+            .join("rollout-2026-01-01T10-00-00-synthetic.jsonl");
+        std::fs::write(format!("{}.zst", plain.display()), b"synthetic").unwrap();
+        let key = plain.to_string_lossy().to_string();
+        let mut files = HashMap::from([(key.clone(), entry(&["2026-01-01"], None, 10))]);
+        let mut days = HashMap::new();
+
+        let removed = prune_out_of_window_for_budget(
+            &mut files,
+            &mut days,
+            Some("2026-08-01"),
+            Some("2026-08-31"),
+            true,
+        );
+
+        assert!(removed.is_empty());
+        assert!(files.contains_key(&key));
     }
 }

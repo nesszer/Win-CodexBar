@@ -11,6 +11,7 @@ pub(in crate::cli::serve::dashboard::coordinator) struct CachedSnapshot<S> {
     pub(in crate::cli::serve::dashboard::coordinator) payload: Arc<SnapshotPayload>,
     pub(in crate::cli::serve::dashboard::coordinator) sidecar: Option<Arc<S>>,
     pub(in crate::cli::serve::dashboard::coordinator) built_at: Instant,
+    pub(in crate::cli::serve::dashboard::coordinator) started_at: Instant,
 }
 
 /// Cache and in-flight generation are deliberately independent: an expired

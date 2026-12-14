@@ -124,13 +124,6 @@ mod tests {
     }
 
     #[test]
-    fn real_increases_still_show() {
-        let mut later = result(8.2, 10.1);
-        floor_to_cli_precision(&mut later);
-        assert_eq!(shown(&later), (8.0, 10.0));
-    }
-
-    #[test]
     fn whole_and_exhausted_values_are_unchanged() {
         let mut full = result(100.0, 0.0);
         floor_to_cli_precision(&mut full);

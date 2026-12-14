@@ -1,8 +1,8 @@
-import type { UpdateStatePayload } from "../types/bridge";
+import type { UpdateState } from "../types/bridge";
 import { useLocale } from "../hooks/useLocale";
 
 interface UpdateBannerProps {
-  updateState: UpdateStatePayload;
+  updateState: UpdateState;
   onCheck: () => void;
   onDownload: () => void;
   onApply: () => void;

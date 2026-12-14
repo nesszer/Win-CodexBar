@@ -528,17 +528,14 @@ fn scan_prices_priority_turns_as_priority_and_others_as_standard() {
 }
 
 #[test]
-fn scan_without_trace_database_keeps_standard_pricing() {
-    let root = tempfile::tempdir().unwrap();
-    let sessions = root.path().join("sessions");
-    write_session(&sessions, &turn_lines());
-    let day = Local::now().date_naive().format("%Y-%m-%d").to_string();
-    let scanner = CostScanner::new(7)
-        .with_options(CostScanOptions::app_driven())
-        .with_cache_root(root.path().join("cache"))
-        .with_sessions_dirs(vec![sessions])
-        .with_codex_trace_database(root.path().join("missing").join(CODEX_TRACE_DATABASE_FILE));
-    let (_, _, cache) = scanner.scan_codex_detailed_with_cache(None);
-    assert!(cache.days[&day].contains_key("gpt-5.5"));
-    assert!(!cache.days[&day].contains_key("gpt-5.5-priority"));
+fn parses_ultrafast_request_as_turn_evidence() {
+    let body = request_body("ultrafast-turn", "ultrafast", "gpt-6.2-sol");
+    let parsed =
+        parse_priority_trace_row(Some(1), &body).expect("an ultrafast request is turn evidence");
+    assert!(parsed.ultrafast);
+    assert_eq!(parsed.turn_id, "ultrafast-turn");
+    let body = request_body("priority-turn", "priority", "gpt-5.5");
+    let parsed =
+        parse_priority_trace_row(Some(1), &body).expect("a priority request is turn evidence");
+    assert!(!parsed.ultrafast);
 }

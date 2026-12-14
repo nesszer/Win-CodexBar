@@ -30,44 +30,15 @@ pub fn render_json_result(
     status: Option<&StatusInfo>,
     pace_work_days: Option<u8>,
 ) -> serde_json::Value {
-    let usage = &result.usage;
-    let primary_pace = lane_pace(provider_id, &usage.primary, pace_work_days, || {
-        usage
-            .primary
-            .window_minutes
-            .is_some_and(|m| m == crate::core::SESSION_WINDOW_MINUTES)
-            .then(|| {
-                UsagePace::weekly(
-                    &usage.primary,
-                    None,
-                    crate::core::SESSION_WINDOW_MINUTES,
-                    pace_work_days,
-                )
-            })
-            .flatten()
-    })
-    .map(pace_json);
-    let secondary_pace = usage
-        .secondary
-        .as_ref()
-        .and_then(|w| {
-            lane_pace(provider_id, w, pace_work_days, || {
-                UsagePace::weekly(w, None, w.window_minutes.unwrap_or(10080), pace_work_days)
-            })
-        })
-        .map(pace_json);
-
+    let pace = usage_pace_json(provider_id, &result.usage, pace_work_days);
     let mut json_result = serde_json::json!({
         "provider": provider_id.cli_name(),
         "source": result.source_label,
         "usage": result.usage,
         "cost": result.cost,
     });
-    if primary_pace.is_some() || secondary_pace.is_some() {
-        json_result["pace"] = serde_json::json!({
-            "primary": primary_pace,
-            "secondary": secondary_pace,
-        });
+    if let Some(pace) = pace {
+        json_result["pace"] = pace;
     }
 
     if !result.inventory.is_empty() {
@@ -116,6 +87,47 @@ pub fn render_json_result(
     }
 
     json_result
+}
+
+/// The optional `pace` object shared by `usage --json` rows and `serve`
+/// `/usage` rows. `None` when neither lane yields a pace.
+pub(in crate::cli) fn usage_pace_json(
+    provider_id: ProviderId,
+    usage: &UsageSnapshot,
+    pace_work_days: Option<u8>,
+) -> Option<serde_json::Value> {
+    let primary_pace = lane_pace(provider_id, &usage.primary, pace_work_days, || {
+        usage
+            .primary
+            .window_minutes
+            .is_some_and(|m| m == crate::core::SESSION_WINDOW_MINUTES)
+            .then(|| {
+                UsagePace::weekly(
+                    &usage.primary,
+                    None,
+                    crate::core::SESSION_WINDOW_MINUTES,
+                    pace_work_days,
+                )
+            })
+            .flatten()
+    })
+    .map(pace_json);
+    let secondary_pace = usage
+        .secondary
+        .as_ref()
+        .and_then(|w| {
+            lane_pace(provider_id, w, pace_work_days, || {
+                UsagePace::weekly(w, None, w.window_minutes.unwrap_or(10080), pace_work_days)
+            })
+        })
+        .map(pace_json);
+
+    (primary_pace.is_some() || secondary_pace.is_some()).then(|| {
+        serde_json::json!({
+            "primary": primary_pace,
+            "secondary": secondary_pace,
+        })
+    })
 }
 
 /// `{level, description}` status object shared by every usage JSON row.
@@ -475,7 +487,16 @@ pub fn render_brief_text(provider: ProviderId, result: &ProviderFetchResult) -> 
         .unwrap_or(metadata.session_label);
     let mut parts = Vec::new();
     let reset = if usage.primary.is_informational {
-        parts.push(format!("{primary_label} unavailable"));
+        // A detail line (for example a spend amount) is a value; any other
+        // informational text is a status, so it keeps the unavailable fallback.
+        let value = usage
+            .primary
+            .reset_description
+            .as_deref()
+            .filter(|_| usage.primary.description_is_detail)
+            .filter(|text| !text.trim().is_empty())
+            .unwrap_or("unavailable");
+        parts.push(format!("{primary_label} {value}"));
         usage.secondary.as_ref().unwrap_or(&usage.primary)
     } else {
         parts.push(format!(
@@ -518,6 +539,12 @@ fn append_cost_line(lines: &mut Vec<String>, cost: Option<&CostSnapshot>) {
     let Some(cost) = cost else {
         return;
     };
+    // Mirrors upstream CLIRenderer's per-provider descriptor switch: a provider
+    // that reports its amount elsewhere (Claude Platform's balance line) turns
+    // off the generic Cost line.
+    if cost.hides_cli_cost_line {
+        return;
+    }
 
     // Provider-supplied Activity history is a completed reporting window,
     // rather than the ordinary current-cost meter. Providers mark such
@@ -607,5 +634,74 @@ fn render_progress_bar(percent: f64, width: usize, use_color: bool) -> String {
         format!("{}{}\x1b[0m", color, bar)
     } else {
         bar
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn trustedrouter_unlimited_key_prints_spend_not_a_limit() {
+        let metadata = ProviderId::TrustedRouter.metadata();
+        let usage = UsageSnapshot::new(
+            RateWindow::informational("$3.25 spent".to_string()).hidden_on_card(),
+        )
+        .with_primary_label("Spend");
+        let mut lines = Vec::new();
+        append_usage_window_lines(
+            &mut lines,
+            ProviderId::TrustedRouter,
+            &usage,
+            metadata,
+            false,
+            None,
+        );
+        assert_eq!(lines, vec!["  Spend:   $3.25 spent".to_string()]);
+    }
+
+    #[test]
+    fn trustedrouter_limited_key_prints_spend_against_limit_without_reset() {
+        let metadata = ProviderId::TrustedRouter.metadata();
+        let usage = UsageSnapshot::new(
+            RateWindow::with_details(34.0, None, None, Some("$3.40 / $10.00".to_string()))
+                .with_description_as_detail(),
+        );
+        let mut lines = Vec::new();
+        append_usage_window_lines(
+            &mut lines,
+            ProviderId::TrustedRouter,
+            &usage,
+            metadata,
+            false,
+            None,
+        );
+        let joined = lines.join("\n");
+        assert!(joined.contains("$3.40 / $10.00"), "{joined}");
+        assert!(!joined.to_lowercase().contains("reset"), "{joined}");
+    }
+
+    #[test]
+    fn trustedrouter_unlimited_key_brief_prints_spend() {
+        let usage = UsageSnapshot::new(
+            RateWindow::informational("$3.25 spent".to_string())
+                .hidden_on_card()
+                .with_description_as_detail(),
+        )
+        .with_primary_label("Spend");
+        let result = ProviderFetchResult::new(usage, "api");
+        let line = render_brief_text(ProviderId::TrustedRouter, &result);
+        assert!(line.contains("Spend $3.25 spent"), "{line}");
+        assert!(!line.contains("unavailable"), "{line}");
+    }
+
+    #[test]
+    fn informational_status_text_keeps_unavailable_in_brief() {
+        let usage = UsageSnapshot::new(RateWindow::informational("No quota reported".to_string()))
+            .with_primary_label("Session");
+        let result = ProviderFetchResult::new(usage, "api");
+        let line = render_brief_text(ProviderId::TrustedRouter, &result);
+        assert!(line.contains("Session unavailable"), "{line}");
+        assert!(!line.contains("No quota reported"), "{line}");
     }
 }

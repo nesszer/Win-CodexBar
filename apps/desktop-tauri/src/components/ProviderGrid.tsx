@@ -4,6 +4,7 @@ import { ProviderIcon } from "./providers/ProviderIcon";
 import { getProviderIcon } from "./providers/providerIcons";
 import { useLocale } from "../hooks/useLocale";
 import { prioritizeProviders, switcherWeeklyPercent } from "./providerGridUtils";
+import { isProviderPlaceholder } from "../lib/trayProviders";
 
 // Matches the six-per-row wrap layout, so a single-row tab is never narrower
 // than a wrapped one and labels keep the same room.
@@ -120,7 +121,7 @@ export default function ProviderGrid({
         {showProviderIcons && (
           <span className="provider-grid__icon-overview" aria-hidden={variant === "modern"}>
             {variant === "modern" ? (
-              <svg viewBox="0 0 16 16" fill="currentColor">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
                 <rect x="2" y="2" width="5" height="5" rx="1.2" />
                 <rect x="9" y="2" width="5" height="5" rx="1.2" />
                 <rect x="2" y="9" width="5" height="5" rx="1.2" />
@@ -181,7 +182,7 @@ export default function ProviderGrid({
         >
           {showProviderIcons && <ProviderIcon providerId={p.providerId} size={16} />}
           <span className="provider-grid__label">{labelFor(p.displayName)}</span>
-          {!p.error && (
+          {!p.error && !isProviderPlaceholder(p) && (
             <span
               className="provider-grid__weekly-track"
               style={{

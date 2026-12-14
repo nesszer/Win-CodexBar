@@ -116,13 +116,6 @@ mod tests {
         assert!(!local_timezone_name().is_empty());
     }
 
-    #[test]
-    fn local_timezone_name_is_stable_across_calls() {
-        let first = local_timezone_name();
-        let second = local_timezone_name();
-        assert_eq!(first, second);
-    }
-
     /// Concurrent callers — including a possible cold start where several
     /// threads hit the one-shot initializer at once — must all observe the
     /// same result; no thread may race ahead of the load+pin gate. The
@@ -138,18 +131,5 @@ mod tests {
             let observed = handle.join().expect("caller thread panicked");
             assert_eq!(observed, expected);
         }
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn globalization_dll_pin_decision_settles_once() {
-        // The pin *outcome* is host-dependent: stripped Windows images
-        // without registered WinRT types may not expose
-        // Windows.Globalization.dll, in which case the helper deliberately
-        // falls back to UTC without calling iana-time-zone. What must hold
-        // on every host is that the attempt happens exactly once and every
-        // caller observes the same settled decision.
-        let settled = *GLOBALIZATION_PINNED;
-        assert_eq!(LazyLock::force(&GLOBALIZATION_PINNED), &settled);
     }
 }

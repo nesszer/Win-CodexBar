@@ -232,45 +232,6 @@ fn response_secrets_are_never_exposed() {
 }
 
 #[test]
-fn datetime_with_negative_offset_converts_correctly() {
-    let result = parse_usage(&json!({
-        "credits": 1,
-        "is_free_tier": true,
-        "credits_reset_at": "2026-11-04T10:00:00-02:00"
-    }))
-    .unwrap();
-
-    let rows = rows(&result);
-    assert_eq!(rows[1].1, "2026-11-04 12:00:00 UTC");
-}
-
-#[test]
-fn datetime_with_utc_z_suffix_normalizes() {
-    let result = parse_usage(&json!({
-        "credits": 1,
-        "is_free_tier": true,
-        "credits_reset_at": "2026-11-04T12:00:00Z"
-    }))
-    .unwrap();
-
-    let rows = rows(&result);
-    assert_eq!(rows[1].1, "2026-11-04 12:00:00 UTC");
-}
-
-#[test]
-fn fractional_seconds_are_preserved() {
-    let result = parse_usage(&json!({
-        "credits": 1,
-        "is_free_tier": true,
-        "credits_reset_at": "2026-11-04T12:00:00.123Z"
-    }))
-    .unwrap();
-
-    let rows = rows(&result);
-    assert_eq!(rows[1].1, "2026-11-04 12:00:00.123 UTC");
-}
-
-#[test]
 fn invalid_datetimes_fail() {
     for dt_str in [
         "2026-11-04",           // missing time

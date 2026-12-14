@@ -1,4 +1,5 @@
 import type {
+  NamedExtraMetricOption,
   ProviderCatalogEntry,
   ProviderUsageSnapshot,
   RateWindowSnapshot,
@@ -38,6 +39,12 @@ export function rateWindow(
     isExhausted: usedPercent >= 100,
     reservePercent: null,
     reserveDescription: null,
+    isInformational: false,
+    descriptionIsDetail: false,
+    reserveWillLastToReset: false,
+    reserveEtaSeconds: null,
+    pace: null,
+    monthlyLimitBlock: null,
   };
 }
 
@@ -74,31 +81,67 @@ export function providerSnapshot(
     accountOrganization: null,
     trayStatusLabel: null,
     fetchDurationMs: 420,
+    secondaryLabel: null,
+    tertiaryLabel: null,
+    accountLabel: null,
+    subscription: null,
+    hasSuccessfulClaudeCliQuota: false,
+    wayfinderUsage: null,
     ...overrides,
   };
 }
 
+/** A catalog entry plus the provider's own fixture declarations. */
+export interface ProofCatalogEntry extends ProviderCatalogEntry {
+  /** Mirrors `Provider::named_extra_metrics`; absent means none. */
+  namedExtraMetrics?: NamedExtraMetricOption[];
+  /** Mirrors `Provider::accepts_manual_user_agent`; absent means false. */
+  acceptsManualUserAgent?: boolean;
+}
+
 /** A subset of the shipped catalog: enough for sidebars without listing every provider. */
-export const PROOF_PROVIDER_CATALOG: ProviderCatalogEntry[] = [
+export const PROOF_PROVIDER_CATALOG: ProofCatalogEntry[] = [
   { id: "codex", displayName: "Codex", cookieDomain: "chatgpt.com", cliAliases: ["openai"] },
-  { id: "claude", displayName: "Claude", cookieDomain: "claude.ai" },
+  { id: "claude", displayName: "Claude", cookieDomain: "claude.ai", cliAliases: [] },
   {
     id: "claudeplatform",
     displayName: "Claude Platform",
     cookieDomain: "platform.claude.com",
     cliAliases: ["claude-platform"],
   },
-  { id: "cursor", displayName: "Cursor", cookieDomain: "cursor.com" },
-  { id: "gemini", displayName: "Gemini", cookieDomain: "gemini.google.com" },
-  { id: "copilot", displayName: "Copilot", cookieDomain: null },
-  { id: "openrouter", displayName: "OpenRouter", cookieDomain: null },
-  { id: "factory", displayName: "Factory", cookieDomain: "app.factory.ai" },
-  { id: "kiro", displayName: "Kiro", cookieDomain: null },
-  { id: "zai", displayName: "z.ai", cookieDomain: null },
-  { id: "mistral", displayName: "Mistral", cookieDomain: null },
-  { id: "openaiapi", displayName: "OpenAI API", cookieDomain: null },
-  { id: "vercel", displayName: "Vercel", cookieDomain: null },
-  { id: "kimi", displayName: "Kimi", cookieDomain: "kimi.com" },
+  { id: "trustedrouter", displayName: "TrustedRouter", cookieDomain: null, cliAliases: [] },
+  {
+    id: "googledeveloper",
+    displayName: "Google Developer Program",
+    cookieDomain: "me.developers.google.com",
+    cliAliases: ["google-developer"],
+  },
+  {
+    id: "cursor",
+    displayName: "Cursor",
+    cookieDomain: "cursor.com",
+    cliAliases: [],
+    namedExtraMetrics: [{ id: "cursor-grok-bot", label: "Grok Bot" }],
+  },
+  { id: "gemini", displayName: "Gemini", cookieDomain: "gemini.google.com", cliAliases: [] },
+  { id: "copilot", displayName: "Copilot", cookieDomain: null, cliAliases: [] },
+  { id: "openrouter", displayName: "OpenRouter", cookieDomain: null, cliAliases: [] },
+  { id: "factory", displayName: "Factory", cookieDomain: "app.factory.ai", cliAliases: [] },
+  { id: "kiro", displayName: "Kiro", cookieDomain: null, cliAliases: [] },
+  { id: "zai", displayName: "z.ai", cookieDomain: null, cliAliases: [] },
+  { id: "mistral", displayName: "Mistral", cookieDomain: null, cliAliases: [] },
+  { id: "openaiapi", displayName: "OpenAI API", cookieDomain: null, cliAliases: [] },
+  { id: "vercel", displayName: "Vercel", cookieDomain: null, cliAliases: [] },
+  { id: "kimi", displayName: "Kimi", cookieDomain: "kimi.com", cliAliases: [] },
+  { id: "notion", displayName: "Notion AI", cookieDomain: "app.notion.com", cliAliases: [] },
+  {
+    id: "perplexity",
+    displayName: "Perplexity",
+    cookieDomain: "perplexity.ai",
+    cliAliases: [],
+    namedExtraMetrics: [{ id: "org-credits", label: "Organization" }],
+  },
+  { id: "tripo", displayName: "Tripo", cookieDomain: null, cliAliases: [] },
 ];
 
 export function catalogOrder(): string[] {
@@ -137,6 +180,8 @@ export function baseSettings(overrides: Partial<SettingsSnapshot> = {}): Setting
     predictivePaceWarningEnabled: false,
     predictivePaceWarningLeadHours: 0,
     limitResetNotificationsEnabled: false,
+    codexResetCreditExpiryNotificationsEnabled: true,
+    upcomingResetNotificationsEnabled: false,
     credentialExpiryNotificationsEnabled: false,
     sessionQuotaNotificationsEnabled: true,
     showPace: true,
@@ -180,7 +225,7 @@ export function baseSettings(overrides: Partial<SettingsSnapshot> = {}): Setting
     httpProxyEnabled: false,
     httpProxyUrl: "",
     httpProxyUsername: "",
-    httpProxyPassword: "",
+    hasProxyPassword: false,
     uiLanguage: "english",
     uiLanguageFollowsSystem: false,
     theme: "dark",
@@ -206,6 +251,8 @@ export function baseSettings(overrides: Partial<SettingsSnapshot> = {}): Setting
     codexOpenaiWebBatterySaverEnabled: false,
     openAiLiveUsageEnabled: true,
     openAiModelRateLimits: [],
+    openAiOrganizationId: "",
+    workBuddyUserAgent: "",
     disableKeychainAccess: false,
     wayfinderGatewayUrl: "",
     providerMetrics: {},
@@ -220,6 +267,7 @@ export function baseSettings(overrides: Partial<SettingsSnapshot> = {}): Setting
     floatBarShowResetInline: true,
     floatBarShowCost: false,
     floatBarShowWeekly: false,
+    floatBarUseProviderOrder: false,
     promoteTrayIcon: false,
     claudeDailyRoutinesUsageVisible: true,
     claudeAllowReadingClaudeCodeCredentials: true,

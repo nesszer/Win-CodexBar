@@ -3,6 +3,8 @@ import {
   getProviderAzureApiVersion,
   setProviderAzureApiVersion,
 } from "../../../../lib/tauri";
+import type { LocaleKey } from "../../../../i18n/keys";
+import { useLocale } from "../../../../hooks/useLocale";
 
 interface Props {
   providerId: string;
@@ -10,9 +12,9 @@ interface Props {
   onChanged: () => void;
 }
 
-const BUILT_IN_OPTIONS = [
-  { value: "", label: "Default" },
-  { value: "v1", label: "OpenAI-compatible v1" },
+const BUILT_IN_OPTIONS: { value: string; labelKey: LocaleKey }[] = [
+  { value: "", labelKey: "AzureApiVersionDefault" },
+  { value: "v1", labelKey: "AzureApiVersionOpenAiCompatible" },
 ];
 
 export function AzureApiVersionSection({
@@ -20,6 +22,7 @@ export function AzureApiVersionSection({
   disabled,
   onChanged,
 }: Props) {
+  const { t } = useLocale();
   const [value, setValue] = useState<string>("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -40,11 +43,15 @@ export function AzureApiVersionSection({
   }, [providerId]);
 
   const options = useMemo(() => {
-    if (!value || BUILT_IN_OPTIONS.some((option) => option.value === value)) {
-      return BUILT_IN_OPTIONS;
+    const builtIn = BUILT_IN_OPTIONS.map((option) => ({
+      value: option.value,
+      label: t(option.labelKey),
+    }));
+    if (!value || builtIn.some((option) => option.value === value)) {
+      return builtIn;
     }
-    return [...BUILT_IN_OPTIONS, { value, label: value }];
-  }, [value]);
+    return [...builtIn, { value, label: value }];
+  }, [value, t]);
 
   const handleChange = async (next: string) => {
     if (next === value || busy || disabled) return;
@@ -63,12 +70,12 @@ export function AzureApiVersionSection({
 
   return (
     <section className="provider-detail-section provider-detail-region">
-      <h4>Azure OpenAI API version</h4>
+      <h4>{t("AzureApiVersionTitle")}</h4>
       <select
         className="provider-detail-select"
         value={value}
         disabled={disabled || busy}
-        aria-label="Azure OpenAI API version"
+        aria-label={t("AzureApiVersionTitle")}
         onChange={(event) => void handleChange(event.target.value)}
       >
         {options.map((option) => (
@@ -78,7 +85,7 @@ export function AzureApiVersionSection({
         ))}
       </select>
       <p className="provider-detail-helper">
-        Default uses AZURE_OPENAI_API_VERSION, then 2024-10-21.
+        {t("AzureApiVersionHelp")}
       </p>
       {error && <p className="provider-detail-error">{error}</p>}
     </section>

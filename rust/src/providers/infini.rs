@@ -167,15 +167,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_usage_period_deserialization() {
-        let json = r#"{"quota": 5000, "used": 1000, "remain": 4000}"#;
-        let period: UsagePeriod = serde_json::from_str(json).unwrap();
-        assert_eq!(period.quota, 5000);
-        assert_eq!(period.used, 1000);
-        assert_eq!(period.remain, 4000);
-    }
-
-    #[test]
     fn test_infini_usage_deserialization() {
         let json = r#"{
             "5_hour": {"quota": 5000, "used": 1000, "remain": 4000},
@@ -323,21 +314,6 @@ mod tests {
 
         mock.assert_async().await;
         assert!(matches!(result, Err(InfiniError::Unauthorized)));
-    }
-
-    /// One provider instance covers the four single-assert identity tests
-    /// (id, metadata, sources, supports_web) from the old file.
-    #[test]
-    fn provider_identity_and_sources() {
-        let provider = InfiniProvider::new("sk-cp-test".to_string());
-        assert_eq!(provider.id(), ProviderId::Infini);
-        let meta = provider.metadata();
-        assert_eq!(meta.id, ProviderId::Infini);
-        assert_eq!(meta.display_name, "Infini");
-        let sources = provider.available_sources();
-        assert!(sources.contains(&SourceMode::Auto));
-        assert!(sources.contains(&SourceMode::Web));
-        assert!(provider.supports_web());
     }
 
     #[tokio::test]

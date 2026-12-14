@@ -49,6 +49,11 @@ pub(crate) struct TurnSample {
 
 /// Throughput is weighted by elapsed time. Duration and first-token time are medians.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub struct CodexTurnPerformanceSummary {
     pub sample_count: usize,
@@ -61,6 +66,11 @@ pub struct CodexTurnPerformanceSummary {
 
 /// Spread and grouping for the performance details disclosure.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub struct CodexTurnPerformanceDetails {
     pub p95_duration_milliseconds: Option<f64>,
@@ -74,6 +84,11 @@ pub struct CodexTurnPerformanceDetails {
 
 /// Turns that share one model and reasoning effort.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub struct CodexTurnPerformanceGroup {
     pub model: Option<String>,

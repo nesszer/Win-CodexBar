@@ -109,12 +109,12 @@ pub struct OAuthUsageResponse {
     #[serde(rename = "sevenDayOpus", alias = "seven_day_opus")]
     pub seven_day_opus: Option<UsageWindow>,
 
-    #[serde(
-        rename = "sevenDayDesign",
-        alias = "seven_day_design",
-        alias = "seven_day_oauth_apps"
-    )]
+    #[serde(rename = "sevenDayDesign", alias = "seven_day_design")]
     pub seven_day_design: Option<UsageWindow>,
+
+    /// Weekly fallback when `seven_day` is absent (upstream #4914).
+    #[serde(rename = "sevenDayOAuthApps", alias = "seven_day_oauth_apps")]
+    pub seven_day_oauth_apps: Option<UsageWindow>,
 
     #[serde(
         rename = "sevenDayRoutines",
@@ -1040,11 +1040,17 @@ impl ClaudeOAuthFetcher {
         let mut usage = UsageSnapshot::new(primary);
 
         // Secondary: prefer limits[] weekly_all over legacy seven_day, which
-        // Anthropic can leave stale.
-        if let Some(weekly) =
-            super::scoped_weekly::weekly_all_window(&response.limits).or_else(|| {
+        // Anthropic can leave stale, then the OAuth-apps weekly lane.
+        if let Some(weekly) = super::scoped_weekly::weekly_all_window(&response.limits)
+            .or_else(|| {
                 response
                     .seven_day
+                    .as_ref()
+                    .and_then(|w| Self::to_rate_window(w, Some(10080)))
+            })
+            .or_else(|| {
+                response
+                    .seven_day_oauth_apps
                     .as_ref()
                     .and_then(|w| Self::to_rate_window(w, Some(10080)))
             })
@@ -1097,6 +1103,7 @@ impl ClaudeOAuthFetcher {
             usage = usage.with_login_method("Claude (OAuth)");
         }
 
+        super::weekly_only::hide_missing_session_row(&mut usage);
         usage
     }
 

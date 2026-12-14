@@ -34,6 +34,8 @@ export type ProviderDetailPaneAction =
     }
   | { type: "LOAD_ERROR"; error: string }
   | { type: "LOAD_FINISH" }
+  // silent re-request of the detail only (pace budgets move with time)
+  | { type: "DETAIL_RELOADED"; detail: ProviderDetail }
   | { type: "LOAD_CLEAR"; mode: "switch" | "empty" }
   // busy / error / credentialRevision / tokenProviders
   | { type: "SET_BUSY"; busy: boolean }
@@ -87,6 +89,13 @@ export function providerDetailPaneReducer(
         regionOptions: action.regionOptions,
         credentialStatus: action.credentialStatus,
       };
+    case "DETAIL_RELOADED":
+      // Swap only a detail already shown for the same provider. A reply that
+      // lands after an error or after a provider switch must not bring it back.
+      if (state.detail === null || state.detail.id !== action.detail.id) {
+        return state;
+      }
+      return { ...state, detail: action.detail };
     case "LOAD_ERROR":
       return {
         ...state,

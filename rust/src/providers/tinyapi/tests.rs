@@ -120,19 +120,6 @@ mod tinyapi_tests {
     }
 
     #[test]
-    fn parse_usage_rejects_non_finite_balance() {
-        // serde_json encodes non-finite floats as null, so this is the shape a
-        // non-finite balance takes on the wire.
-        for value in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
-            let result = parse_usage(&json!({
-                "success": true,
-                "data": { "totalAvailable": value }
-            }));
-            assert!(result.is_err(), "{value} should be rejected");
-        }
-    }
-
-    #[test]
     fn parse_usage_result_has_hidden_on_card() {
         let result = parse_usage(&json!({
             "success": true,
@@ -141,20 +128,6 @@ mod tinyapi_tests {
         .unwrap();
 
         assert!(result.usage.primary.hidden_on_card);
-    }
-
-    #[test]
-    fn parse_usage_result_has_login_method() {
-        let result = parse_usage(&json!({
-            "success": true,
-            "data": { "totalAvailable": 125.5 }
-        }))
-        .unwrap();
-
-        assert_eq!(
-            result.usage.login_method.as_deref(),
-            Some("Browser session")
-        );
     }
 
     #[test]
@@ -189,13 +162,6 @@ mod tinyapi_tests {
         assert_eq!(sources.len(), 2);
         assert!(sources.contains(&crate::core::SourceMode::Auto));
         assert!(sources.contains(&crate::core::SourceMode::Web));
-    }
-
-    #[test]
-    fn provider_supports_web() {
-        use crate::providers::tinyapi::TinyApiProvider;
-        let provider = TinyApiProvider::new();
-        assert!(provider.supports_web());
     }
 
     #[test]

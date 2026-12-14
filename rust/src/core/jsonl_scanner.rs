@@ -61,6 +61,10 @@ pub struct CostScanOptions {
     pub codex_candidate_limit: usize,
     /// Prefer recent Codex rollouts while historical catch-up is pending.
     pub prefer_newest_codex_sessions_first: bool,
+    /// Decompressed-byte cap for one archived `.jsonl.zst` decode. `None`
+    /// uses the production limit; tests set a small value to reach the
+    /// truncated-archive path without a 256 MiB fixture.
+    pub codex_zst_max_decompressed_bytes: Option<u64>,
 }
 
 impl Default for CostScanOptions {
@@ -73,6 +77,7 @@ impl Default for CostScanOptions {
             codex_max_scan_bytes_per_refresh: DEFAULT_CODEX_MAX_SCAN_BYTES_PER_REFRESH,
             codex_candidate_limit: DEFAULT_CODEX_CANDIDATE_LIMIT,
             prefer_newest_codex_sessions_first: true,
+            codex_zst_max_decompressed_bytes: None,
         }
     }
 }
@@ -164,6 +169,46 @@ pub enum CodexScanPauseReason {
     Error(String),
 }
 
+/// Request-level long-context split of one day/model bucket, derived from the
+/// stored request rows and never persisted. `short` holds the requests whose
+/// own input is at most the Codex long-context threshold, `long` the rest. Each
+/// is `[input, cached, output]`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CodexRequestSplit {
+    pub short: [i64; 3],
+    pub long: [i64; 3],
+}
+
+impl CodexRequestSplit {
+    /// Whether the split accounts for exactly the bucket's `[input, cached, output]`.
+    pub fn matches_packed(&self, packed: &[i64]) -> bool {
+        (0..3).all(|slot| {
+            self.short[slot].saturating_add(self.long[slot])
+                == packed.get(slot).copied().unwrap_or(0)
+        })
+    }
+
+    pub(crate) fn add(&mut self, other: &Self) {
+        for slot in 0..3 {
+            self.short[slot] = self.short[slot].saturating_add(other.short[slot]);
+            self.long[slot] = self.long[slot].saturating_add(other.long[slot]);
+        }
+    }
+
+    pub fn short_unsigned(&self) -> [u64; 3] {
+        self.short
+            .map(|value| u64::try_from(value.max(0)).unwrap_or(0))
+    }
+
+    pub fn long_unsigned(&self) -> [u64; 3] {
+        self.long
+            .map(|value| u64::try_from(value.max(0)).unwrap_or(0))
+    }
+}
+
+/// Derived request splits keyed day -> model (see [`CodexRequestSplit`]).
+pub type CodexRequestSplits = HashMap<String, HashMap<String, CodexRequestSplit>>;
+
 /// Cache for scanned file data
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct CostUsageCache {
@@ -189,6 +234,10 @@ pub struct CostUsageCache {
     /// publication completeness is carried separately on `CostSummary`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub previous_report: Option<CachedCostReport>,
+    /// Built-in Codex pricing fingerprint that `previous_report` was priced under.
+    /// Missing or different on load drops the stored report; days are re-priced.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codex_pricing_fingerprint: Option<String>,
     /// Dirty/incomplete Codex rollouts deferred by the foreground work budget.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub codex_pending_paths: Vec<String>,
@@ -257,6 +306,10 @@ pub struct CostUsageCache {
     /// This is separate from `loaded_stamp`, which still protects stale writes.
     #[serde(skip)]
     pub(crate) loaded_payload_stamp: Option<CacheStamp>,
+    /// Derived request-level long-context splits, rebuilt from the stored source
+    /// rows on load and in `rebuild_cache_days`. Never persisted.
+    #[serde(skip)]
+    pub codex_request_splits: CodexRequestSplits,
 }
 
 /// Pricing evidence attached to one cached Codex request row.
@@ -369,6 +422,14 @@ pub struct CostUsageFileUsage {
     /// True when a fork cannot be billed safely until its parent is available.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub codex_unresolved_fork_parent: bool,
+    /// Typed-request state that lets an append pass reconcile request twins
+    /// across the cached boundary (upstream #4195).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codex_request_ledger: Option<CodexRequestLedgerState>,
+    /// Set while the plain rollout is gone and its `.jsonl.zst` twin exists.
+    /// The cached usage is kept as parsed, and a restored plain file clears it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codex_archived: Option<bool>,
 }
 
 /// Billing-relevant Codex session lineage.
@@ -441,6 +502,13 @@ pub struct CodexForkAccountingState {
     /// once the parse reaches its target, and in caches written before it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resume: Option<CodexForkResumeState>,
+    /// True when the baseline was proven by this fork's own replay rather than by
+    /// a live parent: against an archived parent's cached counters, or against
+    /// the cached baseline itself when the file was replaced after its parent was
+    /// archived. Every later parse of the fork must keep its token timestamps in
+    /// order, or the baseline is dropped.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub archived_replay: bool,
 }
 
 /// Fork parser state that the per-file cache fields do not already carry.
@@ -489,6 +557,9 @@ pub struct CodexParseResult {
     /// Individual token-count deltas used for per-request pricing, paired
     /// with the end offset of the source JSONL line that produced each.
     pub records: Vec<(CodexUsageRecord, i64)>,
+    /// Records an earlier pass counted that this append pass replaced with a
+    /// twin row; the caller takes them out of the cached day totals.
+    pub retracted_records: Vec<(CodexUsageRecord, i64)>,
     /// Bytes parsed
     pub parsed_bytes: i64,
     /// Stable logical target reached by this parse. This may be behind the
@@ -523,10 +594,12 @@ pub struct CodexParseResult {
     /// State to continue an unfinished parent-baseline fork parse. `None` once
     /// the parse is complete and for every other parse mode.
     pub fork_resume_state: Option<CodexForkResumeState>,
+    /// Typed-request state after this parse; `None` when it was disabled.
+    pub request_ledger: Option<CodexRequestLedgerState>,
 }
 
 /// A billable Codex token-count delta.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CodexUsageRecord {
     pub day_key: String,
     pub timestamp: Option<DateTime<Utc>>,
@@ -575,10 +648,19 @@ impl CostUsageDayRange {
 /// JSONL Scanner for cost/usage logs
 pub struct JsonlScanner;
 pub(crate) mod codex;
+pub use codex::CodexRequestLedgerState;
+#[cfg(test)]
+pub(crate) use codex::classify_codex_rollout;
+pub use codex::home_scope::CodexHomeScope;
 pub(crate) use codex::priority::CodexPriorityOverlay;
 pub use codex::priority::{
     CODEX_PRIORITY_COMPLETED_MODEL_RETENTION_LIMIT, CodexPriorityCursorAnchor,
     CodexPriorityTurnMetadata, CodexPriorityTurnsCursor,
+};
+pub(crate) use codex::{
+    CodexArchiveState, CodexRolloutPresence, codex_archive_state, codex_fork_inherited_totals,
+    codex_listing_rollout_path, codex_paginated_implied_baseline, codex_rollout_presence,
+    codex_rollout_source,
 };
 pub(crate) use codex::{CodexForkParseResume, CodexParseMode};
 mod persistence;
@@ -667,13 +749,26 @@ impl JsonlScanner {
                 if !CostUsagePricing::counts_toward_codex_subscription(model) {
                     continue;
                 }
-                let priced = CostUsagePricing::codex_day_aggregate_cost_usd(
-                    model,
-                    u64::try_from(input).unwrap_or(0),
-                    u64::try_from(cached).unwrap_or(0),
-                    u64::try_from(output).unwrap_or(0),
-                    pricing_day,
-                );
+                let split = cache
+                    .codex_request_splits
+                    .get(day_key)
+                    .and_then(|models| models.get(model))
+                    .filter(|split| split.matches_packed(&[input, cached, output]));
+                let priced = match split {
+                    Some(split) => CostUsagePricing::codex_split_cost_usd(
+                        model,
+                        split.short_unsigned(),
+                        split.long_unsigned(),
+                        pricing_day,
+                    ),
+                    None => CostUsagePricing::codex_day_aggregate_cost_usd(
+                        model,
+                        u64::try_from(input).unwrap_or(0),
+                        u64::try_from(cached).unwrap_or(0),
+                        u64::try_from(output).unwrap_or(0),
+                        pricing_day,
+                    ),
+                };
                 if let Some(cost) = priced {
                     total_cost_usd += cost;
                 } else {

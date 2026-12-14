@@ -318,28 +318,6 @@ mod tests {
         );
     }
 
-    #[cfg(windows)]
-    #[test]
-    fn shared_history_symlink_is_scanned_once() {
-        let home = tempfile::tempdir().unwrap();
-        let first = swap_home(home.path(), "1-first");
-        let shared = home
-            .path()
-            .join(".claude-swap-backup")
-            .join("sessions")
-            .join("3-shared");
-        fs::create_dir_all(&shared).unwrap();
-        // Creating a symlink needs a privilege on Windows; skip without it.
-        if std::os::windows::fs::symlink_dir(&first, shared.join("projects")).is_err() {
-            return;
-        }
-
-        assert_eq!(
-            claude_projects_roots(None, Some(home.path())).paths,
-            vec![first]
-        );
-    }
-
     /// Junctions need no symlink privilege, so this covers the resolved-path
     /// de-duplication of a shared-history link on every Windows host.
     #[cfg(windows)]
@@ -355,21 +333,18 @@ mod tests {
             .join("sessions")
             .join("3-shared");
         fs::create_dir_all(&shared).unwrap();
-        let output = std::process::Command::new("powershell.exe")
-            .args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                "New-Item -ItemType Junction -Path $env:CODEXBAR_TEST_LINK -Target $env:CODEXBAR_TEST_TARGET | Out-Null",
-            ])
-            .env("CODEXBAR_TEST_LINK", shared.join("projects"))
-            .env("CODEXBAR_TEST_TARGET", &first)
+        let output = std::process::Command::new("cmd")
+            .args(["/D", "/C", "mklink", "/J"])
+            .arg(shared.join("projects"))
+            .arg(&first)
             .creation_flags(0x0800_0000)
             .output()
             .unwrap();
         assert!(
             output.status.success(),
-            "Failed to create the shared-history junction fixture."
+            "Failed to create the shared-history junction fixture: {} {}",
+            String::from_utf8_lossy(&output.stdout).trim(),
+            String::from_utf8_lossy(&output.stderr).trim()
         );
         assert!(shared.join("projects").is_dir());
 

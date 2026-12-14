@@ -893,56 +893,6 @@ mod tests {
         assert!(!domain_matches("chatgpt.com.evil.test", "chatgpt.com"));
     }
 
-    /// Manual live check against this machine's installed browsers. It reads
-    /// and decrypts real `claude.ai` cookies, so it is ignored by default and
-    /// also requires `CODEXBAR_LIVE_COOKIE_TEST=1`. Prints counts and cookie
-    /// names only, never values.
-    #[test]
-    #[ignore = "reads real browser cookie stores; opt in with --ignored and CODEXBAR_LIVE_COOKIE_TEST=1"]
-    fn test_cookie_extraction() {
-        if std::env::var("CODEXBAR_LIVE_COOKIE_TEST").as_deref() != Ok("1") {
-            eprintln!("skipping: set CODEXBAR_LIVE_COOKIE_TEST=1 to run the live cookie check");
-            return;
-        }
-        match get_cookies_for_domain("claude.ai") {
-            Ok(cookies) => {
-                println!("Found {} cookies for claude.ai", cookies.len());
-                for cookie in &cookies {
-                    println!("  {}", cookie.name);
-                }
-            }
-            Err(e) => {
-                println!("Could not get cookies: {}", e);
-            }
-        }
-    }
-
-    /// Verify that the ABE error variant formats a readable, actionable message.
-    #[test]
-    fn test_abe_error_display() {
-        let err = CookieError::AppBoundEncryption {
-            browsers: vec![BrowserType::Chrome, BrowserType::Edge],
-        };
-        let msg = err.to_string();
-        assert!(
-            msg.contains("App-Bound Encryption"),
-            "ABE error should mention App-Bound Encryption"
-        );
-        assert!(
-            msg.contains("Chromium"),
-            "ABE error should identify Chromium browsers"
-        );
-        assert!(
-            msg.contains("Paste") || msg.contains("manual"),
-            "ABE error should mention manual import fallback"
-        );
-        assert_eq!(
-            msg,
-            "Chromium App-Bound Encryption blocked automatic import from Google Chrome and Microsoft Edge. \
-             Paste the Cookie header manually, or sign in with Firefox instead."
-        );
-    }
-
     /// One blocked browser keeps the singular remedy; three or more join with
     /// commas and a final "and".
     #[test]

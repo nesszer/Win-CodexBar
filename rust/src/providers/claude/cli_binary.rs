@@ -1,7 +1,5 @@
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
-#[cfg(windows)]
-use std::process::{Command as StdCommand, Stdio};
 
 /// Locate the Claude CLI for shell integrations that need to reopen a session.
 pub fn locate_claude_binary() -> Option<std::path::PathBuf> {
@@ -49,32 +47,14 @@ pub fn locate_claude_binary() -> Option<std::path::PathBuf> {
 
     #[cfg(not(windows))]
     {
-        which::which("claude").ok()
+        crate::host::helper_lookup::find_helper("claude")
     }
 }
 
 #[cfg(windows)]
 fn find_windows_claude_in_path() -> Option<std::path::PathBuf> {
-    const CREATE_NO_WINDOW: u32 = 0x08000000;
-
-    let mut command = StdCommand::new("where");
-    command
-        .arg("claude")
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW);
-    let output = command.output().ok()?;
-
-    if !output.status.success() {
-        return None;
-    }
-
-    let mut matches: Vec<_> = String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .map(std::path::PathBuf::from)
-        .collect();
+    // Absolute PATH matches only; `where` would search the working directory first.
+    let mut matches = crate::host::helper_lookup::find_all_helpers("claude");
 
     matches.sort_by_key(|path| {
         match path
@@ -90,7 +70,7 @@ fn find_windows_claude_in_path() -> Option<std::path::PathBuf> {
         }
     });
 
-    matches.into_iter().find(|path| path.exists())
+    matches.into_iter().find(|path| path.is_file())
 }
 
 /// Detect the version of the claude CLI

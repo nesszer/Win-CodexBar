@@ -1,0 +1,97 @@
+{
+  "enabled": true,
+  "source": "tcr",
+  "executableConfigured": true,
+  "accounts": [
+    {
+      "id": "claude-swap:2",
+      "source": "claude-swap",
+      "slot": 2,
+      "label": "Work",
+      "email": "user@example.com",
+      "organization": "Acme",
+      "alias": "Work",
+      "isActive": true,
+      "action": "switch",
+      "isDisabled": false,
+      "status": "ok",
+      "error": null,
+      "fiveHour": {
+        "usedPercent": 40.0,
+        "resetsAt": "2026-11-28T15:00:00Z"
+      },
+      "sevenDay": {
+        "usedPercent": 70.0,
+        "resetsAt": "2026-11-28T15:00:00Z"
+      },
+      "scoped": [
+        {
+          "name": "Opus only",
+          "usedPercent": 12.0,
+          "resetsAt": null
+        }
+      ],
+      "spend": {
+        "used": 5.0,
+        "limit": 20.0,
+        "usedPercent": 25.0,
+        "currencyCode": "USD",
+        "resetsAt": "2026-11-30T00:00:00Z"
+      },
+      "usageFetchedAt": "2026-11-28T10:00:00Z",
+      "historicalUsage": {
+        "fiveHour": {
+          "usedPercent": 35.0,
+          "resetsAt": "2026-11-28T15:00:00Z"
+        },
+        "sevenDay": null,
+        "scoped": [
+          {
+            "name": "Opus only",
+            "usedPercent": 12.0,
+            "resetsAt": null
+          }
+        ],
+        "spend": {
+          "used": 5.0,
+          "limit": 20.0,
+          "usedPercent": 25.0,
+          "currencyCode": "USD",
+          "resetsAt": "2026-11-30T00:00:00Z"
+        },
+        "fetchedAt": "2026-11-27T10:00:00Z",
+        "provenance": "source_reported_last_good"
+      },
+      "sessionEquivalentForecast": {
+        "estimatedWindowsToExhaustWeekly": 6.5,
+        "windowsUntilReset": 4,
+        "availableWindowsUntilReset": 3.5,
+        "sampleCount": 12,
+        "weeklyResetsAt": "2026-11-30T12:00:00Z",
+        "weeklyUsedPercent": 70.0
+      }
+    },
+    {
+      "id": "tcr:3",
+      "source": "tcr",
+      "slot": 3,
+      "label": "Work",
+      "email": null,
+      "organization": null,
+      "alias": null,
+      "isActive": false,
+      "action": "reauthenticate",
+      "isDisabled": true,
+      "status": "token_expired",
+      "error": "Token expired",
+      "fiveHour": null,
+      "sevenDay": null,
+      "scoped": [],
+      "spend": null,
+      "usageFetchedAt": null,
+      "historicalUsage": null,
+      "sessionEquivalentForecast": null
+    }
+  ],
+  "error": "tcr list failed"
+}

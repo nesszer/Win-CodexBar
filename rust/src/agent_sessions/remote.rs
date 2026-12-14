@@ -1,6 +1,7 @@
 //! Remote (SSH / Tailscale) agent-session retrieval and wire decoding.
 
 use super::*;
+use crate::host::helper_lookup::{absolute_path_entries, find_helper};
 use crate::settings::Settings;
 use futures::future::join_all;
 use std::ffi::OsString;
@@ -49,8 +50,21 @@ pub(crate) struct HiddenProcessSpawner;
 
 impl RemoteProcessSpawner for HiddenProcessSpawner {
     fn spawn(&self, binary: &str, options: &CommandOptions) -> Result<CommandResult, CommandError> {
-        CommandRunner::new().run(binary, None, options)
+        let program = resolve_remote_program(binary)?;
+        CommandRunner::new().run(&program, None, options)
     }
+}
+
+/// Program path for a remote helper such as `ssh`. An absolute input is used as given. A bare
+/// name is looked up with the absolute-only PATH finder, so a binary in the working directory is
+/// never chosen. A miss is `BinaryNotFound` with the bare name, the error the runner gave before.
+pub(crate) fn resolve_remote_program(binary: &str) -> Result<String, CommandError> {
+    if std::path::Path::new(binary).is_absolute() {
+        return Ok(binary.to_string());
+    }
+    find_helper(binary)
+        .and_then(|path| path.to_str().map(str::to_owned))
+        .ok_or_else(|| CommandError::BinaryNotFound(binary.to_string()))
 }
 
 /// Everything one discovery pass needs to reach the network: the gate, the spawner,
@@ -256,8 +270,10 @@ impl RemoteSessionFetcher {
     ) -> Result<String, String> {
         let options = Self::codex_cost_options(host, history_days, force_refresh)?;
         let runner = Self::codex_cost_runner();
+        let program = resolve_remote_program("ssh")
+            .map_err(|_| crate::codex_costs::REMOTE_CODEX_COST_UNAVAILABLE)?;
         let result = runner
-            .run_async("ssh", None, &options)
+            .run_async(&program, None, &options)
             .await
             .map_err(|_| crate::codex_costs::REMOTE_CODEX_COST_UNAVAILABLE)?;
         if result.timed_out || result.exit_code != Some(0) {
@@ -303,8 +319,9 @@ impl RemoteSessionFetcher {
         end_unix_ms: i64,
     ) -> Result<String, String> {
         let options = Self::codex_identified_options(host, history_days, end_unix_ms)?;
+        let program = resolve_remote_program("ssh").map_err(|error| error.to_string())?;
         let result = Self::codex_cost_runner()
-            .run_async("ssh", None, &options)
+            .run_async(&program, None, &options)
             .await
             .map_err(|error| error.to_string())?;
         if result.timed_out || result.exit_code != Some(0) {
@@ -656,7 +673,10 @@ pub(crate) const TAILSCALE_CLI_FILE_NAME: &str = "tailscale";
 /// PATHEXT, so a launcher script would be selected ahead of the CLI.
 pub(crate) fn tailscale_cli_path(path_var: Option<&std::ffi::OsStr>) -> Option<String> {
     let path_var = path_var?;
-    std::env::split_paths(path_var)
+    // Relative and empty PATH entries are dropped first, so no candidate is joined onto the
+    // working directory.
+    absolute_path_entries(path_var)
+        .into_iter()
         .map(|dir| dir.join(TAILSCALE_CLI_FILE_NAME))
         .find(|candidate| is_standalone_tailscale_cli(candidate))
         .and_then(|path| path.to_str().map(str::to_owned))

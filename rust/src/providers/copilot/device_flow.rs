@@ -271,20 +271,6 @@ impl Default for CopilotDeviceFlow {
 mod tests {
     use super::*;
 
-    #[test]
-    fn test_device_flow_new() {
-        let _flow = CopilotDeviceFlow::new();
-    }
-
-    #[test]
-    fn test_error_display() {
-        let err = DeviceFlowError::AuthorizationPending;
-        assert_eq!(err.to_string(), "Authorization pending");
-
-        let err = DeviceFlowError::ExpiredToken;
-        assert_eq!(err.to_string(), "Device code expired");
-    }
-
     use crate::providers::copilot::test_server::{FakeGitHub, Reply, ok};
     use std::future::ready;
 

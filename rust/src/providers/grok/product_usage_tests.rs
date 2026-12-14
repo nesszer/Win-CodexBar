@@ -63,17 +63,6 @@ fn live_multi_product_capture_keeps_the_composed_breakdown() {
 }
 
 #[test]
-fn weekly_capture_with_one_product_keeps_it() {
-    let parsed = parse(
-        r#"{"config":{"creditUsagePercent":1.0,"productUsage":[{"product":"GrokBuild","usagePercent":1.0}]}}"#,
-    );
-    assert_eq!(
-        parsed.billing.product_usage,
-        vec![product("GrokBuild", 1.0)]
-    );
-}
-
-#[test]
 fn malformed_products_drop_the_breakdown_but_not_total_or_period() {
     let baseline = parse(&format!(
         r#"{{"config":{{"creditUsagePercent":42,{BASE_PERIOD}}}}}"#

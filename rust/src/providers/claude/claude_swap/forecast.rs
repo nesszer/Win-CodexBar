@@ -25,12 +25,19 @@ pub const HISTORY_ACCOUNT_KEY_PREFIX: &str = "__claude_swap__:";
 /// Bridge shape of a card's forecast; field names match the provider card's
 /// `SessionEquivalentForecastSnapshot` so the frontend formats both alike.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub struct ClaudeSwapSessionForecastDto {
     pub estimated_windows_to_exhaust_weekly: f64,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub windows_until_reset: i64,
     pub available_windows_until_reset: f64,
     pub sample_count: usize,
+    #[cfg_attr(feature = "ts", ts(as = "String"))]
     pub weekly_resets_at: DateTime<Utc>,
     pub weekly_used_percent: f64,
 }

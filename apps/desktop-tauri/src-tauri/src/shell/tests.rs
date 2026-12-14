@@ -2,7 +2,7 @@ use super::ShellTransitionRequest;
 use super::geometry::{
     MonitorPlacement, inferred_tray_anchor_rect, inferred_tray_panel_position_for_monitor,
 };
-use super::position::{remembered_panel_size, remembered_surface_position_with_monitors};
+use super::position::remembered_surface_position_with_monitors;
 use super::transition::{
     SurfaceSnapshot, TransitionResolution, hidden_surface_snapshot,
     monitor_for_preserved_visible_position, reclamp_preserved_visible_position,
@@ -505,21 +505,6 @@ fn remembered_popout_position_clamps_using_stored_size() {
         remembered_surface_position_with_monitors(SurfaceMode::PopOut, stored, &[monitor], None);
 
     assert_eq!(position, Some((392, 292)));
-}
-
-#[test]
-fn remembered_panel_size_uses_stored_popout_size() {
-    let stored = crate::geometry_store::StoredGeometry {
-        x: 0,
-        y: 0,
-        width: Some(640),
-        height: Some(720),
-    };
-
-    let size = remembered_panel_size(SurfaceMode::PopOut, stored);
-
-    assert_eq!(size.width, 640);
-    assert_eq!(size.height, 720);
 }
 
 #[test]

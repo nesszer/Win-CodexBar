@@ -9,9 +9,9 @@ import type {
 } from "../types/bridge";
 import { getProviderChartData, getUsageSpendSummary } from "../lib/tauri";
 import { useLocale } from "../hooks/useLocale";
+import { isLocaleKey } from "../i18n/keys";
 import { providerListsConversations, providerSupportsChartData } from "../lib/providerCharts";
 import { cardConversationsModel } from "../lib/cardConversations";
-import { providerAllowsPace } from "../lib/providerPace";
 import { hideOpenAiApiProjectId } from "../lib/openAiApiIdentity";
 import {
   claudePlanDateNote,
@@ -33,6 +33,7 @@ import WayfinderBlock from "./card/WayfinderBlock";
 import { OpenAILiveSpendChart } from "./OpenAILiveSpendChart";
 import { describeCard } from "./card/describeCard";
 import { hideEmailsInText } from "../lib/personalInfo";
+import { isProviderPlaceholder } from "../lib/trayProviders";
 
 export interface MenuCardDisplayOptions {
   hideEmail: boolean;
@@ -106,7 +107,7 @@ function cardMetrics(
   if (provider.secondary) {
     metrics.push({
       id: "secondary",
-      label: provider.secondaryLabelKey
+      label: isLocaleKey(provider.secondaryLabelKey)
         ? t(provider.secondaryLabelKey)
         : localizeWindowLabel(provider.secondaryLabel, t) || t("DetailWindowSecondary"),
       snap: provider.secondary,
@@ -130,7 +131,7 @@ function cardMetrics(
       lane: "tertiary",
     });
   }
-  for (const extra of provider.extraRateWindows ?? []) {
+  for (const extra of provider.extraRateWindows) {
     metrics.push({
       id: `extra-${extra.id}`,
       label:
@@ -183,6 +184,7 @@ export default function MenuCard({
   } = display;
   const { t, language } = useLocale();
   const provider = projectClaudeSections(reportedProvider.providerId, reportedProvider);
+  const loading = isProviderPlaceholder(provider);
   const [chartData, setChartData] = useState<ProviderChartData | null>(null);
 
   // Another provider or account must not show the previous card's chart.
@@ -291,13 +293,11 @@ export default function MenuCard({
         })
       : null;
   const showDetailSections = presence.showsDetailSections;
-  const showCost = !compactOverview && presence.hasCost && !!provider.cost;
+  const showCost = presence.showsCost && !!provider.cost;
   const metricDisplay = {
     resetTimeRelative,
     showResetWhenExhausted,
-    showPace:
-      showPace &&
-      providerAllowsPace(provider.providerId, provider.sourceLabel, provider.paceAuthoritative),
+    showPace: showPace && provider.paceAuthoritative !== false,
     showAsUsed,
     compactOverview,
     monthlyLimitBlockNow,
@@ -330,6 +330,7 @@ export default function MenuCard({
                   display={metricDisplay}
                   resetFormatMode={metric.resetFormatMode}
                   barHeight={TRAY_BAR_HEIGHT}
+                  retained={provider.quotaRefreshFailed === true}
                 />
               ))}
             </section>
@@ -436,6 +437,7 @@ export default function MenuCard({
         error={hideEmail ? hideEmailsInText(provider.error) : provider.error}
         updatedAt={provider.updatedAt}
         isRefreshing={isRefreshing}
+        loading={loading}
       />
 
       {presence.hasDetails && <div className="menu-card__divider" />}

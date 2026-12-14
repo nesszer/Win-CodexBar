@@ -160,6 +160,7 @@ fn external_creds(access_token: &str, last_refresh: Option<DateTime<Utc>>) -> Co
         access_token_expires_at: None,
         last_refresh,
         account_email: None,
+        plan_claim: None,
     }
 }
 
@@ -900,13 +901,6 @@ fn external_oauth_gate_ignores_old_last_refresh_for_opaque_token() {
 }
 
 #[test]
-fn external_oauth_gate_allows_refresh_provenance() {
-    let fresh = Utc::now() - chrono::Duration::hours(1);
-    let creds = external_creds("access", Some(fresh));
-    assert!(CodexApi::enforce_external_oauth_gate(&creds).is_ok());
-}
-
-#[test]
 fn external_oauth_gate_uses_future_jwt_expiry_over_old_last_refresh() {
     let now = Utc::now();
     let future = now + chrono::Duration::hours(2);
@@ -954,16 +948,6 @@ fn external_oauth_gate_allows_missing_last_refresh_when_opted_in() {
     assert!(CodexApi::enforce_external_oauth_gate_at(&creds, true, Utc::now()).is_ok());
 }
 
-#[test]
-fn opaque_token_uses_refresh_provenance_when_no_jwt_expiry_exists() {
-    let fresh = Utc::now().to_rfc3339();
-    let json = format!(
-        r#"{{"tokens":{{"access_token":"opaque-token","refresh_token":"refresh"}},"last_refresh":"{fresh}"}}"#
-    );
-    let creds = CodexApi::parse_credentials_json(&json).expect("credentials");
-    assert!(creds.access_token_expires_at.is_none());
-    assert!(CodexApi::enforce_external_oauth_gate(&creds).is_ok());
-}
 #[test]
 fn parse_timestamp_reads_iso8601() {
     assert!(parse_timestamp("2026-08-17T10:00:00Z").is_some());
@@ -1051,6 +1035,7 @@ fn credential_email_fills_the_snapshot_but_never_overrides_one() {
         access_token_expires_at: None,
         last_refresh: None,
         account_email: Some("parity.user@example.com".to_string()),
+        plan_claim: None,
     };
     let usage = with_credential_email(UsageSnapshot::new(RateWindow::new(10.0)), &creds);
     assert_eq!(
@@ -1060,4 +1045,100 @@ fn credential_email_fills_the_snapshot_but_never_overrides_one() {
     let existing = UsageSnapshot::new(RateWindow::new(10.0)).with_email("whoami@example.com");
     let usage = with_credential_email(existing, &creds);
     assert_eq!(usage.account_email.as_deref(), Some("whoami@example.com"));
+}
+
+#[test]
+fn usage_plan_is_recorded_as_raw_provenance_with_display_label_unchanged() {
+    let (usage, _) = CodexApi::new()
+        .build_result_from_json(&json!({"plan_type": "pro"}))
+        .expect("usage");
+    let plan = usage.plan_observation.expect("plan observation");
+    assert_eq!(plan.raw_plan, "pro");
+    assert_eq!(plan.source, PlanSource::UsageResponse);
+    assert_eq!(usage.login_method.as_deref(), Some("ChatGPT Pro"));
+}
+
+#[test]
+fn pat_whoami_plan_fills_observation_only_when_usage_has_no_plan() {
+    let api = CodexApi::new();
+    let (with_plan, _) = api
+        .build_result_from_json(&json!({"plan_type": "team"}))
+        .expect("usage");
+    let with_plan = with_pat_plan_observation(with_plan, Some("business"));
+    let plan = with_plan.plan_observation.expect("plan observation");
+    assert_eq!(plan.raw_plan, "team");
+    assert_eq!(plan.source, PlanSource::UsageResponse);
+
+    let (without_plan, _) = api.build_result_from_json(&json!({})).expect("usage");
+    let without_plan = with_pat_plan_observation(without_plan, Some("business"));
+    let plan = without_plan.plan_observation.expect("plan observation");
+    assert_eq!(plan.raw_plan, "business");
+    assert_eq!(plan.source, PlanSource::PatWhoami);
+
+    let (neither, _) = api.build_result_from_json(&json!({})).expect("usage");
+    assert!(
+        with_pat_plan_observation(neither, None)
+            .plan_observation
+            .is_none()
+    );
+}
+
+fn oauth_creds_with_plan_claim(plan_claim: Option<&str>) -> CodexCredentials {
+    CodexCredentials {
+        access_token: "access".to_string(),
+        account_id: None,
+        is_external_oauth: true,
+        access_token_expires_at: None,
+        last_refresh: None,
+        account_email: None,
+        plan_claim: plan_claim.map(str::to_string),
+    }
+}
+
+#[test]
+fn oauth_plan_claim_fills_observation_only_when_usage_has_no_plan() {
+    let api = CodexApi::new();
+    let (with_plan, _) = api
+        .build_result_from_json(&json!({"plan_type": "pro"}))
+        .expect("usage");
+    let with_plan = with_oauth_plan_claim(with_plan, &oauth_creds_with_plan_claim(Some("plus")));
+    let plan = with_plan.plan_observation.expect("plan observation");
+    assert_eq!(plan.raw_plan, "pro");
+    assert_eq!(plan.source, PlanSource::UsageResponse);
+
+    let (without_plan, _) = api.build_result_from_json(&json!({})).expect("usage");
+    let without_plan =
+        with_oauth_plan_claim(without_plan, &oauth_creds_with_plan_claim(Some("plus")));
+    let plan = without_plan.plan_observation.expect("plan observation");
+    assert_eq!(plan.raw_plan, "plus");
+    assert_eq!(plan.source, PlanSource::OauthClaims);
+    assert!(without_plan.login_method.is_none());
+
+    let (neither, _) = api.build_result_from_json(&json!({})).expect("usage");
+    let neither = with_oauth_plan_claim(neither, &oauth_creds_with_plan_claim(None));
+    assert!(neither.plan_observation.is_none());
+}
+
+#[test]
+fn credentials_read_plan_claim_from_id_token() {
+    let token = id_token(r#"{"https://api.openai.com/auth":{"chatgpt_plan_type":"plus"}}"#);
+    let json = format!(r#"{{"tokens":{{"access_token":"access","id_token":"{token}"}}}}"#);
+    let creds = CodexApi::parse_credentials_json(&json).expect("credentials");
+    assert_eq!(creds.plan_claim.as_deref(), Some("plus"));
+
+    let token = id_token(r#"{"chatgpt_plan_type":"team"}"#);
+    let json = format!(r#"{{"tokens":{{"access_token":"access","id_token":"{token}"}}}}"#);
+    let creds = CodexApi::parse_credentials_json(&json).expect("credentials");
+    assert_eq!(creds.plan_claim.as_deref(), Some("team"));
+
+    let token = id_token(
+        r#"{"https://api.openai.com/auth":{"chatgpt_plan_type":"   "},"chatgpt_plan_type":" team "}"#,
+    );
+    let json = format!(r#"{{"tokens":{{"access_token":"access","id_token":"{token}"}}}}"#);
+    let creds = CodexApi::parse_credentials_json(&json).expect("credentials");
+    assert_eq!(creds.plan_claim.as_deref(), Some("team"));
+
+    let creds =
+        CodexApi::parse_credentials_json(r#"{"OPENAI_API_KEY":"sk-test"}"#).expect("credentials");
+    assert!(creds.plan_claim.is_none());
 }

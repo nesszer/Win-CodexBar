@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { CodexAccountsStateBridge, CodexAccountUsageSnapshot } from "../types/bridge";
 import { getCodexAccountsState } from "../lib/tauri";
 import { useTauriEvent } from "./useTauriEvent";
+import { EVENTS } from "../types/generated/bridgeNames";
 
 type CodexAccountsView = Required<
   Pick<
@@ -53,7 +54,7 @@ export function useCodexAccountsState({ enabled = true }: { enabled?: boolean } 
   }, [enabled, load]);
 
   useTauriEvent(
-    "codex-accounts-updated",
+    EVENTS.CODEX_ACCOUNTS_UPDATED,
     () => {
       if (enabled) void load();
     },

@@ -1,15 +1,22 @@
 import type { LocaleKey } from "../i18n/keys";
 
+const CLAUDE_SCOPED_WEEKLY_ID_PREFIX = "claude-weekly-scoped-";
+
+/** Whether an extra window ID represents a Claude model-scoped weekly limit. */
+export function isClaudeScopedWeeklyWindowId(windowId: string | null | undefined): boolean {
+  return Boolean(windowId?.startsWith(CLAUDE_SCOPED_WEEKLY_ID_PREFIX));
+}
+
 /** Localize raw provider window labels using the active locale. */
 export function localizeWindowLabel(
-  raw: string | undefined,
+  raw: string | null | undefined,
   t: (key: LocaleKey) => string,
   language?: string,
   windowMinutes?: number | null,
   windowId?: string,
 ): string {
   const normalized = raw?.trim().toLowerCase();
-  if (windowId?.startsWith("claude-weekly-scoped-")) {
+  if (isClaudeScopedWeeklyWindowId(windowId)) {
     const modelName = raw?.trim().replace(/\s+only\s*$/i, "").trim();
     const template = t("ClaudeScopedWeeklyLabel");
     return modelName ? template.replace("{}", modelName) : template.replace("{}", "");
@@ -42,6 +49,7 @@ export function localizeWindowLabel(
 const PROVIDER_LABEL_KEYS: Record<string, LocaleKey> = {
   credits: "CreditsLabel",
   balance: "DetailCostBalance",
+  remaining: "DetailCostRemaining",
   spend: "UsageSpendSpend",
   usage: "ProviderUsage",
   requests: "OpenAIChartRequests",
@@ -74,6 +82,12 @@ const PROVIDER_LABEL_KEYS: Record<string, LocaleKey> = {
   "plan credits": "WindowLabelPlanCredits",
   "monthly credits": "WindowLabelMonthlyCredits",
   "bonus credits": "WindowLabelBonusCredits",
+  // Notion detail rows (upstream #5102); "Select" stays a name.
+  "personal credits": "WindowLabelPersonalCredits",
+  "standard remaining": "WindowLabelStandardRemaining",
+  "select remaining": "WindowLabelSelectRemaining",
+  "remaining credits": "WindowLabelRemainingCredits",
+  "notion credits": "WindowLabelNotionCredits",
   "add-on credits": "WindowLabelAddOnCredits",
   savings: "WindowLabelSavings",
   rolling: "WindowLabelRolling",
@@ -98,6 +112,7 @@ const PROVIDER_LABEL_KEYS: Record<string, LocaleKey> = {
   key: "WindowLabelKey",
   email: "WindowLabelEmail",
   account: "WindowLabelAccount",
+  organization: "DevinOrganizationLabel",
   "usage (last 7 days)": "WindowLabelUsageLast7Days",
   monthly: "ProviderLabelMonthly",
   hourly: "ProviderLabelHourly",
@@ -105,6 +120,8 @@ const PROVIDER_LABEL_KEYS: Record<string, LocaleKey> = {
   yearly: "ProviderLabelYearly",
   lifetime: "ProviderLabelLifetime",
   today: "ProviderLabelToday",
+  "this month": "ProviderTextThisMonth",
+  "this week": "ProviderLabelThisWeek",
   total: "ProviderLabelTotal",
   expires: "ProviderLabelExpires",
   renews: "ProviderLabelRenews",
@@ -130,6 +147,8 @@ const PROVIDER_LABEL_KEYS: Record<string, LocaleKey> = {
   "professional voices": "ProviderLabelProfessionalVoices",
   "voucher balance": "ProviderLabelVoucherBalance",
   "cash balance": "ProviderLabelCashBalance",
+  rewards: "ProviderLabelRewards",
+  "reward expiry": "ProviderLabelRewardExpiry",
   "flex credits": "ProviderLabelFlexCredits",
   "event credits": "ProviderLabelEventCredits",
   "monthly plan": "ProviderLabelMonthlyPlan",

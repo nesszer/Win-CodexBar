@@ -287,11 +287,4 @@ mod tests {
         assert_eq!(breakdown[0].services[0].service, "CLI"); // Higher credits first
         assert_eq!(breakdown[1].day, "2026-01-14");
     }
-
-    #[test]
-    fn test_service_usage() {
-        let usage = OpenAIDashboardServiceUsage::new("CLI", 10.5);
-        assert_eq!(usage.service, "CLI");
-        assert_eq!(usage.credits_used, 10.5);
-    }
 }

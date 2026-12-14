@@ -11,7 +11,8 @@ use codexbar::providers::claude::cost_account;
 use serde::Serialize;
 
 /// Bridge-friendly token account support descriptor for a provider.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct TokenAccountSupportBridge {
     pub provider_id: String,
@@ -22,7 +23,8 @@ pub struct TokenAccountSupportBridge {
 }
 
 /// Bridge-friendly token account (token value is never exposed).
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct TokenAccountBridge {
     pub id: String,
@@ -38,7 +40,8 @@ pub struct TokenAccountBridge {
 }
 
 /// Bridge-friendly provider token accounts snapshot.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderTokenAccountsBridge {
     pub provider_id: String,

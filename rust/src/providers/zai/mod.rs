@@ -39,6 +39,11 @@ struct ZaiQuotaResponse {
     #[serde(default)]
     message: Option<String>,
     #[serde(default)]
+    success: Option<bool>,
+    /// Upstream reads `msg`; only the no-Coding-Plan check uses it.
+    #[serde(default)]
+    msg: Option<String>,
+    #[serde(default)]
     data: Option<ZaiQuotaData>,
     /// Legacy flat limits array (backwards compat). Entries stay raw so an
     /// unknown limit type is skipped without requiring the legacy fields.
@@ -114,6 +119,33 @@ const ZAI_UNSUPPORTED_FORMAT: &str =
 const ZAI_UNSUPPORTED_ENTRY: &str =
     "Unsupported z.ai quota entry. Check Usage Dashboard for plan usage.";
 const ZAI_UNAVAILABLE_HINT: &str = "Check Usage Dashboard for complete plan usage.";
+
+/// Upstream `zai.js` (#4856): the quota reply's `msg` for an account with no
+/// Coding Plan.
+const ZAI_NO_CODING_PLAN_MESSAGE: &str = "当前用户不存在coding plan";
+
+impl ZaiQuotaResponse {
+    /// A personal BigModel CN account with no Coding Plan. It has no quota,
+    /// but its prepaid balance can still be shown (upstream #4856).
+    fn is_prepaid_only(&self, region: ZaiRegion, team: Option<&ZaiTeamContext>) -> bool {
+        region == ZaiRegion::BigModelCn
+            && team.is_none()
+            && self.success == Some(false)
+            && self.code == Some(500)
+            && self.msg.as_deref() == Some(ZAI_NO_CODING_PLAN_MESSAGE)
+    }
+
+    fn without_limits() -> Self {
+        Self {
+            code: None,
+            message: None,
+            success: None,
+            msg: None,
+            data: None,
+            limits: Some(Vec::new()),
+        }
+    }
+}
 
 /// Parsed quota plus the display detail explaining any unavailable quota.
 #[derive(Debug)]
@@ -353,14 +385,40 @@ impl ZaiProvider {
         }
 
         let quota = parse_quota_body(&resp_bytes)?;
+        let prepaid_only = quota.is_prepaid_only(region, team_context.as_ref());
+        let balance = if region == ZaiRegion::BigModelCn {
+            balance::fetch_cn_balance(&client, &authorization).await
+        } else {
+            None
+        };
+        self.quota_result(&quota, prepaid_only, balance)
+    }
 
+    /// The snapshot for a quota reply plus the optional BigModel CN balance.
+    /// A prepaid-only account shows its balance as an empty quota; without a
+    /// balance it keeps the quota reply's error.
+    fn quota_result(
+        &self,
+        quota: &ZaiQuotaResponse,
+        prepaid_only: bool,
+        balance: Option<f64>,
+    ) -> Result<ProviderFetchResult, ProviderError> {
+        let prepaid_balance = balance.filter(|_| prepaid_only);
+        let quota = if prepaid_balance.is_some() {
+            &ZaiQuotaResponse::without_limits()
+        } else {
+            quota
+        };
         let ZaiParsedQuota {
             mut usage,
             unavailable_detail,
-        } = self.parse_quota_response(&quota)?;
-        if region == ZaiRegion::BigModelCn
-            && let Some(balance) = balance::fetch_cn_balance(&client, &authorization).await
-        {
+        } = self.parse_quota_response(quota)?;
+        if let Some(balance) = prepaid_balance {
+            // Upstream's automatic menu bar text is the balance; the card shows
+            // it in the Account balance row only.
+            usage.primary = RateWindow::informational(format!("¥{balance:.2}")).hidden_on_card();
+        }
+        if let Some(balance) = balance {
             let mut row = RateWindow::informational(format!("¥{balance:.2}"));
             row.reset_description = Some(format!("¥{balance:.2} available"));
             usage = usage.with_extra_rate_window("zai-account-balance", "Account balance", row);
@@ -516,6 +574,9 @@ impl ZaiProvider {
             .map(make_window)
             .unwrap_or_else(|| RateWindow::informational("Unavailable"));
         let mut usage = UsageSnapshot::new(primary).with_login_method(plan_name);
+        if primary_limit.is_some_and(is_weekly_time_quota) {
+            usage = usage.with_primary_label("Weekly quota");
+        }
         if let Some(secondary) = secondary_limit {
             usage = usage.with_secondary(make_window(secondary));
         }
@@ -524,7 +585,12 @@ impl ZaiProvider {
         if (token_limit.is_some() || session_token_limit.is_some())
             && let Some(mcp) = time_limit
         {
-            usage = usage.with_extra_rate_window("zai-mcp", "MCP", make_window(mcp));
+            let (id, title) = if is_weekly_time_quota(mcp) {
+                ("zai-weekly", "Weekly quota")
+            } else {
+                ("zai-mcp", "MCP")
+            };
+            usage = usage.with_extra_rate_window(id, title, make_window(mcp));
         }
 
         let unavailable_detail = (limits.is_empty() || skipped_limits > 0)
@@ -550,6 +616,10 @@ fn is_monthly_mcp_marker(l: &ZaiLimit) -> bool {
     is_time_limit_type(l.limit_type.as_deref()) && l.unit == Some(5) && l.number == Some(1)
 }
 
+fn is_weekly_time_quota(l: &ZaiLimit) -> bool {
+    l.limit_type.as_deref() == Some("TIME_LIMIT") && ZaiProvider::window_minutes(l) == Some(10_080)
+}
+
 /// Upstream `ZaiProviderDescriptor.isMonthlyMCPWindow`: the MCP window with
 /// the 30-day sentinel duration. Both its reset-window pace and its inferred
 /// monthly length follow this rule.
@@ -565,6 +635,9 @@ pub(crate) fn reset_window_pace_matches(window: &RateWindow, _now: DateTime<Utc>
 /// Upstream 0.48.0 `resetDescription`: MCP (TIME_LIMIT) → "MCP"; 5-hour
 /// token window → "5-hour"; else the explicit window label, if any.
 fn rate_window_reset_description(l: &ZaiLimit, window_mins: Option<u32>) -> Option<String> {
+    if is_weekly_time_quota(l) {
+        return Some("Weekly quota".to_string());
+    }
     if is_time_limit_type(l.limit_type.as_deref()) {
         return Some("MCP".to_string());
     }

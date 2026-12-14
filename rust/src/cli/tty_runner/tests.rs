@@ -118,6 +118,13 @@ fn test_run_sends_script_through_pty() {
     assert!(result.text.contains("CODEXBAR_PTY_OK"), "{}", result.text);
 }
 
+/// Absolute path to a System32 tool, so `cmd /c` never resolves it against the working directory.
+#[cfg(windows)]
+fn system_tool(file: &str) -> String {
+    let system = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string());
+    format!(r"{system}\System32\{file}")
+}
+
 /// A retry is input like the first attempt: a child that stays silent
 /// (here `ping` with its output discarded, which never reads or echoes
 /// the typed text) must not hit the idle timeout before the last retry.
@@ -129,11 +136,11 @@ fn script_retry_restarts_the_idle_window() {
         .with_timeout(8.0)
         .with_idle_timeout(1.5)
         .with_initial_delay(0.3)
-        .with_extra_args(
-            ["/d", "/c", "ping -n 10 127.0.0.1 >nul"]
-                .map(String::from)
-                .to_vec(),
-        )
+        .with_extra_args(vec![
+            "/d".to_string(),
+            "/c".to_string(),
+            format!("{} -n 10 127.0.0.1 >nul", system_tool("PING.EXE")),
+        ])
         .with_script_retries(
             vec![0.8, 1.4],
             vec!["marker that never appears".to_string()],
@@ -243,15 +250,34 @@ fn session_end_terminates_processes_started_by_the_child() {
 fn test_enriched_path() {
     let path = TtyCommandRunner::enriched_path();
     assert!(!path.is_empty());
-    // Enrichment must keep every entry already on PATH.
+    // Enrichment keeps every absolute entry already on PATH and nothing relative or empty.
+    let enriched: Vec<PathBuf> = std::env::split_paths(&path).collect();
+    assert!(
+        enriched
+            .iter()
+            .all(|entry| !entry.as_os_str().is_empty() && entry.is_absolute()),
+        "enriched PATH has a relative or empty entry: {path}"
+    );
     if let Some(current) = std::env::var_os("PATH") {
-        let enriched = path.as_str();
-        for entry in std::env::split_paths(&current) {
-            let entry = entry.to_string_lossy();
+        for entry in crate::host::helper_lookup::absolute_path_entries(&current) {
             assert!(
-                enriched.contains(entry.as_ref()),
-                "enriched PATH dropped {entry}"
+                enriched.contains(&entry),
+                "enriched PATH dropped {}",
+                entry.display()
             );
         }
     }
+}
+
+#[test]
+fn which_does_not_fall_back_when_a_tool_locator_rejects() {
+    let generic_hit = std::env::temp_dir().join("codexbar-generic-hit.exe");
+    for tool in ["codex", "claude"] {
+        let found = super::which_with(tool, || None, || None, |_| Some(generic_hit.clone()));
+        assert_eq!(found, None, "{tool} fell back to the generic lookup");
+    }
+    assert_eq!(
+        super::which_with("other", || None, || None, |_| Some(generic_hit.clone())),
+        Some(generic_hit.clone())
+    );
 }

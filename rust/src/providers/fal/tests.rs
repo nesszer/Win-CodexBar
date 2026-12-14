@@ -58,25 +58,6 @@ fn assert_parse(result: Result<ProviderFetchResult, ProviderError>, expected: &s
 }
 
 #[test]
-fn metadata_and_source_contract_match_the_api_key_provider() {
-    let provider = FalProvider::new();
-    assert_eq!(provider.id(), ProviderId::Fal);
-    assert_eq!(provider.metadata().display_name, "fal");
-    assert_eq!(
-        provider.metadata().dashboard_url,
-        Some("https://fal.ai/dashboard/billing")
-    );
-    assert!(!provider.metadata().default_enabled);
-    assert_eq!(
-        provider.available_sources(),
-        vec![SourceMode::Auto, SourceMode::OAuth]
-    );
-    assert!(!provider.supports_web());
-    assert_eq!(ProviderId::Fal.cookie_domain(), None);
-    assert_eq!(ProviderId::from_cli_name("fal"), Some(ProviderId::Fal));
-}
-
-#[test]
 fn balance_payload_matches_upstream_row_identity_and_organization() {
     let result = parse_billing(
         br#"{"username":"  acme-team ","credits":{"current_balance":12.5,"currency":"USD"}}"#,

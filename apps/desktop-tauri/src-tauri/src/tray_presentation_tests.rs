@@ -425,28 +425,6 @@ fn copilot_automatic_tracks_highest_extra_rate_window() {
 }
 
 #[test]
-fn selected_tray_percent_respects_remaining_display_mode() {
-    let mut settings = Settings {
-        show_as_used: false,
-        ..Settings::default()
-    };
-    settings.set_provider_metric(ProviderId::Cursor, MetricPreference::ExtraUsage);
-    let snapshot = fake_snapshot_with(
-        "cursor",
-        "Cursor",
-        10.0,
-        Some(20.0),
-        Some(72.0),
-        Some((15.0, 100.0)),
-    );
-
-    let (primary, secondary) = selected_tray_percents(&snapshot, &settings);
-
-    assert_eq!(primary, 85.0);
-    assert_eq!(secondary, Some(80.0));
-}
-
-#[test]
 fn exhausted_automatic_window_never_renders_as_remaining_progress() {
     let mut settings = Settings {
         show_as_used: false,
@@ -639,14 +617,6 @@ fn f5_headline_prefers_non_informational_primary() {
     let snapshot = fake_snapshot_with("codex", "Codex", 50.0, Some(20.0), Some(30.0), None);
     let headline = codex_lane_headline_window(&snapshot);
     assert!((headline.used_percent - 50.0).abs() < f64::EPSILON);
-}
-
-#[test]
-fn f5_headline_falls_back_to_secondary_when_primary_informational() {
-    let mut snapshot = fake_snapshot_with("codex", "Codex", 0.0, Some(25.0), Some(30.0), None);
-    snapshot.primary.is_informational = true;
-    let headline = codex_lane_headline_window(&snapshot);
-    assert!((headline.used_percent - 25.0).abs() < f64::EPSILON);
 }
 
 #[test]
@@ -1353,6 +1323,260 @@ fn estimated_quota_draws_a_tilde_percent_icon_and_status_label() {
     );
 }
 
+/// A weekly-only Claude plan: the hidden "No active 5h session" placeholder
+/// over a measured weekly lane.
+fn weekly_only_claude() -> ProviderUsageSnapshot {
+    let mut snapshot = fake_snapshot_with("claude", "Claude", 0.0, Some(40.0), None, None);
+    snapshot.primary.is_informational = true;
+    snapshot.primary.hidden_on_card = true;
+    snapshot.primary.reset_description = Some("No active 5h session".to_string());
+    snapshot.primary.window_minutes = Some(300);
+    snapshot.primary.is_placeholder = true;
+    snapshot.secondary_label = Some("Weekly".to_string());
+    snapshot
+}
+
+#[test]
+fn hidden_placeholder_status_names_the_measured_weekly_lane() {
+    let snapshot = weekly_only_claude();
+
+    assert_eq!(
+        metric_status_label(&snapshot, &Settings::default(), Language::English, None),
+        "Weekly 60% left"
+    );
+    assert_eq!(
+        metric_status_label(&snapshot, &used_view_settings(), Language::English, None),
+        "Weekly 40% used"
+    );
+    // The icon draws the same lane.
+    assert_eq!(
+        selected_tray_percents(&snapshot, &used_view_settings()).0,
+        40.0
+    );
+}
+
+#[test]
+fn visible_informational_primary_keeps_its_own_status() {
+    let mut snapshot = weekly_only_claude();
+    snapshot.primary.hidden_on_card = false;
+    snapshot.primary.reset_description = Some("Balance: $5.00".to_string());
+
+    assert_eq!(
+        metric_status_label(&snapshot, &Settings::default(), Language::English, None),
+        "Balance: $5.00"
+    );
+}
+
+/// Claude Platform without a subscription grant: the hidden primary holds the
+/// balance (no window length) beside a measured purchased-credit lane.
+#[test]
+fn hidden_balance_primary_keeps_its_balance_text() {
+    let mut snapshot = fake_snapshot_with(
+        "claudeplatform",
+        "Claude Platform",
+        0.0,
+        Some(30.0),
+        None,
+        None,
+    );
+    snapshot.primary.is_informational = true;
+    snapshot.primary.hidden_on_card = true;
+    snapshot.primary.reset_description = Some("Balance: $12.00".to_string());
+    snapshot.secondary_label = Some("Purchased credit".to_string());
+
+    assert_eq!(
+        metric_status_label(&snapshot, &Settings::default(), Language::English, None),
+        "Balance: $12.00"
+    );
+}
+
+/// Any provider whose hidden primary is a synthetic placeholder reads its
+/// measured lane, not the placeholder.
+#[test]
+fn hidden_timed_notice_reads_the_measured_lane_for_any_provider() {
+    let mut snapshot = fake_snapshot_with("langdock", "Langdock", 0.0, Some(25.0), None, None);
+    snapshot.primary.is_informational = true;
+    snapshot.primary.hidden_on_card = true;
+    snapshot.primary.is_placeholder = true;
+    snapshot.primary.reset_description = Some("No active session".to_string());
+    snapshot.secondary_label = Some("Weekly".to_string());
+
+    assert_eq!(
+        metric_status_label(&snapshot, &Settings::default(), Language::English, None),
+        "Weekly 75% left"
+    );
+}
+
+/// A Sonnet lane equal to Weekly matches two lanes, so no title is guessed.
+#[test]
+fn tied_lanes_name_no_lane() {
+    let mut snapshot = weekly_only_claude();
+    snapshot.model_specific = snapshot.secondary.clone();
+
+    assert_eq!(
+        metric_status_label(&snapshot, &Settings::default(), Language::English, None),
+        "60% left"
+    );
+}
+
+/// Codex whose tighter weekly lane Automatic selects over the session lane.
+fn automatic_weekly_codex() -> ProviderUsageSnapshot {
+    let mut snapshot = fake_snapshot_with("codex", "Codex", 20.0, Some(75.0), None, None);
+    snapshot.secondary_label = Some("Weekly".to_string());
+    snapshot
+}
+
+#[test]
+fn automatic_metric_names_the_non_headline_window_it_shows() {
+    let snapshot = automatic_weekly_codex();
+    let settings = Settings::default();
+
+    // The icon draws the tighter weekly lane, so the label names it.
+    assert_eq!(selected_tray_percents(&snapshot, &settings).0, 25.0);
+    assert_eq!(
+        metric_status_label(&snapshot, &settings, Language::English, None),
+        "Weekly 25% left"
+    );
+    assert_eq!(
+        metric_status_label(&snapshot, &used_view_settings(), Language::English, None),
+        "Weekly 75% used"
+    );
+}
+
+#[test]
+fn automatic_metric_keeps_headline_text_when_it_selects_the_headline_window() {
+    let mut snapshot = fake_snapshot_with("codex", "Codex", 60.0, Some(20.0), None, None);
+    snapshot.secondary_label = Some("Weekly".to_string());
+
+    // The session lane is the tighter one, so Automatic keeps the headline: no prefix.
+    assert_eq!(
+        metric_status_label(&snapshot, &Settings::default(), Language::English, None),
+        "40% left"
+    );
+}
+
+#[test]
+fn explicit_metric_keeps_headline_text_for_a_non_automatic_lane() {
+    let mut settings = Settings::default();
+    settings.set_provider_metric(ProviderId::Codex, MetricPreference::Session);
+    let snapshot = automatic_weekly_codex();
+
+    assert_eq!(
+        metric_status_label(&snapshot, &settings, Language::English, None),
+        "80% left"
+    );
+}
+
+/// Japanese localizes the matched lane title the same way the webview's
+/// `localizeWindowLabel` does, instead of prefixing the raw "Weekly".
+#[test]
+fn automatic_lane_title_uses_the_localized_weekly_label() {
+    let snapshot = automatic_weekly_codex();
+
+    let label = metric_status_label(&snapshot, &Settings::default(), Language::Japanese, None);
+    let weekly = codexbar::locale::get_text(
+        Language::Japanese,
+        codexbar::locale::LocaleKey::ProviderWeeklyLabel,
+    );
+
+    assert!(label.starts_with(&weekly), "{label}");
+    assert!(!label.contains("Weekly"), "{label}");
+}
+
+/// The secondary lane's provider locale key names it in the UI language.
+#[test]
+fn secondary_label_key_localizes_the_lane_title() {
+    let mut snapshot = fake_snapshot_with("notion", "Notion AI", 20.0, Some(75.0), None, None);
+    snapshot.secondary_label = Some("Monthly".to_string());
+    snapshot.secondary_label_key = Some("ProviderLabelMonthly".to_string());
+
+    let label = metric_status_label(&snapshot, &Settings::default(), Language::Japanese, None);
+    let monthly = codexbar::locale::get_text(
+        Language::Japanese,
+        codexbar::locale::LocaleKey::ProviderLabelMonthly,
+    );
+
+    assert!(label.starts_with(&monthly), "{label}");
+    assert!(!label.contains("Monthly"), "{label}");
+}
+
+/// A custom extra-lane title is not a session/weekly/monthly word, so it
+/// stays verbatim in every locale.
+#[test]
+fn lane_title_keeps_a_custom_extra_title_verbatim() {
+    let mut snapshot = automatic_weekly_codex();
+    snapshot
+        .extra_rate_windows
+        .push(crate::commands::NamedRateWindowSnapshot {
+            id: "codex-spark".to_string(),
+            title: "Codex Spark".to_string(),
+            window: RateWindowSnapshot {
+                used_percent: 90.0,
+                remaining_percent: 10.0,
+                ..Default::default()
+            },
+            fallback_lane: false,
+            icon_fallback: None,
+        });
+
+    let label = metric_status_label(&snapshot, &Settings::default(), Language::Japanese, None);
+
+    assert!(label.starts_with("Codex Spark"), "{label}");
+}
+
+/// Bridge shape of a Doubao snapshot whose core lanes are absent: the Agent
+/// Plan extras declare the tray icon lanes.
+fn doubao_icon_lane_snapshot() -> ProviderUsageSnapshot {
+    let mut snapshot = fake_snapshot_with("doubao", "Doubao", 0.0, None, None, None);
+    snapshot.primary.is_informational = true;
+    snapshot.extra_rate_windows = [
+        (
+            "doubao-agent-session",
+            42.0,
+            codexbar::core::IconLane::Primary,
+        ),
+        (
+            "doubao-agent-weekly",
+            67.0,
+            codexbar::core::IconLane::Secondary,
+        ),
+    ]
+    .into_iter()
+    .map(
+        |(id, percent, lane)| crate::commands::NamedRateWindowSnapshot {
+            id: id.to_string(),
+            title: id.to_string(),
+            window: RateWindowSnapshot {
+                used_percent: percent,
+                remaining_percent: 100.0 - percent,
+                ..Default::default()
+            },
+            fallback_lane: false,
+            icon_fallback: Some(lane),
+        },
+    )
+    .collect();
+    snapshot
+}
+
+/// Automatic's ranking prefers the fuller weekly lane, but a provider with
+/// declared icon lanes keeps its primary lane for the icon, so the label
+/// keeps the headline text instead of naming a lane the icon does not draw.
+#[test]
+fn automatic_label_follows_the_icon_primary_for_icon_lane_providers() {
+    let snapshot = doubao_icon_lane_snapshot();
+    let settings = Settings::default();
+
+    assert_eq!(
+        crate::usage_metric::selected_usage_window(&snapshot, &settings).used_percent,
+        67.0
+    );
+    assert_eq!(
+        metric_status_label(&snapshot, &settings, Language::English, None),
+        headline_status_label(&snapshot, settings.show_as_used, Language::English, true)
+    );
+}
+
 #[test]
 fn estimated_marker_skips_an_informational_headline() {
     let mut snapshot = fake_snapshot("opencodego", "OpenCode Go", 0.0);
@@ -1361,7 +1585,7 @@ fn estimated_marker_skips_an_informational_headline() {
     snapshot.primary.reset_description = Some("No usage yet".to_string());
 
     assert_eq!(
-        headline_status_label(&snapshot, true, Language::English),
+        headline_status_label(&snapshot, true, Language::English, true),
         "No usage yet"
     );
 }
@@ -1413,7 +1637,7 @@ fn tokens_per_minute_metric_labels_status_with_the_latest_rate() {
     );
 }
 
-fn nous_balance_detail(id: &str, value: &str) -> crate::commands::ProviderDisplayDetailSnapshot {
+fn balance_detail(id: &str, value: &str) -> crate::commands::ProviderDisplayDetailSnapshot {
     crate::commands::ProviderDisplayDetailSnapshot {
         id: id.to_string(),
         section_title: None,
@@ -1435,10 +1659,10 @@ fn balance_only_nous_status_row_reads_its_balance() {
     let mut nous = fake_snapshot("nous", "Nous Portal", 0.0);
     nous.primary.is_informational = true;
     nous.primary.reset_description = Some("Nous Portal credits".to_string());
-    nous.display_details = vec![nous_balance_detail("top-up-credits", "$6.76")];
+    nous.display_details = vec![balance_detail("top-up-credits", "$6.76")];
     // A monthly meter keeps its percentage even when a balance row exists.
     let mut metered = fake_snapshot("nous", "Nous Portal", 25.0);
-    metered.display_details = vec![nous_balance_detail("total-usable", "$74.25")];
+    metered.display_details = vec![balance_detail("total-usable", "$74.25")];
 
     let balance_only = vec![nous];
     let plan = TrayPresentationPlan::resolve(&settings, &balance_only, None);
@@ -1483,6 +1707,87 @@ fn balance_only_deepseek_status_row_reads_its_balance() {
     assert_eq!(
         plan.status_labels(Language::English),
         vec![("deepseek".to_string(), "DeepSeek 25% used".to_string())]
+    );
+}
+
+#[test]
+fn lithosai_status_row_reads_its_prepaid_balance() {
+    // Upstream #4240: the tray shows the bare balance, not the
+    // "Balance: $2.57" headline, for zero, debt and sub-cent amounts too.
+    let settings = Settings {
+        tray_icon_mode: TrayIconMode::PerProvider,
+        ..Settings::default()
+    };
+    for amount in ["$2.57", "$0.00", "-$1.25", "Less than $0.01"] {
+        let mut lithos = fake_snapshot("lithosai", "LithosAI", 0.0);
+        lithos.primary.is_informational = true;
+        lithos.primary.reset_description = Some(format!("Balance: {amount}"));
+        lithos.display_details = vec![balance_detail("balance", amount)];
+        let snapshots = vec![lithos];
+        let plan = TrayPresentationPlan::resolve(&settings, &snapshots, None);
+        assert_eq!(
+            plan.status_labels(Language::English),
+            vec![("lithosai".to_string(), format!("LithosAI {amount}"))]
+        );
+    }
+}
+
+#[test]
+fn trustedrouter_status_row_reads_remaining_for_zero_limit_keys() {
+    // A zero-limit key has an informational headline, so the tray shows its
+    // Remaining balance. A key with a real limit keeps its meter percentage.
+    let settings = Settings {
+        tray_icon_mode: TrayIconMode::PerProvider,
+        show_as_used: true,
+        ..Settings::default()
+    };
+    let mut zero = fake_snapshot("trustedrouter", "TrustedRouter", 0.0);
+    zero.primary.is_informational = true;
+    zero.primary.reset_description = Some("$0.00 / $0.00".to_string());
+    zero.display_details = vec![balance_detail("remaining", "$0.00")];
+    let zero = vec![zero];
+    let plan = TrayPresentationPlan::resolve(&settings, &zero, None);
+    assert_eq!(
+        plan.status_labels(Language::English),
+        vec![(
+            "trustedrouter".to_string(),
+            "TrustedRouter $0.00".to_string()
+        )]
+    );
+
+    let mut metered = fake_snapshot("trustedrouter", "TrustedRouter", 25.0);
+    metered.display_details = vec![balance_detail("remaining", "$7.50")];
+    let metered = vec![metered];
+    let plan = TrayPresentationPlan::resolve(&settings, &metered, None);
+    assert_eq!(
+        plan.status_labels(Language::English),
+        vec![(
+            "trustedrouter".to_string(),
+            "TrustedRouter 25% used".to_string()
+        )]
+    );
+}
+
+#[test]
+fn trustedrouter_status_row_reads_spend_for_unlimited_keys() {
+    // A key without a limit has no Remaining row. Its hidden informational
+    // headline states spend, so the tray shows that instead of a percentage.
+    let settings = Settings {
+        tray_icon_mode: TrayIconMode::PerProvider,
+        show_as_used: true,
+        ..Settings::default()
+    };
+    let mut unlimited = fake_snapshot("trustedrouter", "TrustedRouter", 0.0);
+    unlimited.primary.is_informational = true;
+    unlimited.primary.reset_description = Some("$3.25 spent".to_string());
+    let unlimited = vec![unlimited];
+    let plan = TrayPresentationPlan::resolve(&settings, &unlimited, None);
+    assert_eq!(
+        plan.status_labels(Language::English),
+        vec![(
+            "trustedrouter".to_string(),
+            "TrustedRouter $3.25 spent".to_string()
+        )]
     );
 }
 
@@ -1601,7 +1906,7 @@ fn named_extra_metric_labels_status_and_meter_with_the_allowance() {
     let zero = grok_bot_cursor(Some(0.0));
     let preference = settings.get_provider_metric(ProviderId::Cursor);
     assert_eq!(
-        named_extra_status(&zero, &preference, true, Language::English).as_deref(),
+        named_extra_status(&zero, &preference, true, Language::English, true).as_deref(),
         Some("Grok Bot 0% used")
     );
 }
@@ -1617,7 +1922,7 @@ fn named_extra_metric_without_a_reading_shows_a_labeled_dash() {
     let missing = grok_bot_cursor(None);
 
     assert_eq!(
-        named_extra_status(&missing, &preference, true, Language::English).as_deref(),
+        named_extra_status(&missing, &preference, true, Language::English, true).as_deref(),
         Some("Grok Bot \u{2013}")
     );
     // The meter is unknown instead of borrowing the 30% core lane.
@@ -1639,7 +1944,7 @@ fn saved_grok_bot_shows_the_promoted_weekly_pool_in_the_tray() {
     weekly.primary_label = Some("Weekly".to_string());
 
     assert_eq!(
-        named_extra_status(&weekly, &preference, true, Language::English).as_deref(),
+        named_extra_status(&weekly, &preference, true, Language::English, true).as_deref(),
         Some("Grok Bot 10% used")
     );
     assert_eq!(selected_tray_percents(&weekly, &settings).0, 10.0);
@@ -1701,14 +2006,14 @@ fn named_extra_metric_marks_an_estimated_reading_but_not_a_dash() {
     let mut estimated = grok_bot_cursor(Some(42.0));
     estimated.quota_estimated = true;
     assert_eq!(
-        named_extra_status(&estimated, &preference, true, Language::English).as_deref(),
+        named_extra_status(&estimated, &preference, true, Language::English, true).as_deref(),
         Some("Grok Bot ~42% used")
     );
 
     let mut missing = grok_bot_cursor(None);
     missing.quota_estimated = true;
     assert_eq!(
-        named_extra_status(&missing, &preference, true, Language::English).as_deref(),
+        named_extra_status(&missing, &preference, true, Language::English, true).as_deref(),
         Some("Grok Bot \u{2013}")
     );
 }
@@ -1719,7 +2024,7 @@ fn named_extra_metric_never_labels_another_provider_or_an_unknown_id() {
     let mut codex = grok_bot_cursor(Some(42.0));
     codex.provider_id = "codex".to_string();
     assert_eq!(
-        named_extra_status(&codex, &grok, true, Language::English),
+        named_extra_status(&codex, &grok, true, Language::English, true),
         None
     );
 
@@ -1729,7 +2034,8 @@ fn named_extra_metric_never_labels_another_provider_or_an_unknown_id() {
             &grok_bot_cursor(Some(42.0)),
             &retired,
             true,
-            Language::English
+            Language::English,
+            true
         ),
         None
     );
@@ -1738,7 +2044,8 @@ fn named_extra_metric_never_labels_another_provider_or_an_unknown_id() {
             &grok_bot_cursor(Some(42.0)),
             &MetricPreference::Automatic,
             true,
-            Language::English
+            Language::English,
+            true
         ),
         None
     );

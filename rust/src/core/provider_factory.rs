@@ -19,16 +19,21 @@ use crate::providers::ExaProvider;
 use crate::providers::FalProvider;
 use crate::providers::FloraProvider;
 use crate::providers::FutureAgiProvider;
+use crate::providers::GoogleDeveloperProvider;
 use crate::providers::IBMBobProvider;
 use crate::providers::LangdockProvider;
 use crate::providers::LinkupProvider;
 use crate::providers::LithosAIProvider;
 use crate::providers::MunitoProvider;
 use crate::providers::MuseAIProvider;
+use crate::providers::OpenDesignProvider;
 use crate::providers::ParallelProvider;
+use crate::providers::SiliconFlowProvider;
 use crate::providers::SyntheticProvider;
 use crate::providers::TavilyProvider;
 use crate::providers::TraeCnProvider;
+use crate::providers::TripoProvider;
+use crate::providers::TrustedRouterProvider;
 use crate::providers::WorkBuddyProvider;
 use crate::providers::{
     AbacusProvider, AiAndProvider, AixyProvider, AlibabaProvider, AlibabaTokenPlanProvider,
@@ -172,6 +177,11 @@ pub fn instantiate(id: ProviderId) -> Box<dyn Provider> {
         ProviderId::TraeCn => Box::new(TraeCnProvider::new()),
         ProviderId::Chatbox => Box::new(ChatboxProvider::new()),
         ProviderId::Abliteration => Box::new(AbliterationProvider::new()),
+        ProviderId::SiliconFlow => Box::new(SiliconFlowProvider::new()),
+        ProviderId::TrustedRouter => Box::new(TrustedRouterProvider::new()),
+        ProviderId::Tripo => Box::new(TripoProvider::new()),
+        ProviderId::OpenDesign => Box::new(OpenDesignProvider::new()),
+        ProviderId::GoogleDeveloper => Box::new(GoogleDeveloperProvider::new()),
     }
 }
 
@@ -296,7 +306,12 @@ pub fn pace_capability(id: ProviderId) -> ProviderPaceCapability {
         | ProviderId::ClaudePlatform
         | ProviderId::TraeCn
         | ProviderId::Chatbox
-        | ProviderId::Abliteration => ProviderPaceCapability::UNSUPPORTED,
+        | ProviderId::Abliteration
+        | ProviderId::SiliconFlow
+        | ProviderId::TrustedRouter
+        | ProviderId::Tripo
+        | ProviderId::OpenDesign
+        | ProviderId::GoogleDeveloper => ProviderPaceCapability::UNSUPPORTED,
     }
 }
 
@@ -313,9 +328,9 @@ pub fn limit_reset_policy(id: ProviderId) -> ProviderLimitResetPolicy {
         ProviderId::Xapi => p::xapi::LIMIT_RESET_POLICY,
         ProviderId::Langdock => p::langdock::LIMIT_RESET_POLICY,
         ProviderId::Exa => p::exa::LIMIT_RESET_POLICY,
+        ProviderId::Grok => p::grok::LIMIT_RESET_POLICY,
         ProviderId::Copilot
         | ProviderId::Cursor
-        | ProviderId::Grok
         | ProviderId::Kimi
         | ProviderId::Zai
         | ProviderId::Amp
@@ -421,7 +436,12 @@ pub fn limit_reset_policy(id: ProviderId) -> ProviderLimitResetPolicy {
         | ProviderId::ClaudePlatform
         | ProviderId::TraeCn
         | ProviderId::Chatbox
-        | ProviderId::Abliteration => ProviderLimitResetPolicy::DEFAULT,
+        | ProviderId::Abliteration
+        | ProviderId::SiliconFlow
+        | ProviderId::TrustedRouter
+        | ProviderId::Tripo
+        | ProviderId::OpenDesign
+        | ProviderId::GoogleDeveloper => ProviderLimitResetPolicy::DEFAULT,
     }
 }
 
@@ -434,8 +454,9 @@ pub(crate) fn cost_cli_extension_for(id: ProviderId) -> Option<&'static dyn Cost
         ProviderId::OpenCodeGo => {
             Some(&crate::providers::opencodego::cost_cli::OPENCODEGO_COST_CLI)
         }
-        ProviderId::Claude
-        | ProviderId::TinyApi
+        ProviderId::Pi => Some(&crate::providers::pi::cost_cli::PI_COST_CLI),
+        ProviderId::Claude => Some(&crate::providers::claude::cost_cli::CLAUDE_COST_CLI),
+        ProviderId::TinyApi
         | ProviderId::Xapi
         | ProviderId::Langdock
         | ProviderId::Exa
@@ -453,7 +474,6 @@ pub(crate) fn cost_cli_extension_for(id: ProviderId) -> Option<&'static dyn Cost
         | ProviderId::StepFun
         | ProviderId::Notion
         | ProviderId::Ollama
-        | ProviderId::Pi
         | ProviderId::Gemini
         | ProviderId::Antigravity
         | ProviderId::AtlasCloud
@@ -546,7 +566,12 @@ pub(crate) fn cost_cli_extension_for(id: ProviderId) -> Option<&'static dyn Cost
         | ProviderId::ClaudePlatform
         | ProviderId::TraeCn
         | ProviderId::Chatbox
-        | ProviderId::Abliteration => None,
+        | ProviderId::Abliteration
+        | ProviderId::SiliconFlow
+        | ProviderId::TrustedRouter
+        | ProviderId::Tripo
+        | ProviderId::OpenDesign
+        | ProviderId::GoogleDeveloper => None,
     }
 }
 
@@ -598,6 +623,16 @@ mod tests {
                 missing_identity: MissingIdentityRule::Skip,
             }
         );
+        assert_eq!(
+            limit_reset_policy(ProviderId::Grok),
+            ProviderLimitResetPolicy {
+                supported: true,
+                weekly: WeeklyResetRule::ElapsedBoundary,
+                missing_identity: MissingIdentityRule::Track {
+                    requires_low_confirmation: false,
+                },
+            }
+        );
         let unsupported = [
             ProviderId::TinyApi,
             ProviderId::Xapi,
@@ -612,7 +647,12 @@ mod tests {
             );
         }
         for &id in ProviderId::all() {
-            if !unsupported.contains(&id) && !matches!(id, ProviderId::Claude | ProviderId::Codex) {
+            if !unsupported.contains(&id)
+                && !matches!(
+                    id,
+                    ProviderId::Claude | ProviderId::Codex | ProviderId::Grok
+                )
+            {
                 assert_eq!(
                     id.limit_reset_policy(),
                     ProviderLimitResetPolicy::DEFAULT,
@@ -630,14 +670,20 @@ mod tests {
     }
 
     #[test]
-    fn only_codex_and_opencodego_register_a_cost_cli_extension() {
+    fn only_codex_opencodego_pi_and_claude_register_a_cost_cli_extension() {
         for &id in ProviderId::all() {
             assert_eq!(
                 cost_cli_extension_for(id).is_some(),
-                matches!(id, ProviderId::Codex | ProviderId::OpenCodeGo),
+                matches!(
+                    id,
+                    ProviderId::Codex
+                        | ProviderId::OpenCodeGo
+                        | ProviderId::Pi
+                        | ProviderId::Claude
+                ),
                 "{id}"
             );
         }
-        assert_eq!(cost_cli_extensions().count(), 2);
+        assert_eq!(cost_cli_extensions().count(), 4);
     }
 }

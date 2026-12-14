@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getStayAwakeStatus } from "../lib/tauri";
+import { EVENTS } from "../types/generated/bridgeNames";
 
-const STAY_AWAKE_CHANGED = "stay-awake-changed";
 
 export function useStayAwakeStatus(): boolean {
   const [held, setHeld] = useState(false);
@@ -14,7 +14,7 @@ export function useStayAwakeStatus(): boolean {
 
     const initialize = async () => {
       try {
-        unlisten = await listen<boolean>(STAY_AWAKE_CHANGED, (event) => {
+        unlisten = await listen<boolean>(EVENTS.STAY_AWAKE_CHANGED, (event) => {
           updates += 1;
           if (!cancelled) setHeld(event.payload);
         });

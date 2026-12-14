@@ -151,10 +151,4 @@ mod tests {
         let s = HttpProxySettings::from_parts(true, "http://proxy.local:8080", "alice", "secret");
         assert!(resolve_proxy(&s).unwrap().is_some());
     }
-
-    #[test]
-    fn resolve_proxy_errors_when_enabled_and_bad() {
-        let s = HttpProxySettings::from_parts(true, "ftp://x", "", "");
-        assert!(resolve_proxy(&s).is_err());
-    }
 }

@@ -2,9 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { ClaudeSwapOverviewAccountsBridge } from "../types/bridge";
 import { getClaudeSwapOverviewAccounts } from "../lib/tauri";
 import { useTauriEvent } from "./useTauriEvent";
+import { EVENTS } from "../types/generated/bridgeNames";
 
-/** Event the shell emits after a claude-swap/tcr pool read changes the cache. */
-const CLAUDE_SWAP_USAGE_UPDATED = "claude-swap-usage-updated";
 
 const EMPTY: ClaudeSwapOverviewAccountsBridge = { accounts: [], usage: {} };
 
@@ -41,7 +40,7 @@ export function useClaudeSwapOverviewAccounts({ enabled = true }: { enabled?: bo
   }, [enabled, load]);
 
   useTauriEvent(
-    CLAUDE_SWAP_USAGE_UPDATED,
+    EVENTS.CLAUDE_SWAP_USAGE_UPDATED,
     () => {
       if (enabled) void load();
     },
@@ -49,7 +48,7 @@ export function useClaudeSwapOverviewAccounts({ enabled = true }: { enabled?: bo
   );
 
   useTauriEvent(
-    "settings-changed",
+    EVENTS.SETTINGS_CHANGED,
     () => {
       if (enabled) void load();
     },

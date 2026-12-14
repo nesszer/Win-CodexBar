@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { CodexAccount } from "../types/bridge";
 import {
@@ -12,6 +13,7 @@ function account(id: string, providerAccountId: string): CodexAccount {
     emailHint: "same@example.com",
     authSubject: null,
     providerAccountId,
+    workspaceAccountId: null,
     codexHomePath: `C:/private/${providerAccountId}`,
     source: "managedByApp",
     createdAt: "2024-01-01T00:00:00Z",

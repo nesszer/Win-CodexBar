@@ -275,7 +275,33 @@ fn weekly_time_limit_primary_is_seven_days() {
     .unwrap();
     let usage = provider.parse_quota_response(&quota).unwrap().usage;
     assert_eq!(usage.primary.window_minutes, Some(10_080));
-    assert_eq!(usage.primary.reset_description.as_deref(), Some("MCP"));
+    assert_eq!(
+        usage.primary.reset_description.as_deref(),
+        Some("Weekly quota")
+    );
+}
+
+#[test]
+fn weekly_time_limit_primary_sets_weekly_primary_label() {
+    let parsed = parse_data(serde_json::json!({"limits": [
+        {"type": "TIME_LIMIT", "unit": 6, "number": 1, "percentage": 40}
+    ]}))
+    .unwrap();
+    assert_eq!(parsed.usage.primary_label.as_deref(), Some("Weekly quota"));
+    assert_eq!(parsed.usage.primary.window_minutes, Some(10_080));
+}
+
+#[test]
+fn weekly_time_quota_has_its_own_extra_window_title() {
+    let parsed = parse_data(serde_json::json!({"limits": [
+        {"type": "TOKENS_LIMIT", "unit": 3, "number": 5, "percentage": 20},
+        {"type": "TIME_LIMIT", "unit": 6, "number": 1, "percentage": 40}
+    ]}))
+    .unwrap();
+    let weekly = &parsed.usage.extra_rate_windows[0];
+    assert_eq!(weekly.id, "zai-weekly");
+    assert_eq!(weekly.title, "Weekly quota");
+    assert_eq!(weekly.window.used_percent, 40.0);
 }
 
 #[test]
@@ -602,4 +628,89 @@ fn oversized_window_length_has_no_minutes() {
     let usage = provider.parse_quota_response(&quota).unwrap().usage;
     assert_eq!(usage.primary.window_minutes, None);
     assert_eq!(usage.primary.used_percent, 20.0);
+}
+
+/// Upstream #4856 (issue #4796): the quota reply of an account without a Coding Plan.
+const NO_CODING_PLAN: &str = r#"{"code":500,"msg":"当前用户不存在coding plan","success":false}"#;
+
+fn quota_reply(body: &str) -> ZaiQuotaResponse {
+    parse_quota_body(body.as_bytes()).expect("quota reply")
+}
+
+#[test]
+fn a_personal_bigmodel_cn_account_without_a_coding_plan_shows_its_balance() {
+    let reply = quota_reply(NO_CODING_PLAN);
+    let prepaid_only = reply.is_prepaid_only(ZaiRegion::BigModelCn, None);
+    let result = ZaiProvider::new()
+        .quota_result(&reply, prepaid_only, Some(8.663_060_44))
+        .expect("balance-only snapshot");
+
+    // No invented meter: the headline is the bare balance, kept off the card.
+    let usage = &result.usage;
+    assert!(usage.primary.is_informational);
+    assert!(usage.primary.hidden_on_card);
+    assert_eq!(usage.primary.reset_description.as_deref(), Some("¥8.66"));
+    assert!(usage.secondary.is_none());
+    let balance = &usage.extra_rate_windows[0];
+    assert_eq!(
+        (balance.id.as_str(), balance.title.as_str()),
+        ("zai-account-balance", "Account balance")
+    );
+    assert_eq!(
+        balance.window.reset_description.as_deref(),
+        Some("¥8.66 available")
+    );
+    let details: Vec<_> = result
+        .display_details
+        .iter()
+        .map(|detail| (detail.id(), detail.value()))
+        .collect();
+    assert_eq!(details, [("coding-plan-usage", "Unavailable")]);
+}
+
+#[test]
+fn other_quota_errors_and_scopes_keep_failing() {
+    let provider = ZaiProvider::new();
+    let no_plan = quota_reply(NO_CODING_PLAN);
+    // Without a balance the account stays unavailable.
+    let prepaid_only = no_plan.is_prepaid_only(ZaiRegion::BigModelCn, None);
+    assert!(provider.quota_result(&no_plan, prepaid_only, None).is_err());
+    // Global and team scopes keep the quota error.
+    let team = ZaiTeamContext {
+        organization_id: "org".to_string(),
+        project_id: "project".to_string(),
+    };
+    assert!(!no_plan.is_prepaid_only(ZaiRegion::Global, None));
+    assert!(!no_plan.is_prepaid_only(ZaiRegion::BigModelCn, Some(&team)));
+    for other in [
+        r#"{"code":500,"msg":"internal error","success":false}"#,
+        r#"{"code":401,"msg":"当前用户不存在coding plan","success":false}"#,
+        r#"{"code":500,"msg":"当前用户不存在coding plan"}"#,
+    ] {
+        let reply = quota_reply(other);
+        assert!(
+            !reply.is_prepaid_only(ZaiRegion::BigModelCn, None),
+            "{other}"
+        );
+        assert!(
+            provider.quota_result(&reply, false, Some(8.66)).is_err(),
+            "{other}"
+        );
+    }
+}
+
+#[test]
+fn a_coding_plan_keeps_its_quota_beside_the_balance() {
+    let reply = quota_reply(
+        r#"{"code":200,"success":true,"data":{"limits":[{"type":"TOKENS_LIMIT","unit":3,"number":5,"percentage":42}]}}"#,
+    );
+    assert!(!reply.is_prepaid_only(ZaiRegion::BigModelCn, None));
+    let usage = ZaiProvider::new()
+        .quota_result(&reply, false, Some(8.66))
+        .expect("quota snapshot")
+        .usage;
+    assert!(!usage.primary.is_informational);
+    assert_eq!(usage.primary.used_percent, 42.0);
+    let balance = usage.extra_rate_windows.last().expect("balance window");
+    assert_eq!(balance.id, "zai-account-balance");
 }

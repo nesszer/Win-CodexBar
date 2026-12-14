@@ -442,6 +442,8 @@ fn claude_daily_cost_record(timestamp: DateTime<Utc>, cost: Option<f64>) -> Clau
         cache_create: 0,
         cache_read: 0,
         cost,
+        session_id: None,
+        cwd: None,
     }
 }
 

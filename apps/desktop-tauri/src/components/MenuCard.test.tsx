@@ -24,7 +24,16 @@ import { LocaleProvider } from "../i18n/LocaleProvider";
 import { buildBundle } from "../test/localeHarness";
 import { loadStyles, ruleBlock } from "../test/styles";
 import type { UsageThresholdSettings } from "../lib/metricRowModel";
-import type { ProviderUsageSnapshot, WayfinderUsageSnapshot } from "../types/bridge";
+import type {
+  CodexAccountsStateBridge,
+  ProviderUsageSnapshot,
+  WayfinderUsageSnapshot,
+} from "../types/bridge";
+import { formatCreditsNumber } from "../lib/cardCost";
+import { expandOverviewAccountRows } from "../lib/overviewAccountRows";
+// The exact bytes the Rust wire-shape test asserts for get_codex_accounts_state.
+import codexAccountsStateFull from "../../src-tauri/src/commands/bridge/fixtures/codex_accounts_state_full.json";
+import { providerPlaceholder } from "../lib/trayProviders";
 import MenuCard from "./MenuCard";
 
 function rateWindow(
@@ -51,6 +60,10 @@ function rateWindow(
     reserveDescription: opts.reserveDescription ?? null,
     reserveWillLastToReset: opts.reserveWillLastToReset ?? false,
     reserveEtaSeconds: opts.reserveEtaSeconds ?? null,
+    isInformational: false,
+    descriptionIsDetail: false,
+    pace: null,
+    monthlyLimitBlock: null,
   };
 }
 
@@ -80,6 +93,12 @@ function provider(
     accountOrganization: null,
     trayStatusLabel: null,
     fetchDurationMs: null,
+    secondaryLabel: null,
+    tertiaryLabel: null,
+    accountLabel: null,
+    subscription: null,
+    hasSuccessfulClaudeCliQuota: false,
+    wayfinderUsage: null,
   };
 }
 
@@ -254,11 +273,30 @@ describe("MenuCard", () => {
     expect(tauriMocks.getCodexAccountsState).not.toHaveBeenCalled();
   });
 
+  it("shows a loading placeholder as a neutral loading line, with no error, copy button or meters", async () => {
+    const { container } = renderCard(providerPlaceholder("codex", "Codex"));
+    expect(await screen.findByText("FetchingProviderData")).toHaveClass("card-header__subtitle");
+    expect(container.querySelector(".card-header__line--error")).toBeNull();
+    expect(container.querySelector(".card-header__error")).toBeNull();
+    expect(container.querySelector(".menu-card__copy-btn")).toBeNull();
+    expect(container.querySelector(".menu-metric__title")).toBeNull();
+    expect(container.querySelector(".menu-card__divider")).toBeNull();
+  });
+
+  it("still shows a real error snapshot as the red error line with its copy button", async () => {
+    const { container } = renderCard(provider("Session expired"));
+    expect(await screen.findByText("Session expired")).toHaveClass("card-header__error");
+    expect(container.querySelector(".card-header__line--error")).not.toBeNull();
+    expect(container.querySelector(".menu-card__copy-btn")).not.toBeNull();
+  });
+
   it("keeps Fireworks vendor API spend visible when local cost summaries are hidden", async () => {
     const snapshot = provider(null, 0);
     snapshot.providerId = "fireworks";
     snapshot.displayName = "Fireworks";
     snapshot.cost = {
+      balanceUpdatedAt: null,
+      accountId: null,
       used: 12.34,
       limit: null,
       remaining: null,
@@ -285,7 +323,7 @@ describe("MenuCard", () => {
     snapshot.secondary = rateWindow(60);
     snapshot.secondaryLabel = "Weekly";
     snapshot.extraRateWindows = [
-      { id: "credits", title: "Credits", window: rateWindow(10) },
+      { id: "credits", title: "Credits", window: rateWindow(10), fallbackLane: false },
     ];
     snapshot.hiddenUsageItemIds = ["metric:primary", "metric:extra-credits"];
 
@@ -341,6 +379,69 @@ describe("MenuCard", () => {
 
     const fill = document.querySelector(".menu-metric__progress-fill");
     expect(fill?.getAttribute("width")).toBe("35%");
+  });
+
+  it("tints retained quota bars neutral after a failed quota refresh", async () => {
+    // The retained path clears the error (providers.rs keeps the last good snapshot with error None).
+    const snapshot = provider(null, 35);
+    snapshot.quotaRefreshFailed = true;
+
+    renderCard(snapshot, { showAsUsed: true });
+
+    expect(await screen.findByText("35% used")).toBeInTheDocument();
+    const fill = document.querySelector(".menu-metric__progress-fill");
+    expect(fill?.getAttribute("width")).toBe("35%");
+    expect(fill).toHaveClass("menu-metric__progress-fill--retained");
+  });
+
+  it("keeps the provider tint after a successful refresh", async () => {
+    const snapshot = provider(null, 35);
+    snapshot.quotaRefreshFailed = false;
+
+    renderCard(snapshot, { showAsUsed: true });
+
+    expect(await screen.findByText("35% used")).toBeInTheDocument();
+    const fill = document.querySelector(".menu-metric__progress-fill");
+    expect(fill).not.toBeNull();
+    expect(fill).not.toHaveClass("menu-metric__progress-fill--retained");
+  });
+
+  it("dims the Code Review bar with the quota bars when the quota refresh failed", async () => {
+    const snapshot = provider(null, 35);
+    snapshot.quotaRefreshFailed = true;
+    snapshot.modelSpecific = rateWindow(20);
+
+    renderCard(snapshot, { showAsUsed: true });
+
+    await screen.findByText("35% used");
+    const fills = [...document.querySelectorAll(".menu-metric__progress-fill")];
+    expect(fills.length).toBeGreaterThanOrEqual(2);
+    for (const fill of fills) {
+      expect(fill).toHaveClass("menu-metric__progress-fill--retained");
+    }
+  });
+
+  it("draws no quota bars on an error card, so a retained flag has nothing to dim", async () => {
+    // describeCard.ts sets hasMetrics = !hasError && ..., so an error line hides every bar.
+    // Upstream keeps the bars next to the error; this port does not, so this pins the current layout.
+    const snapshot = provider("Refresh failed", 35);
+    snapshot.quotaRefreshFailed = true;
+
+    renderCard(snapshot, { showAsUsed: true });
+
+    expect((await screen.findAllByText("Refresh failed")).length).toBeGreaterThan(0);
+    expect(document.querySelector(".menu-metric__progress-fill")).toBeNull();
+  });
+
+  it("draws no retained fill for a retained reading at zero percent", async () => {
+    const snapshot = provider(null, 0);
+    snapshot.quotaRefreshFailed = true;
+
+    renderCard(snapshot, { showAsUsed: true });
+
+    await waitFor(() => expect(document.querySelector(".menu-metric__progress-track")).not.toBeNull());
+    expect(document.querySelector(".menu-metric__progress-fill")).toBeNull();
+    expect(document.querySelector(".menu-metric__progress-fill--retained")).toBeNull();
   });
 
   it("shows an additional balance description below the meter and reset time", async () => {
@@ -411,6 +512,7 @@ describe("MenuCard", () => {
     snapshot.displayName = "GitHub Copilot";
     snapshot.extraRateWindows = [
       {
+        fallbackLane: false,
         id: "additional_budget",
         title: "Additional Budget",
         window: rateWindow(42),
@@ -466,8 +568,8 @@ describe("MenuCard", () => {
     const snapshot = provider(null, 0);
     snapshot.primary = { ...rateWindow(0), isInformational: true, resetDescription: "No active 5h session" };
     snapshot.extraRateWindows = [
-      { id: "doubao-agent-session", title: "5-hour", window: rateWindow(42, { windowMinutes: 300 }) },
-      { id: "doubao-agent-weekly", title: "Weekly", window: rateWindow(67, { windowMinutes: 10080 }) },
+      { id: "doubao-agent-session", title: "5-hour", window: rateWindow(42, { windowMinutes: 300 }), fallbackLane: false },
+      { id: "doubao-agent-weekly", title: "Weekly", window: rateWindow(67, { windowMinutes: 10080 }), fallbackLane: false },
     ];
 
     renderCard(snapshot, { compactOverview: true });
@@ -485,11 +587,13 @@ describe("MenuCard", () => {
     const snapshot = provider(null, 20);
     snapshot.extraRateWindows = [
       {
+        fallbackLane: false,
         id: "claude-weekly-scoped-fable",
         title: "Fable only",
         window: rateWindow(42, { windowMinutes: 7 * 24 * 60 }),
       },
       {
+        fallbackLane: false,
         id: "custom",
         title: "Custom only",
         window: rateWindow(10),
@@ -524,6 +628,7 @@ describe("MenuCard", () => {
       snapshot.selectedMetric.descriptionIsDetail = true;
       snapshot.extraRateWindows = [
         {
+          fallbackLane: false,
           id: "mistral-monthly-plan",
           title: "Monthly Plan",
           window: {
@@ -553,6 +658,7 @@ describe("MenuCard", () => {
     const snapshot = provider(null, 20);
     snapshot.extraRateWindows = [
       {
+        fallbackLane: false,
         id: "requests",
         title: "Requests",
         window: {
@@ -576,6 +682,7 @@ describe("MenuCard", () => {
     const snapshot = provider(null, 20);
     snapshot.extraRateWindows = [
       {
+        fallbackLane: false,
         id: "reset-credits",
         title: "Reset credits",
         window: {
@@ -601,6 +708,7 @@ describe("MenuCard", () => {
     const snapshot = provider(null, 20);
     snapshot.extraRateWindows = [
       {
+        fallbackLane: false,
         id: "reset-credits",
         title: "Reset credits",
         window: {
@@ -792,6 +900,7 @@ describe("MenuCard", () => {
   it("leaves the provider-level exhaustion ETA to Settings > Providers", async () => {
     const snapshot = provider(null, 40);
     snapshot.pace = {
+      monthlyLimitBlock: null,
       stage: "far_ahead",
       deltaPercent: 20,
       expectedUsedPercent: 20,
@@ -811,6 +920,7 @@ describe("MenuCard", () => {
     const resetAt = new Date(Date.now() + 6 * 24 * 60 * 60 * 1000);
     const snapshot = provider(null, 31);
     snapshot.pace = {
+      monthlyLimitBlock: null,
       stage: "far_ahead",
       deltaPercent: 20,
       expectedUsedPercent: 20,
@@ -849,6 +959,7 @@ describe("MenuCard", () => {
     snapshot.providerId = "opencodego";
     snapshot.displayName = "OpenCode Go";
     snapshot.sourceLabel = "local estimate";
+    snapshot.paceAuthoritative = false;
     snapshot.primary = rateWindow(12, {
       windowMinutes: 5 * 60,
       resetsAt: new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString(),
@@ -868,6 +979,7 @@ describe("MenuCard", () => {
       },
     };
     snapshot.pace = {
+      monthlyLimitBlock: null,
       stage: "far_ahead",
       deltaPercent: 20,
       expectedUsedPercent: 20,
@@ -928,6 +1040,7 @@ describe("MenuCard", () => {
     };
     snapshot.extraRateWindows = [
       {
+        fallbackLane: false,
         id: "kimi-monthly",
         title: "Total usage",
         window: rateWindow(100, {
@@ -1353,6 +1466,10 @@ describe("MenuCard", () => {
     );
     const snapshot = provider(null, 20);
     snapshot.cost = {
+      balanceUpdatedAt: null,
+      accountId: null,
+      daily: [],
+      alwaysVisible: false,
       used: 12.5,
       limit: 100,
       remaining: 87.5,
@@ -1379,12 +1496,55 @@ describe("MenuCard", () => {
     expect(screen.getByText("Balance: $25.50")).toBeInTheDocument();
   });
 
+  it("renders a Codex account row's cost from the bridge wire shape", async () => {
+    tauriMocks.getLocaleStrings.mockResolvedValue(
+      buildBundle({
+        ExtraUsage: "Extra usage",
+        UsedPercent: "{}% used",
+        DetailCostBalance: "Balance",
+        CostPeriodThisMonth: "This month",
+      }),
+    );
+    const state = codexAccountsStateFull as unknown as CodexAccountsStateBridge;
+    const workId = "6f1c2a9e-3b7d-4e1a-9c2f-5d8e7a6b4c3d";
+    const codexCard = { ...provider(null, 20), providerId: "codex", displayName: "Codex" };
+    const rows = expandOverviewAccountRows([codexCard], state, {
+      hidePersonalInfo: false,
+      accountWord: "Account",
+      unavailableText: "No usage data",
+    });
+    const row = rows.find((entry) => entry.accountId === workId);
+
+    // The row carries the camelCase cost the shell sends, currency included.
+    expect(row?.provider.cost).toMatchObject({
+      currencyCode: "USD",
+      formattedUsed: "$4.50",
+      formattedLimit: "$50.00",
+      resetsAt: "2026-11-30T00:00:00+00:00",
+      alwaysVisible: true,
+    });
+
+    // Codex prints its cost as unitless credits (cardCost CREDIT_COST_PROVIDERS).
+    // "hidden" still shows it only because the camelCase alwaysVisible arrived.
+    const { container } = renderCard(row!.provider, { costSummaryDisplayStyle: "hidden" });
+    expect(await screen.findByText("Extra usage")).toHaveClass("card-extra__title");
+    expect(container.querySelector(".card-extra__spend")).toHaveTextContent(
+      `${formatCreditsNumber(4.5)} / ${formatCreditsNumber(50)}`,
+    );
+    expect(screen.getByText("9% used")).toBeInTheDocument();
+    expect(screen.getByText(`Balance: ${formatCreditsNumber(20)}`)).toBeInTheDocument();
+  });
+
   it("renders balance-only cost as one inline extra usage row", async () => {
     tauriMocks.getLocaleStrings.mockResolvedValue(
       buildBundle({ ExtraUsage: "Extra usage", DetailCostBalance: "Balance" }),
     );
     const snapshot = provider(null, 20);
     snapshot.cost = {
+      balanceUpdatedAt: null,
+      accountId: null,
+      daily: [],
+      alwaysVisible: false,
       used: 0,
       limit: null,
       remaining: null,
@@ -1412,6 +1572,10 @@ describe("MenuCard", () => {
     );
     const snapshot = provider(null, 20);
     snapshot.cost = {
+      balanceUpdatedAt: null,
+      accountId: null,
+      daily: [],
+      alwaysVisible: false,
       used: 17.25,
       limit: null,
       remaining: null,
@@ -1451,6 +1615,10 @@ describe("MenuCard", () => {
         { id: "reset-credits", title: "Limit Reset Credits", availableCount: 2, nextExpiresAt: null },
       ];
       snapshot.cost = {
+        balanceUpdatedAt: null,
+        accountId: null,
+        daily: [],
+        alwaysVisible: false,
         used: 0,
         limit: null,
         remaining: null,
@@ -1463,6 +1631,7 @@ describe("MenuCard", () => {
         formattedBalance: "$5.00",
       };
       snapshot.subscription = {
+        expiresAtIsDateOnly: false,
         startsAt: null,
         expiresAt: null,
         renewsAt: "2026-12-01T00:00:00+00:00",
@@ -1522,10 +1691,92 @@ describe("MenuCard", () => {
       expect(container.querySelector(".card-extra")).not.toBeNull();
     });
 
+    // Upstream #4332 `usesFullCard`: a placeholder primary is not a metric, so a
+    // compact Overview card with only the placeholder draws the full card.
+    it("draws the full card on the compact Overview when only a placeholder row remains", async () => {
+      const placeholderOnly = claude();
+      placeholderOnly.primary = {
+        ...placeholderOnly.primary,
+        isInformational: true,
+        isPlaceholder: true,
+        resetDescription: "No active 5h session",
+      };
+      const { container, unmount } = renderCard(placeholderOnly, { compactOverview: true });
+      expect(await screen.findByText("2 available")).toBeInTheDocument();
+      expect(screen.getByText("Plan renews: Dec 1, 2026")).toBeInTheDocument();
+      expect(container.querySelector(".card-extra")).not.toBeNull();
+      unmount();
+
+      const quota = renderCard(claude(), { compactOverview: true });
+      await waitFor(() => expect(quota.container.querySelector(".menu-metric__title")).not.toBeNull());
+      expect(quota.container.querySelector(".card-extra")).toBeNull();
+      expect(screen.queryByText("2 available")).not.toBeInTheDocument();
+    });
+
+    it("keeps the compact Overview when a placeholder sits beside a measured row", async () => {
+      const mixed = claude();
+      mixed.primary = { ...mixed.primary, isInformational: true, isPlaceholder: true };
+      mixed.secondary = rateWindow(41, { windowMinutes: 7 * 24 * 60 });
+      mixed.secondaryLabel = "Weekly";
+      const { container } = renderCard(mixed, { compactOverview: true });
+      await waitFor(() => expect(container.querySelectorAll(".menu-metric")).toHaveLength(2));
+      expect(container.querySelector(".card-extra")).toBeNull();
+      expect(screen.queryByText("2 available")).not.toBeInTheDocument();
+      expect(screen.queryByText(/Plan renews:/)).not.toBeInTheDocument();
+    });
+
     it("keeps the plan date off the compact Overview when quota bars are present", async () => {
       const { container } = renderCard(claude(), { compactOverview: true });
       await waitFor(() => expect(container.querySelector(".menu-metric__title")).not.toBeNull());
       expect(screen.queryByText(/Plan renews:/)).not.toBeInTheDocument();
+    });
+  });
+
+  describe("compact Overview full card (upstream #4332)", () => {
+    function spend(used: number): NonNullable<ProviderUsageSnapshot["cost"]> {
+      return {
+        balance: null,
+        balanceUpdatedAt: null,
+        accountId: null,
+        formattedBalance: null,
+        daily: [],
+        alwaysVisible: false,
+        used,
+        limit: null,
+        remaining: null,
+        currencyCode: "USD",
+        period: "Monthly",
+        resetsAt: null,
+        formattedUsed: `${used.toFixed(2)}`,
+        formattedLimit: null,
+      };
+    }
+
+    it("applies to any provider whose only row is a placeholder", async () => {
+      const snapshot = provider(null, 0);
+      snapshot.providerId = "zai";
+      snapshot.displayName = "z.ai";
+      snapshot.primary = { ...snapshot.primary, isInformational: true, isPlaceholder: true };
+      snapshot.displayDetails = [
+        { id: "zai-tier", sectionTitle: null, title: "Plan tier", value: "Pro", secondaryValue: null, progress: null },
+      ];
+      snapshot.cost = spend(3.5);
+      const { container } = renderCard(snapshot, { compactOverview: true });
+      expect(await screen.findByText("Plan tier")).toBeInTheDocument();
+      expect(container.querySelector(".card-extra")).not.toBeNull();
+    });
+
+    it("keeps an informational spend row compact, without repeating the spend", async () => {
+      // Groq console: an informational "Spend" row plus a cost of the same spend.
+      const snapshot = provider(null, 0, { resetDescription: "Spend $5.00" });
+      snapshot.providerId = "groq";
+      snapshot.displayName = "Groq";
+      snapshot.primary = { ...snapshot.primary, isInformational: true };
+      snapshot.cost = spend(5);
+      const { container } = renderCard(snapshot, { compactOverview: true });
+      await waitFor(() => expect(container.querySelector(".menu-metric")).not.toBeNull());
+      expect(container.querySelector(".card-extra")).toBeNull();
+      expect(screen.getAllByText(/5\.00/)).toHaveLength(1);
     });
   });
 
@@ -1548,7 +1799,11 @@ describe("MenuCard", () => {
               formattedUsed: "$0.00",
               formattedLimit: null,
               balance,
+              balanceUpdatedAt: null,
+              accountId: null,
               formattedBalance: shown,
+              daily: [],
+              alwaysVisible: false,
               titleKey: "CreditsTitle",
             };
       snapshot.displayDetails = [
@@ -1586,18 +1841,17 @@ describe("MenuCard", () => {
       expect(screen.queryByText("Extra usage")).not.toBeInTheDocument();
     });
 
-    // Upstream compact Overview rows draw the provider details when a card has no
-    // metrics (MenuCardView+ModelHelpers.swift:378-380) and never the cost block.
-    it("once on the compact Overview, in the Billing rows", async () => {
+    // Upstream #4332: a compact Overview row without metrics draws the full card
+    // (`usesFullCard`), so the Billing row and the Credits block both stay.
+    it("twice on the compact Overview, as on the full card", async () => {
       const { container } = renderCard(lithos(42.37, "$42.37"), { compactOverview: true });
 
       expect(await screen.findByText("Payment card")).toBeInTheDocument();
       const shown = screen.getAllByText(/42\.37/);
-      expect(shown).toHaveLength(1);
-      expect(shown[0]).toHaveTextContent(/^\$42\.37$/);
+      expect(shown).toHaveLength(2);
       expect(shown[0]).toHaveClass("card-kv__value");
+      expect(shown[1]).toHaveClass("card-extra__inline-value");
       expect(container.querySelector(".menu-metric")).toBeNull();
-      expect(container.querySelector(".card-extra")).toBeNull();
       expect(container.querySelector(".menu-card--header-only")).toBeNull();
     });
 
@@ -1630,6 +1884,12 @@ describe("MenuCard", () => {
     snapshot.providerId = "clawrouter";
     snapshot.displayName = "ClawRouter";
     snapshot.cost = {
+      balance: null,
+      balanceUpdatedAt: null,
+      accountId: null,
+      formattedBalance: null,
+      daily: [],
+      alwaysVisible: false,
       used: 18.42,
       limit: 50,
       remaining: 31.58,

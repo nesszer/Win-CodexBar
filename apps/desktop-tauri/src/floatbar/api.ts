@@ -10,13 +10,12 @@
  */
 
 import { invoke } from "@tauri-apps/api/core";
+import { COMMANDS } from "../types/generated/bridgeNames";
 
 export function resizeFloatBar(width: number, height: number): Promise<void> {
-  return invoke<void>("resize_float_bar", { width, height });
+  return invoke<void>(COMMANDS.resize_float_bar, { width, height });
 }
 
 /** Window label used by the floatbar webview. */
 export const FLOATBAR_WINDOW_LABEL = "floatbar";
 
-/** Tauri event emitted when float-bar settings change. */
-export const FLOAT_BAR_CONFIG_CHANGED_EVENT = "float-bar-config-changed";

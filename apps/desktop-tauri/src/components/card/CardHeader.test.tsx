@@ -9,6 +9,7 @@ const STRINGS: Record<string, string> = {
   UpdatedMinutesAgo: "Updated {}m ago",
   PanelCopied: "Copied",
   ActionCopyError: "Copy error",
+  FetchingProviderData: "Fetching provider data…",
 };
 vi.mock("../../hooks/useLocale", () => ({
   useLocale: () => ({ t: (key: string) => STRINGS[key] ?? key, language: "english" }),
@@ -144,6 +145,25 @@ describe("CardHeader", () => {
       vi.advanceTimersByTime(60_000);
     });
     expect(screen.getByText("Updated 1m ago")).toBeInTheDocument();
+  });
+
+  it("shows a loading line, not an error, for a placeholder", () => {
+    const { container } = render(
+      <CardHeader
+        name="Codex"
+        email={null}
+        plan={null}
+        error={null}
+        updatedAt="1970-01-01T00:00:00.000Z"
+        isRefreshing={false}
+        loading
+      />,
+    );
+    expect(screen.getByText("Fetching provider data…")).toHaveClass("card-header__subtitle");
+    expect(container.querySelector(".card-header__line--error")).toBeNull();
+    expect(container.querySelector(".card-header__error")).toBeNull();
+    expect(container.querySelector(".menu-card__copy-btn")).toBeNull();
+    expect(screen.queryByText(/Updated/)).toBeNull();
   });
 
   it("omits the email and plan when there are none", () => {

@@ -30,7 +30,8 @@ pub(crate) use local_usage_cache::*;
 const LOCAL_USAGE_TTL: Duration = Duration::from_secs(30);
 
 /// A single (date, value) point for cost or credits history charts.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct DailyCostPoint {
     pub date: String,
@@ -38,20 +39,24 @@ pub struct DailyCostPoint {
     /// Claude requests that only produced a preliminary proxy usage row that
     /// day (upstream 0.60.5 #3688). Omitted when zero or not applicable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub incomplete_request_count: Option<u32>,
 }
 
 /// A single (date, tokens) point for the Tokens chart mode (upstream 0.50.0
 /// #2930 — exact local token totals).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct DailyTokenPoint {
     pub date: String,
+    #[ts(type = "number")]
     pub tokens: u64,
 }
 
 /// A single service's usage within a day for the stacked usage breakdown chart.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct ServiceUsagePoint {
     pub service: String,
@@ -59,7 +64,8 @@ pub struct ServiceUsagePoint {
 }
 
 /// One day's stacked usage breakdown.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct DailyUsageBreakdown {
     pub day: String,
@@ -68,40 +74,48 @@ pub struct DailyUsageBreakdown {
 }
 
 /// Real local usage summary from Codex / Claude log files.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderLocalUsageSummary {
     pub today_cost: Option<f64>,
     /// Always the trailing 30 days (the published PowerToys pipe reads it).
     pub thirty_day_cost: Option<f64>,
+    #[ts(type = "number | null")]
     pub thirty_day_tokens: Option<u64>,
     /// Cost over the selected History window (`reporting_period`).
     #[serde(default)]
     pub period_cost: Option<f64>,
     /// Tokens over the selected History window.
     #[serde(default)]
+    #[ts(type = "number | null")]
     pub period_tokens: Option<u64>,
     /// Raw reporting period the `period_*` fields cover; empty when unknown.
     #[serde(default)]
     pub reporting_period: String,
+    #[ts(type = "number | null")]
     pub latest_tokens: Option<u64>,
     pub top_model: Option<String>,
     pub estimate_note: String,
+    #[ts(type = "number")]
     pub token_cost_updated_at_ms: i64,
     /// Incomplete Claude requests excluded from the selected-period totals
     /// (`period_cost` / `period_tokens`). Omitted when zero or not applicable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub incomplete_request_count: Option<u32>,
 }
 
 /// One display-only quota-window history row.  Completeness is tracked per
 /// metric so a known token subtotal never makes an unknown cost look exact.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct QuotaWindowHistoryPoint {
     pub offset: usize,
     pub start: String,
     pub end: String,
+    #[ts(type = "number | null")]
     pub total_tokens: Option<u64>,
     pub total_cost_usd: Option<f64>,
     pub tokens_are_complete: bool,
@@ -112,7 +126,8 @@ pub struct QuotaWindowHistoryPoint {
 
 /// Provider-scoped quota-window history carried alongside the existing chart
 /// data.  It never participates in the live provider snapshot.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct QuotaWindowHistoryBridge {
     pub provider_id: String,
@@ -122,7 +137,8 @@ pub struct QuotaWindowHistoryBridge {
 }
 
 /// Full chart data bundle for one provider.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderChartData {
     pub provider_id: String,

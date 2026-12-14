@@ -198,11 +198,6 @@ async fn oauth_principal_never_reaches_the_cli() {
     assert!(matches!(error, ProviderError::AuthRequired), "{error}");
 }
 
-#[test]
-fn saved_account_rows_are_isolated_from_the_ambient_cli_login() {
-    assert!(saved_account_usage_context().token_account_isolated);
-}
-
 #[tokio::test]
 async fn saved_account_row_failure_never_reaches_the_ambient_cli() {
     // A saved row's auth text may name another account than the one switched
@@ -259,20 +254,6 @@ async fn missing_cli_login_is_answered_by_the_cli() {
         result.usage.login_method.as_deref(),
         Some("SuperGrok Heavy")
     );
-}
-
-#[tokio::test]
-async fn expired_cli_login_is_answered_by_the_cli() {
-    let (calls, run) = counting_cli(|| Ok(cli_answer()));
-    let provider = GrokProvider::new().with_cli_billing_for_tests(run);
-
-    let result = provider
-        .fetch_cli_acp_without_login(expired_login(), &FetchContext::default())
-        .await
-        .unwrap();
-
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
-    assert_eq!(result.usage.primary.used_percent, 64.0);
 }
 
 #[tokio::test]

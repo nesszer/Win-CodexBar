@@ -122,7 +122,8 @@ pub fn open_path(path: String) -> Result<(), String> {
 
 // ── Session / environment ─────────────────────────────────────────────
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct WorkAreaRect {
     pub x: i32,
@@ -368,15 +369,13 @@ async fn run_cli_provider_login(
     let app_handle = app.clone();
     let provider_id_owned = provider_id.to_string();
     let result = login::run_kiro_login(timeout_secs, move |phase| {
-        let phase_str = match phase {
-            LoginPhase::Idle => "idle",
-            LoginPhase::Requesting => "requesting",
-            LoginPhase::WaitingBrowser => "waiting-browser",
-            LoginPhase::Complete => "complete",
-        };
-        events::emit_login_phase(&app_handle, &provider_id_owned, phase_str, None);
+        events::emit_login_phase(&app_handle, &provider_id_owned, phase.into(), None, None);
     })
     .await;
+    // The runner sends no final phase when the login fails; end the progress.
+    if !matches!(result.outcome, LoginOutcome::Success) {
+        events::emit_login_phase(app, provider_id, events::LoginPhase::Idle, None, None);
+    }
 
     match result.outcome {
         LoginOutcome::Success => Ok(()),
@@ -393,9 +392,52 @@ async fn run_cli_provider_login(
 }
 
 async fn run_copilot_device_login(app: &tauri::AppHandle) -> Result<(), String> {
+    let provider_id = ProviderId::Copilot.cli_name();
+    events::emit_login_phase(app, provider_id, events::LoginPhase::Requesting, None, None);
+    let result = copilot_device_login_steps(app, provider_id).await;
+    let end = if result.is_ok() {
+        events::LoginPhase::Complete
+    } else {
+        events::LoginPhase::Idle
+    };
+    events::emit_login_phase(app, provider_id, end, None, None);
+    result?;
+
+    let _ = app.emit(
+        events::PROVIDER_UPDATED,
+        serde_json::json!({ "providerId": "copilot" }),
+    );
+    Ok(())
+}
+
+/// Device code, browser, then polling until GitHub approves the code. The
+/// caller emits the first and last phase so a failure still ends the progress.
+async fn copilot_device_login_steps(
+    app: &tauri::AppHandle,
+    provider_id: &str,
+) -> Result<(), String> {
     let flow = CopilotDeviceFlow::new();
     let device = start_device_login(&flow).await.map_err(|e| e.to_string())?;
 
+    // Upstream copies the code and shows it with the verification page before
+    // the browser opens. The copy is native: WebView2 refuses a page clipboard
+    // write unless its window has focus, and the browser takes focus next. The
+    // result rides on the event so the frontend skips its own write when this
+    // one worked. A failed open still ends the progress through the caller.
+    let code = device.user_code.clone();
+    let copied = tauri::async_runtime::spawn_blocking(move || {
+        codexbar::host::clipboard::set_clipboard_text(&code)
+    })
+    .await
+    .unwrap_or(false);
+    events::emit_login_phase_with_copy(
+        app,
+        provider_id,
+        events::LoginPhase::WaitingBrowser,
+        Some(&device.verification_uri),
+        Some(&device.user_code),
+        Some(copied),
+    );
     open_url_in_browser(device.verification_url_to_open())?;
 
     let api = CopilotApi::new();
@@ -403,11 +445,6 @@ async fn run_copilot_device_login(app: &tauri::AppHandle) -> Result<(), String> 
     finish_device_login(&flow, &api, &store, &device)
         .await
         .map_err(|e| e.to_string())?;
-
-    let _ = app.emit(
-        "provider-updated",
-        serde_json::json!({ "providerId": "copilot" }),
-    );
     Ok(())
 }
 

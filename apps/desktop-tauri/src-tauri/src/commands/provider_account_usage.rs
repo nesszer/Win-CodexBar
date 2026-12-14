@@ -24,18 +24,22 @@ const STORE_VERSION: u32 = 1;
 const STORE_RELATIVE_PATH: &str = "provider-account-usage-v1.json";
 
 /// One rate window as an Overview account row renders it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct AccountUsageWindow {
     pub used_percent: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub window_minutes: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub resets_at: Option<String>,
 }
 
 /// The last successful usage fetched for one account.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct AccountUsageEntry {
     #[serde(default)]
@@ -315,7 +319,8 @@ pub(crate) fn observe_refresh(
 }
 
 /// Cached usage for one provider's token accounts, keyed by account id.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderAccountUsageBridge {
     pub provider_id: String,

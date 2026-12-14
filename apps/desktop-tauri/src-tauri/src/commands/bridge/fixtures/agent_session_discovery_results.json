@@ -1,0 +1,85 @@
+[
+  {
+    "status": "disabled"
+  },
+  {
+    "status": "hosts",
+    "hosts": [
+      {
+        "host": "local",
+        "sessions": [
+          {
+            "id": "session-pi",
+            "provider": "pi",
+            "dialect": "omp",
+            "sessionName": "night shift",
+            "source": "desktopApp",
+            "state": "active",
+            "pid": 4242,
+            "transcriptPath": "C:\\Users\\synthetic\\.pi\\session.jsonl",
+            "host": "local",
+            "workspace": {
+              "cwd": "D:\\work\\alpha",
+              "projectName": "alpha"
+            },
+            "activity": {
+              "startedAt": "2026-11-20T09:00:00Z",
+              "lastActivityAt": "2026-11-20T11:00:00Z"
+            },
+            "focusTarget": {
+              "kind": "process",
+              "pid": 4242
+            }
+          },
+          {
+            "id": "session-claude",
+            "provider": "claude",
+            "source": "ide",
+            "state": "idle",
+            "pid": null,
+            "transcriptPath": null,
+            "host": "local",
+            "workspace": {
+              "cwd": null,
+              "projectName": null
+            },
+            "activity": {
+              "startedAt": null,
+              "lastActivityAt": null
+            },
+            "focusTarget": {
+              "kind": "transcript",
+              "transcript_path": "C:\\Users\\synthetic\\.claude\\session.jsonl"
+            }
+          },
+          {
+            "id": "session-codex",
+            "provider": "codex",
+            "source": "cli",
+            "state": "active",
+            "pid": null,
+            "transcriptPath": null,
+            "host": "local",
+            "workspace": {
+              "cwd": null,
+              "projectName": null
+            },
+            "activity": {
+              "startedAt": null,
+              "lastActivityAt": null
+            },
+            "focusTarget": {
+              "kind": "none"
+            }
+          }
+        ],
+        "error": null
+      },
+      {
+        "host": "devbox",
+        "sessions": [],
+        "error": "ssh: connection refused"
+      }
+    ]
+  }
+]

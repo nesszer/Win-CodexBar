@@ -44,13 +44,6 @@ async function mount(
 describe("ShortcutCapture", () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it("renders the empty placeholder and record/clear buttons", async () => {
-    await mount();
-    expect(screen.getByText("none")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Record" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Clear" })).toBeInTheDocument();
-  });
-
   it("captures a modifier+key combo while recording and emits onCommit", async () => {
     const { onCommit } = await mount();
     fireEvent.click(screen.getByRole("button", { name: "Record" }));

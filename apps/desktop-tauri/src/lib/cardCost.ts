@@ -1,5 +1,5 @@
 import type { CostSnapshotBridge, CostSummaryDisplayStyle } from "../types/bridge";
-import type { LocaleKey } from "../i18n/keys";
+import { isLocaleKey, type LocaleKey } from "../i18n/keys";
 import { localizeProviderText } from "./providerText";
 
 type Translate = (key: LocaleKey) => string;
@@ -33,6 +33,22 @@ export function formatCostAmount(amount: number, code: string): string {
   } catch {
     return `${code} ${amount.toFixed(2)}`;
   }
+}
+
+/**
+ * The Settings display currency from `useCurrency()`. Card costs convert to it
+ * the way the tray total and Settings CostSection do; "AUTO" keeps each cost's
+ * own currency.
+ */
+export interface CostDisplay {
+  preferredCode: string;
+  format: (amount: number | null | undefined, sourceCode: string, sourceSymbol?: string | null) => string;
+}
+
+/** The display to convert with, or null when costs keep their own currency. */
+export function convertingCostDisplay(display: CostDisplay | null | undefined): CostDisplay | null {
+  const code = display?.preferredCode.trim().toUpperCase() ?? "";
+  return display && code !== "" && code !== "AUTO" ? display : null;
 }
 
 function clampPercent(value: number): number {
@@ -76,25 +92,29 @@ export function cardCostSection(
   style: CostSummaryDisplayStyle | undefined,
   t: Translate,
   providerId?: string,
+  display?: CostDisplay | null,
 ): CardCostSection | null {
   if (!cost) return null;
   // Pay-as-you-go spend is the provider's own usage, not an optional summary.
   const payAsYouGo = cost.payAsYouGo === true;
-  if (style === "hidden" && cost.alwaysVisible !== true && !payAsYouGo) return null;
+  if (style === "hidden" && !cost.alwaysVisible && !payAsYouGo) return null;
 
   const isQuota = cost.currencyCode === "Quota";
   const isCredits = providerId !== undefined && CREDIT_COST_PROVIDERS.has(providerId);
+  const converting = convertingCostDisplay(display);
   const money = (value: number, formatted?: string | null) =>
     isQuota
       ? value.toFixed(0)
       : isCredits
         ? formatCreditsNumber(value)
-        : formatted || formatCostAmount(value, cost.currencyCode);
+        : converting
+          ? converting.format(value, cost.currencyCode, cost.currencySymbol)
+          : formatted || formatCostAmount(value, cost.currencyCode);
   const balanceText = (value: number) =>
     `${t("DetailCostBalance")}: ${money(value, cost.formattedBalance)}`;
   const limit = cost.limit ?? 0;
   // A provider-declared title (upstream `ProviderCostMenuCardStyle`) wins.
-  const title = (fallback: LocaleKey) => t(cost.titleKey ?? fallback);
+  const title = (fallback: LocaleKey) => t(isLocaleKey(cost.titleKey) ? cost.titleKey : fallback);
 
   if (payAsYouGo) {
     return {
@@ -122,7 +142,7 @@ export function cardCostSection(
     };
   }
 
-  if (cost.alwaysVisible === true) {
+  if (cost.alwaysVisible) {
     return {
       title: title("ApiSpendTitle"),
       spendLine: `${periodLabel(cost.period, t("CostPeriodLastDays").replace("{}", "30"), t)}: ${money(cost.used, cost.formattedUsed)}`,

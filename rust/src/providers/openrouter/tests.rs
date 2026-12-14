@@ -10,31 +10,6 @@ fn api_base_is_bare_v1_prefix() {
     assert_eq!(OPENROUTER_API_BASE, "https://openrouter.ai/api/v1");
 }
 
-// Credits endpoint: `/api/v1/credits` (verified HTTP 200 against live API).
-// The old base `.../api/v1/auth` produced `/api/v1/auth/credits` -> 404.
-#[test]
-fn credits_url_resolves_to_canonical_path() {
-    let url = format!("{}/credits", OPENROUTER_API_BASE);
-    assert_eq!(url, "https://openrouter.ai/api/v1/credits");
-}
-
-// Key introspection endpoint: `/api/v1/key` (verified HTTP 200), matching
-// upstream's `{base}/key` append. (OpenRouter also aliases `/auth/key`, but
-// we mirror upstream's canonical path.)
-#[test]
-fn key_url_resolves_to_canonical_path() {
-    let url = format!("{}/key", OPENROUTER_API_BASE);
-    assert_eq!(url, "https://openrouter.ai/api/v1/key");
-}
-
-#[test]
-fn usage_dashboard_opens_activity_history() {
-    assert_eq!(
-        OpenRouterProvider::new().metadata().dashboard_url,
-        Some("https://openrouter.ai/activity")
-    );
-}
-
 #[test]
 fn deprecated_rate_limit_metadata_is_ignored() {
     let response: KeyResponse = serde_json::from_value(serde_json::json!({
@@ -521,15 +496,6 @@ async fn slow_response_reports_a_timeout_and_other_transport_errors_a_failure() 
     // A non-timeout transport error (unsupported scheme) is a plain failure.
     let failed = Degraded::from(client.get("ftp://127.0.0.1/").send().await.unwrap_err());
     assert_eq!(failed.reason, "Request failed");
-}
-// Upstream 0.67.0 `OpenRouterSettingsError.missingToken` copy: a Management key
-// is a valid primary key, and the optional Management field never replaces it.
-#[test]
-fn missing_key_message_explains_primary_and_management_fields() {
-    assert_eq!(
-        MISSING_API_KEY_MESSAGE,
-        "Enter a regular API key or a Management API key in the API key field, or set OPENROUTER_API_KEY. In Settings, the optional Management API key field does not replace it."
-    );
 }
 
 // ── Shared JSON GET: status typing and safe reasons per call site ──

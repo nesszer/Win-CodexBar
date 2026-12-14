@@ -2,17 +2,20 @@
 //!
 //! Provides Windows toast notifications for usage alerts
 
-use crate::core::ProviderId;
+use crate::core::{ProviderId, ResetCreditsObservation};
 use crate::core::{RateWindow, UsagePace};
 use crate::locale::{self, LocaleKey};
 use crate::settings::Settings;
 use crate::sound::{NotificationSoundEvent, play_alert};
 use chrono::{DateTime, Utc};
 
+pub mod codex_reset_credit_expiry;
 mod credential;
 mod identity_gaps;
 mod limit_reset;
+mod upcoming_reset;
 
+pub use crate::core::UpcomingResetWeekly;
 pub use credential::CredentialAlertPolicy;
 use credential::CredentialEpisodes;
 pub use identity_gaps::WarningScope;
@@ -160,9 +163,16 @@ pub struct NotificationManager {
     /// while limit reset notifications are on).
     deferred_restored: std::collections::HashSet<SessionTransitionKey>,
     limit_reset: limit_reset::LimitResetTracker,
+    /// Codex reset-credit expiry receipts (hashed), under the same config root.
+    codex_reset_credits: codex_reset_credit_expiry::ResetCreditReceiptStore,
+    /// Codex upcoming weekly-reset state (hashed owners), same config root.
+    upcoming_reset: upcoming_reset::UpcomingResetStore,
     /// Toasts that would have been shown; tests assert on this instead of popping real toasts.
     #[cfg(test)]
     toasts: std::cell::RefCell<Vec<String>>,
+    /// Upcoming `show_toast` calls that report failure; tests inject a rejected toast.
+    #[cfg(test)]
+    toast_failures: std::cell::Cell<usize>,
 }
 
 impl NotificationManager {
@@ -179,8 +189,91 @@ impl NotificationManager {
             limit_reset: limit_reset::LimitResetTracker::new(
                 limit_reset::LimitResetTracker::default_config_root(),
             ),
+            codex_reset_credits: codex_reset_credit_expiry::ResetCreditReceiptStore::new(
+                limit_reset::LimitResetTracker::default_config_root(),
+            ),
+            upcoming_reset: upcoming_reset::UpcomingResetStore::new(
+                limit_reset::LimitResetTracker::default_config_root(),
+            ),
             #[cfg(test)]
             toasts: std::cell::RefCell::new(Vec::new()),
+            #[cfg(test)]
+            toast_failures: std::cell::Cell::new(0),
+        }
+    }
+
+    /// Feed one fresh Codex reset-credit observation into the expiry notifier and
+    /// show a toast when a summary or reminder is due. Receipts keep each due
+    /// notice to one toast; they are committed only after the toast was shown,
+    /// so a rejected toast stays due for the next observation.
+    pub fn observe_reset_credits(
+        &mut self,
+        provider: ProviderId,
+        observation: &ResetCreditsObservation,
+        settings: &Settings,
+    ) {
+        // `show_notifications` mutes every alert except Quota depleted &
+        // restored, and a muted notice must not consume its receipts.
+        if !settings.show_notifications {
+            return;
+        }
+        let now = Utc::now();
+        let Some(decision) = codex_reset_credit_expiry::decide_reset_credit_notice(
+            &observation.credits,
+            now,
+            settings.codex_reset_credit_expiry_notifications_enabled,
+            &mut self.codex_reset_credits,
+        ) else {
+            return;
+        };
+        let (title, body) = codex_reset_credit_expiry::reset_credit_notice_copy(
+            settings,
+            provider,
+            &decision.notice,
+            now,
+        );
+        if self.show_toast(&title, &body) {
+            self.codex_reset_credits.commit(&decision.receipts);
+        }
+    }
+
+    /// Feed one fresh Codex weekly observation into the upcoming-reset
+    /// notifier and show a toast when the 24 h or 1 h stage is due with quota
+    /// unused. Receipts commit only after `show_toast` accepts the toast —
+    /// our receipt model keeps a rejected toast due for the next observation,
+    /// where upstream persists state before posting.
+    pub fn observe_upcoming_reset(
+        &mut self,
+        provider: ProviderId,
+        weekly: Option<UpcomingResetWeekly>,
+        owner: Option<&LimitResetAccount>,
+        settings: &Settings,
+        now: DateTime<Utc>,
+    ) {
+        if !settings.show_notifications || !settings.upcoming_reset_notifications_enabled {
+            return;
+        }
+        let Some(owner) = owner else {
+            return;
+        };
+        let state_key = upcoming_reset::state_key(provider, &owner.key);
+        let previous = self.upcoming_reset.state(&state_key);
+        let Some((_, new_state)) =
+            upcoming_reset::decide_upcoming_reset(previous.as_ref(), weekly, now)
+        else {
+            return;
+        };
+        let remaining = weekly.map_or(0.0, |weekly| weekly.remaining_percent);
+        let (title, body) = upcoming_reset::upcoming_reset_notification_copy(
+            settings,
+            provider,
+            new_state.resets_at,
+            remaining,
+            owner.label.as_deref(),
+            now,
+        );
+        if self.show_toast(&title, &body) {
+            self.upcoming_reset.commit(state_key, new_state);
         }
     }
 
@@ -610,77 +703,42 @@ impl NotificationManager {
     /// Tests record the toast and report it as handed to the OS.
     #[cfg(test)]
     fn show_toast(&self, title: &str, body: &str) -> bool {
+        let failures = self.toast_failures.get();
+        if failures > 0 {
+            self.toast_failures.set(failures - 1);
+            return false;
+        }
         self.toasts.borrow_mut().push(format!("{title}: {body}"));
         true
     }
 
-    /// Returns whether the toast was handed to the OS (a spawn failure is the
-    /// only failure the fire-and-forget PowerShell dispatch can observe).
+    /// Returns whether Windows accepted the toast. A failure logs a warning the
+    /// first time in this run and at debug level after that, so a persistent
+    /// failure (for example a broken notification registration) cannot fill the
+    /// log on every refresh. Callers that retry, such as credential alerts, still
+    /// see `false`.
     #[cfg(all(target_os = "windows", not(test)))]
     fn show_toast(&self, title: &str, body: &str) -> bool {
-        use std::os::windows::process::CommandExt;
-        use std::process::Command;
         use std::sync::Once;
+        use std::sync::atomic::{AtomicBool, Ordering};
 
         // Register our AUMID (App User Model ID) exactly once per process so that
-        // CreateToastNotifier("CodexBar") finds a valid registration rather than
-        // silently returning a null notifier.
+        // CreateToastNotifierWithId("CodexBar") finds a valid registration.
         static AUMID_INIT: Once = Once::new();
         AUMID_INIT.call_once(ensure_aumid_registered);
+        static FAILURE_WARNED: AtomicBool = AtomicBool::new(false);
 
-        // Escape for XML content to prevent injection
-        fn xml_escape(s: &str) -> String {
-            s.replace('&', "&amp;")
-                .replace('<', "&lt;")
-                .replace('>', "&gt;")
-                .replace('"', "&quot;")
-                .replace('\'', "&apos;")
-        }
-
-        let safe_title = xml_escape(title);
-        let safe_body = xml_escape(body);
-
-        // Uses ToastGeneric (Win 10+) and wraps in try/catch so PowerShell exits
-        // with code 1 on failure rather than swallowing the error silently.
-        // Single-quoted here-string (@'...'@) prevents variable expansion of the
-        // XML content by PowerShell.
-        let script = format!(
-            r#"try {{
-    [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
-    [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null
-    $template = @'
-<toast><visual><binding template="ToastGeneric"><text>{}</text><text>{}</text></binding></visual><audio silent="true"/></toast>
-'@
-    $xml = New-Object Windows.Data.Xml.Dom.XmlDocument
-    $xml.LoadXml($template)
-    $toast = [Windows.UI.Notifications.ToastNotification]::new($xml)
-    $notifier = [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier("CodexBar")
-    if ($null -eq $notifier) {{ throw "CreateToastNotifier returned null" }}
-    $notifier.Show($toast)
-}} catch {{
-    [System.Console]::Error.WriteLine("CodexBar toast failed: $_")
-    exit 1
-}}"#,
-            safe_title, safe_body
-        );
-
-        match Command::new("powershell")
-            .args([
-                "-NoProfile",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-Command",
-                &script,
-            ])
-            .creation_flags(0x08000000) // CREATE_NO_WINDOW
-            .spawn()
-        {
-            Ok(_) => {
-                tracing::debug!("Toast notification dispatched: {}", title);
+        match show_native_toast(&toast_xml(title, body)) {
+            Ok(()) => {
+                tracing::debug!("Toast notification shown: {}", title);
                 true
             }
-            Err(e) => {
-                tracing::warn!("Failed to dispatch toast notification '{}': {}", title, e);
+            Err(error) => {
+                if FAILURE_WARNED.swap(true, Ordering::Relaxed) {
+                    tracing::debug!(%error, "Toast notification '{}' failed", title);
+                } else {
+                    tracing::warn!(%error, "Toast notification '{}' failed", title);
+                }
                 false
             }
         }
@@ -736,11 +794,49 @@ impl Default for NotificationManager {
     }
 }
 
+/// Toast XML for a title and body: the Windows 10+ generic template with
+/// silent audio (CodexBar plays its own alert sounds).
+#[cfg(any(target_os = "windows", test))]
+fn toast_xml(title: &str, body: &str) -> String {
+    format!(
+        r#"<toast><visual><binding template="ToastGeneric"><text>{}</text><text>{}</text></binding></visual><audio silent="true"/></toast>"#,
+        xml_escape(title),
+        xml_escape(body)
+    )
+}
+
+/// Escape text for an XML element so a title or body cannot change the toast markup.
+#[cfg(any(target_os = "windows", test))]
+fn xml_escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
+}
+
+/// Show a toast through the WinRT notification API in-process. This replaces a
+/// PowerShell script that called the same API and could flash a console (#1079).
+/// windows-rs joins the process MTA itself when the calling thread has no COM
+/// apartment, so this works from any thread.
+#[cfg(target_os = "windows")]
+fn show_native_toast(xml: &str) -> windows::core::Result<()> {
+    use windows::Data::Xml::Dom::XmlDocument;
+    use windows::UI::Notifications::{ToastNotification, ToastNotificationManager};
+    use windows::core::HSTRING;
+
+    let document = XmlDocument::new()?;
+    document.LoadXml(&HSTRING::from(xml))?;
+    let toast = ToastNotification::CreateToastNotification(&document)?;
+    let notifier = ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from("CodexBar"))?;
+    notifier.Show(&toast)
+}
+
 /// Register the CodexBar App User Model ID (AUMID) in the Windows registry so that
 /// `CreateToastNotifier("CodexBar")` resolves to a valid notifier instead of returning
 /// null.  Must be called at least once before the first toast.  Safe to call multiple
 /// times (idempotent registry write).
-#[cfg(all(target_os = "windows", not(test)))]
+#[cfg(target_os = "windows")]
 fn ensure_aumid_registered() {
     use winreg::RegKey;
     use winreg::enums::*;

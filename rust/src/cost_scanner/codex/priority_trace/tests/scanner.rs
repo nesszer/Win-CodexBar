@@ -780,7 +780,7 @@ fn budget_pruning_rebuilds_priority_days_from_retained_files() {
     cache.scan_until_key = Some("2026-09-30".to_string());
     let cache_root = home.join("cache");
 
-    save_codex_cache(&mut cache, Some(&cache_root));
+    save_codex_cache(&mut cache, Some(&cache_root), None);
 
     // Pruning drops the fillers and the out-of-window file; subtracting the
     // old file's plain totals cannot undo its overlay, so the aggregate is
@@ -845,4 +845,186 @@ fn trace_database_path_follows_codex_home() {
             .codex_trace_database_path(),
         Some(configured)
     );
+}
+
+/// Two gpt-6.1-sol requests of `input` tokens each in one turn.
+fn sol_requests_session(env: &Env, input: i64, count: usize) {
+    let mut lines = vec![
+        turn_context(&env.iso(0), "gpt-6.1-sol"),
+        task_started(&env.iso(1), "sol-turn"),
+    ];
+    for index in 0..count {
+        let offset = 2 + i64::try_from(index).expect("small index");
+        lines.push(token_count(&env.iso(offset), input, 0, 0));
+    }
+    env.write_session("session.jsonl", &lines);
+}
+
+#[test]
+fn two_200k_sol_requests_cost_eighty_cents_on_a_real_scan() {
+    // Two requests, each 200,000 x 2e-6 short-context input: each request is
+    // short on its own, so the day is $0.80 rather than the long-tier $1.60.
+    let env = Env::new();
+    sol_requests_session(&env, 200_000, 2);
+    let (summary, _, _) = env.scan(CostScanOptions::app_driven(), &env.db_path());
+    assert_cost(summary.total_cost_usd, 0.8);
+}
+
+#[test]
+fn two_200k_sol_fast_requests_cost_a_dollar_sixty_on_a_real_scan() {
+    // Fast is 2x the short-context Standard price: 2 x $0.80 = $1.60.
+    let env = Env::new();
+    sol_requests_session(&env, 200_000, 2);
+    let db = env.create_db();
+    db.insert(&[
+        (env.epoch(1), trace_request("sol-turn", "gpt-6.1-sol")),
+        (env.epoch(1), trace_completed("sol-turn", "gpt-6.1-sol")),
+    ]);
+    let (summary, _, _) = env.scan(CostScanOptions::app_driven(), &db.path);
+    assert_cost(summary.total_cost_usd, 1.6);
+    assert_cost(summary.by_model["gpt-6.1-sol-priority"], 1.6);
+}
+
+#[test]
+fn one_300k_sol_request_still_switches_to_long_rates_on_a_real_scan() {
+    // 300,000 x 4e-6 long-tier input = $1.20, not the short rate's $0.60.
+    let env = Env::new();
+    sol_requests_session(&env, 300_000, 1);
+    let (summary, _, _) = env.scan(CostScanOptions::app_driven(), &env.db_path());
+    assert_cost(summary.total_cost_usd, 1.2);
+}
+
+/// One gpt-6.1-sol request per entry of `inputs`, all in `sol-turn`.
+fn sol_session_with_inputs(env: &Env, inputs: &[i64]) {
+    let mut lines = vec![
+        turn_context(&env.iso(0), "gpt-6.1-sol"),
+        task_started(&env.iso(1), "sol-turn"),
+    ];
+    for (index, input) in inputs.iter().enumerate() {
+        let offset = 2 + i64::try_from(index).expect("small index");
+        lines.push(token_count(&env.iso(offset), *input, 0, 0));
+    }
+    env.write_session("session.jsonl", &lines);
+}
+
+#[test]
+fn one_300k_sol_fast_request_prices_at_long_rates_doubled_on_a_real_scan() {
+    // Fast is 2x the long-tier Standard price: 300,000 x 4e-6 x 2 = $2.40.
+    let env = Env::new();
+    sol_session_with_inputs(&env, &[300_000]);
+    let db = env.create_db();
+    db.insert(&[
+        (env.epoch(1), trace_request("sol-turn", "gpt-6.1-sol")),
+        (env.epoch(1), trace_completed("sol-turn", "gpt-6.1-sol")),
+    ]);
+    let (summary, _, _) = env.scan(CostScanOptions::app_driven(), &db.path);
+    assert_cost(summary.total_cost_usd, 2.4);
+    assert_cost(summary.by_model["gpt-6.1-sol-priority"], 2.4);
+}
+
+#[test]
+fn a_300k_and_a_100k_sol_request_price_at_their_own_tiers_on_a_real_scan() {
+    // 300,000 x 4e-6 = $1.20 long, plus 100,000 x 2e-6 = $0.20 short: $1.40.
+    let env = Env::new();
+    sol_session_with_inputs(&env, &[300_000, 100_000]);
+    let (summary, _, _) = env.scan(CostScanOptions::app_driven(), &env.db_path());
+    assert_cost(summary.total_cost_usd, 1.4);
+}
+
+fn trace_request_with_tier(turn: &str, model: &str, tier: &str) -> String {
+    format!(
+        "thread_id=thread turn.id={turn} websocket request: \
+         {{\"type\":\"response.create\",\"model\":\"{model}\",\"service_tier\":\"{tier}\"}}"
+    )
+}
+
+#[test]
+fn ultrafast_trace_turns_price_at_the_dated_ultrafast_multiplier() {
+    // Long-context base 1.16 (see cost_pricing_tests). The session row is stamped
+    // at env.epoch(1), and that row time picks the key: x3 promo before the
+    // 2027-03-01 Pacific cutoff (08:00 UTC), x6 from it. The expectation is derived
+    // from the fixture time, not the wall clock, so the test passes on any day.
+    const ULTRAFAST_CUTOFF_UNIX: i64 = 1_803_888_000;
+    let env = Env::new();
+    let (key, multiplier) = if env.epoch(1) < ULTRAFAST_CUTOFF_UNIX {
+        ("gpt-6.2-sol-ultrafast-promo", 3.0)
+    } else {
+        // Post-cutoff x6 branch: both sides of the cutoff are pinned in cost_pricing_tests and source_rows_tests.
+        ("gpt-6.2-sol-ultrafast", 6.0)
+    };
+    let expected = 1.16 * multiplier;
+
+    priority_session(&env, "gpt-6.2-sol", 300_000, 50_000, 10_000);
+    let db = env.create_db();
+    db.insert(&[(
+        env.epoch(1),
+        trace_request_with_tier("priority-turn", "gpt-6.2-sol", "ultrafast"),
+    )]);
+
+    let (summary, _, _) = env.scan(CostScanOptions::app_driven(), &db.path);
+
+    assert_exact_cost(summary.total_cost_usd, expected);
+    assert_exact_cost(summary.by_speed["fast"], expected);
+    assert_exact_cost(summary.by_model[key], expected);
+}
+
+/// The same Priority rollout as a plain file and as an archived `.zst` twin
+/// must price identically: the archive's source rows stay keyed by the plain
+/// path and are validated against the twin's own metadata.
+#[test]
+fn archived_rollout_keeps_priority_pricing() {
+    let write_priority_session = |env: &Env| {
+        env.write_session(
+            "session.jsonl",
+            &[
+                turn_context(&env.iso(0), "gpt-5.5"),
+                task_started(&env.iso(1), "priority-turn"),
+                token_count(&env.iso(1), 100, 20, 10),
+            ],
+        )
+    };
+
+    let plain_env = Env::new();
+    write_priority_session(&plain_env);
+    let plain_db = plain_env.create_db();
+    plain_db.insert(&[(
+        plain_env.epoch(1),
+        trace_request("priority-turn", "gpt-5.5"),
+    )]);
+    let (plain_summary, _, _) = plain_env.scan(CostScanOptions::app_driven(), &plain_db.path);
+    assert_cost(plain_summary.total_cost_usd, GPT55_PRIORITY);
+
+    let archived_env = Env::new();
+    let archived_path = write_priority_session(&archived_env);
+    let body = std::fs::read(&archived_path).unwrap();
+    let twin = PathBuf::from(format!("{}.zst", archived_path.display()));
+    std::fs::write(
+        &twin,
+        ruzstd::encoding::compress_to_vec(
+            body.as_slice(),
+            ruzstd::encoding::CompressionLevel::Fastest,
+        ),
+    )
+    .unwrap();
+    std::fs::rename(&archived_path, archived_env.root.path().join("moved.jsonl")).unwrap();
+    let archived_key = archived_path.to_string_lossy().to_string();
+    let archived_db = archived_env.create_db();
+    archived_db.insert(&[(
+        archived_env.epoch(1),
+        trace_request("priority-turn", "gpt-5.5"),
+    )]);
+
+    let (archived_summary, _, cache) =
+        archived_env.scan(CostScanOptions::app_driven(), &archived_db.path);
+
+    assert_cost(archived_summary.total_cost_usd, GPT55_PRIORITY);
+    assert_cost(
+        archived_summary.by_model["gpt-5.5-priority"],
+        GPT55_PRIORITY,
+    );
+    assert_cost(
+        archived_summary.total_cost_usd,
+        plain_summary.total_cost_usd,
+    );
+    assert!(cache.codex_source_rows.contains_key(&archived_key));
 }

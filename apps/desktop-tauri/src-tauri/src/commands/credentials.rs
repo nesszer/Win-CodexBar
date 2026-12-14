@@ -3,7 +3,8 @@ use super::*;
 // ── Credential store commands ─────────────────────────────────────────
 
 /// Bridge-friendly API key info (secrets masked).
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct ApiKeyInfoBridge {
     pub provider_id: String,
@@ -14,7 +15,8 @@ pub struct ApiKeyInfoBridge {
 }
 
 /// Bridge-friendly saved cookie info.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct CookieInfoBridge {
     pub provider_id: String,
@@ -23,7 +25,8 @@ pub struct CookieInfoBridge {
 }
 
 /// Bridge-friendly provider config info for the API keys tab.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct ApiKeyProviderInfoBridge {
     pub id: String,
@@ -34,7 +37,8 @@ pub struct ApiKeyProviderInfoBridge {
 }
 
 /// App metadata for the About tab.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct AppInfoBridge {
     pub name: String,
@@ -43,6 +47,7 @@ pub struct AppInfoBridge {
     /// UTC date this binary was built (YYYY-MM-DD). `None` when the build
     /// script output was reused from a target dir shared with another branch.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub build_date: Option<String>,
     pub update_channel: String,
     pub tagline: String,

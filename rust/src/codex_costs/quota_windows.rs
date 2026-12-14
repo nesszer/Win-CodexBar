@@ -383,6 +383,14 @@ fn slice_from_row(row: &CodexSourceUsageRow, overlay: Option<&CodexPriorityOverl
         let cached = u64::try_from(row.cached.max(0)).unwrap_or(0).min(input);
         if model.ends_with("-priority") {
             CostUsagePricing::codex_fast_cost_usd_at_date(&model, input, cached, output, date)
+        } else if CostUsagePricing::codex_ultrafast_base_model(&model).is_some() {
+            CostUsagePricing::codex_day_aggregate_cost_usd(
+                &model,
+                input,
+                cached,
+                output,
+                Some(date),
+            )
         } else {
             CostUsagePricing::codex_cost_usd_at_date(&model, input, cached, output, date)
         }
@@ -422,17 +430,31 @@ fn legacy_day_slices(cache: &CostUsageCache) -> Vec<Slice> {
             let cached = u64::try_from(packed.get(1).copied().unwrap_or(0).max(0))
                 .unwrap_or(0)
                 .min(input);
-            let cost_usd = CostUsagePricing::codex_day_aggregate_cost_usd(
-                model,
-                input,
-                cached,
-                output,
-                Some(
-                    NaiveDate::parse_from_str(day, "%Y-%m-%d")
-                        .ok()
-                        .unwrap_or_else(|| cost_bucket_zone().date(start)),
-                ),
+            let pricing_day = Some(
+                NaiveDate::parse_from_str(day, "%Y-%m-%d")
+                    .ok()
+                    .unwrap_or_else(|| cost_bucket_zone().date(start)),
             );
+            let split = cache
+                .codex_request_splits
+                .get(day)
+                .and_then(|models| models.get(model))
+                .filter(|split| split.matches_packed(packed));
+            let cost_usd = match split {
+                Some(split) => CostUsagePricing::codex_split_cost_usd(
+                    model,
+                    split.short_unsigned(),
+                    split.long_unsigned(),
+                    pricing_day,
+                ),
+                None => CostUsagePricing::codex_day_aggregate_cost_usd(
+                    model,
+                    input,
+                    cached,
+                    output,
+                    pricing_day,
+                ),
+            };
             slices.push(Slice {
                 start,
                 end: Some(end),

@@ -29,6 +29,10 @@ const FACTORY_APP_BASE: &str = "https://app.factory.ai";
 /// Browser cookie domains that can carry a Factory web session.
 const FACTORY_COOKIE_DOMAINS: &[&str] = &["app.factory.ai", "factory.ai", "auth.factory.ai"];
 
+/// Guidance shown when no Droid API key is configured. The backtick-quoted
+/// command must stay parsable by `codexbar config set-api-key`.
+pub(crate) const FACTORY_MISSING_API_KEY_MESSAGE: &str = "Droid API key missing. Set FACTORY_API_KEY, add it in Settings → Providers → Droid, or pipe a key into `codexbar config set-api-key --provider factory --stdin`. You can also add it to %USERPROFILE%\\.factory\\.env.";
+
 const FACTORY_API_KEY_ENV: &str = "FACTORY_API_KEY";
 const FACTORY_CLIENT_HEADER: &str = "web-app";
 
@@ -645,9 +649,7 @@ impl FactoryProvider {
         ctx: &FetchContext,
     ) -> Result<ProviderFetchResult, ProviderError> {
         let api_key = resolve_factory_api_key(ctx.api_key.as_deref()).ok_or_else(|| {
-            ProviderError::NotInstalled(
-                "Droid API key missing. Set FACTORY_API_KEY, save a key in Preferences → Providers → Droid, or add it to %USERPROFILE%\\.factory\\.env.".to_string(),
-            )
+            ProviderError::NotInstalled(FACTORY_MISSING_API_KEY_MESSAGE.to_string())
         })?;
         let usage = self.fetch_via_api(&api_key).await?;
         Ok(ProviderFetchResult::new(usage, "api"))

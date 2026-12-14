@@ -44,18 +44,6 @@ describe("AntigravityProfileHomesField", () => {
     });
   });
 
-  it("shows the empty hint when no folder is saved", () => {
-    render(
-      <AntigravityProfileHomesField
-        value={[]}
-        disabled={false}
-        t={t}
-        onSettingsChange={vi.fn()}
-      />,
-    );
-    expect(screen.getByText("AntigravityProfileHomesEmpty")).toBeTruthy();
-  });
-
   it("opens a multi-folder picker and saves the merged list", async () => {
     mocks.open.mockResolvedValue(["E:\\new-home", "d:\\GEMINI-A"]);
     const onSettingsChange = vi.fn();

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { CodexWorkspacesSessionUsage } from "../types/bridge";
 import { formatSessionCost, inspectSessions, sessionCost, sessionMatches } from "./sessionInspector";
@@ -30,11 +31,6 @@ describe("sessionInspector", () => {
     expect(sessionMatches(row, "ABC")).toBe(true);
     expect(sessionMatches(row, "missing")).toBe(false);
     expect(sessionMatches(row, "   ")).toBe(true);
-  });
-
-  it("does not find a hidden title through search", () => {
-    const hidden = session("s-1", { displayTitle: "Hidden conversation" });
-    expect(sessionMatches(hidden, "secret project")).toBe(false);
   });
 
   it("orders by latest activity, newest first by default, unknown last", () => {

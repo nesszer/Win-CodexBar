@@ -105,6 +105,19 @@ fn push_unique_path(dirs: &mut Vec<PathBuf>, seen: &mut HashSet<String>, path: P
     }
 }
 
+/// Sessions directories the ambient scanner walks: `CODEX_HOME`, the default home, the custom
+/// dirs from Settings and the WSL roots. Every scope for the ambient home is built from this list.
+pub(crate) fn ambient_codex_sessions_dirs() -> Vec<PathBuf> {
+    let settings = crate::settings::Settings::load();
+    let codex_home = std::env::var("CODEX_HOME").ok();
+    codex_sessions_dir_candidates(
+        dirs::home_dir(),
+        codex_home,
+        &settings.codex_custom_sessions_dirs,
+        &default_wsl_roots(),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

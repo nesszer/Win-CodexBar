@@ -48,6 +48,8 @@ interface Props {
   onReorder: (orderedIds: string[]) => void;
   onToggleEnabled: (id: string, enabled: boolean) => void;
   disabled?: boolean;
+  /** Message shown when no rows are left; null hides it. */
+  emptyLabelKey?: LocaleKey | null;
 }
 
 const STATUS_TO_KEY: Record<ProviderSidebarStatus, LocaleKey> = {
@@ -79,6 +81,7 @@ export function ProvidersSidebar({
   onReorder,
   onToggleEnabled,
   disabled,
+  emptyLabelKey = "ProviderSidebarNoMatches",
 }: Props) {
   const { t } = useLocale();
   const [dragId, setDragId] = useState<string | null>(null);
@@ -189,9 +192,9 @@ export function ProvidersSidebar({
         aria-label={t("ProvidersAriaLabel")}
         aria-orientation="vertical"
       >
-        {providers.length === 0 && (
+        {providers.length === 0 && emptyLabelKey && (
           <li className="providers-sidebar__empty" role="presentation">
-            {t("ProviderSidebarNoMatches")}
+            {t(emptyLabelKey)}
           </li>
         )}
         {providers.map((p, index) => {

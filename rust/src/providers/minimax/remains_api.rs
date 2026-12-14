@@ -68,9 +68,14 @@ mod tests {
 
     #[tokio::test]
     async fn api_key_remains_request_maps_statuses() {
-        let cases: [(usize, Option<&str>); 4] = [
+        let cases: [(usize, Option<&str>); 5] = [
             (401, None),
             (403, None),
+            // Upstream #4832: a redirect moves on to the next endpoint.
+            (
+                302,
+                Some("Parse:MiniMax remains (api key) returned status 302 Found"),
+            ),
             (
                 404,
                 Some("Parse:MiniMax remains (api key) returned status 404 Not Found"),

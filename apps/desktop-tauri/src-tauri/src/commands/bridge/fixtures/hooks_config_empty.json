@@ -1,0 +1,10 @@
+{
+  "enabled": false,
+  "settingsEnabled": false,
+  "fileEnabled": false,
+  "rules": [],
+  "path": "C:/Users/user/AppData/Roaming/CodexBar/hooks.json",
+  "error": null,
+  "maxRules": 32,
+  "maxArguments": 16
+}

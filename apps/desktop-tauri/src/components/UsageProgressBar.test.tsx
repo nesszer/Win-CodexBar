@@ -52,6 +52,20 @@ describe("UsageProgressBar", () => {
     expect(attrs(container, ".menu-metric__progress-fill", "rx")).toEqual(["3"]);
   });
 
+  it("tints the fill neutral while a retained reading is shown", () => {
+    const { container } = render(
+      <UsageProgressBar label="Session" bar={bar({ fillPercent: 37.5 })} retained />,
+    );
+    expect(attrs(container, ".menu-metric__progress-fill", "width")).toEqual(["37.5%"]);
+    expect(container.querySelector(".menu-metric__progress-fill--retained")).not.toBeNull();
+  });
+
+  it("keeps the provider tint on a fresh reading", () => {
+    const { container } = render(<UsageProgressBar label="Session" bar={bar({ fillPercent: 37.5 })} />);
+    expect(container.querySelector(".menu-metric__progress-fill")).not.toBeNull();
+    expect(container.querySelector(".menu-metric__progress-fill--retained")).toBeNull();
+  });
+
   it("leaves an empty bar without a fill or masks", () => {
     const { container } = render(<UsageProgressBar label="Session" bar={bar({ fillPercent: 0 })} />);
     expect(container.querySelector(".menu-metric__progress-fill")).toBeNull();
@@ -136,6 +150,12 @@ describe("UsageProgressBar", () => {
     expect(pacedGroup?.contains(container.querySelector(".menu-metric__progress-track"))).toBe(true);
     expect(pacedGroup?.contains(stripe ?? null)).toBe(false);
     expect(maskCutsOf(container, pacedGroup)).toEqual([{ x: "40%", width: "6", opacity: "0.9" }]);
+  });
+
+  it("tints a retained fill with the secondary text token", () => {
+    expect(ruleBlock(loadStyles(), ".menu-metric__progress-fill--retained")).toContain(
+      "fill: var(--text-secondary)",
+    );
   });
 
   it("colors the bar from the panel tokens and the pace stripe by direction", () => {

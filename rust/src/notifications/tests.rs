@@ -707,3 +707,27 @@ fn session_transition_isolates_accounts() {
     manager.check_session_transition(ProviderId::Claude, "account-b", 100.0, &settings);
     assert!(manager.sent_notifications.contains(&depleted_b));
 }
+
+#[test]
+fn toast_xml_escapes_title_and_body_and_stays_silent() {
+    let xml = toast_xml("Codex <weekly> & \"pace\"", "It's 90% used");
+    assert_eq!(
+        xml,
+        "<toast><visual><binding template=\"ToastGeneric\"><text>Codex &lt;weekly&gt; &amp; &quot;pace&quot;</text><text>It&apos;s 90% used</text></binding></visual><audio silent=\"true\"/></toast>"
+    );
+}
+
+/// Manual check on a Windows desktop: shows one real toast through the native
+/// WinRT path. Run with `cargo test -p codexbar --lib native_toast -- --ignored`
+/// and look for a "CodexBar" toast.
+#[cfg(target_os = "windows")]
+#[test]
+#[ignore = "shows a real Windows toast; run by hand on a desktop session"]
+fn native_toast_is_accepted_by_windows() {
+    ensure_aumid_registered();
+    show_native_toast(&toast_xml(
+        "CodexBar native toast check",
+        "Shown without PowerShell (#1079).",
+    ))
+    .expect("Windows accepts the toast");
+}

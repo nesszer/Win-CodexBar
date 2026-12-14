@@ -1,0 +1,56 @@
+{
+  "sessionId": "019a0000-0000-7000-8000-000000000001",
+  "requestCount": 2,
+  "turns": [
+    {
+      "turnId": "turn-1",
+      "firstActivity": "2026-11-20T09:00:00Z",
+      "lastActivity": "2026-11-20T10:00:00Z",
+      "inputTokens": 60000,
+      "cachedInputTokens": 32000,
+      "outputTokens": 4000,
+      "reasoningTokens": 1000,
+      "totalTokens": 64000,
+      "requestCount": 1,
+      "costUsd": 0.6,
+      "requests": [
+        {
+          "id": "request-1",
+          "modelName": "gpt-5-codex",
+          "timestamp": "2026-11-20T09:00:00Z",
+          "inputTokens": 60000,
+          "cachedInputTokens": 32000,
+          "outputTokens": 4000,
+          "reasoningTokens": 1000,
+          "totalTokens": 64000,
+          "costUsd": 0.6
+        }
+      ]
+    },
+    {
+      "turnId": null,
+      "firstActivity": null,
+      "lastActivity": null,
+      "inputTokens": 0,
+      "cachedInputTokens": 0,
+      "outputTokens": 0,
+      "reasoningTokens": null,
+      "totalTokens": 0,
+      "requestCount": 1,
+      "costUsd": null,
+      "requests": [
+        {
+          "id": "request-2",
+          "modelName": "unknown",
+          "timestamp": null,
+          "inputTokens": 0,
+          "cachedInputTokens": 0,
+          "outputTokens": 0,
+          "reasoningTokens": null,
+          "totalTokens": 0,
+          "costUsd": null
+        }
+      ]
+    }
+  ]
+}

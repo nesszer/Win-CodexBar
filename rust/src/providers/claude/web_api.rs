@@ -151,6 +151,34 @@ struct Organization {
         reason = "field mirrors the Claude API org payload; deserialized for round-trip fidelity but not read yet"
     )]
     name: Option<String>,
+    #[serde(default)]
+    capabilities: Vec<String>,
+}
+
+impl Organization {
+    fn has_capability(&self, capability: &str) -> bool {
+        self.capabilities
+            .iter()
+            .any(|c| c.eq_ignore_ascii_case(capability))
+    }
+
+    /// Exactly `["api"]`, as in CodexBar's `ClaudeWebOrganizationResponse.isApiOnly`.
+    fn is_api_only(&self) -> bool {
+        matches!(self.capabilities.as_slice(), [only] if only.eq_ignore_ascii_case("api"))
+    }
+}
+
+/// The organization CodexBar 0.84.0 reads usage from
+/// (`ClaudeWebAPIFetcher.parseOrganizationResponse`): the first one with the
+/// `chat` capability, else the first that is not API-only, else the first.
+/// An API (Console) organization has no claude.ai usage and answers 403.
+fn select_organization(orgs: Vec<Organization>) -> Option<String> {
+    let index = orgs
+        .iter()
+        .position(|o| o.has_capability("chat"))
+        .or_else(|| orgs.iter().position(|o| !o.is_api_only()))
+        .unwrap_or(0);
+    orgs.into_iter().nth(index).map(|o| o.uuid)
 }
 
 /// Usage response from Claude API.
@@ -177,6 +205,26 @@ struct UsageResponse {
     /// Raw promotional cloud-credits block; decoded leniently by
     /// `cloud_credits`. Display-only, never read by the quota windows.
     iguana_necktie: Option<serde_json::Value>,
+}
+
+impl UsageResponse {
+    /// A free personal organization answers with no window at all; a Team or
+    /// Pro one has at least one window that `build_usage_and_cost` shows: a
+    /// `limits[]` session, weekly or scoped weekly entry, the legacy session
+    /// or weekly window, a model-specific weekly window, or the OAuth apps or
+    /// Routines window. `seven_day_design` is left out because the web card
+    /// doesn't show it, and Extra usage spend is not a window.
+    fn has_windows(&self) -> bool {
+        self.five_hour.is_some()
+            || self.seven_day.is_some()
+            || self.seven_day_opus.is_some()
+            || self.seven_day_sonnet.is_some()
+            || self.seven_day_oauth_apps.is_some()
+            || self.seven_day_routines.is_some()
+            || super::scoped_weekly::session_window(&self.limits).is_some()
+            || super::scoped_weekly::weekly_all_window(&self.limits).is_some()
+            || !super::scoped_weekly::scoped_weekly_windows(&self.limits).is_empty()
+    }
 }
 
 /// Display row for the promotional cloud-credits block, when present and valid.
@@ -301,16 +349,32 @@ struct AccountResponse {
 
 #[derive(Debug, Deserialize)]
 struct AccountMembership {
-    uuid: Option<String>,
     organization: Option<AccountOrganization>,
 }
 
 #[derive(Debug, Deserialize)]
 struct AccountOrganization {
     uuid: Option<String>,
+    rate_limit_tier: Option<String>,
 }
 
 impl AccountResponse {
+    /// Plan tier of the chosen org's membership (else the first one), like
+    /// upstream `ClaudeWebAPIFetcher`; the top-level tier is the last resort.
+    fn plan_tier(&self, org_id: &str) -> Option<&str> {
+        let chosen = self.memberships.iter().find(|m| {
+            m.organization
+                .as_ref()
+                .and_then(|o| o.uuid.as_deref())
+                .is_some_and(|uuid| uuid.trim() == org_id)
+        });
+        chosen
+            .or(self.memberships.first())
+            .and_then(|m| m.organization.as_ref())
+            .and_then(|o| o.rate_limit_tier.as_deref())
+            .or(self.rate_limit_tier.as_deref())
+    }
+
     fn is_member_of(&self, org_id: &str) -> bool {
         self.memberships.iter().any(|membership| {
             membership
@@ -318,19 +382,6 @@ impl AccountResponse {
                 .as_ref()
                 .and_then(|organization| organization.uuid.as_deref())
                 .is_some_and(|uuid| uuid.trim() == org_id)
-        })
-    }
-
-    fn first_membership_org_id(&self) -> Option<String> {
-        self.memberships.iter().find_map(|membership| {
-            membership
-                .organization
-                .as_ref()
-                .and_then(|organization| organization.uuid.as_deref())
-                .or(membership.uuid.as_deref())
-                .map(str::trim)
-                .filter(|uuid| !uuid.is_empty())
-                .map(ToString::to_string)
         })
     }
 }
@@ -370,38 +421,74 @@ impl ClaudeWebApiFetcher {
             "anthropic.com",
         ];
 
-        // A challenge is a network-path failure, not evidence that a cached
-        // session is invalid. Keep the last validated cookie for the next
-        // refresh and only invalidate it for an ordinary auth response.
         use crate::browser::cookie_cache::CookieHeaderCache;
-        if let Some(cached) = CookieHeaderCache::load(crate::core::ProviderId::Claude) {
-            match self.fetch_with_cookie_header(&cached.cookie_header).await {
-                Ok(result) => return Ok(result),
-                Err(error) if is_cookie_authentication_failure(&error) => {
-                    CookieHeaderCache::clear(crate::core::ProviderId::Claude);
-                }
-                Err(error) => return Err(error),
-            }
-        }
-
-        // A signed-out browser session moves on to the next browser's session.
         let mut sessions = crate::providers::unscoped_browser_cookie_sessions(&domains);
+        let cached = CookieHeaderCache::load(crate::core::ProviderId::Claude)
+            .map(|entry| entry.cookie_header);
+        self.fetch_live_session_first(
+            &mut sessions,
+            cached,
+            |cookie_header| {
+                let _stored = CookieHeaderCache::store(
+                    crate::core::ProviderId::Claude,
+                    cookie_header,
+                    "browser",
+                );
+            },
+            || CookieHeaderCache::clear(crate::core::ProviderId::Claude),
+            |sessions| sessions.exhaustion_error(),
+        )
+        .await
+    }
+
+    /// The session the browser holds right now wins over the saved one: it
+    /// carries the account and `lastActiveOrg` the user works in today, while
+    /// the saved header stays valid for claude.ai long after the user switched
+    /// account or organization. The saved header is only the fallback for a
+    /// browser that cannot be read (locked or encrypted cookie store, no
+    /// browser), so reading the browser never needs to succeed.
+    async fn fetch_live_session_first<I: Iterator<Item = String>>(
+        &self,
+        sessions: &mut I,
+        cached: Option<String>,
+        store: impl FnOnce(&str),
+        clear: impl FnOnce(),
+        no_session_error: impl FnOnce(&I) -> ProviderError,
+    ) -> Result<ProviderFetchResult, ProviderError> {
+        // A signed-out browser session moves on to the next browser's session.
         let mut rejected = None;
         for cookie_header in sessions.by_ref() {
+            // App-Bound Encryption can leave `sessionKey` unreadable while
+            // other cookies stay readable. Such a header is no live session,
+            // so it must not block the saved header below.
+            if cookie_value(&cookie_header, "sessionKey").is_none() {
+                continue;
+            }
             match self.fetch_with_cookie_header(&cookie_header).await {
                 Ok(result) => {
-                    let _stored = CookieHeaderCache::store(
-                        crate::core::ProviderId::Claude,
-                        &cookie_header,
-                        "browser",
-                    );
+                    store(&cookie_header);
                     return Ok(result);
                 }
                 Err(error) if is_cookie_authentication_failure(&error) => rejected = Some(error),
                 Err(error) => return Err(error),
             }
         }
-        Err(rejected.unwrap_or_else(|| sessions.exhaustion_error()))
+        if let Some(error) = rejected {
+            return Err(error);
+        }
+        let Some(cached) = cached else {
+            return Err(no_session_error(sessions));
+        };
+        // A challenge is a network-path failure, not evidence that the saved
+        // session is invalid: keep it and only drop it for an ordinary auth
+        // response.
+        match self.fetch_with_cookie_header(&cached).await {
+            Err(error) if is_cookie_authentication_failure(&error) => {
+                clear();
+                Err(error)
+            }
+            other => other,
+        }
     }
 
     /// Fetch usage with a provided cookie header
@@ -417,15 +504,36 @@ impl ClaudeWebApiFetcher {
         let org_id = self.get_organization_id(cookie_header, &headers).await?;
         tracing::debug!("Got organization ID: {}", org_id);
 
-        // Step 2: Fetch usage data
-        let usage = self.get_usage(&org_id, &headers).await?;
+        // Step 2: Fetch usage data. A Free plus a Team login can pick the Free
+        // organization, which has no window: then the first other organization
+        // with windows is read; else the first stays. A `lastActiveOrg` cookie
+        // is the user's own choice and stays, and so does a spend-only
+        // organization, whose Extra usage cap becomes its meter.
+        let mut org_id = org_id;
+        let mut usage = self.get_usage(&org_id, &headers).await?;
+        let mut first_extra_usage = None;
+        if !usage.has_windows() && cookie_value(cookie_header, "lastActiveOrg").is_none() {
+            let first_org = org_id.clone();
+            let extra = self.extra_usage_for(&org_id, &headers, &usage).await;
+            if !has_spend_cap(extra.as_ref()) {
+                for other in self.other_organization_ids(&org_id, &headers).await {
+                    if let Ok(other_usage) = self.get_usage(&other, &headers).await
+                        && other_usage.has_windows()
+                    {
+                        org_id = other;
+                        usage = other_usage;
+                        break;
+                    }
+                }
+            }
+            first_extra_usage = Some((first_org, extra));
+        }
 
         // Step 3: Fetch extra usage (credits) - optional
-        let extra_usage = self
-            .get_extra_usage(&org_id, &headers)
-            .await
-            .ok()
-            .or_else(|| usage.extra_usage.clone());
+        let extra_usage = match first_extra_usage {
+            Some((first_org, extra)) if first_org == org_id => extra,
+            _ => self.extra_usage_for(&org_id, &headers, &usage).await,
+        };
 
         // Step 4: Fetch account info - optional
         let account = self.get_account_info(&headers).await.ok();
@@ -436,11 +544,7 @@ impl ClaudeWebApiFetcher {
             if let Some(email) = &acc.email_address {
                 snapshot = snapshot.with_email(email.clone());
             }
-            if let Some(label) = acc
-                .rate_limit_tier
-                .as_deref()
-                .and_then(super::claude_plan_label)
-            {
+            if let Some(label) = acc.plan_tier(&org_id).and_then(super::claude_plan_label) {
                 snapshot = snapshot.with_login_method(label);
             }
         }
@@ -554,20 +658,33 @@ impl ClaudeWebApiFetcher {
             return Ok(org_id);
         }
 
-        if let Ok(account) = self.get_account_info(headers).await
-            && let Some(org_id) = account.first_membership_org_id()
-        {
-            return Ok(org_id);
-        }
-
         let url = format!("{}/organizations", self.base_url);
         let response = ensure_success(self.get(&url, headers).await?, "organizations").await?;
         let orgs: Vec<Organization> = parse_json_with_body(response, "organizations").await?;
 
-        orgs.into_iter()
-            .next()
-            .map(|o| o.uuid)
+        select_organization(orgs)
             .ok_or_else(|| ProviderError::Parse("No organizations found".to_string()))
+    }
+
+    /// The organizations besides `chosen`, in list order; empty when the list
+    /// cannot be read.
+    async fn other_organization_ids(
+        &self,
+        chosen: &str,
+        headers: &reqwest::header::HeaderMap,
+    ) -> Vec<String> {
+        let url = format!("{}/organizations", self.base_url);
+        match self
+            .get_json::<Vec<Organization>>(&url, headers, "organizations")
+            .await
+        {
+            Ok(orgs) => orgs
+                .into_iter()
+                .map(|o| o.uuid)
+                .filter(|uuid| uuid != chosen)
+                .collect(),
+            Err(_) => Vec::new(),
+        }
     }
 
     /// Get usage data.
@@ -632,6 +749,20 @@ impl ClaudeWebApiFetcher {
             )));
         }
         parse_json_with_body(response, label).await
+    }
+
+    /// Extra usage for `org_id`: the spend-limit endpoint, else the block in
+    /// its usage response. `None` when neither answers.
+    async fn extra_usage_for(
+        &self,
+        org_id: &str,
+        headers: &reqwest::header::HeaderMap,
+        usage: &UsageResponse,
+    ) -> Option<ExtraUsageResponse> {
+        self.get_extra_usage(org_id, headers)
+            .await
+            .ok()
+            .or_else(|| usage.extra_usage.clone())
     }
 
     /// Get extra usage (credits)
@@ -799,6 +930,9 @@ impl ClaudeWebApiFetcher {
                 .as_ref()
                 .map(|w| self.to_rate_window(w, Some(10080))),
         );
+        if super::weekly_only::has_measured_weekly_quota(&reported_lanes(&snapshot, usage)) {
+            super::weekly_only::hide_session_placeholder(&mut snapshot);
+        }
 
         let mut cost = web_extra_cost(extra_usage);
         if let Some(cost) = cost.as_mut() {
@@ -879,6 +1013,15 @@ fn parse_prepaid_balance(body: &str) -> Option<PrepaidBalance> {
     })
 }
 
+/// Whether `extra` carries the capped monthly spend that
+/// `spend_window::project_spend_only` turns into a meter.
+fn has_spend_cap(extra: Option<&ExtraUsageResponse>) -> bool {
+    web_extra_cost(extra.cloned())
+        .as_ref()
+        .and_then(spend_window::monthly_cap_meter)
+        .is_some()
+}
+
 /// Monthly Extra usage cost from the web credits block (cents → dollars).
 /// `None` when Extra usage is disabled or absent.
 fn web_extra_cost(extra: Option<ExtraUsageResponse>) -> Option<CostSnapshot> {
@@ -931,7 +1074,42 @@ fn mark_limits_unavailable_without_quota(usage: &mut UsageSnapshot, cost: Option
     if has_measured_quota || cost.is_some() {
         return;
     }
-    usage.primary = RateWindow::informational(LIMITS_NOT_AVAILABLE);
+    usage.primary = RateWindow::informational(LIMITS_NOT_AVAILABLE).placeholder();
+}
+
+/// Web keeps `seven_day_oauth_apps` as its own lane; upstream folds it into weekly.
+pub(super) const OAUTH_APPS_WINDOW_ID: &str = "claude-oauth-apps";
+
+/// The snapshot as the weekly-only rule sees it: a legacy lane whose
+/// `utilization` is absent converts to 0% but reports nothing, so it is
+/// marked unknown here. An explicit 0 still counts. The snapshot itself keeps
+/// its lanes unchanged for every other consumer.
+fn reported_lanes(snapshot: &UsageSnapshot, usage: &UsageResponse) -> UsageSnapshot {
+    let unreported = |window: Option<&UsageWindow>| window.is_some_and(|w| w.utilization.is_none());
+    let mut view = snapshot.clone();
+    if super::scoped_weekly::weekly_all_window(&usage.limits).is_none()
+        && unreported(usage.seven_day.as_ref())
+        && let Some(secondary) = view.secondary.as_mut()
+    {
+        secondary.usage_known = false;
+    }
+    if unreported(
+        usage
+            .seven_day_opus
+            .as_ref()
+            .or(usage.seven_day_sonnet.as_ref()),
+    ) && let Some(model) = view.model_specific.as_mut()
+    {
+        model.usage_known = false;
+    }
+    if unreported(usage.seven_day_oauth_apps.as_ref()) {
+        for extra in &mut view.extra_rate_windows {
+            if extra.id == OAUTH_APPS_WINDOW_ID {
+                extra.window.usage_known = false;
+            }
+        }
+    }
+    view
 }
 
 /// Push extras in upstream order: oauth-apps → scoped weekly → routines when present.
@@ -943,7 +1121,7 @@ fn append_web_extra_windows(
 ) {
     if let Some(window) = oauth_apps {
         snapshot.extra_rate_windows.push(NamedRateWindow::new(
-            "claude-oauth-apps",
+            OAUTH_APPS_WINDOW_ID,
             "OAuth apps",
             window,
         ));
@@ -973,3 +1151,7 @@ mod reset_opt_in_tests;
 #[cfg(test)]
 #[path = "subscription_details_wire_tests.rs"]
 mod subscription_details_wire_tests;
+
+#[cfg(test)]
+#[path = "live_session_tests.rs"]
+mod live_session_tests;

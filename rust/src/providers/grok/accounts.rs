@@ -31,6 +31,11 @@ pub async fn save_login(login: SavedLogin) -> io::Result<()> {
 }
 
 #[derive(Clone, Debug, Serialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub struct GrokAccount {
     pub id: String,
@@ -42,6 +47,11 @@ pub struct GrokAccount {
 }
 
 #[derive(Clone, Debug, Serialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub struct GrokAccountUsage {
     pub status: GrokUsageStatus,
@@ -49,10 +59,16 @@ pub struct GrokAccountUsage {
     pub used_percent: Option<f64>,
     pub plan: Option<String>,
     pub window_minutes: Option<u32>,
+    #[cfg_attr(feature = "ts", ts(as = "Option<String>"))]
     pub resets_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export_to = "../../src/types/generated/")
+)]
 #[serde(rename_all = "camelCase")]
 pub enum GrokUsageStatus {
     Ready,

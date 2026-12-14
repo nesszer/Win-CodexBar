@@ -22,9 +22,8 @@ use crate::agent_sessions::claude_desktop::{
 use crate::codex_costs::tests::scan_codex_file_cost;
 use crate::codex_costs::{
     add_codex_days_map_to_summary, add_codex_records_to_summary, codex_scan_dates,
-    merge_codex_records_into_days,
+    merge_codex_records_into_days, unmerge_codex_records_from_days,
 };
-use crate::codex_sessions::{codex_sessions_dir_candidates, default_wsl_roots};
 use crate::core::{
     CachedCostReport, CodexScanPauseReason, CostScanOptions, CostUsageCache, CostUsageDayRange,
     CostUsageFileUsage, JsonlScanner, ProviderId,
@@ -32,7 +31,7 @@ use crate::core::{
 use crate::cost_reporting_period::{CostReportingPeriod, MAX_ROLLING_DAYS};
 use crate::providers::claude::quota_history::ClaudeQuotaHistoryRecord;
 use crate::providers::opencodego::local as opencodego_local;
-use crate::settings::Settings;
+mod claude_breakdowns;
 mod claude_events;
 mod claude_incomplete;
 mod claude_pricing;
@@ -40,6 +39,7 @@ mod claude_roots;
 mod claude_scan;
 mod claude_usage;
 mod codex;
+pub(crate) use codex::hydrate_request_splits as hydrate_codex_request_splits;
 mod daily_history;
 mod hourly;
 mod read_receipt;
@@ -47,6 +47,9 @@ mod stats;
 mod today;
 mod token_activity;
 mod window;
+pub use claude_breakdowns::{
+    ClaudeBreakdowns, ClaudeProjectBreakdown, ClaudeSessionBreakdown, ClaudeUsageTotals,
+};
 use claude_events::{ClaudeEvent, is_preliminary_claude_usage};
 pub use claude_incomplete::ClaudeIncompleteReport;
 use claude_incomplete::ClaudeIncompleteTracker;
@@ -165,6 +168,23 @@ pub struct CostSummary {
     /// from list prices (opt-in OpenCode history in the Codex view, upstream
     /// #4786). Zero everywhere else.
     pub recorded_cost_rows: u32,
+    /// Pi conversations (upstream #5025), one row per session, built from the
+    /// same rows as the totals. Empty for every other provider.
+    pub pi_sessions: Vec<crate::pi_session_cost::PiSessionBreakdown>,
+    /// Pi projects: sessions grouped by working directory. Empty for every other provider.
+    pub pi_projects: Vec<crate::pi_session_cost::PiProjectBreakdown>,
+    /// Claude conversations (upstream #5026), one row per session, built
+    /// from the same de-duplicated rows as the totals. Empty for every
+    /// other provider.
+    pub claude_sessions: Vec<ClaudeSessionBreakdown>,
+    /// Claude projects: sessions grouped by their first recorded working
+    /// directory; Pi/OMP-compatible merged usage lands in the unnamed
+    /// project. Empty for every other provider.
+    pub claude_projects: Vec<ClaudeProjectBreakdown>,
+    /// Pi/OMP-compatible rows merged into this Claude summary. They have no
+    /// native session, so session grouping omits them (the text report
+    /// warns) while project grouping folds them into the unnamed project.
+    pub claude_pi_merged: bool,
     /// Period start date
     pub period_start: Option<NaiveDate>,
     /// Period end date
@@ -176,7 +196,22 @@ pub struct CostSummary {
 pub struct ModelTokenCounts {
     pub input_tokens: u64,
     pub output_tokens: u64,
+    /// Cache bucket: the cached share inside `input_tokens` plus the
+    /// separate `cache_read_tokens` + `cache_creation_tokens` lanes.
+    /// Codex-convention sources keep every cached token inside
+    /// `input_tokens` and leave the lane fields at 0; Claude/Pi/OpenCode
+    /// sources keep the lanes outside `input_tokens` and set
+    /// `cached_tokens` to their sum. Every writer adds to all fields, so
+    /// merged counts stay additive and
+    /// `cached_tokens - cache_read_tokens - cache_creation_tokens` is always
+    /// the inside-input share.
     pub cached_tokens: u64,
+    /// Cache-read lane, recorded only by sources that keep it outside
+    /// `input_tokens`.
+    pub cache_read_tokens: u64,
+    /// Cache-creation lane, recorded only by sources that keep it outside
+    /// `input_tokens`.
+    pub cache_creation_tokens: u64,
     pub reasoning_tokens: Option<u64>,
 }
 
@@ -270,6 +305,11 @@ struct ClaudeUsageRecord {
     /// `None` means pricing was unavailable or produced a non-finite value.
     /// Keep that distinct from a real zero-dollar row.
     cost: Option<f64>,
+    /// The line's session id, or the transcript-path fallback. Set only on
+    /// records that passed de-duplication, for the group breakdowns.
+    session_id: Option<String>,
+    /// The line's working directory, trimmed. Set only on counted records.
+    cwd: Option<String>,
 }
 
 /// Exact Claude request rows retained for quota-window projection.
@@ -350,6 +390,8 @@ pub struct CostScanner {
     period: CostReportingPeriod,
     options: CostScanOptions,
     cache_root: Option<PathBuf>,
+    /// Scope the Codex cache to the home of injected sessions roots as well (tests).
+    codex_home_scoped: bool,
     /// When set, bypass normal sessions-dir discovery (tests / inject roots).
     sessions_dirs_override: Option<Vec<PathBuf>>,
     /// Explicit Codex trace database (tests / inject roots). Without it the
@@ -416,6 +458,7 @@ impl CostScanner {
             period,
             options: CostScanOptions::default(),
             cache_root: None,
+            codex_home_scoped: false,
             sessions_dirs_override: None,
             codex_trace_database_override: None,
             claude_account_directory: ClaudeAccountDirectory::default(),
@@ -444,6 +487,34 @@ impl CostScanner {
     pub fn with_sessions_dirs(mut self, dirs: Vec<PathBuf>) -> Self {
         self.sessions_dirs_override = Some(dirs);
         self
+    }
+
+    /// Scope the Codex cache to the home of injected sessions roots, as production scans
+    /// already do for the ambient home (upstream #4773).
+    #[cfg(test)]
+    pub(crate) fn with_codex_home_scope(mut self) -> Self {
+        self.codex_home_scoped = true;
+        self
+    }
+
+    /// Codex cache scope for a scan of `sessions_dirs` (the first is the primary home).
+    /// Injected roots keep the unscoped artifact unless they opt in with
+    /// `with_codex_home_scope`.
+    pub(crate) fn codex_home_scope(
+        &self,
+        sessions_dirs: &[PathBuf],
+    ) -> Option<crate::core::CodexHomeScope> {
+        if self.sessions_dirs_override.is_some() && !self.codex_home_scoped {
+            return None;
+        }
+        if self.sessions_dirs_override.is_some() {
+            crate::core::CodexHomeScope::for_walk(sessions_dirs)
+        } else {
+            // Ambient scans share the process-wide walk snapshot that the readers use.
+            sessions_dirs
+                .first()
+                .map(|primary| crate::core::CodexHomeScope::ambient(primary))
+        }
     }
 
     /// Override the Codex Priority trace database (primarily for tests).
@@ -485,12 +556,17 @@ impl CostScanner {
             ..CostSummary::default()
         };
         let mut seen_entries = HashSet::new();
+        let mut breakdowns = crate::pi_session_cost::PiBreakdowns::default();
         let evidence = crate::pi_session_cost::scan_pi_into(
             &mut summary,
             window.cutoff,
             cancel,
             &mut seen_entries,
+            &mut breakdowns,
         );
+        let (pi_sessions, pi_projects) = breakdowns.into_rows();
+        summary.pi_sessions = pi_sessions;
+        summary.pi_projects = pi_projects;
         summary.history_coverage_established = evidence.complete && !is_cancelled(cancel);
         summary.known_zero = summary.history_coverage_established
             && summary.sessions_count == 0
@@ -528,7 +604,9 @@ impl CostScanner {
         summary.period_start = Some(window.start);
         summary.period_end = Some(window.end);
 
+        let mut breakdowns = ClaudeBreakdowns::default();
         let walk = self.walk_claude_records(&cutoff, cancel, |record| {
+            breakdowns.add_record(record);
             add_claude_record_to_summary(&mut summary, record)
         });
         summary.sessions_count = walk.files_with_usage;
@@ -540,14 +618,29 @@ impl CostScanner {
         // A mapped account directory owns only its own transcripts.
         if include_pi_sessions && !walk.account_mapped {
             let mut seen_pi = HashSet::new();
-            crate::pi_session_cost::scan_pi_compatible_into(
+            let mut pi_breakdowns = crate::pi_session_cost::PiBreakdowns::default();
+            crate::pi_session_cost::scan_pi_compatible_into_with_breakdowns(
                 &mut summary,
                 crate::pi_session_cost::PiMappedProvider::Claude,
                 cutoff,
                 cancel,
                 &mut seen_pi,
+                &mut pi_breakdowns,
             );
+            // Pi/OMP usage has no native Claude session: session grouping
+            // omits it (the text report warns) and project grouping folds it
+            // into the unnamed project, one row like upstream.
+            let (pi_sessions, _) = pi_breakdowns.into_rows();
+            if !pi_sessions.is_empty() {
+                summary.claude_pi_merged = true;
+                for session in &pi_sessions {
+                    breakdowns.add_unattributed_pi(&session.totals);
+                }
+            }
         }
+        let (claude_sessions, claude_projects) = breakdowns.into_rows();
+        summary.claude_sessions = claude_sessions;
+        summary.claude_projects = claude_projects;
 
         // Claude has no persisted provider cost-report cache in the Windows
         // port. Rebuilding from the transcript inventory on every scan makes
@@ -831,6 +924,12 @@ impl CostScanner {
         };
 
         let mut read_failures = 0u32;
+        // Collect first, then visit transcript files before descending into
+        // subdirectories: a session's parent transcript records its first
+        // working directory before the `<sessionId>/subagents/` files do
+        // (upstream `claudeProjectPathsBySession` orders parents first).
+        let mut children: Vec<(PathBuf, fs::Metadata)> = Vec::new();
+        let mut pending_dirs: Vec<(PathBuf, bool)> = Vec::new();
         for entry in entries {
             if is_cancelled(cancel) {
                 break;
@@ -843,18 +942,37 @@ impl CostScanner {
                 }
             };
             let path = entry.path();
+            // A nested directory link (symlink or junction) is not traversed:
+            // it can point outside the projects tree or back into it, and
+            // upstream #4985 keeps this exclusion. Links to transcript files
+            // are still read. Symlinked roots are followed in `walk_claude_root`.
+            let is_link = entry.file_type().is_ok_and(|kind| kind.is_symlink());
             match fs::metadata(&path) {
-                Ok(metadata) if metadata.is_dir() => {
-                    read_failures = read_failures
-                        .saturating_add(self.walk_claude_files(&path, cutoff, cancel, on_file));
-                }
-                Ok(metadata) if path.extension().is_some_and(|e| e == "jsonl") => {
-                    read_failures = read_failures
-                        .saturating_add(visit_transcript(&path, &metadata, cutoff, on_file));
-                }
-                Ok(_) => {}
+                Ok(metadata) if metadata.is_dir() => pending_dirs.push((path, is_link)),
+                Ok(metadata) => children.push((path, metadata)),
                 Err(_) => read_failures = read_failures.saturating_add(1),
             }
+        }
+        children.sort_by(|lhs, rhs| lhs.0.cmp(&rhs.0));
+        pending_dirs.sort_by(|lhs, rhs| lhs.0.cmp(&rhs.0));
+        for (path, metadata) in children {
+            if is_cancelled(cancel) {
+                break;
+            }
+            if path.extension().is_some_and(|e| e == "jsonl") {
+                read_failures = read_failures
+                    .saturating_add(visit_transcript(&path, &metadata, cutoff, on_file));
+            }
+        }
+        for (path, is_link) in pending_dirs {
+            if is_cancelled(cancel) {
+                break;
+            }
+            if is_link {
+                continue;
+            }
+            read_failures = read_failures
+                .saturating_add(self.walk_claude_files(&path, cutoff, cancel, on_file));
         }
         read_failures
     }

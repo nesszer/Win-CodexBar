@@ -26,7 +26,7 @@ fn turn_blob_with_bot_id(
     timestamp: Option<u64>,
     bot_id: Option<&str>,
 ) -> Vec<u8> {
-    let mut usage = field_varint(1, 11);
+    let mut usage = field_varint(1, 1298);
     usage.extend(field_varint(2, input));
     usage.extend(field_varint(5, 50));
     usage.extend(field_varint(9, 30));
@@ -149,7 +149,7 @@ fn newer_step_timestamp_recovery_preserves_legacy_and_new_totals() {
         ],
         Some(&[(10, Some(step_metadata(Some(uuid), Some(NOW_SECONDS - 60))))]),
         LocalHistoryCoverage::Complete,
-        496,
+        474,
     );
     assert_eq!(summary.session_count, 1);
 }
@@ -164,7 +164,7 @@ fn absent_steps_table_withholds_newer_rows_but_keeps_embedded_totals() {
         ],
         None,
         LocalHistoryCoverage::Partial,
-        198,
+        187,
     );
 }
 
@@ -182,7 +182,7 @@ fn reused_step_uuid_follows_stored_idx_order() {
             (10, Some(step_metadata(Some(uuid), Some(NOW_SECONDS - 120)))),
         ]),
         LocalHistoryCoverage::Complete,
-        496,
+        474,
     );
 }
 
@@ -267,7 +267,7 @@ fn unidentified_step_rows_do_not_invalidate_timestamp_recovery() {
             &[(0, turn_blob(Some(uuid), 100, None))],
             Some(&step_rows),
             LocalHistoryCoverage::Complete,
-            198,
+            187,
         );
     }
 }
@@ -299,7 +299,7 @@ fn exact_bot_id_recovery_survives_an_unidentified_step_row() {
             )],
             Some(&step_rows),
             LocalHistoryCoverage::Complete,
-            198,
+            187,
         );
     }
 }
@@ -318,7 +318,7 @@ fn embedded_and_step_timestamps_must_agree() {
             (20, Some(step_metadata(Some(uuid), Some(NOW_SECONDS - 30)))),
         ]),
         LocalHistoryCoverage::Partial,
-        198,
+        187,
     );
 }
 
@@ -364,7 +364,7 @@ fn unique_bot_ids_recover_each_turn_despite_auxiliary_step_rows() {
             ),
         ]),
         LocalHistoryCoverage::Complete,
-        496,
+        474,
     );
 }
 
@@ -388,7 +388,7 @@ fn reused_step_uuid_recovers_distinct_timestamps_with_an_unidentified_row() {
             ],
             Some(&step_rows),
             LocalHistoryCoverage::Complete,
-            496,
+            474,
         );
     }
 }

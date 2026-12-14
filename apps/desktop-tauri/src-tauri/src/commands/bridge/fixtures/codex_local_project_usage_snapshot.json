@@ -1,0 +1,137 @@
+{
+  "updatedAt": "2026-11-20T12:00:00Z",
+  "historyDays": 30,
+  "scopeSignature": "scope-0001",
+  "indexedFileCount": 12,
+  "skippedFileCount": 1,
+  "total": {
+    "inputTokens": 120000,
+    "cachedInputTokens": 64000,
+    "outputTokens": 8000,
+    "totalTokens": 128000
+  },
+  "sessions": [
+    {
+      "id": "019a0000-0000-7000-8000-000000000001",
+      "projectId": "project-alpha",
+      "displayTitle": "Refactor settings bridge",
+      "cwd": "D:\\work\\alpha",
+      "startedAt": "2026-11-20T09:00:00Z",
+      "latestActivity": "2026-11-20T11:00:00Z",
+      "totals": {
+        "inputTokens": 120000,
+        "cachedInputTokens": 64000,
+        "outputTokens": 8000,
+        "totalTokens": 128000
+      },
+      "costEstimate": {
+        "knownUsd": 1.25,
+        "unknownTokens": 3000
+      },
+      "topModel": "gpt-5-codex",
+      "turnPerformance": {
+        "sampleCount": 4,
+        "outputTokensPerSecond": 42.5,
+        "medianDurationMilliseconds": 1800.0,
+        "medianFirstTokenMilliseconds": 650.0,
+        "firstTokenSampleCount": 3,
+        "details": {
+          "p95DurationMilliseconds": 4200.0,
+          "p95FirstTokenMilliseconds": null,
+          "outputRateLowerQuartile": 30.0,
+          "outputRateUpperQuartile": 55.0,
+          "cachedInputFraction": 0.5,
+          "cacheSampleCount": 4,
+          "groups": [
+            {
+              "model": "gpt-5-codex",
+              "reasoningEffort": "high",
+              "sampleCount": 4,
+              "firstTokenSampleCount": 3,
+              "medianFirstTokenMilliseconds": 650.0,
+              "medianDurationMilliseconds": 1800.0,
+              "outputTokensPerSecond": 42.5
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "projects": [
+    {
+      "id": "project-alpha",
+      "displayName": "alpha",
+      "path": "D:\\work\\alpha",
+      "totals": {
+        "inputTokens": 120000,
+        "cachedInputTokens": 64000,
+        "outputTokens": 8000,
+        "totalTokens": 128000
+      },
+      "costEstimate": {
+        "knownUsd": 1.25,
+        "unknownTokens": 3000
+      },
+      "sessionCount": 1,
+      "latestActivity": "2026-11-20T11:00:00Z",
+      "topModel": "gpt-5-codex",
+      "topSessions": [
+        {
+          "id": "019a0000-0000-7000-8000-000000000001",
+          "projectId": "project-alpha",
+          "displayTitle": "Refactor settings bridge",
+          "cwd": "D:\\work\\alpha",
+          "startedAt": "2026-11-20T09:00:00Z",
+          "latestActivity": "2026-11-20T11:00:00Z",
+          "totals": {
+            "inputTokens": 120000,
+            "cachedInputTokens": 64000,
+            "outputTokens": 8000,
+            "totalTokens": 128000
+          },
+          "costEstimate": {
+            "knownUsd": 1.25,
+            "unknownTokens": 3000
+          },
+          "topModel": "gpt-5-codex",
+          "turnPerformance": {
+            "sampleCount": 4,
+            "outputTokensPerSecond": 42.5,
+            "medianDurationMilliseconds": 1800.0,
+            "medianFirstTokenMilliseconds": 650.0,
+            "firstTokenSampleCount": 3,
+            "details": {
+              "p95DurationMilliseconds": 4200.0,
+              "p95FirstTokenMilliseconds": null,
+              "outputRateLowerQuartile": 30.0,
+              "outputRateUpperQuartile": 55.0,
+              "cachedInputFraction": 0.5,
+              "cacheSampleCount": 4,
+              "groups": [
+                {
+                  "model": "gpt-5-codex",
+                  "reasoningEffort": "high",
+                  "sampleCount": 4,
+                  "firstTokenSampleCount": 3,
+                  "medianFirstTokenMilliseconds": 650.0,
+                  "medianDurationMilliseconds": 1800.0,
+                  "outputTokensPerSecond": 42.5
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "isProjectless": false
+    }
+  ],
+  "daily": [
+    {
+      "day": "2026-11-20",
+      "totalTokens": 128000,
+      "cachedInputTokens": 64000,
+      "estimatedCostUsd": 1.25
+    }
+  ],
+  "sourceStatus": "catalogLocked"
+}

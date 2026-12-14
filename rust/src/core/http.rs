@@ -67,4 +67,44 @@ mod tests {
             &url("http://example.com/b"),
         ));
     }
+
+    /// Manual trust proof for #1081: GETs each URL in `CODEXBAR_TLS_PROOF_URLS`
+    /// (space-separated) with the app's credentialed builder and with
+    /// `reqwest::Client::new()`, and fails on any TLS or transport error. Run it
+    /// against a local HTTPS server whose root sits only in the Windows store.
+    #[tokio::test]
+    #[ignore = "manual: needs CODEXBAR_TLS_PROOF_URLS and a test root in the Windows store"]
+    async fn tls_trust_proof_against_live_urls() {
+        let urls = std::env::var("CODEXBAR_TLS_PROOF_URLS")
+            .expect("set CODEXBAR_TLS_PROOF_URLS to space-separated https URLs");
+        let mut failures = Vec::new();
+        for url in urls.split_whitespace() {
+            let clients = [
+                ("credentialed", credentialed_http_client_builder().build()),
+                ("default", reqwest::Client::builder().build()),
+            ];
+            for (name, client) in clients {
+                let client = client.expect("client builds");
+                let result = client
+                    .get(url)
+                    .header("User-Agent", "codexbar-tls-proof")
+                    .send()
+                    .await;
+                match result {
+                    Ok(response) => println!("{name} {url}: HTTP {}", response.status()),
+                    Err(error) => {
+                        let mut chain = error.to_string();
+                        let mut source = std::error::Error::source(&error);
+                        while let Some(cause) = source {
+                            chain.push_str(&format!(" <- {cause}"));
+                            source = cause.source();
+                        }
+                        println!("{name} {url}: ERROR {chain}");
+                        failures.push(format!("{name} {url}"));
+                    }
+                }
+            }
+        }
+        assert!(failures.is_empty(), "requests failed: {failures:?}");
+    }
 }

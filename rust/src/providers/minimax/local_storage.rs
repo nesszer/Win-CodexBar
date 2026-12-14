@@ -51,6 +51,9 @@ const INDEXED_DB_ORIGIN_PREFIXES: &[&str] = &[
     "https_platform.minimax.io_",
     "https_www.minimax.io_",
     "https_minimax.io_",
+    "https_platform.minimax.cn_",
+    "https_www.minimax.cn_",
+    "https_minimax.cn_",
     "https_platform.minimaxi.com_",
     "https_minimaxi.com_",
     "https_www.minimaxi.com_",
@@ -60,6 +63,9 @@ const MINIMAX_LOCAL_STORAGE_ORIGINS: &[&str] = &[
     "https://platform.minimax.io",
     "https://www.minimax.io",
     "https://minimax.io",
+    "https://platform.minimax.cn",
+    "https://www.minimax.cn",
+    "https://minimax.cn",
     "https://platform.minimaxi.com",
     "https://www.minimaxi.com",
     "https://minimaxi.com",
@@ -69,6 +75,7 @@ const MINIMAX_SESSION_PATTERNS: &[&str] = &[
     "minimax_user",
     "minimax_session",
     "platform.minimaxi.com",
+    "platform.minimax.cn",
     "mm_token",
     "mm_user_info",
 ];
@@ -332,6 +339,10 @@ mod tests {
     }
 
     fn write_store(dir: &Path, token: Option<&str>) -> std::path::PathBuf {
+        write_store_for(dir, "https://platform.minimax.io", token)
+    }
+
+    fn write_store_for(dir: &Path, origin: &str, token: Option<&str>) -> std::path::PathBuf {
         std::fs::create_dir_all(dir).unwrap();
         let (key, value, local_key, local_value) = match token {
             Some(token) => {
@@ -341,14 +352,14 @@ mod tests {
                 (
                     b"minimax_user".to_vec(),
                     json.as_bytes().to_vec(),
-                    b"_https://platform.minimax.io\0\x01minimax_user".to_vec(),
+                    format!("_{origin}\0\x01minimax_user").into_bytes(),
                     local_value,
                 )
             }
             None => (
                 b"unrelated".to_vec(),
                 b"unrelated".to_vec(),
-                b"_https://platform.minimax.io\0\x01unrelated".to_vec(),
+                format!("_{origin}\0\x01unrelated").into_bytes(),
                 b"\x01unrelated".to_vec(),
             ),
         };
@@ -391,6 +402,26 @@ mod tests {
                 indexed.clone()
             }
         }
+    }
+
+    #[test]
+    fn import_reads_the_china_console_local_storage() {
+        // Upstream #4832: the current China console keeps its session under minimax.cn.
+        let root = tempfile::tempdir().unwrap();
+        let local = write_store_for(
+            &root.path().join("local"),
+            "https://platform.minimax.cn",
+            Some("from-cn"),
+        );
+
+        let found = MiniMaxLocalStorageImporter::import_with(discover_from(
+            vec![candidate("Chrome Default", &local)],
+            Vec::new(),
+            Vec::new(),
+        ))
+        .unwrap();
+
+        assert_eq!(found.access_token.as_deref(), Some("from-cn"));
     }
 
     #[test]

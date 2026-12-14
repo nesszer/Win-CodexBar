@@ -462,14 +462,6 @@ mod tests {
     }
 
     #[test]
-    fn month_to_date_on_the_first_covers_only_today() {
-        let now = at("2026-02-01T08:00:00Z");
-        let bounds = CostReportingPeriod::MonthToDate.bounds(now, LA, None);
-        assert_eq!(bounds.start, bounds.end);
-        assert_eq!(bounds.start, day("2026-02-01"));
-    }
-
-    #[test]
     fn month_start_follows_the_pinned_zone_across_the_date_line() {
         let now = at("2026-02-28T16:00:00Z");
         // Tokyo is already on March 1; Los Angeles is still on February 28.

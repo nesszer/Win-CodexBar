@@ -43,7 +43,7 @@ impl CodexPendingScanDisposition {
         discovery_complete: bool,
         cancelled: bool,
         has_pruned_paths: bool,
-        bytes_read: i64,
+        made_progress: bool,
     ) -> Self {
         if !cache.codex_scan_incomplete {
             Self::Complete
@@ -53,7 +53,7 @@ impl CodexPendingScanDisposition {
             Self::SourceUnavailable
         } else if codex_only_unresolved_forks_pending(cache) {
             Self::UnresolvedForks
-        } else if has_pruned_paths || (bytes_read == 0 && !cache.codex_pending_paths.is_empty()) {
+        } else if has_pruned_paths || (!made_progress && !cache.codex_pending_paths.is_empty()) {
             Self::NoProgress
         } else {
             Self::Pending

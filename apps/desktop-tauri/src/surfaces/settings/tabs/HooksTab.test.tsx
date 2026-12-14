@@ -15,8 +15,8 @@ vi.mock("../../../hooks/useLocale", () => ({
 import HooksTab, { newHookRule, ruleEvent, thresholdFraction } from "./HooksTab";
 
 const providers = [
-  { id: "codex", displayName: "Codex", cookieDomain: null },
-  { id: "claude", displayName: "Claude", cookieDomain: null },
+  { id: "codex", displayName: "Codex", cookieDomain: null, cliAliases: [] },
+  { id: "claude", displayName: "Claude", cookieDomain: null, cliAliases: [] },
 ];
 
 function rule(overrides: Partial<HookRulePayload> = {}): HookRulePayload {

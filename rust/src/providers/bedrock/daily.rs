@@ -35,20 +35,21 @@ fn utc_month_start(now: DateTime<Utc>) -> NaiveDate {
 }
 
 /// Current-month range: month to date through tomorrow (exclusive).
-pub(super) fn current_month_range() -> (String, String) {
-    let now = Utc::now();
+pub(super) fn current_month_range(now: DateTime<Utc>) -> (String, String) {
     daily_range(utc_month_start(now), now)
 }
 
 /// Every month Cost Explorer exposes, through tomorrow (exclusive).
-pub(super) fn all_available_range() -> (String, String) {
-    daily_range(NaiveDate::MIN, Utc::now())
+pub(super) fn all_available_range(now: DateTime<Utc>) -> (String, String) {
+    daily_range(NaiveDate::MIN, now)
 }
 
 /// Daily Bedrock spend from `GetCostAndUsage` DAILY pages.
 ///
-/// Days without positive Bedrock spend are omitted and the same day across
-/// pages is summed, as upstream merges its daily reports.
+/// A day is kept when Cost Explorer measured at least one non-negative
+/// Bedrock amount for it, zero included (upstream #4948); days without one
+/// are omitted. The same day across pages is summed, as upstream merges its
+/// daily reports.
 pub(super) fn parse_daily_costs(pages: &[Value]) -> Vec<CostDailyPoint> {
     let mut by_day: BTreeMap<String, f64> = BTreeMap::new();
     for result in pages
@@ -64,11 +65,11 @@ pub(super) fn parse_daily_costs(pages: &[Value]) -> Vec<CostDailyPoint> {
         else {
             continue;
         };
-        let cost: f64 = bedrock_group_amounts(result)
-            .filter(|amount| amount.is_finite() && *amount > 0.0)
-            .sum();
-        if cost > 0.0 {
-            *by_day.entry(day.to_string()).or_default() += cost;
+        let mut amounts = bedrock_group_amounts(result)
+            .filter(|amount| amount.is_finite() && *amount >= 0.0)
+            .peekable();
+        if amounts.peek().is_some() {
+            *by_day.entry(day.to_string()).or_default() += amounts.sum::<f64>();
         }
     }
     by_day
@@ -90,14 +91,6 @@ mod tests {
 
     fn date(y: i32, m: u32, d: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(y, m, d).unwrap()
-    }
-
-    #[test]
-    fn daily_range_month_to_date_starts_at_utc_month_start() {
-        let now = utc(2026, 5, 15, 12);
-        let (start, end) = daily_range(utc_month_start(now), now);
-        assert_eq!(start, "2026-05-01");
-        assert_eq!(end, "2026-05-16");
     }
 
     #[test]
@@ -139,7 +132,7 @@ mod tests {
     }
 
     #[test]
-    fn daily_costs_keep_only_positive_bedrock_days() {
+    fn daily_costs_keep_measured_bedrock_days_including_zero() {
         let page = json!({ "ResultsByTime": [
             day("2026-03-01", &[("Amazon Bedrock", "7.00"), ("Amazon S3", "99.00")]),
             day("2026-03-02", &[("Amazon Bedrock", "0.00")]),
@@ -152,6 +145,10 @@ mod tests {
                 CostDailyPoint {
                     day: "2026-03-01".into(),
                     amount: 7.0
+                },
+                CostDailyPoint {
+                    day: "2026-03-02".into(),
+                    amount: 0.0
                 },
                 CostDailyPoint {
                     day: "2026-03-04".into(),

@@ -21,8 +21,11 @@ import {
 import { ProviderIcon } from "../components/providers/ProviderIcon";
 import { brandColorOnDark, getProviderIcon } from "../components/providers/providerIcons";
 import { costPeriodShortLabel } from "../lib/costPeriod";
+import { orderProviderSnapshots } from "../lib/providerOrder";
 import { describeProviderState } from "../lib/providerState";
 import { resetDescriptionFallback, windowDetailText } from "../lib/usageWindows";
+import { isUsageItemVisible } from "../lib/usageItemVisibility";
+import { isClaudeScopedWeeklyWindowId, localizeWindowLabel } from "../lib/windowLabels";
 import { localizeProviderText } from "../lib/providerText";
 import {
   type MetricLane,
@@ -33,13 +36,14 @@ import {
 import { type QuotaWarningSettings, resolveQuotaWarning } from "../lib/quotaWarnings";
 import type {
   BootstrapState,
+  NamedRateWindowSnapshot,
   ProviderLocalUsageSummary,
   ProviderUsageSnapshot,
   RateWindowSnapshot,
-  SettingsSnapshot,
 } from "../types/bridge";
-import { FLOAT_BAR_CONFIG_CHANGED_EVENT, resizeFloatBar } from "./api";
+import { resizeFloatBar } from "./api";
 import "./FloatBar.css";
+import { EVENTS } from "../types/generated/bridgeNames";
 
 function sameWindow(a: RateWindowSnapshot, b: RateWindowSnapshot): boolean {
   return (
@@ -223,14 +227,59 @@ type PillTone = "ok" | "warn" | "crit";
 const TONE_RANK: Record<PillTone, number> = { ok: 0, warn: 1, crit: 2 };
 
 /** One metric shown inside a pill, with the card lane it came from. */
-type PillMetric = { window: RateWindowSnapshot; lane: MetricLane | null };
+type PillMetric = {
+  id: string;
+  window: RateWindowSnapshot;
+  lane: MetricLane | null;
+  /** Underlying extra window ID when this metric came from `extraRateWindows`. */
+  extraId?: string;
+  /** Raw window title for localization in tooltips and screen readers. */
+  rawLabel?: string;
+};
+
+/** Picks the most constrained visible Claude model-scoped weekly window, if any. */
+function selectClaudeScopedWeekly(
+  provider: ProviderUsageSnapshot,
+): NamedRateWindowSnapshot | null {
+  let best: NamedRateWindowSnapshot | null = null;
+  for (const extra of provider.extraRateWindows) {
+    if (
+      extra.fallbackLane ||
+      extra.window.isInformational ||
+      !isClaudeScopedWeeklyWindowId(extra.id) ||
+      extra.window.windowMinutes !== WEEK_MINUTES ||
+      !isUsageItemVisible(provider.hiddenUsageItemIds, `extra-${extra.id}`)
+    ) {
+      continue;
+    }
+    if (
+      !best ||
+      (extra.window.isExhausted && !best.window.isExhausted) ||
+      (extra.window.isExhausted === best.window.isExhausted &&
+        extra.window.usedPercent > best.window.usedPercent)
+    ) {
+      best = extra;
+    }
+  }
+  return best;
+}
+
+/** True when two windows carry the exact same valid ISO reset timestamp. */
+function sameResetInstant(a: RateWindowSnapshot, b: RateWindowSnapshot): boolean {
+  if (!a.resetsAt || !b.resetsAt) return false;
+  const aMs = Date.parse(a.resetsAt);
+  const bMs = Date.parse(b.resetsAt);
+  return Number.isFinite(aMs) && Number.isFinite(bMs) && aMs === bMs;
+}
 
 /**
  * The metrics a pill shows. With "Show Session and Weekly" on, a real 5-hour
  * primary lane and a real 7-day secondary lane, that is the session lane
- * followed by the weekly lane. Neither slot is guaranteed to carry those
- * windows (some providers put a daily, credit, monthly or account quota
- * there), so any other shape keeps the single menu bar metric.
+ * followed by the weekly lane (plus the most constrained visible Claude
+ * model-scoped weekly limit, such as Fable, when present). Neither slot is
+ * guaranteed to carry those windows (some providers put a daily, credit,
+ * monthly or account quota there), so any other shape keeps the single menu
+ * bar metric.
  */
 function pillMetrics(provider: ProviderUsageSnapshot, showWeekly: boolean): PillMetric[] {
   const { primary, secondary } = provider;
@@ -242,12 +291,29 @@ function pillMetrics(provider: ProviderUsageSnapshot, showWeekly: boolean): Pill
     !secondary.isInformational &&
     secondary.windowMinutes === WEEK_MINUTES
   ) {
-    return [
-      { window: primary, lane: "primary" },
-      { window: secondary, lane: "secondary" },
+    const metrics: PillMetric[] = [
+      { id: "primary", window: primary, lane: "primary" },
+      { id: "secondary", window: secondary, lane: "secondary" },
     ];
+    const scopedWeekly = selectClaudeScopedWeekly(provider);
+    if (scopedWeekly) {
+      metrics.push({
+        id: `extra-${scopedWeekly.id}`,
+        window: scopedWeekly.window,
+        lane: "extra",
+        extraId: scopedWeekly.id,
+        rawLabel: scopedWeekly.title,
+      });
+    }
+    return metrics;
   }
-  return [{ window: provider.selectedMetric, lane: selectedMetricLane(provider) }];
+  return [
+    {
+      id: "selected",
+      window: provider.selectedMetric,
+      lane: selectedMetricLane(provider),
+    },
+  ];
 }
 
 function metricTone(
@@ -256,7 +322,7 @@ function metricTone(
   thresholds: QuotaWarningSettings,
 ): PillTone {
   const rateWindow = metric.window;
-  if (rateWindow.isInformational === true) return "ok";
+  if (rateWindow.isInformational) return "ok";
   // Tone follows this provider's quota warning thresholds for the shown lane;
   // a window outside the lanes keeps the global thresholds.
   const warningWindow = metric.lane ? quotaWarningWindowForLane(metric.lane) : null;
@@ -282,7 +348,7 @@ function metricLabel(
   showAsUsed: boolean,
   t: ReturnType<typeof useLocale>["t"],
 ): string {
-  if (rateWindow.isInformational === true) {
+  if (rateWindow.isInformational) {
     return localizeProviderText(rateWindow.resetDescription?.trim(), t) || "—";
   }
   const percent = showAsUsed ? rateWindow.usedPercent : rateWindow.remainingPercent;
@@ -307,7 +373,7 @@ function MetricSegment({
   label,
   rateWindow,
   resetText,
-  resetRelative,
+  inlineReset,
   showResetInline,
   resetIconSize,
   problemLabel,
@@ -316,7 +382,7 @@ function MetricSegment({
   label: string;
   rateWindow: RateWindowSnapshot;
   resetText: string | null;
-  resetRelative: boolean;
+  inlineReset: string | null;
   showResetInline: boolean;
   resetIconSize: number;
   /** Set while the provider is in an error state; replaces the percentage. */
@@ -327,12 +393,7 @@ function MetricSegment({
   // Only percentages size the warning placeholder; text labels would widen the
   // pill after an error.
   const lastPercentageLabel = useRef("0%");
-  if (!problemLabel && rateWindow.isInformational !== true && textLabel !== true) {
-    lastPercentageLabel.current = label;
-  }
-  const inlineReset = resetText
-    ? inlineResetTime(resetText, rateWindow.resetsAt, resetRelative)
-    : null;
+  if (!problemLabel && !rateWindow.isInformational && !textLabel) lastPercentageLabel.current = label;
 
   return (
     <span className="floatbar__text" data-tauri-drag-region>
@@ -396,7 +457,7 @@ function ProviderPill({
   remainingSuffix: string;
   stateLabel: string;
 }) {
-  const { t } = useLocale();
+  const { t, language } = useLocale();
   const state = describeProviderState(provider.errorState);
   // An error collapses the pill to its first metric with a warning mark.
   const metrics = pillMetrics(provider, showWeekly && !state.isProblem);
@@ -407,7 +468,25 @@ function ProviderPill({
   const resetTexts = [
     useWindowResetText(showBalance ? null : metrics[0].window, resetRelative),
     useWindowResetText(metrics[1]?.window ?? null, resetRelative),
+    useWindowResetText(metrics[2]?.window ?? null, resetRelative),
   ];
+  const inlineResets = metrics.map((metric, index) =>
+    resetTexts[index]
+      ? inlineResetTime(resetTexts[index], metric.window.resetsAt, resetRelative)
+      : null,
+  );
+  // Keep Session and Weekly reset indicators intact; suppress only an appended
+  // scoped-weekly reset when it shares the exact same reset instant as Weekly.
+  const showSegmentReset = metrics.map(
+    (metric, index) =>
+      showResetInline &&
+      Boolean(inlineResets[index]) &&
+      !(
+        index === 2 &&
+        metrics[1] &&
+        sameResetInstant(metrics[1].window, metric.window)
+      ),
+  );
 
   let tone: PillTone = "ok";
   if (state.isProblem) tone = "crit";
@@ -422,23 +501,55 @@ function ProviderPill({
   }
 
   const displaySuffix = showAsUsed ? usedSuffix : remainingSuffix;
+  // The balance text stands in for the first metric's percentage, so it reads
+  // like informational text: no used/left suffix.
+  const textOnly = metrics.map(
+    (metric, index) => (index === 0 && showBalance !== null) || metric.window.isInformational === true,
+  );
   const labels = metrics.map((metric, index) =>
     index === 0 && showBalance ? showBalance : metricLabel(metric.window, showAsUsed, t),
   );
+  const metricTitles = metrics.map((metric) => {
+    if (!metric.rawLabel) return null;
+    const localized = localizeWindowLabel(
+      metric.rawLabel,
+      t,
+      language,
+      metric.window.windowMinutes,
+      metric.extraId,
+    );
+    return localized.trim() || metric.rawLabel.trim() || null;
+  });
   const title = state.isProblem
     ? `${provider.displayName}: ${stateLabel}`
     : metrics
         .map((metric, index) => {
           const resetText = resetTexts[index];
           const detailText = localizeProviderText(windowDetailText(metric.window), t) || null;
-          const textOnly = index === 0 && showBalance !== null;
-          const head =
-            textOnly || metric.window.isInformational === true
-              ? `${provider.displayName}: ${labels[index]}`
-              : `${provider.displayName}: ${labels[index]} ${displaySuffix}`;
+          const prefix = metricTitles[index]
+            ? `${provider.displayName} (${metricTitles[index]})`
+            : provider.displayName;
+          const head = textOnly[index]
+            ? `${prefix}: ${labels[index]}`
+            : `${prefix}: ${labels[index]} ${displaySuffix}`;
           return [head, resetText, detailText].filter(Boolean).join("\n");
         })
         .join("\n");
+
+  // Screen readers get the provider, the same value text and the reset text
+  // the pill shows. A problem keeps its state label in the name.
+  const accessibleName = state.isProblem
+    ? `${provider.displayName}, ${stateLabel}`
+    : [
+        provider.displayName,
+        ...metrics.flatMap((metric, index) => [
+          metricTitles[index],
+          textOnly[index] ? labels[index] : `${labels[index]} ${displaySuffix}`,
+          resetTexts[index],
+        ]),
+      ]
+        .filter(Boolean)
+        .join(", ");
 
   const brand = getProviderIcon(provider.providerId).brandColor;
   const iconSize = Math.round(11 * scale);
@@ -447,6 +558,8 @@ function ProviderPill({
   return (
     <div
       className={`floatbar__pill floatbar__pill--${tone}`}
+      role="group"
+      aria-label={accessibleName}
       title={title}
       data-tauri-drag-region
       style={brandStyle(brand)}
@@ -455,14 +568,14 @@ function ProviderPill({
         <ProviderIcon providerId={provider.providerId} size={iconSize} />
       </span>
       {metrics.map((metric, index) => (
-        <span key={metric.lane ?? index} className="floatbar__segment" data-tauri-drag-region>
+        <span key={metric.lane ?? metric.id} className="floatbar__segment" data-tauri-drag-region>
           {index > 0 && <span className="floatbar__divider" aria-hidden="true" data-tauri-drag-region />}
           <MetricSegment
             label={labels[index]}
             rateWindow={metric.window}
             resetText={resetTexts[index]}
-            resetRelative={resetRelative}
-            showResetInline={showResetInline}
+            inlineReset={inlineResets[index]}
+            showResetInline={showSegmentReset[index]}
             resetIconSize={resetIconSize}
             problemLabel={state.isProblem ? stateLabel : null}
             textLabel={index === 0 && showBalance !== null}
@@ -526,7 +639,12 @@ export default function FloatBar({ state }: { state: BootstrapState }) {
     return () => clearInterval(id);
   }, [settings.refreshIntervalSecs, settings.lowPowerMode]);
 
-  useTauriEvent(FLOAT_BAR_CONFIG_CHANGED_EVENT, () => {
+  useTauriEvent(EVENTS.FLOAT_BAR_CONFIG_CHANGED, () => {
+    void getSettingsSnapshot().then(setSettings).catch(() => {});
+  }, []);
+  // A provider reorder only emits settings-changed; re-read so the
+  // provider-order mode follows it live.
+  useTauriEvent(EVENTS.SETTINGS_CHANGED, () => {
     void getSettingsSnapshot().then(setSettings).catch(() => {});
   }, []);
 
@@ -539,6 +657,7 @@ export default function FloatBar({ state }: { state: BootstrapState }) {
   const showResetInline = settings.floatBarShowResetInline;
   const showWeekly = settings.floatBarShowWeekly;
   const showCost = settings.floatBarShowCost;
+  const useProviderOrder = settings.floatBarUseProviderOrder;
   const visible = useMemo(() => {
     const enabled = new Set(settings.enabledProviders);
     let list = providers.filter((p) => enabled.has(p.providerId));
@@ -546,11 +665,26 @@ export default function FloatBar({ state }: { state: BootstrapState }) {
       const wanted = new Set(filterIds);
       list = list.filter((p) => wanted.has(p.providerId));
     }
+    if (useProviderOrder) {
+      return orderProviderSnapshots(
+        list,
+        state.providers,
+        settings.enabledProviders,
+        settings.providerOrder,
+      );
+    }
     return [...list].sort(
       (a, b) =>
         b.selectedMetric.usedPercent - a.selectedMetric.usedPercent,
     );
-  }, [providers, settings.enabledProviders, filterIds]);
+  }, [
+    providers,
+    settings.enabledProviders,
+    settings.providerOrder,
+    filterIds,
+    useProviderOrder,
+    state.providers,
+  ]);
 
   const visibleCostTargets = useMemo<FloatBarCostTarget[]>(
     () =>
@@ -715,7 +849,7 @@ export default function FloatBar({ state }: { state: BootstrapState }) {
               showWeekly={showWeekly}
               resetRelative={settings.resetTimeRelative}
               usedSuffix={t("PanelUsedSuffix")}
-              remainingSuffix={t("FloatBarRemainingSuffix")}
+              remainingSuffix={t("PanelLeftSuffix")}
               stateLabel={t(describeProviderState(p.errorState).labelKey)}
             />
           ))}

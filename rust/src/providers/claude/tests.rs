@@ -326,6 +326,49 @@ fn parse_err(output: &str) -> ProviderError {
         .expect_err("should reject")
 }
 
+/// Upstream #4914: a weekly-only plan's `/usage` panel has no "Current session"
+/// row. The weekly percent stays in the weekly lane instead of being copied into
+/// a session meter, and the card hides the missing-session placeholder.
+#[test]
+fn cli_usage_panel_without_session_row_is_weekly_only() {
+    let output = r#"
+Status   Config   Usage
+
+  Current week (all models)
+  █                                                  2% used
+  Resets Nov 9, 4pm (Europe/Berlin)
+"#;
+
+    let usage = parse_ok(output).usage;
+
+    assert!(
+        usage.primary.is_informational,
+        "no session row, no session window"
+    );
+    assert!(usage.primary.hidden_on_card);
+    assert_eq!(usage.secondary.expect("weekly lane").used_percent, 2.0);
+}
+
+/// The order-based fallback still recovers a garbled TUI session label.
+#[test]
+fn garbled_session_label_keeps_order_based_session_fallback() {
+    let output = r#"
+  Curretsession
+  ██████                                             12% used
+  Resets 8pm
+
+  Current week (all models)
+  ████████████████████                               40% used
+"#;
+
+    let usage = parse_ok(output).usage;
+
+    assert!(!usage.primary.is_informational);
+    assert!(!usage.primary.hidden_on_card);
+    assert_eq!(usage.primary.used_percent, 12.0);
+    assert_eq!(usage.secondary.expect("weekly lane").used_percent, 40.0);
+}
+
 #[test]
 fn parses_current_cli_usage_screen() {
     let output = r#"
@@ -464,6 +507,98 @@ Resets Apr 5, 2pm (America/Bogota)
         "claude-weekly-scoped-opus"
     );
     assert!(result.usage.model_specific.is_none());
+}
+
+fn model_breakdown_row(
+    result: &ProviderFetchResult,
+) -> Option<&crate::core::ProviderDisplayDetail> {
+    result
+        .display_details()
+        .iter()
+        .find(|row| row.id() == "claude-model-breakdown")
+}
+
+#[test]
+fn unavailable_model_breakdown_keeps_quotas_and_reports_its_cause() {
+    let output = "Settings  Status  Config  Usage  Stats
+Current session
+9% used
+Current week (all models)
+67% used
+Per-model breakdown unavailable (rate limited until 2:32pm)  r to retry
+";
+    assert!(claude_cli_error_from_output(output).is_none());
+
+    let result = parse_ok(output);
+
+    assert_eq!(result.usage.primary.used_percent, 9.0);
+    assert_eq!(
+        result.usage.secondary.as_ref().map(|w| w.used_percent),
+        Some(67.0)
+    );
+    assert!(result.usage.extra_rate_windows.is_empty());
+    let row = model_breakdown_row(&result).expect("breakdown notice row");
+    assert_eq!(row.title(), "Status");
+    assert_eq!(
+        row.value(),
+        "Per-model breakdown unavailable (rate limited until 2:32pm)"
+    );
+    assert_eq!(row.section_title(), None);
+}
+
+#[test]
+fn complete_latest_panel_clears_an_earlier_unavailable_breakdown_notice() {
+    let output = "Settings: Usage
+Current session
+9% used
+Per-model breakdown unavailable (rate limited until 2:32pm)  r to retry
+Settings: Usage
+Current session
+10% used
+Current week (Fable)
+42% used
+";
+    assert!(model_breakdown_row(&parse_ok(output)).is_none());
+}
+
+#[test]
+fn complete_colon_free_latest_panel_clears_an_earlier_breakdown_notice() {
+    let output = "Settings  Status  Config  Usage  Stats
+Current session
+9% used
+Per-model breakdown unavailable (rate limited until 2:32pm)  r to retry
+Settings  Status  Config  Usage  Stats
+Current session
+10% used
+Current week (Fable)
+42% used
+";
+    assert!(model_breakdown_row(&parse_ok(output)).is_none());
+}
+
+#[test]
+fn complete_panel_after_earlier_insights_clears_the_breakdown_notice() {
+    let output = "Settings: Usage
+Current session
+9% used
+Per-model breakdown unavailable (rate limited until 2:32pm)  r to retry
+What's contributing to your limits usage?
+Bash  40%
+Settings: Usage
+Current session
+10% used
+Current week (Fable)
+42% used
+";
+    assert!(model_breakdown_row(&parse_ok(output)).is_none());
+
+    let insight_only = "Settings: Usage
+Current session
+10% used
+What's contributing to your limits usage?
+Per-model breakdown unavailable (rate limited until 2:32pm)  40%
+";
+    assert!(model_breakdown_row(&parse_ok(insight_only)).is_none());
 }
 
 #[test]
@@ -832,11 +967,52 @@ fn usage_insights_without_quota_are_not_read_as_limits() {
     );
 }
 
+/// Upstream #4332 (issue #4083): when the OAuth fallback also fails, the
+/// CLI source keeps its own error instead of surfacing the OAuth one, so the
+/// card keeps last-good data and raises no sign-in state.
 #[test]
-fn cli_parse_usage_error_can_fallback_to_oauth() {
-    let err = ProviderError::Parse("Claude CLI did not return usage data".to_string());
+fn failed_oauth_fallback_keeps_the_cli_error() {
+    use crate::core::ProviderStateKind;
+    let provider = ClaudeProvider::new();
+    let cli_errors = || {
+        [
+            ProviderError::Parse("Claude CLI did not return usage data".to_string()),
+            ProviderError::Parse("Empty output from Claude CLI".to_string()),
+            ProviderError::Other(
+                "Claude CLI /usage opened, but this Claude version returned local activity stats instead of plan limit percentages.".to_string(),
+            ),
+            ProviderError::Other(
+                "Claude CLI treated /usage as a normal prompt instead of opening the interactive usage screen.".to_string(),
+            ),
+        ]
+    };
+    for (cli_error, expected) in cli_errors().into_iter().zip(cli_errors()) {
+        assert!(
+            should_fallback_from_claude_cli_error(&cli_error),
+            "{cli_error}"
+        );
+        let oauth_error = ProviderError::OAuth(
+            "Claude OAuth credentials not found. Run `claude` to authenticate.".to_string(),
+        );
 
-    assert!(should_fallback_from_claude_cli_error(&err));
+        let error = oauth_fallback_result(cli_error, Err(oauth_error)).unwrap_err();
+        assert_eq!(error.to_string(), expected.to_string());
+        assert_ne!(
+            provider.error_state_kind(&error),
+            ProviderStateKind::NeedsAuthentication,
+            "{error}"
+        );
+        assert_eq!(
+            provider.last_good_failure_policy_for_error(&error),
+            LastGoodFailurePolicy::Preserve,
+            "{error}"
+        );
+    }
+
+    let cli_error = ProviderError::Parse("Claude CLI did not return usage data".to_string());
+    let fallback = ProviderFetchResult::new(UsageSnapshot::new(RateWindow::new(12.0)), "oauth");
+    let result = oauth_fallback_result(cli_error, Ok(fallback)).unwrap();
+    assert_eq!(result.source_label, "oauth");
 }
 
 #[test]
@@ -1545,4 +1721,17 @@ fn subscription_login_method_follows_upstream_word_ordering() {
     assert!(is_subscription_login_method(Some("claude-max")));
     assert!(is_subscription_login_method(Some("CLAUDE PRO")));
     assert!(!is_subscription_login_method(Some("Maximum API")));
+}
+
+#[tokio::test]
+async fn isolated_claude_account_without_a_credential_never_reads_the_ambient_login() {
+    // No cookie header and no OAuth token: the isolated fetch fails at once,
+    // without the desktop session, browser cookies, ambient OAuth or CLI.
+    let ctx = FetchContext {
+        source_mode: SourceMode::Auto,
+        token_account_isolated: true,
+        ..FetchContext::default()
+    };
+    let error = ClaudeProvider::new().fetch_usage(&ctx).await.unwrap_err();
+    assert!(matches!(error, ProviderError::AuthRequired));
 }

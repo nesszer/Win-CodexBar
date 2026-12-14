@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { LocaleKey } from "../i18n/keys";
 import { localizeProviderLabel, localizeWindowLabel } from "./windowLabels";
@@ -16,6 +17,23 @@ describe("localizeWindowLabel", () => {
     expect(localizeWindowLabel("Personal budget", t)).toBe("t:WindowLabelPersonalBudget");
     expect(localizeWindowLabel("5-hour", t)).toBe("t:WindowLabelHours".replace("{}", "5"));
     expect(localizeProviderLabel("API key limit", t)).toBe("t:WindowLabelApiKeyLimit");
+    expect(localizeWindowLabel("Organization", t)).toBe("t:DevinOrganizationLabel");
+  });
+
+  it("translates the Notion credit rows and keeps Standard and Select as names", () => {
+    expect(localizeProviderLabel("Personal credits", t)).toBe("t:WindowLabelPersonalCredits");
+    expect(localizeProviderLabel("Standard remaining", t)).toBe("t:WindowLabelStandardRemaining");
+    expect(localizeProviderLabel("Select remaining", t)).toBe("t:WindowLabelSelectRemaining");
+    expect(localizeProviderLabel("Remaining credits", t)).toBe("t:WindowLabelRemainingCredits");
+    expect(localizeProviderLabel("Notion Credits", t)).toBe("t:WindowLabelNotionCredits");
+    // "Standard" already maps to the shared WindowLabelStandard key.
+    expect(localizeWindowLabel("Standard", t)).toBe("t:WindowLabelStandard");
+    expect(localizeWindowLabel("Select", t)).toBe("Select");
+  });
+
+  it("translates the WorkBuddy reward credit window and expiry row", () => {
+    expect(localizeWindowLabel("Rewards", t, "english", null, "rewards")).toBe("t:ProviderLabelRewards");
+    expect(localizeProviderLabel("Reward expiry", t)).toBe("t:ProviderLabelRewardExpiry");
   });
 
   it("fills the duration templates", () => {

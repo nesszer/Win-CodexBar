@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { ProviderUsageSnapshot } from "../types/bridge";
 import { hasSuccessfulClaudeCliQuota } from "./claudeAccountActions";
@@ -19,6 +20,11 @@ function provider(
     hasSuccessfulClaudeCliQuota: true,
     error: null,
     primary: {
+      descriptionIsDetail: false,
+      reserveWillLastToReset: false,
+      reserveEtaSeconds: null,
+      pace: null,
+      monthlyLimitBlock: null,
       usedPercent: 25,
       remainingPercent: 75,
       windowMinutes: null,
@@ -48,6 +54,11 @@ describe("hasSuccessfulClaudeCliQuota", () => {
       hasSuccessfulClaudeCliQuota(
         provider({
           primary: {
+            descriptionIsDetail: false,
+            reserveWillLastToReset: false,
+            reserveEtaSeconds: null,
+            pace: null,
+            monthlyLimitBlock: null,
             usedPercent: 25,
             remainingPercent: 75,
             windowMinutes: null,

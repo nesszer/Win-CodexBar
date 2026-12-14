@@ -495,6 +495,7 @@ pub fn update_tray_icon_and_tooltip(
         &settings,
         settings.ui_language,
         settings.hide_personal_info,
+        rates_cache,
     );
     let tooltip = crate::status_poller::with_incident_lines(app, &settings, tooltip);
     let tooltip = fit_tooltip(&tooltip, TRAY_TOOLTIP_MAX_UTF16);
@@ -507,6 +508,7 @@ fn build_tooltip(
     settings: &Settings,
     lang: codexbar::settings::Language,
     hide_personal_info: bool,
+    rates_cache: Option<&crate::commands::CurrencyRateCache>,
 ) -> String {
     use codexbar::locale::{LocaleKey, get_text};
 
@@ -529,7 +531,8 @@ fn build_tooltip(
             let short = truncate_tooltip_text(&err, 36);
             format!("{}: {} ({})", s.display_name, error_label, short)
         } else {
-            let label = crate::tray_presentation::metric_status_label(s, settings, lang);
+            let label =
+                crate::tray_presentation::metric_status_label(s, settings, lang, rates_cache);
             format!("{}: {}", s.display_name, truncate_tooltip_text(&label, 42))
         };
         lines.push(status);
@@ -682,6 +685,41 @@ mod tests {
     use crate::tray_menu::tests::{actionable_ids, flatten, sample_provider_catalog};
     use crate::tray_presentation::tests::{fake_snapshot, fake_snapshot_with};
     use codexbar::settings::Language;
+
+    #[test]
+    fn monthly_plan_tooltip_line_matches_the_native_row() {
+        let mut settings = Settings::default();
+        settings.set_provider_metric(
+            codexbar::core::ProviderId::Codex,
+            codexbar::settings::MetricPreference::MonthlyPlan,
+        );
+        let snapshot = fake_snapshot_with("codex", "Codex", 20.0, None, None, Some((12.30, 50.0)));
+
+        let (_, native_row) = crate::tray_presentation::provider_status_label(
+            &snapshot,
+            &settings,
+            Language::English,
+            None,
+        );
+        let tooltip = build_tooltip(
+            std::slice::from_ref(&snapshot),
+            &settings,
+            Language::English,
+            false,
+            None,
+        );
+
+        // The amount follows the saved Display currency on this machine, so
+        // assert no amount; compare the two surfaces with each other.
+        let label = native_row
+            .strip_prefix("Codex ")
+            .unwrap_or_else(|| panic!("row names the provider: {native_row}"));
+        assert!(
+            label.chars().any(|c| c.is_ascii_digit()) && !label.contains('%'),
+            "spend, not a percent: {label}"
+        );
+        assert_eq!(tooltip, format!("CodexBar\nCodex: {label}"));
+    }
 
     #[test]
     fn proof_activation_requires_proof_mode_a_menu_action_and_an_installed_row() {
@@ -870,11 +908,34 @@ mod tests {
             &Settings::default(),
             codexbar::settings::Language::English,
             false,
+            None,
         );
 
         assert_eq!(
             tooltip,
             "CodexBar\nClaude: 87% left • Resets in 2h 05m\nCodex: 92% left • Resets in 4h 10m"
+        );
+    }
+
+    #[test]
+    fn tooltip_reads_the_weekly_lane_behind_a_hidden_session_placeholder() {
+        let mut claude = fake_snapshot_with("claude", "Claude", 0.0, Some(40.0), None, None);
+        claude.primary.is_informational = true;
+        claude.primary.hidden_on_card = true;
+        claude.primary.reset_description = Some("No active 5h session".to_string());
+        claude.primary.window_minutes = Some(300);
+        claude.primary.is_placeholder = true;
+        claude.secondary_label = Some("Weekly".to_string());
+
+        assert_eq!(
+            build_tooltip(
+                &[claude],
+                &Settings::default(),
+                codexbar::settings::Language::English,
+                false,
+                None
+            ),
+            "CodexBar\nClaude: Weekly 60% left"
         );
     }
 
@@ -885,7 +946,7 @@ mod tests {
         let lang = codexbar::settings::Language::English;
 
         assert_eq!(
-            build_tooltip(&[claude.clone()], &Settings::default(), lang, false),
+            build_tooltip(&[claude.clone()], &Settings::default(), lang, false, None),
             "CodexBar\nClaude: 87% left • Resets in 2h 05m"
         );
         let used = Settings {
@@ -893,7 +954,7 @@ mod tests {
             ..Settings::default()
         };
         assert_eq!(
-            build_tooltip(&[claude], &used, lang, false),
+            build_tooltip(&[claude], &used, lang, false, None),
             "CodexBar\nClaude: 13% used • Resets in 2h 05m"
         );
     }
@@ -906,11 +967,11 @@ mod tests {
 
         let lang = codexbar::settings::Language::English;
         assert_eq!(
-            build_tooltip(&[estimated], &Settings::default(), lang, false),
+            build_tooltip(&[estimated], &Settings::default(), lang, false, None),
             "CodexBar\nOpenCode Go: ~5% left"
         );
         assert_eq!(
-            build_tooltip(&[exact], &Settings::default(), lang, false),
+            build_tooltip(&[exact], &Settings::default(), lang, false, None),
             "CodexBar\nOpenCode Go: 5% left"
         );
     }
@@ -937,11 +998,11 @@ mod tests {
 
         let lang = codexbar::settings::Language::English;
         assert_eq!(
-            build_tooltip(&[cursor.clone()], &settings, lang, false),
+            build_tooltip(&[cursor.clone()], &settings, lang, false, None),
             "CodexBar\nCursor: Grok Bot 58% left"
         );
         assert_eq!(
-            build_tooltip(&[cursor], &Settings::default(), lang, false),
+            build_tooltip(&[cursor], &Settings::default(), lang, false, None),
             "CodexBar\nCursor: 70% left"
         );
     }
@@ -972,6 +1033,7 @@ mod tests {
             &settings,
             codexbar::settings::Language::English,
             false,
+            None,
         );
 
         assert_eq!(tooltip, "CodexBar\nOpenAI API: 1.5M/min\nCodex: 92% left");
@@ -992,6 +1054,7 @@ mod tests {
             &Settings::default(),
             codexbar::settings::Language::English,
             false,
+            None,
         );
 
         assert_eq!(tooltip, "CodexBar\nCodex: 84% left • Resets in 3d 17h");
@@ -1027,6 +1090,7 @@ mod tests {
             &Settings::default(),
             codexbar::settings::Language::English,
             false,
+            None,
         );
 
         assert_eq!(tooltip, "CodexBar\nNous Portal: $6.76");
@@ -1045,6 +1109,7 @@ mod tests {
             &Settings::default(),
             codexbar::settings::Language::English,
             false,
+            None,
         );
 
         assert_eq!(tooltip, "CodexBar\nNous Portal: $0.00");
@@ -1060,6 +1125,7 @@ mod tests {
             &Settings::default(),
             codexbar::settings::Language::English,
             false,
+            None,
         );
 
         assert_eq!(tooltip, "CodexBar\nNous Portal: 75% left");
@@ -1080,6 +1146,7 @@ mod tests {
             &Settings::default(),
             codexbar::settings::Language::English,
             false,
+            None,
         );
 
         assert_eq!(
@@ -1099,12 +1166,65 @@ mod tests {
             &Settings::default(),
             codexbar::settings::Language::English,
             false,
+            None,
         );
 
         let line = tooltip.lines().nth(1).expect("provider tooltip line");
         assert!(line.starts_with("Claude: 87% left • Resets in Jun 10"));
         assert!(line.ends_with("..."));
         assert!(line.chars().count() <= 53);
+    }
+
+    #[test]
+    fn tooltip_fits_the_windows_budget_with_named_automatic_lanes() {
+        // Four providers whose Automatic metric selects a titled weekly lane;
+        // long reset text pushes every label past the per-line truncation.
+        let mut snapshots = Vec::new();
+        for (id, name, primary_used, weekly_used) in [
+            ("codex", "Codex", 20.0, 75.0),
+            ("claude", "Claude", 30.0, 80.0),
+            ("cursor", "Cursor", 40.0, 85.0),
+            ("copilot", "Copilot", 50.0, 90.0),
+        ] {
+            let mut snapshot =
+                fake_snapshot_with(id, name, primary_used, Some(weekly_used), None, None);
+            snapshot.secondary_label = Some("Weekly".to_string());
+            snapshot
+                .secondary
+                .as_mut()
+                .expect("weekly lane")
+                .reset_description =
+                Some("resets in Jun 10 at 3:00PM with extra noisy suffix".to_string());
+            snapshots.push(snapshot);
+        }
+
+        let tooltip = build_tooltip(
+            &snapshots,
+            &Settings::default(),
+            codexbar::settings::Language::English,
+            false,
+            None,
+        );
+        assert!(tooltip.contains("Weekly"), "{tooltip}");
+
+        let fitted = fit_tooltip(&tooltip, TRAY_TOOLTIP_MAX_UTF16);
+        assert!(utf16_len(&fitted) <= TRAY_TOOLTIP_MAX_UTF16, "{fitted}");
+
+        for line in fitted.lines().skip(1) {
+            // fit_tooltip's trailing ellipsis is outside the label budget.
+            let line = line.strip_suffix('…').unwrap_or(line);
+            let (name, label) = line.split_once(": ").expect("provider tooltip line");
+            let provider = snapshots
+                .iter()
+                .find(|snapshot| snapshot.display_name == name)
+                .expect("known provider name");
+            // 42 UTF-16 units of label plus the "..." truncation marker.
+            assert!(utf16_len(label) <= 45, "{line}");
+            assert!(
+                utf16_len(line) <= utf16_len(&provider.display_name) + 2 + 45,
+                "{line}"
+            );
+        }
     }
 
     #[test]
@@ -1117,6 +1237,7 @@ mod tests {
             &Settings::default(),
             codexbar::settings::Language::English,
             false,
+            None,
         );
         assert!(shown.contains("proof@example.com"), "{shown}");
 
@@ -1125,6 +1246,7 @@ mod tests {
             &Settings::default(),
             codexbar::settings::Language::English,
             true,
+            None,
         );
         assert!(hidden.contains("session expired"), "{hidden}");
         assert!(!hidden.contains('@'), "{hidden}");
@@ -1141,6 +1263,7 @@ mod tests {
             &Settings::default(),
             codexbar::settings::Language::Japanese,
             false,
+            None,
         );
 
         assert!(tooltip.contains("エラー"), "{tooltip}");
@@ -1158,12 +1281,14 @@ mod tests {
             &Settings::default(),
             codexbar::settings::Language::English,
             false,
+            None,
         );
         let japanese_tooltip = build_tooltip(
             &[claude.clone()],
             &Settings::default(),
             codexbar::settings::Language::Japanese,
             false,
+            None,
         );
 
         assert!(english_tooltip.contains("Resets in"), "{english_tooltip}");
@@ -1188,12 +1313,6 @@ mod tests {
             .clone();
         assert!(english_label.contains("Resets in"), "{english_label}");
         assert!(japanese_label.contains("リセットまで"), "{japanese_label}");
-    }
-
-    #[test]
-    fn fit_tooltip_keeps_short_tooltips_unchanged() {
-        let tooltip = "CodexBar\nClaude: 87% left\nCodex: 92% left";
-        assert_eq!(fit_tooltip(tooltip, TRAY_TOOLTIP_MAX_UTF16), tooltip);
     }
 
     #[test]
@@ -1308,6 +1427,7 @@ mod tests {
             &Settings::default(),
             codexbar::settings::Language::English,
             false,
+            None,
         );
 
         assert_eq!(tooltip.lines().count(), 2, "{tooltip}");

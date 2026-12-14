@@ -186,24 +186,3 @@ fn optional_environments_preserve_absence_mutation_and_value_equality() {
         "OptionalConfiguration { environment: ProcessEnvironment(0 entries; redacted) }"
     );
 }
-
-#[test]
-fn optional_wrapper_counts_track_mutations_without_equating_missing_and_empty() {
-    let mut environment = ProcessEnvironment::new(None::<HashMap<String, String>>);
-    assert_eq!(
-        format!("{environment:?}"),
-        "ProcessEnvironment(0 entries; redacted)"
-    );
-    assert_ne!(environment, ProcessEnvironment::new(Some(HashMap::new())));
-
-    *environment = Some(single_entry());
-    assert_eq!(
-        format!("{environment:?}"),
-        "ProcessEnvironment(1 entries; redacted)"
-    );
-    environment
-        .as_mut()
-        .expect("environment present")
-        .insert(ORDINARY_KEY.to_string(), SENTINEL.to_string());
-    assert_eq!(format!("{environment:?}"), TWO_ENTRIES);
-}

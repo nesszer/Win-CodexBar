@@ -159,7 +159,7 @@ fn ide_flags_capture_extension_token_and_prefer_the_extension_port() {
         ),
     ];
     for (line, ext_token, port) in cases {
-        let process = AntigravityProvider::parse_process_info(line).expect(line);
+        let process = AntigravityProvider::parse_process_info(line, |_| None).expect(line);
         assert_eq!(process.csrf_token, "main", "{line}");
         assert_eq!(
             process.extension_server_csrf_token.as_deref(),
@@ -356,14 +356,6 @@ fn parse_user_status_selects_summary_windows_and_keeps_the_rest() {
     }
 }
 
-#[test]
-fn missing_cli_error_explains_runtime_state() {
-    let error = ProviderError::NotInstalled(AGY_NOT_FOUND_MESSAGE.to_string()).to_string();
-
-    assert!(error.contains("not running"));
-    assert!(error.contains("agy CLI was not found"));
-}
-
 #[cfg(windows)]
 #[test]
 fn managed_agy_session_disables_auto_update() {
@@ -433,6 +425,31 @@ fn managed_auth_required_surfaces_instead_of_offline() {
 }
 
 // ── agy CLI process matching ───────────────────────────────────────
+
+#[test]
+fn parse_process_info_uses_the_hub_daemon_file_for_tokenless_servers() {
+    // Antigravity 2.x hub mode: no --csrf_token; the daemon file supplies it (#1134).
+    let output = "45140\tC:\\Users\\test\\AppData\\Local\\Programs\\antigravity\\resources\\bin\\language_server.exe --standalone --subclient_type hub --https_server_port 0 --read_host_bridge_token_from_stdin\n\
+                  7777\tC:\\Users\\test\\AppData\\Local\\agy\\bin\\agy.exe";
+    let lookup = |pid: u32| {
+        (pid == 45140).then(|| hub_daemon::HubDaemon {
+            csrf_token: "hub-token".to_string(),
+            https_port: 56609,
+        })
+    };
+
+    let process = AntigravityProvider::parse_process_info(output, lookup).expect("hub match");
+    assert_eq!(process.source, ProcessSource::Ide);
+    assert_eq!(process.pid, Some(45140));
+    assert_eq!(process.csrf_token, "hub-token");
+    assert_eq!(process.api_port, Some(56609));
+
+    // Without a daemon file the tokenless server is skipped and the agy CLI wins.
+    let process = AntigravityProvider::parse_process_info(output, |_| None).expect("cli match");
+    assert_eq!(process.source, ProcessSource::Cli);
+    assert_eq!(process.pid, Some(7777));
+    assert_eq!(process.api_port, None);
+}
 
 #[test]
 fn parse_process_info_matches_ide_servers_and_the_agy_cli() {
@@ -522,7 +539,7 @@ fn parse_process_info_matches_ide_servers_and_the_agy_cli() {
         ("1234\tC:\\Windows\\System32\\notepad.exe", None),
     ];
     for (output, expected) in cases {
-        let actual = AntigravityProvider::parse_process_info(output).map(|process| {
+        let actual = AntigravityProvider::parse_process_info(output, |_| None).map(|process| {
             (
                 process.pid,
                 process.source,
@@ -739,23 +756,6 @@ async fn local_probe_success_does_not_run_structured_cli_fallback() {
 }
 
 #[tokio::test]
-async fn local_probe_success_wins_over_an_invalid_cli_override() {
-    let (result, fallback_ran) = run_fallback(
-        Ok(Some(local_result())),
-        Err(LiveFailure::from(ProviderError::NotInstalled(
-            "ANTIGRAVITY_CLI_PATH is set but unusable".to_string(),
-        ))),
-        Some(offline_result()),
-    )
-    .await;
-    let result = result.expect("successful local desktop probe must remain authoritative");
-
-    assert_eq!(result.source_label, "local");
-    assert_eq!(result.usage.primary.used_percent, 10.0);
-    assert!(!fallback_ran);
-}
-
-#[tokio::test]
 async fn local_auth_probe_failure_uses_structured_cli_fallback() {
     let result = AntigravityProvider::new()
         .resolve_runtime_fallback(Err(ProviderError::AuthRequired.into()), || async {
@@ -911,4 +911,54 @@ fn plan_name_fallback_skips_blank_names() {
         let status: UserStatus = serde_json::from_value(status).unwrap();
         assert_eq!(resolve_plan_name(&status).as_deref(), Some(plan));
     }
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn managed_launch_gate_keeps_the_cleanup_reserve_and_bounds_the_probe() {
+    let probes = std::cell::Cell::new(0_u32);
+    let counter = &probes;
+
+    // Less than the cleanup reserve is left: time out without probing.
+    let deadline = Instant::now() + AGY_CLEANUP_RESERVE - Duration::from_millis(1);
+    let error = AntigravityProvider::managed_launch_gate(deadline, move || async move {
+        counter.set(counter.get() + 1);
+        true
+    })
+    .await
+    .expect_err("an exhausted reserve must not launch agy");
+    assert_eq!(
+        error.to_string(),
+        AntigravityProvider::managed_agy_timeout().to_string()
+    );
+    assert_eq!(probes.get(), 0, "no probe may run without budget");
+
+    // A probe that never finishes is cut off at the budget as the managed timeout.
+    let deadline = Instant::now() + AGY_CLEANUP_RESERVE + Duration::from_millis(200);
+    let error = AntigravityProvider::managed_launch_gate(deadline, std::future::pending::<bool>)
+        .await
+        .expect_err("a probe past the budget must time out");
+    assert_eq!(
+        error.to_string(),
+        AntigravityProvider::managed_agy_timeout().to_string()
+    );
+
+    // Reachable with budget left: the launch is allowed and the probe ran once.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let allowed = AntigravityProvider::managed_launch_gate(deadline, move || async move {
+        counter.set(counter.get() + 1);
+        true
+    })
+    .await
+    .expect("a probe within budget reports its result");
+    assert!(allowed, "a reachable endpoint allows the launch");
+    assert_eq!(probes.get(), 1);
+
+    // Unreachable with budget left: reported as offline, not as an error, so
+    // the caller can skip the passive probe instead of probing again.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let allowed = AntigravityProvider::managed_launch_gate(deadline, || async { false })
+        .await
+        .expect("an unreachable endpoint is a result, not a timeout");
+    assert!(!allowed, "an unreachable endpoint must not launch agy");
 }

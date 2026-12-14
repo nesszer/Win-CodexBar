@@ -61,7 +61,7 @@ pub struct CostArgs {
     #[arg(long = "provider-native-only")]
     pub provider_native_only: bool,
 
-    /// Group Codex text output by local project or conversation/session.
+    /// Group Codex, Claude and Pi text output by local project or conversation/session.
     #[arg(long = "group-by", value_parser = ["project", "session"])]
     pub group_by: Option<String>,
 
@@ -313,17 +313,18 @@ fn render_result_text(
     extension_for: ExtensionFor<'_>,
 ) {
     let extension = extension_for(&result.provider);
+    let label = period.label();
     let grouped_report = |grouping| {
         extension?.grouped_report(
             grouping,
             &CostGroupedReportContext {
                 summary: &result.summary,
                 history_days: rolling_window_days(period),
+                period_label: &label,
                 hide_personal_info,
             },
         )
     };
-    let label = period.label();
     let title = if result.token_history.is_some() {
         format!("{} Token History ({label})", result.display_name)
     } else {
@@ -342,7 +343,7 @@ fn render_result_text(
             Some(lines) => render_lines(out, &lines),
             None => outln!(
                 out,
-                "  Project grouping is only available for Codex local projects"
+                "  Project grouping is only available for Codex, Claude and Pi local projects"
             ),
         }
     } else if let Some(history) = result.token_history.as_ref() {
@@ -352,7 +353,7 @@ fn render_result_text(
             Some(lines) => render_lines(out, &lines),
             None => outln!(
                 out,
-                "  Session grouping is only available for Codex local conversations"
+                "  Session grouping is only available for Codex, Claude and Pi conversations"
             ),
         }
     } else if !result.supported {
@@ -622,7 +623,9 @@ fn build_json_payloads(
                 if let Some(object) = payload.as_object_mut()
                     && let Some(extension) = registered_extension(&r.provider)
                 {
-                    for (key, value) in extension.json_fields(&r.summary) {
+                    for (key, value) in
+                        extension.json_fields(&r.summary, settings.hide_personal_info)
+                    {
                         object.insert(key.to_string(), value);
                     }
                 }

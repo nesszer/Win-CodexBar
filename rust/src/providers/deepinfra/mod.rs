@@ -10,6 +10,7 @@
 //!
 //! Ported from steipete/CodexBar `DeepInfraUsageFetcher`.
 
+use crate::core::{ALL_PLATFORMS, ProviderSetup, SetupInput, SetupMethod, SetupRoute, SetupStatus};
 use std::{
     error::Error,
     time::{Duration, Instant},
@@ -344,8 +345,29 @@ impl Default for DeepInfraProvider {
     }
 }
 
+/// Setup routes shown by `config providers`. Names only, never values.
+const SETUP: ProviderSetup = ProviderSetup {
+    status: SetupStatus::Declared,
+    routes: &[SetupRoute {
+        id: "api-key",
+        method: SetupMethod::ApiKey,
+        platforms: ALL_PLATFORMS,
+        required_inputs: &[SetupInput {
+            id: "api-key",
+            config_fields: &["api_key", "accounts[].token"],
+            environment_variables: ENV_KEYS,
+        }],
+        command: Some("codexbar config set-api-key --provider deepinfra --stdin"),
+        hint: "The command reads a piped API key and saves it as a standalone key. A selected API token account overrides the standalone key.",
+    }],
+    optional_capabilities: &[],
+};
+
 #[async_trait]
 impl Provider for DeepInfraProvider {
+    fn setup(&self) -> ProviderSetup {
+        SETUP
+    }
     fn id(&self) -> ProviderId {
         ProviderId::DeepInfra
     }
@@ -751,22 +773,5 @@ mod tests {
 
         assert!(matches!(error, ProviderError::Network(_)), "got: {error:?}");
         assert_eq!(resolver.0.load(Ordering::SeqCst), 2);
-    }
-
-    #[test]
-    fn metadata_matches_upstream_descriptor() {
-        let provider = DeepInfraProvider::new();
-        assert_eq!(provider.id(), ProviderId::DeepInfra);
-        assert_eq!(provider.metadata().display_name, "DeepInfra");
-        assert_eq!(
-            provider.metadata().dashboard_url,
-            Some("https://deepinfra.com/dash")
-        );
-        assert_eq!(
-            provider.metadata().status_page_url,
-            Some("https://status.deepinfra.com")
-        );
-        assert!(!provider.metadata().supports_credits);
-        assert!(!provider.metadata().default_enabled);
     }
 }

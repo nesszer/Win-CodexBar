@@ -11,6 +11,7 @@ impl CodexParserState {
             initial_totals,
             previous_token_timestamp: None,
             token_timestamps_monotonic: None,
+            request_ledger: Some(CodexRequestLedgerState::default()),
         })
     }
 
@@ -44,3 +45,9 @@ mod usage_rows;
 
 #[path = "tests/cache_files.rs"]
 mod cache_files;
+
+#[path = "tests/codex_home_scope.rs"]
+mod codex_home_scope;
+
+#[path = "tests/request_ledger.rs"]
+mod request_ledger;

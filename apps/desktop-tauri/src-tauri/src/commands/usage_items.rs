@@ -16,7 +16,8 @@ use serde::{Deserialize, Serialize};
 /// snapshot (displayed ⊆ persisted ∪ emitted). Rows the provider stopped
 /// emitting stay as `available: false` placeholders so a hidden legacy row can
 /// be restored without inventing a new provider detail section.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderUsageItemSnapshot {
     pub id: String,
@@ -25,6 +26,7 @@ pub struct ProviderUsageItemSnapshot {
     /// The row is also suppressed while Cost summary display is Hidden, so
     /// the pane explains why checking it may show nothing.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional = nullable)]
     pub requires_cost_summary: bool,
 }
 

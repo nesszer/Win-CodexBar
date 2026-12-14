@@ -1,0 +1,31 @@
+{
+  "providerId": "claude",
+  "support": {
+    "providerId": "claude",
+    "displayName": "Claude",
+    "title": "Session tokens",
+    "subtitle": "Paste a session key",
+    "placeholder": "sk-ant-..."
+  },
+  "accounts": [
+    {
+      "id": "token-1",
+      "label": "Work",
+      "addedAt": "2026-11-01T08:00:00+00:00",
+      "lastUsed": "2026-11-28T10:00:00+00:00",
+      "isActive": true,
+      "claudeConfigDirectory": "C:/Users/user/.claude-work",
+      "claudeConfigDirectoryAvailable": true
+    },
+    {
+      "id": "token-2",
+      "label": "Personal",
+      "addedAt": "2026-11-02T08:00:00+00:00",
+      "lastUsed": null,
+      "isActive": false,
+      "claudeConfigDirectory": null,
+      "claudeConfigDirectoryAvailable": false
+    }
+  ],
+  "activeIndex": 0
+}

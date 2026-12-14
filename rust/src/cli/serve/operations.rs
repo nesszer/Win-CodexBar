@@ -15,7 +15,7 @@ use std::fmt;
 use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use futures::future::{BoxFuture, FutureExt, Shared};
+use futures::future::{BoxFuture, FutureExt, Shared, ready};
 use tokio::sync::Semaphore;
 use tokio::time::Instant;
 
@@ -95,10 +95,31 @@ where
         F: FnOnce() -> Fut,
         Fut: Future<Output = T> + Send + 'static,
     {
+        self.value_gated(key, deadline, || ready(()).boxed(), operation)
+            .await
+    }
+
+    /// Like [`Self::value`], but when this call starts a new operation, `gate`
+    /// runs first and its future is awaited inside the operation task, before
+    /// the task takes a running permit. A waiting start therefore holds no
+    /// permit that other keys need. Joining a running operation never calls
+    /// `gate`.
+    pub(super) async fn value_gated<G, F, Fut>(
+        &self,
+        key: &str,
+        deadline: Option<Instant>,
+        gate: G,
+        operation: F,
+    ) -> Result<T, OperationMiss>
+    where
+        G: FnOnce() -> BoxFuture<'static, ()>,
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = T> + Send + 'static,
+    {
         if deadline.is_some_and(|deadline| deadline <= Instant::now()) {
             return Err(OperationMiss::TimedOut);
         }
-        let outcome = self.join_or_start(key, operation);
+        let outcome = self.join_or_start(key, gate, operation);
         let value = match deadline {
             Some(deadline) => tokio::time::timeout_at(deadline, outcome)
                 .await
@@ -108,8 +129,9 @@ where
         value.ok_or(OperationMiss::Failed)
     }
 
-    fn join_or_start<F, Fut>(&self, key: &str, operation: F) -> SharedOutcome<T>
+    fn join_or_start<G, F, Fut>(&self, key: &str, gate: G, operation: F) -> SharedOutcome<T>
     where
+        G: FnOnce() -> BoxFuture<'static, ()>,
         F: FnOnce() -> Fut,
         Fut: Future<Output = T> + Send + 'static,
     {
@@ -128,10 +150,12 @@ where
             generation,
         };
         let permits = Arc::clone(&self.permits);
+        let gate = gate();
         let work = operation();
         let task = tokio::spawn(async move {
             // Dropped when the work ends or unwinds, freeing the key.
             let _finish = finish;
+            gate.await;
             // The semaphore is never closed, so a permit always arrives.
             let _permit = permits.acquire_owned().await.ok();
             work.await
@@ -179,9 +203,11 @@ impl<T: Clone> Drop for FinishGuard<T> {
 #[cfg(test)]
 mod tests {
     use super::{OperationMiss, ServeOperations};
+    use futures::FutureExt;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
+    use tokio::sync::Semaphore;
     use tokio::sync::oneshot;
     use tokio::time::Instant;
 
@@ -292,6 +318,68 @@ mod tests {
         wait_until_idle(&operations, "usage:codex").await;
         let value = operations.value("usage:codex", None, || async { 3 }).await;
         assert_eq!(value, Ok(3));
+    }
+
+    /// While the gated start waits, eight operations on other keys run at once
+    /// and hold every running permit. The gated start must not hold one, so
+    /// the eight can all reach the permit stage before its gate opens. If the
+    /// gate were awaited after taking a permit, only seven could start here.
+    #[tokio::test(start_paused = true)]
+    async fn a_gated_start_holds_no_permit_while_it_waits() {
+        let operations = ServeOperations::<u32>::default();
+        let waiting = operations.clone();
+        let gated = tokio::spawn(async move {
+            waiting
+                .value_gated(
+                    "usage:claude",
+                    None,
+                    || tokio::time::sleep(Duration::from_secs(10)).boxed(),
+                    || async { 1 },
+                )
+                .await
+        });
+        tokio::time::sleep(Duration::from_millis(1)).await;
+
+        let release = Arc::new(Semaphore::new(0));
+        let running = Arc::new(AtomicUsize::new(0));
+        let mut others = Vec::new();
+        for index in 0..8 {
+            let key = format!("usage:other{index}");
+            let operations = operations.clone();
+            let release = Arc::clone(&release);
+            let running = Arc::clone(&running);
+            others.push(tokio::spawn(async move {
+                operations
+                    .value(&key, None, move || async move {
+                        running.fetch_add(1, Ordering::SeqCst);
+                        let _held = release.acquire().await;
+                        2
+                    })
+                    .await
+            }));
+        }
+        let started = Instant::now();
+        for _ in 0..200 {
+            if running.load(Ordering::SeqCst) == 8 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        assert_eq!(
+            running.load(Ordering::SeqCst),
+            8,
+            "all eight other keys ran while the gated start waited"
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "the eight ran before the gate's 10 s elapsed"
+        );
+
+        release.add_permits(8);
+        for other in others {
+            assert_eq!(other.await.unwrap(), Ok(2));
+        }
+        assert_eq!(gated.await.unwrap(), Ok(1));
     }
 
     #[tokio::test(start_paused = true)]
