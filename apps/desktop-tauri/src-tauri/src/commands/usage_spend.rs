@@ -266,11 +266,13 @@ impl UsageSpendCoordinator {
 
     /// Decide whether this request reuses a summary, builds one, or waits.
     ///
-    /// A cached summary is reused only when its key matches this request. The
-    /// key covers the reporting period, the hidden-source and privacy settings
-    /// and the provider snapshots, so a summary built for other settings is
-    /// never served. While a build runs, a request with a different key waits
-    /// for it and then builds its own summary.
+    /// While a build runs, a request that is not forced gets the last summary
+    /// when only the provider snapshots differ (stale while revalidate),
+    /// instead of queueing a second full scan. A summary built for another
+    /// day, period or privacy setting is never served; such a request waits
+    /// for the build and then builds its own. The stale summary carries no
+    /// refresh owner, so it can never clear the indexing state of the build
+    /// that produced it.
     fn claim_build(&mut self, key: &str, force_refresh: bool) -> UsageSpendBuildClaim {
         if let Some(existing) = self.reusable(key, force_refresh) {
             return UsageSpendBuildClaim::Reuse(Box::new(BuiltUsageSpendSummary {
@@ -281,6 +283,19 @@ impl UsageSpendCoordinator {
             }));
         }
         if self.building {
+            if !force_refresh
+                && let Some(existing) = self
+                    .cache
+                    .as_ref()
+                    .filter(|existing| key_scope(&existing.key) == key_scope(key))
+            {
+                return UsageSpendBuildClaim::Reuse(Box::new(BuiltUsageSpendSummary {
+                    key: existing.key.clone(),
+                    summary: existing.summary.clone(),
+                    model_sources: existing.model_sources.clone(),
+                    refresh_owner: None,
+                }));
+            }
             return UsageSpendBuildClaim::Wait;
         }
         self.building = true;
@@ -512,6 +527,14 @@ fn build_usage_spend_summary_cached(
         model_sources,
         refresh_owner,
     })
+}
+
+/// The part of a cache key before the provider revisions: the day, the
+/// reporting period and the hidden-source and privacy settings.
+fn key_scope(key: &str) -> &str {
+    key.match_indices('|')
+        .nth(4)
+        .map_or(key, |(index, _)| &key[..index])
 }
 
 fn usage_spend_cache_key(

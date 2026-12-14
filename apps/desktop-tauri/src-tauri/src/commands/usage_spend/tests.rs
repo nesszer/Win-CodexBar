@@ -96,6 +96,40 @@ fn request_with_another_key_waits_for_the_running_build() {
 }
 
 #[test]
+fn request_with_only_new_provider_revisions_reuses_the_last_summary_while_building() {
+    let mut coordinator = UsageSpendCoordinator::default();
+    let owner = coordinator.begin("2026-12-14|7d|true|false|false|codex:1".to_string());
+    coordinator.cache = Some(cached_summary(
+        "2026-12-14|7d|true|false|false|codex:1",
+        Some(owner),
+    ));
+    assert!(matches!(
+        coordinator.claim_build("2026-12-14|7d|true|false|false|codex:2", false),
+        UsageSpendBuildClaim::Build
+    ));
+
+    // Same day, period and privacy settings: serve the last summary without
+    // its refresh owner instead of queueing another full scan.
+    match coordinator.claim_build("2026-12-14|7d|true|false|false|codex:3", false) {
+        UsageSpendBuildClaim::Reuse(built) => {
+            assert_eq!(built.key, "2026-12-14|7d|true|false|false|codex:1");
+            assert!(built.refresh_owner.is_none());
+        }
+        _ => panic!("expected the last summary while the build runs"),
+    }
+    // Another privacy setting must not get it.
+    assert!(matches!(
+        coordinator.claim_build("2026-12-14|7d|true|false|true|codex:3", false),
+        UsageSpendBuildClaim::Wait
+    ));
+    // Nor another reporting period.
+    assert!(matches!(
+        coordinator.claim_build("2026-12-14|30d|true|false|false|codex:3", false),
+        UsageSpendBuildClaim::Wait
+    ));
+}
+
+#[test]
 fn forced_request_waits_for_the_running_build() {
     let mut coordinator = UsageSpendCoordinator {
         cache: Some(cached_summary("key:a", None)),
