@@ -4782,7 +4782,7 @@
       "name": "rustls-webpki",
       "ecosystem": "cargo",
       "versions": [
-        "0.103.13"
+        "0.103.17"
       ],
       "authors": [],
       "url": "https://github.com/rustls/webpki",
@@ -7270,7 +7270,7 @@
       "name": "webpki-roots",
       "ecosystem": "cargo",
       "versions": [
-        "1.0.7"
+        "1.0.12"
       ],
       "authors": [],
       "url": "https://github.com/rustls/webpki-roots",
