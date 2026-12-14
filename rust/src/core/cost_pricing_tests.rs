@@ -899,6 +899,7 @@ gpt-6.1-sol 2e-6 1e-5 1e-7 Some(2.5e-6) None Some((4e-6, 1.5e-5, 2e-7, Some(5e-6
 gpt-6.1-terra 1e-6 5e-6 5e-8 Some(1.25e-6) None Some((2e-6, 7.5e-6, 1e-7, Some(2.5e-6)))
 gpt-6.2-astra 8e-6 4e-5 4e-7 Some(1e-5) None Some((1.6e-5, 6e-5, 8e-7, Some(2e-5)))
 gpt-6.2-sol 2e-6 1e-5 1e-7 Some(2.5e-6) None Some((4e-6, 1.5e-5, 2e-7, Some(5e-6)))
+gpt-6.3-astra 8e-6 4e-5 4e-7 Some(1e-5) None Some((1.6e-5, 6e-5, 8e-7, Some(2e-5)))
 "
     );
     assert_eq!(
@@ -1044,6 +1045,41 @@ fn gpt_6_2_rates_match_the_upstream_table() {
     assert!((sol - 0.00262).abs() < 1e-12, "sol: {sol}");
     let astra = CostUsagePricing::codex_cost_usd("gpt-6.2-astra", 1_000, 200, 100).unwrap();
     assert!((astra - 0.01048).abs() < 1e-12, "astra: {astra}");
+}
+
+#[test]
+fn gpt_6_3_astra_rates_match_the_upstream_table() {
+    // Upstream CostUsagePricing.swift:169-170: same rates as gpt-6.2-astra.
+    // 8e-6 in, 4e-7 cached, 1e-5 cache write, 4e-5 out; long context above 272K.
+    let short = CostUsagePricing::codex_cost_usd("gpt-6.3-astra", 1_000, 200, 100).unwrap();
+    assert!((short - 0.01048).abs() < 1e-12, "short: {short}");
+    let with_writes =
+        CostUsagePricing::codex_cost_usd_with_cache_write("gpt-6.3-astra", 1_000, 200, 300, 100)
+            .unwrap();
+    let expected = 500.0 * 8e-6 + 200.0 * 4e-7 + 300.0 * 1e-5 + 100.0 * 4e-5;
+    assert!(
+        (with_writes - expected).abs() < 1e-12,
+        "writes: {with_writes}"
+    );
+    // Whole request above 272K bills at long-context rates:
+    // 250_000 * 1.6e-5 + 50_000 * 8e-7 + 10_000 * 6e-5 = 4.64.
+    let long = CostUsagePricing::codex_cost_usd("gpt-6.3-astra", 300_000, 50_000, 10_000).unwrap();
+    assert!((long - 4.64).abs() < 1e-9, "long: {long}");
+}
+
+#[test]
+fn gpt_6_3_astra_fast_lane_is_two_times_and_covers_long_context() {
+    assert_eq!(
+        CostUsagePricing::codex_api_fast_multiplier("gpt-6.3-astra"),
+        Some(2.0)
+    );
+    assert!(CostUsagePricing::codex_fast_lane_covers(
+        "gpt-6.3-astra",
+        300_000
+    ));
+    let cost = CostUsagePricing::codex_fast_cost_usd("gpt-6.3-astra", 300_000, 50_000, 10_000)
+        .expect("gpt-6.3-astra Fast lane covers long context");
+    assert!((cost - 9.28).abs() < 1e-9, "{cost}");
 }
 
 #[test]

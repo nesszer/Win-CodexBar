@@ -61,6 +61,11 @@ const GET_USER_STATUS_PATH: &str = "/exa.language_server_pb.LanguageServerServic
 const QUOTA_SUMMARY_PATH: &str =
     "/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary";
 
+/// Upstream `usageDecreaseTolerance` for Antigravity burndown history: a used
+/// percent drop of up to this many points between readings with the same known
+/// reset keeps the recorded history.
+pub const USAGE_DECREASE_TOLERANCE_PERCENT: f64 = 2.5;
+
 /// Serialize task-owned `agy` launches so concurrent app surfaces never start
 /// multiple interactive CLI servers at the same time.
 #[cfg(windows)]
