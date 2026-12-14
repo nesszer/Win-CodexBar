@@ -12,6 +12,8 @@ mod cost_pricing;
 pub mod curl_capture;
 mod display_detail;
 mod fetch_context_builder;
+#[cfg(test)]
+pub(crate) use fetch_context_builder::test_browser_cookie;
 mod hook_transition;
 mod hooks;
 
