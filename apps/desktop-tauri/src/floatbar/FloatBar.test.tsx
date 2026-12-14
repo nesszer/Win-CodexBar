@@ -1049,6 +1049,24 @@ describe("FloatBar", () => {
     });
   });
 
+  it("keeps a selected non-balance metric's percentage for a balance-only provider", async () => {
+    const base = snapshot("deepseek", "DeepSeek", 0, { resetDescription: "¥231.01" });
+    tauriMocks.getCachedProviders.mockResolvedValue([
+      {
+        ...base,
+        balanceText: "¥231.01",
+        selectedMetric: { ...base.primary, usedPercent: 40, windowMinutes: 1440, resetDescription: null },
+      },
+    ]);
+    tauriMocks.getSettingsSnapshot.mockResolvedValue(settings({ enabledProviders: ["deepseek"] }));
+    const { container } = renderFloatBar(bootstrap({ enabledProviders: ["deepseek"] }));
+    await waitFor(() => {
+      const pct = container.querySelector(".floatbar__pct")?.textContent ?? "";
+      expect(pct).toContain("%");
+      expect(pct).not.toContain("¥231.01");
+    });
+  });
+
   it("applies warning tone when remaining drops below the high threshold", async () => {
     // highUsageThreshold = 70 → high-remaining cutoff = 30%.
     // claude at 80% used → 20% remaining → critical (also below crit cutoff 10).

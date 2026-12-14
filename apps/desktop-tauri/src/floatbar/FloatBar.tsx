@@ -464,7 +464,8 @@ function ProviderPill({
   // A balance-only provider (upstream `balanceOnly`) reports no quota
   // percentage, so its single metric shows the balance text instead.
   const balanceText = localizeProviderText(provider.balanceText?.trim(), t) || null;
-  const showBalance = metrics.length === 1 ? balanceText : null;
+  // Only the primary (balance) lane: a selected extra window keeps its own label.
+  const showBalance = metrics.length === 1 && metrics[0].lane === "primary" ? balanceText : null;
   const resetTexts = [
     useWindowResetText(showBalance ? null : metrics[0].window, resetRelative),
     useWindowResetText(metrics[1]?.window ?? null, resetRelative),
