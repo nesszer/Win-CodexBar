@@ -886,7 +886,9 @@ mod tests {
     fn antigravity_family_windows_replace_aggregate_hook_lanes() {
         let settings = Settings::default();
         let mut usage = crate::core::UsageSnapshot::new(RateWindow::new(40.0));
-        usage.quota_family_windows = vec![
+        // A snapshot cached before `quota_family_windows` existed carries the
+        // families only in the extras; selection falls back to them.
+        usage.extra_rate_windows = vec![
             crate::core::NamedRateWindow::new(
                 "antigravity-quota-summary-gemini-weekly",
                 "Gemini weekly",

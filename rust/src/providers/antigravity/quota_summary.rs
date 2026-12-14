@@ -480,8 +480,14 @@ pub(crate) fn family_quota_lanes(
     if provider != ProviderId::Antigravity {
         return None;
     }
-    let families: Vec<&NamedRateWindow> = usage
-        .quota_family_windows
+    // Snapshots cached before `quota_family_windows` existed carry the
+    // families only in the extras.
+    let source = if usage.quota_family_windows.is_empty() {
+        &usage.extra_rate_windows
+    } else {
+        &usage.quota_family_windows
+    };
+    let families: Vec<&NamedRateWindow> = source
         .iter()
         .filter(|named| named.id.starts_with(WINDOW_ID_PREFIX))
         .collect();
