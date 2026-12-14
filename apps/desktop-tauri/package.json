@@ -1,7 +1,7 @@
 {
   "name": "desktop-tauri",
   "private": true,
-  "version": "0.70.0",
+  "version": "0.85.0",
   "packageManager": "pnpm@11.25.0",
   "type": "module",
   "scripts": {
