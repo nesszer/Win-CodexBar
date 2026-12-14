@@ -230,7 +230,10 @@ impl CodeBuddyProvider {
         if let Some(from_file) = read_cookie_file() {
             return Ok(Credential::Cookie(from_file));
         }
-        if let Some(token) = read_login_token() {
+        // An isolated token account must not pick up the machine's own login.
+        if !ctx.token_account_isolated
+            && let Some(token) = read_login_token()
+        {
             return Ok(Credential::Bearer(token));
         }
         self.browser_cookie_credential()
@@ -940,6 +943,13 @@ fn number_field(value: &Value, keys: &[&str]) -> Option<f64> {
 impl Provider for CodeBuddyProvider {
     fn id(&self) -> ProviderId {
         ProviderId::CodeBuddy
+    }
+
+    /// Browser cookies come last, after the cookie file and the local login
+    /// token. If the shell imported them up front as a manual cookie, they
+    /// would hide the token.
+    fn owns_browser_cookie_resolution(&self) -> bool {
+        true
     }
 
     async fn fetch_usage(&self, ctx: &FetchContext) -> Result<ProviderFetchResult, ProviderError> {

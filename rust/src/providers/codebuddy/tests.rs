@@ -695,6 +695,22 @@ async fn reads_login_token_from_auth_file_and_resolves_it() {
         Credential::Bearer(token) => assert_eq!(token, "local-token"),
         other => panic!("expected bearer token, got {other:?}"),
     }
+
+    // An isolated token account never uses the machine's own login token.
+    let isolated = FetchContext {
+        source_mode: SourceMode::Auto,
+        token_account_isolated: true,
+        ..Default::default()
+    };
+    assert!(!matches!(
+        CodeBuddyProvider::new().resolve_credential(&isolated),
+        Ok(Credential::Bearer(_))
+    ));
+}
+
+#[test]
+fn codebuddy_owns_browser_cookie_resolution() {
+    assert!(CodeBuddyProvider::new().owns_browser_cookie_resolution());
 }
 
 #[tokio::test]
