@@ -273,3 +273,38 @@ fn plan_observation_is_carried_from_fetch_result_for_the_hook() {
         ProviderUsageSnapshot::from_fetch_result(ProviderId::Codex, &metadata, &result, None, None);
     assert!(snapshot.plan_observation.is_none());
 }
+
+/// U87-006: Nous Portal leaves its day and week lane labels to the provider
+/// spec (`nous::tests` asserts the snapshot carries none), so the bridge must
+/// name them Daily and Weekly and label the month lane by its cadence.
+#[test]
+fn nous_lanes_take_daily_weekly_and_monthly_labels_at_the_bridge() {
+    let now = chrono::Utc::now();
+    let window = |used: f64, minutes: u32, days: i64| {
+        RateWindow::with_details(
+            used,
+            Some(minutes),
+            Some(now + chrono::Duration::days(days)),
+            None,
+        )
+    };
+    let usage = codexbar::core::UsageSnapshot::new(window(10.0, 1_440, 1))
+        .with_secondary(window(30.0, 10_080, 4))
+        .with_tertiary(window(50.0, 43_200, 20));
+    let metadata = codexbar::core::instantiate_provider(ProviderId::Nous)
+        .metadata()
+        .clone();
+    let result = ProviderFetchResult::new(usage, "api");
+    let bridged = serde_json::to_value(ProviderUsageSnapshot::from_fetch_result(
+        ProviderId::Nous,
+        &metadata,
+        &result,
+        None,
+        None,
+    ))
+    .unwrap();
+
+    assert_eq!(bridged["primaryLabel"], "Daily");
+    assert_eq!(bridged["secondaryLabel"], "Weekly");
+    assert_eq!(bridged["tertiaryLabel"], "monthly");
+}
