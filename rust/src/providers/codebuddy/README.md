@@ -96,7 +96,8 @@ with `X-Domain: www.codebuddy.cn`. It is used only when:
 
 - `auth.accessToken` is a plaintext string (an encrypted `$wbEncrypted`
   envelope is skipped),
-- `auth.tokenType` is `Bearer` (when present), and
+- `auth.tokenType` is required and must be the string `Bearer` (compared
+  case-insensitively), and
 - `auth.expiresAt` is in the future.
 
 Otherwise the cookie sources are tried. A token the billing API rejects
