@@ -165,6 +165,9 @@ fn replace_token(
     account_ref: &str,
     token: &str,
 ) -> anyhow::Result<String> {
+    if account_ref.trim().is_empty() {
+        anyhow::bail!("Choose an account label, ID or number.");
+    }
     if token.trim().is_empty() {
         anyhow::bail!("The token is empty.");
     }
@@ -309,6 +312,16 @@ mod tests {
         assert_eq!(data.accounts[0].added_at, before.added_at);
         assert_eq!(data.accounts[1].token, "old-home");
         assert_eq!(data.active_index, 1);
+    }
+
+    #[test]
+    fn update_refuses_an_empty_account_reference_without_changes() {
+        let mut data = two_accounts();
+
+        assert!(replace_token(&mut data, "", "new").is_err());
+        assert!(replace_token(&mut data, "  ", "new").is_err());
+        assert_eq!(data.accounts[0].token, "old-work");
+        assert_eq!(data.accounts[1].token, "old-home");
     }
 
     #[test]
