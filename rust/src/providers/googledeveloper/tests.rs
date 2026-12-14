@@ -179,8 +179,16 @@ async fn fetch_web_with(
         .await
 }
 
+/// Fixed test clock, 2026-12-15 12:00 UTC. It must stay before the fixture
+/// grant expiries (2027-11-07 and later) and after the [1, 0] lapsed ones.
+fn fixed_now() -> DateTime<Utc> {
+    DateTime::from_timestamp(1797336000, 0).unwrap()
+}
+
 fn provider(server: &ServerGuard) -> GoogleDeveloperProvider {
-    GoogleDeveloperProvider::with_base_url(&server.url())
+    let mut provider = GoogleDeveloperProvider::with_base_url(&server.url());
+    provider.clock = fixed_now;
+    provider
 }
 
 async fn walk(server: &ServerGuard) -> Result<ProviderFetchResult, ProviderError> {

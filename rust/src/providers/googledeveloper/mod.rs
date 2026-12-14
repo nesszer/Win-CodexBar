@@ -73,6 +73,9 @@ pub struct GoogleDeveloperProvider {
     metadata: ProviderMetadata,
     client: Option<Client>,
     base_url: String,
+    /// The clock that decides which grants have expired. Production reads the
+    /// wall clock; tests pin it so fixture expiries do not drift.
+    clock: fn() -> DateTime<Utc>,
 }
 
 /// What one browser session produced.
@@ -149,6 +152,7 @@ impl GoogleDeveloperProvider {
             },
             client,
             base_url: base_url.trim_end_matches('/').to_owned(),
+            clock: Utc::now,
         }
     }
 
@@ -232,7 +236,7 @@ impl GoogleDeveloperProvider {
             let Rpc::Payload(payload) = rpc else {
                 continue;
             };
-            match parse_credit(&payload, Utc::now())? {
+            match parse_credit(&payload, (self.clock)())? {
                 Credit::Applied(credit) => {
                     return Ok(SessionOutcome::Usage(Box::new(applied_result(
                         &credit, &email,
