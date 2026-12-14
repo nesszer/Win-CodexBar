@@ -2,6 +2,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 fn main() {
     emit_build_date();
+    // tauri_build links the VC runtime statically and the UCRT dynamically when
+    // STATIC_VCRUNTIME=true (`tauri build` sets it; the release builder sets
+    // false). It doesn't declare the variable, so Cargo would keep the old link
+    // arguments after the value changes.
+    println!("cargo:rerun-if-env-changed=STATIC_VCRUNTIME");
     tauri_build::build()
 }
 
