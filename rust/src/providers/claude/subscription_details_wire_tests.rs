@@ -83,3 +83,13 @@ fn account_plan_comes_from_the_chosen_membership() {
     // Another organization's membership never supplies the plan.
     assert_eq!(account.plan_tier("org-x"), None);
 }
+
+#[test]
+fn account_plan_ignores_the_top_level_tier_without_the_chosen_membership() {
+    let account: AccountResponse = serde_json::from_str(
+        r#"{"email_address":"a@b.c","rate_limit_tier":"default_claude_max_20x","memberships":[
+        {"organization":{"uuid":"org-free","rate_limit_tier":"default_claude_ai"}}]}"#,
+    )
+    .expect("account");
+    assert_eq!(account.plan_tier("org-123"), None);
+}

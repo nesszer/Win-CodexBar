@@ -166,9 +166,10 @@ impl Organization {
             .any(|c| c.eq_ignore_ascii_case(capability))
     }
 
-    /// Exactly `["api"]`, as in CodexBar's `ClaudeWebOrganizationResponse.isApiOnly`.
+    /// CodexBar's `isApiOnly` (upstream #5444): the capabilities contain `api`
+    /// and not `chat`, compared case-insensitively.
     fn is_api_only(&self) -> bool {
-        matches!(self.capabilities.as_slice(), [only] if only.eq_ignore_ascii_case("api"))
+        self.has_capability("api") && !self.has_capability("chat")
     }
 }
 
@@ -183,6 +184,22 @@ fn select_organization(orgs: Vec<Organization>) -> Option<String> {
         .or_else(|| orgs.iter().position(|o| !o.is_api_only()))
         .unwrap_or(0);
     orgs.into_iter().nth(index).map(|o| o.uuid)
+}
+
+/// The fallback candidates besides `chosen` (upstream #5444): chat-capable
+/// organizations first, then the others that are not API-only. Each group keeps
+/// list order and repeats are dropped, so an organization that cannot hold a
+/// chat session never uses up a probe ahead of one that can.
+fn fallback_organization_ids(orgs: &[Organization], chosen: &str) -> Vec<String> {
+    let chat = orgs.iter().filter(|o| o.has_capability("chat"));
+    let other = orgs
+        .iter()
+        .filter(|o| !o.has_capability("chat") && !o.is_api_only());
+    let mut seen = std::collections::HashSet::new();
+    chat.chain(other)
+        .filter(|o| o.uuid != chosen && seen.insert(o.uuid.as_str()))
+        .map(|o| o.uuid.clone())
+        .collect()
 }
 
 /// Usage response from Claude API.
@@ -344,9 +361,6 @@ struct ExtraUsageResponse {
 struct AccountResponse {
     email_address: Option<String>,
 
-    #[serde(rename = "rate_limit_tier")]
-    rate_limit_tier: Option<String>,
-
     #[serde(default)]
     memberships: Vec<AccountMembership>,
 }
@@ -363,9 +377,9 @@ struct AccountOrganization {
 }
 
 impl AccountResponse {
-    /// Plan tier of the chosen org's membership; the top-level tier is the
-    /// last resort. Another organization's membership never supplies the plan
-    /// (upstream #5444).
+    /// Plan tier of the chosen organization's membership (upstream #5444).
+    /// Another organization's membership never supplies the plan, and without
+    /// one for the chosen organization there is no plan tier.
     fn plan_tier(&self, org_id: &str) -> Option<&str> {
         self.memberships
             .iter()
@@ -377,7 +391,6 @@ impl AccountResponse {
             })
             .and_then(|m| m.organization.as_ref())
             .and_then(|o| o.rate_limit_tier.as_deref())
-            .or(self.rate_limit_tier.as_deref())
     }
 
     fn is_member_of(&self, org_id: &str) -> bool {
@@ -511,7 +524,7 @@ impl ClaudeWebApiFetcher {
 
         // Step 2: Fetch usage data. A Free plus a Team login can pick the Free
         // organization, which has no window: then up to FALLBACK_MAX_ORGS other
-        // organizations are probed, in list order, within FALLBACK_BUDGET, and
+        // organizations are probed, chat-capable first, within FALLBACK_BUDGET, and
         // the first with windows is read. The probes stop on a 429 from the
         // primary billing or a fallback usage request. A `lastActiveOrg` cookie
         // is the user's own choice and stays, and so does a spend-only
@@ -544,6 +557,8 @@ impl ClaudeWebApiFetcher {
                             break;
                         }
                         Ok(Err(error)) if is_rate_limited(&error) => break,
+                        // A Cloudflare challenge on a fallback ends the fetch (upstream #5444).
+                        Ok(Err(error)) if is_cloudflare_challenge(&error) => return Err(error),
                         Ok(_) => {}
                         Err(_) => break,
                     }
@@ -695,8 +710,8 @@ impl ClaudeWebApiFetcher {
             .ok_or_else(|| ProviderError::Parse("No organizations found".to_string()))
     }
 
-    /// The organizations besides `chosen`, in list order; empty when the list
-    /// cannot be read.
+    /// The fallback candidates besides `chosen`, in CodexBar's order; empty
+    /// when the list cannot be read.
     async fn other_organization_ids(
         &self,
         chosen: &str,
@@ -707,11 +722,7 @@ impl ClaudeWebApiFetcher {
             .get_json::<Vec<Organization>>(&url, headers, "organizations")
             .await
         {
-            Ok(orgs) => orgs
-                .into_iter()
-                .filter(|o| o.uuid != chosen && !o.is_api_only())
-                .map(|o| o.uuid)
-                .collect(),
+            Ok(orgs) => fallback_organization_ids(&orgs, chosen),
             Err(_) => Vec::new(),
         }
     }
@@ -1041,6 +1052,11 @@ fn parse_prepaid_balance(body: &str) -> Option<PrepaidBalance> {
         amount_dollars: response.amount / 100.0,
         currency_code: currency,
     })
+}
+
+/// Whether a failed web request was the Cloudflare challenge.
+fn is_cloudflare_challenge(error: &ProviderError) -> bool {
+    matches!(error, ProviderError::Other(message) if message.as_str() == CLOUDFLARE_CHALLENGE_MESSAGE)
 }
 
 /// Whether a failed web request was answered with HTTP 429. `get_json` reports
