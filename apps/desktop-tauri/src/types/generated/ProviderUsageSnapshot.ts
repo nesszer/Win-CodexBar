@@ -21,7 +21,13 @@ export type ProviderUsageSnapshot = { tertiaryLabel: string | null, providerId: 
  * Locale key that names the secondary lane instead of `secondary_label`
  * (provider-owned, see `UsageSnapshot::secondary_label_key`).
  */
-secondaryLabelKey?: string, modelSpecific: RateWindowSnapshot | null, tertiary: RateWindowSnapshot | null, extraRateWindows: Array<NamedRateWindowSnapshot>, inventory?: Array<ProviderInventoryItemSnapshot>, displayDetails?: Array<ProviderDisplayDetailSnapshot>, cost: CostSnapshotBridge | null, planName: string | null, accountEmail: string | null, 
+secondaryLabelKey?: string, modelSpecific: RateWindowSnapshot | null, tertiary: RateWindowSnapshot | null, extraRateWindows: Array<NamedRateWindowSnapshot>, inventory?: Array<ProviderInventoryItemSnapshot>, displayDetails?: Array<ProviderDisplayDetailSnapshot>, 
+/**
+ * Short balance text for a balance-only provider (upstream
+ * `balanceOnly`); the tray status and float bar show it in place of a
+ * percentage. Absent for metered providers and when no balance is known.
+ */
+balanceText?: string, cost: CostSnapshotBridge | null, planName: string | null, accountEmail: string | null, 
 /**
  * Header-only label of the active token account (upstream shows it when
  * the provider reports no email). Never used for history or warning keys.

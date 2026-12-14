@@ -377,6 +377,7 @@ function MetricSegment({
   showResetInline,
   resetIconSize,
   problemLabel,
+  textLabel = false,
 }: {
   label: string;
   rateWindow: RateWindowSnapshot;
@@ -386,11 +387,13 @@ function MetricSegment({
   resetIconSize: number;
   /** Set while the provider is in an error state; replaces the percentage. */
   problemLabel: string | null;
+  /** The label is provider text (a balance), so it sizes like informational text. */
+  textLabel?: boolean;
 }) {
-  // Only percentages size the warning placeholder; informational text would
-  // widen the pill after an error.
+  // Only percentages size the warning placeholder; text labels would widen the
+  // pill after an error.
   const lastPercentageLabel = useRef("0%");
-  if (!problemLabel && !rateWindow.isInformational) lastPercentageLabel.current = label;
+  if (!problemLabel && !rateWindow.isInformational && !textLabel) lastPercentageLabel.current = label;
 
   return (
     <span className="floatbar__text" data-tauri-drag-region>
@@ -458,8 +461,13 @@ function ProviderPill({
   const state = describeProviderState(provider.errorState);
   // An error collapses the pill to its first metric with a warning mark.
   const metrics = pillMetrics(provider, showWeekly && !state.isProblem);
+  // A balance-only provider (upstream `balanceOnly`) reports no quota
+  // percentage, so its single metric shows the balance text instead.
+  const balanceText = localizeProviderText(provider.balanceText?.trim(), t) || null;
+  // Only the primary (balance) lane: a selected extra window keeps its own label.
+  const showBalance = metrics.length === 1 && metrics[0].lane === "primary" ? balanceText : null;
   const resetTexts = [
-    useWindowResetText(metrics[0].window, resetRelative),
+    useWindowResetText(showBalance ? null : metrics[0].window, resetRelative),
     useWindowResetText(metrics[1]?.window ?? null, resetRelative),
     useWindowResetText(metrics[2]?.window ?? null, resetRelative),
   ];
@@ -484,14 +492,26 @@ function ProviderPill({
   let tone: PillTone = "ok";
   if (state.isProblem) tone = "crit";
   else {
-    for (const metric of metrics) {
-      const next = metricTone(metric, provider.providerId, thresholds);
+    metrics.forEach((metric, index) => {
+      const next =
+        index === 0 && showBalance
+          ? metric.window.isExhausted
+            ? "crit"
+            : "ok"
+          : metricTone(metric, provider.providerId, thresholds);
       if (TONE_RANK[next] > TONE_RANK[tone]) tone = next;
-    }
+    });
   }
 
   const displaySuffix = showAsUsed ? usedSuffix : remainingSuffix;
-  const labels = metrics.map((metric) => metricLabel(metric.window, showAsUsed, t));
+  // The balance text stands in for the first metric's percentage, so it reads
+  // like informational text: no used/left suffix.
+  const textOnly = metrics.map(
+    (metric, index) => (index === 0 && showBalance !== null) || metric.window.isInformational === true,
+  );
+  const labels = metrics.map((metric, index) =>
+    index === 0 && showBalance ? showBalance : metricLabel(metric.window, showAsUsed, t),
+  );
   const metricTitles = metrics.map((metric) => {
     if (!metric.rawLabel) return null;
     const localized = localizeWindowLabel(
@@ -512,10 +532,9 @@ function ProviderPill({
           const prefix = metricTitles[index]
             ? `${provider.displayName} (${metricTitles[index]})`
             : provider.displayName;
-          const head =
-            metric.window.isInformational
-              ? `${prefix}: ${labels[index]}`
-              : `${prefix}: ${labels[index]} ${displaySuffix}`;
+          const head = textOnly[index]
+            ? `${prefix}: ${labels[index]}`
+            : `${prefix}: ${labels[index]} ${displaySuffix}`;
           return [head, resetText, detailText].filter(Boolean).join("\n");
         })
         .join("\n");
@@ -528,9 +547,7 @@ function ProviderPill({
         provider.displayName,
         ...metrics.flatMap((metric, index) => [
           metricTitles[index],
-          metric.window.isInformational
-            ? labels[index]
-            : `${labels[index]} ${displaySuffix}`,
+          textOnly[index] ? labels[index] : `${labels[index]} ${displaySuffix}`,
           resetTexts[index],
         ]),
       ]
@@ -564,6 +581,7 @@ function ProviderPill({
             showResetInline={showSegmentReset[index]}
             resetIconSize={resetIconSize}
             problemLabel={state.isProblem ? stateLabel : null}
+            textLabel={index === 0 && showBalance !== null}
           />
         </span>
       ))}

@@ -18,6 +18,7 @@ import type {
   DetectedBrowserBridge,
   ProviderUsageSnapshot,
   QuotaWindowHistoryBridge,
+  RateWindowSnapshot,
   RegionOption,
   SettingsSnapshot,
   SpendModelRow,
@@ -72,6 +73,7 @@ export const PROOF_SCENARIO_NAMES = [
   "vercel",
   "vercel-team-id-invalid",
   "kimi-bonus-credits",
+  "deepseek-balance",
   "notion-personal-allowances",
   "long-detail-rows",
   "agent-sessions-hosts",
@@ -1841,6 +1843,33 @@ function kimiBonusCreditsScenario(now: Date): ProofScenario {
   };
 }
 
+/** A balance-only DeepSeek account: surfaces show the balance text, not a percent. */
+function deepseekBalanceScenario(now: Date): ProofScenario {
+  const primary: RateWindowSnapshot = {
+    ...rateWindow(now, 0, null, null),
+    resetDescription: "¥231.01",
+  };
+  const snapshot = providerSnapshot(
+    {
+      providerId: "deepseek",
+      displayName: "DeepSeek",
+      primary,
+      primaryLabel: "Balance",
+      updatedAt: isoBefore(now, 1),
+    },
+    { balanceText: "¥231.01" },
+  );
+  return {
+    name: "deepseek-balance",
+    settings: baseSettings({ enabledProviders: ["deepseek"], floatBarProviderIds: ["deepseek"] }),
+    catalog: PROOF_PROVIDER_CATALOG,
+    providers: [snapshot],
+    codexAccounts: emptyCodexAccounts(),
+    claudeAccounts: [],
+    localSpend: [],
+  };
+}
+
 /**
  * Notion personal allowances (upstream #5102), shaped like its sanitized real
  * capture: Standard 134.669 of 1,500 credits, Select 0 of 500, and the separate
@@ -2158,6 +2187,7 @@ const BUILDERS: Record<ProofScenarioName, (now: Date) => ProofScenario> = {
   vercel: vercelScenario,
   "vercel-team-id-invalid": vercelTeamIdInvalidScenario,
   "kimi-bonus-credits": kimiBonusCreditsScenario,
+  "deepseek-balance": deepseekBalanceScenario,
   "notion-personal-allowances": notionPersonalAllowancesScenario,
   "long-detail-rows": longDetailRowsScenario,
   "agent-sessions-hosts": agentSessionsHostsScenario,

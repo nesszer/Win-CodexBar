@@ -2,6 +2,7 @@
 
 ## [Windows] Unreleased
 
+- DeepSeek: the tray status and the float bar show the account balance (for example `¥231.01`) instead of a meaningless 0%/100% percentage, matching upstream's balance-only menu-bar display. The tray icon keeps its availability meter, and Paid/Granted stay on the card as display details.
 - Usage & Spend and the tray Overview: only one spend summary is built at a time. The Overview asked for a new summary after every provider refresh, and each request started its own full scan of the local Codex and Claude logs, so with large histories the scans piled up until CodexBar held hundreds of threads and many gigabytes of memory and provider refreshes stalled. A request that arrives while a summary is being built gets the previous summary when it was built for the same day, period and privacy settings; otherwise it waits for the running build, as a forced refresh does.
 - Tray card: Extra usage, spend and balance amounts follow Settings > General > Display currency, as the Overview total and Settings already did. "AUTO" keeps each provider's own currency; Codex credits and quota counts are unchanged.
 - Tray: a provider still waiting for its first reading shows a neutral "Fetching provider data…" line instead of a red "Loading provider data..." error with a copy button.
