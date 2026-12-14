@@ -131,6 +131,11 @@ Assert-True ($builderText -match [regex]::Escape('$env:STATIC_VCRUNTIME = "false
 Assert-True ($builderText -match [regex]::Escape('Push-Location -LiteralPath $desktopAppDir')) 'release build runs pnpm from the app folder so Corepack honors packageManager'
 Assert-True ($builderText -match [regex]::Escape('Join-Path $env:LOCALAPPDATA ''Programs\nodejs''')) 'release build finds the per-user Node the prerequisite check accepts'
 Assert-True ($prerequisiteText -match [regex]::Escape('$env:COREPACK_ENABLE_NETWORK = ''0''')) 'AssertOnly keeps Corepack offline'
+$builderNodeMinimum = [regex]::Match($builderText, '\$minimumNodeVersion\s*=\s*''(v[\d.]+)''').Groups[1].Value
+$prerequisiteNodeMinimum = [regex]::Match($prerequisiteText, '\$nodeFallbackVersion\s*=\s*''(v[\d.]+)''').Groups[1].Value
+Assert-True ($builderNodeMinimum -and $builderNodeMinimum -eq $prerequisiteNodeMinimum) 'release build requires the same minimum Node as the prerequisites'
+Assert-True ($builderText -match 'Assert-NodeMajor \$nodeVersion 24') 'release build checks the Node major before building'
+Assert-True ($builderText -notmatch 'Add-PathIfPresent \(Join-Path \$env:LOCALAPPDATA ''Programs\\nodejs''\)') 'per-user Node is never prepended ahead of the validated Node'
 Assert-True ($builderText -match [regex]::Escape('-WorkingDirectory $desktopAppDir')) 'release build runs the Tauri build from the app folder'
 Assert-True ($builderText -notmatch '"--dir",\s*"apps\\desktop-tauri"') 'release build no longer runs pnpm from the source root'
 Assert-True ($builderText -match '\$activePnpm -ne \$expectedPnpm') 'release build rejects a pnpm other than the pinned one'

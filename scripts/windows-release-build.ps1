@@ -83,8 +83,15 @@ foreach ($nodeRoot in @($env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:LOCALA
         Add-PathIfPresent (Join-Path $nodeRoot 'nodejs')
     }
 }
-# install-release-prerequisites.ps1 also accepts a per-user Node here.
-if ($env:LOCALAPPDATA) { Add-PathIfPresent (Join-Path $env:LOCALAPPDATA 'Programs\nodejs') }
+# install-release-prerequisites.ps1 also accepts a per-user Node here. Use it
+# only when no other Node is on PATH, and append it, so it can't shadow the
+# Node that the prerequisite check validated.
+if ($env:LOCALAPPDATA -and -not (Get-Command node -ErrorAction SilentlyContinue)) {
+    $userNodeDir = Join-Path $env:LOCALAPPDATA 'Programs\nodejs'
+    if (Test-Path -LiteralPath $userNodeDir -PathType Container) {
+        $env:Path = "$env:Path;$userNodeDir"
+    }
+}
 if ($env:APPDATA) { Add-PathIfPresent (Join-Path $env:APPDATA 'npm') }
 if ($env:LOCALAPPDATA) { Add-PathIfPresent (Join-Path $env:LOCALAPPDATA 'pnpm') }
 if ($env:LOCALAPPDATA) { Add-PathIfPresent (Join-Path $env:LOCALAPPDATA 'CodexBar\release-toolchain\pnpm') }
@@ -256,6 +263,14 @@ $env:Path = "$rustupBinDir;$env:Path"
 $cargo = Get-Command cargo -ErrorAction Stop
 $rustcCmd = Get-Command rustc -ErrorAction Stop
 $pnpm = Require-Command "pnpm"
+. (Join-Path $PSScriptRoot 'release-pipeline-common.ps1')
+# Same floor as install-release-prerequisites.ps1 ($nodeFallbackVersion).
+$minimumNodeVersion = 'v24.22.1'
+$node = Require-Command "node"
+$nodeVersion = ((& $node.Source --version) | Out-String).Trim()
+Assert-NodeMajor $nodeVersion 24 | Out-Null
+Assert-NodeVersionAtLeast $nodeVersion $minimumNodeVersion
+Write-Host "Node command: $($node.Source) ($nodeVersion)"
 Write-Host "Rustup command: $($rustup.Source)"
 Write-Host "Cargo command: $($cargo.Source)"
 Write-Host "Rustc command: $($rustcCmd.Source)"
