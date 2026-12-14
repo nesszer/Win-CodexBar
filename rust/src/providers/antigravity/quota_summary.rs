@@ -184,6 +184,7 @@ fn build_usage_snapshot(groups: Vec<QuotaSummaryGroup>) -> Result<UsageSnapshot,
             .with_secondary_label(label);
     }
 
+    snapshot.quota_family_windows = all_windows.clone();
     snapshot.extra_rate_windows = all_windows
         .into_iter()
         .filter(|window| !selected_ids.iter().any(|id| id == &window.id))
@@ -480,7 +481,7 @@ pub(crate) fn family_quota_lanes(
         return None;
     }
     let families: Vec<&NamedRateWindow> = usage
-        .extra_rate_windows
+        .quota_family_windows
         .iter()
         .filter(|named| named.id.starts_with(WINDOW_ID_PREFIX))
         .collect();
@@ -899,6 +900,35 @@ mod tests {
         assert_eq!(
             snapshot.extra_rate_windows[0].window.window_minutes,
             Some(WEEKLY_MINUTES)
+        );
+    }
+
+    #[test]
+    fn promoted_gemini_windows_stay_in_family_windows() {
+        let data = br#"{
+          "response": {"groups": [
+            {"displayName":"Gemini Models","buckets":[
+              {"bucketId":"gemini-5h","displayName":"5h","remainingFraction":0.1},
+              {"bucketId":"gemini-weekly","displayName":"Weekly","remainingFraction":0.9}
+            ]},
+            {"displayName":"Claude and GPT","buckets":[
+              {"bucketId":"3p-5h","displayName":"5-hour limit","remainingFraction":0.8}
+            ]}
+          ]}
+        }"#;
+        let snapshot = parse_usage_snapshot(data).unwrap();
+        assert_eq!(snapshot.quota_family_windows.len(), 3);
+        assert!(
+            snapshot
+                .quota_family_windows
+                .iter()
+                .any(|named| named.title == "Gemini 5-hour")
+        );
+        assert!(
+            snapshot
+                .extra_rate_windows
+                .iter()
+                .all(|named| named.title != "Gemini 5-hour" && named.title != "Gemini weekly")
         );
     }
 }

@@ -886,7 +886,7 @@ mod tests {
     fn antigravity_family_windows_replace_aggregate_hook_lanes() {
         let settings = Settings::default();
         let mut usage = crate::core::UsageSnapshot::new(RateWindow::new(40.0));
-        usage.extra_rate_windows = vec![
+        usage.quota_family_windows = vec![
             crate::core::NamedRateWindow::new(
                 "antigravity-quota-summary-gemini-weekly",
                 "Gemini weekly",
@@ -931,6 +931,36 @@ mod tests {
             .map(|lane| (lane.key.window, lane.key.window_id.as_deref()))
             .collect();
         assert_eq!(claude_keys, vec![(HookQuotaWindow::Session, None)]);
+    }
+
+    #[test]
+    fn antigravity_promoted_gemini_lane_survives_claude_gpt_window() {
+        let settings = Settings::default();
+        let gemini_session = crate::core::NamedRateWindow::new(
+            "antigravity-quota-summary-gemini-5h",
+            "Gemini 5-hour",
+            RateWindow::with_details(90.0, Some(300), None, None),
+        );
+        let claude_session = crate::core::NamedRateWindow::new(
+            "antigravity-quota-summary-3p-5h",
+            "Claude/GPT 5-hour",
+            RateWindow::with_details(20.0, Some(300), None, None),
+        );
+        // The promoted Gemini session is the primary window and is not in extras.
+        let mut usage = crate::core::UsageSnapshot::new(gemini_session.window.clone())
+            .with_primary_label("Gemini 5h");
+        usage.extra_rate_windows = vec![claude_session.clone()];
+        usage.quota_family_windows = vec![gemini_session, claude_session];
+
+        let lanes = hooks_watch_lanes(ProviderId::Antigravity, &usage, &settings, Some("a"));
+        assert!(lanes.iter().any(|lane| {
+            lane.key.window == HookQuotaWindow::Session
+                && lane.key.window_id.as_deref() == Some("antigravity-quota-summary-gemini-5h")
+        }));
+        assert!(
+            !lanes.iter().any(|lane| lane.key.window_id.is_none()),
+            "aggregate lanes must stay out when family lanes exist"
+        );
     }
 
     #[test]
