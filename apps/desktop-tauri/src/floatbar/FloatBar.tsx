@@ -495,7 +495,9 @@ function ProviderPill({
     metrics.forEach((metric, index) => {
       const next =
         index === 0 && showBalance
-          ? "ok"
+          ? metric.window.isExhausted
+            ? "crit"
+            : "ok"
           : metricTone(metric, provider.providerId, thresholds);
       if (TONE_RANK[next] > TONE_RANK[tone]) tone = next;
     });

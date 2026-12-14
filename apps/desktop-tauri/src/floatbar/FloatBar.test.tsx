@@ -1049,6 +1049,21 @@ describe("FloatBar", () => {
     });
   });
 
+  it("keeps the critical tone for an exhausted balance", async () => {
+    tauriMocks.getCachedProviders.mockResolvedValue([
+      {
+        ...snapshot("deepseek", "DeepSeek", 100, { resetDescription: "¥0.00 - add credits", exhausted: true }),
+        balanceText: "¥0.00 - add credits",
+      },
+    ]);
+    tauriMocks.getSettingsSnapshot.mockResolvedValue(settings({ enabledProviders: ["deepseek"] }));
+    const { container } = renderFloatBar(bootstrap({ enabledProviders: ["deepseek"] }));
+    await waitFor(() => {
+      expect(container.querySelector(".floatbar__pct")?.textContent).toBe("¥0.00 - add credits");
+      expect(container.querySelector(".floatbar__pill--crit")).not.toBeNull();
+    });
+  });
+
   it("keeps a selected non-balance metric's percentage for a balance-only provider", async () => {
     const base = snapshot("deepseek", "DeepSeek", 0, { resetDescription: "¥231.01" });
     tauriMocks.getCachedProviders.mockResolvedValue([
