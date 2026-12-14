@@ -244,12 +244,20 @@ fn offline_conversation_count_in(home: &Path) -> usize {
     offline_conversation_count_with_roots(&roots, &tokscale_sessions)
 }
 
+/// T3 Code's ACP root is read by the history scan only. Upstream
+/// `AntigravityOfflineStore.countConversations` counts the CLI and app roots,
+/// so an ACP-only home must not look like offline history.
+fn is_acp_conversation_root(root: &Path) -> bool {
+    root.ends_with(Path::new("antigravity-acp").join("conversations"))
+}
+
 fn offline_conversation_count_with_roots(
     database_roots: &[PathBuf],
     tokscale_sessions: &Path,
 ) -> usize {
     let db_count = database_roots
         .iter()
+        .filter(|root| !is_acp_conversation_root(root))
         .map(|root| count_extension(root, "db"))
         .sum::<usize>();
     if db_count > 0 {
@@ -402,6 +410,21 @@ mod tests {
             .join("sessions");
         fs::create_dir_all(&cache).unwrap();
         fs::write(cache.join("one.jsonl"), b"{}\n").unwrap();
+        assert_eq!(offline_conversation_count_in(dir.path()), 1);
+    }
+
+    #[test]
+    fn offline_count_ignores_t3_code_acp_databases() {
+        let dir = tempfile::tempdir().unwrap();
+        let gemini_base = dir.path().join(".gemini");
+        let acp_root = gemini_base.join("antigravity-acp").join("conversations");
+        fs::create_dir_all(&acp_root).unwrap();
+        fs::write(acp_root.join("acp.db"), b"not sqlite").unwrap();
+        assert_eq!(offline_conversation_count_in(dir.path()), 0);
+
+        let cli_root = gemini_base.join("antigravity-cli").join("conversations");
+        fs::create_dir_all(&cli_root).unwrap();
+        fs::write(cli_root.join("cli.db"), b"not sqlite").unwrap();
         assert_eq!(offline_conversation_count_in(dir.path()), 1);
     }
 
