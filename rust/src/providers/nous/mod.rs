@@ -410,6 +410,8 @@ fn parse_usage_windows(value: Option<&Value>, now: DateTime<Utc>) -> Option<Usag
 }
 
 /// JSON number as an integer, matching JavaScript's `Number.isInteger`.
+// The cast is exact: the value is finite, integral and within ±2^53.
+#[allow(clippy::cast_possible_truncation)]
 fn integer_value(value: &Value) -> Option<i64> {
     let number = value.as_f64()?;
     (number.is_finite() && number.fract() == 0.0 && number.abs() <= 9_007_199_254_740_991.0)
