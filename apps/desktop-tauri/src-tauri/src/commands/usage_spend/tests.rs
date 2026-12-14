@@ -40,6 +40,137 @@ fn trend_row(provider_id: &str, currency: &str, daily: &[(&str, f64)]) -> UsageS
     }
 }
 
+fn cached_summary(key: &str, owner: Option<UsageSpendRefreshOwner>) -> CachedUsageSpendSummary {
+    CachedUsageSpendSummary {
+        key: key.to_string(),
+        summary: empty_summary(),
+        model_sources: Vec::new(),
+        refresh_owner: owner,
+    }
+}
+
+#[test]
+fn only_one_summary_build_runs_at_a_time() {
+    let mut coordinator = UsageSpendCoordinator::default();
+
+    assert!(matches!(
+        coordinator.claim_build("key:a", false),
+        UsageSpendBuildClaim::Build
+    ));
+    // Nothing to serve yet: a second request waits instead of scanning again.
+    assert!(matches!(
+        coordinator.claim_build("key:b", false),
+        UsageSpendBuildClaim::Wait
+    ));
+
+    coordinator.release_build();
+    assert!(matches!(
+        coordinator.claim_build("key:b", false),
+        UsageSpendBuildClaim::Build
+    ));
+}
+
+#[test]
+fn request_with_another_key_waits_for_the_running_build() {
+    let mut coordinator = UsageSpendCoordinator::default();
+    let owner = coordinator.begin("key:old".to_string());
+    coordinator.cache = Some(cached_summary("key:old", Some(owner)));
+    assert!(matches!(
+        coordinator.claim_build("key:new", false),
+        UsageSpendBuildClaim::Build
+    ));
+
+    // The cached summary was built for another period or privacy setting, so
+    // it must not be served while the build runs.
+    assert!(matches!(
+        coordinator.claim_build("key:newer", false),
+        UsageSpendBuildClaim::Wait
+    ));
+    assert!(coordinator.building);
+
+    coordinator.release_build();
+    assert!(matches!(
+        coordinator.claim_build("key:newer", false),
+        UsageSpendBuildClaim::Build
+    ));
+}
+
+#[test]
+fn request_with_only_new_provider_revisions_reuses_the_last_summary_while_building() {
+    // Real keys: the period identity itself contains `|`.
+    let period = "rolling:7|local|2026-12-08|2026-12-14";
+    let key = |period: &str, hide_personal_info: bool, revision: &str| {
+        format!(
+            "{}{revision}",
+            usage_spend_cache_key_with_privacy(&[], period, true, false, hide_personal_info)
+        )
+    };
+    let mut coordinator = UsageSpendCoordinator::default();
+    let owner = coordinator.begin(key(period, false, "codex:1"));
+    coordinator.cache = Some(cached_summary(&key(period, false, "codex:1"), Some(owner)));
+    assert!(matches!(
+        coordinator.claim_build(&key(period, false, "codex:2"), false),
+        UsageSpendBuildClaim::Build
+    ));
+
+    // Same day, period and privacy settings: serve the last summary without
+    // its refresh owner instead of queueing another full scan.
+    match coordinator.claim_build(&key(period, false, "codex:3"), false) {
+        UsageSpendBuildClaim::Reuse(built) => {
+            assert_eq!(built.key, key(period, false, "codex:1"));
+            assert!(built.refresh_owner.is_none());
+        }
+        _ => panic!("expected the last summary while the build runs"),
+    }
+    // Another privacy setting must not get it.
+    assert!(matches!(
+        coordinator.claim_build(&key(period, true, "codex:3"), false),
+        UsageSpendBuildClaim::Wait
+    ));
+    // Nor another reporting period.
+    assert!(matches!(
+        coordinator.claim_build(
+            &key("rolling:30|local|2026-11-15|2026-12-14", false, "codex:3"),
+            false
+        ),
+        UsageSpendBuildClaim::Wait
+    ));
+}
+
+#[test]
+fn forced_request_waits_for_the_running_build() {
+    let mut coordinator = UsageSpendCoordinator {
+        cache: Some(cached_summary("key:a", None)),
+        ..UsageSpendCoordinator::default()
+    };
+    assert!(matches!(
+        coordinator.claim_build("key:b", false),
+        UsageSpendBuildClaim::Build
+    ));
+
+    assert!(matches!(
+        coordinator.claim_build("key:a", true),
+        UsageSpendBuildClaim::Wait
+    ));
+}
+
+#[test]
+fn matching_cache_is_reused_even_while_building() {
+    let mut coordinator = UsageSpendCoordinator {
+        cache: Some(cached_summary("key:a", None)),
+        ..UsageSpendCoordinator::default()
+    };
+    assert!(matches!(
+        coordinator.claim_build("key:b", false),
+        UsageSpendBuildClaim::Build
+    ));
+
+    match coordinator.claim_build("key:a", false) {
+        UsageSpendBuildClaim::Reuse(built) => assert_eq!(built.key, "key:a"),
+        other => panic!("expected the cached summary, got {other:?}"),
+    }
+}
+
 #[test]
 fn selected_period_scan_reuses_fixed_windows_and_scans_other_periods() {
     let seven = CostSummary {
