@@ -10,6 +10,7 @@ mod billing;
 mod credits_proxy;
 pub mod local_sessions;
 mod product_usage;
+mod usage_command;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -107,6 +108,19 @@ impl CliBillingRunner {
             }
             #[cfg(test)]
             Self::Fake(run) => run(),
+        }
+    }
+
+    /// Fallback for Grok CLI builds without `_x.ai/billing` (upstream #5427).
+    /// Test runners never run the installed CLI, so tests keep the ACP error.
+    async fn usage(&self) -> Option<BearerBilling> {
+        match self {
+            Self::Installed => {
+                let program = accounts::login::executable().ok()?;
+                usage_command::fetch(&program).await
+            }
+            #[cfg(test)]
+            Self::Process { .. } | Self::Fake(_) => None,
         }
     }
 }
@@ -301,6 +315,16 @@ impl GrokProvider {
                 Ok(self.resolve_cli_unknown_usage(bearer, credentials).await)
             }
             Err(acp_error) => {
+                // Grok Build 2.0.15 dropped `_x.ai/billing`. `grok usage --json`
+                // still reports the weekly quota under the CLI's own sign-in.
+                // A team principal is left alone, as upstream does.
+                if acp::is_billing_method_unavailable(&acp_error)
+                    && !credentials.is_team_principal()
+                    && let Some(usage) = self.cli_billing.usage().await
+                {
+                    tracing::debug!("Grok billing answered by `grok usage --json`");
+                    return Ok(usage);
+                }
                 // The original error stays the answer, so auto mode still
                 // moves to its next step exactly as before.
                 tracing::debug!("Grok CLI ACP billing fallback failed: {acp_error}");
@@ -920,6 +944,8 @@ struct GrokCredentials {
     auth_mode: Option<String>,
     email: Option<String>,
     team_id: Option<String>,
+    /// `principal_type` from the cached OIDC entry, e.g. "Team".
+    principal_type: Option<String>,
     expires_at: Option<DateTime<Utc>>,
 }
 
@@ -930,6 +956,7 @@ impl GrokCredentials {
             auth_mode: Some("oidc".into()),
             email: None,
             team_id: None,
+            principal_type: None,
             expires_at: None,
         }
     }
@@ -957,8 +984,16 @@ impl GrokCredentials {
             auth_mode: text_field(entry.value(), "auth_mode"),
             email: text_field(entry.value(), "email"),
             team_id: text_field(entry.value(), "team_id"),
+            principal_type: text_field(entry.value(), "principal_type"),
             expires_at,
         })
+    }
+
+    /// A team principal is not sent to the CLI usage command (upstream #5427).
+    fn is_team_principal(&self) -> bool {
+        self.principal_type
+            .as_deref()
+            .is_some_and(|kind| kind.trim().eq_ignore_ascii_case("team"))
     }
 
     fn is_expired(&self, now: DateTime<Utc>) -> bool {
