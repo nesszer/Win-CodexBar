@@ -108,6 +108,10 @@ function Add-PrerequisitePath {
     if (@($env:Path -split ';' | Where-Object { $_ }) -notcontains $Path) {
         $env:Path = "$Path;$env:Path"
     }
+    # AssertOnly only checks this machine; it must not rewrite the saved PATH.
+    if ($AssertOnly) {
+        return
+    }
     foreach ($scope in @('Machine', 'User')) {
         try {
             $scopePath = [Environment]::GetEnvironmentVariable('Path', $scope)
@@ -544,7 +548,22 @@ if (-not $pnpm) {
 if (-not $pnpm) {
     throw "pnpm $expectedPnpm is unavailable after Corepack provisioning."
 }
-$pnpmVersion = (& $pnpm --version).Trim()
+# Ask from the app folder: Corepack resolves the version from packageManager there.
+# Under -AssertOnly, Corepack must not download the pinned pnpm if it isn't
+# cached; with network off, a missing version fails instead.
+$previousCorepackNetwork = $env:COREPACK_ENABLE_NETWORK
+if ($AssertOnly) {
+    $env:COREPACK_ENABLE_NETWORK = '0'
+}
+Push-Location -LiteralPath (Split-Path -Parent $packageJsonPath)
+try {
+    $pnpmVersion = ((& $pnpm --version) | Out-String).Trim()
+} finally {
+    Pop-Location
+    if ($AssertOnly) {
+        $env:COREPACK_ENABLE_NETWORK = $previousCorepackNetwork
+    }
+}
 if ($pnpmVersion -ne $expectedPnpm) {
     throw "pnpm $pnpmVersion is active; expected exact $expectedPnpm."
 }

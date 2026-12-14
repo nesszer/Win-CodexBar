@@ -80,7 +80,12 @@ through this manual path instead:
 
 1. Merge the release pull request (version files plus the changelog entry) and
    note the full merge commit SHA on main. Wait for main's CircleCI to pass.
-2. Build from that exact commit with the local release builder:
+2. Build from that exact commit with the local release builder. It needs
+   Node 24 and the pnpm version pinned by `packageManager` in
+   `apps/desktop-tauri/package.json`; `install-release-prerequisites.ps1`
+   sets both up, and `-AssertOnly` only checks them. The builder runs pnpm
+   from the app folder, stops if another pnpm version answers there, and sets
+   `CI=true` so pnpm never waits for a prompt.
 
    ~~~powershell
    .\scripts\windows-release-build.ps1 -Ref <full-40-character-sha>
