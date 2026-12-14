@@ -3,10 +3,11 @@ use std::collections::HashMap;
 
 use super::cli_probe::{
     CLAUDE_PROBE_CACHE_FILE, CLAUDE_PROBE_CACHE_TTL, ClaudeProbeCache, ClaudeProbeLock,
-    claude_passive_probe_env, claude_probe_launch_args, claude_project_dir_name,
-    claude_usage_settings_args, cleanup_probe_session_jsonl, cleanup_probe_transcripts_in,
-    javascript_hash_base36, load_cached_probe_output, load_or_create_probe_session_id,
-    login_fingerprint_at, run_locked_probe, store_cached_probe_output,
+    claude_passive_probe_env, claude_passive_probe_env_for, claude_probe_launch_args,
+    claude_project_dir_name, claude_usage_settings_args, cleanup_probe_session_jsonl,
+    cleanup_probe_transcripts_in, javascript_hash_base36, load_cached_probe_output,
+    load_or_create_probe_session_id, login_fingerprint_at, run_locked_probe,
+    store_cached_probe_output,
 };
 use super::*;
 
@@ -195,6 +196,57 @@ fn passive_probe_env_disables_autoupdater_color_and_chrome() {
     ] {
         assert_eq!(env.get(key).map(String::as_str), Some(value), "{key}");
     }
+}
+
+#[test]
+fn passive_probe_env_removes_case_variant_alternate_screen_keys_on_windows() {
+    // Windows env names are case-insensitive, so a lowercase inherited key must not survive.
+    let base = HashMap::from([(
+        "claude_code_disable_alternate_screen".to_string(),
+        "0".to_string(),
+    )]);
+    let env = claude_passive_probe_env_for(base, true);
+    assert!(!env.contains_key("claude_code_disable_alternate_screen"));
+    assert_eq!(
+        env.get("CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN")
+            .map(String::as_str),
+        Some("1")
+    );
+    assert_eq!(env.len(), 4);
+}
+
+#[test]
+fn passive_probe_env_keeps_case_sensitive_keys_off_windows() {
+    let base = HashMap::from([(
+        "claude_code_disable_alternate_screen".to_string(),
+        "0".to_string(),
+    )]);
+    let env = claude_passive_probe_env_for(base, false);
+    assert_eq!(
+        env.get("claude_code_disable_alternate_screen")
+            .map(String::as_str),
+        Some("0")
+    );
+    assert_eq!(
+        env.get("CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN")
+            .map(String::as_str),
+        Some("1")
+    );
+}
+
+#[test]
+fn passive_probe_env_forces_classic_claude_renderer() {
+    // Seed a user-set value so the test proves the forced "1" overrides it.
+    let base = HashMap::from([(
+        "CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN".to_string(),
+        "0".to_string(),
+    )]);
+    let env = claude_passive_probe_env(base);
+    assert_eq!(
+        env.get("CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN")
+            .map(String::as_str),
+        Some("1")
+    );
 }
 
 #[test]
@@ -636,6 +688,38 @@ fn resolves_cli_reset_occurrences_in_the_reported_timezone() {
     assert_eq!(
         parse_claude_reset_date("ResetsApr3at2pm(America/Bogota)", now, None),
         Some("2026-04-03T19:00:00Z".parse().unwrap())
+    );
+}
+
+#[test]
+fn window_progress_suffix_does_not_hide_reset_dates() {
+    let now = "2026-03-12T09:45:00Z".parse::<DateTime<Utc>>().unwrap();
+
+    assert_eq!(
+        parse_claude_reset_date("Resets 1:30pm (Europe/Paris) · 1h 15m of 5h", now, None),
+        Some("2026-03-12T12:30:00Z".parse().unwrap())
+    );
+    assert_eq!(
+        parse_claude_reset_date(
+            "Resets Mar 17 at 8am (Europe/Paris) · day 2 of 7",
+            now,
+            None
+        ),
+        Some("2026-03-17T07:00:00Z".parse().unwrap())
+    );
+
+    let limits = extract_cli_scoped_weekly_limits(
+        "Current week (Sonnet only)\n14% used\nResets Mar 17 at 8am (Europe/Paris) · day 2 of 7",
+        now,
+    );
+    assert_eq!(limits.len(), 1);
+    assert_eq!(
+        limits[0].window.resets_at,
+        Some("2026-03-17T07:00:00Z".parse().unwrap())
+    );
+    assert_eq!(
+        limits[0].window.reset_description.as_deref(),
+        Some("Resets Mar 17 at 8am (Europe/Paris) · day 2 of 7")
     );
 }
 

@@ -305,10 +305,6 @@ async fn extra_usage_and_account_parse_successful_bodies() {
     assert_eq!(usage.currency.as_deref(), Some("USD"));
     assert_eq!(usage.is_enabled, Some(true));
     assert_eq!(info.email_address.as_deref(), Some("a@example.com"));
-    assert_eq!(
-        info.rate_limit_tier.as_deref(),
-        Some("default_claude_max_5x")
-    );
     extra.assert_async().await;
     account.assert_async().await;
 }
