@@ -384,6 +384,10 @@ pub fn token_account_session_is_passive(id: ProviderId, settings: &Settings) -> 
 /// suppresses this lookup and its web source reads cookies through
 /// `CookieRequestScope` inside the provider instead.
 fn browser_cookie_header(id: ProviderId, settings: &Settings) -> Option<String> {
+    #[cfg(test)]
+    if let Some(header) = test_browser_cookie::current() {
+        return Some(header);
+    }
     provider_cookie_domain(id, settings).and_then(|domain| {
         crate::browser::cookies::get_cookie_header(domain)
             .ok()
@@ -429,4 +433,33 @@ pub fn provider_cookie_domain(id: ProviderId, settings: &Settings) -> Option<&'s
         ));
     }
     id.cookie_domain()
+}
+
+/// Test-only stand-in for the browser cookie store, so tests can make the
+/// shell's up-front browser lookup return a known (for example stale) header.
+#[cfg(test)]
+pub(crate) mod test_browser_cookie {
+    use std::cell::RefCell;
+
+    thread_local! {
+        static HEADER: RefCell<Option<String>> = const { RefCell::new(None) };
+    }
+
+    pub(super) fn current() -> Option<String> {
+        HEADER.with(|header| header.borrow().clone())
+    }
+
+    /// Serves `header` as this thread's browser session until dropped.
+    pub(crate) struct Guard;
+
+    pub(crate) fn set(header: &str) -> Guard {
+        HEADER.with(|slot| *slot.borrow_mut() = Some(header.to_string()));
+        Guard
+    }
+
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            HEADER.with(|slot| *slot.borrow_mut() = None);
+        }
+    }
 }
