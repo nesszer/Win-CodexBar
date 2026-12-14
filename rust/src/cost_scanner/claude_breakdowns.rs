@@ -232,36 +232,33 @@ impl ClaudeBreakdowns {
                 .then_with(|| rhs.session_id.cmp(&lhs.session_id))
         });
 
-        // Keyed by project identity: the cwd (Unicode case-insensitive on Windows),
-        // "" for sessions without one.
-        let mut projects: Vec<(String, ClaudeProjectBreakdown)> = Vec::new();
+        // Project rows stay in first-seen order. `project_index` maps each project
+        // identity (the cwd, Unicode case-insensitive on Windows; "" for sessions
+        // without one) to its row, so each lookup is O(1) instead of a scan.
+        let mut projects: Vec<ClaudeProjectBreakdown> = Vec::new();
+        let mut project_index: HashMap<String, usize> = HashMap::new();
         for session in &sessions {
             let key = project_key(session.cwd.as_deref());
-            match projects.iter_mut().find(|(existing, _)| *existing == key) {
-                Some((_, project)) => project.totals.merge(&session.totals),
-                None => projects.push((
-                    key,
-                    ClaudeProjectBreakdown {
+            match project_index.get(&key) {
+                Some(&index) => projects[index].totals.merge(&session.totals),
+                None => {
+                    project_index.insert(key, projects.len());
+                    projects.push(ClaudeProjectBreakdown {
                         path: session.cwd.clone(),
                         totals: session.totals.clone(),
-                    },
-                )),
+                    });
+                }
             }
         }
         if self.unattributed.requests > 0 {
-            match projects.iter_mut().find(|(key, _)| key.is_empty()) {
-                Some((_, project)) => project.totals.merge(&self.unattributed),
-                None => projects.push((
-                    String::new(),
-                    ClaudeProjectBreakdown {
-                        path: None,
-                        totals: self.unattributed.clone(),
-                    },
-                )),
+            match project_index.get("") {
+                Some(&index) => projects[index].totals.merge(&self.unattributed),
+                None => projects.push(ClaudeProjectBreakdown {
+                    path: None,
+                    totals: self.unattributed.clone(),
+                }),
             }
         }
-        let mut projects: Vec<ClaudeProjectBreakdown> =
-            projects.into_iter().map(|(_, project)| project).collect();
         projects.sort_by(|lhs, rhs| {
             rhs.totals
                 .cost_usd
@@ -378,6 +375,41 @@ mod tests {
         assert_eq!(projects[0].totals.requests, 2);
         assert_eq!(projects[0].totals.unpriced_requests, 2);
         assert!(projects[0].totals.cost_usd.is_finite());
+    }
+
+    #[test]
+    fn many_sessions_fold_into_one_project_per_cwd() {
+        let mut breakdowns = ClaudeBreakdowns::default();
+        for index in 0..300_i64 {
+            let mut row = record(Some(1.0), true);
+            row.session_id = Some(format!("session-{index}"));
+            // Every seventh session has no cwd, so it lands in the unnamed project.
+            row.cwd = (index % 7 != 0).then(|| format!("/work/project-{}", index % 7));
+            row.timestamp = DateTime::from_timestamp(1_750_000_000 + index, 0);
+            breakdowns.add_record(&row);
+        }
+        let (sessions, projects) = breakdowns.into_rows();
+        assert_eq!(sessions.len(), 300);
+        assert_eq!(projects.len(), 7);
+        assert_eq!(projects.iter().map(|p| p.totals.requests).sum::<u32>(), 300);
+        assert_eq!(
+            projects.iter().map(|p| p.totals.cost_usd).sum::<f64>(),
+            300.0
+        );
+        let unnamed = projects
+            .iter()
+            .find(|p| p.path.is_none())
+            .expect("unnamed project");
+        assert_eq!(unnamed.totals.requests, 43);
+        for residue in 1..7 {
+            let path = format!("/work/project-{residue}");
+            let project = projects
+                .iter()
+                .find(|p| p.path.as_deref() == Some(path.as_str()))
+                .expect("project row");
+            let expected = if residue == 6 { 42 } else { 43 };
+            assert_eq!(project.totals.requests, expected);
+        }
     }
 
     #[cfg(windows)]
