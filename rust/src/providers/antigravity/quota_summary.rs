@@ -3,7 +3,9 @@ use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 
 use super::legacy_status::slug;
-use crate::core::{NamedRateWindow, ProviderError, RateWindow, UsageSnapshot};
+use crate::core::{
+    HookQuotaWindow, NamedRateWindow, ProviderError, ProviderId, RateWindow, UsageSnapshot,
+};
 
 const WINDOW_ID_PREFIX: &str = "antigravity-quota-summary-";
 const SESSION_MINUTES: u32 = 300;
@@ -462,6 +464,43 @@ fn parse_reset_time(raw: &str) -> Option<DateTime<Utc>> {
             let whole_seconds = whole as i64;
             Utc.timestamp_opt(whole_seconds, 0).single()
         })
+}
+
+/// Quota-summary family windows as hook lanes, one per known five-hour or weekly family.
+///
+/// Returns `None` unless the snapshot carries quota-summary family windows, so callers
+/// keep the aggregate session and weekly lanes. When family windows are present the
+/// aggregate minimum is not a lane: each family owns its own baseline. Unknown usage
+/// and cadences other than five hours or one week are skipped.
+pub(crate) fn family_quota_lanes(
+    provider: ProviderId,
+    usage: &UsageSnapshot,
+) -> Option<Vec<(HookQuotaWindow, &NamedRateWindow)>> {
+    if provider != ProviderId::Antigravity {
+        return None;
+    }
+    let families: Vec<&NamedRateWindow> = usage
+        .extra_rate_windows
+        .iter()
+        .filter(|named| named.id.starts_with(WINDOW_ID_PREFIX))
+        .collect();
+    if families.is_empty() {
+        return None;
+    }
+    Some(
+        families
+            .into_iter()
+            .filter(|named| named.usage_known)
+            .filter_map(|named| {
+                let window = match named.window.window_minutes {
+                    Some(SESSION_MINUTES) => HookQuotaWindow::Session,
+                    Some(WEEKLY_MINUTES) => HookQuotaWindow::Weekly,
+                    _ => return None,
+                };
+                Some((window, named))
+            })
+            .collect(),
+    )
 }
 
 #[cfg(test)]
