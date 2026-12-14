@@ -943,11 +943,17 @@ async fn fetch_api_rejected_fallback_with_a_truncated_body_requires_authenticati
             socket.shutdown().await.ok();
         }
     });
-    let provider = VeniceProvider::with_urls(
-        &format!("http://127.0.0.1:{port}/billing/balance"),
-        &format!("http://127.0.0.1:{port}/rate_limits"),
-    );
-
+    // A direct client keeps this loopback test independent of the app proxy
+    // that `with_urls` reads from the saved settings.
+    let provider = VeniceProvider {
+        client: Client::builder()
+            .no_proxy()
+            .timeout(std::time::Duration::from_secs(15))
+            .build()
+            .expect("client"),
+        balance_url: format!("http://127.0.0.1:{port}/billing/balance"),
+        rate_limits_url: format!("http://127.0.0.1:{port}/rate_limits"),
+    };
     let result = provider.fetch_api("venice-test").await;
 
     // A request that never reached the mock (for example through a saved
