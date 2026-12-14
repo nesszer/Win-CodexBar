@@ -181,12 +181,7 @@ impl ProviderId {
     /// Upstream `usageDecreaseTolerance` for this provider's burndown history:
     /// the percent drop allowed between readings that share the same known reset.
     pub fn usage_decrease_tolerance_percent(&self) -> f64 {
-        match self {
-            ProviderId::Antigravity => {
-                crate::providers::antigravity::USAGE_DECREASE_TOLERANCE_PERCENT
-            }
-            _ => 0.0,
-        }
+        self.spec().usage_decrease_tolerance_percent
     }
 
     /// Get the display name for this provider
