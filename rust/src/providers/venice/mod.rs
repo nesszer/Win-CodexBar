@@ -168,7 +168,7 @@ impl VeniceProvider {
                 .await?;
             let fallback_status = fallback.status();
             let body = fallback.bytes().await?;
-            let balance = balance_from_rate_limits(status, fallback_status, &body)?;
+            let balance = balance_from_rate_limits(fallback_status, &body)?;
             return Ok(snapshot_from_balance(&balance));
         }
         if !status.is_success() {
@@ -271,19 +271,15 @@ fn snapshot_from_session_body(
 /// Maps the rate-limits reply used after billing rejects the key. The reply
 /// does not name the consumption currency, so it is inferred the way upstream
 /// does: DIEM while DIEM is positive, otherwise USD whenever a USD balance is
-/// reported (zero or negative included). A rejected rate-limits call reports the
-/// billing status, as upstream does; any other non-200 is an error and does not
-/// fall back further.
+/// reported (zero or negative included). When rate-limits also rejects the key,
+/// both endpoints refused it, so the key needs re-authentication; any other
+/// non-200 is an error and does not fall back further.
 fn balance_from_rate_limits(
-    billing_status: reqwest::StatusCode,
     status: reqwest::StatusCode,
     body: &[u8],
 ) -> Result<VeniceBalanceResponse, ProviderError> {
     if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
-        return Err(ProviderError::Other(format!(
-            "Venice API error: HTTP {}",
-            billing_status.as_u16()
-        )));
+        return Err(ProviderError::AuthRequired);
     }
     if !status.is_success() {
         return Err(ProviderError::Other(format!(

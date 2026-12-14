@@ -754,7 +754,7 @@ fn rate_limits_balance(
     status: reqwest::StatusCode,
     body: &str,
 ) -> Result<VeniceBalanceResponse, ProviderError> {
-    balance_from_rate_limits(reqwest::StatusCode::UNAUTHORIZED, status, body.as_bytes())
+    balance_from_rate_limits(status, body.as_bytes())
 }
 
 #[test]
@@ -834,21 +834,15 @@ fn inference_key_fallback_without_any_balance_has_no_currency() {
 }
 
 #[test]
-fn rate_limits_rejection_reports_the_billing_status() {
+fn rate_limits_rejection_requires_authentication() {
     use reqwest::StatusCode;
-    for (billing, fallback) in [
-        (StatusCode::UNAUTHORIZED, StatusCode::UNAUTHORIZED),
-        (StatusCode::UNAUTHORIZED, StatusCode::FORBIDDEN),
-        (StatusCode::FORBIDDEN, StatusCode::UNAUTHORIZED),
-        (StatusCode::FORBIDDEN, StatusCode::FORBIDDEN),
-    ] {
-        let Err(ProviderError::Other(message)) = balance_from_rate_limits(billing, fallback, b"{}")
-        else {
-            panic!("a rejected key must fail with the billing status");
-        };
-        assert_eq!(
-            message,
-            format!("Venice API error: HTTP {}", billing.as_u16())
+    for fallback in [StatusCode::UNAUTHORIZED, StatusCode::FORBIDDEN] {
+        assert!(
+            matches!(
+                balance_from_rate_limits(fallback, b"{}"),
+                Err(ProviderError::AuthRequired)
+            ),
+            "a key rejected by both endpoints must ask to sign in again"
         );
     }
 }
@@ -887,7 +881,7 @@ async fn fetch_api_reads_the_key_balance_only_after_a_billing_rejection() {
 }
 
 #[tokio::test]
-async fn fetch_api_rejected_fallback_reports_the_billing_status() {
+async fn fetch_api_rejected_fallback_requires_authentication() {
     let mut server = mockito::Server::new_async().await;
     let billing = server
         .mock("GET", "/billing/balance")
@@ -906,13 +900,14 @@ async fn fetch_api_rejected_fallback_reports_the_billing_status() {
         &format!("{}/rate_limits", server.url()),
     );
 
-    let Err(ProviderError::Other(message)) = provider.fetch_api("venice-test").await else {
-        panic!("a rejected key must fail with the billing status");
-    };
+    let result = provider.fetch_api("venice-test").await;
 
     billing.assert_async().await;
     rate_limits.assert_async().await;
-    assert_eq!(message, "Venice API error: HTTP 401");
+    assert!(
+        matches!(result, Err(ProviderError::AuthRequired)),
+        "a key rejected by both endpoints must ask to sign in again"
+    );
 }
 
 #[tokio::test]
