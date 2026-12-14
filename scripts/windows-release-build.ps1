@@ -286,6 +286,11 @@ try {
     if ("$env:RUSTFLAGS" -notmatch [regex]::Escape($crtStaticFlag)) {
         $env:RUSTFLAGS = ("$env:RUSTFLAGS $crtStaticFlag").Trim()
     }
+    # `tauri build` sets STATIC_VCRUNTIME=true, and tauri-build then links the
+    # VC runtime statically but the UCRT dynamically (/DEFAULTLIB:ucrt.lib),
+    # which leaves api-ms-win-crt-* imports in the desktop exe. Turn that off
+    # so +crt-static links both statically.
+    $env:STATIC_VCRUNTIME = "false"
     if (-not $env:CARGO_BUILD_TARGET -and [System.Runtime.InteropServices.RuntimeInformation]::IsOSPlatform(
         [System.Runtime.InteropServices.OSPlatform]::Windows
     )) {
