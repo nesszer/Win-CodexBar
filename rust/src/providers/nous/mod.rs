@@ -333,6 +333,9 @@ struct UsageWindows {
 /// Largest reset lead accepted from a gauge: one year plus a day.
 const MAX_GAUGE_RESET_LEAD_MS: i64 = 366 * 86_400_000;
 
+/// Longest gauge id kept, so `nous-{id}` fits the 64-character window id.
+const MAX_GAUGE_ID_CHARS: usize = 64 - "nous-".len();
+
 fn parse_usage_windows(value: Option<&Value>, now: DateTime<Utc>) -> Option<UsageWindows> {
     let gauges = value?.as_object()?.get("gauges")?.as_array()?;
     let latest_reset_ms = now.timestamp_millis() + MAX_GAUGE_RESET_LEAD_MS;
@@ -346,7 +349,14 @@ fn parse_usage_windows(value: Option<&Value>, now: DateTime<Utc>) -> Option<Usag
             .get("id")
             .and_then(Value::as_str)
             .map(str::trim)
-            .filter(|id| !id.is_empty())
+            // The id doubles as the row title and, prefixed, as a 64-char window
+            // id: control characters would reach the terminal, and a longer id
+            // would be cut into another gauge's identity.
+            .filter(|id| {
+                !id.is_empty()
+                    && id.chars().count() <= MAX_GAUGE_ID_CHARS
+                    && !id.chars().any(char::is_control)
+            })
         else {
             continue;
         };
@@ -395,7 +405,7 @@ fn parse_usage_windows(value: Option<&Value>, now: DateTime<Utc>) -> Option<Usag
                         .unwrap_or(id)
                         .to_string()
                 };
-                let window_id: String = format!("nous-{id}").chars().take(64).collect();
+                let window_id = format!("nous-{id}");
                 windows
                     .extra
                     .push(NamedRateWindow::new(window_id, title, window));
@@ -732,6 +742,28 @@ mod tests {
                 "day_used_bp": 8, "week_used_bp": 3915, "month_used_bp": 4041
             }
         })
+    }
+
+    #[test]
+    fn gauge_ids_with_control_characters_or_over_the_window_id_budget_are_dropped() {
+        let now = Utc::now();
+        let long_a = format!("{}x", "a".repeat(59));
+        let long_b = format!("{}y", "a".repeat(59));
+        let fits = "b".repeat(59);
+        let value = serde_json::json!({"gauges": [
+            {"id": "bad\u{1b}[2Jname", "scope": "top_tier", "used_bp": 10},
+            {"id": long_a, "scope": "top_tier", "used_bp": 20},
+            {"id": long_b, "scope": "top_tier", "used_bp": 30},
+            {"id": fits, "scope": "top_tier", "used_bp": 40}
+        ]});
+        let windows = parse_usage_windows(Some(&value), now).expect("one usable gauge");
+        let ids: Vec<&str> = windows
+            .extra
+            .iter()
+            .map(|named| named.id.as_str())
+            .collect();
+        assert_eq!(ids, vec![format!("nous-{fits}").as_str()]);
+        assert_eq!(windows.extra[0].title, fits);
     }
 
     #[test]
