@@ -950,10 +950,16 @@ async fn fetch_api_rejected_fallback_with_a_truncated_body_requires_authenticati
 
     let result = provider.fetch_api("venice-test").await;
 
-    server.await.expect("server");
+    // A request that never reached the mock (for example through a saved
+    // proxy) must fail the test, not leave it waiting in `accept`.
+    let served = tokio::time::timeout(std::time::Duration::from_secs(5), server).await;
     assert!(
         matches!(result, Err(ProviderError::AuthRequired)),
         "a truncated rejection body must still ask to sign in again: {result:?}"
+    );
+    assert!(
+        matches!(served, Ok(Ok(()))),
+        "the mock must serve both requests"
     );
 }
 
