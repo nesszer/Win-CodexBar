@@ -282,6 +282,16 @@ fn weekly_time_limit_primary_is_seven_days() {
 }
 
 #[test]
+fn weekly_time_limit_primary_sets_weekly_primary_label() {
+    let parsed = parse_data(serde_json::json!({"limits": [
+        {"type": "TIME_LIMIT", "unit": 6, "number": 1, "percentage": 40}
+    ]}))
+    .unwrap();
+    assert_eq!(parsed.usage.primary_label.as_deref(), Some("Weekly quota"));
+    assert_eq!(parsed.usage.primary.window_minutes, Some(10_080));
+}
+
+#[test]
 fn weekly_time_quota_has_its_own_extra_window_title() {
     let parsed = parse_data(serde_json::json!({"limits": [
         {"type": "TOKENS_LIMIT", "unit": 3, "number": 5, "percentage": 20},

@@ -516,6 +516,9 @@ impl ZaiProvider {
             .map(make_window)
             .unwrap_or_else(|| RateWindow::informational("Unavailable"));
         let mut usage = UsageSnapshot::new(primary).with_login_method(plan_name);
+        if primary_limit.is_some_and(is_weekly_time_quota) {
+            usage = usage.with_primary_label("Weekly quota");
+        }
         if let Some(secondary) = secondary_limit {
             usage = usage.with_secondary(make_window(secondary));
         }
