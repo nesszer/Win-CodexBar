@@ -195,8 +195,8 @@ enum UsageSpendBuildClaim {
     Reuse(Box<BuiltUsageSpendSummary>),
     /// This request now owns the build slot and must release it.
     Build,
-    /// Another build is running and there is nothing to serve yet (or the
-    /// caller forced a rebuild); wait for it to finish, then claim again.
+    /// Another build is running and does not serve this request; wait for it
+    /// to finish, then claim again.
     Wait,
 }
 
@@ -266,10 +266,11 @@ impl UsageSpendCoordinator {
 
     /// Decide whether this request reuses a summary, builds one, or waits.
     ///
-    /// While a build runs, a request that is not forced gets the last summary
-    /// even when its key is out of date (stale while revalidate) instead of
-    /// starting a second full scan. It carries no refresh owner, so it can
-    /// never clear the indexing state of the build that produced it.
+    /// A cached summary is reused only when its key matches this request. The
+    /// key covers the reporting period, the hidden-source and privacy settings
+    /// and the provider snapshots, so a summary built for other settings is
+    /// never served. While a build runs, a request with a different key waits
+    /// for it and then builds its own summary.
     fn claim_build(&mut self, key: &str, force_refresh: bool) -> UsageSpendBuildClaim {
         if let Some(existing) = self.reusable(key, force_refresh) {
             return UsageSpendBuildClaim::Reuse(Box::new(BuiltUsageSpendSummary {
@@ -280,14 +281,6 @@ impl UsageSpendCoordinator {
             }));
         }
         if self.building {
-            if !force_refresh && let Some(existing) = self.cache.as_ref() {
-                return UsageSpendBuildClaim::Reuse(Box::new(BuiltUsageSpendSummary {
-                    key: existing.key.clone(),
-                    summary: existing.summary.clone(),
-                    model_sources: existing.model_sources.clone(),
-                    refresh_owner: None,
-                }));
-            }
             return UsageSpendBuildClaim::Wait;
         }
         self.building = true;

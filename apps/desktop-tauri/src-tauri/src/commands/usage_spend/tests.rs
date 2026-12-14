@@ -71,7 +71,7 @@ fn only_one_summary_build_runs_at_a_time() {
 }
 
 #[test]
-fn request_during_a_build_reuses_the_last_summary_without_its_owner() {
+fn request_with_another_key_waits_for_the_running_build() {
     let mut coordinator = UsageSpendCoordinator::default();
     let owner = coordinator.begin("key:old".to_string());
     coordinator.cache = Some(cached_summary("key:old", Some(owner)));
@@ -80,15 +80,19 @@ fn request_during_a_build_reuses_the_last_summary_without_its_owner() {
         UsageSpendBuildClaim::Build
     ));
 
-    // The provider snapshots moved on (new key) while the build runs.
-    match coordinator.claim_build("key:newer", false) {
-        UsageSpendBuildClaim::Reuse(built) => {
-            assert_eq!(built.key, "key:old");
-            assert!(built.refresh_owner.is_none());
-        }
-        other => panic!("expected the stale summary, got {other:?}"),
-    }
+    // The cached summary was built for another period or privacy setting, so
+    // it must not be served while the build runs.
+    assert!(matches!(
+        coordinator.claim_build("key:newer", false),
+        UsageSpendBuildClaim::Wait
+    ));
     assert!(coordinator.building);
+
+    coordinator.release_build();
+    assert!(matches!(
+        coordinator.claim_build("key:newer", false),
+        UsageSpendBuildClaim::Build
+    ));
 }
 
 #[test]
