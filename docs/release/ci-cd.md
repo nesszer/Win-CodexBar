@@ -72,6 +72,37 @@ After the manual test-signing run, inspect the origin value reported by
 SignPath before narrowing the policy's allowed branch names. Do not guess the
 branch value from the tag name.
 
+## Unsigned interim releases
+
+Until SignPath production signing works, the tag workflow stops at its signing
+configuration check and publishes nothing. v0.70.0 and v0.85.0 shipped unsigned
+through this manual path instead:
+
+1. Merge the release pull request (version files plus the changelog entry) and
+   note the full merge commit SHA on main. Wait for main's CircleCI to pass.
+2. Build from that exact commit with the local release builder:
+
+   ~~~powershell
+   .\scripts\windows-release-build.ps1 -Ref <full-40-character-sha> -SmokeInstall
+   ~~~
+
+   It writes the installer, the portable exe and the CLI zip, each with a
+   `.sha256` sidecar, to `<WorkRoot>\assets`. Recompute each hash and compare
+   it with its sidecar before uploading.
+3. Create the tag and a draft release on that same commit, with the six assets.
+   Use the title `Win-CodexBar X.Y.Z` and the changelog entry as the body (see
+   NOTES_TEMPLATE.md):
+
+   ~~~powershell
+   gh release create vX.Y.Z --repo nesszer/Win-CodexBar --target <sha> --draft --title "Win-CodexBar X.Y.Z" --notes-file notes.md <six asset paths>
+   ~~~
+
+4. Download the draft's assets, compare their hashes with the sidecars, then
+   publish the draft. Keep the unsigned-artifacts footer in the notes.
+5. The tag push also starts `.github/workflows/release.yml`. It fails at
+   "Verify SignPath production configuration", before it builds or uploads
+   anything. That failure is expected while signing is not configured.
+
 ## Local checks
 
 Run the dependency-free release checks:
