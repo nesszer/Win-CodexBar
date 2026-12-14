@@ -529,12 +529,15 @@ fn build_usage_spend_summary_cached(
     })
 }
 
+/// Separates the scope of a cache key from its provider revisions. The period
+/// identity contains `|`, so the scope cannot be found by counting those.
+const KEY_REVISIONS_SEPARATOR: char = '\u{1f}';
+
 /// The part of a cache key before the provider revisions: the day, the
 /// reporting period and the hidden-source and privacy settings.
 fn key_scope(key: &str) -> &str {
-    key.match_indices('|')
-        .nth(4)
-        .map_or(key, |(index, _)| &key[..index])
+    key.split_once(KEY_REVISIONS_SEPARATOR)
+        .map_or(key, |(scope, _)| scope)
 }
 
 fn usage_spend_cache_key(
@@ -585,12 +588,13 @@ fn usage_spend_cache_key_with_privacy(
         .collect();
     revisions.sort();
     format!(
-        "{}|{}|{}|{}|{}|{}",
+        "{}|{}|{}|{}|{}{}{}",
         chrono::Local::now().date_naive(),
         period_identity,
         include_opencodex,
         hide_native,
         hide_personal_info,
+        KEY_REVISIONS_SEPARATOR,
         revisions.join(";")
     )
 }
