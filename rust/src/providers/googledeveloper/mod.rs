@@ -8,6 +8,23 @@
 //! a parse failure, never a guessed value. Cookies, tokens and account emails
 //! are never logged or echoed in errors.
 
+/// Display rows hold at most 512 characters, so the billing ids are joined
+/// only while they fit; a longer list keeps the leading ids instead of
+/// dropping the whole row.
+fn bounded_billing_ids(ids: &[String]) -> String {
+    const MAX_CHARS: usize = 512;
+    let mut joined = String::new();
+    for id in ids {
+        let separator = if joined.is_empty() { "" } else { ", " };
+        if joined.chars().count() + separator.len() + id.chars().count() > MAX_CHARS {
+            break;
+        }
+        joined.push_str(separator);
+        joined.push_str(id);
+    }
+    joined
+}
+
 #[cfg(test)]
 mod tests;
 
@@ -679,7 +696,7 @@ fn applied_result(credit: &AppliedCredit, email: &str) -> ProviderFetchResult {
             ProviderDisplayDetail::new(
                 "billing-account",
                 "Billing account",
-                credit.billing_ids.join(", "),
+                bounded_billing_ids(&credit.billing_ids),
             )
             .and_then(|row| row.with_section_title(BILLING_SECTION)),
         );

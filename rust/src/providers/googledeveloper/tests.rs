@@ -1023,3 +1023,17 @@ async fn brief_cli_applied_credit_has_no_unavailable() {
     );
     assert!(!brief.contains("unavailable"), "{brief}");
 }
+
+#[test]
+fn billing_ids_past_the_row_limit_keep_the_leading_ids() {
+    let ids: Vec<String> = (0..24).map(|i| format!("0123456789ABCDEF{i:04}")).collect();
+    let joined = super::bounded_billing_ids(&ids);
+    assert!(joined.chars().count() <= 512, "{}", joined.len());
+    assert!(joined.starts_with(&ids[0]));
+    assert!(!joined.ends_with(", "));
+    assert_eq!(joined.split(", ").count(), 23);
+    assert_eq!(
+        super::bounded_billing_ids(&ids[..2]),
+        format!("{}, {}", ids[0], ids[1])
+    );
+}
