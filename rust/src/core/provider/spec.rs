@@ -719,8 +719,9 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
         .dashboard(crate::providers::replicate::BILLING_URL)
         .parse_aliases(&["r8"]),
     spec(P::Nous, "nous", "Nous Portal", "#D6A55C")
-        .labels("Monthly credits", "Weekly")
+        .labels("Daily", "Weekly")
         .dashboard("https://portal.nousresearch.com/usage")
+        .tertiary("ProviderLabelMonthly")
         .aliases(&["nous-portal", "nous portal", "hermes"])
         .balance_details(&["total-usable", "top-up-credits"]),
     spec(P::Hyper, "hyper", "Charm Hyper", "#FF60FF")

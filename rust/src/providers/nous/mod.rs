@@ -234,7 +234,13 @@ fn parse_response(body: &[u8]) -> Result<ProviderFetchResult, ProviderError> {
     let email = text(field(user, "email"), "user.email")?;
     let organization_name = text(field(organization, "name"), "organisation.name")?;
 
-    let mut usage = UsageSnapshot::new(day.unwrap_or(legacy_primary));
+    // The day gauge is the Daily meter and takes the spec's "Daily" label. The
+    // legacy primary is a monthly credit meter (or an informational grant row),
+    // so it carries its own label.
+    let mut usage = match day {
+        Some(day) => UsageSnapshot::new(day),
+        None => UsageSnapshot::new(legacy_primary).with_primary_label("Monthly credits"),
+    };
     if let Some(week) = week {
         usage = usage.with_secondary(week);
     }
@@ -703,7 +709,9 @@ mod tests {
         }
     }
 
+    /// Gauge resets are relative to now, so the reset assertions stay meaningful.
     fn windows_account() -> Value {
+        let now = Utc::now().timestamp_millis();
         serde_json::json!({
             "subscription": {
                 "plan": "Ultra", "tier": 9, "monthly_credits": 0, "credits_remaining": 0,
@@ -713,13 +721,40 @@ mod tests {
             "paid_service_access": {"has_active_subscription": true, "total_usable_credits": 2.5},
             "usage_window": {
                 "gauges": [
-                    {"id": "day", "scope": "all", "label": "Today", "used_bp": 8, "resets_at_ms": 1796267319208_i64},
-                    {"id": "week", "scope": "all", "label": "This week", "used_bp": 3915, "resets_at_ms": 1796485692221_i64},
-                    {"id": "month", "scope": "all", "label": "This month", "used_bp": 4041, "resets_at_ms": 1798761459000_i64}
+                    {"id": "day", "scope": "all", "label": "Today", "used_bp": 8, "resets_at_ms": now + 6 * 3_600_000},
+                    {"id": "week", "scope": "all", "label": "This week", "used_bp": 3915, "resets_at_ms": now + 3 * 86_400_000},
+                    {"id": "month", "scope": "all", "label": "This month", "used_bp": 4041, "resets_at_ms": now + 20 * 86_400_000}
                 ],
                 "day_used_bp": 8, "week_used_bp": 3915, "month_used_bp": 4041
             }
         })
+    }
+
+    #[test]
+    fn gauge_reset_more_than_a_year_ahead_is_dropped() {
+        let now = Utc::now();
+        let too_far = now.timestamp_millis() + MAX_GAUGE_RESET_LEAD_MS + 60_000;
+        let value = serde_json::json!({"gauges": [
+            {"id": "day", "scope": "all", "used_bp": 8, "resets_at_ms": too_far}
+        ]});
+        let windows = parse_usage_windows(Some(&value), now).expect("day gauge");
+        assert!(windows.day.expect("day gauge").resets_at.is_none());
+    }
+
+    #[test]
+    fn legacy_primary_keeps_its_monthly_label_without_a_day_gauge() {
+        let mut payload = windows_account();
+        payload["subscription"]["monthly_credits"] = serde_json::json!(20);
+        payload["subscription"]["credits_remaining"] = serde_json::json!(5);
+        payload["usage_window"]["gauges"] = serde_json::json!([
+            {"id": "week", "scope": "all", "used_bp": 3915, "resets_at_ms": Utc::now().timestamp_millis() + 86_400_000}
+        ]);
+        let result = parse_response(&serde_json::to_vec(&payload).unwrap()).unwrap();
+        assert!((result.usage.primary.used_percent - 75.0).abs() < 0.001);
+        assert_eq!(
+            result.usage.primary_label.as_deref(),
+            Some("Monthly credits")
+        );
     }
 
     #[test]
@@ -728,7 +763,19 @@ mod tests {
         let usage = &result.usage;
         assert!((usage.primary.used_percent - 0.08).abs() < 0.001);
         assert_eq!(usage.primary.window_minutes, Some(1_440));
-        assert!(usage.primary.resets_at.is_some());
+        let day_reset_ms = usage
+            .primary
+            .resets_at
+            .expect("day reset")
+            .timestamp_millis();
+        assert!(day_reset_ms > Utc::now().timestamp_millis());
+        assert!(day_reset_ms <= Utc::now().timestamp_millis() + 6 * 3_600_000);
+        // The day gauge is the Daily meter, so the spec's Daily label applies.
+        let meta = ProviderId::Nous.metadata();
+        assert_eq!(meta.session_label, "Daily");
+        assert_eq!(meta.weekly_label, "Weekly");
+        assert_eq!(meta.tertiary_label_key, Some("ProviderLabelMonthly"));
+        assert!(usage.primary_label.is_none());
         let week = usage.secondary.as_ref().expect("weekly meter");
         assert!((week.used_percent - 39.15).abs() < 0.001);
         assert_eq!(week.window_minutes, Some(10_080));
