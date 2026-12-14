@@ -274,6 +274,28 @@ struct StytchPayload {
     session_jwt: Option<String>,
 }
 
+/// The `session_jwt` from the Stytch response body, when present and non-empty.
+pub(super) fn session_jwt_from_body(body: &[u8]) -> Option<String> {
+    serde_json::from_slice::<StytchResponse>(body)
+        .ok()
+        .and_then(|response| response.data)
+        .and_then(|data| data.session_jwt)
+        .map(|jwt| jwt.trim().to_owned())
+        .filter(|jwt| !jwt.is_empty())
+}
+
+/// Stytch can return an empty body `session_jwt` and deliver the JWT only as a
+/// `stytch_session_jwt` Set-Cookie, so fall back to that cookie.
+pub(super) fn session_jwt_from_set_cookies(set_cookies: &[String]) -> Option<String> {
+    set_cookies.iter().find_map(|header| {
+        let pair = header.split(';').next()?;
+        let (name, value) = pair.split_once('=')?;
+        (name.trim() == JWT_COOKIE)
+            .then(|| value.trim().to_owned())
+            .filter(|jwt| !jwt.is_empty())
+    })
+}
+
 async fn refresh_session_jwt(
     client: &Client,
     endpoints: &ConsoleEndpoints,
@@ -313,13 +335,15 @@ async fn refresh_session_jwt(
             status.as_u16()
         )));
     }
+    let mut set_cookies = Vec::new();
+    for value in response.headers().get_all(reqwest::header::SET_COOKIE) {
+        if let Ok(cookie) = value.to_str() {
+            set_cookies.push(cookie.to_owned());
+        }
+    }
     let body = read_body(response).await?;
-    serde_json::from_slice::<StytchResponse>(&body)
-        .ok()
-        .and_then(|response| response.data)
-        .and_then(|data| data.session_jwt)
-        .map(|jwt| jwt.trim().to_owned())
-        .filter(|jwt| !jwt.is_empty())
+    session_jwt_from_body(&body)
+        .or_else(|| session_jwt_from_set_cookies(&set_cookies))
         .ok_or_else(|| ConsoleError::Parse("Stytch response missing session_jwt".into()))
 }
 

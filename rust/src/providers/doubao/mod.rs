@@ -25,11 +25,9 @@ const DOUBAO_API_URL: &str = "https://ark.cn-beijing.volces.com/api/coding/v3/ch
 const DOUBAO_CODING_PLAN_URL: &str =
     "https://open.volcengineapi.com/?Action=GetCodingPlanUsage&Version=2024-01-01";
 const DOUBAO_CREDENTIAL_TARGET: &str = "codexbar-doubao";
-const PROBE_MODELS: &[&str] = &[
-    "doubao-seed-2.0-code",
-    "doubao-1.5-pro-32k",
-    "doubao-lite-32k",
-];
+/// Coding Plan alias the API-key probe sends. The alias follows the account's current model,
+/// so individual model IDs (which retire) are not probed.
+const PROBE_MODEL: &str = "ark-code-latest";
 
 /// Reset-window pace (upstream `DoubaoProviderDescriptor.pace`, v0.70.0):
 /// `.calendarMonthResetWindow`.
@@ -38,15 +36,21 @@ pub(crate) const PACE_CAPABILITY: crate::core::ProviderPaceCapability =
 
 pub struct DoubaoProvider {
     client: Client,
+    api_url: String,
 }
 
 impl DoubaoProvider {
     pub fn new() -> Self {
+        Self::with_api_url(DOUBAO_API_URL)
+    }
+
+    fn with_api_url(api_url: &str) -> Self {
         Self {
             client: crate::core::credentialed_http_client_builder()
                 .timeout(std::time::Duration::from_secs(15))
                 .build()
                 .unwrap_or_else(|_| Client::new()),
+            api_url: api_url.to_string(),
         }
     }
 
@@ -65,22 +69,10 @@ impl DoubaoProvider {
     }
 
     async fn fetch_api(&self, api_key: &str) -> Result<UsageSnapshot, ProviderError> {
-        let mut last_error = None;
-        for model in PROBE_MODELS {
-            match self.probe(api_key, model).await {
-                Ok(result) => {
-                    return Ok(self
-                        .confirm_ambiguous_zero_remaining(api_key, model, result)
-                        .await);
-                }
-                Err(error @ ProviderError::AuthRequired) => return Err(error),
-                Err(error) => {
-                    last_error = Some(error);
-                }
-            }
-        }
-        Err(last_error
-            .unwrap_or_else(|| ProviderError::Other("All Doubao probe models failed".into())))
+        let result = self.probe(api_key, PROBE_MODEL).await?;
+        Ok(self
+            .confirm_ambiguous_zero_remaining(api_key, PROBE_MODEL, result)
+            .await)
     }
 
     async fn fetch_coding_plan(
@@ -151,7 +143,7 @@ impl DoubaoProvider {
     async fn probe(&self, api_key: &str, model: &str) -> Result<DoubaoProbeResult, ProviderError> {
         let response = self
             .client
-            .post(DOUBAO_API_URL)
+            .post(self.api_url.as_str())
             .bearer_auth(api_key)
             .header("Accept", "application/json")
             .header("Content-Type", "application/json")

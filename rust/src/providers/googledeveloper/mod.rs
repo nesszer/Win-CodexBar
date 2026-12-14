@@ -8,6 +8,23 @@
 //! a parse failure, never a guessed value. Cookies, tokens and account emails
 //! are never logged or echoed in errors.
 
+/// Display rows hold at most 512 characters, so the billing ids are joined
+/// only while they fit; a longer list keeps the leading ids instead of
+/// dropping the whole row.
+fn bounded_billing_ids(ids: &[String]) -> String {
+    const MAX_CHARS: usize = 512;
+    let mut joined = String::new();
+    for id in ids {
+        let separator = if joined.is_empty() { "" } else { ", " };
+        if joined.chars().count() + separator.len() + id.chars().count() > MAX_CHARS {
+            break;
+        }
+        joined.push_str(separator);
+        joined.push_str(id);
+    }
+    joined
+}
+
 #[cfg(test)]
 mod tests;
 
@@ -73,6 +90,9 @@ pub struct GoogleDeveloperProvider {
     metadata: ProviderMetadata,
     client: Option<Client>,
     base_url: String,
+    /// The clock that decides which grants have expired. Production reads the
+    /// wall clock; tests pin it so fixture expiries do not drift.
+    clock: fn() -> DateTime<Utc>,
 }
 
 /// What one browser session produced.
@@ -100,13 +120,21 @@ struct Money {
 struct AppliedCredit {
     granted: Money,
     remaining: Money,
-    billing_id: Option<String>,
+    /// Billing accounts of the applied grants, without the resource prefix,
+    /// each listed once.
+    billing_ids: Vec<String>,
+    /// The soonest expiry among unexpired grants that still hold a balance.
     expires: Option<DateTime<Utc>>,
+    /// The latest issue date among unexpired grants.
     granted_at: Option<DateTime<Utc>>,
 }
 
 enum Credit {
+    /// The unexpired applied grants, summed.
     Applied(Box<AppliedCredit>),
+    /// Applied grants exist but all have expired. Nothing is spendable, and
+    /// the grants still hide the "Not applied" status.
+    Lapsed,
     /// The credit exists but no billing account carries it yet.
     Unapplied,
     /// The account has no Cloud credit benefit.
@@ -141,6 +169,7 @@ impl GoogleDeveloperProvider {
             },
             client,
             base_url: base_url.trim_end_matches('/').to_owned(),
+            clock: Utc::now,
         }
     }
 
@@ -197,12 +226,14 @@ impl GoogleDeveloperProvider {
     }
 
     /// Walks the account indexes of one browser profile. The first account
-    /// with an applied Cloud credit wins. An unapplied credit is used only if
-    /// no later account has an applied one. A signed-out profile is rejected.
+    /// with unexpired applied Cloud credit wins. An unapplied credit is used
+    /// only if no account has an applied one, expired or not. A signed-out
+    /// profile is rejected.
     async fn fetch_session(&self, cookie: &str) -> Result<SessionOutcome, ProviderError> {
         let client = self.client()?;
         let mut seen: Vec<String> = Vec::new();
         let mut unapplied_email: Option<String> = None;
+        let mut applied_lapsed = false;
         let mut signed_in = false;
         for authuser in 0..MAX_ACCOUNTS {
             let Some((token, email)) = self.account_page(client, cookie, authuser).await? else {
@@ -222,12 +253,13 @@ impl GoogleDeveloperProvider {
             let Rpc::Payload(payload) = rpc else {
                 continue;
             };
-            match parse_credit(&payload)? {
+            match parse_credit(&payload, (self.clock)())? {
                 Credit::Applied(credit) => {
                     return Ok(SessionOutcome::Usage(Box::new(applied_result(
                         &credit, &email,
                     ))));
                 }
+                Credit::Lapsed => applied_lapsed = true,
                 Credit::Unapplied => {
                     if unapplied_email.is_none() {
                         unapplied_email = Some(email);
@@ -236,7 +268,7 @@ impl GoogleDeveloperProvider {
                 Credit::Absent => {}
             }
         }
-        if let Some(email) = unapplied_email {
+        if let Some(email) = unapplied_email.filter(|_| !applied_lapsed) {
             return Ok(SessionOutcome::Usage(Box::new(unapplied_result(&email))));
         }
         if signed_in {
@@ -464,7 +496,7 @@ fn rpc_payload(body: &str) -> Result<Option<String>, ProviderError> {
     Err(parse_failed())
 }
 
-fn parse_credit(payload: &str) -> Result<Credit, ProviderError> {
+fn parse_credit(payload: &str, now: DateTime<Utc>) -> Result<Credit, ProviderError> {
     let value: Value = serde_json::from_str(payload).map_err(|_| parse_failed())?;
     let top = value.as_array().ok_or_else(parse_failed)?;
     // A missing or null benefit list is an empty one, as upstream reads it.
@@ -477,40 +509,95 @@ fn parse_credit(payload: &str) -> Result<Credit, ProviderError> {
     if benefits.iter().any(|benefit| !benefit.is_array()) {
         return Err(parse_failed());
     }
-    let Some(benefit) = benefits
+    let grants: Vec<&Value> = benefits
         .iter()
-        .find(|benefit| benefit.get(0).and_then(Value::as_i64) == Some(CREDIT_BENEFIT_TYPE))
-    else {
+        .filter(|benefit| benefit.get(0).and_then(Value::as_i64) == Some(CREDIT_BENEFIT_TYPE))
+        .collect();
+    if grants.is_empty() {
         return Ok(Credit::Absent);
-    };
-    // A non-array offer is drift; upstream reads it through array() too.
-    let offer = match benefit.get(9) {
-        None | Some(Value::Null) => None,
-        Some(offer) if offer.is_array() => Some(offer),
-        Some(_) => return Err(parse_failed()),
-    };
-    let Some(billing) = offer
-        .and_then(|offer| offer.get(6))
-        .filter(|billing| !billing.is_null())
-    else {
-        return Ok(Credit::Unapplied);
-    };
-    let parts = billing.as_array().ok_or_else(parse_failed)?;
-    let granted = parse_money(parts.first().ok_or_else(parse_failed)?)?;
-    let remaining = parse_money(parts.get(1).ok_or_else(parse_failed)?)?;
-    if granted.nanos <= 0 || remaining.currency != granted.currency {
-        return Err(parse_failed());
     }
-    let billing_id = parts
-        .get(2)
-        .and_then(Value::as_str)
-        .map(|id| id.strip_prefix("billingAccounts/").unwrap_or(id).to_owned());
+    // Google lists one monthly grant per month, oldest first, and a used-up
+    // grant reads as zero. Every applied, unexpired grant is summed so that a
+    // renewal keeps the spendable balance and its next expiry.
+    let mut currency: Option<String> = None;
+    let mut granted_total: i128 = 0;
+    let mut left_total: i128 = 0;
+    let mut expires: Option<DateTime<Utc>> = None;
+    let mut granted_at: Option<DateTime<Utc>> = None;
+    let mut billing_ids: Vec<String> = Vec::new();
+    let mut applied = false;
+    for benefit in grants {
+        // A non-array offer is drift; upstream reads it through array() too.
+        let offer = match benefit.get(9) {
+            None | Some(Value::Null) => None,
+            Some(offer) if offer.is_array() => Some(offer),
+            Some(_) => return Err(parse_failed()),
+        };
+        let Some(billing) = offer
+            .and_then(|offer| offer.get(6))
+            .filter(|billing| !billing.is_null())
+        else {
+            continue;
+        };
+        applied = true;
+        let expiry = timestamp(offer.and_then(|offer| offer.get(1)));
+        // An expired grant is no longer spendable, so its amounts are not read.
+        if expiry.is_some_and(|expiry| expiry <= now) {
+            continue;
+        }
+        let parts = billing.as_array().ok_or_else(parse_failed)?;
+        let granted = parse_money(parts.first().ok_or_else(parse_failed)?)?;
+        let remaining = parse_money(parts.get(1).ok_or_else(parse_failed)?)?;
+        if granted.nanos <= 0 || remaining.currency != granted.currency {
+            return Err(parse_failed());
+        }
+        if currency
+            .as_deref()
+            .is_some_and(|seen| seen != granted.currency)
+        {
+            return Err(parse_failed());
+        }
+        let balance = remaining.nanos.max(0);
+        currency = Some(granted.currency.clone());
+        granted_total += granted.nanos;
+        left_total += balance;
+        // The soonest expiry among grants that still hold a balance.
+        if balance > 0
+            && let Some(expiry) = expiry
+        {
+            expires = Some(expires.map_or(expiry, |soonest| soonest.min(expiry)));
+        }
+        if let Some(issued) = timestamp(offer.and_then(|offer| offer.get(16))) {
+            granted_at = Some(granted_at.map_or(issued, |latest| latest.max(issued)));
+        }
+        // Billing identifiers are display-only; each account is listed once.
+        if let Some(id) = parts.get(2).and_then(Value::as_str) {
+            let id = id.strip_prefix("billingAccounts/").unwrap_or(id);
+            if !billing_ids.iter().any(|seen| seen == id) {
+                billing_ids.push(id.to_owned());
+            }
+        }
+    }
+    let Some(currency) = currency else {
+        // Every applied grant has expired, or none is applied at all.
+        return Ok(if applied {
+            Credit::Lapsed
+        } else {
+            Credit::Unapplied
+        });
+    };
     Ok(Credit::Applied(Box::new(AppliedCredit {
-        granted,
-        remaining,
-        billing_id,
-        expires: timestamp(offer.and_then(|offer| offer.get(1))),
-        granted_at: timestamp(offer.and_then(|offer| offer.get(16))),
+        granted: Money {
+            currency: currency.clone(),
+            nanos: granted_total,
+        },
+        remaining: Money {
+            currency,
+            nanos: left_total,
+        },
+        billing_ids,
+        expires,
+        granted_at,
     })))
 }
 
@@ -604,10 +691,14 @@ fn applied_result(credit: &AppliedCredit, email: &str) -> ProviderFetchResult {
         .with_email(email);
 
     let mut rows = Vec::new();
-    if let Some(id) = &credit.billing_id {
+    if !credit.billing_ids.is_empty() {
         rows.push(
-            ProviderDisplayDetail::new("billing-account", "Billing account", id.as_str())
-                .and_then(|row| row.with_section_title(BILLING_SECTION)),
+            ProviderDisplayDetail::new(
+                "billing-account",
+                "Billing account",
+                bounded_billing_ids(&credit.billing_ids),
+            )
+            .and_then(|row| row.with_section_title(BILLING_SECTION)),
         );
     }
     if let Some(granted_at) = credit.granted_at {

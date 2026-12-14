@@ -209,3 +209,29 @@ fn arkcli_presence_maps_to_local_runtime_offline_but_api_key_stays_default() {
         crate::core::ProviderStateKind::NeedsAuthentication
     );
 }
+
+#[tokio::test]
+async fn doubao_api_key_probe_uses_coding_plan_alias_only() {
+    let mut server = mockito::Server::new_async().await;
+    let alias = server
+        .mock("POST", "/chat/completions")
+        .match_body(mockito::Matcher::PartialJsonString(
+            r#"{"model":"ark-code-latest"}"#.into(),
+        ))
+        .with_status(200)
+        .with_header("x-ratelimit-limit-requests", "1000")
+        .with_header("x-ratelimit-remaining-requests", "750")
+        .with_body("{}")
+        .expect(1)
+        .create_async()
+        .await;
+    let provider = DoubaoProvider::with_api_url(&format!("{}/chat/completions", server.url()));
+
+    let usage = provider
+        .fetch_api("fixture-key")
+        .await
+        .expect("the Coding Plan alias probe should succeed without retired model IDs");
+
+    alias.assert_async().await;
+    assert_eq!(usage.primary.used_percent, 25.0);
+}
