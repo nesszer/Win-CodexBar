@@ -14,6 +14,7 @@ use super::cloud_credits;
 use super::reset_credits::{self, RESET_OPT_IN_QUERY};
 use super::spend_window;
 use super::subscription_details;
+use super::weekly_breakdown;
 
 const CLOUDFLARE_BODY_PREFIX_BYTES: usize = 64 * 1024;
 /// Session-lane text for a successful answer with nothing measurable (upstream #4687).
@@ -205,6 +206,9 @@ struct UsageResponse {
     /// Raw promotional cloud-credits block; decoded leniently by
     /// `cloud_credits`. Display-only, never read by the quota windows.
     iguana_necktie: Option<serde_json::Value>,
+    /// Raw weekly product-share block; decoded leniently by `weekly_breakdown`.
+    /// Display-only, never read by the quota windows.
+    seven_day_breakdown: Option<serde_json::Value>,
 }
 
 impl UsageResponse {
@@ -233,6 +237,18 @@ fn cloud_credits_row(usage: &UsageResponse, now: DateTime<Utc>) -> Option<Provid
         .iguana_necktie
         .as_ref()
         .and_then(|block| cloud_credits::detail_from_block(block, now))
+}
+
+/// Product-share rows for the web snapshot. Shares show only beside the weekly
+/// window they split, so a snapshot without a secondary window gets none.
+fn weekly_breakdown_rows(
+    usage: &UsageResponse,
+    snapshot: &UsageSnapshot,
+) -> Vec<ProviderDisplayDetail> {
+    weekly_breakdown::detail_rows(
+        usage.seven_day_breakdown.as_ref(),
+        snapshot.secondary.is_some(),
+    )
 }
 
 impl<'de> Deserialize<'de> for UsageResponse {
@@ -307,6 +323,7 @@ impl<'de> Deserialize<'de> for UsageResponse {
                 .map_err(serde::de::Error::custom)?,
             cedar_ember: map.remove("cedar_ember"),
             iguana_necktie: map.remove("iguana_necktie"),
+            seven_day_breakdown: map.remove("seven_day_breakdown"),
         })
     }
 }
@@ -549,8 +566,10 @@ impl ClaudeWebApiFetcher {
             }
         }
 
+        let breakdown_rows = weekly_breakdown_rows(&usage, &snapshot);
         let mut result = ProviderFetchResult::new(snapshot, "web")
-            .with_display_detail(cloud_credits_row(&usage, Utc::now()));
+            .with_display_detail(cloud_credits_row(&usage, Utc::now()))
+            .with_display_details(breakdown_rows);
 
         // Display-only limit-reset inventory (never persisted).
         if let Some(item) = usage

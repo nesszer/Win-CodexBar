@@ -489,6 +489,35 @@ fn web_response_without_valid_cloud_credits_yields_no_row() {
     assert!(super::cloud_credits_row(&malformed, chrono::Utc::now()).is_none());
 }
 
+#[test]
+fn web_weekly_product_shares_ride_beside_the_weekly_window_only() {
+    let fetcher = ClaudeWebApiFetcher::new();
+    let breakdown = r#""seven_day_breakdown": {"rows": [
+        {"key": "claude_code", "display_name": "Claude Code", "percent": 96},
+        {"key": "chat", "display_name": "Chats", "percent": 4}
+    ]}"#;
+
+    let with_weekly: super::UsageResponse = serde_json::from_str(&format!(
+        r#"{{"five_hour": {{"utilization": 7.0}}, "seven_day": {{"utilization": 71.0}}, {breakdown}}}"#
+    ))
+    .unwrap();
+    let (snapshot, _) = fetcher.build_usage_and_cost(&with_weekly, None);
+    assert!(snapshot.secondary.is_some());
+    let rows = super::weekly_breakdown_rows(&with_weekly, &snapshot);
+    assert_eq!(
+        rows.iter().map(|row| row.value()).collect::<Vec<_>>(),
+        ["96%", "4%"]
+    );
+
+    let without_weekly: super::UsageResponse = serde_json::from_str(&format!(
+        r#"{{"five_hour": {{"utilization": 7.0}}, {breakdown}}}"#
+    ))
+    .unwrap();
+    let (snapshot, _) = fetcher.build_usage_and_cost(&without_weekly, None);
+    assert!(snapshot.secondary.is_none());
+    assert!(super::weekly_breakdown_rows(&without_weekly, &snapshot).is_empty());
+}
+
 /// Upstream #4914: a weekly-only web answer shows only its weekly rows.
 #[test]
 fn weekly_only_web_response_hides_the_missing_session_row() {

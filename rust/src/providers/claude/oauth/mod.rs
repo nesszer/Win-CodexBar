@@ -131,6 +131,11 @@ pub struct OAuthUsageResponse {
     #[serde(default)]
     pub iguana_necktie: Option<serde_json::Value>,
 
+    /// Weekly product-share block. Display-only: read by `weekly_breakdown`,
+    /// never by the quota windows.
+    #[serde(default)]
+    pub seven_day_breakdown: Option<serde_json::Value>,
+
     /// Saved limit-reset block, present when the request opted in. Decoded
     /// leniently by `reset_credits` so a malformed block never hides usage.
     #[serde(default)]
@@ -164,6 +169,20 @@ struct UsageReply {
     status: reqwest::StatusCode,
     retry_after: Option<HeaderValue>,
     body: String,
+}
+
+/// Product-share rows for the OAuth snapshot. Shares need the weekly window of
+/// `seven_day` itself; the OAuth-apps fallback never borrows the combined shares.
+fn weekly_breakdown_rows(
+    response: &OAuthUsageResponse,
+    usage: &UsageSnapshot,
+) -> Vec<ProviderDisplayDetail> {
+    let weekly_shown = usage.secondary.is_some()
+        && response
+            .seven_day
+            .as_ref()
+            .is_some_and(|window| window.utilization.is_some());
+    super::weekly_breakdown::detail_rows(response.seven_day_breakdown.as_ref(), weekly_shown)
 }
 
 /// Display row for the promotional cloud-credits block, when present and valid.
@@ -651,8 +670,10 @@ impl ClaudeOAuthFetcher {
         {
             usage = usage.with_email(email);
         }
+        let breakdown_rows = weekly_breakdown_rows(&usage_response, &usage);
         let mut result = ProviderFetchResult::new(usage, "oauth")
-            .with_display_detail(cloud_credits_row(&usage_response, Utc::now()));
+            .with_display_detail(cloud_credits_row(&usage_response, Utc::now()))
+            .with_display_details(breakdown_rows);
         if let Some(item) = reset_credits_item(&usage_response, Utc::now()) {
             result = result.with_inventory_item(item);
         }
