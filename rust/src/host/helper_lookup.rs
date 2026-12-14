@@ -89,7 +89,13 @@ fn matches_in_dir(dir: &Path, name: &str) -> Vec<PathBuf> {
         return Vec::new();
     };
     which::which_in_global(name, Some(single))
-        .map(|matches| matches.filter(|path| path.is_absolute()).collect())
+        // `which` on Windows accepts symlinks without checking their target, so a directory
+        // symlink named like a program (`codex.exe`) would match. Keep only real files.
+        .map(|matches| {
+            matches
+                .filter(|path| path.is_absolute() && path.is_file())
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -111,6 +117,9 @@ mod tests {
     const EMPTY_PATH_PROBE_CHILD_ENV: &str = "CODEXBAR_HELPER_LOOKUP_EMPTY_PATH_PROBE_CHILD";
     #[cfg(windows)]
     const PS_PROBE_CHILD_ENV: &str = "CODEXBAR_HELPER_LOOKUP_PS_PROBE_CHILD";
+    /// Set to let the directory-symlink test skip where symlinks cannot be created.
+    #[cfg(windows)]
+    const SYMLINK_SKIP_ENV: &str = "CODEXBAR_ALLOW_SYMLINK_TEST_SKIP";
 
     fn probe_file_name() -> String {
         if cfg!(windows) {
@@ -272,5 +281,30 @@ mod tests {
         assert_eq!(absolute_path_entries(OsStr::new(&raw)), vec![absolute]);
         assert!(is_bare_name(PROBE_NAME));
         assert!(!is_bare_name("bin/codex"));
+    }
+
+    /// Windows only: a directory symlink named with a PATHEXT extension is not a program.
+    /// `which` accepts the symlink without checking its target, so the match must be dropped.
+    #[cfg(windows)]
+    #[test]
+    fn directory_symlink_named_like_a_program_is_not_a_helper() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("real-dir");
+        std::fs::create_dir(&target).unwrap();
+        let link = dir.path().join(format!("{PROBE_NAME}.exe"));
+        if let Err(err) = std::os::windows::fs::symlink_dir(&target, &link) {
+            // Without the opt-in skip, a missing symlink privilege fails the test instead of
+            // passing it with no assertion.
+            assert!(
+                std::env::var_os(SYMLINK_SKIP_ENV).is_some(),
+                "cannot create a directory symlink here ({err}); enable developer mode or run \
+                 elevated, or set {SYMLINK_SKIP_ENV}=1 to skip this test"
+            );
+            eprintln!("skipping: cannot create a directory symlink here: {err}");
+            return;
+        }
+        let joined = std::env::join_paths([dir.path()]).unwrap();
+        assert!(find_all_helpers_in(PROBE_NAME, Some(&joined)).is_empty());
+        assert_eq!(find_helper_in(PROBE_NAME, Some(&joined)), None);
     }
 }

@@ -32,6 +32,9 @@ const BILLING_METHOD: &str = "_x.ai/billing";
 const INITIALIZE_ID: u64 = 1;
 const BILLING_ID: u64 = 2;
 const METHOD_NOT_FOUND: i64 = -32601;
+/// The error for JSON-RPC -32601: this Grok CLI has no `_x.ai/billing` method.
+pub(super) const BILLING_METHOD_UNAVAILABLE: &str =
+    "This Grok CLI version does not provide billing over ACP";
 /// Upper bound on one stdout line. Billing answers are small; anything larger
 /// is not a reply CodexBar should buffer.
 const MAX_LINE_BYTES: usize = 256 * 1024;
@@ -271,9 +274,7 @@ fn reply_for(message: &Value, id: u64) -> Option<Result<Value, ProviderError>> {
 
 fn rpc_error(error: &Value) -> ProviderError {
     if error.get("code").and_then(Value::as_i64) == Some(METHOD_NOT_FOUND) {
-        return ProviderError::Other(
-            "This Grok CLI version does not provide billing over ACP".to_string(),
-        );
+        return ProviderError::Other(BILLING_METHOD_UNAVAILABLE.to_string());
     }
     let message = error
         .get("message")
@@ -284,6 +285,11 @@ fn rpc_error(error: &Value) -> ProviderError {
         return ProviderError::AuthRequired;
     }
     ProviderError::Other(format!("Grok CLI billing request failed: {message}"))
+}
+
+/// Whether `error` is the "no `_x.ai/billing` method" answer from [`rpc_error`].
+pub(super) fn is_billing_method_unavailable(error: &ProviderError) -> bool {
+    matches!(error, ProviderError::Other(message) if message == BILLING_METHOD_UNAVAILABLE)
 }
 
 /// Decodes a `_x.ai/billing` result. The current shape is the nested `config`

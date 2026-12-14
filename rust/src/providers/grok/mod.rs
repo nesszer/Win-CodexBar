@@ -10,6 +10,7 @@ mod billing;
 mod credits_proxy;
 pub mod local_sessions;
 mod product_usage;
+mod usage_command;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -82,7 +83,10 @@ enum CliBillingRunner {
         timeouts: acp::AcpTimeouts,
     },
     #[cfg(test)]
-    Fake(std::sync::Arc<dyn Fn() -> Result<BearerBilling, ProviderError> + Send + Sync>),
+    Fake {
+        run: std::sync::Arc<dyn Fn() -> Result<BearerBilling, ProviderError> + Send + Sync>,
+        usage: std::sync::Arc<dyn Fn() -> Option<BearerBilling> + Send + Sync>,
+    },
 }
 
 impl CliBillingRunner {
@@ -106,7 +110,22 @@ impl CliBillingRunner {
                 acp::fetch_billing(program, &args, *timeouts).await
             }
             #[cfg(test)]
-            Self::Fake(run) => run(),
+            Self::Fake { run, .. } => run(),
+        }
+    }
+
+    /// Fallback for Grok CLI builds without `_x.ai/billing` (upstream #5427).
+    /// Test runners never run the installed CLI, so tests keep the ACP error.
+    async fn usage(&self) -> Option<BearerBilling> {
+        match self {
+            Self::Installed => {
+                let program = accounts::login::executable().ok()?;
+                usage_command::fetch(&program).await
+            }
+            #[cfg(test)]
+            Self::Process { .. } => None,
+            #[cfg(test)]
+            Self::Fake { usage, .. } => usage(),
         }
     }
 }
@@ -170,7 +189,24 @@ impl GrokProvider {
         mut self,
         run: impl Fn() -> Result<BearerBilling, ProviderError> + Send + Sync + 'static,
     ) -> Self {
-        self.cli_billing = CliBillingRunner::Fake(std::sync::Arc::new(run));
+        self.cli_billing = CliBillingRunner::Fake {
+            run: std::sync::Arc::new(run),
+            usage: std::sync::Arc::new(|| None::<BearerBilling>),
+        };
+        self
+    }
+
+    /// Scripts the `grok usage --json` answer on a runner set by
+    /// [`Self::with_cli_billing_for_tests`].
+    #[cfg(test)]
+    fn with_cli_usage_for_tests(
+        mut self,
+        usage: impl Fn() -> Option<BearerBilling> + Send + Sync + 'static,
+    ) -> Self {
+        match &mut self.cli_billing {
+            CliBillingRunner::Fake { usage: slot, .. } => *slot = std::sync::Arc::new(usage),
+            _ => panic!("set the scripted ACP runner before its usage answer"),
+        }
         self
     }
 
@@ -301,12 +337,35 @@ impl GrokProvider {
                 Ok(self.resolve_cli_unknown_usage(bearer, credentials).await)
             }
             Err(acp_error) => {
+                // Grok Build 2.0.15 dropped `_x.ai/billing`. `grok usage --json`
+                // still reports the weekly quota under the CLI's own sign-in.
+                // A team principal is left alone, as upstream does. The answer
+                // carries no identity; the auth.json email and team are attached
+                // below, as upstream's credentialsForSnapshot does. That assumes
+                // the usage command and the ambient login are the same sign-in,
+                // which upstream also assumes and this code does not check.
+                if acp::is_billing_method_unavailable(&acp_error)
+                    && !credentials.is_team_principal()
+                    && let Some(usage) = self.cli_billing.usage().await
+                {
+                    tracing::debug!("Grok billing answered by `grok usage --json`");
+                    return Ok(usage);
+                }
                 // The original error stays the answer, so auto mode still
                 // moves to its next step exactly as before.
                 tracing::debug!("Grok CLI ACP billing fallback failed: {acp_error}");
                 Err(error)
             }
         }
+    }
+
+    /// Whether the ambient auth file records a Team principal. Read even when
+    /// the login is expired or OAuth-only, because the login-less fallback has
+    /// no parsed credentials to check. An unreadable file records none.
+    fn ambient_auth_records_team_principal() -> bool {
+        Self::auth_file_path()
+            .and_then(|path| std::fs::read_to_string(path).ok())
+            .is_some_and(|text| team_principal_in_auth_text(&text))
     }
 
     /// The ambient Grok CLI login is missing or expired, so no credential can
@@ -317,6 +376,7 @@ impl GrokProvider {
     async fn fetch_cli_acp_without_login(
         &self,
         login_error: ProviderError,
+        team_principal: bool,
         ctx: &FetchContext,
     ) -> Result<ProviderFetchResult, ProviderError> {
         if ctx.token_account_isolated || !is_missing_or_expired_login(&login_error) {
@@ -328,6 +388,16 @@ impl GrokProvider {
                 Ok(result_from_acp_billing(bearer))
             }
             Err(acp_error) => {
+                // Same fallback as the bearer path (upstream #5427). A Team
+                // principal is excluded even when its login is expired or
+                // OAuth-only, so the caller passes the principal from the file.
+                if acp::is_billing_method_unavailable(&acp_error)
+                    && !team_principal
+                    && let Some(usage) = self.cli_billing.usage().await
+                {
+                    tracing::debug!("Grok billing answered by `grok usage --json` without a login");
+                    return Ok(result_from_acp_billing(usage));
+                }
                 tracing::debug!("Grok CLI ACP billing fallback failed: {acp_error}");
                 Err(login_error)
             }
@@ -503,7 +573,11 @@ impl GrokProvider {
         let credentials = match loaded {
             Ok(credentials) => credentials,
             Err(error) if kind == GrokAuthKind::Cli => {
-                return match self.fetch_cli_acp_without_login(error, ctx).await {
+                let team_principal = Self::ambient_auth_records_team_principal();
+                return match self
+                    .fetch_cli_acp_without_login(error, team_principal, ctx)
+                    .await
+                {
                     Ok(result) => Some(Ok(result)),
                     Err(_) => None,
                 };
@@ -784,7 +858,11 @@ impl Provider for GrokProvider {
                         self.fetch_with_auth(&credentials, GrokAuthKind::Cli, ctx)
                             .await
                     }
-                    Err(error) => self.fetch_cli_acp_without_login(error, ctx).await,
+                    Err(error) => {
+                        let team_principal = Self::ambient_auth_records_team_principal();
+                        self.fetch_cli_acp_without_login(error, team_principal, ctx)
+                            .await
+                    }
                 },
                 SourceMode::OAuth => {
                     // Prefer the switched ~/.grok/auth.json over a leftover token
@@ -920,6 +998,8 @@ struct GrokCredentials {
     auth_mode: Option<String>,
     email: Option<String>,
     team_id: Option<String>,
+    /// `principal_type` from the cached OIDC entry, e.g. "Team".
+    principal_type: Option<String>,
     expires_at: Option<DateTime<Utc>>,
 }
 
@@ -930,6 +1010,7 @@ impl GrokCredentials {
             auth_mode: Some("oidc".into()),
             email: None,
             team_id: None,
+            principal_type: None,
             expires_at: None,
         }
     }
@@ -957,8 +1038,14 @@ impl GrokCredentials {
             auth_mode: text_field(entry.value(), "auth_mode"),
             email: text_field(entry.value(), "email"),
             team_id: text_field(entry.value(), "team_id"),
+            principal_type: text_field(entry.value(), "principal_type"),
             expires_at,
         })
+    }
+
+    /// A team principal is not sent to the CLI usage command (upstream #5427).
+    fn is_team_principal(&self) -> bool {
+        principal_is_team(self.principal_type.as_deref())
     }
 
     fn is_expired(&self, now: DateTime<Utc>) -> bool {
@@ -1163,6 +1250,26 @@ fn result_from_acp_billing(bearer: BearerBilling) -> ProviderFetchResult {
         result_from_billing(billing, "grok-cli", None, None, subscription_tier),
         prepaid_balance_usd,
     )
+}
+
+fn principal_is_team(principal: Option<&str>) -> bool {
+    principal.is_some_and(|kind| kind.trim().eq_ignore_ascii_case("team"))
+}
+
+/// The principal of the entry the CLI signs in with: the Cli entry, else the
+/// OAuth entry. The token is not checked, so an expired login still counts.
+fn team_principal_in_auth_text(text: &str) -> bool {
+    let Ok(parsed) = ParsedGrokAuthFile::parse(text) else {
+        return false;
+    };
+    let Ok(view) = parsed.view() else {
+        return false;
+    };
+    let entry = view
+        .select(GrokAuthKind::Cli)
+        .or_else(|| view.select(GrokAuthKind::OAuth));
+    let principal = entry.and_then(|entry| text_field(entry.value(), "principal_type"));
+    principal_is_team(principal.as_deref())
 }
 
 /// A Cli login that is absent (no auth file or no Cli entry) or expired.

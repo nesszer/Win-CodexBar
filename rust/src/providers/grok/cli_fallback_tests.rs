@@ -242,7 +242,7 @@ async fn missing_cli_login_is_answered_by_the_cli() {
     let provider = GrokProvider::new().with_cli_billing_for_tests(run);
 
     let result = provider
-        .fetch_cli_acp_without_login(missing_login(), &FetchContext::default())
+        .fetch_cli_acp_without_login(missing_login(), false, &FetchContext::default())
         .await
         .unwrap();
 
@@ -292,7 +292,7 @@ async fn failing_cli_acp_keeps_the_original_missing_login_error() {
     let provider = GrokProvider::new().with_cli_billing_for_tests(run);
 
     let error = provider
-        .fetch_cli_acp_without_login(missing_login(), &FetchContext::default())
+        .fetch_cli_acp_without_login(missing_login(), false, &FetchContext::default())
         .await
         .unwrap_err();
 
@@ -330,7 +330,7 @@ async fn isolated_token_account_never_reaches_the_cli_without_a_login() {
     };
 
     let error = provider
-        .fetch_cli_acp_without_login(missing_login(), &ctx)
+        .fetch_cli_acp_without_login(missing_login(), false, &ctx)
         .await
         .unwrap_err();
 
@@ -347,6 +347,7 @@ async fn malformed_cli_login_never_reaches_the_cli() {
     let error = provider
         .fetch_cli_acp_without_login(
             ProviderError::Parse("bad json".to_string()),
+            false,
             &FetchContext::default(),
         )
         .await
@@ -648,4 +649,223 @@ async fn acp_wallet_answer_adopts_the_enriched_percent_on_the_fallback_path() {
     assert_eq!(answer.billing.used_percent, Some(37.0));
     assert!(answer.billing.used_percent_is_wire_published);
     assert_eq!(answer.prepaid_balance_usd, Some(12.5));
+}
+
+fn method_unavailable() -> ProviderError {
+    ProviderError::Other(acp::BILLING_METHOD_UNAVAILABLE.to_string())
+}
+
+/// A weekly answer from `grok usage --json`, as the fallback parses it.
+fn usage_answer() -> Option<BearerBilling> {
+    Some(BearerBilling {
+        billing: GrokBillingSnapshot {
+            used_percent: Some(30.0),
+            used_percent_is_wire_published: true,
+            used_percent_is_implicit_zero: false,
+            resets_at: None,
+            window_minutes: Some(7 * 24 * 60),
+            product_usage: Vec::new(),
+        },
+        subscription_tier: None,
+        prepaid_balance_usd: None,
+    })
+}
+
+/// A usage-command runner that counts how often it is asked.
+fn counting_usage(
+    answer: fn() -> Option<BearerBilling>,
+) -> (
+    Arc<AtomicUsize>,
+    impl Fn() -> Option<BearerBilling> + Send + Sync + 'static,
+) {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&calls);
+    (calls, move || {
+        counter.fetch_add(1, Ordering::SeqCst);
+        answer()
+    })
+}
+
+#[tokio::test]
+async fn method_unavailable_acp_takes_the_usage_command_answer() {
+    let mut server = mockito::Server::new_async().await;
+    let provider = provider_with_bearer_status(&mut server, 500).await;
+    let (calls, run) = counting_cli(|| Err(method_unavailable()));
+    let (usage_calls, usage) = counting_usage(usage_answer);
+    let provider = provider
+        .with_cli_billing_for_tests(run)
+        .with_cli_usage_for_tests(usage);
+
+    let bearer = provider
+        .fetch_bearer_or_cli_billing(
+            &GrokCredentials::from_bearer("token"),
+            GrokAuthKind::Cli,
+            &FetchContext::default(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(usage_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(bearer.billing.used_percent, Some(30.0));
+    assert_eq!(bearer.billing.window_minutes, Some(7 * 24 * 60));
+}
+
+#[tokio::test]
+async fn team_principal_keeps_the_acp_error_and_skips_the_usage_command() {
+    let mut server = mockito::Server::new_async().await;
+    let provider = provider_with_bearer_status(&mut server, 500).await;
+    let (calls, run) = counting_cli(|| Err(method_unavailable()));
+    let (usage_calls, usage) = counting_usage(usage_answer);
+    let provider = provider
+        .with_cli_billing_for_tests(run)
+        .with_cli_usage_for_tests(usage);
+    let mut credentials = GrokCredentials::from_bearer("token");
+    credentials.principal_type = Some("Team".to_string());
+
+    let error = provider
+        .fetch_bearer_or_cli_billing(&credentials, GrokAuthKind::Cli, &FetchContext::default())
+        .await
+        .unwrap_err();
+
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(usage_calls.load(Ordering::SeqCst), 0);
+    assert!(
+        matches!(&error, ProviderError::Other(message) if message.contains("status 500")),
+        "{error}"
+    );
+}
+
+const EXPIRED_TEAM_CLI_AUTH: &str = r#"{"https://accounts.x.ai/sign-in": {"key": "cli-token", "auth_mode": "session", "principal_type": "Team", "expires_at": "2000-01-01T00:00:00Z"}}"#;
+const OAUTH_ONLY_TEAM_AUTH: &str = r#"{"https://auth.x.ai::oidc": {"key": "oauth-token", "auth_mode": "oidc", "principal_type": "Team", "expires_at": "2999-01-01T00:00:00Z"}}"#;
+const EXPIRED_CLI_AUTH_WITHOUT_PRINCIPAL: &str = r#"{"https://accounts.x.ai/sign-in": {"key": "cli-token", "auth_mode": "session", "expires_at": "2000-01-01T00:00:00Z"}}"#;
+
+#[tokio::test]
+async fn expired_team_login_never_reaches_the_usage_command() {
+    let login =
+        GrokCredentials::parse_for_kind(EXPIRED_TEAM_CLI_AUTH, GrokAuthKind::Cli).unwrap_err();
+    let team = team_principal_in_auth_text(EXPIRED_TEAM_CLI_AUTH);
+    let (calls, run) = counting_cli(|| Err(method_unavailable()));
+    let (usage_calls, usage) = counting_usage(usage_answer);
+    let provider = GrokProvider::new()
+        .with_cli_billing_for_tests(run)
+        .with_cli_usage_for_tests(usage);
+
+    let error = provider
+        .fetch_cli_acp_without_login(login, team, &FetchContext::default())
+        .await
+        .unwrap_err();
+
+    assert!(team);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(usage_calls.load(Ordering::SeqCst), 0);
+    assert!(matches!(error, ProviderError::AuthRequired), "{error}");
+}
+
+#[tokio::test]
+async fn oauth_only_team_entry_never_reaches_the_usage_command() {
+    // No Cli entry, so the Cli login is missing; the OAuth entry is the principal.
+    let team = team_principal_in_auth_text(OAUTH_ONLY_TEAM_AUTH);
+    let (calls, run) = counting_cli(|| Err(method_unavailable()));
+    let (usage_calls, usage) = counting_usage(usage_answer);
+    let provider = GrokProvider::new()
+        .with_cli_billing_for_tests(run)
+        .with_cli_usage_for_tests(usage);
+
+    let error = provider
+        .fetch_cli_acp_without_login(ProviderError::AuthRequired, team, &FetchContext::default())
+        .await
+        .unwrap_err();
+
+    assert!(team);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(usage_calls.load(Ordering::SeqCst), 0);
+    assert!(matches!(error, ProviderError::AuthRequired), "{error}");
+}
+
+#[tokio::test]
+async fn expired_login_without_team_principal_still_takes_the_usage_answer() {
+    let login =
+        GrokCredentials::parse_for_kind(EXPIRED_CLI_AUTH_WITHOUT_PRINCIPAL, GrokAuthKind::Cli)
+            .unwrap_err();
+    let team = team_principal_in_auth_text(EXPIRED_CLI_AUTH_WITHOUT_PRINCIPAL);
+    let (calls, run) = counting_cli(|| Err(method_unavailable()));
+    let (usage_calls, usage) = counting_usage(usage_answer);
+    let provider = GrokProvider::new()
+        .with_cli_billing_for_tests(run)
+        .with_cli_usage_for_tests(usage);
+
+    let result = provider
+        .fetch_cli_acp_without_login(login, team, &FetchContext::default())
+        .await
+        .unwrap();
+
+    assert!(!team);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(usage_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(result.usage.primary.used_percent, 30.0);
+}
+
+#[tokio::test]
+async fn other_acp_errors_never_reach_the_usage_command() {
+    let mut server = mockito::Server::new_async().await;
+    let provider = provider_with_bearer_status(&mut server, 500).await;
+    let (_calls, run) = counting_cli(|| Err(ProviderError::AuthRequired));
+    let (usage_calls, usage) = counting_usage(usage_answer);
+    let provider = provider
+        .with_cli_billing_for_tests(run)
+        .with_cli_usage_for_tests(usage);
+
+    let error = provider
+        .fetch_bearer_or_cli_billing(
+            &GrokCredentials::from_bearer("token"),
+            GrokAuthKind::Cli,
+            &FetchContext::default(),
+        )
+        .await
+        .unwrap_err();
+
+    assert_eq!(usage_calls.load(Ordering::SeqCst), 0);
+    assert!(matches!(error, ProviderError::Other(_)), "{error}");
+}
+
+#[tokio::test]
+async fn missing_login_takes_the_usage_answer_when_acp_lacks_billing() {
+    let (calls, run) = counting_cli(|| Err(method_unavailable()));
+    let (usage_calls, usage) = counting_usage(usage_answer);
+    let provider = GrokProvider::new()
+        .with_cli_billing_for_tests(run)
+        .with_cli_usage_for_tests(usage);
+
+    let result = provider
+        .fetch_cli_acp_without_login(missing_login(), false, &FetchContext::default())
+        .await
+        .unwrap();
+
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(usage_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(result.usage.primary.used_percent, 30.0);
+    assert_eq!(result.source_label, "grok-cli");
+    assert_eq!(result.usage.account_email, None);
+}
+
+#[tokio::test]
+async fn missing_login_keeps_the_login_error_when_usage_has_no_answer() {
+    let (calls, run) = counting_cli(|| Err(method_unavailable()));
+    let (usage_calls, usage) = counting_usage(|| None);
+    let provider = GrokProvider::new()
+        .with_cli_billing_for_tests(run)
+        .with_cli_usage_for_tests(usage);
+
+    let error = provider
+        .fetch_cli_acp_without_login(missing_login(), false, &FetchContext::default())
+        .await
+        .unwrap_err();
+
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(usage_calls.load(Ordering::SeqCst), 1);
+    assert!(
+        matches!(&error, ProviderError::NotInstalled(message) if message.contains("grok login")),
+        "{error}"
+    );
 }

@@ -374,3 +374,118 @@ async fn rejected_pasted_cookie_asks_to_sign_in_again() {
         "got {error:?}"
     );
 }
+
+// ── Usage location, deferred chunks and denied containers ────────────
+
+/// Current shape: quota under `if_can_see_usage_limits`; the sibling only carries credits.
+const NESTED_BODY: &str = r#")]}'
+[{"data":{"viewer":{
+  "status":{"featureGates":{"canSeeUsageLimits":true}},
+  "if_can_see_usage_limits":{"rpcs":{"getUsageInfo":{"subscriptionTier":"TIER1","pools":[
+    {"poolType":"GXU_FIVE_HOURLY","percentageUsed":0.24,
+     "gxu":{"windowRefreshesAt":"2026-10-15T05:43:53.558200Z"}},
+    {"poolType":"GXU_WEEKLY","percentageUsed":0.01786011,
+     "gxu":{"windowRefreshesAt":"2026-10-21T04:43:53.558273Z"}}
+  ]}}},
+  "if_extra_usage_enabled":{"rpcs":{"getUsageInfo":{"pools":[
+    {"poolType":"GXU_WEEKLY","remainingCredits":"9001"}
+  ]}}}
+}},"path":[]}]"#;
+
+/// Status-only chunk first, then the chunk that carries the nested usage.
+const DEFERRED_BODY: &str = r#"[{"data":{"viewer":{"status":{"featureGates":{"canSeeUsageLimits":true}}}},"path":[]},
+ {"data":{"viewer":{"if_can_see_usage_limits":{"rpcs":{"getUsageInfo":{"pools":[
+   {"poolType":"GXU_FIVE_HOURLY","percentageUsed":0.08}
+ ]}}}}},"path":["viewer"]}]"#;
+
+const NESTED_DENIED_BODY: &str = r#"[{"data":{"viewer":{"if_can_see_usage_limits":null}},"errors":[
+  {"path":["viewer","if_can_see_usage_limits","rpcs","getUsageInfo"],"extensions":{"status":{"code":7}}}]}]"#;
+
+const DEFERRED_DENIED_BODY: &str = r#"[{"data":{"viewer":{"status":{"featureGates":{"canSeeUsageLimits":true}}}},"path":[]},
+ {"data":{"viewer":{"if_can_see_usage_limits":null}},"errors":[
+   {"path":["viewer","if_can_see_usage_limits","rpcs","getUsageInfo"],"extensions":{"status":{"code":16}}}]}]"#;
+
+#[test]
+fn nested_usage_under_the_limits_container_parses() {
+    let snapshot = usage(parse_usage(NESTED_BODY.as_bytes()).expect("parses"));
+    assert!((snapshot.primary.used_percent - 24.0).abs() < 1e-9);
+    assert_eq!(snapshot.primary.window_minutes, Some(300));
+    let weekly = snapshot.secondary.as_ref().expect("weekly window");
+    assert!((weekly.used_percent - 1.786011).abs() < 1e-6);
+    assert_eq!(weekly.window_minutes, Some(10_080));
+    assert_eq!(snapshot.login_method.as_deref(), Some("Pro"));
+}
+
+#[test]
+fn usage_is_picked_from_the_deferred_chunk_that_carries_it() {
+    let snapshot = usage(parse_usage(DEFERRED_BODY.as_bytes()).expect("parses"));
+    assert!((snapshot.primary.used_percent - 8.0).abs() < 1e-9);
+    assert!(snapshot.secondary.is_none());
+}
+
+#[test]
+fn denied_null_limits_container_rejects_the_session() {
+    assert!(matches!(
+        parse_usage(NESTED_DENIED_BODY.as_bytes()),
+        Ok(SessionOutcome::Rejected)
+    ));
+    assert!(matches!(
+        parse_usage(DEFERRED_DENIED_BODY.as_bytes()),
+        Ok(SessionOutcome::Rejected)
+    ));
+}
+
+#[test]
+fn null_usage_with_a_permission_error_on_its_own_path_rejects_the_session() {
+    let legacy = r#"[{"data":{"viewer":{"rpcs":{"getUsageInfo":null}}},"errors":[
+      {"path":["viewer","rpcs","getUsageInfo"],"extensions":{"status":{"code":7}}}]}]"#;
+    assert!(matches!(
+        parse_usage(legacy.as_bytes()),
+        Ok(SessionOutcome::Rejected)
+    ));
+    let nested = r#"[{"data":{"viewer":{"if_can_see_usage_limits":{"rpcs":{"getUsageInfo":null}}}},"errors":[
+      {"path":["viewer","if_can_see_usage_limits","rpcs","getUsageInfo"],"extensions":{"status":{"code":16}}}]}]"#;
+    assert!(matches!(
+        parse_usage(nested.as_bytes()),
+        Ok(SessionOutcome::Rejected)
+    ));
+}
+
+#[test]
+fn denial_errors_on_the_other_path_or_other_codes_are_query_drift() {
+    for body in [
+        // The error sits on the legacy path while the null is under the nested container.
+        r#"[{"data":{"viewer":{"if_can_see_usage_limits":{"rpcs":{"getUsageInfo":null}}}},"errors":[
+          {"path":["viewer","rpcs","getUsageInfo"],"extensions":{"status":{"code":7}}}]}]"#,
+        // The legacy null with a nested-path error.
+        r#"[{"data":{"viewer":{"rpcs":{"getUsageInfo":null}}},"errors":[
+          {"path":["viewer","if_can_see_usage_limits","rpcs","getUsageInfo"],"extensions":{"status":{"code":7}}}]}]"#,
+        // A non-permission code under a denied-looking container.
+        r#"[{"data":{"viewer":{"if_can_see_usage_limits":null}},"errors":[
+          {"path":["viewer","if_can_see_usage_limits","rpcs","getUsageInfo"],"extensions":{"status":{"code":13}}}]}]"#,
+        // A validation error with no viewer at all.
+        r#"[{"data":null,"errors":[{"message":"private-response","extensions":{"status":{"code":3}}}]}]"#,
+        // A credits-only container without quota stays a visible parse failure.
+        r#"[{"data":{"viewer":{"if_extra_usage_enabled":{"rpcs":{"getUsageInfo":{"pools":[]}}}}}}]"#,
+    ] {
+        let error = parse_usage(body.as_bytes()).expect_err("query drift");
+        assert!(
+            matches!(&error, ProviderError::Parse(message) if message == QUERY_CHANGED),
+            "got {error:?}"
+        );
+        assert!(!error.to_string().contains("private-response"));
+    }
+}
+
+#[test]
+fn request_uses_the_current_usage_page_query() {
+    assert_eq!(
+        QUERY_SIGNATURE,
+        "2/5lDNmBrHIZkSoin7wYb4bP/STTnKMgWgTsrorauoKeg="
+    );
+    let variables: Value = serde_json::from_str(QUERY_VARIABLES).expect("variables are JSON");
+    assert_eq!(
+        variables.get("includeUsageLimits"),
+        Some(&Value::Bool(true))
+    );
+}
