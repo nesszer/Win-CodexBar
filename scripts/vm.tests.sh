@@ -44,6 +44,10 @@ check "long script finishes (no push recursion)" "[ $finished = 1 ]"
 check "long script runs as a pushed -File" "grep -q -- '-File\\|\\.ps1' \"$LOG\""
 check "no prlctl call reaches 4000 chars" "! awk '\$1 >= 4000' \"$LOG\" | grep -q ."
 
+: > "$LOG"
+( guest_ps system "$long" >/dev/null )
+check "long SYSTEM scripts stage in C:\\dev\\sys" "grep -q 'dev.sys.cmd-' \"$LOG\" && ! grep -q 'dev.tmp' \"$LOG\""
+
 STUB_GAME=open
 check "guard refuses while the game is open" "! ( guard_game ) 2>/dev/null"
 check "WCB_VM_IGNORE_GAME=1 skips the guard" "( WCB_VM_IGNORE_GAME=1 guard_game )"

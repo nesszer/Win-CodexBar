@@ -67,7 +67,8 @@ guest_ps() {
     tmp="$(mktemp)"
     # UTF-8 BOM so Windows PowerShell 5.1 reads the file as UTF-8.
     { printf '\xef\xbb\xbf'; printf '%s\n%s\n' "$GUEST_PREAMBLE" "$script"; } > "$tmp"
-    guest_file="C:\\dev\\tmp\\cmd-$$-$RANDOM.ps1"
+    # SYSTEM scripts stage in C:\\dev\\sys, which users can't write; user scripts in C:\\dev\\tmp.
+    if [ "$who" = user ]; then guest_file="C:\\dev\\tmp\\cmd-$$-$RANDOM.ps1"; else guest_file="C:\\dev\\sys\\cmd-$$-$RANDOM.ps1"; fi
     cmd_push_file "$tmp" "$guest_file" >/dev/null
     rm -f "$tmp"
     prlctl exec "$VM" ${user_flag[@]+"${user_flag[@]}"} powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$guest_file" || rc=$?
@@ -143,11 +144,16 @@ guest_ps_bare() {
     prlctl exec "$VM" ${user_flag[@]+"${user_flag[@]}"} powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand "$enc"
 }
 
+# Copies a host file into the guest as SYSTEM. Chunks stage in C:\\dev\\sys (SYSTEM and
+# Administrators only) and the decoded file must match the host's SHA-256.
 cmd_push_file() {
-    local src="$1" dst="$2" b64 tmp first=1 chunk
+    local src="$1" dst="$2" b64 tmp first=1 chunk sha
     [ -f "$src" ] || die "no such file: $src"
-    tmp="C:\\dev\\tmp\\push-$$.b64"
-    guest_ps_bare system "New-Item -ItemType Directory -Force -Path 'C:\\dev\\tmp' | Out-Null" >/dev/null
+    tmp="C:\\dev\\sys\\push-$$-$RANDOM.b64"
+    sha="$(shasum -a 256 "$src" | awk '{print $1}')"
+    guest_ps_bare system "\$sys = 'C:\\dev\\sys'
+New-Item -ItemType Directory -Force -Path \$sys | Out-Null
+icacls.exe \$sys /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' /Q | Out-Null" >/dev/null
     b64="$(base64 < "$src" | tr -d '\n')"
     while [ -n "$b64" ]; do
         chunk="${b64:0:$PUSH_CHUNK}"
@@ -159,10 +165,12 @@ cmd_push_file() {
             prlctl exec "$VM" cmd /c "echo ${chunk}>>${tmp}" >/dev/null
         fi
     done
-    guest_ps_bare system "\$b64 = (Get-Content -Raw -LiteralPath '$tmp') -replace '\\s', ''
+    guest_ps_bare system "trap { [Console]::Error.WriteLine((\$_ | Out-String).Trim()); exit 1 }
+\$b64 = (Get-Content -Raw -LiteralPath '$tmp') -replace '\\s', ''
+Remove-Item -LiteralPath '$tmp'
 New-Item -ItemType Directory -Force -Path (Split-Path -Parent '$dst') | Out-Null
 [IO.File]::WriteAllBytes('$dst', [Convert]::FromBase64String(\$b64))
-Remove-Item -LiteralPath '$tmp'
+if ((Get-FileHash -Algorithm SHA256 -LiteralPath '$dst').Hash -ne '$sha') { Remove-Item -LiteralPath '$dst'; throw 'pushed file hash mismatch: $dst' }
 'pushed $dst (' + (Get-Item -LiteralPath '$dst').Length + ' bytes)'"
 }
 
@@ -175,7 +183,9 @@ cmd_setup() {
     pnpm="$(sed -n 's/.*"packageManager": *"pnpm@\([^"]*\)".*/\1/p' "$REPO_ROOT/apps/desktop-tauri/package.json")"
     [ -n "$pnpm" ] || die "could not read the pnpm pin from apps/desktop-tauri/package.json"
     cmd_push_file "$REPO_ROOT/scripts/vm/guest-setup.ps1" 'C:\dev\bin\guest-setup.ps1'
-    guest_ps system "& 'C:\\dev\\bin\\guest-setup.ps1' -RustVersion '$rust' -NodeVersion '$node' -NodeSha256 '$sha' -PnpmVersion '$pnpm'"
+    local args="-RustVersion '$rust' -NodeVersion '$node' -NodeSha256 '$sha' -PnpmVersion '$pnpm'"
+    guest_ps system "& 'C:\\dev\\bin\\guest-setup.ps1' -Phase System $args"
+    guest_ps user "& 'C:\\dev\\bin\\guest-setup.ps1' -Phase User $args"
 }
 
 cmd_setup_cua() {

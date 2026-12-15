@@ -226,7 +226,7 @@ On a Mac with a Parallels Windows VM, `scripts/vm.sh` runs the Windows-only chec
 
 ```bash
 scripts/vm.sh doctor        # host, VM and guest toolchain; prints a fix for each issue (--json too)
-scripts/vm.sh setup         # one time: Git, VS Build Tools (C++), pinned Rust, Node and pnpm under C:\dev\tools
+scripts/vm.sh setup         # Git, VS Build Tools (C++), pinned Node and pnpm, Rust in the user profile; rerun-safe
 scripts/vm.sh setup-cua     # one time: cua-driver for the signed-in guest user
 git push -u origin HEAD     # the guest fetches from origin
 scripts/vm.sh sync          # check out the current branch in C:\dev\Win-CodexBar
@@ -235,7 +235,8 @@ scripts/vm.sh build         # fresh debug desktop exe for the proof loop
 scripts/vm.sh run 'cargo test -p codexbar providers::claude'
 ```
 
-- `setup` reads the pins from `scripts/circleci-pinned-rust.txt`, `scripts/circleci-pinned-node.txt` (zip SHA-256 checked) and `packageManager`. It refuses a Git or VS installer without a valid Authenticode signature and a rustup-init whose SHA-256 doesn't match the published one, adds a Defender exclusion for `C:\dev` only, and turns on Developer Mode so tests can create symlinks.
+- `setup` reads the pins from `scripts/circleci-pinned-rust.txt`, `scripts/circleci-pinned-node.txt` (zip SHA-256 checked) and `packageManager`. It refuses a Git or VS installer without a valid Authenticode signature and a rustup-init whose SHA-256 doesn't match the published one. It turns on Developer Mode so tests can create symlinks, and adds Defender exclusions for `C:\dev\cargo-target` and `C:\dev\Win-CodexBar` only.
+- Folder rights: `C:\dev\bin`, `C:\dev\sys` and `C:\dev\tools` (Node, on the machine PATH) are writable only by SYSTEM and Administrators, because `setup` runs code from them as SYSTEM. The signed-in user writes only the checkout, `C:\dev\cargo-target` and `C:\dev\tmp`. Files copied in as SYSTEM stage in `C:\dev\sys` and must match the Mac copy's SHA-256. Rust installs per user under `%USERPROFILE%\.cargo`.
 - Build commands run as the signed-in guest user at BelowNormal priority. They refuse while the FC Online window (class `FIFAKC`) is open; set `WCB_VM_IGNORE_GAME=1` to skip that check. Set `WCB_VM` when the VM isn't named `Windows 11`.
 - Cargo output goes to `C:\dev\cargo-target`. The VM disk file on the Mac grows with it, so `doctor` warns when the Mac has less than 60 GiB free.
 - A `prlctl exec` command line of about 4k characters or more hangs without an error. `vm.sh` sends longer guest scripts as a pushed file instead.
