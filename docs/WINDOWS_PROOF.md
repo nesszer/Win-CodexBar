@@ -220,6 +220,26 @@ pnpm --dir apps/desktop-tauri run tauri:build
 
 `tauri:build` makes no installer. The release builder makes the Inno Setup installer, the portable binary and the CLI zip.
 
+## Windows VM on a Mac (Parallels)
+
+On a Mac with a Parallels Windows VM, `scripts/vm.sh` runs the Windows-only checks in the VM. You still edit and commit on the Mac. The VM is a real Windows desktop, so it can run `local-check -Slice ci`, debug builds, the tray, DPAPI and WebView2 paths, and the CUA loop. The VM needs Parallels Desktop Pro or Business, because those editions include `prlctl`.
+
+```bash
+scripts/vm.sh doctor        # host, VM and guest toolchain; prints a fix for each issue (--json too)
+scripts/vm.sh setup         # one time: Git, VS Build Tools (C++), pinned Rust, Node and pnpm under C:\dev\tools
+scripts/vm.sh setup-cua     # one time: cua-driver for the signed-in guest user
+git push -u origin HEAD     # the guest fetches from origin
+scripts/vm.sh sync          # check out the current branch in C:\dev\Win-CodexBar
+scripts/vm.sh check         # .\scripts\local-check.ps1 -Slice ci in the guest
+scripts/vm.sh build         # fresh debug desktop exe for the proof loop
+scripts/vm.sh run 'cargo test -p codexbar providers::claude'
+```
+
+- `setup` reads the pins from `scripts/circleci-pinned-rust.txt`, `scripts/circleci-pinned-node.txt` (zip SHA-256 checked) and `packageManager`. It refuses a Git or VS installer without a valid Authenticode signature and a rustup-init whose SHA-256 doesn't match the published one, and it adds a Defender exclusion for `C:\dev` only.
+- Build commands run as the signed-in guest user at BelowNormal priority. They refuse while the FC Online window (class `FIFAKC`) is open; set `WCB_VM_IGNORE_GAME=1` to skip that check. Set `WCB_VM` when the VM isn't named `Windows 11`.
+- Cargo output goes to `C:\dev\cargo-target`. The VM disk file on the Mac grows with it, so `doctor` warns when the Mac has less than 60 GiB free.
+- A `prlctl exec` command line of about 4k characters or more hangs without an error. `vm.sh` sends longer guest scripts as a pushed file instead.
+
 ## Known limits
 
 - On Linux hosts, the Tauri work-area helper returns the whole monitor, because it doesn't exclude panels. On Windows, `SystemParametersInfoW(SPI_GETWORKAREA)` gives the correct work area.

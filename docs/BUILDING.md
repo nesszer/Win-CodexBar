@@ -185,7 +185,7 @@ Or run the package script:
 pnpm --dir apps/desktop-tauri run tauri:build:windows-cross
 ```
 
-This uses `cargo-xwin` with Homebrew `llvm` and `lld`, and builds `target/x86_64-pc-windows-msvc/release/codexbar-desktop-tauri.exe`. It catches frontend, Tauri and Windows-target Rust compile errors. It doesn't replace a Windows build: installer packaging, tray behavior, WebView2, DPAPI, startup and smoke install still need a real Windows PC.
+This uses `cargo-xwin` with Homebrew `llvm` and `lld`, and builds `target/x86_64-pc-windows-msvc/release/codexbar-desktop-tauri.exe`. It catches frontend, Tauri and Windows-target Rust compile errors. It doesn't replace a Windows build: installer packaging, tray behavior, WebView2, DPAPI, startup and smoke install still need a real Windows PC. On a Mac with a Parallels Windows VM, `scripts/vm.sh` runs those in the VM; see [WINDOWS_PROOF.md](./WINDOWS_PROOF.md#windows-vm-on-a-mac-parallels).
 
 ## Project layout
 
