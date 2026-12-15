@@ -22,7 +22,7 @@ set -euo pipefail
 VM="${WCB_VM:-Windows 11}"
 REPO_URL="${WCB_VM_REPO_URL:-https://github.com/nesszer/Win-CodexBar.git}"
 GUEST_REPO='C:\dev\Win-CodexBar'
-REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # prlctl exec hangs without an error once its command line reaches ~4k characters
 # (measured on Parallels 26.5: 3000 ok, 4000 hangs). Longer scripts go through a file.
 MAX_ENCODED=3200
@@ -101,7 +101,7 @@ cmd_up() {
 # The FC Online window class is FIFAKC. FindWindow needs a real null title: PowerShell turns
 # $null into "" for a .NET string parameter, which matches nothing, so pass [NullString]::Value.
 game_open() {
-    guest_ps user 'Add-Type -Namespace WcbVm -Name User32 -MemberDefinition "[DllImport(\"user32.dll\", CharSet = CharSet.Unicode)] public static extern System.IntPtr FindWindow(string c, string t);"
+    guest_ps_bare user 'Add-Type -Namespace WcbVm -Name User32 -MemberDefinition "[DllImport(\"user32.dll\", CharSet = CharSet.Unicode)] public static extern System.IntPtr FindWindow(string c, string t);"
 if ([WcbVm.User32]::FindWindow("FIFAKC", [NullString]::Value) -ne [IntPtr]::Zero) { "open" } else { "closed" }' \
         | tr -d '\r' | grep -qx open
 }
@@ -127,20 +127,21 @@ $1
 exit \$LASTEXITCODE"
 }
 
-# guest_ps_bare <script>: SYSTEM, no preamble, never spills to a file. cmd_push_file uses it,
-# so pushing a long script can't recurse into another push.
+# guest_ps_bare <user|system> <script>: no preamble, never spills to a file. cmd_push_file and
+# the game guard use it, so a push can't recurse into another push.
 guest_ps_bare() {
-    local enc
-    enc="$(printf '$ErrorActionPreference = "Stop"\n$ProgressPreference = "SilentlyContinue"\n%s' "$1" | ps_encode)"
+    local enc user_flag=()
+    [ "$1" = user ] && user_flag=(--current-user)
+    enc="$(printf '$ErrorActionPreference = "Stop"\n$ProgressPreference = "SilentlyContinue"\n%s' "$2" | ps_encode)"
     [ "${#enc}" -le "$MAX_ENCODED" ] || die "internal: bare guest command too long (${#enc})"
-    prlctl exec "$VM" powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand "$enc"
+    prlctl exec "$VM" ${user_flag[@]+"${user_flag[@]}"} powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand "$enc"
 }
 
 cmd_push_file() {
     local src="$1" dst="$2" b64 tmp first=1 chunk
     [ -f "$src" ] || die "no such file: $src"
     tmp="C:\\dev\\tmp\\push-$$.b64"
-    guest_ps_bare "New-Item -ItemType Directory -Force -Path 'C:\\dev\\tmp' | Out-Null" >/dev/null
+    guest_ps_bare system "New-Item -ItemType Directory -Force -Path 'C:\\dev\\tmp' | Out-Null" >/dev/null
     b64="$(base64 < "$src" | tr -d '\n')"
     while [ -n "$b64" ]; do
         chunk="${b64:0:$PUSH_CHUNK}"
@@ -152,7 +153,7 @@ cmd_push_file() {
             prlctl exec "$VM" cmd /c "echo ${chunk}>>${tmp}" >/dev/null
         fi
     done
-    guest_ps_bare "\$b64 = (Get-Content -Raw -LiteralPath '$tmp') -replace '\\s', ''
+    guest_ps_bare system "\$b64 = (Get-Content -Raw -LiteralPath '$tmp') -replace '\\s', ''
 New-Item -ItemType Directory -Force -Path (Split-Path -Parent '$dst') | Out-Null
 [IO.File]::WriteAllBytes('$dst', [Convert]::FromBase64String(\$b64))
 Remove-Item -LiteralPath '$tmp'
