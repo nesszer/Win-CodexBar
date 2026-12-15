@@ -23,7 +23,7 @@ Windows port of upstream CodexBar 0.86.0 and 0.87.0 changes: this release ports 
 - xAI: prepaid credits used are subtracted before the remaining balance is computed; a missing or null value counts as zero. (upstream #5180, #1273)
 - Google Developer Program: all applied monthly credit grants are summed, and the earliest expiry is kept. (upstream #5404, #1273)
 - Google Developer Program: a credit with no remaining amount shows "Not applied" instead of an error. (upstream #5291, #1275)
-- Cursor: usage events that Cursor reports without a cost are priced for grok-* and composer-* models from published list prices when the Codex and Claude price lists have no match. Composer events with cache-write tokens stay unpriced, because the bundled Composer prices have no cache-write rate. (upstream #5240, #1274)
+- Cursor: usage events that Cursor reports without a cost are priced for grok-* and composer-* models from published list prices when the Codex and Claude price lists have no match. Events with cache-write tokens stay unpriced when they fall back to the bundled prices, which have no cache-write rate: every Composer event, and Grok events when the xAI catalog has no row for the model. (upstream #5240, #1274)
 - Gemini: the Gemini app usage query reads the nested usage container first and falls back to the legacy response. (upstream #5429, #1274)
 - Grok: when ACP billing reports method-not-found and the credentials are not a Team principal, usage is read from `grok usage --json` as the weekly window. (upstream #5427, #1274)
 - Grok: a wallet-only snapshot (prepaid balance, no quota percent) shows the wallet amount as the tray status. (upstream #5134, #1275)
@@ -35,7 +35,7 @@ Windows port of upstream CodexBar 0.86.0 and 0.87.0 changes: this release ports 
 - CLI: `codexbar usage --json` rows for Antigravity gain `usage.quota_family_windows`, the per-family quota windows (including the ones shown as the session and weekly meters) that warning lanes read. Other providers' rows are unchanged. (#1270)
 - Antigravity: each quota-summary window feeds its own notification lane (5-hour windows to the session lane, weekly windows to the weekly lane), with its own threshold state, and the aggregate minimum is no longer used. (upstream #5160, #1270)
 - Doubao: the key is checked with one model, `ark-code-latest`, instead of a list of probe models. (upstream #5291, #1273)
-- Tray: a balance-only provider whose headline is a 0% or 100% window with no window length, reset or other lanes shows the neutral provider glyph instead of bars or a percent. (upstream #5308, #1275)
+- Tray: a balance-only provider whose headline is a 0% or 100% window with no window length, reset or other lanes no longer reads as a full or empty quota: the percent icon shows a gray dash and the bars icon shows an empty track. (upstream #5308, #1275)
 - Claude cost scan: project lookup uses an index instead of a linear search, so large histories scan faster. Output is unchanged. (upstream #5466, #1271)
 
 > Release artifacts are unsigned (SignPath onboarding pending); verify them against the attached `.sha256` sidecar files.
