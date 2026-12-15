@@ -76,6 +76,9 @@ nul
 !/scripts/circleci-pinned-*.txt
 !/scripts/circleci-pinned-*.sha256
 !/scripts/win-config-tools/
+!/scripts/vm.sh
+!/scripts/vm.tests.sh
+!/scripts/vm/
 /scripts/win-config-tools/**/__pycache__/
 /scripts/win-config-tools/**/*.pyc
 /docs/ui-parity-workflow.md

@@ -220,6 +220,27 @@ pnpm --dir apps/desktop-tauri run tauri:build
 
 `tauri:build` makes no installer. The release builder makes the Inno Setup installer, the portable binary and the CLI zip.
 
+## Windows VM on a Mac (Parallels)
+
+On a Mac with a Parallels Windows VM, `scripts/vm.sh` runs the Windows-only checks in the VM. You still edit and commit on the Mac. The VM is a real Windows desktop, so it can run `local-check -Slice ci`, debug builds, the tray, DPAPI and WebView2 paths, and the CUA loop. The VM needs Parallels Desktop Pro or Business, because those editions include `prlctl`.
+
+```bash
+scripts/vm.sh doctor        # host, VM and guest toolchain; prints a fix for each issue (--json too)
+scripts/vm.sh setup         # Git, VS Build Tools (C++), pinned Node and pnpm, Rust in the user profile; rerun-safe
+scripts/vm.sh setup-cua     # one time: cua-driver for the signed-in guest user
+git push -u origin HEAD     # the guest fetches from origin
+scripts/vm.sh sync          # check out the current branch in C:\dev\Win-CodexBar
+scripts/vm.sh check         # .\scripts\local-check.ps1 -Slice ci in the guest
+scripts/vm.sh build         # fresh debug desktop exe for the proof loop
+scripts/vm.sh run 'cargo test -p codexbar providers::claude'
+```
+
+- `setup` reads the pins from `scripts/circleci-pinned-rust.txt`, `scripts/circleci-pinned-node.txt` (zip SHA-256 checked) and `packageManager`. It refuses a Git or VS installer without a valid Authenticode signature and a rustup-init whose SHA-256 doesn't match the published one. It turns on Developer Mode so tests can create symlinks, and adds Defender exclusions for `C:\dev\cargo-target` and `C:\dev\Win-CodexBar` only.
+- Folder rights: `setup` first runs `scripts/vm/guest-lock.ps1`. It gives `C:\dev`, `C:\dev\sys` (installer downloads) and `C:\dev\tools` (Node, on the machine PATH) a fresh protected rights list: SYSTEM and Administrators full, Users read and run, owner Administrators. It then reads the list back and checks it. Nothing already in `sys` or `tools` is trusted: both are moved aside, deleted without following links (`rd /s`), and rebuilt empty on every run, so Node is reinstalled from its hash-checked zip each time. The signed-in user writes only the checkout, `C:\dev\cargo-target` and `C:\dev\tmp`. Scripts that run as SYSTEM travel through an `HKLM\SOFTWARE\WinCodexBarVM` registry key that only admins can write, and must match the Mac copy's SHA-256. The Git, VS and Node installers SYSTEM runs are downloaded into the locked `C:\dev\sys` and signature- or hash-checked. `push-file` copies as the signed-in user. Rust installs per user under `%USERPROFILE%\.cargo`.
+- Build commands run as the signed-in guest user at BelowNormal priority. They refuse while the FC Online window (class `FIFAKC`) is open; set `WCB_VM_IGNORE_GAME=1` to skip that check. Set `WCB_VM` when the VM isn't named `Windows 11`.
+- Cargo output goes to `C:\dev\cargo-target`. The VM disk file on the Mac grows with it, so `doctor` warns when the Mac has less than 60 GiB free.
+- A `prlctl exec` command line of about 4k characters or more hangs without an error. `vm.sh` sends longer guest scripts as a pushed file instead.
+
 ## Known limits
 
 - On Linux hosts, the Tauri work-area helper returns the whole monitor, because it doesn't exclude panels. On Windows, `SystemParametersInfoW(SPI_GETWORKAREA)` gives the correct work area.
