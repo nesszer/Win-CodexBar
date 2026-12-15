@@ -49,6 +49,9 @@ check "guard refuses while the game is open" "! ( guard_game ) 2>/dev/null"
 check "WCB_VM_IGNORE_GAME=1 skips the guard" "( WCB_VM_IGNORE_GAME=1 guard_game )"
 STUB_GAME=closed
 check "guard passes when the game is closed" "( guard_game )"
+STUB_GAME=garbage
+check "guard refuses when the window check fails" "! ( guard_game ) 2>/dev/null"
+STUB_GAME=closed
 
 check "doctor --json is valid JSON" "{ cmd_doctor --json 2>/dev/null || true; } | python3 -c 'import json,sys; json.load(sys.stdin)'"
 

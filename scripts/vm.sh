@@ -100,17 +100,20 @@ cmd_up() {
 
 # The FC Online window class is FIFAKC. FindWindow needs a real null title: PowerShell turns
 # $null into "" for a .NET string parameter, which matches nothing, so pass [NullString]::Value.
-game_open() {
-    guest_ps_bare user 'Add-Type -Namespace WcbVm -Name User32 -MemberDefinition "[DllImport(\"user32.dll\", CharSet = CharSet.Unicode)] public static extern System.IntPtr FindWindow(string c, string t);"
-if ([WcbVm.User32]::FindWindow("FIFAKC", [NullString]::Value) -ne [IntPtr]::Zero) { "open" } else { "closed" }' \
-        | tr -d '\r' | grep -qx open
+game_state() {
+    guest_ps_bare user 'Add-Type -Namespace WcbVm -Name User32 -MemberDefinition "[DllImport(""user32.dll"", CharSet = CharSet.Unicode)] public static extern System.IntPtr FindWindow(string c, string t);"
+if ([WcbVm.User32]::FindWindow("FIFAKC", [NullString]::Value) -ne [IntPtr]::Zero) { "open" } else { "closed" }' 2>/dev/null \
+        | tr -d '\r' | grep -xE 'open|closed' | head -1
 }
 
+# Fails closed: a check that can't answer counts as the game being open.
 guard_game() {
     [ "${WCB_VM_IGNORE_GAME:-0}" = 1 ] && return 0
-    if game_open; then
-        die "FC Online is open in the VM; builds would steal its CPU. Close the game or set WCB_VM_IGNORE_GAME=1"
-    fi
+    case "$(game_state)" in
+        closed) return 0 ;;
+        open) die "FC Online is open in the VM; builds would steal its CPU. Close the game or set WCB_VM_IGNORE_GAME=1" ;;
+        *) die "could not check for the FC Online window in the VM; set WCB_VM_IGNORE_GAME=1 to skip the check" ;;
+    esac
 }
 
 # guest_repo_ps <script>: runs in the guest repo as the signed-in user at BelowNormal priority.
