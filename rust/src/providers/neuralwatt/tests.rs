@@ -434,17 +434,25 @@ async fn retry_sleep_is_dropped_with_the_fetch_future() {
 
     // Without `Retry-After` the retry waits the 30 s default; cancelling the
     // future (as the refresh timeout does) must end the wait immediately.
-    let outcome = tokio::time::timeout(
-        Duration::from_millis(500),
-        fetch_quota(
-            &test_client(),
-            &mock_url(&server),
-            "k",
-            Duration::from_secs(30),
-        ),
-    )
-    .await;
-
+    // Wait for the first request instead of a fixed window: under a loaded
+    // parallel test run it can take longer than half a second to arrive.
+    let client = test_client();
+    let url = mock_url(&server);
+    let fetch = fetch_quota(&client, &url, "k", Duration::from_secs(30));
+    tokio::pin!(fetch);
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while !mock.matched_async().await {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the first quota request never arrived"
+        );
+        tokio::select! {
+            _ = &mut fetch => panic!("the fetch should still be waiting to retry"),
+            () = tokio::time::sleep(Duration::from_millis(20)) => {}
+        }
+    }
+    // The 503 is answered; the fetch must now sit in its 30 s retry wait.
+    let outcome = tokio::time::timeout(Duration::from_millis(200), &mut fetch).await;
     assert!(
         outcome.is_err(),
         "the fetch should still be waiting to retry"

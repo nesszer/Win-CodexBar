@@ -553,7 +553,7 @@ mod tests {
                 "-NoProfile".to_string(),
                 "-NonInteractive".to_string(),
                 "-Command".to_string(),
-                "Start-Sleep -Seconds 30".to_string(),
+                "Start-Sleep -Seconds 120".to_string(),
             ],
             ..CommandOptions::default()
         };
@@ -561,9 +561,12 @@ mod tests {
 
         let result = runner.run("powershell.exe", None, &options).unwrap();
 
+        // The bound proves we kill the silent child instead of waiting out its 120 s sleep.
+        // It also covers spawning PowerShell, which can take seconds when the full suite
+        // loads the machine, so it is far wider than the 100 ms timeout itself.
         assert!(result.timed_out);
         assert!(
-            started.elapsed() < Duration::from_secs(2),
+            started.elapsed() < Duration::from_secs(30),
             "timeout took {:?}",
             started.elapsed()
         );
