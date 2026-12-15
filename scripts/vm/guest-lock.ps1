@@ -62,6 +62,12 @@ function Assert-Locked([string]$Path) {
 function Lock-Tree([string]$Path) {
     if (Test-Path -LiteralPath $Path) {
         $dir = Get-Item -Force -LiteralPath $Path
+        # Lock first, check second: once the rights are replaced no user can add to the folder
+        # while it is checked. A link or a file in place of the folder is moved aside unlocked.
+        if ($dir -is [IO.DirectoryInfo] -and -not ($dir.Attributes -band $reparse)) {
+            Set-Rights $Path '(A;OICI;0x1200a9;;;BU)'
+            $dir = Get-Item -Force -LiteralPath $Path
+        }
         if (-not ($dir -is [IO.DirectoryInfo]) -or -not (Test-Clean $dir)) {
             $aside = "$Path.quarantine-$(Get-Date -Format yyyyMMddHHmmss)"
             Rename-Item -LiteralPath $Path -NewName (Split-Path -Leaf $aside)

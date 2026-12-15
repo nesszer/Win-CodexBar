@@ -81,6 +81,12 @@ function Invoke-SystemPhase {
 
     $downloads = Join-Path $root 'sys\downloads'
     New-Item -ItemType Directory -Force -Path $downloads | Out-Null
+    # Installers run as SYSTEM from here, so it must be a real folder that guest-lock.ps1 locked.
+    $dl = Get-Item -Force -LiteralPath $downloads
+    $dlOwner = $dl.GetAccessControl('Owner').GetOwner([Security.Principal.SecurityIdentifier]).Value
+    if (($dl.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $dlOwner -notin 'S-1-5-18', 'S-1-5-32-544') {
+        throw "refusing $downloads: it is a link or not owned by an administrator"
+    }
     [Environment]::SetEnvironmentVariable('WCB_CARGO_TARGET_ROOT', (Join-Path $root 'cargo-target'), 'Machine')
 
     Write-Step 'Developer Mode'

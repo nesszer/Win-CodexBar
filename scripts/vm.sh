@@ -72,7 +72,7 @@ guest_ps() {
         rm -f "$tmp"
         return "$rc"
     fi
-    guest_file="C:\\dev\\tmp\\cmd-$-$RANDOM.ps1"
+    guest_file="C:\\dev\\tmp\\cmd-$$-$RANDOM.ps1"
     push_as user "$tmp" "$guest_file" >/dev/null
     rm -f "$tmp"
     prlctl exec "$VM" ${user_flag[@]+"${user_flag[@]}"} powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$guest_file" || rc=$?
@@ -150,12 +150,15 @@ guest_ps_bare() {
 
 # sys_run <host .ps1> [args]: runs a host script as SYSTEM. It travels as base64 chunks in an
 # HKLM registry key, which only SYSTEM and Administrators can write, and must match the host
-# copy's SHA-256 before it runs. Nothing SYSTEM runs ever sits in a folder a user could change.
+# copy's SHA-256 before it runs, so no guest file stands in for a script SYSTEM runs. (Installers
+# the System phase downloads stay in the locked C:\\dev\\sys, signature- or hash-checked.)
 sys_run() {
     local src="$1" args="${2:-}" key b64 chunk sha i=0
     [ -f "$src" ] || die "no such file: $src"
     key="HKLM\\SOFTWARE\\WinCodexBarVM\\run-$$-$RANDOM"
     sha="$(shasum -a 256 "$src" | awk '{print $1}')"
+    # Keys from a run that died before it read them are cleared first.
+    prlctl exec "$VM" reg delete 'HKLM\SOFTWARE\WinCodexBarVM' /f >/dev/null 2>&1 || true
     b64="$(base64 < "$src" | tr -d '\n')"
     while [ -n "$b64" ]; do
         chunk="${b64:0:$PUSH_CHUNK}"
@@ -217,7 +220,7 @@ cmd_setup() {
     pnpm="$(sed -n 's/.*"packageManager": *"pnpm@\([^"]*\)".*/\1/p' "$REPO_ROOT/apps/desktop-tauri/package.json")"
     [ -n "$pnpm" ] || die "could not read the pnpm pin from apps/desktop-tauri/package.json"
     local args="-RustVersion '$rust' -NodeVersion '$node' -NodeSha256 '$sha' -PnpmVersion '$pnpm'"
-    local user_copy="C:\\dev\\tmp\\guest-setup-$.ps1"
+    local user_copy="C:\\dev\\tmp\\guest-setup-$$-$RANDOM.ps1"
     sys_run "$REPO_ROOT/scripts/vm/guest-lock.ps1"
     sys_run "$REPO_ROOT/scripts/vm/guest-setup.ps1" "-Phase System $args"
     push_as user "$REPO_ROOT/scripts/vm/guest-setup.ps1" "$user_copy" >/dev/null
