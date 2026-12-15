@@ -82,6 +82,11 @@ function Lock-Tree([string]$Path) {
         if ($LASTEXITCODE -ne 0) { throw "could not reset rights under $Path" }
     }
     Assert-Locked $Path
+    # A child folder with its own protected user grant kept it until the reset, so check the
+    # whole tree again now that nothing inside is user-writable.
+    if (-not (Test-Clean (Get-Item -Force -LiteralPath $Path))) {
+        throw "something non-admin or a link appeared in $Path while it was being locked; rerun setup to move it aside"
+    }
 }
 
 function Open-Folder([string]$Path) {

@@ -121,6 +121,9 @@ guard_game() {
     esac
 }
 
+# ps_quote <value>: a PowerShell single-quoted literal ('' inside).
+ps_quote() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/''/g")"; }
+
 # guest_repo_ps <script>: runs in the guest repo as the signed-in user at BelowNormal priority.
 guest_repo_ps() {
     guard_game
@@ -190,6 +193,8 @@ push_as() {
     guest_ps_bare user "New-Item -ItemType Directory -Force -Path 'C:\\dev\\tmp' | Out-Null" >/dev/null ||
         die "C:\\dev\\tmp is missing in the guest; run scripts/vm.sh setup"
     b64="$(base64 < "$src" | tr -d '\n')"
+    # An empty source still needs its (empty) staging file.
+    [ -n "$b64" ] || prlctl exec "$VM" --current-user cmd /c "type nul>${tmp}" >/dev/null
     while [ -n "$b64" ]; do
         chunk="${b64:0:$PUSH_CHUNK}"
         b64="${b64:$PUSH_CHUNK}"
@@ -201,12 +206,14 @@ push_as() {
         fi
     done
     guest_ps_bare user "trap { [Console]::Error.WriteLine((\$_ | Out-String).Trim()); exit 1 }
-\$b64 = (Get-Content -Raw -LiteralPath '$tmp') -replace '\\s', ''
-Remove-Item -LiteralPath '$tmp'
-New-Item -ItemType Directory -Force -Path (Split-Path -Parent '$dst') | Out-Null
-[IO.File]::WriteAllBytes('$dst', [Convert]::FromBase64String(\$b64))
-if ((Get-FileHash -Algorithm SHA256 -LiteralPath '$dst').Hash.ToLowerInvariant() -ne '$sha') { Remove-Item -LiteralPath '$dst'; throw 'pushed file hash mismatch: $dst' }
-'pushed $dst (' + (Get-Item -LiteralPath '$dst').Length + ' bytes)'"
+\$t = '$tmp'
+\$d = $(ps_quote "$dst")
+\$b64 = [string](Get-Content -Raw -LiteralPath \$t) -replace '\\s', ''
+Remove-Item -LiteralPath \$t
+New-Item -ItemType Directory -Force -Path (Split-Path -Parent \$d) | Out-Null
+[IO.File]::WriteAllBytes(\$d, [Convert]::FromBase64String(\$b64))
+if ((Get-FileHash -Algorithm SHA256 -LiteralPath \$d).Hash.ToLowerInvariant() -ne '$sha') { Remove-Item -LiteralPath \$d; throw \"pushed file hash mismatch: \$d\" }
+\"pushed \$d (\" + (Get-Item -LiteralPath \$d).Length + ' bytes)'"
 }
 
 cmd_push_file() { push_as user "$1" "$2"; }
@@ -260,11 +267,11 @@ cmd_sync() {
     else
         die "branch $ref is not on origin; push it first (git push -u origin $ref)"
     fi
-    guest_ps user "if (-not (Test-Path '$GUEST_REPO\\.git')) { git clone --quiet '$REPO_URL' '$GUEST_REPO'; if (\$LASTEXITCODE) { throw 'clone failed' } }
+    guest_ps user "if (-not (Test-Path '$GUEST_REPO\\.git')) { git clone --quiet $(ps_quote "$REPO_URL") '$GUEST_REPO'; if (\$LASTEXITCODE) { throw 'clone failed' } }
 Set-Location '$GUEST_REPO'
-git fetch --quiet --force origin '$fetch_ref'
+git fetch --quiet --force origin $(ps_quote "$fetch_ref")
 if (\$LASTEXITCODE) { throw 'fetch failed' }
-git checkout --quiet --force --detach '$sha'
+git checkout --quiet --force --detach $(ps_quote "$sha")
 if (\$LASTEXITCODE) { throw 'checkout failed' }
 'guest at ' + (git log --oneline -1)"
 }
@@ -286,7 +293,13 @@ pnpm --dir apps\\desktop-tauri run tauri:build:debug"
 cmd_run() {
     [ $# -ge 1 ] || die "usage: scripts/vm.sh run '<powershell>'"
     cmd_up
-    guest_repo_ps "$*"
+    # Errors the code writes (Write-Error, a failed cmdlet) fail the run like a native exit code;
+    # native stderr and errors the code catches itself don't.
+    guest_repo_ps "function Invoke-WcbRun { [CmdletBinding()] param()
+$*
+}
+Invoke-WcbRun -ErrorVariable wcbErrors
+if (-not \$LASTEXITCODE -and \$wcbErrors) { \$global:LASTEXITCODE = 1 }"
 }
 
 # ---- doctor ---------------------------------------------------------------

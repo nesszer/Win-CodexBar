@@ -58,7 +58,8 @@ function Test-Sha256([string]$File, [string]$Expected) {
 
 function Set-MachinePathEntries([string[]]$Add, [scriptblock]$Drop) {
     $entries = @([Environment]::GetEnvironmentVariable('Path', 'Machine') -split ';' | Where-Object { $_ -and -not (& $Drop $_) })
-    foreach ($dir in $Add) { if ($entries -notcontains $dir) { $entries += $dir } }
+    # Managed entries go first, so an older Node already on PATH can't win.
+    $entries = @($Add) + @($entries | Where-Object { $Add -notcontains $_ })
     [Environment]::SetEnvironmentVariable('Path', ($entries -join ';'), 'Machine')
 }
 
