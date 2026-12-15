@@ -293,14 +293,17 @@ pnpm --dir apps\\desktop-tauri run tauri:build:debug"
 cmd_run() {
     [ $# -ge 1 ] || die "usage: scripts/vm.sh run '<powershell>'"
     cmd_up
-    # Errors the code writes (Write-Error, a failed cmdlet) fail the run like a native exit code;
-    # native stderr and errors the code catches itself don't.
+    # Errors that reach the error stream (Write-Error, a failed cmdlet) fail the run like a native
+    # exit code. Output is wrapped before the streams merge, so an error record the code catches and
+    # writes as output, or native stderr, doesn't.
     guest_repo_ps "\$wcbFailed = \$false
-& {
+& { & {
 $*
-} 2>&1 | ForEach-Object {
-    if (\$_ -is [Management.Automation.ErrorRecord] -and \$_.FullyQualifiedErrorId -notlike 'NativeCommandError*') { \$wcbFailed = \$true }
-    \$_
+} | ForEach-Object { [pscustomobject]@{ WcbOut = \$_ } } } 2>&1 | ForEach-Object {
+    if (\$_ -is [Management.Automation.ErrorRecord]) {
+        if (\$_.FullyQualifiedErrorId -notlike 'NativeCommandError*') { \$wcbFailed = \$true }
+        \$_
+    } else { \$_.WcbOut }
 }
 if (-not \$LASTEXITCODE -and \$wcbFailed) { \$global:LASTEXITCODE = 1 }"
 }
