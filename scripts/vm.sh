@@ -125,6 +125,9 @@ Set-Location '$GUEST_REPO'
 # One shared Cargo target for check, build and run (C:\\dev\\cargo-target via WCB_CARGO_TARGET_ROOT).
 # Pass -RepoRoot: its default comes from the caller's \$PSScriptRoot, which is C:\\dev\\tmp for spilled scripts.
 . .\\scripts\\worktree-env.ps1 -RepoRoot (Get-Location).Path | Out-Null
+# Native tools report through exit codes; under "Stop", PowerShell 5.1 turns their stderr
+# (cargo warnings with 2>&1) into a terminating error.
+\$ErrorActionPreference = 'Continue'
 \$global:LASTEXITCODE = 0
 $1
 exit \$LASTEXITCODE"
