@@ -295,11 +295,14 @@ cmd_run() {
     cmd_up
     # Errors the code writes (Write-Error, a failed cmdlet) fail the run like a native exit code;
     # native stderr and errors the code catches itself don't.
-    guest_repo_ps "function Invoke-WcbRun { [CmdletBinding()] param()
+    guest_repo_ps "\$wcbFailed = \$false
+& {
 $*
+} 2>&1 | ForEach-Object {
+    if (\$_ -is [Management.Automation.ErrorRecord] -and \$_.FullyQualifiedErrorId -notlike 'NativeCommandError*') { \$wcbFailed = \$true }
+    \$_
 }
-Invoke-WcbRun -ErrorVariable wcbErrors
-if (-not \$LASTEXITCODE -and \$wcbErrors) { \$global:LASTEXITCODE = 1 }"
+if (-not \$LASTEXITCODE -and \$wcbFailed) { \$global:LASTEXITCODE = 1 }"
 }
 
 # ---- doctor ---------------------------------------------------------------
