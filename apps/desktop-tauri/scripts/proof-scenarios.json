@@ -1,6 +1,26 @@
 {
   "scenarios": [
     {
+      "name": "tray-theme-dark",
+      "query": "window=main&fixture=default&theme=dark",
+      "size": [310, 1032],
+      "steps": [
+        { "expectText": ["Usage & Spend", "dev@example.com"] },
+        { "expectSelector": ".tray-panel-reveal[data-theme=\"dark\"]" },
+        { "screenshot": "tray-theme-dark", "clip": "panel" }
+      ]
+    },
+    {
+      "name": "tray-theme-auto-stays-light",
+      "query": "window=main&fixture=default&theme=auto&system=dark",
+      "size": [310, 1032],
+      "steps": [
+        { "expectText": ["Usage & Spend", "dev@example.com"] },
+        { "expectSelector": ".tray-panel-reveal[data-theme=\"light\"]" },
+        { "screenshot": "tray-theme-auto-stays-light", "clip": "panel" }
+      ]
+    },
+    {
       "name": "tray-default",
       "query": "window=main&fixture=default",
       "size": [310, 1032],
