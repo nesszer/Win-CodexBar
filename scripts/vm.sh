@@ -67,9 +67,9 @@ guest_ps() {
     tmp="$(mktemp)"
     # UTF-8 BOM so Windows PowerShell 5.1 reads the file as UTF-8.
     { printf '\xef\xbb\xbf'; printf '%s\n%s\n' "$GUEST_PREAMBLE" "$script"; } > "$tmp"
-    # SYSTEM scripts stage in C:\\dev\\sys, which users can't write; user scripts in C:\\dev\\tmp.
+    # SYSTEM scripts stage in the locked C:\\dev\\sys; user scripts in C:\\dev\\tmp, written as the user.
     if [ "$who" = user ]; then guest_file="C:\\dev\\tmp\\cmd-$$-$RANDOM.ps1"; else guest_file="C:\\dev\\sys\\cmd-$$-$RANDOM.ps1"; fi
-    cmd_push_file "$tmp" "$guest_file" >/dev/null
+    push_as "$who" "$tmp" "$guest_file" >/dev/null
     rm -f "$tmp"
     prlctl exec "$VM" ${user_flag[@]+"${user_flag[@]}"} powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$guest_file" || rc=$?
     prlctl exec "$VM" cmd /c "del /q $guest_file" >/dev/null 2>&1 || true
@@ -144,35 +144,53 @@ guest_ps_bare() {
     prlctl exec "$VM" ${user_flag[@]+"${user_flag[@]}"} powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand "$enc"
 }
 
-# Copies a host file into the guest as SYSTEM. Chunks stage in C:\\dev\\sys (SYSTEM and
-# Administrators only) and the decoded file must match the host's SHA-256.
-cmd_push_file() {
-    local src="$1" dst="$2" b64 tmp first=1 chunk sha
+# SYSTEM-side folder lock, run before anything SYSTEM later executes is written. Owner becomes
+# Administrators (an owner can always rewrite rights), inherited and Users rights go, and children
+# inherit the folder's rights. C:\\dev itself is not recursive: the checkout and build output
+# below it stay the user's. A reparse point in place of a locked folder is refused.
+LOCK_PS='trap{[Console]::Error.WriteLine(($_|Out-String).Trim());exit 1}
+function NoLink($p){if((Test-Path $p)-and((Get-Item -Force $p).Attributes -band 1024)){throw "refusing reparse point $p"}}
+function Lock($p,$u,$d){NoLink $p;mkdir -Force $p|Out-Null;$g=@("*S-1-5-18:(OI)(CI)F","*S-1-5-32-544:(OI)(CI)F");if($u){$g+="*S-1-5-32-545:$u"}
+if($d){icacls $p /setowner *S-1-5-32-544 /T /C /Q|Out-Null}else{icacls $p /setowner *S-1-5-32-544 /Q|Out-Null}
+icacls $p /inheritance:r /remove:g *S-1-5-32-545 *S-1-5-11 /grant:r @g /Q|Out-Null;if($LASTEXITCODE){throw "icacls failed on $p"}
+if($d-and(dir -Force $p)){icacls "$p\*" /reset /T /C /Q|Out-Null}}
+Lock C:\dev RX 0;Lock C:\dev\sys $null 1;Lock C:\dev\bin "(OI)(CI)RX" 1;NoLink C:\dev\tmp;mkdir -Force C:\dev\tmp|Out-Null;icacls C:\dev\tmp /grant "*S-1-5-32-545:(OI)(CI)M" /Q|Out-Null'
+
+# push_as <user|system> <src> <dst>: copies a host file into the guest as that account; the result
+# must match the host's SHA-256. SYSTEM stages in C:\\dev\\sys after locking it; the user stages
+# in C:\\dev\\tmp, so SYSTEM never writes into a folder users can change.
+push_as() {
+    local who="$1" src="$2" dst="$3" b64 tmp first=1 chunk sha user_flag=()
     [ -f "$src" ] || die "no such file: $src"
-    tmp="C:\\dev\\sys\\push-$$-$RANDOM.b64"
     sha="$(shasum -a 256 "$src" | awk '{print $1}')"
-    guest_ps_bare system "\$sys = 'C:\\dev\\sys'
-New-Item -ItemType Directory -Force -Path \$sys | Out-Null
-icacls.exe \$sys /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' /Q | Out-Null" >/dev/null
+    guest_ps_bare system "$LOCK_PS" >/dev/null || die "could not lock the guest staging folders"
+    if [ "$who" = user ]; then
+        user_flag=(--current-user)
+        tmp="C:\\dev\\tmp\\push-$$-$RANDOM.b64"
+    else
+        tmp="C:\\dev\\sys\\push-$$-$RANDOM.b64"
+    fi
     b64="$(base64 < "$src" | tr -d '\n')"
     while [ -n "$b64" ]; do
         chunk="${b64:0:$PUSH_CHUNK}"
         b64="${b64:$PUSH_CHUNK}"
         if [ "$first" = 1 ]; then
-            prlctl exec "$VM" cmd /c "echo ${chunk}>${tmp}" >/dev/null
+            prlctl exec "$VM" ${user_flag[@]+"${user_flag[@]}"} cmd /c "echo ${chunk}>${tmp}" >/dev/null
             first=0
         else
-            prlctl exec "$VM" cmd /c "echo ${chunk}>>${tmp}" >/dev/null
+            prlctl exec "$VM" ${user_flag[@]+"${user_flag[@]}"} cmd /c "echo ${chunk}>>${tmp}" >/dev/null
         fi
     done
-    guest_ps_bare system "trap { [Console]::Error.WriteLine((\$_ | Out-String).Trim()); exit 1 }
+    guest_ps_bare "$who" "trap { [Console]::Error.WriteLine((\$_ | Out-String).Trim()); exit 1 }
 \$b64 = (Get-Content -Raw -LiteralPath '$tmp') -replace '\\s', ''
 Remove-Item -LiteralPath '$tmp'
 New-Item -ItemType Directory -Force -Path (Split-Path -Parent '$dst') | Out-Null
 [IO.File]::WriteAllBytes('$dst', [Convert]::FromBase64String(\$b64))
-if ((Get-FileHash -Algorithm SHA256 -LiteralPath '$dst').Hash -ne '$sha') { Remove-Item -LiteralPath '$dst'; throw 'pushed file hash mismatch: $dst' }
+if ((Get-FileHash -Algorithm SHA256 -LiteralPath '$dst').Hash.ToLowerInvariant() -ne '$sha') { Remove-Item -LiteralPath '$dst'; throw 'pushed file hash mismatch: $dst' }
 'pushed $dst (' + (Get-Item -LiteralPath '$dst').Length + ' bytes)'"
 }
+
+cmd_push_file() { push_as system "$1" "$2"; }
 
 cmd_setup() {
     cmd_up

@@ -62,6 +62,8 @@ function Test-Sha256([string]$File, [string]$Expected) {
 # Authenticated Users modify new subfolders by default).
 function Lock-Folder([string]$Path) {
     New-Item -ItemType Directory -Force -Path $Path | Out-Null
+    # An owner can always rewrite rights, so Administrators must own everything here.
+    Invoke-Native 'icacls.exe' @($Path, '/setowner', '*S-1-5-32-544', '/T', '/C', '/Q')
     Invoke-Native 'icacls.exe' @($Path, '/inheritance:r', '/remove:g', '*S-1-5-32-545', '*S-1-5-11', '/grant:r', '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F', '*S-1-5-32-545:(OI)(CI)RX', '/Q')
     # Children drop any explicit rights and inherit the folder's.
     if (Get-ChildItem -Force -LiteralPath $Path) {
@@ -83,6 +85,7 @@ function Set-MachinePathEntries([string[]]$Add, [scriptblock]$Drop) {
 function Invoke-SystemPhase {
     # C:\dev itself: SYSTEM/Administrators full, Users read; children decide their own rights.
     New-Item -ItemType Directory -Force -Path $root | Out-Null
+    Invoke-Native 'icacls.exe' @($root, '/setowner', '*S-1-5-32-544', '/Q')
     Invoke-Native 'icacls.exe' @($root, '/inheritance:r', '/remove:g', '*S-1-5-32-545', '*S-1-5-11', '/grant:r', '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F', '*S-1-5-32-545:RX', '/Q')
     # Undo the first layout: machine-wide Rust under C:\dev\tools and a Defender exclusion on C:\dev.
     foreach ($name in 'RUSTUP_HOME', 'CARGO_HOME', 'COREPACK_HOME') {
@@ -91,7 +94,11 @@ function Invoke-SystemPhase {
     foreach ($old in 'rustup', 'cargo', 'corepack', 'downloads') {
         foreach ($parent in $tools, $root) {
             $path = Join-Path $parent $old
-            if (($parent -eq $tools -or $old -eq 'downloads') -and (Test-Path $path)) { Remove-Item -Recurse -Force -LiteralPath $path }
+            if (($parent -eq $tools -or $old -eq 'downloads') -and (Test-Path $path)) {
+                # A junction left by a user must not lead a SYSTEM delete outside C:\dev.
+                $item = Get-Item -Force -LiteralPath $path
+                if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { $item.Delete() } else { Remove-Item -Recurse -Force -LiteralPath $path }
+            }
         }
     }
     if (@((Get-MpPreference).ExclusionPath) -contains $root) { Remove-MpPreference -ExclusionPath $root }
