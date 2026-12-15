@@ -1593,6 +1593,20 @@ describe("TrayPanel provider grid", () => {
       "menu-surface--hover-highlight-off",
     );
   });
+
+  it("renders the panel dark only when the Theme setting is explicitly Dark", async () => {
+    const themeOf = async (theme: SettingsSnapshot["theme"]) => {
+      const view = renderTrayPanel([provider("codex", "Codex", 61)], { theme });
+      await screen.findByRole("button", { name: "Refresh" });
+      const attr = view.container.querySelector("[data-theme]")?.getAttribute("data-theme");
+      view.unmount();
+      return attr;
+    };
+
+    expect(await themeOf("dark")).toBe("dark");
+    expect(await themeOf("light")).toBe("light");
+    expect(await themeOf("auto")).toBe("light");
+  });
 });
 
 function codexAccountRecord(id: string, emailHint: string) {

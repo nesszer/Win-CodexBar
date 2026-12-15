@@ -27,6 +27,9 @@ import { EVENTS } from "../types/generated/bridgeNames";
  * Tray popover surface — two modes like macOS CodexBar:
  * 1. Overview (default): provider grid + all cards stacked
  * 2. Detail: click a provider in grid → show only that provider's card
+ *
+ * The panel is a light menu like the macOS menu, so the wrappers pin
+ * `data-theme="light"` unless Settings > Theme is explicitly Dark.
  */
 export default function TrayPanel({ state }: { state: BootstrapState }) {
   const stayAwakeHeld = useStayAwakeStatus();
@@ -85,6 +88,8 @@ export default function TrayPanel({ state }: { state: BootstrapState }) {
   } as CSSProperties;
   const hoverHighlight = settings.highlightMenuCardsOnHover ?? true;
   const movable = settings.trayPanelMovable ?? false;
+  // Light under `auto` and `light`, like the macOS menu; only an explicit `dark` opts out.
+  const panelTheme = settings.theme === "dark" ? "dark" : "light";
   const containerClassName = movable
     ? `${revealClassName} tray-panel-reveal--movable`
     : revealClassName;
@@ -185,7 +190,7 @@ export default function TrayPanel({ state }: { state: BootstrapState }) {
 
   if (sorted.length === 0) {
     return (
-      <div className={containerClassName} data-theme="light">
+      <div className={containerClassName} data-theme={panelTheme}>
         {moveHandle}
         <MenuSurface banner={banner} footerGroups={footerGroups}
           statusLine={statusLine} style={surfaceStyle} hoverHighlight={hoverHighlight}
@@ -203,7 +208,7 @@ export default function TrayPanel({ state }: { state: BootstrapState }) {
   }
 
   return (
-    <div className={containerClassName} data-theme="light">
+    <div className={containerClassName} data-theme={panelTheme}>
       {moveHandle}
       <MenuSurface banner={banner} footerGroups={footerGroups}
         statusLine={statusLine} style={surfaceStyle} hoverHighlight={hoverHighlight}
