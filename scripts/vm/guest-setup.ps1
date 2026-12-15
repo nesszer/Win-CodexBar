@@ -1,9 +1,9 @@
-#Requires -Version 5.1
 <#
 .SYNOPSIS
-  Installs the Win-CodexBar build tools inside a Windows VM. scripts/vm.sh setup copies this
-  file into C:\dev\bin and runs it twice: -Phase System as SYSTEM, then -Phase User as the
-  signed-in user. Safe to rerun: each step skips what is already installed at the pin.
+  Installs the Win-CodexBar build tools inside a Windows VM. scripts/vm.sh setup runs it twice:
+  -Phase System as SYSTEM (sent through an HKLM registry key, after guest-lock.ps1 has set the
+  folder rights), then -Phase User as the signed-in user. Safe to rerun: each step skips what
+  is already installed at the pin.
 
   System phase: Git for Windows and Visual Studio Build Tools (C++), Node (pinned zip, SHA-256
   checked) with corepack pnpm shims, Developer Mode (tests create symlinks), and Defender
@@ -13,9 +13,7 @@
   User phase: Rust through rustup in the user's profile (rustup-init checked against its
   published SHA-256) and the pinned pnpm for that user.
 
-  Folder rights: anything SYSTEM runs or puts on the machine PATH (C:\dev\bin, C:\dev\sys,
-  C:\dev\tools) is writable only by SYSTEM and Administrators. The user writes only the repo
-  (C:\dev\Win-CodexBar), C:\dev\cargo-target and C:\dev\tmp.
+  Folder rights come from guest-lock.ps1.
 #>
 [CmdletBinding()]
 param(
@@ -58,24 +56,6 @@ function Test-Sha256([string]$File, [string]$Expected) {
     }
 }
 
-# SYSTEM and Administrators full, Users read and run; no inherited rights (C:\ lets
-# Authenticated Users modify new subfolders by default).
-function Lock-Folder([string]$Path) {
-    New-Item -ItemType Directory -Force -Path $Path | Out-Null
-    # An owner can always rewrite rights, so Administrators must own everything here.
-    Invoke-Native 'icacls.exe' @($Path, '/setowner', '*S-1-5-32-544', '/T', '/C', '/Q')
-    Invoke-Native 'icacls.exe' @($Path, '/inheritance:r', '/remove:g', '*S-1-5-32-545', '*S-1-5-11', '/grant:r', '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F', '*S-1-5-32-545:(OI)(CI)RX', '/Q')
-    # Children drop any explicit rights and inherit the folder's.
-    if (Get-ChildItem -Force -LiteralPath $Path) {
-        Invoke-Native 'icacls.exe' @((Join-Path $Path '*'), '/reset', '/T', '/C', '/Q')
-    }
-}
-
-function Open-Folder([string]$Path) {
-    New-Item -ItemType Directory -Force -Path $Path | Out-Null
-    Invoke-Native 'icacls.exe' @($Path, '/grant', '*S-1-5-32-545:(OI)(CI)M', '/Q')
-}
-
 function Set-MachinePathEntries([string[]]$Add, [scriptblock]$Drop) {
     $entries = @([Environment]::GetEnvironmentVariable('Path', 'Machine') -split ';' | Where-Object { $_ -and -not (& $Drop $_) })
     foreach ($dir in $Add) { if ($entries -notcontains $dir) { $entries += $dir } }
@@ -83,10 +63,6 @@ function Set-MachinePathEntries([string[]]$Add, [scriptblock]$Drop) {
 }
 
 function Invoke-SystemPhase {
-    # C:\dev itself: SYSTEM/Administrators full, Users read; children decide their own rights.
-    New-Item -ItemType Directory -Force -Path $root | Out-Null
-    Invoke-Native 'icacls.exe' @($root, '/setowner', '*S-1-5-32-544', '/Q')
-    Invoke-Native 'icacls.exe' @($root, '/inheritance:r', '/remove:g', '*S-1-5-32-545', '*S-1-5-11', '/grant:r', '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F', '*S-1-5-32-545:RX', '/Q')
     # Undo the first layout: machine-wide Rust under C:\dev\tools and a Defender exclusion on C:\dev.
     foreach ($name in 'RUSTUP_HOME', 'CARGO_HOME', 'COREPACK_HOME') {
         [Environment]::SetEnvironmentVariable($name, $null, 'Machine')
@@ -103,10 +79,6 @@ function Invoke-SystemPhase {
     }
     if (@((Get-MpPreference).ExclusionPath) -contains $root) { Remove-MpPreference -ExclusionPath $root }
 
-    Lock-Folder (Join-Path $root 'bin')
-    Lock-Folder (Join-Path $root 'sys')
-    Lock-Folder $tools
-    foreach ($open in 'tmp', 'cargo-target', 'Win-CodexBar') { Open-Folder (Join-Path $root $open) }
     $downloads = Join-Path $root 'sys\downloads'
     New-Item -ItemType Directory -Force -Path $downloads | Out-Null
     [Environment]::SetEnvironmentVariable('WCB_CARGO_TARGET_ROOT', (Join-Path $root 'cargo-target'), 'Machine')

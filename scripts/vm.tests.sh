@@ -13,7 +13,7 @@ STUB_GAME=closed
 # Stub: records each call's command-line length and answers like the guest would.
 prlctl() {
     local line="$*"
-    echo "${#line} $1 ${*: -1:1}" >> "$LOG"
+    echo "${#line} $1 $3 ${*: -1:1}" >> "$LOG"
     if [ "${#line}" -ge 4000 ]; then echo "stub: command line ${#line} chars would hang" >&2; return 99; fi
     case "$1" in
         status) echo "VM $VM exist running" ;;
@@ -46,7 +46,7 @@ check "no prlctl call reaches 4000 chars" "! awk '\$1 >= 4000' \"$LOG\" | grep -
 
 : > "$LOG"
 ( guest_ps system "$long" >/dev/null )
-check "long SYSTEM scripts stage in C:\\dev\\sys" "grep -q 'dev.sys.cmd-' \"$LOG\" && ! grep -q 'dev.tmp' \"$LOG\""
+check "long SYSTEM scripts go through HKLM, never a file" "grep -q ' exec reg ' \"$LOG\" && ! grep -q -- '-File\\|dev.tmp\\|dev.sys' \"$LOG\""
 
 STUB_GAME=open
 check "guard refuses while the game is open" "! ( guard_game ) 2>/dev/null"

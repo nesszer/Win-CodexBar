@@ -5,14 +5,14 @@
 # Usage: scripts/vm.sh <command> [args]
 #   doctor [--json]      Check the host, the VM and the guest toolchain; prints a fix per issue
 #   up                   Start or resume the VM and wait until it answers
-#   setup                Install the pinned build tools in the guest (runs as SYSTEM; rerun-safe)
+#   setup                Lock C:\dev's rights and install the pinned build tools (rerun-safe)
 #   setup-cua            Install cua-driver for the signed-in guest user
 #   sync [ref]           Check out a pushed branch or commit in C:\dev\Win-CodexBar
 #                        (default: the current branch, which must be pushed to origin)
 #   check [slice]        Run scripts/local-check.ps1 -Slice <slice> (default: ci)
 #   build                pnpm install + tauri:build:debug (fresh desktop exe for CUA proof)
 #   run '<powershell>'   Run a short PowerShell command in the guest repo as the signed-in user
-#   push-file <src> <guest-path>   Copy a host file into the guest
+#   push-file <src> <guest-path>   Copy a host file into the guest as the signed-in user
 #
 # Builds, checks and run refuse while the FC Online game window is open, and run at
 # BelowNormal priority. Set WCB_VM_IGNORE_GAME=1 to skip the game check.
@@ -67,9 +67,13 @@ guest_ps() {
     tmp="$(mktemp)"
     # UTF-8 BOM so Windows PowerShell 5.1 reads the file as UTF-8.
     { printf '\xef\xbb\xbf'; printf '%s\n%s\n' "$GUEST_PREAMBLE" "$script"; } > "$tmp"
-    # SYSTEM scripts stage in the locked C:\\dev\\sys; user scripts in C:\\dev\\tmp, written as the user.
-    if [ "$who" = user ]; then guest_file="C:\\dev\\tmp\\cmd-$$-$RANDOM.ps1"; else guest_file="C:\\dev\\sys\\cmd-$$-$RANDOM.ps1"; fi
-    push_as "$who" "$tmp" "$guest_file" >/dev/null
+    if [ "$who" = system ]; then
+        sys_run "$tmp" || rc=$?
+        rm -f "$tmp"
+        return "$rc"
+    fi
+    guest_file="C:\\dev\\tmp\\cmd-$-$RANDOM.ps1"
+    push_as user "$tmp" "$guest_file" >/dev/null
     rm -f "$tmp"
     prlctl exec "$VM" ${user_flag[@]+"${user_flag[@]}"} powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$guest_file" || rc=$?
     prlctl exec "$VM" cmd /c "del /q $guest_file" >/dev/null 2>&1 || true
@@ -134,7 +138,7 @@ $1
 exit \$LASTEXITCODE"
 }
 
-# guest_ps_bare <user|system> <script>: no preamble, never spills to a file. cmd_push_file and
+# guest_ps_bare <user|system> <script>: no preamble, never spills to a file. sys_run, push_as and
 # the game guard use it, so a push can't recurse into another push.
 guest_ps_bare() {
     local enc user_flag=()
@@ -144,44 +148,56 @@ guest_ps_bare() {
     prlctl exec "$VM" ${user_flag[@]+"${user_flag[@]}"} powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand "$enc"
 }
 
-# SYSTEM-side folder lock, run before anything SYSTEM later executes is written. Owner becomes
-# Administrators (an owner can always rewrite rights), inherited and Users rights go, and children
-# inherit the folder's rights. C:\\dev itself is not recursive: the checkout and build output
-# below it stay the user's. A reparse point in place of a locked folder is refused.
-LOCK_PS='trap{[Console]::Error.WriteLine(($_|Out-String).Trim());exit 1}
-function NoLink($p){if((Test-Path $p)-and((Get-Item -Force $p).Attributes -band 1024)){throw "refusing reparse point $p"}}
-function Lock($p,$u,$d){NoLink $p;mkdir -Force $p|Out-Null;$g=@("*S-1-5-18:(OI)(CI)F","*S-1-5-32-544:(OI)(CI)F");if($u){$g+="*S-1-5-32-545:$u"}
-if($d){icacls $p /setowner *S-1-5-32-544 /T /C /Q|Out-Null}else{icacls $p /setowner *S-1-5-32-544 /Q|Out-Null}
-icacls $p /inheritance:r /remove:g *S-1-5-32-545 *S-1-5-11 /grant:r @g /Q|Out-Null;if($LASTEXITCODE){throw "icacls failed on $p"}
-if($d-and(dir -Force $p)){icacls "$p\*" /reset /T /C /Q|Out-Null}}
-Lock C:\dev RX 0;Lock C:\dev\sys $null 1;Lock C:\dev\bin "(OI)(CI)RX" 1;NoLink C:\dev\tmp;mkdir -Force C:\dev\tmp|Out-Null;icacls C:\dev\tmp /grant "*S-1-5-32-545:(OI)(CI)M" /Q|Out-Null'
+# sys_run <host .ps1> [args]: runs a host script as SYSTEM. It travels as base64 chunks in an
+# HKLM registry key, which only SYSTEM and Administrators can write, and must match the host
+# copy's SHA-256 before it runs. Nothing SYSTEM runs ever sits in a folder a user could change.
+sys_run() {
+    local src="$1" args="${2:-}" key b64 chunk sha i=0
+    [ -f "$src" ] || die "no such file: $src"
+    key="HKLM\\SOFTWARE\\WinCodexBarVM\\run-$$-$RANDOM"
+    sha="$(shasum -a 256 "$src" | awk '{print $1}')"
+    b64="$(base64 < "$src" | tr -d '\n')"
+    while [ -n "$b64" ]; do
+        chunk="${b64:0:$PUSH_CHUNK}"
+        b64="${b64:$PUSH_CHUNK}"
+        prlctl exec "$VM" reg add "$key" /v "$(printf 'c%04d' "$i")" /t REG_SZ /d "$chunk" /f >/dev/null ||
+            die "could not stage $src in the guest registry"
+        i=$((i + 1))
+    done
+    guest_ps_bare system "trap { [Console]::Error.WriteLine((\$_ | Out-String).Trim()); exit 1 }
+\$k = 'Registry::$key'
+\$p = Get-ItemProperty -LiteralPath \$k
+\$b = -join (\$p.PSObject.Properties | Where-Object Name -like 'c*' | Sort-Object Name | ForEach-Object Value)
+Remove-Item -LiteralPath \$k -Recurse
+\$x = [Convert]::FromBase64String(\$b)
+\$h = -join ([Security.Cryptography.SHA256]::Create().ComputeHash(\$x) | ForEach-Object { \$_.ToString('x2') })
+if (\$h -ne '$sha') { throw 'script hash mismatch; not running it' }
+\$s = [Text.Encoding]::UTF8.GetString(\$x).TrimStart([char]0xFEFF)
+& ([ScriptBlock]::Create(\$s)) $args"
+}
 
-# push_as <user|system> <src> <dst>: copies a host file into the guest as that account; the result
-# must match the host's SHA-256. SYSTEM stages in C:\\dev\\sys after locking it; the user stages
-# in C:\\dev\\tmp, so SYSTEM never writes into a folder users can change.
+# push_as user <src> <dst>: copies a host file into the guest as the signed-in user, staged in
+# C:\\dev\\tmp; the result must match the host copy's SHA-256.
 push_as() {
-    local who="$1" src="$2" dst="$3" b64 tmp first=1 chunk sha user_flag=()
+    local who="$1" src="$2" dst="$3" b64 tmp first=1 chunk sha
+    [ "$who" = user ] || die "internal: SYSTEM scripts go through sys_run"
     [ -f "$src" ] || die "no such file: $src"
     sha="$(shasum -a 256 "$src" | awk '{print $1}')"
-    guest_ps_bare system "$LOCK_PS" >/dev/null || die "could not lock the guest staging folders"
-    if [ "$who" = user ]; then
-        user_flag=(--current-user)
-        tmp="C:\\dev\\tmp\\push-$$-$RANDOM.b64"
-    else
-        tmp="C:\\dev\\sys\\push-$$-$RANDOM.b64"
-    fi
+    tmp="C:\\dev\\tmp\\push-$$-$RANDOM.b64"
+    guest_ps_bare user "New-Item -ItemType Directory -Force -Path 'C:\\dev\\tmp' | Out-Null" >/dev/null ||
+        die "C:\\dev\\tmp is missing in the guest; run scripts/vm.sh setup"
     b64="$(base64 < "$src" | tr -d '\n')"
     while [ -n "$b64" ]; do
         chunk="${b64:0:$PUSH_CHUNK}"
         b64="${b64:$PUSH_CHUNK}"
         if [ "$first" = 1 ]; then
-            prlctl exec "$VM" ${user_flag[@]+"${user_flag[@]}"} cmd /c "echo ${chunk}>${tmp}" >/dev/null
+            prlctl exec "$VM" --current-user cmd /c "echo ${chunk}>${tmp}" >/dev/null
             first=0
         else
-            prlctl exec "$VM" ${user_flag[@]+"${user_flag[@]}"} cmd /c "echo ${chunk}>>${tmp}" >/dev/null
+            prlctl exec "$VM" --current-user cmd /c "echo ${chunk}>>${tmp}" >/dev/null
         fi
     done
-    guest_ps_bare "$who" "trap { [Console]::Error.WriteLine((\$_ | Out-String).Trim()); exit 1 }
+    guest_ps_bare user "trap { [Console]::Error.WriteLine((\$_ | Out-String).Trim()); exit 1 }
 \$b64 = (Get-Content -Raw -LiteralPath '$tmp') -replace '\\s', ''
 Remove-Item -LiteralPath '$tmp'
 New-Item -ItemType Directory -Force -Path (Split-Path -Parent '$dst') | Out-Null
@@ -190,7 +206,7 @@ if ((Get-FileHash -Algorithm SHA256 -LiteralPath '$dst').Hash.ToLowerInvariant()
 'pushed $dst (' + (Get-Item -LiteralPath '$dst').Length + ' bytes)'"
 }
 
-cmd_push_file() { push_as system "$1" "$2"; }
+cmd_push_file() { push_as user "$1" "$2"; }
 
 cmd_setup() {
     cmd_up
@@ -200,10 +216,12 @@ cmd_setup() {
     sha="$(awk '{print $1}' "$REPO_ROOT/scripts/circleci-pinned-node.sha256")"
     pnpm="$(sed -n 's/.*"packageManager": *"pnpm@\([^"]*\)".*/\1/p' "$REPO_ROOT/apps/desktop-tauri/package.json")"
     [ -n "$pnpm" ] || die "could not read the pnpm pin from apps/desktop-tauri/package.json"
-    cmd_push_file "$REPO_ROOT/scripts/vm/guest-setup.ps1" 'C:\dev\bin\guest-setup.ps1'
     local args="-RustVersion '$rust' -NodeVersion '$node' -NodeSha256 '$sha' -PnpmVersion '$pnpm'"
-    guest_ps system "& 'C:\\dev\\bin\\guest-setup.ps1' -Phase System $args"
-    guest_ps user "& 'C:\\dev\\bin\\guest-setup.ps1' -Phase User $args"
+    local user_copy="C:\\dev\\tmp\\guest-setup-$.ps1"
+    sys_run "$REPO_ROOT/scripts/vm/guest-lock.ps1"
+    sys_run "$REPO_ROOT/scripts/vm/guest-setup.ps1" "-Phase System $args"
+    push_as user "$REPO_ROOT/scripts/vm/guest-setup.ps1" "$user_copy" >/dev/null
+    guest_ps user "try { & '$user_copy' -Phase User $args } finally { Remove-Item -LiteralPath '$user_copy' }"
 }
 
 cmd_setup_cua() {
