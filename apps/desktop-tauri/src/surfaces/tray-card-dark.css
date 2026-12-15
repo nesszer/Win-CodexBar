@@ -1,63 +1,57 @@
 /*
  * Dark tray panel palette. TrayPanel pins `data-theme="light"` unless Settings >
  * Theme is explicitly Dark; this file only re-tints the panel for that case, for
- * both the classic and the modern look. It loads after `tray-card.css`, and the
- * `[data-theme="dark"]` wrapper gives each rule the specificity to win.
+ * both the classic and the modern look. The colours are the app's own dark tokens
+ * (`--app-bg`, `--panel-bg`, `--text-primary`, `--text-secondary`, `--accent` in
+ * tokens-and-forms.css), so the panel matches the Settings window. It loads before
+ * the tray stylesheets, and the `[data-theme="dark"]` wrapper gives each rule the
+ * specificity to win.
  */
 
 :root:has(.tray-panel-reveal[data-theme="dark"]) {
-  --mac-panel-bg: #1e1e22;
+  --mac-panel-bg: #1c1c1e;
 }
 
-.tray-panel-reveal[data-theme="dark"] .menu-surface--tray {
+.tray-panel-reveal[data-theme="dark"] .menu-surface--tray,
+.tray-panel-reveal[data-theme="dark"] .menu-surface--tray.menu-surface--modern {
   --mac-panel-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.06);
-  --mac-panel-border: rgba(255, 255, 255, 0.14);
-  --mac-text: rgba(255, 255, 255, 0.92);
-  --mac-text-2: rgba(255, 255, 255, 0.6);
-  --mac-text-3: rgba(255, 255, 255, 0.34);
-  --mac-track: rgba(255, 255, 255, 0.12);
-  --mac-divider: rgba(255, 255, 255, 0.16);
-  --mac-separator: rgba(255, 255, 255, 0.1);
+  --mac-panel-border: rgba(255, 255, 255, 0.08);
+  --mac-panel-fill: #1c1c1e;
+  --mac-text: #f5f5f7;
+  --mac-text-2: #8e8e93;
+  --mac-text-3: rgba(235, 235, 245, 0.3);
+  --mac-track: rgba(255, 255, 255, 0.1);
+  --mac-divider: rgba(255, 255, 255, 0.12);
+  --mac-separator: rgba(255, 255, 255, 0.08);
   --mac-marker: rgba(255, 255, 255, 0.6);
+  --mac-accent: #0a84ff;
+  --mac-selection-bg: #0a84ff;
   --mac-metric-card-bg: rgba(255, 255, 255, 0.05);
-  --pace-slow-bg: rgba(77, 163, 255, 0.18);
-  --pace-slow-fg: #4da3ff;
-  --pace-steady-bg: rgba(74, 222, 128, 0.16);
-  --pace-steady-fg: #4ade80;
-  --pace-racing-bg: rgba(251, 191, 36, 0.18);
-  --pace-racing-fg: #fbbf24;
-  --pace-burning-bg: rgba(248, 113, 113, 0.18);
-  --pace-burning-fg: #f87171;
-  --pace-track-expected-fg: rgba(77, 163, 255, 0.55);
-  --chart-cost-fg: #4da3ff;
-}
-
-.tray-panel-reveal[data-theme="dark"] .menu-surface--tray .provider-grid__item:hover {
-  background: rgba(255, 255, 255, 0.1);
+  --pace-slow-bg: rgba(10, 132, 255, 0.2);
+  --pace-slow-fg: #0a84ff;
+  --pace-steady-bg: rgba(48, 209, 88, 0.18);
+  --pace-steady-fg: #30d158;
+  --pace-racing-bg: rgba(255, 159, 10, 0.2);
+  --pace-racing-fg: #ff9f0a;
+  --pace-burning-bg: rgba(255, 69, 58, 0.2);
+  --pace-burning-fg: #ff453a;
+  --pace-track-expected-fg: rgba(10, 132, 255, 0.55);
+  --chart-cost-fg: #0a84ff;
 }
 
 .tray-panel-reveal[data-theme="dark"] .menu-surface--tray.menu-surface--modern {
-  --mac-text: rgba(240, 240, 255, 0.92);
-  --mac-text-2: rgba(205, 205, 240, 0.62);
-  --mac-text-3: rgba(205, 205, 240, 0.36);
-  --mac-track: rgba(150, 150, 220, 0.2);
-  --mac-divider: rgba(150, 150, 220, 0.22);
-  --mac-separator: rgba(150, 150, 220, 0.16);
-  --mac-selection-bg: #3b78f5;
-  --mac-panel-fill:
-    radial-gradient(120% 55% at 0% 0%, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0) 62%),
-    linear-gradient(168deg, #262540 0%, #201f36 42%, #1a1b2e 100%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
-}
-
-.tray-panel-reveal[data-theme="dark"] .menu-surface--tray.menu-surface--modern .provider-grid__item:not(.provider-grid__item--active):hover {
-  background: rgba(160, 160, 255, 0.14);
-}
-
-.tray-panel-reveal[data-theme="dark"] .menu-surface--tray.menu-surface--modern .provider-grid--tabs .provider-grid__weekly-track {
-  background: rgba(150, 150, 220, 0.3);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
 
 .tray-panel-reveal[data-theme="dark"] .menu-surface--tray .provider-grid__item .provider-icon {
   filter: brightness(0) invert(1);
+}
+
+.tray-panel-reveal[data-theme="dark"] .menu-surface--tray .provider-grid__item:hover,
+.tray-panel-reveal[data-theme="dark"] .menu-surface--tray.menu-surface--modern .provider-grid__item:not(.provider-grid__item--active):hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.tray-panel-reveal[data-theme="dark"] .menu-surface--tray.menu-surface--modern .provider-grid--tabs .provider-grid__weekly-track {
+  background: rgba(255, 255, 255, 0.16);
 }
