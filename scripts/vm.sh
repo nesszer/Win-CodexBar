@@ -120,7 +120,8 @@ guest_repo_ps() {
 if (-not (Test-Path '$GUEST_REPO\\.git')) { throw 'No guest checkout; run: scripts/vm.sh sync' }
 Set-Location '$GUEST_REPO'
 # One shared Cargo target for check, build and run (C:\\dev\\cargo-target via WCB_CARGO_TARGET_ROOT).
-. .\\scripts\\worktree-env.ps1 | Out-Null
+# Pass -RepoRoot: its default comes from the caller's \$PSScriptRoot, which is C:\\dev\\tmp for spilled scripts.
+. .\\scripts\\worktree-env.ps1 -RepoRoot (Get-Location).Path | Out-Null
 \$global:LASTEXITCODE = 0
 $1
 exit \$LASTEXITCODE"
@@ -130,7 +131,7 @@ exit \$LASTEXITCODE"
 # so pushing a long script can't recurse into another push.
 guest_ps_bare() {
     local enc
-    enc="$(printf '$ErrorActionPreference = "Stop"\n%s' "$1" | ps_encode)"
+    enc="$(printf '$ErrorActionPreference = "Stop"\n$ProgressPreference = "SilentlyContinue"\n%s' "$1" | ps_encode)"
     [ "${#enc}" -le "$MAX_ENCODED" ] || die "internal: bare guest command too long (${#enc})"
     prlctl exec "$VM" powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand "$enc"
 }
