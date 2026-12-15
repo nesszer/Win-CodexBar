@@ -46,6 +46,10 @@ ps_encode() { iconv -f UTF-8 -t UTF-16LE | base64 | tr -d '\n'; }
 GUEST_PREAMBLE='$ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 trap { [Console]::Error.WriteLine(($_ | Out-String).Trim()); exit 1 }
+# Windows PowerShell 5.1 sends Write-Host to a redirected stdout as CLIXML; print plain text.
+function global:Write-Host { param([Parameter(Position = 0, ValueFromRemainingArguments = $true)]$Object, [switch]$NoNewline, $Separator = " ", $ForegroundColor, $BackgroundColor)
+    $text = (@($Object) | ForEach-Object { "$_" }) -join $Separator
+    if ($NoNewline) { [Console]::Out.Write($text) } else { [Console]::Out.WriteLine($text) } }
 $machine = [Environment]::GetEnvironmentVariables("Machine")
 foreach ($k in "RUSTUP_HOME","CARGO_HOME","COREPACK_HOME","COREPACK_ENABLE_DOWNLOAD_PROMPT","WCB_CARGO_TARGET_ROOT") { if ($machine[$k]) { Set-Item "Env:$k" $machine[$k] } }
 $env:Path = [Environment]::GetEnvironmentVariable("Path","Machine") + ";" + [Environment]::GetEnvironmentVariable("Path","User")
@@ -115,16 +119,27 @@ guest_repo_ps() {
     guest_ps user "(Get-Process -Id \$PID).PriorityClass = 'BelowNormal'
 if (-not (Test-Path '$GUEST_REPO\\.git')) { throw 'No guest checkout; run: scripts/vm.sh sync' }
 Set-Location '$GUEST_REPO'
+# One shared Cargo target for check, build and run (C:\\dev\\cargo-target via WCB_CARGO_TARGET_ROOT).
+. .\\scripts\\worktree-env.ps1 | Out-Null
 \$global:LASTEXITCODE = 0
 $1
 exit \$LASTEXITCODE"
+}
+
+# guest_ps_bare <script>: SYSTEM, no preamble, never spills to a file. cmd_push_file uses it,
+# so pushing a long script can't recurse into another push.
+guest_ps_bare() {
+    local enc
+    enc="$(printf '$ErrorActionPreference = "Stop"\n%s' "$1" | ps_encode)"
+    [ "${#enc}" -le "$MAX_ENCODED" ] || die "internal: bare guest command too long (${#enc})"
+    prlctl exec "$VM" powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand "$enc"
 }
 
 cmd_push_file() {
     local src="$1" dst="$2" b64 tmp first=1 chunk
     [ -f "$src" ] || die "no such file: $src"
     tmp="C:\\dev\\tmp\\push-$$.b64"
-    guest_ps system "New-Item -ItemType Directory -Force -Path 'C:\\dev\\tmp' | Out-Null" >/dev/null
+    guest_ps_bare "New-Item -ItemType Directory -Force -Path 'C:\\dev\\tmp' | Out-Null" >/dev/null
     b64="$(base64 < "$src" | tr -d '\n')"
     while [ -n "$b64" ]; do
         chunk="${b64:0:$PUSH_CHUNK}"
@@ -136,7 +151,7 @@ cmd_push_file() {
             prlctl exec "$VM" cmd /c "echo ${chunk}>>${tmp}" >/dev/null
         fi
     done
-    guest_ps system "\$b64 = (Get-Content -Raw -LiteralPath '$tmp') -replace '\\s', ''
+    guest_ps_bare "\$b64 = (Get-Content -Raw -LiteralPath '$tmp') -replace '\\s', ''
 New-Item -ItemType Directory -Force -Path (Split-Path -Parent '$dst') | Out-Null
 [IO.File]::WriteAllBytes('$dst', [Convert]::FromBase64String(\$b64))
 Remove-Item -LiteralPath '$tmp'
@@ -157,8 +172,14 @@ cmd_setup() {
 
 cmd_setup_cua() {
     cmd_up
-    guest_ps user 'Invoke-RestMethod https://cua.ai/driver/install.ps1 | Invoke-Expression
-$exe = Join-Path $env:LOCALAPPDATA "Programs\Cua\cua-driver\bin\cua-driver.exe"
+    # The installer waits on a prompt when stdin stays open, so it gets empty input and 10 minutes.
+    guest_ps user '$exe = Join-Path $env:LOCALAPPDATA "Programs\Cua\cua-driver\bin\cua-driver.exe"
+if (-not (Test-Path $exe)) {
+    $empty = Join-Path $env:TEMP "wcb-empty-stdin.txt"
+    Set-Content -LiteralPath $empty -Value "" -NoNewline
+    $p = Start-Process powershell -ArgumentList "-NoProfile","-ExecutionPolicy","Bypass","-Command","irm https://cua.ai/driver/install.ps1 | iex" -RedirectStandardInput $empty -NoNewWindow -PassThru
+    if (-not $p.WaitForExit(600000)) { Stop-Process -Id $p.Id -Force; throw "cua-driver installer timed out" }
+}
 if (-not (Test-Path $exe)) { throw "cua-driver not found at $exe after install" }
 & $exe --version'
 }
@@ -202,7 +223,6 @@ cmd_build() {
     cmd_up
     guest_repo_ps "pnpm --dir apps\\desktop-tauri install --frozen-lockfile
 if (\$LASTEXITCODE) { exit \$LASTEXITCODE }
-. .\\scripts\\worktree-env.ps1
 pnpm --dir apps\\desktop-tauri run tauri:build:debug"
 }
 
@@ -309,4 +329,5 @@ main() {
     esac
 }
 
-main "$@"
+# Sourcing (for tests) loads the functions without running a command.
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then main "$@"; fi

@@ -235,7 +235,7 @@ scripts/vm.sh build         # fresh debug desktop exe for the proof loop
 scripts/vm.sh run 'cargo test -p codexbar providers::claude'
 ```
 
-- `setup` reads the pins from `scripts/circleci-pinned-rust.txt`, `scripts/circleci-pinned-node.txt` (zip SHA-256 checked) and `packageManager`. It refuses a Git or VS installer without a valid Authenticode signature and a rustup-init whose SHA-256 doesn't match the published one, and it adds a Defender exclusion for `C:\dev` only.
+- `setup` reads the pins from `scripts/circleci-pinned-rust.txt`, `scripts/circleci-pinned-node.txt` (zip SHA-256 checked) and `packageManager`. It refuses a Git or VS installer without a valid Authenticode signature and a rustup-init whose SHA-256 doesn't match the published one, adds a Defender exclusion for `C:\dev` only, and turns on Developer Mode so tests can create symlinks.
 - Build commands run as the signed-in guest user at BelowNormal priority. They refuse while the FC Online window (class `FIFAKC`) is open; set `WCB_VM_IGNORE_GAME=1` to skip that check. Set `WCB_VM` when the VM isn't named `Windows 11`.
 - Cargo output goes to `C:\dev\cargo-target`. The VM disk file on the Mac grows with it, so `doctor` warns when the Mac has less than 60 GiB free.
 - A `prlctl exec` command line of about 4k characters or more hangs without an error. `vm.sh` sends longer guest scripts as a pushed file instead.

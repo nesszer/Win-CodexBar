@@ -8,7 +8,8 @@
   Installs under C:\dev\tools (machine PATH): Git for Windows, Visual Studio Build Tools
   (C++ workload), Rust (pinned toolchain, rustfmt, clippy), Node (pinned zip, SHA-256
   checked) and pnpm through corepack. Git and VS installers must carry a valid Authenticode
-  signature; rustup-init is checked against its published SHA-256.
+  signature; rustup-init is checked against its published SHA-256. It also turns on
+  Developer Mode so tests can create symlinks.
 #>
 [CmdletBinding()]
 param(
@@ -69,6 +70,12 @@ if (-not $SkipDefenderExclusion) {
     # Build output and package caches under C:\dev only; real-time scanning slows cargo and pnpm a lot.
     try { Add-MpPreference -ExclusionPath $root } catch { Write-Warning "Defender exclusion skipped: $_" }
 }
+
+# Developer Mode lets the signed-in user create symlinks, which the Rust symlink tests need
+# (CircleCI's Windows image has it on).
+$unlock = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock'
+New-Item -Path $unlock -Force | Out-Null
+Set-ItemProperty -Path $unlock -Name AllowDevelopmentWithoutDevLicense -Value 1 -Type DWord
 
 # Git for Windows
 $gitExe = 'C:\Program Files\Git\cmd\git.exe'
