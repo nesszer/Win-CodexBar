@@ -1276,3 +1276,212 @@ enum LegacyVerdict {
 fn subtract_optional(current: Option<i64>, inherited: Option<i64>) -> Option<i64> {
     current.map(|current| current.saturating_sub(inherited.unwrap_or(0)).max(0))
 }
+
+#[cfg(test)]
+mod properties {
+    use super::*;
+    use crate::core::jsonl_scanner::JsonlScanner;
+    use chrono::NaiveDate;
+    use proptest::prelude::*;
+
+    /// Per-event token increments `(input, cached, output)`; `cached` is
+    /// clamped to `input` when the line is built so a recorded cached delta
+    /// never exceeds its input delta.
+    fn token_event() -> impl Strategy<Value = (i64, i64, i64)> {
+        (0i64..=40, 0i64..=40, 0i64..=40)
+    }
+
+    fn token_count_line(total: &CodexTotals, last: &CodexTotals, second: u32) -> String {
+        let usage = |totals: &CodexTotals| {
+            serde_json::json!({
+                "input_tokens": totals.input,
+                "cached_input_tokens": totals.cached,
+                "output_tokens": totals.output,
+            })
+        };
+        serde_json::json!({
+            "timestamp": format!("2026-06-15T10:00:{second:02}Z"),
+            "type": "event_msg",
+            "payload": {
+                "type": "token_count",
+                "info": {
+                    "model": "gpt-5",
+                    "total_token_usage": usage(total),
+                    "last_token_usage": usage(last),
+                },
+            },
+        })
+        .to_string()
+    }
+
+    /// The fork file, its per-line end offsets, and the child's own usage
+    /// (the sum of increments above the inherited baseline).
+    fn build_fork_file(
+        baseline: &CodexTotals,
+        leading_flat: usize,
+        increments: &[(i64, i64, i64)],
+    ) -> (String, Vec<i64>, CodexTotals) {
+        let mut total = baseline.clone();
+        let mut own = CodexTotals {
+            input: 0,
+            cached: 0,
+            output: 0,
+            reasoning: None,
+        };
+        let mut lines = Vec::with_capacity(increments.len());
+        for (index, &(input, cached, output)) in increments.iter().enumerate() {
+            let (input, cached, output) = if index < leading_flat {
+                (0, 0, 0)
+            } else {
+                (input, cached.min(input), output)
+            };
+            total.input += input;
+            total.cached += cached;
+            total.output += output;
+            own.input += input;
+            own.cached += cached;
+            own.output += output;
+            let last = CodexTotals {
+                input,
+                cached,
+                output,
+                reasoning: None,
+            };
+            lines.push(token_count_line(
+                &total,
+                &last,
+                u32::try_from(index).unwrap_or(u32::MAX),
+            ));
+        }
+        let mut contents = String::new();
+        let mut ends = Vec::with_capacity(lines.len());
+        for line in &lines {
+            contents.push_str(line);
+            contents.push('\n');
+            ends.push(i64::try_from(contents.len()).expect("fixture fits i64"));
+        }
+        (contents, ends, own)
+    }
+
+    fn parent_baseline_mode(baseline: &CodexTotals) -> CodexParseMode {
+        CodexParseMode::ParentBaseline {
+            baseline: baseline.clone(),
+            paginated_continuation: false,
+            remaining_inherited_totals: None,
+        }
+    }
+
+    proptest! {
+        /// B159 (0.70.0): tokens inherited from a forked parent are never
+        /// counted again — every recorded delta is non-negative and the
+        /// records sum to the child's own usage — and a bounded fork parse
+        /// continued through its saved resume state accounts the remaining
+        /// bytes exactly like one uninterrupted parse.
+        #[test]
+        fn resumed_fork_parse_matches_uninterrupted_parse(
+            (baseline_in, baseline_cached, baseline_out, leading_flat, increments, split_pick) in (
+                0i64..=300,
+                0i64..=300,
+                0i64..=300,
+                0usize..=2,
+                prop::collection::vec(token_event(), 3..=9),
+                any::<usize>(),
+            ),
+        ) {
+            let baseline = CodexTotals {
+                input: baseline_in,
+                cached: baseline_cached,
+                output: baseline_out,
+                reasoning: None,
+            };
+            let (contents, ends, own) =
+                build_fork_file(&baseline, leading_flat, &increments);
+            let split = split_pick % (ends.len() - 1);
+            let limit = ends[split];
+
+            let dir = tempfile::tempdir().expect("tempdir");
+            let path = dir.path().join("fork.jsonl");
+            std::fs::write(&path, &contents).expect("write fork fixture");
+            let range = CostUsageDayRange::new(
+                NaiveDate::from_ymd_opt(2026, 6, 13).expect("date"),
+                NaiveDate::from_ymd_opt(2026, 6, 17).expect("date"),
+            );
+
+            let full = JsonlScanner::parse_codex(
+                &path,
+                &range,
+                parent_baseline_mode(&baseline),
+                None,
+                None,
+                None,
+            )
+            .expect("full parse");
+            prop_assert!(full.is_complete);
+
+            let first = JsonlScanner::parse_codex(
+                &path,
+                &range,
+                parent_baseline_mode(&baseline),
+                None,
+                None,
+                Some(limit),
+            )
+            .expect("bounded parse");
+            prop_assert!(!first.is_complete);
+            prop_assert_eq!(first.parsed_bytes, limit);
+            let resume_state = first
+                .fork_resume_state
+                .clone()
+                .expect("an unfinished fork parse must leave resume state");
+            let resume = CodexForkParseResume {
+                start_offset: first.parsed_bytes,
+                paginated_continuation: false,
+                inherited_totals: first
+                    .fork_baseline
+                    .clone()
+                    .expect("fork baseline"),
+                remaining_inherited_totals: first.remaining_inherited_totals.clone(),
+                last_model: first.last_model.clone(),
+                last_totals: first.last_totals.clone().expect("last totals"),
+                last_token_timestamp: first.last_token_timestamp.clone(),
+                first_token_timestamp: first.first_token_timestamp.clone(),
+                token_timestamps_monotonic: first.token_timestamps_monotonic,
+                state: resume_state,
+            };
+            let second = JsonlScanner::parse_codex(
+                &path,
+                &range,
+                CodexParseMode::ResumeParentBaseline(resume),
+                None,
+                None,
+                None,
+            )
+            .expect("resumed parse");
+            prop_assert!(second.is_complete);
+
+            let combined: Vec<_> = first
+                .records
+                .iter()
+                .chain(second.records.iter())
+                .cloned()
+                .collect();
+            prop_assert_eq!(&combined, &full.records);
+
+            let mut own_check = CodexTotals {
+                input: 0,
+                cached: 0,
+                output: 0,
+                reasoning: None,
+            };
+            for (record, _) in &full.records {
+                prop_assert!(record.input >= 0 && record.cached >= 0 && record.output >= 0);
+                own_check.input += record.input;
+                own_check.cached += record.cached;
+                own_check.output += record.output;
+            }
+            prop_assert_eq!(own_check.input, own.input);
+            prop_assert_eq!(own_check.cached, own.cached);
+            prop_assert_eq!(own_check.output, own.output);
+        }
+    }
+}
