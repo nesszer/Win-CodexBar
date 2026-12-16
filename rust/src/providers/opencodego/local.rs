@@ -1191,17 +1191,30 @@ mod properties {
         })
     }
 
-    /// Order-independent fingerprint of one output row.
-    fn row_key(created_ms: i64, cost: f64, model: &str, tokens: &Option<RowTokens>) -> String {
-        let cost = if cost == 0.0 { 0.0 } else { cost };
-        format!("{created_ms}|{:x}|{model}|{:?}", cost.to_bits(), tokens)
+    /// One output row as (fingerprint without the cost, cost). Costs compare
+    /// with [`costs_match`], not by bits.
+    type RowKey = (String, f64);
+
+    fn row_key(created_ms: i64, cost: f64, model: &str, tokens: &Option<RowTokens>) -> RowKey {
+        (format!("{created_ms}|{model}|{tokens:?}"), cost)
+    }
+
+    /// SQLite's JSON number parsing can land one ULP away from Rust's on
+    /// Windows (MSVC has no 80-bit `long double`; seen with 1e-300), so costs
+    /// match within a relative 1e-12.
+    fn costs_match(a: f64, b: f64) -> bool {
+        a == b || (a - b).abs() <= 1e-12 * a.abs().max(b.abs())
+    }
+
+    fn sort_row_keys(keys: &mut [RowKey]) {
+        keys.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
     }
 
     /// Reference model of `read_rows`: the legacy arm (with its
     /// `legacy_usage` CTE) unioned with the v2 `session_message` arm that is
     /// anti-joined against usable same-id legacy copies, then the shared
     /// `created_ms > 0 && finite && >= 0` row filter.
-    fn expected_row_keys(case: &Case) -> Vec<String> {
+    fn expected_row_keys(case: &Case) -> Vec<RowKey> {
         struct CteRow {
             id: String,
             created_ms: i64,
@@ -1283,11 +1296,11 @@ mod properties {
             }
         }
 
-        let mut keys: Vec<String> = expected
+        let mut keys: Vec<RowKey> = expected
             .iter()
             .map(|(created_ms, cost, model, tokens)| row_key(*created_ms, *cost, model, tokens))
             .collect();
-        keys.sort();
+        sort_row_keys(&mut keys);
         keys
     }
 
@@ -1322,12 +1335,20 @@ mod properties {
 
                     let rows = read_rows(db, RowSource::OpenCodeGo).expect("read_rows");
                     prop_assert!(rows.iter().all(|row| row.request_count == 1));
-                    let mut actual: Vec<String> = rows
+                    let mut actual: Vec<RowKey> = rows
                         .iter()
                         .map(|row| row_key(row.created_ms, row.cost, &row.model, &row.tokens))
                         .collect();
-                    actual.sort();
-                    prop_assert_eq!(actual, expected_row_keys(&case));
+                    sort_row_keys(&mut actual);
+                    let expected = expected_row_keys(&case);
+                    prop_assert!(
+                        actual.len() == expected.len()
+                            && actual
+                                .iter()
+                                .zip(&expected)
+                                .all(|(a, e)| a.0 == e.0 && costs_match(a.1, e.1)),
+                        "rows {actual:?} != expected {expected:?}"
+                    );
                     Ok(())
                 },
             )?;
