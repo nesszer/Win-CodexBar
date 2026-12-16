@@ -51,3 +51,6 @@ mod codex_home_scope;
 
 #[path = "tests/request_ledger.rs"]
 mod request_ledger;
+
+#[path = "tests/properties.rs"]
+mod properties;
