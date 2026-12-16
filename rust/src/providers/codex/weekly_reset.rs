@@ -819,4 +819,6 @@ fn reset_credit_evidence(
 }
 
 #[cfg(test)]
+mod properties;
+#[cfg(test)]
 mod tests;
