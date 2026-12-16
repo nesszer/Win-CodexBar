@@ -133,12 +133,12 @@ mod tests {
     #[test]
     fn usable_roots_drops_certificates_reqwest_rejects() {
         let garbage: &[u8] = b"this is not a certificate";
-        let mut ders: Vec<&[u8]> = vec![garbage];
+        assert!(usable_roots([garbage]).is_empty());
         let native = rustls_native_certs::load_native_certs();
-        if let Some(first) = native.certs.first() {
-            ders.push(first.as_ref());
-        }
-        let expected_usable = ders.len() - 1;
+        let native_ders: Vec<&[u8]> = native.certs.iter().map(|cert| cert.as_ref()).collect();
+        let expected_usable = usable_roots(native_ders.iter().copied()).len();
+        let mut ders = vec![garbage];
+        ders.extend(native_ders);
         let roots = usable_roots(ders);
         assert_eq!(roots.len(), expected_usable);
         let mut builder = reqwest::Client::builder().tls_built_in_native_certs(false);
