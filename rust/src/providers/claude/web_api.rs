@@ -1227,3 +1227,7 @@ mod subscription_details_wire_tests;
 #[cfg(test)]
 #[path = "live_session_tests.rs"]
 mod live_session_tests;
+
+#[cfg(test)]
+#[path = "web_api_properties.rs"]
+mod properties;
