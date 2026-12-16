@@ -937,4 +937,6 @@ fn meta_day_out_of_range(path: &Path, range: &CostUsageDayRange) -> bool {
 }
 
 #[cfg(test)]
+mod properties;
+#[cfg(test)]
 mod tests;

@@ -280,3 +280,292 @@ mod tests {
         assert!((session.used_percent - 12.0).abs() < f64::EPSILON);
     }
 }
+
+#[cfg(test)]
+mod properties {
+    use super::*;
+    use crate::providers::claude::cli_reset::slug_claude_model;
+    use proptest::prelude::*;
+    use proptest::string::string_regex;
+    use serde_json::{Map, Value, json};
+
+    /// RFC-3339 timestamp; `resets_at` never affects whether a window exists.
+    fn resets_at_strategy() -> impl Strategy<Value = String> {
+        any::<u32>().prop_map(|h| {
+            format!(
+                "2026-{:02}-{:02}T{:02}:{:02}:{:02}Z",
+                1 + h % 12,
+                1 + h % 28,
+                h % 24,
+                h % 60,
+                h % 60
+            )
+        })
+    }
+
+    /// A display name that always yields a non-empty slug and title.
+    fn model_name() -> impl Strategy<Value = String> {
+        string_regex("[A-Za-z0-9][A-Za-z0-9 ._-]{0,20}").expect("model name regex")
+    }
+
+    /// Scalar or small-array JSON that is never a limits object.
+    fn leaf_value() -> impl Strategy<Value = Value> {
+        prop_oneof![
+            3 => any::<i64>().prop_map(|n| json!(n)),
+            2 => (-1000.0f64..=1000.0).prop_map(|f| json!(f)),
+            2 => any::<bool>().prop_map(Value::Bool),
+            2 => string_regex("[A-Za-z0-9 .,]{0,12}")
+                .expect("leaf string regex")
+                .prop_map(|s| json!(s)),
+            1 => Just(Value::Null),
+        ]
+    }
+
+    fn small_array() -> impl Strategy<Value = Value> {
+        proptest::collection::vec(leaf_value(), 0..=3).prop_map(Value::Array)
+    }
+
+    /// A `weekly_scoped`/`weekly` model entry that must survive, plus the slug
+    /// its window carries and the percent it reports.
+    fn valid_scoped_entry() -> impl Strategy<Value = (Value, String, f64)> {
+        (
+            any::<u64>(),
+            any::<bool>(),
+            model_name(),
+            -1000.0f64..=1000.0,
+            resets_at_strategy(),
+            any::<u8>(),
+        )
+            .prop_map(|(seed, include_id, name, percent, resets_at, flags)| {
+                let name_key = if flags & 1 != 0 {
+                    "displayName"
+                } else {
+                    "display_name"
+                };
+                let identity = if include_id {
+                    format!("model/{seed:x}")
+                } else {
+                    name.trim().to_string()
+                };
+                let mut model = Map::new();
+                if include_id {
+                    let _ = model.insert("id".to_string(), json!(identity.clone()));
+                }
+                let _ = model.insert(name_key.to_string(), json!(name));
+                let mut scope = Map::new();
+                let _ = scope.insert("model".to_string(), Value::Object(model));
+                let mut entry = Map::new();
+                let _ = entry.insert("kind".to_string(), json!("weekly_scoped"));
+                let _ = entry.insert("group".to_string(), json!("weekly"));
+                let _ = entry.insert("percent".to_string(), json!(percent));
+                if flags & 2 != 0 {
+                    let resets_key = if flags & 4 != 0 {
+                        "resetsAt"
+                    } else {
+                        "resets_at"
+                    };
+                    let _ = entry.insert(resets_key.to_string(), json!(resets_at));
+                }
+                let _ = entry.insert("scope".to_string(), Value::Object(scope));
+                (Value::Object(entry), slug_claude_model(&identity), percent)
+            })
+    }
+
+    /// A valid-shaped entry with exactly one field replaced by an arbitrary
+    /// leaf: the shapes that used to fail the whole `limits` array. The
+    /// parser still accepts many of them (a numeric percent, a null reset, a
+    /// string id or name), so it also returns every slug the entry could take.
+    fn broken_field_entry() -> impl Strategy<Value = (Value, Vec<String>)> {
+        (
+            0usize..7,
+            leaf_value(),
+            any::<u64>(),
+            model_name(),
+            -1000.0f64..=1000.0,
+            any::<u8>(),
+        )
+            .prop_map(|(which, bad, seed, name, percent, flags)| {
+                let name_key = if flags & 1 != 0 {
+                    "displayName"
+                } else {
+                    "display_name"
+                };
+                let mut model = Map::new();
+                let _ = model.insert(
+                    "id".to_string(),
+                    if which == 4 {
+                        bad.clone()
+                    } else {
+                        json!(format!("model/{seed:x}"))
+                    },
+                );
+                let _ = model.insert(
+                    name_key.to_string(),
+                    if which == 5 { bad.clone() } else { json!(name) },
+                );
+                let mut scope = Map::new();
+                let _ = scope.insert("model".to_string(), Value::Object(model));
+                let mut entry = Map::new();
+                let _ = entry.insert(
+                    "kind".to_string(),
+                    if which == 0 {
+                        bad.clone()
+                    } else {
+                        json!("weekly_scoped")
+                    },
+                );
+                let _ = entry.insert(
+                    "group".to_string(),
+                    if which == 1 {
+                        bad.clone()
+                    } else {
+                        json!("weekly")
+                    },
+                );
+                let _ = entry.insert(
+                    "percent".to_string(),
+                    if which == 2 {
+                        bad.clone()
+                    } else {
+                        json!(percent)
+                    },
+                );
+                let _ = entry.insert(
+                    "resets_at".to_string(),
+                    if which == 3 {
+                        bad.clone()
+                    } else {
+                        json!("2026-01-01T00:00:00Z")
+                    },
+                );
+                let mut slugs = vec![
+                    slug_claude_model(&format!("model/{seed:x}")),
+                    slug_claude_model(name.trim()),
+                ];
+                if let Some(text) = bad.as_str() {
+                    slugs.push(slug_claude_model(text.trim()));
+                }
+                let _ = entry.insert(
+                    "scope".to_string(),
+                    if which == 6 {
+                        bad
+                    } else {
+                        Value::Object(scope)
+                    },
+                );
+                (Value::Object(entry), slugs)
+            })
+    }
+
+    fn arbitrary_object() -> impl Strategy<Value = Value> {
+        proptest::collection::vec(
+            (
+                string_regex("[A-Za-z]{1,8}").expect("object key regex"),
+                leaf_value(),
+            ),
+            0..=5,
+        )
+        .prop_map(|pairs| {
+            let mut map = Map::new();
+            for (key, value) in pairs {
+                let _ = map.insert(key, value);
+            }
+            Value::Object(map)
+        })
+    }
+
+    /// Which window slug a `limits` element takes.
+    #[derive(Debug, Clone)]
+    enum Claim {
+        /// A valid model-scoped weekly entry: its slug and reported percent.
+        Valid(String, f64),
+        /// A broken entry the parser may still accept under any of these slugs.
+        Maybe(Vec<String>),
+        /// Never a weekly-scoped window.
+        Never,
+    }
+
+    fn limits_entry() -> impl Strategy<Value = (Value, Claim)> {
+        prop_oneof![
+            5 => valid_scoped_entry()
+                .prop_map(|(entry, slug, percent)| (entry, Claim::Valid(slug, percent))),
+            3 => broken_field_entry().prop_map(|(entry, slugs)| (entry, Claim::Maybe(slugs))),
+            2 => leaf_value().prop_map(|entry| (entry, Claim::Never)),
+            1 => small_array().prop_map(|entry| (entry, Claim::Never)),
+            1 => arbitrary_object().prop_map(|entry| (entry, Claim::Never)),
+        ]
+    }
+
+    /// A `limits` array plus the `(slug, percent)` pairs that must each yield
+    /// a `claude-weekly-scoped-<slug>` window. The first entry per slug wins,
+    /// matching `scoped_weekly_windows` dedup, so a valid entry is expected
+    /// only when no earlier entry could have taken its slug.
+    fn limits_array() -> impl Strategy<Value = (Value, Vec<(String, f64)>)> {
+        proptest::collection::vec(limits_entry(), 0..=8).prop_map(|entries| {
+            let mut expected: Vec<(String, f64)> = Vec::new();
+            let mut claimed = std::collections::HashSet::new();
+            let mut values = Vec::with_capacity(entries.len());
+            for (value, claim) in entries {
+                match claim {
+                    Claim::Valid(slug, percent) => {
+                        if claimed.insert(slug.clone()) {
+                            // `RateWindow` clamps a finite percent into 0..=100.
+                            expected.push((slug, percent.clamp(0.0, 100.0)));
+                        }
+                    }
+                    Claim::Maybe(slugs) => claimed.extend(slugs),
+                    Claim::Never => {}
+                }
+                values.push(value);
+            }
+            (Value::Array(values), expected)
+        })
+    }
+
+    /// Any JSON value that is not an array.
+    fn non_array_value() -> impl Strategy<Value = Value> {
+        prop_oneof![
+            3 => leaf_value(),
+            2 => arbitrary_object(),
+            1 => Just(Value::Null),
+        ]
+    }
+
+    proptest! {
+        /// B117 (0.85.0): one malformed `limits` entry must not hide the valid
+        /// model-scoped weekly windows beside it (upstream #4614, refs #4126).
+        #[test]
+        fn malformed_limits_entries_do_not_hide_valid_weekly_scoped_windows(
+            (array, expected) in limits_array(),
+        ) {
+            let limits = limits_from_value(array);
+            let windows = scoped_weekly_windows(&limits);
+            for (slug, percent) in expected {
+                let window_id = format!("{SCOPED_WEEKLY_ID_PREFIX}{slug}");
+                let window = windows.iter().find(|window| window.id == window_id);
+                prop_assert!(
+                    window.is_some(),
+                    "valid weekly_scoped entry lost its window {}; windows: {:?}",
+                    window_id,
+                    windows.iter().map(|window| &window.id).collect::<Vec<_>>()
+                );
+                if let Some(window) = window {
+                    prop_assert!(
+                        (window.window.used_percent - percent).abs() < f64::EPSILON,
+                        "window {} reports {} not {}",
+                        window_id,
+                        window.window.used_percent,
+                        percent
+                    );
+                }
+            }
+        }
+
+        /// B117 (0.85.0): a `limits` value that is not an array reads as no
+        /// limits instead of failing the response.
+        #[test]
+        fn non_array_limits_value_reads_as_no_limits(value in non_array_value()) {
+            prop_assert!(limits_from_value(value).is_empty());
+        }
+    }
+}

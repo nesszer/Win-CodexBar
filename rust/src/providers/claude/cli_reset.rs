@@ -373,3 +373,125 @@ fn resolve_claude_reset_occurrence(
         Some(future)
     }
 }
+
+#[cfg(test)]
+mod properties {
+    use super::*;
+    use proptest::prelude::*;
+    use proptest::string::string_regex;
+
+    /// IANA zones for the "(Zone)" suffix; the name doubles as the text the
+    /// parser reads back through `Tz::from_str`.
+    const ZONES: &[(&str, Tz)] = &[
+        ("UTC", chrono_tz::UTC),
+        ("Europe/Paris", chrono_tz::Europe::Paris),
+        ("America/New_York", chrono_tz::America::New_York),
+        ("Asia/Tokyo", chrono_tz::Asia::Tokyo),
+        ("Europe/London", chrono_tz::Europe::London),
+        ("Australia/Sydney", chrono_tz::Australia::Sydney),
+    ];
+
+    fn zone_index() -> impl Strategy<Value = usize> {
+        0usize..ZONES.len()
+    }
+
+    /// A word-ish fragment of a `/usage` reset line.
+    fn fragment() -> impl Strategy<Value = String> {
+        string_regex("[A-Za-z0-9():.,%/+·-]{1,24}").expect("valid fragment regex")
+    }
+
+    /// Reset text with an optional "Resets" prefix, fragments joined by the
+    /// " · " progress separator newer CLIs append, an optional "(Zone)"
+    /// suffix and an optional " · " progress tail such as "1h 15m of 5h".
+    fn reset_text() -> impl Strategy<Value = String> {
+        (
+            prop_oneof![
+                3 => Just(String::new()),
+                1 => Just("Resets ".to_string()),
+                1 => Just("resets ".to_string()),
+            ],
+            prop::collection::vec(fragment(), 1usize..=6),
+            any::<bool>(),
+            prop_oneof![
+                1 => Just(String::new()),
+                3 => zone_index().prop_map(|index| format!(" ({})", ZONES[index].0)),
+            ],
+            any::<bool>(),
+            string_regex("[A-Za-z0-9 %.:/_-]{0,30}").expect("valid progress regex"),
+        )
+            .prop_map(
+                |(prefix, fragments, separated, zone, has_progress, progress)| {
+                    let body = if separated {
+                        fragments.join(" · ")
+                    } else {
+                        fragments.concat()
+                    };
+                    let progress = if has_progress {
+                        format!(" · {progress}")
+                    } else {
+                        String::new()
+                    };
+                    format!("{prefix}{body}{zone}{progress}")
+                },
+            )
+    }
+
+    proptest! {
+        /// B004 (0.87.0, upstream #5447/#1271): reset text such as "Resets
+        /// 1:30pm (Europe/Paris) · 1h 15m of 5h" is parsed only up to the
+        /// " · " separator, so the normalized result keeps nothing from the
+        /// separator onward and carries no surrounding whitespace.
+        #[test]
+        fn normalized_reset_text_drops_separator_and_suffix(
+            text in reset_text(),
+            zone_index in zone_index(),
+        ) {
+            let zone = ZONES[zone_index].1;
+            if let Some((normalized, _)) = normalize_claude_reset_text(&text, zone) {
+                prop_assert!(
+                    !normalized.contains('·'),
+                    "separator survived normalization: {:?} -> {:?}",
+                    text,
+                    normalized
+                );
+                prop_assert_eq!(
+                    normalized.trim(),
+                    normalized.as_str(),
+                    "normalized text has surrounding whitespace: {:?} -> {:?}",
+                    text,
+                    normalized
+                );
+            }
+        }
+
+        /// B004 (0.87.0, upstream #5447/#1271): a "Resets <time> (<Zone>) ·
+        /// <progress>" line still yields a reset time; before the separator
+        /// fix the trailing progress text broke the parse and the reset was
+        /// dropped.
+        #[test]
+        fn reset_line_with_progress_suffix_still_parses(
+            hour in 1u8..=12,
+            minute in 0u8..=59,
+            pm in any::<bool>(),
+            zone_index in zone_index(),
+            progress in string_regex("[A-Za-z0-9 %.:/_·-]{0,40}")
+                .expect("valid progress regex"),
+            now_secs in 0i64..2_000_000_000i64,
+        ) {
+            let (zone_name, _) = ZONES[zone_index];
+            let meridiem = if pm { "pm" } else { "am" };
+            let text =
+                format!("Resets {hour}:{minute:02}{meridiem} ({zone_name}) · {progress}");
+            let now = Utc
+                .timestamp_opt(now_secs, 0)
+                .single()
+                .expect("generated timestamp is valid");
+            prop_assert!(
+                parse_claude_reset_date_in_system_zone(&text, now, None, chrono_tz::UTC)
+                    .is_some(),
+                "reset line did not parse: {:?}",
+                text
+            );
+        }
+    }
+}

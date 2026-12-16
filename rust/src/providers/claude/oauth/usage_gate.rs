@@ -582,3 +582,60 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod properties {
+    use super::*;
+    use proptest::prelude::*;
+
+    /// `max(Retry-After.min(60 min), (5 min * 2^(n-1)).min(30 min))`, the
+    /// formula in the module doc, evaluated independently of `backoff_ms`.
+    fn documented_backoff_ms(retry_after: Duration, consecutive: u32) -> i64 {
+        let retry_after = i64::try_from(retry_after.as_millis()).unwrap_or(i64::MAX);
+        let exponential = BASE_BACKOFF_MS
+            .saturating_mul(1i64 << consecutive.saturating_sub(1).min(10))
+            .min(MAX_BACKOFF_MS);
+        retry_after.min(MAX_RETRY_AFTER_MS).max(exponential)
+    }
+
+    proptest! {
+        /// B312 (0.30.4): the OAuth usage gate backs off repeated 429s, so for
+        /// a fixed Retry-After the wait never shrinks as the streak grows.
+        #[test]
+        fn backoff_ms_is_non_decreasing_in_consecutive_429s(
+            retry_after_ms in 0u64..=7_200_000u64,
+            first in 1u32..=32,
+        ) {
+            let retry_after = Duration::from_millis(retry_after_ms);
+            let mut previous = backoff_ms(retry_after, first);
+            for consecutive in first + 1..=64 {
+                let current = backoff_ms(retry_after, consecutive);
+                prop_assert!(
+                    current >= previous,
+                    "backoff_ms({:?}, {}) = {}ms is below backoff_ms({:?}, {}) = {}ms",
+                    retry_after,
+                    consecutive,
+                    current,
+                    retry_after,
+                    consecutive - 1,
+                    previous
+                );
+                previous = current;
+            }
+        }
+
+        /// B312 (0.30.4): the wait is Retry-After capped at one hour, raised to
+        /// the exponential ramp capped at thirty minutes.
+        #[test]
+        fn backoff_ms_matches_capped_retry_after_and_exponential_ramp(
+            retry_after_ms in 0u64..=7_200_000u64,
+            consecutive in 1u32..=64,
+        ) {
+            let retry_after = Duration::from_millis(retry_after_ms);
+            prop_assert_eq!(
+                backoff_ms(retry_after, consecutive),
+                documented_backoff_ms(retry_after, consecutive)
+            );
+        }
+    }
+}

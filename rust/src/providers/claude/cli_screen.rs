@@ -712,3 +712,311 @@ const EMOJI: Ranges = &[
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod properties {
+    use super::*;
+    use proptest::prelude::*;
+    use proptest::sample::select;
+    use proptest::string::string_regex;
+
+    /// Cells occupied by one rendered line, scored the way `cell_width`
+    /// scores each grapheme cluster (wide glyphs count two).
+    fn display_cells(line: &str) -> usize {
+        Clusters::new(line)
+            .map(|cluster| cell_width(&cluster))
+            .sum()
+    }
+
+    /// A chunk of capture text: mostly printable and wide/combining/emoji
+    /// code points, sometimes escape-heavy bytes (CSI, OSC, controls).
+    fn chunk() -> impl Strategy<Value = String> {
+        prop_oneof![
+            5 => string_regex(
+                "[\\x{20}-\\x{7e}\\x{300}-\\x{36f}\\x{1100}-\\x{11ff}\\x{200b}-\\x{200f}\\x{20d0}-\\x{20f0}\\x{2e80}-\\x{9fff}\\x{fe00}-\\x{fe0f}\\x{1f000}-\\x{1faff}\\x{20000}-\\x{2a6df}]{0,56}"
+            )
+            .expect("valid text chunk regex"),
+            1 => string_regex(
+                "[\\x{1b}\\x{7}\\x{8}\\x{9}\\x{a}\\x{d}\\x{20}-\\x{7e}0-9;?()\\[\\]A-Za-z]{0,40}"
+            )
+            .expect("valid escape chunk regex"),
+        ]
+    }
+
+    /// One edit of a generated terminal stream; each variant maps to a piece
+    /// of input text plus the screen operation it performs.
+    #[derive(Clone, Debug)]
+    enum Edit {
+        /// A run of printable ASCII; every char occupies one cell.
+        Text(String),
+        /// `\n`.
+        Newline,
+        /// `\r\n`.
+        CarriageReturnNewline,
+        /// `\r`.
+        CarriageReturn,
+        /// `\u{8}`.
+        Backspace,
+        /// `ESC [ params command`.
+        Csi { params: String, command: char },
+        /// `ESC ] body BEL`, consumed whole with no screen effect.
+        Osc { body: String },
+    }
+
+    fn printable_run() -> impl Strategy<Value = String> {
+        string_regex("[ -~]{0,40}").expect("valid printable run regex")
+    }
+
+    fn csi_params() -> impl Strategy<Value = String> {
+        prop_oneof![
+            4 => string_regex("[0-9;]{0,12}").expect("valid CSI params"),
+            1 => string_regex("[0-9;?]{0,10}").expect("valid private CSI params"),
+            1 => Just("9".repeat(30)),
+        ]
+    }
+
+    fn csi_command() -> impl Strategy<Value = char> {
+        select(vec![
+            // Cursor and erase commands the replay handles.
+            'A', 'B', 'C', 'D', 'G', 'H', 'f', 'K', 'J', 'X',
+            // Sequences the replay ignores.
+            'm', 's', 'l', 'r', 'u', 't', 'n', 'p', 'q',
+        ])
+    }
+
+    fn osc_body() -> impl Strategy<Value = String> {
+        string_regex("[a-zA-Z0-9 ;:]{0,20}").expect("valid OSC body regex")
+    }
+
+    fn edit() -> impl Strategy<Value = Edit> {
+        prop_oneof![
+            6 => printable_run().prop_map(Edit::Text),
+            1 => Just(Edit::Newline),
+            1 => Just(Edit::CarriageReturnNewline),
+            1 => Just(Edit::CarriageReturn),
+            1 => Just(Edit::Backspace),
+            3 => (csi_params(), csi_command())
+                .prop_map(|(params, command)| Edit::Csi { params, command }),
+            1 => osc_body().prop_map(|body| Edit::Osc { body }),
+        ]
+    }
+
+    /// Independent model of the replayed screen: `None` is a blank cell, and
+    /// rows/cursor arithmetic mirrors `Screen` for single-width glyphs.
+    struct ModelScreen {
+        rows: Vec<Vec<Option<char>>>,
+        row: usize,
+        column: usize,
+    }
+
+    impl ModelScreen {
+        fn new() -> Self {
+            Self {
+                rows: vec![vec![None; COLUMNS]; ROWS],
+                row: 0,
+                column: 0,
+            }
+        }
+
+        fn newline(&mut self) {
+            self.column = 0;
+            self.row += 1;
+            if self.row == ROWS {
+                self.rows.remove(0);
+                self.rows.push(vec![None; COLUMNS]);
+                self.row -= 1;
+            }
+        }
+
+        fn write_char(&mut self, ch: char) {
+            if self.column + 1 > COLUMNS {
+                self.newline();
+            }
+            self.rows[self.row][self.column] = if ch == ' ' { None } else { Some(ch) };
+            self.column += 1;
+        }
+
+        /// Mirrors `Screen::apply_csi` for the generated parameter shapes.
+        fn apply_csi(&mut self, parameters: &str, command: char) -> bool {
+            if !"ABCDGHfKJX".contains(command) {
+                return false;
+            }
+            if !parameters.bytes().all(|b| b.is_ascii_digit() || b == b';') {
+                return false;
+            }
+            let values: Vec<usize> = parameters
+                .splitn(3, ';')
+                .take(2)
+                .map(|value| match value {
+                    "" => 0,
+                    digits => digits
+                        .parse()
+                        .map_or(MAX_PARAMETER, |n: usize| n.min(MAX_PARAMETER)),
+                })
+                .collect();
+            let mode = values.first().copied().unwrap_or(0);
+            let amount = mode.max(1);
+            if matches!(command, 'K' | 'J') && mode > 2 {
+                return false;
+            }
+            self.column = self.column.min(COLUMNS - 1);
+            match command {
+                'A' => self.row = self.row.saturating_sub(amount),
+                'B' => self.row = (ROWS - 1).min(self.row + amount),
+                'C' => self.column = (COLUMNS - 1).min(self.column + amount),
+                'D' => self.column = self.column.saturating_sub(amount),
+                'G' => self.column = (COLUMNS - 1).min(amount - 1),
+                'H' | 'f' => {
+                    self.row = (ROWS - 1).min(amount - 1);
+                    let column = values.get(1).copied().unwrap_or(0).max(1);
+                    self.column = (COLUMNS - 1).min(column - 1);
+                }
+                'X' => {
+                    for column in self.column..(self.column + amount).min(COLUMNS) {
+                        self.rows[self.row][column] = None;
+                    }
+                }
+                _ => self.erase(command == 'K', mode),
+            }
+            true
+        }
+
+        /// Mirrors `Screen::erase`; generated cells are all single-width, so
+        /// clearing a cell is just blanking it.
+        fn erase(&mut self, line_only: bool, mode: usize) {
+            let cursor = self.row * COLUMNS + self.column;
+            let (start, end) = if line_only {
+                (self.row * COLUMNS, (self.row + 1) * COLUMNS)
+            } else {
+                (0, ROWS * COLUMNS)
+            };
+            let first = if mode == 0 { cursor } else { start };
+            let last = if mode == 1 { cursor + 1 } else { end };
+            for cell in first..last {
+                self.rows[cell / COLUMNS][cell % COLUMNS] = None;
+            }
+        }
+
+        /// Mirrors `Screen::into_text`: trailing blanks per row and trailing
+        /// empty rows are dropped.
+        fn into_text(self) -> String {
+            let mut rows: Vec<String> = self
+                .rows
+                .iter()
+                .map(|line| {
+                    let mut end = line.len();
+                    while end > 0 && line[end - 1].is_none() {
+                        end -= 1;
+                    }
+                    line[..end].iter().map(|cell| cell.unwrap_or(' ')).collect()
+                })
+                .collect();
+            while rows.last().is_some_and(String::is_empty) {
+                rows.pop();
+            }
+            rows.join("\n")
+        }
+    }
+
+    /// Fold `edits` into the input capture and the expected screen.
+    fn replay_edits(edits: &[Edit]) -> (String, ModelScreen) {
+        let mut input = String::new();
+        let mut screen = ModelScreen::new();
+        for edit in edits {
+            match edit {
+                Edit::Text(text) => {
+                    input.push_str(text);
+                    for ch in text.chars() {
+                        screen.write_char(ch);
+                    }
+                }
+                Edit::Newline => {
+                    input.push('\n');
+                    screen.newline();
+                }
+                Edit::CarriageReturnNewline => {
+                    input.push_str("\r\n");
+                    screen.newline();
+                }
+                Edit::CarriageReturn => {
+                    input.push('\r');
+                    screen.column = 0;
+                }
+                Edit::Backspace => {
+                    input.push('\u{8}');
+                    screen.column = screen.column.min(COLUMNS - 1).saturating_sub(1);
+                }
+                Edit::Csi { params, command } => {
+                    input.push_str(&format!("\u{1b}[{params}{command}"));
+                    screen.apply_csi(params, *command);
+                }
+                Edit::Osc { body } => {
+                    input.push_str(&format!("\u{1b}]{body}\u{7}"));
+                }
+            }
+        }
+        (input, screen)
+    }
+
+    proptest! {
+        /// B152 (0.70.0, fix f9f6a68ef "Port upstream 0.65.0: Claude CLI
+        /// screen replay"): replaying cursor redraws onto the virtual screen
+        /// bounds the output to the PTY geometry — at most ROWS lines, each
+        /// line backed by at most COLUMNS screen cells — and never leaks an
+        /// escape byte.
+        #[test]
+        fn render_output_stays_within_screen_geometry(
+            (chunks, separator) in (
+                prop::collection::vec(chunk(), 0usize..=40),
+                select(vec!["\n".to_string(), String::new()]),
+            ),
+        ) {
+            let input = chunks.join(&separator);
+            let output = render(&input, false);
+            prop_assert!(
+                !output.contains('\u{1b}'),
+                "escape byte survived in {:?} -> {:?}",
+                input,
+                output
+            );
+            let mut line_count = 0usize;
+            for line in output.lines() {
+                line_count += 1;
+                let cells = display_cells(line);
+                // A zero-width FE0F attached to a cell whose base is an emoji
+                // code point upgrades that cell's apparent width from 1 to 2
+                // without consuming another screen cell, so the re-scored
+                // width may exceed COLUMNS by at most the FE0F count.
+                let fe0f = line.matches('\u{FE0F}').count();
+                prop_assert!(
+                    cells <= COLUMNS + fe0f,
+                    "{} cells exceed COLUMNS={} (+{} FE0F) in {:?} -> {:?}",
+                    cells,
+                    COLUMNS,
+                    fe0f,
+                    input,
+                    line
+                );
+            }
+            prop_assert!(
+                line_count <= ROWS,
+                "{} lines exceed ROWS={} for {:?}",
+                line_count,
+                ROWS,
+                input
+            );
+        }
+
+        /// B152 (0.70.0, fix f9f6a68ef): cursor and erase operations replay
+        /// onto the screen, so cells the redraw does not touch survive —
+        /// plain escape stripping fuses redraw fragments (`51%usd`) and
+        /// loses the unchanged cells.
+        #[test]
+        fn replayed_edits_match_the_screen_model(edits in prop::collection::vec(edit(), 0usize..=24)) {
+            let (input, screen) = replay_edits(&edits);
+            let expected = screen.into_text();
+            let actual = render(&input, false);
+            prop_assert_eq!(actual, expected, "input {:?}", input);
+        }
+    }
+}

@@ -855,4 +855,6 @@ fn ensure_aumid_registered() {
 }
 
 #[cfg(test)]
+mod properties;
+#[cfg(test)]
 mod tests;

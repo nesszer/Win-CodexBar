@@ -934,3 +934,164 @@ mod tests {
         assert!(RemoteSessionFetcher::codex_identified_options("build-host", 7, -1).is_err());
     }
 }
+
+#[cfg(test)]
+mod properties {
+    use super::*;
+    use proptest::prelude::*;
+
+    /// POSIX word splitting for the restricted syntax the remote command is
+    /// quoted into: `'...'` spans are literal, a `\` outside quotes escapes
+    /// the next character, and unquoted whitespace or shell metacharacters
+    /// end a word. An unquoted `||` chain therefore parses as operators and
+    /// many words, never as one command word. Expansion or globbing syntax
+    /// outside quotes is an error: a real shell would expand it.
+    fn posix_words(input: &str) -> Result<Vec<String>, char> {
+        let mut words = Vec::new();
+        let mut word = String::new();
+        let mut started = false;
+        let mut in_quote = false;
+        let mut chars = input.chars();
+        while let Some(c) = chars.next() {
+            if in_quote {
+                if c == '\'' {
+                    in_quote = false;
+                } else {
+                    word.push(c);
+                }
+                continue;
+            }
+            match c {
+                '\'' => {
+                    in_quote = true;
+                    started = true;
+                }
+                '\\' => {
+                    started = true;
+                    if let Some(escaped) = chars.next() {
+                        word.push(escaped);
+                    }
+                }
+                c if c.is_whitespace() || matches!(c, '|' | '&' | ';' | '(' | ')' | '<' | '>') => {
+                    if started {
+                        words.push(std::mem::take(&mut word));
+                        started = false;
+                    }
+                }
+                c @ ('$' | '`' | '"' | '*' | '?' | '[' | '{' | '~' | '#' | '!') => return Err(c),
+                c => {
+                    word.push(c);
+                    started = true;
+                }
+            }
+        }
+        if started {
+            words.push(word);
+        }
+        Ok(words)
+    }
+
+    fn host_strategy() -> impl Strategy<Value = String> {
+        prop_oneof![
+            Just("proof-host".to_string()),
+            Just("user@proof-host".to_string()),
+            Just("192.168.1.10".to_string()),
+            Just("build-host.example.com".to_string()),
+            Just("host-01".to_string()),
+        ]
+    }
+
+    /// One character of a hostile CLI path: quotes, whitespace, expansion
+    /// and command-substitution characters, operators, globbing, and
+    /// non-ASCII. `'` is overweighted because naive `'{}'` quoting only
+    /// breaks on it.
+    fn fallback_char() -> impl Strategy<Value = char> {
+        prop_oneof![
+            6 => prop::char::range('a', 'z'),
+            4 => prop::char::range('A', 'Z'),
+            4 => prop::char::range('0', '9'),
+            4 => Just('\''),
+            2 => Just(' '),
+            2 => Just('/'),
+            1 => Just('\n'),
+            1 => Just('\t'),
+            1 => Just('\\'),
+            1 => Just('$'),
+            1 => Just('`'),
+            1 => Just('"'),
+            1 => Just('|'),
+            1 => Just('&'),
+            1 => Just(';'),
+            1 => Just('('),
+            1 => Just(')'),
+            1 => Just('<'),
+            1 => Just('>'),
+            1 => Just('.'),
+            1 => Just('-'),
+            1 => Just('_'),
+            1 => Just('*'),
+            1 => Just('?'),
+            1 => Just('#'),
+            1 => Just('='),
+            1 => Just('{'),
+            1 => Just('}'),
+            1 => Just('['),
+            1 => Just(']'),
+            1 => Just('%'),
+            1 => Just('^'),
+            1 => Just('@'),
+            1 => Just('+'),
+            1 => Just(','),
+            1 => Just(':'),
+            1 => Just('~'),
+            1 => Just('!'),
+            1 => prop::char::range('\u{80}', '\u{10FFFF}'),
+        ]
+    }
+
+    fn fallback_path() -> impl Strategy<Value = String> {
+        prop::collection::vec(fallback_char(), 0..=48).prop_map(|chars| chars.into_iter().collect())
+    }
+
+    proptest! {
+        /// B107 (0.85.0): the remote `sh -lc` argument must reach the remote
+        /// shell as ONE word carrying the whole `||` fallback chain; passed
+        /// raw it splits into separate words and commands.
+        #[test]
+        fn ssh_remote_command_is_a_single_shell_word(
+            (host, timeout_secs) in (host_strategy(), 1u64..=30)
+        ) {
+            let options = RemoteSessionFetcher::ssh_options(&host, Duration::from_secs(timeout_secs))
+                .expect("validated host produces ssh options");
+            let command = options
+                .extra_args
+                .last()
+                .expect("ssh options end with the remote command");
+            let expected = remote_sessions_command(RemoteSessionFetcher::BUNDLED_CLI_FALLBACK);
+            prop_assert_eq!(posix_words(command), Ok(vec![expected]));
+        }
+
+        /// B107 (0.85.0): whatever the bundled CLI path contains, the remote
+        /// shell must receive it as exactly one word equal to the path —
+        /// quotes inside it escaped, never split or expanded.
+        #[test]
+        fn remote_command_quotes_the_cli_fallback_as_one_word(fallback in fallback_path()) {
+            let command = remote_sessions_command(&fallback);
+            let expected = vec![
+                "codexbar".to_string(),
+                "sessions".to_string(),
+                "--json-v2".to_string(),
+                "codexbar".to_string(),
+                "sessions".to_string(),
+                "--json".to_string(),
+                fallback.clone(),
+                "sessions".to_string(),
+                "--json-v2".to_string(),
+                fallback.clone(),
+                "sessions".to_string(),
+                "--json".to_string(),
+            ];
+            prop_assert_eq!(posix_words(&command), Ok(expected));
+        }
+    }
+}
