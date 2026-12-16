@@ -42,7 +42,7 @@ fn trigger_printed_inside_initial_delay_is_still_sent() {
 #[cfg(windows)]
 #[test]
 fn screen_responder_fires_on_output_buffered_during_initial_delay() {
-    use crate::cli::tty_responder::ScreenReading;
+    use crate::tty::responder::ScreenReading;
 
     fn on_banner(screen: &str) -> ScreenReading {
         if screen.contains("Microsoft Windows") {

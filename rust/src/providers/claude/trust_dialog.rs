@@ -6,7 +6,7 @@
 //! moved onto "Yes, I trust this folder" before Enter.
 
 use super::cli_screen;
-use crate::cli::tty_responder::{ScreenReading, ScreenResponder};
+use crate::tty::responder::{ScreenReading, ScreenResponder};
 
 const ENTER: &str = "\r";
 const DOWN: &str = "\x1b[B";

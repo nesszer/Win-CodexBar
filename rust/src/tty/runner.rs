@@ -3,7 +3,7 @@
 //! Executes interactive CLI commands using the platform pseudo-console.
 //! Provides PTY-like functionality for capturing output from interactive TUI programs.
 
-use super::tty_responder::{ResponderState, ScreenResponder};
+use super::responder::{ResponderState, ScreenResponder};
 use crate::host::helper_lookup::{absolute_path_entries, find_helper, join_absolute_path};
 use crate::process_environment::ProcessEnvironment;
 use regex_lite::Regex;
