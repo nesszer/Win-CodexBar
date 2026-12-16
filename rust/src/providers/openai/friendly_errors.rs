@@ -399,3 +399,154 @@ mod tests {
         assert!(friendly_error(html, None, None).is_none());
     }
 }
+
+#[cfg(test)]
+mod properties {
+    use super::*;
+    use proptest::prelude::*;
+
+    /// Filler words that can never complete an indicator: every multi-word
+    /// marker needs a space and segments join with '\n', the only
+    /// single-word markers ("cloudflare", "429") are absent, and there are
+    /// no digits for "429" to hide in.
+    const FILLER_WORDS: &[&str] = &[
+        "lorem",
+        "ipsum",
+        "dolor",
+        "sit",
+        "amet",
+        "dashboard",
+        "widget",
+        "panel",
+        "metric",
+        "chart",
+        "usage",
+        "token",
+        "quota",
+        "profile",
+        "settings",
+        "billing",
+        "workspace",
+        "team",
+        "project",
+        "report",
+        "history",
+        "overview",
+        "summary",
+        "status",
+        "region",
+        "plan",
+        "invoice",
+        "notification",
+        "alert",
+        "message",
+        "guide",
+        "help",
+        "support",
+        "docs",
+        "library",
+        "platform",
+        "service",
+        "system",
+        "network",
+        "security",
+        "privacy",
+        "terms",
+        "policy",
+        "faq",
+        "blog",
+        "news",
+        "community",
+        "changelog",
+        "roadmap",
+    ];
+
+    /// One body segment: filler, or an indicator phrase from the real lists.
+    #[derive(Debug, Clone, Copy)]
+    enum Part {
+        Filler(usize),
+        Landing(usize),
+        LoggedOut(usize),
+        Cloudflare(usize),
+    }
+
+    fn part() -> impl Strategy<Value = Part> {
+        prop_oneof![
+            6 => (0..FILLER_WORDS.len()).prop_map(Part::Filler),
+            1 => (0..LANDING_PAGE_INDICATORS.len()).prop_map(Part::Landing),
+            1 => (0..LOGGED_OUT_INDICATORS.len()).prop_map(Part::LoggedOut),
+            1 => (0..CLOUDFLARE_INDICATORS.len()).prop_map(Part::Cloudflare),
+        ]
+    }
+
+    fn part_text(part: &Part) -> &'static str {
+        match part {
+            Part::Filler(index) => FILLER_WORDS[*index],
+            Part::Landing(index) => LANDING_PAGE_INDICATORS[*index],
+            Part::LoggedOut(index) => LOGGED_OUT_INDICATORS[*index],
+            Part::Cloudflare(index) => CLOUDFLARE_INDICATORS[*index],
+        }
+    }
+
+    /// A body of indicator phrases and filler in random order. It always
+    /// carries a landing marker, a logged-out marker and the word "openai"
+    /// (which completes the landing check for "skip to content"), plus any
+    /// number of Cloudflare phrases.
+    fn body_text() -> impl Strategy<Value = String> {
+        (prop::collection::vec(part(), 2..11), any::<bool>()).prop_map(|(parts, upper)| {
+            let mut segments: Vec<&str> = parts.iter().map(part_text).collect();
+            if !parts.iter().any(|part| matches!(part, Part::Landing(_))) {
+                segments.push(LANDING_PAGE_INDICATORS[0]);
+            }
+            if !parts.iter().any(|part| matches!(part, Part::LoggedOut(_))) {
+                segments.push(LOGGED_OUT_INDICATORS[0]);
+            }
+            segments.push("openai");
+            let body = segments.join("\n");
+            if upper { body.to_uppercase() } else { body }
+        })
+    }
+
+    proptest! {
+        /// B304 (0.32.5): OpenAI Web login and Cloudflare blocking states
+        /// outrank public-route detection, so a body with a logged-out
+        /// marker and a landing marker (and no rate-limit or server-error
+        /// marker) is NotLoggedIn, never PublicLanding; any Cloudflare
+        /// marker makes it CloudflareChallenge whatever else it contains.
+        #[test]
+        fn blocking_states_outrank_public_landing(body in body_text()) {
+            let lower = body.to_lowercase();
+            if CLOUDFLARE_INDICATORS.iter().any(|mark| lower.contains(mark)) {
+                prop_assert_eq!(
+                    OpenAIWebErrorKind::detect(&body),
+                    Some(OpenAIWebErrorKind::CloudflareChallenge),
+                    "a Cloudflare marker must win over every other state in {:?}",
+                    body
+                );
+            } else {
+                prop_assume!(
+                    RATE_LIMIT_INDICATORS.iter().all(|mark| !lower.contains(mark))
+                        && SERVER_ERROR_INDICATORS
+                            .iter()
+                            .all(|mark| !lower.contains(mark)),
+                    "filler produced an unrelated blocking marker in {:?}",
+                    body
+                );
+                prop_assert!(
+                    LOGGED_OUT_INDICATORS.iter().any(|mark| lower.contains(mark))
+                        && LANDING_PAGE_INDICATORS
+                            .iter()
+                            .any(|mark| lower.contains(mark)),
+                    "generated body lost its markers in {:?}",
+                    body
+                );
+                prop_assert_eq!(
+                    OpenAIWebErrorKind::detect(&body),
+                    Some(OpenAIWebErrorKind::NotLoggedIn),
+                    "logged-out + landing must be NotLoggedIn, never PublicLanding: {:?}",
+                    body
+                );
+            }
+        }
+    }
+}
