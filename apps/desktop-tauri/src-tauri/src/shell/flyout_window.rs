@@ -24,6 +24,15 @@ pub const FLYOUT_LABEL: &str = "flyout";
 /// The window paints this before the page loads and on every erase.
 const PANEL_FILL: tauri::utils::config::Color = tauri::utils::config::Color(0xDE, 0xDE, 0xE2, 0xFF);
 
+/// The fill of a dark panel: the Settings window's `--app-bg`, which the dark
+/// panel's page background also uses.
+const PANEL_FILL_DARK: tauri::utils::config::Color =
+    tauri::utils::config::Color(0x1C, 0x1C, 0x1E, 0xFF);
+
+fn panel_fill(dark: bool) -> tauri::utils::config::Color {
+    if dark { PANEL_FILL_DARK } else { PANEL_FILL }
+}
+
 /// Same window used to close a same-click blur-dismiss/reopen race as the
 /// pre-split tray panel handling (formerly `shell::transition::handle_tray_panel_click`,
 /// removed once its only caller — the tray-icon left-click handler — was
@@ -169,6 +178,17 @@ fn open_with_anchor(
         mark_shown(app);
     }
     arm_reveal(app, activation)?;
+    Ok(())
+}
+
+/// Match the flyout's native fill and DWM border to the theme its page
+/// resolved (`set_tray_panel_theme`). Light keeps the builder's fill and the
+/// hairline border; dark uses the Settings window's background and border.
+pub fn apply_theme(window: &tauri::WebviewWindow, dark: bool) -> Result<(), String> {
+    window
+        .set_background_color(Some(panel_fill(dark)))
+        .map_err(|e| e.to_string())?;
+    super::dwm::tray_panel_border(window, dark);
     Ok(())
 }
 
@@ -538,6 +558,18 @@ mod tests {
         let tauri::utils::config::Color(r, g, b, a) = PANEL_FILL;
         assert_eq!(a, 0xFF);
         assert!(css.contains(&format!("--mac-panel-bg: #{r:02x}{g:02x}{b:02x};")));
+    }
+
+    #[test]
+    fn the_dark_panel_fill_matches_the_settings_and_dark_panel_background() {
+        let tokens = include_str!("../../../src/styles/tokens-and-forms.css");
+        let dark_css = include_str!("../../../src/surfaces/tray-card-dark.css");
+        let tauri::utils::config::Color(r, g, b, a) = panel_fill(true);
+        assert_eq!(a, 0xFF);
+        let hex = format!("#{r:02x}{g:02x}{b:02x}");
+        assert!(tokens.contains(&format!("--app-bg: {hex};")));
+        assert!(dark_css.contains(&format!("--mac-panel-bg: {hex};")));
+        assert_eq!(panel_fill(false), PANEL_FILL);
     }
 
     #[test]

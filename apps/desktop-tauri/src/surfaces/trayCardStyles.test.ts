@@ -131,3 +131,27 @@ describe("update banner progress and settings ok status styles", () => {
     expect(ruleBlock(base, ".settings-status--ok")).toContain("color: var(--provider-status-ok)");
   });
 });
+
+describe("dark tray panel frame", () => {
+  const dark = loadStylesheet("surfaces/tray-card-dark.css");
+
+  it("draws no frame of its own, like the Settings window", () => {
+    // Both looks: the token rule, then the modern look's own shadow rule.
+    const blocks = [
+      ...dark.matchAll(/\.menu-surface--tray\.menu-surface--modern\s*\{([^}]*)\}/g),
+    ].map((match) => match[1]);
+    expect(blocks).toHaveLength(2);
+    expect(blocks[0]).toContain("--mac-panel-highlight: none;");
+    // Transparent, not removed: the classic look keeps its 1px box, so nothing shifts.
+    expect(blocks[0]).toContain("--mac-panel-border: transparent;");
+    expect(blocks[1]).toContain("box-shadow: none;");
+  });
+
+  it("uses the Settings window's background", () => {
+    const appBg = ruleBlock(base, ":root").match(/--app-bg: (#[0-9a-f]{6});/)?.[1];
+    expect(appBg).toBe("#1c1c1e");
+    expect(ruleBlock(dark, ':root:has(.tray-panel-reveal[data-theme="dark"])')).toContain(
+      `--mac-panel-bg: ${appBg};`,
+    );
+  });
+});
