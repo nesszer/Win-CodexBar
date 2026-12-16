@@ -926,3 +926,159 @@ fn oauth_fallback_result(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod properties {
+    use super::*;
+    use proptest::prelude::*;
+    use proptest::sample::select;
+    use proptest::string::string_regex;
+
+    /// Probe-failure messages biased toward the timeout keywords the retry
+    /// policy looks for, plus plain words.
+    fn probe_message() -> impl Strategy<Value = String> {
+        prop_oneof![
+            2 => select(vec![
+                "timed out".to_string(),
+                "TIMEOUT".to_string(),
+                "request timeout".to_string(),
+                "still loading usage".to_string(),
+                "STILL LOADING USAGE".to_string(),
+                "timeouted".to_string(),
+                "not a timeout".to_string(),
+                "authentication required".to_string(),
+                "empty output".to_string(),
+            ]),
+            3 => string_regex("[a-zA-Z ]{0,60}").expect("valid probe message regex"),
+        ]
+    }
+
+    /// `ProviderError` is not `Clone`, so `Just` cannot hold one; a kind tag
+    /// plus generated messages builds the error inside `prop_map` instead.
+    #[derive(Clone, Copy, Debug)]
+    enum ErrorKind {
+        AuthRequired,
+        Timeout,
+        NoCookies,
+        UnsupportedSource,
+        OAuth,
+        OAuthExpired,
+        OAuthTransient,
+        OAuthRevoked,
+        Parse,
+        Other,
+        NotInstalled,
+        BrowserSignInRequired,
+        OwnedTimeout,
+        OwnedOther,
+        OwnedParse,
+    }
+
+    fn error_kind() -> impl Strategy<Value = ErrorKind> {
+        select(vec![
+            ErrorKind::AuthRequired,
+            ErrorKind::Timeout,
+            ErrorKind::Timeout,
+            ErrorKind::NoCookies,
+            ErrorKind::UnsupportedSource,
+            ErrorKind::OAuth,
+            ErrorKind::OAuth,
+            ErrorKind::OAuthExpired,
+            ErrorKind::OAuthTransient,
+            ErrorKind::OAuthRevoked,
+            ErrorKind::Parse,
+            ErrorKind::Parse,
+            ErrorKind::Other,
+            ErrorKind::Other,
+            ErrorKind::NotInstalled,
+            ErrorKind::BrowserSignInRequired,
+            ErrorKind::OwnedTimeout,
+            ErrorKind::OwnedOther,
+            ErrorKind::OwnedParse,
+        ])
+    }
+
+    /// Every `ProviderError` variant the retry policy can see, with
+    /// generated messages where the variant carries one.
+    fn probe_error() -> impl Strategy<Value = ProviderError> {
+        (error_kind(), probe_message(), probe_message()).prop_map(
+            |(kind, message, inner_message)| match kind {
+                ErrorKind::AuthRequired => ProviderError::AuthRequired,
+                ErrorKind::Timeout => ProviderError::Timeout,
+                ErrorKind::NoCookies => ProviderError::NoCookies,
+                ErrorKind::UnsupportedSource => ProviderError::UnsupportedSource(SourceMode::Auto),
+                ErrorKind::OAuth => ProviderError::OAuth(message),
+                ErrorKind::OAuthExpired => ProviderError::OAuthExpired(message),
+                ErrorKind::OAuthTransient => ProviderError::OAuthTransient(message),
+                ErrorKind::OAuthRevoked => ProviderError::OAuthRevoked(message),
+                ErrorKind::Parse => ProviderError::Parse(message),
+                ErrorKind::Other => ProviderError::Other(message),
+                ErrorKind::NotInstalled => ProviderError::NotInstalled(message),
+                ErrorKind::BrowserSignInRequired => ProviderError::BrowserSignInRequired {
+                    message,
+                    sign_in_url: "https://example.com/sign-in".to_string(),
+                },
+                ErrorKind::OwnedTimeout => ProviderError::OwnedTransport {
+                    owner: None,
+                    source: Box::new(ProviderError::Timeout),
+                },
+                ErrorKind::OwnedOther => ProviderError::OwnedTransport {
+                    owner: None,
+                    source: Box::new(ProviderError::Other(inner_message)),
+                },
+                ErrorKind::OwnedParse => ProviderError::OwnedTransport {
+                    owner: None,
+                    source: Box::new(ProviderError::Parse(inner_message)),
+                },
+            },
+        )
+    }
+
+    /// The documented retry rule (upstream `isRetryableCLIProbeError`): auth
+    /// failures never retry; `Timeout` always does; `Parse` retries on
+    /// "still loading usage"; every other variant retries when its rendered
+    /// message mentions a timeout.
+    fn expected_retryable(error: &ProviderError) -> bool {
+        match error {
+            ProviderError::AuthRequired
+            | ProviderError::OAuth(_)
+            | ProviderError::OAuthExpired(_) => false,
+            ProviderError::Timeout => true,
+            ProviderError::Parse(message) => message.to_lowercase().contains("still loading usage"),
+            other => {
+                let message = other.to_string().to_lowercase();
+                message.contains("timed out") || message.contains("timeout")
+            }
+        }
+    }
+
+    proptest! {
+        /// B144 (0.85.0, fix d19d72595 "Retry timed-out Claude CLI probes
+        /// with a longer timeout"): the retry timeout is the smaller of the
+        /// 60 s retry window and the remaining fetch budget minus the 5 s
+        /// margin, and is offered only while at least the 15 s minimum still
+        /// fits inside the shell's 75 s provider budget.
+        #[test]
+        fn retry_timeout_stays_inside_the_fetch_budget(elapsed_ms in 0u64..=120_000u64) {
+            let elapsed = Duration::from_millis(elapsed_ms);
+            let expected = CLAUDE_FETCH_BUDGET
+                .checked_sub(elapsed)
+                .and_then(|remaining| remaining.checked_sub(CLAUDE_FETCH_BUDGET_MARGIN))
+                .map(|remaining| remaining.min(CLAUDE_CLI_RETRY_PROBE_TIMEOUT))
+                .filter(|timeout| *timeout >= CLAUDE_CLI_MIN_RETRY_TIMEOUT);
+            prop_assert_eq!(cli_retry_timeout(elapsed), expected, "elapsed {:?}", elapsed);
+        }
+
+        /// B144 (0.85.0, fix d19d72595): only transient timeout and loading
+        /// failures are retried; auth and OAuth failures are never retried.
+        #[test]
+        fn probe_error_retryability_follows_the_timeout_rule(error in probe_error()) {
+            prop_assert_eq!(
+                is_retryable_cli_probe_error(&error),
+                expected_retryable(&error),
+                "misclassified probe error: {:?}",
+                error
+            );
+        }
+    }
+}
