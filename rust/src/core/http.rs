@@ -23,24 +23,35 @@ fn native_root_certificates() -> &'static [reqwest::Certificate] {
                     "errors while loading native root certificates"
                 );
             }
-            let mut skipped = 0usize;
-            let certs = result
-                .certs
-                .iter()
-                .filter_map(|cert| match reqwest::Certificate::from_der(cert.as_ref()) {
-                    Ok(cert) => Some(cert),
-                    Err(_) => {
-                        skipped += 1;
-                        None
-                    }
-                })
-                .collect();
+            let loaded = result.certs.len();
+            let certs = usable_roots(result.certs.iter().map(|cert| cert.as_ref()));
+            let skipped = loaded - certs.len();
             if skipped > 0 {
-                tracing::warn!(skipped, "skipped unparsable native root certificates");
+                tracing::warn!(skipped, "skipped unusable native root certificates");
             }
             certs
         })
         .as_slice()
+}
+
+/// The subset of DER certificates reqwest can install as TLS roots.
+///
+/// `Certificate::from_der` does not validate the bytes under rustls, and
+/// `ClientBuilder::build` propagates `RootCertStore::add` failures, so one
+/// unusable OS root would break every credentialed client build. Probing
+/// each cert with a built-in-roots-free build drops the bad ones instead.
+fn usable_roots<T: AsRef<[u8]>>(ders: impl IntoIterator<Item = T>) -> Vec<reqwest::Certificate> {
+    ders.into_iter()
+        .filter_map(|der| {
+            let cert = reqwest::Certificate::from_der(der.as_ref()).ok()?;
+            let usable = reqwest::Client::builder()
+                .tls_built_in_root_certs(false)
+                .add_root_certificate(cert.clone())
+                .build()
+                .is_ok();
+            usable.then_some(cert)
+        })
+        .collect()
 }
 
 /// Build a client for requests that may carry cookies, OAuth tokens, API keys,
@@ -117,6 +128,24 @@ mod tests {
         let second = native_root_certificates();
         assert_eq!(first.as_ptr(), second.as_ptr());
         assert!(credentialed_http_client_builder().build().is_ok());
+    }
+
+    #[test]
+    fn usable_roots_drops_certificates_reqwest_rejects() {
+        let garbage: &[u8] = b"this is not a certificate";
+        let mut ders: Vec<&[u8]> = vec![garbage];
+        let native = rustls_native_certs::load_native_certs();
+        if let Some(first) = native.certs.first() {
+            ders.push(first.as_ref());
+        }
+        let expected_usable = ders.len() - 1;
+        let roots = usable_roots(ders);
+        assert_eq!(roots.len(), expected_usable);
+        let mut builder = reqwest::Client::builder().tls_built_in_native_certs(false);
+        for cert in &roots {
+            builder = builder.add_root_certificate(cert.clone());
+        }
+        assert!(builder.build().is_ok());
     }
 
     /// Manual trust proof for #1081: GETs each URL in `CODEXBAR_TLS_PROOF_URLS`
