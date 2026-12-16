@@ -18,8 +18,8 @@
   --mac-panel-bg: #1c1c1e;
 }
 
-.tray-panel-reveal[data-theme="dark"] .menu-surface--tray,
-.tray-panel-reveal[data-theme="dark"] .menu-surface--tray.menu-surface--modern {
+/* (0,3,0): also beats the modern look's (0,2,0) token rule. */
+.tray-panel-reveal[data-theme="dark"] .menu-surface--tray {
   --mac-panel-highlight: none;
   --mac-panel-border: transparent;
   --mac-panel-fill: #1c1c1e;
@@ -53,8 +53,7 @@
   filter: brightness(0) invert(1);
 }
 
-.tray-panel-reveal[data-theme="dark"] .menu-surface--tray .provider-grid__item:not(.provider-grid__item--active):hover,
-.tray-panel-reveal[data-theme="dark"] .menu-surface--tray.menu-surface--modern .provider-grid__item:not(.provider-grid__item--active):hover {
+.tray-panel-reveal[data-theme="dark"] .menu-surface--tray .provider-grid__item:not(.provider-grid__item--active):hover {
   background: rgba(255, 255, 255, 0.1);
 }
 

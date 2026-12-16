@@ -136,15 +136,14 @@ describe("dark tray panel frame", () => {
   const dark = loadStylesheet("surfaces/tray-card-dark.css");
 
   it("draws no frame of its own, like the Settings window", () => {
-    // Both looks: the token rule, then the modern look's own shadow rule.
-    const blocks = [
-      ...dark.matchAll(/\.menu-surface--tray\.menu-surface--modern\s*\{([^}]*)\}/g),
-    ].map((match) => match[1]);
-    expect(blocks).toHaveLength(2);
-    expect(blocks[0]).toContain("--mac-panel-highlight: none;");
+    // One token rule for both looks, then the modern look's own shadow rule.
+    const tokens = ruleBlock(dark, '.tray-panel-reveal[data-theme="dark"] .menu-surface--tray');
+    expect(tokens).toContain("--mac-panel-highlight: none;");
     // Transparent, not removed: the classic look keeps its 1px box, so nothing shifts.
-    expect(blocks[0]).toContain("--mac-panel-border: transparent;");
-    expect(blocks[1]).toContain("box-shadow: none;");
+    expect(tokens).toContain("--mac-panel-border: transparent;");
+    expect(
+      ruleBlock(dark, '.tray-panel-reveal[data-theme="dark"] .menu-surface--tray.menu-surface--modern'),
+    ).toContain("box-shadow: none;");
   });
 
   it("uses the Settings window's background", () => {

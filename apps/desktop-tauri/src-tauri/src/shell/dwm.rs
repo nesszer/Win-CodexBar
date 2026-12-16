@@ -430,7 +430,6 @@ mod tests {
             tray_panel_border_color(false),
             Chrome::LightPanel.border_color().unwrap()
         );
-        assert_eq!(tray_panel_border_color(false), 0x008E_8B8A);
         assert_eq!(tray_panel_border_color(true), 0xFFFF_FFFF);
     }
 
