@@ -774,3 +774,76 @@ pub(crate) fn is_token_plan_without_coding_plan(err: &ProviderError) -> bool {
 #[cfg(test)]
 #[path = "coding_plan_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod properties {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn now() -> DateTime<Utc> {
+        Utc.with_ymd_and_hms(2026, 8, 3, 12, 0, 0).unwrap()
+    }
+
+    /// Full-range `remains` values plus the boundaries that matter: zero,
+    /// the seconds/milliseconds heuristic at 1_000_000, and the offsets at
+    /// which a timestamp can no longer be represented.
+    fn remains_strategy() -> impl Strategy<Value = i64> {
+        prop_oneof![
+            any::<i64>(),
+            Just(0),
+            Just(1),
+            Just(-1),
+            Just(1_000_000),
+            Just(1_000_001),
+            Just(8_000_000_000_000_000),
+            Just(8_300_000_000_000_000),
+            Just(9_000_000_000_000_000_000),
+            Just(i64::MAX),
+            Just(i64::MIN),
+        ]
+    }
+
+    /// `remains` is absent about a third of the time.
+    fn remains_opt_strategy() -> impl Strategy<Value = Option<i64>> {
+        prop_oneof![
+            Just(None),
+            remains_strategy().prop_map(Some),
+            remains_strategy().prop_map(Some)
+        ]
+    }
+
+    /// `end` is absent, exactly `now`, or a random offset around `now` so
+    /// past, future and boundary end times all occur.
+    fn end_strategy(now: DateTime<Utc>) -> impl Strategy<Value = Option<DateTime<Utc>>> {
+        prop_oneof![
+            Just(None),
+            Just(Some(now)),
+            (-20_000_000i64..20_000_000)
+                .prop_map(move |offset| Some(now + Duration::seconds(offset))),
+        ]
+    }
+
+    proptest! {
+        /// B156 (0.70.0): the reset arithmetic is checked before the
+        /// timestamp is built — oversized dashboard `remains` values yield
+        /// no reset line instead of aborting the refresh (fix commit
+        /// 15b33592b / cd00d988c, upstream #3758/#3764).
+        #[test]
+        fn resets_at_never_panics_and_stays_strictly_in_the_future(
+            end in end_strategy(now()),
+            remains in remains_opt_strategy(),
+        ) {
+            let now = now();
+            let result = resets_at(end, remains, now);
+            if let Some(end) = end
+                && end > now
+            {
+                prop_assert_eq!(result, Some(end), "a future end time must win");
+            }
+            prop_assert!(
+                result.is_none_or(|reset| reset > now),
+                "reset {result:?} is not strictly after now={now}"
+            );
+        }
+    }
+}
