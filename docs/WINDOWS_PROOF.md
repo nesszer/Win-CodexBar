@@ -133,7 +133,7 @@ await window.__TAURI_INTERNALS__.invoke('proof_activate_tray_item', { id: 'toggl
 
 ### Report a fixed system theme
 
-`CODEXBAR_PROOF_SYSTEM_THEME` makes the app report a fixed Windows app theme to `get_system_theme`. The `auto` theme in Settings then follows that value, so both directions can be proven without changing the real OS setting.
+`CODEXBAR_PROOF_SYSTEM_THEME` makes the app report a fixed Windows app theme to `get_system_theme`. Under the `auto` theme, the Settings window and the tray panel then follow that value, so both directions can be proven without changing the real OS setting.
 
 ```powershell
 $env:CODEXBAR_PROOF_SYSTEM_THEME = 'light'   # or 'dark'
@@ -191,6 +191,8 @@ Use CUA in every proof for what CDP can't see:
 
 Every native window stays DWM dark under every theme preference, including `light`, because each one is pinned Dark to prevent the theme flip. Only the page's `data-theme` turns light. So a light Settings run that reports `dwm_dark: true` is expected. It is a bug only if dark native chrome shows up in the screenshot.
 
+The tray panel flyout also follows its resolved theme natively. The shell sets it before each show (`reveal_tray_panel_window` on the first open, and again when the hidden panel is shown) and on live changes (`set_tray_panel_theme`): a light panel has the grey hairline border (`#8A8B8E`) and the `#DEDEE2` window fill, a dark one the Windows default border and the `#1C1C1E` fill, the same as the Settings window. Both keep the round corners.
+
 CDP screenshots are not proof.
 
 ## What to check after an install
@@ -201,7 +203,7 @@ Install the build, start **CodexBar**, and walk through this list.
 2. **Left-click the tray icon.** The tray panel flyout opens near the tray, on the monitor that holds the taskbar.
 3. **Right-click the tray icon.** The native menu opens. From top to bottom it has the account submenus (Codex, Claude Code and Grok), the provider status rows, **Refresh All**, **Pop Out Dashboard**, **Show Float Bar**, **Providers**, **Settings...**, **Check for Updates**, **About CodexBar** and **Quit**.
 4. **Settings.** Settings opens from the tray menu and from the gear in the tray panel. Every sidebar pane opens.
-5. **Theme.** In General, switch the theme between Automatic, Light and Dark. The open windows repaint. Automatic follows the Windows color mode.
+5. **Theme.** In General, switch the theme between Automatic, Light and Dark. The open windows repaint. Automatic follows the Windows color mode, in Settings and in the tray panel (both looks); the panel picks up a Windows change within about a second while it is open, and when it opens again.
 6. **Global shortcut.** In General > Keyboard, record a shortcut, for example `Ctrl+Shift+K`. The shortcut opens and closes the tray panel from any app.
 7. **Provider order.** Reorder providers in Settings, then restart the app. The tray panel and Settings keep the new order.
 8. **Reset countdown.** A card shows "Resets in" with a time. The text updates within a minute; the timer ticks every 30 seconds.
@@ -297,7 +299,7 @@ URL parameters:
 | `tab` | any settings tab id, or `providers:<id>` | `general` |
 | `fixture` | `default`, `two-codex-accounts`, `errors`, `empty`, `claude-plan-hidden`, `kpi-long-titles`, `codex-conversations`, `codex-conversations-private` | `default` |
 | `theme` | `dark`, `light`, `auto` (overrides the fixture) | fixture value |
-| `system` | `dark`, `light`: the Windows app theme that `get_system_theme` reports, which Settings follows under `auto` | `dark` |
+| `system` | `dark`, `light`: the Windows app theme that `get_system_theme` reports, which Settings and the tray panel follow under `auto` | `dark` |
 
 Example: `proof.html?window=settings&tab=providers:codex&fixture=two-codex-accounts`.
 

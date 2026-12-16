@@ -1,7 +1,13 @@
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getSystemTheme } from "../lib/tauri";
-import { resolveTheme, useTheme } from "./useTheme";
+import {
+  resolveTheme,
+  SYSTEM_THEME_FIRST_READ_TIMEOUT_MS,
+  useResolvedTheme,
+  useTheme,
+} from "./useTheme";
+import type { ThemePreference } from "../types/bridge";
 
 vi.mock("../lib/tauri", () => ({ getSystemTheme: vi.fn() }));
 
@@ -163,5 +169,167 @@ describe("useTheme", () => {
     });
 
     expect(document.documentElement.dataset.theme).toBe("light");
+  });
+});
+
+describe("useResolvedTheme", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("returns an explicit preference at once without reading Windows", () => {
+    mockedGetSystemTheme.mockResolvedValue("dark");
+
+    expect(renderHook(() => useResolvedTheme("light")).result.current).toBe("light");
+    expect(renderHook(() => useResolvedTheme("dark")).result.current).toBe("dark");
+    expect(mockedGetSystemTheme).not.toHaveBeenCalled();
+  });
+
+  it("follows the Windows app theme under auto, pending until the first read", async () => {
+    mockedGetSystemTheme.mockResolvedValue("light");
+
+    const { result } = renderHook(() => useResolvedTheme("auto"));
+
+    expect(result.current).toBeNull();
+    await waitFor(() => expect(result.current).toBe("light"));
+  });
+
+  it("falls back to dark when the first read fails", async () => {
+    mockedGetSystemTheme.mockRejectedValue(new Error("no bridge"));
+
+    const { result } = renderHook(() => useResolvedTheme("auto"));
+
+    await waitFor(() => expect(result.current).toBe("dark"));
+  });
+
+  it("falls back to dark when the first read does not answer in time", async () => {
+    vi.useFakeTimers();
+    mockedGetSystemTheme.mockReturnValue(new Promise(() => {}));
+
+    const { result } = renderHook(() => useResolvedTheme("auto"));
+    expect(result.current).toBeNull();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SYSTEM_THEME_FIRST_READ_TIMEOUT_MS);
+    });
+
+    expect(result.current).toBe("dark");
+  });
+
+  it("keeps the last answer when a later read fails", async () => {
+    mockedGetSystemTheme
+      .mockResolvedValueOnce("light")
+      .mockRejectedValueOnce(new Error("busy"));
+
+    const { result } = renderHook(() => useResolvedTheme("auto"));
+    await waitFor(() => expect(result.current).toBe("light"));
+
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+      await Promise.resolve();
+    });
+
+    expect(result.current).toBe("light");
+    expect(mockedGetSystemTheme).toHaveBeenCalledTimes(2);
+  });
+
+  it("re-reads Windows on the poll interval while visible", async () => {
+    vi.useFakeTimers();
+    mockedGetSystemTheme.mockResolvedValueOnce("light").mockResolvedValue("dark");
+
+    const { result } = renderHook(() => useResolvedTheme("auto", { pollMs: 1_000 }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(result.current).toBe("light");
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_000);
+    });
+
+    expect(result.current).toBe("dark");
+  });
+
+  it("re-reads Windows when the window is focused or shown again", async () => {
+    mockedGetSystemTheme
+      .mockResolvedValueOnce("dark")
+      .mockResolvedValueOnce("light")
+      .mockResolvedValueOnce("dark");
+
+    const { result } = renderHook(() => useResolvedTheme("auto"));
+    await waitFor(() => expect(result.current).toBe("dark"));
+
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    await waitFor(() => expect(result.current).toBe("light"));
+
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await waitFor(() => expect(result.current).toBe("dark"));
+  });
+
+  it("resolves again when the preference changes", async () => {
+    mockedGetSystemTheme.mockResolvedValue("light");
+
+    const { result, rerender } = renderHook(
+      ({ preference }: { preference: ThemePreference }) => useResolvedTheme(preference),
+      { initialProps: { preference: "dark" as ThemePreference } },
+    );
+    expect(result.current).toBe("dark");
+
+    rerender({ preference: "auto" });
+    await waitFor(() => expect(result.current).toBe("light"));
+
+    rerender({ preference: "dark" });
+    expect(result.current).toBe("dark");
+  });
+
+  it("drops the old Automatic answer when the preference leaves and comes back", async () => {
+    mockedGetSystemTheme.mockResolvedValueOnce("light");
+
+    const { result, rerender } = renderHook(
+      ({ preference }: { preference: ThemePreference }) => useResolvedTheme(preference),
+      { initialProps: { preference: "auto" as ThemePreference } },
+    );
+    await waitFor(() => expect(result.current).toBe("light"));
+
+    rerender({ preference: "dark" });
+    let answer: (theme: "light" | "dark") => void = () => {};
+    mockedGetSystemTheme.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    rerender({ preference: "auto" });
+
+    expect(result.current).toBeNull();
+    await act(async () => {
+      answer("dark");
+    });
+    expect(result.current).toBe("dark");
+  });
+
+  it("stops reading Windows once the preference is explicit", async () => {
+    vi.useFakeTimers();
+    mockedGetSystemTheme.mockResolvedValue("light");
+
+    const { rerender } = renderHook(
+      ({ preference }: { preference: ThemePreference }) =>
+        useResolvedTheme(preference, { pollMs: 1_000 }),
+      { initialProps: { preference: "auto" as ThemePreference } },
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    rerender({ preference: "light" });
+    const reads = mockedGetSystemTheme.mock.calls.length;
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_000);
+    });
+
+    expect(mockedGetSystemTheme).toHaveBeenCalledTimes(reads);
   });
 });

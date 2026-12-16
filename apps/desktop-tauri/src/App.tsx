@@ -64,8 +64,10 @@ function AppInner() {
   const [error, setError] = useState<string | null>(null);
   const [themePreference, setThemePreference] = useState<ThemePreference>("dark");
 
-  // Settings follows the Windows app theme under `auto`; the other surfaces
-  // keep the pinned-Dark media query.
+  // The Settings page follows the Windows app theme under `auto`; the other
+  // pages keep the pinned-Dark media query. The tray panel resolves its own
+  // wrapper theme from the live settings (useTrayPanelController), so this
+  // initial "dark" never reaches it.
   useTheme(themePreference, {
     followSystem: isSettingsWindow() || surface.mode === "settings",
   });

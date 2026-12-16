@@ -32,6 +32,8 @@ const tauriMocks = vi.hoisted(() => ({
   reanchorTrayPanel: vi.fn(),
   resetFlyoutPosition: vi.fn().mockResolvedValue(undefined),
   revealTrayPanelWindow: vi.fn(),
+  getSystemTheme: vi.fn().mockResolvedValue("dark"),
+  setTrayPanelTheme: vi.fn().mockResolvedValue(undefined),
   getAppInfo: vi.fn(),
   getSystemAccentColor: vi.fn(),
   getProviderDetail: vi.fn(),
@@ -83,6 +85,7 @@ import { LocaleProvider } from "../i18n/LocaleProvider";
 import { TEST_PROVIDER_CATALOG } from "../test/providerCatalog";
 import { buildBundle } from "../test/localeHarness";
 import { makeSettings } from "../test/fixtures";
+import { EVENTS } from "../types/generated/bridgeNames";
 import type {
   BootstrapState,
   ProviderCatalogEntry,
@@ -1592,6 +1595,162 @@ describe("TrayPanel provider grid", () => {
     expect(off.container.querySelector(".menu-surface")).toHaveClass(
       "menu-surface--hover-highlight-off",
     );
+  });
+
+  describe("theme", () => {
+    const wrapper = (view: { container: HTMLElement }) =>
+      view.container.querySelector(".tray-panel-reveal");
+
+    /** The wrapper's theme once the panel is revealed. */
+    const themeOf = async (theme: SettingsSnapshot["theme"]) => {
+      const view = renderTrayPanel([provider("codex", "Codex", 61)], { theme });
+      await screen.findByRole("button", { name: "Refresh" });
+      await waitFor(() => expect(wrapper(view)).toHaveClass("tray-panel-reveal--ready"));
+      const attr = wrapper(view)?.getAttribute("data-theme");
+      view.unmount();
+      return attr;
+    };
+
+    it("renders an explicit Light or Dark as set, without reading Windows", async () => {
+      tauriMocks.getSystemTheme.mockResolvedValue("light");
+      expect(await themeOf("dark")).toBe("dark");
+      tauriMocks.getSystemTheme.mockResolvedValue("dark");
+      expect(await themeOf("light")).toBe("light");
+      expect(tauriMocks.getSystemTheme).not.toHaveBeenCalled();
+    });
+
+    it("follows the Windows app theme under Automatic", async () => {
+      tauriMocks.getSystemTheme.mockResolvedValue("dark");
+      expect(await themeOf("auto")).toBe("dark");
+      tauriMocks.getSystemTheme.mockResolvedValue("light");
+      expect(await themeOf("auto")).toBe("light");
+    });
+
+    it("falls back to dark under Automatic when Windows cannot be read", async () => {
+      tauriMocks.getSystemTheme.mockRejectedValue(new Error("unavailable"));
+      expect(await themeOf("auto")).toBe("dark");
+    });
+
+    it("stays hidden until the Windows theme is known", async () => {
+      let answer: (theme: "light" | "dark") => void = () => {};
+      tauriMocks.getSystemTheme.mockReturnValue(
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+      );
+      const view = renderTrayPanel([provider("codex", "Codex", 61)], { theme: "auto" });
+      await screen.findByRole("button", { name: "Refresh" });
+
+      expect(wrapper(view)).not.toHaveClass("tray-panel-reveal--ready");
+      expect(tauriMocks.revealTrayPanelWindow).not.toHaveBeenCalled();
+      expect(tauriMocks.setTrayPanelTheme).not.toHaveBeenCalled();
+
+      await act(async () => {
+        answer("light");
+      });
+
+      await waitFor(() => expect(wrapper(view)).toHaveClass("tray-panel-reveal--ready"));
+      expect(wrapper(view)).toHaveAttribute("data-theme", "light");
+      expect(tauriMocks.setTrayPanelTheme).toHaveBeenCalledWith(false);
+      view.unmount();
+    });
+
+    it("hands the resolved theme to the native reveal, which applies it before showing", async () => {
+      let answer: (theme: "light" | "dark") => void = () => {};
+      tauriMocks.getSystemTheme.mockReturnValue(
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+      );
+      const view = renderTrayPanel([provider("codex", "Codex", 61)], { theme: "auto" });
+      await screen.findByRole("button", { name: "Refresh" });
+      expect(tauriMocks.revealTrayPanelWindow).not.toHaveBeenCalled();
+
+      await act(async () => {
+        answer("dark");
+      });
+
+      await waitFor(() => expect(tauriMocks.revealTrayPanelWindow).toHaveBeenCalled());
+      for (const call of tauriMocks.revealTrayPanelWindow.mock.calls) {
+        expect(call).toEqual([true]);
+      }
+      view.unmount();
+    });
+
+    it("reveals an explicit Light panel with the light native theme", async () => {
+      const view = renderTrayPanel([provider("codex", "Codex", 61)], { theme: "light" });
+      await waitFor(() => expect(tauriMocks.revealTrayPanelWindow).toHaveBeenCalled());
+      expect(tauriMocks.revealTrayPanelWindow).toHaveBeenLastCalledWith(false);
+      view.unmount();
+    });
+
+    it("re-reads Windows instead of showing a stale answer when Theme returns to Automatic", async () => {
+      tauriMocks.getSystemTheme.mockResolvedValue("light");
+      const view = renderTrayPanel([provider("codex", "Codex", 61)], { theme: "auto" });
+      await waitFor(() => expect(wrapper(view)).toHaveClass("tray-panel-reveal--ready"));
+      expect(wrapper(view)).toHaveAttribute("data-theme", "light");
+
+      tauriMocks.getSettingsSnapshot.mockResolvedValue(settings({ theme: "dark" }));
+      act(() => {
+        emitEvent(EVENTS.SETTINGS_CHANGED, null);
+      });
+      await waitFor(() => expect(wrapper(view)).toHaveAttribute("data-theme", "dark"));
+
+      // Windows went dark meanwhile; the read for the new Automatic is slow.
+      let answer: (theme: "light" | "dark") => void = () => {};
+      tauriMocks.getSystemTheme.mockReturnValue(
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+      );
+      tauriMocks.getSettingsSnapshot.mockResolvedValue(settings({ theme: "auto" }));
+      act(() => {
+        emitEvent(EVENTS.SETTINGS_CHANGED, null);
+      });
+
+      // Hidden while the read is out, never the stale "light".
+      await waitFor(() => expect(wrapper(view)).not.toHaveClass("tray-panel-reveal--ready"));
+      expect(wrapper(view)).not.toHaveAttribute("data-theme", "light");
+
+      await act(async () => {
+        answer("dark");
+      });
+      await waitFor(() => expect(wrapper(view)).toHaveClass("tray-panel-reveal--ready"));
+      expect(wrapper(view)).toHaveAttribute("data-theme", "dark");
+      view.unmount();
+    });
+
+    it("switches live when Windows changes its theme while the panel is open", async () => {
+      tauriMocks.getSystemTheme.mockResolvedValue("light");
+      const view = renderTrayPanel([provider("codex", "Codex", 61)], { theme: "auto" });
+      await waitFor(() => expect(wrapper(view)).toHaveClass("tray-panel-reveal--ready"));
+      expect(wrapper(view)).toHaveAttribute("data-theme", "light");
+
+      tauriMocks.getSystemTheme.mockResolvedValue("dark");
+      act(() => {
+        window.dispatchEvent(new Event("focus"));
+      });
+
+      await waitFor(() => expect(wrapper(view)).toHaveAttribute("data-theme", "dark"));
+      expect(tauriMocks.setTrayPanelTheme).toHaveBeenLastCalledWith(true);
+      view.unmount();
+    });
+
+    it("switches live when Settings > Theme changes in another window", async () => {
+      tauriMocks.getSystemTheme.mockResolvedValue("light");
+      const view = renderTrayPanel([provider("codex", "Codex", 61)], { theme: "light" });
+      await waitFor(() => expect(wrapper(view)).toHaveClass("tray-panel-reveal--ready"));
+      expect(wrapper(view)).toHaveAttribute("data-theme", "light");
+
+      tauriMocks.getSettingsSnapshot.mockResolvedValue(settings({ theme: "dark" }));
+      act(() => {
+        emitEvent(EVENTS.SETTINGS_CHANGED, null);
+      });
+
+      await waitFor(() => expect(wrapper(view)).toHaveAttribute("data-theme", "dark"));
+      expect(tauriMocks.setTrayPanelTheme).toHaveBeenLastCalledWith(true);
+      view.unmount();
+    });
   });
 });
 

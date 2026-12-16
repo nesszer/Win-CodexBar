@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState, type CSSProperties } from "react";
+import { Fragment, useEffect, useRef, useState, type CSSProperties } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { BootstrapState, ProviderUsageSnapshot, UsageSpendSummary } from "../types/bridge";
@@ -6,7 +6,7 @@ import type { LocaleKey } from "../i18n/keys";
 import { costPeriodShortLabel } from "../lib/costPeriod";
 import { useCurrency } from "../hooks/CurrencyProvider";
 import { sumDisplayCurrencyAmounts } from "../lib/currency";
-import { getUsageSpendSummary, resetFlyoutPosition } from "../lib/tauri";
+import { getUsageSpendSummary, resetFlyoutPosition, setTrayPanelTheme } from "../lib/tauri";
 import { useTrayPanelController } from "../hooks/useTrayPanelController";
 import { useStayAwakeStatus } from "../hooks/useStayAwakeStatus";
 import MenuCard from "../components/MenuCard";
@@ -27,12 +27,18 @@ import { EVENTS } from "../types/generated/bridgeNames";
  * Tray popover surface — two modes like macOS CodexBar:
  * 1. Overview (default): provider grid + all cards stacked
  * 2. Detail: click a provider in grid → show only that provider's card
+ *
+ * The wrappers carry the panel's theme: Settings > Theme Light or Dark as set,
+ * and Automatic the Windows app theme, like the Settings window. The light
+ * panel is the macOS-style light menu; the dark one uses the app's own dark
+ * tokens (tray-card-dark.css).
  */
 export default function TrayPanel({ state }: { state: BootstrapState }) {
   const stayAwakeHeld = useStayAwakeStatus();
   const {
     t,
     settings,
+    panelTheme: resolvedTheme,
     isRefreshing,
     refreshingProviderIds,
     hasCachedData,
@@ -85,6 +91,19 @@ export default function TrayPanel({ state }: { state: BootstrapState }) {
   } as CSSProperties;
   const hoverHighlight = settings.highlightMenuCardsOnHover ?? true;
   const movable = settings.trayPanelMovable ?? false;
+  // While an `auto` theme is being read the panel is not revealed (see
+  // useTrayPanelController); the wrapper keeps the last theme it had, or dark
+  // before the first one, so the page background does not change meanwhile.
+  const lastTheme = useRef<"light" | "dark">("dark");
+  if (resolvedTheme !== null) lastTheme.current = resolvedTheme;
+  const panelTheme = resolvedTheme ?? lastTheme.current;
+  // Live changes: the native window fill and DWM border follow the page, so a
+  // dark panel has no light frame around it. The first reveal applies them
+  // itself before it shows the window (revealTrayPanelWindow).
+  useEffect(() => {
+    if (resolvedTheme === null) return;
+    void Promise.resolve(setTrayPanelTheme(resolvedTheme === "dark")).catch(() => {});
+  }, [resolvedTheme]);
   const containerClassName = movable
     ? `${revealClassName} tray-panel-reveal--movable`
     : revealClassName;
@@ -185,7 +204,7 @@ export default function TrayPanel({ state }: { state: BootstrapState }) {
 
   if (sorted.length === 0) {
     return (
-      <div className={containerClassName} data-theme="light">
+      <div className={containerClassName} data-theme={panelTheme}>
         {moveHandle}
         <MenuSurface banner={banner} footerGroups={footerGroups}
           statusLine={statusLine} style={surfaceStyle} hoverHighlight={hoverHighlight}
@@ -203,7 +222,7 @@ export default function TrayPanel({ state }: { state: BootstrapState }) {
   }
 
   return (
-    <div className={containerClassName} data-theme="light">
+    <div className={containerClassName} data-theme={panelTheme}>
       {moveHandle}
       <MenuSurface banner={banner} footerGroups={footerGroups}
         statusLine={statusLine} style={surfaceStyle} hoverHighlight={hoverHighlight}

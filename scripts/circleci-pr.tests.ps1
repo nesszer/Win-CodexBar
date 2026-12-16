@@ -685,6 +685,8 @@ $outsidePrefixes = @($repoSourcePaths | Where-Object {
           $p -ceq 'Cargo.toml' -or
           $p -ceq 'Cargo.lock' -or
           $p -ceq 'apps/desktop-tauri/src/styles/tray-panel.css' -or
+          $p -ceq 'apps/desktop-tauri/src/styles/tokens-and-forms.css' -or
+          $p -ceq 'apps/desktop-tauri/src/surfaces/tray-card-dark.css' -or
           $p -ceq 'apps/desktop-tauri/src/lib/trayScale.ts')
 })
 Assert-Equal $outsidePrefixes.Count 0 "every listed path stays under a manifest prefix (unexpected: $($outsidePrefixes -join ', '))"

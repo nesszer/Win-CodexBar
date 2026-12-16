@@ -696,8 +696,20 @@ export function resetFlyoutPosition(): Promise<void> {
   return invoke<void>(COMMANDS.reset_flyout_position);
 }
 
-export function revealTrayPanelWindow(): Promise<void> {
-  return invoke<void>(COMMANDS.reveal_tray_panel_window);
+/**
+ * Show the tray panel after its first layout pass. The shell applies the
+ * panel's native fill and DWM border for `dark` before it shows the window.
+ */
+export function revealTrayPanelWindow(dark: boolean): Promise<void> {
+  return invoke<void>(COMMANDS.reveal_tray_panel_window, { dark });
+}
+
+/**
+ * Match the tray panel's native window fill and DWM border to its resolved
+ * theme. The shell only acts for the flyout window.
+ */
+export function setTrayPanelTheme(dark: boolean): Promise<void> {
+  return invoke<void>(COMMANDS.set_tray_panel_theme, { dark });
 }
 
 export function getSystemAccentColor(): Promise<string | null> {

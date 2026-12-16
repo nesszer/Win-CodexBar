@@ -61,6 +61,7 @@ macro_rules! bridge_commands {
         commands::begin_flyout_gesture,
         commands::end_flyout_gesture,
         commands::reveal_tray_panel_window,
+        commands::set_tray_panel_theme,
         commands::open_settings_window,
         commands::open_flyout_window,
         commands::close_settings_window,

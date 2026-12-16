@@ -182,6 +182,27 @@ const fn colorref(r: u8, g: u8, b: u8) -> u32 {
 #[cfg(windows)]
 const PANEL_HAIRLINE: u32 = colorref(0x8A, 0x8B, 0x8E);
 
+/// `DWMWA_COLOR_DEFAULT`: hands the border colour back to Windows, as on the
+/// Settings window, which never sets one.
+#[cfg(windows)]
+const DWMWA_COLOR_DEFAULT: u32 = 0xFFFF_FFFF;
+
+#[cfg(windows)]
+const DWMWA_BORDER_COLOR: u32 = 34;
+
+/// The tray panel's DWM border for its theme: the light hairline on a light
+/// panel, the Windows default (the Settings window's border) on a dark one.
+/// `DWMWA_COLOR_NONE` (0xFFFF_FFFE) here would drop the dark panel's border
+/// altogether.
+#[cfg(windows)]
+const fn tray_panel_border_color(dark: bool) -> u32 {
+    if dark {
+        DWMWA_COLOR_DEFAULT
+    } else {
+        PANEL_HAIRLINE
+    }
+}
+
 #[cfg(windows)]
 impl Chrome {
     fn keeps_resize_frame(self) -> bool {
@@ -216,17 +237,49 @@ pub fn light_panel_chrome(win: &tauri::WebviewWindow) {
     apply_chrome(win, Chrome::LightPanel);
 }
 
+/// Recolor the tray panel's DWM border for the theme its page resolved. The
+/// light panel keeps the hairline that [`light_panel_chrome`] set; a dark one
+/// gets the Windows default border, the same as the Settings window.
+///
+/// Fails only when the window has no Win32 handle. Windows 10 rejects the
+/// attribute; that is logged and the panel keeps its border, as in
+/// [`light_panel_chrome`].
 #[cfg(windows)]
-fn apply_chrome(win: &tauri::WebviewWindow, chrome: Chrome) {
+pub fn tray_panel_border(win: &tauri::WebviewWindow, dark: bool) -> Result<(), String> {
+    let Some(hwnd) = root_hwnd(win) else {
+        return Err("dwm: the tray panel has no Win32 window handle".into());
+    };
+    let border = tray_panel_border_color(dark);
+    // SAFETY: `hwnd` is the live root window of `win`, and `border` outlives
+    // the call.
+    let r = unsafe {
+        DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_BORDER_COLOR,
+            &raw const border as *const c_void,
+            4,
+        )
+    };
+    if r < 0 {
+        tracing::warn!("dwm: tray panel dark={dark} border_color failed: {r:#x}");
+    } else {
+        tracing::info!("dwm: tray panel dark={dark} border_color={r:#x}");
+    }
+    Ok(())
+}
+
+/// The top-level window that owns `win`'s webview, the one DWM draws.
+#[cfg(windows)]
+fn root_hwnd(win: &tauri::WebviewWindow) -> Option<isize> {
     use raw_window_handle::HasWindowHandle;
 
     let Ok(handle) = win.window_handle() else {
         tracing::warn!("dwm: couldn't get window handle");
-        return;
+        return None;
     };
     let raw_window_handle::RawWindowHandle::Win32(h) = handle.as_raw() else {
         tracing::warn!("dwm: not a Win32 handle");
-        return;
+        return None;
     };
 
     const GA_ROOT: u32 = 2;
@@ -234,6 +287,14 @@ fn apply_chrome(win: &tauri::WebviewWindow, chrome: Chrome) {
     let hwnd = unsafe { GetAncestor(inner, GA_ROOT) };
     let hwnd = if hwnd != 0 { hwnd } else { inner };
     tracing::info!("dwm: inner={inner:#x} root={hwnd:#x}");
+    Some(hwnd)
+}
+
+#[cfg(windows)]
+fn apply_chrome(win: &tauri::WebviewWindow, chrome: Chrome) {
+    let Some(hwnd) = root_hwnd(win) else {
+        return;
+    };
 
     const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
     const DWMWA_CAPTION_COLOR: u32 = 35;
@@ -256,7 +317,6 @@ fn apply_chrome(win: &tauri::WebviewWindow, chrome: Chrome) {
         tracing::info!("dwm: dark_mode={r1:#x} caption_color={r2:#x}");
 
         const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
-        const DWMWA_BORDER_COLOR: u32 = 34;
         // Windows 10 rejects both attributes and keeps square corners.
         if let Some(corner) = chrome.corner_preference() {
             let r = DwmSetWindowAttribute(
@@ -339,6 +399,11 @@ pub fn force_dark_caption_resizable(_win: &tauri::WebviewWindow) {}
 #[cfg(not(windows))]
 pub fn light_panel_chrome(_win: &tauri::WebviewWindow) {}
 
+#[cfg(not(windows))]
+pub fn tray_panel_border(_win: &tauri::WebviewWindow, _dark: bool) -> Result<(), String> {
+    Ok(())
+}
+
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
@@ -357,6 +422,15 @@ mod tests {
         assert_eq!(Chrome::Dark.border_color(), None);
         assert_eq!(Chrome::DarkResizable.corner_preference(), None);
         assert_eq!(Chrome::DarkResizable.border_color(), None);
+    }
+
+    #[test]
+    fn the_tray_panel_border_is_the_hairline_when_light_and_the_default_when_dark() {
+        assert_eq!(
+            tray_panel_border_color(false),
+            Chrome::LightPanel.border_color().unwrap()
+        );
+        assert_eq!(tray_panel_border_color(true), 0xFFFF_FFFF);
     }
 
     #[test]

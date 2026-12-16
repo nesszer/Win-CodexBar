@@ -12,7 +12,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use codexbar::settings::Settings;
+use codexbar::settings::{Settings, ThemePreference};
 use tauri::{AppHandle, Manager, PhysicalPosition, WebviewUrl};
 
 use super::activation::{self, Activation};
@@ -23,6 +23,15 @@ pub const FLYOUT_LABEL: &str = "flyout";
 
 /// The window paints this before the page loads and on every erase.
 const PANEL_FILL: tauri::utils::config::Color = tauri::utils::config::Color(0xDE, 0xDE, 0xE2, 0xFF);
+
+/// The fill of a dark panel: the Settings window's `--app-bg`, which the dark
+/// panel's page background also uses.
+const PANEL_FILL_DARK: tauri::utils::config::Color =
+    tauri::utils::config::Color(0x1C, 0x1C, 0x1E, 0xFF);
+
+fn panel_fill(dark: bool) -> tauri::utils::config::Color {
+    if dark { PANEL_FILL_DARK } else { PANEL_FILL }
+}
 
 /// Same window used to close a same-click blur-dismiss/reopen race as the
 /// pre-split tray panel handling (formerly `shell::transition::handle_tray_panel_click`,
@@ -103,7 +112,13 @@ fn open_with_anchor(
         } else {
             reanchor(app)?;
         }
-        window.show().map_err(|e| e.to_string())?;
+        // The hidden page keeps its theme current through its own poll, but
+        // that can be up to a second old, so the native frame is checked here
+        // right before the show. The page catches up on its next read.
+        let dark = panel_is_dark(settings.theme, || {
+            crate::commands::get_system_theme() == "dark"
+        });
+        show_themed(&window, dark)?;
         activation::apply(&window, activation)?;
         if show_grace_starts_now(false) {
             mark_shown(app);
@@ -170,6 +185,54 @@ fn open_with_anchor(
     }
     arm_reveal(app, activation)?;
     Ok(())
+}
+
+/// Match the flyout's native fill and DWM border to the panel's theme. Light
+/// keeps the builder's fill and the hairline border; dark uses the Settings
+/// window's background and border.
+pub fn apply_theme(window: &tauri::WebviewWindow, dark: bool) -> Result<(), String> {
+    window
+        .set_background_color(Some(panel_fill(dark)))
+        .map_err(|e| e.to_string())?;
+    super::dwm::tray_panel_border(window, dark)
+}
+
+/// Whether the panel renders dark: the Theme setting, and for Automatic the
+/// Windows app theme, which `system_dark` reads only then. The page resolves
+/// the same way (`useResolvedTheme`).
+fn panel_is_dark(theme: ThemePreference, system_dark: impl FnOnce() -> bool) -> bool {
+    match theme {
+        ThemePreference::Dark => true,
+        ThemePreference::Light => false,
+        ThemePreference::Auto => system_dark(),
+    }
+}
+
+/// What showing the panel needs: its native theme, then the show itself.
+pub(crate) trait ThemedShow {
+    fn apply_theme(&self, dark: bool) -> Result<(), String>;
+    fn show(&self) -> Result<(), String>;
+}
+
+impl ThemedShow for tauri::WebviewWindow {
+    fn apply_theme(&self, dark: bool) -> Result<(), String> {
+        apply_theme(self, dark)
+    }
+
+    fn show(&self) -> Result<(), String> {
+        tauri::WebviewWindow::show(self).map_err(|e| e.to_string())
+    }
+}
+
+/// Show the panel with its native fill and border already set for `dark`, so
+/// it never appears with the other theme's frame. A failed theme step is
+/// logged and the panel is still shown: a window that stays hidden would be
+/// worse than a frame in the wrong colour.
+pub(crate) fn show_themed(window: &impl ThemedShow, dark: bool) -> Result<(), String> {
+    if let Err(error) = window.apply_theme(dark) {
+        tracing::warn!(%error, dark, "failed to apply the tray panel theme before showing it");
+    }
+    window.show()
 }
 
 /// Proof runs with `CODEXBAR_PROOF_WINDOW_ORIGIN` place the flyout there
@@ -538,6 +601,72 @@ mod tests {
         let tauri::utils::config::Color(r, g, b, a) = PANEL_FILL;
         assert_eq!(a, 0xFF);
         assert!(css.contains(&format!("--mac-panel-bg: #{r:02x}{g:02x}{b:02x};")));
+    }
+
+    #[test]
+    fn the_dark_panel_fill_matches_the_settings_and_dark_panel_background() {
+        let tokens = include_str!("../../../src/styles/tokens-and-forms.css");
+        let dark_css = include_str!("../../../src/surfaces/tray-card-dark.css");
+        let tauri::utils::config::Color(r, g, b, a) = panel_fill(true);
+        assert_eq!(a, 0xFF);
+        let hex = format!("#{r:02x}{g:02x}{b:02x}");
+        assert!(tokens.contains(&format!("--app-bg: {hex};")));
+        assert!(dark_css.contains(&format!("--mac-panel-bg: {hex};")));
+        assert_eq!(panel_fill(false), PANEL_FILL);
+    }
+
+    #[test]
+    fn the_panel_theme_reads_windows_only_under_automatic() {
+        let unread = || -> bool { panic!("Windows read for an explicit theme") };
+        assert!(panel_is_dark(ThemePreference::Dark, unread));
+        assert!(!panel_is_dark(ThemePreference::Light, unread));
+        assert!(panel_is_dark(ThemePreference::Auto, || true));
+        assert!(!panel_is_dark(ThemePreference::Auto, || false));
+    }
+
+    /// Records the steps of a show, and can fail the theme step.
+    struct Recorder {
+        steps: std::cell::RefCell<Vec<String>>,
+        theme_fails: bool,
+    }
+
+    impl Recorder {
+        fn new(theme_fails: bool) -> Self {
+            Self {
+                steps: std::cell::RefCell::new(Vec::new()),
+                theme_fails,
+            }
+        }
+    }
+
+    impl ThemedShow for Recorder {
+        fn apply_theme(&self, dark: bool) -> Result<(), String> {
+            self.steps.borrow_mut().push(format!("theme dark={dark}"));
+            if self.theme_fails {
+                Err("no handle".into())
+            } else {
+                Ok(())
+            }
+        }
+
+        fn show(&self) -> Result<(), String> {
+            self.steps.borrow_mut().push("show".into());
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn the_native_theme_is_applied_before_the_panel_is_shown() {
+        let window = Recorder::new(false);
+        show_themed(&window, true).unwrap();
+        assert_eq!(*window.steps.borrow(), ["theme dark=true", "show"]);
+    }
+
+    #[test]
+    fn a_failed_theme_step_still_shows_the_panel() {
+        let window = Recorder::new(true);
+        show_themed(&window, false).unwrap();
+        assert_eq!(*window.steps.borrow(), ["theme dark=false", "show"]);
     }
 
     #[test]

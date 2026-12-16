@@ -137,6 +137,7 @@ export const COMMANDS = {
   set_provider_workspace_id: "set_provider_workspace_id",
   set_surface_mode: "set_surface_mode",
   set_token_account_claude_config_dir: "set_token_account_claude_config_dir",
+  set_tray_panel_theme: "set_tray_panel_theme",
   set_ui_language: "set_ui_language",
   set_vercel_access_token: "set_vercel_access_token",
   tray_visibility_status: "tray_visibility_status",

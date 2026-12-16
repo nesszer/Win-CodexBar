@@ -83,7 +83,9 @@ pub async fn open_flyout_window(app: tauri::AppHandle) -> Result<(), String> {
 
 /// Reveal the flyout window after the frontend's first layout pass. Called by
 /// `useTrayPanelLayout` once content has been measured and auto-fit, so
-/// Windows never shows a pre-measure blank/backing frame.
+/// Windows never shows a pre-measure blank/backing frame. `dark` is the
+/// panel's resolved theme: its native fill and DWM border are set before the
+/// window is shown, so the first reveal never has the other theme's frame.
 ///
 /// No-ops when the flyout window doesn't exist or no one-shot reveal is pending.
 /// The window takes focus only as far as the pending reveal's activation
@@ -92,6 +94,7 @@ pub async fn open_flyout_window(app: tauri::AppHandle) -> Result<(), String> {
 pub fn reveal_tray_panel_window(
     app: tauri::AppHandle,
     state: tauri::State<'_, Mutex<AppState>>,
+    dark: bool,
 ) -> Result<(), String> {
     use tauri::Manager;
 
@@ -103,12 +106,26 @@ pub fn reveal_tray_panel_window(
         return Ok(());
     };
     drop(guard);
-    window.show().map_err(|e| e.to_string())?;
+    crate::shell::flyout_window::show_themed(&window, dark)?;
     state
         .lock()
         .map_err(|e| e.to_string())?
         .mark_tray_panel_shown(std::time::Instant::now());
     crate::shell::activation::apply(&window, activation)
+}
+
+/// Match the tray panel's native window fill and DWM border to the theme its
+/// page resolved, so a dark panel has the Settings window's background and
+/// border instead of the light panel's hairline frame. `TrayPanel` calls it
+/// whenever its theme changes while the panel is open; the first reveal
+/// applies the theme itself (`reveal_tray_panel_window`). Only the flyout is
+/// recolored; a call from any other window is a no-op.
+#[tauri::command]
+pub fn set_tray_panel_theme(window: tauri::WebviewWindow, dark: bool) -> Result<(), String> {
+    if window.label() != crate::shell::flyout_window::FLYOUT_LABEL {
+        return Ok(());
+    }
+    crate::shell::flyout_window::apply_theme(&window, dark)
 }
 
 #[tauri::command]

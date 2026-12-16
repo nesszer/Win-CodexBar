@@ -1,0 +1,76 @@
+/*
+ * Dark tray panel palette. TrayPanel's wrapper is `data-theme="dark"` when Settings
+ * > Theme is Dark, or Automatic while the Windows app theme is dark; this file
+ * re-tints the panel for that case, for both the classic and the modern look. The
+ * colours are the app's own dark tokens (`--app-bg`, `--text-primary`,
+ * `--text-secondary` in tokens-and-forms.css), so the panel matches the Settings
+ * window. The selection accent is left to the panel's own tokens and the user's
+ * accent colour. It loads before the tray stylesheets, and the `[data-theme="dark"]`
+ * wrapper gives each rule the specificity to win.
+ *
+ * Like the Settings window, the dark panel draws no frame of its own: the native
+ * window has the Windows default border (`set_tray_panel_theme`), so the classic
+ * look's border stays a transparent 1px (the layout does not shift) and neither
+ * look keeps the light panel's inset top highlight.
+ */
+
+:root:has(.tray-panel-reveal[data-theme="dark"]) {
+  --mac-panel-bg: #1c1c1e;
+}
+
+/* (0,3,0): also beats the modern look's (0,2,0) token rule. */
+.tray-panel-reveal[data-theme="dark"] .menu-surface--tray {
+  --mac-panel-highlight: none;
+  --mac-panel-border: transparent;
+  --mac-panel-fill: #1c1c1e;
+  --surface-tint-rgb: 255, 255, 255;
+  color-scheme: dark;
+  --mac-text: #f5f5f7;
+  --mac-text-2: #8e8e93;
+  --mac-text-3: rgba(235, 235, 245, 0.45);
+  --mac-track: rgba(255, 255, 255, 0.1);
+  --mac-divider: rgba(255, 255, 255, 0.12);
+  --mac-separator: rgba(255, 255, 255, 0.08);
+  --mac-marker: rgba(255, 255, 255, 0.6);
+  --mac-metric-card-bg: rgba(255, 255, 255, 0.05);
+  --pace-slow-bg: rgba(10, 132, 255, 0.2);
+  --pace-slow-fg: #0a84ff;
+  --pace-steady-bg: rgba(48, 209, 88, 0.18);
+  --pace-steady-fg: #30d158;
+  --pace-racing-bg: rgba(255, 159, 10, 0.2);
+  --pace-racing-fg: #ff9f0a;
+  --pace-burning-bg: rgba(255, 69, 58, 0.2);
+  --pace-burning-fg: #ff453a;
+  --pace-track-expected-fg: rgba(10, 132, 255, 0.55);
+  --chart-cost-fg: #0a84ff;
+}
+
+.tray-panel-reveal[data-theme="dark"] .menu-surface--tray.menu-surface--modern {
+  box-shadow: none;
+}
+
+.tray-panel-reveal[data-theme="dark"] .menu-surface--tray .provider-grid__item .provider-icon {
+  filter: brightness(0) invert(1);
+}
+
+.tray-panel-reveal[data-theme="dark"] .menu-surface--tray .provider-grid__item:not(.provider-grid__item--active):hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.tray-panel-reveal[data-theme="dark"] .menu-surface--tray.menu-surface--modern .provider-grid--tabs .provider-grid__weekly-track {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+/* Classic text-only switcher: keep the accent's contrast-aware label colour
+   (the light wrapper's own override does not apply here). */
+.tray-panel-reveal[data-theme="dark"] .menu-surface--tray .provider-grid__item--active .provider-grid__label {
+  color: var(--mac-selection-text);
+}
+
+.tray-panel-reveal[data-theme="dark"] .tray-move-handle__grip {
+  background: rgb(255 255 255 / 22%);
+}
+
+.tray-panel-reveal[data-theme="dark"] .tray-move-handle:hover .tray-move-handle__grip {
+  background: rgb(255 255 255 / 40%);
+}
