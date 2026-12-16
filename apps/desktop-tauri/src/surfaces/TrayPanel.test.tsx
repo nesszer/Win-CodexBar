@@ -1655,6 +1655,71 @@ describe("TrayPanel provider grid", () => {
       view.unmount();
     });
 
+    it("hands the resolved theme to the native reveal, which applies it before showing", async () => {
+      let answer: (theme: "light" | "dark") => void = () => {};
+      tauriMocks.getSystemTheme.mockReturnValue(
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+      );
+      const view = renderTrayPanel([provider("codex", "Codex", 61)], { theme: "auto" });
+      await screen.findByRole("button", { name: "Refresh" });
+      expect(tauriMocks.revealTrayPanelWindow).not.toHaveBeenCalled();
+
+      await act(async () => {
+        answer("dark");
+      });
+
+      await waitFor(() => expect(tauriMocks.revealTrayPanelWindow).toHaveBeenCalled());
+      for (const call of tauriMocks.revealTrayPanelWindow.mock.calls) {
+        expect(call).toEqual([true]);
+      }
+      view.unmount();
+    });
+
+    it("reveals an explicit Light panel with the light native theme", async () => {
+      const view = renderTrayPanel([provider("codex", "Codex", 61)], { theme: "light" });
+      await waitFor(() => expect(tauriMocks.revealTrayPanelWindow).toHaveBeenCalled());
+      expect(tauriMocks.revealTrayPanelWindow).toHaveBeenLastCalledWith(false);
+      view.unmount();
+    });
+
+    it("re-reads Windows instead of showing a stale answer when Theme returns to Automatic", async () => {
+      tauriMocks.getSystemTheme.mockResolvedValue("light");
+      const view = renderTrayPanel([provider("codex", "Codex", 61)], { theme: "auto" });
+      await waitFor(() => expect(wrapper(view)).toHaveClass("tray-panel-reveal--ready"));
+      expect(wrapper(view)).toHaveAttribute("data-theme", "light");
+
+      tauriMocks.getSettingsSnapshot.mockResolvedValue(settings({ theme: "dark" }));
+      act(() => {
+        emitEvent(EVENTS.SETTINGS_CHANGED, null);
+      });
+      await waitFor(() => expect(wrapper(view)).toHaveAttribute("data-theme", "dark"));
+
+      // Windows went dark meanwhile; the read for the new Automatic is slow.
+      let answer: (theme: "light" | "dark") => void = () => {};
+      tauriMocks.getSystemTheme.mockReturnValue(
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+      );
+      tauriMocks.getSettingsSnapshot.mockResolvedValue(settings({ theme: "auto" }));
+      act(() => {
+        emitEvent(EVENTS.SETTINGS_CHANGED, null);
+      });
+
+      // Hidden while the read is out, never the stale "light".
+      await waitFor(() => expect(wrapper(view)).not.toHaveClass("tray-panel-reveal--ready"));
+      expect(wrapper(view)).not.toHaveAttribute("data-theme", "light");
+
+      await act(async () => {
+        answer("dark");
+      });
+      await waitFor(() => expect(wrapper(view)).toHaveClass("tray-panel-reveal--ready"));
+      expect(wrapper(view)).toHaveAttribute("data-theme", "dark");
+      view.unmount();
+    });
+
     it("switches live when Windows changes its theme while the panel is open", async () => {
       tauriMocks.getSystemTheme.mockResolvedValue("light");
       const view = renderTrayPanel([provider("codex", "Codex", 61)], { theme: "auto" });

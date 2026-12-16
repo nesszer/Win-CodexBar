@@ -286,6 +286,31 @@ describe("useResolvedTheme", () => {
     expect(result.current).toBe("dark");
   });
 
+  it("drops the old Automatic answer when the preference leaves and comes back", async () => {
+    mockedGetSystemTheme.mockResolvedValueOnce("light");
+
+    const { result, rerender } = renderHook(
+      ({ preference }: { preference: ThemePreference }) => useResolvedTheme(preference),
+      { initialProps: { preference: "auto" as ThemePreference } },
+    );
+    await waitFor(() => expect(result.current).toBe("light"));
+
+    rerender({ preference: "dark" });
+    let answer: (theme: "light" | "dark") => void = () => {};
+    mockedGetSystemTheme.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    rerender({ preference: "auto" });
+
+    expect(result.current).toBeNull();
+    await act(async () => {
+      answer("dark");
+    });
+    expect(result.current).toBe("dark");
+  });
+
   it("stops reading Windows once the preference is explicit", async () => {
     vi.useFakeTimers();
     mockedGetSystemTheme.mockResolvedValue("light");
