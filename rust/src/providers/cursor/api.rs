@@ -703,3 +703,202 @@ fn capitalize(s: &str) -> String {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod properties {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn parse_summary(json: &str) -> UsageSummary {
+        serde_json::from_str(json).expect("generated usage summary should parse")
+    }
+
+    /// `,"name":value` for a present field; `None` fields are omitted the way
+    /// the real API payloads omit them.
+    fn opt_field(name: &str, value: Option<impl std::fmt::Display>) -> String {
+        value.map_or_else(String::new, |v| format!(",\"{name}\":{v}"))
+    }
+
+    /// The `plan` object of an individual-usage summary, built from generated
+    /// fields. `None` fields are left out entirely.
+    fn plan_fields(
+        used: i64,
+        limit: Option<i64>,
+        breakdown_total: Option<i64>,
+        total_percent_used: Option<f64>,
+        auto_percent_used: Option<f64>,
+        api_percent_used: Option<f64>,
+    ) -> String {
+        format!(
+            "\"used\":{used}{}{}{}{}{}",
+            opt_field("limit", limit),
+            breakdown_total.map_or_else(String::new, |total| {
+                format!(",\"breakdown\":{{\"total\":{total}}}")
+            }),
+            opt_field("totalPercentUsed", total_percent_used),
+            opt_field("autoPercentUsed", auto_percent_used),
+            opt_field("apiPercentUsed", api_percent_used),
+        )
+    }
+
+    /// A usage-summary document whose only content is the generated plan.
+    fn plan_summary_json(fields: &str) -> String {
+        format!(r#"{{"membershipType":"pro","individualUsage":{{"plan":{{{fields}}}}}}}"#)
+    }
+
+    fn build_plan_result(fields: &str) -> CursorUsageResult {
+        CursorApi::new().build_result_with_team_budget(
+            parse_summary(&plan_summary_json(fields)),
+            None,
+            None,
+        )
+    }
+
+    proptest! {
+        /// B245 (0.45.2, upstream #2255): plan usage is clamped at 100% —
+        /// every percent lane must land in 0.0..=100.0 for any reported or
+        /// derived value, including over-limit ratios, negatives and >100.
+        #[test]
+        fn plan_lane_percents_stay_within_bounds(
+            (used, limit, total_pct, auto_pct, api_pct) in (
+                0i64..=2_000_000,
+                prop::option::of(1i64..=2_000_000),
+                prop::option::of(-100.0f64..=300.0),
+                prop::option::of(-100.0f64..=300.0),
+                prop::option::of(-100.0f64..=300.0),
+            ),
+        ) {
+            let fields = plan_fields(used, limit, None, total_pct, auto_pct, api_pct);
+            let result = build_plan_result(&fields);
+
+            let used_cents = used as f64;
+            let limit_cents = limit.unwrap_or(0) as f64;
+            let expected_primary = if let Some(pct) = total_pct {
+                clamp_percent(pct)
+            } else if limit_cents > 0.0 {
+                clamp_percent((used_cents / limit_cents) * 100.0)
+            } else {
+                0.0
+            };
+            prop_assert!(
+                (result.primary.used_percent - expected_primary).abs() < 1e-6,
+                "primary {} != expected {expected_primary} for {fields}",
+                result.primary.used_percent
+            );
+
+            for (window, reported) in [
+                (result.secondary.as_ref(), auto_pct),
+                (result.model_specific.as_ref(), api_pct),
+            ] {
+                match (window, reported) {
+                    (Some(w), Some(pct)) => prop_assert!(
+                        (w.used_percent - clamp_percent(pct)).abs() < 1e-6,
+                        "lane {} != expected {}",
+                        w.used_percent,
+                        clamp_percent(pct)
+                    ),
+                    (None, None) => {}
+                    (w, p) => prop_assert!(
+                        false,
+                        "lane/window mismatch: window={:?} reported={p:?}",
+                        w.map(|w| w.used_percent)
+                    ),
+                }
+            }
+        }
+
+        /// B245 (0.45.2, upstream #2255): the on-demand/overall fallback
+        /// percent is clamped the same way, whatever the raw counts are.
+        #[test]
+        fn on_demand_fallback_percent_stays_within_bounds(
+            (used, limit, remaining) in (
+                -100_000i64..=1_000_000,
+                prop::option::of(-50_000i64..=1_000_000),
+                prop::option::of(-50_000i64..=1_000_000),
+            ),
+        ) {
+            let usage = OnDemandUsage {
+                enabled: None,
+                used: Some(used),
+                limit,
+                remaining,
+            };
+            let actual = CursorApi::usage_percent(&usage);
+            let (used_cents, limit_cents) = usage.used_and_limit_cents();
+            let expected = (limit_cents > 0.0)
+                .then(|| clamp_percent(used_cents / limit_cents * 100.0));
+            match (actual, expected) {
+                (Some(a), Some(e)) => prop_assert!(
+                    (a - e).abs() < 1e-6,
+                    "on-demand percent {a} != expected {e} for used={used} limit={limit:?} remaining={remaining:?}"
+                ),
+                (None, None) => {}
+                (a, e) => prop_assert!(
+                    false,
+                    "on-demand percent mismatch: actual={a:?} expected={e:?} for used={used} limit={limit:?} remaining={remaining:?}"
+                ),
+            }
+        }
+
+        /// B245 (0.45.2, upstream #2255): the clamp itself bounds every f64 —
+        /// non-finite input becomes 0.0 and finite input lands in 0.0..=100.0.
+        #[test]
+        fn clamp_percent_bounds_every_f64(value in proptest::num::f64::ANY) {
+            let clamped = clamp_percent(value);
+            prop_assert!(
+                clamped.is_finite() && (0.0..=100.0).contains(&clamped),
+                "clamp_percent({value}) = {clamped}"
+            );
+            if value.is_finite() {
+                prop_assert_eq!(clamped, value.clamp(0.0, 100.0));
+            } else {
+                prop_assert_eq!(clamped, 0.0);
+            }
+        }
+
+        /// B297 (0.32.7): plan.limit wins over the bonus-credit breakdown total
+        /// when both are reported; the breakdown total is the limit only when
+        /// plan.limit is absent (fix a53477a88 swapped the old breakdown-first order).
+        #[test]
+        fn breakdown_total_never_overrides_plan_limit(
+            (used, limit, breakdown_total, total_pct) in (
+                0i64..=500_000,
+                prop::option::of(1i64..=500_000),
+                prop::option::of(1i64..=500_000),
+                prop::option::of(-20.0f64..=160.0f64),
+            ),
+        ) {
+            let fields = plan_fields(used, limit, breakdown_total, total_pct, None, None);
+            let result = build_plan_result(&fields);
+
+            let effective_limit = limit.or(breakdown_total).unwrap_or(0);
+            let expected_percent = if let Some(pct) = total_pct {
+                clamp_percent(pct)
+            } else if effective_limit > 0 {
+                clamp_percent((used as f64 / effective_limit as f64) * 100.0)
+            } else {
+                0.0
+            };
+            prop_assert!(
+                (result.primary.used_percent - expected_percent).abs() < 1e-6,
+                "primary {} != expected {expected_percent} for {fields}",
+                result.primary.used_percent
+            );
+
+            let expected_cost_limit =
+                (effective_limit > 0).then(|| effective_limit as f64 / 100.0);
+            let actual_cost_limit = result.cost.as_ref().and_then(|cost| cost.limit);
+            match (actual_cost_limit, expected_cost_limit) {
+                (Some(actual), Some(expected)) => prop_assert!(
+                    (actual - expected).abs() < 1e-9,
+                    "cost limit {actual} != expected {expected} for {fields}"
+                ),
+                (None, None) => {}
+                (actual, expected) => prop_assert!(
+                    false,
+                    "cost limit mismatch for {fields}: actual={actual:?} expected={expected:?}"
+                ),
+            }
+        }
+    }
+}

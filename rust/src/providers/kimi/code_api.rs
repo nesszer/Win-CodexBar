@@ -790,3 +790,317 @@ mod tests {
         assert!(snapshot.extra_rate_windows.is_empty());
     }
 }
+
+#[cfg(test)]
+mod properties {
+    use super::*;
+    use proptest::prelude::*;
+    use serde_json::json;
+
+    /// The `used_ratio` payload of one ratio pool; `None` omits the pool.
+    type PoolSlot = Option<serde_json::Value>;
+
+    /// The legacy `usage`/`limits[].detail` counter triple. Each counter may
+    /// be absent or carry a numeric, formatted or unusable string.
+    #[derive(Clone, Debug)]
+    struct DetailSpec {
+        limit: Option<String>,
+        used: Option<String>,
+        remaining: Option<String>,
+    }
+
+    /// One generated Code API response.
+    #[derive(Debug)]
+    struct Case {
+        has_usages: bool,
+        session_pool: PoolSlot,
+        weekly_pool: PoolSlot,
+        monthly_pool: PoolSlot,
+        legacy_usage: Option<DetailSpec>,
+        legacy_limits: Option<DetailSpec>,
+    }
+
+    /// Which lanes the post-fix lane rules must report, as percents.
+    #[derive(Default)]
+    struct ExpectedLanes {
+        weekly: Option<f64>,
+        session: Option<f64>,
+        monthly: Option<f64>,
+    }
+
+    impl ExpectedLanes {
+        fn any(&self) -> bool {
+            self.weekly.is_some() || self.session.is_some() || self.monthly.is_some()
+        }
+    }
+
+    fn counter_text_strategy() -> impl Strategy<Value = String> {
+        prop_oneof![
+            6 => (0i64..=250).prop_map(|n| n.to_string()),
+            1 => (-5i64..=0).prop_map(|n| n.to_string()),
+            1 => Just("abc".to_string()),
+            1 => Just("1,000".to_string()),
+            1 => Just(String::new()),
+        ]
+    }
+
+    fn detail_strategy() -> impl Strategy<Value = DetailSpec> {
+        (
+            prop::option::of(counter_text_strategy()),
+            prop::option::of(counter_text_strategy()),
+            prop::option::of(counter_text_strategy()),
+        )
+            .prop_map(|(limit, used, remaining)| DetailSpec {
+                limit,
+                used,
+                remaining,
+            })
+    }
+
+    fn pool_slot_strategy() -> impl Strategy<Value = PoolSlot> {
+        prop::option::of(prop_oneof![
+            8 => (0.0f64..=1.5).prop_map(|ratio| json!(ratio)),
+            1 => (-0.5f64..0.0).prop_map(|ratio| json!(ratio)),
+            1 => Just(json!("not-a-ratio")),
+            1 => Just(serde_json::Value::Null),
+        ])
+    }
+
+    fn case_strategy() -> impl Strategy<Value = Case> {
+        (
+            any::<bool>(),
+            pool_slot_strategy(),
+            pool_slot_strategy(),
+            pool_slot_strategy(),
+            prop::option::of(detail_strategy()),
+            prop::option::of(detail_strategy()),
+        )
+            .prop_map(
+                |(
+                    has_usages,
+                    session_pool,
+                    weekly_pool,
+                    monthly_pool,
+                    legacy_usage,
+                    legacy_limits,
+                )| Case {
+                    has_usages,
+                    session_pool,
+                    weekly_pool,
+                    monthly_pool,
+                    legacy_usage,
+                    legacy_limits,
+                },
+            )
+    }
+
+    fn detail_json(detail: &DetailSpec) -> serde_json::Value {
+        let mut map = serde_json::Map::new();
+        if let Some(limit) = &detail.limit {
+            map.insert("limit".into(), json!(limit));
+        }
+        if let Some(used) = &detail.used {
+            map.insert("used".into(), json!(used));
+        }
+        if let Some(remaining) = &detail.remaining {
+            map.insert("remaining".into(), json!(remaining));
+        }
+        serde_json::Value::Object(map)
+    }
+
+    fn response_json(case: &Case) -> serde_json::Value {
+        let mut root = serde_json::Map::new();
+        if case.has_usages {
+            let mut pools = serde_json::Map::new();
+            for (key, slot) in [
+                ("limit_5h", &case.session_pool),
+                ("limit_7d", &case.weekly_pool),
+                ("limit_month_total", &case.monthly_pool),
+            ] {
+                if let Some(ratio) = slot {
+                    pools.insert(key.into(), json!({ "used_ratio": ratio }));
+                }
+            }
+            root.insert("usages".into(), serde_json::Value::Object(pools));
+        }
+        if let Some(detail) = &case.legacy_usage {
+            root.insert("usage".into(), detail_json(detail));
+        }
+        if let Some(detail) = &case.legacy_limits {
+            root.insert(
+                "limits".into(),
+                json!([{
+                    "window": { "duration": 300, "timeUnit": "TIME_UNIT_MINUTE" },
+                    "detail": detail_json(detail)
+                }]),
+            );
+        }
+        serde_json::Value::Object(root)
+    }
+
+    /// `crate::providers::json::lenient_f64` on the generated counter text.
+    fn lenient_counter(text: Option<&String>) -> Option<f64> {
+        text.and_then(|text| text.trim().replace(',', "").parse::<f64>().ok())
+    }
+
+    /// `KimiProvider::rate_window_from_usage_detail` reduced to its percent:
+    /// `None` when the detail cannot produce a window at all.
+    fn detail_percent(detail: &DetailSpec) -> Option<f64> {
+        let limit = lenient_counter(detail.limit.as_ref()).filter(|limit| *limit > 0.0)?;
+        let used = match (
+            lenient_counter(detail.used.as_ref()),
+            lenient_counter(detail.remaining.as_ref()),
+        ) {
+            (Some(used), _) => used,
+            (None, Some(remaining)) => (limit - remaining).max(0.0),
+            (None, None) => return None,
+        };
+        let percent = used / limit * 100.0;
+        Some(if percent.is_finite() {
+            percent.clamp(0.0, 100.0)
+        } else {
+            0.0
+        })
+    }
+
+    /// `KimiRatioPool::rate_window` reduced to its percent: a pool only counts
+    /// when its ratio is finite and non-negative.
+    fn pool_percent(slot: &PoolSlot) -> Option<f64> {
+        let ratio = crate::providers::json::lenient_f64(slot.as_ref())
+            .filter(|ratio| ratio.is_finite() && *ratio >= 0.0)?;
+        Some(ratio.min(1.0) * 100.0)
+    }
+
+    fn expected_lanes(case: &Case) -> ExpectedLanes {
+        // Ratio pools only exist inside the `usages` object; without it every
+        // pool lookup is absent no matter what the slots hold.
+        let pool = |slot: &PoolSlot| {
+            if case.has_usages {
+                pool_percent(slot)
+            } else {
+                None
+            }
+        };
+        ExpectedLanes {
+            weekly: pool(&case.weekly_pool)
+                .or_else(|| case.legacy_usage.as_ref().and_then(detail_percent)),
+            session: pool(&case.session_pool)
+                .or_else(|| case.legacy_limits.as_ref().and_then(detail_percent)),
+            monthly: pool(&case.monthly_pool),
+        }
+    }
+
+    fn evaluate(case: &Case) -> (Result<UsageSnapshot, ProviderError>, ExpectedLanes) {
+        let response: KimiCodeApiUsageResponse =
+            serde_json::from_value(response_json(case)).expect("generated response parses");
+        let expected = expected_lanes(case);
+        (snapshot_from_code_api_response(response), expected)
+    }
+
+    fn assert_weekly_lane(
+        result: &Result<UsageSnapshot, ProviderError>,
+        expected: &ExpectedLanes,
+    ) -> Result<(), TestCaseError> {
+        let snapshot = match result {
+            Ok(snapshot) => snapshot,
+            Err(_) => {
+                return if expected.any() {
+                    Err(TestCaseError::fail(
+                        "parse error although a supported window was reported",
+                    ))
+                } else {
+                    Ok(())
+                };
+            }
+        };
+        match expected.weekly {
+            Some(percent) => {
+                prop_assert!(
+                    !snapshot.primary.is_informational,
+                    "reported weekly quota must be a real window, not a placeholder"
+                );
+                prop_assert_eq!(snapshot.primary.window_minutes, Some(10_080));
+                prop_assert_eq!(snapshot.primary.used_percent, percent);
+            }
+            None => {
+                prop_assert!(
+                    snapshot.primary.is_informational,
+                    "unreported weekly quota must stay absent, not show 0%"
+                );
+                prop_assert!(!snapshot.primary.usage_known);
+                prop_assert_eq!(snapshot.primary.window_minutes, None);
+                prop_assert_eq!(
+                    snapshot.primary.reset_description.as_deref(),
+                    Some(MISSING_WEEKLY_DESCRIPTION)
+                );
+            }
+        }
+        Ok(())
+    }
+
+    fn assert_lane_mapping(
+        result: &Result<UsageSnapshot, ProviderError>,
+        expected: &ExpectedLanes,
+    ) -> Result<(), TestCaseError> {
+        let snapshot = match result {
+            Ok(snapshot) => snapshot,
+            Err(_) => {
+                return if expected.any() {
+                    Err(TestCaseError::fail(
+                        "parse error although a supported window was reported",
+                    ))
+                } else {
+                    Ok(())
+                };
+            }
+        };
+        match expected.session {
+            Some(percent) => {
+                let Some(rate_limit) = snapshot.secondary.as_ref() else {
+                    return Err(TestCaseError::fail("session lane is the rate-limit window"));
+                };
+                prop_assert_eq!(rate_limit.window_minutes, Some(300));
+                prop_assert_eq!(rate_limit.used_percent, percent);
+            }
+            None => prop_assert!(snapshot.secondary.is_none()),
+        }
+        match expected.monthly {
+            Some(percent) => {
+                let [monthly] = snapshot.extra_rate_windows.as_slice() else {
+                    return Err(TestCaseError::fail(
+                        "monthly pool must be the single Total usage extra lane",
+                    ));
+                };
+                prop_assert_eq!(monthly.id.as_str(), MONTHLY_WINDOW_ID);
+                prop_assert_eq!(monthly.window.window_minutes, Some(43_200));
+                prop_assert_eq!(monthly.window.used_percent, percent);
+            }
+            None => prop_assert!(snapshot.extra_rate_windows.is_empty()),
+        }
+        prop_assert!(snapshot.tertiary.is_none());
+        Ok(())
+    }
+
+    proptest! {
+        /// B192 (0.61.0): Kimi Code API responses that report only some
+        /// ratio-pool windows keep an unreported weekly quota absent — an
+        /// informational placeholder — instead of showing 0%.
+        #[test]
+        fn unreported_weekly_quota_stays_an_informational_placeholder(
+            case in case_strategy()
+        ) {
+            let (result, expected) = evaluate(&case);
+            assert_weekly_lane(&result, &expected)?
+        }
+
+        /// B192 (0.61.0): Kimi Code API responses that report only some
+        /// ratio-pool windows fill each reported lane on its own — the 5-hour
+        /// pool is the rate-limit lane, the monthly pool is the Total usage
+        /// extra, and no lane is invented for the rest.
+        #[test]
+        fn reported_pools_fill_their_own_lanes(case in case_strategy()) {
+            let (result, expected) = evaluate(&case);
+            assert_lane_mapping(&result, &expected)?
+        }
+    }
+}

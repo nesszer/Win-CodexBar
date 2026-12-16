@@ -887,3 +887,135 @@ mod gh_lookup_tests {
         run_probe_child("relative", relative_cwd.path(), OsStr::new("."));
     }
 }
+
+#[cfg(test)]
+mod properties {
+    use super::*;
+    use proptest::prelude::*;
+
+    /// A quota snapshot carrying only entitlement + remaining — the shape
+    /// GitHub sends for a measured quota lane, with no `percentRemaining`
+    /// shortcut so the percent is always derived.
+    fn snapshot(entitlement: f64, remaining: f64) -> QuotaSnapshot {
+        QuotaSnapshot {
+            entitlement: Some(entitlement),
+            remaining: Some(remaining),
+            percent_remaining: None,
+            quota_id: Some("premium_interactions".to_string()),
+            placeholder: false,
+            credits_used: None,
+        }
+    }
+
+    /// The used percent the code must report: `100 - remaining/entitlement*100`
+    /// floored at 0, in the same operation order as `to_rate_window`.
+    fn expected_used_percent(entitlement: f64, remaining: f64) -> f64 {
+        (100.0 - remaining / entitlement * 100.0).max(0.0)
+    }
+
+    fn derived_window(entitlement: f64, remaining: f64) -> RateWindow {
+        UsableQuota::from_snapshot("premium_interactions", snapshot(entitlement, remaining))
+            .expect("a positive entitlement with remaining is usable")
+            .to_rate_window(None)
+    }
+
+    fn limited_window(entitlement: f64, remaining: f64) -> RateWindow {
+        UsableQuota::from_limited(
+            CopilotQuotaKind::Premium,
+            "premium_interactions",
+            "Premium interactions",
+            Some(entitlement),
+            Some(remaining),
+        )
+        .expect("a positive entitlement is usable")
+        .to_rate_window(None)
+    }
+
+    /// Positive entitlements plus remaining values skewed negative — GitHub
+    /// reports over-budget seats with `remaining < 0`.
+    fn quota_amounts() -> impl Strategy<Value = (f64, f64)> {
+        (
+            (1u32..=100_000).prop_map(f64::from),
+            prop_oneof![
+                1 => (0u32..=100_000).prop_map(f64::from),
+                2 => (0u32..=200_000).prop_map(|v| -f64::from(v)),
+            ],
+        )
+    }
+
+    proptest! {
+        /// B284 (0.33.1): GitHub can report negative remaining quota on an
+        /// over-budget seat; the derived used percent must stay unclamped
+        /// above 100 instead of pinning to 100.
+        #[test]
+        fn snapshot_used_percent_is_unclamped((entitlement, remaining) in quota_amounts()) {
+            let window = derived_window(entitlement, remaining);
+            let expected = expected_used_percent(entitlement, remaining);
+            prop_assert_eq!(
+                window.used_percent,
+                expected,
+                "entitlement={} remaining={}",
+                entitlement,
+                remaining
+            );
+            prop_assert!(
+                window.used_percent >= 0.0,
+                "used percent {} < 0 for entitlement={} remaining={}",
+                window.used_percent,
+                entitlement,
+                remaining
+            );
+            if expected > 100.0 {
+                let description = format!("{expected:.0}% used");
+                prop_assert_eq!(
+                    window.reset_description.as_deref(),
+                    Some(description.as_str()),
+                    "entitlement={} remaining={}",
+                    entitlement,
+                    remaining
+                );
+            }
+        }
+
+        /// B284 (0.33.1): the limited-user quota lane derives its percent the
+        /// same unclamped way.
+        #[test]
+        fn limited_quota_used_percent_is_unclamped((entitlement, remaining) in quota_amounts()) {
+            let window = limited_window(entitlement, remaining);
+            let expected = expected_used_percent(entitlement, remaining);
+            prop_assert_eq!(
+                window.used_percent,
+                expected,
+                "entitlement={} remaining={}",
+                entitlement,
+                remaining
+            );
+            prop_assert!(
+                window.used_percent >= 0.0,
+                "used percent {} < 0 for entitlement={} remaining={}",
+                window.used_percent,
+                entitlement,
+                remaining
+            );
+        }
+
+        /// B284 (0.33.1): used percent is non-increasing in remaining quota —
+        /// more remaining can never read as more used.
+        #[test]
+        fn used_percent_non_increasing_in_remaining(
+            (entitlement, a, b) in (
+                (1u32..=100_000).prop_map(f64::from),
+                (-200_000i64..=300_000i64).prop_map(|v| v as f64),
+                (-200_000i64..=300_000i64).prop_map(|v| v as f64),
+            ),
+        ) {
+            let (r_lo, r_hi) = (a.min(b), a.max(b));
+            let lo = derived_window(entitlement, r_lo).used_percent;
+            let hi = derived_window(entitlement, r_hi).used_percent;
+            prop_assert!(
+                lo >= hi,
+                "remaining {r_lo} read {lo}% used but larger remaining {r_hi} read {hi}%"
+            );
+        }
+    }
+}

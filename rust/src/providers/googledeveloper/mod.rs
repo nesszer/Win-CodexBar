@@ -740,3 +740,384 @@ fn unapplied_result(email: &str) -> ProviderFetchResult {
         .and_then(|row| row.with_secondary_value(BENEFITS_HINT));
     ProviderFetchResult::new(usage, "web").with_display_details(status)
 }
+
+#[cfg(test)]
+mod properties {
+    use super::*;
+    use proptest::prelude::*;
+    use proptest::string::string_regex;
+    use proptest::test_runner::TestCaseError;
+
+    /// The fixed clock every generated payload is read against:
+    /// 2026-01-15T12:00:00Z.
+    const NOW_SECS: i64 = 1_768_478_400;
+
+    fn now() -> DateTime<Utc> {
+        DateTime::from_timestamp(NOW_SECS, 0).expect("fixed now is a valid timestamp")
+    }
+
+    /// One `[seconds, nanos]` pair as offer fields carry it.
+    type Timestamp = (i64, u32);
+
+    /// A credit benefit's offer row (benefit index 9).
+    #[derive(Debug)]
+    struct OfferSpec {
+        /// offer[1]: the grant expiry.
+        expiry: Option<Timestamp>,
+        /// offer[6]: the billing parts; `None` renders as null.
+        billing: Option<BillingSpec>,
+        /// offer[16]: the grant issue time.
+        issued: Option<Timestamp>,
+    }
+
+    /// The billing triple at offer[6]: granted money, remaining money, and an
+    /// optional account id.
+    #[derive(Debug)]
+    struct BillingSpec {
+        granted_units: i64,
+        granted_nanos: i64,
+        /// parts[1]; `None` renders as null, which marks the grant unclaimed.
+        remaining: Option<(i64, i64)>,
+        /// parts[2].
+        id: Option<String>,
+    }
+
+    /// One row of the benefits list. `Other` rows carry a non-credit type id.
+    #[derive(Debug)]
+    enum BenefitSpec {
+        Credit(Option<OfferSpec>),
+        Other(i64),
+    }
+
+    fn timestamp_json(stamp: Timestamp) -> Value {
+        json!([stamp.0, stamp.1])
+    }
+
+    fn money_json(units: i64, nanos: i64) -> Value {
+        json!(["USD", units, nanos])
+    }
+
+    fn billing_json(billing: &BillingSpec) -> Value {
+        let remaining = billing
+            .remaining
+            .map_or(Value::Null, |(units, nanos)| money_json(units, nanos));
+        let id = billing.id.as_ref().map_or(Value::Null, |id| json!(id));
+        json!([
+            money_json(billing.granted_units, billing.granted_nanos),
+            remaining,
+            id
+        ])
+    }
+
+    fn offer_json(offer: &OfferSpec) -> Value {
+        let mut row = vec![Value::Null; 17];
+        if let Some(expiry) = offer.expiry {
+            row[1] = timestamp_json(expiry);
+        }
+        if let Some(billing) = &offer.billing {
+            row[6] = billing_json(billing);
+        }
+        if let Some(issued) = offer.issued {
+            row[16] = timestamp_json(issued);
+        }
+        Value::Array(row)
+    }
+
+    fn benefit_json(benefit: &BenefitSpec) -> Value {
+        match benefit {
+            BenefitSpec::Credit(offer) => {
+                let mut row = vec![Value::Null; 10];
+                row[0] = json!(CREDIT_BENEFIT_TYPE);
+                if let Some(offer) = offer {
+                    row[9] = offer_json(offer);
+                }
+                Value::Array(row)
+            }
+            BenefitSpec::Other(kind) => json!([kind]),
+        }
+    }
+
+    fn payload_json(benefits: &[BenefitSpec]) -> String {
+        let rows: Vec<Value> = benefits.iter().map(benefit_json).collect();
+        json!([rows]).to_string()
+    }
+
+    /// What `parse_credit` must produce for `benefits` under the fixed rules:
+    /// every applied, unexpired grant is summed, the soonest expiry among
+    /// grants that still hold a balance is kept, and grants that are expired,
+    /// unclaimed or missing an offer never count.
+    enum ExpectedCredit {
+        Absent,
+        Unapplied,
+        Lapsed,
+        Applied {
+            granted_nanos: i128,
+            left_nanos: i128,
+            expires: Option<DateTime<Utc>>,
+            granted_at: Option<DateTime<Utc>>,
+            billing_ids: Vec<String>,
+        },
+    }
+
+    impl ExpectedCredit {
+        fn kind(&self) -> &'static str {
+            match self {
+                Self::Absent => "absent",
+                Self::Unapplied => "unapplied",
+                Self::Lapsed => "lapsed",
+                Self::Applied { .. } => "applied",
+            }
+        }
+    }
+
+    fn credit_kind(credit: &Credit) -> &'static str {
+        match credit {
+            Credit::Applied(_) => "applied",
+            Credit::Lapsed => "lapsed",
+            Credit::Unapplied => "unapplied",
+            Credit::Absent => "absent",
+        }
+    }
+
+    fn timestamp_of(stamp: Timestamp) -> Option<DateTime<Utc>> {
+        DateTime::from_timestamp(stamp.0, stamp.1)
+    }
+
+    fn expected_credit(benefits: &[BenefitSpec], now: DateTime<Utc>) -> ExpectedCredit {
+        let mut credit_seen = false;
+        let mut applied = false;
+        let mut counted = false;
+        let mut granted_total: i128 = 0;
+        let mut left_total: i128 = 0;
+        let mut expires: Option<DateTime<Utc>> = None;
+        let mut granted_at: Option<DateTime<Utc>> = None;
+        let mut billing_ids: Vec<String> = Vec::new();
+        for benefit in benefits {
+            let BenefitSpec::Credit(offer) = benefit else {
+                continue;
+            };
+            credit_seen = true;
+            let Some(offer) = offer else {
+                continue;
+            };
+            let Some(billing) = &offer.billing else {
+                continue;
+            };
+            let Some((remaining_units, remaining_nanos)) = billing.remaining else {
+                continue;
+            };
+            applied = true;
+            let expiry = offer.expiry.and_then(timestamp_of);
+            if expiry.is_some_and(|expiry| expiry <= now) {
+                continue;
+            }
+            counted = true;
+            granted_total += i128::from(billing.granted_units) * NANOS_PER_UNIT
+                + i128::from(billing.granted_nanos);
+            let balance =
+                (i128::from(remaining_units) * NANOS_PER_UNIT + i128::from(remaining_nanos)).max(0);
+            left_total += balance;
+            if balance > 0
+                && let Some(expiry) = expiry
+            {
+                expires = Some(expires.map_or(expiry, |soonest| soonest.min(expiry)));
+            }
+            if let Some(issued) = offer.issued.and_then(timestamp_of) {
+                granted_at = Some(granted_at.map_or(issued, |latest| latest.max(issued)));
+            }
+            if let Some(id) = &billing.id {
+                let id = id.strip_prefix("billingAccounts/").unwrap_or(id);
+                if !billing_ids.iter().any(|seen| seen == id) {
+                    billing_ids.push(id.to_owned());
+                }
+            }
+        }
+        if !credit_seen {
+            return ExpectedCredit::Absent;
+        }
+        if !counted {
+            return if applied {
+                ExpectedCredit::Lapsed
+            } else {
+                ExpectedCredit::Unapplied
+            };
+        }
+        ExpectedCredit::Applied {
+            granted_nanos: granted_total,
+            left_nanos: left_total,
+            expires,
+            granted_at,
+            billing_ids,
+        }
+    }
+
+    fn assert_credit(
+        result: Result<Credit, ProviderError>,
+        expected: &ExpectedCredit,
+    ) -> Result<(), TestCaseError> {
+        let Ok(credit) = result else {
+            return Err(TestCaseError::fail("parse_credit returned an error"));
+        };
+        match (credit, expected) {
+            (Credit::Absent, ExpectedCredit::Absent)
+            | (Credit::Unapplied, ExpectedCredit::Unapplied)
+            | (Credit::Lapsed, ExpectedCredit::Lapsed) => Ok(()),
+            (Credit::Applied(credit), ExpectedCredit::Applied { .. }) => {
+                let ExpectedCredit::Applied {
+                    granted_nanos,
+                    left_nanos,
+                    expires,
+                    granted_at,
+                    billing_ids,
+                } = expected
+                else {
+                    unreachable!("matched arm guarantees Applied")
+                };
+                prop_assert_eq!(credit.granted.nanos, *granted_nanos, "granted total");
+                prop_assert_eq!(credit.remaining.nanos, *left_nanos, "remaining total");
+                prop_assert_eq!(credit.expires, *expires, "expires");
+                prop_assert_eq!(credit.granted_at, *granted_at, "granted_at");
+                prop_assert_eq!(&credit.billing_ids, billing_ids, "billing ids");
+                Ok(())
+            }
+            (credit, expected) => Err(TestCaseError::fail(format!(
+                "expected {}, got {}",
+                expected.kind(),
+                credit_kind(&credit)
+            ))),
+        }
+    }
+
+    /// A non-credit benefit type id; 19 is reserved for credit rows.
+    fn other_kind_strategy() -> impl Strategy<Value = i64> {
+        (0u8..30).prop_map(|kind| {
+            let kind = i64::from(kind);
+            if kind == CREDIT_BENEFIT_TYPE {
+                kind + 1
+            } else {
+                kind
+            }
+        })
+    }
+
+    fn billing_id_strategy() -> impl Strategy<Value = String> {
+        (
+            any::<bool>(),
+            string_regex("[a-z0-9][a-z0-9-]{0,15}").expect("billing id regex"),
+        )
+            .prop_map(|(prefixed, id)| {
+                if prefixed {
+                    format!("billingAccounts/{id}")
+                } else {
+                    id
+                }
+            })
+    }
+
+    /// `remaining` is the parts[1] money pair; `None` leaves it null.
+    fn billing_strategy(
+        remaining: impl Strategy<Value = Option<(i64, i64)>>,
+    ) -> impl Strategy<Value = BillingSpec> {
+        (
+            1i64..=50,
+            0i64..=999_999_999,
+            remaining,
+            prop::option::of(billing_id_strategy()),
+        )
+            .prop_map(
+                |(granted_units, granted_nanos, remaining, id)| BillingSpec {
+                    granted_units,
+                    granted_nanos,
+                    remaining,
+                    id,
+                },
+            )
+    }
+
+    fn offer_strategy(
+        expiry: impl Strategy<Value = Option<Timestamp>>,
+        billing: impl Strategy<Value = Option<BillingSpec>>,
+        issued: impl Strategy<Value = Option<Timestamp>>,
+    ) -> impl Strategy<Value = OfferSpec> {
+        (expiry, billing, issued).prop_map(|(expiry, billing, issued)| OfferSpec {
+            expiry,
+            billing,
+            issued,
+        })
+    }
+
+    /// Every generated grant here is applied and unexpired, so the result is
+    /// always the plain sum over all of them.
+    fn applied_offer_strategy() -> impl Strategy<Value = OfferSpec> {
+        offer_strategy(
+            (NOW_SECS + 1..=NOW_SECS + 30 * 86_400, 0u32..1_000_000_000).prop_map(Some),
+            billing_strategy((0i64..=50, -1_000_000_000i64..=1_000_000_000).prop_map(Some))
+                .prop_map(Some),
+            (
+                NOW_SECS - 60 * 86_400..=NOW_SECS + 86_400,
+                0u32..1_000_000_000,
+            )
+                .prop_map(Some),
+        )
+    }
+
+    fn applied_benefit_strategy() -> impl Strategy<Value = BenefitSpec> {
+        prop_oneof![
+            4 => applied_offer_strategy().prop_map(|offer| BenefitSpec::Credit(Some(offer))),
+            1 => other_kind_strategy().prop_map(BenefitSpec::Other),
+        ]
+    }
+
+    /// Offers and billings may be missing, unclaimed, expired or undated.
+    fn edge_offer_strategy() -> impl Strategy<Value = OfferSpec> {
+        offer_strategy(
+            prop::option::of((
+                NOW_SECS - 30 * 86_400..=NOW_SECS + 30 * 86_400,
+                0u32..1_000_000_000,
+            )),
+            prop::option::of(billing_strategy(prop::option::of((
+                0i64..=50,
+                -1_000_000_000i64..=1_000_000_000,
+            )))),
+            prop::option::of((
+                NOW_SECS - 60 * 86_400..=NOW_SECS + 86_400,
+                0u32..1_000_000_000,
+            )),
+        )
+    }
+
+    fn edge_benefit_strategy() -> impl Strategy<Value = BenefitSpec> {
+        prop_oneof![
+            3 => prop::option::of(edge_offer_strategy()).prop_map(BenefitSpec::Credit),
+            1 => other_kind_strategy().prop_map(BenefitSpec::Other),
+        ]
+    }
+
+    proptest! {
+        /// B010 (0.87.0): Google Developer Program sums every applied monthly
+        /// credit grant and keeps the earliest expiry, so the granted and
+        /// remaining totals equal the sums over all unexpired applied grants
+        /// and the expiry is the soonest of theirs.
+        #[test]
+        fn credit_grants_are_summed_and_earliest_expiry_kept(
+            benefits in prop::collection::vec(applied_benefit_strategy(), 1..=6)
+        ) {
+            let payload = payload_json(&benefits);
+            let expected = expected_credit(&benefits, now());
+            assert_credit(parse_credit(&payload, now()), &expected)?
+        }
+
+        /// B010 (0.87.0): Google Developer Program sums every applied monthly
+        /// credit grant and keeps the earliest expiry; expired, unclaimed,
+        /// offer-less and non-credit rows must not leak into the totals, and a
+        /// payload with no counted grant reports lapsed or unapplied.
+        #[test]
+        fn credit_grant_edge_cases_match_the_window_rules(
+            benefits in prop::collection::vec(edge_benefit_strategy(), 0..=6)
+        ) {
+            let payload = payload_json(&benefits);
+            let expected = expected_credit(&benefits, now());
+            assert_credit(parse_credit(&payload, now()), &expected)?
+        }
+    }
+}

@@ -533,3 +533,54 @@ mod tests {
         ));
     }
 }
+
+#[cfg(test)]
+mod properties {
+    use super::*;
+    use proptest::prelude::*;
+    use proptest::string::string_regex;
+
+    /// A pasted session value: bare ASCII alphanumerics, the shape users
+    /// copy out of devtools. No '=', ';' or whitespace can appear, so
+    /// `normalize_cookie_header` must take the bare-value branch.
+    fn bare_token() -> impl Strategy<Value = String> {
+        string_regex("[A-Za-z0-9]{1,64}").expect("valid token regex")
+    }
+
+    proptest! {
+        /// B348 (0.23.2): a raw `__Secure-session` value pasted as the manual
+        /// Ollama cookie must be sent as `__Secure-session=<value>`, not
+        /// left nameless.
+        #[test]
+        fn bare_token_normalizes_to_named_session_cookie(token in bare_token()) {
+            let expected = format!("{OLLAMA_SESSION_COOKIE_NAME}={token}");
+            prop_assert_eq!(normalize_cookie_header(&token), Some(expected.clone()));
+            prop_assert!(
+                has_recognized_ollama_session_cookie(&expected),
+                "the normalized header must carry a recognized session cookie"
+            );
+        }
+
+        /// B348 (0.23.2): the same bare value through `resolve_cookie_source`
+        /// must resolve to a Manual source with the named session header —
+        /// before the fix the raw value went out nameless and failed auth.
+        #[test]
+        fn manual_bare_token_resolves_as_session_cookie(token in bare_token()) {
+            let ctx = FetchContext {
+                manual_cookie_header: Some(token.clone()),
+                ..FetchContext::default()
+            };
+            match resolve_cookie_source(&ctx) {
+                Ok(OllamaCookieSource::Manual(header)) => {
+                    prop_assert_eq!(header, format!("{OLLAMA_SESSION_COOKIE_NAME}={token}"));
+                }
+                Ok(OllamaCookieSource::Browser(_)) => {
+                    prop_assert!(false, "a manual cookie must not become a browser source");
+                }
+                Err(error) => {
+                    prop_assert!(false, "a bare session token must resolve: {}", error);
+                }
+            }
+        }
+    }
+}

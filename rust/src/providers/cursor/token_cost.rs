@@ -959,3 +959,273 @@ mod tests {
         });
     }
 }
+
+#[cfg(test)]
+mod properties {
+    use super::*;
+    use proptest::prelude::*;
+    use serde_json::{Map, Value};
+
+    /// Models Cursor reports for Grok and Composer plus names no list price
+    /// knows. Exact bundled IDs sit next to near misses.
+    fn model_strategy() -> impl Strategy<Value = String> {
+        prop_oneof![
+            3 => Just("grok-4.5".to_string()),
+            3 => Just("grok-4.6".to_string()),
+            2 => Just("grok-4.7".to_string()),
+            2 => (1u8..10).prop_map(|n| format!("grok-9.{n}")),
+            1 => (1u8..10).prop_map(|n| format!("grok-{n}")),
+            2 => Just("composer-2.5".to_string()),
+            2 => Just("composer-2.5-fast".to_string()),
+            1 => (0u8..10).prop_map(|n| format!("composer-9.{n}")),
+            1 => Just("composer-2".to_string()),
+            2 => (0u32..100).prop_map(|n| format!("fixture-model-{n}")),
+            1 => Just("unknown".to_string()),
+        ]
+    }
+
+    /// Which model an optional models.dev `xai` row prices.
+    #[derive(Debug, Clone)]
+    enum CatalogPick {
+        /// A row keyed by the tested model itself.
+        Same,
+        /// A row keyed by an unrelated generated model.
+        Other(String),
+    }
+
+    /// One models.dev `cost` block's rates in USD per million tokens.
+    #[derive(Debug, Clone)]
+    struct CatalogRates {
+        input: f64,
+        output: f64,
+        cache_read: Option<f64>,
+        cache_write: Option<f64>,
+        over_200k: Option<(f64, f64, Option<f64>, Option<f64>)>,
+    }
+
+    fn rate() -> impl Strategy<Value = f64> {
+        (0u32..=100_000).prop_map(|v| v as f64 / 100.0)
+    }
+
+    fn opt_rate() -> impl Strategy<Value = Option<f64>> {
+        prop_oneof![1 => Just(None), 4 => rate().prop_map(Some)]
+    }
+
+    fn catalog_rates() -> impl Strategy<Value = CatalogRates> {
+        (
+            rate(),
+            rate(),
+            opt_rate(),
+            opt_rate(),
+            prop::option::of((rate(), rate(), opt_rate(), opt_rate())),
+        )
+            .prop_map(
+                |(input, output, cache_read, cache_write, over_200k)| CatalogRates {
+                    input,
+                    output,
+                    cache_read,
+                    cache_write,
+                    over_200k,
+                },
+            )
+    }
+
+    /// One generated case: model, optional xai row pick, row rates,
+    /// (input, output, cache_write, cache_read) token counts, timestamp ms.
+    type Case = (
+        String,
+        Option<CatalogPick>,
+        CatalogRates,
+        (i64, i64, i64, i64),
+        i64,
+    );
+
+    fn case_strategy() -> impl Strategy<Value = Case> {
+        (
+            model_strategy(),
+            prop::option::of(prop_oneof![
+                2 => Just(CatalogPick::Same),
+                3 => model_strategy().prop_map(CatalogPick::Other),
+            ]),
+            catalog_rates(),
+            (
+                0i64..=2_000_000,
+                0i64..=2_000_000,
+                0i64..=2_000_000,
+                0i64..=2_000_000,
+            ),
+            1_600_000_000_000i64..2_000_000_000_000i64,
+        )
+    }
+
+    /// A models.dev catalog holding at most one `xai` row, or the empty
+    /// catalog when `row` is `None`.
+    fn catalog_json(row: Option<(&str, &CatalogRates)>) -> String {
+        let Some((name, rates)) = row else {
+            return "{}".to_string();
+        };
+        let mut cost = Map::new();
+        cost.insert("input".to_string(), json!(rates.input));
+        cost.insert("output".to_string(), json!(rates.output));
+        if let Some(rate) = rates.cache_read {
+            cost.insert("cache_read".to_string(), json!(rate));
+        }
+        if let Some(rate) = rates.cache_write {
+            cost.insert("cache_write".to_string(), json!(rate));
+        }
+        if let Some((input, output, cache_read, cache_write)) = rates.over_200k {
+            let mut tier = Map::new();
+            tier.insert("input".to_string(), json!(input));
+            tier.insert("output".to_string(), json!(output));
+            if let Some(rate) = cache_read {
+                tier.insert("cache_read".to_string(), json!(rate));
+            }
+            if let Some(rate) = cache_write {
+                tier.insert("cache_write".to_string(), json!(rate));
+            }
+            cost.insert("context_over_200k".to_string(), Value::Object(tier));
+        }
+        let mut entry = Map::new();
+        entry.insert("id".to_string(), json!(name));
+        entry.insert("cost".to_string(), Value::Object(cost));
+        let mut models = Map::new();
+        models.insert(name.to_string(), Value::Object(entry));
+        let mut xai = Map::new();
+        xai.insert("models".to_string(), Value::Object(models));
+        let mut root = Map::new();
+        root.insert("xai".to_string(), Value::Object(xai));
+        Value::Object(root).to_string()
+    }
+
+    /// The documented contract for an omitted-cost event, computed from the
+    /// same pricing sources: the models.dev `xai` row prices a `grok-` model
+    /// first (its cache-write rate or the input rate covers writes); with no
+    /// catalog row the bundled list price applies only when the event wrote
+    /// no cache tokens; anything else stays unpriced.
+    fn expected_contract(
+        model: &str,
+        input: i64,
+        output: i64,
+        cache_write: i64,
+        cache_read: i64,
+    ) -> Option<f64> {
+        let input = u64::try_from(input).ok()?;
+        let output = u64::try_from(output).ok()?;
+        let cache_write = u64::try_from(cache_write).ok()?;
+        let cache_read = u64::try_from(cache_read).ok()?;
+        let total = input
+            .checked_add(output)?
+            .checked_add(cache_write)?
+            .checked_add(cache_read)?;
+        if total == 0 {
+            return None;
+        }
+        let prompt = input.checked_add(cache_read)?.checked_add(cache_write)?;
+        let catalog = if model.starts_with("grok-") {
+            list_prices::xai_catalog_pricing(model)
+        } else {
+            None
+        };
+        let usd = match catalog {
+            Some(pricing) => CostUsagePricing::models_dev_cost_usd(
+                &pricing,
+                prompt,
+                cache_read,
+                cache_write,
+                output,
+            ),
+            None if cache_write > 0 => return None,
+            None => {
+                let pricing = list_prices::bundled_pricing(model)?;
+                CostUsagePricing::models_dev_cost_usd(&pricing, prompt, cache_read, 0, output)
+            }
+        };
+        let cents = usd * 100.0;
+        cents.is_finite().then_some(cents)
+    }
+
+    proptest! {
+        /// B012 (0.87.0, upstream #5240/#1274): a usage event Cursor reports
+        /// without a cost is priced for `grok-`/`composer-` models from the
+        /// models.dev `xai` row or the bundled list price after the Codex and
+        /// Claude routes miss; bundled prices have no cache-write rate, so
+        /// those events stay unpriced.
+        #[test]
+        fn omitted_cost_events_follow_catalog_then_bundled_list_prices(
+            (model, pick, rates, (input, output, cache_write, cache_read), timestamp) in case_strategy(),
+        ) {
+            let row = match &pick {
+                None => None,
+                Some(CatalogPick::Same) => Some(model.as_str()),
+                Some(CatalogPick::Other(name)) => Some(name.as_str()),
+            };
+            let catalog = catalog_json(row.map(|name| (name, &rates)));
+            let usage = EventTokenUsage {
+                input_tokens: input,
+                output_tokens: output,
+                cache_write_tokens: cache_write,
+                cache_read_tokens: cache_read,
+                cost: EventCost::Omitted,
+            };
+            let (actual, expected) = crate::core::with_catalog_json_for_tests(&catalog, || {
+                (
+                    estimated_list_price_cents(&usage, &model, timestamp),
+                    expected_contract(&model, input, output, cache_write, cache_read),
+                )
+            });
+            let ok = match (actual, expected) {
+                (Some(actual), Some(expected)) => (actual - expected).abs() <= 1e-9,
+                (None, None) => true,
+                _ => false,
+            };
+            prop_assert!(
+                ok,
+                "model={} tokens=({},{},{},{}) catalog={}: actual={:?} expected={:?}",
+                model, input, output, cache_write, cache_read, catalog, actual, expected
+            );
+        }
+
+        /// B012 (0.87.0, upstream #5240/#1274): a models.dev `xai` row prices a
+        /// `grok-` model even when the event wrote cache tokens, because the
+        /// catalog carries a cache-write rate or falls back to the input
+        /// rate; only the bundled fallback must stay unpriced.
+        #[test]
+        fn xai_catalog_row_prices_grok_events_with_cache_writes(
+            (model, rates, (input, output, cache_write, cache_read)) in (
+                prop_oneof![
+                    Just("grok-4.5".to_string()),
+                    Just("grok-4.6".to_string()),
+                    Just("grok-4.7".to_string()),
+                    (1u8..10).prop_map(|n| format!("grok-9.{n}")),
+                ],
+                catalog_rates(),
+                (0i64..=2_000_000, 0i64..=2_000_000, 1i64..=2_000_000, 0i64..=2_000_000),
+            ),
+        ) {
+            let catalog = catalog_json(Some((model.as_str(), &rates)));
+            let usage = EventTokenUsage {
+                input_tokens: input,
+                output_tokens: output,
+                cache_write_tokens: cache_write,
+                cache_read_tokens: cache_read,
+                cost: EventCost::Omitted,
+            };
+            let (actual, expected) = crate::core::with_catalog_json_for_tests(&catalog, || {
+                (
+                    estimated_list_price_cents(&usage, &model, 1_700_000_000_000),
+                    expected_contract(&model, input, output, cache_write, cache_read),
+                )
+            });
+            let ok = match (actual, expected) {
+                (Some(actual), Some(expected)) => (actual - expected).abs() <= 1e-9,
+                (None, None) => true,
+                _ => false,
+            };
+            prop_assert!(
+                ok,
+                "model={} tokens=({},{},{},{}): actual={:?} expected={:?}",
+                model, input, output, cache_write, cache_read, actual, expected
+            );
+        }
+    }
+}
