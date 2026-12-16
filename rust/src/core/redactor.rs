@@ -310,7 +310,12 @@ mod properties {
     ];
 
     fn secret_strategy() -> impl Strategy<Value = String> {
-        string_regex("[A-Za-z0-9]{8,40}").expect("valid secret regex")
+        string_regex("[A-Za-z0-9]{8,40}")
+            .expect("valid secret regex")
+            .prop_filter(
+                "a secret inside the [REDACTED] marker can't be checked",
+                |secret| !"[REDACTED]".contains(secret.as_str()),
+            )
     }
 
     /// Filler carries no letters or digits, so it can never form a keyword or
