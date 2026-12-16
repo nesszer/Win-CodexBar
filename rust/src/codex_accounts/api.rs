@@ -21,7 +21,7 @@ use super::models::{
     WindowRole,
 };
 use crate::core::{ProviderStateKind, credentialed_http_client_builder};
-use crate::providers::openai::OpenAISubscriptionFetchResult;
+use crate::openai_subscription::OpenAISubscriptionFetchResult;
 
 #[path = "subscription.rs"]
 mod subscription;
