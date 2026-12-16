@@ -821,3 +821,216 @@ mod explicit_catalog_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod properties {
+    use super::*;
+    use chrono::TimeZone;
+    use proptest::prelude::*;
+    use serde_json::{Map, Value, json};
+
+    fn at() -> DateTime<Utc> {
+        Utc.with_ymd_and_hms(2026, 6, 1, 0, 0, 0).unwrap()
+    }
+
+    /// Recorded model names: builtin-priced Claude rows, an unpriced Gemini
+    /// alias, unknown fixtures, blanks and padded/case variants.
+    fn model_strategy() -> impl Strategy<Value = Option<String>> {
+        prop_oneof![
+            2 => Just(Some("claude-sonnet-4-6".to_string())),
+            1 => Just(Some("claude-opus-4-6-thinking".to_string())),
+            1 => Just(Some("gemini-3.1-pro".to_string())),
+            1 => Just(Some("unknown".to_string())),
+            2 => (0u32..1_000).prop_map(|n| Some(format!("fixture-model-{n}"))),
+            1 => Just(Some(String::new())),
+            1 => Just(Some("  \t ".to_string())),
+            1 => Just(None),
+            1 => (0u32..1_000).prop_map(|n| Some(format!("  Fixture-{n}  "))),
+        ]
+    }
+
+    /// One custom-pricing entry's four lanes; `None` is an absent rate and a
+    /// negative value is emitted but dropped by `CustomPricing::parse`.
+    #[derive(Debug, Clone)]
+    struct RateSpec {
+        input: Option<f64>,
+        output: Option<f64>,
+        cache_read: Option<f64>,
+        cache_write: Option<f64>,
+    }
+
+    fn opt_rate() -> impl Strategy<Value = Option<f64>> {
+        prop_oneof![
+            1 => Just(None),
+            5 => (0i32..=100_000).prop_map(|v| Some(v as f64 / 100.0)),
+            1 => (-1_000i32..0).prop_map(|v| Some(v as f64 / 100.0)),
+        ]
+    }
+
+    fn rate_spec() -> impl Strategy<Value = RateSpec> {
+        (opt_rate(), opt_rate(), opt_rate(), opt_rate()).prop_map(
+            |(input, output, cache_read, cache_write)| RateSpec {
+                input,
+                output,
+                cache_read,
+                cache_write,
+            },
+        )
+    }
+
+    /// How a generated entry key relates to the recorded model.
+    #[derive(Debug, Clone)]
+    enum OverlayKey {
+        /// Bare `<model>` key.
+        Bare,
+        /// `antigravity/<model>` key.
+        Provider,
+        /// Bare `unknown` key.
+        Unknown,
+        /// A different provider's `<provider>/<model>` key.
+        OtherProvider,
+        /// An unrelated literal key.
+        Literal(String),
+    }
+
+    fn overlay_key() -> impl Strategy<Value = OverlayKey> {
+        prop_oneof![
+            3 => Just(OverlayKey::Bare),
+            3 => Just(OverlayKey::Provider),
+            2 => Just(OverlayKey::Unknown),
+            2 => Just(OverlayKey::OtherProvider),
+            1 => (0u32..100).prop_map(|n| OverlayKey::Literal(format!("fixture-key-{n}"))),
+        ]
+    }
+
+    /// (input, cache_read, cache_write, output) token counts.
+    fn tokens() -> impl Strategy<Value = (u64, u64, u64, u64)> {
+        (
+            0u64..=u32::MAX as u64,
+            0u64..=u32::MAX as u64,
+            0u64..=u32::MAX as u64,
+            0u64..=u32::MAX as u64,
+        )
+    }
+
+    /// The overlay model name the fix normalizes to: trimmed, or `unknown`
+    /// when missing or blank.
+    fn overlay_model(model: Option<&str>) -> &str {
+        model
+            .map(str::trim)
+            .filter(|model| !model.is_empty())
+            .unwrap_or("unknown")
+    }
+
+    fn custom_pricing_json(normalized: &str, entries: &[(OverlayKey, RateSpec)]) -> Vec<u8> {
+        let mut root = Map::new();
+        for (key, rates) in entries {
+            let concrete = match key {
+                OverlayKey::Bare => normalized.to_string(),
+                OverlayKey::Provider => format!("antigravity/{normalized}"),
+                OverlayKey::Unknown => "unknown".to_string(),
+                OverlayKey::OtherProvider => format!("google/{normalized}"),
+                OverlayKey::Literal(name) => name.clone(),
+            };
+            let mut value = Map::new();
+            for (field, rate) in [
+                ("input", rates.input),
+                ("output", rates.output),
+                ("cacheRead", rates.cache_read),
+                ("cacheWrite", rates.cache_write),
+            ] {
+                if let Some(rate) = rate {
+                    value.insert(field.to_string(), json!(rate));
+                }
+            }
+            root.insert(concrete, Value::Object(value));
+        }
+        serde_json::to_vec(&Value::Object(root)).expect("generated pricing JSON encodes")
+    }
+
+    /// Runs one generated case and returns (actual, expected, normalized
+    /// model). The expected side applies the documented contract: a bare or
+    /// `antigravity/<model>` key matching the normalized model prices every
+    /// consumed lane from the override and never falls through; anything else
+    /// takes the plain catalog estimate.
+    fn overlay_case<'a>(
+        model: &'a Option<String>,
+        entries: &[(OverlayKey, RateSpec)],
+        (input, cache_read, cache_write, output): (u64, u64, u64, u64),
+    ) -> (Option<f64>, Option<f64>, &'a str) {
+        let normalized = overlay_model(model.as_deref());
+        let bytes = custom_pricing_json(normalized, entries);
+        let custom = CustomPricing::parse(&bytes);
+        let bare_key = normalized.trim().to_ascii_lowercase();
+        let provider_key = format!("antigravity/{}", normalized.trim()).to_ascii_lowercase();
+        let rates = custom
+            .entries
+            .get(&bare_key)
+            .or_else(|| custom.entries.get(&provider_key));
+        let expected = match rates {
+            Some(rates) => rates.lane_cost(input, output, cache_read, cache_write),
+            None => estimate_cost_usd(
+                at(),
+                model.as_deref(),
+                input,
+                cache_read,
+                cache_write,
+                output,
+            ),
+        };
+        let actual = estimate_cost_usd_with_overlay(
+            &custom,
+            at(),
+            model.as_deref(),
+            input,
+            cache_read,
+            cache_write,
+            output,
+        );
+        (actual, expected, normalized)
+    }
+
+    proptest! {
+        /// B002 (0.87.0, upstream #5277/#1270): an exact custom-pricing
+        /// override for the recorded model prices every consumed token lane
+        /// and never falls through to the catalog, so a matching override
+        /// with a missing rate on a used lane stays unpriced.
+        #[test]
+        fn matching_overlay_prices_lanes_and_partial_overlay_stays_unpriced(
+            model in model_strategy(),
+            entries in prop::collection::vec((overlay_key(), rate_spec()), 1..=3),
+            tokens in tokens(),
+        ) {
+            let (actual, expected, normalized) = overlay_case(&model, &entries, tokens);
+            let (input, cache_read, cache_write, output) = tokens;
+            prop_assert_eq!(
+                actual, expected,
+                "model={:?} normalized={:?} tokens=({},{},{},{})",
+                model, normalized, input, cache_read, cache_write, output
+            );
+        }
+
+        /// B002 (0.87.0, upstream #5277/#1270): a blank or missing recorded
+        /// model normalizes to `unknown`, so only a bare or `antigravity/`
+        /// `unknown` override can price those rows.
+        #[test]
+        fn blank_or_missing_model_uses_the_unknown_overlay(
+            blank in prop_oneof![
+                Just(None),
+                Just(Some(String::new())),
+                Just(Some("   ".to_string())),
+                Just(Some(" \t\n ".to_string())),
+            ],
+            entries in prop::collection::vec((overlay_key(), rate_spec()), 1..=3),
+            tokens in tokens(),
+        ) {
+            let (actual, expected, normalized) = overlay_case(&blank, &entries, tokens);
+            let (input, cache_read, cache_write, output) = tokens;
+            prop_assert_eq!(
+                actual, expected,
+                "blank={:?} normalized={:?} tokens=({},{},{},{})",
+                blank, normalized, input, cache_read, cache_write, output
+            );
+        }
+    }
+}
