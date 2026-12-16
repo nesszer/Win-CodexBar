@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use crate::providers::openai::{
+use crate::openai_subscription::{
     OpenAISubscriptionFetchResult, account_identity_matches, parse_subscription_http_response,
 };
 
