@@ -6,6 +6,7 @@
 pub mod agent_sessions;
 pub mod atomic_file;
 pub mod browser;
+pub mod claude_cli;
 pub mod cli;
 pub mod cli_usage_cache;
 pub mod codex_accounts;
