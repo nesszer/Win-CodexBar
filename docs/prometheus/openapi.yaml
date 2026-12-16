@@ -1,25 +1,28 @@
 openapi: 3.0.3
 info:
-  title: CodexBar Prometheus 指标接口
+  title: CodexBar Prometheus Metrics API
   version: 1.0.0
-  description: 指标从已有采集结果生成；默认关闭，使用 serve --metrics 启用。
+  description: Metrics use cached collection results. The endpoint is disabled by default. Enable it with serve --metrics.
 paths:
   /metrics:
     get:
-      summary: 获取 Prometheus 文本指标
+      summary: Get metrics in Prometheus text format
       description: >-
-        沿用服务的 Host 白名单和 Bearer 认证。订阅开始、到期时间为 Unix 秒时间戳；
-        未取得日期时省略相应样本。自动续费日期通过 renewal_timestamp_seconds 独立导出，
-        不作为 expiry_timestamp_seconds 到期时间；Grafana 结束时间可回退使用续费日期。
-        订阅接口不可用时可导出同账号登录凭据明确记录的周期；周期结束独立于到期时间。
-        dates_from_id_token 为 1 表示登录记录、0 表示订阅接口；登录记录可能滞后，
-        dates_recorded_timestamp_seconds 标记其签发时间，而非本次监控采集时间。
-        服务尚无采集结果时返回 codexbar_up 0，不因抓取同步请求提供方。
+        Uses the service's Host allowlist and Bearer authentication. Subscription dates
+        are Unix timestamps in seconds. Samples for missing dates are omitted.
+        Automatic renewals use codexbar_subscription_renewal_timestamp_seconds.
+        Grafana can display the renewal date when codexbar_subscription_expiry_timestamp_seconds is absent.
+        If the subscription API is unavailable, the service can export the period recorded
+        in the same account's ID token. The period end alone does not confirm expiry.
+        codexbar_subscription_dates_from_id_token is 1 for the ID token and 0 for the subscription API.
+        Token dates may be stale. codexbar_subscription_dates_recorded_timestamp_seconds
+        records when the token was issued. Before the first collection, the endpoint returns
+        codexbar_up 0. Scrapes do not trigger synchronous provider requests.
       security:
         - bearerAuth: []
       responses:
         '200':
-          description: Prometheus 0.0.4 文本格式
+          description: Prometheus text exposition format 0.0.4
           content:
             text/plain:
               schema:
@@ -32,13 +35,13 @@ paths:
                 # TYPE codexbar_subscription_renewal_timestamp_seconds gauge
                 codexbar_subscription_renewal_timestamp_seconds{provider="codex"} 1796100935
         '401':
-          description: 未提供有效的 Bearer 令牌
+          description: Missing or invalid Bearer token
         '403':
-          description: 请求的 Host 不在允许范围内
+          description: The request Host is outside the allowlist
         '404':
-          description: 未启用指标接口
+          description: The metrics endpoint is disabled
         '500':
-          description: 无法生成指标；响应不包含内部错误详情
+          description: Metrics generation failed. The response omits internal error details.
 components:
   securitySchemes:
     bearerAuth:

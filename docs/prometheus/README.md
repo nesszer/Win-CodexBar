@@ -6,11 +6,19 @@ Export Codex quota, reset-credit inventory, subscription dates, and collection h
 
 ## Enable the endpoint
 
-Enable Codex in Win-CodexBar settings. Run the packaged `codexbar-cli.exe` as the same Windows user as Codex CLI so it can read that user's credentials. Replace `YOUR_RANDOM_TOKEN` with a long random token:
+Enable Codex in Win-CodexBar settings. Run the packaged `codexbar-cli.exe` as the same Windows user as Codex CLI so it can read that user's credentials. Replace `YOUR_RANDOM_TOKEN` with the same long random token in both Command Prompt (`cmd`) windows.
+
+In the first window, start the server and leave it running in the foreground.
 
 ```cmd
 set CODEXBAR_DASHBOARD_TOKEN=YOUR_RANDOM_TOKEN
 codexbar-cli.exe serve --host 127.0.0.1 --port 8081 --metrics
+```
+
+In the second window, set the token again and check the metrics endpoint.
+
+```cmd
+set CODEXBAR_DASHBOARD_TOKEN=YOUR_RANDOM_TOKEN
 curl.exe -H "Authorization: Bearer %CODEXBAR_DASHBOARD_TOKEN%" http://127.0.0.1:8081/metrics
 ```
 

@@ -2,16 +2,21 @@
 
 [English](README.md) | [简体中文](README.zh-CN.md)
 
-用同一 Windows 用户运行 Codex CLI 和发布包中的 `codexbar-cli.exe`，确保能读取该用户的 OAuth 凭据。将 `YOUR_RANDOM_TOKEN` 替换为长随机令牌、`YOUR_LAN_IP` 替换为节点实际局域网 IP 后启动：
+用同一 Windows 用户运行 Codex CLI 和发布包中的 `codexbar-cli.exe`，确保能读取该用户的 OAuth 凭据。打开两个命令提示符（`cmd`）窗口，在两处将 `YOUR_RANDOM_TOKEN` 替换为同一个长随机令牌，将 `YOUR_LAN_IP` 替换为节点实际局域网 IP。
+
+在第一个窗口启动服务，保持它在前台运行。
 
 ```cmd
 set CODEXBAR_DASHBOARD_TOKEN=YOUR_RANDOM_TOKEN
 codexbar-cli.exe serve --host YOUR_LAN_IP --port 8081 --metrics --allow-plain-http
 ```
 
-仅允许 Prometheus 主机访问该端口，并在可信局域网中传输令牌。`/metrics` 默认关闭，启用后与 `/usage` 共用 Bearer 认证。`--host` 应设为节点自身的局域网 IP，Prometheus target 应指向该 IP。验证：
+仅允许 Prometheus 主机访问该端口，并在可信局域网中传输令牌。`/metrics` 默认关闭，启用后与 `/usage` 共用 Bearer 认证。`--host` 应设为节点自身的局域网 IP，Prometheus target 应指向该 IP。
+
+在第二个窗口重新设置令牌，再验证指标接口。
 
 ```cmd
+set CODEXBAR_DASHBOARD_TOKEN=YOUR_RANDOM_TOKEN
 curl.exe -H "Authorization: Bearer %CODEXBAR_DASHBOARD_TOKEN%" http://YOUR_LAN_IP:8081/metrics
 ```
 

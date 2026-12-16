@@ -1094,6 +1094,8 @@ fn oauth_creds_with_plan_claim(plan_claim: Option<&str>) -> CodexCredentials {
         last_refresh: None,
         account_email: None,
         plan_claim: plan_claim.map(str::to_string),
+        // 此用例只验证套餐来源，凭据不提供订阅周期。
+        subscription_period: None,
     }
 }
 
