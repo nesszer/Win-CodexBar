@@ -341,8 +341,10 @@ pub fn format_countdown_until(until: DateTime<Utc>, now: DateTime<Utc>) -> Strin
     }
 
     let duration = until - now;
-    let hours = duration.num_hours();
+    // Hours and minutes both come from the rounded-up minutes, so 59m 1s
+    // reads "1h 0m", not "0m".
     let total_minutes = ((duration.num_seconds() + 59) / 60).max(1);
+    let hours = total_minutes / 60;
     let minutes = total_minutes % 60;
 
     if hours > 24 {
@@ -553,6 +555,27 @@ mod tests {
         let until = now + chrono::Duration::hours(24);
 
         assert_eq!(format_countdown_until(until, now), "24h 0m");
+    }
+
+    /// Bug #1286: in the last minute before a whole hour, the rounded-up
+    /// minutes reach 60 and must carry into the hours.
+    #[test]
+    fn countdown_carries_rounded_minutes_into_hours() {
+        let now = Utc.with_ymd_and_hms(2026, 9, 20, 12, 0, 0).unwrap();
+        for (seconds_left, expected) in [
+            (3_541, "1h 0m"),
+            (2 * 3_600 - 59, "2h 0m"),
+            (25 * 3_600 - 59, "1d 1h"),
+            (59, "1m"),
+            (3_600 - 60, "59m"),
+        ] {
+            let until = now + chrono::Duration::seconds(seconds_left);
+            assert_eq!(
+                format_countdown_until(until, now),
+                expected,
+                "{seconds_left}s"
+            );
+        }
     }
 
     #[test]
