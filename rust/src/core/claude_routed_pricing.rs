@@ -371,3 +371,206 @@ mod tests {
         assert_eq!(anthropic_threshold, Some(200_000));
     }
 }
+
+#[cfg(test)]
+mod properties {
+    use super::*;
+    use proptest::prelude::*;
+
+    /// Counts that land below, on and above the usual 200k boundary, plus
+    /// zeros and magnitudes large enough to overflow the tier sum.
+    fn token_count() -> impl Strategy<Value = u64> {
+        prop_oneof![
+            2 => Just(0u64),
+            3 => 1u64..1_000,
+            4 => 1_000u64..150_000,
+            6 => 150_000u64..260_000,
+            3 => 260_000u64..5_000_000,
+            1 => 5_000_000u64..u64::MAX,
+        ]
+    }
+
+    /// Non-negative per-token rates in $0..$0.001 with 1e-9 granularity, so
+    /// base and above-threshold rates almost always differ.
+    fn rate() -> impl Strategy<Value = f64> {
+        (0u64..=1_000_000u64).prop_map(|value| value as f64 * 1e-9)
+    }
+
+    fn optional_rate() -> impl Strategy<Value = Option<f64>> {
+        prop::option::of(rate())
+    }
+
+    /// Context boundaries: none, the common 200k, nearby values and extremes.
+    fn context_threshold() -> impl Strategy<Value = Option<u64>> {
+        prop_oneof![
+            2 => Just(None),
+            3 => Just(Some(200_000u64)),
+            4 => (0u64..=400_000u64).prop_map(Some),
+            1 => (400_001u64..=1_000_000_000u64).prop_map(Some),
+        ]
+    }
+
+    /// A models.dev pricing row: required base rates, optional tier rates.
+    fn dynamic_pricing() -> impl Strategy<Value = models_dev_pricing::DynamicModelPricing> {
+        (
+            rate(),
+            rate(),
+            optional_rate(),
+            optional_rate(),
+            context_threshold(),
+            optional_rate(),
+            optional_rate(),
+            optional_rate(),
+            optional_rate(),
+        )
+            .prop_map(
+                |(
+                    input_cost_per_token,
+                    output_cost_per_token,
+                    cache_read_input_cost_per_token,
+                    cache_write_input_cost_per_token,
+                    threshold_tokens,
+                    input_cost_per_token_above_threshold,
+                    output_cost_per_token_above_threshold,
+                    cache_read_input_cost_per_token_above_threshold,
+                    cache_write_input_cost_per_token_above_threshold,
+                )| {
+                    models_dev_pricing::DynamicModelPricing {
+                        input_cost_per_token,
+                        output_cost_per_token,
+                        cache_read_input_cost_per_token,
+                        cache_write_input_cost_per_token,
+                        threshold_tokens,
+                        input_cost_per_token_above_threshold,
+                        output_cost_per_token_above_threshold,
+                        cache_read_input_cost_per_token_above_threshold,
+                        cache_write_input_cost_per_token_above_threshold,
+                    }
+                },
+            )
+    }
+
+    /// `(total cache writes, one-hour share)`; the share reaches up to twice
+    /// the total so the clamp and the over-total case are both exercised.
+    fn cache_write_split() -> impl Strategy<Value = (u64, u64)> {
+        token_count().prop_flat_map(|total| (Just(total), 0u64..=total.saturating_mul(2)))
+    }
+
+    /// Independent restatement of the routed rule: one tier decision from
+    /// input + cache read + total cache writes (output excluded, overflow
+    /// counts as over), the catalog's rate fallbacks (a missing cache rate
+    /// falls back to the selected input rate), and the one-hour share clamped
+    /// to the total at twice the selected input rate.
+    fn oracle_cost(
+        pricing: models_dev_pricing::DynamicModelPricing,
+        threshold_tokens: Option<u64>,
+        input: u64,
+        cache_read: u64,
+        cache_write: u64,
+        cache_write_1h: u64,
+        output: u64,
+    ) -> f64 {
+        let context_tokens = input
+            .checked_add(cache_read)
+            .and_then(|total| total.checked_add(cache_write));
+        let use_tier = threshold_tokens
+            .is_some_and(|threshold| context_tokens.is_none_or(|total| total > threshold));
+        let pick = |base: f64, above: Option<f64>| {
+            if use_tier {
+                above.unwrap_or(base)
+            } else {
+                base
+            }
+        };
+        let input_rate = pick(
+            pricing.input_cost_per_token,
+            pricing.input_cost_per_token_above_threshold,
+        );
+        let cache_read_rate = if use_tier {
+            pricing
+                .cache_read_input_cost_per_token_above_threshold
+                .or(pricing.cache_read_input_cost_per_token)
+                .unwrap_or(input_rate)
+        } else {
+            pricing
+                .cache_read_input_cost_per_token
+                .unwrap_or(input_rate)
+        };
+        let cache_write_rate = if use_tier {
+            pricing
+                .cache_write_input_cost_per_token_above_threshold
+                .or(pricing.cache_write_input_cost_per_token)
+                .unwrap_or(input_rate)
+        } else {
+            pricing
+                .cache_write_input_cost_per_token
+                .unwrap_or(input_rate)
+        };
+        let output_rate = pick(
+            pricing.output_cost_per_token,
+            pricing.output_cost_per_token_above_threshold,
+        );
+        let one_hour = cache_write_1h.min(cache_write);
+        (input as f64) * input_rate
+            + (cache_read as f64) * cache_read_rate
+            + ((cache_write - one_hour) as f64) * cache_write_rate
+            + (one_hour as f64) * input_rate * 2.0
+            + (output as f64) * output_rate
+    }
+
+    proptest! {
+        /// B112 (0.85.0): one-hour cache writes clamp to the total and bill at
+        /// twice the selected input rate while the rest bill at the 5-minute
+        /// rate, so the cost matches the clamped formula for any split and is
+        /// never negative.
+        #[test]
+        fn one_hour_cache_writes_clamp_and_bill_at_twice_the_selected_input_rate(
+            pricing in dynamic_pricing(),
+            threshold_tokens in context_threshold(),
+            input in token_count(),
+            cache_read in token_count(),
+            (cache_write, cache_write_1h) in cache_write_split(),
+            output in token_count(),
+        ) {
+            let actual = cost_usd_from_u64_counts_with_one_hour_writes(
+                pricing,
+                threshold_tokens,
+                input,
+                cache_read,
+                cache_write,
+                cache_write_1h,
+                output,
+            );
+            let expected = oracle_cost(
+                pricing,
+                threshold_tokens,
+                input,
+                cache_read,
+                cache_write,
+                cache_write_1h,
+                output,
+            );
+            prop_assert!(
+                (actual - expected).abs() <= 1e-9 * expected.abs().max(1.0),
+                "cost {actual} != clamped oracle {expected} for {pricing:?} \
+                 threshold {threshold_tokens:?} counts \
+                 ({input}, {cache_read}, {cache_write}, {cache_write_1h}, {output})",
+            );
+            prop_assert!(actual >= 0.0, "negative cost {actual}");
+            // The one-hour share clamps to the total cache writes.
+            let clamped = cost_usd_from_u64_counts_with_one_hour_writes(
+                pricing,
+                threshold_tokens,
+                input,
+                cache_read,
+                cache_write,
+                cache_write_1h.min(cache_write),
+                output,
+            );
+            prop_assert!(
+                (actual - clamped).abs() <= 1e-9 * clamped.abs().max(1.0),
+                "one-hour share above the total changed the cost: {actual} vs {clamped}",
+            );
+        }
+    }
+}

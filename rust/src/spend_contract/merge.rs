@@ -207,3 +207,173 @@ pub(super) fn merge_activity(
     }
     activity.into_cells()
 }
+
+#[cfg(test)]
+mod properties {
+    use super::*;
+    use proptest::prelude::*;
+    use std::collections::HashSet;
+
+    /// One token-class draw: unknown, known zero, ordinary, or near the u64
+    /// ceiling so `checked_add` overflows.
+    fn token_class() -> impl Strategy<Value = Option<u64>> {
+        prop_oneof![
+            3 => Just(None),
+            2 => Just(Some(0)),
+            5 => (0u64..=1_000_000_000).prop_map(Some),
+            3 => (u64::MAX - 1_000..=u64::MAX).prop_map(Some),
+        ]
+    }
+
+    /// A small model-name pool so left and right rows collide and merge.
+    fn model_name() -> impl Strategy<Value = String> {
+        prop_oneof![
+            Just("model-a".to_string()),
+            Just("model-b".to_string()),
+            Just("model-c".to_string()),
+            Just("model-d".to_string()),
+            Just("model-e".to_string()),
+            Just("model-f".to_string()),
+            Just("model-g".to_string()),
+            Just("model-h".to_string()),
+        ]
+    }
+
+    type RowFields = (
+        Option<f64>,
+        Option<u64>,
+        Option<u64>,
+        Option<u64>,
+        Option<u64>,
+        bool,
+    );
+
+    fn row_fields() -> impl Strategy<Value = RowFields> {
+        (
+            prop_oneof![
+                2 => Just(None),
+                8 => (0.0f64..1_000_000.0).prop_map(Some),
+            ],
+            token_class(),
+            token_class(),
+            token_class(),
+            token_class(),
+            any::<bool>(),
+        )
+    }
+
+    /// One side of the merge: rows with unique model names (first row wins
+    /// on a clash), so every model merges at most once per side.
+    fn side_rows() -> impl Strategy<Value = Vec<SpendModelRow>> {
+        prop::collection::vec((model_name(), row_fields()), 0..=8).prop_map(|pairs| {
+            let mut seen = HashSet::new();
+            pairs
+                .into_iter()
+                .filter(|(model, _)| seen.insert(model.clone()))
+                .map(
+                    |(model, (cost_usd, input, output, cache_read, total, custom))| SpendModelRow {
+                        model,
+                        cost_usd,
+                        input_tokens: input,
+                        output_tokens: output,
+                        cache_read_tokens: cache_read,
+                        total_tokens: total,
+                        custom_pricing: custom,
+                    },
+                )
+                .collect()
+        })
+    }
+
+    /// The contract rule for one token class: known + known sums (overflow
+    /// is unknown); any unknown side makes the class unknown. A model present
+    /// on only one side keeps that side's value untouched.
+    fn expected_tokens(left: Option<Option<u64>>, right: Option<Option<u64>>) -> Option<u64> {
+        match (left, right) {
+            (Some(Some(left)), Some(Some(right))) => left.checked_add(right),
+            (Some(_), Some(_)) => None,
+            (Some(value), None) | (None, Some(value)) => value,
+            (None, None) => None,
+        }
+    }
+
+    proptest! {
+        /// B110 (0.85.0): per-model token fields are Option<u64>; a merged
+        /// class is Some only when both sides are Some and the sum does not
+        /// overflow — unknown is sticky and never summed as zero.
+        #[test]
+        fn merge_models_keeps_unknown_and_overflowed_tokens_unknown(
+            (left, right) in (side_rows(), side_rows()),
+        ) {
+            let merged = merge_models(left.clone(), &right);
+            let mut expected_models: HashSet<&str> = HashSet::new();
+            for row in left.iter().chain(right.iter()) {
+                expected_models.insert(row.model.as_str());
+            }
+            assert_eq!(
+                merged.len(),
+                expected_models.len(),
+                "one row per model in the union"
+            );
+            for model in expected_models {
+                let l = left.iter().find(|row| row.model == model);
+                let r = right.iter().find(|row| row.model == model);
+                let row = merged
+                    .iter()
+                    .find(|row| row.model == model)
+                    .expect("every union model has a row");
+                for (name, expected, actual) in [
+                    (
+                        "input_tokens",
+                        expected_tokens(l.map(|row| row.input_tokens), r.map(|row| row.input_tokens)),
+                        row.input_tokens,
+                    ),
+                    (
+                        "output_tokens",
+                        expected_tokens(
+                            l.map(|row| row.output_tokens),
+                            r.map(|row| row.output_tokens),
+                        ),
+                        row.output_tokens,
+                    ),
+                    (
+                        "cache_read_tokens",
+                        expected_tokens(
+                            l.map(|row| row.cache_read_tokens),
+                            r.map(|row| row.cache_read_tokens),
+                        ),
+                        row.cache_read_tokens,
+                    ),
+                    (
+                        "total_tokens",
+                        expected_tokens(l.map(|row| row.total_tokens), r.map(|row| row.total_tokens)),
+                        row.total_tokens,
+                    ),
+                ] {
+                    assert_eq!(actual, expected, "{model} {name}");
+                }
+            }
+        }
+
+        /// B110 (0.85.0): the token merge is commutative — merging A into B
+        /// gives the same per-model token fields as merging B into A.
+        #[test]
+        fn merge_models_is_commutative_on_token_fields(
+            (left, right) in (side_rows(), side_rows()),
+        ) {
+            let ab = merge_models(left.clone(), &right);
+            let ba = merge_models(right.clone(), &left);
+            assert_eq!(ab.len(), ba.len());
+            for row_a in &ab {
+                let row_b = ba
+                    .iter()
+                    .find(|row| row.model == row_a.model)
+                    .expect("same model set");
+                assert_eq!(row_a.input_tokens, row_b.input_tokens);
+                assert_eq!(row_a.output_tokens, row_b.output_tokens);
+                assert_eq!(row_a.cache_read_tokens, row_b.cache_read_tokens);
+                assert_eq!(row_a.total_tokens, row_b.total_tokens);
+            }
+        }
+    }
+}

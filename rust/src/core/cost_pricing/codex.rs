@@ -558,3 +558,360 @@ impl CostUsagePricing {
         Some(base_cost * multiplier)
     }
 }
+
+#[cfg(test)]
+mod properties {
+    use super::*;
+    use proptest::prelude::*;
+
+    // B041 (0.85.0): Ultrafast turn pricing.
+
+    /// Model spellings that hit every `codex_api_ultrafast_multiplier` arm:
+    /// the two fixed-6x bases, the two dated gpt-6.2 bases, models with a
+    /// Fast lane but no Ultrafast multiplier, unrated names, and the shapes
+    /// `normalize_codex_model` rewrites (provider prefix, `-codex` suffix,
+    /// an already-suffixed key, case).
+    fn ultrafast_model() -> impl Strategy<Value = String> {
+        prop_oneof![
+            2 => Just("gpt-6.2-astra".to_string()),
+            2 => Just("gpt-6.2-sol".to_string()),
+            1 => Just("gpt-6-astra".to_string()),
+            1 => Just("gpt-6.1-sol".to_string()),
+            1 => Just("gpt-6.3-astra".to_string()),
+            1 => Just("gpt-6-luna".to_string()),
+            1 => Just("gpt-5.6-sol".to_string()),
+            1 => Just("gpt-5.5".to_string()),
+            1 => Just("openai/gpt-6.2-sol".to_string()),
+            1 => Just("gpt-6.2-sol-codex".to_string()),
+            1 => Just("gpt-6.2-sol-ultrafast".to_string()),
+            1 => Just("GPT-6.2-SOL".to_string()),
+            1 => Just("unknown".to_string()),
+            1 => Just(String::new()),
+        ]
+    }
+
+    /// Row times spread around the 2027-03-01 00:00 US Pacific cutoff
+    /// (`ULTRAFAST_CUTOFF_UNIX`), including the exact boundary instants,
+    /// far-past and far-future seconds, and `None`.
+    fn ultrafast_row_time() -> impl Strategy<Value = Option<DateTime<Utc>>> {
+        prop_oneof![
+            1 => Just(None),
+            5 => (ULTRAFAST_CUTOFF_UNIX - 500 * 86_400
+                ..=ULTRAFAST_CUTOFF_UNIX + 500 * 86_400)
+                .prop_map(|seconds| Some(ultrafast_instant(seconds))),
+            2 => (-100 * 365 * 86_400i64..=100 * 365 * 86_400)
+                .prop_map(|seconds| Some(ultrafast_instant(seconds))),
+            1 => Just(Some(ultrafast_instant(ULTRAFAST_CUTOFF_UNIX - 1))),
+            1 => Just(Some(ultrafast_instant(ULTRAFAST_CUTOFF_UNIX))),
+            1 => Just(Some(ultrafast_instant(ULTRAFAST_CUTOFF_UNIX + 1))),
+        ]
+    }
+
+    /// The 0.85.0 Ultrafast rule restated as the oracle: gpt-6-astra and
+    /// gpt-6.1-sol are 6x at any time; gpt-6.2-astra and gpt-6.2-sol are 3x
+    /// before `ULTRAFAST_CUTOFF_UNIX` and 6x from it, with no multiplier
+    /// when the row carries no time; every other model has none.
+    fn expected_ultrafast_multiplier(model: &str, at: Option<DateTime<Utc>>) -> Option<f64> {
+        match CostUsagePricing::normalize_codex_model(model).as_str() {
+            "gpt-6-astra" | "gpt-6.1-sol" => Some(6.0),
+            "gpt-6.2-astra" | "gpt-6.2-sol" => at.map(|at| {
+                if at.timestamp() < ULTRAFAST_CUTOFF_UNIX {
+                    3.0
+                } else {
+                    6.0
+                }
+            }),
+            _ => None,
+        }
+    }
+
+    /// The 0.85.0 Ultrafast row-key rule restated as the oracle: a base
+    /// with a fixed multiplier keys `<base>-ultrafast` at any time; a dated
+    /// gpt-6.2 base keys `<base>-ultrafast-promo` before the cutoff and
+    /// `<base>-ultrafast` from it, with no key when the row has no time; a
+    /// base with no Ultrafast multiplier has no key.
+    fn expected_ultrafast_row_model(base: &str, at: Option<DateTime<Utc>>) -> Option<String> {
+        let base = CostUsagePricing::normalize_codex_model(base);
+        match base.as_str() {
+            "gpt-6-astra" | "gpt-6.1-sol" => Some(format!("{base}{ULTRAFAST_SUFFIX}")),
+            "gpt-6.2-astra" | "gpt-6.2-sol" => {
+                let suffix = if at?.timestamp() < ULTRAFAST_CUTOFF_UNIX {
+                    ULTRAFAST_PROMO_SUFFIX
+                } else {
+                    ULTRAFAST_SUFFIX
+                };
+                Some(format!("{base}{suffix}"))
+            }
+            _ => None,
+        }
+    }
+
+    // B045 (0.85.0): per-request long-context tiering.
+
+    /// One Codex usage request's token triple: inclusive input size (cache
+    /// reads are a subset of it), cached input and output.
+    #[derive(Debug, Clone, Copy)]
+    struct TokenRequest {
+        input: u64,
+        cached: u64,
+        output: u64,
+    }
+
+    /// Bundled Codex models: the long-context tier makes per-request and
+    /// per-day pricing diverge, while the no-tier entries act as controls.
+    fn bundled_codex_model() -> impl Strategy<Value = &'static str> {
+        prop_oneof![
+            1 => Just("gpt-5.4"),
+            1 => Just("gpt-5.5"),
+            1 => Just("gpt-5.6-sol"),
+            1 => Just("gpt-5.6-terra"),
+            1 => Just("gpt-5.6-luna"),
+            1 => Just("gpt-5.6-cyber"),
+            1 => Just("gpt-6-astra"),
+            1 => Just("gpt-6.1-sol"),
+            1 => Just("gpt-6.1-terra"),
+            1 => Just("gpt-6.2-astra"),
+            1 => Just("gpt-6.2-sol"),
+            1 => Just("gpt-6.3-astra"),
+            1 => Just("gpt-6-luna"),
+            1 => Just("gpt-5.2"),
+            1 => Just("gpt-5.4-mini"),
+        ]
+    }
+
+    /// Bundled Codex models that publish a whole-request long-context tier,
+    /// so short-context and long-context rates strictly differ.
+    fn long_tier_codex_model() -> impl Strategy<Value = &'static str> {
+        prop_oneof![
+            1 => Just("gpt-5.4"),
+            1 => Just("gpt-5.5"),
+            1 => Just("gpt-5.6-sol"),
+            1 => Just("gpt-5.6-terra"),
+            1 => Just("gpt-5.6-luna"),
+            1 => Just("gpt-6-astra"),
+            1 => Just("gpt-6.1-sol"),
+            1 => Just("gpt-6.1-terra"),
+            1 => Just("gpt-6.2-astra"),
+            1 => Just("gpt-6.2-sol"),
+            1 => Just("gpt-6.3-astra"),
+            1 => Just("gpt-6-luna"),
+        ]
+    }
+
+    /// Request input sizes spread across the 272K whole-request threshold,
+    /// including both exact boundary values.
+    fn request_input() -> impl Strategy<Value = u64> {
+        prop_oneof![
+            2 => 0u64..=50_000,
+            2 => 100_000u64..CODEX_LONG_CONTEXT_THRESHOLD,
+            2 => CODEX_LONG_CONTEXT_THRESHOLD + 1..=400_000,
+            2 => 400_000u64..=1_500_000,
+            1 => Just(CODEX_LONG_CONTEXT_THRESHOLD),
+            1 => Just(CODEX_LONG_CONTEXT_THRESHOLD + 1),
+        ]
+    }
+
+    /// A request whose cached input never exceeds its inclusive input.
+    fn token_request() -> impl Strategy<Value = TokenRequest> {
+        request_input().prop_flat_map(|input| {
+            (Just(input), 0u64..=input, 0u64..=100_000).prop_map(|(input, cached, output)| {
+                TokenRequest {
+                    input,
+                    cached,
+                    output,
+                }
+            })
+        })
+    }
+
+    /// 0..=6 requests per generated day/model bucket.
+    fn token_requests() -> impl Strategy<Value = Vec<TokenRequest>> {
+        prop::collection::vec(token_request(), 0..=6)
+    }
+
+    /// Requests that each stay at or under the long-context threshold but
+    /// whose day sum always passes it (2..=4 x >=140K input).
+    fn short_request_list() -> impl Strategy<Value = Vec<TokenRequest>> {
+        let request = (140_000u64..=CODEX_LONG_CONTEXT_THRESHOLD).prop_flat_map(|input| {
+            (Just(input), 0u64..=input, 0u64..=50_000).prop_map(|(input, cached, output)| {
+                TokenRequest {
+                    input,
+                    cached,
+                    output,
+                }
+            })
+        });
+        prop::collection::vec(request, 2..=4)
+    }
+
+    /// A usage day as `Option<NaiveDate>`: `None` (current rates) or a day
+    /// across the 2026 GPT-5.6 repricing cutoffs.
+    fn pricing_day() -> impl Strategy<Value = Option<NaiveDate>> {
+        prop_oneof![
+            1 => Just(None),
+            4 => (0i64..=1_100).prop_map(|days| {
+                Some(
+                    NaiveDate::from_ymd_opt(2025, 1, 1)
+                        .expect("2025-01-01 is a valid date")
+                        .checked_add_signed(chrono::Duration::days(days))
+                        .expect("1_100 days after 2025-01-01 is a valid date"),
+                )
+            }),
+        ]
+    }
+
+    /// Buckets `requests` into the `short`/`long` totals
+    /// `codex_split_cost_usd` takes, and sums each request's own cost — the
+    /// oracle for per-request tiering.
+    fn split_oracle(
+        model: &str,
+        requests: &[TokenRequest],
+        pricing_day: Option<NaiveDate>,
+    ) -> ([u64; 3], [u64; 3], f64) {
+        let mut short = [0u64; 3];
+        let mut long = [0u64; 3];
+        let mut expected = 0.0;
+        for request in requests {
+            expected += CostUsagePricing::codex_day_aggregate_cost_usd(
+                model,
+                request.input,
+                request.cached,
+                request.output,
+                pricing_day,
+            )
+            .expect("a bundled Codex model is always priced");
+            let target = if CostUsagePricing::codex_request_is_long_context(request.input) {
+                &mut long
+            } else {
+                &mut short
+            };
+            target[0] = target[0].saturating_add(request.input);
+            target[1] = target[1].saturating_add(request.cached);
+            target[2] = target[2].saturating_add(request.output);
+        }
+        (short, long, expected)
+    }
+
+    proptest! {
+        /// B041 (0.85.0): native Ultrafast turns are priced at the model's
+        /// Ultrafast multiplier of its Standard rate — gpt-6-astra and
+        /// gpt-6.1-sol are 6x at any time, gpt-6.2-astra and gpt-6.2-sol are
+        /// 3x before 2027-03-01 00:00 US Pacific and 6x from it judged by
+        /// each row's own time, and a gpt-6.2 row with no time or a model
+        /// with no Ultrafast multiplier has none.
+        #[test]
+        fn ultrafast_multiplier_matches_the_dated_rule(
+            (model, at) in (ultrafast_model(), ultrafast_row_time()),
+        ) {
+            let expected = expected_ultrafast_multiplier(&model, at);
+            let actual = CostUsagePricing::codex_api_ultrafast_multiplier(&model, at);
+            prop_assert!(
+                actual == expected,
+                "model {:?} at {:?}: multiplier {:?}, expected {:?}",
+                model,
+                at,
+                actual,
+                expected
+            );
+        }
+
+        /// B041 (0.85.0): an Ultrafast usage row keys as
+        /// `<model>-ultrafast`, or `<model>-ultrafast-promo` for a gpt-6.2
+        /// row before the cutoff; a dated base with no row time and a base
+        /// with no Ultrafast multiplier produce no key, so those rows stay
+        /// grouped under `unknown` and unpriced.
+        #[test]
+        fn ultrafast_row_model_uses_the_dated_suffix(
+            (base, at) in (ultrafast_model(), ultrafast_row_time()),
+        ) {
+            let expected = expected_ultrafast_row_model(&base, at);
+            let actual = CostUsagePricing::codex_ultrafast_row_model(&base, at);
+            prop_assert!(
+                actual == expected,
+                "base {:?} at {:?}: row model {:?}, expected {:?}",
+                base,
+                at,
+                actual,
+                expected
+            );
+        }
+
+        /// B045 (0.85.0): Codex requests are priced at their own context
+        /// tier — the split cost of a day/model bucket equals the sum of
+        /// each request's cost, so short requests never pay the
+        /// long-context rate just because the day's input sum passed 272K.
+        #[test]
+        fn split_cost_equals_the_sum_of_per_request_costs(
+            (model, requests, pricing_day) in (
+                bundled_codex_model(),
+                token_requests(),
+                pricing_day(),
+            ),
+        ) {
+            let (short, long, expected) = split_oracle(model, &requests, pricing_day);
+            let actual = CostUsagePricing::codex_split_cost_usd(model, short, long, pricing_day)
+                .expect("a bundled Codex model split is priced");
+            let tolerance = 1e-9 * expected.abs().max(1.0);
+            prop_assert!(
+                (actual - expected).abs() <= tolerance,
+                "model {} day {:?} requests {:?}: \
+                 split {} != per-request sum {}",
+                model,
+                pricing_day,
+                requests,
+                actual,
+                expected
+            );
+        }
+
+        /// B045 (0.85.0): the changelog case — requests that each stay at
+        /// or under the 272K threshold keep short-context rates even when
+        /// their day sum passes it, so two separate 200K-class requests
+        /// cost less than the old whole-day long-context price.
+        #[test]
+        fn short_requests_keep_short_rates_past_the_day_threshold(
+            (model, requests, pricing_day) in (
+                long_tier_codex_model(),
+                short_request_list(),
+                pricing_day(),
+            ),
+        ) {
+            let (short, long, expected) = split_oracle(model, &requests, pricing_day);
+            prop_assert!(
+                long == [0u64; 3],
+                "every generated request is short, got long bucket {:?}",
+                long
+            );
+            let actual = CostUsagePricing::codex_split_cost_usd(model, short, long, pricing_day)
+                .expect("a bundled Codex model split is priced");
+            let tolerance = 1e-9 * expected.abs().max(1.0);
+            prop_assert!(
+                (actual - expected).abs() <= tolerance,
+                "model {} day {:?} requests {:?}: \
+                 split {} != per-request sum {}",
+                model,
+                pricing_day,
+                requests,
+                actual,
+                expected
+            );
+            let aggregate = CostUsagePricing::codex_day_aggregate_cost_usd(
+                model,
+                short[0],
+                short[1],
+                short[2],
+                pricing_day,
+            )
+            .expect("a bundled Codex model day aggregate is priced");
+            prop_assert!(
+                actual < aggregate,
+                "model {} day {:?}: short-only split {} \
+                 should cost less than the long-context aggregate {}",
+                model,
+                pricing_day,
+                actual,
+                aggregate
+            );
+        }
+    }
+}

@@ -1090,3 +1090,126 @@ pub(crate) fn codex_paginated_implied_baseline(
 #[cfg(test)]
 #[path = "tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod properties {
+    use super::*;
+    use proptest::prelude::*;
+
+    /// A retained report with randomized dollar and token values.
+    fn report_values() -> impl Strategy<Value = CachedCostReport> {
+        (
+            0.0f64..10_000.0,
+            0i64..1_000_000,
+            0i64..1_000_000,
+            0i64..1_000_000,
+            prop_oneof![4 => Just(None), 1 => any::<i64>().prop_map(Some)],
+            0i32..10_000,
+            prop_oneof![4 => Just(None), 3 => any::<String>().prop_map(Some)],
+            any::<bool>(),
+        )
+            .prop_map(
+                |(
+                    total_cost_usd,
+                    input_tokens,
+                    cached_tokens,
+                    output_tokens,
+                    reasoning_tokens,
+                    sessions_count,
+                    updated_at,
+                    partial,
+                )| CachedCostReport {
+                    total_cost_usd,
+                    input_tokens,
+                    cached_tokens,
+                    output_tokens,
+                    reasoning_tokens,
+                    sessions_count,
+                    updated_at,
+                    partial,
+                },
+            )
+    }
+
+    /// A stored pricing fingerprint: missing, the current built-in one, or a
+    /// stale `fnv1a64:` value of the same shape an older cache would carry.
+    fn stored_fingerprint() -> impl Strategy<Value = Option<String>> {
+        prop_oneof![
+            2 => Just(None),
+            2 => Just(Some(codex_pricing_fingerprint().to_string())),
+            6 => any::<u64>().prop_map(|n| Some(format!("fnv1a64:{n:016x}"))),
+        ]
+    }
+
+    proptest! {
+        /// B048 (0.85.0): a saved Codex cost report priced under a different
+        /// built-in price set is dropped on cache load — it is never returned
+        /// unchanged — while token days are kept for re-pricing.
+        #[test]
+        fn stale_pricing_fingerprint_never_returns_saved_report(
+            (fingerprint, has_report, was_incomplete, report, day) in (
+                stored_fingerprint(),
+                any::<bool>(),
+                any::<bool>(),
+                report_values(),
+                (0i64..1_000_000, 0i64..1_000_000, 0i64..1_000_000),
+            ),
+        ) {
+            let cache = CostUsageCache {
+                codex_cache_schema_version: CODEX_CACHE_SCHEMA_VERSION,
+                bucket_time_zone: None,
+                codex_pricing_fingerprint: fingerprint.clone(),
+                previous_report: has_report.then_some(report),
+                codex_scan_incomplete: was_incomplete,
+                days: HashMap::from([(
+                    "2026-09-09".to_string(),
+                    HashMap::from([(
+                        "gpt-5".to_string(),
+                        vec![day.0, day.1, day.2],
+                    )]),
+                )]),
+                ..CostUsageCache::default()
+            };
+            let loaded = codex_cache_apply_load_policy(cache, CacheStamp::from_bytes(b"properties"));
+            let fingerprint_current = codex_pricing_fingerprint_is_current(fingerprint.as_deref());
+            if fingerprint_current {
+                prop_assert_eq!(loaded.previous_report.is_some(), has_report);
+                prop_assert_eq!(loaded.codex_scan_incomplete, was_incomplete);
+            } else {
+                prop_assert!(
+                    loaded.previous_report.is_none(),
+                    "stale fingerprint {fingerprint:?} returned the saved report unchanged"
+                );
+                prop_assert_eq!(loaded.codex_scan_incomplete, was_incomplete || has_report);
+            }
+            prop_assert!(
+                loaded.days["2026-09-09"]["gpt-5"] == vec![day.0, day.1, day.2],
+                "token days were not preserved"
+            );
+            prop_assert!(loaded.loaded_stamp.is_some());
+        }
+
+        /// B048 (0.85.0): stamping a cache for persistence records the current
+        /// built-in pricing fingerprint, so the next load can recognize a
+        /// report priced under older rates.
+        #[test]
+        fn stamp_records_current_pricing_fingerprint(
+            stale in prop_oneof![
+                3 => Just(None),
+                7 => any::<u64>().prop_map(|n| Some(format!("fnv1a64:{n:016x}"))),
+            ],
+        ) {
+            let mut cache = CostUsageCache {
+                codex_pricing_fingerprint: stale,
+                ..CostUsageCache::default()
+            };
+            codex_cache_stamp_schema_version(&mut cache);
+            prop_assert_eq!(cache.codex_cache_schema_version, CODEX_CACHE_SCHEMA_VERSION);
+            prop_assert!(
+                codex_pricing_fingerprint_is_current(cache.codex_pricing_fingerprint.as_deref()),
+                "stamp left {:?} instead of the current fingerprint",
+                cache.codex_pricing_fingerprint
+            );
+        }
+    }
+}

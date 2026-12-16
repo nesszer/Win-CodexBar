@@ -668,3 +668,63 @@ fn optional_token_i64(value: &Value, key: &str) -> Option<i64> {
 pub(super) fn clamp_reasoning(reasoning: Option<i64>, output: i64) -> Option<i64> {
     reasoning.map(|tokens| tokens.max(0).min(output.max(0)))
 }
+
+#[cfg(test)]
+mod properties {
+    use super::*;
+    use crate::cost_reporting_period::cost_bucket_zone;
+    use proptest::prelude::*;
+
+    /// A well-formed RFC3339 timestamp: a valid calendar date, a time of day,
+    /// an optional millisecond fraction and `Z` or a `+/-HH:MM` offset.
+    fn rfc3339_timestamp() -> impl Strategy<Value = String> {
+        (
+            1900i32..=2100,
+            1u32..=12,
+            1u32..=28,
+            0u32..=23,
+            0u32..=59,
+            0u32..=59,
+            prop_oneof![4 => Just(None), 3 => (0u32..=999).prop_map(Some)],
+            prop_oneof![
+                3 => Just(None),
+                7 => (-840i32..=840i32).prop_map(|minutes| {
+                    let sign = if minutes < 0 { '-' } else { '+' };
+                    let abs = minutes.unsigned_abs();
+                    Some(format!("{sign}{:02}:{:02}", abs / 60, abs % 60))
+                }),
+            ],
+        )
+            .prop_map(
+                |(year, month, day, hour, minute, second, fraction, offset)| {
+                    let fraction = fraction.map_or(String::new(), |ms| format!(".{ms:03}"));
+                    let offset = offset.unwrap_or_else(|| "Z".to_string());
+                    format!(
+                        "{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}{fraction}{offset}"
+                    )
+                },
+            )
+    }
+
+    proptest! {
+        /// B261 (0.41.3): Codex daily usage buckets an event by the calendar
+        /// day of its instant in the reporting zone, not by the date prefix
+        /// written into the timestamp's own offset.
+        #[test]
+        fn day_key_is_the_bucket_zone_calendar_day(timestamp in rfc3339_timestamp()) {
+            let parsed = parse_codex_timestamp(&timestamp)
+                .expect("generated timestamp has the Codex timestamp shape");
+            let instant = parsed
+                .parsed
+                .expect("generated timestamp is valid RFC3339")
+                .with_timezone(&Utc);
+            let expected = cost_bucket_zone()
+                .date(instant)
+                .format("%Y-%m-%d")
+                .to_string();
+            let day_key = parsed.day_key();
+            prop_assert_eq!(day_key.len(), 10, "timestamp {}", timestamp);
+            prop_assert_eq!(day_key, expected, "timestamp {}", timestamp);
+        }
+    }
+}
