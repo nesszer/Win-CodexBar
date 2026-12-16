@@ -529,3 +529,111 @@ mod tests {
         assert_eq!((zero_first_day, zero_last_day), (today, today));
     }
 }
+
+#[cfg(test)]
+mod properties {
+    use super::*;
+    use proptest::prelude::*;
+
+    /// First day of the generated windows: 2024-01-01.
+    fn base_day() -> NaiveDate {
+        NaiveDate::from_ymd_opt(2024, 1, 1).expect("valid base day")
+    }
+
+    fn shift_day(day: NaiveDate, offset: i64) -> NaiveDate {
+        if offset >= 0 {
+            day.checked_add_days(Days::new(offset.unsigned_abs()))
+        } else {
+            day.checked_sub_days(Days::new(offset.unsigned_abs()))
+        }
+        .expect("generated day stays in range")
+    }
+
+    /// Writes `signals.json` into `<root>/project/session` and backdates its
+    /// modification time to `modified`.
+    fn write_signals_session(
+        root: &Path,
+        before: u64,
+        context: u64,
+        modified: DateTime<Local>,
+    ) -> PathBuf {
+        let session = root.join("project").join("session");
+        fs::create_dir_all(&session).expect("create session dir");
+        let path = session.join("signals.json");
+        fs::write(
+            &path,
+            format!(
+                r#"{{"totalTokensBeforeCompaction":{before},"contextTokensUsed":{context},"primaryModelId":"prop-model-a","modelsUsed":["prop-model-b"]}}"#
+            ),
+        )
+        .expect("write signals.json");
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .expect("open signals.json")
+            .set_modified(modified.into())
+            .expect("set signals.json mtime");
+        session
+    }
+
+    proptest! {
+        /// B062 (0.85.0): Grok local token totals read `signals.json` only when
+        /// its modification date falls inside the lookback window, so a
+        /// session file outside `first_day..=last_day` yields no turn and one
+        /// inside yields the summed token figure dated by that modification.
+        #[test]
+        fn signals_turn_honors_the_day_window(
+            first_offset in 0i64..=365,
+            span_days in 0i64..=60,
+            mtime_offset in -25i64..=85,
+            secs_of_day in 0u32..86_400,
+            before in any::<u64>(),
+            context in any::<u64>(),
+        ) {
+            let first_day = shift_day(base_day(), first_offset);
+            let last_day = shift_day(first_day, span_days);
+            // Build the instant in UTC, then read its local calendar day: the
+            // window check runs on `modified.date_naive()` in local time.
+            let mtime_naive = shift_day(first_day, mtime_offset)
+                .and_hms_opt(
+                    secs_of_day / 3600,
+                    (secs_of_day / 60) % 60,
+                    secs_of_day % 60,
+                )
+                .expect("valid time of day");
+            let mtime_utc = mtime_naive.and_utc();
+            let mtime_local = mtime_utc.with_timezone(&Local);
+            let mtime_day = mtime_local.date_naive();
+
+            let root = tempfile::tempdir().expect("tempdir");
+            let session = write_signals_session(
+                root.path(),
+                before,
+                context,
+                mtime_local,
+            );
+
+            let in_window = (first_day..=last_day).contains(&mtime_day);
+            match signals_turn(&session, first_day, last_day) {
+                Some(turn) => {
+                    prop_assert!(
+                        in_window,
+                        "turn returned for mtime day {mtime_day} outside {first_day}..={last_day}"
+                    );
+                    prop_assert_eq!(turn.tokens, before.saturating_add(context));
+                    prop_assert_eq!(turn.ended_at.date_naive(), mtime_day);
+                    prop_assert_eq!(
+                        turn.models,
+                        vec!["prop-model-a".to_string(), "prop-model-b".to_string()]
+                    );
+                }
+                None => {
+                    prop_assert!(
+                        !in_window,
+                        "turn missing for mtime day {mtime_day} inside {first_day}..={last_day}"
+                    );
+                }
+            }
+        }
+    }
+}
