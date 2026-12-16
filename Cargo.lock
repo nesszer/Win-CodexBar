@@ -713,6 +713,7 @@ version = "0.87.0"
 dependencies = [
  "chrono",
  "codexbar",
+ "proptest",
  "raw-window-handle",
  "serde",
  "serde_json",

@@ -424,3 +424,138 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod properties {
+    use super::*;
+    use proptest::prelude::*;
+
+    /// Window lengths the reset detector distinguishes: the 7-day weekly lane
+    /// (10080), session lanes and their boundaries, near-weekly neighbours and
+    /// unrelated lengths.
+    fn window_minutes_strategy() -> impl Strategy<Value = Option<u32>> {
+        prop_oneof![
+            Just(Some(10_080)),
+            Just(Some(300)),
+            Just(Some(60)),
+            Just(Some(1)),
+            Just(Some(360)),
+            Just(Some(361)),
+            Just(Some(10_079)),
+            Just(Some(10_081)),
+            (0u32..=525_600u32).prop_map(Some),
+            Just(None),
+        ]
+    }
+
+    /// `(used_percent, window_minutes, is_informational, resets_at)` for one
+    /// rate window lane.
+    fn lane_strategy() -> impl Strategy<Value = (f64, Option<u32>, bool, Option<String>)> {
+        (
+            (0u16..=10_000u16).prop_map(|value| f64::from(value) / 100.0),
+            window_minutes_strategy(),
+            any::<bool>(),
+            prop_oneof![
+                4 => proptest::option::of((0i64..86_400i64).prop_map(|secs| {
+                    chrono::DateTime::from_timestamp(secs, 0)
+                        .expect("in-range timestamp")
+                        .to_rfc3339()
+                })),
+                1 => Just(Some("not-a-date".to_string())),
+                1 => Just(None),
+            ],
+        )
+    }
+
+    fn rate_window(
+        (used_percent, window_minutes, is_informational, resets_at): (
+            f64,
+            Option<u32>,
+            bool,
+            Option<String>,
+        ),
+    ) -> RateWindowSnapshot {
+        RateWindowSnapshot {
+            used_percent,
+            window_minutes,
+            is_informational,
+            resets_at,
+            ..Default::default()
+        }
+    }
+
+    proptest! {
+        /// B034 (0.85.0): the weekly reset lane is picked by window length
+        /// (10080 minutes), secondary slot first then primary, so a provider
+        /// whose weekly window is the primary still yields a weekly sample;
+        /// the session lane only reads the primary's 1..=360-minute window.
+        #[test]
+        fn weekly_reset_lane_is_chosen_by_window_length_not_slot(
+            primary in lane_strategy(),
+            secondary in proptest::option::of(lane_strategy()),
+            observed_secs in 0i64..86_400i64,
+        ) {
+            let primary_lane = rate_window(primary);
+            let secondary_lane = secondary.map(rate_window);
+
+            let is_weekly = |lane: &RateWindowSnapshot| {
+                !lane.is_informational && lane.window_minutes == Some(10_080)
+            };
+            let expected_weekly = secondary_lane
+                .as_ref()
+                .filter(|lane| is_weekly(lane))
+                .or_else(|| Some(&primary_lane).filter(|lane| is_weekly(lane)))
+                .map(|lane| lane.used_percent);
+            let is_session = |lane: &RateWindowSnapshot| {
+                !lane.is_informational
+                    && lane
+                        .window_minutes
+                        .is_some_and(|minutes| (1..=360).contains(&minutes))
+            };
+            let expected_session =
+                is_session(&primary_lane).then_some(primary_lane.used_percent);
+
+            let updated_at = chrono::DateTime::from_timestamp(observed_secs, 0)
+                .expect("in-range timestamp")
+                .to_rfc3339();
+            let snapshot = ProviderUsageSnapshot {
+                provider_id: "grok".to_string(),
+                source_label: "grok-cli".to_string(),
+                updated_at,
+                primary: primary_lane,
+                secondary: secondary_lane,
+                ..Default::default()
+            };
+
+            let identity = WarningIdentity::new(
+                ProviderId::Grok,
+                &snapshot.source_label,
+                snapshot.account_email.as_deref(),
+                snapshot.account_organization.as_deref(),
+                None,
+            );
+            let sample = limit_reset_sample(
+                ProviderId::Grok,
+                &snapshot,
+                &identity,
+                None,
+                "",
+                &Settings::default(),
+            );
+
+            prop_assert_eq!(
+                sample.weekly.as_ref().map(|obs| obs.used_percent),
+                expected_weekly,
+                "primary={:?} secondary={:?}",
+                snapshot.primary,
+                snapshot.secondary,
+            );
+            prop_assert_eq!(
+                sample.session.as_ref().map(|obs| obs.used_percent),
+                expected_session,
+                "primary={:?}",
+                snapshot.primary,
+            );
+        }
+    }
+}
