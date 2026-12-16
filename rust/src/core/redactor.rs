@@ -71,7 +71,7 @@ fn secret_field_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| {
         Regex::new(
-            r"(?i)(\b(?:api_key|access_token|refresh_token|id_token|oauth_token|device_code|verification_code|authorization_code|client_secret|secret|password)\b\s*[:=]\s*)[^\s,;}\]]+",
+            r"(?i)(\b(?:api_key|access_token|refresh_token|id_token|oauth_token|device_code|verification_code|authorization_code|client_secret|secret|password)\b\s*[:=]\s*)(?:\[REDACTED\]|[^\s,;}\]]+)",
         )
         .expect("Invalid secret field regex")
     })
@@ -90,9 +90,27 @@ fn api_key_regex() -> &'static Regex {
 /// Redacts local secrets before they enter logs or frontend-visible errors.
 pub struct SecretRedactor;
 
+/// Each pass only swaps text for markers, so extra passes can redact more, never reveal.
+const MAX_REDACT_PASSES: usize = 4;
+
 impl SecretRedactor {
-    pub fn redact(input: &str) -> String {
-        let redacted = bearer_regex().replace_all(input, "${1}[REDACTED]");
+    pub fn redact(text: &str) -> String {
+        let mut redacted = Self::redact_once(text);
+        if redacted == text {
+            return redacted;
+        }
+        for _ in 1..MAX_REDACT_PASSES {
+            let next = Self::redact_once(&redacted);
+            if next == redacted {
+                break;
+            }
+            redacted = next;
+        }
+        redacted
+    }
+
+    fn redact_once(text: &str) -> String {
+        let redacted = bearer_regex().replace_all(text, "${1}[REDACTED]");
         let redacted = cookie_header_regex().replace_all(&redacted, "${1}[REDACTED]");
         let redacted = query_secret_regex().replace_all(&redacted, "${1}[REDACTED]");
         let redacted = json_secret_regex().replace_all(&redacted, "${1}[REDACTED]\"");
@@ -290,6 +308,44 @@ mod tests {
             "device_code=[REDACTED] verification_code: [REDACTED] id_token=[REDACTED]"
         );
     }
+
+    /// Bug #1284: provider errors pass through two redacting layers, and a
+    /// second `redact` used to append another `]` each time
+    /// (`api_key=abc` -> `api_key=[REDACTED]` -> `api_key=[REDACTED]]`).
+    #[test]
+    fn redact_is_stable_when_it_runs_twice() {
+        assert_eq!(SecretRedactor::redact("api_key=abc"), "api_key=[REDACTED]");
+        assert_eq!(
+            SecretRedactor::redact(&SecretRedactor::redact("api_key=abc")),
+            "api_key=[REDACTED]"
+        );
+    }
+
+    /// Bug #1284: a query marker must not let the key=value rule swallow the
+    /// next pair, and a later pass must not eat the `,` after the marker.
+    #[test]
+    fn redact_keeps_pairs_after_a_query_marker() {
+        let redacted = SecretRedactor::redact("?api_key=abc&password = hunter2");
+        assert!(!redacted.contains("hunter2"), "{redacted}");
+        let url = "GET https://api.example.com/v1?api_key=abc&v=1, status 401";
+        let once = SecretRedactor::redact(url);
+        assert_eq!(SecretRedactor::redact(&once), once);
+    }
+
+    /// Bug #1284: one pass can leave text a second pass still changes (here
+    /// the query rule keeps the `,` and the key=value rule then eats it), so
+    /// `redact` repeats passes until the text stops changing.
+    #[test]
+    fn redact_repeats_passes_until_the_text_is_stable() {
+        for (input, expected) in [
+            ("&api_key=#,", "&api_key=[REDACTED]"),
+            ("&access_token=#abc,def", "&access_token=[REDACTED]"),
+        ] {
+            let once = SecretRedactor::redact(input);
+            assert_eq!(once, expected, "{input}");
+            assert_eq!(SecretRedactor::redact(&once), once, "{input}");
+        }
+    }
 }
 
 #[cfg(test)]
@@ -300,13 +356,46 @@ mod properties {
 
     /// One secret-bearing template per `SecretRedactor::redact` rule, in the
     /// order the rules run. `{s}` is replaced by the generated secret.
-    const SECRET_FORMS: [&str; 6] = [
+    const SECRET_FORMS: [&str; 8] = [
         "Bearer {s}",
         "Cookie: session={s}",
         "https://api.example.com/cb?token={s}&x=1",
         "{\"access_token\":\"{s}\"}",
         "api_key={s}",
         "sk-{s}",
+        "https://api.example.com/v1?api_key={s}&v=1, status 401",
+        "?api_key={s}&password = {s}",
+    ];
+
+    /// Tokens the redactor's rules key on, including an existing marker, so
+    /// generated inputs can already look half-redacted.
+    const VOCAB: &[&str] = &[
+        "api_key",
+        "password",
+        "secret",
+        "access_token",
+        "token",
+        "code",
+        "=",
+        ":",
+        " ",
+        "&",
+        "?",
+        "#",
+        ",",
+        ";",
+        "}",
+        "]",
+        "[",
+        "[REDACTED]",
+        "\"",
+        "{",
+        "abc",
+        "hunter2",
+        "Bearer ",
+        "Cookie: ",
+        "sk-abcdefgh12",
+        "https://h/x",
     ];
 
     fn secret_strategy() -> impl Strategy<Value = String> {
@@ -375,6 +464,37 @@ mod properties {
             prop_assert!(
                 !api_key_regex().is_match(&redacted),
                 "API-key-shaped token survived in {input:?} -> {redacted:?}"
+            );
+        }
+
+        /// Bug #1284: provider errors pass through two redacting layers
+        /// (the provider factory, then the logging path), so running
+        /// `redact` on its own output must be a no-op.
+        #[test]
+        fn redact_is_idempotent_for_generated_cases(case in case_strategy()) {
+            let (text, _secret) = render_case(&case);
+            let once = SecretRedactor::redact(&text);
+            let twice = SecretRedactor::redact(&once);
+            prop_assert!(
+                twice == once,
+                "redact not idempotent: {text:?} -> {once:?} -> {twice:?}"
+            );
+        }
+
+        /// Bug #1284: `redact` repeats its pass until the text stops
+        /// changing, so concatenations of the tokens its rules key on —
+        /// including existing `[REDACTED]` markers — must be a no-op the
+        /// second time.
+        #[test]
+        fn redact_is_idempotent_for_keyword_soup(
+            words in prop::collection::vec(prop::sample::select(VOCAB), 0..16)
+        ) {
+            let input = words.concat();
+            let once = SecretRedactor::redact(&input);
+            let twice = SecretRedactor::redact(&once);
+            prop_assert!(
+                twice == once,
+                "redact not idempotent: {input:?} -> {once:?} -> {twice:?}"
             );
         }
     }
