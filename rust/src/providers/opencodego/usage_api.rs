@@ -400,3 +400,81 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod properties {
+    use super::*;
+    use proptest::prelude::*;
+
+    /// The usage API contract is whole percentages in 0..=100. Weighted toward
+    /// the (0, 1] band where the pre-fix rescale fired, plus uniform coverage
+    /// and the exact edges 0.0 / 0.5 / 1.0 / 1.5 / 100.0.
+    fn percent_strategy() -> impl Strategy<Value = f64> {
+        prop_oneof![
+            2 => 0.0f64..=2.0,
+            2 => 0.0f64..=100.0,
+            1 => prop::sample::select(vec![0.0f64, 0.5, 1.0, 1.5, 2.0, 99.9, 100.0]),
+        ]
+    }
+
+    fn now() -> DateTime<Utc> {
+        DateTime::parse_from_rfc3339("2026-08-31T12:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc)
+    }
+
+    /// One window object carrying `percent` either as a JSON number or as a
+    /// numeric string (both spellings `api_window` accepts).
+    fn window_json(percent: f64, as_string: bool) -> serde_json::Value {
+        let value = if as_string {
+            serde_json::Value::String(percent.to_string())
+        } else {
+            serde_json::Value::from(percent)
+        };
+        serde_json::json!({
+            "status": "ok",
+            "percent": value,
+            "resetsAt": "2026-09-01T00:00:00.000Z",
+        })
+    }
+
+    proptest! {
+        /// B232 (0.47.0, fix commit cfa3e96db "fix(opencodego): keep API
+        /// percent in 0..=100 units"): GET /zen/go/v1/usage reports whole
+        /// percentages, so a real 1% or 0.5% rolling window must surface as
+        /// that percent — never rescaled to 100%/50% as a (0, 1] fraction.
+        #[test]
+        fn api_percent_is_never_rescaled_from_fraction_units(
+            rolling in percent_strategy(),
+            weekly in percent_strategy(),
+            monthly in percent_strategy(),
+            string_form in any::<bool>(),
+            wrapped in any::<bool>(),
+        ) {
+            let usage = serde_json::json!({
+                "rolling": window_json(rolling, string_form),
+                "weekly": window_json(weekly, !string_form),
+                "monthly": window_json(monthly, string_form),
+            });
+            let text = if wrapped {
+                serde_json::json!({ "usage": usage }).to_string()
+            } else {
+                usage.to_string()
+            };
+            let snapshot = parse_usage_text(&text, now())
+                .expect("generated usage payload must parse");
+            let windows = [
+                (rolling, &snapshot.primary),
+                (weekly, snapshot.secondary.as_ref().unwrap()),
+                (monthly, snapshot.tertiary.as_ref().unwrap()),
+            ];
+            for (percent, window) in windows {
+                prop_assert!(
+                    (window.used_percent - percent).abs() <= 1e-9,
+                    "percent {percent} came back as {}",
+                    window.used_percent
+                );
+            }
+        }
+    }
+}
