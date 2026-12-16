@@ -49,3 +49,38 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod properties {
+    use super::checked_total;
+    use proptest::prelude::*;
+
+    /// Lane values biased toward the extremes and sign changes that made the
+    /// pre-fix `+=` accumulation overflow or wrap.
+    fn lane() -> impl Strategy<Value = i64> {
+        prop_oneof![
+            1 => Just(i64::MIN),
+            1 => Just(i64::MAX),
+            1 => Just(i64::MIN + 1),
+            1 => Just(i64::MAX - 1),
+            1 => Just(0),
+            1 => Just(-1),
+            8 => any::<i64>(),
+        ]
+    }
+
+    proptest! {
+        /// B196 (0.60.3, fix commit 29b40a1e0 "Port upstream 0.60.2: harden
+        /// Mistral token arithmetic"): the token lanes were summed with plain
+        /// `+=`, which panics on overflow in debug builds and wraps in
+        /// release. The checked total must return `Some` with the exact sum
+        /// whenever the three lanes fit in an `i64`, `None` when they do not,
+        /// and never panic or wrap.
+        #[test]
+        fn checked_total_is_exact_or_none((input, cached, output) in (lane(), lane(), lane())) {
+            let exact = i128::from(input) + i128::from(cached) + i128::from(output);
+            let expected = i64::try_from(exact).ok();
+            prop_assert_eq!(checked_total(input, cached, output), expected);
+        }
+    }
+}

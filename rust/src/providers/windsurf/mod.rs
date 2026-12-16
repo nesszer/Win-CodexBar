@@ -388,3 +388,98 @@ mod tests {
         assert_eq!(window.reset_description.as_deref(), Some("5 / 10 messages"));
     }
 }
+
+#[cfg(test)]
+mod properties {
+    use super::*;
+    use proptest::prelude::*;
+    use proptest::sample::select;
+
+    /// Remaining-percent inputs: absent, boundary/special floats, ordinary
+    /// percentages and arbitrary bit patterns (NaN, infinities, subnormals).
+    fn remaining_percent() -> impl Strategy<Value = Option<f64>> {
+        prop_oneof![
+            1 => Just(None),
+            2 => select(vec![
+                f64::NAN,
+                f64::INFINITY,
+                f64::NEG_INFINITY,
+                f64::MAX,
+                f64::MIN,
+                f64::MIN_POSITIVE,
+                -0.0,
+                0.0,
+                50.0,
+                100.0,
+                101.0,
+                -1.0,
+                1e300,
+                -1e300,
+            ])
+            .prop_map(Some),
+            4 => (-2_000_000i64..=2_000_000i64).prop_map(|v| Some(v as f64 / 16.0)),
+            2 => any::<u64>().prop_map(|bits| Some(f64::from_bits(bits))),
+        ]
+    }
+
+    /// Reset timestamps: absent, in-range unix seconds (the `resets_at` path),
+    /// arbitrary i64 values and boundary probes around chrono's range.
+    fn reset_unix() -> impl Strategy<Value = Option<i64>> {
+        prop_oneof![
+            1 => Just(None),
+            5 => (1i64..=8_200_000_000_000i64).prop_map(Some),
+            2 => any::<i64>().prop_map(Some),
+            1 => select(vec![
+                0i64,
+                -1,
+                -8_200_000_000_000,
+                8_200_000_000_001,
+                8_300_000_000_000,
+                i64::MAX,
+                i64::MIN,
+                253_402_300_799,
+                253_402_300_800,
+            ])
+            .prop_map(Some),
+        ]
+    }
+
+    /// The snapshot-facing contract for `100 - remaining`, clamped to a
+    /// finite percent: non-finite results collapse to 0.
+    fn spec_used_percent(remaining: Option<f64>) -> f64 {
+        let raw = (100.0 - remaining.unwrap_or(0.0)).clamp(0.0, 100.0);
+        if raw.is_finite() { raw } else { 0.0 }
+    }
+
+    proptest! {
+        /// B264 (0.41.1): cached provider snapshots stay language-neutral, so
+        /// a quota window carries `resets_at` but never a pre-localized
+        /// `reset_description`, and its used percent stays in 0..=100.
+        #[test]
+        fn quota_window_never_bakes_a_reset_description(
+            remaining in remaining_percent(),
+            reset_unix in reset_unix(),
+        ) {
+            let expected_resets_at = reset_unix
+                .filter(|ts| *ts > 0)
+                .and_then(|ts| DateTime::<Utc>::from_timestamp(ts, 0));
+            let Some(window) = quota_window(remaining, reset_unix) else {
+                prop_assert!(expected_resets_at.is_none() && remaining.is_none());
+                return Ok(());
+            };
+            prop_assert_eq!(window.used_percent, spec_used_percent(remaining));
+            prop_assert!(
+                window.used_percent.is_finite()
+                    && (0.0..=100.0).contains(&window.used_percent),
+                "used_percent {} outside 0..=100",
+                window.used_percent
+            );
+            prop_assert_eq!(window.resets_at, expected_resets_at);
+            prop_assert!(
+                window.reset_description.is_none(),
+                "reset_description baked into snapshot: {:?}",
+                window.reset_description
+            );
+        }
+    }
+}

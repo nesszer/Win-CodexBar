@@ -936,3 +936,111 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod properties {
+    use super::*;
+    use proptest::prelude::*;
+    use serde_json::{Map, Value, json};
+
+    /// Amount aliases `percent_from_used_limit` accepts for the consumed
+    /// side of a window.
+    const USED_KEYS: [&str; 5] = ["used", "usage", "consumed", "count", "usedTokens"];
+    /// Total aliases `percent_from_used_limit` accepts.
+    const LIMIT_KEYS: [&str; 3] = ["limit", "total", "allowance"];
+    /// Keys `window_percent` treats as direct percent fields (0..1 fractions
+    /// or 0..100 percents).
+    const DIRECT_PERCENT_KEYS: [&str; 11] = [
+        "usagePercent",
+        "usedPercent",
+        "percentUsed",
+        "percent",
+        "pct",
+        "usage_percent",
+        "used_percent",
+        "utilization",
+        "utilizationPercent",
+        "utilization_percent",
+        "value",
+    ];
+
+    /// Used amounts biased small so sub-1 values — the rescale bug's shape —
+    /// show up often, with occasional large totals.
+    fn used_amount() -> impl Strategy<Value = f64> {
+        prop_oneof![4 => 0.0f64..=4.0, 1 => 0.0f64..=1.0e9]
+    }
+
+    /// Strictly positive limits, including sub-unit allowances.
+    fn positive_limit() -> impl Strategy<Value = f64> {
+        prop_oneof![2 => 0.001f64..=1.0e3, 1 => 1.0f64..=1.0e9]
+    }
+
+    fn window_with(entries: &[(&str, f64)]) -> Value {
+        let mut window = Map::new();
+        for (key, value) in entries {
+            window.insert((*key).to_string(), json!(value));
+        }
+        Value::Object(window)
+    }
+
+    proptest! {
+        /// B244 (0.45.2): "OpenCode: do not rescale sub-1% computed usage to
+        /// 100%" — a used/limit pair already yields a 0..100 percent, so
+        /// `window_percent` must return `used / limit * 100` unscaled for
+        /// every accepted alias pair.
+        #[test]
+        fn computed_used_limit_ratio_is_never_rescaled(
+            (used_key, limit_key, used, limit) in (
+                0usize..USED_KEYS.len(),
+                0usize..LIMIT_KEYS.len(),
+                used_amount(),
+                positive_limit(),
+            ),
+        ) {
+            let window = window_with(&[(USED_KEYS[used_key], used), (LIMIT_KEYS[limit_key], limit)]);
+            let expected = (used / limit) * 100.0;
+            prop_assert_eq!(
+                OpenCodeProvider::window_percent(&window),
+                Some(expected)
+            );
+        }
+
+        /// B244 (0.45.2): "usage" is a used-amount alias, not a percent
+        /// field — `{"usage": 1, "limit": 100}` is 1%, not the 100% the old
+        /// direct-key heuristic produced.
+        #[test]
+        fn usage_key_is_a_used_amount_not_a_percent(
+            (limit_key, used, limit) in (
+                0usize..LIMIT_KEYS.len(),
+                used_amount(),
+                positive_limit(),
+            ),
+        ) {
+            let window = window_with(&[("usage", used), (LIMIT_KEYS[limit_key], limit)]);
+            let expected = (used / limit) * 100.0;
+            prop_assert_eq!(
+                OpenCodeProvider::window_percent(&window),
+                Some(expected)
+            );
+        }
+
+        /// B244 (0.45.2): direct percent fields scale by 100 only inside the
+        /// unit interval; values outside it — including negatives — pass
+        /// through unchanged.
+        #[test]
+        fn direct_percent_keys_scale_only_inside_unit_interval(
+            (key, value) in (0usize..DIRECT_PERCENT_KEYS.len(), -4.0f64..=4.0),
+        ) {
+            let window = window_with(&[(DIRECT_PERCENT_KEYS[key], value)]);
+            let expected = if (0.0..=1.0).contains(&value) {
+                value * 100.0
+            } else {
+                value
+            };
+            prop_assert_eq!(
+                OpenCodeProvider::window_percent(&window),
+                Some(expected)
+            );
+        }
+    }
+}

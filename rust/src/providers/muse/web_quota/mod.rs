@@ -790,3 +790,118 @@ pub(super) fn windowless_result(
     }
     result
 }
+
+#[cfg(test)]
+mod properties {
+    use super::*;
+    use proptest::prelude::*;
+    use proptest::string::string_regex;
+
+    /// The spec `numeric_id` implements for JSON numbers: a non-negative safe
+    /// integer, with integral floats such as `1001.0` or `1e3` read as
+    /// integers the way upstream's JS does.
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "the float is checked to be an integral safe-range value first"
+    )]
+    fn expected_number_id(number: &serde_json::Number) -> Option<String> {
+        if let Some(n) = number.as_u64() {
+            return (n <= MAX_SAFE_INTEGER).then(|| n.to_string());
+        }
+        let n = number.as_f64()?;
+        let integral = n.is_finite() && n.fract() == 0.0;
+        (integral && (0.0..=MAX_SAFE_INTEGER as f64).contains(&n)).then(|| (n as u64).to_string())
+    }
+
+    fn expected_string_id(text: &str) -> Option<String> {
+        let id = text.trim();
+        (!id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit())).then(|| id.to_string())
+    }
+
+    /// Any f64 at or above 2^53 is integral, so casting an out-of-range
+    /// integer to f64 yields an integral float beyond the safe range.
+    fn float_number(f: f64) -> serde_json::Number {
+        serde_json::Number::from_f64(f).expect("generated floats are finite")
+    }
+
+    fn number_strategy() -> impl Strategy<Value = serde_json::Number> {
+        prop_oneof![
+            // Small non-negative integers.
+            2 => (0u64..=256u64).prop_map(serde_json::Number::from),
+            // Integers inside the safe range, boundary included.
+            2 => (0u64..=MAX_SAFE_INTEGER).prop_map(serde_json::Number::from),
+            // Integers beyond the safe range.
+            2 => (MAX_SAFE_INTEGER + 1..=u64::MAX).prop_map(serde_json::Number::from),
+            // Negative integers.
+            1 => (i64::MIN..=-1i64).prop_map(serde_json::Number::from),
+            // Integral floats inside the safe range (`1001.0`, `1e3`).
+            3 => (0u64..=MAX_SAFE_INTEGER).prop_map(|n| float_number(n as f64)),
+            // Integral floats beyond the safe range.
+            1 => (MAX_SAFE_INTEGER + 1..=u64::MAX).prop_map(|n| float_number(n as f64)),
+            // Integral floats with a negative sign.
+            1 => (1u64..=1_000_000u64).prop_map(|n| float_number(-(n as f64))),
+            // Non-integral floats, positive and negative: (2n+1)/14 has an odd
+            // numerator, so it is never an integer.
+            2 => (-1_000_000i64..=1_000_000i64).prop_map(|n| {
+                float_number((n as f64 * 2.0 + 1.0) / 14.0)
+            }),
+            // Huge finite floats far beyond any id range.
+            1 => prop_oneof![
+                Just(1e19f64),
+                Just(1e100f64),
+                Just(f64::MIN_POSITIVE),
+            ]
+            .prop_map(float_number),
+        ]
+    }
+
+    fn string_strategy() -> impl Strategy<Value = String> {
+        prop_oneof![
+            3 => string_regex("[0-9]{0,20}").expect("valid digit regex"),
+            2 => string_regex("[0-9A-Za-z .+-]{0,12}").expect("valid mixed regex"),
+            1 => Just(String::new()),
+            1 => Just(" 42 ".to_string()),
+            1 => Just("1e3".to_string()),
+            1 => Just("-0".to_string()),
+            1 => Just("+9".to_string()),
+        ]
+    }
+
+    proptest! {
+        /// B059 (0.85.0, fix commit 021aa346b "Accept integral JSON numbers as
+        /// Muse team and user ids"): `numeric_id` only read `as_u64`, so an
+        /// integral JSON number written as `1001.0` or `1e3` was rejected even
+        /// though upstream's JS reads it as an integer. Numbers must follow
+        /// the safe-integer rule exactly.
+        #[test]
+        fn json_numbers_follow_the_safe_integer_rule(number in number_strategy()) {
+            let value = Value::Number(number.clone());
+            prop_assert_eq!(
+                numeric_id(&value),
+                expected_number_id(&number),
+                "numeric_id disagreed for {:?}",
+                number
+            );
+        }
+
+        /// B059 (0.85.0, fix commit 021aa346b "Accept integral JSON numbers as
+        /// Muse team and user ids"): strings keep the digits-only rule after
+        /// trimming, and values that are neither string nor number are never
+        /// ids.
+        #[test]
+        fn json_ids_accept_only_digit_strings(
+            (text, other) in (
+                string_strategy(),
+                prop_oneof![
+                    1 => Just(Value::Bool(true)),
+                    1 => Just(Value::Null),
+                    1 => Just(serde_json::json!([])),
+                    1 => Just(serde_json::json!({})),
+                ],
+            ),
+        ) {
+            prop_assert_eq!(numeric_id(&Value::String(text.clone())), expected_string_id(&text));
+            prop_assert_eq!(numeric_id(&other), None);
+        }
+    }
+}

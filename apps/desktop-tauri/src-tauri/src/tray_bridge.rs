@@ -1433,3 +1433,142 @@ mod tests {
         assert_eq!(tooltip.lines().count(), 2, "{tooltip}");
     }
 }
+
+#[cfg(test)]
+mod properties {
+    use super::*;
+    use proptest::prelude::*;
+
+    /// The Windows `NOTIFYICONDATAW.szTip` limit the tooltip must respect:
+    /// 128 UTF-16 units minus the terminator.
+    const WINDOWS_TIP_UTF16: usize = 127;
+
+    /// ASCII, CJK and multi-unit emoji for tooltip text, with rare line breaks
+    /// and arbitrary characters for edge coverage.
+    fn mixed_char_strategy() -> impl Strategy<Value = char> {
+        prop_oneof![
+            8 => proptest::char::range('a', 'z'),
+            3 => proptest::char::range('A', 'Z'),
+            2 => proptest::char::range('0', '9'),
+            3 => Just(' '),
+            1 => Just('.'),
+            1 => Just(':'),
+            1 => Just('%'),
+            1 => Just('•'),
+            1 => Just('…'),
+            1 => Just('\n'),
+            3 => proptest::char::range('\u{3040}', '\u{30ff}'),
+            4 => proptest::char::range('\u{4e00}', '\u{9fff}'),
+            2 => Just('🙂'),
+            1 => Just('🚀'),
+            1 => Just('😀'),
+            1 => proptest::char::any(),
+        ]
+    }
+
+    /// A string of at most `cap` UTF-16 units cut from random chars at a char
+    /// boundary, the same rule `take_utf16` applies.
+    fn capped_text_strategy() -> impl Strategy<Value = String> {
+        (
+            prop::collection::vec(mixed_char_strategy(), 0..=160),
+            0usize..=200,
+        )
+            .prop_map(|(chars, cap)| take_utf16(&chars.into_iter().collect::<String>(), cap))
+    }
+
+    /// Random tooltips: short ones whose UTF-16 length lands around the
+    /// 64..=127 window that separates the legacy tip from the full one, and
+    /// long multi-line ones that always need fitting.
+    fn tooltip_strategy() -> impl Strategy<Value = String> {
+        prop_oneof![
+            2 => (
+                0usize..=150,
+                prop::collection::vec(mixed_char_strategy(), 0..=320),
+            )
+                .prop_map(|(units, chars)| {
+                    take_utf16(&chars.into_iter().collect::<String>(), units)
+                }),
+            1 => prop::collection::vec(capped_text_strategy(), 0..=30)
+                .prop_map(|lines| lines.join("\n")),
+        ]
+    }
+
+    /// Whether `fitted` has one of `fit_tooltip`'s truncation shapes: a strict
+    /// prefix of the input lines kept whole in order with '…' appended to the
+    /// last kept line, or the first line alone cut to fit plus '…'.
+    fn fitted_shape_holds(tooltip: &str, fitted: &str) -> bool {
+        let input_lines: Vec<&str> = tooltip.split('\n').collect();
+        let output_lines: Vec<&str> = fitted.split('\n').collect();
+
+        if output_lines.len() < input_lines.len() {
+            let kept = output_lines.len();
+            let whole_lines = output_lines[..kept - 1] == input_lines[..kept - 1]
+                && output_lines[kept - 1]
+                    .strip_suffix('…')
+                    .is_some_and(|body| body == input_lines[kept - 1]);
+            if whole_lines {
+                return true;
+            }
+        }
+
+        if output_lines.len() == 1
+            && let Some(body) = output_lines[0].strip_suffix('…')
+        {
+            let first = input_lines[0];
+            return first.starts_with(body) && utf16_len(body) < utf16_len(first);
+        }
+
+        false
+    }
+
+    proptest! {
+        /// B090 (0.85.0): the tray tooltip shows whole provider lines up to the
+        /// Windows 127 UTF-16-unit tip; past that, whole lines drop in order
+        /// and the last kept line ends with '…', never splitting a line or a
+        /// surrogate pair.
+        #[test]
+        fn fit_tooltip_keeps_whole_lines_within_the_windows_tip(
+            tooltip in tooltip_strategy(),
+        ) {
+            let fitted = fit_tooltip(&tooltip, TRAY_TOOLTIP_MAX_UTF16);
+            if utf16_len(&tooltip) <= WINDOWS_TIP_UTF16 {
+                prop_assert_eq!(fitted, tooltip);
+            } else {
+                prop_assert!(
+                    utf16_len(&fitted) <= TRAY_TOOLTIP_MAX_UTF16,
+                    "{fitted:?}"
+                );
+                prop_assert!(fitted.ends_with('…'), "{fitted:?}");
+                prop_assert!(
+                    fitted_shape_holds(&tooltip, &fitted),
+                    "tooltip={tooltip:?} fitted={fitted:?}"
+                );
+            }
+        }
+
+        /// B292 (0.32.9): provider status text in the tray tooltip is bounded
+        /// so Windows cannot trim it mid-line: the output never exceeds the
+        /// budget plus the "..." marker, a fitting input returns unchanged, and
+        /// a truncated output ends with "...".
+        #[test]
+        fn truncate_tooltip_text_bounds_units_and_marks_truncation(
+            text in prop::collection::vec(mixed_char_strategy(), 0..=200)
+                .prop_map(|chars| chars.into_iter().collect::<String>()),
+            max_units in 0usize..=60,
+        ) {
+            let fitted = truncate_tooltip_text(&text, max_units);
+            if utf16_len(&text) <= max_units {
+                prop_assert_eq!(fitted, text);
+            } else {
+                prop_assert!(fitted.ends_with("..."), "{fitted:?}");
+                prop_assert!(utf16_len(&fitted) <= max_units + 3, "{fitted:?}");
+                prop_assert!(fitted.chars().count() <= max_units + 3, "{fitted:?}");
+                let body = fitted
+                    .strip_suffix("...")
+                    .expect("truncated tooltip keeps its ellipsis");
+                prop_assert!(text.starts_with(body), "{text:?} -> {fitted:?}");
+                prop_assert!(utf16_len(body) <= max_units, "{fitted:?}");
+            }
+        }
+    }
+}

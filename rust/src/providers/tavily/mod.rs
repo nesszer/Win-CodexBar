@@ -668,3 +668,209 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod properties {
+    use super::*;
+    use proptest::prelude::*;
+    use proptest::string::string_regex;
+    use serde_json::{Map, Value, json};
+
+    /// The `paygo_limit` wire shapes the refresh must handle.
+    #[derive(Debug, Clone)]
+    enum PaygoLimit {
+        /// The key is absent from `account`.
+        Absent,
+        /// Explicit JSON null.
+        Null,
+        /// A value `count` accepts: a safe-integer count.
+        Valid(Value),
+        /// A non-null value `count` rejects.
+        Malformed(Value),
+    }
+
+    /// Everything `parse_usage` reads, with `paygo_limit` left to the
+    /// generated shape.
+    #[derive(Debug, Clone)]
+    struct Case {
+        plan_usage: u64,
+        plan_limit: u64,
+        key_usage: u64,
+        key_limit: Option<u64>,
+        paygo_usage: u64,
+        paygo_limit: PaygoLimit,
+        current_plan: Option<String>,
+    }
+
+    fn small_count() -> impl Strategy<Value = u64> {
+        prop_oneof![
+            3 => 0u64..=1_000_000,
+            1 => 0u64..=9_007_199_254_740_991,
+        ]
+    }
+
+    /// JSON numbers `count` accepts: u64 integers and integral floats.
+    fn count_json() -> impl Strategy<Value = Value> {
+        prop_oneof![
+            3 => small_count().prop_map(|v| json!(v)),
+            1 => small_count().prop_map(|v| json!(v as f64)),
+        ]
+    }
+
+    /// JSON values `count` rejects: non-numbers, negatives, fractions,
+    /// unsafe integers, objects and arrays.
+    fn malformed_json() -> impl Strategy<Value = Value> {
+        prop_oneof![
+            2 => string_regex("[ -~]{0,24}")
+                .expect("valid string regex")
+                .prop_map(|s| json!(s)),
+            2 => (1i64..=1_000_000_000i64).prop_map(|v| json!(-v)),
+            2 => (0u64..=1_000_000).prop_map(|v| json!(v as f64 + 0.5)),
+            1 => any::<bool>().prop_map(|b| json!(b)),
+            1 => prop::collection::vec(0u8..=9, 0..=4).prop_map(|v| json!(v)),
+            1 => prop::collection::hash_map(
+                string_regex("[a-z]{1,6}").expect("valid key regex"),
+                0u8..=9,
+                0..=3,
+            )
+            .prop_map(|map| {
+                Value::Object(
+                    map.into_iter()
+                        .map(|(key, value)| (key, json!(value)))
+                        .collect(),
+                )
+            }),
+            1 => (9_007_199_254_740_992u64..=u64::MAX).prop_map(|v| json!(v)),
+            1 => (1e19f64..=1e100).prop_map(|v| json!(v)),
+        ]
+    }
+
+    fn paygo_limit() -> impl Strategy<Value = PaygoLimit> {
+        prop_oneof![
+            1 => Just(PaygoLimit::Absent),
+            2 => Just(PaygoLimit::Null),
+            4 => count_json().prop_map(PaygoLimit::Valid),
+            5 => malformed_json().prop_map(PaygoLimit::Malformed),
+        ]
+    }
+
+    fn plan_name() -> impl Strategy<Value = String> {
+        // Non-blank and short enough to be a valid `current_plan`.
+        string_regex("[A-Za-z0-9][A-Za-z0-9 _-]{0,29}").expect("valid plan regex")
+    }
+
+    fn case_strategy() -> impl Strategy<Value = Case> {
+        (
+            small_count(),
+            small_count(),
+            small_count(),
+            prop::option::of(small_count()),
+            small_count(),
+            paygo_limit(),
+            prop::option::of(plan_name()),
+        )
+            .prop_map(
+                |(
+                    plan_usage,
+                    plan_limit,
+                    key_usage,
+                    key_limit,
+                    paygo_usage,
+                    paygo_limit,
+                    current_plan,
+                )| Case {
+                    plan_usage,
+                    plan_limit,
+                    key_usage,
+                    key_limit,
+                    paygo_usage,
+                    paygo_limit,
+                    current_plan,
+                },
+            )
+    }
+
+    fn payload_json(case: &Case) -> Value {
+        let mut account = Map::new();
+        account.insert("plan_usage".to_string(), json!(case.plan_usage));
+        account.insert("plan_limit".to_string(), json!(case.plan_limit));
+        account.insert("paygo_usage".to_string(), json!(case.paygo_usage));
+        match &case.paygo_limit {
+            PaygoLimit::Absent => {}
+            PaygoLimit::Null => {
+                account.insert("paygo_limit".to_string(), Value::Null);
+            }
+            PaygoLimit::Valid(value) | PaygoLimit::Malformed(value) => {
+                account.insert("paygo_limit".to_string(), value.clone());
+            }
+        }
+        if let Some(plan) = &case.current_plan {
+            account.insert("current_plan".to_string(), json!(plan));
+        }
+
+        let key_limit = case.key_limit.map_or(Value::Null, |limit| json!(limit));
+        Value::Object(Map::from_iter([
+            ("account".to_string(), Value::Object(account)),
+            (
+                "key".to_string(),
+                json!({ "usage": case.key_usage, "limit": key_limit }),
+            ),
+        ]))
+    }
+
+    /// `(title, value)` rows of one display section, in order.
+    fn section_rows(details: &[ProviderDisplayDetail], section: &str) -> Vec<(String, String)> {
+        details
+            .iter()
+            .filter(|detail| detail.section_title() == Some(section))
+            .map(|detail| (detail.title().to_string(), detail.value().to_string()))
+            .collect()
+    }
+
+    proptest! {
+        /// B101 (0.85.0): "Tavily: a null pay-as-you-go limit no longer fails
+        /// the refresh" — a null `paygo_limit` parses and yields only the
+        /// Used row, a finite limit yields Used/Limit/Remaining with
+        /// Remaining = saturating_sub(limit, used), and any other malformed
+        /// non-null value still fails.
+        #[test]
+        fn paygo_limit_shape_drives_paygo_section(case in case_strategy()) {
+            let result = parse_usage(&payload_json(&case));
+            match &case.paygo_limit {
+                PaygoLimit::Valid(value) => {
+                    let parsed = result.expect("a valid paygo_limit should parse");
+                    let limit = count(Some(value)).expect("strategy yields counts");
+                    prop_assert_eq!(
+                        section_rows(&parsed.details, "Pay as you go"),
+                        vec![
+                            ("Used".to_string(), credits(case.paygo_usage)),
+                            ("Limit".to_string(), credits(limit)),
+                            (
+                                "Remaining".to_string(),
+                                credits(limit.saturating_sub(case.paygo_usage))
+                            ),
+                        ]
+                    );
+                }
+                PaygoLimit::Null => {
+                    let parsed = result.expect("a null paygo_limit should parse");
+                    prop_assert_eq!(
+                        section_rows(&parsed.details, "Pay as you go"),
+                        vec![("Used".to_string(), credits(case.paygo_usage))]
+                    );
+                }
+                PaygoLimit::Malformed(_) | PaygoLimit::Absent => {
+                    let outcome = result
+                        .as_ref()
+                        .map(|_| "parsed")
+                        .map_err(|error| error.to_string());
+                    prop_assert!(
+                        matches!(&result, Err(ProviderError::Other(message)) if message == UNRECOGNIZED),
+                        "expected unrecognized response, got {:?}",
+                        outcome
+                    );
+                }
+            }
+        }
+    }
+}

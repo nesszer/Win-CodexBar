@@ -1442,3 +1442,224 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod properties {
+    use super::*;
+    use crate::browser::cookies::{Cookie, CookieError};
+    use crate::browser::detection::{BrowserProfile, BrowserType, DetectedBrowser};
+    use crate::browser::session_scan::BrowserCookieStore;
+    use proptest::prelude::*;
+    use std::cell::RefCell;
+    use std::path::PathBuf;
+
+    /// Session cookies draw from a tiny name/value pool so the exact same
+    /// `name=value` string recurs across browsers and domains, the way one
+    /// Mistral session shows up under several cookie domains.
+    const SESSION_NAMES: [&str; 3] = ["ory_session_a", "ory_session_b", "ory_session_c"];
+    const SESSION_VALUES: [&str; 2] = ["s1", "s2"];
+    const OTHER_NAMES: [&str; 4] = ["csrftoken", "_ga", "ory_kratos_continuity", "theme"];
+    const OTHER_VALUES: [&str; 2] = ["n1", "n2"];
+    /// Every generated read carries this marker; its value steers the fake
+    /// fetch to `AuthRequired` (`r`) or success (`a`).
+    const PROBE_COOKIE: &str = "zz_probe";
+
+    #[derive(Debug, Clone, Copy)]
+    enum CookieSpec {
+        Session(usize, usize),
+        Other(usize, usize),
+    }
+
+    /// One (browser, domain) read: the cookies it returns and whether the
+    /// fetch outcome is a rejection. `None` reads as an empty cookie set.
+    type CellSpec = Option<(Vec<CookieSpec>, bool)>;
+    /// One cell per entry of `COOKIE_DOMAINS`.
+    type BrowserSpec = Vec<CellSpec>;
+    type SessionsSpec = Vec<BrowserSpec>;
+
+    fn cookie_spec() -> impl Strategy<Value = CookieSpec> {
+        prop_oneof![
+            3 => (0usize..SESSION_NAMES.len(), 0usize..SESSION_VALUES.len())
+                .prop_map(|(name, value)| CookieSpec::Session(name, value)),
+            1 => (0usize..OTHER_NAMES.len(), 0usize..OTHER_VALUES.len())
+                .prop_map(|(name, value)| CookieSpec::Other(name, value)),
+        ]
+    }
+
+    fn cell_spec() -> impl Strategy<Value = CellSpec> {
+        prop::option::of((prop::collection::vec(cookie_spec(), 0..=3), any::<bool>()))
+    }
+
+    fn browser_spec() -> impl Strategy<Value = BrowserSpec> {
+        prop::collection::vec(cell_spec(), COOKIE_DOMAINS.len()..=COOKIE_DOMAINS.len())
+    }
+
+    fn sessions_spec() -> impl Strategy<Value = SessionsSpec> {
+        prop::collection::vec(browser_spec(), 1..=5)
+    }
+
+    /// In-memory browsers serving the generated per-domain cookie lists.
+    struct PropCookieStore {
+        browsers: Vec<BrowserType>,
+        /// cells[browser][domain] -> resolved cookies for that read.
+        cells: Vec<Vec<Vec<Cookie>>>,
+    }
+
+    impl PropCookieStore {
+        fn cookie(name: &str, value: &str, domain: &str) -> Cookie {
+            Cookie {
+                name: name.to_string(),
+                value: value.to_string(),
+                domain: domain.to_string(),
+                path: "/".to_string(),
+                expires: None,
+                is_secure: true,
+                is_http_only: true,
+            }
+        }
+
+        fn build(spec: &SessionsSpec) -> Self {
+            let mut browsers = Vec::new();
+            let mut cells = Vec::new();
+            for (bi, browser) in spec.iter().enumerate() {
+                browsers.push(BrowserType::all()[bi % BrowserType::all().len()]);
+                let mut domain_cells = Vec::with_capacity(browser.len());
+                for (di, cell) in browser.iter().enumerate() {
+                    let mut cookies = Vec::new();
+                    if let Some((specs, reject)) = cell {
+                        for spec in specs {
+                            let (name, value) = match *spec {
+                                CookieSpec::Session(name, value) => {
+                                    (SESSION_NAMES[name], SESSION_VALUES[value])
+                                }
+                                CookieSpec::Other(name, value) => {
+                                    (OTHER_NAMES[name], OTHER_VALUES[value])
+                                }
+                            };
+                            cookies.push(Self::cookie(name, value, COOKIE_DOMAINS[di]));
+                        }
+                        cookies.push(Self::cookie(
+                            PROBE_COOKIE,
+                            if *reject { "r" } else { "a" },
+                            COOKIE_DOMAINS[di],
+                        ));
+                    }
+                    domain_cells.push(cookies);
+                }
+                cells.push(domain_cells);
+            }
+            Self { browsers, cells }
+        }
+    }
+
+    impl BrowserCookieStore for PropCookieStore {
+        fn detect_browsers(&self) -> Vec<DetectedBrowser> {
+            self.browsers
+                .iter()
+                .map(|browser_type| DetectedBrowser {
+                    browser_type: *browser_type,
+                    user_data_dir: PathBuf::from("prop"),
+                    profiles: vec![BrowserProfile {
+                        name: "Default".to_string(),
+                        path: PathBuf::from("prop/Default"),
+                        is_default: true,
+                    }],
+                })
+                .collect()
+        }
+
+        fn read_cookies(
+            &self,
+            browser: &DetectedBrowser,
+            domain: &str,
+        ) -> Result<Vec<Cookie>, CookieError> {
+            let bi = self
+                .browsers
+                .iter()
+                .position(|ty| *ty == browser.browser_type)
+                .unwrap_or(usize::MAX);
+            let di = COOKIE_DOMAINS
+                .iter()
+                .position(|candidate| *candidate == domain)
+                .unwrap_or(usize::MAX);
+            Ok(self
+                .cells
+                .get(bi)
+                .and_then(|cells| cells.get(di))
+                .cloned()
+                .unwrap_or_default())
+        }
+    }
+
+    proptest! {
+        /// B060 (0.85.0, fix commit b55bfee74 "Port upstream 0.85.0: drop
+        /// rejected Mistral sessions from later headers"): within one refresh
+        /// a cookie already rejected with `AuthRequired` must never be sent
+        /// again in a later header, and a header left with no new
+        /// `ory_session_*` cookie must never be fetched.
+        #[test]
+        fn rejected_sessions_are_dropped_from_later_headers(spec in sessions_spec()) {
+            let store = PropCookieStore::build(&spec);
+            let sessions = crate::providers::browser_cookie_sessions_from(
+                store,
+                &FetchContext::default(),
+                &COOKIE_DOMAINS,
+            );
+            let tried = RefCell::new(Vec::new());
+            let result = futures::executor::block_on(MistralProvider::fetch_browser_sessions(
+                sessions,
+                |header: String| {
+                    let reject = header.contains("zz_probe=r");
+                    tried.borrow_mut().push((header, reject));
+                    std::future::ready(if reject {
+                        Err(ProviderError::AuthRequired)
+                    } else {
+                        Ok(ProviderFetchResult::new(
+                            UsageSnapshot::new(RateWindow::new(0.0)),
+                            "web",
+                        ))
+                    })
+                },
+            ));
+
+            let mut rejected: Vec<String> = Vec::new();
+            let mut fetched = 0usize;
+            let mut accepted = false;
+            for (header, reject) in tried.into_inner() {
+                fetched += 1;
+                let cookies: Vec<&str> = header
+                    .split(';')
+                    .map(str::trim)
+                    .filter(|cookie| !cookie.is_empty())
+                    .collect();
+                for cookie in &cookies {
+                    prop_assert!(
+                        !rejected.iter().any(|seen| seen == cookie),
+                        "rejected cookie {cookie:?} was sent again in {header:?}"
+                    );
+                }
+                prop_assert!(
+                    cookies.iter().any(|cookie| cookie.starts_with("ory_session_")),
+                    "fetched a header with no ory_session cookie: {header:?}"
+                );
+                if reject {
+                    rejected.extend(
+                        cookies
+                            .iter()
+                            .filter(|cookie| cookie.starts_with("ory_session_"))
+                            .map(|cookie| (*cookie).to_owned()),
+                    );
+                } else {
+                    accepted = true;
+                }
+            }
+            prop_assert_eq!(result.is_ok(), accepted);
+            if !accepted && fetched > 0 {
+                prop_assert!(
+                    matches!(&result, Err(ProviderError::AuthRequired)),
+                    "every fetched session was rejected but the result was not AuthRequired"
+                );
+            }
+        }
+    }
+}

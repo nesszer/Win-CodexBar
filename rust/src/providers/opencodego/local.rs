@@ -815,3 +815,543 @@ mod tokens_tests;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod properties {
+    use super::test_db::create_session_message_table;
+    use super::*;
+    use proptest::prelude::*;
+
+    /// Upper bound of the SQL `BETWEEN 0 AND 1.7976931348623157e308` guard a
+    /// legacy copy must satisfy before it hides a same-id v2 row.
+    const LEGACY_BLOCK_MAX_COST: f64 = 1.7976931348623157e308;
+
+    /// One generated legacy `message` row. `cost: None` omits the cost field,
+    /// which keeps the row out of `legacy_usage` entirely.
+    #[derive(Debug, Clone)]
+    struct LegacySpec {
+        created_ms: i64,
+        cost: Option<f64>,
+        model: Option<String>,
+        /// Raw JSON spliced into `$.tokens`; invalid fragments invalidate the
+        /// whole `data` document, matching `json_valid(data)` in the SQL.
+        tokens: Option<String>,
+        role: String,
+        provider: String,
+    }
+
+    /// One generated v2 `session_message` row.
+    #[derive(Debug, Clone)]
+    struct V2Spec {
+        ty: String,
+        created_ms: i64,
+        cost: Option<f64>,
+        /// `$.model.providerID`; `None` omits the whole `model` object.
+        model_provider: Option<String>,
+        /// `$.model.id`; only written when `model_provider` is present.
+        model_id: Option<String>,
+        tokens: Option<String>,
+    }
+
+    /// One entity index `i` may write a legacy row, a v2 row, both (a migrated
+    /// turn sharing id `p{i}`) or neither.
+    type Entity = (Option<LegacySpec>, Option<V2Spec>);
+
+    #[derive(Debug, Clone)]
+    struct Case {
+        entities: Vec<Entity>,
+        has_message: bool,
+        has_session: bool,
+    }
+
+    fn created_ms_strategy() -> impl Strategy<Value = i64> {
+        prop_oneof![
+            3 => 1_700_000_000_000i64..=1_800_000_000_000,
+            1 => -100i64..=100,
+            1 => prop::sample::select(vec![0i64, -1, i64::MAX, i64::MIN]),
+        ]
+    }
+
+    fn cost_strategy() -> impl Strategy<Value = f64> {
+        prop_oneof![
+            3 => 0.0f64..=100.0,
+            1 => -5.0f64..=5.0,
+            1 => prop::sample::select(vec![0.0, 1e-9, 0.5, 1e9, 1e300, 1e-300]),
+        ]
+    }
+
+    fn opt_model_strategy() -> impl Strategy<Value = Option<String>> {
+        prop::option::of(prop::sample::select(vec![
+            "gpt-5.1-codex".to_string(),
+            "claude-sonnet-4-5".to_string(),
+            String::new(),
+            "  ".to_string(),
+            "model/x_y.z".to_string(),
+        ]))
+    }
+
+    fn role_strategy() -> impl Strategy<Value = String> {
+        prop::sample::select(vec![
+            "assistant".to_string(),
+            "assistant".to_string(),
+            "assistant".to_string(),
+            "user".to_string(),
+            "system".to_string(),
+        ])
+    }
+
+    fn provider_strategy() -> impl Strategy<Value = String> {
+        prop::sample::select(vec![
+            "opencode-go".to_string(),
+            "opencode-go".to_string(),
+            "opencode-go".to_string(),
+            "openai".to_string(),
+            "openrouter".to_string(),
+        ])
+    }
+
+    fn v2_type_strategy() -> impl Strategy<Value = String> {
+        prop::sample::select(vec![
+            "assistant".to_string(),
+            "assistant".to_string(),
+            "assistant".to_string(),
+            "compaction".to_string(),
+            "user".to_string(),
+        ])
+    }
+
+    /// Render a `$.tokens` object fragment from optional class counts. Values
+    /// stay small and mostly non-negative so generated rows are usable; a few
+    /// negatives exercise the unusable path.
+    fn tokens_object_strategy() -> impl Strategy<Value = String> {
+        (
+            prop::option::of(0i64..=500),
+            prop::option::of(0i64..=500),
+            prop::option::of(0i64..=500),
+            prop::option::of(-3i64..=3),
+            prop::option::of(0i64..=500),
+            prop::option::of(0i64..=500),
+        )
+            .prop_map(
+                |(total, input, output, reasoning, cache_read, cache_write)| {
+                    render_tokens_object(total, input, output, reasoning, cache_read, cache_write)
+                },
+            )
+    }
+
+    fn render_tokens_object(
+        total: Option<i64>,
+        input: Option<i64>,
+        output: Option<i64>,
+        reasoning: Option<i64>,
+        cache_read: Option<i64>,
+        cache_write: Option<i64>,
+    ) -> String {
+        let mut parts = Vec::new();
+        for (key, value) in [
+            ("total", total),
+            ("input", input),
+            ("output", output),
+            ("reasoning", reasoning),
+        ] {
+            if let Some(value) = value {
+                parts.push(format!("\"{key}\":{value}"));
+            }
+        }
+        if cache_read.is_some() || cache_write.is_some() {
+            let mut cache = Vec::new();
+            if let Some(value) = cache_read {
+                cache.push(format!("\"read\":{value}"));
+            }
+            if let Some(value) = cache_write {
+                cache.push(format!("\"write\":{value}"));
+            }
+            parts.push(format!("\"cache\":{{{}}}", cache.join(",")));
+        }
+        format!("{{{}}}", parts.join(","))
+    }
+
+    /// A `$.tokens` fragment: a token object, a valid non-object JSON value,
+    /// or text that is not JSON at all (which invalidates the whole `data`
+    /// document, exactly like a corrupt row in a real database).
+    fn tokens_strategy() -> impl Strategy<Value = Option<String>> {
+        prop::option::of(prop_oneof![
+            3 => tokens_object_strategy(),
+            1 => prop::sample::select(vec![
+                "5".to_string(),
+                "\"tok\"".to_string(),
+                "null".to_string(),
+                "[]".to_string(),
+                "true".to_string(),
+            ]),
+            1 => prop::sample::select(vec![
+                "{".to_string(),
+                "not json".to_string(),
+                String::new(),
+                "[1,".to_string(),
+            ]),
+        ])
+    }
+
+    fn legacy_spec_strategy() -> impl Strategy<Value = LegacySpec> {
+        (
+            created_ms_strategy(),
+            prop::option::of(cost_strategy()),
+            opt_model_strategy(),
+            tokens_strategy(),
+            role_strategy(),
+            provider_strategy(),
+        )
+            .prop_map(
+                |(created_ms, cost, model, tokens, role, provider)| LegacySpec {
+                    created_ms,
+                    cost,
+                    model,
+                    tokens,
+                    role,
+                    provider,
+                },
+            )
+    }
+
+    fn v2_spec_strategy() -> impl Strategy<Value = V2Spec> {
+        (
+            v2_type_strategy(),
+            created_ms_strategy(),
+            prop::option::of(cost_strategy()),
+            prop::option::of(provider_strategy()),
+            opt_model_strategy(),
+            tokens_strategy(),
+        )
+            .prop_map(
+                |(ty, created_ms, cost, model_provider, model_id, tokens)| V2Spec {
+                    ty,
+                    created_ms,
+                    cost,
+                    model_provider,
+                    model_id,
+                    tokens,
+                },
+            )
+    }
+
+    /// `(has_legacy, has_v2, legacy, v2)` biased toward populated slots so
+    /// migrated pairs (same id in both tables) are common.
+    fn entity_strategy() -> impl Strategy<Value = Entity> {
+        (0u8..4, 0u8..4, legacy_spec_strategy(), v2_spec_strategy()).prop_map(
+            |(has_l, has_v, legacy, v2)| ((has_l < 3).then_some(legacy), (has_v < 3).then_some(v2)),
+        )
+    }
+
+    fn case_strategy() -> impl Strategy<Value = Case> {
+        (
+            prop::collection::vec(entity_strategy(), 0..=3),
+            0u8..3,
+            0u8..3,
+        )
+            .prop_map(|(entities, has_message, has_session)| Case {
+                entities,
+                has_message: has_message < 2,
+                has_session: has_session < 2,
+            })
+    }
+
+    /// Writable fixture connections reused across every generated case: one
+    /// database per schema variant (`message` only, `session_message` only,
+    /// both). A fresh database file per case costs file create/delete, DDL
+    /// and extra opens on every iteration; clearing a few rows is far
+    /// cheaper. `read_rows` still opens its own read-only connection per
+    /// case — that path is the code under test.
+    struct Fixture {
+        _dir: tempfile::TempDir,
+        legacy: (PathBuf, Connection),
+        v2: (PathBuf, Connection),
+        both: (PathBuf, Connection),
+    }
+
+    impl Fixture {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let open = |name: &str, with_message: bool, with_session: bool| {
+                let path = dir.path().join(name);
+                let conn = Connection::open(&path).expect("open fixture db");
+                // Throwaway fixtures: keep the rollback journal in memory
+                // and skip fsyncs so each case's row writes stay cheap.
+                conn.execute_batch("PRAGMA journal_mode = MEMORY; PRAGMA synchronous = OFF;")
+                    .unwrap();
+                if with_message {
+                    conn.execute_batch(
+                        "CREATE TABLE message (id TEXT PRIMARY KEY, data TEXT, time_created INTEGER);",
+                    )
+                    .unwrap();
+                }
+                if with_session {
+                    create_session_message_table(&conn);
+                }
+                (path, conn)
+            };
+            Self {
+                legacy: open("legacy.db", true, false),
+                v2: open("v2.db", false, true),
+                both: open("both.db", true, true),
+                _dir: dir,
+            }
+        }
+
+        /// The fixture matching the case's schema, emptied of rows left by
+        /// earlier cases so generated ids (`p{index}`) never collide.
+        fn slot<'a>(&'a self, case: &Case) -> (&'a Path, &'a Connection) {
+            let slot = match (case.has_message, case.has_session) {
+                (true, true) => &self.both,
+                (true, false) => &self.legacy,
+                (false, true) => &self.v2,
+                (false, false) => unreachable!("prop_assume requires a table"),
+            };
+            if case.has_message {
+                slot.1.execute("DELETE FROM message", []).unwrap();
+            }
+            if case.has_session {
+                slot.1.execute("DELETE FROM session_message", []).unwrap();
+            }
+            (&slot.0, &slot.1)
+        }
+    }
+
+    thread_local! {
+        /// One fixture per schema variant for the whole run.
+        static FIXTURE: Fixture = Fixture::new();
+    }
+
+    /// Insert one legacy `message` row. Mirrors `test_db::insert_message_for`
+    /// with an extra `role` field so non-assistant decoys can be written.
+    fn insert_legacy(conn: &Connection, id: &str, spec: &LegacySpec) {
+        let cost_json = spec
+            .cost
+            .map_or_else(String::new, |c| format!(r#","cost":{c}"#));
+        let model_json = spec
+            .model
+            .as_ref()
+            .map_or_else(String::new, |m| format!(r#","modelID":"{m}""#));
+        let tokens_json = spec
+            .tokens
+            .as_ref()
+            .map_or_else(String::new, |t| format!(r#","tokens":{t}"#));
+        let data = format!(
+            r#"{{"providerID":"{}","role":"{}"{cost_json}{model_json}{tokens_json},"time":{{"created":{}}}}}"#,
+            spec.provider, spec.role, spec.created_ms
+        );
+        conn.execute(
+            "INSERT INTO message (id, data, time_created) VALUES (?1, ?2, ?3)",
+            rusqlite::params![id, data, spec.created_ms],
+        )
+        .unwrap();
+    }
+
+    /// Insert one v2 `session_message` row with optional cost/model/tokens.
+    /// Fields are joined so the document is always valid JSON; a malformed
+    /// `tokens` fragment still invalidates the whole document, matching a
+    /// corrupt row in a real database.
+    fn insert_v2(conn: &Connection, id: &str, spec: &V2Spec) {
+        let mut parts = Vec::new();
+        if let Some(provider) = &spec.model_provider {
+            let id_json = spec
+                .model_id
+                .as_ref()
+                .map_or_else(String::new, |m| format!(r#","id":"{m}""#));
+            parts.push(format!(r#""model":{{"providerID":"{provider}"{id_json}}}"#));
+        }
+        if let Some(cost) = spec.cost {
+            parts.push(format!(r#""cost":{cost}"#));
+        }
+        if let Some(tokens) = &spec.tokens {
+            parts.push(format!(r#""tokens":{tokens}"#));
+        }
+        parts.push(format!(r#""time":{{"created":{}}}"#, spec.created_ms));
+        let data = format!("{{{}}}", parts.join(","));
+        conn.execute(
+            "INSERT INTO session_message (id, session_id, type, seq, time_created, time_updated, data)
+             VALUES (?1, 'session-1', ?2, 0, ?3, ?3, ?4)",
+            rusqlite::params![id, spec.ty, spec.created_ms, data],
+        )
+        .unwrap();
+    }
+
+    /// The `data` document stays valid JSON only when every spliced fragment
+    /// is itself a JSON value; generated scalar fields are always safe.
+    fn fragments_valid(tokens: Option<&str>) -> bool {
+        tokens.is_none_or(|t| serde_json::from_str::<serde_json::Value>(t).is_ok())
+    }
+
+    /// Tokens the row contributes: only a `$.tokens` JSON *object* reaches
+    /// `RowTokens::parse`; scalars, nulls and arrays map to SQL NULL.
+    fn expected_tokens(fragment: Option<&str>) -> Option<RowTokens> {
+        fragment.and_then(|t| match serde_json::from_str::<serde_json::Value>(t) {
+            Ok(serde_json::Value::Object(_)) => RowTokens::parse(t),
+            _ => None,
+        })
+    }
+
+    /// One output row as (fingerprint without the cost, cost). Costs compare
+    /// with [`costs_match`], not by bits.
+    type RowKey = (String, f64);
+
+    fn row_key(created_ms: i64, cost: f64, model: &str, tokens: &Option<RowTokens>) -> RowKey {
+        (format!("{created_ms}|{model}|{tokens:?}"), cost)
+    }
+
+    /// SQLite's JSON number parsing can land one ULP away from Rust's on
+    /// Windows (MSVC has no 80-bit `long double`; seen with 1e-300), so costs
+    /// match within a relative 1e-12.
+    fn costs_match(a: f64, b: f64) -> bool {
+        a == b || (a - b).abs() <= 1e-12 * a.abs().max(b.abs())
+    }
+
+    fn sort_row_keys(keys: &mut [RowKey]) {
+        keys.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+    }
+
+    /// Reference model of `read_rows`: the legacy arm (with its
+    /// `legacy_usage` CTE) unioned with the v2 `session_message` arm that is
+    /// anti-joined against usable same-id legacy copies, then the shared
+    /// `created_ms > 0 && finite && >= 0` row filter.
+    fn expected_row_keys(case: &Case) -> Vec<RowKey> {
+        struct CteRow {
+            id: String,
+            created_ms: i64,
+            cost: f64,
+            model: String,
+            tokens: Option<RowTokens>,
+        }
+
+        let mut cte: Vec<CteRow> = Vec::new();
+        if case.has_message {
+            for (index, entity) in case.entities.iter().enumerate() {
+                let Some(legacy) = &entity.0 else {
+                    continue;
+                };
+                if legacy.provider != "opencode-go" || legacy.role != "assistant" {
+                    continue;
+                }
+                let Some(cost) = legacy.cost else {
+                    continue;
+                };
+                if !fragments_valid(legacy.tokens.as_deref()) {
+                    continue;
+                }
+                cte.push(CteRow {
+                    id: format!("p{index}"),
+                    created_ms: legacy.created_ms,
+                    cost,
+                    model: legacy.model.clone().unwrap_or_default(),
+                    tokens: expected_tokens(legacy.tokens.as_deref()),
+                });
+            }
+        }
+
+        let mut expected: Vec<(i64, f64, String, Option<RowTokens>)> = Vec::new();
+        for row in &cte {
+            if row.created_ms > 0 && row.cost.is_finite() && row.cost >= 0.0 {
+                expected.push((row.created_ms, row.cost, row.model.clone(), row.tokens));
+            }
+        }
+
+        if case.has_session {
+            for (index, entity) in case.entities.iter().enumerate() {
+                let Some(v2) = &entity.1 else {
+                    continue;
+                };
+                if v2.ty != "assistant" && v2.ty != "compaction" {
+                    continue;
+                }
+                let Some(provider) = &v2.model_provider else {
+                    continue;
+                };
+                if provider != "opencode-go" {
+                    continue;
+                }
+                let Some(cost) = v2.cost else {
+                    continue;
+                };
+                if !fragments_valid(v2.tokens.as_deref()) {
+                    continue;
+                }
+                let id = format!("p{index}");
+                let blocked = cte.iter().any(|row| {
+                    row.id == id
+                        && row.created_ms > 0
+                        && row.cost >= 0.0
+                        && row.cost <= LEGACY_BLOCK_MAX_COST
+                });
+                if blocked {
+                    continue;
+                }
+                if v2.created_ms > 0 && cost.is_finite() && cost >= 0.0 {
+                    expected.push((
+                        v2.created_ms,
+                        cost,
+                        v2.model_id.clone().unwrap_or_default(),
+                        expected_tokens(v2.tokens.as_deref()),
+                    ));
+                }
+            }
+        }
+
+        let mut keys: Vec<RowKey> = expected
+            .iter()
+            .map(|(created_ms, cost, model, tokens)| row_key(*created_ms, *cost, model, tokens))
+            .collect();
+        sort_row_keys(&mut keys);
+        keys
+    }
+
+    proptest! {
+        /// B127 (0.85.0, fix commit 76bbe618f "Read OpenCode v2 session
+        /// history for OpenCode Go cost"): an assistant turn present in both
+        /// the legacy `message` table and the v2 `session_message` table is
+        /// counted once, v2-only turns are added, and unusable legacy copies
+        /// never hide a valid v2 request — so the read must equal the
+        /// legacy-plus-non-migrated-v2 union for every generated database.
+        #[test]
+        fn read_rows_unions_v2_history_without_double_counting(
+            case in case_strategy(),
+        ) {
+            prop_assume!(case.has_message || case.has_session);
+            FIXTURE.with(
+                |fixture| -> Result<(), proptest::test_runner::TestCaseError> {
+                    let (db, conn) = fixture.slot(&case);
+                    for (index, (legacy, v2)) in case.entities.iter().enumerate() {
+                        let id = format!("p{index}");
+                        if case.has_message
+                            && let Some(legacy) = legacy.as_ref()
+                        {
+                            insert_legacy(conn, &id, legacy);
+                        }
+                        if case.has_session
+                            && let Some(v2) = v2.as_ref()
+                        {
+                            insert_v2(conn, &id, v2);
+                        }
+                    }
+
+                    let rows = read_rows(db, RowSource::OpenCodeGo).expect("read_rows");
+                    prop_assert!(rows.iter().all(|row| row.request_count == 1));
+                    let mut actual: Vec<RowKey> = rows
+                        .iter()
+                        .map(|row| row_key(row.created_ms, row.cost, &row.model, &row.tokens))
+                        .collect();
+                    sort_row_keys(&mut actual);
+                    let expected = expected_row_keys(&case);
+                    prop_assert!(
+                        actual.len() == expected.len()
+                            && actual
+                                .iter()
+                                .zip(&expected)
+                                .all(|(a, e)| a.0 == e.0 && costs_match(a.1, e.1)),
+                        "rows {actual:?} != expected {expected:?}"
+                    );
+                    Ok(())
+                },
+            )?;
+        }
+    }
+}
