@@ -7,6 +7,16 @@ default-members = ["apps/desktop-tauri/src-tauri"]
 exclude = ["vendor/tray-icon"]
 resolver = "3"
 
+# Cargo reads profiles only from the workspace root; one set in a member's
+# Cargo.toml is ignored with a warning. panic stays "unwind": the panic hook in
+# rust/src/logging.rs logs panics, and tokio turns a panicking task into a
+# JoinError instead of ending the process.
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+
 [workspace.lints.clippy]
 allow_attributes_without_reason = "deny"
 let_underscore_must_use = "deny"
