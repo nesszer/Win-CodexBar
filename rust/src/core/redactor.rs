@@ -39,6 +39,26 @@ fn bearer_regex() -> &'static Regex {
     REGEX.get_or_init(|| Regex::new(r"(?i)(Bearer\s+)[^\s,;]+").expect("Invalid bearer regex"))
 }
 
+/// `Authorization: Basic <base64>`, plain or as a JSON pair. Only after an
+/// authorization key, so the word "Basic" in prose (a plan name) is kept.
+fn basic_auth_regex() -> &'static Regex {
+    static REGEX: OnceLock<Regex> = OnceLock::new();
+    REGEX.get_or_init(|| {
+        Regex::new(r#"(?i)(\bauthorization"?\s*[:=]\s*"?\s*Basic\s+)[^\s",;]+"#)
+            .expect("Invalid basic auth regex")
+    })
+}
+
+/// API-key headers (`x-api-key: ...`, `x-goog-api-key: ...`). Runs after the
+/// key=value rules so its value can't swallow the next secret's key.
+fn api_key_header_regex() -> &'static Regex {
+    static REGEX: OnceLock<Regex> = OnceLock::new();
+    REGEX.get_or_init(|| {
+        Regex::new(r#"(?i)(\b(?:x-api-key|x-goog-api-key)\s*[:=]\s*)[^\s,;"]+"#)
+            .expect("Invalid API key header regex")
+    })
+}
+
 fn cookie_header_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| {
@@ -61,7 +81,7 @@ fn json_secret_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| {
         Regex::new(
-            r#"(?i)("?(?:api_key|apiKey|token|access_token|refresh_token|id_token|oauth_token|device_code|verification_code|authorization_code|client_secret)"?\s*[:=]\s*")[^"]+""#,
+            r#"(?i)("?(?:api_key|apiKey|x-api-key|token|access_token|refresh_token|id_token|oauth_token|device_code|verification_code|authorization_code|client_secret|secret|password)"?\s*[:=]\s*")(?:(?:[^"\\]|\\.)+|[^"]+)""#,
         )
         .expect("Invalid JSON secret regex")
     })
@@ -71,7 +91,7 @@ fn secret_field_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| {
         Regex::new(
-            r"(?i)(\b(?:api_key|access_token|refresh_token|id_token|oauth_token|device_code|verification_code|authorization_code|client_secret|secret|password)\b\s*[:=]\s*)(?:\[REDACTED\]|[^\s,;}\]]+)",
+            r#"(?i)(\b(?:api_key|access_token|refresh_token|id_token|oauth_token|device_code|verification_code|authorization_code|client_secret|secret|password)\b\s*[:=]\s*)(?:\[REDACTED\]|"(?:[^"\\]|\\.)*"[^\s,;}\]]*|'[^']*'[^\s,;}\]]*|[^\s,;}\]]+|\][^\s,;}]*)"#,
         )
         .expect("Invalid secret field regex")
     })
@@ -115,6 +135,8 @@ impl SecretRedactor {
         let redacted = query_secret_regex().replace_all(&redacted, "${1}[REDACTED]");
         let redacted = json_secret_regex().replace_all(&redacted, "${1}[REDACTED]\"");
         let redacted = secret_field_regex().replace_all(&redacted, "${1}[REDACTED]");
+        let redacted = basic_auth_regex().replace_all(&redacted, "${1}[REDACTED]");
+        let redacted = api_key_header_regex().replace_all(&redacted, "${1}[REDACTED]");
         api_key_regex()
             .replace_all(&redacted, "[REDACTED]")
             .to_string()
@@ -346,6 +368,74 @@ mod tests {
             assert_eq!(SecretRedactor::redact(&once), once, "{input}");
         }
     }
+
+    /// Bug #1285: secret shapes the rules used to leave in clear.
+    #[test]
+    fn redacts_json_password_api_key_headers_and_basic_auth() {
+        for (input, expected) in [
+            (r#"{"password":"hunter2"}"#, r#"{"password":"[REDACTED]"}"#),
+            (r#"{"secret": "s3cr3t"}"#, r#"{"secret": "[REDACTED]"}"#),
+            (r#"{"password":"a\"b"}"#, r#"{"password":"[REDACTED]"}"#),
+            ("x-api-key: abc123", "x-api-key: [REDACTED]"),
+            (
+                "X-Goog-Api-Key: abc123, status 403",
+                "X-Goog-Api-Key: [REDACTED], status 403",
+            ),
+            (
+                "Authorization: Basic dXNlcjpwYXNz",
+                "Authorization: Basic [REDACTED]",
+            ),
+            (
+                r#"{"Authorization":"Basic dXNlcjpwYXNz"}"#,
+                r#"{"Authorization":"Basic [REDACTED]"}"#,
+            ),
+            (r#"password = "two words""#, "password = [REDACTED]"),
+            ("secret='two words' next", "secret=[REDACTED] next"),
+            ("password=]hunter2", "password=[REDACTED]"),
+            ("Basic plan, 5 seats", "Basic plan, 5 seats"),
+            (
+                "Invalid api-key: please check settings",
+                "Invalid api-key: please check settings",
+            ),
+        ] {
+            let once = SecretRedactor::redact(input);
+            assert_eq!(once, expected, "{input}");
+            assert_eq!(SecretRedactor::redact(&once), once, "{input}");
+        }
+    }
+
+    /// Bug #1285 review: the new rules must never redact less than the old
+    /// ones (quotes inside a bare value, a trailing backslash in JSON) or
+    /// take the next secret's key away from its rule.
+    #[test]
+    fn new_secret_rules_cover_everything_the_old_rules_did() {
+        for (input, leaked) in [
+            (r#"password=""hunter2"#, "hunter2"),
+            ("password=''hunter2", "hunter2"),
+            ("password='don't'", "t'"),
+            (r#"secret="ab"cd"#, "cd"),
+            (r#"{"token":"abc\"}"#, "abc"),
+            (r#"{"apiKey":"abc\"}"#, "abc"),
+            ("x-goog-api-key:password :abcZQSEC}", "ZQSEC"),
+            ("x-goog-api-key:Cookie: a=ZQSEC", "ZQSEC"),
+            ("password=]]hunter2", "hunter2"),
+            ("password=]x]hunter2", "hunter2"),
+        ] {
+            let once = SecretRedactor::redact(input);
+            assert!(!once.contains(leaked), "{input} -> {once}");
+            assert!(once.contains("[REDACTED]"), "{input} -> {once}");
+            assert_eq!(SecretRedactor::redact(&once), once, "{input}");
+        }
+    }
+
+    #[test]
+    fn redacts_issue_1285_shapes_exactly() {
+        for (input, expected) in [("password=]hunter2", "password=[REDACTED]")] {
+            let once = SecretRedactor::redact(input);
+            assert_eq!(once, expected, "{input}");
+            assert_eq!(SecretRedactor::redact(&once), once, "{input}");
+        }
+    }
 }
 
 #[cfg(test)]
@@ -356,7 +446,7 @@ mod properties {
 
     /// One secret-bearing template per `SecretRedactor::redact` rule, in the
     /// order the rules run. `{s}` is replaced by the generated secret.
-    const SECRET_FORMS: [&str; 8] = [
+    const SECRET_FORMS: [&str; 14] = [
         "Bearer {s}",
         "Cookie: session={s}",
         "https://api.example.com/cb?token={s}&x=1",
@@ -365,6 +455,12 @@ mod properties {
         "sk-{s}",
         "https://api.example.com/v1?api_key={s}&v=1, status 401",
         "?api_key={s}&password = {s}",
+        "{\"password\":\"{s}\"}",
+        "x-api-key: {s}",
+        "Authorization: Basic {s}",
+        "password = \"two {s}\"",
+        "secret='a {s}'",
+        "password=]{s}",
     ];
 
     /// Tokens the redactor's rules key on, including an existing marker, so
@@ -393,6 +489,11 @@ mod properties {
         "abc",
         "hunter2",
         "Bearer ",
+        "Basic ",
+        "Authorization: ",
+        "x-api-key",
+        "'",
+        "\\",
         "Cookie: ",
         "sk-abcdefgh12",
         "https://h/x",
