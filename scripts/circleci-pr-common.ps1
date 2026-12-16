@@ -831,11 +831,11 @@ function Remove-StaleWorkspaceOutputs {
 function Get-SourceManifestPaths {
     param([Parameter(Mandatory)][string]$RepoRoot)
 
-    # The two frontend files are embedded by the desktop crate with include_str!
-    # (tray-panel.css in shell/flyout_window.rs, trayScale.ts in surface.rs). They
-    # are listed one by one so that adding other frontend files never breaks the
+    # These frontend files are embedded by the desktop crate with include_str!
+    # (the three stylesheets in shell/flyout_window.rs, trayScale.ts in surface.rs).
+    # They are listed one by one so that adding other frontend files never breaks the
     # file-set match; the tests fail when a new out-of-tree include appears.
-    $output = @(& git -C $RepoRoot ls-files -z -- rust apps/desktop-tauri/src-tauri vendor .cargo Cargo.toml Cargo.lock apps/desktop-tauri/src/styles/tray-panel.css apps/desktop-tauri/src/lib/trayScale.ts)
+    $output = @(& git -C $RepoRoot ls-files -z -- rust apps/desktop-tauri/src-tauri vendor .cargo Cargo.toml Cargo.lock apps/desktop-tauri/src/styles/tray-panel.css apps/desktop-tauri/src/styles/tokens-and-forms.css apps/desktop-tauri/src/surfaces/tray-card-dark.css apps/desktop-tauri/src/lib/trayScale.ts)
     if ($LASTEXITCODE -ne 0) {
         throw "git ls-files failed for '$RepoRoot' (exit code $LASTEXITCODE)."
     }

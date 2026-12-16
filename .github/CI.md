@@ -259,8 +259,10 @@ folder (`rerun-if-changed=src` in the desktop crate) compares that folder's
 newest mtime, folders included, against its last run. A changed file inside
 still makes every folder above it fresh.
 
-The manifest also lists the two frontend files the desktop crate embeds with
-`include_str!` (`apps/desktop-tauri/src/styles/tray-panel.css` and
+The manifest also lists the frontend files the desktop crate embeds with
+`include_str!` (`apps/desktop-tauri/src/styles/tray-panel.css`,
+`apps/desktop-tauri/src/styles/tokens-and-forms.css`,
+`apps/desktop-tauri/src/surfaces/tray-card-dark.css` and
 `apps/desktop-tauri/src/lib/trayScale.ts`). They are listed one by one, so other
 frontend files can come and go without breaking the file-set match.
 `scripts/circleci-pr.tests.ps1` fails when a crate embeds a file that the
