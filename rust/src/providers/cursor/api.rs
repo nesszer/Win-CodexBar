@@ -856,9 +856,9 @@ mod properties {
             }
         }
 
-        /// B297 (0.32.7): bonus-credit breakdown totals must not become the
-        /// fallback limit — plan.limit wins when both are reported, and the
-        /// breakdown total never changes the percent or the cost limit.
+        /// B297 (0.32.7): plan.limit wins over the bonus-credit breakdown total
+        /// when both are reported; the breakdown total is the limit only when
+        /// plan.limit is absent (fix a53477a88 swapped the old breakdown-first order).
         #[test]
         fn breakdown_total_never_overrides_plan_limit(
             (used, limit, breakdown_total, total_pct) in (
