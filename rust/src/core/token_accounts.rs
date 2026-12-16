@@ -905,3 +905,106 @@ impl TokenAccountOverride {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod properties {
+    use super::*;
+    use proptest::prelude::*;
+    use proptest::string::string_regex;
+
+    /// Providers whose support names the single cookie a bare token value is
+    /// wrapped in, paired with the expected cookie name. B349 (0.23.2)
+    /// "Normalize Ollama token-account entries the same way" added the Ollama
+    /// row: a saved account may hold a raw `__Secure-session` value or a full
+    /// Cookie header, and the raw form must become `__Secure-session=<value>`.
+    const NAMED_COOKIE_PROVIDERS: &[(ProviderId, &str)] = &[
+        (ProviderId::Claude, "sessionKey"),
+        (ProviderId::Ollama, "__Secure-session"),
+        (ProviderId::Manus, "session_id"),
+        (
+            ProviderId::CommandCode,
+            "__Secure-commandcode_prod_.session_token",
+        ),
+        (ProviderId::Notion, "token_v2"),
+        (ProviderId::Replicate, "sessionid"),
+        (ProviderId::Kimi, "kimi-auth"),
+    ];
+
+    fn padding_strategy() -> impl Strategy<Value = &'static str> {
+        prop_oneof![Just(""), Just(" "), Just("\t"), Just("  \n"), Just("\r\n")]
+    }
+
+    /// A bare cookie value: cookie-safe characters that can never contain '='
+    /// or a 'cookie:' marker, with optional surrounding whitespace.
+    fn bare_value_strategy() -> impl Strategy<Value = String> {
+        (
+            padding_strategy(),
+            string_regex("[A-Za-z0-9][A-Za-z0-9._~+/@-]{0,63}").expect("valid bare-value regex"),
+            padding_strategy(),
+        )
+            .prop_map(|(lead, core, trail)| format!("{lead}{core}{trail}"))
+    }
+
+    /// An input that already looks like a Cookie header: it always contains
+    /// '=' or a literal 'cookie:' marker, so normalization must return it
+    /// trimmed and unchanged.
+    fn cookie_shaped_strategy() -> impl Strategy<Value = String> {
+        let body = prop_oneof![
+            2 => string_regex("[A-Za-z0-9_-]{1,24}=[A-Za-z0-9 .,_~+/=%-]{0,48}")
+                .expect("valid pair regex"),
+            2 => string_regex("[A-Za-z0-9 _-]{0,24}cookie:[A-Za-z0-9 .,_=+/%-]{0,48}")
+                .expect("valid cookie-marker regex"),
+            1 => prop_oneof![
+                Just("Cookie: session=abc123".to_string()),
+                Just("cookie:x=y".to_string()),
+                Just("__Secure-session=already".to_string()),
+            ],
+        ];
+        (padding_strategy(), body, padding_strategy())
+            .prop_map(|(lead, middle, trail)| format!("{lead}{middle}{trail}"))
+    }
+
+    proptest! {
+        /// B349 (0.23.2): for every provider that names a cookie, a bare value
+        /// must normalize to `<cookie-name>=<value>`. Before the fix the Ollama
+        /// entry had `cookie_name: None`, so `abc123` stayed `abc123`.
+        #[test]
+        fn bare_values_become_named_cookie_pairs(
+            (case, token) in (
+                0usize..NAMED_COOKIE_PROVIDERS.len(),
+                bare_value_strategy(),
+            )
+        ) {
+            let (provider, cookie_name) = NAMED_COOKIE_PROVIDERS[case];
+            let header = TokenAccountSupport::normalized_cookie_header(provider, &token);
+            prop_assert_eq!(
+                header,
+                format!("{cookie_name}={}", token.trim()),
+                "provider {:?} token {:?}",
+                provider,
+                token
+            );
+        }
+
+        /// B349 (0.23.2): inputs that already carry '=' or a 'cookie:' marker
+        /// are full cookie material and must pass through with only trimming,
+        /// so pasted Cookie headers keep working for every named provider.
+        #[test]
+        fn cookie_shaped_inputs_pass_through_trimmed(
+            (case, token) in (
+                0usize..NAMED_COOKIE_PROVIDERS.len(),
+                cookie_shaped_strategy(),
+            )
+        ) {
+            let (provider, _) = NAMED_COOKIE_PROVIDERS[case];
+            let header = TokenAccountSupport::normalized_cookie_header(provider, &token);
+            prop_assert_eq!(
+                header.as_str(),
+                token.trim(),
+                "provider {:?} token {:?}",
+                provider,
+                token
+            );
+        }
+    }
+}
