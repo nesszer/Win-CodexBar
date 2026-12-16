@@ -375,3 +375,221 @@ mod tests {
         assert!(matches!(err, ProviderError::AuthRequired));
     }
 }
+
+#[cfg(test)]
+mod properties {
+    use super::*;
+    use proptest::prelude::*;
+    use proptest::string::string_regex;
+    use serde_json::{Map, Value, json};
+
+    /// The four wire fields of a NanoGPT `daily`/`monthly` usage block.
+    #[derive(Debug, Clone)]
+    struct MetricSpec {
+        used: f64,
+        remaining: f64,
+        percent_used: f64,
+        reset_at: i64,
+    }
+
+    /// Whether a usage block key is absent, JSON null, or an object — live
+    /// responses omit either block.
+    #[derive(Debug, Clone)]
+    enum UsageBlock {
+        Absent,
+        Null,
+        Present(MetricSpec),
+    }
+
+    /// Everything `usage_snapshot_from_response` reads from the wire.
+    #[derive(Debug, Clone)]
+    struct Case {
+        active: bool,
+        enforce_daily_limit: bool,
+        limits_daily: Option<f64>,
+        limits_monthly: f64,
+        period_end: String,
+        state: String,
+        grace_until: Option<String>,
+        daily: UsageBlock,
+        monthly: UsageBlock,
+    }
+
+    fn metric_spec() -> impl Strategy<Value = MetricSpec> {
+        (
+            -1.0e6f64..=1.0e9,
+            -1.0e6f64..=1.0e9,
+            -10.0f64..=10.0,
+            any::<i64>(),
+        )
+            .prop_map(|(used, remaining, percent_used, reset_at)| MetricSpec {
+                used,
+                remaining,
+                percent_used,
+                reset_at,
+            })
+    }
+
+    fn usage_block() -> impl Strategy<Value = UsageBlock> {
+        prop_oneof![
+            2 => Just(UsageBlock::Absent),
+            2 => Just(UsageBlock::Null),
+            6 => metric_spec().prop_map(UsageBlock::Present),
+        ]
+    }
+
+    fn text() -> impl Strategy<Value = String> {
+        string_regex("[ -~]{0,60}").expect("valid text regex")
+    }
+
+    fn case_strategy() -> impl Strategy<Value = Case> {
+        (
+            any::<bool>(),
+            any::<bool>(),
+            prop::option::of(-1.0e3f64..=1.0e9),
+            -1.0e3f64..=1.0e9,
+            text(),
+            text(),
+            prop::option::of(text()),
+            usage_block(),
+            usage_block(),
+        )
+            .prop_map(
+                |(
+                    active,
+                    enforce_daily_limit,
+                    limits_daily,
+                    limits_monthly,
+                    period_end,
+                    state,
+                    grace_until,
+                    daily,
+                    monthly,
+                )| Case {
+                    active,
+                    enforce_daily_limit,
+                    limits_daily,
+                    limits_monthly,
+                    period_end,
+                    state,
+                    grace_until,
+                    daily,
+                    monthly,
+                },
+            )
+    }
+
+    fn metric_json(metric: &MetricSpec) -> Value {
+        json!({
+            "used": metric.used,
+            "remaining": metric.remaining,
+            "percentUsed": metric.percent_used,
+            "resetAt": metric.reset_at,
+        })
+    }
+
+    fn response_json(case: &Case) -> Value {
+        let mut limits = Map::new();
+        limits.insert(
+            "daily".to_string(),
+            case.limits_daily.map_or(Value::Null, |v| json!(v)),
+        );
+        limits.insert("monthly".to_string(), json!(case.limits_monthly));
+
+        let mut response = Map::new();
+        response.insert("active".to_string(), json!(case.active));
+        response.insert("limits".to_string(), Value::Object(limits));
+        response.insert(
+            "enforceDailyLimit".to_string(),
+            json!(case.enforce_daily_limit),
+        );
+        response.insert(
+            "period".to_string(),
+            json!({ "currentPeriodEnd": case.period_end }),
+        );
+        response.insert("state".to_string(), json!(case.state));
+        response.insert(
+            "graceUntil".to_string(),
+            case.grace_until
+                .clone()
+                .map_or(Value::Null, |grace| json!(grace)),
+        );
+        for (key, block) in [("daily", &case.daily), ("monthly", &case.monthly)] {
+            match block {
+                UsageBlock::Absent => {}
+                UsageBlock::Null => {
+                    response.insert(key.to_string(), Value::Null);
+                }
+                UsageBlock::Present(metric) => {
+                    response.insert(key.to_string(), metric_json(metric));
+                }
+            }
+        }
+        Value::Object(response)
+    }
+
+    fn present_metric(block: &UsageBlock) -> Option<&MetricSpec> {
+        match block {
+            UsageBlock::Present(metric) => Some(metric),
+            _ => None,
+        }
+    }
+
+    fn expected_percent(percent_used: f64) -> f64 {
+        (percent_used * 100.0).clamp(0.0, 100.0)
+    }
+
+    proptest! {
+        /// B267 (0.38.3): "Fix NanoGPT usage parsing when the API omits the
+        /// monthly usage block" — for any daily/monthly presence combination
+        /// the response parses iff at least one block is present, the daily
+        /// block stays primary when present, and the monthly block becomes
+        /// the secondary only when both are present.
+        #[test]
+        fn response_parses_iff_a_usage_block_is_present(case in case_strategy()) {
+            let daily = present_metric(&case.daily);
+            let monthly = present_metric(&case.monthly);
+            let response: UsageResponse = serde_json::from_value(response_json(&case))
+                .expect("generated response should always deserialize");
+            let result = NanoGPTProvider::usage_snapshot_from_response(response);
+
+            if !case.active {
+                prop_assert!(matches!(result, Err(ProviderError::AuthRequired)));
+            } else if daily.is_none() && monthly.is_none() {
+                prop_assert!(matches!(result, Err(ProviderError::Parse(_))));
+            } else {
+                let usage = result.expect("a present usage block should parse");
+                let primary_metric = daily.or(monthly).expect("a usage block is present");
+                prop_assert!(
+                    (usage.primary.used_percent - expected_percent(primary_metric.percent_used))
+                        .abs()
+                        < 1e-9,
+                    "primary percent {} for {:?}",
+                    usage.primary.used_percent,
+                    primary_metric.percent_used
+                );
+                // The monthly block is the secondary window only when both
+                // blocks are present; daily alone or monthly alone stays
+                // single-windowed.
+                let secondary_metric = if daily.is_some() { monthly } else { None };
+                match secondary_metric {
+                    Some(metric) => {
+                        let secondary = usage
+                            .secondary
+                            .as_ref()
+                            .expect("monthly block should be the secondary window");
+                        prop_assert!(
+                            (secondary.used_percent - expected_percent(metric.percent_used))
+                                .abs()
+                                < 1e-9,
+                            "secondary percent {} for {:?}",
+                            secondary.used_percent,
+                            metric.percent_used
+                        );
+                    }
+                    None => prop_assert!(usage.secondary.is_none()),
+                }
+            }
+        }
+    }
+}
