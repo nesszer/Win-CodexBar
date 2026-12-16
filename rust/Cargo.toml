@@ -120,6 +120,7 @@ winreg = "0.55"
 tokio-test = "0.4"
 tempfile = "3"
 mockito = "1.4"
+proptest = { version = "1.12", default-features = false, features = ["std"] }
 
 [profile.release]
 opt-level = 3
