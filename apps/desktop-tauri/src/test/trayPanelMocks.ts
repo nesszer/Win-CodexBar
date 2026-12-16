@@ -23,6 +23,8 @@ export const tauriMocks = {
   getWorkAreaRect: vi.fn(),
   reanchorTrayPanel: vi.fn(),
   revealTrayPanelWindow: vi.fn(),
+  getSystemTheme: vi.fn().mockResolvedValue("dark"),
+  setTrayPanelTheme: vi.fn().mockResolvedValue(undefined),
   flyoutStoredSize: vi.fn().mockResolvedValue(null),
   setFlyoutSize: vi.fn().mockResolvedValue(undefined),
   resetFlyoutPosition: vi.fn().mockResolvedValue(undefined),

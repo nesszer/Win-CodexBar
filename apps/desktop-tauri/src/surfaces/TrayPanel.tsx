@@ -6,7 +6,7 @@ import type { LocaleKey } from "../i18n/keys";
 import { costPeriodShortLabel } from "../lib/costPeriod";
 import { useCurrency } from "../hooks/CurrencyProvider";
 import { sumDisplayCurrencyAmounts } from "../lib/currency";
-import { getUsageSpendSummary, resetFlyoutPosition } from "../lib/tauri";
+import { getUsageSpendSummary, resetFlyoutPosition, setTrayPanelTheme } from "../lib/tauri";
 import { useTrayPanelController } from "../hooks/useTrayPanelController";
 import { useStayAwakeStatus } from "../hooks/useStayAwakeStatus";
 import MenuCard from "../components/MenuCard";
@@ -28,14 +28,17 @@ import { EVENTS } from "../types/generated/bridgeNames";
  * 1. Overview (default): provider grid + all cards stacked
  * 2. Detail: click a provider in grid → show only that provider's card
  *
- * The panel is a light menu like the macOS menu, so the wrappers pin
- * `data-theme="light"` unless Settings > Theme is explicitly Dark.
+ * The wrappers carry the panel's theme: Settings > Theme Light or Dark as set,
+ * and Automatic the Windows app theme, like the Settings window. The light
+ * panel is the macOS-style light menu; the dark one uses the app's own dark
+ * tokens (tray-card-dark.css).
  */
 export default function TrayPanel({ state }: { state: BootstrapState }) {
   const stayAwakeHeld = useStayAwakeStatus();
   const {
     t,
     settings,
+    panelTheme: resolvedTheme,
     isRefreshing,
     refreshingProviderIds,
     hasCachedData,
@@ -88,8 +91,15 @@ export default function TrayPanel({ state }: { state: BootstrapState }) {
   } as CSSProperties;
   const hoverHighlight = settings.highlightMenuCardsOnHover ?? true;
   const movable = settings.trayPanelMovable ?? false;
-  // Light under `auto` and `light`, like the macOS menu; only an explicit `dark` opts out.
-  const panelTheme = settings.theme === "dark" ? "dark" : "light";
+  // Dark until an `auto` theme's first Windows read answers; the panel is not
+  // revealed before that (see useTrayPanelController).
+  const panelTheme = resolvedTheme ?? "dark";
+  // The native window fill and DWM border follow the page, so a dark panel
+  // has no light frame around it.
+  useEffect(() => {
+    if (resolvedTheme === null) return;
+    void Promise.resolve(setTrayPanelTheme(resolvedTheme === "dark")).catch(() => {});
+  }, [resolvedTheme]);
   const containerClassName = movable
     ? `${revealClassName} tray-panel-reveal--movable`
     : revealClassName;

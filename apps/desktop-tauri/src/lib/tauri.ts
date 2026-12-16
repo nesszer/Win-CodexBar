@@ -700,6 +700,14 @@ export function revealTrayPanelWindow(): Promise<void> {
   return invoke<void>(COMMANDS.reveal_tray_panel_window);
 }
 
+/**
+ * Match the tray panel's native window fill and DWM border to its resolved
+ * theme. The shell only acts for the flyout window.
+ */
+export function setTrayPanelTheme(dark: boolean): Promise<void> {
+  return invoke<void>(COMMANDS.set_tray_panel_theme, { dark });
+}
+
 export function getSystemAccentColor(): Promise<string | null> {
   return invoke<string | null>(COMMANDS.get_system_accent_color);
 }

@@ -205,8 +205,8 @@ fn abgr_to_hex(value: u32) -> String {
     format!("#{r:02x}{g:02x}{b:02x}")
 }
 
-/// The Windows app-theme setting (`"light"` or `"dark"`) for the Settings
-/// window under the `auto` theme.
+/// The Windows app-theme setting (`"light"` or `"dark"`) that the Settings
+/// window and the tray panel follow under the `auto` theme.
 ///
 /// Every native window is pinned to Dark (see `shell/settings_window.rs`), so
 /// `prefers-color-scheme` inside the webview always reports dark. This reads

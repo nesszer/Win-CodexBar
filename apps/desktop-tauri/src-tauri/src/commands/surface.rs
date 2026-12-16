@@ -111,6 +111,19 @@ pub fn reveal_tray_panel_window(
     crate::shell::activation::apply(&window, activation)
 }
 
+/// Match the tray panel's native window fill and DWM border to the theme its
+/// page resolved, so a dark panel has the Settings window's background and
+/// border instead of the light panel's hairline frame. `TrayPanel` calls it
+/// whenever its theme changes. Only the flyout is recolored; a call from any
+/// other window is a no-op.
+#[tauri::command]
+pub fn set_tray_panel_theme(window: tauri::WebviewWindow, dark: bool) -> Result<(), String> {
+    if window.label() != crate::shell::flyout_window::FLYOUT_LABEL {
+        return Ok(());
+    }
+    crate::shell::flyout_window::apply_theme(&window, dark)
+}
+
 #[tauri::command]
 pub fn close_settings_window(
     app: tauri::AppHandle,

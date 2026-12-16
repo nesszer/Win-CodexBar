@@ -1,12 +1,17 @@
 /*
- * Dark tray panel palette. TrayPanel pins `data-theme="light"` unless Settings >
- * Theme is explicitly Dark; this file only re-tints the panel for that case, for
- * both the classic and the modern look. The colours are the app's own dark tokens
- * (`--app-bg`, `--text-primary`, `--text-secondary` in tokens-and-forms.css), so the
- * panel matches the Settings window. The selection accent is left to the panel's
- * own tokens and the user's accent colour. It loads before
- * the tray stylesheets, and the `[data-theme="dark"]` wrapper gives each rule the
- * specificity to win.
+ * Dark tray panel palette. TrayPanel's wrapper is `data-theme="dark"` when Settings
+ * > Theme is Dark, or Automatic while the Windows app theme is dark; this file
+ * re-tints the panel for that case, for both the classic and the modern look. The
+ * colours are the app's own dark tokens (`--app-bg`, `--text-primary`,
+ * `--text-secondary` in tokens-and-forms.css), so the panel matches the Settings
+ * window. The selection accent is left to the panel's own tokens and the user's
+ * accent colour. It loads before the tray stylesheets, and the `[data-theme="dark"]`
+ * wrapper gives each rule the specificity to win.
+ *
+ * Like the Settings window, the dark panel draws no frame of its own: the native
+ * window has the Windows default border (`set_tray_panel_theme`), so the classic
+ * look's border stays a transparent 1px (the layout does not shift) and neither
+ * look keeps the light panel's inset top highlight.
  */
 
 :root:has(.tray-panel-reveal[data-theme="dark"]) {
@@ -15,8 +20,8 @@
 
 .tray-panel-reveal[data-theme="dark"] .menu-surface--tray,
 .tray-panel-reveal[data-theme="dark"] .menu-surface--tray.menu-surface--modern {
-  --mac-panel-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.06);
-  --mac-panel-border: rgba(255, 255, 255, 0.08);
+  --mac-panel-highlight: none;
+  --mac-panel-border: transparent;
   --mac-panel-fill: #1c1c1e;
   --surface-tint-rgb: 255, 255, 255;
   color-scheme: dark;
@@ -41,7 +46,7 @@
 }
 
 .tray-panel-reveal[data-theme="dark"] .menu-surface--tray.menu-surface--modern {
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  box-shadow: none;
 }
 
 .tray-panel-reveal[data-theme="dark"] .menu-surface--tray .provider-grid__item .provider-icon {

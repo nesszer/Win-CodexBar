@@ -451,6 +451,7 @@ export function createProofRouter(
     reanchor_tray_panel: () => null,
     reset_flyout_position: () => null,
     reveal_tray_panel_window: () => null,
+    set_tray_panel_theme: () => null,
     resize_float_bar: () => null,
     open_external_url: () => null,
     open_release_page: () => null,

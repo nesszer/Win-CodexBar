@@ -23,6 +23,7 @@ import { useNow } from "./useNow";
 import { useProviderSwitcherKeys } from "./useProviderSwitcherKeys";
 import { useSurfaceTarget } from "./useSurfaceMode";
 import { useTrayPanelLayout } from "./useTrayPanelLayout";
+import { useResolvedTheme } from "./useTheme";
 import type { MenuFooterRow } from "../components/MenuSurface";
 import { accountMenuAction } from "../lib/accountMenuRow";
 import { orderProviderSnapshots } from "../lib/providerOrder";
@@ -36,6 +37,8 @@ import {
 
 const TRAY_INITIAL_REFRESH_DELAY_MS = 250;
 const DENSE_OVERVIEW_THRESHOLD = 32;
+/** How often a visible tray panel re-reads the Windows app theme under `auto`. */
+const TRAY_SYSTEM_THEME_POLL_MS = 1_000;
 
 interface ProviderLinks {
   providerId: string;
@@ -76,6 +79,14 @@ export function useTrayPanelController(state: BootstrapState) {
 
   const trayScale = clampTrayScalePercent(settings.trayScalePercent) / 100;
   const panelStyle: TrayPanelStyle = settings.trayPanelStyle === "classic" ? "classic" : "modern";
+  // The panel's theme: an explicit Light or Dark as set, `auto` the Windows app
+  // theme (like the Settings window). Null until the first Windows read answers;
+  // the panel stays hidden until then. The flyout is hidden and shown rather
+  // than remounted, so the read repeats on focus and visibility changes and
+  // every second while it is visible.
+  const panelTheme = useResolvedTheme(settings.theme, {
+    pollMs: TRAY_SYSTEM_THEME_POLL_MS,
+  });
 
   const [appVersion, setAppVersion] = useState<string | null>(null);
   useEffect(() => {
@@ -319,7 +330,8 @@ export function useTrayPanelController(state: BootstrapState) {
   );
 
   const { layoutReady, requestLayout } = useTrayPanelLayout({
-    canMeasure: hasLoadedCache || sorted.length > 0,
+    // Waiting for the theme keeps the first reveal from flashing the wrong one.
+    canMeasure: (hasLoadedCache || sorted.length > 0) && panelTheme !== null,
     denseOverview: expectsDenseOverview,
     detailMode: selectedProviderId !== null,
     layoutKey,
@@ -401,6 +413,7 @@ export function useTrayPanelController(state: BootstrapState) {
     t,
     settings,
     panelStyle,
+    panelTheme,
     panelWidth,
     handleResizeStart: handleGestureStart,
     handleResize,
