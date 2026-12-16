@@ -19,7 +19,15 @@ thread_local! {
     static ORG_SERVER: std::cell::RefCell<mockito::ServerGuard> =
         std::cell::RefCell::new(mockito::Server::new());
     static ORG_FETCHER: ClaudeWebApiFetcher = ORG_SERVER.with(|server| {
-        ClaudeWebApiFetcher::new().with_base_url(server.borrow().url())
+        let mut fetcher = ClaudeWebApiFetcher::new().with_base_url(server.borrow().url());
+        // Loopback mock calls must not go through the developer's app or
+        // system proxy.
+        fetcher.client = reqwest::Client::builder()
+            .no_proxy()
+            .timeout(std::time::Duration::from_secs(30))
+            .build()
+            .expect("direct HTTP client");
+        fetcher
     });
     static RUNTIME: tokio::runtime::Runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()

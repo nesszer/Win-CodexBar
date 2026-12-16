@@ -944,8 +944,9 @@ mod properties {
     /// quoted into: `'...'` spans are literal, a `\` outside quotes escapes
     /// the next character, and unquoted whitespace or shell metacharacters
     /// end a word. An unquoted `||` chain therefore parses as operators and
-    /// many words, never as one command word.
-    fn posix_words(input: &str) -> Vec<String> {
+    /// many words, never as one command word. Expansion or globbing syntax
+    /// outside quotes is an error: a real shell would expand it.
+    fn posix_words(input: &str) -> Result<Vec<String>, char> {
         let mut words = Vec::new();
         let mut word = String::new();
         let mut started = false;
@@ -977,6 +978,7 @@ mod properties {
                         started = false;
                     }
                 }
+                c @ ('$' | '`' | '"' | '*' | '?' | '[' | '{' | '~' | '#' | '!') => return Err(c),
                 c => {
                     word.push(c);
                     started = true;
@@ -986,7 +988,7 @@ mod properties {
         if started {
             words.push(word);
         }
-        words
+        Ok(words)
     }
 
     fn host_strategy() -> impl Strategy<Value = String> {
@@ -1066,7 +1068,7 @@ mod properties {
                 .last()
                 .expect("ssh options end with the remote command");
             let expected = remote_sessions_command(RemoteSessionFetcher::BUNDLED_CLI_FALLBACK);
-            prop_assert_eq!(posix_words(command), vec![expected]);
+            prop_assert_eq!(posix_words(command), Ok(vec![expected]));
         }
 
         /// B107 (0.85.0): whatever the bundled CLI path contains, the remote
@@ -1089,7 +1091,7 @@ mod properties {
                 "sessions".to_string(),
                 "--json".to_string(),
             ];
-            prop_assert_eq!(posix_words(&command), expected);
+            prop_assert_eq!(posix_words(&command), Ok(expected));
         }
     }
 }

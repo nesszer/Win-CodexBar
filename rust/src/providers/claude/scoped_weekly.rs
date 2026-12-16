@@ -372,8 +372,10 @@ mod properties {
     }
 
     /// A valid-shaped entry with exactly one field replaced by an arbitrary
-    /// leaf: the shapes that used to fail the whole `limits` array.
-    fn broken_field_entry() -> impl Strategy<Value = Value> {
+    /// leaf: the shapes that used to fail the whole `limits` array. The
+    /// parser still accepts many of them (a numeric percent, a null reset, a
+    /// string id or name), so it also returns every slug the entry could take.
+    fn broken_field_entry() -> impl Strategy<Value = (Value, Vec<String>)> {
         (
             0usize..7,
             leaf_value(),
@@ -436,6 +438,13 @@ mod properties {
                         json!("2026-01-01T00:00:00Z")
                     },
                 );
+                let mut slugs = vec![
+                    slug_claude_model(&format!("model/{seed:x}")),
+                    slug_claude_model(name.trim()),
+                ];
+                if let Some(text) = bad.as_str() {
+                    slugs.push(slug_claude_model(text.trim()));
+                }
                 let _ = entry.insert(
                     "scope".to_string(),
                     if which == 6 {
@@ -444,7 +453,7 @@ mod properties {
                         Value::Object(scope)
                     },
                 );
-                Value::Object(entry)
+                (Value::Object(entry), slugs)
             })
     }
 
@@ -465,32 +474,47 @@ mod properties {
         })
     }
 
-    /// One `limits` array element plus, when it is a valid model-scoped weekly
-    /// entry, the `(slug, percent)` its window must carry.
-    fn limits_entry() -> impl Strategy<Value = (Value, Option<(String, f64)>)> {
+    /// Which window slug a `limits` element takes.
+    #[derive(Debug, Clone)]
+    enum Claim {
+        /// A valid model-scoped weekly entry: its slug and reported percent.
+        Valid(String, f64),
+        /// A broken entry the parser may still accept under any of these slugs.
+        Maybe(Vec<String>),
+        /// Never a weekly-scoped window.
+        Never,
+    }
+
+    fn limits_entry() -> impl Strategy<Value = (Value, Claim)> {
         prop_oneof![
             5 => valid_scoped_entry()
-                .prop_map(|(entry, slug, percent)| (entry, Some((slug, percent)))),
-            3 => broken_field_entry().prop_map(|entry| (entry, None)),
-            2 => leaf_value().prop_map(|entry| (entry, None)),
-            1 => small_array().prop_map(|entry| (entry, None)),
-            1 => arbitrary_object().prop_map(|entry| (entry, None)),
+                .prop_map(|(entry, slug, percent)| (entry, Claim::Valid(slug, percent))),
+            3 => broken_field_entry().prop_map(|(entry, slugs)| (entry, Claim::Maybe(slugs))),
+            2 => leaf_value().prop_map(|entry| (entry, Claim::Never)),
+            1 => small_array().prop_map(|entry| (entry, Claim::Never)),
+            1 => arbitrary_object().prop_map(|entry| (entry, Claim::Never)),
         ]
     }
 
     /// A `limits` array plus the `(slug, percent)` pairs that must each yield
-    /// a `claude-weekly-scoped-<slug>` window (first entry per slug wins,
-    /// matching `scoped_weekly_windows` dedup).
+    /// a `claude-weekly-scoped-<slug>` window. The first entry per slug wins,
+    /// matching `scoped_weekly_windows` dedup, so a valid entry is expected
+    /// only when no earlier entry could have taken its slug.
     fn limits_array() -> impl Strategy<Value = (Value, Vec<(String, f64)>)> {
         proptest::collection::vec(limits_entry(), 0..=8).prop_map(|entries| {
             let mut expected: Vec<(String, f64)> = Vec::new();
+            let mut claimed = std::collections::HashSet::new();
             let mut values = Vec::with_capacity(entries.len());
-            for (value, expected_entry) in entries {
-                if let Some((slug, percent)) = expected_entry
-                    && !expected.iter().any(|(seen, _)| *seen == slug)
-                {
-                    // `RateWindow` clamps a finite percent into 0..=100.
-                    expected.push((slug, percent.clamp(0.0, 100.0)));
+            for (value, claim) in entries {
+                match claim {
+                    Claim::Valid(slug, percent) => {
+                        if claimed.insert(slug.clone()) {
+                            // `RateWindow` clamps a finite percent into 0..=100.
+                            expected.push((slug, percent.clamp(0.0, 100.0)));
+                        }
+                    }
+                    Claim::Maybe(slugs) => claimed.extend(slugs),
+                    Claim::Never => {}
                 }
                 values.push(value);
             }
