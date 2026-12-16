@@ -73,7 +73,7 @@ impl TtyCommandRunner {
         which_with(
             tool,
             crate::codex_cli::locate_codex_binary,
-            crate::providers::claude::locate_claude_binary,
+            crate::claude_cli::locate_claude_binary,
             find_helper,
         )
     }

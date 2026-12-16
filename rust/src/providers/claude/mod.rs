@@ -38,9 +38,9 @@ use crate::core::{
     ProviderFetchResult, ProviderId, RateWindow, SourceMode, UsageSnapshot,
 };
 
+pub use crate::claude_cli::locate_claude_binary;
 use admin_api::ClaudeAdminApiFetcher;
 use cli_binary::detect_claude_version;
-pub use cli_binary::locate_claude_binary;
 use cli_probe::{
     claude_cli_error_from_output, fetch_claude_cli_usage_text, redacted_probe_screen,
     resolve_claude_cli_path,

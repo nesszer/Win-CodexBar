@@ -1,6 +1,6 @@
-use super::cli_binary::locate_claude_binary;
 use super::cli_text::is_workspace_trust_prompt;
 use super::{ClaudeProvider, accounts, auto_precision, cli_screen, trust_dialog, unix_now_secs};
+use crate::claude_cli::locate_claude_binary;
 use crate::core::ProviderError;
 use crate::tty::runner::{TtyCommandOptions, TtyCommandRunner};
 use std::time::{Duration, Instant};
