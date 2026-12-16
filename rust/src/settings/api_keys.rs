@@ -891,3 +891,55 @@ mod tests {
         assert_eq!(keys.api_version("azureopenai"), None);
     }
 }
+
+#[cfg(test)]
+mod properties {
+    use super::*;
+    use proptest::prelude::*;
+    use proptest::sample::select;
+    use proptest::string::string_regex;
+
+    /// The masking contract restated independently: count characters, never
+    /// bytes, so multi-byte UTF-8 cannot split a code point.
+    fn spec_mask(api_key: &str) -> String {
+        let chars: Vec<char> = api_key.chars().collect();
+        if chars.len() > 12 {
+            let prefix: String = chars.iter().take(4).collect();
+            let suffix: String = chars.iter().skip(chars.len() - 4).collect();
+            format!("{prefix}...{suffix}")
+        } else if chars.len() > 4 {
+            let prefix: String = chars.iter().take(4).collect();
+            format!("{prefix}...")
+        } else {
+            "****".to_string()
+        }
+    }
+
+    /// API-key-shaped inputs 0..=40 characters: ASCII runs, a mixed alphabet
+    /// with 2-, 3- and 4-byte UTF-8 (so byte offsets land inside code points),
+    /// and arbitrary strings.
+    fn api_key_string() -> impl Strategy<Value = String> {
+        prop_oneof![
+            3 => string_regex("[A-Za-z0-9_-]{0,40}").expect("ascii api key regex"),
+            4 => proptest::collection::vec(
+                select(vec![
+                    'a', 'k', 'Z', '9', '-', '_', ' ', '.', '/', 'é', 'ñ', 'ü', 'ß', 'ø', '中',
+                    '文', 'あ', 'ア', '€', '£', '¿', '¡', '😀', '🚀', '🎉', '\u{301}',
+                ]),
+                0..=40usize,
+            )
+            .prop_map(|chars| chars.into_iter().collect()),
+            1 => any::<String>(),
+        ]
+    }
+
+    proptest! {
+        /// B275 (0.37.6): mask_api_key must never slice through a UTF-8
+        /// boundary; the mask is the first 4 chars + last 4 chars for more
+        /// than 12 chars, first 4 chars + "..." for 5-12, else "****".
+        #[test]
+        fn mask_api_key_masks_by_character_count(key in api_key_string()) {
+            prop_assert_eq!(mask_api_key(&key), spec_mask(&key), "api_key {:?}", key);
+        }
+    }
+}
