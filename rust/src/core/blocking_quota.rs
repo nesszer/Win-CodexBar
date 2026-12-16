@@ -189,3 +189,175 @@ mod tests {
         assert!(!blocked.primary && blocked.extra.iter().all(|flag| !flag));
     }
 }
+
+#[cfg(test)]
+mod properties {
+    use super::*;
+    use chrono::{Duration, TimeZone};
+    use proptest::prelude::*;
+
+    fn ts(secs: i64) -> DateTime<Utc> {
+        Utc.timestamp_opt(secs, 0).single().unwrap()
+    }
+
+    /// Window lengths covering None (the 5-hour session default), shorter,
+    /// equal and longer-than-blocker cases around the canonical cadences.
+    fn window_minutes_strategy() -> impl Strategy<Value = Option<u32>> {
+        prop_oneof![
+            2 => Just(None),
+            8 => prop::sample::select(vec![
+                30u32, 60, 299, 300, 301, 600, 10_079, 10_080, 10_081, 43_199, 43_200,
+                43_201, 86_400,
+            ])
+            .prop_map(Some),
+        ]
+    }
+
+    /// Used percentages including values that clamp, sit just under 100 and
+    /// non-finite input (normalized to 0 by `RateWindow`).
+    fn used_percent_strategy() -> impl Strategy<Value = f64> {
+        prop_oneof![
+            1 => Just(f64::NAN),
+            1 => Just(f64::INFINITY),
+            2 => Just(-5.0),
+            1 => Just(0.0),
+            2 => Just(99.999),
+            3 => Just(100.0),
+            1 => Just(100.4),
+            1 => Just(150.0),
+            6 => (0u32..=10_000).prop_map(|v| f64::from(v) / 100.0),
+        ]
+    }
+
+    /// Blocker reset offsets around `now`, including the exact boundary and
+    /// the unknown-reset case.
+    fn reset_offset_strategy() -> impl Strategy<Value = Option<i64>> {
+        prop_oneof![
+            2 => Just(None),
+            3 => prop::sample::select(vec![-1i64, 0, 1, -120, 120]).prop_map(Some),
+            5 => (-200_000i64..=200_000).prop_map(Some),
+        ]
+    }
+
+    #[derive(Debug)]
+    struct BlockCase {
+        window_minutes: Option<u32>,
+        window_used: f64,
+        informational: bool,
+        blocker_minutes: Option<u32>,
+        blocker_used: f64,
+        blocker_reset_offset: Option<i64>,
+    }
+
+    fn block_case() -> impl Strategy<Value = BlockCase> {
+        (
+            window_minutes_strategy(),
+            used_percent_strategy(),
+            any::<bool>(),
+            window_minutes_strategy(),
+            used_percent_strategy(),
+            reset_offset_strategy(),
+        )
+            .prop_map(
+                |(
+                    window_minutes,
+                    window_used,
+                    informational,
+                    blocker_minutes,
+                    blocker_used,
+                    blocker_reset_offset,
+                )| BlockCase {
+                    window_minutes,
+                    window_used,
+                    informational,
+                    blocker_minutes,
+                    blocker_used,
+                    blocker_reset_offset,
+                },
+            )
+    }
+
+    proptest! {
+        /// B191 (0.61.0): while the monthly membership pool is exhausted, the
+        /// shorter Kimi windows read "Blocked by monthly limit"; a window is
+        /// blocked exactly when a strictly longer blocker lane is exhausted
+        /// (used >= 100%) and its reset is still in the future or unknown.
+        #[test]
+        fn shorter_window_blocked_exactly_while_longer_blocker_is_exhausted_and_unexpired(
+            case in block_case(),
+        ) {
+            let now = ts(1_800_000_000);
+            let mut window = RateWindow::with_details(
+                case.window_used,
+                case.window_minutes,
+                None,
+                None,
+            );
+            window.is_informational = case.informational;
+            let blocker_reset = case
+                .blocker_reset_offset
+                .map(|offset| now + Duration::seconds(offset));
+            let blocker = RateWindow::with_details(
+                case.blocker_used,
+                case.blocker_minutes,
+                blocker_reset,
+                None,
+            );
+
+            let got = is_blocked_by(&window, &blocker, now);
+            let window_minutes = case.window_minutes.unwrap_or(SESSION_WINDOW_MINUTES);
+            let expected = !case.informational
+                && case
+                    .blocker_minutes
+                    .is_some_and(|minutes| minutes > window_minutes)
+                && 100.0 - blocker.used_percent <= 0.0
+                && blocker_reset.is_none_or(|reset| reset > now);
+            prop_assert_eq!(
+                got,
+                expected,
+                "window_minutes={:?} window_used={} informational={} \
+                 blocker_minutes={:?} blocker_used={} reset_offset={:?}",
+                case.window_minutes,
+                case.window_used,
+                case.informational,
+                case.blocker_minutes,
+                case.blocker_used,
+                case.blocker_reset_offset,
+            );
+        }
+
+        /// B191 (0.61.0): the block lifts at the exhausted blocker's own
+        /// reset — strictly before it the shorter window is blocked, at and
+        /// after it the block is gone.
+        #[test]
+        fn exhausted_longer_blocker_blocks_strictly_until_its_reset(
+            offset in prop_oneof![
+                2 => prop::sample::select(vec![-7200i64, -121, -120, -1, 0, 1, 120, 121, 7200])
+                    .prop_map(Some),
+                1 => Just(None),
+                3 => (-100_000i64..=100_000).prop_map(Some),
+            ],
+        ) {
+            let now = ts(1_800_000_000);
+            let window = RateWindow::with_details(10.0, Some(10_080), None, None);
+            let blocker_reset = offset.map(|seconds| now + Duration::seconds(seconds));
+            let blocker = RateWindow::with_details(100.0, Some(43_200), blocker_reset, None);
+
+            // Boundary offsets are asserted deterministically first.
+            for edge in [-1i64, 0, 1] {
+                let edge_reset = now + Duration::seconds(edge);
+                let edge_blocker =
+                    RateWindow::with_details(100.0, Some(43_200), Some(edge_reset), None);
+                assert_eq!(
+                    is_blocked_by(&window, &edge_blocker, now),
+                    edge > 0,
+                    "edge offset {edge}"
+                );
+            }
+
+            let got = is_blocked_by(&window, &blocker, now);
+            let expected = blocker_reset.is_none_or(|reset| reset > now);
+            prop_assert_eq!(got, expected, "offset={:?}", offset);
+        }
+    }
+}

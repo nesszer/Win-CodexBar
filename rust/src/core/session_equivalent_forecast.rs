@@ -517,3 +517,275 @@ pub use history::*;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod properties {
+    use super::*;
+    use chrono::{Duration, TimeZone};
+    use proptest::prelude::*;
+
+    fn ts(secs: i64) -> DateTime<Utc> {
+        Utc.timestamp_opt(secs, 0).single().unwrap()
+    }
+
+    fn entry(captured: i64, used: f64, resets: i64) -> PlanUtilizationHistoryEntry {
+        PlanUtilizationHistoryEntry {
+            captured_at: ts(captured),
+            used_percent: used,
+            resets_at: Some(ts(resets)),
+        }
+    }
+
+    /// Everything needed to rebuild one generated history deterministically.
+    #[derive(Debug)]
+    struct HistoryCase {
+        /// Captures between pre-reversal entries (seconds).
+        pre_gaps: Vec<i64>,
+        /// Reset deltas between pre-reversal entries; one position jumps back.
+        pre_steps: Vec<i64>,
+        /// Index of the pre-reversal entry whose reset steps backward.
+        jump_idx: usize,
+        /// How far that reset steps backward (always > RESET_TOLERANCE_SECS).
+        jump_size: i64,
+        /// First pre-reversal reset, seconds after the old base time.
+        pre_reset0: i64,
+        /// Used percent per pre-reversal entry.
+        pre_used: Vec<f64>,
+        /// Completed 5-hour windows in the recent segment.
+        recent_windows: usize,
+        /// Days between the old pre-reversal base and the recent base.
+        gap_days: i64,
+        /// Absolute recent base time (seconds since epoch).
+        recent_base: i64,
+        /// Weekly reset offset after `recent_base`.
+        weekly_reset_offset: i64,
+        /// Old-segment weekly reset offset after the old base time.
+        old_weekly_reset_offset: i64,
+        /// Used percent of each recent window's mid-session capture.
+        recent_mid_used: Vec<f64>,
+        /// Used percent of each recent window's end-session capture.
+        recent_end_used: Vec<f64>,
+        /// Used percent of the open current session capture.
+        recent_current_used: f64,
+        sample_limit: usize,
+    }
+
+    fn pct_strategy() -> impl Strategy<Value = f64> {
+        (0u32..=10_000).prop_map(|v| f64::from(v) / 100.0)
+    }
+
+    fn vec6<T: Strategy>(inner: T) -> impl Strategy<Value = Vec<T::Value>> {
+        prop::collection::vec(inner, 6..=6)
+    }
+
+    fn history_case() -> impl Strategy<Value = HistoryCase> {
+        (
+            (
+                vec6(300i64..=1_500),
+                vec6(0i64..=1_200),
+                1usize..=5,
+                3_000i64..=10_000,
+                15_000i64..=18_000,
+                vec6(pct_strategy()),
+            ),
+            (
+                3usize..=6,
+                20i64..=200,
+                1_600_000_000i64..=1_800_000_000,
+                500_000i64..=604_800,
+                400_000i64..=600_000,
+                vec6(pct_strategy()),
+                vec6(pct_strategy()),
+                pct_strategy(),
+                3usize..=12,
+            ),
+        )
+            .prop_map(|(pre, recent)| {
+                let (pre_gaps, pre_steps, jump_idx, jump_size, pre_reset0, pre_used) = pre;
+                let (
+                    recent_windows,
+                    gap_days,
+                    recent_base,
+                    weekly_reset_offset,
+                    old_weekly_reset_offset,
+                    recent_mid_used,
+                    recent_end_used,
+                    recent_current_used,
+                    sample_limit,
+                ) = recent;
+                HistoryCase {
+                    pre_gaps,
+                    pre_steps,
+                    jump_idx,
+                    jump_size,
+                    pre_reset0,
+                    pre_used,
+                    recent_windows,
+                    gap_days,
+                    recent_base,
+                    weekly_reset_offset,
+                    old_weekly_reset_offset,
+                    recent_mid_used,
+                    recent_end_used,
+                    recent_current_used,
+                    sample_limit,
+                }
+            })
+    }
+
+    /// Build the generated histories plus `now` and the open session's reset.
+    ///
+    /// The session series is a pre-reversal segment (old captures whose reset
+    /// times mostly step forward with one backward correction) followed by a
+    /// recent segment of completed 5-hour windows plus the open current
+    /// session, mirroring `completed_session_histories` in tests.rs.
+    fn build_history(case: &HistoryCase) -> (Vec<PlanUtilizationSeriesHistory>, i64, i64) {
+        let session_secs = i64::from(SESSION_WINDOW_MINUTES) * 60;
+        let old_base = case.recent_base - case.gap_days * 86_400;
+        let old_weekly_reset = old_base + case.old_weekly_reset_offset;
+        let recent_weekly_reset = case.recent_base + case.weekly_reset_offset;
+
+        let mut session_entries: Vec<PlanUtilizationHistoryEntry> = Vec::new();
+        let mut weekly_entries: Vec<PlanUtilizationHistoryEntry> = Vec::new();
+
+        // Pre-reversal segment: captures every few minutes, resets stepping
+        // forward until `jump_idx`, where the reset jumps backward.
+        let n_pre = case.pre_gaps.len();
+        let mut captured = old_base;
+        let mut reset = old_base + case.pre_reset0;
+        for i in 0..n_pre {
+            captured += case.pre_gaps[i];
+            if i == case.jump_idx {
+                reset -= case.jump_size;
+            } else {
+                reset += case.pre_steps[i];
+            }
+            // Keep the reset inside the plausible window for this capture.
+            reset = reset.clamp(captured - 100, captured + 18_000);
+            session_entries.push(entry(captured, case.pre_used[i], reset));
+            weekly_entries.push(entry(captured, 0.0, old_weekly_reset));
+            // Window-start anchor for this entry's group (reset - 5h - 30s).
+            weekly_entries.push(entry(reset - session_secs - 30, 0.0, old_weekly_reset));
+        }
+
+        // Recent segment: `recent_windows` completed back-to-back 5-hour
+        // windows, each with a mid and an end capture, plus the open session.
+        let k = i64::try_from(case.recent_windows).unwrap();
+        let now_secs = case.recent_base + k * session_secs + 1_800;
+        let current_end = case.recent_base + (k + 1) * session_secs;
+        for i in 0..case.recent_windows {
+            let start = case.recent_base + i64::try_from(i).unwrap() * session_secs;
+            let end = start + session_secs;
+            session_entries.push(entry(start + 60, case.recent_mid_used[i], end));
+            session_entries.push(entry(end - 60, case.recent_end_used[i], end));
+            weekly_entries.push(entry(start - 30, 0.0, recent_weekly_reset));
+            weekly_entries.push(entry(start + 60, 0.0, recent_weekly_reset));
+            weekly_entries.push(entry(end - 60, 0.0, recent_weekly_reset));
+            weekly_entries.push(entry(end, 0.0, recent_weekly_reset));
+        }
+        session_entries.push(entry(now_secs, case.recent_current_used, current_end));
+        weekly_entries.push(entry(now_secs, 0.0, recent_weekly_reset));
+
+        // Weekly used_percent rises monotonically with capture time so every
+        // completed group observes a positive weekly burn; the linear ramp
+        // already keeps every value inside the plausible 0..=100 band.
+        let mut all_captures: Vec<i64> = session_entries
+            .iter()
+            .chain(weekly_entries.iter())
+            .map(|e| e.captured_at.timestamp())
+            .collect();
+        all_captures.sort_unstable();
+        let c_lo = all_captures[0];
+        let c_hi = all_captures[all_captures.len() - 1];
+        let span = (c_hi - c_lo).max(1) as f64;
+        for entry in weekly_entries.iter_mut() {
+            let c = entry.captured_at.timestamp();
+            entry.used_percent = (10.0 + 55.0 * (c - c_lo) as f64 / span).clamp(0.0, 100.0);
+        }
+
+        session_entries.sort_by_key(|e| e.captured_at);
+        weekly_entries.sort_by_key(|e| e.captured_at);
+
+        let histories = vec![
+            PlanUtilizationSeriesHistory {
+                name: PlanUtilizationSeriesName::Session,
+                window_minutes: SESSION_WINDOW_MINUTES,
+                entries: session_entries,
+            },
+            PlanUtilizationSeriesHistory {
+                name: PlanUtilizationSeriesName::Weekly,
+                window_minutes: WEEKLY_WINDOW_MINUTES,
+                entries: weekly_entries,
+            },
+        ];
+        (histories, now_secs, current_end)
+    }
+
+    /// Mirror of the estimator's grouping scan: returns the index where the
+    /// last reset reversal starts a new history segment (0 when none).
+    fn last_reversal_start(entries: &[PlanUtilizationHistoryEntry]) -> usize {
+        let session_duration = Duration::seconds(i64::from(SESSION_WINDOW_MINUTES) * 60);
+        let mut last_group_reset: Option<DateTime<Utc>> = None;
+        let mut start = 0usize;
+        for (index, entry) in entries.iter().enumerate() {
+            if !entry.used_percent.is_finite() || !(0.0..=100.0).contains(&entry.used_percent) {
+                continue;
+            }
+            let Some(resets_at) = entry.resets_at else {
+                continue;
+            };
+            if !is_plausible_reset(resets_at, entry.captured_at, session_duration) {
+                continue;
+            }
+            let Some(last) = last_group_reset else {
+                last_group_reset = Some(resets_at);
+                continue;
+            };
+            let delta = (last - resets_at).num_seconds().abs();
+            if delta <= RESET_TOLERANCE_SECS {
+                continue;
+            }
+            last_group_reset = Some(resets_at);
+            if last > resets_at {
+                start = index;
+            }
+        }
+        start
+    }
+
+    proptest! {
+        /// B126 (0.85.0): an older session reset that later moved backward no
+        /// longer hides the forecast — a reset reversal starts a new history
+        /// segment, so the estimate equals the estimate computed from the
+        /// post-reversal history alone.
+        #[test]
+        fn reset_reversal_never_combines_samples_across_it(
+            case in history_case(),
+        ) {
+            let (histories, now_secs, current_end) = build_history(&case);
+            let now = ts(now_secs);
+            let current = ts(current_end);
+
+            let full = SessionEquivalentBurnEstimator::estimate(
+                &histories,
+                Some(current),
+                now,
+                case.sample_limit,
+            );
+
+            let session_entries = &histories[0].entries;
+            let split = last_reversal_start(session_entries);
+
+            let mut suffix_histories = histories.clone();
+            suffix_histories[0].entries = session_entries[split..].to_vec();
+            let suffix = SessionEquivalentBurnEstimator::estimate(
+                &suffix_histories,
+                Some(current),
+                now,
+                case.sample_limit,
+            );
+
+            prop_assert_eq!(full, suffix, "split={}", split);
+        }
+    }
+}
