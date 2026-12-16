@@ -122,13 +122,6 @@ tempfile = "3"
 mockito = "1.4"
 proptest = { version = "1.12", default-features = false, features = ["std"] }
 
-[profile.release]
-opt-level = 3
-lto = true
-codegen-units = 1
-strip = true
-panic = "abort"
-
 [[bin]]
 name = "codexbar"
 path = "src/main.rs"
