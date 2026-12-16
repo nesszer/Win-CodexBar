@@ -9,7 +9,7 @@
 //! Ported from upstream `ClaudeCLIScreen.swift` (v0.65.0). The screen has no
 //! scrollback: erased or scrolled-off content is never reused.
 
-/// Screen width, equal to the PTY columns in `cli::tty_runner`.
+/// Screen width, equal to the PTY columns in `tty::runner`.
 pub(super) const COLUMNS: usize = 160;
 /// Screen height, equal to the rows of the Claude usage PTY (`claude/mod.rs`).
 /// Claude Code 2.1.294's `/usage` panel adds session stats above the quota rows

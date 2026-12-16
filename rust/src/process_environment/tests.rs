@@ -6,8 +6,8 @@ use std::ffi::OsString;
 use std::panic::{self, AssertUnwindSafe};
 
 use super::ProcessEnvironment;
-use crate::cli::tty_runner::TtyCommandOptions;
 use crate::core::{ProviderId, TokenAccount, TokenAccountKind, TokenAccountOverride};
+use crate::tty::runner::TtyCommandOptions;
 
 const SENTINEL: &str = "sentinel-environment-value-must-not-be-rendered";
 const SENTINEL_KEY: &str = "CODEXBAR_TEST_SENTINEL_SECRET";

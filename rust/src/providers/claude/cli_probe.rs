@@ -1,8 +1,8 @@
 use super::cli_binary::locate_claude_binary;
 use super::cli_text::is_workspace_trust_prompt;
 use super::{ClaudeProvider, accounts, auto_precision, cli_screen, trust_dialog, unix_now_secs};
-use crate::cli::tty_runner::{TtyCommandOptions, TtyCommandRunner};
 use crate::core::ProviderError;
+use crate::tty::runner::{TtyCommandOptions, TtyCommandRunner};
 use std::time::{Duration, Instant};
 
 const CLAUDE_PROBE_SESSION_ID_FILE: &str = ".codexbar-session-id";
@@ -323,7 +323,7 @@ struct ClaudePtyProbeOptions {
     initial_delay_secs: f64,
     script_char_delay_secs: f64,
     script_line_delay_secs: f64,
-    screen_responder: Option<crate::cli::tty_responder::ScreenResponder>,
+    screen_responder: Option<crate::tty::responder::ScreenResponder>,
     /// Re-type the script at these offsets while no done marker is visible.
     script_retry_delays_secs: &'static [f64],
     script_done_substrings: &'static [&'static str],
@@ -559,7 +559,7 @@ async fn run_claude_pty_probe(
                 .run(&claude_path.to_string_lossy(), probe.script, options)
                 .map(|result| result.text)
                 .map_err(|error| match error {
-                    crate::cli::tty_runner::TtyCommandError::TimedOut => ProviderError::Timeout,
+                    crate::tty::runner::TtyCommandError::TimedOut => ProviderError::Timeout,
                     other => ProviderError::Other(format!("Claude CLI failed: {}", other)),
                 })
         })
