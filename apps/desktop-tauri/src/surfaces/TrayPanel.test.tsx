@@ -1598,7 +1598,7 @@ describe("TrayPanel provider grid", () => {
     const themeOf = async (theme: SettingsSnapshot["theme"]) => {
       const view = renderTrayPanel([provider("codex", "Codex", 61)], { theme });
       await screen.findByRole("button", { name: "Refresh" });
-      const attr = view.container.querySelector("[data-theme]")?.getAttribute("data-theme");
+      const attr = view.container.querySelector(".tray-panel-reveal")?.getAttribute("data-theme");
       view.unmount();
       return attr;
     };
