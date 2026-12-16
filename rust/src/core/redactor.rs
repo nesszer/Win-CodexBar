@@ -291,3 +291,86 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod properties {
+    use super::*;
+    use proptest::prelude::*;
+    use proptest::string::string_regex;
+
+    /// One secret-bearing template per `SecretRedactor::redact` rule, in the
+    /// order the rules run. `{s}` is replaced by the generated secret.
+    const SECRET_FORMS: [&str; 6] = [
+        "Bearer {s}",
+        "Cookie: session={s}",
+        "https://api.example.com/cb?token={s}&x=1",
+        "{\"access_token\":\"{s}\"}",
+        "api_key={s}",
+        "sk-{s}",
+    ];
+
+    fn secret_strategy() -> impl Strategy<Value = String> {
+        string_regex("[A-Za-z0-9]{8,40}").expect("valid secret regex")
+    }
+
+    /// Filler carries no letters or digits, so it can never form a keyword or
+    /// contain the secret.
+    fn filler_strategy() -> impl Strategy<Value = String> {
+        string_regex("[ .,:()]{0,20}").expect("valid filler regex")
+    }
+
+    /// `(prefix, form index, secret, suffix)`; the test renders the text.
+    fn case_strategy() -> impl Strategy<Value = (String, usize, String, String)> {
+        (
+            filler_strategy(),
+            0usize..SECRET_FORMS.len(),
+            secret_strategy(),
+            filler_strategy(),
+        )
+    }
+
+    fn render_case(case: &(String, usize, String, String)) -> (String, String) {
+        let (prefix, form, secret, suffix) = case;
+        let text = format!(
+            "{prefix} {} {suffix}",
+            SECRET_FORMS[*form].replace("{s}", secret)
+        );
+        (text, secret.clone())
+    }
+
+    proptest! {
+        /// Bug regression property (0.23.5, fix commit ac0de78f5 "fix: redact
+        /// secrets from provider errors"): provider refresh errors could carry
+        /// tokens, cookies and API keys to the frontend and logs, so every
+        /// secret-bearing form must lose the secret and gain `[REDACTED]`.
+        #[test]
+        fn generated_secrets_are_redacted(case in case_strategy()) {
+            let (text, secret) = render_case(&case);
+            let redacted = SecretRedactor::redact(&text);
+            prop_assert!(
+                !redacted.contains(secret.as_str()),
+                "secret survived redaction in {text:?} -> {redacted:?}"
+            );
+            prop_assert!(
+                redacted.contains("[REDACTED]"),
+                "no [REDACTED] marker in {text:?} -> {redacted:?}"
+            );
+        }
+
+        /// Bug regression property (0.23.5, fix commit ac0de78f5 "fix: redact
+        /// secrets from provider errors"): provider refresh errors could carry
+        /// tokens, cookies and API keys to the frontend and logs, so `redact`
+        /// must never panic and must leave no API-key-shaped token matching the
+        /// API key rule's own pattern.
+        #[test]
+        fn redact_never_panics_and_leaves_no_api_key_shape(
+            input in prop_oneof![any::<String>(), "\\PC{0,200}"]
+        ) {
+            let redacted = SecretRedactor::redact(&input);
+            prop_assert!(
+                !api_key_regex().is_match(&redacted),
+                "API-key-shaped token survived in {input:?} -> {redacted:?}"
+            );
+        }
+    }
+}
