@@ -192,6 +192,8 @@ const DWMWA_BORDER_COLOR: u32 = 34;
 
 /// The tray panel's DWM border for its theme: the light hairline on a light
 /// panel, the Windows default (the Settings window's border) on a dark one.
+/// `DWMWA_COLOR_NONE` (0xFFFF_FFFE) here would drop the dark panel's border
+/// altogether.
 #[cfg(windows)]
 const fn tray_panel_border_color(dark: bool) -> u32 {
     if dark {
@@ -238,10 +240,14 @@ pub fn light_panel_chrome(win: &tauri::WebviewWindow) {
 /// Recolor the tray panel's DWM border for the theme its page resolved. The
 /// light panel keeps the hairline that [`light_panel_chrome`] set; a dark one
 /// gets the Windows default border, the same as the Settings window.
+///
+/// Fails only when the window has no Win32 handle. Windows 10 rejects the
+/// attribute; that is logged and the panel keeps its border, as in
+/// [`light_panel_chrome`].
 #[cfg(windows)]
-pub fn tray_panel_border(win: &tauri::WebviewWindow, dark: bool) {
+pub fn tray_panel_border(win: &tauri::WebviewWindow, dark: bool) -> Result<(), String> {
     let Some(hwnd) = root_hwnd(win) else {
-        return;
+        return Err("dwm: the tray panel has no Win32 window handle".into());
     };
     let border = tray_panel_border_color(dark);
     // SAFETY: `hwnd` is the live root window of `win`, and `border` outlives
@@ -254,7 +260,12 @@ pub fn tray_panel_border(win: &tauri::WebviewWindow, dark: bool) {
             4,
         )
     };
-    tracing::info!("dwm: tray panel dark={dark} border_color={r:#x}");
+    if r < 0 {
+        tracing::warn!("dwm: tray panel dark={dark} border_color failed: {r:#x}");
+    } else {
+        tracing::info!("dwm: tray panel dark={dark} border_color={r:#x}");
+    }
+    Ok(())
 }
 
 /// The top-level window that owns `win`'s webview, the one DWM draws.
@@ -389,7 +400,9 @@ pub fn force_dark_caption_resizable(_win: &tauri::WebviewWindow) {}
 pub fn light_panel_chrome(_win: &tauri::WebviewWindow) {}
 
 #[cfg(not(windows))]
-pub fn tray_panel_border(_win: &tauri::WebviewWindow, _dark: bool) {}
+pub fn tray_panel_border(_win: &tauri::WebviewWindow, _dark: bool) -> Result<(), String> {
+    Ok(())
+}
 
 #[cfg(all(test, windows))]
 mod tests {

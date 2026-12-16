@@ -10,8 +10,12 @@ const SYSTEM_THEME_POLL_MS = 30_000;
 /**
  * How long `useResolvedTheme` waits for its first Windows read before it
  * falls back to dark, the theme the shell reports when it cannot read the OS.
+ * The read is a registry lookup that answers in a few milliseconds, so this
+ * only ends a bridge that hangs, which would otherwise keep the tray panel
+ * hidden for good. It is long on purpose: a shorter one could show dark and
+ * then flip to a slow Light answer.
  */
-export const SYSTEM_THEME_FIRST_READ_TIMEOUT_MS = 500;
+export const SYSTEM_THEME_FIRST_READ_TIMEOUT_MS = 1_500;
 
 function prefersLight(): boolean {
   if (typeof window === "undefined" || !window.matchMedia) {
@@ -143,9 +147,10 @@ export interface UseResolvedThemeOptions {
  * touching the page. Explicit `light` and `dark` resolve at once. `auto`
  * follows the Windows app theme read through the shell, the same way Settings
  * does, and stays `null` until the first read answers, so a caller can hold
- * its first paint until the theme is known. A failed read, or none within
- * SYSTEM_THEME_FIRST_READ_TIMEOUT_MS, falls back to dark; a later failure
- * keeps the last answer.
+ * its first paint until the theme is known. Leaving `auto` drops the answer,
+ * so coming back to it waits for a fresh read instead of showing a stale one.
+ * A failed read, or none within SYSTEM_THEME_FIRST_READ_TIMEOUT_MS, falls
+ * back to dark; a later failure keeps the last answer.
  */
 export function useResolvedTheme(
   preference: ThemePreference,
@@ -169,6 +174,7 @@ export function useResolvedTheme(
     return () => {
       window.clearTimeout(timeout);
       stop();
+      setSystemTheme(null);
     };
   }, [preference, pollMs]);
 

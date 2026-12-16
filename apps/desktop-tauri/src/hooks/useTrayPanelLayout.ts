@@ -27,6 +27,11 @@ export interface TrayPanelLayoutOptions {
   zoom?: number;
   /** Panel width in px at 100 % scale (Settings, or a drag in progress). */
   baseWidth?: number;
+  /**
+   * Whether the panel is dark. The reveal hands it to the shell, which
+   * applies the matching native fill and border before it shows the window.
+   */
+  dark?: boolean;
 }
 
 export interface TrayPanelLayout {
@@ -41,7 +46,11 @@ export function useTrayPanelLayout({
   layoutKey,
   zoom = 1,
   baseWidth = TRAY_PANEL_WIDTH_DEFAULT,
+  dark = false,
 }: TrayPanelLayoutOptions): TrayPanelLayout {
+  // Read at reveal time; a theme change alone needs no new layout pass.
+  const darkRef = useRef(dark);
+  darkRef.current = dark;
   const [layoutReady, setLayoutReady] = useState(false);
   const [layoutRevision, setLayoutRevision] = useState(0);
   const [nativeScaleRevision, setNativeScaleRevision] = useState(0);
@@ -210,7 +219,7 @@ export function useTrayPanelLayout({
         setLayoutReady(true);
         await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
         if (run === resizeRunRef.current) {
-          await Promise.resolve(revealTrayPanelWindow()).catch(() => {});
+          await Promise.resolve(revealTrayPanelWindow(darkRef.current)).catch(() => {});
         }
       };
 

@@ -191,7 +191,7 @@ Use CUA in every proof for what CDP can't see:
 
 Every native window stays DWM dark under every theme preference, including `light`, because each one is pinned Dark to prevent the theme flip. Only the page's `data-theme` turns light. So a light Settings run that reports `dwm_dark: true` is expected. It is a bug only if dark native chrome shows up in the screenshot.
 
-The tray panel flyout also follows its resolved theme natively (`set_tray_panel_theme`): a light panel has the grey hairline border (`#8A8B8E`) and the `#DEDEE2` window fill, a dark one the Windows default border and the `#1C1C1E` fill, the same as the Settings window. Both keep the round corners.
+The tray panel flyout also follows its resolved theme natively. The shell sets it before each show (`reveal_tray_panel_window` on the first open, and again when the hidden panel is shown) and on live changes (`set_tray_panel_theme`): a light panel has the grey hairline border (`#8A8B8E`) and the `#DEDEE2` window fill, a dark one the Windows default border and the `#1C1C1E` fill, the same as the Settings window. Both keep the round corners.
 
 CDP screenshots are not proof.
 

@@ -82,8 +82,11 @@ export function useTrayPanelController(state: BootstrapState) {
   // The panel's theme: an explicit Light or Dark as set, `auto` the Windows app
   // theme (like the Settings window). Null until the first Windows read answers;
   // the panel stays hidden until then. The flyout is hidden and shown rather
-  // than remounted, so the read repeats on focus and visibility changes and
-  // every second while it is visible.
+  // than remounted, and WebView2 keeps reporting the page as visible while the
+  // window is hidden (measured: no visibilitychange, timers keep running), so
+  // the one-second poll also keeps a hidden panel current. The shell re-checks
+  // the theme natively right before it shows the panel again
+  // (flyout_window::open_with_anchor).
   const panelTheme = useResolvedTheme(settings.theme, {
     pollMs: TRAY_SYSTEM_THEME_POLL_MS,
   });
@@ -337,6 +340,7 @@ export function useTrayPanelController(state: BootstrapState) {
     layoutKey,
     zoom: trayScale,
     baseWidth: panelWidth,
+    dark: panelTheme === "dark",
   });
 
   // Keyboard shortcuts
@@ -407,7 +411,11 @@ export function useTrayPanelController(state: BootstrapState) {
     [update],
   );
 
-  const revealClassName = `tray-panel-reveal${layoutReady ? " tray-panel-reveal--ready" : ""}`;
+  // Hidden again while an `auto` theme is re-read (the preference came back to
+  // Automatic), so a stale theme is never shown.
+  const revealClassName = `tray-panel-reveal${
+    layoutReady && panelTheme !== null ? " tray-panel-reveal--ready" : ""
+  }`;
 
   return {
     t,

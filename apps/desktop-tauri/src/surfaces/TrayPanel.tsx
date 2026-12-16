@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState, type CSSProperties } from "react";
+import { Fragment, useEffect, useRef, useState, type CSSProperties } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { BootstrapState, ProviderUsageSnapshot, UsageSpendSummary } from "../types/bridge";
@@ -91,11 +91,15 @@ export default function TrayPanel({ state }: { state: BootstrapState }) {
   } as CSSProperties;
   const hoverHighlight = settings.highlightMenuCardsOnHover ?? true;
   const movable = settings.trayPanelMovable ?? false;
-  // Dark until an `auto` theme's first Windows read answers; the panel is not
-  // revealed before that (see useTrayPanelController).
-  const panelTheme = resolvedTheme ?? "dark";
-  // The native window fill and DWM border follow the page, so a dark panel
-  // has no light frame around it.
+  // While an `auto` theme is being read the panel is not revealed (see
+  // useTrayPanelController); the wrapper keeps the last theme it had, or dark
+  // before the first one, so the page background does not change meanwhile.
+  const lastTheme = useRef<"light" | "dark">("dark");
+  if (resolvedTheme !== null) lastTheme.current = resolvedTheme;
+  const panelTheme = resolvedTheme ?? lastTheme.current;
+  // Live changes: the native window fill and DWM border follow the page, so a
+  // dark panel has no light frame around it. The first reveal applies them
+  // itself before it shows the window (revealTrayPanelWindow).
   useEffect(() => {
     if (resolvedTheme === null) return;
     void Promise.resolve(setTrayPanelTheme(resolvedTheme === "dark")).catch(() => {});

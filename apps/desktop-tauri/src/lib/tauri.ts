@@ -696,8 +696,12 @@ export function resetFlyoutPosition(): Promise<void> {
   return invoke<void>(COMMANDS.reset_flyout_position);
 }
 
-export function revealTrayPanelWindow(): Promise<void> {
-  return invoke<void>(COMMANDS.reveal_tray_panel_window);
+/**
+ * Show the tray panel after its first layout pass. The shell applies the
+ * panel's native fill and DWM border for `dark` before it shows the window.
+ */
+export function revealTrayPanelWindow(dark: boolean): Promise<void> {
+  return invoke<void>(COMMANDS.reveal_tray_panel_window, { dark });
 }
 
 /**

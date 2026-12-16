@@ -18,6 +18,7 @@
         { "expectText": ["Usage & Spend", "dev@example.com"] },
         { "expectCall": { "cmd": "get_system_theme" } },
         { "expectSelector": ".tray-panel-reveal--ready[data-theme=\"light\"]" },
+        { "expectCall": { "cmd": "reveal_tray_panel_window", "args": { "dark": false } } },
         { "expectCall": { "cmd": "set_tray_panel_theme", "args": { "dark": false } } },
         { "expectStyle": { "selector": ".menu-surface--tray", "property": "box-shadow", "value": "rgba(255, 255, 255, 0.55) 0px 1px 0px 0px inset" } },
         { "screenshot": "tray-theme-auto-stays-light", "clip": "panel" }
@@ -31,6 +32,7 @@
         { "expectText": ["Usage & Spend", "dev@example.com"] },
         { "expectCall": { "cmd": "get_system_theme" } },
         { "expectSelector": ".tray-panel-reveal--ready[data-theme=\"dark\"]" },
+        { "expectCall": { "cmd": "reveal_tray_panel_window", "args": { "dark": true } } },
         { "expectCall": { "cmd": "set_tray_panel_theme", "args": { "dark": true } } },
         { "expectStyle": { "selector": ".menu-surface--tray", "property": "box-shadow", "value": "none" } },
         { "screenshot": "tray-theme-auto-follows-dark", "clip": "panel" }
