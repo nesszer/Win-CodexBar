@@ -240,10 +240,7 @@ pub(crate) fn read_entries_with_budget(
 /// data block, a torn log record, or a directory listing whose names, sizes or modification
 /// times differ after the read. The `MANIFEST` is still not consulted and checksums are not
 /// verified, so this narrows rather than eliminates the window for a concurrent writer.
-pub(crate) fn read_current_value_strict(
-    dir: &Path,
-    key: &[u8],
-) -> Result<Option<Vec<u8>>, LevelDbError> {
+pub fn read_current_value_strict(dir: &Path, key: &[u8]) -> Result<Option<Vec<u8>>, LevelDbError> {
     let before = directory_fingerprint(dir)?;
     if !before.iter().any(|file| file.name == "CURRENT") {
         return Err(LevelDbError::Incomplete);

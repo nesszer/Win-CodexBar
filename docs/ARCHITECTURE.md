@@ -6,12 +6,13 @@ This page shows how Win-CodexBar is put together: the crates, the windows, and h
 
 | Area | Path | Role |
 | --- | --- | --- |
-| Shared backend | `rust/` (crate `codexbar-base`, lib `codexbar_base`) | Providers, settings, browser cookies, tray icon pixels |
-| CLI and binary | `rust/app/` (crate `codexbar`) | CLI subcommands, `codexbar login`, the `codexbar` binary; re-exports `codexbar_base::*` |
+| Shared backend | `rust/` (crate `codexbar-base`, lib `codexbar_base`) | Settings, browser cookies, tray icon pixels, shared contracts |
+| Providers | `rust/providers/` (crate `codexbar-providers`, lib `codexbar_providers`) | One module per provider: fetch, parse, auth; the `providers` module |
+| CLI and binary | `rust/app/` (crate `codexbar`) | CLI subcommands, `codexbar login`, the `codexbar` binary; re-exports `codexbar_base::*` and `codexbar_providers::providers` |
 | Desktop shell | `apps/desktop-tauri/src-tauri/` (crate `codexbar-desktop-tauri`) | Tauri 2 host: tray, windows, commands, float bar, proof harness |
 | Frontend | `apps/desktop-tauri/src/` | React 18 and Vite: tray panel, Settings, float bar |
 
-The root `Cargo.toml` is a workspace with the members `rust`, `rust/app` and `apps/desktop-tauri/src-tauri`. The Tauri crate is the default member. It depends on `codexbar = { path = "../../../rust/app", features = ["ts"] }`.
+The root `Cargo.toml` is a workspace with the members `rust`, `rust/providers`, `rust/app` and `apps/desktop-tauri/src-tauri`. The Tauri crate is the default member. It depends on `codexbar = { path = "../../../rust/app", features = ["ts"] }`.
 
 ## Entry points
 
@@ -57,7 +58,7 @@ The float bar is an optional always-on-top strip. `floatbar/` owns it. Its windo
 
 ### Provider refresh
 
-1. `codexbar::providers::instantiate_provider` in `rust/src/providers/dispatch.rs` builds each provider. It is the only provider factory.
+1. `codexbar::providers::instantiate_provider` in `rust/providers/src/providers/dispatch.rs` builds each provider. It is the only provider factory.
 2. `commands/providers.rs` in the shell calls `Provider::fetch_usage`. It runs at most 8 fetches at once.
 3. Each fetch has a timeout: 75 seconds for Claude, Codex and Copilot, and 35 seconds for the others. LiteLLM gets 40 seconds when optional details are on. A longer web timeout in settings (plus 5 seconds) can raise the 35-second and 40-second timeouts, but never above 65 seconds. It doesn't change the 75-second timeout for Claude, Codex and Copilot.
 4. Results go into `AppState.provider_cache`.

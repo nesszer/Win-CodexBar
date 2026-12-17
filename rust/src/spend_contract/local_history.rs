@@ -29,7 +29,7 @@ impl LocalTokenHistorySummary {
     /// A read that stopped short in a way that makes its rows untrustworthy
     /// (hard budget exhausted, or sources contradicting each other). The scan is
     /// known to be incomplete, but no total is published from it.
-    pub(crate) fn withheld() -> Self {
+    pub fn withheld() -> Self {
         Self {
             coverage: LocalHistoryCoverage::Partial,
             ..Self::default()
@@ -37,7 +37,7 @@ impl LocalTokenHistorySummary {
     }
 
     /// Mark a partial scan that still decoded rows as a lower bound.
-    pub(crate) fn with_lower_bound_if_partial(mut self) -> Self {
+    pub fn with_lower_bound_if_partial(mut self) -> Self {
         self.lower_bound = self.coverage == LocalHistoryCoverage::Partial && self.total_tokens > 0;
         self
     }
@@ -90,7 +90,7 @@ impl LocalCostEstimate {
         }
     }
 
-    pub(crate) fn record_list_price(&mut self, model: Option<&str>, cost: Option<f64>) {
+    pub fn record_list_price(&mut self, model: Option<&str>, cost: Option<f64>) {
         let Some(cost) = cost.filter(|value| value.is_finite() && *value >= 0.0) else {
             self.coverage.unpriced = self.coverage.unpriced.saturating_add(1);
             if let Some(model) = model.map(str::trim).filter(|model| !model.is_empty()) {

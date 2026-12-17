@@ -9,7 +9,7 @@ pub(crate) mod identified_requests;
 mod quota_windows;
 mod summary_contract;
 
-pub(crate) use cost_cli::CODEX_COST_CLI;
+pub use cost_cli::CODEX_COST_CLI;
 #[cfg(any(test, feature = "test-support"))]
 pub use cost_cli::CodexCostCli;
 pub(crate) use host_costs::{CodexHostCostsArgs, HostOutputFormat, run_codex_host_costs};

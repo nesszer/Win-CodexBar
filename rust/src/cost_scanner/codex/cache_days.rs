@@ -93,7 +93,7 @@ fn persisted_request_splits(split: &crate::core::CodexFileRequestSplits) -> Code
 
 /// Derives the splits of a cache loaded from disk. Only `codex_request_splits`
 /// is written; `days` is left exactly as loaded.
-pub(crate) fn hydrate_request_splits(cache: &mut CostUsageCache) {
+pub fn hydrate_request_splits(cache: &mut CostUsageCache) {
     cache.codex_request_splits = derive_request_splits(cache);
 }
 

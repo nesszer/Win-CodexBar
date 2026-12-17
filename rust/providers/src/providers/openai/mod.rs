@@ -4,7 +4,7 @@
 
 pub mod friendly_errors;
 pub mod scraper;
-pub use crate::openai_subscription as subscription;
+pub use codexbar_base::openai_subscription as subscription;
 
 // Re-exports for error handling and dashboard scraping
 #[allow(

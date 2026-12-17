@@ -67,8 +67,8 @@ impl ModelsDevPricingSnapshot {
             .and_then(|artifact| artifact.catalog.lookup_exact(provider_id, model_id))
     }
 
-    #[cfg(test)]
-    pub(crate) fn from_catalog_json_for_tests(json: &str) -> Option<Self> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn from_catalog_json_for_tests(json: &str) -> Option<Self> {
         let catalog = ModelsDevCatalog::decode(json)?;
         Some(Self {
             artifact: Some(Arc::new(ModelsDevCacheArtifact::new(
@@ -112,7 +112,7 @@ impl<'de> Deserialize<'de> for ModelsDevCatalog {
 }
 
 impl ModelsDevCatalog {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     fn decode(json: &str) -> Option<Self> {
         serde_json::from_str(json).ok()
     }
@@ -645,7 +645,7 @@ fn pricing_snapshot_at(now: SystemTime, cache_root: Option<&Path>) -> ModelsDevP
     ModelsDevPricingSnapshot { artifact }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static CATALOG_OVERRIDE_FOR_TESTS: std::cell::RefCell<Option<ModelsDevPricingSnapshot>> =
         const { std::cell::RefCell::new(None) };
@@ -653,8 +653,8 @@ thread_local! {
 
 /// Runs `run` with `json` standing in for the models.dev cache of the global
 /// `lookup` on this thread. The Codex aggregate path reads that global lookup.
-#[cfg(test)]
-pub(crate) fn with_catalog_json_for_tests<T>(json: &str, run: impl FnOnce() -> T) -> T {
+#[cfg(any(test, feature = "test-support"))]
+pub fn with_catalog_json_for_tests<T>(json: &str, run: impl FnOnce() -> T) -> T {
     struct Reset;
     impl Drop for Reset {
         fn drop(&mut self) {
@@ -670,7 +670,7 @@ pub(crate) fn with_catalog_json_for_tests<T>(json: &str, run: impl FnOnce() -> T
 
 /// Looks up a cached models.dev price for a provider/model pair.
 pub fn lookup(provider_id: &str, model_id: &str) -> Option<DynamicModelPricing> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if let Some(found) = CATALOG_OVERRIDE_FOR_TESTS.with(|slot| {
         slot.borrow()
             .as_ref()
@@ -871,33 +871,26 @@ async fn fetch_catalog() -> Option<ModelsDevCatalog> {
 
 /// Saves `json` as the models.dev cache under `cache_root`, as a refresh at
 /// `fetched_at` would.
-#[cfg(test)]
-pub(crate) fn save_catalog_json_for_tests(
-    json: &str,
-    fetched_at: SystemTime,
-    cache_root: &Path,
-) -> bool {
+#[cfg(any(test, feature = "test-support"))]
+pub fn save_catalog_json_for_tests(json: &str, fetched_at: SystemTime, cache_root: &Path) -> bool {
     ModelsDevCatalog::decode(json)
         .is_some_and(|catalog| ModelsDevCache::save(catalog, fetched_at, Some(cache_root)))
 }
 
-#[cfg(test)]
-pub(crate) fn models_dev_cache_path_for_tests(cache_root: &Path) -> PathBuf {
+#[cfg(any(test, feature = "test-support"))]
+pub fn models_dev_cache_path_for_tests(cache_root: &Path) -> PathBuf {
     ModelsDevCache::cache_path(Some(cache_root))
 }
 
-#[cfg(test)]
-pub(crate) fn pricing_snapshot_for_tests(
-    now: SystemTime,
-    cache_root: &Path,
-) -> ModelsDevPricingSnapshot {
+#[cfg(any(test, feature = "test-support"))]
+pub fn pricing_snapshot_for_tests(now: SystemTime, cache_root: &Path) -> ModelsDevPricingSnapshot {
     pricing_snapshot_at(now, Some(cache_root))
 }
 
 /// Runs the exact-target refresh against `cache_root`; each fetch counts one
 /// call and answers `response_json` (`None` is a failed download).
-#[cfg(test)]
-pub(crate) async fn refresh_exact_pricing_targets_for_tests(
+#[cfg(any(test, feature = "test-support"))]
+pub async fn refresh_exact_pricing_targets_for_tests(
     targets: &[ModelsDevPricingTarget],
     now: SystemTime,
     cache_root: &Path,
@@ -913,7 +906,7 @@ pub(crate) async fn refresh_exact_pricing_targets_for_tests(
     .await;
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn counting_fetch(
     response_json: Option<String>,
     calls: Arc<std::sync::atomic::AtomicUsize>,

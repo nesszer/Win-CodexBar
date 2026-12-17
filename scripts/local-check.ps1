@@ -367,11 +367,13 @@ try {
     }
     if ($All -or $Clippy) {
         Invoke-Step "Shared Rust clippy" "cargo" @("clippy", "--manifest-path", "rust\Cargo.toml", "--all-targets", "--", "-D", "warnings")
+        Invoke-Step "Providers Rust clippy" "cargo" @("clippy", "--manifest-path", "rust\providers\Cargo.toml", "--all-targets", "--", "-D", "warnings")
         Invoke-Step "App Rust clippy" "cargo" @("clippy", "--manifest-path", "rust\app\Cargo.toml", "--all-targets", "--", "-D", "warnings")
         Invoke-Step "Tauri Rust clippy" "cargo" @("clippy", "--manifest-path", "apps\desktop-tauri\src-tauri\Cargo.toml", "--all-targets", "--", "-D", "warnings")
     }
     if ($All -or $Rust) {
         Invoke-Step "Shared Rust tests" "cargo" @("test", "--manifest-path", "rust\Cargo.toml")
+        Invoke-Step "Providers Rust tests" "cargo" @("test", "--manifest-path", "rust\providers\Cargo.toml")
         Invoke-Step "App Rust tests" "cargo" @("test", "--manifest-path", "rust\app\Cargo.toml")
     }
     if ($All -or $Tauri) {

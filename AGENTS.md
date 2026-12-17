@@ -11,8 +11,8 @@ Win-CodexBar is the Windows port of CodexBar: a tray app that shows AI-provider 
 ## Project overview
 
 - The product is the Tauri 2 desktop app in `apps/desktop-tauri`, not the CLI.
-- The shared backend is the `rust/` crate `codexbar-base` (lib `codexbar_base`). The CLI and the `codexbar` binary are the `rust/app/` crate `codexbar`, which re-exports `codexbar_base::*` so `codexbar::...` paths keep working.
-- The root `Cargo.toml` is a workspace with members `rust`, `rust/app` and `apps/desktop-tauri/src-tauri`. The Tauri crate is the default member, so plain `cargo` commands from the repo root target the desktop app. Use `cd rust` only for backend-only work and `cd rust/app` for CLI work.
+- The shared backend is the `rust/` crate `codexbar-base` (lib `codexbar_base`). The providers live in the `rust/providers/` crate `codexbar-providers` (lib `codexbar_providers`). The CLI and the `codexbar` binary are the `rust/app/` crate `codexbar`, which re-exports `codexbar_base::*` and `codexbar_providers::providers` so `codexbar::...` paths keep working.
+- The root `Cargo.toml` is a workspace with members `rust`, `rust/providers`, `rust/app` and `apps/desktop-tauri/src-tauri`. The Tauri crate is the default member, so plain `cargo` commands from the repo root target the desktop app. Use `cd rust` only for backend-only work, `cd rust/providers` for provider work and `cd rust/app` for CLI work.
 - The Tauri crate depends on `codexbar = { path = "../../../rust/app", features = ["ts"] }`.
 - The frontend is React 18 and Vite in `apps/desktop-tauri/src/`. The typed invoke bridge is `src/lib/tauri.ts`; its DTOs are in `src/types/bridge.ts`.
 
@@ -21,7 +21,7 @@ Win-CodexBar is the Windows port of CodexBar: a tray app that shows AI-provider 
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) has the full picture. The rules that matter on every change:
 
 - **Windows.** The hidden `main` webview routes by window label. Settings, the float bar and the tray-panel flyout are separate windows. The flyout's TrayPanel is the only dashboard layout. The old PopOut layout is retired; `SurfaceMode::PopOut` remains only as a data key.
-- **Provider refresh.** `codexbar::providers::instantiate_provider` (`rust/src/providers/dispatch.rs`) builds the provider, then `Provider::fetch_usage` runs from the shell's `commands/providers.rs` under a semaphore and a timeout. Results go to `AppState.provider_cache`, then to events, then to the React hook `useProviders`.
+- **Provider refresh.** `codexbar::providers::instantiate_provider` (`rust/providers/src/providers/dispatch.rs`) builds the provider, then `Provider::fetch_usage` runs from the shell's `commands/providers.rs` under a semaphore and a timeout. Results go to `AppState.provider_cache`, then to events, then to the React hook `useProviders`.
 - **Settings.** `%APPDATA%\CodexBar\settings.json` is read and written by `Settings::load` / `save` through `secure_file`, which wraps it with DPAPI on Windows. The frontend sends an `updateSettings` patch; the shell saves it and the UI reloads on `codexbar:settings-updated` and the float-bar config events.
 - **Tray.** `tray_bridge` and `tray_menu` own the icon and the menu. The icon pixels come from the shared `codexbar::tray::{render_bar_icon_rgba, render_percent_icon_rgba}`.
 - **Float bar.** `floatbar/` owns the always-on-top window. Its builder must pin `.theme(Some(tauri::Theme::Dark))`. WebView2 resolves `prefers-color-scheme` on a process profile shared by all windows, so an unpinned float bar flips the other windows when the theme is `auto`. Call this failure the **theme flip**.
@@ -34,7 +34,7 @@ Win-CodexBar is the Windows port of CodexBar: a tray app that shows AI-provider 
 | `apps/desktop-tauri/src/` | React UI: surfaces, hooks, i18n, bridge types |
 | `apps/desktop-tauri/src-tauri/src/` | Tauri shell: `main`, tray, floatbar, shell windows, commands, proof_harness |
 | `rust/src/core/` | `ProviderId`, the `Provider` trait |
-| `rust/src/providers/` | One module per provider: fetch, parse, auth; plus `dispatch` (the factory) and `fetch_context_builder` |
+| `rust/providers/src/providers/` | One module per provider: fetch, parse, auth; plus `dispatch` (the factory) and `fetch_context_builder` |
 | `rust/src/provider_config/` | Provider values and validators that settings and core read (URLs, env names, regions, ID checks); no `ProviderId` branching |
 | `rust/src/settings/` | Settings model, load and save |
 | `rust/src/browser/` | Windows browser detection and cookie extraction |
@@ -56,7 +56,7 @@ Win-CodexBar is the Windows port of CodexBar: a tray app that shows AI-provider 
 | `apps/desktop-tauri/src/App.tsx` | Surface routing by window label |
 | `apps/desktop-tauri/src/lib/tauri.ts` | Frontend invoke bridge |
 | `apps/desktop-tauri/src/types/bridge.ts` | DTOs and `SettingsTabId` |
-| `rust/src/providers/dispatch.rs` | The only provider factory |
+| `rust/providers/src/providers/dispatch.rs` | The only provider factory |
 | `rust/src/core/provider/pace_dispatch.rs` | Per-provider pace, limit-reset and named-extra-metric dispatch (values in `provider_config/`) |
 | `rust/src/core/provider/` | `ProviderId` (`id.rs`), the spec table (`spec.rs`) and the `Provider` trait (`traits.rs`) |
 | `apps/desktop-tauri/src-tauri/src/commands/providers.rs` | Refresh engine |
@@ -79,8 +79,10 @@ Run from the repo root unless a line says otherwise.
 
 # Rust backend and CLI
 cargo test --manifest-path rust/Cargo.toml
+cargo test --manifest-path rust/providers/Cargo.toml
 cargo test --manifest-path rust/app/Cargo.toml
 cargo clippy --manifest-path rust/Cargo.toml --all-targets -- -D warnings
+cargo clippy --manifest-path rust/providers/Cargo.toml --all-targets -- -D warnings
 cargo clippy --manifest-path rust/app/Cargo.toml --all-targets -- -D warnings
 cargo build -p codexbar
 cargo run -p codexbar -- --help
@@ -122,7 +124,7 @@ pnpm run tauri:build
 ## Code conventions
 
 - Prefer small typed structs and enums in focused modules. Keep changes local.
-- Keep provider-specific logic inside `rust/src/providers/<name>/`. The exception is values and validators that settings or core must read: those go in `rust/src/provider_config/` (one file per provider, plus `defaults.rs` for plain constants and `endpoint_policy.rs` for the shared URL check), and the provider uses them from there, so shared modules never import `crate::providers`. Shared paths have no cross-provider branching; when shared code needs a provider-specific answer, add a typed field or a trait method with a default.
+- Keep provider-specific logic inside `rust/providers/src/providers/<name>/`. The exception is values and validators that settings or core must read: those go in `rust/src/provider_config/` (one file per provider, plus `defaults.rs` for plain constants and `endpoint_policy.rs` for the shared URL check), and the provider uses them from there, so shared modules never import `crate::providers`. Shared paths have no cross-provider branching; when shared code needs a provider-specific answer, add a typed field or a trait method with a default.
 - **New provider:** (1) a `ProviderId` variant in `rust/src/core/provider/id.rs` and its metadata row (`cli_name`, `display_name`, ...) in `spec.rs` beside it, (2) a provider module that implements `Provider`, (3) a match arm in `instantiate` in `providers/dispatch.rs` and in `pace_capability` in `core/provider/pace_dispatch.rs`. Both matches are exhaustive, so a missing arm doesn't compile. Never add a second factory in the shell or the CLI. See [docs/PROVIDERS.md](docs/PROVIDERS.md#add-a-provider).
 - Errors: `thiserror` (`ProviderError`), and `anyhow` where it is already used. Keep user-facing messages friendly.
 - Logging: `tracing` only. Never log secrets, cookies, tokens or raw API keys.

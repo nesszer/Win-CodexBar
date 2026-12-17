@@ -1,7 +1,7 @@
 //! Shared endpoint URL policy: HTTPS everywhere, plain HTTP only for
 //! loopback, private-network, link-local and `.local` hosts.
 
-pub(crate) fn validated_https_url(
+pub fn validated_https_url(
     raw: &str,
     label: &str,
 ) -> Result<reqwest::Url, crate::core::ProviderError> {
@@ -11,7 +11,7 @@ pub(crate) fn validated_https_url(
 /// Like [`validated_https_url`], but plain HTTP is also accepted for loopback,
 /// private-network (RFC1918, unique-local), link-local and `.local` hosts
 /// (upstream `https-or-private-network-http` endpoint policy).
-pub(crate) fn validated_https_or_private_http_url(
+pub fn validated_https_or_private_http_url(
     raw: &str,
     label: &str,
 ) -> Result<reqwest::Url, crate::core::ProviderError> {

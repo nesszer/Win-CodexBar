@@ -398,11 +398,9 @@ impl CookieExtractor {
 
     /// Get the Chromium encryption key from Local State
     ///
-    /// `pub(crate)` for provider-local Chromium-desktop session readers
+    /// `pub` for provider-local Chromium-desktop session readers
     /// (e.g. Kimi Desktop) — never logs key material.
-    pub(crate) fn get_chromium_encryption_key(
-        local_state_path: &Path,
-    ) -> Result<Vec<u8>, CookieError> {
+    pub fn get_chromium_encryption_key(local_state_path: &Path) -> Result<Vec<u8>, CookieError> {
         let content = Self::read_file_shared(local_state_path)?;
         let json: serde_json::Value =
             serde_json::from_str(&content).map_err(|e| CookieError::Decryption(e.to_string()))?;
@@ -486,8 +484,8 @@ impl CookieExtractor {
 
     /// DPAPI-protect `plain` for the current user, as Chromium does for the
     /// `os_crypt.encrypted_key` in Local State. Test fixtures only.
-    #[cfg(all(test, windows))]
-    pub(crate) fn dpapi_protect_for_tests(plain: &[u8]) -> Vec<u8> {
+    #[cfg(all(any(test, feature = "test-support"), windows))]
+    pub fn dpapi_protect_for_tests(plain: &[u8]) -> Vec<u8> {
         use windows::Win32::Foundation::{HLOCAL, LocalFree};
         use windows::Win32::Security::Cryptography::{CRYPT_INTEGER_BLOB, CryptProtectData};
 
@@ -531,8 +529,8 @@ impl CookieExtractor {
 
     /// Decrypt a Chromium cookie value
     ///
-    /// `pub(crate)` for provider-local Chromium-desktop session readers.
-    pub(crate) fn decrypt_chromium_cookie(
+    /// `pub` for provider-local Chromium-desktop session readers.
+    pub fn decrypt_chromium_cookie(
         encrypted_value: &[u8],
         key: &[u8],
     ) -> Result<String, CookieError> {

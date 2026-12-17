@@ -53,7 +53,7 @@ fn builtin_selected_rates(
 
 /// Resolved Claude pricing source used by the local scanner's invocation memo.
 #[derive(Debug, Clone, Copy)]
-pub(crate) enum ClaudePricingResolution {
+pub enum ClaudePricingResolution {
     BuiltIn {
         current: ClaudePricing,
         /// Rates for usage dated before the full-context cutoff, when they differ.
@@ -129,7 +129,7 @@ impl CostUsagePricing {
     }
 
     /// Resolve one Claude model without rereading the models.dev artifact.
-    pub(crate) fn resolve_claude_pricing(
+    pub fn resolve_claude_pricing(
         model: &str,
         normalized: &str,
         pricing_snapshot: Option<&models_dev_pricing::ModelsDevPricingSnapshot>,
@@ -150,8 +150,8 @@ impl CostUsagePricing {
     }
 
     /// Calculate undated cost from a previously resolved Claude pricing source.
-    #[cfg(test)]
-    pub(crate) fn claude_cost_usd_from_resolution(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn claude_cost_usd_from_resolution(
         resolution: ClaudePricingResolution,
         input_tokens: i32,
         cache_read_input_tokens: i32,
@@ -169,8 +169,8 @@ impl CostUsagePricing {
 
     /// Calculate cost from a resolved Claude pricing source without narrowing
     /// untrusted local-history counters to the API-oriented signed type.
-    #[cfg(test)]
-    pub(crate) fn claude_cost_usd_u64_from_resolution(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn claude_cost_usd_u64_from_resolution(
         resolution: ClaudePricingResolution,
         input_tokens: u64,
         cache_read_input_tokens: u64,
@@ -247,7 +247,7 @@ impl CostUsagePricing {
     /// models.dev `(provider, model)` entries the routed Claude resolver tries
     /// for `model`, in order. A pricing refresh for unpriced history targets
     /// exactly the entries a rescan prices from.
-    pub(crate) fn claude_models_dev_pricing_targets(model: &str) -> Vec<(&'static str, String)> {
+    pub fn claude_models_dev_pricing_targets(model: &str) -> Vec<(&'static str, String)> {
         claude_routed_pricing::models_dev_targets(model, Self::normalize_claude_model(model))
     }
 
@@ -309,7 +309,7 @@ impl CostUsagePricing {
     /// `amazon-bedrock` history uses this after an exact model-ID lookup, so it
     /// never falls back to another model's rates. The catalog threshold applies;
     /// the bundled OpenAI boundary does not.
-    pub(crate) fn claude_models_dev_cost_usd_with_one_hour_writes(
+    pub fn claude_models_dev_cost_usd_with_one_hour_writes(
         pricing: models_dev_pricing::DynamicModelPricing,
         input: u64,
         cache_read: u64,

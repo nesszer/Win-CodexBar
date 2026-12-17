@@ -7,8 +7,8 @@ Thanks for helping improve Win-CodexBar. This repo is the Windows/Tauri port, so
 - `apps\desktop-tauri\` is the default desktop app.
 - `apps\desktop-tauri\src\` contains the React frontend.
 - `apps\desktop-tauri\src-tauri\src\` contains the Tauri shell, tray bridge, commands, and desktop integration.
-- `rust\src\` contains shared backend/domain logic and the standalone `codexbar` CLI.
-- `rust\src\providers\` contains provider-specific fetch, auth, and parsing logic.
+- `rust\src\` contains shared backend/domain logic.
+- `rust\providers\src\providers\` contains provider-specific fetch, auth, and parsing logic.
 - `docs\` may include upstream or historical macOS notes. Do not treat those as authoritative for Windows/Tauri work unless the issue is explicitly about upstream parity.
 
 ## Before filing an issue

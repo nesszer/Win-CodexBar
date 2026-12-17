@@ -5,7 +5,7 @@ use reqwest::Url;
 use crate::core::ProviderError;
 
 /// Validate a sub2api base URL: HTTPS or loopback HTTP, no userinfo/query/fragment.
-pub(crate) fn validated_sub2api_base_url(raw: &str) -> Result<Url, ProviderError> {
+pub fn validated_sub2api_base_url(raw: &str) -> Result<Url, ProviderError> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Err(ProviderError::Other(

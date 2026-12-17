@@ -412,7 +412,7 @@ impl CostUsagePricing {
     /// `input_tokens` is the inclusive prompt size (cache reads and writes are
     /// subsets of it) and also selects the long-context tier. A cache lane
     /// without its own rate falls back to the tier's input rate.
-    pub(crate) fn models_dev_cost_usd(
+    pub fn models_dev_cost_usd(
         pricing: &models_dev_pricing::DynamicModelPricing,
         input_tokens: u64,
         cached_input_tokens: u64,

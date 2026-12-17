@@ -66,7 +66,7 @@ impl JsonlScanner {
 
     /// Load the cache artifact at an already-resolved path. Callers that scope an
     /// artifact to one Codex home resolve the path first and pass it here.
-    pub(crate) fn load_cache_at(provider: ProviderId, cache_path: &Path) -> CostUsageCache {
+    pub fn load_cache_at(provider: ProviderId, cache_path: &Path) -> CostUsageCache {
         if crate::core::is_bounded_provider(provider) {
             // Artifacts are bounded by MAX_LOAD_BYTES (320 MiB), fitting usize on
             // any supported target even before the budget comparison below.

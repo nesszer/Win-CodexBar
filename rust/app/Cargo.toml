@@ -16,10 +16,11 @@ path = "src/lib.rs"
 [features]
 default = []
 # TypeScript bindings for the types the desktop bridge sends to the webview.
-ts = ["codexbar-base/ts"]
+ts = ["codexbar-base/ts", "codexbar-providers/ts"]
 
 [dependencies]
 codexbar-base = { path = ".." }
+codexbar-providers = { path = "../providers" }
 
 # Async runtime
 tokio = { version = "1", features = ["full"] }
@@ -64,6 +65,7 @@ uuid = { version = "1", features = ["v4", "serde"] }
 
 [dev-dependencies]
 codexbar-base = { path = "..", features = ["test-support"] }
+codexbar-providers = { path = "../providers", features = ["test-support"] }
 tempfile = "3"
 mockito = "1.4"
 rusqlite = { version = "0.32", features = ["bundled"] }

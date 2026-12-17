@@ -25,7 +25,7 @@ use offline_reason::LiveFailure;
 use remote::{RemoteError, RemoteFetcher, RemoteTransport};
 
 #[cfg(windows)]
-use crate::managed_process::{ManagedProcess, ManagedProcessConfig, ManagedProcessError};
+use crate::managed_process::{ManagedProcess, ManagedProcessConfig};
 use async_trait::async_trait;
 #[cfg(windows)]
 use futures::{StreamExt, stream};
@@ -72,15 +72,6 @@ pub const USAGE_DECREASE_TOLERANCE_PERCENT: f64 =
 /// multiple interactive CLI servers at the same time.
 #[cfg(windows)]
 static MANAGED_AGY_FETCH: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-
-/// The managed-process owner stays provider-neutral; the provider only maps its
-/// error surface into [`ProviderError`].
-#[cfg(windows)]
-impl From<ManagedProcessError> for ProviderError {
-    fn from(error: ManagedProcessError) -> Self {
-        ProviderError::Other(error.to_string())
-    }
-}
 
 /// Antigravity provider
 #[derive(Default)]

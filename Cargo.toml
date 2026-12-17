@@ -2,6 +2,7 @@
 members = [
     "rust",
     "rust/app",
+    "rust/providers",
     "apps/desktop-tauri/src-tauri",
 ]
 default-members = ["apps/desktop-tauri/src-tauri"]

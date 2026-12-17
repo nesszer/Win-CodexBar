@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use crate::codex_workspaces::short_session_id;
 use crate::core::{CostCliExtension, CostGroupedReportContext, CostGrouping, format_count};
 use crate::cost_scanner::CostSummary;
-use crate::pi_session_cost::{PiProjectBreakdown, PiSessionBreakdown, PiUsageTotals};
+use crate::{PiProjectBreakdown, PiSessionBreakdown, PiUsageTotals};
 
 pub(crate) static PI_COST_CLI: PiCostCli = PiCostCli;
 
@@ -178,7 +178,7 @@ mod tests {
     use super::{PI_COST_CLI, session_model_label};
     use crate::core::{CostCliExtension, CostGroupedReportContext, CostGrouping};
     use crate::cost_scanner::CostSummary;
-    use crate::pi_session_cost::{PiProjectBreakdown, PiSessionBreakdown, PiUsageTotals};
+    use crate::{PiProjectBreakdown, PiSessionBreakdown, PiUsageTotals};
 
     const SESSION_ID: &str = "2f9c1d4e-7a3b-4c6d-9e8f-0a1b2c3d4e5f";
     const ALPHA: &str = "/Users/test/projects/alpha";
