@@ -1,19 +1,84 @@
-//! Tauri: credentials/VercelAccessTokenCreds.tsx. The token is write-only in Tauri too; the
-//! password input is not wired in GPUI yet. The token is never shown.
+//! Tauri: credentials/VercelAccessTokenCreds.tsx. Ported: the masked access-token box (Enter or
+//! Save stores it with set_management_api_token, as Tauri's set_vercel_access_token does), the
+//! placeholder when a token is set, and Remove. The token is never shown or logged. Not ported:
+//! blur-save.
 use super::*;
 use codexbar::locale::{LocaleKey as K, get_text};
 
+/// Tauri's validate_single_line_secret rule with MAX_API_KEY_LEN (commands/mod.rs), copied: that
+/// helper is private.
+fn valid_token(v: &str) -> bool {
+    let t = v.trim();
+    !t.is_empty() && t.len() <= 16 * 1024 && !t.contains(['\r', '\n'])
+}
+
 impl SettingsView {
-    pub(crate) fn cred_vercel(&self) -> Div {
+    pub(crate) fn cred_vercel(&self, cx: &mut Context<Self>) -> Div {
+        let id = ProviderId::Vercel;
         let title: SharedString = get_text(self.lang(), K::VercelAccessTokenTitle).into();
-        // TODO locale: no VercelAccessTokenLabel key verified in locale_keys!.
+        let is_set = self.settings.management_api_token(id).is_some();
+        let key = "vercel-token:vercel".to_string();
+        let save = {
+            let key = key.clone();
+            std::rc::Rc::new(
+                move |this: &mut SettingsView, cx: &mut Context<SettingsView>| {
+                    let v = this.prov_field_text(&key, cx);
+                    if !valid_token(&v) {
+                        return;
+                    }
+                    this.update(cx, |s| {
+                        s.set_management_api_token(id, Some(v.trim().to_string()))
+                    });
+                    this.prov_field_clear(&key, cx);
+                },
+            )
+        };
+        let s1 = save.clone();
+        let placeholder = if is_set {
+            self.t(K::VercelAccessTokenConfigured)
+        } else {
+            "".into()
+        };
+        let input = self.prov_field(
+            &key,
+            placeholder,
+            true,
+            String::new,
+            move |this, _, cx| s1(this, cx),
+            cx,
+        );
+        let mut buttons = div().flex().gap(px(8.0)).child(
+            Self::button("vercel-token-save", self.t(K::Save), true)
+                .on_click(cx.listener(move |this, _, _, cx| save(this, cx))),
+        );
+        if is_set {
+            let key_rm = key.clone();
+            buttons = buttons.child(
+                Self::button("vercel-token-remove", self.t(K::Remove), false).on_click(
+                    cx.listener(move |this, _, _, cx| {
+                        this.update(cx, |s| s.set_management_api_token(id, None));
+                        this.prov_field_clear(&key_rm, cx);
+                    }),
+                ),
+            );
+        }
         cred_section(
             title,
-            vec![SettingsView::field(
-                "Access token".into(),
-                None,
-                cred_not_ported(),
-            )],
+            vec![
+                SettingsView::field(
+                    self.t(K::VercelAccessTokenLabel),
+                    None,
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.0))
+                        .py(px(6.0))
+                        .child(input)
+                        .child(buttons)
+                        .into_any_element(),
+                ),
+                cred_caption(self.t(K::VercelAccessTokenHelp)),
+            ],
         )
     }
 }

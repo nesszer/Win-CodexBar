@@ -1,6 +1,9 @@
 //! Tauri: apps/desktop-tauri/src/surfaces/settings/providers/sections/WorkBuddyUserAgentField.tsx (69 lines).
-//! Shown only when the cookie source is "manual". The saved User-Agent is read-only here: the text
-//! input needs a FocusHandle this view does not own, so editing is not ported. Clear is wired.
+//! Shown only when the cookie source is "manual". Ported: the editable User-Agent box (full width),
+//! saved as typed with Enter or the Save button (same as Tauri, which stores the value unchanged;
+//! Save is skipped when it equals the saved value), and Clear (empties the box and clears the saved
+//! value). Blur-save is not supported in GPUI.
+//! Not ported: nothing else in this section.
 use super::*;
 
 impl SettingsView {
@@ -8,25 +11,55 @@ impl SettingsView {
         if self.settings.cookie_source(id) != "manual" {
             return div();
         }
+        let box_key = format!("workbuddy-ua:{}", id.cli_name());
         let saved = self.settings.manual_user_agent(id).to_string();
-        let shown: SharedString = if saved.is_empty() {
-            "—".into()
-        } else {
-            saved.clone().into()
-        };
-        let value = div().text_color(rgb(TEXT)).child(shown);
-        let caption = div()
-            .text_color(rgb(TEXT_2))
-            .child("Not ported to GPUI yet."); // TODO locale
+
+        // Enter and Save share one save closure.
+        let kb = box_key.clone();
+        let save = std::rc::Rc::new(
+            move |this: &mut SettingsView, cx: &mut Context<SettingsView>| {
+                let value = this.prov_field_text(&kb, cx);
+                if value == this.settings.manual_user_agent(id) {
+                    return;
+                }
+                this.update(cx, move |s| s.set_manual_user_agent(id, value));
+            },
+        );
+        let s1 = save.clone();
+        let s2 = save.clone();
+        let input = self.prov_field(
+            &box_key,
+            "".into(),
+            false,
+            move || saved,
+            move |this, _, cx| s1(this, cx),
+            cx,
+        );
+        let has_value = !input.read(cx).text().trim().is_empty();
+
+        let clear_key = box_key.clone();
         let clear = Self::button("workbuddy-ua-clear", "Clear".into(), false) // TODO locale
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.update(cx, |s| s.set_manual_user_agent(id, ""));
+                this.prov_field_clear(&clear_key, cx);
+                this.update(cx, move |s| s.set_manual_user_agent(id, ""));
             }));
+        let save_button = Self::button("workbuddy-ua-save", self.t(K::Save), has_value)
+            .on_click(cx.listener(move |this, _, _, cx| s2(this, cx)));
+
         let control = div()
+            .flex()
             .flex_col()
-            .child(value)
-            .child(caption)
-            .child(clear)
+            .gap(px(6.0))
+            .child(input)
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(save_button)
+                    .child(clear),
+            )
             .into_any_element();
         Self::group(
             None,

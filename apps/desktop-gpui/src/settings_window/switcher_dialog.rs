@@ -19,12 +19,30 @@ use codexbar::switcher_shortcuts::{self, SwitcherShortcutError};
 use super::*;
 
 const RECORD_IDS: [&str; 11] = [
-    "sw-rec-0", "sw-rec-1", "sw-rec-2", "sw-rec-3", "sw-rec-4", "sw-rec-5",
-    "sw-rec-6", "sw-rec-7", "sw-rec-8", "sw-rec-9", "sw-rec-10",
+    "sw-rec-0",
+    "sw-rec-1",
+    "sw-rec-2",
+    "sw-rec-3",
+    "sw-rec-4",
+    "sw-rec-5",
+    "sw-rec-6",
+    "sw-rec-7",
+    "sw-rec-8",
+    "sw-rec-9",
+    "sw-rec-10",
 ];
 const CLEAR_IDS: [&str; 11] = [
-    "sw-clr-0", "sw-clr-1", "sw-clr-2", "sw-clr-3", "sw-clr-4", "sw-clr-5",
-    "sw-clr-6", "sw-clr-7", "sw-clr-8", "sw-clr-9", "sw-clr-10",
+    "sw-clr-0",
+    "sw-clr-1",
+    "sw-clr-2",
+    "sw-clr-3",
+    "sw-clr-4",
+    "sw-clr-5",
+    "sw-clr-6",
+    "sw-clr-7",
+    "sw-clr-8",
+    "sw-clr-9",
+    "sw-clr-10",
 ];
 
 /// Dialog state, kept in `AboutState` (settings_window.rs has no field for it).
@@ -114,7 +132,12 @@ impl SettingsView {
         match action {
             "previous" => self.t(K::SwitcherShortcutPrevious),
             "next" => self.t(K::SwitcherShortcutNext),
-            other => format!("{} {}", self.t(K::SwitcherShortcutSelect), &other["select".len()..]).into(),
+            other => format!(
+                "{} {}",
+                self.t(K::SwitcherShortcutSelect),
+                &other["select".len()..]
+            )
+            .into(),
         }
     }
 
@@ -139,9 +162,9 @@ impl SettingsView {
             } else {
                 self.t(K::ShortcutRecordButton)
             };
-            let record = Self::button(RECORD_IDS[i], record_label, false).on_click(cx.listener(
-                move |this, _, window, cx| this.switcher_start(action, window, cx),
-            ));
+            let record = Self::button(RECORD_IDS[i], record_label, false).on_click(
+                cx.listener(move |this, _, window, cx| this.switcher_start(action, window, cx)),
+            );
             let clear = Self::button(CLEAR_IDS[i], self.t(K::ShortcutClearButton), false).on_click(
                 cx.listener(move |this, _, _, cx| {
                     this.switcher_assign(action, switcher_shortcuts::NONE, cx)
@@ -151,7 +174,12 @@ impl SettingsView {
                 .flex()
                 .items_center()
                 .gap(px(8.0))
-                .child(div().text_size(px(12.0)).text_color(rgb(TEXT_2)).child(shown))
+                .child(
+                    div()
+                        .text_size(px(12.0))
+                        .text_color(rgb(TEXT_2))
+                        .child(shown),
+                )
                 .child(record)
                 .child(clear)
                 .into_any_element();
@@ -190,14 +218,12 @@ impl SettingsView {
             .justify_end()
             .gap(px(8.0))
             .child(
-                Self::button("switcher-restore", self.t(K::SwitcherShortcutReset), false).on_click(
-                    cx.listener(|this, _, _, cx| this.switcher_restore(cx)),
-                ),
+                Self::button("switcher-restore", self.t(K::SwitcherShortcutReset), false)
+                    .on_click(cx.listener(|this, _, _, cx| this.switcher_restore(cx))),
             )
             .child(
-                Self::button("switcher-done", self.t(K::DialogDone), true).on_click(
-                    cx.listener(|this, _, _, cx| this.close_switcher(cx)),
-                ),
+                Self::button("switcher-done", self.t(K::DialogDone), true)
+                    .on_click(cx.listener(|this, _, _, cx| this.close_switcher(cx))),
             );
 
         let dialog = div()
@@ -244,7 +270,12 @@ impl SettingsView {
             .into_any_element()
     }
 
-    fn switcher_start(&mut self, action: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+    fn switcher_start(
+        &mut self,
+        action: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.about.switcher.recording = Some(action);
         self.about.switcher.error = None;
         window.focus(&self.about.switcher.focus, cx);
@@ -314,8 +345,14 @@ mod tests {
 
     #[test]
     fn shortcut_from_parts_orders_modifiers_and_rejects_bare_modifiers() {
-        assert_eq!(shortcut_from_parts("1", true, false, false).as_deref(), Some("ctrl+1"));
-        assert_eq!(shortcut_from_parts("left", false, true, false).as_deref(), Some("alt+left"));
+        assert_eq!(
+            shortcut_from_parts("1", true, false, false).as_deref(),
+            Some("ctrl+1")
+        );
+        assert_eq!(
+            shortcut_from_parts("left", false, true, false).as_deref(),
+            Some("alt+left")
+        );
         assert_eq!(
             shortcut_from_parts("D", true, true, true).as_deref(),
             Some("ctrl+alt+shift+d")
@@ -343,7 +380,9 @@ mod tests {
         let empty = BTreeMap::new();
         let none = assign_overrides(&empty, "previous", "none").ok().unwrap();
         assert_eq!(none.get("previous").map(String::as_str), Some("none"));
-        let alt = assign_overrides(&empty, "previous", "alt+left").ok().unwrap();
+        let alt = assign_overrides(&empty, "previous", "alt+left")
+            .ok()
+            .unwrap();
         assert_eq!(alt.get("previous").map(String::as_str), Some("alt+left"));
     }
 
