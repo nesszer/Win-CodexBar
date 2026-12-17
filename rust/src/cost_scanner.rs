@@ -18,6 +18,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use crate::agent_sessions::claude_desktop::{
     ClaudeDesktopCostRoots, ClaudeDesktopProjectsLocator, cost_scan_budget,
 };
+use crate::claude_quota_history::ClaudeQuotaHistoryRecord;
 #[cfg(test)]
 use crate::codex_costs::tests::scan_codex_file_cost;
 use crate::codex_costs::{
@@ -29,7 +30,6 @@ use crate::core::{
     CostUsageFileUsage, JsonlScanner, ProviderId,
 };
 use crate::cost_reporting_period::{CostReportingPeriod, MAX_ROLLING_DAYS};
-use crate::providers::claude::quota_history::ClaudeQuotaHistoryRecord;
 use crate::providers::opencodego::local as opencodego_local;
 mod claude_breakdowns;
 mod claude_events;
@@ -781,7 +781,7 @@ impl CostScanner {
     fn claude_projects_roots(&self) -> claude_roots::ClaudeProjectsRoots {
         let account_dir = match &self.claude_account_directory {
             ClaudeAccountDirectory::ActiveTokenAccount => {
-                crate::providers::claude::cost_account::active_config_directory()
+                crate::claude_cost_account::active_config_directory()
             }
             ClaudeAccountDirectory::Fixed(dir) => dir.clone(),
         };
