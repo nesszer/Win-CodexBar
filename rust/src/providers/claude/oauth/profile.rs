@@ -307,26 +307,24 @@ mod tests {
             }
         });
         let token = "fixture-profile-stalled";
+        // Build the client before the timed region: `Client::new()` loads the
+        // system proxy and TLS roots, which can take hundreds of ms on a
+        // loaded CI runner and would be counted against the bound below.
+        // `.no_proxy()` keeps the loopback mock off any OS proxy.
+        let client = Client::builder()
+            .no_proxy()
+            .build()
+            .expect("the test client should build");
 
         let started = Instant::now();
-        let (email, task) = lookup(
-            &Client::new(),
-            &url,
-            token,
-            &fingerprint(token),
-            Duration::from_millis(200),
-        );
+        let (email, task) = lookup(&client, &url, token, &fingerprint(token), TEST_BUDGET);
         assert_eq!(email, None);
-        assert!(started.elapsed() < Duration::from_millis(200));
+        // A lookup that blocked on the stalled server would wait the whole
+        // 2 s budget; returning at once must land well under half of it.
+        assert!(started.elapsed() < Duration::from_secs(1));
 
         task.expect("lookup started").await.unwrap();
-        let (email, task) = lookup(
-            &Client::new(),
-            &url,
-            token,
-            &fingerprint(token),
-            Duration::from_millis(200),
-        );
+        let (email, task) = lookup(&client, &url, token, &fingerprint(token), TEST_BUDGET);
         assert_eq!(email, None);
         assert!(task.is_none(), "a timed-out token must not be retried");
         hold.abort();
