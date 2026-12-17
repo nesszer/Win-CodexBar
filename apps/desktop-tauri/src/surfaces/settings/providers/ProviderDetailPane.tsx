@@ -323,7 +323,9 @@ export function ProviderDetailPane({
     return emptyDetail(t("StateLoadingProviders"));
   }
   if (error && !detail) {
-    return emptyDetail(`${t("StateError")}: ${error}`, true);
+    // A failed revoke followed by a failed reload: keep saying what wasn't removed.
+    const message = revokeError ? `${revokeError} ${error}` : error;
+    return emptyDetail(`${t("StateError")}: ${message}`, true);
   }
   if (!detail) return null;
 
