@@ -29,11 +29,10 @@ use crate::cli::error_kind::{
     ERROR_KIND_TIMEOUT, ERROR_KIND_UNKNOWN, error_row, provider_error_row,
 };
 use crate::cli::usage::{ProviderSelection, apply_stored_credentials, usage_pace_json};
-use crate::core::{
-    CostScanOptions, FetchContext, ProviderFetchResult, ProviderId, instantiate_provider,
-};
+use crate::core::{CostScanOptions, FetchContext, ProviderFetchResult, ProviderId};
 use crate::cost_reporting_period::CostReportingPeriod;
 use crate::cost_scanner::{self, CostScanner};
+use crate::providers::instantiate_provider;
 use crate::settings::Settings;
 
 use super::collection::{AccountFetchEnvelope, ClaudeAccountsInput};

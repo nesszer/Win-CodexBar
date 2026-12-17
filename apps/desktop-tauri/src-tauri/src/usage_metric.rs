@@ -42,7 +42,8 @@ fn select_window(
     // explicit metric choice authoritative when its corresponding lane is not
     // available instead of silently replacing it with fallback progress.
     if provider.is_some_and(|id| {
-        !codexbar::core::instantiate_provider(id).explicit_preference_falls_through_to_automatic()
+        !codexbar::providers::instantiate_provider(id)
+            .explicit_preference_falls_through_to_automatic()
     }) {
         return snapshot.primary.clone();
     }
@@ -255,7 +256,7 @@ fn unknown_window() -> RateWindowSnapshot {
 }
 
 fn monthly_plan_window_id(provider: ProviderId) -> Option<&'static str> {
-    codexbar::core::instantiate_provider(provider).monthly_plan_window_id()
+    codexbar::providers::instantiate_provider(provider).monthly_plan_window_id()
 }
 
 /// The known reading for a declared named extra allowance: its own extra
@@ -586,22 +587,23 @@ fn absent_core_window<'a>(
 
 fn automatic_metric_policy(provider: Option<ProviderId>) -> AutomaticMetricPolicy {
     let prioritizes = |id: ProviderId| {
-        codexbar::core::instantiate_provider(id).automatic_metric_prioritizes_exhausted_window()
+        codexbar::providers::instantiate_provider(id)
+            .automatic_metric_prioritizes_exhausted_window()
     };
     let missing_core_is_terminal = |id: ProviderId| {
-        codexbar::core::instantiate_provider(id).automatic_metric_missing_core_is_terminal()
+        codexbar::providers::instantiate_provider(id).automatic_metric_missing_core_is_terminal()
     };
     let prefers_secondary = |id: ProviderId| {
-        codexbar::core::instantiate_provider(id).automatic_metric_prefers_secondary_window()
+        codexbar::providers::instantiate_provider(id).automatic_metric_prefers_secondary_window()
     };
     let absent_core_window_prefix = |id: ProviderId| {
-        codexbar::core::instantiate_provider(id).automatic_metric_absent_core_window_prefix()
+        codexbar::providers::instantiate_provider(id).automatic_metric_absent_core_window_prefix()
     };
     let follows_lane_order = |id: ProviderId| {
-        codexbar::core::instantiate_provider(id).automatic_metric_follows_lane_order()
+        codexbar::providers::instantiate_provider(id).automatic_metric_follows_lane_order()
     };
     let spends_pools_in_order = |id: ProviderId| {
-        codexbar::core::instantiate_provider(id).automatic_metric_spends_pools_in_order()
+        codexbar::providers::instantiate_provider(id).automatic_metric_spends_pools_in_order()
     };
     match provider {
         Some(ProviderId::Antigravity) => AutomaticMetricPolicy {

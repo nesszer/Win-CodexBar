@@ -52,7 +52,7 @@ Raw `cargo build --release` for the Tauri crate is not the preferred desktop bui
 ## Coding expectations
 
 - Keep provider-specific logic inside the provider module when possible.
-- Route new provider construction through `codexbar::core::instantiate_provider`.
+- Route new provider construction through `codexbar::providers::instantiate_provider`.
 - Keep settings and ordering behavior in shared Rust when it is cross-surface state.
 - Use existing helpers instead of adding near-duplicate logic.
 - Avoid logging or storing raw secrets.

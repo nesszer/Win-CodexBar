@@ -6,7 +6,7 @@ This page explains how a provider is added and fetched in Win-CodexBar, how its 
 
 1. Add a `ProviderId` variant in `rust/src/core/provider/id.rs`, and its metadata row in `rust/src/core/provider/spec.rs`: `cli_name`, `display_name`, `from_cli_name` and, if it uses cookies, the cookie domain.
 2. Implement the `Provider` trait in `rust/src/providers/<name>/`.
-3. Add a match arm in `instantiate` in `rust/src/core/provider_factory.rs`.
+3. Add a match arm in `instantiate` in `rust/src/providers/dispatch.rs`.
 4. Add a match arm in `pace_capability` in `rust/src/core/provider/pace_dispatch.rs`. Map the provider to its `<NAME>_PACE_CAPABILITY` in `rust/src/provider_config/pace.rs`, or to `ProviderPaceCapability::UNSUPPORTED`. See [Pace](#pace).
 
 Both matches are exhaustive, so a missing arm doesn't compile. A test checks that every id can be built.

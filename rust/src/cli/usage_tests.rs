@@ -575,11 +575,11 @@ fn usage_context_never_reaches_a_browser_read_without_a_saved_manual_cookie() {
                     )
                     .unwrap();
                     // A provider without a cookie domain has no browser lane.
-                    let browser_read = crate::core::provider_cookie_domain(provider, &settings)
-                        .is_some()
-                        && matches!(ctx.source_mode, SourceMode::Auto | SourceMode::Web)
-                        && ctx.manual_cookie_header.is_none()
-                        && !ctx.manual_cookie_missing;
+                    let browser_read =
+                        crate::providers::provider_cookie_domain(provider, &settings).is_some()
+                            && matches!(ctx.source_mode, SourceMode::Auto | SourceMode::Web)
+                            && ctx.manual_cookie_header.is_none()
+                            && !ctx.manual_cookie_missing;
                     rows.push(format!(
                         "{provider:?} account={account:?} all={all} {cookie_source} {source:?} -> {:?} header={} gate={} {}",
                         ctx.source_mode,

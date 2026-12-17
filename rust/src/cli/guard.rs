@@ -12,7 +12,8 @@ use tokio::time::{Duration, timeout};
 
 use super::exit_codes;
 use super::usage::ProviderSelection;
-use crate::core::{FetchContext, ProviderId, RateWindow, SourceMode, instantiate_provider};
+use crate::core::{FetchContext, ProviderId, RateWindow, SourceMode};
+use crate::providers::instantiate_provider;
 
 /// Arguments for `codexbar guard`.
 #[derive(Args, Debug, Clone)]

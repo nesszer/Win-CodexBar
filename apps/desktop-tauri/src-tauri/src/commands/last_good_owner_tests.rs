@@ -9,8 +9,9 @@ use super::providers::{preserve_last_good_transient_failure, record_last_good_ow
 use crate::state::AppState;
 use codexbar::core::{
     LastGoodOwner, ProviderError, ProviderFetchResult, ProviderId, ProviderStateKind, RateWindow,
-    UsageSnapshot, instantiate_provider,
+    UsageSnapshot,
 };
+use codexbar::providers::instantiate_provider;
 
 const MEASURED_AT: &str = "2026-09-01T00:00:00Z";
 

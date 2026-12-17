@@ -5,7 +5,8 @@
 
 use std::fmt::Write as _;
 
-use super::*;
+use crate::core::{ProviderId, brand_color, cli_name_map};
+use crate::providers::instantiate_provider;
 
 const REGISTRY_SNAPSHOT: &str = include_str!("provider_registry_snapshot.txt");
 const ALIASES_SNAPSHOT: &str = include_str!("provider_aliases_snapshot.txt");
@@ -53,7 +54,7 @@ fn registry_matches_snapshot() {
     if std::env::var_os("CODEXBAR_UPDATE_REGISTRY_SNAPSHOT").is_some() {
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/src/core/provider_registry_snapshot.txt"
+            "/src/providers/provider_registry_snapshot.txt"
         );
         std::fs::write(path, &actual).unwrap();
         return;

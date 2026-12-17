@@ -10,7 +10,8 @@
 
 use serde_json::{Value, json};
 
-use crate::core::{Provider, ProviderError, ProviderId, ProviderStateKind, instantiate_provider};
+use crate::core::{Provider, ProviderError, ProviderId, ProviderStateKind};
+use crate::providers::instantiate_provider;
 
 /// `errorKind` of a fetch that ran out of time.
 pub(crate) const ERROR_KIND_TIMEOUT: &str = "timeout";

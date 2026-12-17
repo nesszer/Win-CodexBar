@@ -441,7 +441,7 @@ fn cookie_denial_round_trips_through_settings_persistence() {
 /// default is never serialized, and tcr survives a save/load round trip.
 #[test]
 fn claude_swap_source_defaults_to_claude_swap_and_round_trips_tcr() {
-    use crate::providers::claude::claude_swap::ClaudeSwapAccountSource;
+    use crate::provider_config::claude_swap_source::ClaudeSwapAccountSource;
 
     let legacy: Settings =
         serde_json::from_str(r#"{"provider_configs":{"claude":{"claude_swap_enabled":true}}}"#)

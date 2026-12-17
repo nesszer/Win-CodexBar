@@ -7,9 +7,10 @@ use crate::surface::SurfaceMode;
 use crate::surface_target::SurfaceTarget;
 use codexbar::core::{
     FetchContext, ProviderDisplayDetail, ProviderError, ProviderFetchResult, ProviderId,
-    ProviderInventoryItem, instantiate_provider,
+    ProviderInventoryItem,
 };
 use codexbar::host::session::launch_block_reason;
+use codexbar::providers::instantiate_provider;
 use codexbar::settings::{Language, Settings};
 
 mod cookie_region_options;
@@ -361,7 +362,7 @@ fn siliconflow_region_lookup_defaults_to_china_from_the_declared_list() {
     let mut settings = Settings::default();
     // The unsaved fallback is the first declared option. The environment is not read here.
     assert_eq!(
-        codexbar::core::instantiate_provider(ProviderId::SiliconFlow)
+        codexbar::providers::instantiate_provider(ProviderId::SiliconFlow)
             .api_region_options()
             .first()
             .map(|option| option.value),

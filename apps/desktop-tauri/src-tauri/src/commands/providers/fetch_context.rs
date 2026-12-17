@@ -2,7 +2,7 @@ use super::*;
 
 /// Build a `FetchContext` for a provider using persisted cookies/keys and its
 /// active token account. The resolution itself lives in
-/// `codexbar::core::build_fetch_context`, shared with `codexbar serve`.
+/// `codexbar::providers::build_fetch_context`, shared with `codexbar serve`.
 pub(crate) fn build_fetch_context(
     id: ProviderId,
     settings: &Settings,
@@ -13,11 +13,11 @@ pub(crate) fn build_fetch_context(
     let active_account = token_accounts
         .get(&id)
         .and_then(|data| data.active_account());
-    codexbar::core::build_fetch_context(id, settings, cookies, api_keys, active_account)
+    codexbar::providers::build_fetch_context(id, settings, cookies, api_keys, active_account)
 }
 
 #[cfg(test)]
-pub(crate) use codexbar::core::provider_cookie_domain;
+pub(crate) use codexbar::providers::provider_cookie_domain;
 
 const DEFAULT_PROVIDER_FETCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(35);
 const SLOW_PROVIDER_FETCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(75);

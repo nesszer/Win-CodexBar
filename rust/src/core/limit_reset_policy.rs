@@ -4,8 +4,7 @@
 //! Each provider whose reset evidence differs from the default declares its
 //! rule in `crate::provider_config::limit_reset` as a
 //! `<PROVIDER>_LIMIT_RESET_POLICY` const. The exhaustive dispatch is
-//! `provider::pace_dispatch::limit_reset_policy` (re-exported as
-//! `provider_factory::limit_reset_policy`), reached through
+//! `provider::pace_dispatch::limit_reset_policy`, reached through
 //! [`super::ProviderId::limit_reset_policy`].
 
 /// How a weekly-lane sample decides that the limit was reset.

@@ -664,7 +664,7 @@ mod tests {
     use crate::browser::detection::BrowserType;
     use crate::browser::session_scan::BrowserCookieScan;
     use crate::browser::session_scan::test_support::FakeCookieStore;
-    use crate::core::build_fetch_context;
+    use crate::providers::build_fetch_context;
     use crate::settings::{ApiKeys, ManualCookies, Settings};
     use std::cell::RefCell;
 
@@ -1018,7 +1018,7 @@ mod tests {
     /// browser's cookies for the provider cookie domain.
     fn provider_cookie_domain_header(store: &FakeCookieStore) -> Option<String> {
         let domain =
-            crate::core::provider_cookie_domain(ProviderId::Mistral, &Settings::default())?;
+            crate::providers::provider_cookie_domain(ProviderId::Mistral, &Settings::default())?;
         BrowserCookieScan::with_store(store, &[domain])
             .next()
             .map(|candidate| candidate.header())

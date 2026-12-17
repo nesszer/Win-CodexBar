@@ -1,4 +1,5 @@
-use crate::core::{FetchContext, ProviderId, SourceMode, instantiate_provider};
+use crate::core::{FetchContext, ProviderId, SourceMode};
+use crate::providers::{instantiate_provider, manual_cookie_fails_closed};
 use crate::settings::{ManualCookies, Settings};
 
 /// Fill a missing API region from the saved provider settings.
@@ -47,7 +48,7 @@ pub(crate) fn populate_saved_cookie(
             .filter(|agent| !agent.is_empty())
             .map(str::to_owned);
     } else {
-        ctx.manual_cookie_missing = crate::core::manual_cookie_fails_closed(
+        ctx.manual_cookie_missing = manual_cookie_fails_closed(
             instantiate_provider(provider).as_ref(),
             "manual",
             None,

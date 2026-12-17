@@ -56,7 +56,7 @@ The float bar is an optional always-on-top strip. `floatbar/` owns it. Its windo
 
 ### Provider refresh
 
-1. `codexbar::core::instantiate_provider` in `rust/src/core/provider_factory.rs` builds each provider. It is the only provider factory.
+1. `codexbar::providers::instantiate_provider` in `rust/src/providers/dispatch.rs` builds each provider. It is the only provider factory.
 2. `commands/providers.rs` in the shell calls `Provider::fetch_usage`. It runs at most 8 fetches at once.
 3. Each fetch has a timeout: 75 seconds for Claude, Codex and Copilot, and 35 seconds for the others. LiteLLM gets 40 seconds when optional details are on. A longer web timeout in settings (plus 5 seconds) can raise the 35-second and 40-second timeouts, but never above 65 seconds. It doesn't change the 75-second timeout for Claude, Codex and Copilot.
 4. Results go into `AppState.provider_cache`.

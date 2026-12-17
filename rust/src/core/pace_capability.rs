@@ -10,8 +10,7 @@
 //!
 //! Each opted-in provider's rule lives in `crate::provider_config::pace` as a
 //! `<PROVIDER>_PACE_CAPABILITY` const. The exhaustive dispatch is
-//! `provider::pace_dispatch::pace_capability` (re-exported as
-//! `provider_factory::pace_capability`), reached through
+//! `provider::pace_dispatch::pace_capability`, reached through
 //! [`super::ProviderId::pace_capability`].
 
 use chrono::{DateTime, TimeZone, Utc};

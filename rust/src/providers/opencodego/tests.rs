@@ -393,7 +393,7 @@ fn manual_cookie_context(usage_source: &str) -> FetchContext {
     settings.set_usage_source(ProviderId::OpenCodeGo, usage_source);
     let mut cookies = crate::settings::ManualCookies::default();
     cookies.set(ProviderId::OpenCodeGo.cli_name(), "auth=fixture");
-    crate::core::build_fetch_context(
+    crate::providers::build_fetch_context(
         ProviderId::OpenCodeGo,
         &settings,
         &cookies,
@@ -429,7 +429,7 @@ fn manual_cookie_keeps_the_configured_opencode_go_source() {
         ProviderId::Cursor.cli_name(),
         "WorkosCursorSessionToken=fixture",
     );
-    let cursor = crate::core::build_fetch_context(
+    let cursor = crate::providers::build_fetch_context(
         ProviderId::Cursor,
         &settings,
         &cookies,

@@ -42,11 +42,15 @@ pub mod deepinfra;
 pub mod deepseek;
 pub mod devin;
 pub mod devpass;
+pub mod dispatch;
+#[cfg(test)]
+mod dispatch_tests;
 pub mod doubao;
 pub mod elevenlabs;
 pub mod exa;
 pub mod factory;
 pub mod fal;
+pub mod fetch_context_builder;
 pub mod fireworks;
 pub mod flora;
 pub(crate) mod format;
@@ -98,6 +102,8 @@ pub mod parallel;
 pub mod perplexity;
 pub mod pi;
 pub mod poe;
+#[cfg(test)]
+mod provider_registry_snapshot_tests;
 pub mod qoder;
 pub mod qwencloud;
 pub mod raycast;
@@ -256,6 +262,16 @@ pub use zai::ZaiProvider;
 pub use zed::ZedProvider;
 pub use zenmux::ZenMuxProvider;
 pub use zoommate::ZoomMateProvider;
+
+// Provider dispatch and fetch-context orchestration
+pub use dispatch::instantiate as instantiate_provider;
+pub(crate) use dispatch::{cost_cli_extension_for, cost_cli_extensions};
+#[cfg(test)]
+pub(crate) use fetch_context_builder::test_browser_cookie;
+pub use fetch_context_builder::{
+    build_fetch_context, manual_cookie_fails_closed, provider_cookie_domain,
+    token_account_session_is_passive,
+};
 
 /// True for hosts where plain HTTP is acceptable for a self-hosted gateway:
 /// `localhost`, `*.localhost`, and loopback, private or link-local IP literals.

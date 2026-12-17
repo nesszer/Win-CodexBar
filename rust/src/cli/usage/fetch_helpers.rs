@@ -9,8 +9,9 @@ pub(super) use crate::cli::fetch_context::populate_saved_cookie;
 use crate::cli_usage_cache;
 use crate::core::{
     ProviderFetchResult, ProviderId, TokenAccountKind, TokenAccountOverride, TokenAccountStore,
-    TokenAccountSupport, instantiate_provider,
+    TokenAccountSupport,
 };
+use crate::providers::instantiate_provider;
 use crate::settings::{ApiKeys, ManualCookies, Settings};
 use crate::status::{ProviderStatus as StatusInfo, fetch_provider_status};
 

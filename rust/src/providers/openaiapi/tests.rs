@@ -898,7 +898,7 @@ async fn openai_saved_organization_scopes_only_the_balance_request() {
     );
     let settings: crate::settings::Settings =
         serde_json::from_value(serde_json::json!({ "provider_configs": configs })).unwrap();
-    let mut ctx = crate::core::build_fetch_context(
+    let mut ctx = crate::providers::build_fetch_context(
         ProviderId::OpenAIApi,
         &settings,
         &Default::default(),

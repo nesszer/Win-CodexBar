@@ -699,11 +699,11 @@ async fn reads_login_token_from_auth_file_and_resolves_it() {
     // Built the way the shell builds it, with Automatic cookies and a stale
     // browser session: the shell must not import it up front as a manual
     // cookie, so it cannot hide the local token.
-    let _stale_browser = crate::core::test_browser_cookie::set("session=stale-browser");
+    let _stale_browser = crate::providers::test_browser_cookie::set("session=stale-browser");
     let mut settings = crate::settings::Settings::default();
     settings.set_cookie_source(ProviderId::CodeBuddy, "auto");
     settings.set_usage_source(ProviderId::CodeBuddy, "auto");
-    let shell = crate::core::build_fetch_context(
+    let shell = crate::providers::build_fetch_context(
         ProviderId::CodeBuddy,
         &settings,
         &crate::settings::ManualCookies::default(),

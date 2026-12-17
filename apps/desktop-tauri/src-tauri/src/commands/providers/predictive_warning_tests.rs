@@ -1,7 +1,7 @@
 use super::*;
 
 fn limit_reset_snapshot() -> ProviderUsageSnapshot {
-    let metadata = codexbar::core::instantiate_provider(ProviderId::Codex)
+    let metadata = codexbar::providers::instantiate_provider(ProviderId::Codex)
         .metadata()
         .clone();
     let result = codexbar::core::ProviderFetchResult {
@@ -49,7 +49,7 @@ fn limit_reset_identity(
 }
 
 fn empty_snapshot() -> ProviderUsageSnapshot {
-    let metadata = codexbar::core::instantiate_provider(ProviderId::Claude)
+    let metadata = codexbar::providers::instantiate_provider(ProviderId::Claude)
         .metadata()
         .clone();
     ProviderUsageSnapshot::from_error(

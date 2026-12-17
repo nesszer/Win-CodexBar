@@ -10,12 +10,13 @@ use std::io::Write;
 use std::path::Path;
 
 use super::usage::OutputFormat;
-use crate::core::{ProviderId, SourceMode, TokenAccountStore, instantiate_provider};
+use crate::core::{ProviderId, SourceMode, TokenAccountStore};
 use crate::providers::copilot::CopilotApi;
 use crate::providers::copilot::device_flow::CopilotDeviceFlow;
 use crate::providers::copilot::login::{
     SavedCopilotAccount, finish_device_login, start_device_login,
 };
+use crate::providers::instantiate_provider;
 use crate::settings::{ApiKeys, ManualCookies, PreferencesDocument, Settings};
 
 mod cli_login;

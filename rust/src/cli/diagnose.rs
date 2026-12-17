@@ -10,8 +10,9 @@ use serde::Serialize;
 
 use crate::core::{
     CostSnapshot, FetchContext, ProviderError, ProviderFetchResult, ProviderId, RateWindow,
-    SourceMode, instantiate_provider, manual_cookie_fails_closed,
+    SourceMode,
 };
+use crate::providers::{instantiate_provider, manual_cookie_fails_closed};
 use crate::settings::{ApiKeys, ManualCookies, Settings};
 
 #[derive(Args, Debug, Clone)]
