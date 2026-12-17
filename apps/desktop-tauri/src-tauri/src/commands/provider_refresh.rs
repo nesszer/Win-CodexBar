@@ -153,7 +153,7 @@ pub(super) fn record_provider_refresh_result(state: &mut AppState, id: ProviderI
 /// Call this when the cached result no longer belongs to what the provider
 /// will fetch, such as after switching its active token account.
 pub(crate) fn invalidate_provider_freshness(state: &mut AppState, id: ProviderId) {
-    let _ = (state, id);
+    state.provider_cache_updated_at_by_provider.remove(&id);
 }
 
 pub(super) fn complete_provider_refresh(

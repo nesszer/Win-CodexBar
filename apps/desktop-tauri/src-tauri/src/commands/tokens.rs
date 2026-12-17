@@ -201,6 +201,12 @@ pub fn set_active_token_account(
     store.save_provider(id, &data).map_err(|e| e.to_string())?;
     clear_costs_if_mapping_changed(id, before, &data);
     crate::auto_resume::clear(&app, id);
+    // The cached result is the old account's; let the next refresh fetch.
+    if let Ok(mut state) =
+        tauri::Manager::state::<std::sync::Mutex<crate::state::AppState>>(&app).lock()
+    {
+        super::provider_refresh::invalidate_provider_freshness(&mut state, id);
+    }
     let active = data.clamped_active_index();
     Ok(build_provider_token_accounts(
         id,
