@@ -1,37 +1,84 @@
 //! HTTP helpers shared by provider fetchers.
 
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use reqwest::Url;
 
 use super::http_proxy::apply_app_proxy;
 
-/// OS trusted root certificates, parsed once per process.
+/// How long loaded OS roots are reused before the store is read again.
+const NATIVE_ROOTS_TTL: Duration = Duration::from_secs(10 * 60);
+
+/// OS trusted root certificates, reloaded at most every `NATIVE_ROOTS_TTL`.
 ///
 /// Reqwest's built-in native-roots support re-reads the OS certificate store
 /// on every client build, which costs tens of milliseconds per provider.
-/// Loading once here and reusing the parsed certs keeps client construction
-/// cheap; roots added to the OS store later are seen after a restart.
-fn native_root_certificates() -> &'static [reqwest::Certificate] {
-    static CERTS: OnceLock<Vec<reqwest::Certificate>> = OnceLock::new();
-    CERTS
-        .get_or_init(|| {
-            let result = rustls_native_certs::load_native_certs();
-            if !result.errors.is_empty() {
-                tracing::warn!(
-                    error_count = result.errors.len(),
-                    "errors while loading native root certificates"
-                );
-            }
-            let loaded = result.certs.len();
-            let certs = usable_roots(result.certs.iter().map(|cert| cert.as_ref()));
-            let skipped = loaded - certs.len();
-            if skipped > 0 {
-                tracing::warn!(skipped, "skipped unusable native root certificates");
-            }
+/// Reusing the parsed certs keeps client construction cheap. Roots added to or
+/// removed from the OS store reach newly built clients within the TTL.
+fn native_root_certificates() -> Arc<Vec<reqwest::Certificate>> {
+    static CACHE: Mutex<Option<(Instant, Arc<Vec<reqwest::Certificate>>)>> = Mutex::new(None);
+    let mut cache = CACHE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    cached_roots(
+        &mut cache,
+        Instant::now(),
+        NATIVE_ROOTS_TTL,
+        load_native_roots,
+    )
+}
+
+/// Returns the cached roots while younger than `ttl`, else reloads them.
+///
+/// `load` returns `None` when the OS store read failed and gave no usable
+/// roots. Then the previous roots stay in use and keep their old timestamp, so
+/// the next build retries the read. A clean read is stored even when empty, so
+/// removed roots stop being trusted.
+fn cached_roots(
+    cache: &mut Option<(Instant, Arc<Vec<reqwest::Certificate>>)>,
+    now: Instant,
+    ttl: Duration,
+    load: impl FnOnce() -> Option<Vec<reqwest::Certificate>>,
+) -> Arc<Vec<reqwest::Certificate>> {
+    if let Some((loaded_at, certs)) = cache.as_ref()
+        && now.saturating_duration_since(*loaded_at) < ttl
+    {
+        return Arc::clone(certs);
+    }
+    match load() {
+        Some(certs) => {
+            let certs = Arc::new(certs);
+            *cache = Some((now, Arc::clone(&certs)));
             certs
-        })
-        .as_slice()
+        }
+        None => cache
+            .as_ref()
+            .map(|(_, certs)| Arc::clone(certs))
+            .unwrap_or_default(),
+    }
+}
+
+/// Reads the OS store. `None` when the read reported errors and no
+/// certificate was usable.
+fn load_native_roots() -> Option<Vec<reqwest::Certificate>> {
+    let result = rustls_native_certs::load_native_certs();
+    if !result.errors.is_empty() {
+        tracing::warn!(
+            error_count = result.errors.len(),
+            "errors while loading native root certificates"
+        );
+    }
+    let loaded = result.certs.len();
+    let certs = usable_roots(result.certs.iter().map(|cert| cert.as_ref()));
+    let skipped = loaded - certs.len();
+    if skipped > 0 {
+        tracing::warn!(skipped, "skipped unusable native root certificates");
+    }
+    if certs.is_empty() && !result.errors.is_empty() {
+        return None;
+    }
+    Some(certs)
 }
 
 /// The subset of DER certificates reqwest can install as TLS roots.
@@ -78,7 +125,7 @@ pub fn credentialed_http_client_builder() -> reqwest::ClientBuilder {
                 attempt.stop()
             }
         }));
-    for cert in native_root_certificates() {
+    for cert in native_root_certificates().iter() {
         builder = builder.add_root_certificate(cert.clone());
     }
     apply_app_proxy(builder)
@@ -123,11 +170,58 @@ mod tests {
     }
 
     #[test]
-    fn native_root_certificates_load_once_and_builder_builds() {
-        let first = native_root_certificates();
-        let second = native_root_certificates();
-        assert_eq!(first.as_ptr(), second.as_ptr());
+    fn native_root_certificates_builder_builds() {
         assert!(credentialed_http_client_builder().build().is_ok());
+    }
+
+    #[test]
+    fn cached_roots_reuse_within_ttl_and_reload_after() {
+        let ttl = Duration::from_secs(600);
+        let start = Instant::now();
+        let mut cache = None;
+        let mut loads = 0;
+        let mut load = || {
+            loads += 1;
+            Some(Vec::new())
+        };
+        let first = cached_roots(&mut cache, start, ttl, &mut load);
+        let within = cached_roots(
+            &mut cache,
+            start + ttl - Duration::from_secs(1),
+            ttl,
+            &mut load,
+        );
+        assert!(Arc::ptr_eq(&first, &within));
+        let after = cached_roots(&mut cache, start + ttl, ttl, &mut load);
+        assert!(!Arc::ptr_eq(&first, &after));
+        assert_eq!(loads, 2);
+    }
+
+    #[test]
+    fn failed_reload_keeps_previous_roots_and_retries() {
+        let ttl = Duration::from_secs(600);
+        let start = Instant::now();
+        let mut cache = None;
+        let first = cached_roots(&mut cache, start, ttl, || Some(Vec::new()));
+        let expired = start + ttl;
+        let failed = cached_roots(&mut cache, expired, ttl, || None);
+        assert!(Arc::ptr_eq(&first, &failed));
+        let mut retried = false;
+        let next = cached_roots(&mut cache, expired, ttl, || {
+            retried = true;
+            Some(Vec::new())
+        });
+        assert!(retried, "a failed reload must not refresh the timestamp");
+        assert!(!Arc::ptr_eq(&first, &next));
+    }
+
+    #[test]
+    fn failed_first_load_is_not_cached() {
+        let ttl = Duration::from_secs(600);
+        let now = Instant::now();
+        let mut cache = None;
+        assert!(cached_roots(&mut cache, now, ttl, || None).is_empty());
+        assert!(cache.is_none());
     }
 
     #[test]
