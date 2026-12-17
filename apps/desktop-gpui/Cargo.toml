@@ -20,6 +20,12 @@ futures = "0.3"
 # Owner-approved 2026-12-17 for the full GPUI port; same version as the Tauri shell.
 tray-icon = "0.21"
 
+# Float bar: WS_EX_NOACTIVATE and click-through on its HWND. Both are already
+# in the lockfile through gpui_platform_windows.
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+raw-window-handle = "0.6"
+
 # Demand-driven frames on Windows; see vendor/gpui_platform_windows/PATCHED.md.
 [patch.crates-io]
 gpui_platform_windows = { path = "vendor/gpui_platform_windows" }

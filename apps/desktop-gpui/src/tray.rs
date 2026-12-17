@@ -1,6 +1,7 @@
 //! Tray icon and menu (tray-icon crate). Icon pixels come from the shared
 //! codexbar::tray renderer, like the Tauri shell's tray_bridge. Left click
-//! toggles the flyout; the right-click menu opens it, refreshes or quits.
+//! toggles the flyout; the right-click menu opens it, refreshes, toggles the
+//! float bar or quits.
 //! Not ported yet: the icon mode, provider choice and pace tint settings, and
 //! the per-provider menu rows of tray_menu.rs.
 
@@ -23,6 +24,7 @@ enum Event {
     Toggle(Anchor),
     Open,
     Refresh,
+    FloatBar,
     Quit,
 }
 
@@ -32,6 +34,7 @@ impl Global for Tray {}
 const OPEN: &str = "open";
 const REFRESH: &str = "refresh";
 const QUIT: &str = "quit";
+const FLOAT_BAR: &str = "floatbar";
 
 fn icon_for(providers: &[crate::model::Provider]) -> Option<Icon> {
     // First provider with data; grey error icon when none has any.
@@ -84,11 +87,13 @@ pub fn install(cx: &mut App) {
         MenuItem::with_id(OPEN, "Open CodexBar", true, None),
         MenuItem::with_id(REFRESH, "Refresh", true, None),
     ];
+    let float_bar = MenuItem::with_id(FLOAT_BAR, "Float bar", true, None);
     let quit = MenuItem::with_id(QUIT, "Quit", true, None);
     let appended = menu
         .append_items(&[
             &items[0],
             &items[1],
+            &float_bar,
             &PredefinedMenuItem::separator(),
             &quit,
         ])
@@ -137,6 +142,7 @@ pub fn install(cx: &mut App) {
         let msg = match event.id.as_ref() {
             OPEN => Event::Open,
             REFRESH => Event::Refresh,
+            FLOAT_BAR => Event::FloatBar,
             QUIT => Event::Quit,
             _ => return,
         };
@@ -148,6 +154,7 @@ pub fn install(cx: &mut App) {
                 Event::Toggle(anchor) => crate::toggle_flyout(Some(anchor), cx),
                 Event::Open => crate::show_flyout(cx),
                 Event::Refresh => crate::refresh_all(cx),
+                Event::FloatBar => crate::floatbar::toggle(cx),
                 Event::Quit => crate::quit(cx),
             });
             let _ = done;

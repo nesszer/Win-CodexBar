@@ -8,6 +8,7 @@
 //! (eval/tauri-dom.json); EVAL.md lists what is and isn't ported.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod floatbar;
 mod live;
 mod model;
 mod tray;
@@ -28,7 +29,7 @@ actions!(codexbar, [RefreshAll, QuitApp, NextProvider, PrevProvider]);
 // ── Tokens (dark theme, measured from the Tauri panel) ────────────────
 const PANEL_W: f32 = 310.0;
 const CONTENT_W: f32 = 268.0;
-const FONT: &str = "Segoe UI Variable Text";
+pub(crate) const FONT: &str = "Segoe UI Variable Text";
 /// The Tauri app version the reference panel showed in its About row.
 const APP_VERSION: &str = "0.87.0";
 const BG: u32 = 0x1c1c1e;
@@ -43,7 +44,7 @@ fn white(alpha: f32) -> Hsla {
     rgba(0xffffff00 | (alpha * 255.0).round() as u32).into()
 }
 
-fn accent(id: &str) -> u32 {
+pub(crate) fn accent(id: &str) -> u32 {
     match id {
         "codex" => 0x49a3b0,
         "claude" => 0xcc7c5e,
@@ -64,6 +65,7 @@ impl AssetSource for Assets {
             "icons/settings.svg" => include_bytes!("../assets/icons/settings.svg"),
             "icons/about.svg" => include_bytes!("../assets/icons/about.svg"),
             "icons/quit.svg" => include_bytes!("../assets/icons/quit.svg"),
+            "icons/reset.svg" => include_bytes!("../assets/icons/reset.svg"),
             _ => return Ok(None),
         };
         Ok(Some(Cow::Borrowed(bytes)))
@@ -74,7 +76,7 @@ impl AssetSource for Assets {
     }
 }
 
-fn has_icon(id: &str) -> bool {
+pub(crate) fn has_icon(id: &str) -> bool {
     matches!(id, "codex" | "claude" | "gemini")
 }
 
@@ -698,7 +700,7 @@ impl Render for Panel {
     }
 }
 
-fn proof_origin() -> Option<gpui::Point<gpui::Pixels>> {
+pub(crate) fn proof_origin() -> Option<gpui::Point<gpui::Pixels>> {
     let v = std::env::var("CODEXBAR_PROOF_WINDOW_ORIGIN").ok()?;
     let (x, y) = v.split_once(',')?;
     Some(point(
@@ -848,8 +850,17 @@ fn main() {
         cx.set_global(StoreGlobal(store));
         cx.set_global(Flyout::default());
         tray::install(cx);
-        if seeded || std::env::var_os("CODEXBAR_PROOF_MODE").is_some() {
-            open_flyout(None, cx);
+        // CODEXBAR_PROOF_MODE=floatbar opens only the float bar.
+        let proof = std::env::var("CODEXBAR_PROOF_MODE").ok();
+        if proof.as_deref() == Some("floatbar") {
+            floatbar::open(cx);
+        } else {
+            if seeded || proof.is_some() {
+                open_flyout(None, cx);
+            }
+            if codexbar::settings::Settings::load().float_bar_enabled {
+                floatbar::open(cx);
+            }
         }
         if !seeded {
             refresh_all(cx);

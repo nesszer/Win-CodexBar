@@ -28,6 +28,10 @@ pub struct RateWindow {
     pub reset: Option<String>,
     pub regenerates: bool,
     pub hidden: bool,
+    pub informational: bool,
+    pub exhausted: bool,
+    /// The extraRateWindows id, for extra lanes (claude-weekly-scoped-*).
+    pub extra_id: Option<String>,
     pub pace: Option<Pace>,
 }
 
@@ -105,6 +109,9 @@ fn rate_window(v: &Value) -> Option<RateWindow> {
         reset: string(v, "resetDescription"),
         regenerates: flag(v, "resetRegenerates"),
         hidden: flag(v, "hiddenOnCard"),
+        informational: flag(v, "isInformational"),
+        exhausted: flag(v, "isExhausted"),
+        extra_id: None,
         pace,
     })
 }
@@ -140,7 +147,8 @@ pub fn provider_from_value(v: &Value) -> Option<Provider> {
     }
     if let Some(extras) = v.get("extraRateWindows").and_then(Value::as_array) {
         for e in extras {
-            if let Some(w) = e.get("window").and_then(rate_window) {
+            if let Some(mut w) = e.get("window").and_then(rate_window) {
+                w.extra_id = string(e, "id");
                 let label =
                     string(e, "title").unwrap_or_else(|| fallback_label(w.minutes, "Extra"));
                 windows.push((label, w, Lane::Extra));
@@ -422,6 +430,9 @@ mod tests {
             reset: Some("Resets in 2h 10m".into()),
             regenerates: false,
             hidden: false,
+            informational: false,
+            exhausted: false,
+            extra_id: None,
             pace,
         }
     }
