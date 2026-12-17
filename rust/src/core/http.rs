@@ -30,23 +30,38 @@ fn native_root_certificates() -> Arc<Vec<reqwest::Certificate>> {
 }
 
 /// Returns the cached roots while younger than `ttl`, else reloads them.
+///
+/// `load` returns `None` when the OS store read failed and gave no usable
+/// roots. Then the previous roots stay in use and keep their old timestamp, so
+/// the next build retries the read. A clean read is stored even when empty, so
+/// removed roots stop being trusted.
 fn cached_roots(
     cache: &mut Option<(Instant, Arc<Vec<reqwest::Certificate>>)>,
     now: Instant,
     ttl: Duration,
-    load: impl FnOnce() -> Vec<reqwest::Certificate>,
+    load: impl FnOnce() -> Option<Vec<reqwest::Certificate>>,
 ) -> Arc<Vec<reqwest::Certificate>> {
     if let Some((loaded_at, certs)) = cache.as_ref()
         && now.saturating_duration_since(*loaded_at) < ttl
     {
         return Arc::clone(certs);
     }
-    let certs = Arc::new(load());
-    *cache = Some((now, Arc::clone(&certs)));
-    certs
+    match load() {
+        Some(certs) => {
+            let certs = Arc::new(certs);
+            *cache = Some((now, Arc::clone(&certs)));
+            certs
+        }
+        None => cache
+            .as_ref()
+            .map(|(_, certs)| Arc::clone(certs))
+            .unwrap_or_default(),
+    }
 }
 
-fn load_native_roots() -> Vec<reqwest::Certificate> {
+/// Reads the OS store. `None` when the read reported errors and no
+/// certificate was usable.
+fn load_native_roots() -> Option<Vec<reqwest::Certificate>> {
     let result = rustls_native_certs::load_native_certs();
     if !result.errors.is_empty() {
         tracing::warn!(
@@ -60,7 +75,10 @@ fn load_native_roots() -> Vec<reqwest::Certificate> {
     if skipped > 0 {
         tracing::warn!(skipped, "skipped unusable native root certificates");
     }
-    certs
+    if certs.is_empty() && !result.errors.is_empty() {
+        return None;
+    }
+    Some(certs)
 }
 
 /// The subset of DER certificates reqwest can install as TLS roots.
@@ -164,7 +182,7 @@ mod tests {
         let mut loads = 0;
         let mut load = || {
             loads += 1;
-            Vec::new()
+            Some(Vec::new())
         };
         let first = cached_roots(&mut cache, start, ttl, &mut load);
         let within = cached_roots(
@@ -177,6 +195,33 @@ mod tests {
         let after = cached_roots(&mut cache, start + ttl, ttl, &mut load);
         assert!(!Arc::ptr_eq(&first, &after));
         assert_eq!(loads, 2);
+    }
+
+    #[test]
+    fn failed_reload_keeps_previous_roots_and_retries() {
+        let ttl = Duration::from_secs(600);
+        let start = Instant::now();
+        let mut cache = None;
+        let first = cached_roots(&mut cache, start, ttl, || Some(Vec::new()));
+        let expired = start + ttl;
+        let failed = cached_roots(&mut cache, expired, ttl, || None);
+        assert!(Arc::ptr_eq(&first, &failed));
+        let mut retried = false;
+        let next = cached_roots(&mut cache, expired, ttl, || {
+            retried = true;
+            Some(Vec::new())
+        });
+        assert!(retried, "a failed reload must not refresh the timestamp");
+        assert!(!Arc::ptr_eq(&first, &next));
+    }
+
+    #[test]
+    fn failed_first_load_is_not_cached() {
+        let ttl = Duration::from_secs(600);
+        let now = Instant::now();
+        let mut cache = None;
+        assert!(cached_roots(&mut cache, now, ttl, || None).is_empty());
+        assert!(cache.is_none());
     }
 
     #[test]
