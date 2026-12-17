@@ -758,9 +758,10 @@ function Remove-StaleIncrementalSessions {
 # Workspace crate names for Remove-StaleWorkspaceOutputs, read from
 # 'cargo metadata --no-deps --format-version 1' so a crate added to the
 # workspace (the upcoming split crates) is pruned without a script edit.
-# packages[].targets[].name covers lib, bin, example, test and build-script
-# targets; each name gets the '-' to '_' mapping rustc applies to crate names.
-# Throws when cargo fails or lists no targets: the caller falls back to the
+# Only lib, bin and example target names are kept (see
+# Get-WorkspaceCrateNamesFromMetadata); each name gets the '-' to '_' mapping
+# rustc applies to crate names.
+# Throws when cargo fails or lists no prunable targets: the caller falls back to the
 # built-in list and logs why, so this never fails the job on its own.
 function Get-WorkspaceCrateNames {
     param([Parameter(Mandatory)][string]$RepoRoot)
