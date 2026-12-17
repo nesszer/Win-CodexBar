@@ -79,6 +79,8 @@ nul
 !/scripts/vm.sh
 !/scripts/vm.tests.sh
 !/scripts/vm/
+!/scripts/precheck.sh
+!/scripts/precheck.tests.sh
 /scripts/win-config-tools/**/__pycache__/
 /scripts/win-config-tools/**/*.pyc
 /docs/ui-parity-workflow.md
