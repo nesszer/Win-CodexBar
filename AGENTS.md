@@ -88,6 +88,10 @@ cargo clippy --manifest-path apps/desktop-tauri/src-tauri/Cargo.toml --all-targe
 # Frontend (from apps/desktop-tauri); use pnpm, not npm
 pnpm install
 pnpm test
+pnpm run lint
+pnpm run check:anti-slop
+pnpm run test:anti-slop
+pnpm run check-locale
 pnpm run build
 pnpm run tauri:dev
 pnpm run tauri:build:debug
@@ -103,14 +107,22 @@ pnpm run tauri:build
 - Cargo builds `codexbar.exe` (CLI) and `codexbar-desktop-tauri.exe` (desktop). Release builds rename them: the installer ships `codexbar.exe` (desktop), `codexbar-cli.exe` (CLI) and `codexbar-desktop.exe` (compatibility alias). See [docs/BUILDING.md](docs/BUILDING.md#where-the-binaries-land).
 - When Rust changed, run `cargo fmt --all` before handoff and clippy on both manifests with `-D warnings`. If you skip one, say why.
 
+### Working from a Mac
+
+- Edit, commit and push on the Mac. The PowerShell scripts and Windows-only code need Windows.
+- Builds and tests: push the branch, open the PR as a draft, read its CircleCI result, and mark it ready once that is green. Don't use a remote Linux box (`box run`, `fco-heavy`) for this repo; clippy with `-D warnings` fails there on `cfg(windows)` code.
+- Desktop proof (tray, DPAPI, WebView2, CUA): use the Parallels VM through `scripts/vm.sh`. Start with `scripts/vm.sh doctor`, push, then `sync` and `build`. See [docs/WINDOWS_PROOF.md](docs/WINDOWS_PROOF.md#windows-vm-on-a-mac-parallels).
+- `pnpm proof:check` runs on the Mac.
+
 ## Code conventions
 
 - Prefer small typed structs and enums in focused modules. Keep changes local.
 - Keep provider-specific logic inside `rust/src/providers/<name>/`. The exception is values and validators that settings or core must read: those go in `rust/src/provider_config/<name>.rs`, and the provider re-exports them, so shared modules never import `crate::providers`. Shared paths have no cross-provider branching; when shared code needs a provider-specific answer, add a typed field or a trait method with a default.
-- **New provider:** (1) a `ProviderId` variant with its metadata methods (`cli_name`, `display_name`, ...), (2) a provider module that implements `Provider`, (3) a match arm in `instantiate` and in `pace_capability` in `core/provider_factory.rs`. Both matches are exhaustive, so a missing arm doesn't compile. Never add a second factory in the shell or the CLI. See [docs/PROVIDERS.md](docs/PROVIDERS.md#add-a-provider).
+- **New provider:** (1) a `ProviderId` variant in `rust/src/core/provider/id.rs` and its metadata row (`cli_name`, `display_name`, ...) in `spec.rs` beside it, (2) a provider module that implements `Provider`, (3) a match arm in `instantiate` and in `pace_capability` in `core/provider_factory.rs`. Both matches are exhaustive, so a missing arm doesn't compile. Never add a second factory in the shell or the CLI. See [docs/PROVIDERS.md](docs/PROVIDERS.md#add-a-provider).
 - Errors: `thiserror` (`ProviderError`), and `anyhow` where it is already used. Keep user-facing messages friendly.
 - Logging: `tracing` only. Never log secrets, cookies, tokens or raw API keys.
 - Frontend tests sit next to the code as `*.test.ts` / `*.test.tsx`. `types/bridge.ts` must match the Rust command payloads, including the settings tab ids.
+- **User-visible text** needs a locale key, including labels built in Rust (window names, tray rows). Add the key to `locale_keys!` in `rust/src/locale.rs`, to all 10 `rust/src/locale/*.ftl` files with a real translation and the same placeholders, and to `apps/desktop-tauri/src/i18n/keyGroups/`. `pnpm run check-locale` compares only the Rust and TypeScript key lists; the Rust locale tests check the translations.
 - **Settings tab ids** are case-sensitive: `general`, `providers`, `notifications`, `menuBar`, `menu`, `usageSpend`, `advanced`, `hooks`, `about`. The backend whitelist in `surface_target.rs` must match the frontend `SettingsTabId` and `TAB_META`. Unknown ids fall back to General in the UI. The old ids `display`, `apiKeys` and `cookies` are not settings tabs.
 - Cookie import uses **explicit browser selection** in Settings. Don't assume Chrome.
 - Claude CLI output is user-configurable. Don't treat a customizable status line as the usage source of truth.
@@ -154,11 +166,13 @@ These need the user's confirmation, because they are hard to undo or affect shar
 - Rust: prefer focused `#[cfg(test)]` unit tests next to the changed module. After a Rust change, run the tests for both manifests.
 - Frontend: Vitest 3 with jsdom and Testing Library. From `apps/desktop-tauri`: `pnpm test` (`src/**/*.{test,spec}.{ts,tsx}`).
 - Parser and fetcher changes: add deterministic samples or fixtures where practical.
+- In `codexbar` unit tests, `credentialed_http_client_builder()` and `apply_app_proxy()` connect direct: no saved app proxy, no OS proxy. Any other client a test builds for a mock server adds `.no_proxy()`, because reqwest's `system-proxy` feature can send loopback through the OS proxy. Outside this crate's unit tests (the Tauri crate, the CLI), those two functions read the saved app proxy, which applies even to loopback.
+- Tests with expiry or reset dates pass in a fixed `now`. A fixed future date checked against `Utc::now()` starts failing when that date passes.
 - Run the checks that fit the change. There are no coverage thresholds; don't invent any.
 - **Hosted PR check.** CircleCI Windows is the primary gate. It runs `scripts/local-check.ps1 -Slice ci` split over three parallel nodes (`ci-rust-checks`, `ci-tests-a` and `ci-tests-b`, one status) for same-repository ordinary and canonical PRs and for `main`, and never for fork PRs. A `main` push whose tree already passed as a PR head skips; see `.github/CI.md`. Micro PRs that target `port/upstream-*` skip hosted Windows compute on purpose; a micro-named PR that targets `main` does not. The `ci-frontend` slice runs on a Blacksmith Linux runner in `.github/workflows/frontend-check.yml` (required status "Frontend check"), only when frontend inputs change; when Blacksmith minutes run out, set the Actions variable `FRONTEND_CHECK_RUNNER` to `ubuntu-latest`. `.github/workflows/pr-check.yml` is a manual Blacksmith Windows reserve only. Budget details are in `CONTEXT.md`, `.github/CI.md` and `docs/adr/`.
 - **Local mirror.** `.\scripts\local-check.ps1 -Slice ci` mirrors the hosted check. The default developer slice, with no parameters, doesn't run the full installer or smoke test unless asked.
 - **Fork PRs and reviews.** CircleCI never runs on fork PRs, and this project adds no CircleCI API token. Read the full diff. Then run the `-Slice ci` steps from main's copy of `scripts/local-check.ps1` against the fork head (`pull/<number>/head`) in a disposable, credential-free Windows environment (Windows Sandbox or a throwaway VM; a worktree is not isolation), and post the result (see `.github/CI.md`).
-- **CodeRabbit** (`.coderabbit.yaml`) reviews non-draft PRs into `main` against these rules. Fix or answer its findings before merging. Its review budget, how to request a review, and the merge gate (including PRs it never reviews) are defined once in `.github/CI.md` (Code review); follow that section.
+- **CodeRabbit** (`.coderabbit.yaml`) reviews non-draft PRs into `main` against these rules. Fix or answer its findings before merging. Its review budget, how to request a review, and the merge gate (including PRs it never reviews) are defined once in `.github/CI.md` (Code review); follow that section. When its free review limit is reached, don't wait: have a fresh Opus agent review the PR instead, as that section describes.
 
 ### UI validation with CUA ([trycua/cua](https://github.com/trycua/cua))
 
@@ -167,6 +181,7 @@ Unit tests and `local-check` don't prove tray, Settings, float bar, theme or Web
 1. **Rebuild** a desktop binary that includes the change: `pnpm --dir apps/desktop-tauri run tauri:build:debug` or `.\scripts\dev.ps1`. Proof from an exe built before the change (a **stale exe**) proves nothing.
 2. **Close** any running CodexBar. The single-instance plugin can hand a new launch to the old process.
 3. **Launch** the new binary in proof mode, for example `$env:CODEXBAR_PROOF_MODE = 'settings:menu'`. The float bar section is on the `menu` pane. For CDP, also set `$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=<port>'`, one port per parallel lane.
+   **Protect the real settings.** Setting `APPDATA` doesn't isolate a proof run; the app still writes the signed-in user's `%APPDATA%\CodexBar` ([#1312](https://github.com/nesszer/Win-CodexBar/issues/1312)). Before a proof that changes settings, copy `settings.json` aside and restore it in a `finally` block after the app exits.
 4. **Drive in the background only.** Never use `bring_to_front`, foreground mode, `hotkey` or `type_text`; they take the user's focus or keyboard. Use CDP for webview controls: attach to the window's own page target by URL, never the first target, click with `Input.dispatchMouseEvent`, and assert the DOM state and the persisted value through the bridge (`get_settings_snapshot`). Use cua-driver 0.31+ with `element_token` from `get_window_state`, and pass one `session` label on the state read and every action that uses its tokens.
 5. **Prove with CUA every time:** `verify_state` for window existence and bounds, real-pixel screenshots through `get_window_state` with `--screenshot-out-file`, and native facts CDP can't see (DWM dark under `auto`, float bar topmost and layered, window frame). CDP screenshots are not proof.
 6. **Attach the proof** to the PR: CDP assertions and CUA screenshots. List what isn't covered, such as tray icon or tray menu pixels. If CUA can't run, say why and attach equivalent manual proof (PR template).
@@ -186,14 +201,7 @@ The React surfaces also run in a plain browser over mocked IPC (`apps/desktop-ta
 
 ### Off-machine proof (Cloudflare)
 
-Every Cloudflare runtime (Workers, Containers, Sandbox, Browser Rendering) runs Linux. None of them can run the Tauri shell, WebView2, the tray or DWM. Off-machine evidence supplements the CUA loop. It never replaces CUA for tray, theme, float-bar or window-chrome changes.
-
-- **What it can prove:** React surface layout, copy and i18n, rendered data, provider siloing, the DOM and accessibility tree, and console errors (Browser Rendering's headless Chromium against a static frontend build). It can also prove tray icon pixels from `codexbar::tray::{render_bar_icon_rgba, render_percent_icon_rgba}`, exported without a desktop.
-- **Frontend adapter:** the [browser proof](#browser-proof-pnpm-proofcheck) build. `pnpm build:proof` writes a static `dist-proof/`. `pnpm proof:check -- --url <base>` or `--cdp <ws-url>` runs the same scenarios against a hosted copy or a remote browser. The mock stays out of the production bundle (`src/proof/isolation.test.ts`).
-- **Fixtures only.** Never upload real settings, cookies, tokens, account emails or provider responses.
-- **Labeling.** Mark these screenshots in PRs as "Chromium (Linux), mocked IPC". Fonts, scrollbars and DPI differ from WebView2.
-- **Windows-only checks away from the dev machine.** Use a Windows host (a CircleCI `windows` orb or a disposable Windows VM) and run the same rebuild, proof mode, then CDP and CUA loop. Cloudflare may front that host with a `cloudflared` tunnel behind Cloudflare Access and store its artifacts, but the proof itself must come from Windows.
-- **Account safety.** The Cloudflare account is shared with unrelated projects, and no Win-CodexBar resources exist on it yet. Read-only `list` and `get` calls are fine. Don't reuse, redeploy or bind into another project's Workers, Browser Rendering bindings or containers. Creating, deploying or editing any Cloudflare resource needs explicit approval from the user in the current turn. Never delete Cloudflare resources. Keep Cloudflare tokens out of the repo, logs and PR text.
+Cloudflare runtimes are Linux, so they can't prove the Tauri shell, WebView2, the tray or DWM, and never replace the CUA loop. Before any Cloudflare work, read [docs/WINDOWS_PROOF.md](docs/WINDOWS_PROOF.md#off-machine-proof-cloudflare). Creating, deploying or editing a Cloudflare resource needs the user's explicit approval in the current turn. Never delete one, never reuse, redeploy or bind into another project's resources, and never upload real settings, cookies, tokens, emails or provider responses. Keep Cloudflare tokens out of the repo, logs and PR text.
 
 ## Commits and PRs
 
@@ -206,12 +214,7 @@ Every Cloudflare runtime (Workers, Containers, Sandbox, Browser Rendering) runs 
 
 ## Release and Winget
 
-- Update Winget as a normal release step, after the GitHub release artifacts are stable.
-- Every version needs its own immutable manifest folder in `microsoft/winget-pkgs`, for example `manifests/f/Finesssee/Win-CodexBar/0.23.6/`. Winget doesn't track "latest".
-- For a routine bump, copy the previous approved folder and change only `PackageVersion`, `InstallerUrl`, `InstallerSha256`, `DisplayName`, `DisplayVersion`, `ReleaseNotes` and `ReleaseNotesUrl`.
-- Keep `PackageIdentifier`, `InstallerType`, `Scope`, `ProductCode`, `Publisher`, the package URLs and the silent install behavior unchanged unless there is a real packaging reason.
-- Before you open a Winget PR, check that the installer URL resolves and recompute the SHA-256 from the downloaded file. On Windows, run `winget validate` when it is available.
-- The first submission was approved in `microsoft/winget-pkgs#366653` and the v0.23.5 update in `microsoft/winget-pkgs#366794`. Later updates still go through Microsoft validation and review.
+Updating Winget is a normal release step, after the GitHub release artifacts are stable. Follow [docs/release/winget.md](docs/release/winget.md).
 
 ## Docs index
 
@@ -219,11 +222,12 @@ Every Cloudflare runtime (Workers, Containers, Sandbox, Browser Rendering) runs 
 | --- | --- |
 | Windows, data flow, events, pace | `docs/ARCHITECTURE.md` |
 | Settings panes, keys, files, portable preferences, hooks | `docs/CONFIGURATION.md` |
-| Adding a provider, windows, pace rules, provider notes | `docs/PROVIDERS.md` |
+| Adding a provider, windows, pace rules, provider notes | `docs/PROVIDERS.md` (over 100 KB: run `grep -n '^#' docs/PROVIDERS.md` and read only the sections you need) |
 | CLI commands and flags | `docs/CLI.md` |
 | Build, checks, release builds, binary names | `docs/BUILDING.md` |
 | Browser cookie import | `docs/COOKIES.md` |
-| Proof mode, seeding, CDP, cua-driver | `docs/WINDOWS_PROOF.md` |
+| Proof mode, seeding, CDP, cua-driver, Mac VM, Cloudflare proof | `docs/WINDOWS_PROOF.md` |
+| Winget update | `docs/release/winget.md` |
 | CI roles and budget terms | `CONTEXT.md`, `.github/CI.md`, `docs/adr/` |
 | Porting from upstream | `docs/PORTING.md` |
 

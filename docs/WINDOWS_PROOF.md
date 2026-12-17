@@ -128,7 +128,7 @@ await window.__TAURI_INTERNALS__.invoke('proof_activate_tray_item', { id: 'toggl
 
 - It fails with an error unless proof mode is active and `id` is an enabled row of the menu now on the tray that maps to a menu action. Status rows (`status_*`), disabled rows, unknown ids and rows the current menu doesn't show (such as `toggle_provider:<id>` for a provider missing from the menu) are refused. The error doesn't echo the id.
 - The check and the handler run on the main thread, after any menu install queued before the call. Nothing on screen opens or takes focus unless the action itself opens a window.
-- Some actions write to the running profile. A provider toggle saves `settings.json`, and Quit exits the app. Use an isolated `APPDATA` home for proof runs.
+- Some actions write to the running profile. A provider toggle saves `settings.json`, and Quit exits the app. Give proof runs their own settings file (see [Keep proof settings separate](#keep-proof-settings-separate)).
 - Rows that change a setting show the new state once the menu is rebuilt. The call returns when the handler's synchronous part is done, and some rebuilds and all account actions run after that, so the dump can still show the old state right after the call. Poll for a higher `generation` before you read the state.
 
 ### Report a fixed system theme
@@ -140,6 +140,21 @@ $env:CODEXBAR_PROOF_SYSTEM_THEME = 'light'   # or 'dark'
 ```
 
 It takes effect only in proof mode and accepts `light` or `dark`, case-insensitive. Outside proof mode the app logs a warning and reads the OS setting. An unset or blank value, or any other value, is ignored, and the app reads the OS setting. The override changes only what the app reports. It does not change the Windows setting, so the DWM caption, scrollbars and `<select>` popups keep their pinned dark theme.
+
+### Keep proof settings separate
+
+Setting `APPDATA` doesn't move the app's files: Windows resolves the Roaming folder itself, so a proof run that changes a setting writes the signed-in user's real `settings.json`. In proof mode the app honors `CODEXBAR_CONFIG` instead, the same variable the CLI reads:
+
+```powershell
+$proofHome = Join-Path $env:TEMP 'codexbar-proof'
+New-Item -ItemType Directory -Force $proofHome | Out-Null
+$env:CODEXBAR_CONFIG = Join-Path $proofHome 'settings.json'
+```
+
+- It moves `settings.json`, `api_keys.json`, `manual_cookies.json` and `token-accounts.json` into the folder of the named file. A missing file starts from defaults.
+- The app then skips the start-at-login registry sync and the startup migrations that keep marker files in the normal folder. Toggling **Start at login** in Settings still writes the real Run key.
+- Other files stay at their normal paths: logs, `hooks.json`, quota history, saved account stores and the `%LOCALAPPDATA%\CodexBar` caches.
+- Outside proof mode the desktop app logs a warning and ignores the variable.
 
 ## Drive the app
 
@@ -375,3 +390,14 @@ Screenshots from this build are labelled **"Chromium (Linux), mocked IPC"**
 (or the browser actually used). They support layout, copy, rendered data, and
 provider-siloing review; they do not replace the CUA proof for tray, theme,
 float-bar, DWM, or WebView2 behaviour (see AGENTS.md).
+
+## Off-machine proof (Cloudflare)
+
+Every Cloudflare runtime (Workers, Containers, Sandbox, Browser Rendering) runs Linux. None of them can run the Tauri shell, WebView2, the tray or DWM. Off-machine evidence supplements the CUA loop. It never replaces CUA for tray, theme, float-bar or window-chrome changes.
+
+- **What it can prove:** React surface layout, copy and i18n, rendered data, provider siloing, the DOM and accessibility tree, and console errors (Browser Rendering's headless Chromium against a static frontend build). It can also prove tray icon pixels from `codexbar::tray::{render_bar_icon_rgba, render_percent_icon_rgba}`, exported without a desktop.
+- **Frontend adapter:** the [browser proof](#5-mocked-ipc-proof-build) build. `pnpm build:proof` writes a static `dist-proof/`. `pnpm proof:check -- --url <base>` or `--cdp <ws-url>` runs the same scenarios against a hosted copy or a remote browser. The mock stays out of the production bundle (`src/proof/isolation.test.ts`).
+- **Fixtures only.** Never upload real settings, cookies, tokens, account emails or provider responses.
+- **Labeling.** Mark these screenshots in PRs as "Chromium (Linux), mocked IPC". Fonts, scrollbars and DPI differ from WebView2.
+- **Windows-only checks away from the dev machine.** Use a Windows host (a CircleCI `windows` orb or a disposable Windows VM) and run the same rebuild, proof mode, then CDP and CUA loop. Cloudflare may front that host with a `cloudflared` tunnel behind Cloudflare Access and store its artifacts, but the proof itself must come from Windows.
+- **Account safety.** The Cloudflare account is shared with unrelated projects, and no Win-CodexBar resources exist on it yet. Read-only `list` and `get` calls are fine. Don't reuse, redeploy or bind into another project's Workers, Browser Rendering bindings or containers. Creating, deploying or editing any Cloudflare resource needs explicit approval from the user in the current turn. Never delete Cloudflare resources. Keep Cloudflare tokens out of the repo, logs and PR text.
