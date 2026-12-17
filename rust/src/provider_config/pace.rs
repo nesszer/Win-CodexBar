@@ -122,7 +122,7 @@ fn amp_reset_window_pace_matches(window: &RateWindow, _now: DateTime<Utc>) -> bo
 /// subscription window (a known length and a "renews in ..." reset) has a
 /// pace. The Amp Free allowance refills hourly or daily, so a pace line under
 /// it is noise.
-pub(crate) fn amp_window_allows_pace(window: &RateWindow) -> bool {
+pub fn amp_window_allows_pace(window: &RateWindow) -> bool {
     window.window_minutes.is_some()
         && window
             .reset_description
@@ -133,7 +133,7 @@ pub(crate) fn amp_window_allows_pace(window: &RateWindow) -> bool {
 /// Classify Grok from the full billing-cycle duration, not time remaining.
 /// This preserves the upstream #2431/#2566 invariant that a monthly plan near
 /// its reset must not become a weekly plan.
-pub(crate) fn grok_primary_label_for_cycle_minutes(minutes: u32) -> Option<&'static str> {
+pub fn grok_primary_label_for_cycle_minutes(minutes: u32) -> Option<&'static str> {
     const DAY_MINUTES: u32 = 24 * 60;
     if minutes <= 60 {
         return None;

@@ -18,7 +18,7 @@ test("runs for frontend sources and lockfiles", () => {
 });
 
 test("skips Rust-only, docs-only and CircleCI-only changes", () => {
-  assert.equal(needsFrontendCheck(["rust/src/providers/claude/mod.rs"]), false);
+  assert.equal(needsFrontendCheck(["rust/providers/src/providers/claude/mod.rs"]), false);
   assert.equal(needsFrontendCheck(["apps/desktop-tauri/src-tauri/src/main.rs"]), false);
   assert.equal(needsFrontendCheck(["docs/CLI.md", "AGENTS.md"]), false);
   assert.equal(needsFrontendCheck([".circleci/config.yml", "scripts/circleci-pr-common.ps1"]), false);

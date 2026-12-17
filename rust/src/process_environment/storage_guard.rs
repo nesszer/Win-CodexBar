@@ -19,6 +19,7 @@ use regex_lite::Regex;
 const SCANNED_ROOTS: &[&str] = &[
     "rust/src",
     "rust/app/src",
+    "rust/providers/src",
     "apps/desktop-tauri/src-tauri/src",
 ];
 

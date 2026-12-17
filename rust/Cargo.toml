@@ -69,9 +69,6 @@ base64 = "0.22"
 # Hashing for update verification
 sha2 = "0.10"
 
-# Secure credential storage
-keyring = "3"
-
 # UUID generation
 uuid = { version = "1", features = ["v4", "serde"] }
 
@@ -90,8 +87,6 @@ portable-pty = "0.9"
 # Dirs - standard directories
 dirs = "6"
 
-# Open URLs in browser
-open = "5"
 fluent-templates = "0.13"
 unic-langid = "0.9"
 
@@ -122,9 +117,7 @@ windows = { version = "0.58", features = [
 winreg = "0.55"
 
 [dev-dependencies]
-tokio-test = "0.4"
 tempfile = "3"
-mockito = "1.4"
 proptest = { version = "1.12", default-features = false, features = ["std"] }
 
 [lints]

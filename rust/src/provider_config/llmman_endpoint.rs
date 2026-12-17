@@ -8,7 +8,7 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 
 use reqwest::Url;
 
-pub(crate) const DEFAULT_BASE_URL: &str = "http://127.0.0.1:17434";
+pub const DEFAULT_BASE_URL: &str = "http://127.0.0.1:17434";
 const DEFAULT_PORT: u16 = 17434;
 
 const POLICY_MESSAGE: &str = "llmman base URL must use HTTPS, or HTTP for localhost and private-network hosts, without embedded credentials, query, or fragment.";
@@ -19,7 +19,7 @@ const POLICY_MESSAGE: &str = "llmman base URL must use HTTPS, or HTTP for localh
 /// HTTP and gets the daemon port unless one is given; `0.0.0.0` (a listen
 /// address, not a destination) is rewritten to loopback. The result has no
 /// trailing slash; a trailing `/v1` is kept here and dropped per request.
-pub(crate) fn validated_llmman_base_url(raw: &str) -> Result<String, String> {
+pub fn validated_llmman_base_url(raw: &str) -> Result<String, String> {
     let trimmed = raw.trim().trim_matches(|c| c == '"' || c == '\'').trim();
     if trimmed.is_empty() {
         return Ok(DEFAULT_BASE_URL.to_string());
@@ -71,7 +71,7 @@ pub(crate) fn validated_llmman_base_url(raw: &str) -> Result<String, String> {
 
 /// The base URL requests are built from: `/v1` (the OpenAI-style base agents
 /// are given) is not part of the daemon's own routes.
-pub(crate) fn request_base(base: &str) -> &str {
+pub fn request_base(base: &str) -> &str {
     base.strip_suffix("/v1").unwrap_or(base)
 }
 

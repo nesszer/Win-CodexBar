@@ -493,7 +493,7 @@ Other providers keep their own override rules.
 
 ## Source mode
 
-The CLI `--source` values are `auto`, `web`, `cli` and `oauth` (see `codexbar usage --help`). Which ones a provider supports is defined by its module in `rust/src/providers/`. Upstream also documents `api`; don't copy upstream tables.
+The CLI `--source` values are `auto`, `web`, `cli` and `oauth` (see `codexbar usage --help`). Which ones a provider supports is defined by its module in `rust/providers/src/providers/`. Upstream also documents `api`; don't copy upstream tables.
 
 ## Hooks
 

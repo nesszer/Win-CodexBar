@@ -5,8 +5,8 @@ This page explains how a provider is added and fetched in Win-CodexBar, how its 
 ## Add a provider
 
 1. Add a `ProviderId` variant in `rust/src/core/provider/id.rs`, and its metadata row in `rust/src/core/provider/spec.rs`: `cli_name`, `display_name`, `from_cli_name` and, if it uses cookies, the cookie domain.
-2. Implement the `Provider` trait in `rust/src/providers/<name>/`.
-3. Add a match arm in `instantiate` in `rust/src/providers/dispatch.rs`.
+2. Implement the `Provider` trait in `rust/providers/src/providers/<name>/`.
+3. Add a match arm in `instantiate` in `rust/providers/src/providers/dispatch.rs`.
 4. Add a match arm in `pace_capability` in `rust/src/core/provider/pace_dispatch.rs`. Map the provider to its `<NAME>_PACE_CAPABILITY` in `rust/src/provider_config/pace.rs`, or to `ProviderPaceCapability::UNSUPPORTED`. See [Pace](#pace).
 
 Both matches are exhaustive, so a missing arm doesn't compile. A test checks that every id can be built.
@@ -1553,7 +1553,7 @@ Upstream's WidgetKit provider-widget settings have no Windows version. Win-Codex
 Upstream `docs/providers.md` is a large table of fallback orders for the macOS app. Use it for ideas when you port a provider. For what Windows actually does, read:
 
 1. `rust/src/core/provider/id.rs` (`ProviderId`) and `rust/src/core/provider/spec.rs` (its spec row)
-2. `rust/src/providers/<id>/`
+2. `rust/providers/src/providers/<id>/`
 3. the output of `codexbar usage -p <id> -v`, or the error on the provider's Settings page
 
 ## Related docs

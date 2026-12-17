@@ -15,7 +15,7 @@ pub mod account_manager;
 mod accounts_lock;
 pub mod api;
 pub mod codex_desktop;
-pub(crate) mod credentials;
+pub mod credentials;
 mod extra_usage;
 mod fetch_coordination;
 pub mod file_locations;

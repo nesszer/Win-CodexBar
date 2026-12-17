@@ -131,7 +131,7 @@ pub fn credentialed_http_client_builder() -> reqwest::ClientBuilder {
     apply_app_proxy(builder)
 }
 
-pub(crate) fn is_same_origin(from: &Url, to: &Url) -> bool {
+pub fn is_same_origin(from: &Url, to: &Url) -> bool {
     from.scheme() == to.scheme()
         && from.host_str() == to.host_str()
         && from.port_or_known_default() == to.port_or_known_default()

@@ -24,7 +24,7 @@ use crate::cost_scanner::CostSummary;
 pub(crate) const PARTIAL_HISTORY_NOTICE: &str =
     "  Coverage: partial (history catch-up in progress)";
 
-pub(crate) static CODEX_COST_CLI: CodexCostCli = CodexCostCli {
+pub static CODEX_COST_CLI: CodexCostCli = CodexCostCli {
     codex_home: None,
     sidecar_path: None,
 };

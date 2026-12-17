@@ -122,7 +122,7 @@ pub struct RateWindow {
     /// Internal-only metadata prevents a missing value normalized to zero from
     /// becoming an exported quota measurement.
     #[serde(default = "rate_window_usage_known_default", skip_serializing)]
-    pub(crate) usage_known: bool,
+    pub usage_known: bool,
 
     /// Absolute allowance reported alongside the percentage (for example 250
     /// credits). Upstream `RateWindow.quotaLimit`; absent for percent-only

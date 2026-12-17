@@ -249,7 +249,7 @@ pub fn jwt_payload(token: &str) -> Option<serde_json::Map<String, serde_json::Va
 
 /// The account email in an id_token payload: the top-level `email` claim, or
 /// the OpenAI profile claim (upstream `UsageFetcher` id_token reading).
-pub(crate) fn email_from_id_token(id_token: &str) -> Option<String> {
+pub fn email_from_id_token(id_token: &str) -> Option<String> {
     email_from_payload(&jwt_payload(id_token)?)
 }
 

@@ -56,7 +56,7 @@ pub(crate) fn validated_base_url(raw: &str) -> Result<Url, ProviderError> {
 /// Build `{base}/{path}` for a management route. A trailing `/v1` on the base
 /// is dropped, and the base path and query are otherwise preserved. `query`
 /// replaces the base query when given.
-pub(crate) fn management_url(
+pub fn management_url(
     base: &str,
     path: &str,
     query: Option<(&str, &str)>,

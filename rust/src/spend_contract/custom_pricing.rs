@@ -7,26 +7,26 @@ use std::path::PathBuf;
 use crate::cost_scanner::ModelTokenCounts;
 
 #[derive(Debug, Clone, Default)]
-pub(crate) struct CustomPricing {
-    pub(crate) entries: HashMap<String, CustomRates>,
+pub struct CustomPricing {
+    pub entries: HashMap<String, CustomRates>,
 }
 
 /// One `custom-pricing.json` entry, in USD per million tokens. `Some(0.0)` is
 /// free; `None` is unknown and is never filled from another source.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct CustomRates {
-    pub(crate) input: Option<f64>,
-    pub(crate) output: Option<f64>,
-    pub(crate) cache_read: Option<f64>,
-    pub(crate) cache_write: Option<f64>,
+pub struct CustomRates {
+    pub input: Option<f64>,
+    pub output: Option<f64>,
+    pub cache_read: Option<f64>,
+    pub cache_write: Option<f64>,
 }
 
 impl CustomPricing {
-    pub(crate) fn default_path() -> Option<PathBuf> {
+    pub fn default_path() -> Option<PathBuf> {
         dirs::config_dir().map(|path| path.join("CodexBar").join("custom-pricing.json"))
     }
 
-    pub(crate) fn load() -> Self {
+    pub fn load() -> Self {
         Self::default_path()
             .and_then(|path| fs::read(path).ok())
             .map(|bytes| Self::parse(&bytes))
@@ -37,7 +37,7 @@ impl CustomPricing {
     /// lowercased, and every entry is read on its own, so one malformed entry
     /// never discards the others. An entry without a single usable rate is
     /// dropped. A document that is not a JSON object is empty.
-    pub(crate) fn parse(bytes: &[u8]) -> Self {
+    pub fn parse(bytes: &[u8]) -> Self {
         let Ok(serde_json::Value::Object(object)) = serde_json::from_slice(bytes) else {
             return Self::default();
         };
@@ -55,7 +55,7 @@ impl CustomPricing {
         }
     }
 
-    pub(crate) fn rates(&self, provider_id: &str, model: &str) -> Option<&CustomRates> {
+    pub fn rates(&self, provider_id: &str, model: &str) -> Option<&CustomRates> {
         let model_key = model.trim().to_ascii_lowercase();
         let provider_key = format!("{}/{}", provider_id.trim().to_ascii_lowercase(), model_key);
         self.entries
@@ -66,7 +66,7 @@ impl CustomPricing {
     /// Upstream `CostUsageCustomPricing.rates(providerID:model:)` for imported
     /// ledgers: the bare model key first, then `provider/model`. An empty model
     /// has no override.
-    pub(crate) fn overlay_rates(&self, provider_id: &str, model: &str) -> Option<&CustomRates> {
+    pub fn overlay_rates(&self, provider_id: &str, model: &str) -> Option<&CustomRates> {
         let model_key = model.trim().to_ascii_lowercase();
         if model_key.is_empty() {
             return None;
@@ -82,7 +82,7 @@ impl CustomRates {
     /// Upstream `rates(from:)`: a rate that is missing, not a number,
     /// negative or non-finite is unknown, and the camelCase spelling wins over
     /// the snake_case one. `None` when the entry has no usable rate at all.
-    pub(crate) fn from_value(value: &serde_json::Value) -> Option<Self> {
+    pub fn from_value(value: &serde_json::Value) -> Option<Self> {
         let object = value.as_object()?;
         let rate = |key: &str| {
             object
@@ -115,7 +115,7 @@ impl CustomRates {
     /// read and creation lanes, so the inside-input share is what remains
     /// after the lanes are subtracted. Every token lane bills on its own;
     /// a lane with tokens but no rate leaves the cost unknown.
-    pub(crate) fn cost(&self, counts: &ModelTokenCounts) -> Option<f64> {
+    pub fn cost(&self, counts: &ModelTokenCounts) -> Option<f64> {
         let inside_input = counts
             .cached_tokens
             .saturating_sub(counts.cache_read_tokens)
@@ -132,7 +132,7 @@ impl CustomRates {
     /// Upstream `CostUsageCustomPricing.costUSD(rates:...)`: every token lane is
     /// billed on its own, and a lane with tokens but no rate leaves the cost
     /// unknown. A missing rate is never filled from another source.
-    pub(crate) fn lane_cost(
+    pub fn lane_cost(
         &self,
         input: u64,
         output: u64,

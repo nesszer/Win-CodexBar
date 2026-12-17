@@ -58,7 +58,7 @@ pub fn read_local_storage_entries_for_origins(
         .collect())
 }
 
-pub(crate) fn read_local_storage_entries_with_budget(
+pub fn read_local_storage_entries_with_budget(
     dir: &Path,
     origin: &str,
     max_total_bytes: u64,
