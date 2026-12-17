@@ -81,6 +81,7 @@ nul
 !/scripts/vm/
 !/scripts/precheck.sh
 !/scripts/precheck.tests.sh
+!/scripts/precheck-win-clippy.sh
 /scripts/win-config-tools/**/__pycache__/
 /scripts/win-config-tools/**/*.pyc
 /docs/ui-parity-workflow.md
