@@ -1,0 +1,1 @@
+wait:800;wheel:12;wait:300;keys:before;click:343:183;snap:b0;click:400:217;key:sk-or-test-1234;snap:b1;click:400:251;key:Work;snap:b2;enter;wait:500;snap:b3;keys:after

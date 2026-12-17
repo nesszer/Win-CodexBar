@@ -8,6 +8,9 @@ $cfgDir = Join-Path $env:APPDATA 'CodexBar'; $cfg = Join-Path $cfgDir 'settings.
 New-Item -ItemType Directory -Force $cfgDir | Out-Null
 $had = Test-Path $cfg
 if ($had) { Copy-Item $cfg $bak -Force }
+# api_keys.json too: the text-input proof saves a synthetic key.
+$keys = Join-Path $cfgDir 'api_keys.json'; $keysBak = "$keys.usage-check.bak"; $hadKeys = Test-Path $keys
+if ($hadKeys) { Copy-Item $keys $keysBak -Force }
 Add-Type -ReferencedAssemblies System.Drawing @"
 using System; using System.Drawing; using System.Drawing.Imaging; using System.Runtime.InteropServices;
 public static class Shot {
@@ -29,6 +32,9 @@ public static class Post {
     int vk = VkKeyScan(c) & 0xFF; Vk(h, vk, c);
   }
   public static void Vk(IntPtr h, int vk) { Vk(h, vk, '\0'); }
+  // WM_KEYDOWN and WM_KEYUP only: the app's message loop runs TranslateMessage, which
+  // makes the WM_CHAR, as with a real keyboard. Lowercase and digits only (no shift state).
+  public static void Type(IntPtr h, char c) { Vk(h, VkKeyScan(c) & 0xFF, '\0'); }
   static void Vk(IntPtr h, int vk, char c) {
     int scan = (int)MapVirtualKey((uint)vk, 0);
     PostMessage(h, 0x0100, (IntPtr)vk, (IntPtr)(1 | (scan << 16)));
@@ -91,6 +97,13 @@ try {
       'key'   { foreach ($c in $p[1].ToCharArray()) { [Post]::Key($h, $c) }; Start-Sleep -Milliseconds 500 }
       'wait'  { Start-Sleep -Milliseconds ([int]$p[1]) }
       'esc'   { [Post]::Vk($h, 0x1B); Start-Sleep -Milliseconds 500 }
+      'enter' { [Post]::Vk($h, 0x0D); Start-Sleep -Milliseconds 700 }
+      'type'  { foreach ($c in $p[1].ToCharArray()) { [Post]::Type($h, $c) }; Start-Sleep -Milliseconds 500 }
+      'bksp'  { [Post]::Vk($h, 0x08); Start-Sleep -Milliseconds 300 }
+      # Saved API keys: provider, label and key length only (synthetic keys, never printed).
+      'keys'  { if (Test-Path $keys) { $j = Get-Content -Raw $keys | ConvertFrom-Json
+                  if ($j.format -eq 'codexbar.secure-file') { $j = [Text.Encoding]::UTF8.GetString([Security.Cryptography.ProtectedData]::Unprotect([Convert]::FromBase64String($j.payload), $null, 'CurrentUser')) | ConvertFrom-Json }
+                  foreach ($q in $j.keys.PSObject.Properties) { "key[$($p[1])] $($q.Name) label=$($q.Value.label) len=$($q.Value.api_key.Length)" } } else { "key[$($p[1])] none" } }
       'click' { [Post]::Click($h, [int]$p[1], [int]$p[2]); Start-Sleep -Milliseconds 700 }
     }
   }
@@ -98,5 +111,6 @@ try {
 } finally {
   Get-Process codexbar* -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
   if ($had) { Move-Item $bak $cfg -Force } else { Remove-Item $cfg -ErrorAction SilentlyContinue }
-  "settings restored: $had"
+  if ($hadKeys) { Move-Item $keysBak $keys -Force } else { Remove-Item $keys -ErrorAction SilentlyContinue }
+  "settings restored: $had keys restored: $hadKeys"
 }

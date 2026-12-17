@@ -16,6 +16,7 @@ mod model;
 mod notify;
 mod provider_icons;
 mod settings_window;
+mod text_input;
 mod tray;
 mod tray_plan;
 mod usage_spend;
@@ -1159,6 +1160,7 @@ fn main() {
             KeyBinding::new("right", NextProvider, None),
             KeyBinding::new("left", PrevProvider, None),
         ]);
+        text_input::bind_keys(cx);
         let store = cx.new(|_| Store {
             providers,
             spend,
@@ -1177,7 +1179,9 @@ fn main() {
         if proof.as_deref() == Some("floatbar") {
             floatbar::open(cx);
         } else if let Some(tab) = proof.as_deref().and_then(|p| p.strip_prefix("settings:")) {
-            settings_window::open(settings_window::Pane::from_id(tab), cx);
+            // settings:providers:<id> also picks that provider (proof runs).
+            let pane = tab.split(':').next().unwrap_or(tab);
+            settings_window::open(settings_window::Pane::from_id(pane), cx);
         } else {
             if seeded || proof.is_some() {
                 open_flyout(None, cx);
