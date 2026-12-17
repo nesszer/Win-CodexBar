@@ -167,6 +167,10 @@ impl DeepInfraSnapshot {
 
 pub struct DeepInfraProvider {
     client: Client,
+    /// Wait before the single transport-failure retry. Production uses
+    /// [`DEFAULT_RETRY_DELAY`]; tests shorten it so proving the retry does
+    /// not sit out a full second.
+    transport_retry_delay: Duration,
 }
 
 impl DeepInfraProvider {
@@ -176,6 +180,7 @@ impl DeepInfraProvider {
                 .timeout(REQUEST_TIMEOUT)
                 .build()
                 .unwrap_or_else(|_| Client::new()),
+            transport_retry_delay: DEFAULT_RETRY_DELAY,
         }
     }
 
@@ -279,7 +284,9 @@ impl DeepInfraProvider {
                         .get(reqwest::header::RETRY_AFTER)
                         .and_then(|value| value.to_str().ok()),
                 )),
-                Err(error) if is_retryable_transport_error(error) => Some(retry_delay(None)),
+                Err(error) if is_retryable_transport_error(error) => {
+                    Some(self.transport_retry_delay)
+                }
                 _ => None,
             };
             let Some(delay) = delay else {
@@ -735,8 +742,10 @@ mod tests {
         let address = listener.local_addr().unwrap();
         drop(listener);
 
+        let mut provider = DeepInfraProvider::new();
+        provider.transport_retry_delay = Duration::from_millis(300);
         let started = Instant::now();
-        let error = DeepInfraProvider::new()
+        let error = provider
             .fetch_json::<ChecklistResponse>(
                 &format!("http://{address}/payment/checklist"),
                 "sk-test",
@@ -746,8 +755,8 @@ mod tests {
             .unwrap_err();
 
         assert!(matches!(error, ProviderError::Network(_)), "got: {error:?}");
-        // One default 1 s wait proves the transport failure was retried once.
-        assert!(started.elapsed() >= Duration::from_millis(900));
+        // One shortened wait proves the transport failure was retried once.
+        assert!(started.elapsed() >= Duration::from_millis(250));
         assert!(started.elapsed() < Duration::from_secs(10));
     }
 

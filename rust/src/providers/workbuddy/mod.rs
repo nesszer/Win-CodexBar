@@ -46,8 +46,13 @@ const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
 /// Upstream clamps the web timeout to 1-30 seconds.
 const MAX_TIMEOUT_SECONDS: u64 = 30;
 /// The listing lookup shares five seconds across both package listings and
-/// stops when less than one second is left.
+/// stops when less than one second is left. Unit tests shrink the shared
+/// budget so a stalled listing does not sit out the production wait; the
+/// paid/free cutoff is unchanged.
+#[cfg(not(test))]
 const RESET_BUDGET: Duration = Duration::from_secs(5);
+#[cfg(test)]
+const RESET_BUDGET: Duration = Duration::from_secs(2);
 const MIN_LISTING_BUDGET: Duration = Duration::from_secs(1);
 
 /// Package codes the WorkBuddy client sends for its paid and free listings
