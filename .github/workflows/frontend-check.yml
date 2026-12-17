@@ -1,0 +1,97 @@
+name: Frontend check
+
+# Runs the Linux-safe ci-frontend slice of scripts/local-check.ps1 (guard script
+# tests, frontend install, notices, lint, anti-slop, build and Vitest) so the
+# CircleCI Windows pr-check only runs the Rust slices (ADR 0007).
+#
+# Blacksmith minutes are limited and shared with linear-cli, so:
+# - the scope job (free GitHub-hosted runner) skips the paid job when no
+#   frontend input changed (.github/scripts/frontend-check-scope.mjs);
+# - merge-queue runs skip the paid job: strict branch protection already ran
+#   it on the PR merged with the current main;
+# - fork PRs run on the free ubuntu-latest runner, never on Blacksmith;
+# - setting the Actions variable FRONTEND_CHECK_RUNNER (for example to
+#   ubuntu-latest) moves every run off Blacksmith without a code change.
+# A skipped job counts as passed for the required "Frontend check" status.
+on:
+  pull_request:
+    branches: [main]
+  merge_group:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: frontend-check-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  scope:
+    name: Frontend check scope
+    if: vars.CI_BUDGET_MODE != 'off'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.scope.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "$EVENT" = "merge_group" ]; then
+            echo "Merge queue: the PR run already checked this change against main."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          elif [ "$EVENT" != "pull_request" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            git fetch --no-tags --depth=1 origin "$BASE" "$HEAD" || true
+            node .github/scripts/frontend-check-scope.mjs "$BASE" "$HEAD" >> "$GITHUB_OUTPUT"
+          fi
+
+  frontend:
+    name: Frontend check
+    needs: scope
+    if: needs.scope.outputs.run == 'true'
+    # 2 vCPU is the cheapest Blacksmith Linux runner; the slice is mostly
+    # single-threaded tsc, vite and Vitest work.
+    runs-on: ${{ github.event.pull_request.head.repo.full_name != github.repository && github.event_name == 'pull_request' && 'ubuntu-latest' || vars.FRONTEND_CHECK_RUNNER || 'blacksmith-2vcpu-ubuntu-2404' }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+
+      # notices:check runs cargo metadata for the Windows target; it needs no
+      # build, only the registry sources.
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo registry
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: frontend-cargo-registry-${{ hashFiles('Cargo.lock') }}
+          restore-keys: frontend-cargo-registry-
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          package_json_file: apps/desktop-tauri/package.json
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.1
+          cache: pnpm
+          cache-dependency-path: apps/desktop-tauri/pnpm-lock.yaml
+
+      - name: Run local-check ci-frontend slice
+        shell: pwsh
+        run: ./scripts/local-check.ps1 -Slice ci-frontend

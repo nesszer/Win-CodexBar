@@ -6,11 +6,12 @@ orbs:
 
 jobs:
   pr-check:
-    # Four nodes: node 0 runs ci-rust-checks (helper tests, fmt, clippy), node 1 runs
-    # ci-tests-a, node 2 runs ci-frontend and node 3 runs ci-tests-b (see
-    # run-circleci-pr-check.ps1). Nodes 1 and 3 each build the full test binaries and
-    # run part of the tests by path, so no node runs all of them.
-    parallelism: 4
+    # Three nodes: node 0 runs ci-rust-checks (helper tests, fmt, clippy), node 1 runs
+    # ci-tests-a and node 2 runs ci-tests-b (see run-circleci-pr-check.ps1). Nodes 1
+    # and 2 each build the full test binaries and run part of the tests by path, so
+    # no node runs all of them. The ci-frontend slice runs on Linux in
+    # .github/workflows/frontend-check.yml (ADR 0007).
+    parallelism: 3
     executor:
       name: win/default
       size: medium
@@ -94,18 +95,12 @@ jobs:
             Write-Host "Target cache scope: $scope"
       # Caches are per node (CIRCLE_NODE_INDEX). Parallel nodes that share one
       # immutable key race: the first finisher saves the key, and the other node's
-      # files never reach it. For example, only node 2 fills the pnpm store, so a
-      # node 0 or node 1 save under a shared key would freeze a cache with no pnpm store.
+      # files never reach it.
       - restore_cache:
           name: Restore Cargo registry and git cache
           keys:
             - pr-check-cargo-v2-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum "Cargo.lock" }}
             - pr-check-cargo-v2-{{ .Environment.CIRCLE_NODE_INDEX }}-
-      - restore_cache:
-          name: Restore pnpm store cache
-          keys:
-            - pr-check-pnpm-v2-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum "apps/desktop-tauri/pnpm-lock.yaml" }}
-            - pr-check-pnpm-v2-{{ .Environment.CIRCLE_NODE_INDEX }}-
       # Target keys are immutable and saved once. The scope checksum right after
       # the node index comes from .circleci-cache-scope ('main' on a non-PR
       # main push, 'branch:<name>' otherwise, master included) or the constant
@@ -243,11 +238,6 @@ jobs:
           paths:
             - ~/.cargo/registry
             - ~/.cargo/git
-      - save_cache:
-          name: Save pnpm store cache
-          key: pr-check-pnpm-v2-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum "apps/desktop-tauri/pnpm-lock.yaml" }}
-          paths:
-            - ~/AppData/Local/pnpm/store
       - store_artifacts:
           name: Store step timings and cargo timing report
           path: ~/ci-timings

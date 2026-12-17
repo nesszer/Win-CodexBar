@@ -8,14 +8,15 @@ Trigger rules, caches, fork PRs and the release workflow are in [`.github/CI.md`
 
 - **CircleCI Windows** runs the hosted PR and `main` check (`pr-check`). It builds no releases.
 - **GitHub Actions Windows** (`windows-latest`) builds, signs and drafts tagged releases in `.github/workflows/release.yml`.
+- **Blacksmith Linux** runs the frontend slice (`-Slice ci-frontend`) in `.github/workflows/frontend-check.yml` on PRs whose changes reach the frontend.
 - **Blacksmith Windows** runs `.github/workflows/pr-check.yml` by manual dispatch only, as a reserve or second opinion.
 - **GitHub-hosted Ubuntu** (`ubuntu-latest`) runs the interaction guard for authors who are not owners, members or collaborators.
 
-CircleCI and the Blacksmith reserve run the same command, `scripts/local-check.ps1 -Slice ci`.
+The CircleCI Rust slices and the Blacksmith Linux frontend slice together cover `scripts/local-check.ps1 -Slice ci`, which the Blacksmith Windows reserve runs whole.
 
 ## Blacksmith pool
 
-Win-CodexBar shares its Blacksmith allowance with `linear-cli`. Win-CodexBar uses Blacksmith only as reserve capacity. Don't run Blacksmith beside a healthy CircleCI run.
+Win-CodexBar shares its Blacksmith allowance with `linear-cli`. Win-CodexBar spends it on two things: the frontend check on the cheapest Linux runner, only for PRs that change frontend inputs and never for merge-queue or fork runs, and the manual Windows reserve. Don't run the Windows reserve beside a healthy CircleCI run. When the allowance runs out, set the Actions variable `FRONTEND_CHECK_RUNNER` to `ubuntu-latest` (see `.github/CI.md`).
 
 The original split between the repos was about **60% Win-CodexBar, 30% linear-cli and 10% buffer**. That split is budget history. It is not a reason to run duplicate checks.
 
@@ -23,11 +24,11 @@ The original split between the repos was about **60% Win-CodexBar, 30% linear-cl
 
 `CI_BUDGET_MODE` is the emergency stop for hosted checks. It takes `normal`, `thin` or `off`. Unset or empty means `normal`.
 
-| Mode | CircleCI PR check | Interaction guard | Blacksmith reserve | Release |
-| --- | --- | --- | --- | --- |
-| `normal` | runs when in scope | runs when needed | manual only | GitHub Actions on a canonical `vX.Y.Z` tag |
-| `thin` | runs when in scope | runs when needed | manual only | GitHub Actions on a canonical `vX.Y.Z` tag |
-| `off` | skips | skips | skips | GitHub Actions on a canonical `vX.Y.Z` tag |
+| Mode | CircleCI PR check | Frontend check | Interaction guard | Blacksmith reserve | Release |
+| --- | --- | --- | --- | --- | --- |
+| `normal` | runs when in scope | runs when frontend inputs change | runs when needed | manual only | GitHub Actions on a canonical `vX.Y.Z` tag |
+| `thin` | runs when in scope | runs when frontend inputs change | runs when needed | manual only | GitHub Actions on a canonical `vX.Y.Z` tag |
+| `off` | skips | skips | skips | skips | GitHub Actions on a canonical `vX.Y.Z` tag |
 
 The release workflow triggers on any `v*.*.*` tag, then fails at once unless the tag is canonical `vX.Y.Z` (no leading zeros, no suffix). Only canonical tags produce a draft release.
 
@@ -38,7 +39,7 @@ Porting micro PRs that target a `port/upstream-*` branch save compute in a diffe
 Set the variable in each CI service's settings, not in source code:
 
 - CircleCI: Project Settings > Environment Variables > `CI_BUDGET_MODE`. The `pr-check` gate reads it.
-- GitHub Actions: Settings > Secrets and variables > Actions > Variables. `pr-check.yml` and `interaction-guard.yml` read it.
+- GitHub Actions: Settings > Secrets and variables > Actions > Variables. `pr-check.yml`, `frontend-check.yml` and `interaction-guard.yml` read it.
 
 `release.yml` doesn't read `CI_BUDGET_MODE`, so budget mode never stops a tagged release.
 
@@ -50,28 +51,30 @@ The hosted Windows check runs this command from the repo root:
 .\scripts\local-check.ps1 -Slice ci
 ```
 
-It runs these steps in order. `-Slice ci-rust-checks` runs steps 1 to 3 and 12,
-`-Slice ci-frontend` runs steps 4 to 11, and `-Slice ci-tests-a` and
-`-Slice ci-tests-b` each run steps 13 to 15 on half of the tests
-(split by test path; see `.github/CI.md`). On CircleCI the four slices run on four parallel
-nodes (nodes 0, 2, 1 and 3 respectively) and report one `ci/circleci: pr-check`
-status.
+It runs these steps in order. `-Slice ci-rust-checks` runs steps 1 to 3 and 13,
+`-Slice ci-frontend` runs steps 4 to 12, and `-Slice ci-tests-a` and
+`-Slice ci-tests-b` each run steps 14 to 16 on half of the tests
+(split by test path; see `.github/CI.md`). On CircleCI the three Rust slices run on
+three parallel nodes (`ci-rust-checks`, `ci-tests-a` and `ci-tests-b` on nodes 0,
+1 and 2) and report one `ci/circleci: pr-check` status. `ci-frontend` runs on a
+Blacksmith Linux runner and reports "Frontend check".
 
 1. `scripts/circleci-pr.tests.ps1` (CI gate tests)
 2. `cargo fmt --all --check`
 3. `scripts/gh-safe.tests.sh` (GitHub write-safety tests, run with Git Bash)
 4. `node --test .github/scripts/interaction-guard.test.mjs`
-5. `pnpm --dir apps/desktop-tauri install --frozen-lockfile`
-6. `pnpm --dir apps/desktop-tauri run notices:check` (third-party notices are current)
-7. `pnpm --dir apps/desktop-tauri run lint` (oxlint)
-8. `pnpm --dir apps/desktop-tauri run check:anti-slop`
-9. `pnpm --dir apps/desktop-tauri run test:anti-slop`
-10. `pnpm --dir apps/desktop-tauri run build`
-11. `pnpm --dir apps/desktop-tauri test`
-12. `cargo clippy --workspace --all-targets -- -D warnings`
-13. `cargo test --workspace --no-run --timings` (builds the test binaries; writes the cargo timing report)
-14. `cargo test --workspace`
-15. Generated bridge types match the committed files and have no orphans
+5. `node --test .github/scripts/frontend-check-scope.test.mjs`
+6. `pnpm --dir apps/desktop-tauri install --frozen-lockfile`
+7. `pnpm --dir apps/desktop-tauri run notices:check` (third-party notices are current)
+8. `pnpm --dir apps/desktop-tauri run lint` (oxlint)
+9. `pnpm --dir apps/desktop-tauri run check:anti-slop`
+10. `pnpm --dir apps/desktop-tauri run test:anti-slop`
+11. `pnpm --dir apps/desktop-tauri run build`
+12. `pnpm --dir apps/desktop-tauri test`
+13. `cargo clippy --workspace --all-targets -- -D warnings`
+14. `cargo test --workspace --no-run --timings` (builds the test binaries; writes the cargo timing report)
+15. `cargo test --workspace`
+16. Generated bridge types match the committed files and have no orphans
 
 The fast checks run first, so a format or frontend mistake fails in about a
 minute. Clippy and the test build compile the whole workspace and run after
@@ -97,12 +100,12 @@ The key then carries the ISO week from `.circleci-cache-week` and an epoch from
 proven-tree-skipped push whose restored cache stamp is stale — sets to a unique
 per-build value to refresh a stale cache. A PR branch saves its target cache
 only when that node's compile step (clippy on node 0, the test build on nodes 1
-and 3) ran past the 90 s refresh limit; a fast branch build halts before the
+and 2) ran past the 90 s refresh limit; a fast branch build halts before the
 target save on those nodes.
 
 Toolchains are not cached on CircleCI. Rust is installed fresh on every run, and
 rustup checks components against the release manifest from static.rust-lang.org.
-Node is needed only on node 2. If the CircleCI image already reports the exact pin,
+No CircleCI node needs Node now; `-Slice ci` and `ci-frontend` still provision it when run. If the CircleCI image already reports the exact pin,
 the image's own Node is used. Otherwise, the official zip is downloaded and checked
 against the SHA-256 pinned in `scripts/circleci-pinned-node.sha256`. Any pipeline can write a CircleCI cache, so
 an executable toolchain is never restored from one. The build caches stay; their
