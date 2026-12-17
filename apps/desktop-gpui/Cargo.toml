@@ -12,6 +12,8 @@ description = "Spike: CodexBar tray panel drawn with GPUI instead of Tauri/WebVi
 gpui = "0.3.0"
 gpui_platform = { version = "0.3.0", features = ["font-kit"] }
 serde_json = "1"
+# Already in the lockfile through codexbar; derives for the Usage & Spend summary.
+serde = { version = "1", features = ["derive"] }
 # Live data: the shared backend the Tauri shell also uses.
 codexbar = { path = "../../rust" }
 chrono = "0.4"

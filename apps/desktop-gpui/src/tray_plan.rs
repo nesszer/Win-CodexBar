@@ -497,6 +497,8 @@ mod tests {
                 ("Session".into(), win(session), Lane::Primary),
                 ("Weekly".into(), win(weekly), Lane::Secondary),
             ],
+            source_label: String::new(),
+            cost: None,
         }
     }
 

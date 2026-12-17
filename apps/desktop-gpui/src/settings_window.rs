@@ -33,6 +33,8 @@ const CONTENT_LEFT: f32 = 44.0;
 const ACCENT: u32 = 0x0a84ff;
 const MENU_BG: u32 = 0x2c2c2e;
 const ERROR: u32 = 0xff453a;
+mod usage_pane;
+
 const SELECT_CLOSE_GRACE: Duration = Duration::from_millis(400);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -226,6 +228,7 @@ pub struct SettingsView {
     drag: Option<Drag>,
     /// Provider order before the last sort or restore (Undo).
     undo_order: Option<(Vec<String>, bool)>,
+    spend: usage_pane::SpendState,
 }
 
 /// Lowercase with Latin accents folded, so "Gemini" matches "gémini".
@@ -395,8 +398,11 @@ pub fn refresh_interval(s: &Settings) -> Option<Duration> {
 
 impl SettingsView {
     fn new(pane: Pane, _window: &mut Window, cx: &mut Context<Self>) -> Self {
-        cx.observe(&crate::store(cx), |_, _, cx| cx.notify())
-            .detach();
+        cx.observe(&crate::store(cx), |this, _, cx| {
+            this.schedule_spend_reload(cx);
+            cx.notify();
+        })
+        .detach();
         cx.on_release(|_, cx| {
             cx.default_global::<Open>().handle = None;
         })
@@ -423,6 +429,7 @@ impl SettingsView {
             content_scroll: ScrollHandle::new(),
             drag: None,
             undo_order: None,
+            spend: usage_pane::SpendState::default(),
         }
     }
 
@@ -477,6 +484,9 @@ impl SettingsView {
         self.recording = false;
         self.switcher_sheet = false;
         self.content_scroll.set_offset(point(px(0.0), px(0.0)));
+        // Reopening the pane rescans silently, like the Tauri tab's mount.
+        self.spend.requested = false;
+        self.spend.notice = None;
     }
 
     // ── Popups ────────────────────────────────────────────────────────
@@ -1927,6 +1937,7 @@ impl SettingsView {
     fn content(&self, cx: &mut Context<Self>) -> Div {
         let body = match self.nav.pane {
             Pane::General => self.general(cx),
+            Pane::UsageSpend => self.usage_spend(cx),
             _ => self.not_ported(),
         };
         div()
@@ -2010,6 +2021,7 @@ impl SettingsView {
 
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.ensure_spend(cx);
         // Scroll bounds land after the first layout; draw the thumbs then.
         if f32::from(self.content_scroll.bounds().size.height) <= 0.0 {
             window.request_animation_frame();

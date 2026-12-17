@@ -18,6 +18,7 @@ mod provider_icons;
 mod settings_window;
 mod tray;
 mod tray_plan;
+mod usage_spend;
 
 use std::borrow::Cow;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
