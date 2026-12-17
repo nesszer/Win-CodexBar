@@ -117,7 +117,7 @@ pnpm run tauri:build
 ## Code conventions
 
 - Prefer small typed structs and enums in focused modules. Keep changes local.
-- Keep provider-specific logic inside `rust/src/providers/<name>/`. The exception is values and validators that settings or core must read: those go in `rust/src/provider_config/<name>.rs`, and the provider re-exports them, so shared modules never import `crate::providers`. Shared paths have no cross-provider branching; when shared code needs a provider-specific answer, add a typed field or a trait method with a default.
+- Keep provider-specific logic inside `rust/src/providers/<name>/`. The exception is values and validators that settings or core must read: those go in `rust/src/provider_config/` (one file per provider, plus `defaults.rs` for plain constants and `endpoint_policy.rs` for the shared URL check), and the provider uses them from there, so shared modules never import `crate::providers`. Shared paths have no cross-provider branching; when shared code needs a provider-specific answer, add a typed field or a trait method with a default.
 - **New provider:** (1) a `ProviderId` variant in `rust/src/core/provider/id.rs` and its metadata row (`cli_name`, `display_name`, ...) in `spec.rs` beside it, (2) a provider module that implements `Provider`, (3) a match arm in `instantiate` and in `pace_capability` in `core/provider_factory.rs`. Both matches are exhaustive, so a missing arm doesn't compile. Never add a second factory in the shell or the CLI. See [docs/PROVIDERS.md](docs/PROVIDERS.md#add-a-provider).
 - Errors: `thiserror` (`ProviderError`), and `anyhow` where it is already used. Keep user-facing messages friendly.
 - Logging: `tracing` only. Never log secrets, cookies, tokens or raw API keys.
