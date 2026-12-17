@@ -203,7 +203,7 @@ Install the build, start **CodexBar**, and walk through this list.
 2. **Left-click the tray icon.** The tray panel flyout opens near the tray, on the monitor that holds the taskbar.
 3. **Right-click the tray icon.** The native menu opens. From top to bottom it has the account submenus (Codex, Claude Code and Grok), the provider status rows, **Refresh All**, **Pop Out Dashboard**, **Show Float Bar**, **Providers**, **Settings...**, **Check for Updates**, **About CodexBar** and **Quit**.
 4. **Settings.** Settings opens from the tray menu and from the gear in the tray panel. Every sidebar pane opens.
-5. **Theme.** In General, switch the theme between Automatic, Light and Dark. The open windows repaint. Automatic follows the Windows color mode, in Settings and in the tray panel (both looks); the panel picks up a Windows change within about a second while it is open, and when it opens again.
+5. **Theme.** In General, switch the theme between Automatic, Light and Dark. The open windows repaint. Automatic follows the Windows color mode, in Settings and in the tray panel (both looks); the panel picks up a Windows change at once when it opens again, and within about 30 seconds while it stays open.
 6. **Global shortcut.** In General > Keyboard, record a shortcut, for example `Ctrl+Shift+K`. The shortcut opens and closes the tray panel from any app.
 7. **Provider order.** Reorder providers in Settings, then restart the app. The tray panel and Settings keep the new order.
 8. **Reset countdown.** A card shows "Resets in" with a time. The text updates within a minute; the timer ticks every 30 seconds.
