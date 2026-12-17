@@ -235,7 +235,8 @@ if ($Slice -ne '') {
         # tests with providers:: alone). Queue job 2854 still ran 57 s on A
         # against 77 s on B; the per-test times from CBX_TEST_REPORT_TIME
         # (job 2857) put cost_scanner:: and spend_contract:: at about 85 s of
-        # CPU on B, all in-process parsing, so they moved to A.
+        # CPU on B, mostly in-process parsing (plus 5 re-run and 3 mklink tests in
+        # cost_scanner::), so they moved to A.
         if ($Slice -in @('ci', 'ci-tests-a', 'ci-tests-b')) {
             $testSplit = @("providers::", "cli::", "commands::", "cost_scanner::", "spend_contract::")
             $testFilter = @(switch ($Slice) {
