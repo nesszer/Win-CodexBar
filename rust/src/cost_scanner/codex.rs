@@ -686,6 +686,7 @@ impl CostScanner {
                     codex_unresolved_fork_parent: true,
                     codex_request_ledger: None,
                     codex_archived,
+                    codex_request_split: Default::default(),
                 },
             );
             stats.files_parsed = stats.files_parsed.saturating_add(1);
@@ -941,6 +942,20 @@ impl CostScanner {
                 let mut days = entry.days.clone();
                 unmerge_codex_records_from_days(&mut days, &parse_result.retracted_records);
                 merge_codex_records_into_days(&mut days, &parse_result.records);
+                let mut codex_request_split = crate::core::CodexFileRequestSplits::new();
+                if codex_forked_from_id.is_none() && !codex_lineage.uses_parent_baseline() {
+                    codex_request_split = entry.codex_request_split.clone();
+                    merge_codex_records_into_request_split(
+                        &mut codex_request_split,
+                        &parse_result.retracted_records,
+                        true,
+                    );
+                    merge_codex_records_into_request_split(
+                        &mut codex_request_split,
+                        &parse_result.records,
+                        false,
+                    );
+                }
                 if codex_forked_from_id.is_some() {
                     // Only extend rows that already cover the parsed prefix;
                     // a partial row set could never match the day totals.
@@ -993,6 +1008,7 @@ impl CostScanner {
                         codex_unresolved_fork_parent: false,
                         codex_request_ledger: persisted_request_ledger(parse_result.request_ledger),
                         codex_archived: None,
+                        codex_request_split,
                     },
                 );
                 stats.files_resumed = stats.files_resumed.saturating_add(1);
@@ -1134,6 +1150,17 @@ impl CostScanner {
             _ => HashMap::new(),
         };
         merge_codex_records_into_days(&mut days, &parse_result.records);
+        let mut codex_request_split = crate::core::CodexFileRequestSplits::new();
+        if !is_fork && codex_forked_from_id.is_none() {
+            if let (true, Some(entry)) = (resumed, cached.as_ref()) {
+                codex_request_split = entry.codex_request_split.clone();
+            }
+            merge_codex_records_into_request_split(
+                &mut codex_request_split,
+                &parse_result.records,
+                false,
+            );
+        }
         if is_fork || codex_forked_from_id.is_some() {
             // Priority evidence for fork-shaped files is tracked separately
             // (source-row evidence skips them), so rebuild the row set from
@@ -1220,6 +1247,7 @@ impl CostScanner {
                 codex_unresolved_fork_parent: false,
                 codex_request_ledger: persisted_request_ledger(parse_result.request_ledger),
                 codex_archived,
+                codex_request_split,
             },
         );
         if resumed {

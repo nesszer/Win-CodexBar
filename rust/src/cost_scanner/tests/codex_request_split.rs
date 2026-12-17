@@ -92,7 +92,8 @@ fn astra_request_line(offset: i64, count: i64) -> String {
 }
 
 /// The start of a line Codex has not finished writing yet.
-const UNFINISHED_LINE: &str = r#"{"timestamp":"2026-01-01T00:00:00.000Z","type":"event_msg","payload":{"type":"tok"#;
+const UNFINISHED_LINE: &str =
+    r#"{"timestamp":"2026-01-01T00:00:00.000Z","type":"event_msg","payload":{"type":"tok"#;
 
 fn append(path: &Path, text: &str) {
     use std::io::Write;
@@ -129,7 +130,10 @@ fn an_active_file_keeps_per_request_pricing_across_a_reload_and_an_append() {
 
     // Codex finishes nothing new on the old line; it writes a third request
     // after it and starts another line. A fresh scanner reads the saved cache.
-    append(&path, &format!("\n{}\n{UNFINISHED_LINE}", astra_request_line(2, 3)));
+    append(
+        &path,
+        &format!("\n{}\n{UNFINISHED_LINE}", astra_request_line(2, 3)),
+    );
     let (summary, _, cache) =
         app_scanner(7, &cache_root, &sessions).scan_codex_detailed_with_cache(None);
     assert!(

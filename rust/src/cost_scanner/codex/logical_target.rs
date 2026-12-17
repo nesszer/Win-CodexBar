@@ -753,6 +753,7 @@ pub(super) fn invalidate_codex_unsafe_lineage(cache: &mut CostUsageCache, paths:
             continue;
         };
         usage.days.clear();
+        usage.codex_request_split.clear();
         usage.parsed_bytes = Some(0);
         usage.codex_scan_target_size = None;
         usage.last_model = None;

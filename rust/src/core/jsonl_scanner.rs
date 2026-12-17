@@ -169,11 +169,12 @@ pub enum CodexScanPauseReason {
     Error(String),
 }
 
-/// Request-level long-context split of one day/model bucket, derived from the
-/// stored request rows and never persisted. `short` holds the requests whose
+/// Request-level long-context split of one day/model bucket. The cache-wide
+/// map is derived on load and never persisted; a file without stored request
+/// rows keeps its own parse-time copy in `CostUsageFileUsage`. `short` holds the requests whose
 /// own input is at most the Codex long-context threshold, `long` the rest. Each
 /// is `[input, cached, output]`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CodexRequestSplit {
     pub short: [i64; 3],
     pub long: [i64; 3],
@@ -208,6 +209,11 @@ impl CodexRequestSplit {
 
 /// Derived request splits keyed day -> model (see [`CodexRequestSplit`]).
 pub type CodexRequestSplits = HashMap<String, HashMap<String, CodexRequestSplit>>;
+
+/// One file's parse-time request splits keyed day -> model, sorted so the saved
+/// cache stays byte-stable.
+pub type CodexFileRequestSplits =
+    std::collections::BTreeMap<String, std::collections::BTreeMap<String, CodexRequestSplit>>;
 
 /// Cache for scanned file data
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -430,6 +436,12 @@ pub struct CostUsageFileUsage {
     /// The cached usage is kept as parsed, and a restored plain file clears it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub codex_archived: Option<bool>,
+    /// Request-level long-context split of `days`, built from the same parsed
+    /// records. Pricing uses it only when the file has no stored source rows (a
+    /// file still being written) and only for buckets it matches exactly. Forks
+    /// keep it empty. Old caches load without it and keep the aggregate rule.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub codex_request_split: CodexFileRequestSplits,
 }
 
 /// Billing-relevant Codex session lineage.
