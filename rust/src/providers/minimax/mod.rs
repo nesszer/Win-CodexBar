@@ -265,7 +265,7 @@ impl MiniMaxProvider {
     }
 
     pub fn cookie_domain_for_region(value: Option<&str>) -> &'static str {
-        Self::region_from_settings(value).cookie_domain()
+        crate::provider_config::minimax_region::cookie_domain_for_region(value)
     }
 
     /// Get MiniMax config directory

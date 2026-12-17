@@ -1,4 +1,4 @@
-//! MiniMax API region values shared by the provider and settings.
+//! MiniMax API region values read by core, the provider and settings.
 
 /// MiniMax API region
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

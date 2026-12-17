@@ -5,9 +5,7 @@
 //! only requires editing `ProviderId`, the matching `providers/` module, and
 //! this one match arm.
 
-use super::{
-    CostCliExtension, Provider, ProviderId, ProviderLimitResetPolicy, ProviderPaceCapability,
-};
+use super::{CostCliExtension, Provider, ProviderId};
 use crate::providers::AbliterationProvider;
 use crate::providers::AerostackProvider;
 use crate::providers::AtlasCloudProvider;
@@ -185,265 +183,13 @@ pub fn instantiate(id: ProviderId) -> Box<dyn Provider> {
     }
 }
 
-/// Reset-window pace rule declared by each provider's module (upstream
-/// `ProviderDescriptor.pace`, v0.70.0). Exhaustive over [`ProviderId`]: a new
-/// variant is a compile error until it is listed here, and providers that
-/// upstream does not opt in map to [`ProviderPaceCapability::UNSUPPORTED`].
-pub fn pace_capability(id: ProviderId) -> ProviderPaceCapability {
-    use crate::providers as p;
-    match id {
-        ProviderId::Copilot => p::copilot::PACE_CAPABILITY,
-        ProviderId::Cursor => p::cursor::PACE_CAPABILITY,
-        ProviderId::Grok => p::grok::PACE_CAPABILITY,
-        ProviderId::Kimi => p::kimi::PACE_CAPABILITY,
-        ProviderId::Zai => p::zai::PACE_CAPABILITY,
-        ProviderId::Amp => p::amp::PACE_CAPABILITY,
-        ProviderId::Alibaba => p::alibaba::PACE_CAPABILITY,
-        ProviderId::AlibabaTokenPlan => p::alibabatokenplan::PACE_CAPABILITY,
-        ProviderId::CommandCode => p::commandcode::PACE_CAPABILITY,
-        ProviderId::Doubao => p::doubao::PACE_CAPABILITY,
-        ProviderId::MiMo => p::mimo::PACE_CAPABILITY,
-        ProviderId::StepFun => p::stepfun::PACE_CAPABILITY,
-        ProviderId::Notion => p::notion::PACE_CAPABILITY,
-        ProviderId::Ollama => p::ollama::PACE_CAPABILITY,
-        ProviderId::OpenCodeGo => p::opencodego::PACE_CAPABILITY,
-        ProviderId::Claude => p::claude::PACE_CAPABILITY,
-        ProviderId::Kiro => p::kiro::PACE_CAPABILITY,
-        ProviderId::Codex => p::codex::PACE_CAPABILITY,
-        ProviderId::Pi
-        | ProviderId::Gemini
-        | ProviderId::Antigravity
-        | ProviderId::AtlasCloud
-        | ProviderId::Synthetic
-        | ProviderId::ClawRouter
-        | ProviderId::IBMBob
-        | ProviderId::Langdock
-        | ProviderId::Linkup
-        | ProviderId::LithosAI
-        | ProviderId::MuseAI
-        | ProviderId::WorkBuddy
-        | ProviderId::Tavily
-        | ProviderId::Exa
-        | ProviderId::Factory
-        | ProviderId::VertexAI
-        | ProviderId::Augment
-        | ProviderId::MiniMax
-        | ProviderId::OpenCode
-        | ProviderId::KimiK2
-        | ProviderId::Warp
-        | ProviderId::AzureOpenAI
-        | ProviderId::T3Chat
-        | ProviderId::OpenRouter
-        | ProviderId::JetBrains
-        | ProviderId::NanoGPT
-        | ProviderId::Infini
-        | ProviderId::Perplexity
-        | ProviderId::Abacus
-        | ProviderId::Mistral
-        | ProviderId::Kilo
-        | ProviderId::Bedrock
-        | ProviderId::Codebuff
-        | ProviderId::CodeRabbit
-        | ProviderId::DeepSeek
-        | ProviderId::DeepInfra
-        | ProviderId::AiAnd
-        | ProviderId::Windsurf
-        | ProviderId::Manus
-        | ProviderId::Venice
-        | ProviderId::OpenAIApi
-        | ProviderId::ElevenLabs
-        | ProviderId::Deepgram
-        | ProviderId::Groq
-        | ProviderId::HuggingFace
-        | ProviderId::Helmcode
-        | ProviderId::V0
-        | ProviderId::TinyApi
-        | ProviderId::TypeSafe
-        | ProviderId::LLMProxy
-        | ProviderId::Chutes
-        | ProviderId::LiteLLM
-        | ProviderId::Poe
-        | ProviderId::Devin
-        | ProviderId::Zed
-        | ProviderId::CrossModel
-        | ProviderId::Qoder
-        | ProviderId::CodeBuddy
-        | ProviderId::Sakana
-        | ProviderId::Sofya
-        | ProviderId::Sub2Api
-        | ProviderId::Wayfinder
-        | ProviderId::ZenMux
-        | ProviderId::ClinePass
-        | ProviderId::LongCat
-        | ProviderId::Neuralwatt
-        | ProviderId::ZoomMate
-        | ProviderId::QwenCloud
-        | ProviderId::Replicate
-        | ProviderId::SailResearch
-        | ProviderId::Xai
-        | ProviderId::Xapi
-        | ProviderId::Fireworks
-        | ProviderId::Meta
-        | ProviderId::Muse
-        | ProviderId::Nous
-        | ProviderId::Hyper
-        | ProviderId::GitKraken
-        | ProviderId::Bifrost
-        | ProviderId::Aixy
-        | ProviderId::LLMMan
-        | ProviderId::DevPass
-        | ProviderId::XKiro
-        | ProviderId::Raycast
-        | ProviderId::Vercel
-        | ProviderId::Cosmic
-        | ProviderId::Aerostack
-        | ProviderId::Parallel
-        | ProviderId::Fal
-        | ProviderId::Flora
-        | ProviderId::FutureAgi
-        | ProviderId::Munito
-        | ProviderId::Soniox
-        | ProviderId::ClaudePlatform
-        | ProviderId::TraeCn
-        | ProviderId::Chatbox
-        | ProviderId::Abliteration
-        | ProviderId::SiliconFlow
-        | ProviderId::TrustedRouter
-        | ProviderId::Tripo
-        | ProviderId::OpenDesign
-        | ProviderId::GoogleDeveloper => ProviderPaceCapability::UNSUPPORTED,
-    }
-}
-
-/// Limit reset detector rule declared by each provider's module. Exhaustive
-/// over [`ProviderId`]: a new variant is a compile error until it is listed
-/// here, and providers without a specific rule map to
-/// [`ProviderLimitResetPolicy::DEFAULT`].
-pub fn limit_reset_policy(id: ProviderId) -> ProviderLimitResetPolicy {
-    use crate::providers as p;
-    match id {
-        ProviderId::Claude => p::claude::LIMIT_RESET_POLICY,
-        ProviderId::Codex => p::codex::LIMIT_RESET_POLICY,
-        ProviderId::TinyApi => p::tinyapi::LIMIT_RESET_POLICY,
-        ProviderId::Xapi => p::xapi::LIMIT_RESET_POLICY,
-        ProviderId::Langdock => p::langdock::LIMIT_RESET_POLICY,
-        ProviderId::Exa => p::exa::LIMIT_RESET_POLICY,
-        ProviderId::Grok => p::grok::LIMIT_RESET_POLICY,
-        ProviderId::Copilot
-        | ProviderId::Cursor
-        | ProviderId::Kimi
-        | ProviderId::Zai
-        | ProviderId::Amp
-        | ProviderId::Alibaba
-        | ProviderId::AlibabaTokenPlan
-        | ProviderId::CommandCode
-        | ProviderId::Doubao
-        | ProviderId::MiMo
-        | ProviderId::StepFun
-        | ProviderId::Notion
-        | ProviderId::Ollama
-        | ProviderId::OpenCodeGo
-        | ProviderId::Pi
-        | ProviderId::Gemini
-        | ProviderId::Antigravity
-        | ProviderId::AtlasCloud
-        | ProviderId::Synthetic
-        | ProviderId::ClawRouter
-        | ProviderId::IBMBob
-        | ProviderId::Linkup
-        | ProviderId::LithosAI
-        | ProviderId::MuseAI
-        | ProviderId::WorkBuddy
-        | ProviderId::Tavily
-        | ProviderId::Factory
-        | ProviderId::Kiro
-        | ProviderId::VertexAI
-        | ProviderId::Augment
-        | ProviderId::MiniMax
-        | ProviderId::OpenCode
-        | ProviderId::KimiK2
-        | ProviderId::Warp
-        | ProviderId::AzureOpenAI
-        | ProviderId::T3Chat
-        | ProviderId::OpenRouter
-        | ProviderId::JetBrains
-        | ProviderId::NanoGPT
-        | ProviderId::Infini
-        | ProviderId::Perplexity
-        | ProviderId::Abacus
-        | ProviderId::Mistral
-        | ProviderId::Kilo
-        | ProviderId::Bedrock
-        | ProviderId::Codebuff
-        | ProviderId::CodeRabbit
-        | ProviderId::DeepSeek
-        | ProviderId::DeepInfra
-        | ProviderId::AiAnd
-        | ProviderId::Windsurf
-        | ProviderId::Manus
-        | ProviderId::Venice
-        | ProviderId::OpenAIApi
-        | ProviderId::ElevenLabs
-        | ProviderId::Deepgram
-        | ProviderId::Groq
-        | ProviderId::HuggingFace
-        | ProviderId::Helmcode
-        | ProviderId::V0
-        | ProviderId::TypeSafe
-        | ProviderId::LLMProxy
-        | ProviderId::Chutes
-        | ProviderId::LiteLLM
-        | ProviderId::Poe
-        | ProviderId::Devin
-        | ProviderId::Zed
-        | ProviderId::CrossModel
-        | ProviderId::Qoder
-        | ProviderId::CodeBuddy
-        | ProviderId::Sakana
-        | ProviderId::Sofya
-        | ProviderId::Sub2Api
-        | ProviderId::Wayfinder
-        | ProviderId::ZenMux
-        | ProviderId::ClinePass
-        | ProviderId::LongCat
-        | ProviderId::Neuralwatt
-        | ProviderId::ZoomMate
-        | ProviderId::QwenCloud
-        | ProviderId::Replicate
-        | ProviderId::SailResearch
-        | ProviderId::Xai
-        | ProviderId::Fireworks
-        | ProviderId::Meta
-        | ProviderId::Muse
-        | ProviderId::Nous
-        | ProviderId::Hyper
-        | ProviderId::GitKraken
-        | ProviderId::Bifrost
-        | ProviderId::Aixy
-        | ProviderId::LLMMan
-        | ProviderId::DevPass
-        | ProviderId::XKiro
-        | ProviderId::Raycast
-        | ProviderId::Vercel
-        | ProviderId::Cosmic
-        | ProviderId::Aerostack
-        | ProviderId::Parallel
-        | ProviderId::Fal
-        | ProviderId::Flora
-        | ProviderId::FutureAgi
-        | ProviderId::Munito
-        | ProviderId::Soniox
-        | ProviderId::ClaudePlatform
-        | ProviderId::TraeCn
-        | ProviderId::Chatbox
-        | ProviderId::Abliteration
-        | ProviderId::SiliconFlow
-        | ProviderId::TrustedRouter
-        | ProviderId::Tripo
-        | ProviderId::OpenDesign
-        | ProviderId::GoogleDeveloper => ProviderLimitResetPolicy::DEFAULT,
-    }
-}
+// Kept so `crate::core::provider_factory::{pace_capability,limit_reset_policy}`
+// still resolves; nothing calls them outside tests.
+#[allow(
+    unused_imports,
+    reason = "path compatibility; callers use ProviderId methods or pace_dispatch"
+)]
+pub use crate::core::provider::pace_dispatch::{limit_reset_policy, pace_capability};
 
 /// `codexbar cost` extension declared by a provider's module. Exhaustive over
 /// [`ProviderId`]: a new variant is a compile error until it is listed here,
@@ -600,7 +346,7 @@ mod tests {
 
     #[test]
     fn limit_reset_policies_match_the_provider_rules() {
-        use super::super::{MissingIdentityRule, WeeklyResetRule};
+        use super::super::{MissingIdentityRule, ProviderLimitResetPolicy, WeeklyResetRule};
 
         assert_eq!(
             limit_reset_policy(ProviderId::Claude),

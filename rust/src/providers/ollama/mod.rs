@@ -32,11 +32,6 @@ const OLLAMA_BALANCE_PARSE_ERROR: &str = "Ollama returned an unrecognized credit
 /// Current settings use monthly credits; "Free usage" is the free-plan meter label.
 const OLLAMA_MONTHLY_USAGE_LABELS: [&str; 2] = ["Monthly usage", "Free usage"];
 
-/// Reset-window pace (upstream `OllamaProviderDescriptor.pace`, v0.70.0):
-/// `.calendarMonthResetWindow`.
-pub(crate) const PACE_CAPABILITY: crate::core::ProviderPaceCapability =
-    crate::core::ProviderPaceCapability::CALENDAR_MONTH_RESET_WINDOW;
-
 /// Ollama provider
 #[derive(Default)]
 pub struct OllamaProvider;

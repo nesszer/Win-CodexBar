@@ -8,12 +8,7 @@
 
 use chrono::{DateTime, Datelike, NaiveDate, Utc};
 
-use crate::core::{CostSnapshot, ProviderPaceCapability, RateWindow, UsageSnapshot};
-
-/// Upstream `ProviderPaceCapability.calendarMonthResetWindow`: the projected
-/// meter is scored over the real month that ends at its reset.
-pub(crate) const PACE_CAPABILITY: ProviderPaceCapability =
-    ProviderPaceCapability::CALENDAR_MONTH_RESET_WINDOW;
+use crate::core::{CostSnapshot, RateWindow, UsageSnapshot};
 
 /// The Daily Routines carve-out, the one extra lane that never outranks the cap.
 const ROUTINES_WINDOW_ID: &str = "claude-routines";
@@ -97,6 +92,7 @@ pub(crate) fn project_spend_only(usage: &mut UsageSnapshot, cost: &mut CostSnaps
 mod tests {
     use super::*;
     use crate::core::NamedRateWindow;
+    use crate::provider_config::pace::CLAUDE_PACE_CAPABILITY;
     use chrono::{Datelike, TimeZone};
 
     fn at(y: i32, m: u32, d: u32, h: u32) -> DateTime<Utc> {
@@ -169,10 +165,10 @@ mod tests {
         let mut cost = capped_cost(100.0, 1000.0, now);
         assert!(project_spend_only(&mut usage, &mut cost));
 
-        let resolved = PACE_CAPABILITY.resolved_reset_window_for_pace(&usage.primary);
+        let resolved = CLAUDE_PACE_CAPABILITY.resolved_reset_window_for_pace(&usage.primary);
         assert_eq!(resolved.window_minutes, Some(28 * 24 * 60));
         assert!(
-            PACE_CAPABILITY
+            CLAUDE_PACE_CAPABILITY
                 .reset_window_pace(&usage.primary, now, None)
                 .is_some()
         );

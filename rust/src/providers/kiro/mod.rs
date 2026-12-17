@@ -23,11 +23,6 @@ use crate::core::{
     RefreshInteraction, SourceMode, UsageSnapshot, current_refresh_interaction,
 };
 
-/// Upstream `KiroProviderDescriptor.pace` (`.calendarMonthResetWindow`): the
-/// plan-credit window carries the calendar month ending at its reset.
-pub(crate) const PACE_CAPABILITY: crate::core::ProviderPaceCapability =
-    crate::core::ProviderPaceCapability::CALENDAR_MONTH_RESET_WINDOW;
-
 /// `kiro-cli chat` arguments for the usage report, before harness selection.
 const USAGE_ARGS: [&str; 3] = ["chat", "--no-interactive", "/usage"];
 /// Selects the V2 harness for one invocation. Kiro CLI 3's V3 engine sends a

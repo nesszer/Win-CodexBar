@@ -218,14 +218,6 @@ fn unavailable_quota_detail(has_token_limits: bool) -> Option<ProviderDisplayDet
     ProviderDisplayDetail::new(id, title, "Unavailable")?.with_secondary_value(ZAI_UNAVAILABLE_HINT)
 }
 
-/// Reset-window pace (upstream `ZaiProviderDescriptor.pace`, v0.70.0): the
-/// monthly MCP window, resolved to the calendar month ending at its reset.
-pub(crate) const PACE_CAPABILITY: crate::core::ProviderPaceCapability =
-    crate::core::ProviderPaceCapability {
-        reset_window_pace: crate::core::PaceWindowRule::Custom(reset_window_pace_matches),
-        inferred_monthly_duration: crate::core::PaceDurationRule::Custom(is_monthly_mcp_window),
-    };
-
 /// z.ai provider
 #[derive(Default)]
 pub struct ZaiProvider;
@@ -641,18 +633,6 @@ fn is_monthly_mcp_marker(l: &ZaiLimit) -> bool {
 
 fn is_weekly_time_quota(l: &ZaiLimit) -> bool {
     l.limit_type.as_deref() == Some("TIME_LIMIT") && ZaiProvider::window_minutes(l) == Some(10_080)
-}
-
-/// Upstream `ZaiProviderDescriptor.isMonthlyMCPWindow`: the MCP window with
-/// the 30-day sentinel duration. Both its reset-window pace and its inferred
-/// monthly length follow this rule.
-pub(crate) fn is_monthly_mcp_window(window: &RateWindow) -> bool {
-    window.window_minutes == Some(crate::core::MONTHLY_WINDOW_SENTINEL_MINUTES)
-        && window.reset_description.as_deref() == Some("MCP")
-}
-
-pub(crate) fn reset_window_pace_matches(window: &RateWindow, _now: DateTime<Utc>) -> bool {
-    is_monthly_mcp_window(window)
 }
 
 /// Upstream 0.48.0 `resetDescription`: MCP (TIME_LIMIT) → "MCP"; 5-hour

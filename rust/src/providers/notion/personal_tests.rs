@@ -129,7 +129,7 @@ fn measured_personal_standard(start_ms: i64, end_ms: i64) -> RateWindow {
 #[test]
 fn measured_periods_of_28_30_and_31_days_keep_their_own_length() {
     use chrono::TimeZone;
-    let pace = crate::providers::notion::PACE_CAPABILITY;
+    let pace = crate::provider_config::pace::NOTION_PACE_CAPABILITY;
     // (start_ms, end_ms, expected minutes): 2027-02-01..03-01, 2027-03-31..04-30,
     // 2027-01-01..02-01.
     let cases = [
@@ -170,7 +170,7 @@ fn legacy_sentinel_window_still_infers_the_calendar_month() {
     .unwrap();
     let now = Utc.with_ymd_and_hms(2027, 4, 10, 0, 0, 0).unwrap();
     let snap = crate::providers::notion::build_usage_snapshot(&status, None, None, now).unwrap();
-    let pace = crate::providers::notion::PACE_CAPABILITY;
+    let pace = crate::provider_config::pace::NOTION_PACE_CAPABILITY;
 
     assert_eq!(snap.primary.window_minutes, Some(44_640));
     assert!(pace.supports_reset_window_pace(&snap.primary, now));
@@ -193,7 +193,7 @@ fn legacy_window_without_reset_date_keeps_the_sentinel() {
     .unwrap();
     let now = Utc.with_ymd_and_hms(2027, 4, 10, 0, 0, 0).unwrap();
     let snap = crate::providers::notion::build_usage_snapshot(&status, None, None, now).unwrap();
-    let pace = crate::providers::notion::PACE_CAPABILITY;
+    let pace = crate::provider_config::pace::NOTION_PACE_CAPABILITY;
 
     assert_eq!(snap.primary.window_minutes, Some(43_200));
     assert!(snap.primary.resets_at.is_none());
@@ -213,7 +213,7 @@ fn measured_january_31_to_february_28_period_gets_reset_window_pace() {
     use chrono::TimeZone;
     let window = measured_personal_standard(1801353600000, 1803772800000);
     let now = Utc.with_ymd_and_hms(2027, 2, 10, 0, 0, 0).unwrap();
-    let pace = crate::providers::notion::PACE_CAPABILITY;
+    let pace = crate::provider_config::pace::NOTION_PACE_CAPABILITY;
 
     assert_eq!(window.window_minutes, Some(40_320));
     assert!(pace.supports_reset_window_pace(&window, now));
@@ -233,7 +233,7 @@ fn measured_january_31_to_february_28_period_has_json_primary_pace() {
     use chrono::TimeZone;
     let window = measured_personal_standard(1801353600000, 1803772800000);
     let now = Utc.with_ymd_and_hms(2027, 2, 10, 0, 0, 0).unwrap();
-    let pace = crate::providers::notion::PACE_CAPABILITY;
+    let pace = crate::provider_config::pace::NOTION_PACE_CAPABILITY;
 
     assert!(pace.supports_reset_window_pace(&window, now));
     let json_primary = pace
@@ -247,7 +247,7 @@ fn measured_january_31_to_february_28_period_has_json_primary_pace() {
 fn rolling_session_window_is_not_reset_window_pace() {
     use chrono::TimeZone;
     let now = Utc.with_ymd_and_hms(2027, 2, 10, 0, 0, 0).unwrap();
-    let pace = crate::providers::notion::PACE_CAPABILITY;
+    let pace = crate::provider_config::pace::NOTION_PACE_CAPABILITY;
     let reset = now + chrono::Duration::hours(3);
     for minutes in [300_u32, 360, 10_080] {
         let window = RateWindow::with_details(20.0, Some(minutes), Some(reset), None);

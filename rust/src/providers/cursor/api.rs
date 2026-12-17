@@ -8,15 +8,18 @@ use chrono::{DateTime, Utc};
 use serde::Deserialize;
 
 const BASE_URL: &str = "https://cursor.com";
-pub(super) const GROK_BOT_WINDOW_ID: &str = "cursor-grok-bot";
-pub(super) const GROK_BOT_TITLE: &str = "Grok Bot";
+pub(super) const GROK_BOT_WINDOW_ID: &str =
+    crate::provider_config::extra_metrics::CURSOR_GROK_BOT_WINDOW_ID;
+pub(super) const GROK_BOT_TITLE: &str =
+    crate::provider_config::extra_metrics::CURSOR_GROK_BOT_TITLE;
 /// Optional monthly additional spend for unified personal memberships.
 const UNIFIED_USAGE_PATH: &str = "/api/dashboard/v2/usage-status";
 const UNIFIED_USAGE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 /// A 7-day shared pool; monthly billing cycles never span exactly this length.
 const WEEKLY_POOL_WINDOW_MINUTES: u32 = 7 * 24 * 60;
 /// Primary label once the shared weekly pool drives the main meter (upstream `"Weekly"`).
-pub(super) const SHARED_WEEKLY_POOL_LABEL: &str = "Weekly";
+pub(super) const SHARED_WEEKLY_POOL_LABEL: &str =
+    crate::provider_config::extra_metrics::CURSOR_SHARED_WEEKLY_POOL_LABEL;
 
 #[derive(Debug)]
 pub struct CursorUsageResult {
