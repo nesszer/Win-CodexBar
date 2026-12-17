@@ -103,6 +103,10 @@ function Write-StepTimings {
     }
 }
 
+# Diagnostics only; never set it in CircleCI's config. CI job 2857 measured
+# about 20 extra minutes per test node in this mode, suspected to be full
+# rebuilds because cargo fingerprints RUSTC_BOOTSTRAP. The timed run relies on
+# the earlier --no-run step to build examples such as fake_grok_acp.
 # CBX_TEST_REPORT_TIME=1 only: the "Rust tests (workspace)" step with libtest's
 # JSON reporter and per-test times. The -Z flags reach libtest only: unit, lib,
 # bin and integration targets run under '--lib --bins --tests' and doctests
