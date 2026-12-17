@@ -301,6 +301,28 @@ Each node writes `step-timings-<slice>.txt` (seconds per step) and, when cargo
 produced one, `cargo-timing.html` to `~/ci-timings`. CircleCI stores that folder
 as the job artifact `ci-timings`, including when a step fails.
 
+PR diff gates: after the budget and scope gates, a PR pipeline diffs its base
+against HEAD (`--no-renames`) and halts all three nodes green when every
+changed file is docs-only (`docs/**`, `**/*.md`) or — the frontend-only gate —
+frontend-only: docs paths plus `apps/desktop-tauri/src/**`, the frontend
+`package.json` and `pnpm-lock.yaml`, `vite.config.*`, `vitest.config.*`,
+`eslint.config.*`, `tsconfig*.json`, `proof.html`, `index.html`, and the
+`apps/desktop-tauri` `scripts/`, `tools/` and `public/` folders. Anything else,
+including `src-tauri/`, `oxlint.config.ts`, `pnpm-workspace.yaml`, `.npmrc` and
+build output, runs the checks. A never-skip list overrides the frontend
+folders: `src/types/generated/` (the committed bridge-types step rewrites it),
+`src/lib/currencyCatalog.generated.ts` (a Rust test reads it) and every file a
+Rust crate embeds through `include_str!`/`include_bytes!`, computed at CI time
+— today `src/lib/trayScale.ts`, `src/styles/tray-panel.css`,
+`src/styles/tokens-and-forms.css` and `src/surfaces/tray-card-dark.css` under
+`apps/desktop-tauri`. The frontend itself is still checked on Linux by
+`frontend-check.yml`, so a skipped PR keeps its frontend coverage. 34 of 339
+merges in the 90 days to 2026-12-17 were frontend-only, and each waited about
+10 minutes for a Rust gate its diff can't change. The halt reports success
+with the reason, like every gate halt; `main`, `master` and merge-queue pushes
+never take either diff skip, and an unknown base or any scan error fails open
+to the full checks.
+
 Main-push skip: a push to `main` or `master`, or a merge-queue push
 (`gh-readonly-queue/...`), skips the full checks when HEAD has the same git
 tree as one of its parents, that parent is the head of a PR into `main` or
@@ -308,7 +330,7 @@ tree as one of its parents, that parent is the head of a PR into `main` or
 finished green. A branch-push pipeline halts green under the same status
 name, so one green job is not enough: a PR job still running or failed blocks the
 skip. A green status is not proof on its own, because every gate halt (budget-off,
-docs-only, proven tree, scope) also reports green — and so does a cache-age
+docs-only, frontend-only, proven tree, scope) also reports green — and so does a cache-age
 check that found the target cache fresh. At least one of those jobs must
 have run every node's slice: the gate follows the status link to the CircleCI job
 (public v2 and v1.1 reads in the project pinned by `CBX_CIRCLECI_PROJECT`) and
@@ -323,8 +345,8 @@ queue merge's tree equals a parent's: 87 of 186 merges to `main` from
 2026-12-03 to 2026-12-17 (merge tree equal to the PR head tree)
 rebuilt an already-passed tree at 7-21 minutes and three Windows nodes each;
 every other queue push past the budget gate runs the full checks. PR builds never take this skip.
-Cost: merging a docs-only PR (which halted at the docs-only gate) runs the
-full checks on its `main` push. Limit: the gate guards against PR runs that halted
+Cost: merging a docs-only or frontend-only PR (which halted at a diff gate)
+runs the full checks on its `main` push. Limit: the gate guards against PR runs that halted
 before the checks, not against a reviewed tree whose scripts behave differently on
 PR runs; the gate and the project pin are part of that same tree.
 
@@ -343,7 +365,7 @@ CircleCI's GitHub App trigger and auto-cancel settings live outside the
 repository. Keep PR, default-branch, and budget rules there; do not add a
 second tag trigger. Merge-queue builds (`gh-readonly-queue/...` pushes) need
 the "Pushes to merge queues" trigger turned on there; the scope gate runs
-them as full checks, never as docs-only skips, and the proven-tree gate above
+them as full checks, never as docs-only or frontend-only skips, and the proven-tree gate above
 can still halt one whose merge tree already passed.
 
 ## Fork pull requests

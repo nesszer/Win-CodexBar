@@ -75,6 +75,54 @@ Assert-True (Test-DocsOnlyDiff -ChangedFiles @()) 'empty diff treated as docs-on
 Assert-True (-not (Test-DocsOnlyDiff -ChangedFiles @('DOCS/a.rs'))) 'paths-ignore is case-sensitive: DOCS/ is code'
 Assert-True (-not (Test-DocsOnlyDiff -ChangedFiles @('x.MD'))) 'paths-ignore is case-sensitive: .MD is code'
 
+Write-Host '==> Frontend-only diff test (Test-FrontendOnlyDiff)'
+$neverSkipSample = @(
+    'apps/desktop-tauri/src/types/generated/',
+    'apps/desktop-tauri/src/lib/currencyCatalog.generated.ts',
+    'apps/desktop-tauri/src/lib/trayScale.ts',
+    'apps/desktop-tauri/src/styles/tray-panel.css'
+)
+Assert-True (Test-FrontendOnlyDiff -ChangedFiles @('apps/desktop-tauri/src/App.tsx', 'apps/desktop-tauri/src/hooks/useProviders.ts', 'apps/desktop-tauri/package.json', 'docs/guide.md') -NeverSkipPaths $neverSkipSample) 'frontend-only diff detected'
+Assert-True (Test-FrontendOnlyDiff -ChangedFiles @('apps/desktop-tauri/vite.config.ts', 'apps/desktop-tauri/vitest.config.mts', 'apps/desktop-tauri/tsconfig.anti-slop.json', 'apps/desktop-tauri/eslint.config.js', 'apps/desktop-tauri/proof.html', 'apps/desktop-tauri/index.html', 'apps/desktop-tauri/pnpm-lock.yaml') -NeverSkipPaths $neverSkipSample) 'listed frontend root files skip'
+Assert-True (Test-FrontendOnlyDiff -ChangedFiles @('apps/desktop-tauri/scripts/proof-check.mjs', 'apps/desktop-tauri/tools/oxlint/rules/a.ts', 'apps/desktop-tauri/public/favicon.png') -NeverSkipPaths $neverSkipSample) 'frontend scripts, tools and public folders skip'
+Assert-True (-not (Test-FrontendOnlyDiff -ChangedFiles @('apps/desktop-tauri/src/styles/tray-panel.css') -NeverSkipPaths $neverSkipSample)) 'an include_str! target runs the checks'
+Assert-True (-not (Test-FrontendOnlyDiff -ChangedFiles @('apps/desktop-tauri/src/types/generated/ProviderUsage.ts') -NeverSkipPaths $neverSkipSample)) 'a generated bridge type runs the checks'
+Assert-True (-not (Test-FrontendOnlyDiff -ChangedFiles @('apps/desktop-tauri/src/lib/currencyCatalog.generated.ts') -NeverSkipPaths $neverSkipSample)) 'the runtime-read currency catalog runs the checks'
+Assert-True (Test-FrontendOnlyDiff -ChangedFiles @('apps/desktop-tauri/src/lib/trayScale.ts.bak') -NeverSkipPaths @('apps/desktop-tauri/src/lib/trayScale.ts')) 'an exact never-skip entry does not overmatch siblings'
+Assert-True (Test-FrontendOnlyDiff -ChangedFiles @() -NeverSkipPaths $neverSkipSample) 'empty diff treated as frontend-only'
+Assert-True (-not (Test-FrontendOnlyDiff -ChangedFiles @('rust/src/lib.rs', 'apps/desktop-tauri/src/App.tsx') -NeverSkipPaths $neverSkipSample)) 'mixed Rust and frontend runs the checks'
+Assert-True (-not (Test-FrontendOnlyDiff -ChangedFiles @('apps/desktop-tauri/src-tauri/src/main.rs') -NeverSkipPaths $neverSkipSample)) 'src-tauri is not frontend skip-safe'
+Assert-True (-not (Test-FrontendOnlyDiff -ChangedFiles @('apps/desktop-tauri/oxlint.config.ts') -NeverSkipPaths $neverSkipSample)) 'unlisted frontend root file runs the checks'
+Assert-True (-not (Test-FrontendOnlyDiff -ChangedFiles @('apps/desktop-tauri/pnpm-workspace.yaml') -NeverSkipPaths $neverSkipSample)) 'unlisted workspace file runs the checks'
+Assert-True (-not (Test-FrontendOnlyDiff -ChangedFiles @('apps/desktop-tauri/.npmrc') -NeverSkipPaths $neverSkipSample)) 'unlisted dotfile runs the checks'
+Assert-True (-not (Test-FrontendOnlyDiff -ChangedFiles @('apps/desktop-tauri/dist/index.js') -NeverSkipPaths $neverSkipSample)) 'build output is not skip-safe'
+Assert-True (-not (Test-FrontendOnlyDiff -ChangedFiles @('Apps/Desktop-Tauri/src/App.tsx') -NeverSkipPaths $neverSkipSample)) 'frontend paths are case-sensitive'
+Assert-True (Test-FrontendSkipSafePath -Path 'apps/desktop-tauri/src/types/generated-other/x.ts' -NeverSkipPaths $neverSkipSample) 'a generated-sibling folder is not under the never-skip prefix'
+Assert-True (-not (Test-FrontendSkipSafePath -Path 'apps/desktop-tauri/src/types/generated/ProviderUsage.ts' -NeverSkipPaths $neverSkipSample)) 'a file inside the generated dir hits the never-skip prefix'
+
+Write-Host '==> Rust include scan (Get-RustIncludedPaths)'
+$realIncludes = @(Get-RustIncludedPaths -RepoRoot $repoRoot)
+foreach ($expected in @('apps/desktop-tauri/src/lib/trayScale.ts', 'apps/desktop-tauri/src/styles/tray-panel.css', 'apps/desktop-tauri/src/styles/tokens-and-forms.css', 'apps/desktop-tauri/src/surfaces/tray-card-dark.css')) {
+    Assert-True ($realIncludes -contains $expected) "include scan finds $expected"
+}
+$realNeverSkip = @(Get-FrontendNeverSkipPaths -RepoRoot $repoRoot)
+Assert-True ($realNeverSkip -contains 'apps/desktop-tauri/src/types/generated/') 'never-skip list carries the generated types dir'
+Assert-True ($realNeverSkip -contains 'apps/desktop-tauri/src/lib/currencyCatalog.generated.ts') 'never-skip list carries the currency catalog'
+foreach ($included in $realIncludes) {
+    Assert-True ($realNeverSkip -contains $included) "never-skip list carries include target $included"
+}
+$incFixture = Join-Path $testRoot 'include-fixture'
+New-Item -ItemType Directory -Force -Path (Join-Path $incFixture 'rust/src'), (Join-Path $incFixture 'rust/assets/sounds'), (Join-Path $incFixture 'apps/desktop-tauri/src-tauri/src'), (Join-Path $incFixture 'apps/desktop-tauri/src/lib') | Out-Null
+[IO.File]::WriteAllText((Join-Path $incFixture 'rust/src/sound.rs'), 'const W: &[u8] = include_bytes!("../assets/sounds/x.wav");' + "`n")
+[IO.File]::WriteAllText((Join-Path $incFixture 'apps/desktop-tauri/src-tauri/src/lib.rs'), 'const CSS: &str = include_str!("../../src/lib/fixture.css");' + "`n" + 'const ICON: &[u8] = include_bytes!("../../../../rust/icons/icon.png");' + "`n" + 'const DYN: &str = include_str!(concat!("icons/", "x.svg"));' + "`n")
+$incPaths = @(Get-RustIncludedPaths -RepoRoot $incFixture)
+Assert-True ($incPaths -contains 'rust/assets/sounds/x.wav') 'include scan resolves a rust-crate embed'
+Assert-True ($incPaths -contains 'apps/desktop-tauri/src/lib/fixture.css') 'include scan resolves a synthetic frontend embed'
+Assert-True ($incPaths -contains 'rust/icons/icon.png') 'include scan resolves a synthetic rust icon embed'
+Assert-True (-not (@($incPaths) | Where-Object { $_ -match 'x\.svg' })) 'concat! includes are never resolved'
+Assert-True (-not (Test-FrontendOnlyDiff -ChangedFiles @('apps/desktop-tauri/src/lib/fixture.css') -NeverSkipPaths $incPaths)) 'a changed include_str! target runs the checks'
+Assert-True (Test-FrontendOnlyDiff -ChangedFiles @('apps/desktop-tauri/src/lib/other.ts') -NeverSkipPaths $incPaths) 'a sibling frontend file still skips'
+
 Write-Host '==> Trigger trigger gate decisions (Get-TriggerGateDecision)'
 $decision = Get-TriggerGateDecision -BudgetMode 'off' -Branch 'feature/x' -PrUrl 'https://github.com/nesszer/Win-CodexBar/pull/405'
 Assert-True $decision.Skip 'budget off skips'
@@ -318,11 +366,42 @@ try {
 $probeMerge = (& git -C $repoRoot @gitId commit-tree $probeTreeBoth -p $probeBase -p $probeHead -m 'gate probe merge')
 $queueOutput = (& (Join-Path $scriptRoot 'circleci-pr-gates.ps1') -BudgetMode '' -Branch 'gh-readonly-queue/main/pr-1-abc' -PrUrl '' -Sha $probeMerge -PlanOnly -RepoRoot $repoRoot 6>&1 | Out-String)
 Assert-True ($queueOutput -match 'No parent has tree') "merge-queue push reaches the proven-tree gate (gate said: $($queueOutput.Trim()))"
-Assert-True ($queueOutput -match 'docs-only skip never applies') 'merge-queue push with an unproven tree runs the full checks'
+Assert-True ($queueOutput -match 'frontend-only skips never apply') 'merge-queue push with an unproven tree runs the full checks'
 $mainOutput = (& (Join-Path $scriptRoot 'circleci-pr-gates.ps1') -BudgetMode '' -Branch 'main' -PrUrl '' -Sha $probeMerge -PlanOnly -RepoRoot $repoRoot 6>&1 | Out-String)
-Assert-True ($mainOutput -match 'No parent has tree' -and $mainOutput -match 'docs-only skip never applies') 'a main push with an unproven tree still runs the full checks'
+Assert-True ($mainOutput -match 'No parent has tree' -and $mainOutput -match 'frontend-only skips never apply') 'a main push with an unproven tree still runs the full checks'
 $featureOutput = (& (Join-Path $scriptRoot 'circleci-pr-gates.ps1') -BudgetMode '' -Branch 'feature/x' -PrUrl '' -Sha $probeMerge -PlanOnly -RepoRoot $repoRoot 6>&1 | Out-String)
 Assert-True ($featureOutput -match 'hosted pr-check skips' -and $featureOutput -notmatch 'No parent has tree') 'a feature branch still skips at the trigger gate and never reaches the proven-tree gate'
+
+# Frontend-only gate: a PR diff of only frontend files halts with the skip
+# reason; a never-skip path runs the checks; main and merge-queue pushes
+# never take the skip. Same scratch-index probe commits.
+$savedIndex = $env:GIT_INDEX_FILE
+$env:GIT_INDEX_FILE = Join-Path (& git -C $repoRoot rev-parse --absolute-git-dir) 'gate-probe-index'
+try {
+    & git -C $repoRoot read-tree --empty
+    $probeTreeEmpty = (& git -C $repoRoot write-tree)
+    & git -C $repoRoot read-tree --empty
+    & git -C $repoRoot update-index --add --cacheinfo "100644,$probeBlob,apps/desktop-tauri/src/App.tsx"
+    $probeTreeFe = (& git -C $repoRoot write-tree)
+    & git -C $repoRoot read-tree --empty
+    & git -C $repoRoot update-index --add --cacheinfo "100644,$probeBlob,apps/desktop-tauri/src/styles/tray-panel.css"
+    $probeTreeCss = (& git -C $repoRoot write-tree)
+} finally {
+    $env:GIT_INDEX_FILE = $savedIndex
+}
+$probeFeBase = (& git -C $repoRoot @gitId commit-tree $probeTreeEmpty -m 'gate probe fe base')
+$probeFeHead = (& git -C $repoRoot @gitId commit-tree $probeTreeFe -p $probeFeBase -m 'gate probe fe head')
+$probeCssHead = (& git -C $repoRoot @gitId commit-tree $probeTreeCss -p $probeFeBase -m 'gate probe css head')
+$feDiff = @(& git -C $repoRoot diff --name-only --no-renames "$probeFeBase..$probeFeHead")
+Assert-Equal ($feDiff -join ',') 'apps/desktop-tauri/src/App.tsx' 'probe: the frontend-only diff lists one file'
+$feOutput = (& (Join-Path $scriptRoot 'circleci-pr-gates.ps1') -BudgetMode '' -Branch 'test/frontend-probe' -PrUrl 'https://github.com/nesszer/Win-CodexBar/pull/1' -PrBaseSha $probeFeBase -Sha $probeFeHead -PlanOnly -RepoRoot $repoRoot 6>&1 | Out-String)
+Assert-True ($feOutput -match 'frontend-only' -and $feOutput -match 'hosted pr-check skips') "a frontend-only PR diff skips the Windows gate (gate said: $($feOutput.Trim()))"
+$cssOutput = (& (Join-Path $scriptRoot 'circleci-pr-gates.ps1') -BudgetMode '' -Branch 'test/css-probe' -PrUrl 'https://github.com/nesszer/Win-CodexBar/pull/1' -PrBaseSha $probeFeBase -Sha $probeCssHead -PlanOnly -RepoRoot $repoRoot 6>&1 | Out-String)
+Assert-True ($cssOutput -match 'never-skip: apps/desktop-tauri/src/styles/tray-panel.css' -and $cssOutput -match 'passes frontend gate') "an include_str! target runs the full checks (gate said: $($cssOutput.Trim()))"
+$mainFeOutput = (& (Join-Path $scriptRoot 'circleci-pr-gates.ps1') -BudgetMode '' -Branch 'main' -PrUrl '' -Sha $probeFeHead -PlanOnly -RepoRoot $repoRoot 6>&1 | Out-String)
+Assert-True ($mainFeOutput -match 'frontend-only skips never apply' -and $mainFeOutput -notmatch 'clear of the never-skip list') 'a main push with a frontend-only tree never takes the frontend skip'
+$queueFeOutput = (& (Join-Path $scriptRoot 'circleci-pr-gates.ps1') -BudgetMode '' -Branch 'gh-readonly-queue/main/pr-9-abc' -PrUrl '' -Sha $probeFeHead -PlanOnly -RepoRoot $repoRoot 6>&1 | Out-String)
+Assert-True ($queueFeOutput -match 'frontend-only skips never apply' -and $queueFeOutput -notmatch 'clear of the never-skip list') 'a merge-queue push with a frontend-only tree never takes the frontend skip'
 
 Write-Host '==> Proven-tree gate wiring (circleci-pr-gates.ps1)'
 $gatesText = Get-Content -Raw -LiteralPath (Join-Path $scriptRoot 'circleci-pr-gates.ps1')

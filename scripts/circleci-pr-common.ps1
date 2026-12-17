@@ -27,6 +27,130 @@ function Test-DocsOnlyDiff {
 
 <#
 .SYNOPSIS
+    True when one repo-relative changed path is safe for the frontend-only
+    skip: docs-only (the same set Test-DocsOnlyDiff accepts) or a frontend
+    file the Windows Rust slices cannot observe, and not on the never-skip
+    list. A -NeverSkipPaths entry ending in '/' is a directory prefix; any
+    other entry is an exact repo-relative file path. Git paths and globs are
+    case-sensitive, so every match is ordinal.
+#>
+function Test-FrontendSkipSafePath {
+    param(
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Path,
+        [AllowEmptyCollection()][string[]]$NeverSkipPaths
+    )
+
+    foreach ($entry in @($NeverSkipPaths)) {
+        if ([string]::IsNullOrEmpty($entry)) { continue }
+        if ($entry.EndsWith('/')) {
+            if ($Path.StartsWith($entry, [System.StringComparison]::Ordinal)) { return $false }
+        } elseif ($Path -ceq $entry) {
+            return $false
+        }
+    }
+
+    if ($Path -cmatch '^(docs/.*|.*\.md)$') { return $true }
+
+    # The frontend tree the ci-frontend slice owns: src/** plus the manifest,
+    # lockfile, configs, entry HTML and the scripts/, tools/ and public/
+    # folders. Everything else under apps/desktop-tauri (src-tauri/, dist/,
+    # node_modules/, oxlint.config.ts, pnpm-workspace.yaml, .npmrc) is not
+    # listed and runs the checks.
+    if ($Path -cmatch '^apps/desktop-tauri/src/') { return $true }
+    if ($Path -cmatch '^apps/desktop-tauri/(scripts|tools|public)/') { return $true }
+    if ($Path -cmatch '^apps/desktop-tauri/(package\.json|pnpm-lock\.yaml|proof\.html|index\.html)$') { return $true }
+    if ($Path -cmatch '^apps/desktop-tauri/(vite\.config\.|vitest\.config\.|eslint\.config\.)[^/]*$') { return $true }
+    if ($Path -cmatch '^apps/desktop-tauri/tsconfig[^/]*\.json$') { return $true }
+
+    return $false
+}
+
+<#
+.SYNOPSIS
+    Frontend-only diff test for the hosted pr-check's third skip gate: every
+    changed path must be docs-only or frontend skip-safe, and none may match
+    -NeverSkipPaths. Pure: the caller supplies the changed paths and the
+    never-skip list (Get-FrontendNeverSkipPaths).
+#>
+function Test-FrontendOnlyDiff {
+    param(
+        [AllowEmptyCollection()][string[]]$ChangedFiles,
+        [AllowEmptyCollection()][string[]]$NeverSkipPaths
+    )
+
+    $unsafeFiles = @(
+        $ChangedFiles | Where-Object {
+            $_ -and -not (Test-FrontendSkipSafePath -Path $_ -NeverSkipPaths $NeverSkipPaths)
+        }
+    )
+    return ($unsafeFiles.Count -eq 0)
+}
+
+<#
+.SYNOPSIS
+    Repo-relative paths (forward slashes, sorted, deduplicated) of every file
+    a Rust crate pulls in at compile time with include_str! or
+    include_bytes!. Scans rust/**/*.rs and apps/desktop-tauri/src-tauri/**/*.rs
+    for the literal form include_(str|bytes)!("<path>") and resolves each
+    path against the folder of the .rs file that names it; targets outside
+    the repo are dropped, and concat!-style dynamic includes never match the
+    literal pattern (today's only one is crate-internal). Missing scan roots
+    are skipped; any read failure throws so the caller can fail open to the
+    full checks.
+#>
+function Get-RustIncludedPaths {
+    param([Parameter(Mandatory)][string]$RepoRoot)
+
+    $rootFull = [IO.Path]::GetFullPath($RepoRoot)
+    if (-not $rootFull.EndsWith([IO.Path]::DirectorySeparatorChar)) {
+        $rootFull += [IO.Path]::DirectorySeparatorChar
+    }
+    $found = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+    foreach ($scanRoot in @('rust', 'apps/desktop-tauri/src-tauri')) {
+        $scanFull = Join-Path $RepoRoot $scanRoot
+        if (-not (Test-Path -LiteralPath $scanFull -PathType Container)) { continue }
+        foreach ($rsFile in @(Get-ChildItem -LiteralPath $scanFull -Recurse -Filter '*.rs' -File)) {
+            $rsText = [IO.File]::ReadAllText($rsFile.FullName)
+            foreach ($incMatch in [regex]::Matches($rsText, 'include_(?:str|bytes)!\(\s*"([^"]+)"\s*\)')) {
+                $target = [IO.Path]::GetFullPath((Join-Path (Split-Path -Parent $rsFile.FullName) $incMatch.Groups[1].Value))
+                if (-not $target.StartsWith($rootFull, [System.StringComparison]::OrdinalIgnoreCase)) { continue }
+                [void]$found.Add($target.Substring($rootFull.Length).Replace('\', '/'))
+            }
+        }
+    }
+    return @($found | Sort-Object)
+}
+
+<#
+.SYNOPSIS
+    The never-skip list for the frontend-only gate: repo-relative paths (a
+    trailing '/' marks a directory prefix) inside the frontend tree that the
+    Windows pr-check still reads or writes. Test-FrontendOnlyDiff treats any
+    changed path matching an entry as unsafe. Entries outside the skip-safe
+    set are harmless: those paths already run the checks.
+#>
+function Get-FrontendNeverSkipPaths {
+    param([Parameter(Mandatory)][string]$RepoRoot)
+
+    $paths = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+    # The 'Generated bridge types are committed' step in scripts/local-check.ps1
+    # checks this whole directory with git status, and the ts-rs export tests
+    # (export_to = "../../src/types/generated/") plus bridge_names.rs rewrite it.
+    [void]$paths.Add('apps/desktop-tauri/src/types/generated/')
+    # rust/src/currency.rs test
+    # currency_catalog_typescript_matches_the_checked_in_module reads this
+    # generated TypeScript module at test time.
+    [void]$paths.Add('apps/desktop-tauri/src/lib/currencyCatalog.generated.ts')
+    # Every file a Rust crate embeds at compile time, computed from the
+    # sources so a new embed fails open instead of slipping through the skip.
+    foreach ($included in (Get-RustIncludedPaths -RepoRoot $RepoRoot)) {
+        [void]$paths.Add($included)
+    }
+    return @($paths | Sort-Object)
+}
+
+<#
+.SYNOPSIS
     True for pushes that always run the full checks and never take the
     docs-only skip: main/master, and GitHub merge-queue builds, which push to
     gh-readonly-queue/<base>/pr-<N>-<sha> and carry no PR URL.
