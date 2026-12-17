@@ -726,7 +726,7 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "max by (instance) (codexbar_reset_credits_available{job=~\"${job}\",instance=~\"${instance}\",provider=\"codex\"})",
+          "expr": "label_join(max by (job, instance) (codexbar_reset_credits_available{job=~\"${job}\",instance=~\"${instance}\",provider=\"codex\"}), \"node\", \" / \", \"job\", \"instance\")",
           "format": "table",
           "instant": true,
           "legendFormat": "Available credits",
@@ -735,7 +735,7 @@
         },
         {
           "editorMode": "code",
-          "expr": "(max by (instance) (codexbar_reset_credits_next_expiry_timestamp_seconds{job=~\"${job}\",instance=~\"${instance}\",provider=\"codex\"}) * 1000) or on(instance) (max by (instance) (codexbar_reset_credits_available{job=~\"${job}\",instance=~\"${instance}\",provider=\"codex\"}) * 0)",
+          "expr": "label_join((max by (job, instance) (codexbar_reset_credits_next_expiry_timestamp_seconds{job=~\"${job}\",instance=~\"${instance}\",provider=\"codex\"}) * 1000) or on(job, instance) (max by (job, instance) (codexbar_reset_credits_available{job=~\"${job}\",instance=~\"${instance}\",provider=\"codex\"}) * 0), \"node\", \" / \", \"job\", \"instance\")",
           "format": "table",
           "instant": true,
           "legendFormat": "Earliest expiry",
@@ -748,7 +748,7 @@
         {
           "id": "joinByField",
           "options": {
-            "byField": "instance",
+            "byField": "node",
             "mode": "outer"
           }
         },
@@ -762,17 +762,18 @@
               "__name__": true,
               "job": true,
               "monitor": true,
-              "provider": true
+              "provider": true,
+              "instance": true
             },
             "indexByName": {
-              "instance": 0,
+              "node": 0,
               "Value #A": 1,
               "Value #B": 2
             },
             "renameByName": {
               "Value #A": "Available credits",
               "Value #B": "Earliest expiry",
-              "instance": "Node"
+              "node": "Node"
             }
           }
         }
@@ -1040,7 +1041,7 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "((max by (instance) (codexbar_subscription_expiry_timestamp_seconds{job=~\"${job}\",instance=~\"${instance}\",provider=\"codex\"}) or on(instance) max by (instance) (codexbar_subscription_renewal_timestamp_seconds{job=~\"${job}\",instance=~\"${instance}\",provider=\"codex\"}) or on(instance) max by (instance) (codexbar_subscription_period_end_timestamp_seconds{job=~\"${job}\",instance=~\"${instance}\",provider=\"codex\"})) * 1000) or on(instance) (max by (instance) (codexbar_provider_up{job=~\"${job}\",instance=~\"${instance}\",provider=\"codex\"}) * 0)",
+          "expr": "label_join(((max by (job, instance) (codexbar_subscription_expiry_timestamp_seconds{job=~\"${job}\",instance=~\"${instance}\",provider=\"codex\"}) or on(job, instance) max by (job, instance) (codexbar_subscription_renewal_timestamp_seconds{job=~\"${job}\",instance=~\"${instance}\",provider=\"codex\"}) or on(job, instance) max by (job, instance) (codexbar_subscription_period_end_timestamp_seconds{job=~\"${job}\",instance=~\"${instance}\",provider=\"codex\"})) * 1000) or on(job, instance) (max by (job, instance) (codexbar_provider_up{job=~\"${job}\",instance=~\"${instance}\",provider=\"codex\"}) * 0), \"node\", \" / \", \"job\", \"instance\")",
           "format": "table",
           "instant": true,
           "legendFormat": "Subscription end",
@@ -1058,14 +1059,15 @@
               "__name__": true,
               "job": true,
               "monitor": true,
-              "provider": true
+              "provider": true,
+              "instance": true
             },
             "indexByName": {
-              "instance": 0,
+              "node": 0,
               "Value": 1
             },
             "renameByName": {
-              "instance": "Node",
+              "node": "Node",
               "Value": "Subscription end"
             }
           }

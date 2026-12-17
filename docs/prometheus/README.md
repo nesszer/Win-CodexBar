@@ -24,7 +24,14 @@ curl.exe -H "Authorization: Bearer %CODEXBAR_DASHBOARD_TOKEN%" http://127.0.0.1:
 
 `/metrics` is disabled by default. When enabled, it shares the service's Bearer authentication and Host allowlist. A scrape reads cached collection results; it does not synchronously request provider data or refresh credentials. For remote scraping, put a TLS reverse proxy in front of the loopback listener, restrict access to the Prometheus host, and configure Prometheus to scrape the HTTPS address. Forward the Bearer authorization header and use the loopback listener's address for the upstream `Host` header so the Host allowlist accepts the proxied request.
 
-The [scrape example](codexbar-scrape-example.yml) and [alert rules](codexbar-alerts.yml) use `job="codexbar"`. Replace the example targets and token-file path, and use `scheme: https` for a TLS proxy. Targets in one job share its authorization configuration; use separate jobs if nodes use different tokens and adjust the alert selectors accordingly. Validate with `promtool check config` and `promtool check rules` before reloading Prometheus.
+The [scrape example](codexbar-scrape-example.yml) and [alert rules](codexbar-alerts.yml) use `job="codexbar"`. Replace the example targets and token-file path, and use `scheme: https` for a TLS proxy. Targets in one job share its authorization configuration; use separate jobs if nodes use different tokens and adjust the alert selectors accordingly. Merge the scrape job into your existing `prometheus.yml` and add the alert rules file to its `rule_files` list, keeping any entries already there:
+
+```yaml
+rule_files:
+  - codexbar-alerts.yml
+```
+
+Without that entry Prometheus scrapes the nodes but never loads the alerts. Validate with `promtool check config` and `promtool check rules` before reloading Prometheus.
 
 Import either dashboard JSON through Grafana's dashboard import screen and select your Prometheus data source. Select one node or all nodes. The dashboard shows collection health, remaining quota, reset credits and their earliest expiry, quota-reset trends, and subscription end dates. Cost estimates and diagnostic details are grouped in a collapsed row. Quota metrics are ratios from `0` to `1`; Grafana displays them as percentages. Local cost estimates are not subscription charges.
 

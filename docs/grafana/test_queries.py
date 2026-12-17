@@ -91,14 +91,33 @@ class DashboardQueriesTest(unittest.TestCase):
                         end_query.index("codexbar_subscription_renewal_timestamp_seconds"))
         self.assertLess(end_query.index("codexbar_subscription_renewal_timestamp_seconds"),
                         end_query.index("codexbar_subscription_period_end_timestamp_seconds"))
-        self.assertIn("or on(instance)", end_query)
+        self.assertIn("or on(job, instance)", end_query)
         self.assertNotIn("dates_from_id_token", end_query)
         self.assertEqual([step["id"] for step in panel["transformations"]], ["organize"])
         names = panel["transformations"][0]["options"]["renameByName"]
-        self.assertEqual(names, {"instance": "节点", "Value": "订阅结束时间"})
+        self.assertEqual(names, {"node": "节点", "Value": "订阅结束时间"})
         self.assertNotIn("订阅开始时间", json.dumps(panel, ensure_ascii=False))
         self.assertNotIn("codexbar_subscription_start_timestamp_seconds", end_query)
         self.assertIn("登录记录可能滞后", panel["description"])
+
+    def test_node_tables_keep_jobs_sharing_an_instance_apart(self):
+        # 两个 job 共用同一 instance 时不能合并成一行：按 (job, instance) 聚合和匹配。
+        for language, dashboard in self.dashboards.items():
+            for panel in (panel for panel in dashboard["panels"] if panel["id"] in (17, 19)):
+                for target in panel["targets"]:
+                    with self.subTest(language=language, panel=panel["id"], ref=target["refId"]):
+                        expr = target["expr"]
+                        self.assertTrue(expr.startswith("label_join("))
+                        self.assertTrue(expr.endswith(', "node", " / ", "job", "instance")'))
+                        self.assertNotRegex(expr, r"by \(instance\)|on\(instance\)")
+                        self.assertIn("by (job, instance)", expr)
+                for step in panel["transformations"]:
+                    options = step["options"]
+                    if step["id"] == "joinByField":
+                        self.assertEqual(options["byField"], "node")
+                    if step["id"] == "organize":
+                        self.assertTrue(options["excludeByName"]["instance"])
+                        self.assertIn("node", options["renameByName"])
 
 
 class EnglishDashboardTest(unittest.TestCase):
@@ -120,7 +139,7 @@ class EnglishDashboardTest(unittest.TestCase):
         subscription = next(panel for panel in english["panels"] if panel["id"] == 19)
         self.assertEqual(subscription["title"], "Codex Subscription")
         self.assertEqual(subscription["transformations"][0]["options"]["renameByName"],
-                         {"instance": "Node", "Value": "Subscription end"})
+                         {"node": "Node", "Value": "Subscription end"})
         self.assertEqual(subscription["fieldConfig"]["overrides"][0]["matcher"]["options"],
                          "Subscription end")
         self.assertEqual(subscription["targets"],
