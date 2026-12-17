@@ -10,7 +10,8 @@ use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use gpui::{App, Global};
 
 struct Registered {
-    _manager: GlobalHotKeyManager,
+    manager: GlobalHotKeyManager,
+    hotkey: Option<HotKey>,
 }
 impl Global for Registered {}
 
@@ -94,25 +95,31 @@ pub fn parse(s: &str) -> Option<HotKey> {
     Some(HotKey::new((!mods.is_empty()).then_some(mods), key?))
 }
 
-/// Register the saved shortcut. A bad or taken shortcut logs and is skipped.
-pub fn install(cx: &mut App) {
+/// Register the saved shortcut, replacing the one registered before. An
+/// empty shortcut registers nothing; a bad or taken one returns its error.
+pub fn install(cx: &mut App) -> Result<(), String> {
     let shortcut = codexbar::settings::Settings::load().global_shortcut;
-    let Some(hotkey) = parse(&shortcut) else {
-        eprintln!("hotkey: can't parse {shortcut:?}");
-        return;
-    };
-    let manager = match GlobalHotKeyManager::new() {
-        Ok(m) => m,
-        Err(e) => {
-            eprintln!("hotkey: {e}");
-            return;
-        }
-    };
-    if let Err(e) = manager.register(hotkey) {
-        eprintln!("hotkey: register {shortcut:?}: {e}");
-        return;
+    if !cx.has_global::<Registered>() {
+        let manager = GlobalHotKeyManager::new().map_err(|e| e.to_string())?;
+        cx.set_global(Registered {
+            manager,
+            hotkey: None,
+        });
     }
-    cx.set_global(Registered { _manager: manager });
+    let registered = cx.global_mut::<Registered>();
+    if let Some(old) = registered.hotkey.take() {
+        let _ = registered.manager.unregister(old);
+    }
+    GlobalHotKeyEvent::set_event_handler(None::<fn(GlobalHotKeyEvent)>);
+    if shortcut.trim().is_empty() {
+        return Ok(());
+    }
+    let hotkey = parse(&shortcut).ok_or_else(|| format!("Can't parse shortcut {shortcut:?}"))?;
+    registered
+        .manager
+        .register(hotkey)
+        .map_err(|e| format!("Can't register {shortcut}: {e}"))?;
+    registered.hotkey = Some(hotkey);
     let id = hotkey.id();
     eprintln!("hotkey: registered {shortcut:?} id {id}");
     let (tx, mut rx) = mpsc::unbounded::<()>();
@@ -128,6 +135,7 @@ pub fn install(cx: &mut App) {
         }
     })
     .detach();
+    Ok(())
 }
 
 #[cfg(test)]

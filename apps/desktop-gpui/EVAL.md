@@ -18,6 +18,29 @@ The spike merges only if GPUI beats the current Tauri + WebView2 shell on this e
 
 Reported, not gating: exe size, cold and incremental build time, and the cost of bumping CI's pinned Rust (GPUI 0.3.0 doesn't build on 1.98).
 
+## Results, round 9 (2026-12-18): Settings window frame and the General tab
+
+The first Settings pane. `settings_window.rs` draws the decoration-less 880x620 Settings window (min 800x540, title "CodexBar Settings") with the title bar, the sidebar and the General tab. Sizes and colors are the dark values measured over CDP from the Tauri proof build. The other eight panes open, name themselves and say "Not ported to GPUI yet". Answer key: `.proof/screens/settings-general-*` from the Tauri browser proof (Chromium, mocked IPC).
+
+Ported and wired:
+
+- Title bar: back and forward (also Alt+Left/Right and the mouse's side buttons), the pane name as the drag area, minimize and close as real caption buttons.
+- Sidebar: search over pane and provider names (every word must match, Latin accents folded), clear-x, Esc clears, the sort button, and the filter menu (enabled only, restore default order, undo). The 7 tinted pane chips plus About with the app icon. Providers with all 114 brand icons (96 SVGs, 17 letter fallbacks), dimmed when off, status dots for enabled ones (ok, stale over 10 min, error, loading).
+- General: Language (System plus all 10 languages), Preferred Currency, Appearance, Start at login, Start minimized, Refresh interval (Manual to 1 hour and Adaptive, custom values kept), refresh when the menu opens, Low Power Mode, provider status checks, Export and Import Preferences through the system file dialogs, the shortcut recorder (Ctrl, Shift, Alt, Super plus a key; Esc cancels, Backspace clears) that re-registers the global hotkey and shows a register error under the group, the version and Quit.
+- The app now follows these settings: the refresh loop uses the saved interval (none when Manual, 5 min for Adaptive, at least 30 min under Low Power or Battery Saver), the flyout refreshes on open when that toggle is on, and the hotkey can change or be cleared without a restart.
+- The flyout's Settings and About rows and the tray menu's Settings, Check for updates and About items open this window. `CODEXBAR_PROOF_MODE=settings:<tab>` opens only Settings.
+
+Checks (`eval/settings-check.ps1`, background clicks, settings.json restored after): the window opens with the right title and size; a click on Start minimized saved `true`, a second click saved `false`; the Appearance select opened its menu and picking Light saved `light`; Advanced opened from the sidebar and the back arrow returned to General with forward enabled. Build and the 22 unit tests pass (new: search matching, pane ids, sorted sidebar, refresh interval).
+
+Pixels: `eval/shots/settings-general-gpui-{top,bottom,select,history}.png` beside `settings-general-tauri-{top,bottom}.png`. Same layout, groups, field heights, selects, toggles, buttons, shortcut chip, footer, title bar and scroll thumbs. Differences:
+
+- GPUI draws Segoe UI Variable text about 5 to 9% narrower than Chromium (also seen on the float bar), so some descriptions wrap one line later (Preferred Currency, Low Power Mode).
+- The sidebar provider list comes from the real catalog; the Tauri key comes from the proof mock's shorter catalog, so names after Claude differ. Status dots are amber because the seed's timestamps are old; the mock's are fresh.
+- The Tauri key shows "Version 0.87.0 (proof)"; GPUI has no build suffix.
+- A dark band across one bottom screenshot is a screen-capture overlap in the VM, not app drawing (it covers both panes evenly).
+
+Not ported, said honestly in the app: the other 8 panes, the provider switcher shortcuts sheet (opens and says so), the update checker (Check for updates opens About), drag-to-reorder providers, the Adaptive refresh activity signals, and the light theme (Appearance saves, GPUI stays dark).
+
 ## Results, round 8 (2026-12-18): account lanes
 
 - **Ported** from `overviewAccountRows.ts` (`src/accounts.rs`), behind "Show all accounts in Overview":

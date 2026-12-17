@@ -14,6 +14,8 @@ mod hotkey;
 mod live;
 mod model;
 mod notify;
+mod provider_icons;
+mod settings_window;
 mod tray;
 mod tray_plan;
 
@@ -72,7 +74,29 @@ impl AssetSource for Assets {
             "icons/reset.svg" => include_bytes!("../assets/icons/reset.svg"),
             "icons/copy.svg" => include_bytes!("../assets/icons/copy.svg"),
             "icons/check.svg" => include_bytes!("../assets/icons/check.svg"),
-            _ => return Ok(None),
+            "icons/pane-general.svg" => include_bytes!("../assets/icons/pane-general.svg"),
+            "icons/pane-usageSpend.svg" => include_bytes!("../assets/icons/pane-usageSpend.svg"),
+            "icons/pane-notifications.svg" => {
+                include_bytes!("../assets/icons/pane-notifications.svg")
+            }
+            "icons/pane-menuBar.svg" => include_bytes!("../assets/icons/pane-menuBar.svg"),
+            "icons/pane-menu.svg" => include_bytes!("../assets/icons/pane-menu.svg"),
+            "icons/pane-advanced.svg" => include_bytes!("../assets/icons/pane-advanced.svg"),
+            "icons/pane-hooks.svg" => include_bytes!("../assets/icons/pane-hooks.svg"),
+            "icons/search.svg" => include_bytes!("../assets/icons/search.svg"),
+            "icons/sort.svg" => include_bytes!("../assets/icons/sort.svg"),
+            "icons/chevron-down.svg" => include_bytes!("../assets/icons/chevron-down.svg"),
+            "icons/clear.svg" => include_bytes!("../assets/icons/clear.svg"),
+            "icons/nav-back.svg" => include_bytes!("../assets/icons/nav-back.svg"),
+            "icons/nav-forward.svg" => include_bytes!("../assets/icons/nav-forward.svg"),
+            "icons/win-close.svg" => include_bytes!("../assets/icons/win-close.svg"),
+            "icons/menu-check.svg" => include_bytes!("../assets/icons/menu-check.svg"),
+            "icons/select-chevron.svg" => include_bytes!("../assets/icons/select-chevron.svg"),
+            "icons/app.png" => include_bytes!("../assets/icons/app.png"),
+            other => match provider_icons::load(other) {
+                Some(bytes) => bytes,
+                None => return Ok(None),
+            },
         };
         Ok(Some(Cow::Borrowed(bytes)))
     }
@@ -112,8 +136,9 @@ fn load_providers() -> Vec<Provider> {
         .unwrap_or_default()
 }
 
-/// Minutes between automatic refreshes (the Tauri default interval).
-const AUTO_REFRESH: Duration = Duration::from_secs(5 * 60);
+/// How often the auto-refresh loop checks whether its interval passed, so a
+/// changed interval applies without waiting out the old one.
+const REFRESH_TICK: Duration = Duration::from_secs(30);
 
 // ── App state shared by the tray and the flyout ───────────────────────
 pub struct Store {
@@ -178,6 +203,11 @@ pub fn refresh_all(cx: &mut App) {
         })
     })
     .detach();
+}
+
+/// Settings changed in the Settings window: redraw the flyout and float bar.
+pub fn settings_changed(cx: &mut App) {
+    store(cx).update(cx, |_, cx| cx.notify());
 }
 
 pub fn quit(cx: &mut App) {
@@ -899,22 +929,25 @@ impl Panel {
                     .on_click(|_, _, cx| refresh_all(cx)),
             )
             .child(
-                // The spike has no Settings window; the row only highlights.
                 Self::footer_row(
                     "settings",
                     "Settings...".into(),
                     Some("icons/settings.svg"),
                     Some("Ctrl+,"),
                     22.0,
-                ),
+                )
+                .on_click(|_, _, cx| settings_window::open(settings_window::Pane::General, cx)),
             )
-            .child(Self::footer_row(
-                "about",
-                format!("About CodexBar (v{APP_VERSION})").into(),
-                Some("icons/about.svg"),
-                None,
-                22.0,
-            ))
+            .child(
+                Self::footer_row(
+                    "about",
+                    format!("About CodexBar (v{APP_VERSION})").into(),
+                    Some("icons/about.svg"),
+                    None,
+                    22.0,
+                )
+                .on_click(|_, _, cx| settings_window::open(settings_window::Pane::About, cx)),
+            )
             .child(
                 Self::footer_row(
                     "quit",
@@ -1028,6 +1061,9 @@ pub fn show_flyout(cx: &mut App) {
 }
 
 fn open_flyout(anchor: Option<tray::Anchor>, cx: &mut App) {
+    if !seed_mode() && codexbar::settings::Settings::load().refresh_all_providers_on_menu_open {
+        refresh_all(cx);
+    }
     let (providers, sources, spend) = {
         let s = store(cx).read(cx);
         (s.providers.clone(), s.accounts.clone(), s.spend.clone())
@@ -1131,11 +1167,16 @@ fn main() {
         cx.set_global(StoreGlobal(store));
         cx.set_global(Flyout::default());
         tray::install(cx);
-        hotkey::install(cx);
-        // CODEXBAR_PROOF_MODE=floatbar opens only the float bar.
+        if let Err(e) = hotkey::install(cx) {
+            eprintln!("hotkey: {e}");
+        }
+        // CODEXBAR_PROOF_MODE=floatbar opens only the float bar;
+        // settings:<tab> opens only Settings on that tab.
         let proof = std::env::var("CODEXBAR_PROOF_MODE").ok();
         if proof.as_deref() == Some("floatbar") {
             floatbar::open(cx);
+        } else if let Some(tab) = proof.as_deref().and_then(|p| p.strip_prefix("settings:")) {
+            settings_window::open(settings_window::Pane::from_id(tab), cx);
         } else {
             if seeded || proof.is_some() {
                 open_flyout(None, cx);
@@ -1146,10 +1187,22 @@ fn main() {
         }
         if !seeded {
             refresh_all(cx);
+            // auto_refresh: the saved interval (none when Manual), floored
+            // to 30 minutes under Low Power.
             cx.spawn(async move |cx| {
+                let mut last = Instant::now();
                 loop {
-                    cx.background_executor().timer(AUTO_REFRESH).await;
-                    cx.update(refresh_all);
+                    cx.background_executor().timer(REFRESH_TICK).await;
+                    let interval = cx
+                        .background_executor()
+                        .spawn(async {
+                            settings_window::refresh_interval(&codexbar::settings::Settings::load())
+                        })
+                        .await;
+                    if interval.is_some_and(|d| last.elapsed() >= d) {
+                        last = Instant::now();
+                        cx.update(refresh_all);
+                    }
                 }
             })
             .detach();
