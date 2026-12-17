@@ -453,7 +453,7 @@ pub struct UsageSnapshot {
 
     /// 提供方显式准备的临时观测，不进入持久化或桌面桥接。
     #[serde(skip)]
-    pub(crate) subscription_observation: Option<super::SubscriptionObservation>,
+    pub subscription_observation: Option<super::SubscriptionObservation>,
 }
 
 impl UsageSnapshot {
@@ -512,13 +512,13 @@ impl UsageSnapshot {
     }
 
     /// Mark a Codex window that came from the explicit `code_review_window` field.
-    pub(crate) fn with_code_review(mut self, code_review: RateWindow) -> Self {
+    pub fn with_code_review(mut self, code_review: RateWindow) -> Self {
         self.model_specific = Some(code_review);
         self.model_specific_is_code_review = true;
         self
     }
 
-    pub(crate) fn code_review_window(&self) -> Option<&RateWindow> {
+    pub fn code_review_window(&self) -> Option<&RateWindow> {
         self.model_specific_is_code_review
             .then_some(self.model_specific.as_ref())
             .flatten()

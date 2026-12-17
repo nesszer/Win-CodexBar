@@ -31,7 +31,7 @@ const FACTORY_COOKIE_DOMAINS: &[&str] = &["app.factory.ai", "factory.ai", "auth.
 
 /// Guidance shown when no Droid API key is configured. The backtick-quoted
 /// command must stay parsable by `codexbar config set-api-key`.
-pub(crate) const FACTORY_MISSING_API_KEY_MESSAGE: &str = "Droid API key missing. Set FACTORY_API_KEY, add it in Settings → Providers → Droid, or pipe a key into `codexbar config set-api-key --provider factory --stdin`. You can also add it to %USERPROFILE%\\.factory\\.env.";
+pub const FACTORY_MISSING_API_KEY_MESSAGE: &str = "Droid API key missing. Set FACTORY_API_KEY, add it in Settings → Providers → Droid, or pipe a key into `codexbar config set-api-key --provider factory --stdin`. You can also add it to %USERPROFILE%\\.factory\\.env.";
 
 const FACTORY_API_KEY_ENV: &str = "FACTORY_API_KEY";
 const FACTORY_CLIENT_HEADER: &str = "web-app";

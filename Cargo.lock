@@ -668,6 +668,31 @@ checksum = "c8d4a3bb8b1e0c1050499d1815f5ab16d04f0959b233085fb31653fbfc9d98f9"
 name = "codexbar"
 version = "0.87.0"
 dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "chrono",
+ "clap",
+ "codexbar-base",
+ "futures",
+ "mockito",
+ "open",
+ "regex-lite",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror 2.0.18",
+ "tokio",
+ "toml 0.8.2",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "codexbar-base"
+version = "0.87.0"
+dependencies = [
  "aes-gcm",
  "anyhow",
  "async-trait",

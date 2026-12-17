@@ -393,7 +393,7 @@ mod tests {
         let binary = fake_kiro_cli();
         assert!(
             binary.is_file(),
-            "build the example first: cargo build --manifest-path rust/Cargo.toml --example fake_kiro_cli"
+            "build the example first: cargo build --manifest-path rust/app/Cargo.toml --example fake_kiro_cli"
         );
         let result = run(&binary, "success", 30, Arc::new(AtomicBool::new(false)));
         assert!(matches!(result.outcome, LoginOutcome::Success));

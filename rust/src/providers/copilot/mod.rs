@@ -4,10 +4,10 @@
 
 mod api;
 pub mod device_flow;
-pub(crate) mod endpoints;
+pub mod endpoints;
 pub mod login;
-#[cfg(test)]
-pub(crate) mod test_server;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_server;
 
 use crate::core::{ALL_PLATFORMS, ProviderSetup, SetupInput, SetupMethod, SetupRoute, SetupStatus};
 use async_trait::async_trait;

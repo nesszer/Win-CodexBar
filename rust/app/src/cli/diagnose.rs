@@ -570,7 +570,7 @@ mod tests {
             for saved in [None, Some("synthetic-workbuddy-cookie")] {
                 let ctx = manual_cookie_context(ProviderId::WorkBuddy, "off", saved, requested);
                 assert_eq!(
-                    crate::providers::workbuddy::tests::browser_session_reads(&ctx).await,
+                    crate::providers::workbuddy::test_support::browser_session_reads(&ctx).await,
                     0,
                     "diagnose {requested:?} saved={}",
                     saved.is_some()
@@ -593,7 +593,8 @@ mod tests {
                     &mut usage_ctx,
                 );
                 assert_eq!(
-                    crate::providers::workbuddy::tests::browser_session_reads(&usage_ctx).await,
+                    crate::providers::workbuddy::test_support::browser_session_reads(&usage_ctx)
+                        .await,
                     0,
                     "usage {requested:?} saved={}",
                     saved.is_some()

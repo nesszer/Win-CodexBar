@@ -3,9 +3,9 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
-$versionLine = Get-Content rust\Cargo.toml | Where-Object { $_ -match '^version = "([^"]+)"' } | Select-Object -First 1
+$versionLine = Get-Content rust\app\Cargo.toml | Where-Object { $_ -match '^version = "([^"]+)"' } | Select-Object -First 1
 if ($versionLine -notmatch '^version = "([^"]+)"') {
-    Write-Host "Failed to determine version from rust\Cargo.toml"
+    Write-Host "Failed to determine version from rust\app\Cargo.toml"
     [Environment]::Exit(1)
 }
 

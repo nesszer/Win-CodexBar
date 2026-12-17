@@ -50,7 +50,7 @@ impl CopilotApi {
         Self::with_endpoints(GitHubEndpoints::from_env())
     }
 
-    pub(crate) fn with_endpoints(endpoints: GitHubEndpoints) -> Self {
+    pub fn with_endpoints(endpoints: GitHubEndpoints) -> Self {
         let client = crate::core::credentialed_http_client_builder()
             .use_rustls_tls()
             .timeout(std::time::Duration::from_secs(30))

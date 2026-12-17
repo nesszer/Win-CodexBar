@@ -111,14 +111,15 @@ pub fn apply_app_proxy(builder: ClientBuilder) -> ClientBuilder {
     }
 }
 
-/// The saved proxy settings, or `None` in this crate's unit tests.
+/// The saved proxy settings, or `None` in this crate's unit tests and in
+/// tests of crates that enable `test-support` (the app crate's cli tests).
 ///
 /// Tests talk to mock servers on loopback. Reading the developer's saved
 /// settings there would send those calls through their app proxy (`Proxy::all`
 /// has no loopback exception), so a test hangs or fails on one machine and
 /// passes in CI. Tests also skip the system proxy for the same reason.
 fn app_proxy_settings() -> Option<HttpProxySettings> {
-    if cfg!(test) {
+    if cfg!(any(test, feature = "test-support")) {
         None
     } else {
         Some(HttpProxySettings::from_app_settings())

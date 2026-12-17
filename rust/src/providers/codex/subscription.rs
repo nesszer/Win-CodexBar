@@ -69,10 +69,10 @@ pub(super) fn apply_subscription_result(
     usage
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl CodexApi {
     /// 让指标回归用例经过真实的提供方整理逻辑，不手工伪造投影结果。
-    pub(crate) fn apply_subscription_result_for_test(
+    pub fn apply_subscription_result_for_test(
         usage: UsageSnapshot,
         result: OpenAISubscriptionFetchResult,
         credential_period: Option<&CredentialSubscriptionPeriod>,

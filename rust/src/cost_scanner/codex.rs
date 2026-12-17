@@ -289,7 +289,7 @@ impl CostScanner {
         if let Some(path) = &self.codex_trace_database_override {
             return Some(path.clone());
         }
-        if self.sessions_dirs_override.is_some() || cfg!(test) {
+        if self.sessions_dirs_override.is_some() || cfg!(any(test, feature = "test-support")) {
             return None;
         }
         ambient_codex_trace_database_path(std::env::var("CODEX_HOME").ok(), dirs::home_dir())

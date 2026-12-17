@@ -816,6 +816,7 @@ $outsidePrefixes = @($repoSourcePaths | Where-Object {
 Assert-Equal $outsidePrefixes.Count 0 "every listed path stays under a manifest prefix (unexpected: $($outsidePrefixes -join ', '))"
 Assert-True ($repoSourcePaths -contains 'Cargo.lock') 'the list contains Cargo.lock'
 Assert-True ($repoSourcePaths -contains 'rust/Cargo.toml') 'the list contains rust/Cargo.toml'
+Assert-True ($repoSourcePaths -contains 'rust/app/Cargo.toml') 'the list contains rust/app/Cargo.toml'
 # Every file a Rust crate embeds with include_str!/include_bytes! must be in the
 # manifest list, or its crate rebuilds on every job (slower, never wrong).
 $repoPathSet = [System.Collections.Generic.HashSet[string]]::new([string[]]$repoSourcePaths, [System.StringComparer]::Ordinal)

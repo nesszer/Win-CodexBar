@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "rust",
+    "rust/app",
     "apps/desktop-tauri/src-tauri",
 ]
 default-members = ["apps/desktop-tauri/src-tauri"]

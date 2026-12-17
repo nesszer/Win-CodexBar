@@ -16,7 +16,7 @@ const GITHUB_API_ROOT: &str = "https://api.github.com";
 
 /// The GitHub roots a Copilot login or usage request talks to.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct GitHubEndpoints {
+pub struct GitHubEndpoints {
     /// Root for `/login/device/code` and `/login/oauth/access_token`.
     pub(crate) web_root: String,
     /// Root for `/user` and `/copilot_internal/user`.
@@ -36,7 +36,7 @@ impl GitHubEndpoints {
     }
 
     /// Both roots on one origin, such as `http://127.0.0.1:8080`.
-    pub(crate) fn with_origin(origin: &str) -> Option<Self> {
+    pub fn with_origin(origin: &str) -> Option<Self> {
         let origin = validated_origin(origin)?;
         Some(Self {
             web_root: origin.clone(),

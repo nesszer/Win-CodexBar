@@ -17,7 +17,7 @@ mod local_sqlite;
 mod local_step_resolver;
 mod offline_reason;
 mod quota_summary;
-pub(crate) use quota_summary::family_quota_lanes;
+pub use quota_summary::family_quota_lanes;
 mod remote;
 
 use legacy_status::UserStatusResponse;
@@ -87,7 +87,7 @@ impl From<ManagedProcessError> for ProviderError {
 pub struct AntigravityProvider;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum AntigravityStrategyId {
+pub enum AntigravityStrategyId {
     Local,
     Cli,
     OAuth,
@@ -95,7 +95,7 @@ pub(crate) enum AntigravityStrategyId {
 }
 
 impl AntigravityStrategyId {
-    pub(crate) const fn as_str(self) -> &'static str {
+    pub const fn as_str(self) -> &'static str {
         match self {
             Self::Local => "local",
             Self::Cli => "cli",
@@ -105,7 +105,7 @@ impl AntigravityStrategyId {
     }
 }
 
-pub(crate) fn strategy_from_source_label(source_label: &str) -> Option<AntigravityStrategyId> {
+pub fn strategy_from_source_label(source_label: &str) -> Option<AntigravityStrategyId> {
     match source_label {
         "local" => Some(AntigravityStrategyId::Local),
         "cli" => Some(AntigravityStrategyId::Cli),

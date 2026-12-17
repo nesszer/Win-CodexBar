@@ -104,7 +104,7 @@ impl CopilotDeviceFlow {
         Self::with_endpoints(&GitHubEndpoints::from_env())
     }
 
-    pub(crate) fn with_endpoints(endpoints: &GitHubEndpoints) -> Self {
+    pub fn with_endpoints(endpoints: &GitHubEndpoints) -> Self {
         Self {
             // A stalled poll would otherwise never reach the expiry check.
             client: crate::core::credentialed_http_client_builder()

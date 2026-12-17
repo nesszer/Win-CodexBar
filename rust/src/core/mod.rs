@@ -44,7 +44,7 @@ pub use adaptive_refresh::*;
 pub use aws_signing::*;
 pub use blocking_quota::*;
 pub use cost_cache_budget::*;
-pub(crate) use cost_cli_extension::{
+pub use cost_cli_extension::{
     CostCliExtension, CostCliInvocation, CostCliMode, CostGroupedReportContext, CostGrouping,
     format_count,
 };
@@ -74,7 +74,7 @@ pub use redactor::*;
 pub use refresh_interaction::*;
 pub use session_equivalent_forecast::*;
 pub use sqlite::*;
-pub(crate) use subscription_observation::{SubscriptionDateSource, SubscriptionObservation};
+pub use subscription_observation::{SubscriptionDateSource, SubscriptionObservation};
 pub use throughput::*;
 pub use timezone::{local_timezone_name, try_local_timezone_name};
 pub use token_accounts::*;

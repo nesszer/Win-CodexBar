@@ -22,7 +22,8 @@ use crate::core::{
 use crate::providers::{BoundedBodyError, format, read_bounded_response, resolve_api_key};
 
 const API_BASE: &str = "https://openapi.tripo3d.ai";
-const BALANCE_PATH: &str = "/v3/account/balance";
+#[doc(hidden)]
+pub const BALANCE_PATH: &str = "/v3/account/balance";
 const CREDENTIAL_TARGET: &str = "codexbar-tripo";
 pub const API_KEY_ENV: &str = "TRIPO_API_KEY";
 const MAX_RESPONSE_BYTES: usize = 64 * 1024;
@@ -45,7 +46,8 @@ impl TripoProvider {
         Self::with_base_url(API_BASE)
     }
 
-    fn with_base_url(base_url: &str) -> Self {
+    #[doc(hidden)]
+    pub fn with_base_url(base_url: &str) -> Self {
         Self {
             client: crate::core::credentialed_http_client_builder()
                 .redirect(reqwest::redirect::Policy::none())

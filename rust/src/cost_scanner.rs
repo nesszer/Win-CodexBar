@@ -415,7 +415,7 @@ enum ClaudeAccountDirectory {
 impl Default for ClaudeAccountDirectory {
     fn default() -> Self {
         // Unit tests never read the developer's real token-accounts file.
-        if cfg!(test) {
+        if cfg!(any(test, feature = "test-support")) {
             Self::Fixed(None)
         } else {
             Self::ActiveTokenAccount
@@ -438,7 +438,7 @@ enum ClaudeDesktopAppData {
 impl Default for ClaudeDesktopAppData {
     fn default() -> Self {
         // Unit tests never read the developer's real Claude Desktop folders.
-        if cfg!(test) {
+        if cfg!(any(test, feature = "test-support")) {
             Self::Fixed(Vec::new())
         } else {
             Self::Discover

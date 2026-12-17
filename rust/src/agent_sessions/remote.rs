@@ -12,23 +12,23 @@ use std::ffi::OsString;
 /// again before remote results are merged, so a toggle made while a discovery
 /// is in flight stops the next spawn and drops results already gathered.
 #[derive(Clone)]
-pub(crate) struct RemoteDiscoveryGate {
+pub struct RemoteDiscoveryGate {
     allowed: Arc<dyn Fn() -> bool + Send + Sync>,
 }
 
 impl RemoteDiscoveryGate {
     /// Re-reads `settings.json` on every check. See `Settings::agent_sessions_remote_allowed_now`.
-    pub(crate) fn from_settings() -> Self {
+    pub fn from_settings() -> Self {
         Self::new(Settings::agent_sessions_remote_allowed_now)
     }
 
     /// For remote discovery the user asked for directly, such as `codexbar sessions
     /// --ssh-host`. Desktop "Agent sessions" and "Local sessions only" do not apply.
-    pub(crate) fn explicit_request() -> Self {
+    pub fn explicit_request() -> Self {
         Self::new(|| true)
     }
 
-    pub(crate) fn new(allowed: impl Fn() -> bool + Send + Sync + 'static) -> Self {
+    pub fn new(allowed: impl Fn() -> bool + Send + Sync + 'static) -> Self {
         Self {
             allowed: Arc::new(allowed),
         }
@@ -444,7 +444,7 @@ impl RemoteSessionFetcher {
     /// envelope, a bare array of Windows rows, and the older `{host, sessions, error}`
     /// host-result object. Every session is attributed to the SSH target `host`;
     /// errors the remote CLI reported become this host's error.
-    pub(crate) fn decode_remote_sessions(
+    pub fn decode_remote_sessions(
         host: &str,
         body: &str,
     ) -> Result<AgentSessionHostResult, String> {

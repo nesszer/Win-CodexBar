@@ -32,7 +32,7 @@ impl ManualCookies {
 
     /// Load manual cookies from `path`. An unreadable file loads empty and
     /// is never overwritten by a later save.
-    pub(crate) fn load_from_path(path: &std::path::Path) -> Self {
+    pub fn load_from_path(path: &std::path::Path) -> Self {
         let (mut cookies, unreadable): (Self, bool) = super::secret_store::load_store(path);
         cookies.unreadable = unreadable;
         cookies
@@ -46,7 +46,7 @@ impl ManualCookies {
     }
 
     /// Save manual cookies to `path`, creating its folder first.
-    pub(crate) fn save_to_path(&self, path: &std::path::Path) -> anyhow::Result<()> {
+    pub fn save_to_path(&self, path: &std::path::Path) -> anyhow::Result<()> {
         if self.unreadable {
             return Err(super::secret_store::refuse_overwrite(path));
         }
