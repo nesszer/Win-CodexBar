@@ -11,9 +11,10 @@
 mod floatbar;
 mod hotkey;
 mod live;
-mod notify;
 mod model;
+mod notify;
 mod tray;
+mod tray_plan;
 
 use std::borrow::Cow;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};

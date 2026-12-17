@@ -21,7 +21,7 @@ const WEEKLY_FALLBACK_MINUTES: u32 = 10_080;
 /// Same bound as the Tauri refresh engine (MAX_CONCURRENT_PROVIDER_FETCHES).
 const MAX_CONCURRENT: usize = 4;
 
-fn stage_str(stage: PaceStage) -> &'static str {
+pub(crate) fn stage_str(stage: PaceStage) -> &'static str {
     match stage {
         PaceStage::OnTrack => "on_track",
         PaceStage::SlightlyAhead => "slightly_ahead",
@@ -88,6 +88,7 @@ fn window(w: &CoreWindow, pace: Option<Pace>, now: DateTime<Utc>) -> RateWindow 
         remaining: w.remaining_percent(),
         minutes: w.window_minutes.map(f64::from),
         reset,
+        resets_at: w.resets_at,
         regenerates: w.reset_regenerates,
         hidden: w.hidden_on_card,
         informational: w.is_informational,
@@ -111,6 +112,7 @@ fn to_provider(
         email: None,
         updated_at: None,
         error: None,
+        pace_authoritative: true,
         windows: Vec::new(),
     };
     let result = match result {
@@ -122,6 +124,7 @@ fn to_provider(
     };
     let u = &result.usage;
     let allows = result.pace_authoritative;
+    p.pace_authoritative = allows;
     let pace = |w: &CoreWindow, card: bool, minutes: u32| {
         allows
             .then(|| lane_pace(id, card, w, minutes, now, work_days))

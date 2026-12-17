@@ -7,9 +7,9 @@
 //! Not ported: the taskbar style, position memory and the cost pill.
 
 use gpui::{
-    App, Context, FontWeight, Hsla, MouseButton, Pixels, SharedString, Window, WindowBackgroundAppearance,
-    WindowBounds, WindowHandle, WindowKind, WindowOptions, canvas, div, point, prelude::*, px,
-    rgb, rgba, size, svg,
+    App, Context, FontWeight, Hsla, MouseButton, Pixels, SharedString, Window,
+    WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions, canvas, div,
+    point, prelude::*, px, rgb, rgba, size, svg,
 };
 
 use codexbar::core::ProviderId;
@@ -120,7 +120,11 @@ fn metrics(p: &Provider, s: &Settings) -> Vec<(RateWindow, &'static str)> {
     visible()
         .next()
         .map(|(_, w, lane)| {
-            let kind = if *lane == Lane::Primary { "session" } else { "weekly" };
+            let kind = if *lane == Lane::Primary {
+                "session"
+            } else {
+                "weekly"
+            };
             vec![(w.clone(), kind)]
         })
         .unwrap_or_default()
@@ -133,10 +137,20 @@ fn pills(providers: &[Provider], s: &Settings) -> Vec<Pill> {
         .filter(|p| s.float_bar_provider_ids.is_empty() || s.float_bar_provider_ids.contains(&p.id))
         .collect();
     if s.float_bar_use_provider_order {
-        let rank = |id: &str| s.provider_order.iter().position(|o| o == id).unwrap_or(usize::MAX);
+        let rank = |id: &str| {
+            s.provider_order
+                .iter()
+                .position(|o| o == id)
+                .unwrap_or(usize::MAX)
+        };
         shown.sort_by_key(|p| rank(&p.id));
     } else {
-        let used = |p: &Provider| p.windows.iter().find(|(_, w, _)| !w.hidden).map_or(-1.0, |(_, w, _)| w.used);
+        let used = |p: &Provider| {
+            p.windows
+                .iter()
+                .find(|(_, w, _)| !w.hidden)
+                .map_or(-1.0, |(_, w, _)| w.used)
+        };
         shown.sort_by(|a, b| used(b).total_cmp(&used(a)));
     }
     shown
@@ -163,7 +177,10 @@ fn pills(providers: &[Provider], s: &Settings) -> Vec<Pill> {
                     }
                     Segment {
                         label: label_for(&w, s),
-                        reset: s.float_bar_show_reset_inline.then(|| inline_reset(&w)).flatten(),
+                        reset: s
+                            .float_bar_show_reset_inline
+                            .then(|| inline_reset(&w))
+                            .flatten(),
                     }
                 })
                 .collect();
@@ -286,7 +303,12 @@ impl Render for FloatBar {
                             .items_center()
                             .gap(px(2.0 * k))
                             .opacity(0.72)
-                            .child(svg().path("icons/reset.svg").size(px(10.0 * k)).text_color(color))
+                            .child(
+                                svg()
+                                    .path("icons/reset.svg")
+                                    .size(px(10.0 * k))
+                                    .text_color(color),
+                            )
                             .child(
                                 div()
                                     .text_size(px(10.0 * k * 0.86))
@@ -381,8 +403,8 @@ fn set_native_styles(window: &Window, click_through: bool) {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::WindowsAndMessaging::{
-        GWL_EXSTYLE, GetWindowLongPtrW, SetWindowLongPtrW, WS_EX_NOACTIVATE, WS_EX_TRANSPARENT,
-        WS_EX_LAYERED,
+        GWL_EXSTYLE, GetWindowLongPtrW, SetWindowLongPtrW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+        WS_EX_TRANSPARENT,
     };
     let Ok(handle) = HasWindowHandle::window_handle(window) else {
         return;
@@ -405,7 +427,8 @@ fn set_native_styles(window: &Window, click_through: bool) {
 fn set_native_styles(_: &Window, _: bool) {}
 
 pub fn is_open(cx: &App) -> bool {
-    cx.try_global::<FloatBarWindow>().is_some_and(|f| f.0.is_some())
+    cx.try_global::<FloatBarWindow>()
+        .is_some_and(|f| f.0.is_some())
 }
 
 /// The window opens asynchronously; this guards against a double open.
@@ -420,7 +443,11 @@ pub fn open(cx: &mut App) {
     let settings = Settings::load();
     let vertical = settings.float_bar_orientation == "vertical";
     let k = f32::from(settings.float_bar_scale.clamp(75, 200)) / 100.0;
-    let (w, h) = if vertical { (80.0, 280.0) } else { (360.0 * k, 36.0 * k) };
+    let (w, h) = if vertical {
+        (80.0, 280.0)
+    } else {
+        (360.0 * k, 36.0 * k)
+    };
     let bounds = gpui::Bounds::new(origin(w, cx), size(px(w), px(h)));
     let click_through = settings.float_bar_click_through;
     let opened = cx.open_window(
@@ -438,8 +465,10 @@ pub fn open(cx: &mut App) {
         move |window, cx| {
             set_native_styles(window, click_through);
             cx.new(|cx| {
-                cx.observe(&crate::store(cx), |this: &mut FloatBar, _, cx| this.reload(cx))
-                    .detach();
+                cx.observe(&crate::store(cx), |this: &mut FloatBar, _, cx| {
+                    this.reload(cx)
+                })
+                .detach();
                 FloatBar { settings }
             })
         },

@@ -1,14 +1,19 @@
-//! Tray icon and menu (tray-icon crate). Icon pixels come from the shared
-//! codexbar::tray renderer, like the Tauri shell's tray_bridge. Left click
-//! toggles the flyout; the right-click menu opens it, refreshes, toggles the
-//! float bar or quits.
-//! Not ported yet: the icon mode, provider choice and pace tint settings, and
-//! the per-provider menu rows of tray_menu.rs.
+//! Tray icon and menu (tray-icon crate). The icon, status rows and tooltip
+//! come from tray_plan (the Tauri shell's tray_presentation policy) and the
+//! shared codexbar::tray renderer. Left click toggles the flyout; the menu
+//! follows tray_menu.rs: status rows, Refresh, Open, Float bar, Providers,
+//! Quit. Settings, Check for updates and About wait for the Settings port.
+//! Per-provider mode keeps one icon, as the Tauri shell does today.
 
+use codexbar::core::ProviderId;
+use codexbar::locale::{LocaleKey, get_text};
+use codexbar::settings::Settings;
 use futures::StreamExt;
 use futures::channel::mpsc;
 use gpui::{App, Global};
-use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
+use tray_icon::menu::{
+    CheckMenuItem, IsMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu,
+};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
 /// The tray icon's screen rect (physical pixels), to place the flyout.
@@ -25,88 +30,99 @@ enum Event {
     Open,
     Refresh,
     FloatBar,
+    ToggleProvider(String),
     Quit,
 }
 
 struct Tray(Option<TrayIcon>);
 impl Global for Tray {}
 
-const OPEN: &str = "open";
+const OPEN: &str = "pop_out";
 const REFRESH: &str = "refresh";
 const QUIT: &str = "quit";
-const FLOAT_BAR: &str = "floatbar";
+const FLOAT_BAR: &str = "toggle_float_bar";
+const TOGGLE_PROVIDER: &str = "toggle_provider:";
 
-fn icon_for(providers: &[crate::model::Provider]) -> Option<Icon> {
-    // First provider with data; grey error icon when none has any.
-    let shown = providers
-        .iter()
-        .find(|p| p.error.is_none() && !p.windows.is_empty());
-    let (session, weekly, error) = match shown {
-        Some(p) => (
-            p.windows.first().map_or(0.0, |(_, w, _)| w.used),
-            p.windows.get(1).map(|(_, w, _)| w.used),
-            false,
-        ),
-        None => (0.0, None, true),
-    };
-    let (rgba, w, h) = codexbar::tray::render_bar_icon_rgba(session, weekly, error);
+fn icon_of(plan: &crate::tray_plan::Plan) -> Option<Icon> {
+    let (rgba, w, h) = plan.render();
     Icon::from_rgba(rgba, w, h).ok()
 }
 
-fn tooltip_for(providers: &[crate::model::Provider], refreshing: bool) -> String {
-    let mut tip = String::from("CodexBar");
-    for p in providers {
-        let line = match (&p.error, p.windows.first()) {
-            (Some(_), _) => format!("\n{}: error", p.name),
-            (None, Some((label, w, _))) => {
-                format!(
-                    "\n{}: {} {}% left",
-                    p.name,
-                    label,
-                    (100.0 - w.used).clamp(0.0, 100.0).round()
-                )
-            }
-            (None, None) => format!("\n{}: no data", p.name),
-        };
-        tip.push_str(&line);
+/// tray_menu::build_tray_menu_with for the entries the GPUI shell handles.
+fn build_menu(s: &Settings, status_rows: &[(String, String)]) -> Option<Menu> {
+    let lang = s.ui_language;
+    let text = |key| get_text(lang, key);
+    let menu = Menu::new();
+    let mut items: Vec<Box<dyn IsMenuItem>> = Vec::new();
+    for (id, label) in status_rows {
+        items.push(Box::new(MenuItem::with_id(
+            format!("status_{id}"),
+            label,
+            false,
+            None,
+        )));
     }
-    if providers.is_empty() {
-        tip.push_str(if refreshing {
-            "\nRefreshing..."
-        } else {
-            "\nNo providers"
-        });
+    if !status_rows.is_empty() {
+        items.push(Box::new(PredefinedMenuItem::separator()));
     }
-    // Windows caps tray tooltips at 127 UTF-16 units.
-    tip.chars().take(120).collect()
+    items.push(Box::new(MenuItem::with_id(
+        REFRESH,
+        text(LocaleKey::TrayRefreshAll),
+        true,
+        None,
+    )));
+    items.push(Box::new(MenuItem::with_id(
+        OPEN,
+        text(LocaleKey::TrayPopOutDashboard),
+        true,
+        None,
+    )));
+    items.push(Box::new(CheckMenuItem::with_id(
+        FLOAT_BAR,
+        text(LocaleKey::TrayShowFloatBar),
+        true,
+        s.float_bar_enabled,
+        None,
+    )));
+    items.push(Box::new(PredefinedMenuItem::separator()));
+    let providers = Submenu::new(text(LocaleKey::TrayProviders), true);
+    for id in ProviderId::all() {
+        let name = id.cli_name();
+        let item = CheckMenuItem::with_id(
+            format!("{TOGGLE_PROVIDER}{name}"),
+            id.display_name(),
+            true,
+            s.enabled_providers.contains(name),
+            None,
+        );
+        providers.append(&item).ok()?;
+    }
+    items.push(Box::new(providers));
+    items.push(Box::new(PredefinedMenuItem::separator()));
+    items.push(Box::new(MenuItem::with_id(
+        QUIT,
+        text(LocaleKey::MenuQuit),
+        true,
+        None,
+    )));
+    let refs: Vec<&dyn IsMenuItem> = items.iter().map(|b| b.as_ref()).collect();
+    menu.append_items(&refs).ok()?;
+    Some(menu)
 }
 
 pub fn install(cx: &mut App) {
-    let menu = Menu::new();
-    let items = [
-        MenuItem::with_id(OPEN, "Open CodexBar", true, None),
-        MenuItem::with_id(REFRESH, "Refresh", true, None),
-    ];
-    let float_bar = MenuItem::with_id(FLOAT_BAR, "Float bar", true, None);
-    let quit = MenuItem::with_id(QUIT, "Quit", true, None);
-    let appended = menu
-        .append_items(&[
-            &items[0],
-            &items[1],
-            &float_bar,
-            &PredefinedMenuItem::separator(),
-            &quit,
-        ])
-        .is_ok();
+    let settings = Settings::load();
     let store = crate::store(cx);
     let s = store.read(cx);
+    let plan = crate::tray_plan::resolve(&settings, &s.providers);
     let mut builder = TrayIconBuilder::new()
-        .with_tooltip(tooltip_for(&s.providers, true))
+        .with_tooltip(crate::tray_plan::tooltip(&settings, &s.providers))
         .with_menu_on_left_click(false);
-    if appended {
+    if let Some(menu) = build_menu(&settings, &plan.status_rows) {
+        proof_dump(&menu, &crate::tray_plan::tooltip(&settings, &s.providers));
         builder = builder.with_menu(Box::new(menu));
     }
-    if let Some(icon) = icon_for(&s.providers) {
+    if let Some(icon) = icon_of(&plan) {
         builder = builder.with_icon(icon);
     }
     let icon = match builder.build() {
@@ -139,41 +155,137 @@ pub fn install(cx: &mut App) {
         }
     }));
     MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
-        let msg = match event.id.as_ref() {
+        let id = event.id.as_ref();
+        let msg = match id {
             OPEN => Event::Open,
             REFRESH => Event::Refresh,
             FLOAT_BAR => Event::FloatBar,
             QUIT => Event::Quit,
-            _ => return,
+            _ => match id.strip_prefix(TOGGLE_PROVIDER) {
+                Some(p) => Event::ToggleProvider(p.to_string()),
+                None => return,
+            },
         };
         let _ = tx.unbounded_send(msg);
     }));
     cx.spawn(async move |cx| {
         while let Some(event) = rx.next().await {
-            let done = cx.update(|cx| match event {
+            cx.update(|cx| match event {
                 Event::Toggle(anchor) => crate::toggle_flyout(Some(anchor), cx),
                 Event::Open => crate::show_flyout(cx),
                 Event::Refresh => crate::refresh_all(cx),
-                Event::FloatBar => crate::floatbar::toggle(cx),
+                Event::FloatBar => {
+                    crate::floatbar::toggle(cx);
+                    sync(cx);
+                }
+                Event::ToggleProvider(id) => toggle_provider(&id, cx),
                 Event::Quit => crate::quit(cx),
             });
-            let _ = done;
         }
     })
     .detach();
 }
 
-/// Redraw the icon and tooltip from the store.
+/// tray_bridge MenuAction::ToggleProvider: flip, save, drop a disabled
+/// provider's card, refresh.
+fn toggle_provider(id: &str, cx: &mut App) {
+    let mut settings = Settings::load();
+    let enable = !settings.enabled_providers.remove(id);
+    if enable {
+        settings.enabled_providers.insert(id.to_string());
+    }
+    if let Err(e) = settings.save() {
+        eprintln!("tray: save settings: {e}");
+        sync(cx);
+        return;
+    }
+    if !enable {
+        let store = crate::store(cx);
+        store.update(cx, |s, cx| {
+            s.providers.retain(|p| p.id != id);
+            cx.notify();
+        });
+    }
+    crate::refresh_all(cx);
+    sync(cx);
+}
+
+/// Redraw the icon, tooltip and menu from the store and saved settings.
 pub fn sync(cx: &mut App) {
+    let settings = Settings::load();
     let s = crate::store(cx).read(cx);
-    let icon = icon_for(&s.providers);
-    let tip = tooltip_for(&s.providers, s.refreshing);
+    let plan = crate::tray_plan::resolve(&settings, &s.providers);
+    let tip = crate::tray_plan::tooltip(&settings, &s.providers);
+    let menu = build_menu(&settings, &plan.status_rows);
     if let Some(Tray(Some(tray))) = cx.try_global::<Tray>() {
-        if let Some(icon) = icon {
+        if let Some(icon) = icon_of(&plan) {
             let _ = tray.set_icon(Some(icon));
         }
-        let _ = tray.set_tooltip(Some(tip));
+        let _ = tray.set_tooltip(Some(tip.clone()));
+        if let Some(menu) = menu {
+            proof_dump(&menu, &tip);
+            tray.set_menu(Some(Box::new(menu)));
+        }
     }
+}
+
+/// Proof only: CODEXBAR_PROOF_TRAY_MENU_DUMP=<absolute path> writes the
+/// installed menu in the Tauri shell's proof_tray_menu JSON shape, plus the
+/// tooltip, after every rebuild. Read back from the native menu objects.
+fn proof_dump(menu: &Menu, tooltip: &str) {
+    use tray_icon::menu::MenuItemKind;
+    if std::env::var_os("CODEXBAR_PROOF_MODE").is_none() {
+        return;
+    }
+    let Some(path) =
+        std::env::var_os("CODEXBAR_PROOF_TRAY_MENU_DUMP").map(std::path::PathBuf::from)
+    else {
+        return;
+    };
+    if !path.is_absolute() {
+        return;
+    }
+    fn node(item: &MenuItemKind) -> serde_json::Value {
+        let (id, text, kind, enabled, checked, children) = match item {
+            MenuItemKind::MenuItem(i) => (
+                Some(i.id().0.clone()),
+                i.text(),
+                "item",
+                i.is_enabled(),
+                None,
+                vec![],
+            ),
+            MenuItemKind::Check(i) => (
+                Some(i.id().0.clone()),
+                i.text(),
+                "check",
+                i.is_enabled(),
+                Some(i.is_checked()),
+                vec![],
+            ),
+            MenuItemKind::Submenu(i) => (
+                Some(i.id().0.clone()),
+                i.text(),
+                "submenu",
+                i.is_enabled(),
+                None,
+                i.items().iter().map(node).collect(),
+            ),
+            MenuItemKind::Predefined(_) => (None, String::new(), "separator", true, None, vec![]),
+            MenuItemKind::Icon(i) => (
+                Some(i.id().0.clone()),
+                i.text(),
+                "icon",
+                i.is_enabled(),
+                None,
+                vec![],
+            ),
+        };
+        serde_json::json!({ "id": id, "text": text, "kind": kind, "enabled": enabled, "checked": checked, "children": children })
+    }
+    let items: Vec<_> = menu.items().iter().map(node).collect();
+    let doc = serde_json::json!({ "items": items, "tooltip": tooltip });
+    let _ = std::fs::write(path, serde_json::to_string_pretty(&doc).unwrap_or_default());
 }
 
 /// Drop the icon before exit so Windows doesn't leave a ghost icon.

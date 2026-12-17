@@ -26,6 +26,8 @@ pub struct RateWindow {
     pub remaining: f64,
     pub minutes: Option<f64>,
     pub reset: Option<String>,
+    /// Absolute reset time; the tray recomputes pace from it at draw time.
+    pub resets_at: Option<chrono::DateTime<chrono::Utc>>,
     pub regenerates: bool,
     pub hidden: bool,
     pub informational: bool,
@@ -51,6 +53,8 @@ pub struct Provider {
     pub email: Option<String>,
     pub updated_at: Option<f64>,
     pub error: Option<String>,
+    /// The fetch allows pace (bridge `paceAuthoritative`, default true).
+    pub pace_authoritative: bool,
     pub windows: Vec<(String, RateWindow, Lane)>,
 }
 
@@ -107,6 +111,9 @@ fn rate_window(v: &Value) -> Option<RateWindow> {
         remaining: num(v, "remainingPercent").unwrap_or(100.0),
         minutes: num(v, "windowMinutes"),
         reset: string(v, "resetDescription"),
+        resets_at: string(v, "resetsAt")
+            .and_then(|s| chrono::DateTime::parse_from_rfc3339(&s).ok())
+            .map(|d| d.with_timezone(&chrono::Utc)),
         regenerates: flag(v, "resetRegenerates"),
         hidden: flag(v, "hiddenOnCard"),
         informational: flag(v, "isInformational"),
@@ -163,6 +170,10 @@ pub fn provider_from_value(v: &Value) -> Option<Provider> {
         email: string(v, "accountEmail").or_else(|| string(v, "accountLabel")),
         updated_at: string(v, "updatedAt").and_then(|s| parse_rfc3339(&s)),
         error: string(v, "error"),
+        pace_authoritative: v
+            .get("paceAuthoritative")
+            .and_then(Value::as_bool)
+            .unwrap_or(true),
         windows,
     })
 }
@@ -428,6 +439,7 @@ mod tests {
             remaining: 100.0 - used,
             minutes: Some(minutes),
             reset: Some("Resets in 2h 10m".into()),
+            resets_at: None,
             regenerates: false,
             hidden: false,
             informational: false,
