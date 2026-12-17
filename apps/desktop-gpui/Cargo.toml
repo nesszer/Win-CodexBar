@@ -19,6 +19,8 @@ tokio = { version = "1", features = ["rt-multi-thread", "time", "sync"] }
 futures = "0.3"
 # Owner-approved 2026-12-17 for the full GPUI port; same version as the Tauri shell.
 tray-icon = "0.21"
+# Owner-approved 2026-12-17; the version tauri-plugin-global-shortcut uses.
+global-hotkey = "0.7"
 
 # Float bar: WS_EX_NOACTIVATE and click-through on its HWND. Both are already
 # in the lockfile through gpui_platform_windows.

@@ -9,7 +9,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod floatbar;
+mod hotkey;
 mod live;
+mod notify;
 mod model;
 mod tray;
 
@@ -150,6 +152,7 @@ pub fn refresh_all(cx: &mut App) {
     cx.spawn(async move |cx| {
         let providers = task.await;
         cx.update(|cx| {
+            notify::observe(&providers, cx);
             store.update(cx, |s, cx| {
                 s.providers = providers;
                 s.refreshing = false;
@@ -850,6 +853,7 @@ fn main() {
         cx.set_global(StoreGlobal(store));
         cx.set_global(Flyout::default());
         tray::install(cx);
+        hotkey::install(cx);
         // CODEXBAR_PROOF_MODE=floatbar opens only the float bar.
         let proof = std::env::var("CODEXBAR_PROOF_MODE").ok();
         if proof.as_deref() == Some("floatbar") {
