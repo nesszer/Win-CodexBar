@@ -402,6 +402,63 @@ fn session_five_hour_window_becomes_primary_over_weekly() {
 }
 
 #[test]
+fn weekly_token_window_is_not_labeled_mcp_beside_the_monthly_mcp() {
+    // #1302: 5-hour tokens + weekly tokens + monthly MCP. The weekly token
+    // lane used the provider's default secondary label, "MCP", so two rows
+    // read "MCP".
+    let data = serde_json::json!({
+        "limits": [
+            {"type": "TOKENS_LIMIT", "unit": 3, "number": 5, "percentage": 1},
+            {"type": "TOKENS_LIMIT", "unit": 6, "number": 1, "percentage": 50},
+            {"type": "TIME_LIMIT", "unit": 5, "number": 1, "usage": 4000, "currentValue": 10, "remaining": 3990}
+        ]
+    });
+    let usage = parse_data(data).unwrap().usage;
+
+    assert_eq!(usage.secondary.as_ref().unwrap().used_percent, 50.0);
+    assert_eq!(usage.secondary_label.as_deref(), Some("Weekly"));
+    assert_eq!(
+        usage.secondary_label_key,
+        Some(crate::locale::LocaleKey::ProviderWeeklyLabel)
+    );
+    let mcp = usage
+        .extra_rate_windows
+        .iter()
+        .find(|window| window.id == "zai-mcp")
+        .expect("MCP extra window");
+    assert_eq!(mcp.title, "MCP");
+}
+
+#[test]
+fn thirty_day_secondary_token_window_is_labeled_monthly() {
+    let data = serde_json::json!({
+        "limits": [
+            {"type": "TOKENS_LIMIT", "unit": 3, "number": 5, "percentage": 1},
+            {"type": "TOKENS_LIMIT", "unit": 1, "number": 30, "percentage": 20}
+        ]
+    });
+    let usage = parse_data(data).unwrap().usage;
+    assert_eq!(usage.secondary_label.as_deref(), Some("Monthly"));
+    assert_eq!(
+        usage.secondary_label_key,
+        Some(crate::locale::LocaleKey::ProviderLabelMonthly)
+    );
+}
+
+#[test]
+fn other_secondary_token_windows_are_named_by_their_length() {
+    let data = serde_json::json!({
+        "limits": [
+            {"type": "TOKENS_LIMIT", "unit": 3, "number": 5, "percentage": 1},
+            {"type": "TOKENS_LIMIT", "unit": 6, "number": 2, "percentage": 20}
+        ]
+    });
+    let usage = parse_data(data).unwrap().usage;
+    assert_eq!(usage.secondary_label.as_deref(), Some("2 weeks window"));
+    assert_eq!(usage.secondary_label_key, None);
+}
+
+#[test]
 fn plan_name_falls_back_to_level_key() {
     let data = serde_json::json!({
         "level": "GLM Coding Plan",
