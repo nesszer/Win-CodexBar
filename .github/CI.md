@@ -301,10 +301,11 @@ Each node writes `step-timings-<slice>.txt` (seconds per step) and, when cargo
 produced one, `cargo-timing.html` to `~/ci-timings`. CircleCI stores that folder
 as the job artifact `ci-timings`, including when a step fails.
 
-Main-push skip: a push to `main` or `master` skips the full checks when HEAD has
-the same git tree as one of its parents, that parent is the head of a PR into
-`main` or `master`, and every CircleCI job that reported `ci/circleci: pr-check`
-on it finished green. A branch-push pipeline halts green under the same status
+Main-push skip: a push to `main` or `master`, or a merge-queue push
+(`gh-readonly-queue/...`), skips the full checks when HEAD has the same git
+tree as one of its parents, that parent is the head of a PR into `main` or
+`master`, and every CircleCI job that reported `ci/circleci: pr-check` on it
+finished green. A branch-push pipeline halts green under the same status
 name, so one green job is not enough: a PR job still running or failed blocks the
 skip. A green status is not proof on its own, because every gate halt (budget-off,
 docs-only, proven tree, scope) also reports green — and so does a cache-age
@@ -317,8 +318,12 @@ local-check slice, prepare the target cache". `scripts/circleci-pr.tests.ps1`
 fails if `config.yml` renames that step. Jobs from a branch whose `config.yml` used
 an older step name don't count. The skip runs after the budget and scope gates and
 fails open: any git, API or rate-limit error runs the full checks, and the log says
-why. Merge-queue pushes (`gh-readonly-queue/...`) and PR builds never take this
-skip. Cost: merging a docs-only PR (which halted at the docs-only gate) runs the
+why. Merge-queue pushes (`gh-readonly-queue/...`) take the same skip when the
+queue merge's tree equals a parent's: 87 of 186 merges to `main` from
+2026-12-03 to 2026-12-17 (merge tree equal to the PR head tree)
+rebuilt an already-passed tree at 7-21 minutes and three Windows nodes each;
+every other queue push past the budget gate runs the full checks. PR builds never take this skip.
+Cost: merging a docs-only PR (which halted at the docs-only gate) runs the
 full checks on its `main` push. Limit: the gate guards against PR runs that halted
 before the checks, not against a reviewed tree whose scripts behave differently on
 PR runs; the gate and the project pin are part of that same tree.
@@ -338,7 +343,8 @@ CircleCI's GitHub App trigger and auto-cancel settings live outside the
 repository. Keep PR, default-branch, and budget rules there; do not add a
 second tag trigger. Merge-queue builds (`gh-readonly-queue/...` pushes) need
 the "Pushes to merge queues" trigger turned on there; the scope gate runs
-them as full checks, never as docs-only skips.
+them as full checks, never as docs-only skips, and the proven-tree gate above
+can still halt one whose merge tree already passed.
 
 ## Fork pull requests
 

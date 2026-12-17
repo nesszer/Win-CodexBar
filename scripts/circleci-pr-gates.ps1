@@ -14,14 +14,14 @@
                         other branch push skips.
     3. Docs-only gate - PRs whose diff touches only docs/**, **/*.md,
                         CONTEXT.md, and .github/CI.md skip.
-    2b. Proven-tree gate - main/master pushes (not PRs, not merge-queue
-                        pushes) whose HEAD tree equals a parent's tree skip
-                        when that parent has a success 'ci/circleci: pr-check'
-                        status. Any git or API error runs the full checks. On a
-                        skip, a node whose slice refreshes the target cache
+    2b. Proven-tree gate - main/master pushes and merge-queue pushes (not PRs)
+                        whose HEAD tree equals a parent's tree skip when that
+                        parent has a success 'ci/circleci: pr-check' status.
+                        Any git or API error runs the full checks. On a skip,
+                        a main node whose slice refreshes the target cache
                         writes .circleci-refresh-check and continues to a
                         cache-age check instead of halting; every other node
-                        halts.
+                        halts (master and merge-queue pushes always halt).
 
     Each true skip calls `circleci-agent step halt`, except the proven-tree
     cache-refresh check above. main/master and
@@ -194,8 +194,9 @@ if ($trigger.Skip) {
 Write-Host "CI_BUDGET_MODE is '$BudgetMode': hosted pr-check passes budget gate."
 Write-Host $trigger.Reason
 
-# Gate 2b - proven main tree. Only main/master pushes that are not PR builds.
-if (($Branch -in @('main', 'master')) -and [string]::IsNullOrWhiteSpace($PrUrl)) {
+# Gate 2b - proven tree. main/master and merge-queue pushes that are not PR
+# builds; a proven identical parent tree skips, anything else runs the checks.
+if (Test-ProvenTreeGateApplies -Branch $Branch -PrUrl $PrUrl) {
     $proven = Get-ProvenTreeGateDecision -RepoRoot $RepoRoot -Sha $Sha
     if ($proven.Skip) {
         # A node whose slice refreshes the target cache does not halt: it marks
@@ -208,8 +209,9 @@ if (($Branch -in @('main', 'master')) -and [string]::IsNullOrWhiteSpace($PrUrl))
         } catch {
             Write-Host "Node slice lookup failed ($($_.Exception.Message)): halting as before."
         }
-        # Only main refreshes: master saves under 'base' in branch scope, so a
-        # stale stamp there could never be replaced and every push would rebuild.
+        # Only main refreshes: master and merge-queue branches save under
+        # 'branch:' scope with a 'base' epoch, so a stale stamp there could
+        # never be replaced and every push would rebuild.
         if ($Branch -ceq 'main' -and (Get-ProvenSkipSliceAction -Slice $nodeSlice -RefreshLimits $script:TargetCacheRefreshLimits) -eq 'refresh-check') {
             Write-Host "$($proven.Reason) (checking target cache age)"
             if (-not $PlanOnly) {
@@ -228,8 +230,10 @@ if (($Branch -in @('main', 'master')) -and [string]::IsNullOrWhiteSpace($PrUrl))
 
 # Gate 3 - docs-only: mirror paths-ignore (docs/**, **/*.md, CONTEXT.md,
 # .github/CI.md). Applies to PR pipelines only; main/master and merge-queue
-# pushes always run the checks, so a multi-commit docs-only history can never
-# suppress them. When the base cannot be determined the gate fails open.
+# pushes always run the checks (the proven-tree gate may already have halted
+# a queue build whose merge tree passed), so a multi-commit docs-only history
+# can never suppress them. When the base cannot be determined the gate fails
+# open.
 $isMainPush = Test-MainLikePushBranch -Branch $Branch
 $base = $PrBaseSha
 if ($isMainPush) {

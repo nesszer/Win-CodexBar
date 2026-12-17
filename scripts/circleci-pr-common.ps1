@@ -40,6 +40,24 @@ function Test-MainLikePushBranch {
 
 <#
 .SYNOPSIS
+    True when the proven-tree gate (Gate 2b) evaluates this build: a
+    main/master push or a merge-queue push (gh-readonly-queue/...) that is not
+    a PR build. PR builds and every other branch never reach the gate. A queue
+    commit's parents are the base head and the PR head, so a merge tree equal
+    to the PR head's tree can prove itself the same way a main push can.
+#>
+function Test-ProvenTreeGateApplies {
+    param(
+        [AllowEmptyString()][string]$Branch,
+        [AllowEmptyString()][string]$PrUrl
+    )
+
+    if (-not [string]::IsNullOrWhiteSpace($PrUrl)) { return $false }
+    return (Test-MainLikePushBranch -Branch $Branch)
+}
+
+<#
+.SYNOPSIS
     Gates 1 and 2 of the hosted pr-check: budget emergency stop and
     branch/PR scope. Gate 3 (docs-only) needs a diff and lives in
     scripts\circleci-pr-gates.ps1; main/master and merge-queue pushes never
@@ -184,11 +202,11 @@ function Get-CiSliceForNode {
 
 <#
 .SYNOPSIS
-    Decide whether a main/master push can skip the full checks because a parent
-    commit with the same git tree already passed pr-check. Pure: the caller
-    supplies the HEAD tree and, per parent, its Sha, Tree and the state of its
-    'ci/circleci: pr-check' commit status ('' when absent). Anything unexpected
-    runs the full checks.
+    Decide whether a main/master or merge-queue push can skip the full checks
+    because a parent commit with the same git tree already passed pr-check.
+    Pure: the caller supplies the HEAD tree and, per parent, its Sha, Tree and
+    the state of its 'ci/circleci: pr-check' commit status ('' when absent).
+    Anything unexpected runs the full checks.
 #>
 function Get-ProvenTreeDecision {
     param(
@@ -621,7 +639,8 @@ function Get-ProvenSkipSliceAction {
 <#
 .SYNOPSIS
     True only when the gate wrote .circleci-refresh-check for this very job: a
-    main push that is not a PR build (master never refreshes), with marker text equal to the
+    main push that is not a PR build (master and merge-queue builds never
+    refresh), with marker text equal to the
     non-empty CIRCLE_WORKFLOW_JOB_ID. A marker committed to the tree cannot know
     that id, so it never turns the cache-age halt on.
 #>
