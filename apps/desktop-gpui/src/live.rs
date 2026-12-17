@@ -1,0 +1,227 @@
+//! Live provider data for the GPUI shell: the same codexbar refresh the Tauri
+//! shell runs (settings, stored cookies, API keys, token accounts, the one
+//! provider factory, per-provider timeout), turned straight into the panel
+//! model without the webview bridge. Ports the card-lane pace of
+//! commands/bridge/pace.rs; blocked windows, daily targets and forecasts are
+//! not ported yet (EVAL.md).
+
+use std::time::Duration;
+
+use chrono::{DateTime, Utc};
+use codexbar::core::{
+    FetchContext, PaceStage, ProviderFetchResult, ProviderId, RateWindow as CoreWindow, UsagePace,
+    build_fetch_context, instantiate_provider,
+};
+use codexbar::settings::{ApiKeys, ManualCookies, Settings};
+
+use crate::model::{self, Lane, Pace, Provider, RateWindow};
+
+const SESSION_FALLBACK_MINUTES: u32 = 300;
+const WEEKLY_FALLBACK_MINUTES: u32 = 10_080;
+/// Same bound as the Tauri refresh engine (MAX_CONCURRENT_PROVIDER_FETCHES).
+const MAX_CONCURRENT: usize = 4;
+
+fn stage_str(stage: PaceStage) -> &'static str {
+    match stage {
+        PaceStage::OnTrack => "on_track",
+        PaceStage::SlightlyAhead => "slightly_ahead",
+        PaceStage::Ahead => "ahead",
+        PaceStage::FarAhead => "far_ahead",
+        PaceStage::SlightlyBehind => "slightly_behind",
+        PaceStage::Behind => "behind",
+        PaceStage::FarBehind => "far_behind",
+    }
+}
+
+/// Mirrors fetch_context.rs in the Tauri shell.
+fn fetch_timeout(id: ProviderId, ctx: &FetchContext) -> Duration {
+    let provider = match id {
+        ProviderId::Claude | ProviderId::Codex | ProviderId::Copilot => 75,
+        ProviderId::LiteLLM if ctx.optional_details_enabled => 40,
+        _ => 35,
+    };
+    let context = ctx.web_timeout.saturating_add(5).min(65);
+    Duration::from_secs(provider.max(context))
+}
+
+/// pace.rs \`WindowPaceSnapshot::for_lane\` for card lanes.
+fn lane_pace(
+    id: ProviderId,
+    card: bool,
+    w: &CoreWindow,
+    default_minutes: u32,
+    now: DateTime<Utc>,
+    work_days: Option<u8>,
+) -> Option<Pace> {
+    if w.is_informational {
+        return None;
+    }
+    let capability = id.pace_capability();
+    let (pace, reset_window) = if card && capability.supports_reset_window_pace(w, now) {
+        (capability.reset_window_pace(w, now, work_days)?, true)
+    } else {
+        (
+            UsagePace::weekly(w, Some(now), default_minutes, work_days)?,
+            false,
+        )
+    };
+    Some(Pace {
+        stage: stage_str(pace.stage).to_string(),
+        delta: pace.delta_percent,
+        expected: pace.expected_used_percent,
+        actual: pace.actual_used_percent,
+        eta: pace.eta_seconds,
+        will_last: pace.will_last_to_reset,
+        reset_window,
+    })
+}
+
+fn window(w: &CoreWindow, pace: Option<Pace>, now: DateTime<Utc>) -> RateWindow {
+    // The webview formats "Resets in ..." from resetsAt when the provider
+    // gives no description (metricRowModel.ts).
+    let reset = w.reset_description.clone().or_else(|| {
+        let secs = (w.resets_at? - now).num_seconds() as f64;
+        model::countdown(secs).map(|d| format!("Resets in {d}"))
+    });
+    RateWindow {
+        used: w.used_percent,
+        remaining: w.remaining_percent(),
+        minutes: w.window_minutes.map(f64::from),
+        reset,
+        regenerates: w.reset_regenerates,
+        hidden: w.hidden_on_card,
+        pace,
+    }
+}
+
+fn to_provider(
+    id: ProviderId,
+    result: Result<ProviderFetchResult, String>,
+    work_days: Option<u8>,
+    now: DateTime<Utc>,
+) -> Provider {
+    let meta = instantiate_provider(id).metadata().clone();
+    let mut p = Provider {
+        id: id.cli_name().to_string(),
+        name: id.display_name().to_string(),
+        plan: None,
+        email: None,
+        updated_at: None,
+        error: None,
+        windows: Vec::new(),
+    };
+    let result = match result {
+        Ok(r) => r,
+        Err(e) => {
+            p.error = Some(e);
+            return p;
+        }
+    };
+    let u = &result.usage;
+    let allows = result.pace_authoritative;
+    let pace = |w: &CoreWindow, card: bool, minutes: u32| {
+        allows
+            .then(|| lane_pace(id, card, w, minutes, now, work_days))
+            .flatten()
+    };
+    p.plan = u.login_method.clone();
+    p.email = u.account_email.clone();
+    p.updated_at = Some(u.updated_at.timestamp() as f64);
+    let primary_label = u
+        .primary_label
+        .clone()
+        .unwrap_or_else(|| meta.session_label.to_string());
+    p.windows.push((
+        primary_label,
+        window(
+            &u.primary,
+            pace(&u.primary, true, SESSION_FALLBACK_MINUTES),
+            now,
+        ),
+        Lane::Primary,
+    ));
+    if let Some(w) = &u.secondary {
+        let label = u
+            .secondary_label
+            .clone()
+            .unwrap_or_else(|| meta.weekly_label.to_string());
+        p.windows.push((
+            label,
+            window(w, pace(w, true, WEEKLY_FALLBACK_MINUTES), now),
+            Lane::Secondary,
+        ));
+    }
+    if let Some(w) = &u.model_specific {
+        p.windows.push((
+            "Model-specific".into(),
+            window(w, pace(w, true, WEEKLY_FALLBACK_MINUTES), now),
+            Lane::Tertiary,
+        ));
+    }
+    if let Some(w) = &u.tertiary {
+        p.windows.push((
+            "Tertiary".into(),
+            window(w, pace(w, true, WEEKLY_FALLBACK_MINUTES), now),
+            Lane::Tertiary,
+        ));
+    }
+    for e in &u.extra_rate_windows {
+        p.windows.push((
+            e.title.clone(),
+            window(
+                &e.window,
+                pace(&e.window, false, WEEKLY_FALLBACK_MINUTES),
+                now,
+            ),
+            Lane::Extra,
+        ));
+    }
+    p.windows.retain(|(_, w, _)| !w.hidden);
+    p
+}
+
+/// Fetch every enabled provider once. Blocking: run it off the UI thread.
+pub fn fetch_all() -> Vec<Provider> {
+    let settings = Settings::load();
+    let ids = settings.get_enabled_provider_ids();
+    let cookies = ManualCookies::load();
+    let keys = ApiKeys::load();
+    let accounts = codexbar::core::TokenAccountStore::new()
+        .load()
+        .unwrap_or_default();
+    let work_days = settings.weekly_progress_work_days;
+    let Ok(rt) = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(MAX_CONCURRENT)
+        .enable_all()
+        .build()
+    else {
+        return Vec::new();
+    };
+    let permits = std::sync::Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT));
+    let tasks: Vec<_> = ids
+        .iter()
+        .map(|&id| {
+            let account = accounts.get(&id).and_then(|a| a.active_account());
+            let ctx = build_fetch_context(id, &settings, &cookies, &keys, account);
+            let permits = permits.clone();
+            rt.spawn(async move {
+                let _permit = permits.acquire_owned().await;
+                let provider = instantiate_provider(id);
+                let outcome =
+                    tokio::time::timeout(fetch_timeout(id, &ctx), provider.fetch_usage(&ctx))
+                        .await
+                        .unwrap_or(Err(codexbar::core::ProviderError::Timeout));
+                outcome.map_err(|e| codexbar::logging::safe_error_message(&e))
+            })
+        })
+        .collect();
+    let now = Utc::now();
+    rt.block_on(async {
+        let mut out = Vec::with_capacity(tasks.len());
+        for (task, &id) in tasks.into_iter().zip(&ids) {
+            let result = task.await.unwrap_or_else(|e| Err(e.to_string()));
+            out.push(to_provider(id, result, work_days, now));
+        }
+        out
+    })
+}

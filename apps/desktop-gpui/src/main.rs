@@ -1,19 +1,24 @@
-//! Spike: the CodexBar tray panel (TrayPanel flyout) drawn with GPUI instead of
-//! Tauri + WebView2. Reads the same CODEXBAR_SEED_USAGE_JSON file as the Tauri
-//! proof harness so the eval compares both shells on identical data. Sizes,
+//! Spike: CodexBar on GPUI instead of Tauri + WebView2: a tray icon and menu,
+//! the TrayPanel flyout (left click toggles it, losing focus hides it) and live
+//! provider refresh through the shared codexbar crate. With
+//! CODEXBAR_SEED_USAGE_JSON it shows that file instead, opens the flyout at
+//! launch and keeps it open, like the Tauri proof harness, so the eval
+//! compares both shells on identical data. Sizes,
 //! colors and strings follow the dark Tauri panel as measured over CDP
 //! (eval/tauri-dom.json); EVAL.md lists what is and isn't ported.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod live;
 mod model;
+mod tray;
 
 use std::borrow::Cow;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gpui::{
-    App, AssetSource, Bounds, Context, Div, FocusHandle, FontWeight, Hsla, KeyBinding,
-    SharedString, Stateful, Window, WindowBounds, WindowKind, WindowOptions, actions, div, point,
-    prelude::*, px, rgb, rgba, size, svg,
+    App, AssetSource, Bounds, Context, Div, Entity, FocusHandle, FontWeight, Global, Hsla,
+    KeyBinding, SharedString, Stateful, Window, WindowBounds, WindowHandle, WindowKind,
+    WindowOptions, actions, div, point, prelude::*, px, rgb, rgba, size, svg,
 };
 use gpui_platform::application;
 use model::{Provider, Row, Spend};
@@ -32,6 +37,7 @@ const TEXT_2: u32 = 0x8e8e93;
 const SELECTION: u32 = 0x0078d4;
 const DEFICIT: u32 = 0xff3b30;
 const RESERVE: u32 = 0x34c759;
+const ERROR: u32 = 0xff3b30; // --mac-error
 
 fn white(alpha: f32) -> Hsla {
     rgba(0xffffff00 | (alpha * 255.0).round() as u32).into()
@@ -84,10 +90,100 @@ fn read_env_file(var: &str) -> Option<String> {
     std::fs::read_to_string(std::env::var_os(var)?).ok()
 }
 
+fn seed_mode() -> bool {
+    std::env::var_os("CODEXBAR_SEED_USAGE_JSON").is_some()
+}
+
 fn load_providers() -> Vec<Provider> {
     read_env_file("CODEXBAR_SEED_USAGE_JSON")
         .map(|raw| model::load_providers_from(&raw))
         .unwrap_or_default()
+}
+
+/// Minutes between automatic refreshes (the Tauri default interval).
+const AUTO_REFRESH: Duration = Duration::from_secs(5 * 60);
+
+// ── App state shared by the tray and the flyout ───────────────────────
+pub struct Store {
+    pub providers: Vec<Provider>,
+    pub spend: Option<Spend>,
+    pub refreshing: bool,
+}
+
+struct StoreGlobal(Entity<Store>);
+impl Global for StoreGlobal {}
+
+/// The open flyout, and when blur last closed it: a tray click first blurs
+/// the flyout, so the click that follows must not reopen it.
+#[derive(Default)]
+struct Flyout {
+    handle: Option<WindowHandle<Panel>>,
+    opening: bool,
+    blurred_at: Option<Instant>,
+}
+impl Global for Flyout {}
+
+fn store(cx: &App) -> Entity<Store> {
+    cx.global::<StoreGlobal>().0.clone()
+}
+
+/// Seed mode reloads the files; live mode fetches every enabled provider off
+/// the UI thread, then updates the store and the tray icon.
+pub fn refresh_all(cx: &mut App) {
+    let store = store(cx);
+    if seed_mode() {
+        store.update(cx, |s, cx| {
+            s.providers = load_providers();
+            s.spend = load_spend();
+            cx.notify();
+        });
+        tray::sync(cx);
+        return;
+    }
+    if store.read(cx).refreshing {
+        return;
+    }
+    store.update(cx, |s, _| s.refreshing = true);
+    let task = cx.background_executor().spawn(async { live::fetch_all() });
+    cx.spawn(async move |cx| {
+        let providers = task.await;
+        cx.update(|cx| {
+            store.update(cx, |s, cx| {
+                s.providers = providers;
+                s.refreshing = false;
+                cx.notify();
+            });
+            tray::sync(cx);
+        })
+    })
+    .detach();
+}
+
+pub fn quit(cx: &mut App) {
+    tray::remove(cx);
+    cx.quit();
+}
+
+/// Left click on the tray icon: hide the flyout when open, else open it
+/// next to the icon.
+pub fn toggle_flyout(anchor: Option<tray::Anchor>, cx: &mut App) {
+    let flyout = cx.default_global::<Flyout>();
+    if let Some(handle) = flyout.handle.take() {
+        if handle
+            .update(cx, |_, window, _| window.remove_window())
+            .is_ok()
+        {
+            return;
+        }
+    }
+    let recently_blurred = cx
+        .global::<Flyout>()
+        .blurred_at
+        .is_some_and(|t| t.elapsed() < Duration::from_millis(400));
+    if recently_blurred {
+        return;
+    }
+    open_flyout(anchor, cx);
 }
 
 fn load_spend() -> Option<Spend> {
@@ -109,7 +205,21 @@ fn rows_of(p: &Provider) -> Vec<Row> {
         .collect()
 }
 
-fn card_height(rows: &[Row]) -> f32 {
+/// Tauri clamps an error to 4 lines of 13 px footnote text, wrapped to the
+/// card width; about 50 characters fit on a line.
+fn error_lines(p: &Provider) -> usize {
+    p.error
+        .as_ref()
+        .map_or(1, |e| e.chars().count().div_ceil(50).clamp(1, 4))
+}
+
+fn card_height(p: &Provider) -> f32 {
+    let rows = rows_of(p);
+    let extra = 13.0 * (error_lines(p) - 1) as f32;
+    extra + rows_height(&rows)
+}
+
+fn rows_height(rows: &[Row]) -> f32 {
     let metrics: f32 = rows
         .iter()
         .map(|r| if r.meta_text.is_some() { 47.0 } else { 28.0 })
@@ -127,10 +237,7 @@ fn visible_indices(providers: &[Provider], selected: Option<usize>) -> Vec<usize
 
 fn content_height(providers: &[Provider], spend: Option<&Spend>, selected: Option<usize>) -> f32 {
     let visible = visible_indices(providers, selected);
-    let cards: f32 = visible
-        .iter()
-        .map(|&i| card_height(&rows_of(&providers[i])))
-        .sum();
+    let cards: f32 = visible.iter().map(|&i| card_height(&providers[i])).sum();
     let seps = CARD_SEP_H * visible.len().saturating_sub(1) as f32;
     let spend = if selected.is_none() && spend.is_some() {
         SPEND_H
@@ -164,9 +271,10 @@ impl Panel {
         }
     }
 
-    fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.providers = load_providers();
-        self.spend = load_spend();
+    fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let s = store(cx).read(cx);
+        self.providers = s.providers.clone();
+        self.spend = s.spend.clone();
         self.now = now_secs();
         if self.selected.is_some_and(|i| i >= self.providers.len()) {
             self.selected = None;
@@ -392,10 +500,17 @@ impl Panel {
     fn card(&self, p: &Provider) -> Div {
         let rows = rows_of(p);
         let color = accent(&p.id);
-        let subtitle = p
-            .error
-            .clone()
-            .unwrap_or_else(|| model::relative_updated(p.updated_at, self.now));
+        let subtitle = match &p.error {
+            Some(e) => div()
+                .flex_1()
+                .min_w_0()
+                .text_size(px(10.0))
+                .line_height(px(13.0))
+                .text_color(rgb(ERROR))
+                .line_clamp(4)
+                .child(e.clone()),
+            None => Self::small(model::relative_updated(p.updated_at, self.now)),
+        };
         div()
             .px(px(20.0))
             .py(px(6.0))
@@ -424,10 +539,11 @@ impl Panel {
             .child(
                 div()
                     .mt(px(4.0))
-                    .h(px(13.0))
+                    .min_h(px(13.0))
                     .flex()
                     .justify_between()
-                    .child(Self::small(subtitle))
+                    .gap(px(8.0))
+                    .child(subtitle)
                     .children(p.plan.clone().map(Self::small)),
             )
             .child(div().mt(px(6.0)).h(px(1.0)).bg(white(0.12)))
@@ -492,7 +608,7 @@ impl Panel {
             }))
     }
 
-    fn footer(&self, cx: &mut Context<Self>) -> Div {
+    fn footer(&self, _cx: &mut Context<Self>) -> Div {
         div()
             .mt(px(1.0))
             .flex()
@@ -501,7 +617,7 @@ impl Panel {
             .child(
                 Self::footer_row("refresh", "Refresh".into(), None, Some("Ctrl+R"), 24.0)
                     .mt(px(5.0))
-                    .on_click(cx.listener(|this, _, window, cx| this.refresh(window, cx))),
+                    .on_click(|_, _, cx| refresh_all(cx)),
             )
             .child(
                 // The spike has no Settings window; the row only highlights.
@@ -554,10 +670,10 @@ impl Render for Panel {
             .id("panel")
             .key_context("Panel")
             .track_focus(&self.focus)
-            .on_action(cx.listener(|this, _: &RefreshAll, window, cx| this.refresh(window, cx)))
+            .on_action(|_: &RefreshAll, _, cx| refresh_all(cx))
             .on_action(cx.listener(|this, _: &NextProvider, window, cx| this.step(1, window, cx)))
             .on_action(cx.listener(|this, _: &PrevProvider, window, cx| this.step(-1, window, cx)))
-            .on_action(|_: &QuitApp, _, cx| cx.quit())
+            .on_action(|_: &QuitApp, _, cx| quit(cx))
             .size_full()
             .bg(rgb(BG))
             .font_family(FONT)
@@ -582,63 +698,168 @@ impl Render for Panel {
     }
 }
 
+fn proof_origin() -> Option<gpui::Point<gpui::Pixels>> {
+    let v = std::env::var("CODEXBAR_PROOF_WINDOW_ORIGIN").ok()?;
+    let (x, y) = v.split_once(',')?;
+    Some(point(
+        px(x.trim().parse::<f32>().ok()?),
+        px(y.trim().parse::<f32>().ok()?),
+    ))
+}
+
 /// CODEXBAR_PROOF_WINDOW_ORIGIN=<x>,<y> places the panel like the Tauri proof
-/// harness; otherwise it sits at the top right of the primary display.
-fn window_origin(cx: &App) -> gpui::Point<gpui::Pixels> {
-    let env = std::env::var("CODEXBAR_PROOF_WINDOW_ORIGIN").ok();
-    if let Some((x, y)) = env.as_deref().and_then(|v| {
-        let (x, y) = v.split_once(',')?;
-        Some((x.trim().parse::<f32>().ok()?, y.trim().parse::<f32>().ok()?))
-    }) {
-        return point(px(x), px(y));
+/// harness. Otherwise it centers on the tray icon, above it when the taskbar
+/// is at the bottom, kept on the display; without an anchor it sits at the
+/// bottom right.
+fn flyout_origin(anchor: Option<tray::Anchor>, height: f32, cx: &App) -> gpui::Point<gpui::Pixels> {
+    if let Some(p) = proof_origin() {
+        return p;
     }
-    match cx.primary_display() {
-        Some(d) => {
-            let b = d.bounds();
-            point(
-                b.origin.x + b.size.width - px(PANEL_W + 7.0),
-                b.origin.y + px(9.0),
-            )
+    let Some(display) = cx.primary_display() else {
+        return point(px(0.0), px(0.0));
+    };
+    let b = display.bounds();
+    let (left, top) = (f32::from(b.origin.x), f32::from(b.origin.y));
+    let (right, bottom) = (
+        left + f32::from(b.size.width),
+        top + f32::from(b.size.height),
+    );
+    let gap = 8.0;
+    let (x, y) = match anchor {
+        Some(a) => {
+            let x = a.x + a.w / 2.0 - PANEL_W / 2.0;
+            let y = if a.y + a.h / 2.0 > (top + bottom) / 2.0 {
+                a.y - height - gap
+            } else {
+                a.y + a.h + gap
+            };
+            (x, y)
         }
-        None => point(px(0.0), px(0.0)),
+        None => (right - PANEL_W - gap, bottom - height - 48.0 - gap),
+    };
+    point(
+        px(x.clamp(left, right - PANEL_W)),
+        px(y.clamp(top, (bottom - height).max(top))),
+    )
+}
+
+/// Tray menu "Open CodexBar": open the flyout unless it is already open.
+pub fn show_flyout(cx: &mut App) {
+    let open = cx.default_global::<Flyout>().handle.is_some();
+    if !open {
+        open_flyout(None, cx);
     }
 }
 
+fn open_flyout(anchor: Option<tray::Anchor>, cx: &mut App) {
+    let (providers, spend) = {
+        let s = store(cx).read(cx);
+        (s.providers.clone(), s.spend.clone())
+    };
+    let height = content_height(&providers, spend.as_ref(), None);
+    let bounds = Bounds::new(
+        flyout_origin(anchor, height, cx),
+        size(px(PANEL_W), px(height)),
+    );
+    let blur_dismiss = !seed_mode() && std::env::var_os("CODEXBAR_PROOF_MODE").is_none();
+    if std::mem::replace(&mut cx.default_global::<Flyout>().opening, true) {
+        return;
+    }
+    let opened = cx.open_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            titlebar: None,
+            kind: WindowKind::PopUp,
+            is_resizable: false,
+            is_minimizable: false,
+            ..Default::default()
+        },
+        move |window, cx| {
+            cx.new(|cx| {
+                let focus = cx.focus_handle();
+                window.focus(&focus, cx);
+                cx.observe_in(&store(cx), window, |this: &mut Panel, _, window, cx| {
+                    this.sync(window, cx)
+                })
+                .detach();
+                if blur_dismiss {
+                    cx.observe_window_activation(window, |_, window, cx| {
+                        if !window.is_window_active() {
+                            let f = cx.default_global::<Flyout>();
+                            f.handle = None;
+                            f.blurred_at = Some(Instant::now());
+                            window.remove_window();
+                        }
+                    })
+                    .detach();
+                }
+                Panel {
+                    providers,
+                    spend,
+                    selected: None,
+                    now: now_secs(),
+                    focus,
+                }
+            })
+        },
+    );
+    cx.spawn(async move |cx| {
+        let opened = opened.await;
+        cx.update(|cx| {
+            let flyout = cx.default_global::<Flyout>();
+            flyout.opening = false;
+            match opened {
+                Ok(handle) => {
+                    flyout.handle = Some(handle);
+                    if blur_dismiss {
+                        handle
+                            .update(cx, |_, window, _| window.activate_window())
+                            .ok();
+                    }
+                }
+                Err(e) => eprintln!("flyout: {e:#}"),
+            }
+        })
+    })
+    .detach();
+}
+
 fn main() {
-    let providers = load_providers();
-    let spend = load_spend();
+    let seeded = seed_mode();
+    let (providers, spend) = if seeded {
+        (load_providers(), load_spend())
+    } else {
+        (Vec::new(), None)
+    };
     application().with_assets(Assets).run(move |cx: &mut App| {
+        // A tray app lives on with no windows open; only Quit ends it.
+        cx.set_quit_mode(gpui::QuitMode::Explicit);
         cx.bind_keys([
             KeyBinding::new("ctrl-r", RefreshAll, None),
             KeyBinding::new("ctrl-q", QuitApp, None),
             KeyBinding::new("right", NextProvider, None),
             KeyBinding::new("left", PrevProvider, None),
         ]);
-        let height = content_height(&providers, spend.as_ref(), None);
-        let bounds = Bounds::new(window_origin(cx), size(px(PANEL_W), px(height)));
-        cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                titlebar: None,
-                kind: WindowKind::PopUp,
-                is_resizable: false,
-                is_minimizable: false,
-                ..Default::default()
-            },
-            |window, cx| {
-                cx.new(|cx| {
-                    let focus = cx.focus_handle();
-                    window.focus(&focus, cx);
-                    Panel {
-                        providers,
-                        spend,
-                        selected: None,
-                        now: now_secs(),
-                        focus,
-                    }
-                })
-            },
-        )
-        .detach_and_log_err(cx);
+        let store = cx.new(|_| Store {
+            providers,
+            spend,
+            refreshing: false,
+        });
+        cx.set_global(StoreGlobal(store));
+        cx.set_global(Flyout::default());
+        tray::install(cx);
+        if seeded || std::env::var_os("CODEXBAR_PROOF_MODE").is_some() {
+            open_flyout(None, cx);
+        }
+        if !seeded {
+            refresh_all(cx);
+            cx.spawn(async move |cx| {
+                loop {
+                    cx.background_executor().timer(AUTO_REFRESH).await;
+                    cx.update(refresh_all);
+                }
+            })
+            .detach();
+        }
     });
 }
