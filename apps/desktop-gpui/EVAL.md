@@ -18,6 +18,19 @@ The spike merges only if GPUI beats the current Tauri + WebView2 shell on this e
 
 Reported, not gating: exe size, cold and incremental build time, and the cost of bumping CI's pinned Rust (GPUI 0.3.0 doesn't build on 1.98).
 
+## Results, round 6 (2026-12-17): global hotkey, notifications, tray icon settings
+
+- **Global hotkey.** `eval/hotkey-check.ps1` passes. While GPUI runs, its shortcut can't be registered a second time (error 1409); it can be once GPUI exits. A WM_HOTKEY with the wrong id gives 0 presses and one with the right id gives 1. In proof mode the hotkey opens and closes the flyout (1 → 0 → 1). Posted hotkeys carry no foreground right, so in live mode the flyout opens and is then blur-dismissed; a real key press is untested.
+- **Usage notifications.** Session and weekly thresholds are ported through the shared NotificationManager. Untested: they fire only on live data, and the VM has none.
+- **Tray icon settings and menu.** `eval/trayicon-check.ps1` runs 4 settings mixes on both shells from seed3:
+  - Mixes: default; percent with highest usage and show as used; stacked with color by provider; per-provider with stacked bars and pace color.
+  - Status rows, float bar check and Providers checks match Tauri in all 4 mixes.
+  - Icon pixels match exactly (0/1536 px differ each). The check promotes the icons out of overflow and pins the auto-hidden taskbar, and restores both afterwards.
+  - Pace color is now scored at draw time on the lane the provider declares, as in Tauri.
+- **Still missing from the tray menu:** account rows, Settings, Check for updates, About.
+- **Memory.** The new localized tray text loaded every Fluent locale, which added 14.6 MB of private memory: 29.3 MB idle, against 14.7 MB with Fluent skipped. The fix in #1327 parses only the active language. GPUI now idles at 16.2 MB private and 42.2 MB working set. Tauri should get the same saving.
+- **Regressions:** the tray and interact checks still pass.
+
 ## Results, round 5 (2026-12-17): stage 2, the float bar
 
 Same seed (`eval/seed3.json`) and the same plain settings file for both shells (weekly lanes, inline reset, scale 150, opacity 100); `eval/floatbar-check.ps1` restores the real settings afterwards.
