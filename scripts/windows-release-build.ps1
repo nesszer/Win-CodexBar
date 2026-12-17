@@ -78,9 +78,15 @@ function Add-PathIfPresent {
 
 $UserCargoBin = Join-Path $env:USERPROFILE ".cargo\bin"
 Add-PathIfPresent $UserCargoBin
-foreach ($nodeRoot in @($env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:LOCALAPPDATA)) {
-    if (-not [string]::IsNullOrWhiteSpace($nodeRoot)) {
-        Add-PathIfPresent (Join-Path $nodeRoot 'nodejs')
+# Only fall back to the standard install folders when no Node is on PATH.
+# Prepending them unconditionally shadowed the Node 24 that
+# install-release-prerequisites.ps1 (or actions/setup-node) validated with the
+# runner image's own Node (v22/v26 on windows-latest).
+if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
+    foreach ($nodeRoot in @($env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:LOCALAPPDATA)) {
+        if (-not [string]::IsNullOrWhiteSpace($nodeRoot)) {
+            Add-PathIfPresent (Join-Path $nodeRoot 'nodejs')
+        }
     }
 }
 # install-release-prerequisites.ps1 also accepts a per-user Node here. Use it

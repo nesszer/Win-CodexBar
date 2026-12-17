@@ -127,6 +127,8 @@ $circleConfigText = Get-Content -Raw -LiteralPath (Join-Path $scriptRoot '..\.ci
 Assert-True ($circleConfigText -notmatch 'release-build|release-publish|release-approval') 'CircleCI has no tag release jobs'
 Assert-True ($circleConfigText -notmatch '(?ms)^  release:\s*$') 'CircleCI has no tag release workflow'
 
+Assert-True ($builderText -match '(?s)if \(-not \(Get-Command node -ErrorAction SilentlyContinue\)\) \{\s+foreach \(\$nodeRoot') 'release build adds fallback Node folders only when no Node is on PATH'
+
 # #761: release binaries link the C runtime statically and the verifier rejects dynamic CRT imports.
 Assert-True ($builderText -match [regex]::Escape('-C target-feature=+crt-static')) 'release build links the C runtime statically'
 Assert-True ($builderText -match [regex]::Escape('$env:STATIC_VCRUNTIME = "false"')) 'release build keeps tauri-build from linking the UCRT dynamically'
