@@ -444,6 +444,11 @@ Assert-True ($localCheckText -match [regex]::Escape('$Slice -in @(''ci'', ''ci-f
 Assert-True ($localCheckText -match [regex]::Escape('$Slice -in @(''ci'', ''ci-tests-a'', ''ci-tests-b'')')) 'the ci slice still includes the test steps'
 Assert-True ($localCheckText -match [regex]::Escape('''ci-tests-a'' { @("--") + $testSplit }')) 'ci-tests-a runs the tests that match the split filters'
 Assert-True ($localCheckText -match [regex]::Escape('''ci-tests-b'' { @("--") + @($testSplit | ForEach-Object { "--skip", $_ }) }')) 'ci-tests-b skips exactly those tests, so the halves are complementary'
+$splitLine = [regex]::Match($localCheckText, '\$testSplit = @\(([^)]*)\)')
+Assert-True $splitLine.Success 'local-check.ps1 defines the test split list on one line'
+$splitItems = @([regex]::Matches($splitLine.Groups[1].Value, '"([^"]*)"') | ForEach-Object { $_.Groups[1].Value })
+Assert-True ($splitItems.Count -ge 3) 'the test split list has its filters'
+Assert-True (@($splitItems | Where-Object { -not $_.EndsWith('::') }).Count -eq 0) 'every test split filter is a module path ending in ::'
 Assert-True ($localCheckText -match [regex]::Escape('default { @() }')) 'the ci slice runs the tests unfiltered'
 Assert-True ($localCheckText -match [regex]::Escape('Assert-GeneratedBindingsClean -SkipOrphanCheck:($Slice -eq ''ci-tests-a'')')) 'both test slices check binding drift; only ci-tests-b and ci run the orphan check'
 

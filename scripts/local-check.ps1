@@ -232,9 +232,13 @@ if ($Slice -ne '') {
         # test runs exactly once across the two nodes. ci-tests-b keeps most of
         # the process-spawning tests, which share the CPU badly, so ci-tests-a
         # takes more of the test count (warm job 2475: 29 s against 59 s of lib
-        # tests with providers:: alone).
+        # tests with providers:: alone). Queue job 2854 still ran 57 s on A
+        # against 77 s on B; the per-test times from CBX_TEST_REPORT_TIME
+        # (job 2857) put cost_scanner:: and spend_contract:: at about 85 s of
+        # CPU on B, mostly in-process parsing (plus 5 re-run and 3 mklink tests in
+        # cost_scanner::), so they moved to A.
         if ($Slice -in @('ci', 'ci-tests-a', 'ci-tests-b')) {
-            $testSplit = @("providers::", "cli::", "commands::")
+            $testSplit = @("providers::", "cli::", "commands::", "cost_scanner::", "spend_contract::")
             $testFilter = @(switch ($Slice) {
                 'ci-tests-a' { @("--") + $testSplit }
                 'ci-tests-b' { @("--") + @($testSplit | ForEach-Object { "--skip", $_ }) }
