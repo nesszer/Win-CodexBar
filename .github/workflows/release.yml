@@ -76,6 +76,12 @@ jobs:
           }
           Write-Host '[ok] required SignPath production credentials are present'
 
+      - name: Pin Node 24 ahead of the runner default
+        # windows-latest ships a newer Node major; the release build requires 24.x.
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.1
+
       - name: Install release prerequisites
         shell: pwsh
         run: |
