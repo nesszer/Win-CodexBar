@@ -18,6 +18,25 @@ The spike merges only if GPUI beats the current Tauri + WebView2 shell on this e
 
 Reported, not gating: exe size, cold and incremental build time, and the cost of bumping CI's pinned Rust (GPUI 0.3.0 doesn't build on 1.98).
 
+## Results, round 4 (2026-12-17): stage 1 of the full port (tray, show/hide, live refresh)
+
+GPUI now owns its own tray icon (the repo's vendored `tray-icon` 0.21, same as the Tauri shell) and fetches live data through the shared `codexbar` backend, so it runs without a seed file.
+
+| Check (live mode, VM has no provider logins) | Result | How checked |
+| --- | --- | --- |
+| Starts hidden with only a tray icon | 0 visible windows, tray window present | `eval/tray-check.ps1` |
+| Left click opens the flyout above the icon | opened, 312 px wide | posted tray callback (6002, WM_LBUTTONUP) |
+| Second click closes it, third reopens | 0, then 1 visible window | same |
+| Blur closes it | flyout was foreground; after deactivation 0 windows | posted WM_ACTIVATE (inactive) |
+| Live refresh reaches the card | Codex and Claude show their real "not signed in" errors, wrapped and clamped to 4 lines | screenshot `eval/shots/tray-live.png` |
+| Hidden idle | 14.7 MB private, 40.5 MB working set, 0 to 16 ms CPU per 10 s | tray-check, 10 s sample |
+
+Seed-mode rerun (5 runs each, same as round 3): first paint median 167 ms vs Tauri 1,166 ms; private memory 16.7 vs 160.4 MB; idle CPU 0 vs 31 ms per 10 s. GPUI's first run after the rebuild took 3.3 s (cold, likely a Defender scan; suspected). The interaction check matches round 3 (761, 346, 386, 761 px; hover 28,28,30 to 0,120,212). The exe is now 33.6 MB because it links the backend (Tauri: 45.8 MB).
+
+Not tested: the right-click menu (it opens a modal popup menu that the background driver can't close), placement against a real taskbar icon rect, and DPI above 100%.
+
+Not ported yet: icon mode, provider choice and pace tint settings for the tray icon; per-provider tray menu rows; blocked windows, daily targets and forecasts; the global hotkey; notifications; account lanes; Settings and About (stages 2 and 3 cover the float bar and Settings).
+
 ## Results, round 3 (2026-12-17): full TrayPanel port
 
 Changes since round 2:

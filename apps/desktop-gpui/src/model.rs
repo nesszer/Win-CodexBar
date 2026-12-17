@@ -251,7 +251,7 @@ fn round_half_even(v: f64) -> f64 {
     }
 }
 
-fn countdown(seconds: f64) -> Option<String> {
+pub fn countdown(seconds: f64) -> Option<String> {
     if seconds < 1.0 {
         return None;
     }
