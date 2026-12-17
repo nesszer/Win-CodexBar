@@ -1,5 +1,7 @@
 # Code signing policy
 
+Free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+
 Win-CodexBar uses SignPath.io and the SignPath Foundation certificate for
 Windows release signing.
 
