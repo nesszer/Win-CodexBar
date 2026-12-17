@@ -171,6 +171,9 @@ export function ProviderDetailPane({
     { keepRevokeError = false }: { keepRevokeError?: boolean } = {},
   ) => {
     const isStale = () => signal?.stale === true || selectedProviderId.current !== id;
+    // A reload for a provider that is no longer selected (a save that finished
+    // after the switch) would only be dropped; it must not touch this pane.
+    if (isStale()) return;
     // A revoke failure belongs to the reload the revoke started; any later
     // load reports only its own outcome.
     if (!keepRevokeError) setRevokeError(null);
