@@ -578,7 +578,11 @@ impl ZaiProvider {
             usage = usage.with_primary_label("Weekly quota");
         }
         if let Some(secondary) = secondary_limit {
-            usage = usage.with_secondary(make_window(secondary));
+            // The provider's default secondary label is "MCP", but this lane
+            // is the longer token window (#1302); name it by its length.
+            usage = usage
+                .with_secondary(make_window(secondary))
+                .with_secondary_label(secondary_token_label(secondary));
         }
         // MCP usage is a separate named window whenever a coding-limit
         // primary exists; with no token limits it already owns the primary.
@@ -610,6 +614,15 @@ impl ZaiProvider {
         let (minutes_per_unit, _, _) = unit_spec(l.unit?)?;
         number.checked_mul(minutes_per_unit)
     }
+}
+
+/// Label for the longer token window in the secondary lane: "Weekly" for a
+/// seven-day window (localized by the tray and the webview), else its length.
+fn secondary_token_label(l: &ZaiLimit) -> String {
+    if ZaiProvider::window_minutes(l) == Some(10_080) {
+        return "Weekly".to_string();
+    }
+    window_label(l).unwrap_or_else(|| "Tokens".to_string())
 }
 
 fn is_monthly_mcp_marker(l: &ZaiLimit) -> bool {
