@@ -383,7 +383,8 @@ the `CodeRabbit` check is pending. Comment `@coderabbitai rate limit` to see whe
 is free; it spends a chat message, not a review.
 
 A green `CodeRabbit` check doesn't mean the PR was reviewed: skipped and
-rate-limited reviews also end green or neutral. Before merging, confirm a
+rate-limited reviews also end green or neutral. Unless an Opus
+fallback review (below) covers the head commit, before merging confirm a
 review by `coderabbitai[bot]` exists on the head commit, it was submitted
 after the latest "Review limit reached" comment was last updated (that
 comment is edited in place), and no review thread is unresolved. A
@@ -406,7 +407,9 @@ a fresh Opus agent, not the one that wrote the change, review the PR instead:
    push, the same kind of review must cover the new commits.
 
 That comment replaces the CodeRabbit review in the merge gate. A green
-`ci/circleci: pr-check`, resolved threads and UI proof are still required.
+`ci/circleci: pr-check`, "Frontend check" when it runs, resolved threads and UI
+proof are still required. If CodeRabbit requested changes on an earlier commit,
+resolve those findings first; the fallback doesn't override them.
 
 Some PRs get no review even when asked: a PR that only changes files
 CodeRabbit excludes by default, such as `pnpm-lock.yaml`, ends with "No

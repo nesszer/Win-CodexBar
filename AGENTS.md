@@ -109,7 +109,7 @@ pnpm run tauri:build
 ### Working from a Mac
 
 - Edit, commit and push on the Mac. The PowerShell scripts and Windows-only code need Windows.
-- Builds and tests: push the branch, open the PR and read its CircleCI result. Don't use a remote Linux box (`box run`, `fco-heavy`) for this repo; clippy with `-D warnings` fails there on `cfg(windows)` code.
+- Builds and tests: push the branch, open the PR as a draft, read its CircleCI result, and mark it ready once that is green. Don't use a remote Linux box (`box run`, `fco-heavy`) for this repo; clippy with `-D warnings` fails there on `cfg(windows)` code.
 - Desktop proof (tray, DPAPI, WebView2, CUA): use the Parallels VM through `scripts/vm.sh`. Start with `scripts/vm.sh doctor`, push, then `sync` and `build`. See [docs/WINDOWS_PROOF.md](docs/WINDOWS_PROOF.md#windows-vm-on-a-mac-parallels).
 - `pnpm proof:check` runs on the Mac.
 
@@ -200,7 +200,7 @@ The React surfaces also run in a plain browser over mocked IPC (`apps/desktop-ta
 
 ### Off-machine proof (Cloudflare)
 
-Cloudflare runtimes are Linux, so they can't prove the Tauri shell, WebView2, the tray or DWM, and never replace the CUA loop. Before any Cloudflare work, read [docs/WINDOWS_PROOF.md](docs/WINDOWS_PROOF.md#off-machine-proof-cloudflare). Creating, deploying or editing a Cloudflare resource needs the user's explicit approval in the current turn. Never delete one, and never upload real settings, cookies, tokens, emails or provider responses.
+Cloudflare runtimes are Linux, so they can't prove the Tauri shell, WebView2, the tray or DWM, and never replace the CUA loop. Before any Cloudflare work, read [docs/WINDOWS_PROOF.md](docs/WINDOWS_PROOF.md#off-machine-proof-cloudflare). Creating, deploying or editing a Cloudflare resource needs the user's explicit approval in the current turn. Never delete one, never reuse, redeploy or bind into another project's resources, and never upload real settings, cookies, tokens, emails or provider responses. Keep Cloudflare tokens out of the repo, logs and PR text.
 
 ## Commits and PRs
 
