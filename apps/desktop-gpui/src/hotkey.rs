@@ -5,9 +5,9 @@
 
 use futures::StreamExt;
 use futures::channel::mpsc;
-use gpui::{App, Global};
 use global_hotkey::hotkey::{Code, HotKey, Modifiers};
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
+use gpui::{App, Global};
 
 struct Registered {
     _manager: GlobalHotKeyManager,
