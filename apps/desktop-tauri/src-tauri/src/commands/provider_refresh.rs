@@ -130,13 +130,22 @@ fn provider_cache_can_skip_refresh(
         })
 }
 
-/// Records that a refresh published a result for `id`.
+/// Records that a refresh published a result for `id`, failed or not.
+///
+/// A failure counts too: the 30 s freshness window dedupes stale-gated
+/// refreshes (launch, flyout, Settings, float bar, timer), and a provider that
+/// is signed out or rate limited would otherwise make each of them refetch
+/// every enabled provider. A forced refresh still retries at once.
 pub(super) fn record_provider_refresh_result(state: &mut AppState, id: ProviderId, fresh: bool) {
-    if fresh {
-        state
-            .provider_cache_updated_at_by_provider
-            .insert(id, std::time::Instant::now());
+    if !fresh {
+        tracing::debug!(
+            provider = id.cli_name(),
+            "provider refresh failed; next stale-gated retry after the freshness window"
+        );
     }
+    state
+        .provider_cache_updated_at_by_provider
+        .insert(id, std::time::Instant::now());
 }
 
 pub(super) fn complete_provider_refresh(
