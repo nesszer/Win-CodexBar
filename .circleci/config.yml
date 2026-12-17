@@ -187,6 +187,11 @@ jobs:
               -NodeVersion $pinnedNode `
               -NodeMajor 24
             if ($LASTEXITCODE -ne 0) { throw "run-circleci-pr-check.ps1 failed with exit code $LASTEXITCODE" }
+            # Everything from here to the target save_cache step prepares
+            # target/ for the cache; its seconds are appended to
+            # step-timings-<slice>.txt at the end so the ci-timings artifact
+            # carries the save-prep cost next to the slice.
+            $savePrepStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
             # A main push whose Rust compile step ran past its limit, or a
             # proven-tree-skipped push checking the cache age, saves a fresh target
             # cache under a unique epoch, so every slow main run saves; every other
@@ -214,9 +219,17 @@ jobs:
             # cache would otherwise carry forever (1.3 GiB grew to 3.3 GiB in a
             # day). It acts only when this job rebuilt codexbar, so every current
             # output was rewritten after $jobStartUtc; deleting an output can only
-            # cost a rebuild, never a wrong result.
+            # cost a rebuild, never a wrong result. The crate names come from
+            # cargo metadata so a crate added to the workspace is pruned without
+            # a script edit; when metadata fails the prune uses its built-in list.
+            $workspaceCrateNames = @()
+            try {
+                $workspaceCrateNames = @(Get-WorkspaceCrateNames -RepoRoot $root)
+            } catch {
+                Write-Host "Workspace crate names unavailable, the stale-output prune uses its built-in list: $($_.Exception.Message)"
+            }
             $trimStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
-            $trim = Remove-StaleWorkspaceOutputs -TargetDebugDir (Join-Path $root 'target\debug') -JobStartUtc $jobStartUtc
+            $trim = Remove-StaleWorkspaceOutputs -TargetDebugDir (Join-Path $root 'target\debug') -JobStartUtc $jobStartUtc -WorkspaceCrateNames $workspaceCrateNames
             Write-Host ("Stale workspace outputs: triggered {0}, removed {1} files and {2} folders ({3:N2} GiB) in {4:N1} s" -f $trim.Triggered, $trim.FilesRemoved, $trim.DirsRemoved, ($trim.BytesRemoved / 1GB), $trimStopwatch.Elapsed.TotalSeconds)
             # Only the newest incremental session of each crate is ever loaded again.
             $pruneStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
@@ -231,6 +244,22 @@ jobs:
             } catch {
                 Write-Host "Source manifest not written, the next job rebuilds every crate: $($_.Exception.Message)"
                 if (Test-Path -LiteralPath $sourceManifest) { Remove-Item -LiteralPath $sourceManifest -Force }
+            }
+            # What the save is about to carry, by top folder, plus this prep
+            # block's seconds appended to the slice's step timings. Logging
+            # only: the save_cache step itself is unchanged.
+            $folderSizes = Get-TargetCacheFolderSizes -TargetDir $targetDir
+            $sizeText = (@($folderSizes.GetEnumerator() | ForEach-Object { '{0} {1:N1} MiB' -f $_.Key, ($_.Value / 1MB) })) -join ', '
+            Write-Host "Target cache size before save: $sizeText"
+            $savePrepSeconds = [math]::Round($savePrepStopwatch.Elapsed.TotalSeconds, 1)
+            Write-Host ("Target cache save prep: {0:N1} s" -f $savePrepSeconds)
+            $timingsPath = Join-Path $env:USERPROFILE "ci-timings\step-timings-$slice.txt"
+            if (Test-Path -LiteralPath $timingsPath -PathType Leaf) {
+                try {
+                    Add-Content -LiteralPath $timingsPath -Value (Format-StepTimingLine -Name 'Target cache save prep' -Seconds $savePrepSeconds) -Encoding UTF8
+                } catch {
+                    Write-Warning "Could not append the save-prep timing to $timingsPath`: $($_.Exception.Message)"
+                }
             }
       - save_cache:
           name: Save Cargo registry and git cache

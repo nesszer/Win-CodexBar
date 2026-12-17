@@ -693,6 +693,17 @@ function Format-SetupTimingLine {
     return ('{0,-32} {1,8}' -f $Name, $secondsText)
 }
 
+# One row of step-timings-<slice>.txt, the same shape local-check.ps1's
+# Write-StepTimings writes: name padded to 48 columns, seconds to one decimal.
+function Format-StepTimingLine {
+    param(
+        [Parameter(Mandatory)][string]$Name,
+        [Parameter(Mandatory)][double]$Seconds
+    )
+    $secondsText = [math]::Round($Seconds, 1).ToString('0.0', [System.Globalization.CultureInfo]::InvariantCulture)
+    return ('{0,-48} {1,10}' -f $Name, $secondsText)
+}
+
 # rustc keeps each crate's incremental state in sessions named
 # s-<start time in base-36 microseconds>-<random>-<svh>, with s-<time>-<random>.lock
 # beside each (s-...-working while a build runs). It loads only the newest
@@ -744,6 +755,49 @@ function Remove-StaleIncrementalSessions {
     return $removed
 }
 
+# Workspace crate names for Remove-StaleWorkspaceOutputs, read from
+# 'cargo metadata --no-deps --format-version 1' so a crate added to the
+# workspace (the upcoming split crates) is pruned without a script edit.
+# packages[].targets[].name covers lib, bin, example, test and build-script
+# targets; each name gets the '-' to '_' mapping rustc applies to crate names.
+# Throws when cargo fails or lists no targets: the caller falls back to the
+# built-in list and logs why, so this never fails the job on its own.
+function Get-WorkspaceCrateNames {
+    param([Parameter(Mandatory)][string]$RepoRoot)
+
+    # Same ProcessStartInfo pattern as Get-BuildScriptStampFromRepo: git and
+    # cargo resolve through PATH, stdout is read as UTF-8, stderr is inherited
+    # so diagnostics reach the job log and can never fill a pipe buffer.
+    $startInfo = New-Object System.Diagnostics.ProcessStartInfo
+    $startInfo.FileName = 'cargo'
+    $startInfo.Arguments = 'metadata --no-deps --format-version 1'
+    $startInfo.WorkingDirectory = $RepoRoot
+    $startInfo.UseShellExecute = $false
+    $startInfo.CreateNoWindow = $true
+    $startInfo.RedirectStandardOutput = $true
+    $startInfo.StandardOutputEncoding = New-Object System.Text.UTF8Encoding($false)
+    $process = [System.Diagnostics.Process]::Start($startInfo)
+    $output = $process.StandardOutput.ReadToEnd()
+    $process.WaitForExit()
+    if ($process.ExitCode -ne 0) { throw "cargo metadata --no-deps failed with exit code $($process.ExitCode)" }
+    $metadata = $output | ConvertFrom-Json
+    if ($null -eq $metadata) { throw 'cargo metadata returned no JSON.' }
+
+    $names = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+    foreach ($package in @($metadata.packages)) {
+        foreach ($target in @($package.targets)) {
+            $name = [string]$target.name
+            if (-not [string]::IsNullOrWhiteSpace($name)) {
+                [void]$names.Add($name.Replace('-', '_'))
+            }
+        }
+    }
+    if ($names.Count -eq 0) { throw 'cargo metadata listed no workspace targets.' }
+    $sorted = [string[]]$names
+    [Array]::Sort($sorted, [System.StringComparer]::Ordinal)
+    return $sorted
+}
+
 # CircleCI only, right before the target cache is saved, next to
 # Remove-StaleIncrementalSessions: when this job rebuilt the codexbar library
 # (its .fingerprint/codexbar-<hash>/lib-codexbar entry written at or after the job start), every
@@ -755,10 +809,16 @@ function Remove-StaleIncrementalSessions {
 # anything written during this job are never touched. Deleting an output is
 # always safe (cargo rebuilds it), it only costs time, so the trigger keeps
 # the prune off jobs that did not rebuild. Per-item failures skip that item.
+#
+# -WorkspaceCrateNames carries the crate names the patterns match, normally
+# from Get-WorkspaceCrateNames (cargo metadata) gathered once by the caller.
+# An empty or missing list falls back to the crates the prune covered before
+# the names came from the workspace, so the prune never goes blind.
 function Remove-StaleWorkspaceOutputs {
     param(
         [Parameter(Mandatory)][string]$TargetDebugDir,
-        [Parameter(Mandatory)][datetime]$JobStartUtc
+        [Parameter(Mandatory)][datetime]$JobStartUtc,
+        [AllowNull()][AllowEmptyCollection()][string[]]$WorkspaceCrateNames = @()
     )
 
     $result = [pscustomobject]@{ Triggered = $false; FilesRemoved = 0; DirsRemoved = 0; BytesRemoved = [long]0 }
@@ -784,9 +844,26 @@ function Remove-StaleWorkspaceOutputs {
     if (-not $triggered) { return $result }
     $result.Triggered = $true
 
-    $depsPattern = '^(lib)?(codexbar|codexbar_desktop_tauri)-[0-9a-f]{16}\.'
-    $examplesPattern = '^fake_[a-z0-9_]+-[0-9a-f]{16}\.'
-    $incrementalPattern = '^(codexbar|codexbar_desktop_tauri|fake_[a-z0-9_]+)-[0-9a-z]+$'
+    # The crate names come from the caller (cargo metadata over the workspace);
+    # an empty list falls back to the crates the prune covered before the names
+    # were read from the workspace. fake_* stays a wildcard so example targets
+    # the metadata did not name are still covered.
+    $crateNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+    foreach ($crateName in @($WorkspaceCrateNames)) {
+        if ([string]::IsNullOrWhiteSpace($crateName)) { continue }
+        [void]$crateNames.Add(([string]$crateName).Replace('-', '_'))
+    }
+    if ($crateNames.Count -eq 0) {
+        [void]$crateNames.Add('codexbar')
+        [void]$crateNames.Add('codexbar_desktop_tauri')
+    }
+    $nameList = [string[]]$crateNames
+    [Array]::Sort($nameList, [System.StringComparer]::Ordinal)
+    $nameAlt = (@($nameList | ForEach-Object { [regex]::Escape($_) })) -join '|'
+
+    $depsPattern = "^(lib)?($nameAlt)-[0-9a-f]{16}\."
+    $examplesPattern = "^($nameAlt|fake_[a-z0-9_]+)-[0-9a-f]{16}\."
+    $incrementalPattern = "^($nameAlt|fake_[a-z0-9_]+)-[0-9a-z]+$"
 
     foreach ($file in [System.IO.Directory]::GetFiles($depsDir)) {
         $name = [System.IO.Path]::GetFileName($file)
@@ -836,6 +913,40 @@ function Remove-StaleWorkspaceOutputs {
     }
 
     return $result
+}
+
+# Byte size of what the target cache save carries, bucketed by top folder:
+# deps, incremental, build and .fingerprint under target\debug plus 'other'
+# for everything else (debug root files, examples, cargo timings, the source
+# manifest, files outside debug). Diagnostics for the pre-save log line only:
+# a missing dir reads as all zeros, unreadable entries are skipped, and a
+# mid-walk failure keeps the buckets counted so far.
+function Get-TargetCacheFolderSizes {
+    param([Parameter(Mandatory)][string]$TargetDir)
+
+    $buckets = [ordered]@{
+        deps           = [long]0
+        incremental    = [long]0
+        build          = [long]0
+        '.fingerprint' = [long]0
+        other          = [long]0
+    }
+    if (-not [System.IO.Directory]::Exists($TargetDir)) { return $buckets }
+    try {
+        foreach ($file in [System.IO.Directory]::EnumerateFiles($TargetDir, '*', [System.IO.SearchOption]::AllDirectories)) {
+            try {
+                $size = ([System.IO.FileInfo]::new($file)).Length
+            } catch { continue }
+            $relative = $file.Substring($TargetDir.Length).TrimStart([char[]]@('\', '/'))
+            $segments = $relative -split '[\\/]'
+            $bucket = 'other'
+            if ($segments.Count -ge 2 -and $segments[0] -ceq 'debug' -and $buckets.Contains($segments[1])) {
+                $bucket = $segments[1]
+            }
+            $buckets[$bucket] += $size
+        }
+    } catch { }
+    return $buckets
 }
 
 <#
