@@ -30,7 +30,7 @@ use crate::core::{
     CostUsageFileUsage, JsonlScanner, ProviderId,
 };
 use crate::cost_reporting_period::{CostReportingPeriod, MAX_ROLLING_DAYS};
-use crate::providers::opencodego::local as opencodego_local;
+use crate::opencodego_local;
 mod claude_breakdowns;
 mod claude_events;
 mod claude_incomplete;

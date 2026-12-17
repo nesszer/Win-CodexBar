@@ -26,6 +26,7 @@ pub mod login;
 pub mod managed_process;
 pub mod notifications;
 pub mod openai_subscription;
+pub mod opencodego_local;
 pub mod power_assertion;
 pub mod process_environment;
 pub mod providers;

@@ -71,19 +71,19 @@ fn fits_cache_budget(rows: &[UsageRow]) -> bool {
 
 type CacheEntry = (DatabaseFingerprint, Arc<Vec<UsageRow>>);
 
-pub(in crate::providers::opencodego) struct ScanCache {
+pub(crate) struct ScanCache {
     entry: Mutex<Option<CacheEntry>>,
 }
 
 impl ScanCache {
-    pub(in crate::providers::opencodego) const fn new() -> Self {
+    pub(crate) const fn new() -> Self {
         Self {
             entry: Mutex::new(None),
         }
     }
 
     /// Process-wide cache shared by the provider fetch and cost-history scans.
-    pub(in crate::providers::opencodego) fn shared() -> &'static Self {
+    pub(crate) fn shared() -> &'static Self {
         static SHARED: ScanCache = ScanCache::new();
         &SHARED
     }
@@ -91,7 +91,7 @@ impl ScanCache {
     /// Return cached rows when the database fingerprint is unchanged,
     /// otherwise run `scan`. The lock is held across the scan so concurrent
     /// refreshes share one read instead of scanning the same file twice.
-    pub(in crate::providers::opencodego) fn read<E>(
+    pub(crate) fn read<E>(
         &self,
         db_path: &Path,
         scan: impl FnOnce() -> Result<Vec<UsageRow>, E>,

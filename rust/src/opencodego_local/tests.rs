@@ -3,66 +3,8 @@ use super::test_db::{
     insert_session_message_raw, insert_step_finish, iso_ms, open_db, write_message_db,
 };
 use super::*;
-use crate::core::RateWindow;
 use chrono::Weekday;
 use std::time::{SystemTime, UNIX_EPOCH};
-
-#[test]
-fn local_fetch_result_keeps_estimate_source_and_reset_windows() {
-    let result = LocalUsageSnapshot {
-        rolling_usage_percent: 12.0,
-        weekly_usage_percent: 23.0,
-        monthly_usage_percent: 34.0,
-        rolling_reset_in_sec: 300,
-        weekly_reset_in_sec: 1_000,
-        monthly_reset_in_sec: 2_000,
-    }
-    .to_fetch_result();
-
-    assert_eq!(
-        result.source_label,
-        super::super::LOCAL_ESTIMATE_SOURCE_LABEL
-    );
-    assert!(result.quota_estimated);
-    assert!(!result.pace_authoritative);
-    assert_eq!(result.usage.primary.used_percent, 12.0);
-    assert_eq!(result.usage.secondary.as_ref().unwrap().used_percent, 23.0);
-    assert_eq!(result.usage.tertiary.as_ref().unwrap().used_percent, 34.0);
-    assert!(result.usage.primary.resets_at.is_some());
-    assert!(result.usage.secondary.as_ref().unwrap().resets_at.is_some());
-    assert!(result.usage.tertiary.as_ref().unwrap().resets_at.is_some());
-}
-
-#[test]
-fn local_fetch_result_pins_window_minutes_and_reset_offsets() {
-    let before = Utc::now();
-    let result = LocalUsageSnapshot {
-        rolling_usage_percent: 12.0,
-        weekly_usage_percent: 23.0,
-        monthly_usage_percent: 34.0,
-        rolling_reset_in_sec: 300,
-        weekly_reset_in_sec: 1_000,
-        monthly_reset_in_sec: 2_000,
-    }
-    .to_fetch_result();
-    let after = Utc::now();
-    let usage = &result.usage;
-    assert_eq!(usage.login_method.as_deref(), Some("OpenCode Go"));
-    let windows = [
-        (&usage.primary, 300, Some(300)),
-        (usage.secondary.as_ref().unwrap(), 1_000, Some(10080)),
-        (usage.tertiary.as_ref().unwrap(), 2_000, None),
-    ];
-    for (window, reset_in, minutes) in windows {
-        let resets_at = window.resets_at.unwrap();
-        assert!(resets_at >= before + Duration::seconds(reset_in));
-        assert!(resets_at <= after + Duration::seconds(reset_in));
-        let expected = minutes.or(RateWindow::monthly_window_minutes(Some(resets_at)));
-        assert_eq!(window.window_minutes, expected);
-        assert!(window.reset_description.is_none());
-    }
-    assert!(usage.extra_rate_windows.is_empty());
-}
 
 fn temp_db_path(label: &str) -> PathBuf {
     let nanos = SystemTime::now()

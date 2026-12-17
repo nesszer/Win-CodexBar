@@ -9,10 +9,10 @@ use rusqlite::Connection;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use super::tokens::{RowTokens, TokenSums};
-use crate::core::{ProviderError, ProviderFetchResult};
+use crate::core::ProviderError;
 use crate::cost_scanner::CostSummary;
 use scan_cache::ScanCache;
+use tokens::{RowTokens, TokenSums};
 
 const FIVE_HOURS_MS: i64 = 5 * 60 * 60 * 1000;
 const WEEK_MS: i64 = 7 * 24 * 60 * 60 * 1000;
@@ -168,24 +168,6 @@ pub struct LocalUsageSnapshot {
     pub rolling_reset_in_sec: i64,
     pub weekly_reset_in_sec: i64,
     pub monthly_reset_in_sec: i64,
-}
-
-impl LocalUsageSnapshot {
-    pub fn to_fetch_result(&self) -> ProviderFetchResult {
-        let now = Utc::now();
-        let at = |percent: f64, reset: i64| (percent, now + Duration::seconds(reset));
-        let snap = super::go_snapshot(
-            at(self.rolling_usage_percent, self.rolling_reset_in_sec),
-            Some(at(self.weekly_usage_percent, self.weekly_reset_in_sec)),
-            Some(at(self.monthly_usage_percent, self.monthly_reset_in_sec)),
-        );
-        // Upstream 0.51 (#2982): local SQLite quota reconstruction is useful
-        // but it is not server-confirmed authority. Keep that distinction in
-        // the data contract so CLI/React can present it without guessing.
-        ProviderFetchResult::new(snap, super::LOCAL_ESTIMATE_SOURCE_LABEL)
-            .with_non_authoritative_pace()
-            .with_estimated_quota()
-    }
 }
 
 /// Candidate (auth.json, opencode.db) pairs for local OpenCode installs.
@@ -535,7 +517,7 @@ fn model_name(raw: &str) -> &str {
 /// Rows outside the `[since, now]` window are dropped; model ids are trimmed and
 /// blanks collapse to `UNKNOWN_MODEL_NAME`. The result is sorted by
 /// `(day_key, model)` for deterministic ordering.
-pub fn daily_model_costs(
+pub(crate) fn daily_model_costs(
     rows: &[UsageRow],
     now: DateTime<Utc>,
     history_days: u32,
@@ -578,7 +560,7 @@ pub fn daily_model_costs(
 }
 
 /// Build the provider-local cost summary for the last `days` days.
-pub fn model_cost_summary_from_rows(
+pub(crate) fn model_cost_summary_from_rows(
     rows: &[UsageRow],
     now: DateTime<Utc>,
     days: u32,
@@ -805,6 +787,7 @@ fn anchored_month(year: i32, month: u32, anchor: &DateTime<Utc>) -> DateTime<Utc
 
 pub(crate) mod codex_history;
 mod scan_cache;
+mod tokens;
 
 #[cfg(test)]
 mod codex_history_tests;

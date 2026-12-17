@@ -6,7 +6,7 @@ use crate::core::{
     row_cache, row_cache_matches, row_cache_needs_recovery,
 };
 use crate::cost_reporting_period::cost_bucket_zone;
-use crate::providers::opencodego::local::codex_history;
+use crate::opencodego_local::codex_history;
 use chrono::{Local, NaiveDate};
 
 /// A complete, non-forked file whose source rows may be (re)priced this pass.

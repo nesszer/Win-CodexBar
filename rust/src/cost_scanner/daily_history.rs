@@ -11,8 +11,8 @@ use super::{
 };
 use crate::core::CostUsageDayRange;
 use crate::cost_reporting_period::cost_bucket_zone;
-use crate::providers::opencodego::local as opencodego_local;
-use crate::providers::opencodego::local::codex_history;
+use crate::opencodego_local;
+use crate::opencodego_local::codex_history;
 
 use super::hourly::{HourlyCostAccumulator, HourlyCostPoint};
 
