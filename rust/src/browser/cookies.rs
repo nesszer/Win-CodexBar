@@ -370,8 +370,8 @@ impl CookieExtractor {
             decrypt_failures
         );
 
-        // Clean up temp file
-        let _cleanup = std::fs::remove_file(&temp_db);
+        // Delete the temp copy now rather than at the end of the function.
+        drop(temp_db);
 
         // If every candidate cookie failed to decrypt and no cookies were recovered,
         // check whether Chromium App-Bound Encryption is the culprit.
@@ -685,8 +685,7 @@ impl CookieExtractor {
             }
         }
 
-        // Clean up
-        let _cleanup = std::fs::remove_file(&temp_db);
+        drop(temp_db);
 
         Ok(cookies)
     }
@@ -718,14 +717,17 @@ impl CookieExtractor {
 
     /// Copy a file to a temp location
     /// Uses Windows-specific file sharing to handle locked files
-    fn copy_to_temp(path: &Path) -> Result<std::path::PathBuf, CookieError> {
+    fn copy_to_temp(path: &Path) -> Result<TempCopy, CookieError> {
         let temp_dir = std::env::temp_dir();
         let file_name = path
             .file_name()
             .unwrap_or_default()
             .to_string_lossy()
             .to_string();
-        let temp_path = temp_dir.join(format!("codexbar_{}_{}", uuid::Uuid::new_v4(), file_name));
+        // The guard exists before the copy starts, so a failed or partial copy
+        // is deleted too.
+        let temp_path =
+            TempCopy(temp_dir.join(format!("codexbar_{}_{}", uuid::Uuid::new_v4(), file_name)));
 
         // On Windows, use FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE
         // to read files that are locked by other processes
@@ -747,13 +749,13 @@ impl CookieExtractor {
             let mut contents = Vec::new();
             src.read_to_end(&mut contents)?;
 
-            let mut dst = File::create(&temp_path)?;
+            let mut dst = File::create(&temp_path.0)?;
             dst.write_all(&contents)?;
         }
 
         #[cfg(not(windows))]
         {
-            std::fs::copy(path, &temp_path)?;
+            std::fs::copy(path, &temp_path.0)?;
         }
 
         Ok(temp_path)
@@ -766,6 +768,24 @@ impl CookieExtractor {
             .map(|c| c.to_header_value())
             .collect::<Vec<_>>()
             .join("; ")
+    }
+}
+
+/// Temp copy of a browser cookie database. Dropping it deletes the file, so
+/// an early return never leaves cookie values in the temp folder (Firefox
+/// stores them in plain text). Drop SQLite handles first: Windows can't
+/// delete a file that is still open.
+struct TempCopy(std::path::PathBuf);
+
+impl AsRef<Path> for TempCopy {
+    fn as_ref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TempCopy {
+    fn drop(&mut self) {
+        let _cleanup = std::fs::remove_file(&self.0);
     }
 }
 
@@ -846,6 +866,27 @@ pub fn get_cookie_header_for_domains(domains: &[&str]) -> Result<String, CookieE
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn temp_copy_is_deleted_on_drop() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("cookies.sqlite");
+        std::fs::write(&source, b"not a database").unwrap();
+
+        let copy = CookieExtractor::copy_to_temp(&source).unwrap();
+        let copied = copy.0.clone();
+        assert!(copied.exists());
+
+        // An early return (here: the copy isn't a database) still drops the guard.
+        let early: Result<(), CookieError> = (|| {
+            let copy = copy;
+            let conn = Connection::open(&copy)?;
+            conn.prepare("SELECT name FROM moz_cookies")?;
+            Ok(())
+        })();
+        assert!(early.is_err());
+        assert!(!copied.exists());
+    }
 
     #[test]
     fn request_scope_keeps_host_and_dotted_parent_cookies_only() {
