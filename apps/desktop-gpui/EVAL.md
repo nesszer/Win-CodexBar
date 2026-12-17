@@ -18,6 +18,25 @@ The spike merges only if GPUI beats the current Tauri + WebView2 shell on this e
 
 Reported, not gating: exe size, cold and incremental build time, and the cost of bumping CI's pinned Rust (GPUI 0.3.0 doesn't build on 1.98).
 
+## Results, round 5 (2026-12-17): stage 2, the float bar
+
+Same seed (`eval/seed3.json`) and the same plain settings file for both shells (weekly lanes, inline reset, scale 150, opacity 100); `eval/floatbar-check.ps1` restores the real settings afterwards.
+
+| Float bar | Tauri | GPUI |
+| --- | --- | --- |
+| Window size (px) | 634 x 32 | 623 x 33 |
+| Topmost / no-activate / took focus | yes / yes / no | yes / yes / no |
+| Processes | 8 | 1 |
+| Private memory | 153.5 MB | 10.1 MB |
+| Working set | 450.9 MB | 30.7 MB |
+| Idle CPU per 10 s | 62-94 ms | 0 ms |
+
+Pixels: `eval/shots/floatbar-gpui.png` beside `floatbar-tauri.png`. Same pills, order, tones, brand icons and borders, reset text and dividers, and the dotted handle; GPUI is 11 px narrower (reset text sizes round differently). GPUI's window sits 4 px higher than the proof origin (vendored border offset on a PopUp window).
+
+Ported: provider filter and order, session plus weekly lanes and the Claude scoped weekly extra, warn and crit tones from the usage thresholds, used-or-left labels, inline reset, horizontal and vertical layout, scale, opacity, dark text, click-through, drag by the handle, and sizing to content. A "Float bar" tray menu item toggles it and saves `float_bar_enabled`. Not ported: the taskbar style, position memory and the cost pill. Not tested: dragging, the tray menu toggle, the vertical layout and click-through (no real mouse in the VM check).
+
+Regressions: none. Tray check and panel interactions match round 4 (hidden idle 14.6 MB private, 16 ms CPU per 10 s; panel heights 761, 346, 386, 761; hover 28,28,30 to 0,120,212).
+
 ## Results, round 4 (2026-12-17): stage 1 of the full port (tray, show/hide, live refresh)
 
 GPUI now owns its own tray icon (the repo's vendored `tray-icon` 0.21, same as the Tauri shell) and fetches live data through the shared `codexbar` backend, so it runs without a seed file.

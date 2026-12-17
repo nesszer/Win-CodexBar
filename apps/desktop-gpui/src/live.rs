@@ -90,6 +90,9 @@ fn window(w: &CoreWindow, pace: Option<Pace>, now: DateTime<Utc>) -> RateWindow 
         reset,
         regenerates: w.reset_regenerates,
         hidden: w.hidden_on_card,
+        informational: w.is_informational,
+        exhausted: w.is_exhausted(),
+        extra_id: None,
         pace,
     }
 }
@@ -166,15 +169,13 @@ fn to_provider(
         ));
     }
     for e in &u.extra_rate_windows {
-        p.windows.push((
-            e.title.clone(),
-            window(
-                &e.window,
-                pace(&e.window, false, WEEKLY_FALLBACK_MINUTES),
-                now,
-            ),
-            Lane::Extra,
-        ));
+        let mut w = window(
+            &e.window,
+            pace(&e.window, false, WEEKLY_FALLBACK_MINUTES),
+            now,
+        );
+        w.extra_id = Some(e.id.clone());
+        p.windows.push((e.title.clone(), w, Lane::Extra));
     }
     p.windows.retain(|(_, w, _)| !w.hidden);
     p
