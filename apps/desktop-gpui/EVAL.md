@@ -254,3 +254,22 @@ Answer key: the Tauri proof fixtures for the session inspector and tool activity
 Checks (`eval/run-sessions.cmd` with `sessions-steps.txt`, background clicks and posted key messages, settings.json restored after): the Sessions tab lists 4 sessions; typing "parser" leaves only "Review the parser fixture"; selecting "Port the session inspector" loads its detail and Turn 1 opens to its two requests; "Index the archived rollouts" shows "Request details exceed the limit."; "Fix the proof harness" shows "unavailable" and its tool activity opens with 6 operations, 2 needing review, longest 48.2 s; Needs review leaves the two bordered rows; the app stayed up. Build and 43 unit tests pass (new: search and sort, six-decimal session cost, tool filters and durations). Looked at full size: every row, figure, outcome and exit code matches the Tauri capture. GPUI shots: `eval/shots/sessions-gpui-{list,search,turn,limit,tools2,attn}.png`.
 
 Fixed during the round: the Tool activity button used the dim secondary text colour; Tauri's is full white.
+
+## Round 13 (2026-12-18): full port vs the v0.87.0 release
+
+Every Settings tab is now ported (General, Usage & Spend, Notifications, Menu Bar, Menu, Advanced, Hooks, About, and all Providers detail sections). Compared against the published Tauri release `CodexBar-0.87.0-portable.exe` (sha256 checked against the release asset), same VM, same seed (`seed3.json`, `spend3.json`), `eval/run-final.cmd`, 5 runs each, medians. Run 1 of each set is the cold launch.
+
+| Metric (median) | Tauri 0.87.0 flyout | GPUI flyout | Tauri 0.87.0 Settings (Providers) | GPUI Settings (Providers) |
+| --- | --- | --- | --- | --- |
+| Time to first painted frame | 1,282 ms | 168 ms | 1,147 ms | 370 ms |
+| Time to window handle | 41 ms | 93 ms | 40 ms | 97 ms |
+| Process-tree private memory | 162.3 MB (8 processes) | 18.3 MB (1) | 145.9 MB (7) | 31.0 MB (1) |
+| Working set | 443.3 MB | 44.9 MB | 393.0 MB | 63.6 MB |
+| Idle CPU per 10 s | 47 ms | 0 ms | 47 ms | 0 ms |
+| Exe size | 48.0 MB | 46.9 MB | | |
+
+Against the merge bar: memory passes (89% lower on the flyout, 79% on Settings), first paint is 3 to 8 times faster, and idle CPU is lower. The window handle still appears about 50 ms later than Tauri's, but Tauri's handle comes about 1.2 s before anything is drawn, so first paint is the user-facing number. The exe grew from 12.5 MB (round 1) to 46.9 MB with the full port (brand icons, fonts, all panes) and is now about the same size as Tauri's.
+
+Parity gaps that remain, each labeled "Not ported to GPUI yet." in the app rather than hidden: text inputs in Providers (API key and cookie editing, gateway URL, quota numbers, WorkBuddy user agent, OpenAI organization ID), the folder and file pickers in Providers and Notifications, Copilot device login, credential revoke, Share's Save PNG, drag sliders in Menu (steppers instead), reset tray panel position, and the light theme. Look checks per pane: `.vmq/batch/{prov,us,about,menu,mb,adv}-*.png` beside the Tauri answer keys.
+
+Verdict: GPUI beats the release on every measured number except time to window handle, and covers every Settings tab. It is not a drop-in replacement until the text-input gaps above are closed; those need one shared GPUI text-input component.
