@@ -780,14 +780,27 @@ function Get-WorkspaceCrateNames {
     $output = $process.StandardOutput.ReadToEnd()
     $process.WaitForExit()
     if ($process.ExitCode -ne 0) { throw "cargo metadata --no-deps failed with exit code $($process.ExitCode)" }
-    $metadata = $output | ConvertFrom-Json
+    return Get-WorkspaceCrateNamesFromMetadata -MetadataJson $output
+}
+
+# Library, binary and example targets only. A build script's outputs are not
+# rewritten when codexbar rebuilds, and test or bench targets can share a
+# third-party crate's name, so pruning by those names would delete live files.
+function Get-WorkspaceCrateNamesFromMetadata {
+    param([AllowEmptyString()][string]$MetadataJson)
+
+    $metadata = $null
+    if (-not [string]::IsNullOrWhiteSpace($MetadataJson)) { $metadata = $MetadataJson | ConvertFrom-Json }
     if ($null -eq $metadata) { throw 'cargo metadata returned no JSON.' }
 
+    $prunableKinds = @('lib', 'rlib', 'dylib', 'cdylib', 'staticlib', 'proc-macro', 'bin', 'example')
     $names = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
     foreach ($package in @($metadata.packages)) {
         foreach ($target in @($package.targets)) {
             $name = [string]$target.name
-            if (-not [string]::IsNullOrWhiteSpace($name)) {
+            $kinds = @($target.kind | ForEach-Object { [string]$_ })
+            $prunable = @($kinds | Where-Object { $prunableKinds -contains $_ }).Count -gt 0
+            if ($prunable -and -not [string]::IsNullOrWhiteSpace($name)) {
                 [void]$names.Add($name.Replace('-', '_'))
             }
         }

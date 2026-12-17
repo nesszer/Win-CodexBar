@@ -1022,6 +1022,20 @@ Assert-Equal $outResult7.FilesRemoved 1 'the fallback prunes only the built-in c
 Assert-True (-not (Test-Path -LiteralPath (Join-Path $deps6 "libcodexbar-$oldHash.rlib"))) 'fallback removes the stale codexbar rlib'
 Assert-True (Test-Path -LiteralPath (Join-Path $deps6 "libcodexbar_base-$oldHash.rlib")) 'fallback keeps codexbar_base, which the built-in list does not know'
 
+Write-Host '==> Workspace crate names from cargo metadata (Get-WorkspaceCrateNamesFromMetadata)'
+$metaJson = @'
+{"packages":[
+ {"name":"codexbar","targets":[{"name":"codexbar","kind":["lib"]},{"name":"codexbar","kind":["bin"]},{"name":"fake-grok-cli","kind":["example"]},{"name":"http","kind":["test"]},{"name":"perf","kind":["bench"]}]},
+ {"name":"codexbar-desktop-tauri","targets":[{"name":"codexbar-desktop-tauri","kind":["bin"]},{"name":"build-script-build","kind":["custom-build"]}]}
+]}
+'@
+$metaNames = Get-WorkspaceCrateNamesFromMetadata -MetadataJson $metaJson
+Assert-Equal ($metaNames -join ',') 'codexbar,codexbar_desktop_tauri,fake_grok_cli' 'metadata names keep lib, bin and example targets with dashes mapped'
+Assert-True (-not ($metaNames -contains 'build_script_build')) 'build scripts are never pruned by name'
+Assert-True (-not ($metaNames -contains 'http')) 'test targets that share a dependency name are skipped'
+Assert-Throws { Get-WorkspaceCrateNamesFromMetadata -MetadataJson '' } 'empty metadata throws so the caller falls back'
+Assert-Throws { Get-WorkspaceCrateNamesFromMetadata -MetadataJson '{"packages":[{"name":"x","targets":[{"name":"build-script-build","kind":["custom-build"]}]}]}' } 'metadata with no prunable targets throws'
+
 Write-Host '==> Step timing row and target size buckets'
 Assert-Equal (Format-StepTimingLine -Name 'Target cache save prep' -Seconds 12.34) ('Target cache save prep'.PadRight(48) + ' ' + '12.3'.PadLeft(10)) 'step timing row is padded and rounded'
 $sizeBase = Join-Path ([IO.Path]::GetTempPath()) ('win-codexbar-size-tests-' + [guid]::NewGuid().ToString('N'))
