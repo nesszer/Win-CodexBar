@@ -394,6 +394,20 @@ thread CodeRabbit left open, reply `@coderabbitai resolve` in that thread; a
 top-level `@coderabbitai resolve` closes every CodeRabbit thread, so use it
 only once each finding is fixed or answered.
 
+When CodeRabbit reports "Review limit reached", don't wait for the reset. Have
+a fresh Opus agent, not the one that wrote the change, review the PR instead:
+
+1. Give it the full diff against `main`, AGENTS.md, and the path instructions
+   and pre-merge checks in .coderabbit.yaml. It only reads; it doesn't edit.
+2. It reports each finding with the file, line and failure it causes, or says
+   there are none.
+3. Fix or answer every finding, then post the result as a PR comment that says
+   "Opus fallback review" and names the head commit it covers. After a later
+   push, the same kind of review must cover the new commits.
+
+That comment replaces the CodeRabbit review in the merge gate. A green
+`ci/circleci: pr-check`, resolved threads and UI proof are still required.
+
 Some PRs get no review even when asked: a PR that only changes files
 CodeRabbit excludes by default, such as `pnpm-lock.yaml`, ends with "No
 files to review". For those, and for non-`main` PRs nobody asked to review,
