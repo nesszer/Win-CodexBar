@@ -11,6 +11,7 @@ pub mod settings;
 pub use region::ZaiRegion;
 pub use settings::ZaiSettingsError;
 
+use crate::locale::LocaleKey;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use reqwest::Url;
@@ -580,9 +581,13 @@ impl ZaiProvider {
         if let Some(secondary) = secondary_limit {
             // The provider's default secondary label is "MCP", but this lane
             // is the longer token window (#1302); name it by its length.
+            let (label, key) = secondary_token_label(secondary);
             usage = usage
                 .with_secondary(make_window(secondary))
-                .with_secondary_label(secondary_token_label(secondary));
+                .with_secondary_label(label);
+            if let Some(key) = key {
+                usage = usage.with_secondary_label_key(key);
+            }
         }
         // MCP usage is a separate named window whenever a coding-limit
         // primary exists; with no token limits it already owns the primary.
@@ -616,13 +621,18 @@ impl ZaiProvider {
     }
 }
 
-/// Label for the longer token window in the secondary lane: "Weekly" for a
-/// seven-day window (localized by the tray and the webview), else its length.
-fn secondary_token_label(l: &ZaiLimit) -> String {
-    if ZaiProvider::window_minutes(l) == Some(10_080) {
-        return "Weekly".to_string();
+/// Label for the longer token window in the secondary lane, with the locale
+/// key the tray and the webview translate it by: Weekly for seven days,
+/// Monthly for thirty. Other lengths keep their plain "N days window" text.
+fn secondary_token_label(l: &ZaiLimit) -> (String, Option<LocaleKey>) {
+    match ZaiProvider::window_minutes(l) {
+        Some(10_080) => ("Weekly".to_string(), Some(LocaleKey::ProviderWeeklyLabel)),
+        Some(43_200) => ("Monthly".to_string(), Some(LocaleKey::ProviderLabelMonthly)),
+        _ => (
+            window_label(l).unwrap_or_else(|| "Tokens".to_string()),
+            None,
+        ),
     }
-    window_label(l).unwrap_or_else(|| "Tokens".to_string())
 }
 
 fn is_monthly_mcp_marker(l: &ZaiLimit) -> bool {
