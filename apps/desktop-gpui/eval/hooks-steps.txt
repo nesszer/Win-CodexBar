@@ -1,0 +1,1 @@
+snap:before;click:328:269;wait:800;snap:rule-added;click:797:101;wait:800;snap:toggled
