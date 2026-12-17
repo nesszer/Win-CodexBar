@@ -159,14 +159,31 @@ pub(crate) fn invalidate_provider_freshness(state: &mut AppState, id: ProviderId
 }
 
 /// Call after a command changes what `id` will fetch with (API key, cookie,
-/// token account): drops pending auto-resume state and the freshness stamp.
+/// token account, revoke): drops pending auto-resume state and the freshness
+/// stamp, then starts a refresh that replaces the one it superseded.
 pub(crate) fn credentials_changed(app: &tauri::AppHandle, id: ProviderId) {
     use tauri::Manager;
     let state = app.state::<std::sync::Mutex<AppState>>();
+    let app = app.clone();
+    apply_credentials_change(&state, id, move || {
+        tauri::async_runtime::spawn(async move {
+            let _refresh = super::refresh_providers(app).await;
+        });
+    });
+}
+
+/// Invalidates `id` under the lock, then calls `restart` once the lock is
+/// released (the refresh it starts takes the same lock).
+pub(crate) fn apply_credentials_change(
+    state: &std::sync::Mutex<AppState>,
+    id: ProviderId,
+    restart: impl FnOnce(),
+) {
     if let Ok(mut guard) = state.lock() {
         guard.auto_resume.clear_provider(id);
         invalidate_provider_freshness(&mut guard, id);
     }
+    let _ = restart;
 }
 
 pub(super) fn complete_provider_refresh(
@@ -324,6 +341,21 @@ mod tests {
             reserve_provider_refresh(&mut state, false, &[ProviderId::Claude], current),
             ProviderRefreshReservation::Reserved { .. }
         ));
+    }
+
+    #[test]
+    fn a_credential_change_starts_a_replacement_refresh_after_unlocking() {
+        // The refresh it supersedes leaves the UI "refreshing" and publishes
+        // nothing, so a credential change must start the one that replaces it.
+        let state = std::sync::Mutex::new(AppState::new());
+        let before = state.lock().unwrap().provider_refresh_generation;
+        let mut restarts = 0;
+        apply_credentials_change(&state, ProviderId::Claude, || {
+            assert!(state.try_lock().is_ok(), "restart must run unlocked");
+            restarts += 1;
+        });
+        assert_eq!(restarts, 1);
+        assert_ne!(state.lock().unwrap().provider_refresh_generation, before);
     }
 
     #[test]
