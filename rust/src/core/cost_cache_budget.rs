@@ -106,6 +106,13 @@ fn estimated_entry_bytes(entry: &CostUsageFileUsage) -> usize {
             bytes += model.len() + 40 + packed.len() * PACKED_VALUE_BYTES;
         }
     }
+    // The saved request split: `{"short":[..3],"long":[..3]}` per day and model.
+    for (day, models) in &entry.codex_request_split {
+        bytes += day.len() + 32;
+        for model in models.keys() {
+            bytes += model.len() + 64 + 6 * PACKED_VALUE_BYTES;
+        }
+    }
     bytes
 }
 
@@ -361,6 +368,7 @@ mod tests {
             codex_unresolved_fork_parent: false,
             codex_request_ledger: None,
             codex_archived: None,
+            codex_request_split: Default::default(),
         }
     }
 
@@ -380,6 +388,26 @@ mod tests {
         assert!(
             estimated_entry_bytes(&with_ledger) - estimated_entry_bytes(&plain) >= ledger_bytes
         );
+    }
+
+    #[test]
+    fn request_split_counts_toward_the_entry_estimate() {
+        let plain = entry(&["2026-08-29"], Some(10), 10);
+        let mut with_split = plain.clone();
+        with_split.codex_request_split.insert(
+            "2026-08-29".to_string(),
+            std::collections::BTreeMap::from([(
+                "gpt-5.6-sol".to_string(),
+                crate::core::CodexRequestSplit {
+                    short: [i64::MAX; 3],
+                    long: [i64::MAX; 3],
+                },
+            )]),
+        );
+        let split_bytes = serde_json::to_string(&with_split.codex_request_split)
+            .unwrap()
+            .len();
+        assert!(estimated_entry_bytes(&with_split) - estimated_entry_bytes(&plain) >= split_bytes);
     }
 
     type TestCache = (

@@ -28,5 +28,6 @@ pub(crate) fn test_file_usage(
         codex_unresolved_fork_parent: false,
         codex_request_ledger: None,
         codex_archived: None,
+        codex_request_split: Default::default(),
     }
 }
