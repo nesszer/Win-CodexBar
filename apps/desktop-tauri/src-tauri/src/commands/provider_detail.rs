@@ -429,7 +429,6 @@ pub fn revoke_provider_credentials(
     // reported together.
     let id = parse_provider_arg(&provider_id)?;
     let provider_id = id.cli_name();
-    crate::auto_resume::clear(&app, id);
     let mut failures: Vec<String> = Vec::new();
 
     let mut keys = ApiKeys::load();
@@ -470,6 +469,10 @@ pub fn revoke_provider_credentials(
             failures.push(format!("Access token: {error}"));
         }
     }
+
+    // Some stores may be cleared even when another failed, so always drop
+    // the old result and refetch.
+    super::provider_refresh::credentials_changed(&app, id);
 
     if failures.is_empty() {
         Ok(())

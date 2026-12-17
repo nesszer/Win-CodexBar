@@ -183,7 +183,7 @@ pub(crate) fn apply_credentials_change(
         guard.auto_resume.clear_provider(id);
         invalidate_provider_freshness(&mut guard, id);
     }
-    let _ = restart;
+    restart();
 }
 
 pub(super) fn complete_provider_refresh(
