@@ -1,0 +1,61 @@
+{
+ "codex": [
+  {
+   "id": "proof-codex-work",
+   "label": "work@example.com — Work",
+   "ordinal": 1,
+   "plan": "Plus",
+   "primary": {
+    "usedPercent": 34,
+    "windowMinutes": 300,
+    "resetsAt": "{{142}}"
+   },
+   "secondary": {
+    "usedPercent": 58,
+    "windowMinutes": 10080,
+    "resetsAt": "{{4510}}"
+   },
+   "updatedAt": "{{-1}}"
+  },
+  {
+   "id": "proof-codex-personal",
+   "label": "personal@example.com — Personal",
+   "ordinal": 2,
+   "plan": "Pro",
+   "primary": {
+    "usedPercent": 9,
+    "windowMinutes": 300,
+    "resetsAt": "{{142}}"
+   },
+   "secondary": {
+    "usedPercent": 17,
+    "windowMinutes": 10080,
+    "resetsAt": "{{4510}}"
+   },
+   "updatedAt": "{{-1}}"
+  }
+ ],
+ "claudeTokens": [
+  {
+   "id": "00000000-0000-4000-8000-00000000c1a2",
+   "label": "Personal",
+   "ordinal": 1
+  },
+  {
+   "id": "00000000-0000-4000-8000-00000000c1a1",
+   "label": "Work",
+   "ordinal": 2,
+   "primary": {
+    "usedPercent": 22,
+    "windowMinutes": 300,
+    "resetsAt": "{{61}}"
+   },
+   "secondary": {
+    "usedPercent": 41,
+    "windowMinutes": 10080,
+    "resetsAt": "{{7230}}"
+   },
+   "updatedAt": "{{-2}}"
+  }
+ ]
+}

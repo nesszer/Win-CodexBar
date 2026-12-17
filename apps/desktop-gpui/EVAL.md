@@ -18,6 +18,29 @@ The spike merges only if GPUI beats the current Tauri + WebView2 shell on this e
 
 Reported, not gating: exe size, cold and incremental build time, and the cost of bumping CI's pinned Rust (GPUI 0.3.0 doesn't build on 1.98).
 
+## Results, round 8 (2026-12-18): account lanes
+
+- **Ported** from `overviewAccountRows.ts` (`src/accounts.rs`), behind "Show all accounts in Overview":
+  - Codex expands over its managed and ambient accounts. Each row reads that account's own snapshot from the disk cache, and windows are compacted.
+  - Claude expands over the claude-swap/tcr pool when it's on, and over token accounts otherwise, with `provider-account-usage-v1.json` as the cache.
+  - Hide personal information labels every row "Account N".
+  - A row with no cached usage shows "No usage data" as a header-only card.
+  - The copy-error button (`CopyIconButton`) copies the error and shows a check for 0.9 s. Its 18 px height sets the header-only card to 50 px, as in Tauri.
+  - All of this is read-only: GPUI never writes the account stores.
+- **Check.** The answer key is the Tauri DOM from the browser proof (fixture `overview-all-accounts` and its private variant, classic panel), with card ids, heights, labels, subtitles and errors.
+  - `eval/accounts-check.ps1` runs GPUI in the VM on `seed-accounts*.json`, which mirror that fixture, with resets stamped at run time.
+  - Both runs match in row order, labels (including "Account 1/2" under privacy), Primary and Secondary rows, percents, reset countdowns, "No usage data" and every card's position.
+  - The windows match: GPUI is 312x750 and Tauri's panel is 310x749, the same frame offset as earlier rounds.
+  - 18 unit tests pass, 7 of them new. Settings were restored afterwards.
+- **Fixed during the check.**
+  - Account rows used the provider's "Session"/"Weekly" labels. Tauri gives them none, so the card falls back to Primary and Secondary.
+  - The header-only height was 45 px. It is 50 px with the copy button.
+- **Not checked:**
+  - The modern panel look. GPUI's card header is still classic-sized; Tauri's modern header-only card is 62 px.
+  - Live disk caches. The VM has no Codex or Claude accounts, so only the seed path was run.
+  - The copy button click, which wasn't driven.
+- **Next:** Settings, tab by tab.
+
 ## Results, round 7 (2026-12-17): card row details
 
 - **Ported** from `CardMetricRow.tsx` and `metricRowModel.ts`:
