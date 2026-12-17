@@ -478,6 +478,9 @@ mod tests {
             exhausted: false,
             extra_id: None,
             pace: None,
+            description_is_detail: false,
+            daily_target: None,
+            block: None,
         }
     }
 

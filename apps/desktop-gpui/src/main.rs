@@ -25,7 +25,7 @@ use gpui::{
     WindowOptions, actions, div, point, prelude::*, px, rgb, rgba, size, svg,
 };
 use gpui_platform::application;
-use model::{Provider, Row, Spend};
+use model::{Display, Provider, Row, RowKind, Spend};
 
 actions!(codexbar, [RefreshAll, QuitApp, NextProvider, PrevProvider]);
 
@@ -204,11 +204,68 @@ const CARD_SEP_H: f32 = 15.0; // 7 + 1 + 7
 const FOOTER_H: f32 = 101.0;
 const SURFACE_PAD: f32 = 5.0;
 
-fn rows_of(p: &Provider) -> Vec<Row> {
+/// Card display settings and the clock the rows are formatted against.
+#[derive(Clone)]
+struct Look {
+    display: Display,
+    now: chrono::DateTime<chrono::Utc>,
+    /// Overview (no provider selected); compact when the layout setting says so.
+    overview: bool,
+}
+
+impl Look {
+    fn load(providers: &[Provider], now: f64) -> Self {
+        let settings = codexbar::settings::Settings::load();
+        Self {
+            display: Display::from_settings(&settings, providers),
+            now: chrono::DateTime::from_timestamp_millis((now * 1000.0) as i64).unwrap_or_default(),
+            overview: true,
+        }
+    }
+
+    fn compact(&self) -> bool {
+        self.overview && self.display.compact_overview
+    }
+}
+
+fn rows_of(p: &Provider, look: &Look) -> Vec<Row> {
     p.windows
         .iter()
-        .map(|(label, w, lane)| model::row(label, w, *lane))
+        .map(|(label, w, lane)| {
+            model::row(
+                label,
+                w,
+                *lane,
+                &p.id,
+                &look.display,
+                look.compact(),
+                look.now,
+            )
+        })
         .collect()
+}
+
+/// The tray draws the "Exhausted" line as a 10 px caption.
+const EXHAUSTED_H: f32 = 13.0;
+const LINE_H: f32 = 13.0;
+
+/// CardMetricRow heights: 6 px gaps between title, bar and text lines.
+fn row_height(r: &Row, classic: bool) -> f32 {
+    let line = 6.0 + LINE_H;
+    match r.kind {
+        RowKind::Blocked | RowKind::Info { .. } => 16.0 + line,
+        RowKind::Metric => {
+            let mut h = 16.0 + 6.0 + if classic { 6.0 } else { 8.0 };
+            if !classic && (r.percent_text.is_some() || r.reset_text.is_some()) {
+                h += line;
+            }
+            h += line * (r.meta_text.is_some() as u8 + r.detail_text.is_some() as u8) as f32;
+            if r.exhausted {
+                h += 6.0 + EXHAUSTED_H;
+            }
+            h
+        }
+    }
 }
 
 /// Tauri clamps an error to 4 lines of 13 px footnote text, wrapped to the
@@ -219,17 +276,14 @@ fn error_lines(p: &Provider) -> usize {
         .map_or(1, |e| e.chars().count().div_ceil(50).clamp(1, 4))
 }
 
-fn card_height(p: &Provider) -> f32 {
-    let rows = rows_of(p);
+fn card_height(p: &Provider, look: &Look) -> f32 {
+    let rows = rows_of(p, look);
     let extra = 13.0 * (error_lines(p) - 1) as f32;
-    extra + rows_height(&rows)
+    extra + rows_height(&rows, look.display.classic)
 }
 
-fn rows_height(rows: &[Row]) -> f32 {
-    let metrics: f32 = rows
-        .iter()
-        .map(|r| if r.meta_text.is_some() { 47.0 } else { 28.0 })
-        .sum::<f32>()
+fn rows_height(rows: &[Row], classic: bool) -> f32 {
+    let metrics: f32 = rows.iter().map(|r| row_height(r, classic)).sum::<f32>()
         + 12.0 * rows.len().saturating_sub(1) as f32;
     6.0 + 33.0 + 6.0 + 1.0 + 16.0 + metrics + 6.0
 }
@@ -241,9 +295,21 @@ fn visible_indices(providers: &[Provider], selected: Option<usize>) -> Vec<usize
     }
 }
 
-fn content_height(providers: &[Provider], spend: Option<&Spend>, selected: Option<usize>) -> f32 {
+fn content_height(
+    providers: &[Provider],
+    spend: Option<&Spend>,
+    selected: Option<usize>,
+    look: &Look,
+) -> f32 {
     let visible = visible_indices(providers, selected);
-    let cards: f32 = visible.iter().map(|&i| card_height(&providers[i])).sum();
+    let look = Look {
+        overview: selected.is_none(),
+        ..look.clone()
+    };
+    let cards: f32 = visible
+        .iter()
+        .map(|&i| card_height(&providers[i], &look))
+        .sum();
     let seps = CARD_SEP_H * visible.len().saturating_sub(1) as f32;
     let spend = if selected.is_none() && spend.is_some() {
         SPEND_H
@@ -260,12 +326,18 @@ struct Panel {
     /// None is Overview (all cards); Some(i) shows provider i only.
     selected: Option<usize>,
     now: f64,
+    look: Look,
     focus: FocusHandle,
 }
 
 impl Panel {
     fn fit_window(&self, window: &mut Window) {
-        let h = content_height(&self.providers, self.spend.as_ref(), self.selected);
+        let h = content_height(
+            &self.providers,
+            self.spend.as_ref(),
+            self.selected,
+            &self.look,
+        );
         window.resize(size(px(PANEL_W), px(h)));
     }
 
@@ -282,6 +354,7 @@ impl Panel {
         self.providers = s.providers.clone();
         self.spend = s.spend.clone();
         self.now = now_secs();
+        self.look = Look::load(&self.providers, self.now);
         if self.selected.is_some_and(|i| i >= self.providers.len()) {
             self.selected = None;
         }
@@ -428,7 +501,7 @@ impl Panel {
             )
     }
 
-    fn bar(r: &Row, color: u32) -> Div {
+    fn bar(r: &Row, color: u32, height: f32) -> Div {
         let x = |pct: f64| CONTENT_W * pct as f32 / 100.0;
         // UsageProgressBar masks: the panel shows through a gap at 90%, then a
         // thin tick sits on top.
@@ -438,32 +511,48 @@ impl Panel {
                 .top_0()
                 .left(px(x(pct) - w / 2.0))
                 .w(px(w))
-                .h(px(6.0))
+                .h(px(height))
                 .bg(c)
         };
         let gap: Hsla = rgba((BG << 8) | 0xe6).into();
+        let radius = height / 2.0;
         let mut bar = div()
             .relative()
-            .mt(px(6.0))
             .w(px(CONTENT_W))
-            .h(px(6.0))
-            .child(div().absolute().size_full().rounded(px(3.0)).bg(white(0.1)))
+            .h(px(height))
+            .child(
+                div()
+                    .absolute()
+                    .size_full()
+                    .rounded(px(radius))
+                    .bg(white(0.1)),
+            )
             .child(
                 div()
                     .absolute()
                     .h_full()
                     .w(px(x(r.fill)))
-                    .rounded(px(3.0))
+                    .rounded(px(radius))
                     .bg(rgb(color)),
             );
-        for &m in &r.markers {
+        let warnings = || r.markers.iter().filter(|m| !m.workday).map(|m| m.percent);
+        for m in warnings() {
             bar = bar.child(strip(m, 5.0, gap));
         }
         if let Some(p) = r.pace_percent {
             bar = bar.child(strip(p, 6.0, gap));
         }
-        for &m in &r.markers {
+        for m in warnings() {
             bar = bar.child(strip(m, 1.0, rgba(0xf5f5f7ad).into()));
+        }
+        // Workday ticks: text-primary at 30% (subtle, 1 px) or 85% (2 px).
+        let (tick_w, tick_a) = if r.high_contrast_ticks {
+            (2.0, 0xd9)
+        } else {
+            (1.0, 0x4d)
+        };
+        for m in r.markers.iter().filter(|m| m.workday) {
+            bar = bar.child(strip(m.percent, tick_w, rgba((TEXT << 8) | tick_a).into()));
         }
         if let Some(p) = r.pace_percent {
             let c = if r.pace_deficit { DEFICIT } else { RESERVE };
@@ -474,37 +563,96 @@ impl Panel {
 
     fn small(text: String) -> Div {
         div()
-            .h(px(13.0))
+            .h(px(LINE_H))
             .text_size(px(10.0))
-            .line_height(px(13.0))
+            .line_height(px(LINE_H))
             .text_color(rgb(TEXT_2))
             .child(text)
     }
 
-    fn metric(r: &Row, color: u32) -> Div {
+    fn title(text: String) -> Div {
         div()
-            .flex()
-            .flex_col()
-            .child(
+            .h(px(16.0))
+            .text_size(px(13.0))
+            .line_height(px(16.0))
+            .font_weight(FontWeight::MEDIUM)
+            .child(text)
+    }
+
+    /// CardMetricRow: blocked status, informational, then classic or modern.
+    fn metric(r: &Row, color: u32, classic: bool) -> Div {
+        let col = div().flex().flex_col().gap(px(6.0));
+        match &r.kind {
+            RowKind::Blocked => {
+                return col
+                    .child(Self::title(r.label.clone()))
+                    .child(Self::small("Blocked by monthly limit".into()));
+            }
+            RowKind::Info { primary, secondary } => {
+                return col.child(Self::title(r.label.clone())).child(
+                    div()
+                        .h(px(LINE_H))
+                        .flex()
+                        .justify_between()
+                        .gap(px(8.0))
+                        .child(Self::small(primary.clone()).text_color(rgb(TEXT)))
+                        .children(secondary.clone().map(Self::small)),
+                );
+            }
+            RowKind::Metric => {}
+        }
+        let col = if classic {
+            let title = match &r.percent_text {
+                Some(p) => format!("{} {p}", r.label),
+                None => r.label.clone(),
+            };
+            col.child(
                 div()
                     .h(px(16.0))
                     .flex()
                     .justify_between()
-                    .child(
-                        div()
-                            .text_size(px(13.0))
-                            .line_height(px(16.0))
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(format!("{} {}", r.label, r.percent_text)),
-                    )
+                    .child(Self::title(title))
                     .children(r.reset_text.clone().map(|t| Self::small(t).mt(px(3.0)))),
             )
-            .child(Self::bar(r, color))
-            .children(r.meta_text.clone().map(|t| Self::small(t).mt(px(6.0))))
+            .child(Self::bar(r, color, 6.0))
+        } else {
+            let head = (r.percent_text.is_some() || r.reset_text.is_some()).then(|| {
+                div()
+                    .h(px(LINE_H))
+                    .flex()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .children(
+                        r.percent_text
+                            .clone()
+                            .map(|p| Self::small(p).text_color(rgb(TEXT))),
+                    )
+                    .children(r.reset_text.clone().map(Self::small))
+            });
+            col.child(Self::title(r.label.clone()))
+                .child(Self::bar(r, color, 8.0))
+                .children(head)
+        };
+        col.children(r.meta_text.clone().map(Self::small))
+            .children(r.detail_text.clone().map(Self::small))
+            .children(r.exhausted.then(|| {
+                div()
+                    .h(px(EXHAUSTED_H))
+                    .text_size(px(10.0))
+                    .line_height(px(EXHAUSTED_H))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(ERROR))
+                    .child("Exhausted")
+            }))
     }
 
     fn card(&self, p: &Provider) -> Div {
-        let rows = rows_of(p);
+        let look = Look {
+            overview: self.selected.is_none(),
+            ..self.look.clone()
+        };
+        let rows = rows_of(p, &look);
+        let classic = look.display.classic;
         let color = accent(&p.id);
         let subtitle = match &p.error {
             Some(e) => div()
@@ -559,7 +707,7 @@ impl Panel {
                     .flex()
                     .flex_col()
                     .gap(px(12.0))
-                    .children(rows.iter().map(|r| Self::metric(r, color))),
+                    .children(rows.iter().map(|r| Self::metric(r, color, classic))),
             )
     }
 
@@ -762,7 +910,8 @@ fn open_flyout(anchor: Option<tray::Anchor>, cx: &mut App) {
         let s = store(cx).read(cx);
         (s.providers.clone(), s.spend.clone())
     };
-    let height = content_height(&providers, spend.as_ref(), None);
+    let look = Look::load(&providers, now_secs());
+    let height = content_height(&providers, spend.as_ref(), None, &look);
     let bounds = Bounds::new(
         flyout_origin(anchor, height, cx),
         size(px(PANEL_W), px(height)),
@@ -804,6 +953,7 @@ fn open_flyout(anchor: Option<tray::Anchor>, cx: &mut App) {
                     spend,
                     selected: None,
                     now: now_secs(),
+                    look,
                     focus,
                 }
             })
