@@ -18,7 +18,7 @@ use crate::providers::{BoundedBodyError, read_bounded_response};
 
 const USAGE_URL: &str = "https://api.sailresearch.com/v2/usage/summary?range=30d";
 const CREDENTIAL_TARGET: &str = "codexbar-sailresearch";
-pub const API_KEY_ENV: &str = "SAIL_API_KEY";
+pub const API_KEY_ENV: &str = crate::provider_config::defaults::SAILRESEARCH_API_KEY_ENV;
 const MAX_RESPONSE_BYTES: usize = 256 * 1024;
 const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 

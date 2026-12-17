@@ -24,7 +24,7 @@ use crate::core::{
 };
 
 const CREDENTIAL_TARGET: &str = "codexbar-ibmbob";
-pub(crate) const API_KEY_ENV: &str = "BOBSHELL_API_KEY";
+pub(crate) const API_KEY_ENV: &str = crate::provider_config::defaults::IBMBOB_API_KEY_ENV;
 const BASE_URL: &str = "https://api.us-east.bob.ibm.com";
 const DASHBOARD_URL: &str = "https://bob.ibm.com";
 const STATUS_URL: &str = "https://status.bob.ibm.com";

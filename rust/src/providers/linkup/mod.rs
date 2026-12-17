@@ -22,7 +22,7 @@ use crate::providers::read_bounded_response;
 
 const BALANCE_URL: &str = "https://api.linkup.so/v1/credits/balance";
 const CREDENTIAL_TARGET: &str = "codexbar-linkup";
-pub const API_KEY_ENV: &str = "LINKUP_API_KEY";
+pub const API_KEY_ENV: &str = crate::provider_config::defaults::LINKUP_API_KEY_ENV;
 const MAX_RESPONSE_BYTES: usize = 256 * 1024;
 const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 const SECTION_TITLE: &str = "Account balance";

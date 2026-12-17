@@ -17,7 +17,8 @@ use crate::core::{
     credentialed_http_client_builder,
 };
 
-pub const DEFAULT_GATEWAY_URL: &str = "http://127.0.0.1:8088";
+pub const DEFAULT_GATEWAY_URL: &str =
+    crate::provider_config::defaults::WAYFINDER_DEFAULT_GATEWAY_URL;
 
 const HEALTH_PATH: &str = "healthz";
 const MODELS_PATH: &str = "router/models";

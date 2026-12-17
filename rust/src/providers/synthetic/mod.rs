@@ -19,7 +19,7 @@ use crate::providers::{BoundedBodyError, read_bounded_response};
 
 const QUOTAS_URL: &str = "https://api.synthetic.new/v2/quotas";
 const CREDENTIAL_TARGET: &str = "codexbar-synthetic";
-pub(crate) const API_KEY_ENV: &str = "SYNTHETIC_API_KEY";
+pub(crate) const API_KEY_ENV: &str = crate::provider_config::defaults::SYNTHETIC_API_KEY_ENV;
 const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 const SEARCH_HOURLY_ID: &str = "synthetic-search-hourly";

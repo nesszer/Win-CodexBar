@@ -24,7 +24,7 @@ mod parser;
 mod projection;
 mod runner;
 mod sanitize;
-mod source;
+use crate::provider_config::claude_swap_source as source;
 
 use chrono::{DateTime, Utc};
 use serde::Serialize;
