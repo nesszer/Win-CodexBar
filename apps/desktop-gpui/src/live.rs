@@ -1,16 +1,15 @@
 //! Live provider data for the GPUI shell: the same codexbar refresh the Tauri
 //! shell runs (settings, stored cookies, API keys, token accounts, the one
 //! provider factory, per-provider timeout), turned straight into the panel
-//! model without the webview bridge. Ports the card-lane pace of
-//! commands/bridge/pace.rs; blocked windows, daily targets and forecasts are
-//! not ported yet (EVAL.md).
+//! model without the webview bridge. Ports the card-lane pace, daily targets
+//! and monthly-limit blocks of commands/bridge.rs; forecasts live in Settings.
 
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use codexbar::core::{
-    FetchContext, PaceStage, ProviderFetchResult, ProviderId, RateWindow as CoreWindow, UsagePace,
-    build_fetch_context, instantiate_provider,
+    BlockedWindows, FetchContext, PaceStage, ProviderFetchResult, ProviderId,
+    RateWindow as CoreWindow, UsagePace, build_fetch_context, instantiate_provider,
 };
 use codexbar::settings::{ApiKeys, ManualCookies, Settings};
 
@@ -76,18 +75,25 @@ fn lane_pace(
     })
 }
 
-fn window(w: &CoreWindow, pace: Option<Pace>, now: DateTime<Utc>) -> RateWindow {
-    // The webview formats "Resets in ..." from resetsAt when the provider
-    // gives no description (metricRowModel.ts).
-    let reset = w.reset_description.clone().or_else(|| {
-        let secs = (w.resets_at? - now).num_seconds() as f64;
-        model::countdown(secs).map(|d| format!("Resets in {d}"))
-    });
+/// Bridge `RateWindowSnapshot` for one lane; the row formats the reset text.
+fn window(
+    id: ProviderId,
+    allows_pace: bool,
+    w: &CoreWindow,
+    pace: Option<Pace>,
+    block: Option<Option<DateTime<Utc>>>,
+    now: DateTime<Utc>,
+) -> RateWindow {
     RateWindow {
         used: w.used_percent,
         remaining: w.remaining_percent(),
         minutes: w.window_minutes.map(f64::from),
-        reset,
+        reset: w
+            .reset_description
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned),
         resets_at: w.resets_at,
         regenerates: w.reset_regenerates,
         hidden: w.hidden_on_card,
@@ -95,6 +101,18 @@ fn window(w: &CoreWindow, pace: Option<Pace>, now: DateTime<Utc>) -> RateWindow 
         exhausted: w.is_exhausted(),
         extra_id: None,
         pace,
+        description_is_detail: w.description_is_detail,
+        daily_target: allows_pace
+            .then(|| {
+                id.pace_capability()
+                    .monthly_daily_target(w, now, &chrono::Local)
+            })
+            .flatten()
+            .map(|t| model::DailyTarget {
+                amount: t.amount,
+                unit: t.unit,
+            }),
+        block,
     }
 }
 
@@ -125,10 +143,13 @@ fn to_provider(
     let u = &result.usage;
     let allows = result.pace_authoritative;
     p.pace_authoritative = allows;
-    let pace = |w: &CoreWindow, card: bool, minutes: u32| {
-        allows
+    let blocked = BlockedWindows::evaluate(id, u, now);
+    let block = |is: bool| is.then_some(blocked.resets_at);
+    let lane = |w: &CoreWindow, card: bool, minutes: u32, is_blocked: bool| {
+        let pace = allows
             .then(|| lane_pace(id, card, w, minutes, now, work_days))
-            .flatten()
+            .flatten();
+        window(id, allows, w, pace, block(is_blocked), now)
     };
     p.plan = u.login_method.clone();
     p.email = u.account_email.clone();
@@ -139,11 +160,7 @@ fn to_provider(
         .unwrap_or_else(|| meta.session_label.to_string());
     p.windows.push((
         primary_label,
-        window(
-            &u.primary,
-            pace(&u.primary, true, SESSION_FALLBACK_MINUTES),
-            now,
-        ),
+        lane(&u.primary, true, SESSION_FALLBACK_MINUTES, blocked.primary),
         Lane::Primary,
     ));
     if let Some(w) = &u.secondary {
@@ -153,30 +170,27 @@ fn to_provider(
             .unwrap_or_else(|| meta.weekly_label.to_string());
         p.windows.push((
             label,
-            window(w, pace(w, true, WEEKLY_FALLBACK_MINUTES), now),
+            lane(w, true, WEEKLY_FALLBACK_MINUTES, blocked.secondary),
             Lane::Secondary,
         ));
     }
     if let Some(w) = &u.model_specific {
         p.windows.push((
             "Model-specific".into(),
-            window(w, pace(w, true, WEEKLY_FALLBACK_MINUTES), now),
+            lane(w, true, WEEKLY_FALLBACK_MINUTES, blocked.model_specific),
             Lane::Tertiary,
         ));
     }
     if let Some(w) = &u.tertiary {
         p.windows.push((
             "Tertiary".into(),
-            window(w, pace(w, true, WEEKLY_FALLBACK_MINUTES), now),
+            lane(w, true, WEEKLY_FALLBACK_MINUTES, blocked.tertiary),
             Lane::Tertiary,
         ));
     }
-    for e in &u.extra_rate_windows {
-        let mut w = window(
-            &e.window,
-            pace(&e.window, false, WEEKLY_FALLBACK_MINUTES),
-            now,
-        );
+    for (i, e) in u.extra_rate_windows.iter().enumerate() {
+        let is_blocked = blocked.extra.get(i).copied().unwrap_or(false);
+        let mut w = lane(&e.window, false, WEEKLY_FALLBACK_MINUTES, is_blocked);
         w.extra_id = Some(e.id.clone());
         p.windows.push((e.title.clone(), w, Lane::Extra));
     }

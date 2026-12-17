@@ -18,6 +18,24 @@ The spike merges only if GPUI beats the current Tauri + WebView2 shell on this e
 
 Reported, not gating: exe size, cold and incremental build time, and the cost of bumping CI's pinned Rust (GPUI 0.3.0 doesn't build on 1.98).
 
+## Results, round 7 (2026-12-17): card row details
+
+- **Ported** from `CardMetricRow.tsx` and `metricRowModel.ts`:
+  - Monthly-limit blocked windows (`BlockedWindows::evaluate` in live data).
+  - Informational windows, detail lines and the "Exhausted" line.
+  - Daily targets, computed with `monthly_daily_target` in live data.
+  - Reset text from `resetsAt`: countdown, absolute or regenerates.
+  - The card display settings: show as used, show pace, reset in place of an exhausted percent, compact Overview, warning markers per provider (including Off), workday ticks, and the classic or modern layout.
+- **Check.** `eval/cards-check.ps1` runs both shells on seed4, which has a blocked session, a daily target in % and in credits, an informational window, a detail line and an exhausted session.
+  - Every row text, color, weight and row height matches the Tauri DOM.
+  - The windows match too: GPUI is 312x664 and Tauri's viewport is 310x663, the same window-frame offset as earlier rounds.
+  - Settings were restored afterwards.
+- **Not checked:**
+  - The modern layout. The VM runs classic; the modern row heights follow the CSS (8 px bar, 13 px head) but haven't been compared with Tauri.
+  - Absolute reset times. Intl may put a narrow no-break space before AM/PM.
+  - Tauri's `normalizeResetDescription` rewording of provider reset text. GPUI shows the provider's text as is.
+- **Next:** account lanes ("Show all accounts in Overview"), then Settings tab by tab.
+
 ## Results, round 6 (2026-12-17): global hotkey, notifications, tray icon settings
 
 - **Global hotkey.** `eval/hotkey-check.ps1` passes. While GPUI runs, its shortcut can't be registered a second time (error 1409); it can be once GPUI exits. A WM_HOTKEY with the wrong id gives 0 presses and one with the right id gives 1. In proof mode the hotkey opens and closes the flyout (1 → 0 → 1). Posted hotkeys carry no foreground right, so in live mode the flyout opens and is then blur-dismissed; a real key press is untested.
@@ -67,7 +85,7 @@ Seed-mode rerun (5 runs each, same as round 3): first paint median 167 ms vs Tau
 
 Not tested: the right-click menu (it opens a modal popup menu that the background driver can't close), placement against a real taskbar icon rect, and DPI above 100%.
 
-Not ported yet: icon mode, provider choice and pace tint settings for the tray icon; per-provider tray menu rows; blocked windows, daily targets and forecasts; the global hotkey; notifications; account lanes; Settings and About (stages 2 and 3 cover the float bar and Settings).
+Not ported yet: icon mode, provider choice and pace tint settings for the tray icon; per-provider tray menu rows; the global hotkey; notifications; account lanes; Settings and About (stages 2 and 3 cover the float bar and Settings).
 
 ## Results, round 3 (2026-12-17): full TrayPanel port
 
