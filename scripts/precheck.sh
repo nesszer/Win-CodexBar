@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # Diff-aware pre-push check for macOS. Runs only the checks the changed files
-# can break, so a warm run stays well under a minute. Not a git hook: run it
-# by hand before pushing (see AGENTS.md "Working from a Mac").
+# can break. Not a git hook: run it by hand before pushing (see AGENTS.md "Working from a Mac").
 #
 #   scripts/precheck.sh           run the selected steps and print a table
 #   scripts/precheck.sh --list    print the selected step keys only
@@ -40,7 +39,7 @@ scope_for_files() {
   local -a steps=(fmt)
   local frontend=0
 
-  if printf '%s\n' "$files" | grep -qE '(^|/)Cargo\.lock$|(^|/)Cargo\.toml$|(^|/)NOTICE$'; then
+  if printf '%s\n' "$files" | grep -qE '(^|/)Cargo\.lock$|(^|/)Cargo\.toml$|(^|/)NOTICE$|^apps/desktop-tauri/package\.json$|^apps/desktop-tauri/pnpm-lock\.yaml$'; then
     steps+=(notices)
   fi
 
@@ -88,6 +87,9 @@ step_frontend() {
   (cd apps/desktop-tauri && pnpm run lint) || rc=1
   (cd apps/desktop-tauri && pnpm run check-locale) || rc=1
   (cd apps/desktop-tauri && pnpm run check:anti-slop) || rc=1
+  (cd apps/desktop-tauri && pnpm run test:anti-slop) || rc=1
+  # Type check only; CI's `pnpm run build` also runs vite build, left to CI.
+  (cd apps/desktop-tauri && pnpm exec tsc --noEmit) || rc=1
   (cd apps/desktop-tauri && pnpm exec vitest run --changed "$PRECHECK_BASE_REF") || rc=1
   return "$rc"
 }
@@ -155,10 +157,10 @@ main() {
   for step in $steps; do
     fn="step_${step//-/_}"
     printf '\n==> %s\n' "$step"
-    start="$EPOCHREALTIME"
+    start="${EPOCHREALTIME:-$(date +%s)}"
     status=0
     "$fn" || status=$?
-    elapsed="$(awk -v s="$start" -v e="$EPOCHREALTIME" 'BEGIN { printf "%.1f", e - s }')"
+    elapsed="$(awk -v s="$start" -v e="${EPOCHREALTIME:-$(date +%s)}" 'BEGIN { printf "%.1f", e - s }')"
     case "$status" in
       0) results+=(PASS) ;;
       77) results+=(SKIP) ;;

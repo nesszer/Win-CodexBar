@@ -189,13 +189,13 @@ This uses `cargo-xwin` with Homebrew `llvm` and `lld`, and builds `target/x86_64
 
 ## Pre-push check on macOS
 
-`scripts/precheck.sh` runs only the checks the pending diff can break, so a warm run stays well under a minute. It is not a git hook; run it by hand before pushing. The diff is `git diff <base>...HEAD` plus uncommitted and untracked files, with `<base>` = `PRECHECK_BASE` or `origin/main`. `--list` prints the selected steps without running them. Every selected step runs even after a failure; the script exits 1 when any step fails.
+`scripts/precheck.sh` runs only the checks the pending diff can break. It covers the fast part of CI's frontend slice; `vite build` is left to CI. It is not a git hook; run it by hand before pushing. The diff is `git diff <base>...HEAD` plus uncommitted and untracked files, with `<base>` = `PRECHECK_BASE` or `origin/main`. `--list` prints the selected steps without running them. Every selected step runs even after a failure; the script exits 1 when any step fails.
 
 | Step | Runs when | What it runs |
 | --- | --- | --- |
 | `fmt` | always | `cargo fmt --all --check` |
-| `notices` | `Cargo.lock`, any `Cargo.toml` or `NOTICE` changed | `pnpm run notices:check` in `apps/desktop-tauri` |
-| `frontend` | `needsFrontendCheck` in `.github/scripts/frontend-check-scope.mjs` says the diff reaches the frontend slice | `pnpm run lint`, `check-locale`, `check:anti-slop` and `vitest run --changed <base>` in `apps/desktop-tauri` |
+| `notices` | `Cargo.lock`, any `Cargo.toml`, `NOTICE`, `apps/desktop-tauri/package.json` or `pnpm-lock.yaml` changed | `pnpm run notices:check` in `apps/desktop-tauri` |
+| `frontend` | `needsFrontendCheck` in `.github/scripts/frontend-check-scope.mjs` says the diff reaches the frontend slice | `pnpm run lint`, `check-locale`, `check:anti-slop`, `test:anti-slop`, `tsc --noEmit` and `vitest run --changed <base>` in `apps/desktop-tauri` |
 | `locale` | `rust/src/locale*` or `apps/desktop-tauri/src/i18n/` changed, and `frontend` did not already run `check-locale` | `pnpm run check-locale` |
 | `ghsafe` | `scripts/gh-safe*` changed | `bash scripts/gh-safe.tests.sh` |
 | `vmsh` | `scripts/vm.sh` or `scripts/vm.tests.sh` changed | `bash scripts/vm.tests.sh` |
