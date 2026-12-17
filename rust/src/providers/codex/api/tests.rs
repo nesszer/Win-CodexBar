@@ -161,6 +161,7 @@ fn external_creds(access_token: &str, last_refresh: Option<DateTime<Utc>>) -> Co
         last_refresh,
         account_email: None,
         plan_claim: None,
+        subscription_period: None,
     }
 }
 
@@ -1036,6 +1037,7 @@ fn credential_email_fills_the_snapshot_but_never_overrides_one() {
         last_refresh: None,
         account_email: Some("parity.user@example.com".to_string()),
         plan_claim: None,
+        subscription_period: None,
     };
     let usage = with_credential_email(UsageSnapshot::new(RateWindow::new(10.0)), &creds);
     assert_eq!(
@@ -1092,6 +1094,8 @@ fn oauth_creds_with_plan_claim(plan_claim: Option<&str>) -> CodexCredentials {
         last_refresh: None,
         account_email: None,
         plan_claim: plan_claim.map(str::to_string),
+        // 此用例只验证套餐来源，凭据不提供订阅周期。
+        subscription_period: None,
     }
 }
 
