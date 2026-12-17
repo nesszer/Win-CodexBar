@@ -195,9 +195,10 @@ function Invoke-WorktreeStorageAudit {
     }
 }
 
-# Hosted pr-check slices. CircleCI runs them on four parallel nodes (see
-# .circleci/config.yml): node 0 runs ci-rust-checks, node 1 runs ci-tests-a,
-# node 2 runs ci-frontend and node 3 runs ci-tests-b. -Slice ci runs every step
+# Hosted pr-check slices. CircleCI runs three of them on three parallel nodes
+# (see .circleci/config.yml): node 0 runs ci-rust-checks, node 1 runs
+# ci-tests-a and node 2 runs ci-tests-b. ci-frontend runs on Linux in
+# .github/workflows/frontend-check.yml. -Slice ci runs every step
 # once; Blacksmith, fork validation and local runs use it. The fast checks run first, so a mistake there fails in about a
 # minute; clippy, the Rust test build and tests come last.
 if ($Slice -ne '') {
@@ -209,14 +210,16 @@ if ($Slice -ne '') {
             Invoke-Step "GitHub write-safety tests" (Resolve-GitBash) @("scripts/gh-safe.tests.sh")
         }
         if ($Slice -in @('ci', 'ci-frontend')) {
+            # Forward slashes: GitHub's Linux frontend-check job runs this slice under pwsh.
             Invoke-Step "Interaction guard script tests" "node" @("--test", ".github/scripts/interaction-guard.test.mjs")
-            Invoke-Step "Frontend install" "pnpm" @("--dir", "apps\desktop-tauri", "install", "--frozen-lockfile")
-            Invoke-Step "Third-party notices freshness" "pnpm" @("--dir", "apps\desktop-tauri", "run", "notices:check")
-            Invoke-Step "Frontend Oxlint" "pnpm" @("--dir", "apps\desktop-tauri", "run", "lint")
-            Invoke-Step "Anti-slop tooling type check" "pnpm" @("--dir", "apps\desktop-tauri", "run", "check:anti-slop")
-            Invoke-Step "Anti-slop rule tests" "pnpm" @("--dir", "apps\desktop-tauri", "run", "test:anti-slop")
-            Invoke-Step "Frontend type check / build" "pnpm" @("--dir", "apps\desktop-tauri", "run", "build")
-            Invoke-Step "Frontend tests" "pnpm" @("--dir", "apps\desktop-tauri", "test")
+            Invoke-Step "Frontend check scope tests" "node" @("--test", ".github/scripts/frontend-check-scope.test.mjs")
+            Invoke-Step "Frontend install" "pnpm" @("--dir", "apps/desktop-tauri", "install", "--frozen-lockfile")
+            Invoke-Step "Third-party notices freshness" "pnpm" @("--dir", "apps/desktop-tauri", "run", "notices:check")
+            Invoke-Step "Frontend Oxlint" "pnpm" @("--dir", "apps/desktop-tauri", "run", "lint")
+            Invoke-Step "Anti-slop tooling type check" "pnpm" @("--dir", "apps/desktop-tauri", "run", "check:anti-slop")
+            Invoke-Step "Anti-slop rule tests" "pnpm" @("--dir", "apps/desktop-tauri", "run", "test:anti-slop")
+            Invoke-Step "Frontend type check / build" "pnpm" @("--dir", "apps/desktop-tauri", "run", "build")
+            Invoke-Step "Frontend tests" "pnpm" @("--dir", "apps/desktop-tauri", "test")
         }
         # Clippy belongs to ci-rust-checks but runs after the frontend steps, so
         # -Slice ci keeps its order: fast checks first, workspace compiles last.

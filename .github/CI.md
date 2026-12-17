@@ -7,6 +7,9 @@ Win-CodexBar separates continuous validation from release signing.
 - GitHub Actions Windows is the sole canonical tag-release producer. Its
   release workflow builds, signs through SignPath, verifies the signed files,
   and creates a draft GitHub Release.
+- Blacksmith Linux runs the frontend slice on PRs in
+  .github/workflows/frontend-check.yml (status "Frontend check"), only when
+  frontend inputs changed. See "Frontend check (Blacksmith Linux)" below.
 - Blacksmith Windows remains a manual reserve workflow in
   .github/workflows/pr-check.yml.
 - interaction-guard.yml is a lightweight GitHub-hosted policy guard.
@@ -18,7 +21,7 @@ tags are ignored by that workflow so CircleCI cannot create a competing
 release build or publisher. The validation job has no GitHub release-write
 credential.
 
-The pr-check job runs on four parallel nodes. All nodes run the same job, so
+The pr-check job runs on three parallel nodes. All nodes run the same job, so
 GitHub still shows one status, `ci/circleci: pr-check`:
 
 - Node 0 runs `-Slice ci-rust-checks`: the CI helper tests, format and
@@ -26,7 +29,7 @@ GitHub still shows one status, `ci/circleci: pr-check`:
 - Node 1 runs `-Slice ci-tests-a`: `cargo test --workspace --no-run
   --timings`, then `cargo test --workspace -- providers:: cli:: commands::`,
   then the generated bridge types drift check.
-- Node 3 runs `-Slice ci-tests-b`: the same test build, then
+- Node 2 runs `-Slice ci-tests-b`: the same test build, then
   `cargo test --workspace -- --skip providers:: --skip cli:: --skip commands::`,
   then the drift and orphan checks. libtest runs a test whose path contains any
   filter and skips one that contains any `--skip`, so the two halves are
@@ -34,8 +37,10 @@ GitHub still shows one status, `ci/circleci: pr-check`:
   in `local-check.ps1`. With `providers::` alone, warm job 2475 took 29 s of
   lib tests on node 1 and 59 s plus 18 s of Tauri tests on node 3, so `cli::`
   and the Tauri `commands::` tests moved to node 1.
-- Node 2 runs `-Slice ci-frontend`: the guard script tests, then the frontend
-  install, notices, lint, anti-slop checks, build and tests.
+- `-Slice ci-frontend` (the guard and scope script tests, then the frontend
+  install, notices, lint, anti-slop checks, build and tests) no longer runs on
+  CircleCI. It moved to Linux on 2026-12-17 (ADR 0007); until then it was
+  node 2 and the test-b slice was node 3, which the history below refers to.
 - `-Slice ci` runs every step once, in the order below: the fast checks,
   then the frontend, then clippy and the Rust tests. Blacksmith, fork
   validation and local runs use it.
@@ -53,7 +58,7 @@ The test nodes run the Rust tests with `RUST_TEST_THREADS=8`. Most tests wait on
 processes, sockets or timeouts, so the lib tests take about 70 s with 8 threads
 instead of 84 s with 4. The 16-thread run was faster, but it slowed one
 timeout-bound PTY test too much. `Get-CiSliceForNode` throws on any split other
-than four nodes, so a parallelism change can't silently drop a slice.
+than three nodes, so a parallelism change can't silently drop a slice.
 
 `scripts/run-circleci-pr-check.ps1` picks the slice from `CIRCLE_NODE_INDEX`
 and `CIRCLE_NODE_TOTAL`. The hosted PR check delegates to
@@ -84,34 +89,34 @@ minute. Caches save only after a green run: keys are immutable, so a run that
 fails before the Rust compile must not claim the key with an empty `target`.
 Each node has its own cache keys (the node index is part of the key). Parallel
 nodes that share one immutable key would race: the first finisher keeps a cache
-that lacks the other node's files, for example the pnpm store, which only node 2
-fills.
+that lacks the other node's files.
 
 Toolchains are not cached on CircleCI. Rust is installed fresh on every run:
 rustup fetches the pinned Rust version over HTTPS from static.rust-lang.org and
 checks each component against that release's manifest, which comes from the
-same host. Only node 2 (`ci-frontend`) needs Node. If the CircleCI image already
+same host. No CircleCI node needs Node now; `-Slice ci` and `ci-frontend`
+still provision it when run. If the CircleCI image already
 reports the exact pinned version, that image Node is used as part of the trusted
 base image, with no download. Otherwise, the official zip is downloaded fresh
 and checked against the SHA-256 pinned in `scripts/circleci-pinned-node.sha256`
 before it is extracted. Any pipeline can write a
 CircleCI cache, so an executable toolchain is never restored from one. Setup
-seconds (Rust, and Node and pnpm on node 2) are written to
+seconds are written to
 `setup-timings-<slice>.txt` in the `ci-timings` artifact.
 
-The build caches (`pr-check-target-v6`, `pr-check-cargo-v2` and
-`pr-check-pnpm-v2`) still restore code that later runs execute: build-script
-and proc-macro binaries, crate sources and pnpm packages. They are kept on
+The build caches (`pr-check-target-v6` and `pr-check-cargo-v2`) still
+restore code that later runs execute: build-script and proc-macro binaries and
+crate sources. (`pr-check-pnpm-v2` is no longer written since the frontend
+slice left CircleCI.) They are kept on
 purpose (decided 2026-12-09) because of where the trust boundary sits:
 - Only people with push access can start a pipeline that writes them. Fork PRs
   never run on CircleCI.
 - The job holds no secrets, and nothing it builds ships.
 
-The worst a planted cache can do is fake a green `pr-check`. If any of the
-three is suspect, bump all three key prefixes together (for example
-`pr-check-target-v6` to `-v7`, `pr-check-cargo-v2` to `-v3`, and
-`pr-check-pnpm-v2` to `-v3`). A restored target cache runs build scripts and
-proc macros, and those can write into the Cargo registry or pnpm store that the
+The worst a planted cache can do is fake a green `pr-check`. If either is
+suspect, bump both key prefixes together (for example `pr-check-target-v6` to
+`-v7` and `pr-check-cargo-v2` to `-v3`). A restored target cache runs build
+scripts and proc macros, and those can write into the Cargo registry that the
 same job saves later, so bumping only one prefix is not enough. The bump only
 protects runs whose config has the new prefixes: the old caches stay in place,
 and a run on a commit without the bump still restores them. Cancel runs that
@@ -190,12 +195,11 @@ fresh build then took 55-61 s and an aged week cache 108-186 s, so the limit
 never fired; it is now 90 s.
 
 A PR branch saves its target cache only when that node's compile step (clippy
-on node 0, the test build on nodes 1 and 3) ran past the same 90 s limit; the
+on node 0, the test build on nodes 1 and 2) ran past the same 90 s limit; the
 provision step writes the decision to `.circleci-target-save`. A fast branch
 build halts before the target save, after the artifacts upload, so a small PR
-skips the 1.3 GiB, 45-67 s target saves on nodes 1 and 3 and the 0.7 GiB one
-on node 0. Node 2 has no compile limit and still saves its small target cache
-(0 s in jobs 2527 and 2541), and the registry and pnpm saves still run before
+skips the 1.3 GiB, 45-67 s target saves on the two test nodes and the 0.7 GiB one
+on node 0. The registry save still runs before
 the halt; their lockfile keys usually exist already, so they upload nothing.
 
 Before the save, `Remove-StaleIncrementalSessions` deletes every incremental
@@ -327,8 +331,8 @@ matches, so a marker committed to the tree never skips a slice. It then reads th
 `target/.circleci-cache-stamp`. A stamp from the same UTC date and 6-hour block
 as now means the cache is fresh, so the node halts and no save runs; a missing
 or stale stamp runs the slice as normal and saves under a unique epoch
-(`-RefreshCheck`). Node 2 (`ci-frontend`) and unsplit runs halt as before, so
-such a job reports green but never counts as proof for a later skip.
+(`-RefreshCheck`). Unsplit runs halt as before. A refresh-check job counts
+as proof for a later skip only when every node ran its slice.
 
 CircleCI's GitHub App trigger and auto-cancel settings live outside the
 repository. Keep PR, default-branch, and budget rules there; do not add a
@@ -438,8 +442,34 @@ in GitHub Actions because SignPath verifies GitHub-hosted build provenance.
 There is no parallel CircleCI tag build.
 
 Keep the existing CircleCI budget gates, cache reuse, and auto-cancel settings.
-Use the manual Blacksmith workflow only when an independent Windows result is
-needed. Protect main and the canonical vX.Y.Z tag namespace.
+Use the manual Blacksmith Windows workflow only when an independent Windows
+result is needed.
+
+## Frontend check (Blacksmith Linux)
+
+`.github/workflows/frontend-check.yml` runs `scripts/local-check.ps1 -Slice
+ci-frontend` under pwsh on `blacksmith-2vcpu-ubuntu-2404` (ADR 0007). Blacksmith
+minutes are limited and shared with `linear-cli`, so the paid job runs only when
+it can find something:
+
+- A free `ubuntu-latest` scope job diffs the PR base against its head with
+  `.github/scripts/frontend-check-scope.mjs`. The paid job runs only when a
+  changed file is under `apps/desktop-tauri/` (not `src-tauri/`) or is one of
+  the outside files the frontend reads (`FRONTEND_READS`: Cargo manifests and
+  lockfile, NOTICE, locale files, the provider spec, bridge fixtures, the
+  check's own scripts). Rust-only, docs-only and CircleCI-only PRs skip it. Any
+  error fails open and runs the check. `frontend-check-scope.test.mjs` fails
+  when a frontend file reads a new `rust/` or `src-tauri/` path the list
+  doesn't cover.
+- Merge-queue runs skip the paid job: strict branch protection already ran it
+  on the PR merged with the current `main`.
+- Fork PRs run on the free `ubuntu-latest` runner, never on Blacksmith.
+- A skipped job reports success, so the required "Frontend check" status never
+  blocks a PR that doesn't need it.
+- `CI_BUDGET_MODE=off` skips the whole workflow.
+- **Out of Blacksmith minutes:** set the Actions variable
+  `FRONTEND_CHECK_RUNNER` to `ubuntu-latest`. Every run moves to GitHub's free
+  runner with no code change; unset it to move back. Protect main and the canonical vX.Y.Z tag namespace.
 
 v0.60.3 is an immutable unsigned release from before the SignPath cutover.
 Do not replace its assets. The first signed release is the next normal version
