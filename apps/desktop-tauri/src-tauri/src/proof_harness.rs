@@ -365,6 +365,36 @@ fn proof_system_theme(proof_mode: bool, raw: Option<&str>) -> Option<&'static st
     }
 }
 
+/// Apply `CODEXBAR_CONFIG` when proof mode is requested, so a proof run reads
+/// and writes its own `settings.json`, `api_keys.json`, `manual_cookies.json`
+/// and `token-accounts.json` instead of the signed-in user's. Setting
+/// `APPDATA` doesn't isolate them: Windows resolves the Roaming folder itself.
+/// A set but invalid `CODEXBAR_PROOF_MODE` still counts, so a broken proof run
+/// never falls back to the real files. Outside proof mode the variable is
+/// ignored. Call before the first settings access.
+pub fn install_config_path_from_env() {
+    let raw = std::env::var_os(codexbar::settings::CONFIG_PATH_ENV);
+    if !config_override_applies(proof_mode_requested(), raw.as_deref()) {
+        return;
+    }
+    if let Some(path) = codexbar::settings::apply_config_path_env() {
+        tracing::info!("proof-harness: settings file {}", path.display());
+    }
+}
+
+/// Gate for `CODEXBAR_CONFIG` in the desktop shell: only a non-blank value in
+/// proof mode applies.
+fn config_override_applies(proof_mode: bool, raw: Option<&std::ffi::OsStr>) -> bool {
+    let set = raw.is_some_and(|raw| raw.to_str().is_none_or(|text| !text.trim().is_empty()));
+    if set && !proof_mode {
+        tracing::warn!(
+            "{} is ignored by the desktop app outside proof mode",
+            codexbar::settings::CONFIG_PATH_ENV
+        );
+    }
+    set && proof_mode
+}
+
 /// Environment variable with a `<x>,<y>` physical-pixel origin for proof
 /// windows. Honored only in proof mode.
 pub const WINDOW_ORIGIN_ENV_VAR: &str = "CODEXBAR_PROOF_WINDOW_ORIGIN";
@@ -1205,6 +1235,16 @@ mod tests {
             // SAFETY: same `ENV_LOCK` guard.
             None => unsafe { std::env::remove_var(WINDOW_ORIGIN_ENV_VAR) },
         }
+    }
+
+    #[test]
+    fn config_path_is_honored_only_in_proof_mode() {
+        use std::ffi::OsStr;
+        let file = Some(OsStr::new(r"C:\proof\settings.json"));
+        assert!(config_override_applies(true, file));
+        assert!(!config_override_applies(false, file));
+        assert!(!config_override_applies(true, None));
+        assert!(!config_override_applies(true, Some(OsStr::new("  "))));
     }
 
     #[test]
