@@ -209,6 +209,38 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_fetch_keeps_stale_gated_refreshes_from_refetching_everything() {
+        // One provider that fails (signed out, rate limited, offline) must not
+        // make every stale-gated refresh in the next 30 s refetch all providers.
+        let mut state = AppState::new();
+        let ok = crate::proof_harness::parse_seed_usage_snapshot(
+            r#"{"providerId":"codex","primary":{"usedPercent":25.0}}"#,
+        )
+        .unwrap();
+        let mut failed = ok.clone();
+        failed.provider_id = ProviderId::Claude.cli_name().to_string();
+        failed.error = Some("Not signed in".into());
+        state.provider_cache.push(ok);
+        state.provider_cache.push(failed);
+        record_provider_refresh_result(&mut state, ProviderId::Codex, true);
+        record_provider_refresh_result(&mut state, ProviderId::Claude, false);
+
+        let generation = state.provider_refresh_generation;
+        let ids = [ProviderId::Codex, ProviderId::Claude];
+        assert_eq!(
+            reserve_provider_refresh(&mut state, false, &ids, generation),
+            ProviderRefreshReservation::Skipped(ProviderRefreshSkipReason::CacheFresh {
+                generation
+            })
+        );
+        // A forced refresh (the user's Refresh button) still retries it.
+        assert!(matches!(
+            reserve_provider_refresh(&mut state, true, &[ProviderId::Claude], generation),
+            ProviderRefreshReservation::Reserved { .. }
+        ));
+    }
+
+    #[test]
     fn fully_seeded_refresh_skips_as_cache_fresh() {
         let mut state = state_with_codex_seed();
         let generation = state.provider_refresh_generation;
