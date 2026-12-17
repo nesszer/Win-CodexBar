@@ -19,8 +19,11 @@ use gpui::{
 };
 use serde_json::Value;
 
+mod activity;
 mod breakdown;
 mod sessions;
+mod share;
+mod trend;
 
 use super::{ACCENT, ERROR, SettingsView};
 use crate::{TEXT, TEXT_2, white};
@@ -64,6 +67,12 @@ pub struct SpendState {
     pub requested: bool,
     pub breakdown: breakdown::BreakdownState,
     pub sessions: sessions::SessionsState,
+    #[allow(dead_code)]
+    pub trend: trend::TrendState,
+    #[allow(dead_code)]
+    pub activity: activity::ActivityState,
+    #[allow(dead_code)]
+    pub share: share::ShareState,
 }
 
 impl Default for SpendState {
@@ -80,6 +89,9 @@ impl Default for SpendState {
             requested: false,
             breakdown: Default::default(),
             sessions: Default::default(),
+            trend: Default::default(),
+            activity: Default::default(),
+            share: Default::default(),
         }
     }
 }
@@ -598,7 +610,7 @@ impl SettingsView {
             );
         }
         if !array(summary, "tokenActivity").is_empty() {
-            body = body.child(self.not_ported_caption("Token activity".into()));
+            body = body.child(self.token_activity(summary, cx));
         }
         if let Some(mix) = self.token_mix(contract) {
             body = body.child(mix);
@@ -608,7 +620,7 @@ impl SettingsView {
         }
         body = body.child(self.spend_card(summary, contract, cx));
         if !array(contract, "daily").is_empty() {
-            body = body.child(self.not_ported_caption("Trend".into()));
+            body = body.child(self.trend_panel(contract, cx));
         }
         body.child(self.ledger(array(contract, "daily"), cx))
     }
@@ -1083,12 +1095,8 @@ impl SettingsView {
             .when(has_payload, |b| {
                 b.on_click(cx.listener(|this, _, _, cx| this.export_spend(cx)))
             });
-        let share = Self::button("spend-share", t(K::UsageSpendShare), false).on_click(
-            cx.listener(|this, _, _, cx| {
-                this.spend.notice = Some(Err("Share Stats is not ported to GPUI yet.".into()));
-                cx.notify();
-            }),
-        );
+        let share = Self::button("spend-share", t(K::UsageSpendShare), false)
+            .on_click(cx.listener(|this, _, _, cx| this.share_stats(cx)));
         fields.push(
             div()
                 .py(px(10.0))
