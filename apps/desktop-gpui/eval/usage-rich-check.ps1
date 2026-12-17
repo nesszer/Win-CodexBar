@@ -55,15 +55,22 @@ function Setting($name) {
 }
 try {
   Get-Process codexbar* -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
-  @{ enabled_providers = @('codex','claude','cursor','gemini','copilot'); ui_language = 'english'; ui_language_follows_system = $false
+  # RICH_SETTINGS: a JSON object in eval\ whose keys replace these defaults.
+  if ($env:RICH_SETTINGS) {
+    $extra = Get-Content -Raw (Join-Path $src $env:RICH_SETTINGS) | ConvertFrom-Json
+  }
+  $cfgObj = @{ enabled_providers = @('codex','claude','cursor','gemini','copilot'); ui_language = 'english'; ui_language_follows_system = $false
      theme = 'dark'; refresh_interval_secs = 300; adaptive_refresh = $false; status_checks_enabled = $true
      start_minimized = $false; start_at_login = $false; check_for_updates = $false; hide_personal_info = $false
-     cost_usage_enabled = $true; spend_dashboard_period = 'rolling:30'; spend_dashboard_hidden_source_ids = @() } | ConvertTo-Json | Set-Content -Path $cfg -Encoding UTF8
-  $env:CODEXBAR_SEED_USAGE_JSON = Join-Path $src 'seed4.json'
+     cost_usage_enabled = $true; spend_dashboard_period = 'rolling:30'; spend_dashboard_hidden_source_ids = @() }
+  if ($env:RICH_SETTINGS) { foreach ($q in $extra.PSObject.Properties) { $cfgObj[$q.Name] = $q.Value } }
+  $cfgObj | ConvertTo-Json -Depth 20 | Set-Content -Path $cfg -Encoding UTF8
+  $env:CODEXBAR_SEED_USAGE_JSON = Join-Path $src $(if ($env:RICH_USAGE_SEED) { $env:RICH_USAGE_SEED } else { 'seed4.json' })
   $seedName = if ($env:RICH_SEED) { $env:RICH_SEED } else { 'usage-spend-rich.json' }
   $env:CODEXBAR_SEED_USAGE_SPEND_JSON = Join-Path $src $seedName
   $env:CODEXBAR_SEED_SESSION_DETAILS_JSON = Join-Path $src 'session-details-seed.json'
-  $env:CODEXBAR_PROOF_MODE = 'settings:usageSpend'
+  $pane = if ($env:RICH_PANE) { $env:RICH_PANE } else { 'usageSpend' }
+  $env:CODEXBAR_PROOF_MODE = "settings:$pane"
   $env:CODEXBAR_PROOF_WINDOW_ORIGIN = '200,40'
   $sw = [Diagnostics.Stopwatch]::StartNew()
   $g = Start-Process (Join-Path $env:USERPROFILE 'cargo-target\gpui-spike\release\codexbar-desktop-gpui.exe') -PassThru
@@ -82,6 +89,7 @@ try {
       'snap'  { Snap $p[1] }
       'wheel' { Wheel ([int]$p[1]) }
       'key'   { foreach ($c in $p[1].ToCharArray()) { [Post]::Key($h, $c) }; Start-Sleep -Milliseconds 500 }
+      'wait'  { Start-Sleep -Milliseconds ([int]$p[1]) }
       'esc'   { [Post]::Vk($h, 0x1B); Start-Sleep -Milliseconds 500 }
       'click' { [Post]::Click($h, [int]$p[1], [int]$p[2]); Start-Sleep -Milliseconds 700 }
     }

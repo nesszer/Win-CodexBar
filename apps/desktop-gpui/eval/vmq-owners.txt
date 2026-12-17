@@ -1,0 +1,13 @@
+# Files each parallel worker may edit (paths from the repo root, bash globs).
+# vmq.sh builds HEAD plus only the named worker's files.
+trend: apps/desktop-gpui/src/settings_window/usage_pane/trend.rs apps/desktop-gpui/src/settings_window/usage_pane/trend/** apps/desktop-gpui/eval/trend-*
+activity: apps/desktop-gpui/src/settings_window/usage_pane/activity.rs apps/desktop-gpui/src/settings_window/usage_pane/activity/** apps/desktop-gpui/eval/activity-*
+share: apps/desktop-gpui/src/settings_window/usage_pane/share.rs apps/desktop-gpui/src/settings_window/usage_pane/share/** apps/desktop-gpui/eval/share-*
+notifications: apps/desktop-gpui/src/settings_window/notifications_pane.rs apps/desktop-gpui/src/settings_window/notifications_pane/** apps/desktop-gpui/eval/notifications-*
+menu_bar: apps/desktop-gpui/src/settings_window/menu_bar_pane.rs apps/desktop-gpui/src/settings_window/menu_bar_pane/** apps/desktop-gpui/eval/menu_bar-*
+menu: apps/desktop-gpui/src/settings_window/menu_pane.rs apps/desktop-gpui/src/settings_window/menu_pane/** apps/desktop-gpui/eval/menu-*
+advanced: apps/desktop-gpui/src/settings_window/advanced_pane.rs apps/desktop-gpui/src/settings_window/advanced_pane/** apps/desktop-gpui/eval/advanced-*
+hooks: apps/desktop-gpui/src/settings_window/hooks_pane.rs apps/desktop-gpui/src/settings_window/hooks_pane/** apps/desktop-gpui/eval/hooks-*
+about: apps/desktop-gpui/src/settings_window/about_pane.rs apps/desktop-gpui/src/settings_window/about_pane/** apps/desktop-gpui/src/settings_window/switcher_dialog.rs apps/desktop-gpui/eval/about-*
+providers: apps/desktop-gpui/src/settings_window/providers_pane.rs apps/desktop-gpui/src/settings_window/providers_pane/** apps/desktop-gpui/eval/providers-*
+lead: apps/desktop-gpui/src/** apps/desktop-gpui/eval/** rust/src/**

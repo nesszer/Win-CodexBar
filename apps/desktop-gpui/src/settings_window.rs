@@ -33,6 +33,14 @@ const CONTENT_LEFT: f32 = 44.0;
 const ACCENT: u32 = 0x0a84ff;
 const MENU_BG: u32 = 0x2c2c2e;
 const ERROR: u32 = 0xff453a;
+mod about_pane;
+mod advanced_pane;
+mod hooks_pane;
+mod menu_bar_pane;
+mod menu_pane;
+mod notifications_pane;
+mod providers_pane;
+mod switcher_dialog;
 mod usage_pane;
 
 const SELECT_CLOSE_GRACE: Duration = Duration::from_millis(400);
@@ -230,6 +238,21 @@ pub struct SettingsView {
     /// Provider order before the last sort or restore (Undo).
     undo_order: Option<(Vec<String>, bool)>,
     spend: usage_pane::SpendState,
+    // Pane state the parallel port fills in.
+    #[allow(dead_code)]
+    notifications: notifications_pane::NotificationsState,
+    #[allow(dead_code)]
+    menu_bar: menu_bar_pane::MenuBarState,
+    #[allow(dead_code)]
+    menu: menu_pane::MenuState,
+    #[allow(dead_code)]
+    advanced: advanced_pane::AdvancedState,
+    #[allow(dead_code)]
+    hooks: hooks_pane::HooksState,
+    #[allow(dead_code)]
+    about: about_pane::AboutState,
+    #[allow(dead_code)]
+    providers: providers_pane::ProvidersState,
 }
 
 /// Lowercase with Latin accents folded, so "Gemini" matches "gémini".
@@ -432,6 +455,13 @@ impl SettingsView {
             drag: None,
             undo_order: None,
             spend: usage_pane::SpendState::default(),
+            notifications: notifications_pane::NotificationsState::new(cx),
+            menu_bar: menu_bar_pane::MenuBarState::new(cx),
+            menu: menu_pane::MenuState::new(cx),
+            advanced: advanced_pane::AdvancedState::new(cx),
+            hooks: hooks_pane::HooksState::new(cx),
+            about: about_pane::AboutState::new(cx),
+            providers: providers_pane::ProvidersState::new(cx),
         }
     }
 
@@ -1940,7 +1970,13 @@ impl SettingsView {
         let body = match self.nav.pane {
             Pane::General => self.general(cx),
             Pane::UsageSpend => self.usage_spend(cx),
-            _ => self.not_ported(),
+            Pane::Notifications => self.notifications_pane(cx),
+            Pane::MenuBar => self.menu_bar_pane(cx),
+            Pane::Menu => self.menu_pane(cx),
+            Pane::Advanced => self.advanced_pane(cx),
+            Pane::Hooks => self.hooks_pane(cx),
+            Pane::About => self.about_pane(cx),
+            Pane::Providers => self.providers_pane(cx),
         };
         div()
             .flex_1()
@@ -1968,62 +2004,18 @@ impl SettingsView {
             )
             .children(self.thumb(true, 22.0, cx))
     }
-
-    fn sheet(&self, cx: &mut Context<Self>) -> AnyElement {
-        div()
-            .id("switcher-sheet")
-            .absolute()
-            .inset_0()
-            .occlude()
-            .bg(gpui::rgba(0x00000080))
-            .flex()
-            .items_center()
-            .justify_center()
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.switcher_sheet = false;
-                cx.notify();
-            }))
-            .child(
-                div()
-                    .id("switcher-dialog")
-                    .w(px(420.0))
-                    .bg(rgb(MENU_BG))
-                    .border_1()
-                    .border_color(white(0.12))
-                    .rounded(px(10.0))
-                    .p(px(16.0))
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.0))
-                    .on_click(|_, _, cx| cx.stop_propagation())
-                    .child(
-                        div()
-                            .text_size(px(13.0))
-                            .font_weight(FontWeight(650.0))
-                            .child(self.t(K::SwitcherShortcutsTitle)),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(12.0))
-                            .text_color(rgb(TEXT_2))
-                            .child("Provider switcher shortcuts are not ported to GPUI yet."),
-                    )
-                    .child(div().flex().justify_end().child(
-                        Self::button("sheet-done", "OK".into(), true).on_click(cx.listener(
-                            |this, _, _, cx| {
-                                this.switcher_sheet = false;
-                                cx.notify();
-                            },
-                        )),
-                    )),
-            )
-            .into_any_element()
-    }
 }
 
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.ensure_spend(cx);
+        self.notifications_ensure(cx);
+        self.menu_bar_ensure(cx);
+        self.menu_ensure(cx);
+        self.advanced_ensure(cx);
+        self.hooks_ensure(cx);
+        self.about_ensure(cx);
+        self.providers_ensure(cx);
         // Scroll bounds land after the first layout; draw the thumbs then.
         if f32::from(self.content_scroll.bounds().size.height) <= 0.0 {
             window.request_animation_frame();
@@ -2076,6 +2068,7 @@ impl Render for SettingsView {
                     .child(self.content(cx)),
             )
             .when(self.switcher_sheet, |d| d.child(self.sheet(cx)))
+            .children(self.share_overlay(cx))
     }
 }
 
