@@ -47,12 +47,18 @@ vi.mock("./sections/UsageDetailsSection", () => ({
 vi.mock("./sections/UsageSourceSection", () => ({ UsageSourceSection: stub("usage-source") }));
 vi.mock("./sections/CookieSourceSection", () => ({ CookieSourceSection: () => null }));
 vi.mock("./sections/RegionSection", () => ({ RegionSection: () => null }));
+// The last credentials callback the pane handed out, so a test can fire one
+// that belongs to a provider that is no longer selected.
+const credentialCallbacks = vi.hoisted(() => ({ last: undefined as (() => void) | undefined }));
 vi.mock("./sections/CredentialsDispatcher", () => ({
-  CredentialsDispatcher: ({ onCredentialsChanged }: { onCredentialsChanged?: () => void }) => (
-    <button type="button" onClick={onCredentialsChanged}>
-      stub-token-saved
-    </button>
-  ),
+  CredentialsDispatcher: ({ onCredentialsChanged }: { onCredentialsChanged?: () => void }) => {
+    credentialCallbacks.last = onCredentialsChanged;
+    return (
+      <button type="button" onClick={onCredentialsChanged}>
+        stub-token-saved
+      </button>
+    );
+  },
 }));
 vi.mock("./ApiKeySection", () => ({ ApiKeySection: stub("api-key") }));
 vi.mock("./CookieSection", () => ({ CookieSection: () => null }));
@@ -432,6 +438,48 @@ describe("ProviderDetailPane", () => {
     });
     await waitFor(() => expect(screen.getByText(/detail offline/)).toBeInTheDocument());
     expect(screen.queryByText(/api_keys.json could not be read/)).not.toBeInTheDocument();
+  });
+
+  it("keeps a revoke failure when a reload for a provider no longer selected starts", async () => {
+    tauri.getProviderDetail.mockResolvedValue(detail("codex"));
+    tauri.getCredentialStorageStatus.mockResolvedValue({
+      apiKeys: "unreadable",
+      manualCookies: "missing",
+      tokenAccounts: "missing",
+      accessTokens: "missing",
+    });
+    const view = await renderPane("codex");
+    const codexReload = credentialCallbacks.last;
+    expect(codexReload).toBeDefined();
+
+    tauri.getProviderDetail.mockResolvedValue(detail("claude"));
+    view.rerender(
+      <ProviderDetailPane
+        providerId="claude"
+        settings={baseSettings}
+        catalog={catalog}
+        resetTimeRelative
+        providerMetrics={baseSettings.providerMetrics}
+        copilotSeatCreditEntitlement={baseSettings.copilotSeatCreditEntitlement}
+        providerAccentColors={baseSettings.providerAccentColors}
+        wayfinderGatewayUrl="http://127.0.0.1:8088"
+        hidePersonalInfo={false}
+        settingsDisabled={false}
+        onSettingsChange={view.onSettingsChange}
+      />,
+    );
+    await screen.findByText("Claude");
+    tauri.revokeProviderCredentials.mockRejectedValue("API key: api_keys.json could not be read");
+    await act(async () =>
+      fireEvent.click(screen.getByRole("button", { name: "CredentialRevokeStored" })),
+    );
+    await waitFor(() =>
+      expect(screen.getByText(/API key: api_keys.json could not be read/)).toBeInTheDocument(),
+    );
+
+    // A save that started on Codex finishes now and reloads Codex.
+    await act(async () => codexReload?.());
+    expect(screen.getByText(/API key: api_keys.json could not be read/)).toBeInTheDocument();
   });
 
   it("ignores a credential reload that finishes after another provider was selected", async () => {
