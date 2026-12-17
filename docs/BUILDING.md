@@ -187,6 +187,24 @@ pnpm --dir apps/desktop-tauri run tauri:build:windows-cross
 
 This uses `cargo-xwin` with Homebrew `llvm` and `lld`, and builds `target/x86_64-pc-windows-msvc/release/codexbar-desktop-tauri.exe`. It catches frontend, Tauri and Windows-target Rust compile errors. It doesn't replace a Windows build: installer packaging, tray behavior, WebView2, DPAPI, startup and smoke install still need a real Windows PC. On a Mac with a Parallels Windows VM, `scripts/vm.sh` runs those in the VM; see [WINDOWS_PROOF.md](./WINDOWS_PROOF.md#windows-vm-on-a-mac-parallels).
 
+## Pre-push check on macOS
+
+`scripts/precheck.sh` runs only the checks the pending diff can break. It covers the fast part of CI's frontend slice; `vite build` is left to CI. It is not a git hook; run it by hand before pushing. The diff is `git diff <base>...HEAD` plus uncommitted and untracked files, with `<base>` = `PRECHECK_BASE` or `origin/main`. `--list` prints the selected steps without running them. Every selected step runs even after a failure; the script exits 1 when any step fails.
+
+| Step | Runs when | What it runs |
+| --- | --- | --- |
+| `fmt` | always | `cargo fmt --all --check` |
+| `notices` | `Cargo.lock`, any `Cargo.toml`, `NOTICE`, `apps/desktop-tauri/package.json` or `pnpm-lock.yaml` changed | `pnpm run notices:check` in `apps/desktop-tauri` |
+| `frontend` | `needsFrontendCheck` in `.github/scripts/frontend-check-scope.mjs` says the diff reaches the frontend slice | `pnpm run lint`, `check-locale`, `check:anti-slop`, `test:anti-slop`, `tsc --noEmit` and `vitest run --changed <base>` in `apps/desktop-tauri` |
+| `locale` | `rust/src/locale*` or `apps/desktop-tauri/src/i18n/` changed, and `frontend` did not already run `check-locale` | `pnpm run check-locale` |
+| `ghsafe` | `scripts/gh-safe*` changed | `bash scripts/gh-safe.tests.sh` |
+| `vmsh` | `scripts/vm.sh` or `scripts/vm.tests.sh` changed | `bash scripts/vm.tests.sh` |
+| `ciscripts` | `scripts/circleci-pr*.ps1`, `scripts/local-check.ps1` or `scripts/run-circleci-pr-check.ps1` changed | `pwsh -NoProfile -File scripts/circleci-pr.tests.ps1`; prints `skipped: no pwsh` without PowerShell |
+| `interaction` | `.github/scripts/` changed | `node --test .github/scripts/*.test.mjs` |
+| `clippy-win` | only with `PRECHECK_WIN_CLIPPY=1` | `scripts/precheck-win-clippy.sh`: Windows-target clippy for the `codexbar` crate through `cargo-xwin` and the Rust version in `scripts/circleci-pinned-rust.txt` (about 50 s warm after a provider edit, 4 min cold, 4.7 GB cache). The Tauri crate stays CI-only. Setup commands are at the top of the script. |
+
+`pnpm` commands run inside `apps/desktop-tauri` so Corepack picks the `packageManager`-pinned version. `scripts/precheck.tests.sh` covers the step selection.
+
 ## Project layout
 
 ```
