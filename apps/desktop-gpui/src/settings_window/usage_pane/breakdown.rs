@@ -28,7 +28,6 @@ pub struct BreakdownState {
     pub expanded_projects: HashSet<String>,
     pub conversations_all: HashSet<String>,
     pub perf_open: HashSet<String>,
-    pub tools_open: HashSet<String>,
 }
 
 pub(super) fn flip(set: &mut HashSet<String>, id: &str) {
@@ -38,7 +37,10 @@ pub(super) fn flip(set: &mut HashSet<String>, id: &str) {
 }
 
 /// `credential-btn credential-btn--secondary` with a runtime id.
-fn small_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Stateful<Div> {
+pub(super) fn small_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+) -> Stateful<Div> {
     div()
         .id(id)
         .flex_none()
@@ -542,7 +544,6 @@ impl SettingsView {
 
     /// ProjectConversations: ranked rows with turn performance and tools.
     fn conversations(&self, project: &str, sessions: &[&Value], cx: &mut Context<Self>) -> Div {
-        let lang = self.lang();
         let capped = &sessions[..sessions.len().min(CONVERSATION_MAX_ROWS)];
         let all = self.spend.breakdown.conversations_all.contains(project);
         let shown = if all {
@@ -590,35 +591,7 @@ impl SettingsView {
             if let Some(perf) = session.get("turnPerformance").filter(|p| p.is_object()) {
                 row = row.child(self.turn_performance(&sid, perf, cx));
             }
-            let open = self.spend.breakdown.tools_open.contains(&sid);
-            let key = sid.clone();
-            row = row.child(
-                div()
-                    .pl(px(CONVERSATION_INDENT))
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.0))
-                    .child(
-                        div().flex().child(
-                            small_button(
-                                SharedString::from(format!("spend-tools-{sid}")),
-                                get_text(lang, K::UsageSpendToolsTitle),
-                            )
-                            .on_click(cx.listener(
-                                move |this, _, _, cx| {
-                                    flip(&mut this.spend.breakdown.tools_open, &key);
-                                    cx.notify();
-                                },
-                            )),
-                        ),
-                    )
-                    .when(open, |d| {
-                        d.child(Self::caption(format!(
-                            "{}: not ported to GPUI yet.",
-                            get_text(lang, K::UsageSpendToolsTitle)
-                        )))
-                    }),
-            );
+            row = row.child(self.tool_activity(&format!("proj:{sid}"), &sid, cx));
             col = col.child(row);
         }
         if capped.len() > CONVERSATION_INITIAL_ROWS {

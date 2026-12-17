@@ -214,6 +214,7 @@ pub struct SettingsView {
     forward: Vec<Nav>,
     search: String,
     search_focus: FocusHandle,
+    spend_search_focus: FocusHandle,
     popup: Option<Popup>,
     /// The popup the last outside click closed, so the click on its own
     /// button doesn't reopen it.
@@ -418,6 +419,7 @@ impl SettingsView {
             forward: Vec::new(),
             search: String::new(),
             search_focus,
+            spend_search_focus: cx.focus_handle(),
             popup: None,
             closed: None,
             recording: false,

@@ -20,6 +20,7 @@ use gpui::{
 use serde_json::Value;
 
 mod breakdown;
+mod sessions;
 
 use super::{ACCENT, ERROR, SettingsView};
 use crate::{TEXT, TEXT_2, white};
@@ -62,6 +63,7 @@ pub struct SpendState {
     pub generation: u64,
     pub requested: bool,
     pub breakdown: breakdown::BreakdownState,
+    pub sessions: sessions::SessionsState,
 }
 
 impl Default for SpendState {
@@ -77,6 +79,7 @@ impl Default for SpendState {
             generation: 0,
             requested: false,
             breakdown: Default::default(),
+            sessions: Default::default(),
         }
     }
 }
@@ -295,6 +298,7 @@ impl SettingsView {
                     Ok(v) => {
                         this.spend.summary = Some(v);
                         this.spend.error = None;
+                        this.sync_session_detail(cx);
                     }
                     Err(e) => this.spend.error = Some(e),
                 }
@@ -730,9 +734,7 @@ impl SettingsView {
             SpendView::Providers => self.provider_groups(summary, contract, cx),
             SpendView::Models => self.models_view(summary, cx),
             SpendView::Projects => self.projects_view(contract, cx),
-            SpendView::Sessions => self
-                .not_ported_caption(t(K::UsageSpendViewSessions))
-                .mt(px(0.0)),
+            SpendView::Sessions => self.sessions_view(contract, cx),
         };
         div()
             .mt(px(28.0))
