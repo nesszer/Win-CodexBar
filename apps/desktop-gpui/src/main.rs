@@ -23,6 +23,7 @@ struct Card {
 
 struct Panel {
     cards: Vec<Card>,
+    refreshes: u32,
 }
 
 fn load_cards() -> Vec<Card> {
@@ -43,25 +44,37 @@ fn load_cards() -> Vec<Card> {
 }
 
 fn card_from_snapshot(s: &Value) -> Card {
-    let text = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or_default().to_owned();
-    let meters = [("primary", "primaryLabel"), ("secondary", "secondaryLabel"), ("modelSpecific", "tertiaryLabel")]
-        .into_iter()
-        .filter_map(|(key, label_key)| {
-            let w = s.get(key)?;
-            let used = w.get("usedPercent").and_then(Value::as_f64)? as f32 / 100.0;
-            let label = s.get(label_key).and_then(Value::as_str).unwrap_or(key);
-            Some(Meter {
-                label: label.to_owned().into(),
-                used: used.clamp(0.0, 1.0),
-                detail: text(w, "resetDescription").into(),
-            })
+    let text = |v: &Value, k: &str| {
+        v.get(k)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let meters = [
+        ("primary", "primaryLabel"),
+        ("secondary", "secondaryLabel"),
+        ("modelSpecific", "tertiaryLabel"),
+    ]
+    .into_iter()
+    .filter_map(|(key, label_key)| {
+        let w = s.get(key)?;
+        let used = w.get("usedPercent").and_then(Value::as_f64)? as f32 / 100.0;
+        let label = s.get(label_key).and_then(Value::as_str).unwrap_or(key);
+        Some(Meter {
+            label: label.to_owned().into(),
+            used: used.clamp(0.0, 1.0),
+            detail: text(w, "resetDescription").into(),
         })
-        .collect();
-    Card { name: text(s, "displayName").into(), meters }
+    })
+    .collect();
+    Card {
+        name: text(s, "displayName").into(),
+        meters,
+    }
 }
 
 impl Render for Panel {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .size_full()
             .flex()
@@ -71,6 +84,24 @@ impl Render for Panel {
             .bg(rgb(0x1e1f22))
             .text_color(rgb(0xe6e6e6))
             .text_sm()
+            .child(
+                div()
+                    .id("refresh")
+                    .px_3()
+                    .py_2()
+                    .rounded_md()
+                    .bg(if self.refreshes % 2 == 0 {
+                        rgb(0x3a3b3f)
+                    } else {
+                        rgb(0x2f6f3a)
+                    })
+                    .hover(|s| s.bg(rgb(0x4a4b50)))
+                    .child(format!("Refresh ({})", self.refreshes))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.refreshes += 1;
+                        cx.notify();
+                    })),
+            )
             .children(self.cards.iter().map(card))
     }
 }
@@ -105,9 +136,20 @@ fn meter(m: &Meter) -> impl IntoElement {
                 .w_full()
                 .rounded_md()
                 .bg(rgb(0x3a3b3f))
-                .child(div().h_full().w(relative(m.used)).rounded_md().bg(rgb(0x4f9dff))),
+                .child(
+                    div()
+                        .h_full()
+                        .w(relative(m.used))
+                        .rounded_md()
+                        .bg(rgb(0x4f9dff)),
+                ),
         )
-        .child(div().text_xs().text_color(rgb(0x9a9a9a)).child(m.detail.clone()))
+        .child(
+            div()
+                .text_xs()
+                .text_color(rgb(0x9a9a9a))
+                .child(m.detail.clone()),
+        )
 }
 
 fn main() {
@@ -119,7 +161,12 @@ fn main() {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 ..Default::default()
             },
-            |_, cx| cx.new(|_| Panel { cards }),
+            |_, cx| {
+                cx.new(|_| Panel {
+                    cards,
+                    refreshes: 0,
+                })
+            },
         )
         .detach_and_log_err(cx);
     });

@@ -39,12 +39,17 @@ use crate::*;
 use gpui::*;
 use windows::Win32::Graphics::Gdi::{RDW_INVALIDATE, RedrawWindow};
 
+/// CodexBar patch: how often an idle vsync thread still checks presentability.
+const IDLE_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(250);
+
 struct TrackedWindow {
     handle: SafeHwnd,
     frame_signal: Arc<PlatformFrameSignal>,
     /// Whether the window was presentable at the last vsync. Only the vsync
     /// thread uses it.
     presentable: AtomicBool,
+    /// CodexBar patch: shared with the window; true while GPUI wants a frame.
+    frame_wanted: Arc<AtomicBool>,
 }
 
 impl TrackedWindow {
@@ -474,6 +479,18 @@ impl WindowsPlatform {
             .spawn(move || {
                 let vsync_provider = VSyncProvider::new();
                 loop {
+                    // CodexBar patch: with no frame demand, sleep instead of waking at
+                    // every vblank. The timeout keeps presentability tracking and the
+                    // device monitor running at a low rate.
+                    let idle = all_windows.upgrade().is_some_and(|windows| {
+                        !windows
+                            .read()
+                            .iter()
+                            .any(|w| w.frame_wanted.load(Ordering::Acquire))
+                    });
+                    if idle {
+                        park_vsync_thread(IDLE_POLL_INTERVAL);
+                    }
                     let signal_source = vsync_provider.wait_for_vsync();
                     let signal_at = PlatformFrameSignal::capture(gpui_scheduler::Instant::now);
                     if stop.load(Ordering::Acquire) {
@@ -506,6 +523,9 @@ impl WindowsPlatform {
                                 // paint until shown, so don't latch a signal.
                                 hwnd.frame_signal.take();
                             }
+                        }
+                        if !hwnd.frame_wanted.swap(false, Ordering::AcqRel) {
+                            continue;
                         }
                         unsafe {
                             RedrawWindow(Some(hwnd.as_raw()), None, None, RDW_INVALIDATE)
@@ -783,6 +803,7 @@ impl Platform for WindowsPlatform {
             handle: handle.into(),
             frame_signal: window.state.frame_signal.clone(),
             presentable: AtomicBool::new(false),
+            frame_wanted: window.state.frame_wanted.clone(),
         });
 
         Ok(Box::new(window))

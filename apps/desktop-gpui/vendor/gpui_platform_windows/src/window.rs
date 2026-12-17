@@ -58,6 +58,8 @@ pub struct WindowsWindowState {
 
     pub callbacks: Callbacks,
     pub frame_signal: Arc<PlatformFrameSignal>,
+    /// CodexBar patch: set when GPUI wants a frame; the vsync thread redraws only these windows.
+    pub frame_wanted: Arc<AtomicBool>,
     pub input_handler: Cell<Option<PlatformInputHandler>>,
     pub ime_enabled: Cell<bool>,
     pub pending_surrogate: Cell<Option<u16>>,
@@ -174,6 +176,7 @@ impl WindowsWindowState {
             min_size,
             callbacks,
             frame_signal: Arc::new(PlatformFrameSignal::new()),
+            frame_wanted: Arc::new(AtomicBool::new(true)),
             input_handler: Cell::new(input_handler),
             ime_enabled: Cell::new(true),
             pending_surrogate: Cell::new(pending_surrogate),
@@ -991,6 +994,21 @@ impl PlatformWindow for WindowsWindow {
 
     fn on_request_frame(&self, callback: Box<dyn FnMut(RequestFrameOptions)>) {
         self.state.callbacks.request_frame.set(Some(callback));
+    }
+
+    fn frame_waker(&self) -> Option<Rc<dyn Fn()>> {
+        let frame_wanted = self.state.frame_wanted.clone();
+        Some(Rc::new(move || {
+            frame_wanted.store(true, std::sync::atomic::Ordering::Release);
+            wake_vsync_thread();
+        }))
+    }
+
+    fn schedule_frame(&self) {
+        self.state
+            .frame_wanted
+            .store(true, std::sync::atomic::Ordering::Release);
+        wake_vsync_thread();
     }
 
     fn on_input(&self, callback: Box<dyn FnMut(PlatformInput) -> DispatchEventResult>) {

@@ -18,7 +18,32 @@ The spike merges only if GPUI beats the current Tauri + WebView2 shell on this e
 
 Reported, not gating: exe size, cold and incremental build time, and the cost of bumping CI's pinned Rust (GPUI 0.3.0 doesn't build on 1.98).
 
-## Results (2026-12-17, Windows 11 VM on an iMac Pro, 5 runs each)
+## Results, round 2 (2026-12-17): first paint, idle CPU fix
+
+Changes since round 1:
+
+- `eval.ps1` now also measures **first paint**: it samples the largest visible, uncloaked window of the process tree from the screen (48x48 grid) for 3 s, and reports the first sample that matches the settled frame (97% of samples within tolerance). The same method runs for both apps.
+- **Idle CPU fix.** gpui_platform_windows 0.3.0 doesn't implement GPUI's `frame_waker` hook, so its vsync thread invalidated every window at every vblank. The vendored, patched copy (`vendor/gpui_platform_windows`, see its PATCHED.md) redraws only windows that asked for a frame and sleeps while none do.
+- `eval/click-check.ps1` checks that the patched window still redraws on input. It posts a background click (no focus change) on a new Refresh button: two idle samples 1 s apart matched 100%, and after the click 7% of samples changed.
+
+Medians of 5 runs, same VM and seed:
+
+| Metric | Tauri (main, release) | GPUI + patch | Bar | Pass |
+| --- | --- | --- | --- | --- |
+| Process-tree private memory | 157.9 MB (8 processes) | 13.2 MB (1 process) | 40% lower | yes (92% lower) |
+| First paint, warm | 1,142 ms | 367 ms | no worse | yes (3.1x faster) |
+| Time to window handle, warm | 53 ms | 78 ms | report only (see below) | |
+| Idle CPU per 10 s | 47 ms | 0 ms | no worse | yes |
+| Parity with the flyout | full TrayPanel | usage meters + one button | full | no |
+| Exe size | 45.8 MB | 12.5 MB | report only | |
+
+Bar 2 said "time to first window". Round 1 used the window handle because first paint wasn't measured yet; a handle isn't something a user sees, so round 2 judges bar 2 on first paint and reports the handle time. GPUI still gets its handle 25 ms later.
+
+Not covered: the tray icon and menu, hiding and reshowing the flyout, animations under the patch, DPI scaling, and any panel content beyond the meters.
+
+Verdict: GPUI now beats Tauri on memory, first paint and idle CPU, but parity still fails, so don't merge. Next: port the full TrayPanel (and the tray icon and menu) to GPUI, then rerun this eval and add screenshot parity checks.
+
+## Results, round 1 (2026-12-17, Windows 11 VM on an iMac Pro, 5 runs each)
 
 | Metric (median) | Tauri (main, release) | GPUI spike | Bar | Pass |
 | --- | --- | --- | --- | --- |

@@ -20,6 +20,27 @@ static QPC_TICKS_PER_SECOND: LazyLock<u64> = LazyLock::new(|| {
     frequency as u64
 });
 
+// CodexBar patch: lets the vsync thread sleep while no window wants a frame.
+static FRAME_DEMAND: (std::sync::Mutex<bool>, std::sync::Condvar) =
+    (std::sync::Mutex::new(false), std::sync::Condvar::new());
+
+/// Wakes the vsync thread because a window wants a frame.
+pub(crate) fn wake_vsync_thread() {
+    let (lock, cvar) = &FRAME_DEMAND;
+    *lock.lock().unwrap_or_else(|e| e.into_inner()) = true;
+    cvar.notify_one();
+}
+
+/// Sleeps until [`wake_vsync_thread`] or `timeout`, whichever comes first.
+pub(crate) fn park_vsync_thread(timeout: Duration) {
+    let (lock, cvar) = &FRAME_DEMAND;
+    let guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut woken, _) = cvar
+        .wait_timeout_while(guard, timeout, |woken| !*woken)
+        .unwrap_or_else(|e| e.into_inner());
+    *woken = false;
+}
+
 const VSYNC_INTERVAL_THRESHOLD: Duration = Duration::from_millis(1);
 const DEFAULT_VSYNC_INTERVAL: Duration = Duration::from_micros(16_666); // ~60Hz
 

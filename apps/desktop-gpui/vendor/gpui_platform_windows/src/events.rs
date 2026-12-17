@@ -1384,6 +1384,8 @@ impl WindowsWindowInner {
             // `begin_vsync_thread`), so the deferred frame still gets drawn,
             // at most one vsync late.
             unsafe { ValidateRect(Some(handle), None).ok().log_err() };
+            self.state.frame_wanted.store(true, std::sync::atomic::Ordering::Release);
+            wake_vsync_thread();
             return Some(0);
         };
         let mut request_frame = self.state.callbacks.request_frame.take()?;

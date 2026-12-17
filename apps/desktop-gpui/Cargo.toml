@@ -13,6 +13,10 @@ gpui = "0.3.0"
 gpui_platform = { version = "0.3.0", features = ["font-kit"] }
 serde_json = "1"
 
+# Demand-driven frames on Windows; see vendor/gpui_platform_windows/PATCHED.md.
+[patch.crates-io]
+gpui_platform_windows = { path = "vendor/gpui_platform_windows" }
+
 [profile.release]
 opt-level = 3
 lto = "thin"
