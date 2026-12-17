@@ -3,6 +3,7 @@
 //! stub in `providers_pane/`. The sidebar already exists in settings_window.rs
 //! (`sidebar_providers`, `provider_row`) and is not ported here.
 use super::*;
+pub(crate) use crate::text_input::{TextInput, TextInputEvent};
 
 mod accent_color;
 mod api_key;
@@ -34,6 +35,11 @@ mod workbuddy_user_agent;
 /// Per-window state for this pane: the provider list the detail frame reads.
 pub(crate) struct ProvidersState {
     pub(crate) providers: Vec<crate::model::Provider>,
+    /// Text boxes by "<section>:<provider>[:<part>]", made on first render.
+    inputs: std::cell::RefCell<std::collections::HashMap<String, gpui::Entity<TextInput>>>,
+    subs: std::cell::RefCell<Vec<gpui::Subscription>>,
+    /// Sections with an open edit form, by the same kind of key.
+    pub(crate) editing: std::collections::HashSet<String>,
 }
 
 impl ProvidersState {
@@ -41,6 +47,9 @@ impl ProvidersState {
     pub(crate) fn new(_cx: &mut Context<SettingsView>) -> Self {
         Self {
             providers: crate::load_providers(),
+            inputs: Default::default(),
+            subs: Default::default(),
+            editing: Default::default(),
         }
     }
 }
@@ -69,11 +78,67 @@ fn stack(children: Vec<Div>) -> Div {
 }
 
 impl SettingsView {
+    /// The text box for `key`, made on first use with `initial` text. Enter runs
+    /// `on_submit` with the box's text; Escape runs `on_cancel` when given.
+    pub(crate) fn prov_field(
+        &self,
+        key: &str,
+        placeholder: SharedString,
+        masked: bool,
+        initial: impl FnOnce() -> String,
+        on_submit: impl Fn(&mut SettingsView, String, &mut Context<SettingsView>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> gpui::Entity<TextInput> {
+        if let Some(e) = self.providers.inputs.borrow().get(key) {
+            return e.clone();
+        }
+        let text = initial();
+        let entity = cx.new(|cx| {
+            TextInput::new(placeholder, cx)
+                .masked(masked)
+                .with_text(text)
+        });
+        let sub = cx.subscribe(&entity, move |this, _, ev: &TextInputEvent, cx| {
+            if let TextInputEvent::Submit(t) = ev {
+                on_submit(this, t.clone(), cx);
+                cx.notify();
+            }
+        });
+        self.providers.subs.borrow_mut().push(sub);
+        self.providers
+            .inputs
+            .borrow_mut()
+            .insert(key.to_string(), entity.clone());
+        entity
+    }
+
+    /// Current text of the box at `key` ("" when it was never drawn).
+    pub(crate) fn prov_field_text(&self, key: &str, cx: &App) -> String {
+        self.providers
+            .inputs
+            .borrow()
+            .get(key)
+            .map(|e| e.read(cx).text())
+            .unwrap_or_default()
+    }
+
+    /// Empties the box at `key` (after a save or a cancel).
+    pub(crate) fn prov_field_clear(&self, key: &str, cx: &mut App) {
+        if let Some(e) = self.providers.inputs.borrow().get(key).cloned() {
+            e.update(cx, |i, cx| i.set_text("", cx));
+        }
+    }
+
     /// Opening the Providers tab with no provider picked selects the first one, as Tauri does,
     /// so the section callbacks (which read nav.provider) have a target.
     pub(crate) fn providers_ensure(&mut self, _cx: &mut Context<Self>) {
         if self.nav.pane == Pane::Providers && self.nav.provider.is_none() {
-            self.nav.provider = self.providers.providers.first().map(|p| p.id.clone());
+            // Proof runs may name one: CODEXBAR_PROOF_MODE=settings:providers:<id>.
+            let proof = std::env::var("CODEXBAR_PROOF_MODE")
+                .ok()
+                .and_then(|m| m.strip_prefix("settings:providers:").map(str::to_string));
+            self.nav.provider =
+                proof.or_else(|| self.providers.providers.first().map(|p| p.id.clone()));
         }
     }
 
@@ -83,6 +148,13 @@ impl SettingsView {
             .nav
             .provider
             .as_deref()
+            .or_else(|| {
+                std::env::var("CODEXBAR_PROOF_MODE")
+                    .ok()
+                    .and_then(|m| m.strip_prefix("settings:providers:").map(str::to_string))
+                    .and_then(|p| ProviderId::from_cli_name(&p))
+                    .map(|p| p.cli_name())
+            })
             .or_else(|| self.providers.providers.first().map(|p| p.id.as_str()))
             .and_then(ProviderId::from_cli_name)
         else {
