@@ -5,8 +5,9 @@
 //! token accounts in one config file. Here they live in `settings.json`,
 //! `api_keys.json`, `manual_cookies.json` and `token-accounts.json`, so the
 //! override replaces the settings file and moves those three stores beside
-//! it. Only the `codexbar` CLI applies the override
-//! ([`apply_config_path_env`]); the desktop shell never reads the variable.
+//! it. The `codexbar` CLI applies the override ([`apply_config_path_env`]);
+//! the desktop shell applies it only in proof mode, so proof runs never touch
+//! the user's real settings.
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
