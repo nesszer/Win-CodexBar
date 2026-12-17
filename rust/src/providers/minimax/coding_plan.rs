@@ -226,7 +226,8 @@ fn used_percent_from_counts(total: i64, remaining: i64) -> Option<f64> {
     if total <= 0 {
         return None;
     }
-    let used = (total - remaining).max(0);
+    // Raw API counts: a malformed `remaining` must not overflow (#1287).
+    let used = total.saturating_sub(remaining).max(0);
     Some((used as f64 / total as f64 * 100.0).clamp(0.0, 100.0))
 }
 

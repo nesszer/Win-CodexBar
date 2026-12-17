@@ -551,3 +551,13 @@ fn current_china_console_unlimited_status_marks_both_windows() {
             .all(|row| row.reset_description.as_deref() == Some("Unlimited"))
     );
 }
+
+/// Bug #1287: `remaining` comes straight from the MiniMax API; an extreme
+/// value must clamp instead of overflowing `total - remaining`.
+#[test]
+fn used_percent_from_counts_survives_extreme_remaining() {
+    assert_eq!(used_percent_from_counts(100, i64::MIN), Some(100.0));
+    assert_eq!(used_percent_from_counts(100, i64::MAX), Some(0.0));
+    assert_eq!(used_percent_from_counts(i64::MAX, i64::MIN), Some(100.0));
+    assert_eq!(used_percent_from_counts(100, 25), Some(75.0));
+}
