@@ -262,6 +262,12 @@ mod tests {
         // After a switch from account A to B, a stale-gated refresh within the
         // freshness window must not skip and keep showing A's result.
         let mut state = AppState::new();
+        let mut failed = crate::proof_harness::parse_seed_usage_snapshot(
+            r#"{"providerId":"claude","primary":{"usedPercent":25.0}}"#,
+        )
+        .unwrap();
+        failed.error = Some("Not signed in".into());
+        state.provider_cache.push(failed);
         record_provider_refresh_result(&mut state, ProviderId::Claude, false);
         let generation = state.provider_refresh_generation;
         let ids = [ProviderId::Claude];
