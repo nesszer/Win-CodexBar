@@ -54,14 +54,15 @@ if [ "$mode" = test ]; then
 fi
 if [ "$mode" = eval ]; then
   v() { [ -n "${1:-}" ] && [ "$1" != - ] && echo "$1"; }
-  mkdir -p "$X/vmq"; rm -f "$X/vmq/$w"-*.png "$OUT/$w"-*.png
+  p="${RICH_PREFIX:-$w}"  # shot name prefix; RICH_PREFIX lets one worker keep several runs
+  mkdir -p "$X/vmq"; rm -f "$X/vmq/$p"-*.png "$OUT/$p"-*.png
   printf '%s\r\n' '@echo off' 'set S=%USERPROFILE%\gpui-spike' \
     'robocopy \\Mac\Home\Downloads\gpui-spike-xfer\eval %S%\eval /NFL /NDL /NJH /NJS >nul' \
-    "set RICH_STEPS=$(v "${3:-}")" "set RICH_PREFIX=$w" "set RICH_PANE=$(v "${4:-}")" \
+    "set RICH_STEPS=$(v "${3:-}")" "set RICH_PREFIX=$p" "set RICH_PANE=$(v "${4:-}")" \
     "set RICH_SETTINGS=$(v "${5:-}")" "set RICH_SEED=$(v "${6:-}")" "set RICH_USAGE_SEED=$(v "${7:-}")" \
     "powershell -ExecutionPolicy Bypass -File %S%\eval\usage-rich-check.ps1 -Out \\Mac\Home\Downloads\gpui-spike-xfer\vmq > \\Mac\Home\Downloads\gpui-spike-xfer\vmq\\$w.log 2>&1" \
     'echo EVAL %ERRORLEVEL%' > "$X/eval/_vmq-$w.cmd"
   perl -e 'alarm 300; exec @ARGV' prlctl exec "Windows 11" --current-user cmd /c "\\\\Mac\\Home\\Downloads\\gpui-spike-xfer\\eval\\_vmq-$w.cmd"
   cat "$X/vmq/$w.log"
-  for f in "$X/vmq/$w"-*.png; do mv "$f" "$OUT/"; echo "shot: $OUT/$(basename "$f")"; done
+  for f in "$X/vmq/$p"-*.png; do mv "$f" "$OUT/"; echo "shot: $OUT/$(basename "$f")"; done
 fi
