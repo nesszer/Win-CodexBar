@@ -263,9 +263,10 @@ mod tests {
         // freshness window must not skip and keep showing A's result.
         let mut state = AppState::new();
         let mut failed = crate::proof_harness::parse_seed_usage_snapshot(
-            r#"{"providerId":"claude","primary":{"usedPercent":25.0}}"#,
+            r#"{"providerId":"codex","primary":{"usedPercent":25.0}}"#,
         )
         .unwrap();
+        failed.provider_id = ProviderId::Claude.cli_name().to_string();
         failed.error = Some("Not signed in".into());
         state.provider_cache.push(failed);
         record_provider_refresh_result(&mut state, ProviderId::Claude, false);
