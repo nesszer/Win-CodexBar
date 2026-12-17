@@ -161,7 +161,7 @@ function Invoke-TestReportTimeStep {
             New-Item -ItemType Directory -Force -Path $timingsDir | Out-Null
             [IO.File]::WriteAllText($jsonlPath, (($testStdout -join "`n") + "`n"), $utf8NoBom)
         } catch {
-            Write-Warning "Could not write test times to $jsonlPath: $($_.Exception.Message)"
+            Write-Warning "Could not write test times to ${jsonlPath}: $($_.Exception.Message)"
         }
 
         $rows = @(Get-TestTimeRows -Lines $testStdout)
@@ -170,7 +170,7 @@ function Invoke-TestReportTimeStep {
         try {
             [IO.File]::WriteAllText($txtPath, (($table -join "`n") + "`n"), $utf8NoBom)
         } catch {
-            Write-Warning "Could not write test times to $txtPath: $($_.Exception.Message)"
+            Write-Warning "Could not write test times to ${txtPath}: $($_.Exception.Message)"
         }
         # Non-JSON stdout lines (for example failure details libtest prints
         # outside the events) still reach the console.
