@@ -23,7 +23,8 @@ use crate::claude_quota_history::ClaudeQuotaHistoryRecord;
 use crate::codex_costs::tests::scan_codex_file_cost;
 use crate::codex_costs::{
     add_codex_days_map_to_summary, add_codex_records_to_summary, codex_scan_dates,
-    merge_codex_records_into_days, unmerge_codex_records_from_days,
+    merge_codex_records_into_days, merge_codex_records_into_request_split,
+    unmerge_codex_records_from_days,
 };
 use crate::core::{
     CachedCostReport, CodexScanPauseReason, CostScanOptions, CostUsageCache, CostUsageDayRange,
