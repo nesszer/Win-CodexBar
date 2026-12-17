@@ -887,7 +887,9 @@ async fn cancelled_builder_resets_slot_and_wakes_waiters() {
             let started = started.clone();
             Box::pin(async move {
                 let attempt = calls.fetch_add(1, Ordering::SeqCst);
-                started.notify_waiters();
+                // notify_one stores a permit, so the test's later notified()
+                // still sees a build that started before it began waiting.
+                started.notify_one();
                 if attempt == 0 {
                     // Never resolves — only cancellation ends this build.
                     std::future::pending::<Result<_, String>>().await
@@ -950,7 +952,9 @@ async fn panicked_builder_resets_slot_and_wakes_waiters() {
             let started = started.clone();
             Box::pin(async move {
                 let attempt = calls.fetch_add(1, Ordering::SeqCst);
-                started.notify_waiters();
+                // notify_one stores a permit, so the test's later notified()
+                // still sees a build that started before it began waiting.
+                started.notify_one();
                 if attempt == 0 {
                     panic!("simulated build failure");
                 }
