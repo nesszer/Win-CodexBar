@@ -273,3 +273,26 @@ Against the merge bar: memory passes (89% lower on the flyout, 79% on Settings),
 Parity gaps that remain, each labeled "Not ported to GPUI yet." in the app rather than hidden: text inputs in Providers (API key and cookie editing, gateway URL, quota numbers, WorkBuddy user agent, OpenAI organization ID), the folder and file pickers in Providers and Notifications, Copilot device login, credential revoke, Share's Save PNG, drag sliders in Menu (steppers instead), reset tray panel position, and the light theme. Look checks per pane: `.vmq/batch/{prov,us,about,menu,mb,adv}-*.png` beside the Tauri answer keys.
 
 Verdict: GPUI beats the release on every measured number except time to window handle, and covers every Settings tab. It is not a drop-in replacement until the text-input gaps above are closed; those need one shared GPUI text-input component.
+
+## Round 14 (2026-12-18): shared text input, rerun vs v0.87.0
+
+Added one GPUI text-input component (`src/text_input.rs`, adapted from gpui 0.3.0's `examples/input.rs`): caret, selection, clipboard, IME, a masked mode for secrets (bullets; copy and cut off), Enter to submit, Escape to cancel. It now backs every Providers field that round 13 captioned for want of a text box: API key and label, manual cookie, OpenRouter management key, Vercel access token, JetBrains custom IDE path, OpenAI-compatible workspace IDs, Wayfinder gateway URL, accent hex color, quota warning thresholds (0-100, rounded, as Tauri), WorkBuddy User-Agent, OpenAI organization ID and the claude-swap executable path. The validation rules come from the Tauri forms. Boxes save on Enter or Save, not on blur.
+
+Typing proof (VM, background PostMessage, OpenRouter): Add Key opened the form, the masked key and the label took typed text, and Enter saved: `api_keys.json` went from no entry to `openrouter label=work len=10`. The UI then showed "Set sk12...", the label, Update and Remove. Settings and api_keys.json were restored afterwards. Build and tests: 124 passed.
+
+Same method as round 13 (5 runs, medians, same seed):
+
+| Metric (median) | Tauri 0.87.0 flyout | GPUI flyout | Tauri 0.87.0 Settings (Providers) | GPUI Settings (Providers) |
+| --- | --- | --- | --- | --- |
+| Time to first painted frame | 1,255 ms | 150 ms | 1,198 ms | 361 ms |
+| Time to window handle | 40 ms | 96 ms | 42 ms | 95 ms |
+| Process-tree private memory | 160.6 MB (8 processes) | 18.3 MB (1) | 143.9 MB (7) | 31.0 MB (1) |
+| Working set | 441.1 MB | 45.1 MB | 393.9 MB | 63.1 MB |
+| Idle CPU per 10 s | 31 ms | 16 ms | 16 ms | 0 ms |
+| Exe size | 48.0 MB | 47.4 MB | | |
+
+The text input cost nothing measurable: memory and first paint are within run-to-run noise of round 13, and the exe grew 0.5 MB. Idle CPU is now one or zero 15.6 ms timer ticks for both apps in most runs, so that row no longer separates them; GPUI's flyout median is 1 tick.
+
+Gaps that remain, still labeled in the app: the token-account list (code exists, not rendered), file and folder pickers (Antigravity folder, Notifications sound, JetBrains detected-IDE list), the native color picker, Copilot device login, credential revoke, Share's Save PNG, drag sliders in Menu (steppers instead), reset tray panel position, the light theme, saving on blur, and inline validation error lines (errors go to stderr).
+
+Verdict: GPUI still beats the release on memory and first paint by the same margins, and the text-entry gap that blocked a drop-in replacement is closed. Pickers, Copilot login and the token-account list are the remaining blockers for parity.
