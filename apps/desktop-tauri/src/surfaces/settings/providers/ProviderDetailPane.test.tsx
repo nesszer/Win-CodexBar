@@ -408,6 +408,32 @@ describe("ProviderDetailPane", () => {
     );
   });
 
+  it("drops the revoke failure once a later, unrelated reload finishes", async () => {
+    tauri.getProviderDetail.mockResolvedValue(detail("codex"));
+    tauri.getCredentialStorageStatus.mockResolvedValue({
+      apiKeys: "unreadable",
+      manualCookies: "missing",
+      tokenAccounts: "missing",
+      accessTokens: "missing",
+    });
+    tauri.revokeProviderCredentials.mockRejectedValue("API key: api_keys.json could not be read");
+    await renderPane("codex");
+    await act(async () =>
+      fireEvent.click(screen.getByRole("button", { name: "CredentialRevokeStored" })),
+    );
+    await waitFor(() =>
+      expect(screen.getByText(/API key: api_keys.json could not be read/)).toBeInTheDocument(),
+    );
+
+    // A later provider refresh whose reload fails reports only its own error.
+    tauri.getProviderDetail.mockRejectedValue("detail offline");
+    await act(async () => {
+      eventListeners.get("provider-updated")?.({ payload: { providerId: "codex" } });
+    });
+    await waitFor(() => expect(screen.getByText(/detail offline/)).toBeInTheDocument());
+    expect(screen.queryByText(/api_keys.json could not be read/)).not.toBeInTheDocument();
+  });
+
   it("ignores a credential reload that finishes after another provider was selected", async () => {
     tauri.getProviderDetail.mockResolvedValue(detail("codex"));
     const view = await renderPane("codex");
