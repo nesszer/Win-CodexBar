@@ -112,15 +112,17 @@ an executable toolchain is never restored from one. The build caches stay; their
 trust boundary is described in `.github/CI.md`. Setup timings are written to `setup-timings-<slice>.txt` in the
 `ci-timings` artifact (see `.github/CI.md`).
 
-A push to `main` or `master` skips the full checks when HEAD has the same tree as a
+A push to `main` or `master`, or a merge-queue push (`gh-readonly-queue/...`),
+skips the full checks when HEAD has the same tree as a
 parent that is the head of a PR into `main` and whose every `ci/circleci: pr-check`
 job finished green, with at least one of those jobs having run every node's
 local-check slice. On a `main` skip, the nodes that refresh the target cache
 still run a cache-age check instead of halting (see `.github/CI.md`); `master`
-halts. A PR run halted
+and merge-queue pushes halt. A PR run halted
 by `CI_BUDGET_MODE` or the docs-only gate
 reports green but doesn't count, so a docs-only merge runs the full checks on
-`main`. The skip fails open, and merge-queue pushes always run the full checks.
+`main`. The skip fails open, and a merge-queue push whose merge tree matches no
+proven parent still runs the full checks.
 
 The slice doesn't build the installer or release assets, and it doesn't prove UI behavior.
 

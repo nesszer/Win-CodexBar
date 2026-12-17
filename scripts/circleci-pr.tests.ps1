@@ -104,6 +104,15 @@ Assert-True $decision.Skip 'branch containing the queue prefix mid-name still sk
 $decision = Get-TriggerGateDecision -BudgetMode 'off' -Branch 'gh-readonly-queue/main/pr-805-abc' -PrUrl ''
 Assert-True $decision.Skip 'budget off wins over merge-queue push'
 
+Write-Host '==> Proven-tree gate branch scope (Test-ProvenTreeGateApplies)'
+Assert-True (Test-ProvenTreeGateApplies -Branch 'main' -PrUrl '') 'a main push without a PR URL reaches the proven-tree gate'
+Assert-True (Test-ProvenTreeGateApplies -Branch 'master' -PrUrl '') 'a master push without a PR URL reaches the proven-tree gate'
+Assert-True (Test-ProvenTreeGateApplies -Branch 'gh-readonly-queue/main/pr-1-abc' -PrUrl '') 'a merge-queue push reaches the proven-tree gate'
+Assert-True (-not (Test-ProvenTreeGateApplies -Branch 'feature/x' -PrUrl '')) 'a feature branch never reaches the proven-tree gate'
+Assert-True (-not (Test-ProvenTreeGateApplies -Branch 'main' -PrUrl 'https://github.com/o/r/pull/1')) 'a PR build on main never reaches the proven-tree gate'
+Assert-True (-not (Test-ProvenTreeGateApplies -Branch 'gh-readonly-queue/main/pr-1-abc' -PrUrl 'https://github.com/o/r/pull/1')) 'a PR-associated queue build never reaches the proven-tree gate'
+Assert-True (-not (Test-ProvenTreeGateApplies -Branch '' -PrUrl '')) 'an empty branch never reaches the proven-tree gate'
+
 Write-Host '==> Hosted Node provisioning guard'
 $prRunnerText = Get-Content -Raw -LiteralPath (Join-Path $scriptRoot 'run-circleci-pr-check.ps1')
 Assert-True ($prRunnerText -match '\$installedNodeVersion\s*=\s*\$imageNodeVersion') 'Node status is initialized when the hosted image already has the pinned version'
@@ -292,6 +301,36 @@ $probeHead = (& git -C $repoRoot @gitId commit-tree $probeTreeMd -p $probeBase -
 Assert-Equal (@(& git -C $repoRoot diff --name-only -M "$probeBase..$probeHead") -join ',') 'lib.md' 'probe: a rename-detecting diff the rename and lists only lib.md'
 $gateOutput = (& (Join-Path $scriptRoot 'circleci-pr-gates.ps1') -BudgetMode '' -Branch 'test/gate-probe' -PrUrl 'https://github.com/nesszer/Win-CodexBar/pull/1' -PrBaseSha $probeBase -Sha $probeHead -PlanOnly -RepoRoot $repoRoot 6>&1 | Out-String)
 Assert-True ($gateOutput -match '2 changed file\(s\), at least one outside paths-ignore') "renaming lib.rs to lib.md runs the checks (gate said: $($gateOutput.Trim()))"
+
+# A merge commit whose tree matches neither parent: the proven-tree gate can
+# evaluate it end to end with no API read, because no parent tree matches and
+# no status lookup runs. Queue pushes carry no PR URL, like main pushes.
+$savedIndex = $env:GIT_INDEX_FILE
+$env:GIT_INDEX_FILE = Join-Path (& git -C $repoRoot rev-parse --absolute-git-dir) 'gate-probe-index'
+try {
+    & git -C $repoRoot read-tree --empty
+    & git -C $repoRoot update-index --add --cacheinfo "100644,$probeBlob,lib.rs"
+    & git -C $repoRoot update-index --add --cacheinfo "100644,$probeBlob,lib.md"
+    $probeTreeBoth = (& git -C $repoRoot write-tree)
+} finally {
+    $env:GIT_INDEX_FILE = $savedIndex
+}
+$probeMerge = (& git -C $repoRoot @gitId commit-tree $probeTreeBoth -p $probeBase -p $probeHead -m 'gate probe merge')
+$queueOutput = (& (Join-Path $scriptRoot 'circleci-pr-gates.ps1') -BudgetMode '' -Branch 'gh-readonly-queue/main/pr-1-abc' -PrUrl '' -Sha $probeMerge -PlanOnly -RepoRoot $repoRoot 6>&1 | Out-String)
+Assert-True ($queueOutput -match 'No parent has tree') "merge-queue push reaches the proven-tree gate (gate said: $($queueOutput.Trim()))"
+Assert-True ($queueOutput -match 'docs-only skip never applies') 'merge-queue push with an unproven tree runs the full checks'
+$mainOutput = (& (Join-Path $scriptRoot 'circleci-pr-gates.ps1') -BudgetMode '' -Branch 'main' -PrUrl '' -Sha $probeMerge -PlanOnly -RepoRoot $repoRoot 6>&1 | Out-String)
+Assert-True ($mainOutput -match 'No parent has tree' -and $mainOutput -match 'docs-only skip never applies') 'a main push with an unproven tree still runs the full checks'
+$featureOutput = (& (Join-Path $scriptRoot 'circleci-pr-gates.ps1') -BudgetMode '' -Branch 'feature/x' -PrUrl '' -Sha $probeMerge -PlanOnly -RepoRoot $repoRoot 6>&1 | Out-String)
+Assert-True ($featureOutput -match 'hosted pr-check skips' -and $featureOutput -notmatch 'No parent has tree') 'a feature branch still skips at the trigger gate and never reaches the proven-tree gate'
+
+Write-Host '==> Proven-tree gate wiring (circleci-pr-gates.ps1)'
+$gatesText = Get-Content -Raw -LiteralPath (Join-Path $scriptRoot 'circleci-pr-gates.ps1')
+Assert-True ($gatesText.Contains('Test-ProvenTreeGateApplies -Branch $Branch -PrUrl $PrUrl')) 'the proven-tree gate scopes itself through Test-ProvenTreeGateApplies'
+$markerWriteAt = $gatesText.IndexOf('WriteAllText($markerPath')
+$mainOnlyGuardAt = $gatesText.IndexOf('if ($Branch -ceq ''main'' -and (Get-ProvenSkipSliceAction')
+Assert-True ($markerWriteAt -gt $mainOnlyGuardAt -and ($markerWriteAt - $mainOnlyGuardAt) -lt 800) 'the refresh-check marker write stays inside the $Branch -ceq main refresh-check branch'
+Assert-Equal ([regex]::Matches($gatesText, 'WriteAllText\(\$markerPath')).Count 1 'the refresh-check marker has a single write site'
 
 Write-Host '==> Gate git helper (Invoke-GitFirstLine)'
 $gatesAst = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $scriptRoot 'circleci-pr-gates.ps1'), [ref]$null, [ref]$null)
