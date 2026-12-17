@@ -22,6 +22,20 @@ public static class Post {
   public static void Click(IntPtr h, int x, int y) {
     PostMessage(h, 0x0200, IntPtr.Zero, L(x, y)); PostMessage(h, 0x0201, (IntPtr)1, L(x, y)); PostMessage(h, 0x0202, IntPtr.Zero, L(x, y));
   }
+  [DllImport("user32.dll")] static extern uint MapVirtualKey(uint c, uint t);
+  [DllImport("user32.dll")] static extern short VkKeyScan(char c);
+  // WM_KEYDOWN, WM_CHAR, WM_KEYUP for one character, posted (no focus change).
+  public static void Key(IntPtr h, char c) {
+    int vk = VkKeyScan(c) & 0xFF; Vk(h, vk, c);
+  }
+  public static void Vk(IntPtr h, int vk) { Vk(h, vk, '\0'); }
+  static void Vk(IntPtr h, int vk, char c) {
+    int scan = (int)MapVirtualKey((uint)vk, 0);
+    PostMessage(h, 0x0100, (IntPtr)vk, (IntPtr)(1 | (scan << 16)));
+    if (c != '\0') PostMessage(h, 0x0102, (IntPtr)c, (IntPtr)(1 | (scan << 16)));
+    PostMessage(h, 0x0101, (IntPtr)vk, (IntPtr)(1 | (scan << 16) | unchecked((int)0xC0000000)));
+    System.Threading.Thread.Sleep(30);
+  }
   // WM_MOUSEWHEEL carries screen coordinates.
   public static void Wheel(IntPtr h, int sx, int sy, int delta) {
     PostMessage(h, 0x020A, (IntPtr)(delta << 16), L(sx, sy));
@@ -46,7 +60,9 @@ try {
      start_minimized = $false; start_at_login = $false; check_for_updates = $false; hide_personal_info = $false
      cost_usage_enabled = $true; spend_dashboard_period = 'rolling:30'; spend_dashboard_hidden_source_ids = @() } | ConvertTo-Json | Set-Content -Path $cfg -Encoding UTF8
   $env:CODEXBAR_SEED_USAGE_JSON = Join-Path $src 'seed4.json'
-  $env:CODEXBAR_SEED_USAGE_SPEND_JSON = Join-Path $src 'usage-spend-rich.json'
+  $seedName = if ($env:RICH_SEED) { $env:RICH_SEED } else { 'usage-spend-rich.json' }
+  $env:CODEXBAR_SEED_USAGE_SPEND_JSON = Join-Path $src $seedName
+  $env:CODEXBAR_SEED_SESSION_DETAILS_JSON = Join-Path $src 'session-details-seed.json'
   $env:CODEXBAR_PROOF_MODE = 'settings:usageSpend'
   $env:CODEXBAR_PROOF_WINDOW_ORIGIN = '200,40'
   $sw = [Diagnostics.Stopwatch]::StartNew()
@@ -57,12 +73,16 @@ try {
   $r = [Shot]::Rect($h)
   "rect=$($r -join ',')"
   function Wheel($n) { for ($i = 0; $i -lt [Math]::Abs($n); $i++) { [Post]::Wheel($h, $r[0] + 560, $r[1] + 300, [Math]::Sign($n) * -120); Start-Sleep -Milliseconds 40 }; Start-Sleep -Milliseconds 600 }
-  function Snap($name) { [Shot]::Save($h, (Join-Path $Out "rich-$name.png")) }
-  foreach ($step in ((Get-Content (Join-Path $src 'rich-steps.txt') -Raw).Trim() -split ';')) {
+  $prefix = if ($env:RICH_PREFIX) { $env:RICH_PREFIX } else { 'rich' }
+  $stepsName = if ($env:RICH_STEPS) { $env:RICH_STEPS } else { 'rich-steps.txt' }
+  function Snap($name) { [Shot]::Save($h, (Join-Path $Out "$prefix-$name.png")) }
+  foreach ($step in ((Get-Content (Join-Path $src $stepsName) -Raw).Trim() -split ';')) {
     $p = $step -split ':'
     switch ($p[0]) {
       'snap'  { Snap $p[1] }
       'wheel' { Wheel ([int]$p[1]) }
+      'key'   { foreach ($c in $p[1].ToCharArray()) { [Post]::Key($h, $c) }; Start-Sleep -Milliseconds 500 }
+      'esc'   { [Post]::Vk($h, 0x1B); Start-Sleep -Milliseconds 500 }
       'click' { [Post]::Click($h, [int]$p[1], [int]$p[2]); Start-Sleep -Milliseconds 700 }
     }
   }
