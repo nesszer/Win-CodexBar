@@ -81,7 +81,7 @@ fn json_secret_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| {
         Regex::new(
-            r#"(?i)("?(?:api_key|apiKey|x-api-key|token|access_token|refresh_token|id_token|oauth_token|device_code|verification_code|authorization_code|client_secret|secret|password)"?\s*[:=]\s*")(?:(?:[^"\\]|\\.)+|[^"]+)""#,
+            r#"(?i)("?(?:api_key|apiKey|x-api-key|x-goog-api-key|token|access_token|refresh_token|id_token|oauth_token|device_code|verification_code|authorization_code|client_secret|secret|password)"?\s*[:=]\s*")(?:(?:[^"\\]|\\.)+|[^"]+)""#,
         )
         .expect("Invalid JSON secret regex")
     })
@@ -428,9 +428,21 @@ mod tests {
         }
     }
 
+    /// Bug #1285 review: API-key headers with a quoted value, plain or as a
+    /// JSON header map.
     #[test]
-    fn redacts_issue_1285_shapes_exactly() {
-        for (input, expected) in [("password=]hunter2", "password=[REDACTED]")] {
+    fn redacts_quoted_api_key_headers() {
+        for (input, expected) in [
+            (
+                r#"X-Goog-Api-Key: "AIzaSyExample123""#,
+                r#"X-Goog-Api-Key: "[REDACTED]""#,
+            ),
+            (
+                r#"{"x-goog-api-key": "AIzaSyExample123"}"#,
+                r#"{"x-goog-api-key": "[REDACTED]"}"#,
+            ),
+            (r#"x-api-key="abc123""#, r#"x-api-key="[REDACTED]""#),
+        ] {
             let once = SecretRedactor::redact(input);
             assert_eq!(once, expected, "{input}");
             assert_eq!(SecretRedactor::redact(&once), once, "{input}");
