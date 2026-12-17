@@ -1,4 +1,5 @@
 use super::*;
+use crate::provider_config::defaults::*;
 
 /// API key storage for providers that need tokens
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -404,7 +405,7 @@ pub fn get_api_key_providers() -> Vec<ProviderConfigInfo> {
             api_key_help: Some(
                 "Get an API key from Atlas Cloud and set it in Preferences or ATLASCLOUD_API_KEY.",
             ),
-            dashboard_url: Some(crate::providers::atlascloud::DASHBOARD_URL),
+            dashboard_url: Some(ATLASCLOUD_DASHBOARD_URL),
         },
         ProviderConfigInfo {
             id: ProviderId::ZenMux,
@@ -673,7 +674,7 @@ pub fn get_api_key_providers() -> Vec<ProviderConfigInfo> {
         ProviderConfigInfo {
             id: ProviderId::Synthetic,
             name: "Synthetic",
-            api_key_env_var: Some(crate::providers::synthetic::API_KEY_ENV),
+            api_key_env_var: Some(SYNTHETIC_API_KEY_ENV),
             api_key_help: Some(
                 "Save a Synthetic API key to read the quota endpoint, or set SYNTHETIC_API_KEY.",
             ),
@@ -682,7 +683,7 @@ pub fn get_api_key_providers() -> Vec<ProviderConfigInfo> {
         ProviderConfigInfo {
             id: ProviderId::Tavily,
             name: "Tavily",
-            api_key_env_var: Some(crate::providers::tavily::API_KEY_ENV),
+            api_key_env_var: Some(TAVILY_API_KEY_ENV),
             api_key_help: Some(
                 "Save a Tavily API key to fetch account plan, API key, and pay-as-you-go credit usage. Or set TAVILY_API_KEY.",
             ),
@@ -691,7 +692,7 @@ pub fn get_api_key_providers() -> Vec<ProviderConfigInfo> {
         ProviderConfigInfo {
             id: ProviderId::Exa,
             name: "Exa",
-            api_key_env_var: Some(crate::providers::exa::SERVICE_KEY_ENV),
+            api_key_env_var: Some(EXA_SERVICE_KEY_ENV),
             api_key_help: Some(
                 "Save an Exa Team Management service key to fetch selected API key monthly spend (UTC). Both keys must belong to the same team. Or set EXA_SERVICE_KEY and EXA_API_KEY_ID.",
             ),
@@ -700,7 +701,7 @@ pub fn get_api_key_providers() -> Vec<ProviderConfigInfo> {
         ProviderConfigInfo {
             id: ProviderId::ClawRouter,
             name: "ClawRouter",
-            api_key_env_var: Some(crate::providers::clawrouter::API_KEY_ENV),
+            api_key_env_var: Some(CLAWROUTER_API_KEY_ENV),
             api_key_help: Some(
                 "Save a ClawRouter policy key. Leave the Base URL empty for the hosted service, or set an HTTPS URL for another deployment. Or set CLAWROUTER_API_KEY and CLAWROUTER_BASE_URL.",
             ),
@@ -709,7 +710,7 @@ pub fn get_api_key_providers() -> Vec<ProviderConfigInfo> {
         ProviderConfigInfo {
             id: ProviderId::IBMBob,
             name: "IBM Bob",
-            api_key_env_var: Some(crate::providers::ibmbob::API_KEY_ENV),
+            api_key_env_var: Some(IBMBOB_API_KEY_ENV),
             api_key_help: Some(
                 "Create an API key in the IBM Bob web portal and save it here, or set BOBSHELL_API_KEY.",
             ),
@@ -718,14 +719,14 @@ pub fn get_api_key_providers() -> Vec<ProviderConfigInfo> {
         ProviderConfigInfo {
             id: ProviderId::SailResearch,
             name: "Sail Research",
-            api_key_env_var: Some(crate::providers::sailresearch::API_KEY_ENV),
+            api_key_env_var: Some(SAILRESEARCH_API_KEY_ENV),
             api_key_help: Some("Saved in CodexBar's local config file. Or set SAIL_API_KEY."),
             dashboard_url: Some("https://app.sailresearch.com"),
         },
         ProviderConfigInfo {
             id: ProviderId::Linkup,
             name: "Linkup",
-            api_key_env_var: Some(crate::providers::linkup::API_KEY_ENV),
+            api_key_env_var: Some(LINKUP_API_KEY_ENV),
             api_key_help: Some("Stored in the CodexBar config file. Or set LINKUP_API_KEY."),
             dashboard_url: Some("https://app.linkup.so/organization/billing"),
         },

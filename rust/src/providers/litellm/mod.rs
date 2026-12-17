@@ -8,15 +8,14 @@ use crate::core::{
 };
 use crate::providers::{BoundedBodyError, read_bounded_response};
 
-mod endpoint;
 mod info;
 mod model_activity;
 mod spend_report;
 #[cfg(test)]
 mod tests;
 
+use crate::provider_config::litellm_endpoint as endpoint;
 use endpoint::management_url;
-pub(crate) use endpoint::validated_base_url;
 use info::{
     KeyInfoResponse, MISSING_KEY_IDS, TeamInfoResponse, UserInfoResponse, bind_key, parse_error,
     read_user, result_from_team,

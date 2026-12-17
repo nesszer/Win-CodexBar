@@ -71,7 +71,7 @@ pub(crate) fn validated_llmman_base_url(raw: &str) -> Result<String, String> {
 
 /// The base URL requests are built from: `/v1` (the OpenAI-style base agents
 /// are given) is not part of the daemon's own routes.
-pub(super) fn request_base(base: &str) -> &str {
+pub(crate) fn request_base(base: &str) -> &str {
     base.strip_suffix("/v1").unwrap_or(base)
 }
 

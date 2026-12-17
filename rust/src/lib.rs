@@ -29,6 +29,7 @@ pub mod openai_subscription;
 pub mod opencodego_local;
 pub mod power_assertion;
 pub mod process_environment;
+pub mod provider_config;
 pub mod providers;
 pub mod secure_file;
 pub mod settings;

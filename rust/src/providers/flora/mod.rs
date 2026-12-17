@@ -21,6 +21,7 @@ use crate::core::{
     FetchContext, Provider, ProviderDisplayDetail, ProviderError, ProviderFetchResult, ProviderId,
     ProviderMetadata, RateWindow, SourceMode, UsageSnapshot, format_currency,
 };
+pub(crate) use crate::provider_config::flora::is_workspace_id;
 use crate::providers::{BoundedBodyError, format, read_bounded_response, resolve_api_key};
 
 const BASE_URL: &str = "https://app.flora.ai";
@@ -158,12 +159,6 @@ fn workspace_id(configured: Option<&str>) -> Result<String, ProviderError> {
         return Err(ProviderError::NotInstalled(WORKSPACE_FORMAT.into()));
     }
     Ok(raw.to_string())
-}
-
-pub(crate) fn is_workspace_id(value: &str) -> bool {
-    value
-        .strip_prefix("ws_")
-        .is_some_and(|id| !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_alphanumeric()))
 }
 
 /// The UTC month to date: `(first day of the month, today)`, both `YYYY-MM-DD`.

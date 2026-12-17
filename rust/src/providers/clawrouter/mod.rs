@@ -21,7 +21,7 @@ use crate::core::{
 };
 
 const CREDENTIAL_TARGET: &str = "codexbar-clawrouter";
-pub(crate) const API_KEY_ENV: &str = "CLAWROUTER_API_KEY";
+pub(crate) const API_KEY_ENV: &str = crate::provider_config::defaults::CLAWROUTER_API_KEY_ENV;
 const BASE_URL_ENV: &str = "CLAWROUTER_BASE_URL";
 const DEFAULT_BASE_URL: &str = "https://clawrouter.openclaw.ai";
 const DASHBOARD_URL: &str = "https://clawrouter.openclaw.ai/dashboard/access";

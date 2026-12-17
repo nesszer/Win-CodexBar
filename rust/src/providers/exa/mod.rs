@@ -25,7 +25,7 @@ pub(crate) const LIMIT_RESET_POLICY: crate::core::ProviderLimitResetPolicy =
 
 const USAGE_URL_BASE: &str = "https://admin-api.exa.ai/team-management/api-keys";
 const CREDENTIAL_TARGET: &str = "codexbar-exa";
-pub const SERVICE_KEY_ENV: &str = "EXA_SERVICE_KEY";
+pub const SERVICE_KEY_ENV: &str = crate::provider_config::defaults::EXA_SERVICE_KEY_ENV;
 pub const API_KEY_ID_ENV: &str = "EXA_API_KEY_ID";
 const MAX_RESPONSE_BYTES: usize = 256 * 1024;
 const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);

@@ -5,7 +5,7 @@
 //! the version comes best-effort from `GET /api/version`. The API key is
 //! optional because a daemon without configured keys is open.
 
-mod endpoint;
+use crate::provider_config::llmman_endpoint as endpoint;
 #[cfg(test)]
 mod tests;
 

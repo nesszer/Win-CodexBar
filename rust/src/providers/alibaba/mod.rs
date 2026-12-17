@@ -6,7 +6,6 @@
 //! 3. POST to the console data gateway and parse the Coding Plan quota payload.
 
 mod parser;
-mod region;
 mod sec_token;
 
 use async_trait::async_trait;
@@ -15,6 +14,7 @@ use crate::core::{
     FetchContext, Provider, ProviderError, ProviderFetchResult, ProviderId, SourceMode,
     UsageSnapshot,
 };
+use crate::provider_config::alibaba_region as region;
 use crate::providers::browser_cookie_header;
 
 use self::parser::parse_response;

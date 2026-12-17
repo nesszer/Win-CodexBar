@@ -1,7 +1,7 @@
 //! Per-provider configuration accessors and legacy field-name aliases.
 
 use super::*;
-use crate::providers::claude::claude_swap::ClaudeSwapAccountSource;
+use crate::provider_config::claude_swap_source::ClaudeSwapAccountSource;
 
 impl Settings {
     // ── Per-provider configuration accessors ─────────────────────────
@@ -203,7 +203,7 @@ impl Settings {
             .and_then(|c| c.gateway_url.as_deref())
             .unwrap_or_else(|| {
                 if id == ProviderId::Wayfinder {
-                    crate::providers::wayfinder::DEFAULT_GATEWAY_URL
+                    crate::provider_config::defaults::WAYFINDER_DEFAULT_GATEWAY_URL
                 } else {
                     ""
                 }

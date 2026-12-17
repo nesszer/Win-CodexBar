@@ -14,7 +14,7 @@
 //!
 //! Responsibilities are split into sibling modules so each can be tested in
 //! isolation: [`sanitize`] owns hostile-text handling, [`runner`] owns the
-//! bounded subprocess, [`parser`] owns schema-v1 validation, [`source`] owns
+//! bounded subprocess, [`parser`] owns schema-v1 validation, [`source`] (kept in `crate::provider_config` so settings can read it) owns
 //! the per-tool argument arrays and labels, [`projection`] owns the
 //! display-only snapshot, and [`forecast`] owns the per-account history key
 //! and session forecast.
@@ -24,7 +24,7 @@ mod parser;
 mod projection;
 mod runner;
 mod sanitize;
-mod source;
+use crate::provider_config::claude_swap_source as source;
 
 use chrono::{DateTime, Utc};
 use serde::Serialize;

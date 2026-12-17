@@ -806,7 +806,9 @@ const DEFAULT_PROVIDER_SOURCE: &str = "auto";
 /// Default API region for providers that expose one.
 fn default_api_region(id: ProviderId) -> &'static str {
     match id {
-        ProviderId::Alibaba => crate::providers::AlibabaRegion::Singapore.settings_value(),
+        ProviderId::Alibaba => {
+            crate::provider_config::alibaba_region::AlibabaRegion::Singapore.settings_value()
+        }
         ProviderId::AlibabaTokenPlan => "cn",
         ProviderId::Zai | ProviderId::MiniMax => "global",
         _ => "",

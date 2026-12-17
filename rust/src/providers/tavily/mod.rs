@@ -18,7 +18,7 @@ use crate::providers::read_bounded_response;
 
 const USAGE_URL: &str = "https://api.tavily.com/usage";
 const CREDENTIAL_TARGET: &str = "codexbar-tavily";
-pub const API_KEY_ENV: &str = "TAVILY_API_KEY";
+pub const API_KEY_ENV: &str = crate::provider_config::defaults::TAVILY_API_KEY_ENV;
 const MAX_RESPONSE_BYTES: usize = 256 * 1024;
 const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 

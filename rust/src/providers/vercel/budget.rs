@@ -21,6 +21,7 @@ use crate::core::{
     FetchContext, ProviderDisplayDetail, ProviderError, ProviderFetchResult, RateWindow,
     UsageSnapshot, format_currency,
 };
+pub(crate) use crate::provider_config::vercel::is_team_id;
 use crate::providers::{BoundedBodyError, read_bounded_response};
 
 const MAX_BUDGET_PAGES: usize = 20;
@@ -64,15 +65,6 @@ pub(super) fn resolve_team(
         return Err(ProviderError::Other(TEAM_FORMAT.into()));
     }
     Ok(team.to_string())
-}
-
-/// Shape accepted for a Vercel team ID or slug. Also used when saving the
-/// Team ID setting, so an invalid value is rejected before any request.
-pub(crate) fn is_team_id(value: &str) -> bool {
-    value.len() <= 128
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
 }
 
 /// Fixed message only: response data never reaches the user-facing error.

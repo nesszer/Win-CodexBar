@@ -29,6 +29,15 @@ reviews:
         fetch or parse changes that come without deterministic samples or
         fixtures. Flag any provider that reads, shows, or stores identity,
         plan, or email belonging to another provider.
+    - path: "rust/src/provider_config/**"
+      instructions: >-
+        Holds provider values and validators that settings and core read, moved
+        out of rust/src/providers so shared modules don't import providers.
+        Flag any import of crate::providers here, any ProviderId branching, and
+        new fetch logic that only the provider itself needs. Known leftovers
+        that moved with their files: litellm_endpoint::management_url,
+        llmman_endpoint::request_base, and AlibabaRegion::request_profile and
+        gateway.
     - path: "rust/src/core/provider_factory.rs"
       instructions: >-
         This is the only provider factory. Flag any second factory or
