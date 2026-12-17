@@ -1,0 +1,765 @@
+{
+ "rows": [
+  {
+   "providerId": "codex",
+   "displayName": "Codex",
+   "sevenDay": 12.88,
+   "thirtyDay": 55.2,
+   "sevenDayTokens": 2884000,
+   "thirtyDayTokens": 12360000,
+   "periodCost": 55.2,
+   "periodTokens": 12360000,
+   "currency": "USD",
+   "source": "local",
+   "includedInOverview": true,
+   "daily": [
+    {
+     "day": "2026-12-12",
+     "amount": 1.84
+    },
+    {
+     "day": "2026-12-13",
+     "amount": 1.84
+    },
+    {
+     "day": "2026-12-14",
+     "amount": 1.84
+    },
+    {
+     "day": "2026-12-15",
+     "amount": 1.84
+    },
+    {
+     "day": "2026-12-16",
+     "amount": 1.84
+    },
+    {
+     "day": "2026-12-17",
+     "amount": 1.84
+    },
+    {
+     "day": "2026-12-18",
+     "amount": 1.84
+    }
+   ]
+  },
+  {
+   "providerId": "claude",
+   "displayName": "Claude",
+   "sevenDay": 16.59,
+   "thirtyDay": 71.1,
+   "sevenDayTokens": 2023000,
+   "thirtyDayTokens": 8670000,
+   "periodCost": 71.1,
+   "periodTokens": 8670000,
+   "currency": "USD",
+   "source": "local",
+   "includedInOverview": true,
+   "daily": [
+    {
+     "day": "2026-12-12",
+     "amount": 2.37
+    },
+    {
+     "day": "2026-12-13",
+     "amount": 2.37
+    },
+    {
+     "day": "2026-12-14",
+     "amount": 2.37
+    },
+    {
+     "day": "2026-12-15",
+     "amount": 2.37
+    },
+    {
+     "day": "2026-12-16",
+     "amount": 2.37
+    },
+    {
+     "day": "2026-12-17",
+     "amount": 2.37
+    },
+    {
+     "day": "2026-12-18",
+     "amount": 2.37
+    }
+   ]
+  }
+ ],
+ "contract": {
+  "providerId": "codex",
+  "historyDays": 30,
+  "reportingPeriod": "rolling:30",
+  "knownCostUsd": 55.2,
+  "knownZero": false,
+  "provenance": "listPriceEstimate",
+  "priceCoverage": {
+   "priced": 41,
+   "unpriced": 1,
+   "unmetered": 0,
+   "estimated": 2
+  },
+  "priceCoverageRatio": 0.93,
+  "historyCoverageEstablished": false,
+  "tokenMix": {
+   "inputTokens": 8420000,
+   "outputTokens": 1210000,
+   "cacheReadTokens": 2530000,
+   "cacheCreationTokens": null,
+   "reasoningTokens": 200000
+  },
+  "conversationCount": 16,
+  "models": [
+   {
+    "model": "gpt-proof-large",
+    "costUsd": 30.1,
+    "inputTokens": 4270000,
+    "outputTokens": 610000,
+    "cacheReadTokens": 1220000,
+    "totalTokens": 6100000,
+    "customPricing": false
+   },
+   {
+    "model": "gpt-proof-mini",
+    "costUsd": 11.4,
+    "inputTokens": 2030000,
+    "outputTokens": 290000,
+    "cacheReadTokens": 580000,
+    "totalTokens": 2900000,
+    "customPricing": true
+   },
+   {
+    "model": "gpt-proof-codex",
+    "costUsd": 6.2,
+    "inputTokens": 1050000,
+    "outputTokens": 150000,
+    "cacheReadTokens": 300000,
+    "totalTokens": 1500000,
+    "customPricing": false
+   },
+   {
+    "model": "gpt-proof-nano",
+    "costUsd": 3.3,
+    "inputTokens": 560000,
+    "outputTokens": 80000,
+    "cacheReadTokens": 160000,
+    "totalTokens": 800000,
+    "customPricing": false
+   },
+   {
+    "model": "gpt-proof-fast",
+    "costUsd": 2.1,
+    "inputTokens": 350000,
+    "outputTokens": 50000,
+    "cacheReadTokens": 100000,
+    "totalTokens": 500000,
+    "customPricing": false
+   },
+   {
+    "model": "gpt-proof-vision",
+    "costUsd": 1.2,
+    "inputTokens": 210000,
+    "outputTokens": 30000,
+    "cacheReadTokens": 60000,
+    "totalTokens": 300000,
+    "customPricing": false
+   },
+   {
+    "model": "gpt-proof-audio",
+    "costUsd": 0.9,
+    "inputTokens": 140000,
+    "outputTokens": 20000,
+    "cacheReadTokens": 40000,
+    "totalTokens": 200000,
+    "customPricing": false
+   },
+   {
+    "model": "gpt-proof-legacy",
+    "costUsd": null,
+    "inputTokens": 42000,
+    "outputTokens": 6000,
+    "cacheReadTokens": 12000,
+    "totalTokens": 60000,
+    "customPricing": false
+   }
+  ],
+  "projects": [
+   {
+    "id": "p-alpha",
+    "displayName": "alpha-app",
+    "path": "C:/Users/example/src/alpha-app",
+    "totals": {
+     "inputTokens": 630000,
+     "cachedInputTokens": 180000,
+     "outputTokens": 90000,
+     "totalTokens": 900000
+    },
+    "costEstimate": {
+     "knownUsd": 24.5,
+     "unknownTokens": 0
+    },
+    "sessionCount": 9,
+    "latestActivity": "2026-12-17T10:00:00Z",
+    "topModel": "gpt-proof-large",
+    "topSessions": [],
+    "isProjectless": false
+   },
+   {
+    "id": "p-beta",
+    "displayName": "docs-site",
+    "path": "C:/Users/example/src/docs-site",
+    "totals": {
+     "inputTokens": 210000,
+     "cachedInputTokens": 60000,
+     "outputTokens": 30000,
+     "totalTokens": 300000
+    },
+    "costEstimate": {
+     "knownUsd": 12.75,
+     "unknownTokens": 1200
+    },
+    "sessionCount": 3,
+    "latestActivity": "2026-12-17T10:00:00Z",
+    "topModel": "gpt-proof-mini",
+    "topSessions": [],
+    "isProjectless": false
+   },
+   {
+    "id": "p-gamma",
+    "displayName": "docs-site",
+    "path": "D:/work/docs-site",
+    "totals": {
+     "inputTokens": 140000,
+     "cachedInputTokens": 40000,
+     "outputTokens": 20000,
+     "totalTokens": 200000
+    },
+    "costEstimate": {
+     "knownUsd": 4.1,
+     "unknownTokens": 0
+    },
+    "sessionCount": 2,
+    "latestActivity": "2026-12-17T10:00:00Z",
+    "topModel": "gpt-proof-codex",
+    "topSessions": [],
+    "isProjectless": false
+   },
+   {
+    "id": "p-chat",
+    "displayName": "Chats",
+    "path": null,
+    "totals": {
+     "inputTokens": 140000,
+     "cachedInputTokens": 40000,
+     "outputTokens": 20000,
+     "totalTokens": 200000
+    },
+    "costEstimate": {
+     "knownUsd": 1.35,
+     "unknownTokens": 0
+    },
+    "sessionCount": 2,
+    "latestActivity": "2026-12-17T10:00:00Z",
+    "topModel": "gpt-proof-mini",
+    "topSessions": [],
+    "isProjectless": true
+   }
+  ],
+  "conversations": [
+   {
+    "id": "p-alpha-s1",
+    "projectId": "p-alpha",
+    "displayTitle": "Example task 1 in alpha-app",
+    "cwd": "C:/Users/example/src/alpha-app",
+    "startedAt": "2026-12-11T09:00:00Z",
+    "latestActivity": "2026-12-17T10:00:00Z",
+    "totals": {
+     "inputTokens": 35000,
+     "cachedInputTokens": 10000,
+     "outputTokens": 5000,
+     "totalTokens": 50000
+    },
+    "costEstimate": {
+     "knownUsd": 12.25,
+     "unknownTokens": 0
+    },
+    "topModel": "gpt-proof-large",
+    "turnPerformance": {
+     "sampleCount": 24,
+     "outputTokensPerSecond": 61.84,
+     "medianDurationMilliseconds": 18400,
+     "medianFirstTokenMilliseconds": 1320,
+     "firstTokenSampleCount": 22,
+     "details": {
+      "p95DurationMilliseconds": 52100,
+      "p95FirstTokenMilliseconds": 4200,
+      "outputRateLowerQuartile": 44.2,
+      "outputRateUpperQuartile": 77.9,
+      "cachedInputFraction": 0.42,
+      "cacheSampleCount": 24,
+      "groups": [
+       {
+        "model": "gpt-proof-large",
+        "reasoningEffort": "high",
+        "sampleCount": 14,
+        "firstTokenSampleCount": 13,
+        "medianFirstTokenMilliseconds": 1500,
+        "medianDurationMilliseconds": 21000,
+        "outputTokensPerSecond": 55.1
+       },
+       {
+        "model": "gpt-proof-mini",
+        "reasoningEffort": null,
+        "sampleCount": 10,
+        "firstTokenSampleCount": 9,
+        "medianFirstTokenMilliseconds": 900,
+        "medianDurationMilliseconds": 9000,
+        "outputTokensPerSecond": 88.0
+       }
+      ]
+     }
+    }
+   },
+   {
+    "id": "p-alpha-s2",
+    "projectId": "p-alpha",
+    "displayTitle": "Example task 2 in alpha-app with a deliberately long title that should be cut with an ellipsis",
+    "cwd": "C:/Users/example/src/alpha-app",
+    "startedAt": "2026-12-12T09:00:00Z",
+    "latestActivity": "2026-12-17T10:00:00Z",
+    "totals": {
+     "inputTokens": 35000,
+     "cachedInputTokens": 10000,
+     "outputTokens": 5000,
+     "totalTokens": 50000
+    },
+    "costEstimate": {
+     "knownUsd": 8.17,
+     "unknownTokens": 0
+    },
+    "topModel": "gpt-proof-large",
+    "turnPerformance": null
+   },
+   {
+    "id": "p-alpha-s3",
+    "projectId": "p-alpha",
+    "displayTitle": "Example task 3 in alpha-app",
+    "cwd": "C:/Users/example/src/alpha-app",
+    "startedAt": "2026-12-13T09:00:00Z",
+    "latestActivity": "2026-12-17T10:00:00Z",
+    "totals": {
+     "inputTokens": 35000,
+     "cachedInputTokens": 10000,
+     "outputTokens": 5000,
+     "totalTokens": 50000
+    },
+    "costEstimate": {
+     "knownUsd": 6.12,
+     "unknownTokens": 0
+    },
+    "topModel": "gpt-proof-large",
+    "turnPerformance": null
+   },
+   {
+    "id": "p-alpha-s4",
+    "projectId": "p-alpha",
+    "displayTitle": "Example task 4 in alpha-app",
+    "cwd": "C:/Users/example/src/alpha-app",
+    "startedAt": "2026-12-14T09:00:00Z",
+    "latestActivity": "2026-12-17T10:00:00Z",
+    "totals": {
+     "inputTokens": 35000,
+     "cachedInputTokens": 10000,
+     "outputTokens": 5000,
+     "totalTokens": 50000
+    },
+    "costEstimate": {
+     "knownUsd": 4.9,
+     "unknownTokens": 0
+    },
+    "topModel": "gpt-proof-large",
+    "turnPerformance": null
+   },
+   {
+    "id": "p-alpha-s5",
+    "projectId": "p-alpha",
+    "displayTitle": "Example task 5 in alpha-app",
+    "cwd": "C:/Users/example/src/alpha-app",
+    "startedAt": "2026-12-15T09:00:00Z",
+    "latestActivity": "2026-12-17T10:00:00Z",
+    "totals": {
+     "inputTokens": 35000,
+     "cachedInputTokens": 10000,
+     "outputTokens": 5000,
+     "totalTokens": 50000
+    },
+    "costEstimate": {
+     "knownUsd": 4.08,
+     "unknownTokens": 0
+    },
+    "topModel": "gpt-proof-large",
+    "turnPerformance": null
+   },
+   {
+    "id": "p-alpha-s6",
+    "projectId": "p-alpha",
+    "displayTitle": "Example task 6 in alpha-app",
+    "cwd": "C:/Users/example/src/alpha-app",
+    "startedAt": "2026-12-16T09:00:00Z",
+    "latestActivity": "2026-12-17T10:00:00Z",
+    "totals": {
+     "inputTokens": 35000,
+     "cachedInputTokens": 10000,
+     "outputTokens": 5000,
+     "totalTokens": 50000
+    },
+    "costEstimate": {
+     "knownUsd": 3.5,
+     "unknownTokens": 0
+    },
+    "topModel": "gpt-proof-large",
+    "turnPerformance": null
+   },
+   {
+    "id": "p-alpha-s7",
+    "projectId": "p-alpha",
+    "displayTitle": "Example task 7 in alpha-app",
+    "cwd": "C:/Users/example/src/alpha-app",
+    "startedAt": "2026-12-17T09:00:00Z",
+    "latestActivity": "2026-12-17T10:00:00Z",
+    "totals": {
+     "inputTokens": 35000,
+     "cachedInputTokens": 10000,
+     "outputTokens": 5000,
+     "totalTokens": 50000
+    },
+    "costEstimate": {
+     "knownUsd": 3.06,
+     "unknownTokens": 0
+    },
+    "topModel": "gpt-proof-large",
+    "turnPerformance": null
+   },
+   {
+    "id": "p-alpha-s8",
+    "projectId": "p-alpha",
+    "displayTitle": "Example task 8 in alpha-app",
+    "cwd": "C:/Users/example/src/alpha-app",
+    "startedAt": "2026-12-18T09:00:00Z",
+    "latestActivity": "2026-12-17T10:00:00Z",
+    "totals": {
+     "inputTokens": 35000,
+     "cachedInputTokens": 10000,
+     "outputTokens": 5000,
+     "totalTokens": 50000
+    },
+    "costEstimate": {
+     "knownUsd": 2.72,
+     "unknownTokens": 0
+    },
+    "topModel": "gpt-proof-large",
+    "turnPerformance": null
+   },
+   {
+    "id": "p-alpha-s9",
+    "projectId": "p-alpha",
+    "displayTitle": "Example task 9 in alpha-app",
+    "cwd": "C:/Users/example/src/alpha-app",
+    "startedAt": "2026-12-11T09:00:00Z",
+    "latestActivity": "2026-12-17T10:00:00Z",
+    "totals": {
+     "inputTokens": 35000,
+     "cachedInputTokens": 10000,
+     "outputTokens": 5000,
+     "totalTokens": 50000
+    },
+    "costEstimate": {
+     "knownUsd": 2.45,
+     "unknownTokens": 0
+    },
+    "topModel": "gpt-proof-large",
+    "turnPerformance": null
+   },
+   {
+    "id": "p-beta-s1",
+    "projectId": "p-beta",
+    "displayTitle": "Example task 1 in docs-site",
+    "cwd": "C:/Users/example/src/docs-site",
+    "startedAt": "2026-12-11T09:00:00Z",
+    "latestActivity": "2026-12-17T10:00:00Z",
+    "totals": {
+     "inputTokens": 35000,
+     "cachedInputTokens": 10000,
+     "outputTokens": 5000,
+     "totalTokens": 50000
+    },
+    "costEstimate": {
+     "knownUsd": 6.38,
+     "unknownTokens": 1200
+    },
+    "topModel": "gpt-proof-mini",
+    "turnPerformance": null
+   },
+   {
+    "id": "p-beta-s2",
+    "projectId": "p-beta",
+    "displayTitle": "Example task 2 in docs-site with a deliberately long title that should be cut with an ellipsis",
+    "cwd": "C:/Users/example/src/docs-site",
+    "startedAt": "2026-12-12T09:00:00Z",
+    "latestActivity": "2026-12-17T10:00:00Z",
+    "totals": {
+     "inputTokens": 35000,
+     "cachedInputTokens": 10000,
+     "outputTokens": 5000,
+     "totalTokens": 50000
+    },
+    "costEstimate": {
+     "knownUsd": 4.25,
+     "unknownTokens": 0
+    },
+    "topModel": "gpt-proof-mini",
+    "turnPerformance": null
+   },
+   {
+    "id": "p-beta-s3",
+    "projectId": "p-beta",
+    "displayTitle": "Example task 3 in docs-site",
+    "cwd": "C:/Users/example/src/docs-site",
+    "startedAt": "2026-12-13T09:00:00Z",
+    "latestActivity": "2026-12-17T10:00:00Z",
+    "totals": {
+     "inputTokens": 35000,
+     "cachedInputTokens": 10000,
+     "outputTokens": 5000,
+     "totalTokens": 50000
+    },
+    "costEstimate": {
+     "knownUsd": 3.19,
+     "unknownTokens": 0
+    },
+    "topModel": "gpt-proof-mini",
+    "turnPerformance": null
+   },
+   {
+    "id": "p-gamma-s1",
+    "projectId": "p-gamma",
+    "displayTitle": "Example task 1 in docs-site",
+    "cwd": "D:/work/docs-site",
+    "startedAt": "2026-12-11T09:00:00Z",
+    "latestActivity": "2026-12-17T10:00:00Z",
+    "totals": {
+     "inputTokens": 35000,
+     "cachedInputTokens": 10000,
+     "outputTokens": 5000,
+     "totalTokens": 50000
+    },
+    "costEstimate": {
+     "knownUsd": 2.05,
+     "unknownTokens": 0
+    },
+    "topModel": "gpt-proof-codex",
+    "turnPerformance": null
+   },
+   {
+    "id": "p-gamma-s2",
+    "projectId": "p-gamma",
+    "displayTitle": "Example task 2 in docs-site with a deliberately long title that should be cut with an ellipsis",
+    "cwd": "D:/work/docs-site",
+    "startedAt": "2026-12-12T09:00:00Z",
+    "latestActivity": "2026-12-17T10:00:00Z",
+    "totals": {
+     "inputTokens": 35000,
+     "cachedInputTokens": 10000,
+     "outputTokens": 5000,
+     "totalTokens": 50000
+    },
+    "costEstimate": {
+     "knownUsd": 1.37,
+     "unknownTokens": 0
+    },
+    "topModel": "gpt-proof-codex",
+    "turnPerformance": null
+   },
+   {
+    "id": "p-chat-s1",
+    "projectId": "p-chat",
+    "displayTitle": "Example task 1 in Chats",
+    "cwd": null,
+    "startedAt": "2026-12-11T09:00:00Z",
+    "latestActivity": "2026-12-17T10:00:00Z",
+    "totals": {
+     "inputTokens": 35000,
+     "cachedInputTokens": 10000,
+     "outputTokens": 5000,
+     "totalTokens": 50000
+    },
+    "costEstimate": {
+     "knownUsd": 0.68,
+     "unknownTokens": 0
+    },
+    "topModel": "gpt-proof-mini",
+    "turnPerformance": null
+   },
+   {
+    "id": "p-chat-s2",
+    "projectId": "p-chat",
+    "displayTitle": "Example task 2 in Chats with a deliberately long title that should be cut with an ellipsis",
+    "cwd": null,
+    "startedAt": "2026-12-12T09:00:00Z",
+    "latestActivity": "2026-12-17T10:00:00Z",
+    "totals": {
+     "inputTokens": 35000,
+     "cachedInputTokens": 10000,
+     "outputTokens": 5000,
+     "totalTokens": 50000
+    },
+    "costEstimate": {
+     "knownUsd": 0.45,
+     "unknownTokens": 0
+    },
+    "topModel": "gpt-proof-mini",
+    "turnPerformance": null
+   }
+  ],
+  "daily": [
+   {
+    "day": "2026-12-12",
+    "costUsd": 2.7,
+    "totalTokens": 312000
+   },
+   {
+    "day": "2026-12-13",
+    "costUsd": 2.8,
+    "totalTokens": 313000
+   },
+   {
+    "day": "2026-12-14",
+    "costUsd": 2.9,
+    "totalTokens": 314000
+   },
+   {
+    "day": "2026-12-15",
+    "costUsd": 3.0,
+    "totalTokens": 315000
+   },
+   {
+    "day": "2026-12-16",
+    "costUsd": 3.1,
+    "totalTokens": 316000
+   },
+   {
+    "day": "2026-12-17",
+    "costUsd": 3.2,
+    "totalTokens": 317000
+   },
+   {
+    "day": "2026-12-18",
+    "costUsd": 3.3,
+    "totalTokens": 318000
+   }
+  ],
+  "hourlyActivity": [],
+  "projectSourceStatus": "partial",
+  "customPricingActive": false,
+  "imports": []
+ },
+ "reportingPeriod": "rolling:30",
+ "reportingDay": "2026-12-18",
+ "dashboardTimezone": "UTC",
+ "costTrackingEnabled": true,
+ "tokenActivity": [],
+ "modelGroups": [
+  {
+   "currency": "USD",
+   "basis": "cost",
+   "partial": false,
+   "modelCount": 7,
+   "collapsedRowCount": 5,
+   "rows": [
+    {
+     "providerId": "codex",
+     "providerName": "Codex",
+     "model": "proof-model-a",
+     "costUsd": 3,
+     "totalTokens": 300000,
+     "share": 0.3
+    },
+    {
+     "providerId": "claude",
+     "providerName": "Claude",
+     "model": "proof-model-b",
+     "costUsd": 2,
+     "totalTokens": 200000,
+     "share": 0.2
+    },
+    {
+     "providerId": "codex",
+     "providerName": "Codex",
+     "model": "proof-model-c",
+     "costUsd": 1.5,
+     "totalTokens": 150000,
+     "share": 0.15
+    },
+    {
+     "providerId": "pi",
+     "providerName": "Pi",
+     "model": "proof-model-d",
+     "costUsd": 1,
+     "totalTokens": 100000,
+     "share": 0.1
+    },
+    {
+     "providerId": "claude",
+     "providerName": "Claude",
+     "model": "proof-model-e",
+     "costUsd": 1,
+     "totalTokens": 100000,
+     "share": 0.1
+    },
+    {
+     "providerId": "codex",
+     "providerName": "Codex",
+     "model": "proof-model-f",
+     "costUsd": 0.8,
+     "totalTokens": 80000,
+     "share": 0.08
+    },
+    {
+     "providerId": "pi",
+     "providerName": "Pi",
+     "model": "proof-model-g",
+     "costUsd": 0.7,
+     "totalTokens": 70000,
+     "share": 0.06999999999999999
+    }
+   ]
+  },
+  {
+   "currency": "EUR",
+   "basis": "tokens",
+   "partial": true,
+   "modelCount": 2,
+   "collapsedRowCount": 2,
+   "rows": [
+    {
+     "providerId": "mistral",
+     "providerName": "Mistral",
+     "model": "proof-model-h",
+     "costUsd": null,
+     "totalTokens": 52000,
+     "share": null
+    },
+    {
+     "providerId": "mistral",
+     "providerName": "Mistral",
+     "model": "proof-model-i",
+     "costUsd": null,
+     "totalTokens": 18000,
+     "share": null
+    }
+   ]
+  }
+ ],
+ "trend": null
+}

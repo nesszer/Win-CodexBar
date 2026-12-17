@@ -1,0 +1,1 @@
+snap:providers;wheel:4;snap:providers2;wheel:-8;click:600:566;snap:collapsed;click:600:566;click:494:436;snap:models;click:625:436;click:400:533;click:390:604;snap:projects;wheel:4;snap:projects2;wheel:8;snap:projects3

@@ -19,6 +19,8 @@ use gpui::{
 };
 use serde_json::Value;
 
+mod breakdown;
+
 use super::{ACCENT, ERROR, SettingsView};
 use crate::{TEXT, TEXT_2, white};
 
@@ -31,6 +33,7 @@ fn caption_color() -> Hsla {
 pub enum SpendView {
     #[default]
     Providers,
+    Models,
     Projects,
     Sessions,
 }
@@ -58,6 +61,7 @@ pub struct SpendState {
     pub ledger_all: bool,
     pub generation: u64,
     pub requested: bool,
+    pub breakdown: breakdown::BreakdownState,
 }
 
 impl Default for SpendState {
@@ -72,6 +76,7 @@ impl Default for SpendState {
             ledger_all: false,
             generation: 0,
             requested: false,
+            breakdown: Default::default(),
         }
     }
 }
@@ -591,12 +596,8 @@ impl SettingsView {
         if !array(summary, "tokenActivity").is_empty() {
             body = body.child(self.not_ported_caption("Token activity".into()));
         }
-        let mix = contract.get("tokenMix");
-        if mix
-            .and_then(Value::as_object)
-            .is_some_and(|m| m.values().any(|v| !v.is_null()))
-        {
-            body = body.child(self.not_ported_caption(t(K::UsageSpendTokenMix)));
+        if let Some(mix) = self.token_mix(contract) {
+            body = body.child(mix);
         }
         if let Some(line) = self.coverage_line(contract) {
             body = body.child(Self::caption(line).mt(px(16.0)));
@@ -677,11 +678,19 @@ impl SettingsView {
     fn spend_card(&self, summary: &Value, contract: &Value, cx: &mut Context<Self>) -> Div {
         let lang = self.lang();
         let t = |k| -> SharedString { get_text(lang, k).into() };
-        let views = [
-            (SpendView::Providers, t(K::UsageSpendViewProviders)),
-            (SpendView::Projects, t(K::UsageSpendProjects)),
-            (SpendView::Sessions, t(K::UsageSpendViewSessions)),
-        ];
+        let has_models = !array(summary, "modelGroups").is_empty();
+        let mut views = vec![(SpendView::Providers, t(K::UsageSpendViewProviders))];
+        if has_models {
+            views.push((SpendView::Models, t(K::UsageSpendModels)));
+        }
+        views.push((SpendView::Projects, t(K::UsageSpendProjects)));
+        views.push((SpendView::Sessions, t(K::UsageSpendViewSessions)));
+        // The Models view disappears with its groups; show Providers then.
+        let active_view = if self.spend.view == SpendView::Models && !has_models {
+            SpendView::Providers
+        } else {
+            self.spend.view
+        };
         let mut tabs = div()
             .h(px(30.0))
             .mb(px(12.0))
@@ -693,7 +702,7 @@ impl SettingsView {
             .border_color(white(0.06))
             .rounded(px(8.0));
         for (i, (view, label)) in views.into_iter().enumerate() {
-            let active = self.spend.view == view;
+            let active = active_view == view;
             tabs = tabs.child(
                 div()
                     .id(("spend-view", i))
@@ -717,11 +726,10 @@ impl SettingsView {
                     })),
             );
         }
-        let content = match self.spend.view {
-            SpendView::Providers => self.provider_groups(summary, contract),
-            SpendView::Projects => self
-                .not_ported_caption(t(K::UsageSpendProjects))
-                .mt(px(0.0)),
+        let content = match active_view {
+            SpendView::Providers => self.provider_groups(summary, contract, cx),
+            SpendView::Models => self.models_view(summary, cx),
+            SpendView::Projects => self.projects_view(contract, cx),
             SpendView::Sessions => self
                 .not_ported_caption(t(K::UsageSpendViewSessions))
                 .mt(px(0.0)),
@@ -741,7 +749,7 @@ impl SettingsView {
 
     /// `buildSpendProviderRowGroups`: one group per row, by cost, then
     /// tokens, then name.
-    fn provider_groups(&self, summary: &Value, contract: &Value) -> Div {
+    fn provider_groups(&self, summary: &Value, contract: &Value, cx: &mut Context<Self>) -> Div {
         let lang = self.lang();
         let tokens_word = get_text(lang, K::UsageSpendTokens);
         let tokens = |n: Option<f64>| match n {
@@ -779,12 +787,33 @@ impl SettingsView {
                 "" => "USD",
                 c => c,
             };
-            let metric = format!(
-                "{} · {}",
-                format_money(num(row, "periodCost"), currency),
-                tokens(num(row, "periodTokens"))
-            );
-            let detail = format!(
+            let is_contract = id == string(contract, "providerId");
+            let has_models = is_contract && !array(contract, "models").is_empty();
+            let unpriced = contract
+                .get("priceCoverage")
+                .and_then(|c| num(c, "unpriced"))
+                .unwrap_or(0.0);
+            let cost_partial = is_contract && unpriced > 0.0;
+            let mut parts = Vec::new();
+            if let Some(cost) = num(row, "periodCost") {
+                parts.push(format!(
+                    "{}{}",
+                    if cost_partial { "~" } else { "" },
+                    format_money(Some(cost), currency)
+                ));
+            }
+            if let Some(n) = num(row, "periodTokens") {
+                parts.push(format!(
+                    "{} {tokens_word}",
+                    group_thousands(n.max(0.0).round() as u64)
+                ));
+            }
+            let metric = if parts.is_empty() {
+                "—".to_string()
+            } else {
+                parts.join(" · ")
+            };
+            let mut detail = format!(
                 "{}: {} · {} · {}: {} · {} · {}",
                 get_text(lang, K::UsageSpendCol7d),
                 format_money(num(row, "sevenDay"), currency),
@@ -794,26 +823,32 @@ impl SettingsView {
                 tokens(num(row, "thirtyDayTokens")),
                 string(row, "source"),
             );
-            let (icon, letter) = crate::provider_icons::icon(id);
-            let icon = match icon {
-                Some(path) => svg()
-                    .path(path)
-                    .flex_none()
-                    .size(px(20.0))
-                    .text_color(white(0.85))
-                    .into_any_element(),
-                None => div()
-                    .flex_none()
-                    .size(px(20.0))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_size(px(11.0))
-                    .child(letter.to_string())
-                    .into_any_element(),
+            if row.get("refreshing").and_then(Value::as_bool) == Some(true) {
+                detail.push_str(" · ");
+                detail.push_str(&get_text(lang, K::UsageSpendRefreshing));
+            }
+            let (icon_path, letter) = crate::provider_icons::icon(id);
+            let make_icon = |mono: bool| -> AnyElement {
+                match icon_path {
+                    Some(path) => svg()
+                        .path(path)
+                        .flex_none()
+                        .size(px(20.0))
+                        .text_color(white(if mono { 0.7 } else { 0.85 }))
+                        .into_any_element(),
+                    None => div()
+                        .flex_none()
+                        .size(px(20.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(px(11.0))
+                        .child(letter.to_string())
+                        .into_any_element(),
+                }
             };
-            let models =
-                id == string(contract, "providerId") && !array(contract, "models").is_empty();
+            let collapsed = self.spend.breakdown.collapsed.contains(id);
+            let key = id.to_string();
             list = list.child(
                 div()
                     .flex_none()
@@ -823,11 +858,13 @@ impl SettingsView {
                     .flex_col()
                     .child(
                         div()
+                            .id(SharedString::from(format!("spend-group-{id}")))
                             .flex()
                             .items_center()
                             .gap(px(8.0))
                             .text_size(px(13.33))
-                            .child(icon)
+                            .cursor_pointer()
+                            .child(make_icon(false))
                             .child(
                                 div()
                                     .flex_1()
@@ -835,11 +872,24 @@ impl SettingsView {
                                     .font_weight(FontWeight::BOLD)
                                     .child(string(row, "displayName").to_string()),
                             )
-                            .child(div().flex_none().child(metric)),
+                            .child(div().flex_none().child(metric))
+                            .when(has_models, |d| {
+                                d.child(
+                                    div()
+                                        .flex_none()
+                                        .ml(px(4.0))
+                                        .text_size(px(10.0))
+                                        .child(if collapsed { "▸" } else { "▾" }),
+                                )
+                            })
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                breakdown::flip(&mut this.spend.breakdown.collapsed, &key);
+                                cx.notify();
+                            })),
                     )
                     .child(Self::caption(detail).mt(px(4.0)))
-                    .when(models, |d| {
-                        d.child(self.not_ported_caption(get_text(lang, K::UsageSpendModels).into()))
+                    .when(has_models && !collapsed, |d| {
+                        d.child(self.provider_models(id, contract, || make_icon(true), cx))
                     }),
             );
         }
