@@ -10,9 +10,8 @@ mod cli_credential;
 pub(crate) mod console;
 pub(crate) mod cost_cli;
 mod legacy;
-pub(crate) mod local;
+pub(crate) use crate::opencodego_local as local;
 mod session_overlay;
-mod tokens;
 mod transport;
 mod usage_api;
 
@@ -786,6 +785,31 @@ fn local_scan_result(
     joined.map_err(|e| ProviderError::Other(format!("OpenCode Go local scan stopped: {e}")))?
 }
 
+fn local_fetch_result(snapshot: &local::LocalUsageSnapshot) -> ProviderFetchResult {
+    let now = Utc::now();
+    let at = |percent: f64, reset: i64| (percent, now + chrono::Duration::seconds(reset));
+    let snap = go_snapshot(
+        at(
+            snapshot.rolling_usage_percent,
+            snapshot.rolling_reset_in_sec,
+        ),
+        Some(at(
+            snapshot.weekly_usage_percent,
+            snapshot.weekly_reset_in_sec,
+        )),
+        Some(at(
+            snapshot.monthly_usage_percent,
+            snapshot.monthly_reset_in_sec,
+        )),
+    );
+    // Upstream 0.51 (#2982): local SQLite quota reconstruction is useful
+    // but it is not server-confirmed authority. Keep that distinction in
+    // the data contract so CLI/React can present it without guessing.
+    ProviderFetchResult::new(snap, LOCAL_ESTIMATE_SOURCE_LABEL)
+        .with_non_authoritative_pace()
+        .with_estimated_quota()
+}
+
 /// Upstream #5062: wait at most `budget` for the local scan, then ask the
 /// remote sources. Server quota returns without the late scan, which keeps
 /// running and warms the shared scan cache; otherwise wait for that scan.
@@ -805,8 +829,8 @@ async fn join_local_estimate(
             }
             Ok(*quota)
         }
-        (Some(local), remote) => Ok(remote.over(local.to_fetch_result())),
-        (None, remote) => Ok(remote.over(local_scan_result(scan.await)?.to_fetch_result())),
+        (Some(local), remote) => Ok(remote.over(local_fetch_result(&local))),
+        (None, remote) => Ok(remote.over(local_fetch_result(&local_scan_result(scan.await)?))),
     }
 }
 
