@@ -1,0 +1,18 @@
+[package]
+name = "codexbar-desktop-gpui"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Spike: CodexBar tray panel drawn with GPUI instead of Tauri/WebView2"
+
+# Own workspace so the spike never touches the root Cargo.lock.
+[workspace]
+
+[dependencies]
+gpui = "0.3.0"
+gpui_platform = { version = "0.3.0", features = ["font-kit"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true
