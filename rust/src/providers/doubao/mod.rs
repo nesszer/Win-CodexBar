@@ -29,11 +29,6 @@ const DOUBAO_CREDENTIAL_TARGET: &str = "codexbar-doubao";
 /// so individual model IDs (which retire) are not probed.
 const PROBE_MODEL: &str = "ark-code-latest";
 
-/// Reset-window pace (upstream `DoubaoProviderDescriptor.pace`, v0.70.0):
-/// `.calendarMonthResetWindow`.
-pub(crate) const PACE_CAPABILITY: crate::core::ProviderPaceCapability =
-    crate::core::ProviderPaceCapability::CALENDAR_MONTH_RESET_WINDOW;
-
 pub struct DoubaoProvider {
     client: Client,
     api_url: String,

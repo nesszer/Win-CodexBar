@@ -49,35 +49,6 @@ const COOKIE_DOMAINS: &[&str] = &[
 /// with the real cycle length ending at `resets_at` (upstream `ProviderPaceCapability`).
 const MONTHLY_WINDOW_SENTINEL_MINUTES: u32 = 30 * 24 * 60;
 
-/// Shortest measured Notion billing period (28 days), less one hour for DST.
-const MEASURED_PERIOD_MIN_MINUTES: u32 = 28 * 24 * 60 - 60;
-/// Longest measured Notion billing period (31 days), plus one hour for DST.
-const MEASURED_PERIOD_MAX_MINUTES: u32 = 31 * 24 * 60 + 60;
-
-/// Notion's reset-window pace predicate. A window with a reset date counts
-/// when its length is a measured billing period of 28 to 31 days, so
-/// January 31 to February 28 (40_320 minutes) is accepted. A window without a
-/// reset date counts only as the 30-day sentinel. The six-hour session window
-/// and weekly windows never match.
-fn reset_window_pace_matches(window: &RateWindow, _now: DateTime<Utc>) -> bool {
-    match (window.resets_at, window.window_minutes) {
-        (Some(_), Some(minutes)) => {
-            (MEASURED_PERIOD_MIN_MINUTES..=MEASURED_PERIOD_MAX_MINUTES).contains(&minutes)
-        }
-        (None, Some(minutes)) => minutes == MONTHLY_WINDOW_SENTINEL_MINUTES,
-        (_, None) => false,
-    }
-}
-
-/// Reset-window pace (upstream `NotionProviderDescriptor.pace`, v0.70.0),
-/// see [`reset_window_pace_matches`]. The legacy window already carries the
-/// real calendar-month length in `window_minutes`, and measured personal
-/// periods keep theirs, so no monthly duration is inferred here.
-pub(crate) const PACE_CAPABILITY: crate::core::ProviderPaceCapability =
-    crate::core::ProviderPaceCapability::reset_window(crate::core::PaceWindowRule::Custom(
-        reset_window_pace_matches,
-    ));
-
 #[derive(Default)]
 pub struct NotionProvider;
 
@@ -758,6 +729,7 @@ fn normalize_cookie_header(raw: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::provider_config::pace::NOTION_PACE_CAPABILITY;
     use serde_json::json;
 
     fn sample_spaces_json() -> Value {
@@ -921,8 +893,11 @@ mod tests {
         let now = Utc.with_ymd_and_hms(2026, 11, 13, 12, 0, 0).unwrap();
         let snap = build_usage_snapshot(&status, None, None, now).unwrap();
 
-        assert!(PACE_CAPABILITY.supports_reset_window_pace(&snap.primary, now));
-        assert!(PACE_CAPABILITY.supports_reset_window_pace(snap.secondary.as_ref().unwrap(), now));
+        assert!(NOTION_PACE_CAPABILITY.supports_reset_window_pace(&snap.primary, now));
+        assert!(
+            NOTION_PACE_CAPABILITY
+                .supports_reset_window_pace(snap.secondary.as_ref().unwrap(), now)
+        );
     }
 
     /// A personal-schema answer whose legacy window is present but unmeasurable

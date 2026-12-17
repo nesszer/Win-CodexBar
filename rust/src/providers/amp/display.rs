@@ -40,13 +40,7 @@ impl AmpDisplayUsage {
 /// Upstream `AmpProviderDescriptor` pace rule: only a subscription window
 /// (a known length and a "renews in ..." reset) has a pace. The Amp Free
 /// allowance refills hourly or daily, so a pace line under it is noise.
-pub(super) fn window_allows_pace(window: &RateWindow) -> bool {
-    window.window_minutes.is_some()
-        && window
-            .reset_description
-            .as_deref()
-            .is_some_and(|text| text.starts_with("renews in "))
-}
+pub(super) use crate::provider_config::pace::amp_window_allows_pace as window_allows_pace;
 
 /// Amp Free allowance, from either the dollar or the percentage line.
 #[derive(Debug, Clone, PartialEq)]

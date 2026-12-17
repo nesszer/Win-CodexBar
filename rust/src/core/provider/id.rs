@@ -2,7 +2,6 @@
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::sync::{LazyLock, Mutex, PoisonError};
 
 use super::spec::{ALL, ProviderMetadata, ProviderSpec, SPECS};
 
@@ -233,26 +232,9 @@ impl ProviderId {
 
     /// Named extra allowances this provider declares as menu bar metrics
     /// (see [`crate::core::Provider::named_extra_metrics`]). The declarations
-    /// are static, so each provider is built at most once for this lookup:
-    /// constructors build HTTP clients and read proxy settings from disk.
+    /// are static data in `crate::provider_config::extra_metrics`.
     pub fn named_extra_metrics(self) -> &'static [NamedExtraMetric] {
-        static DECLARED: LazyLock<Mutex<HashMap<ProviderId, &'static [NamedExtraMetric]>>> =
-            LazyLock::new(Mutex::default);
-        let cached = DECLARED
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(&self)
-            .copied();
-        if let Some(metrics) = cached {
-            return metrics;
-        }
-        // Built outside the lock so a constructor never waits on this cache.
-        let metrics = crate::core::instantiate_provider(self).named_extra_metrics();
-        DECLARED
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(self, metrics);
-        metrics
+        super::pace_dispatch::named_extra_metrics(self)
     }
 
     /// The declared named extra allowance with this extra rate window id.
@@ -312,16 +294,17 @@ impl ProviderId {
     }
 
     /// Reset-window pace rule (upstream `ProviderDescriptor.pace`, v0.70.0).
-    /// Each provider declares its rule in its own module; the dispatch lives
-    /// in `provider_factory::pace_capability`.
+    /// Each provider declares its rule in `crate::provider_config::pace`; the
+    /// dispatch lives in `provider::pace_dispatch`.
     pub fn pace_capability(&self) -> crate::core::ProviderPaceCapability {
-        crate::core::provider_factory::pace_capability(*self)
+        super::pace_dispatch::pace_capability(*self)
     }
 
-    /// Limit reset detector rule. Each provider declares its rule in its own
-    /// module; the dispatch lives in `provider_factory::limit_reset_policy`.
+    /// Limit reset detector rule. Each provider declares its rule in
+    /// `crate::provider_config::limit_reset`; the dispatch lives in
+    /// `provider::pace_dispatch`.
     pub fn limit_reset_policy(&self) -> crate::core::ProviderLimitResetPolicy {
-        crate::core::provider_factory::limit_reset_policy(*self)
+        super::pace_dispatch::limit_reset_policy(*self)
     }
 }
 

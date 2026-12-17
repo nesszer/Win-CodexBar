@@ -1,5 +1,5 @@
-//! Provider-owned settings defaults: dashboard URLs, API-key environment
-//! variable names and gateway defaults shared with the settings catalog.
+//! Provider-owned values that core and settings read: dashboard URLs,
+//! API-key environment variable names and gateway defaults.
 
 use std::time::Duration;
 

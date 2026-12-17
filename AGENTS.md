@@ -55,7 +55,8 @@ Win-CodexBar is the Windows port of CodexBar: a tray app that shows AI-provider 
 | `apps/desktop-tauri/src/App.tsx` | Surface routing by window label |
 | `apps/desktop-tauri/src/lib/tauri.ts` | Frontend invoke bridge |
 | `apps/desktop-tauri/src/types/bridge.ts` | DTOs and `SettingsTabId` |
-| `rust/src/core/provider_factory.rs` | The only provider factory, and `pace_capability` |
+| `rust/src/core/provider_factory.rs` | The only provider factory |
+| `rust/src/core/provider/pace_dispatch.rs` | Per-provider pace, limit-reset and named-extra-metric dispatch (values in `provider_config/`) |
 | `rust/src/core/provider/` | `ProviderId` (`id.rs`), the spec table (`spec.rs`) and the `Provider` trait (`traits.rs`) |
 | `apps/desktop-tauri/src-tauri/src/commands/providers.rs` | Refresh engine |
 | `apps/desktop-tauri/src-tauri/src/tray_bridge.rs` | Tray icon and menu |
@@ -119,7 +120,7 @@ pnpm run tauri:build
 
 - Prefer small typed structs and enums in focused modules. Keep changes local.
 - Keep provider-specific logic inside `rust/src/providers/<name>/`. The exception is values and validators that settings or core must read: those go in `rust/src/provider_config/` (one file per provider, plus `defaults.rs` for plain constants and `endpoint_policy.rs` for the shared URL check), and the provider uses them from there, so shared modules never import `crate::providers`. Shared paths have no cross-provider branching; when shared code needs a provider-specific answer, add a typed field or a trait method with a default.
-- **New provider:** (1) a `ProviderId` variant in `rust/src/core/provider/id.rs` and its metadata row (`cli_name`, `display_name`, ...) in `spec.rs` beside it, (2) a provider module that implements `Provider`, (3) a match arm in `instantiate` and in `pace_capability` in `core/provider_factory.rs`. Both matches are exhaustive, so a missing arm doesn't compile. Never add a second factory in the shell or the CLI. See [docs/PROVIDERS.md](docs/PROVIDERS.md#add-a-provider).
+- **New provider:** (1) a `ProviderId` variant in `rust/src/core/provider/id.rs` and its metadata row (`cli_name`, `display_name`, ...) in `spec.rs` beside it, (2) a provider module that implements `Provider`, (3) a match arm in `instantiate` in `core/provider_factory.rs` and in `pace_capability` in `core/provider/pace_dispatch.rs`. Both matches are exhaustive, so a missing arm doesn't compile. Never add a second factory in the shell or the CLI. See [docs/PROVIDERS.md](docs/PROVIDERS.md#add-a-provider).
 - Errors: `thiserror` (`ProviderError`), and `anyhow` where it is already used. Keep user-facing messages friendly.
 - Logging: `tracing` only. Never log secrets, cookies, tokens or raw API keys.
 - Frontend tests sit next to the code as `*.test.ts` / `*.test.tsx`. `types/bridge.ts` must match the Rust command payloads, including the settings tab ids.

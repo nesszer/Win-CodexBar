@@ -19,20 +19,6 @@ use crate::core::{
     RateWindow, SourceMode, UsageSnapshot,
 };
 
-/// Upstream Amp `ProviderPaceCapability.resetWindowPace`: subscription
-/// windows with a known length and a "renews in ..." reset.
-pub(crate) fn reset_window_pace_matches(window: &RateWindow, _now: chrono::DateTime<Utc>) -> bool {
-    display::window_allows_pace(window)
-}
-
-/// Reset-window pace (upstream `AmpProviderDescriptor.pace`, v0.70.0):
-/// renewing subscription windows, see [`reset_window_pace_matches`]. There is
-/// no inferred monthly duration: the window already carries its length.
-pub(crate) const PACE_CAPABILITY: crate::core::ProviderPaceCapability =
-    crate::core::ProviderPaceCapability::reset_window(crate::core::PaceWindowRule::Custom(
-        reset_window_pace_matches,
-    ));
-
 /// Amp provider (Sourcegraph)
 pub struct AmpProvider {
     metadata: ProviderMetadata,
@@ -272,6 +258,7 @@ mod tests {
     };
     use super::subscription::{AMP_MONTHLY_WINDOW_MINUTES, parse_amp_subscription_usage};
     use super::*;
+    use crate::provider_config::pace::AMP_PACE_CAPABILITY;
     use chrono::{TimeZone, Utc};
 
     fn daily_free_tier(used: f64, resets_daily: bool) -> AmpFreeTierUsage {
@@ -403,9 +390,9 @@ Subscription Megawatt: 42% other usage and 88% orb usage remaining - resets upon
                 snapshot.secondary.as_ref().and_then(|w| w.window_minutes),
                 Some(expected)
             );
-            assert!(PACE_CAPABILITY.supports_reset_window_pace(&snapshot.primary, now));
+            assert!(AMP_PACE_CAPABILITY.supports_reset_window_pace(&snapshot.primary, now));
             assert_eq!(
-                PACE_CAPABILITY
+                AMP_PACE_CAPABILITY
                     .resolved_reset_window_for_pace(&snapshot.primary)
                     .window_minutes,
                 Some(expected)

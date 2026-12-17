@@ -25,8 +25,6 @@ mod web_api;
 mod weekly_breakdown;
 mod weekly_only;
 
-pub(crate) use spend_window::PACE_CAPABILITY;
-
 use async_trait::async_trait;
 use chrono::Utc;
 use std::sync::LazyLock;
@@ -54,18 +52,6 @@ use cli_text::{
     has_session_label, is_cli_activity_stats_response, is_exhausted_short_form,
     is_non_interactive_slash_command_response, model_breakdown_notice, split_usage_insights,
 };
-
-/// Limit reset detection (upstream `UsageStore+LimitResetCelebration.swift`):
-/// after a weekly reset, two above-threshold samples must confirm recovery
-/// before the lane re-arms, and identity-less samples need a second low sample.
-pub(crate) const LIMIT_RESET_POLICY: crate::core::ProviderLimitResetPolicy =
-    crate::core::ProviderLimitResetPolicy {
-        supported: true,
-        weekly: crate::core::WeeklyResetRule::RecoveryObservations { count: 2 },
-        missing_identity: crate::core::MissingIdentityRule::Track {
-            requires_low_confirmation: true,
-        },
-    };
 
 // ── Upstream 0.50.1 #2516: CLI usage-result cache ────────────────────────────
 //

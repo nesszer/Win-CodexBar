@@ -30,23 +30,11 @@ type CursorFetch = (
     Option<token_cost::CursorTokenCostReport>,
 );
 
-/// Reset-window pace (upstream `CursorProviderDescriptor.pace`, v0.70.0): any
-/// window with a billing-cycle length.
-pub(crate) const PACE_CAPABILITY: crate::core::ProviderPaceCapability =
-    crate::core::ProviderPaceCapability::reset_window(
-        crate::core::PaceWindowRule::WindowDurationPresent,
-    );
-
 /// Grok Bot is Cursor's named extra allowance (upstream 0.73.0 #4269),
 /// published through [`ProviderId::named_extra_metrics`]. A unified weekly
 /// pool replaces the Grok Bot extra, and a saved Grok Bot choice reads that
 /// pool (upstream `CursorProviderDescriptor.menuBarExtras`).
-pub const NAMED_EXTRA_METRICS: &[crate::core::NamedExtraMetric] =
-    &[crate::core::NamedExtraMetric {
-        id: api::GROK_BOT_WINDOW_ID,
-        label: api::GROK_BOT_TITLE,
-        promoted_primary_label: Some(api::SHARED_WEEKLY_POOL_LABEL),
-    }];
+pub use crate::provider_config::extra_metrics::CURSOR_NAMED_EXTRA_METRICS as NAMED_EXTRA_METRICS;
 
 /// Cursor provider for fetching AI usage limits
 pub struct CursorProvider {
@@ -248,7 +236,7 @@ impl Provider for CursorProvider {
     }
 
     fn named_extra_metrics(&self) -> &'static [crate::core::NamedExtraMetric] {
-        NAMED_EXTRA_METRICS
+        crate::provider_config::extra_metrics::CURSOR_NAMED_EXTRA_METRICS
     }
 
     fn id(&self) -> ProviderId {

@@ -26,6 +26,7 @@ use crate::core::{
     CostSnapshot, FetchContext, Provider, ProviderError, ProviderFetchResult, ProviderId,
     ProviderInventoryItem, RateWindow, SourceMode, UsageSnapshot,
 };
+use crate::provider_config::pace::grok_primary_label_for_cycle_minutes as primary_label_for_cycle_minutes;
 
 use self::accounts::{GrokAuthKind, ParsedGrokAuthFile};
 use self::billing::GrokBillingSnapshot;
@@ -41,27 +42,6 @@ const RESET_CREDITS_JOIN_GRACE: Duration = Duration::from_millis(250);
 const GROK_CLI_ACP_ARGS: [&str; 2] = ["agent", "stdio"];
 /// Shown to the user when no usable Grok login is left after every auto step.
 const GROK_SIGN_IN_HINT: &str = "Grok sign-in required. Run `grok login`, then refresh CodexBar.";
-
-/// Reset-window pace (upstream `GrokProviderDescriptor.pace`, v0.70.0): weekly
-/// windows inside their length, see [`reset_window_pace_matches`].
-pub(crate) const PACE_CAPABILITY: crate::core::ProviderPaceCapability =
-    crate::core::ProviderPaceCapability::reset_window(crate::core::PaceWindowRule::Custom(
-        reset_window_pace_matches,
-    ));
-
-/// Limit reset detection (upstream `UsageStore+LimitResetCelebration.swift`,
-/// #4923): a weekly reset counts only on a high-to-low crossing after the
-/// previously observed boundary has elapsed, with a later boundary that was
-/// not already announced; transient zero readings before rollover do not
-/// count.
-pub(crate) const LIMIT_RESET_POLICY: crate::core::ProviderLimitResetPolicy =
-    crate::core::ProviderLimitResetPolicy {
-        supported: true,
-        weekly: crate::core::WeeklyResetRule::ElapsedBoundary,
-        missing_identity: crate::core::MissingIdentityRule::Track {
-            requires_low_confirmation: false,
-        },
-    };
 
 pub struct GrokProvider {
     client: Client,
@@ -1087,62 +1067,6 @@ fn text_field(value: &Value, key: &str) -> Option<String> {
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(ToOwned::to_owned)
-}
-
-/// Classify Grok from the full billing-cycle duration, not time remaining.
-/// This preserves the upstream #2431/#2566 invariant that a monthly plan near
-/// its reset must not become a weekly plan.
-fn primary_label_for_cycle_minutes(minutes: u32) -> Option<&'static str> {
-    const DAY_MINUTES: u32 = 24 * 60;
-    if minutes <= 60 {
-        return None;
-    }
-    let days = (minutes + DAY_MINUTES / 2) / DAY_MINUTES;
-    if (4..=12).contains(&days) {
-        Some("Weekly")
-    } else if (20..=45).contains(&days) {
-        Some("Monthly")
-    } else {
-        None
-    }
-}
-
-/// Upstream `GrokProviderDescriptor.primaryLabel(window:now:)`: the label of
-/// the window's duration, or of the distance to its reset when the duration
-/// is unknown.
-fn primary_label_for_window(window: &RateWindow, now: DateTime<Utc>) -> Option<&'static str> {
-    if let Some(minutes) = window.window_minutes {
-        return primary_label_for_cycle_minutes(minutes);
-    }
-    let resets_at = window.resets_at?;
-    let seconds = (resets_at - now).num_milliseconds() as f64 / 1_000.0;
-    if seconds <= 3_600.0 {
-        return None;
-    }
-    let days = (seconds / 86_400.0).round();
-    if (4.0..=12.0).contains(&days) {
-        Some("Weekly")
-    } else if (20.0..=45.0).contains(&days) {
-        Some("Monthly")
-    } else {
-        None
-    }
-}
-
-/// Upstream Grok `ProviderPaceCapability.resetWindowPace`: a window labelled
-/// "Weekly" whose reset falls inside its length (7 days when unknown).
-pub(crate) fn reset_window_pace_matches(window: &RateWindow, now: DateTime<Utc>) -> bool {
-    if primary_label_for_window(window, now) != Some("Weekly") {
-        return false;
-    }
-    let Some(resets_at) = window.resets_at else {
-        return false;
-    };
-    let window_minutes = window.window_minutes.unwrap_or(7 * 24 * 60);
-    let until_reset = resets_at - now;
-    window_minutes > 0
-        && until_reset > chrono::Duration::zero()
-        && until_reset <= chrono::Duration::minutes(i64::from(window_minutes))
 }
 
 /// Period label for the purchased-credit cost. It ends in "balance", so the

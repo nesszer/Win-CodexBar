@@ -39,17 +39,13 @@ const MAX_PLAN_MIN_RECURRING_CENTS: f64 = 5000.0;
 const NO_RECURRING_CREDITS: &str = "No recurring credits";
 /// Extra lane for the organization credit pool an org member draws on after
 /// their own credits (upstream 0.83.0, upstream #4828).
-const ORG_CREDITS_WINDOW_ID: &str = "org-credits";
-const ORG_CREDITS_TITLE: &str = "Organization";
+const ORG_CREDITS_WINDOW_ID: &str =
+    crate::provider_config::extra_metrics::PERPLEXITY_ORG_CREDITS_WINDOW_ID;
+const ORG_CREDITS_TITLE: &str = crate::provider_config::extra_metrics::PERPLEXITY_ORG_CREDITS_TITLE;
 
 /// The organization pool can be chosen as the menu bar metric, published
 /// through [`ProviderId::named_extra_metrics`].
-pub const NAMED_EXTRA_METRICS: &[crate::core::NamedExtraMetric] =
-    &[crate::core::NamedExtraMetric {
-        id: ORG_CREDITS_WINDOW_ID,
-        label: ORG_CREDITS_TITLE,
-        promoted_primary_label: None,
-    }];
+pub use crate::provider_config::extra_metrics::PERPLEXITY_NAMED_EXTRA_METRICS as NAMED_EXTRA_METRICS;
 
 /// Every numeric field is required and finite (JSON cannot carry NaN), as in
 /// upstream's validation. The camelCase aliases are accepted there too. The
@@ -398,7 +394,7 @@ impl Provider for PerplexityProvider {
     }
 
     fn named_extra_metrics(&self) -> &'static [crate::core::NamedExtraMetric] {
-        NAMED_EXTRA_METRICS
+        crate::provider_config::extra_metrics::PERPLEXITY_NAMED_EXTRA_METRICS
     }
 
     fn id(&self) -> ProviderId {

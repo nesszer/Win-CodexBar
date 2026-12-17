@@ -50,11 +50,6 @@ const WEEKLY_MINUTES: u32 = 7 * 24 * 60;
 const LEGACY_MINUTES: u32 = 30 * 24 * 60;
 const MONTHLY_MINUTES: u32 = 30 * 24 * 60;
 
-/// Reset-window pace (upstream `AlibabaTokenPlanProviderDescriptor.pace`, v0.70.0):
-/// `.calendarMonthResetWindow`.
-pub(crate) const PACE_CAPABILITY: crate::core::ProviderPaceCapability =
-    crate::core::ProviderPaceCapability::CALENDAR_MONTH_RESET_WINDOW;
-
 #[derive(Default)]
 pub struct AlibabaTokenPlanProvider;
 

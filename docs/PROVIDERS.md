@@ -7,7 +7,7 @@ This page explains how a provider is added and fetched in Win-CodexBar, how its 
 1. Add a `ProviderId` variant in `rust/src/core/provider/id.rs`, and its metadata row in `rust/src/core/provider/spec.rs`: `cli_name`, `display_name`, `from_cli_name` and, if it uses cookies, the cookie domain.
 2. Implement the `Provider` trait in `rust/src/providers/<name>/`.
 3. Add a match arm in `instantiate` in `rust/src/core/provider_factory.rs`.
-4. Add a match arm in `pace_capability` in the same file. Map the provider to its own `PACE_CAPABILITY`, or to `ProviderPaceCapability::UNSUPPORTED`. See [Pace](#pace).
+4. Add a match arm in `pace_capability` in `rust/src/core/provider/pace_dispatch.rs`. Map the provider to its `<NAME>_PACE_CAPABILITY` in `rust/src/provider_config/pace.rs`, or to `ProviderPaceCapability::UNSUPPORTED`. See [Pace](#pace).
 
 Both matches are exhaustive, so a missing arm doesn't compile. A test checks that every id can be built.
 
@@ -63,7 +63,7 @@ Pace compares how much of a window you have used with how much of its time has p
 
 ### Reset-window pace for monthly and billing windows
 
-Some providers refill on a billing date instead of on a fixed session or week. Those providers opt in to reset-window pace. Each one declares a `PACE_CAPABILITY` constant in its own module (`rust/src/core/pace_capability.rs` defines the type). The rule says which windows get pace and whether a 30-day sentinel becomes the real calendar month that ends at the reset, so a February cycle scores as 28 days.
+Some providers refill on a billing date instead of on a fixed session or week. Those providers opt in to reset-window pace. Each one has a `<NAME>_PACE_CAPABILITY` constant in `rust/src/provider_config/pace.rs` (`rust/src/core/pace_capability.rs` defines the type). The rule says which windows get pace and whether a 30-day sentinel becomes the real calendar month that ends at the reset, so a February cycle scores as 28 days.
 
 | Provider | Windows that get pace | Uses the calendar month |
 | --- | --- | --- |
