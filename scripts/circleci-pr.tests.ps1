@@ -967,6 +967,100 @@ Assert-True (-not (Test-Path -LiteralPath ((Join-Path (Join-Path $outDebug3 'dep
 $outResult4 = Remove-StaleWorkspaceOutputs -TargetDebugDir (Join-Path $outBase 'debug-empty') -JobStartUtc $jobStart
 Assert-True (-not $outResult4.Triggered) 'a debug dir without deps or fingerprints does not trigger and does not throw'
 
+# Workspace crate names drive the prune patterns: a crate the built-in list
+# does not know (the upcoming split crates) is pruned only when the caller
+# passes its name.
+$outDebug5 = Join-Path $outBase 'debug5'
+$deps5 = Join-Path $outDebug5 'deps'
+$incr5 = Join-Path $outDebug5 'incremental'
+foreach ($d in @($deps5, $incr5, (Join-Path $incr5 'codexbar_base-oldhash'), (Join-Path $incr5 'codexbar_base-freshsess'))) {
+    New-Item -ItemType Directory -Force -Path $d | Out-Null
+}
+New-StaleTestFile -Path (Join-Path $deps5 "libcodexbar_base-$oldHash.rlib") -Mtime $oldTime
+New-StaleTestFile -Path (Join-Path $deps5 "libcodexbar_base-$newHash.rlib") -Mtime $newTime
+New-StaleTestFile -Path (Join-Path $deps5 "codexbar_base-$oldHash.d") -Mtime $oldTime
+New-StaleTestFile -Path (Join-Path $deps5 "codexbar_base-$newHash.d") -Mtime $newTime
+New-StaleTestFile -Path (Join-Path $incr5 'codexbar_base-oldhash\session.bin') -Mtime $oldTime
+[IO.Directory]::SetLastWriteTimeUtc((Join-Path $incr5 'codexbar_base-oldhash'), $oldTime)
+New-StaleTestFile -Path (Join-Path $incr5 'codexbar_base-freshsess\session.bin') -Mtime $newTime
+[IO.Directory]::SetLastWriteTimeUtc((Join-Path $incr5 'codexbar_base-freshsess'), $newTime)
+New-UnitFingerprint -DebugDir $outDebug5 -Hash $newHash -Kind 'lib' -Mtime $newTime
+$outResult5 = Remove-StaleWorkspaceOutputs -TargetDebugDir $outDebug5 -JobStartUtc $jobStart -WorkspaceCrateNames @('codexbar', 'codexbar_base', 'codexbar_desktop_tauri')
+Assert-True $outResult5.Triggered 'a passed crate list still triggers on the codexbar library fingerprint'
+Assert-Equal $outResult5.FilesRemoved 2 'stale codexbar_base rlib and dep-info are removed'
+Assert-Equal $outResult5.DirsRemoved 1 'the stale codexbar_base incremental folder is removed'
+foreach ($gone in @(
+        (Join-Path $deps5 "libcodexbar_base-$oldHash.rlib"),
+        (Join-Path $deps5 "codexbar_base-$oldHash.d"),
+        (Join-Path $incr5 'codexbar_base-oldhash'))) {
+    Assert-True (-not (Test-Path -LiteralPath $gone)) "stale codexbar_base output removed: $gone"
+}
+foreach ($kept in @(
+        (Join-Path $deps5 "libcodexbar_base-$newHash.rlib"),
+        (Join-Path $deps5 "codexbar_base-$newHash.d"),
+        (Join-Path $incr5 'codexbar_base-freshsess'))) {
+    Assert-True (Test-Path -LiteralPath $kept) "current codexbar_base output kept: $kept"
+}
+
+# A crate missing from the passed names keeps its stale outputs.
+New-StaleTestFile -Path (Join-Path $deps5 "libcodexbar_base-$oldHash.rlib") -Mtime $oldTime
+$outResult6 = Remove-StaleWorkspaceOutputs -TargetDebugDir $outDebug5 -JobStartUtc $jobStart -WorkspaceCrateNames @('codexbar', 'codexbar_desktop_tauri')
+Assert-Equal $outResult6.FilesRemoved 0 'codexbar_base is not pruned when its name is not passed'
+Assert-True (Test-Path -LiteralPath (Join-Path $deps5 "libcodexbar_base-$oldHash.rlib")) 'codexbar_base rlib survives without its name in the list'
+
+# An empty name list falls back to the built-in crates: codexbar is pruned,
+# codexbar_base is not.
+$outDebug6 = Join-Path $outBase 'debug6'
+$deps6 = Join-Path $outDebug6 'deps'
+New-Item -ItemType Directory -Force -Path $deps6 | Out-Null
+New-StaleTestFile -Path (Join-Path $deps6 "libcodexbar-$oldHash.rlib") -Mtime $oldTime
+New-StaleTestFile -Path (Join-Path $deps6 "libcodexbar_base-$oldHash.rlib") -Mtime $oldTime
+New-UnitFingerprint -DebugDir $outDebug6 -Hash $newHash -Kind 'lib' -Mtime $newTime
+$outResult7 = Remove-StaleWorkspaceOutputs -TargetDebugDir $outDebug6 -JobStartUtc $jobStart -WorkspaceCrateNames @()
+Assert-True $outResult7.Triggered 'the empty-name fallback still triggers on the codexbar library fingerprint'
+Assert-Equal $outResult7.FilesRemoved 1 'the fallback prunes only the built-in codexbar crate'
+Assert-True (-not (Test-Path -LiteralPath (Join-Path $deps6 "libcodexbar-$oldHash.rlib"))) 'fallback removes the stale codexbar rlib'
+Assert-True (Test-Path -LiteralPath (Join-Path $deps6 "libcodexbar_base-$oldHash.rlib")) 'fallback keeps codexbar_base, which the built-in list does not know'
+
+Write-Host '==> Workspace crate names from cargo metadata (Get-WorkspaceCrateNamesFromMetadata)'
+$metaJson = @'
+{"packages":[
+ {"name":"codexbar","targets":[{"name":"codexbar","kind":["lib"]},{"name":"codexbar","kind":["bin"]},{"name":"fake-grok-cli","kind":["example"]},{"name":"http","kind":["test"]},{"name":"perf","kind":["bench"]}]},
+ {"name":"codexbar-desktop-tauri","targets":[{"name":"codexbar-desktop-tauri","kind":["bin"]},{"name":"build-script-build","kind":["custom-build"]}]}
+]}
+'@
+$metaNames = Get-WorkspaceCrateNamesFromMetadata -MetadataJson $metaJson
+Assert-Equal ($metaNames -join ',') 'codexbar,codexbar_desktop_tauri,fake_grok_cli' 'metadata names keep lib, bin and example targets with dashes mapped'
+Assert-True (-not ($metaNames -contains 'build_script_build')) 'build scripts are never pruned by name'
+Assert-True (-not ($metaNames -contains 'http')) 'test targets that share a dependency name are skipped'
+Assert-Throws { Get-WorkspaceCrateNamesFromMetadata -MetadataJson '' } 'empty metadata throws so the caller falls back'
+Assert-Throws { Get-WorkspaceCrateNamesFromMetadata -MetadataJson '{"packages":[{"name":"x","targets":[{"name":"build-script-build","kind":["custom-build"]}]}]}' } 'metadata with no prunable targets throws'
+
+Write-Host '==> Step timing row and target size buckets'
+Assert-Equal (Format-StepTimingLine -Name 'Target cache save prep' -Seconds 12.34) ('Target cache save prep'.PadRight(48) + ' ' + '12.3'.PadLeft(10)) 'step timing row is padded and rounded'
+$sizeBase = Join-Path ([IO.Path]::GetTempPath()) ('win-codexbar-size-tests-' + [guid]::NewGuid().ToString('N'))
+$sizeTarget = Join-Path $sizeBase 'target'
+foreach ($d in @('debug/deps', 'debug/incremental', 'debug/build/c', 'debug/.fingerprint/d', 'debug/examples', 'cargo-timings')) {
+    New-Item -ItemType Directory -Force -Path (Join-Path $sizeTarget $d) | Out-Null
+}
+[IO.File]::WriteAllText((Join-Path $sizeTarget 'debug/deps/a.rlib'), ('x' * 100))
+[IO.File]::WriteAllText((Join-Path $sizeTarget 'debug/incremental/b.bin'), ('x' * 200))
+[IO.File]::WriteAllText((Join-Path $sizeTarget 'debug/build/c/out.txt'), ('x' * 300))
+[IO.File]::WriteAllText((Join-Path $sizeTarget 'debug/.fingerprint/d/lib-x'), ('x' * 400))
+[IO.File]::WriteAllText((Join-Path $sizeTarget 'debug/examples/e.exe'), ('x' * 500))
+[IO.File]::WriteAllText((Join-Path $sizeTarget 'cargo-timings/f.html'), ('x' * 600))
+[IO.File]::WriteAllText((Join-Path $sizeTarget 'debug/codexbar.exe'), ('x' * 700))
+[IO.File]::WriteAllText((Join-Path $sizeTarget 'CACHEDIR.TAG'), 'tag')
+$sizeBuckets = Get-TargetCacheFolderSizes -TargetDir $sizeTarget
+Assert-Equal $sizeBuckets['deps'] 100 'deps bucket counts its files'
+Assert-Equal $sizeBuckets['incremental'] 200 'incremental bucket counts its files'
+Assert-Equal $sizeBuckets['build'] 300 'build bucket counts its files'
+Assert-Equal $sizeBuckets['.fingerprint'] 400 '.fingerprint bucket counts its files'
+Assert-Equal $sizeBuckets['other'] 1803 'other bucket catches examples, debug root, cargo timings and the tag'
+Assert-Equal (@($sizeBuckets.Keys) -join ',') 'deps,incremental,build,.fingerprint,other' 'bucket order is fixed'
+$missingBuckets = Get-TargetCacheFolderSizes -TargetDir (Join-Path $sizeBase 'missing')
+Assert-Equal $missingBuckets['other'] 0 'a missing target dir reads as zeros'
+
 Write-Host '==> Source mtime manifest wiring (config.yml)'
 $provisionStart = $configText.IndexOf('name: Provision pinned toolchain')
 $restoreAt = $configText.IndexOf('Restore-SourceMtimes -RepoRoot $root')
@@ -982,5 +1076,17 @@ $trimAt = $configText.IndexOf('Remove-StaleWorkspaceOutputs -TargetDebugDir')
 Assert-True ($jobStartAt -gt $provisionStart -and $jobStartAt -lt $sliceAt) 'the job start time is taken before the slice builds anything'
 Assert-True ($trimAt -gt $sliceAt -and $trimAt -lt $pruneAt -and $trimAt -lt $targetSaveAt) 'stale workspace outputs are removed after the slice, before the session prune and the target save'
 Assert-True (-not (Test-Path -LiteralPath (Join-Path $repoRoot 'rust\build.rs'))) 'rust/build.rs stays removed: a per-commit build script rebuilds codexbar on every job'
+
+Write-Host '==> Workspace crate names and save-size logging (config.yml)'
+$crateNamesAt = $configText.IndexOf('Get-WorkspaceCrateNames -RepoRoot $root')
+Assert-True ($crateNamesAt -ge 0 -and $crateNamesAt -lt $trimAt -and ($trimAt - $crateNamesAt) -lt 800) 'workspace crate names are gathered right before the stale-output prune'
+Assert-True ($configText.Contains('-WorkspaceCrateNames $workspaceCrateNames')) 'the prune call receives the gathered crate names'
+$prepStartAt = $configText.IndexOf('$savePrepStopwatch = [System.Diagnostics.Stopwatch]::StartNew()')
+$sizeLogAt = $configText.IndexOf('Get-TargetCacheFolderSizes -TargetDir $targetDir')
+$timingsAppendAt = $configText.IndexOf('Add-Content -LiteralPath $timingsPath')
+Assert-True ($prepStartAt -gt $sliceAt -and $prepStartAt -lt $sizeLogAt) 'the save-prep timer starts after the slice and the size log is inside it'
+Assert-True ($sizeLogAt -gt $sliceAt -and $sizeLogAt -lt $targetSaveAt) 'the target size is logged after the slice, before the target save'
+Assert-True ($timingsAppendAt -gt $sizeLogAt -and $timingsAppendAt -lt $targetSaveAt) 'the save-prep seconds are appended to step timings before the target save'
+Assert-True ($configText.Contains("Format-StepTimingLine -Name 'Target cache save prep'")) 'the appended timing row uses the step-timings format'
 
 Write-Host 'CircleCI focused tests passed.'
