@@ -90,6 +90,9 @@ pub fn set_api_key(
     label: Option<String>,
 ) -> Result<Vec<ApiKeyInfoBridge>, String> {
     let canonical_provider = write_api_key(&provider_id, &api_key, label)?;
+    if let Ok(id) = parse_provider_arg(&canonical_provider) {
+        super::provider_refresh::credentials_changed(&app, id);
+    }
     events::emit_api_keys_updated(&app, &canonical_provider);
     Ok(get_api_keys())
 }
@@ -126,6 +129,9 @@ pub fn remove_api_key(
     provider_id: String,
 ) -> Result<Vec<ApiKeyInfoBridge>, String> {
     let canonical_provider = remove_stored_api_key(&provider_id)?;
+    if let Ok(id) = parse_provider_arg(&canonical_provider) {
+        super::provider_refresh::credentials_changed(&app, id);
+    }
     events::emit_api_keys_updated(&app, &canonical_provider);
     Ok(get_api_keys())
 }
@@ -155,29 +161,53 @@ pub fn get_manual_cookies() -> Vec<CookieInfoBridge> {
 
 #[tauri::command]
 pub fn set_manual_cookie(
+    app: tauri::AppHandle,
     provider_id: String,
     cookie_header: String,
 ) -> Result<Vec<CookieInfoBridge>, String> {
-    let id = parse_provider_arg(&provider_id)?;
+    let id = write_manual_cookie(&provider_id, &cookie_header)?;
+    super::provider_refresh::credentials_changed(&app, id);
+    Ok(get_manual_cookies())
+}
+
+/// Validates and persists one provider's manual cookie header, returning its
+/// id. Kept apart from the command so it is testable without an `AppHandle`.
+pub(super) fn write_manual_cookie(
+    provider_id: &str,
+    cookie_header: &str,
+) -> Result<ProviderId, String> {
+    let id = parse_provider_arg(provider_id)?;
     if id.cookie_domain().is_none() {
         return Err(format!(
             "Provider '{}' does not support manual cookie storage",
             id.cli_name()
         ));
     }
-    validate_single_line_secret(&cookie_header, "Cookie header", MAX_COOKIE_HEADER_LEN)?;
+    validate_single_line_secret(cookie_header, "Cookie header", MAX_COOKIE_HEADER_LEN)?;
 
     let mut cookies = ManualCookies::load();
     cookies.set(id.cli_name(), cookie_header.trim());
     cookies.save().map_err(|e| e.to_string())?;
-    Ok(get_manual_cookies())
+    Ok(id)
 }
 
 #[tauri::command]
-pub fn remove_manual_cookie(provider_id: String) -> Result<Vec<CookieInfoBridge>, String> {
-    let canonical_provider = canonical_provider_arg(&provider_id)?;
+pub fn remove_manual_cookie(
+    app: tauri::AppHandle,
+    provider_id: String,
+) -> Result<Vec<CookieInfoBridge>, String> {
+    let canonical_provider = remove_stored_manual_cookie(&provider_id)?;
+    if let Ok(id) = parse_provider_arg(&canonical_provider) {
+        super::provider_refresh::credentials_changed(&app, id);
+    }
+    Ok(get_manual_cookies())
+}
+
+/// Removes one provider's manual cookie, returning the canonical provider id.
+pub(super) fn remove_stored_manual_cookie(provider_id: &str) -> Result<String, String> {
+    let canonical_provider = canonical_provider_arg(provider_id)?;
     let mut cookies = ManualCookies::load();
     cookies.remove(&canonical_provider);
     cookies.save().map_err(|e| e.to_string())?;
-    Ok(get_manual_cookies())
+    Ok(canonical_provider)
 }

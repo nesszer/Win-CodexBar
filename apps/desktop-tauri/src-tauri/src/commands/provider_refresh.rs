@@ -148,12 +148,25 @@ pub(super) fn record_provider_refresh_result(state: &mut AppState, id: ProviderI
         .insert(id, std::time::Instant::now());
 }
 
-/// Drops `id`'s freshness stamp so the next stale-gated refresh fetches it.
-///
-/// Call this when the cached result no longer belongs to what the provider
-/// will fetch, such as after switching its active token account.
+/// Drops `id`'s freshness stamp so the next stale-gated refresh fetches it,
+/// and supersedes a refresh already running with the old credential so it
+/// can't publish or re-stamp the old result.
 pub(crate) fn invalidate_provider_freshness(state: &mut AppState, id: ProviderId) {
     state.provider_cache_updated_at_by_provider.remove(&id);
+    state.provider_refresh_generation = state.provider_refresh_generation.wrapping_add(1);
+    state.is_refreshing = false;
+    state.provider_refresh_started_at = None;
+}
+
+/// Call after a command changes what `id` will fetch with (API key, cookie,
+/// token account): drops pending auto-resume state and the freshness stamp.
+pub(crate) fn credentials_changed(app: &tauri::AppHandle, id: ProviderId) {
+    use tauri::Manager;
+    let state = app.state::<std::sync::Mutex<AppState>>();
+    if let Ok(mut guard) = state.lock() {
+        guard.auto_resume.clear_provider(id);
+        invalidate_provider_freshness(&mut guard, id);
+    }
 }
 
 pub(super) fn complete_provider_refresh(
@@ -281,6 +294,7 @@ mod tests {
 
         invalidate_provider_freshness(&mut state, ProviderId::Claude);
 
+        let generation = state.provider_refresh_generation;
         assert!(matches!(
             reserve_provider_refresh(&mut state, false, &ids, generation),
             ProviderRefreshReservation::Reserved { .. }

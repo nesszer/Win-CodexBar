@@ -91,6 +91,7 @@ impl ImportTarget {
 /// Returns the updated manual-cookies list on success.
 #[tauri::command]
 pub fn import_browser_cookies(
+    app: tauri::AppHandle,
     provider_id: String,
     browser_type: String,
 ) -> Result<Vec<CookieInfoBridge>, String> {
@@ -128,6 +129,7 @@ pub fn import_browser_cookies(
     let mut manual = ManualCookies::load();
     manual.set(pid.cli_name(), &cookie_header);
     manual.save().map_err(|e| e.to_string())?;
+    super::provider_refresh::credentials_changed(&app, pid);
 
     Ok(get_manual_cookies())
 }
