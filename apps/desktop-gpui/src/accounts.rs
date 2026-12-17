@@ -148,6 +148,8 @@ fn account_card(base: &Provider, a: &Account, hide: bool, words: &Words) -> Prov
         error: (!a.has_usage()).then(|| words.unavailable.clone()),
         pace_authoritative: false,
         windows,
+        source_label: base.source_label.clone(),
+        cost: None,
     }
 }
 
@@ -472,6 +474,8 @@ mod tests {
             error: None,
             pace_authoritative: true,
             windows: vec![("Session".into(), rate_window(&win(99.0)), Lane::Primary)],
+            source_label: String::new(),
+            cost: None,
         }
     }
 

@@ -132,6 +132,8 @@ fn to_provider(
         error: None,
         pace_authoritative: true,
         windows: Vec::new(),
+        source_label: String::new(),
+        cost: None,
     };
     let result = match result {
         Ok(r) => r,
@@ -151,6 +153,11 @@ fn to_provider(
             .flatten();
         window(id, allows, w, pace, block(is_blocked), now)
     };
+    p.source_label = result.source_label.clone();
+    p.cost = result
+        .cost
+        .as_ref()
+        .map(crate::usage_spend::CostSnapshotBridge::from_core);
     p.plan = u.login_method.clone();
     p.email = u.account_email.clone();
     p.updated_at = Some(u.updated_at.timestamp() as f64);

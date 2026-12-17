@@ -218,3 +218,15 @@ The first launch of each was much slower (Tauri 5.8 s, GPUI 4.4 s) and is left o
 Verdict: not better yet. Memory is a large win; startup and idle CPU fail the bar as written, and parity is far off. Do not merge.
 
 Next steps that could change the verdict: measure time to first painted frame for both (DWM or a screenshot poll), find why the GPUI window idles above zero CPU, then port the full TrayPanel and rerun.
+
+## Results, round 10 (2026-12-18): Usage & Spend, first slice
+
+The data path and the main layout of the Usage & Spend tab. The summary builder (`commands/usage_spend/build.rs`, about 1,900 lines) lives in the Tauri bin crate, so `src/usage_spend/` carries a copy with a small snapshot adapter instead of moving it into the shared crate during the spike. Providers now carry their cost snapshot and source label for it. The scan runs on a background thread; the pane renders the summary's JSON, so a seed (`CODEXBAR_SEED_USAGE_SPEND_JSON`, `eval/usage-spend-seed.json` = the Tauri proof fixture) gives the same input as the answer key.
+
+Ported and wired: the header with Refresh (forced scan, "Scanning…" while busy, off when tracking is off), the period picker (7d, 30d, 90d, Month to date, All, plus a saved custom value), per-currency stat strips, the coverage line, the Providers view of the breakdown card (sorted by cost, then tokens, then name; 7- and 30-day detail line), the daily ledger (newest first, 30 rows, Show all), the tracking-off box, and the data controls: Track costs, Include OpenCodex usage logs, Hide native Codex (only with OpenCodex on), Sources checkboxes that hide a source from every figure, Copy JSON and Export JSON (the visible summary without tokenActivity). The pane rescans silently when providers refresh or settings change (200 ms coalesce) and when it is reopened.
+
+Not ported, and each says so in the pane when it has data: the Projects and Sessions views, token mix, the token activity grid, the trend panel, per-model rows, and Share Stats (its button shows "Share Stats is not ported to GPUI yet."). Copy JSON sorts keys alphabetically (serde_json without preserve_order); the Tauri copy keeps field order.
+
+Checks (`eval/usage-check.ps1`, background clicks, settings.json restored after): 7d saved `rolling:7` and 30d saved `rolling:30`; Copy JSON put 2,858 characters with 2 rows on the clipboard; the Codex checkbox saved `["codex"]` and dropped the Codex row, a second click saved `[]`; the app stayed up. Build and 38 unit tests pass (new: money and compact-token formats, hidden sources, currency totals, plus the copied builder's tests).
+
+Pixels: `eval/shots/usage-spend-gpui-{top,bottom}.png` against `usage-spend-tauri.png` (Tauri proof build, Chromium, mocked IPC, 880 wide). Every element lines up within about 3 px vertically and the figures match exactly ($126.30, 21M, 2 sources, both rows and detail lines). Differences: provider icons in the card are one-color (Tauri shows brand colors), and GPUI text is about 5-9% narrower, as in earlier rounds.

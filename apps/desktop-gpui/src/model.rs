@@ -69,6 +69,10 @@ pub struct Provider {
     /// The fetch allows pace (bridge `paceAuthoritative`, default true).
     pub pace_authoritative: bool,
     pub windows: Vec<(String, RateWindow, Lane)>,
+    /// Fetch source (bridge `sourceLabel`), read by Usage & Spend.
+    pub source_label: String,
+    /// Provider-reported cost (bridge `cost`), read by Usage & Spend.
+    pub cost: Option<crate::usage_spend::CostSnapshotBridge>,
 }
 
 #[derive(Clone, Debug)]
@@ -312,6 +316,10 @@ pub fn provider_from_value(v: &Value) -> Option<Provider> {
             .and_then(Value::as_bool)
             .unwrap_or(true),
         windows,
+        source_label: string(v, "sourceLabel").unwrap_or_default(),
+        cost: v
+            .get("cost")
+            .and_then(|c| serde_json::from_value(c.clone()).ok()),
     })
 }
 
