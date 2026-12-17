@@ -1,11 +1,11 @@
 //! Named extra metric declarations: the extra rate windows a provider offers
 //! as menu-bar metrics (upstream 0.73.0 #4269, `menuBarMetrics.namedExtras`).
-//! [`ProviderId::named_extra_metrics`](crate::core::ProviderId::named_extra_metrics)
-//! dispatches on these statics, and each provider's
+//! `crate::core::provider::pace_dispatch::named_extra_metrics` dispatches on
+//! these statics, and each provider's
 //! `Provider::named_extra_metrics` returns the same slice so the two cannot
 //! drift.
 
-use crate::core::{NamedExtraMetric, ProviderId};
+use crate::core::NamedExtraMetric;
 
 /// Cursor Grok Bot extra-window id.
 pub const CURSOR_GROK_BOT_WINDOW_ID: &str = "cursor-grok-bot";
@@ -35,13 +35,3 @@ pub static PERPLEXITY_NAMED_EXTRA_METRICS: &[NamedExtraMetric] = &[NamedExtraMet
     label: PERPLEXITY_ORG_CREDITS_TITLE,
     promoted_primary_label: None,
 }];
-
-/// Named extra metric declarations for `id`; empty for providers that declare
-/// none.
-pub fn named_extra_metrics(id: ProviderId) -> &'static [NamedExtraMetric] {
-    match id {
-        ProviderId::Cursor => CURSOR_NAMED_EXTRA_METRICS,
-        ProviderId::Perplexity => PERPLEXITY_NAMED_EXTRA_METRICS,
-        _ => &[],
-    }
-}

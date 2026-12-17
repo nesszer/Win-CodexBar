@@ -1,10 +1,11 @@
 //! Exhaustive per-provider dispatch for the declarations provider modules
-//! used to own: reset-window pace capability and limit-reset policy. The
-//! values live in `crate::provider_config` (`pace`, `limit_reset`) so core
+//! used to own: reset-window pace capability, limit-reset policy and named
+//! extra metrics. The values live in `crate::provider_config` (`pace`,
+//! `limit_reset`, `extra_metrics`) so core
 //! never has to ask a provider for them.
 
-use crate::core::{ProviderId, ProviderLimitResetPolicy, ProviderPaceCapability};
-use crate::provider_config::{limit_reset, pace};
+use crate::core::{NamedExtraMetric, ProviderId, ProviderLimitResetPolicy, ProviderPaceCapability};
+use crate::provider_config::{extra_metrics, limit_reset, pace};
 
 /// Reset-window pace rule declared by each provider's module (upstream
 /// `ProviderDescriptor.pace`, v0.70.0). Exhaustive over [`ProviderId`]: a new
@@ -261,5 +262,15 @@ pub fn limit_reset_policy(id: ProviderId) -> ProviderLimitResetPolicy {
         | ProviderId::Tripo
         | ProviderId::OpenDesign
         | ProviderId::GoogleDeveloper => ProviderLimitResetPolicy::DEFAULT,
+    }
+}
+
+/// Named extra metric declarations for `id`; empty for providers that declare
+/// none (the `Provider::named_extra_metrics` default).
+pub fn named_extra_metrics(id: ProviderId) -> &'static [NamedExtraMetric] {
+    match id {
+        ProviderId::Cursor => extra_metrics::CURSOR_NAMED_EXTRA_METRICS,
+        ProviderId::Perplexity => extra_metrics::PERPLEXITY_NAMED_EXTRA_METRICS,
+        _ => &[],
     }
 }

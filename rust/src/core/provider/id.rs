@@ -234,7 +234,7 @@ impl ProviderId {
     /// (see [`crate::core::Provider::named_extra_metrics`]). The declarations
     /// are static data in `crate::provider_config::extra_metrics`.
     pub fn named_extra_metrics(self) -> &'static [NamedExtraMetric] {
-        crate::provider_config::extra_metrics::named_extra_metrics(self)
+        super::pace_dispatch::named_extra_metrics(self)
     }
 
     /// The declared named extra allowance with this extra rate window id.
