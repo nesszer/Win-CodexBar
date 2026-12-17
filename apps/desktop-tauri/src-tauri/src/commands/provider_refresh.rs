@@ -288,6 +288,31 @@ mod tests {
     }
 
     #[test]
+    fn a_credential_change_supersedes_an_in_flight_refresh() {
+        // A refresh that started with the old credential must not publish and
+        // re-stamp the old result, and must not block the next refresh.
+        let mut state = AppState::new();
+        let initial = state.provider_refresh_generation;
+        let ProviderRefreshReservation::Reserved { generation } =
+            reserve_provider_refresh(&mut state, true, &[ProviderId::Claude], initial)
+        else {
+            panic!("refresh should be reserved");
+        };
+
+        invalidate_provider_freshness(&mut state, ProviderId::Claude);
+
+        assert!(matches!(
+            complete_provider_refresh(&mut state, generation),
+            ProviderRefreshCompletion::Superseded { .. }
+        ));
+        let current = state.provider_refresh_generation;
+        assert!(matches!(
+            reserve_provider_refresh(&mut state, false, &[ProviderId::Claude], current),
+            ProviderRefreshReservation::Reserved { .. }
+        ));
+    }
+
+    #[test]
     fn fully_seeded_refresh_skips_as_cache_fresh() {
         let mut state = state_with_codex_seed();
         let generation = state.provider_refresh_generation;
