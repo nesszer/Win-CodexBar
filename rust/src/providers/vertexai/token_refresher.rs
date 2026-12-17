@@ -9,7 +9,7 @@ use std::sync::Arc;
 use tokio::sync::RwLock;
 
 /// OAuth credentials for Vertex AI
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VertexAIOAuthCredentials {
     pub access_token: String,
     pub refresh_token: String,
@@ -71,9 +71,14 @@ impl std::fmt::Display for RefreshError {
 
 impl std::error::Error for RefreshError {}
 
+struct CachedCredentials {
+    supplied: VertexAIOAuthCredentials,
+    usable: VertexAIOAuthCredentials,
+}
+
 /// Token refresher for Vertex AI OAuth
 pub struct VertexAITokenRefresher {
-    cached_credentials: Arc<RwLock<Option<VertexAIOAuthCredentials>>>,
+    cached_credentials: Arc<RwLock<Option<CachedCredentials>>>,
 }
 
 impl VertexAITokenRefresher {
@@ -164,16 +169,16 @@ impl VertexAITokenRefresher {
 
         let new_credentials = VertexAIOAuthCredentials {
             access_token: new_access_token,
-            refresh_token: credentials.refresh_token,
-            client_id: credentials.client_id,
-            client_secret: credentials.client_secret,
-            project_id: credentials.project_id,
             email,
             expiry_date: Some(new_expiry_date),
+            ..credentials.clone()
         };
 
-        // Cache the new credentials
-        *self.cached_credentials.write().await = Some(new_credentials.clone());
+        // Refresh can change the access token and email; bind the result to its input.
+        *self.cached_credentials.write().await = Some(CachedCredentials {
+            supplied: credentials,
+            usable: new_credentials.clone(),
+        });
 
         Ok(new_credentials)
     }
@@ -183,17 +188,24 @@ impl VertexAITokenRefresher {
         &self,
         credentials: VertexAIOAuthCredentials,
     ) -> Result<String, RefreshError> {
-        // Check cache first
-        if let Some(cached) = self.cached_credentials.read().await.clone()
-            && cached.is_valid()
         {
-            return Ok(cached.access_token);
+            let cache = self.cached_credentials.read().await;
+            if let Some(cached) = cache.as_ref()
+                && cached.supplied == credentials
+                && cached.usable.is_valid()
+            {
+                return Ok(cached.usable.access_token.clone());
+            }
         }
 
         // Check if provided credentials are still valid
         if credentials.is_valid() {
-            *self.cached_credentials.write().await = Some(credentials.clone());
-            return Ok(credentials.access_token);
+            let access_token = credentials.access_token.clone();
+            *self.cached_credentials.write().await = Some(CachedCredentials {
+                supplied: credentials.clone(),
+                usable: credentials,
+            });
+            return Ok(access_token);
         }
 
         // Need to refresh
@@ -270,5 +282,40 @@ mod tests {
         };
         assert!(!creds.is_expired());
         assert!(creds.is_valid());
+    }
+
+    #[tokio::test]
+    async fn cached_token_is_not_reused_for_different_credentials() {
+        let refresher = VertexAITokenRefresher::new();
+        let first = VertexAIOAuthCredentials {
+            access_token: "first-token".to_string(),
+            refresh_token: String::new(),
+            client_id: "shared-client".to_string(),
+            client_secret: "shared-client-secret".to_string(),
+            project_id: None,
+            email: None,
+            expiry_date: Some(Utc::now() + chrono::Duration::hours(1)),
+        };
+        let second = VertexAIOAuthCredentials {
+            access_token: "second-token".to_string(),
+            ..first.clone()
+        };
+        let missing = VertexAIOAuthCredentials {
+            access_token: String::new(),
+            ..first.clone()
+        };
+
+        assert_eq!(
+            refresher.get_valid_token(first).await.unwrap(),
+            "first-token"
+        );
+        assert!(matches!(
+            refresher.get_valid_token(missing).await,
+            Err(RefreshError::InvalidResponse(_))
+        ));
+        assert_eq!(
+            refresher.get_valid_token(second).await.unwrap(),
+            "second-token"
+        );
     }
 }
