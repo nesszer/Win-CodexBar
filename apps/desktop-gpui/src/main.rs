@@ -8,6 +8,7 @@
 //! (eval/tauri-dom.json); EVAL.md lists what is and isn't ported.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod accounts;
 mod floatbar;
 mod hotkey;
 mod live;
@@ -20,8 +21,8 @@ use std::borrow::Cow;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gpui::{
-    App, AssetSource, Bounds, Context, Div, Entity, FocusHandle, FontWeight, Global, Hsla,
-    KeyBinding, SharedString, Stateful, Window, WindowBounds, WindowHandle, WindowKind,
+    App, AssetSource, Bounds, ClipboardItem, Context, Div, Entity, FocusHandle, FontWeight, Global,
+    Hsla, KeyBinding, SharedString, Stateful, Window, WindowBounds, WindowHandle, WindowKind,
     WindowOptions, actions, div, point, prelude::*, px, rgb, rgba, size, svg,
 };
 use gpui_platform::application;
@@ -69,6 +70,8 @@ impl AssetSource for Assets {
             "icons/about.svg" => include_bytes!("../assets/icons/about.svg"),
             "icons/quit.svg" => include_bytes!("../assets/icons/quit.svg"),
             "icons/reset.svg" => include_bytes!("../assets/icons/reset.svg"),
+            "icons/copy.svg" => include_bytes!("../assets/icons/copy.svg"),
+            "icons/check.svg" => include_bytes!("../assets/icons/check.svg"),
             _ => return Ok(None),
         };
         Ok(Some(Cow::Borrowed(bytes)))
@@ -99,6 +102,10 @@ fn seed_mode() -> bool {
     std::env::var_os("CODEXBAR_SEED_USAGE_JSON").is_some()
 }
 
+fn load_seed_accounts() -> Option<accounts::Sources> {
+    read_env_file("CODEXBAR_SEED_ACCOUNTS_JSON").and_then(|raw| accounts::from_seed(&raw))
+}
+
 fn load_providers() -> Vec<Provider> {
     read_env_file("CODEXBAR_SEED_USAGE_JSON")
         .map(|raw| model::load_providers_from(&raw))
@@ -112,6 +119,8 @@ const AUTO_REFRESH: Duration = Duration::from_secs(5 * 60);
 pub struct Store {
     pub providers: Vec<Provider>,
     pub spend: Option<Spend>,
+    /// Overview account rows; None while "Show all accounts" is off.
+    pub accounts: Option<accounts::Sources>,
     pub refreshing: bool,
 }
 
@@ -140,6 +149,7 @@ pub fn refresh_all(cx: &mut App) {
         store.update(cx, |s, cx| {
             s.providers = load_providers();
             s.spend = load_spend();
+            s.accounts = load_seed_accounts();
             cx.notify();
         });
         tray::sync(cx);
@@ -149,13 +159,18 @@ pub fn refresh_all(cx: &mut App) {
         return;
     }
     store.update(cx, |s, _| s.refreshing = true);
-    let task = cx.background_executor().spawn(async { live::fetch_all() });
+    let task = cx.background_executor().spawn(async {
+        let providers = live::fetch_all();
+        let sources = accounts::load(&codexbar::settings::Settings::load(), &providers);
+        (providers, sources)
+    });
     cx.spawn(async move |cx| {
-        let providers = task.await;
+        let (providers, sources) = task.await;
         cx.update(|cx| {
             notify::observe(&providers, cx);
             store.update(cx, |s, cx| {
                 s.providers = providers;
+                s.accounts = sources;
                 s.refreshing = false;
                 cx.notify();
             });
@@ -211,6 +226,9 @@ struct Look {
     now: chrono::DateTime<chrono::Utc>,
     /// Overview (no provider selected); compact when the layout setting says so.
     overview: bool,
+    /// "Show all accounts in Overview".
+    all_accounts: bool,
+    hide_personal_info: bool,
 }
 
 impl Look {
@@ -220,6 +238,8 @@ impl Look {
             display: Display::from_settings(&settings, providers),
             now: chrono::DateTime::from_timestamp_millis((now * 1000.0) as i64).unwrap_or_default(),
             overview: true,
+            all_accounts: settings.merged_overview_all_accounts,
+            hide_personal_info: settings.hide_personal_info,
         }
     }
 
@@ -276,11 +296,29 @@ fn error_lines(p: &Provider) -> usize {
         .map_or(1, |e| e.chars().count().div_ceil(50).clamp(1, 4))
 }
 
+/// An error hides the details (describeCard): the card is its header only.
+fn header_only(p: &Provider, rows: &[Row]) -> bool {
+    p.error.is_some() || rows.is_empty()
+}
+
 fn card_height(p: &Provider, look: &Look) -> f32 {
     let rows = rows_of(p, look);
-    let extra = 13.0 * (error_lines(p) - 1) as f32;
-    extra + rows_height(&rows, look.display.classic)
+    if p.error.is_some() {
+        // The error line sits beside the 18 px copy button.
+        return 6.0 + 16.0 + 4.0 + (13.0 * error_lines(p) as f32).max(COPY_BUTTON) + 6.0;
+    }
+    if rows.is_empty() {
+        return HEADER_ONLY_H;
+    }
+    rows_height(&rows, look.display.classic)
 }
+
+/// 6 px padding, the 33 px header, 6 px padding.
+const HEADER_ONLY_H: f32 = 45.0;
+/// CopyIconButton: 18x18, beside a card's error text.
+const COPY_BUTTON: f32 = 18.0;
+/// The copy button shows its checkmark this long (CardHeader.tsx).
+const COPIED_FOR: Duration = Duration::from_millis(900);
 
 fn rows_height(rows: &[Row], classic: bool) -> f32 {
     let metrics: f32 = rows.iter().map(|r| row_height(r, classic)).sum::<f32>()
@@ -288,29 +326,41 @@ fn rows_height(rows: &[Row], classic: bool) -> f32 {
     6.0 + 33.0 + 6.0 + 1.0 + 16.0 + metrics + 6.0
 }
 
-fn visible_indices(providers: &[Provider], selected: Option<usize>) -> Vec<usize> {
-    match selected {
-        Some(i) if i < providers.len() => vec![i],
-        _ => (0..providers.len()).collect(),
+/// The cards on screen: the selected provider, or every provider with
+/// Overview account rows when "Show all accounts in Overview" is on.
+fn entries(
+    providers: &[Provider],
+    sources: Option<&accounts::Sources>,
+    selected: Option<usize>,
+    look: &Look,
+) -> Vec<accounts::Entry> {
+    match (selected, sources) {
+        (Some(i), _) if i < providers.len() => accounts::plain(&providers[i..=i]),
+        (_, Some(sources)) if look.all_accounts => accounts::expand(
+            providers,
+            sources,
+            look.hide_personal_info,
+            &accounts::Words::current(),
+        ),
+        _ => accounts::plain(providers),
     }
 }
 
 fn content_height(
-    providers: &[Provider],
+    entries: &[accounts::Entry],
     spend: Option<&Spend>,
     selected: Option<usize>,
     look: &Look,
 ) -> f32 {
-    let visible = visible_indices(providers, selected);
     let look = Look {
         overview: selected.is_none(),
         ..look.clone()
     };
-    let cards: f32 = visible
+    let cards: f32 = entries
         .iter()
-        .map(|&i| card_height(&providers[i], &look))
+        .map(|e| card_height(&e.provider, &look))
         .sum();
-    let seps = CARD_SEP_H * visible.len().saturating_sub(1) as f32;
+    let seps = CARD_SEP_H * entries.len().saturating_sub(1) as f32;
     let spend = if selected.is_none() && spend.is_some() {
         SPEND_H
     } else {
@@ -322,18 +372,50 @@ fn content_height(
 // ── View ──────────────────────────────────────────────────────────────
 struct Panel {
     providers: Vec<Provider>,
+    accounts: Option<accounts::Sources>,
+    /// The cards on screen, rebuilt when the data, settings or selection change.
+    entries: Vec<accounts::Entry>,
     spend: Option<Spend>,
     /// None is Overview (all cards); Some(i) shows provider i only.
     selected: Option<usize>,
     now: f64,
     look: Look,
     focus: FocusHandle,
+    /// The card whose error was just copied; it shows a checkmark.
+    copied: Option<usize>,
 }
 
 impl Panel {
-    fn fit_window(&self, window: &mut Window) {
-        let h = content_height(
+    fn copy_error(&mut self, n: usize, error: SharedString, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(error.to_string()));
+        self.copied = Some(n);
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(COPIED_FOR).await;
+            this.update(cx, |this, cx| {
+                if this.copied == Some(n) {
+                    this.copied = None;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn rebuild(&mut self) {
+        self.entries = entries(
             &self.providers,
+            self.accounts.as_ref(),
+            self.selected,
+            &self.look,
+        );
+    }
+
+    fn fit_window(&mut self, window: &mut Window) {
+        self.rebuild();
+        let h = content_height(
+            &self.entries,
             self.spend.as_ref(),
             self.selected,
             &self.look,
@@ -352,6 +434,7 @@ impl Panel {
     fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let s = store(cx).read(cx);
         self.providers = s.providers.clone();
+        self.accounts = s.accounts.clone();
         self.spend = s.spend.clone();
         self.now = now_secs();
         self.look = Look::load(&self.providers, self.now);
@@ -646,7 +729,14 @@ impl Panel {
             }))
     }
 
-    fn card(&self, p: &Provider) -> Div {
+    fn card(&self, n: usize, entry: &accounts::Entry, cx: &mut Context<Self>) -> Div {
+        let p = &entry.provider;
+        // An account row's label is already privacy-safe; a plain card hides
+        // its email under Hide personal information.
+        let email = p
+            .email
+            .clone()
+            .filter(|_| entry.account || !self.look.hide_personal_info);
         let look = Look {
             overview: self.selected.is_none(),
             ..self.look.clone()
@@ -655,15 +745,48 @@ impl Panel {
         let classic = look.display.classic;
         let color = accent(&p.id);
         let subtitle = match &p.error {
-            Some(e) => div()
-                .flex_1()
-                .min_w_0()
-                .text_size(px(10.0))
-                .line_height(px(13.0))
-                .text_color(rgb(ERROR))
-                .line_clamp(4)
-                .child(e.clone()),
-            None => Self::small(model::relative_updated(p.updated_at, self.now)),
+            Some(e) => {
+                let error = SharedString::from(e.clone());
+                let icon = if self.copied == Some(n) {
+                    "icons/check.svg"
+                } else {
+                    "icons/copy.svg"
+                };
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_start()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(px(10.0))
+                            .line_height(px(13.0))
+                            .text_color(rgb(ERROR))
+                            .line_clamp(4)
+                            .child(error.clone()),
+                    )
+                    .child(
+                        div()
+                            .id(("copy-error", n))
+                            .flex_none()
+                            .size(px(COPY_BUTTON))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(4.0))
+                            .opacity(0.75)
+                            .hover(|s| s.opacity(1.0).bg(white(0.08)))
+                            .child(svg().path(icon).size(px(10.0)).text_color(rgb(TEXT_2)))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.copy_error(n, error.clone(), cx)
+                            })),
+                    )
+                    .into_any_element()
+            }
+            None => Self::small(model::relative_updated(p.updated_at, self.now)).into_any_element(),
         };
         div()
             .px(px(20.0))
@@ -680,7 +803,7 @@ impl Panel {
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(p.name.clone()),
                     )
-                    .children(p.email.clone().map(|e| {
+                    .children(email.map(|e| {
                         div()
                             .mt(px(2.0))
                             .h(px(14.0))
@@ -700,15 +823,17 @@ impl Panel {
                     .child(subtitle)
                     .children(p.plan.clone().map(Self::small)),
             )
-            .child(div().mt(px(6.0)).h(px(1.0)).bg(white(0.12)))
-            .child(
-                div()
-                    .mt(px(16.0))
-                    .flex()
-                    .flex_col()
-                    .gap(px(12.0))
-                    .children(rows.iter().map(|r| Self::metric(r, color, classic))),
-            )
+            .when(!header_only(p, &rows), |card| {
+                card.child(div().mt(px(6.0)).h(px(1.0)).bg(white(0.12)))
+                    .child(
+                        div()
+                            .mt(px(16.0))
+                            .flex()
+                            .flex_col()
+                            .gap(px(12.0))
+                            .children(rows.iter().map(|r| Self::metric(r, color, classic))),
+                    )
+            })
     }
 
     fn footer_row(
@@ -806,14 +931,11 @@ impl Panel {
 impl Render for Panel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut stack = div().flex().flex_col();
-        for (n, i) in visible_indices(&self.providers, self.selected)
-            .into_iter()
-            .enumerate()
-        {
+        for (n, entry) in self.entries.iter().enumerate() {
             if n > 0 {
                 stack = stack.child(div().mx(px(14.0)).my(px(7.0)).h(px(1.0)).bg(white(0.08)));
             }
-            stack = stack.child(self.card(&self.providers[i]));
+            stack = stack.child(self.card(n, entry, cx));
         }
         let spend = self
             .spend
@@ -906,12 +1028,13 @@ pub fn show_flyout(cx: &mut App) {
 }
 
 fn open_flyout(anchor: Option<tray::Anchor>, cx: &mut App) {
-    let (providers, spend) = {
+    let (providers, sources, spend) = {
         let s = store(cx).read(cx);
-        (s.providers.clone(), s.spend.clone())
+        (s.providers.clone(), s.accounts.clone(), s.spend.clone())
     };
     let look = Look::load(&providers, now_secs());
-    let height = content_height(&providers, spend.as_ref(), None, &look);
+    let shown = entries(&providers, sources.as_ref(), None, &look);
+    let height = content_height(&shown, spend.as_ref(), None, &look);
     let bounds = Bounds::new(
         flyout_origin(anchor, height, cx),
         size(px(PANEL_W), px(height)),
@@ -950,11 +1073,14 @@ fn open_flyout(anchor: Option<tray::Anchor>, cx: &mut App) {
                 }
                 Panel {
                     providers,
+                    accounts: sources,
+                    entries: shown,
                     spend,
                     selected: None,
                     now: now_secs(),
                     look,
                     focus,
+                    copied: None,
                 }
             })
         },
@@ -982,10 +1108,10 @@ fn open_flyout(anchor: Option<tray::Anchor>, cx: &mut App) {
 
 fn main() {
     let seeded = seed_mode();
-    let (providers, spend) = if seeded {
-        (load_providers(), load_spend())
+    let (providers, spend, sources) = if seeded {
+        (load_providers(), load_spend(), load_seed_accounts())
     } else {
-        (Vec::new(), None)
+        (Vec::new(), None, None)
     };
     application().with_assets(Assets).run(move |cx: &mut App| {
         // A tray app lives on with no windows open; only Quit ends it.
@@ -999,6 +1125,7 @@ fn main() {
         let store = cx.new(|_| Store {
             providers,
             spend,
+            accounts: sources,
             refreshing: false,
         });
         cx.set_global(StoreGlobal(store));
