@@ -5,23 +5,65 @@
 
 use crate::settings::Language;
 use crate::settings::Settings;
-use fluent_templates::{Loader, static_loader};
-use std::sync::LazyLock;
+use fluent_templates::FluentBundle;
+use fluent_templates::fluent_bundle::FluentResource;
+use std::sync::{LazyLock, OnceLock};
 use unic_langid::LanguageIdentifier;
 
-static_loader! {
-    static LOCALES = {
-        locales: "./src/locale",
-        fallback_language: "en-US",
-        customise: |bundle| bundle.set_use_isolating(false),
+/// One Fluent bundle per language, parsed on first use. A static loader
+/// parsed all ten locales (about 1.2 MB of FTL) at the first lookup and kept
+/// them for the life of the process: about 15 MB of private memory, though
+/// a session reads one language plus the en-US fallback.
+fn bundle(lang: Language) -> &'static FluentBundle<FluentResource> {
+    static BUNDLES: [OnceLock<FluentBundle<FluentResource>>; 10] = [const { OnceLock::new() }; 10];
+    let (slot, source) = match lang {
+        Language::English => (0, include_str!("locale/en-US.ftl")),
+        Language::Chinese => (1, include_str!("locale/zh-CN.ftl")),
+        Language::ChineseTraditional => (2, include_str!("locale/zh-TW.ftl")),
+        Language::Japanese => (3, include_str!("locale/ja-JP.ftl")),
+        Language::Korean => (4, include_str!("locale/ko-KR.ftl")),
+        Language::Spanish => (5, include_str!("locale/es-MX.ftl")),
+        Language::PortugueseBrazil => (6, include_str!("locale/pt-BR.ftl")),
+        Language::Russian => (7, include_str!("locale/ru-RU.ftl")),
+        Language::Turkish => (8, include_str!("locale/tr-TR.ftl")),
+        Language::Ukrainian => (9, include_str!("locale/uk-UA.ftl")),
     };
+    BUNDLES[slot].get_or_init(|| {
+        let mut bundle = FluentBundle::new_concurrent(vec![language_id(lang).clone()]);
+        bundle.set_use_isolating(false);
+        // A resource with syntax errors still yields its valid entries, as
+        // the static loader kept them; the locale tests reject such files.
+        let resource = FluentResource::try_new(source.to_owned()).unwrap_or_else(|(r, _)| r);
+        let _ = bundle.add_resource(resource);
+        bundle
+    })
+}
+
+/// One language's text for a Fluent id, with `message.attribute` ids
+/// supported; None when the id is missing or formatting reports errors.
+fn lookup_single(lang: Language, id: &str) -> Option<String> {
+    let bundle = bundle(lang);
+    let pattern = match id.split_once('.') {
+        Some((msg, attr)) => bundle.get_message(msg)?.get_attribute(attr)?.value(),
+        None => bundle.get_message(id)?.value()?,
+    };
+    let mut errors = Vec::new();
+    let text = bundle.format_pattern(pattern, None, &mut errors);
+    errors.is_empty().then(|| text.into_owned())
+}
+
+/// The language's text, else the en-US text.
+fn lookup(lang: Language, id: &str) -> Option<String> {
+    lookup_single(lang, id).or_else(|| {
+        (lang != Language::English)
+            .then(|| lookup_single(Language::English, id))
+            .flatten()
+    })
 }
 
 /// Get the localized string for a given key in the specified language
 pub fn get_text(lang: Language, key: LocaleKey) -> String {
-    LOCALES
-        .try_lookup(language_id(lang), key.name())
-        .unwrap_or_else(|| key.name().to_string())
+    lookup(lang, key.name()).unwrap_or_else(|| key.name().to_string())
 }
 
 /// Replace `{}` placeholders in a template sequentially.
