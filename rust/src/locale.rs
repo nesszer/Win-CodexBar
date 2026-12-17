@@ -34,7 +34,14 @@ fn bundle(lang: Language) -> &'static FluentBundle<FluentResource> {
         // A resource with syntax errors still yields its valid entries, as
         // the static loader kept them; the locale tests reject such files.
         let resource = FluentResource::try_new(source.to_owned()).unwrap_or_else(|(r, _)| r);
-        let _ = bundle.add_resource(resource);
+        // Duplicate ids are the only add error; the locale tests reject them.
+        if let Err(errors) = bundle.add_resource(resource) {
+            tracing::warn!(
+                ?lang,
+                count = errors.len(),
+                "locale resource has duplicate ids"
+            );
+        }
         bundle
     })
 }
