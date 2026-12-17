@@ -24,7 +24,7 @@ use crate::core::{
 use crate::providers::{BoundedBodyError, read_bounded_response};
 
 const ORIGIN: &str = "https://www.raycast.com";
-pub(crate) const SETTINGS_URL: &str = "https://www.raycast.com/settings";
+pub(crate) const SETTINGS_URL: &str = crate::provider_config::defaults::RAYCAST_SETTINGS_URL;
 const CREDITS_PATH: &str = "/frontend_api/current_user/ai_credits";
 const USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36";
 const MAX_RESPONSE_BYTES: usize = 1024 * 1024;

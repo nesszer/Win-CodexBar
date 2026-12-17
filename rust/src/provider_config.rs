@@ -7,5 +7,6 @@ pub mod endpoint_policy;
 pub mod flora;
 pub mod litellm_endpoint;
 pub mod llmman_endpoint;
+pub mod minimax_region;
 pub mod sub2api_endpoint;
 pub mod vercel;

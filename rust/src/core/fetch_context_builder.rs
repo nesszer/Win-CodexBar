@@ -423,14 +423,18 @@ fn grok_source_mode_for_manual_cookie(
 
 pub fn provider_cookie_domain(id: ProviderId, settings: &Settings) -> Option<&'static str> {
     if id == ProviderId::MiniMax {
-        return Some(crate::providers::MiniMaxProvider::cookie_domain_for_region(
-            Some(settings.api_region(id)),
-        ));
+        return Some(
+            crate::provider_config::minimax_region::cookie_domain_for_region(Some(
+                settings.api_region(id),
+            )),
+        );
     }
     if id == ProviderId::Alibaba {
-        return Some(crate::providers::AlibabaProvider::cookie_domain_for_region(
-            Some(settings.api_region(id)),
-        ));
+        return Some(
+            crate::provider_config::alibaba_region::cookie_domain_for_region(Some(
+                settings.api_region(id),
+            )),
+        );
     }
     id.cookie_domain()
 }

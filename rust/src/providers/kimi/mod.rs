@@ -55,7 +55,7 @@ use crate::providers::json;
 use crate::settings::Language;
 
 /// Extra-window id of the monthly membership pool (`Total usage`).
-pub const MONTHLY_WINDOW_ID: &str = "kimi-monthly";
+pub const MONTHLY_WINDOW_ID: &str = crate::provider_config::defaults::KIMI_MONTHLY_WINDOW_ID;
 
 const KIMI_WEB_USAGE_SERVICE: &str = "kimi.gateway.billing.v1.BillingService/GetUsages";
 const KIMI_SUBSCRIPTION_STATS_SERVICE: &str =

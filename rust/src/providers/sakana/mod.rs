@@ -17,7 +17,7 @@ use crate::core::{
 };
 use crate::providers::{normalize_cookie_pairs, strip_cookie_prefix};
 
-pub(crate) const BILLING_URL: &str = "https://console.sakana.ai/billing";
+pub(crate) const BILLING_URL: &str = crate::provider_config::defaults::SAKANA_BILLING_URL;
 const PAYG_QUERY: &str = "tab=payAsYouGo";
 const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
 

@@ -26,7 +26,7 @@ const COMPUTE_PATH: &str = "/api/_getOrganizationComputePoints";
 const BILLING_PATH: &str = "/api/_getBillingInfo";
 /// Parent domain of `apps.abacus.ai`; one browser query covers both hosts.
 const COOKIE_DOMAIN: &str = "abacus.ai";
-pub(crate) const CREDITS_LABEL: &str = "Credits";
+pub(crate) const CREDITS_LABEL: &str = crate::provider_config::defaults::ABACUS_CREDITS_LABEL;
 const FALLBACK_MONTHLY_WINDOW_MINUTES: u32 = 30 * 24 * 60;
 const MAX_COOKIE_CANDIDATES: u32 = 5;
 const MAX_BODY_BYTES: usize = 1024 * 1024;

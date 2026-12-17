@@ -209,7 +209,7 @@ impl ProviderId {
     /// exhausted (upstream 0.69.0 #4091). See [`crate::core::BlockedWindows`].
     pub fn blocking_quota_window_id(&self) -> Option<&'static str> {
         match self {
-            ProviderId::Kimi => Some(crate::providers::kimi::MONTHLY_WINDOW_ID),
+            ProviderId::Kimi => Some(crate::provider_config::defaults::KIMI_MONTHLY_WINDOW_ID),
             _ => None,
         }
     }
@@ -918,7 +918,10 @@ mod tests {
     fn alibaba_cookie_domain_matches_its_default_region() {
         assert_eq!(
             ProviderId::Alibaba.cookie_domain(),
-            Some(crate::providers::AlibabaRegion::Singapore.primary_cookie_domain())
+            Some(
+                crate::provider_config::alibaba_region::AlibabaRegion::Singapore
+                    .primary_cookie_domain(),
+            )
         );
     }
 

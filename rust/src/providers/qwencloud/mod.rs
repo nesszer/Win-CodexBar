@@ -33,8 +33,7 @@ use fields::{
 
 const GATEWAY_BASE_URL: &str = "https://home.qwencloud.com";
 const DATA_GATEWAY_BASE_URL: &str = "https://cs-data.qwencloud.com";
-pub(crate) const DASHBOARD_URL: &str =
-    "https://home.qwencloud.com/billing/subscription/token-plan-individual";
+pub(crate) const DASHBOARD_URL: &str = crate::provider_config::defaults::QWENCLOUD_DASHBOARD_URL;
 const PRODUCT_CODE: &str = "sfm_tokenplansolo_public_intl";
 const CONSOLE_PRODUCT: &str = "sfm_bailian";
 const CONSOLE_ACTION: &str = "IntlBroadScopeAspnGateway";
