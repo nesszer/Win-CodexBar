@@ -319,9 +319,10 @@ fails if `config.yml` renames that step. Jobs from a branch whose `config.yml` u
 an older step name don't count. The skip runs after the budget and scope gates and
 fails open: any git, API or rate-limit error runs the full checks, and the log says
 why. Merge-queue pushes (`gh-readonly-queue/...`) take the same skip when the
-queue merge's tree equals a parent's: 87 of 186 merges in a 14-day window
+queue merge's tree equals a parent's: 87 of 186 merges to `main` from
+2026-12-03 to 2026-12-17 (merge tree equal to the PR head tree)
 rebuilt an already-passed tree at 7-21 minutes and three Windows nodes each;
-every other queue push runs the full checks. PR builds never take this skip.
+every other queue push past the budget gate runs the full checks. PR builds never take this skip.
 Cost: merging a docs-only PR (which halted at the docs-only gate) runs the
 full checks on its `main` push. Limit: the gate guards against PR runs that halted
 before the checks, not against a reviewed tree whose scripts behave differently on
