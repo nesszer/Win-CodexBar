@@ -1026,7 +1026,7 @@ Write-Host '==> Step timing row and target size buckets'
 Assert-Equal (Format-StepTimingLine -Name 'Target cache save prep' -Seconds 12.34) ('Target cache save prep'.PadRight(48) + ' ' + '12.3'.PadLeft(10)) 'step timing row is padded and rounded'
 $sizeBase = Join-Path ([IO.Path]::GetTempPath()) ('win-codexbar-size-tests-' + [guid]::NewGuid().ToString('N'))
 $sizeTarget = Join-Path $sizeBase 'target'
-foreach ($d in @('debug/deps', 'debug/incremental', 'debug/build', 'debug/.fingerprint', 'debug/examples', 'cargo-timings')) {
+foreach ($d in @('debug/deps', 'debug/incremental', 'debug/build/c', 'debug/.fingerprint/d', 'debug/examples', 'cargo-timings')) {
     New-Item -ItemType Directory -Force -Path (Join-Path $sizeTarget $d) | Out-Null
 }
 [IO.File]::WriteAllText((Join-Path $sizeTarget 'debug/deps/a.rlib'), ('x' * 100))
