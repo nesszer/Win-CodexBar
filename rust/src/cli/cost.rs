@@ -11,10 +11,11 @@ use super::usage::{OutputFormat, ProviderSelection};
 use crate::core::format_count as format_number;
 use crate::core::{
     CostCliExtension, CostCliInvocation, CostCliMode, CostGroupedReportContext, CostGrouping,
-    CostScanOptions, ProviderId, cost_cli_extension_for, cost_cli_extensions,
+    CostScanOptions, ProviderId,
 };
 use crate::cost_reporting_period::CostReportingPeriod;
 use crate::cost_scanner::{CostScanner, CostSummary};
+use crate::providers::{cost_cli_extension_for, cost_cli_extensions};
 use crate::settings::Settings;
 use crate::spend_contract::build_local_spend_contract_from_summary;
 

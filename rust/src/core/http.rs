@@ -109,7 +109,7 @@ fn usable_roots<T: AsRef<[u8]>>(ders: impl IntoIterator<Item = T>) -> Vec<reqwes
 /// but an explicit same-origin policy keeps the invariant local and testable.
 ///
 /// When Settings → Advanced HTTP proxy is enabled, the global proxy is applied
-/// here so provider refreshes pick it up on the next `instantiate_provider`.
+/// here so provider refreshes pick it up on the next provider instantiation.
 pub fn credentialed_http_client_builder() -> reqwest::ClientBuilder {
     let mut builder = reqwest::Client::builder()
         .tls_built_in_native_certs(false)

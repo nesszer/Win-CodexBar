@@ -12,8 +12,8 @@ use crate::core::{
     FetchContext, HookEvent, HookEventType, HookProviderObservation, HookProviderStatus,
     HookQuotaLaneKey, HookQuotaLaneObservation, HookQuotaWindow, HookRateLimiter, HookRunner,
     HookTransitionDetector, HooksConfig, ProviderError, ProviderId, RateWindow, SourceMode,
-    instantiate_provider,
 };
+use crate::providers::instantiate_provider;
 use crate::settings::{ApiKeys, ManualCookies, Settings};
 use crate::status::{StatusIndicator, fetch_provider_status};
 

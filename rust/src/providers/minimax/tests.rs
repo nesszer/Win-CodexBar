@@ -171,7 +171,7 @@ fn automatic_cookies_reach_minimax_without_a_shell_pre_read() {
     let mut settings = crate::settings::Settings::default();
     settings.set_cookie_source(ProviderId::MiniMax, "auto");
     settings.set_usage_source(ProviderId::MiniMax, "auto");
-    let ctx = crate::core::build_fetch_context(
+    let ctx = crate::providers::build_fetch_context(
         ProviderId::MiniMax,
         &settings,
         &crate::settings::ManualCookies::default(),

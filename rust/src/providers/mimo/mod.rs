@@ -546,7 +546,13 @@ mod tests {
         if let Some(key) = key {
             api_keys.set(ProviderId::MiMo.cli_name(), key, None);
         }
-        crate::core::build_fetch_context(ProviderId::MiMo, &settings, &cookies, &api_keys, None)
+        crate::providers::build_fetch_context(
+            ProviderId::MiMo,
+            &settings,
+            &cookies,
+            &api_keys,
+            None,
+        )
     }
 
     /// Upstream #5138: a stored key keeps Auto even beside a pasted cookie

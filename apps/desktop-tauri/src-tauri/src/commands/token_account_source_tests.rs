@@ -1,6 +1,7 @@
 //! Source-mode resolution for selected token accounts.
 
-use codexbar::core::{FetchContext, ProviderId, SourceMode, instantiate_provider};
+use codexbar::core::{FetchContext, ProviderId, SourceMode};
+use codexbar::providers::instantiate_provider;
 
 use super::fetch_context_tests::{CtxInput, fetch_ctx};
 

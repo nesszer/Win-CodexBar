@@ -11,9 +11,6 @@ mod cost_cli_extension;
 mod cost_pricing;
 pub mod curl_capture;
 mod display_detail;
-mod fetch_context_builder;
-#[cfg(test)]
-pub(crate) use fetch_context_builder::test_browser_cookie;
 mod hook_transition;
 mod hooks;
 
@@ -28,9 +25,6 @@ mod openai_dashboard;
 pub mod pace_budget;
 mod pace_capability;
 mod provider;
-mod provider_factory;
-#[cfg(test)]
-mod provider_registry_snapshot_tests;
 mod provider_state;
 mod quota_burndown;
 mod rate_window;
@@ -57,10 +51,6 @@ pub(crate) use cost_cli_extension::{
 pub use cost_pricing::*;
 pub use curl_capture::*;
 pub use display_detail::*;
-pub use fetch_context_builder::{
-    build_fetch_context, manual_cookie_fails_closed, provider_cookie_domain,
-    token_account_session_is_passive,
-};
 pub use hook_transition::*;
 pub use hooks::*;
 
@@ -74,8 +64,6 @@ pub use models_dev_targets::*;
 pub use openai_dashboard::*;
 pub use pace_capability::*;
 pub use provider::*;
-pub use provider_factory::instantiate as instantiate_provider;
-pub(crate) use provider_factory::{cost_cli_extension_for, cost_cli_extensions};
 pub use provider_state::*;
 pub use quota_burndown::{
     MAX_SERIES_SAMPLES, PersistedPlanEntry, PersistedPlanSeries, QuotaBurndownModel,

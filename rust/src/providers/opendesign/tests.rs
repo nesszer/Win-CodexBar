@@ -526,7 +526,7 @@ fn routed(cookie_source: Option<&str>, cookie: Option<&str>) -> FetchContext {
     if let Some(cookie) = cookie {
         cookies.set(ProviderId::OpenDesign.cli_name(), cookie);
     }
-    crate::core::build_fetch_context(
+    crate::providers::build_fetch_context(
         ProviderId::OpenDesign,
         &settings,
         &cookies,

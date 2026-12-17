@@ -8,8 +8,9 @@ use chrono::Utc;
 use super::UsageOutput;
 use crate::core::{
     CostSnapshot, ProviderDisplayDetail, ProviderFetchResult, ProviderId, ProviderInventoryItem,
-    RateWindow, UsagePace, UsageSnapshot, instantiate_provider,
+    RateWindow, UsagePace, UsageSnapshot,
 };
+use crate::providers::instantiate_provider;
 use crate::spend_contract::CostProvenance;
 use crate::status::ProviderStatus as StatusInfo;
 

@@ -1306,7 +1306,7 @@ fn authentication_reports_source_modes_cookies_login_and_token_accounts() {
         "codexbar config login --provider copilot"
     );
     assert_eq!(auth["environmentVariables"], json!([]));
-    let mut modes: Vec<&str> = crate::core::instantiate_provider(ProviderId::Copilot)
+    let mut modes: Vec<&str> = crate::providers::instantiate_provider(ProviderId::Copilot)
         .available_sources()
         .into_iter()
         .map(source_mode_name)

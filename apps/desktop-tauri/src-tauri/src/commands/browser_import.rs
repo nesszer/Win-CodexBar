@@ -60,14 +60,14 @@ struct ImportTarget {
 
 impl ImportTarget {
     fn resolve(pid: codexbar::core::ProviderId, settings: &Settings) -> Option<Self> {
-        if let Some(scope) = codexbar::core::instantiate_provider(pid).cookie_request_scope() {
+        if let Some(scope) = codexbar::providers::instantiate_provider(pid).cookie_request_scope() {
             return Some(Self {
                 host: scope.host,
                 scan_domain: scope.scan_domain,
                 scope: Some(scope),
             });
         }
-        let host = codexbar::core::provider_cookie_domain(pid, settings)?;
+        let host = codexbar::providers::provider_cookie_domain(pid, settings)?;
         Some(Self {
             host,
             scan_domain: host,
@@ -176,7 +176,7 @@ mod tests {
             .copied()
             .find(|pid| {
                 pid.cookie_domain().is_some()
-                    && codexbar::core::instantiate_provider(*pid)
+                    && codexbar::providers::instantiate_provider(*pid)
                         .cookie_request_scope()
                         .is_none()
             })
@@ -184,7 +184,7 @@ mod tests {
         let target = ImportTarget::resolve(pid, &settings).unwrap();
         assert_eq!(
             Some(target.host),
-            codexbar::core::provider_cookie_domain(pid, &settings)
+            codexbar::providers::provider_cookie_domain(pid, &settings)
         );
         assert_eq!(target.scan_domain, target.host);
 

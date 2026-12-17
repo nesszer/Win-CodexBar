@@ -4,8 +4,9 @@
 
 use crate::core::{
     FetchContext, ManualEmptyCookiePolicy, Provider, ProviderId, SourceMode, TokenAccount,
-    TokenAccountOverride, instantiate_provider,
+    TokenAccountOverride,
 };
+use crate::providers::instantiate_provider;
 use crate::settings::{ApiKeys, ManualCookies, Settings};
 
 /// Build a `FetchContext` for a provider using persisted cookies/keys and

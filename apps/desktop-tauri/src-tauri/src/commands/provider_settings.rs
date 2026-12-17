@@ -410,7 +410,7 @@ pub(crate) fn provider_region_lookup(settings: &Settings, provider_id: &str) -> 
             Some(settings.api_region(id))
                 .filter(|region| !region.is_empty())
                 .or_else(|| {
-                    let provider = codexbar::core::instantiate_provider(id);
+                    let provider = codexbar::providers::instantiate_provider(id);
                     provider.default_api_region().or_else(|| {
                         provider
                             .api_region_options()
@@ -1136,7 +1136,7 @@ pub fn region_options_for(provider_id: &str, lang: Language) -> Vec<RegionOption
         // Providers that declare their regions themselves (MiMo).
         _ => declared_region_provider(provider_id)
             .map(|id| {
-                codexbar::core::instantiate_provider(id)
+                codexbar::providers::instantiate_provider(id)
                     .api_region_options()
                     .iter()
                     .map(|region| option(region.value, region.label_key))
@@ -1155,7 +1155,7 @@ fn declared_cookie_source_provider(provider_id: &str) -> Option<codexbar::core::
 /// A provider whose region picker comes from its `api_region_options` hook.
 fn declared_region_provider(provider_id: &str) -> Option<codexbar::core::ProviderId> {
     let id = codexbar::core::ProviderId::from_cli_name(provider_id)?;
-    (!codexbar::core::instantiate_provider(id)
+    (!codexbar::providers::instantiate_provider(id)
         .api_region_options()
         .is_empty())
     .then_some(id)

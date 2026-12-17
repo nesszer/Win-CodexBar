@@ -18,10 +18,12 @@ use tokio::time::Instant;
 use crate::cli::fetch_context::populate_api_region_from_settings;
 use crate::core::{
     CostScanOptions, FetchContext, ProviderFetchResult, ProviderId, TokenAccount,
-    TokenAccountSupport, build_fetch_context, instantiate_provider,
-    token_account_session_is_passive,
+    TokenAccountSupport,
 };
 use crate::cost_scanner::{self, CostScanner};
+use crate::providers::{
+    build_fetch_context, instantiate_provider, token_account_session_is_passive,
+};
 use crate::settings::{ApiKeys, ManualCookies, Settings};
 use crate::spend_contract::build_local_spend_contract_from_summary;
 

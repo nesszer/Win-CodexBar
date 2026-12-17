@@ -193,7 +193,7 @@ fn isolated_cookie_account_context(cookie_source: &str, usage_source: &str) -> F
     settings.set_cookie_source(ProviderId::Grok, cookie_source);
     settings.set_usage_source(ProviderId::Grok, usage_source);
     let account = crate::core::TokenAccount::new("work", "Cookie: sso=account-session");
-    let mut ctx = crate::core::build_fetch_context(
+    let mut ctx = crate::providers::build_fetch_context(
         ProviderId::Grok,
         &settings,
         &crate::settings::ManualCookies::default(),

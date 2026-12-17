@@ -5,7 +5,7 @@
 //! only requires editing `ProviderId`, the matching `providers/` module, and
 //! this one match arm.
 
-use super::{CostCliExtension, Provider, ProviderId};
+use crate::core::{CostCliExtension, Provider, ProviderId};
 use crate::providers::AbliterationProvider;
 use crate::providers::AerostackProvider;
 use crate::providers::AtlasCloudProvider;
@@ -183,14 +183,6 @@ pub fn instantiate(id: ProviderId) -> Box<dyn Provider> {
     }
 }
 
-// Kept so `crate::core::provider_factory::{pace_capability,limit_reset_policy}`
-// still resolves; nothing calls them outside tests.
-#[allow(
-    unused_imports,
-    reason = "path compatibility; callers use ProviderId methods or pace_dispatch"
-)]
-pub use crate::core::provider::pace_dispatch::{limit_reset_policy, pace_capability};
-
 /// `codexbar cost` extension declared by a provider's module. Exhaustive over
 /// [`ProviderId`]: a new variant is a compile error until it is listed here,
 /// and providers without extra cost modes map to `None`.
@@ -346,7 +338,8 @@ mod tests {
 
     #[test]
     fn limit_reset_policies_match_the_provider_rules() {
-        use super::super::{MissingIdentityRule, ProviderLimitResetPolicy, WeeklyResetRule};
+        use crate::core::pace_dispatch::limit_reset_policy;
+        use crate::core::{MissingIdentityRule, ProviderLimitResetPolicy, WeeklyResetRule};
 
         assert_eq!(
             limit_reset_policy(ProviderId::Claude),

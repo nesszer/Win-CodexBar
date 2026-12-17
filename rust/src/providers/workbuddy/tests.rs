@@ -1462,7 +1462,7 @@ fn saved(cookie_source: &str, user_agent: &str, cookie: Option<&str>) -> FetchCo
     if let Some(cookie) = cookie {
         cookies.set(ProviderId::WorkBuddy.cli_name(), cookie);
     }
-    crate::core::build_fetch_context(
+    crate::providers::build_fetch_context(
         ProviderId::WorkBuddy,
         &settings,
         &cookies,

@@ -38,7 +38,7 @@ reviews:
         that moved with their files: litellm_endpoint::management_url,
         llmman_endpoint::request_base, and AlibabaRegion::request_profile and
         gateway.
-    - path: "rust/src/core/provider_factory.rs"
+    - path: "rust/src/providers/dispatch.rs"
       instructions: >-
         This is the only provider factory. Flag any second factory or
         provider construction added in the Tauri shell or the CLI.
@@ -82,7 +82,7 @@ reviews:
           another provider's or account's UI, payload, or storage, or if it
           adds cross-provider branching (matching on specific ProviderId
           values) in shared code outside rust/src/providers/<name>/ and
-          rust/src/core/provider_factory.rs. Adding a new ProviderId variant
+          rust/src/providers/dispatch.rs. Adding a new ProviderId variant
           to an existing arm of an exhaustive match, where the compiler
           requires every variant and the arm adds no behaviour (for example
           joining an existing `=> None` group), is not cross-provider

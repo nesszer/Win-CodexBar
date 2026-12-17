@@ -3,7 +3,7 @@
 //! The shared command renders the common per-provider report. A provider that
 //! offers more (grouped reports, a coverage notice, or an exclusive mode that
 //! replaces the report) implements [`CostCliExtension`] in its own module and
-//! registers it in [`super::cost_cli_extension_for`]. Providers without an
+//! registers it in `providers::dispatch::cost_cli_extension_for`. Providers without an
 //! extension get the shared "not available" output.
 
 use futures::future::LocalBoxFuture;
