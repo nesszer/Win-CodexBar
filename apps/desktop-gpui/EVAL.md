@@ -18,6 +18,49 @@ The spike merges only if GPUI beats the current Tauri + WebView2 shell on this e
 
 Reported, not gating: exe size, cold and incremental build time, and the cost of bumping CI's pinned Rust (GPUI 0.3.0 doesn't build on 1.98).
 
+## Results, round 3 (2026-12-17): full TrayPanel port
+
+Changes since round 2:
+
+- `src/main.rs` and `src/model.rs` port the TrayPanel flyout: provider switcher grid with weekly mini tracks, Usage & Spend summary, one card per provider (header, plan, relative update time, every rate window with pace, ticks and warning markers), footer (Refresh, Settings, About, Quit with shortcuts), and the window height follows the content. `model.rs` ports `metricRowPresentation` and `switcherWeeklyPercent`; its unit tests check the Tauri strings.
+- New seed `eval/seed3.json` (Codex, Claude, Gemini, synthetic, example.com) and `eval/spend3.json`.
+- Answer key: a CDP layout dump of the real Tauri flyout for the same seed (`eval/dom-dump.mjs`, `eval/tauri-ref.ps1`): every element's box, font and color, plus the SVG icons.
+
+Parity (screenshots, same seed, same VM; `eval/shots/parity-tauri-vs-gpui.png`): all 38 text and bar rows line up within 1 px after a constant 1 px border offset. Small 10 px text sits 1 px lower in GPUI. Checked by comparing row bands line by line, then by eye.
+
+Interaction (`eval/interact.ps1`, background PostMessage, no focus change), all proven by window rect and screenshots:
+
+| Action | Result |
+| --- | --- |
+| Click the Codex grid button | detail view, one card; window 761 -> 346 px tall |
+| Right arrow | next provider (Claude); window 386 px |
+| Click Overview | all cards back; window 761 px |
+| Hover Settings | row turns blue (28,28,30 -> 0,120,212) |
+
+Medians of 5 runs, same VM, `seed3.json`:
+
+| Metric | Tauri (main, release) | GPUI full panel | Bar | Pass |
+| --- | --- | --- | --- | --- |
+| Process-tree private memory | 163.0 MB (8 processes) | 16.6 MB (1 process) | 40% lower | yes (90% lower) |
+| Working set | 461.5 MB | 40.8 MB | report only | |
+| First paint, warm | 1,138 ms | 145 ms | no worse | yes (7.8x faster) |
+| Time to window handle, warm | 42 ms | 86 ms | report only | |
+| Idle CPU per 10 s | 47 ms | 0 ms | no worse | yes |
+| Parity with the flyout | full TrayPanel | TrayPanel content, see gaps | full | partly |
+| Exe size | 45.8 MB | 13.6 MB | report only | |
+
+Run 1 of each is in the medians this time (GPUI 432 ms, Tauri 1,273 ms first paint).
+
+Not ported yet, so bar 4 is still open:
+
+- Tray icon and tray menu; hiding and reshowing the flyout on tray click; blur-dismiss.
+- Live data: the panel reads seed files only. No provider refresh engine, no live spend scan, no settings file.
+- Settings and About windows (the footer buttons only highlight), i18n, light and modern themes.
+- Account expansion rows, agent sessions, the update banner, the resize and move handles, charts and detail sections.
+- DPI scaling above 100% and multi-monitor placement (the window lands 4 px above the requested origin).
+
+Verdict: on the panel itself GPUI is far ahead (10x less memory, 7.8x faster first paint, zero idle CPU) with pixel-level parity for the seeded content. Still don't merge: the shell around the panel (tray, live data, Settings) isn't ported, so it can't replace Tauri yet. Next: tray icon and menu plus show/hide, then wire the `codexbar` refresh engine in place of the seed.
+
 ## Results, round 2 (2026-12-17): first paint, idle CPU fix
 
 Changes since round 1:
