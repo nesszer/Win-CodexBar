@@ -165,8 +165,15 @@ export function ProviderDetailPane({
     markCodeCopied: markLoginCodeCopied,
   } = useLoginPhase(providerId);
 
-  const load = useCallback(async (id: string, signal?: { stale: boolean }) => {
+  const load = useCallback(async (
+    id: string,
+    signal?: { stale: boolean },
+    { keepRevokeError = false }: { keepRevokeError?: boolean } = {},
+  ) => {
     const isStale = () => signal?.stale === true || selectedProviderId.current !== id;
+    // A revoke failure belongs to the reload the revoke started; any later
+    // load reports only its own outcome.
+    if (!keepRevokeError) setRevokeError(null);
     dispatch({ type: "LOAD_START" });
     detailRequestedAt.current = Date.now();
     try {
@@ -373,7 +380,7 @@ export function ProviderDetailPane({
       // Reload after a failure too: revoke tries every store, so some may
       // have been cleared even when another one failed.
       dispatch({ type: "BUMP_CREDENTIAL_REVISION" });
-      await load(detail.id);
+      await load(detail.id, undefined, { keepRevokeError: true });
     } catch (e) {
       failure ??= { error: e };
     } finally {
