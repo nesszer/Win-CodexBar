@@ -1,0 +1,61 @@
+//! Tauri: apps/desktop-tauri/src/surfaces/settings/providers/sections/CredentialsDispatcher.tsx.
+//! Routes a provider to its credential rows. One file per kind lives in
+//! `credentials_dispatcher/`. Secrets are never displayed; only a set/not-set state.
+use super::*;
+use crate::{TEXT, TEXT_2};
+
+mod claude_swap_accounts;
+mod claude_swap_path;
+mod copilot_seat;
+mod gemini_cli;
+mod jetbrains;
+mod kiro;
+mod openai_extras;
+mod openrouter;
+mod vercel;
+mod vertex_ai;
+
+impl SettingsView {
+    pub(crate) fn prov_credentials_dispatcher(
+        &self,
+        id: ProviderId,
+        _cx: &mut Context<Self>,
+    ) -> Div {
+        match id {
+            ProviderId::Gemini => self.cred_gemini_cli(),
+            ProviderId::VertexAI => self.cred_vertex_ai(),
+            ProviderId::JetBrains => self.cred_jetbrains(),
+            ProviderId::Kiro => self.cred_kiro(),
+            ProviderId::OpenRouter => self.cred_openrouter(),
+            ProviderId::Vercel => stack(vec![self.cred_vercel(), self.cred_openai_extras(id)]),
+            _ if openai_extras::has_workspace_extra(id) => self.cred_openai_extras(id),
+            _ => div(),
+        }
+    }
+}
+
+/// A credentials section: title plus its rows, no footer.
+pub(super) fn cred_section(title: SharedString, rows: Vec<AnyElement>) -> Div {
+    SettingsView::group(Some(title), rows, None)
+}
+
+/// Read-only value text for a row.
+pub(super) fn cred_value(value: impl Into<SharedString>) -> AnyElement {
+    div()
+        .text_color(rgb(TEXT))
+        .child(value.into())
+        .into_any_element()
+}
+
+/// Muted caption text.
+pub(super) fn cred_caption(value: impl Into<SharedString>) -> AnyElement {
+    div()
+        .text_color(rgb(TEXT_2))
+        .child(value.into())
+        .into_any_element()
+}
+
+/// Control for a row whose backend or text input is not wired in GPUI yet.
+pub(super) fn cred_not_ported() -> AnyElement {
+    cred_caption("Not ported to GPUI yet.")
+}

@@ -1,23 +1,214 @@
-//! Providers pane (apps/desktop-tauri/src/surfaces/settings/tabs/../providers/ (ProvidersSidebar, ProviderDetailPane and sections/)).
-//! Not ported yet: shows the "not ported" group.
-
+//! Providers pane: the detail frame for the selected provider (header, subtitle,
+//! issue notice, then the section groups in Tauri's order). Each section is a
+//! stub in `providers_pane/`. The sidebar already exists in settings_window.rs
+//! (`sidebar_providers`, `provider_row`) and is not ported here.
 use super::*;
 
-/// Per-window state for this pane; add fields as needed.
-pub(crate) struct ProvidersState {}
+mod accent_color;
+mod api_key;
+mod azure_api_version;
+mod charts;
+mod claude_accounts;
+mod codex_accounts;
+mod cookie;
+mod cookie_source;
+mod cost;
+mod credential_storage;
+mod credentials_dispatcher;
+mod grok_accounts;
+mod identity;
+mod menu_bar_metric;
+mod muse_browser_team;
+mod options;
+mod quick_actions;
+mod quota_warnings;
+mod region;
+mod token_accounts;
+mod usage;
+mod usage_details;
+mod usage_item_visibility;
+mod usage_source;
+mod wayfinder_gateway;
+mod workbuddy_user_agent;
+
+/// Per-window state for this pane: the provider list the detail frame reads.
+pub(crate) struct ProvidersState {
+    pub(crate) providers: Vec<crate::model::Provider>,
+}
 
 impl ProvidersState {
+    /// Reads `crate::load_providers()` (seed file only for now; no live refresh).
     pub(crate) fn new(_cx: &mut Context<SettingsView>) -> Self {
-        Self {}
+        Self {
+            providers: crate::load_providers(),
+        }
     }
 }
 
-impl SettingsView {
-    /// Runs on every render before layout. Start loads here, guarded so they
-    /// run once (see usage_pane.rs `ensure_spend`).
-    pub(crate) fn providers_ensure(&mut self, _cx: &mut Context<Self>) {}
+/// Placeholder group for a section with no GPUI port yet.
+pub(crate) fn not_ported_section(name: &str) -> Div {
+    SettingsView::group(
+        Some(name.to_string().into()),
+        vec![
+            div()
+                .py(px(10.0))
+                .text_size(px(12.0))
+                .text_color(rgb(TEXT_2))
+                .child("Not ported to GPUI yet.")
+                .into_any_element(),
+        ],
+        None,
+    )
+}
 
-    pub(crate) fn providers_pane(&self, _cx: &mut Context<Self>) -> Div {
-        self.not_ported()
+/// Stacks section output in one column (Tauri's SettingsGroup wrapper).
+fn stack(children: Vec<Div>) -> Div {
+    children
+        .into_iter()
+        .fold(div().flex().flex_col().gap(px(12.0)), |d, c| d.child(c))
+}
+
+impl SettingsView {
+    /// Opening the Providers tab with no provider picked selects the first one, as Tauri does,
+    /// so the section callbacks (which read nav.provider) have a target.
+    pub(crate) fn providers_ensure(&mut self, _cx: &mut Context<Self>) {
+        if self.nav.pane == Pane::Providers && self.nav.provider.is_none() {
+            self.nav.provider = self.providers.providers.first().map(|p| p.id.clone());
+        }
+    }
+
+    pub(crate) fn providers_pane(&self, cx: &mut Context<Self>) -> Div {
+        // No provider picked yet: show the first one, as Tauri's Providers tab does.
+        let Some(id) = self
+            .nav
+            .provider
+            .as_deref()
+            .or_else(|| self.providers.providers.first().map(|p| p.id.as_str()))
+            .and_then(ProviderId::from_cli_name)
+        else {
+            return self.not_ported();
+        };
+        let cli = id.cli_name();
+        let entry = self.providers.providers.iter().find(|p| p.id == cli);
+        let updated = entry.and_then(|p| p.updated_at);
+        let error = entry
+            .and_then(|p| p.error.as_deref())
+            .filter(|e| !e.is_empty());
+
+        // Subtitle, as Tauri buildSubtitle: source label, then updated time or not-fetched.
+        // TODO: prefix the time with the DetailUpdatedPrefix locale text; add the
+        // ProviderUsageNotFetchedYet locale key for the fallback.
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs_f64())
+            .unwrap_or(0.0);
+        let mut parts: Vec<String> = Vec::new();
+        if let Some(p) = entry {
+            if !p.source_label.is_empty() {
+                parts.push(p.source_label.clone());
+            }
+        }
+        if updated.is_some() {
+            parts.push(crate::model::relative_updated(updated, now));
+        } else {
+            parts.push("Not fetched yet".to_string());
+        }
+        let subtitle = parts.join(" \u{2022} ");
+
+        let header = div()
+            .py(px(10.0))
+            .flex()
+            .flex_col()
+            .gap(px(3.0))
+            .child(
+                div()
+                    .text_size(px(13.0))
+                    .child(id.display_name().to_string()),
+            )
+            .child(
+                div()
+                    .text_size(px(12.0))
+                    .text_color(rgb(TEXT_2))
+                    .child(subtitle),
+            );
+
+        let mut pane = div().flex().flex_col().gap(px(12.0)).child(Self::group(
+            None,
+            vec![header.into_any_element()],
+            None,
+        ));
+
+        // Tauri order: Identity, usage group, item visibility, issue notice,
+        // menu bar metric, connection group, token accounts, credential storage,
+        // fields group, accounts group, accent color, quota warnings, options.
+        pane = pane.child(self.prov_identity(id, cx));
+        pane = pane.child(stack(vec![
+            self.prov_usage(id, cx),
+            self.prov_cost(id, cx),
+            self.prov_usage_details(id, cx),
+            self.prov_charts(id, cx),
+            self.prov_quick_actions(id, cx),
+        ]));
+        pane = pane.child(self.prov_usage_item_visibility(id, cx));
+        if let Some(err) = error {
+            // TODO: port ProviderIssueNotice (Tauri providers/ProviderIssueNotice.tsx); plain text for now.
+            pane = pane.child(Self::group(
+                None,
+                vec![
+                    div()
+                        .py(px(10.0))
+                        .text_size(px(12.0))
+                        .child(err.to_string())
+                        .into_any_element(),
+                ],
+                None,
+            ));
+        }
+        pane = pane.child(self.prov_menu_bar_metric(id, cx));
+
+        let is_gateway = matches!(cli, "wayfinder" | "bifrost" | "aixy" | "clawrouter");
+        let mut connection: Vec<Div> = vec![self.prov_usage_source(id, cx)];
+        // TODO: hide CookieSource per usage-source policy (Tauri shouldShowCookieSource); needs live usage source.
+        connection.push(self.prov_cookie_source(id, cx));
+        if cli == "muse" {
+            connection.push(self.prov_muse_browser_team(id, cx));
+        }
+        connection.push(self.prov_region(id, cx));
+        if cli == "azureopenai" {
+            connection.push(self.prov_azure_api_version(id, cx));
+        }
+        // TODO: Tauri also needs gatewayLoadedProviderId === id; only the id check is here.
+        if is_gateway {
+            connection.push(self.prov_wayfinder_gateway(id, cx));
+        }
+        pane = pane.child(stack(connection));
+
+        // TODO: TokenAccountsPanel only when the backend lists this provider in
+        // tokenProviderIds (live state, not in GPUI yet). Not rendered.
+
+        pane = pane.child(self.prov_credential_storage(id, cx));
+
+        // TODO: WorkBuddyUserAgent only when provider metadata acceptsManualUserAgent. Not rendered.
+        pane = pane.child(stack(vec![
+            self.prov_credentials_dispatcher(id, cx),
+            self.prov_api_key(id, cx),
+            self.prov_cookie(id, cx),
+        ]));
+
+        let mut accounts: Vec<Div> = Vec::new();
+        match cli {
+            "codex" => accounts.push(self.prov_codex_accounts(id, cx)),
+            "claude" => accounts.push(self.prov_claude_accounts(id, cx)),
+            "grok" => accounts.push(self.prov_grok_accounts(id, cx)),
+            _ => {}
+        }
+        if !accounts.is_empty() {
+            pane = pane.child(stack(accounts));
+        }
+
+        pane = pane.child(self.prov_accent_color(id, cx));
+        pane = pane.child(self.prov_quota_warnings(id, cx));
+        pane = pane.child(self.prov_options(id, cx));
+        pane
     }
 }
