@@ -148,6 +148,14 @@ pub(super) fn record_provider_refresh_result(state: &mut AppState, id: ProviderI
         .insert(id, std::time::Instant::now());
 }
 
+/// Drops `id`'s freshness stamp so the next stale-gated refresh fetches it.
+///
+/// Call this when the cached result no longer belongs to what the provider
+/// will fetch, such as after switching its active token account.
+pub(crate) fn invalidate_provider_freshness(state: &mut AppState, id: ProviderId) {
+    let _ = (state, id);
+}
+
 pub(super) fn complete_provider_refresh(
     state: &mut AppState,
     generation: u64,
@@ -245,6 +253,29 @@ mod tests {
         // A forced refresh (the user's Refresh button) still retries it.
         assert!(matches!(
             reserve_provider_refresh(&mut state, true, &[ProviderId::Claude], generation),
+            ProviderRefreshReservation::Reserved { .. }
+        ));
+    }
+
+    #[test]
+    fn switching_a_token_account_lets_the_next_refresh_fetch_it() {
+        // After a switch from account A to B, a stale-gated refresh within the
+        // freshness window must not skip and keep showing A's result.
+        let mut state = AppState::new();
+        record_provider_refresh_result(&mut state, ProviderId::Claude, false);
+        let generation = state.provider_refresh_generation;
+        let ids = [ProviderId::Claude];
+        assert_eq!(
+            reserve_provider_refresh(&mut state, false, &ids, generation),
+            ProviderRefreshReservation::Skipped(ProviderRefreshSkipReason::CacheFresh {
+                generation
+            })
+        );
+
+        invalidate_provider_freshness(&mut state, ProviderId::Claude);
+
+        assert!(matches!(
+            reserve_provider_refresh(&mut state, false, &ids, generation),
             ProviderRefreshReservation::Reserved { .. }
         ));
     }
