@@ -288,7 +288,9 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
         .cookie("antigravity.ai")
         .opus()
         .aliases(&["agy"])
-        .usage_decrease_tolerance(crate::providers::antigravity::USAGE_DECREASE_TOLERANCE_PERCENT),
+        .usage_decrease_tolerance(
+            crate::provider_config::defaults::ANTIGRAVITY_USAGE_DECREASE_TOLERANCE_PERCENT,
+        ),
     spec(P::Copilot, "copilot", "Copilot", "#A855F7")
         .labels("Premium", "Chat")
         .metadata_name("GitHub Copilot")
@@ -416,7 +418,7 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
         .dashboard("https://www.perplexity.ai/account/usage")
         .aliases(&["pplx"]),
     spec(P::Abacus, "abacus", "Abacus AI", "#814EE8")
-        .labels(crate::providers::abacus::CREDITS_LABEL, "")
+        .labels(crate::provider_config::defaults::ABACUS_CREDITS_LABEL, "")
         .cookie("apps.abacus.ai")
         .credits()
         .dashboard("https://apps.abacus.ai/app/billing")
@@ -580,7 +582,7 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
         .labels("Balance", "Spend")
         .cookie("typesafe.ai")
         .credits()
-        .dashboard(crate::providers::typesafe::BILLING_URL)
+        .dashboard(crate::provider_config::defaults::TYPESAFE_BILLING_URL)
         .aliases(&["type-safe"])
         .parse_aliases(&["type safe"]),
     spec(P::LLMProxy, "llmproxy", "LLM Proxy", "#24B47E")
@@ -639,7 +641,7 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
     spec(P::Sakana, "sakana", "Sakana AI", "#2975DB")
         .labels("5-hour", "Weekly")
         .cookie("console.sakana.ai")
-        .dashboard(crate::providers::sakana::BILLING_URL)
+        .dashboard(crate::provider_config::defaults::SAKANA_BILLING_URL)
         .aliases(&["sakana-ai"])
         .parse_aliases(&["sakana ai"]),
     spec(P::Sofya, "sofya", "Sofya", "#B0B820")
@@ -678,14 +680,14 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
     spec(P::QwenCloud, "qwen-cloud", "Qwen Cloud", "#615CED")
         .labels("5-hour", "Weekly")
         .cookie("qwencloud.com")
-        .dashboard(crate::providers::qwencloud::DASHBOARD_URL)
+        .dashboard(crate::provider_config::defaults::QWENCLOUD_DASHBOARD_URL)
         .status("https://status.alibabacloud.com")
         .aliases(&["qwencloud", "qwen", "qwen-token-plan"])
         .parse_aliases(&["qwen cloud"]),
     spec(P::Notion, "notion", "Notion AI", "#337EA9")
         .labels("Rolling", "Monthly")
         .cookie("app.notion.com")
-        .dashboard(crate::providers::notion::DASHBOARD_URL)
+        .dashboard(crate::provider_config::defaults::NOTION_DASHBOARD_URL)
         .status("https://status.notion.so")
         .aliases(&["notion-ai", "notionai"])
         .parse_aliases(&["notion ai"]),
@@ -706,7 +708,7 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
         .aliases(&["fireworks-ai", "fw"]),
     spec(P::AtlasCloud, "atlascloud", "Atlas Cloud", "#5975F5")
         .labels("Balance", "Balance")
-        .dashboard(crate::providers::atlascloud::DASHBOARD_URL)
+        .dashboard(crate::provider_config::defaults::ATLASCLOUD_DASHBOARD_URL)
         .parse_aliases(&["atlas-cloud", "atlas cloud"]),
     spec(P::Meta, "meta", "Meta", "#0467DF")
         .labels("Status", "Models")
@@ -728,7 +730,7 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
         .labels("Spend", "Spend")
         .cookie("replicate.com")
         .credits()
-        .dashboard(crate::providers::replicate::BILLING_URL)
+        .dashboard(crate::provider_config::defaults::REPLICATE_BILLING_URL)
         .parse_aliases(&["r8"]),
     spec(P::Nous, "nous", "Nous Portal", "#D6A55C")
         .labels("Daily", "Weekly")
@@ -755,7 +757,7 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
         .parse_aliases(&["aixy-gateway", "aixy gateway"]),
     spec(P::LLMMan, "llmman", "llmman", "#6CC5B0")
         .labels("Memory", "Models")
-        .dashboard(crate::providers::llmman::DEFAULT_BASE_URL),
+        .dashboard(crate::provider_config::llmman_endpoint::DEFAULT_BASE_URL),
     spec(P::DevPass, "devpass", "DevPass", "#2563EB")
         .labels("Plan credits", "Premium weekly")
         .dashboard("https://devpass.llmgateway.io/dashboard"),
@@ -766,7 +768,7 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
     spec(P::Raycast, "raycast", "Raycast", "#FF6363")
         .labels("Credits", "Plan")
         .cookie("www.raycast.com")
-        .dashboard(crate::providers::raycast::SETTINGS_URL)
+        .dashboard(crate::provider_config::defaults::RAYCAST_SETTINGS_URL)
         .parse_aliases(&["raycast-ai"]),
     // Mac uses white, which is invisible on the light bar track; a mid neutral
     // keeps contrast on light and dark surfaces (user decision 2026-10-10).

@@ -31,7 +31,7 @@ const RATE_LIMIT_URL: &str = "https://app.notion.com/api/v3/getCreditRateLimitSt
 const ELIGIBILITY_URL: &str = "https://app.notion.com/api/v3/getAIUsageEligibilityV2";
 /// Upstream #5102: the optional credits lookup has a three-second deadline.
 const ELIGIBILITY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
-pub(crate) const DASHBOARD_URL: &str = "https://app.notion.com/";
+pub(crate) const DASHBOARD_URL: &str = crate::provider_config::defaults::NOTION_DASHBOARD_URL;
 const SESSION_COOKIE_NAME: &str = "token_v2";
 const USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) \
     AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36";

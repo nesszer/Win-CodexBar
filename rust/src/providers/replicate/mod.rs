@@ -22,7 +22,7 @@ use crate::core::{
 };
 use crate::providers::strip_cookie_prefix;
 
-pub(crate) const BILLING_URL: &str = "https://replicate.com/account/billing";
+pub(crate) const BILLING_URL: &str = crate::provider_config::defaults::REPLICATE_BILLING_URL;
 const REPLICATE_ORIGIN: &str = "https://replicate.com";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(8);
 const OPTIONAL_CREDIT_TIMEOUT: Duration = Duration::from_secs(2);

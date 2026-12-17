@@ -47,7 +47,7 @@ impl AlibabaProvider {
 
     /// Cookie domain for the browser import UI, driven by the selected region.
     pub fn cookie_domain_for_region(value: Option<&str>) -> &'static str {
-        Self::region_from_settings(value).primary_cookie_domain()
+        region::cookie_domain_for_region(value)
     }
 
     /// Dashboard URL for the selected region.

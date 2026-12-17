@@ -164,6 +164,11 @@ impl AlibabaRegion {
     }
 }
 
+/// Cookie domain for the browser import UI, driven by the selected region.
+pub(crate) fn cookie_domain_for_region(value: Option<&str>) -> &'static str {
+    AlibabaRegion::from_settings_value(value).primary_cookie_domain()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

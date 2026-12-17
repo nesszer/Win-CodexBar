@@ -31,7 +31,8 @@ const RETRY_MAX_DELAY: f64 = 10.0;
 /// The quota endpoint allows one request per second, so refreshing several
 /// token accounts must space them out (upstream
 /// `minimumDelayBetweenAccountRefreshes: .seconds(1)`).
-pub const MIN_DELAY_BETWEEN_ACCOUNT_REFRESHES: Duration = Duration::from_secs(1);
+pub const MIN_DELAY_BETWEEN_ACCOUNT_REFRESHES: Duration =
+    crate::provider_config::defaults::NEURALWATT_MIN_DELAY_BETWEEN_ACCOUNT_REFRESHES;
 
 #[derive(Debug, Deserialize, Default)]
 #[allow(

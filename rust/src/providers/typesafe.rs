@@ -14,7 +14,7 @@ use crate::core::{
     ProviderFetchResult, ProviderId, RateWindow, SourceMode, UsageSnapshot,
 };
 
-pub(crate) const BILLING_URL: &str = "https://console.typesafe.ai/billing";
+pub(crate) const BILLING_URL: &str = crate::provider_config::defaults::TYPESAFE_BILLING_URL;
 const ORIGIN: &str = "https://console.typesafe.ai";
 const OVERVIEW_PATH: &str = "/api/billing/overview";
 const OVERVIEW_FAILURE: &str = "TypeSafe billing overview could not be read. Open https://console.typesafe.ai/billing to check access; if the page opens, report the integration failure.";
