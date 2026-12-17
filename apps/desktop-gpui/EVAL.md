@@ -230,3 +230,15 @@ Not ported, and each says so in the pane when it has data: the Projects and Sess
 Checks (`eval/usage-check.ps1`, background clicks, settings.json restored after): 7d saved `rolling:7` and 30d saved `rolling:30`; Copy JSON put 2,858 characters with 2 rows on the clipboard; the Codex checkbox saved `["codex"]` and dropped the Codex row, a second click saved `[]`; the app stayed up. Build and 38 unit tests pass (new: money and compact-token formats, hidden sources, currency totals, plus the copied builder's tests).
 
 Pixels: `eval/shots/usage-spend-gpui-{top,bottom}.png` against `usage-spend-tauri.png` (Tauri proof build, Chromium, mocked IPC, 880 wide). Every element lines up within about 3 px vertically and the figures match exactly ($126.30, 21M, 2 sources, both rows and detail lines). Differences: provider icons in the card are one-color (Tauri shows brand colors), and GPUI text is about 5-9% narrower, as in earlier rounds.
+
+## Round 11: Usage & Spend breakdown views
+
+Ported: the Models view (one ranking per currency, share percent and bar, cost or token basis, "partial" caption, Show all), provider model rows under the Providers view (collapse ▾/▸, "~" cost when a model is unpriced, Models label and partial caption, custom pricing note, 6 rows then Show all), the token mix cells, and the Projects view (projects, then independent chats; "~$" partial costs; the path when two projects share a name and personal info is shown; expand to ranked conversations, 8 then Show all, capped at 50; turn performance with its details disclosure). Code: `src/settings_window/usage_pane/breakdown.rs`.
+
+Still not ported, each labelled in the pane: the Sessions inspector, tool activity (the Tool activity button opens a "not ported" line), the token activity grid, the trend panel, and Share Stats.
+
+Answer key: a synthetic summary, `eval/usage-spend-rich.json` (example names and paths only), injected into the Tauri proof build by replacing `get_usage_spend_summary` in the mocked IPC, and given to GPUI through `CODEXBAR_SEED_USAGE_SPEND_JSON`. Tauri shots: `eval/shots/usage-rich-tauri-{providers,models,projects}.png`.
+
+Checks (`eval/usage-rich-check.ps1` with `rich-steps.txt`, background clicks, settings.json restored after): the Models and Projects tabs switch; clicking the Codex header hides its model rows and a second click restores them; clicking alpha-app expands its 9 conversations (8 shown, Show all (9)); clicking Performance details opens the P95, middle-half, cached-input and per-model lines; the app stayed up. Build and 40 unit tests pass (new: share percent, "~$" project cost). Looked at full size: every figure and label matches the Tauri capture ($24.50, ~$12.75, 61.8 tok/s, 44.2–77.9 tok/s, 42%, 30% / $3.00). GPUI shots: `eval/shots/usage-rich-gpui-{providers,collapsed,models,projects2,projects3}.png`.
+
+Fixed during the round: the token mix wrapped after three cells (now four equal columns like the CSS grid), and model and project names were clipped at the top until their line height matched the row height.
