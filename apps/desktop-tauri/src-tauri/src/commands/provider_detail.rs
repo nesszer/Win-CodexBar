@@ -471,6 +471,10 @@ pub fn revoke_provider_credentials(
         }
     }
 
+    // Some stores may be cleared even when another failed, so always drop
+    // the freshness stamp so the next refresh fetches again.
+    super::provider_refresh::credentials_changed(&app, id);
+
     if failures.is_empty() {
         Ok(())
     } else {

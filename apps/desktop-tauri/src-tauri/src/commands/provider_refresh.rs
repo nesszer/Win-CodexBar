@@ -130,6 +130,41 @@ fn provider_cache_can_skip_refresh(
         })
 }
 
+/// Records that a refresh published a result for `id`, failed or not.
+///
+/// A failure counts too: the 30 s freshness window dedupes stale-gated
+/// refreshes (launch, flyout, Settings, float bar, timer), and a provider that
+/// is signed out or rate limited would otherwise make each of them refetch
+/// every enabled provider. A forced refresh still retries at once.
+pub(super) fn record_provider_refresh_result(state: &mut AppState, id: ProviderId, fresh: bool) {
+    if !fresh {
+        tracing::debug!(
+            provider = id.cli_name(),
+            "provider refresh failed; next stale-gated retry after the freshness window"
+        );
+    }
+    state
+        .provider_cache_updated_at_by_provider
+        .insert(id, std::time::Instant::now());
+}
+
+/// Drops `id`'s freshness stamp so the next stale-gated refresh fetches it.
+pub(crate) fn invalidate_provider_freshness(state: &mut AppState, id: ProviderId) {
+    state.provider_cache_updated_at_by_provider.remove(&id);
+}
+
+/// Call after a command changes what `id` will fetch with (API key, cookie,
+/// token account, management token, revoke): drops pending auto-resume state
+/// and the freshness stamp, so the next refresh fetches `id` again.
+pub(crate) fn credentials_changed(app: &tauri::AppHandle, id: ProviderId) {
+    use tauri::Manager;
+    let state = app.state::<std::sync::Mutex<AppState>>();
+    if let Ok(mut guard) = state.lock() {
+        guard.auto_resume.clear_provider(id);
+        invalidate_provider_freshness(&mut guard, id);
+    }
+}
+
 pub(super) fn complete_provider_refresh(
     state: &mut AppState,
     generation: u64,
@@ -197,6 +232,69 @@ mod tests {
             unpinned_refresh_ids(&evicted, false, &enabled),
             enabled.to_vec()
         );
+    }
+
+    #[test]
+    fn a_failed_fetch_keeps_stale_gated_refreshes_from_refetching_everything() {
+        // One provider that fails (signed out, rate limited, offline) must not
+        // make every stale-gated refresh in the next 30 s refetch all providers.
+        let mut state = AppState::new();
+        let ok = crate::proof_harness::parse_seed_usage_snapshot(
+            r#"{"providerId":"codex","primary":{"usedPercent":25.0}}"#,
+        )
+        .unwrap();
+        let mut failed = ok.clone();
+        failed.provider_id = ProviderId::Claude.cli_name().to_string();
+        failed.error = Some("Not signed in".into());
+        state.provider_cache.push(ok);
+        state.provider_cache.push(failed);
+        record_provider_refresh_result(&mut state, ProviderId::Codex, true);
+        record_provider_refresh_result(&mut state, ProviderId::Claude, false);
+
+        let generation = state.provider_refresh_generation;
+        let ids = [ProviderId::Codex, ProviderId::Claude];
+        assert_eq!(
+            reserve_provider_refresh(&mut state, false, &ids, generation),
+            ProviderRefreshReservation::Skipped(ProviderRefreshSkipReason::CacheFresh {
+                generation
+            })
+        );
+        // A forced refresh (the user's Refresh button) still retries it.
+        assert!(matches!(
+            reserve_provider_refresh(&mut state, true, &[ProviderId::Claude], generation),
+            ProviderRefreshReservation::Reserved { .. }
+        ));
+    }
+
+    #[test]
+    fn switching_a_token_account_lets_the_next_refresh_fetch_it() {
+        // After a switch from account A to B, a stale-gated refresh within the
+        // freshness window must not skip and keep showing A's result.
+        let mut state = AppState::new();
+        let mut failed = crate::proof_harness::parse_seed_usage_snapshot(
+            r#"{"providerId":"codex","primary":{"usedPercent":25.0}}"#,
+        )
+        .unwrap();
+        failed.provider_id = ProviderId::Claude.cli_name().to_string();
+        failed.error = Some("Not signed in".into());
+        state.provider_cache.push(failed);
+        record_provider_refresh_result(&mut state, ProviderId::Claude, false);
+        let generation = state.provider_refresh_generation;
+        let ids = [ProviderId::Claude];
+        assert_eq!(
+            reserve_provider_refresh(&mut state, false, &ids, generation),
+            ProviderRefreshReservation::Skipped(ProviderRefreshSkipReason::CacheFresh {
+                generation
+            })
+        );
+
+        invalidate_provider_freshness(&mut state, ProviderId::Claude);
+
+        let generation = state.provider_refresh_generation;
+        assert!(matches!(
+            reserve_provider_refresh(&mut state, false, &ids, generation),
+            ProviderRefreshReservation::Reserved { .. }
+        ));
     }
 
     #[test]

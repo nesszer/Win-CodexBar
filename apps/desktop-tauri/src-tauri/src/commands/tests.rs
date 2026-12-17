@@ -153,15 +153,15 @@ fn credential_storage_status_serializes_access_tokens() {
 #[test]
 fn command_inputs_reject_invalid_provider_ids_before_storage_writes() {
     assert!(super::credentials::write_api_key("not-a-provider", "sk-test", None).is_err());
-    assert!(super::set_manual_cookie("not-a-provider".into(), "a=b".into()).is_err());
+    assert!(super::credentials::write_manual_cookie("not-a-provider", "a=b").is_err());
     assert!(super::credentials::remove_stored_api_key("bad\nprovider").is_err());
-    assert!(super::remove_manual_cookie("".into()).is_err());
+    assert!(super::credentials::remove_stored_manual_cookie("").is_err());
 }
 
 #[test]
 fn command_inputs_reject_multiline_secrets() {
     assert!(super::credentials::write_api_key("openrouter", "sk-test\nnext", None).is_err());
-    assert!(super::set_manual_cookie("codex".into(), "a=b\nc=d".into()).is_err());
+    assert!(super::credentials::write_manual_cookie("codex", "a=b\nc=d").is_err());
 }
 
 #[test]
