@@ -103,6 +103,91 @@ function Write-StepTimings {
     }
 }
 
+# Diagnostics only; never set it in CircleCI's config. CI job 2857 measured
+# about 20 extra minutes per test node in this mode, suspected to be full
+# rebuilds because cargo fingerprints RUSTC_BOOTSTRAP. The timed run relies on
+# the earlier --no-run step to build examples such as fake_grok_acp.
+# CBX_TEST_REPORT_TIME=1 only: the "Rust tests (workspace)" step with libtest's
+# JSON reporter and per-test times. The -Z flags reach libtest only: unit, lib,
+# bin and integration targets run under '--lib --bins --tests' and doctests
+# stay in their own step (rustdoc would reject the -Z flags). cargo's stdout
+# lands whole in test-times-<slice>.jsonl under CI_TIMINGS_DIR (the repo target
+# dir when that is unset); the slowest-first table prints and is written to
+# test-times-<slice>.txt beside it. A non-zero exit still fails the step, after
+# the table prints.
+function Invoke-TestReportTimeStep {
+    param(
+        [Parameter(Mandatory)][string]$Slice,
+        [Parameter(Mandatory)][AllowEmptyCollection()][string[]]$TestFilter
+    )
+
+    # Pure helpers for the jsonl-to-table parse; dot-sourcing inside the
+    # function keeps its Set-StrictMode Latest out of the rest of the script.
+    . (Join-Path $PSScriptRoot 'circleci-pr-common.ps1')
+
+    Write-Host ""
+    Write-Host "==> Rust tests (workspace)" -ForegroundColor Cyan
+    $stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    try {
+        $timingsDir = $env:CI_TIMINGS_DIR
+        if ([string]::IsNullOrWhiteSpace($timingsDir)) {
+            $targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'target' }
+            if (-not [IO.Path]::IsPathRooted($targetDir)) { $targetDir = Join-Path $RepoRoot $targetDir }
+            $timingsDir = $targetDir
+        }
+        $jsonlPath = Join-Path $timingsDir "test-times-$Slice.jsonl"
+        $txtPath = Join-Path $timingsDir "test-times-$Slice.txt"
+
+        # The slices' filters already start with '--'; the unfiltered 'ci' run
+        # needs it added so the libtest flags land after the separator.
+        $testArgs = @($TestFilter)
+        if ($testArgs.Count -eq 0 -or $testArgs[0] -cne '--') {
+            $testArgs = @('--') + $testArgs
+        }
+        $cargoArgs = @('test', '--workspace', '--lib', '--bins', '--tests') + $testArgs + @('-Z', 'unstable-options', '--report-time', '--format', 'json')
+
+        $previousBootstrap = $env:RUSTC_BOOTSTRAP
+        $env:RUSTC_BOOTSTRAP = '1'
+        try {
+            # stdout is collected whole, then filtered: no pipe into
+            # Select-String while cargo runs. stderr still streams live.
+            $testStdout = @(& cargo @cargoArgs)
+            $testExitCode = $LASTEXITCODE
+        } finally {
+            # Assigning $null deletes the process env var, matching "was unset".
+            $env:RUSTC_BOOTSTRAP = $previousBootstrap
+        }
+        $testStdout = @($testStdout | Where-Object { $null -ne $_ } | ForEach-Object { [string]$_ })
+
+        # Diagnostics only: a write failure warns and never hides the test result.
+        try {
+            New-Item -ItemType Directory -Force -Path $timingsDir | Out-Null
+            [IO.File]::WriteAllText($jsonlPath, (($testStdout -join "`n") + "`n"), $utf8NoBom)
+        } catch {
+            Write-Warning "Could not write test times to ${jsonlPath}: $($_.Exception.Message)"
+        }
+
+        $rows = @(Get-TestTimeRows -Lines $testStdout)
+        $table = @(Format-TestTimeTable -Rows $rows)
+        $table | ForEach-Object { Write-Host $_ }
+        try {
+            [IO.File]::WriteAllText($txtPath, (($table -join "`n") + "`n"), $utf8NoBom)
+        } catch {
+            Write-Warning "Could not write test times to ${txtPath}: $($_.Exception.Message)"
+        }
+        # Non-JSON stdout lines (for example failure details libtest prints
+        # outside the events) still reach the console.
+        $testStdout | Where-Object { $_ -notmatch '^\s*\{' } | ForEach-Object { Write-Host $_ }
+
+        if ($testExitCode -ne 0) {
+            throw "Rust tests (workspace) failed with exit code $testExitCode"
+        }
+    } finally {
+        Add-StepTiming -Name "Rust tests (workspace)" -Stopwatch $stopwatch
+    }
+}
+
 # Git Bash, found from Git's own install. A bare `bash` can be missing from PATH
 # or resolve to the WSL launcher in System32 on Windows.
 function Resolve-GitBash {
@@ -245,7 +330,14 @@ if ($Slice -ne '') {
                 default { @() }
             })
             Invoke-Step "Rust test build (workspace)" "cargo" @("test", "--workspace", "--no-run", "--timings")
-            Invoke-Step "Rust tests (workspace)" "cargo" (@("test", "--workspace") + $testFilter)
+            if ($env:CBX_TEST_REPORT_TIME -eq '1') {
+                # Off by default; on, the timed run records per-test exec_time and
+                # doctests run apart so rustdoc never sees the -Z libtest flags.
+                Invoke-TestReportTimeStep -Slice $Slice -TestFilter $testFilter
+                Invoke-Step "Rust tests (workspace, doctests)" "cargo" (@("test", "--workspace", "--doc") + $testFilter)
+            } else {
+                Invoke-Step "Rust tests (workspace)" "cargo" (@("test", "--workspace") + $testFilter)
+            }
             # Each half rewrites only its own export_bindings files, so both check
             # for drift. The orphan check reruns every export, so one node is enough.
             Assert-GeneratedBindingsClean -SkipOrphanCheck:($Slice -eq 'ci-tests-a')

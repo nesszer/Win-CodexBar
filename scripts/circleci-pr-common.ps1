@@ -828,6 +828,86 @@ function Format-StepTimingLine {
     return ('{0,-48} {1,10}' -f $Name, $secondsText)
 }
 
+<#
+.SYNOPSIS
+    Parse libtest --format json output (one JSON object per line) into rows for
+    the per-test timing report: every "type":"test" event "ok" or "failed"
+    that carries exec_time, in file order. exec_time may be a JSON number of
+    seconds or a string like "0.000s"; both normalize to seconds. Suite events,
+    started/ignored/bench tests, lines without exec_time and non-JSON lines are
+    skipped.
+#>
+function Get-TestTimeRows {
+    param([AllowNull()][AllowEmptyCollection()][string[]]$Lines)
+
+    $rows = [System.Collections.Generic.List[object]]::new()
+    $invariant = [System.Globalization.CultureInfo]::InvariantCulture
+    foreach ($line in @($Lines)) {
+        if ($null -eq $line) { continue }
+        $text = [string]$line
+        if ($text -notmatch '"type"\s*:\s*"test"') { continue }
+        if ($text -notmatch 'exec_time') { continue }
+        try {
+            $entry = $text | ConvertFrom-Json
+            if ($null -eq $entry -or [string]$entry.type -cne 'test') { continue }
+            if ([string]$entry.event -cnotin @('ok', 'failed')) { continue }
+            $seconds = $null
+            $rawTime = $entry.exec_time
+            if ($rawTime -is [double] -or $rawTime -is [single] -or $rawTime -is [decimal] -or
+                $rawTime -is [int] -or $rawTime -is [long]) {
+                $seconds = [double]$rawTime
+            } elseif ($null -ne $rawTime) {
+                $rawText = ([string]$rawTime).Trim()
+                if ($rawText.EndsWith('s')) { $rawText = $rawText.Substring(0, $rawText.Length - 1) }
+                $parsed = 0.0
+                if ([double]::TryParse($rawText, [System.Globalization.NumberStyles]::Float, $invariant, [ref]$parsed)) {
+                    $seconds = $parsed
+                }
+            }
+            if ($null -eq $seconds) { continue }
+            $rows.Add([pscustomobject]@{
+                Name    = [string]$entry.name
+                Seconds = [double]$seconds
+                Event   = [string]$entry.event
+            })
+        } catch { continue }
+    }
+    return $rows.ToArray()
+}
+
+<#
+.SYNOPSIS
+    Render Get-TestTimeRows output as the per-test timing table: a header, a
+    column row, up to $Top rows of "seconds  test-name" sorted slowest first,
+    and a summary with the total exec_time and the count over one second. The
+    caller prints the lines and writes the same text to test-times-<slice>.txt.
+#>
+function Format-TestTimeTable {
+    param(
+        [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Rows,
+        [int]$Top = 30
+    )
+
+    $invariant = [System.Globalization.CultureInfo]::InvariantCulture
+    $rowList = @($Rows | Where-Object { $null -ne $_ })
+    $sorted = @($rowList | Sort-Object { [double]$_.Seconds } -Descending)
+    $lines = [System.Collections.Generic.List[string]]::new()
+    $lines.Add("per-test exec_time in seconds (slowest first, top $Top of $($rowList.Count))")
+    $lines.Add(('seconds'.PadLeft(10)) + '  test')
+    foreach ($row in @($sorted | Select-Object -First $Top)) {
+        $secondsText = ([double]$row.Seconds).ToString('0.000', $invariant)
+        $lines.Add($secondsText.PadLeft(10) + '  ' + [string]$row.Name)
+    }
+    $total = 0.0
+    $overOne = 0
+    foreach ($row in $rowList) {
+        $total += [double]$row.Seconds
+        if ([double]$row.Seconds -gt 1) { $overOne++ }
+    }
+    $lines.Add('total exec_time ' + $total.ToString('0.0', $invariant) + 's across ' + $rowList.Count + ' tests; ' + $overOne + ' over 1s')
+    return $lines.ToArray()
+}
+
 # rustc keeps each crate's incremental state in sessions named
 # s-<start time in base-36 microseconds>-<random>-<svh>, with s-<time>-<random>.lock
 # beside each (s-...-working while a build runs). It loads only the newest

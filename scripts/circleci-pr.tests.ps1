@@ -1173,4 +1173,28 @@ Assert-True ($sizeLogAt -gt $sliceAt -and $sizeLogAt -lt $targetSaveAt) 'the tar
 Assert-True ($timingsAppendAt -gt $sizeLogAt -and $timingsAppendAt -lt $targetSaveAt) 'the save-prep seconds are appended to step timings before the target save'
 Assert-True ($configText.Contains("Format-StepTimingLine -Name 'Target cache save prep'")) 'the appended timing row uses the step-timings format'
 
+Write-Host '==> Libtest JSON per-test times (Get-TestTimeRows, Format-TestTimeTable)'
+$timeFixture = @(
+    '{"type":"test","event":"ok","name":"fast::test","exec_time":"0.500s"}',
+    '{"type":"test","event":"failed","name":"slow::test","exec_time":2.5}',
+    '{"type":"test","event":"ignored","name":"skip::test"}',
+    '{"type":"suite","event":"ok","passed":1,"failed":1,"ignored":1,"measured":0,"filtered_out":0,"exec_time":3.1}'
+)
+$timeRows = @(Get-TestTimeRows -Lines $timeFixture)
+Assert-Equal $timeRows.Count 2 'only ok/failed test events with exec_time become rows'
+Assert-Equal $timeRows[0].Name 'fast::test' 'rows keep file order: the ok event first'
+Assert-Equal $timeRows[0].Seconds 0.5 'a "0.500s" string exec_time parses to seconds'
+Assert-Equal $timeRows[1].Name 'slow::test' 'the failed event becomes a row too'
+Assert-Equal $timeRows[1].Seconds 2.5 'a numeric exec_time passes through'
+Assert-Equal $timeRows[1].Event 'failed' 'the event kind is kept on the row'
+$timeTable = (Format-TestTimeTable -Rows $timeRows) -join "`n"
+Assert-True ($timeTable -match '2\.500\s+slow::test[\s\S]*0\.500\s+fast::test') 'the failed test prints first, slowest first'
+Assert-True ($timeTable -match 'total exec_time 3\.0s across 2 tests; 1 over 1s') 'the summary totals exec_time and counts tests over 1s'
+Assert-True ($timeTable -notmatch 'skip::test') 'an ignored test never reaches the table'
+$manyTimeRows = @(1..35 | ForEach-Object { [pscustomobject]@{ Name = "t$_"; Seconds = [double]$_; Event = 'ok' } })
+$manyTimeTable = (Format-TestTimeTable -Rows $manyTimeRows) -join "`n"
+Assert-Equal ([regex]::Matches($manyTimeTable, '(?m)^\s*\d+\.\d{3}\s{2}\S')).Count 30 'the table caps at 30 rows'
+Assert-True ($manyTimeTable -match '35\.000\s+t35') 'the slowest row sorts first'
+Assert-True ($manyTimeTable -match '630\.0s across 35 tests; 34 over 1s') 'the summary covers every row, not just the shown 30'
+
 Write-Host 'CircleCI focused tests passed.'
