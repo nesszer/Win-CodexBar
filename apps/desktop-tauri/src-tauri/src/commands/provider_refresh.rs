@@ -148,42 +148,21 @@ pub(super) fn record_provider_refresh_result(state: &mut AppState, id: ProviderI
         .insert(id, std::time::Instant::now());
 }
 
-/// Drops `id`'s freshness stamp so the next stale-gated refresh fetches it,
-/// and supersedes a refresh already running with the old credential so it
-/// can't publish or re-stamp the old result.
+/// Drops `id`'s freshness stamp so the next stale-gated refresh fetches it.
 pub(crate) fn invalidate_provider_freshness(state: &mut AppState, id: ProviderId) {
     state.provider_cache_updated_at_by_provider.remove(&id);
-    state.provider_refresh_generation = state.provider_refresh_generation.wrapping_add(1);
-    state.is_refreshing = false;
-    state.provider_refresh_started_at = None;
 }
 
 /// Call after a command changes what `id` will fetch with (API key, cookie,
-/// token account, revoke): drops pending auto-resume state and the freshness
-/// stamp, then starts a refresh that replaces the one it superseded.
+/// token account, management token, revoke): drops pending auto-resume state
+/// and the freshness stamp, so the next refresh fetches `id` again.
 pub(crate) fn credentials_changed(app: &tauri::AppHandle, id: ProviderId) {
     use tauri::Manager;
     let state = app.state::<std::sync::Mutex<AppState>>();
-    let app = app.clone();
-    apply_credentials_change(&state, id, move || {
-        tauri::async_runtime::spawn(async move {
-            let _refresh = super::refresh_providers(app).await;
-        });
-    });
-}
-
-/// Invalidates `id` under the lock, then calls `restart` once the lock is
-/// released (the refresh it starts takes the same lock).
-pub(crate) fn apply_credentials_change(
-    state: &std::sync::Mutex<AppState>,
-    id: ProviderId,
-    restart: impl FnOnce(),
-) {
     if let Ok(mut guard) = state.lock() {
         guard.auto_resume.clear_provider(id);
         invalidate_provider_freshness(&mut guard, id);
     }
-    restart();
 }
 
 pub(super) fn complete_provider_refresh(
@@ -316,46 +295,6 @@ mod tests {
             reserve_provider_refresh(&mut state, false, &ids, generation),
             ProviderRefreshReservation::Reserved { .. }
         ));
-    }
-
-    #[test]
-    fn a_credential_change_supersedes_an_in_flight_refresh() {
-        // A refresh that started with the old credential must not publish and
-        // re-stamp the old result, and must not block the next refresh.
-        let mut state = AppState::new();
-        let initial = state.provider_refresh_generation;
-        let ProviderRefreshReservation::Reserved { generation } =
-            reserve_provider_refresh(&mut state, true, &[ProviderId::Claude], initial)
-        else {
-            panic!("refresh should be reserved");
-        };
-
-        invalidate_provider_freshness(&mut state, ProviderId::Claude);
-
-        assert!(matches!(
-            complete_provider_refresh(&mut state, generation),
-            ProviderRefreshCompletion::Superseded { .. }
-        ));
-        let current = state.provider_refresh_generation;
-        assert!(matches!(
-            reserve_provider_refresh(&mut state, false, &[ProviderId::Claude], current),
-            ProviderRefreshReservation::Reserved { .. }
-        ));
-    }
-
-    #[test]
-    fn a_credential_change_starts_a_replacement_refresh_after_unlocking() {
-        // The refresh it supersedes leaves the UI "refreshing" and publishes
-        // nothing, so a credential change must start the one that replaces it.
-        let state = std::sync::Mutex::new(AppState::new());
-        let before = state.lock().unwrap().provider_refresh_generation;
-        let mut restarts = 0;
-        apply_credentials_change(&state, ProviderId::Claude, || {
-            assert!(state.try_lock().is_ok(), "restart must run unlocked");
-            restarts += 1;
-        });
-        assert_eq!(restarts, 1);
-        assert_ne!(state.lock().unwrap().provider_refresh_generation, before);
     }
 
     #[test]
