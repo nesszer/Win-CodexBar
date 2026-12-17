@@ -130,6 +130,15 @@ fn provider_cache_can_skip_refresh(
         })
 }
 
+/// Records that a refresh published a result for `id`.
+pub(super) fn record_provider_refresh_result(state: &mut AppState, id: ProviderId, fresh: bool) {
+    if fresh {
+        state
+            .provider_cache_updated_at_by_provider
+            .insert(id, std::time::Instant::now());
+    }
+}
+
 pub(super) fn complete_provider_refresh(
     state: &mut AppState,
     generation: u64,
