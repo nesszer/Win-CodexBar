@@ -375,3 +375,14 @@ Screenshots from this build are labelled **"Chromium (Linux), mocked IPC"**
 (or the browser actually used). They support layout, copy, rendered data, and
 provider-siloing review; they do not replace the CUA proof for tray, theme,
 float-bar, DWM, or WebView2 behaviour (see AGENTS.md).
+
+## Off-machine proof (Cloudflare)
+
+Every Cloudflare runtime (Workers, Containers, Sandbox, Browser Rendering) runs Linux. None of them can run the Tauri shell, WebView2, the tray or DWM. Off-machine evidence supplements the CUA loop. It never replaces CUA for tray, theme, float-bar or window-chrome changes.
+
+- **What it can prove:** React surface layout, copy and i18n, rendered data, provider siloing, the DOM and accessibility tree, and console errors (Browser Rendering's headless Chromium against a static frontend build). It can also prove tray icon pixels from `codexbar::tray::{render_bar_icon_rgba, render_percent_icon_rgba}`, exported without a desktop.
+- **Frontend adapter:** the [browser proof](#5-mocked-ipc-proof-build) build. `pnpm build:proof` writes a static `dist-proof/`. `pnpm proof:check -- --url <base>` or `--cdp <ws-url>` runs the same scenarios against a hosted copy or a remote browser. The mock stays out of the production bundle (`src/proof/isolation.test.ts`).
+- **Fixtures only.** Never upload real settings, cookies, tokens, account emails or provider responses.
+- **Labeling.** Mark these screenshots in PRs as "Chromium (Linux), mocked IPC". Fonts, scrollbars and DPI differ from WebView2.
+- **Windows-only checks away from the dev machine.** Use a Windows host (a CircleCI `windows` orb or a disposable Windows VM) and run the same rebuild, proof mode, then CDP and CUA loop. Cloudflare may front that host with a `cloudflared` tunnel behind Cloudflare Access and store its artifacts, but the proof itself must come from Windows.
+- **Account safety.** The Cloudflare account is shared with unrelated projects, and no Win-CodexBar resources exist on it yet. Read-only `list` and `get` calls are fine. Don't reuse, redeploy or bind into another project's Workers, Browser Rendering bindings or containers. Creating, deploying or editing any Cloudflare resource needs explicit approval from the user in the current turn. Never delete Cloudflare resources. Keep Cloudflare tokens out of the repo, logs and PR text.
