@@ -169,9 +169,7 @@ fn test_english_is_complete_and_other_languages_can_fallback() {
             "missing Fluent key {name} in en-US"
         );
         for lang in Language::all() {
-            let text = LOCALES
-                .try_lookup(language_id(*lang), name)
-                .unwrap_or_default();
+            let text = lookup(*lang, name).unwrap_or_default();
             assert!(
                 !text.trim().is_empty(),
                 "missing or empty Fluent text for {:?} in {:?}",
