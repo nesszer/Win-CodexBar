@@ -122,9 +122,12 @@ fn runtime() -> Result<tokio::runtime::Runtime, String> {
 /// Runs the check on the calling thread with the 15 s timeout.
 pub(crate) fn check_blocking(channel: UpdateChannel) -> Result<Option<UpdateInfo>, String> {
     runtime()?.block_on(async {
-        tokio::time::timeout(CHECK_TIMEOUT, updater::check_for_updates_with_channel(channel))
-            .await
-            .map_err(|_| TIMEOUT.to_string())
+        tokio::time::timeout(
+            CHECK_TIMEOUT,
+            updater::check_for_updates_with_channel(channel),
+        )
+        .await
+        .map_err(|_| TIMEOUT.to_string())
     })
 }
 

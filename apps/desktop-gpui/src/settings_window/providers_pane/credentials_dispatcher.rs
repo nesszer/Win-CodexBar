@@ -19,16 +19,18 @@ impl SettingsView {
     pub(crate) fn prov_credentials_dispatcher(
         &self,
         id: ProviderId,
-        _cx: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) -> Div {
         match id {
             ProviderId::Gemini => self.cred_gemini_cli(),
             ProviderId::VertexAI => self.cred_vertex_ai(),
-            ProviderId::JetBrains => self.cred_jetbrains(),
+            ProviderId::JetBrains => self.cred_jetbrains(cx),
             ProviderId::Kiro => self.cred_kiro(),
-            ProviderId::OpenRouter => self.cred_openrouter(),
-            ProviderId::Vercel => stack(vec![self.cred_vercel(), self.cred_openai_extras(id)]),
-            _ if openai_extras::has_workspace_extra(id) => self.cred_openai_extras(id),
+            ProviderId::OpenRouter => self.cred_openrouter(cx),
+            ProviderId::Vercel => {
+                stack(vec![self.cred_vercel(cx), self.cred_openai_extras(id, cx)])
+            }
+            _ if openai_extras::has_workspace_extra(id) => self.cred_openai_extras(id, cx),
             _ => div(),
         }
     }

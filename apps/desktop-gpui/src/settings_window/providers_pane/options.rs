@@ -1,9 +1,10 @@
 //! Tauri: apps/desktop-tauri/src/surfaces/settings/providers/sections/OptionsSection.tsx (282 lines),
 //! with OptionalDetailsSection, AutoResumeSection, OpenAiOrganizationField, OpenAiLiveUsageSection
 //! and AntigravityProfileHomesField. Ported: every switch, the claude-swap source select and the
-//! Antigravity profile-home list with remove. Captioned, not ported: the OpenAI organization text
-//! field, the live usage view and model-limits editor, the Antigravity folder picker, the
-//! claude-swap path text input and the managed token-account gate on auto-resume.
+//! Antigravity profile-home list with remove, the OpenAI organization text box and the claude-swap
+//! executable path text box. Both text boxes save on Enter only; Tauri also saves on blur, which
+//! GPUI does not do yet. Captioned, not ported: the live usage view and model-limits editor, the
+//! Antigravity folder picker and the managed token-account gate on auto-resume.
 use super::*;
 
 /// Caption for a control that is Tauri-only or not ported yet. Never hide a control.
@@ -202,10 +203,36 @@ impl SettingsView {
                 cx,
             ));
             if s.claude_swap_enabled() {
+                let (path_label, path_help, path_placeholder) = if swap_is_tcr {
+                    (
+                        K::ClaudeTcrExecutablePath,
+                        K::ClaudeTcrExecutablePathHelp,
+                        K::ClaudeTcrExecutablePathPlaceholder,
+                    )
+                } else {
+                    (
+                        K::ClaudeSwapExecutablePath,
+                        K::ClaudeSwapExecutablePathHelp,
+                        K::ClaudeSwapExecutablePathPlaceholder,
+                    )
+                };
+                let path_box = format!("claude-swap-path:{}", id.cli_name());
+                let path_input = self.prov_field(
+                    &path_box,
+                    self.t(path_placeholder),
+                    false,
+                    || s.claude_swap_executable_path().to_string(),
+                    |this, v, cx| {
+                        this.update(cx, |st| {
+                            st.set_claude_swap_executable_path(v);
+                        });
+                    },
+                    cx,
+                );
                 fields.push(Self::field(
-                    "Claude Swap executable path".into(), // TODO locale
-                    None,
-                    options_not_ported(),
+                    self.t(path_label),
+                    Some(self.t(path_help)),
+                    path_input.into_any_element(),
                 ));
                 fields.push(Self::field(
                     self.t(K::ClaudeSwapSource),
@@ -249,10 +276,23 @@ impl SettingsView {
         }
 
         if matches!(id, ProviderId::OpenAIApi) {
+            let org_box = format!("openai-org:{}", id.cli_name());
+            let org_input = self.prov_field(
+                &org_box,
+                self.t(K::OpenAiOrganizationIdPlaceholder),
+                false,
+                || s.organization_id(ProviderId::OpenAIApi).to_string(),
+                |this, v, cx| {
+                    this.update(cx, |st| {
+                        st.set_organization_id(ProviderId::OpenAIApi, v);
+                    });
+                },
+                cx,
+            );
             fields.push(Self::field(
                 self.t(K::OpenAiOrganizationIdLabel),
-                None,
-                options_not_ported(),
+                Some(self.t(K::OpenAiOrganizationIdHelp)),
+                org_input.into_any_element(),
             ));
             fields.push(self.option_row(
                 K::OpenAiLiveUsageToggle,

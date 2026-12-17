@@ -1,7 +1,9 @@
 //! Tauri: apps/desktop-tauri/src/surfaces/settings/providers/sections/AccentColorSection.tsx.
-//! Ported: effective color swatch, saved value, and reset (shown only when an override is saved).
-//! Not ported: the hex text input (needs a focus handle and blur-save, not wired in providers_pane)
-//! and the native color picker (no GPUI equivalent).
+//! Ported: effective color swatch, saved value, the hex box (#RRGGBB, saves on Enter or Save; empty
+//! clears the override), and reset (shown only when an override is saved).
+//! Not ported: blur-save (the shared text box has no blur event here), the inline invalid-color
+//! error line (an invalid value is not saved and the text stays in the box), and the native color
+//! picker (no GPUI equivalent; captioned below the box).
 use super::*;
 
 fn parse_hex_rgb(value: &str) -> Option<u32> {
@@ -10,6 +12,16 @@ fn parse_hex_rgb(value: &str) -> Option<u32> {
         return None;
     }
     u32::from_str_radix(hex, 16).ok()
+}
+
+/// Tauri's rule: trim, drop one leading '#', need exactly six hex digits; stored as "#RRGGBB".
+fn normalize_hex(value: &str) -> Option<String> {
+    let v = value.trim();
+    let hex = v.strip_prefix('#').unwrap_or(v);
+    if hex.len() != 6 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    Some(format!("#{}", hex.to_ascii_uppercase()))
 }
 
 impl SettingsView {
@@ -35,23 +47,75 @@ impl SettingsView {
                     .child(SharedString::from(effective.clone())),
             );
         let mut controls = div().flex().items_center().gap(px(8.0)).child(value);
+        let key = format!("accent:{}", id.cli_name());
         if self.settings.accent_color(id).is_some() {
+            let reset_key = key.clone();
             let reset = Self::button("accent-reset", self.t(K::ProviderAccentColorReset), false)
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.update(cx, |s| s.set_accent_color(id, None::<String>))
+                    this.update(cx, |s| s.set_accent_color(id, None::<String>));
+                    this.prov_field_clear(&reset_key, cx);
+                    cx.notify();
                 }));
             controls = controls.child(reset);
         }
-        let stub = div()
+
+        // Enter in the box and the Save button share one save: empty clears the override,
+        // a valid #RRGGBB is stored uppercase and written back into the box, anything else is kept
+        // in the box and not saved.
+        let save = {
+            let key = key.clone();
+            std::rc::Rc::new(
+                move |this: &mut SettingsView, cx: &mut Context<SettingsView>| {
+                    let text = this.prov_field_text(&key, cx);
+                    let text = text.trim();
+                    if text.is_empty() {
+                        if this.settings.accent_color(id).is_some() {
+                            this.update(cx, |s| s.set_accent_color(id, None::<String>));
+                        }
+                        cx.notify();
+                        return;
+                    }
+                    let Some(hex) = normalize_hex(text) else {
+                        return;
+                    };
+                    if this.settings.accent_color(id) != Some(hex.as_str()) {
+                        this.update(cx, |s| s.set_accent_color(id, Some(hex.clone())));
+                    }
+                    let entry = this.providers.inputs.borrow().get(&key).cloned();
+                    if let Some(e) = entry {
+                        e.update(cx, |i, cx| i.set_text(hex.as_str(), cx));
+                    }
+                    cx.notify();
+                },
+            )
+        };
+
+        let saved = self.settings.accent_color(id).unwrap_or("").to_string();
+        let s1 = save.clone();
+        let input = self.prov_field(
+            &key,
+            SharedString::from(codexbar::core::brand_color(id)),
+            false,
+            move || saved,
+            move |this, _, cx| s1(this, cx),
+            cx,
+        );
+        let s2 = save.clone();
+        let save_button = Self::button("accent-save", self.t(K::Save), true)
+            .on_click(cx.listener(move |this, _, _, cx| s2(this, cx)));
+
+        let picker = div()
             .text_size(px(12.0))
             .text_color(rgb(TEXT_2))
-            .child("Not ported to GPUI yet.");
+            .child("Native color picker: not ported to GPUI yet.");
         let body = div()
             .flex()
             .flex_col()
             .gap(px(6.0))
             .child(controls)
-            .child(stub);
+            .child(input)
+            .child(div().flex().gap(px(8.0)).child(save_button))
+            .child(picker);
         Self::group(
             Some(self.t(K::ProviderAccentColor)),
             vec![body.into_any_element()],

@@ -260,12 +260,16 @@ impl SettingsView {
 
         pane = pane.child(self.prov_credential_storage(id, cx));
 
-        // TODO: WorkBuddyUserAgent only when provider metadata acceptsManualUserAgent. Not rendered.
-        pane = pane.child(stack(vec![
+        let mut fields = vec![
             self.prov_credentials_dispatcher(id, cx),
             self.prov_api_key(id, cx),
             self.prov_cookie(id, cx),
-        ]));
+        ];
+        // Tauri: WorkBuddyUserAgentField when the provider accepts a manual User-Agent.
+        if codexbar::core::instantiate_provider(id).accepts_manual_user_agent() {
+            fields.push(self.prov_workbuddy_user_agent(id, cx));
+        }
+        pane = pane.child(stack(fields));
 
         let mut accounts: Vec<Div> = Vec::new();
         match cli {

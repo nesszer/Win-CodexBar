@@ -1,6 +1,7 @@
 //! Tauri: apps/desktop-tauri/src/surfaces/settings/providers/sections/QuotaWarningsSection.tsx (184 lines).
-//! The mode selects are ported and save per window. The high and critical thresholds are number inputs in
-//! Tauri; this pane has no FocusHandle for them, so they are read-only. The notification markers toggle is
+//! The mode selects are ported and save per window. Custom high and critical thresholds are text boxes
+//! (shared TextInput) that save on Enter, clamped to 0-100 and rounded as Tauri does; Tauri's number
+//! stepper arrows and save-on-change are not ported. The notification markers toggle is
 //! not part of this Tauri section, so it is not ported here.
 use super::*;
 
@@ -60,18 +61,40 @@ fn set_quota_mode(
     });
 }
 
-fn quota_readonly(value: String) -> AnyElement {
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .child(div().text_color(rgb(TEXT)).child(SharedString::from(value)))
-        .child(
-            div()
-                .text_color(rgb(TEXT_2))
-                .child("Not ported to GPUI yet."),
-        ) // TODO locale
-        .into_any_element()
+/// Tauri setThreshold: enable the window, keep the other threshold (or the global one),
+/// write this one clamped to 0-100 and rounded. Text that is not a number is ignored.
+fn set_threshold(
+    this: &mut SettingsView,
+    id: ProviderId,
+    window: &str,
+    field: &str,
+    text: &str,
+    cx: &mut Context<SettingsView>,
+) {
+    let Ok(value) = text.trim().trim_end_matches('%').trim().parse::<f64>() else {
+        return;
+    };
+    if !value.is_finite() {
+        return;
+    }
+    let value = value.clamp(0.0, 100.0).round();
+    this.update(cx, |s| {
+        let high_default = s.high_usage_threshold;
+        let critical_default = s.critical_usage_threshold;
+        let mut all = s.quota_warnings(id);
+        let Some(w) = all.window_mut(window) else {
+            return;
+        };
+        w.enabled = Some(true);
+        w.high = Some(w.high.unwrap_or(high_default));
+        w.critical = Some(w.critical.unwrap_or(critical_default));
+        if field == "high" {
+            w.high = Some(value);
+        } else {
+            w.critical = Some(value);
+        }
+        s.set_quota_warnings(id, all);
+    });
 }
 
 impl SettingsView {
@@ -130,26 +153,47 @@ impl SettingsView {
             fields.push(Self::field(self.t(label), None, control));
             match mode {
                 "global" => {
-                    let value = format!("{:.0}% / {:.0}%", high_default, critical_default);
-                    fields.push(Self::field(
-                        self.t(K::QuotaWarningInherited),
-                        None,
-                        quota_readonly(value),
-                    ));
+                    // Tauri fills the two {} with the global thresholds.
+                    let high = format!("{:.0}", high_default);
+                    let critical = format!("{:.0}", critical_default);
+                    let text =
+                        format_locale(self.lang(), K::QuotaWarningInherited, &[&high, &critical]);
+                    fields.push(
+                        div()
+                            .py(px(6.0))
+                            .text_size(px(12.0))
+                            .text_color(rgb(TEXT_2))
+                            .child(text)
+                            .into_any_element(),
+                    );
                 }
                 "custom" => {
+                    let cli = id.cli_name();
                     let high = w.high.unwrap_or(high_default);
                     let critical = w.critical.unwrap_or(critical_default);
-                    fields.push(Self::field(
-                        self.t(K::QuotaWarningWarning),
-                        None,
-                        quota_readonly(format!("{:.0}%", high)),
-                    ));
-                    fields.push(Self::field(
-                        self.t(K::QuotaWarningCritical),
-                        None,
-                        quota_readonly(format!("{:.0}%", critical)),
-                    ));
+                    for (part, label, value) in [
+                        ("high", K::QuotaWarningWarning, high),
+                        ("critical", K::QuotaWarningCritical, critical),
+                    ] {
+                        let key = format!("quota:{cli}:{name}:{part}");
+                        let window = name;
+                        let input = self.prov_field(
+                            &key,
+                            SharedString::default(),
+                            false,
+                            move || format!("{:.0}", value),
+                            move |this, text, cx| set_threshold(this, id, window, part, &text, cx),
+                            cx,
+                        );
+                        let control = div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.0))
+                            .child(div().w(px(64.0)).child(input))
+                            .child(div().text_color(rgb(TEXT_2)).child("%"))
+                            .into_any_element();
+                        fields.push(Self::field(self.t(label), None, control));
+                    }
                 }
                 _ => {}
             }

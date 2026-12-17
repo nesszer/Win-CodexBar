@@ -165,7 +165,8 @@ impl SettingsView {
             }
             Status::Checking => {}
             Status::Available(version) => {
-                let message = format_locale(self.lang(), K::UpdateAvailableMessage, &[version.as_str()]);
+                let message =
+                    format_locale(self.lang(), K::UpdateAvailableMessage, &[version.as_str()]);
                 let action = match info {
                     Some(info) if info.supports_auto_download() => Some(
                         Self::button("about-download", self.t(K::BannerDownloadButton), true)
@@ -202,8 +203,18 @@ impl SettingsView {
         let ack_open = self.about.ack_open;
         let link_rows: Vec<AnyElement> = vec![
             Self::link_row("about-github", self.t(K::AboutLinkGitHub), REPO_URL, cx),
-            Self::link_row("about-website", self.t(K::AboutLinkWebsite), WEBSITE_URL, cx),
-            Self::link_row("about-original", self.t(K::AboutLinkOriginalProject), ORIGINAL_URL, cx),
+            Self::link_row(
+                "about-website",
+                self.t(K::AboutLinkWebsite),
+                WEBSITE_URL,
+                cx,
+            ),
+            Self::link_row(
+                "about-original",
+                self.t(K::AboutLinkOriginalProject),
+                ORIGINAL_URL,
+                cx,
+            ),
             Self::link_row("about-issue", self.t(K::SubmitIssue), ISSUE_URL, cx),
             div()
                 .id("about-ack")
@@ -215,7 +226,11 @@ impl SettingsView {
                     this.about.ack_open = !this.about.ack_open;
                     cx.notify();
                 }))
-                .child(div().text_size(px(13.0)).child(self.t(K::AboutLinkAcknowledgements)))
+                .child(
+                    div()
+                        .text_size(px(13.0))
+                        .child(self.t(K::AboutLinkAcknowledgements)),
+                )
                 .child(
                     div()
                         .text_size(px(13.0))
@@ -255,8 +270,16 @@ impl SettingsView {
             .flex()
             .flex_col()
             .child(hero)
-            .child(Self::group(Some(self.t(K::UpdatesTitle)), update_rows, None))
-            .child(Self::group(Some(self.t(K::SectionLinks)), link_rows, links_footer))
+            .child(Self::group(
+                Some(self.t(K::UpdatesTitle)),
+                update_rows,
+                None,
+            ))
+            .child(Self::group(
+                Some(self.t(K::SectionLinks)),
+                link_rows,
+                links_footer,
+            ))
             .child(copyright)
     }
 
