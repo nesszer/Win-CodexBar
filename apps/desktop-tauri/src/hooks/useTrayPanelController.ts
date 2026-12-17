@@ -24,6 +24,7 @@ import { useProviderSwitcherKeys } from "./useProviderSwitcherKeys";
 import { useSurfaceTarget } from "./useSurfaceMode";
 import { useTrayPanelLayout } from "./useTrayPanelLayout";
 import { useResolvedTheme } from "./useTheme";
+import { EVENTS } from "../types/generated/bridgeNames";
 import type { MenuFooterRow } from "../components/MenuSurface";
 import { accountMenuAction } from "../lib/accountMenuRow";
 import { orderProviderSnapshots } from "../lib/providerOrder";
@@ -37,8 +38,6 @@ import {
 
 const TRAY_INITIAL_REFRESH_DELAY_MS = 250;
 const DENSE_OVERVIEW_THRESHOLD = 32;
-/** How often a visible tray panel re-reads the Windows app theme under `auto`. */
-const TRAY_SYSTEM_THEME_POLL_MS = 1_000;
 
 interface ProviderLinks {
   providerId: string;
@@ -83,12 +82,13 @@ export function useTrayPanelController(state: BootstrapState) {
   // theme (like the Settings window). Null until the first Windows read answers;
   // the panel stays hidden until then. The flyout is hidden and shown rather
   // than remounted, and WebView2 keeps reporting the page as visible while the
-  // window is hidden (measured: no visibilitychange, timers keep running), so
-  // the one-second poll also keeps a hidden panel current. The shell re-checks
-  // the theme natively right before it shows the panel again
-  // (flyout_window::open_with_anchor).
+  // window is hidden (measured: no visibilitychange, timers keep running), so a
+  // fast poll would run all day (#1282). Instead the shell re-checks the theme
+  // natively right before it shows the panel again and then sends
+  // TRAY_PANEL_SHOWN, which re-reads it here; the default slow poll covers a
+  // change while the panel stays open.
   const panelTheme = useResolvedTheme(settings.theme, {
-    pollMs: TRAY_SYSTEM_THEME_POLL_MS,
+    refreshEvent: EVENTS.TRAY_PANEL_SHOWN,
   });
 
   const [appVersion, setAppVersion] = useState<string | null>(null);
