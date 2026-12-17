@@ -20,7 +20,9 @@ tauri-plugin-single-instance = "2"
 tokio = { version = "1", features = ["rt", "time", "sync", "net", "io-util"] }
 tracing = "0.1"
 uuid = { version = "1", features = ["v4"] }
-ts-rs = { version = "12.0.1", features = ["serde-compat"] }
+# no-serde-warnings: ts-rs can't read `deserialize_with` (UpdateSettingsPayload's
+# double options) and printed a warning on every build; it never changes the TS type.
+ts-rs = { version = "12.0.1", features = ["serde-compat", "no-serde-warnings"] }
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.55"
