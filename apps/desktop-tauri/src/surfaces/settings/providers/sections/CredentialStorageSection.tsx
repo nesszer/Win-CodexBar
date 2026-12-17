@@ -5,6 +5,8 @@ interface Props {
   status: CredentialStorageStatus | null;
   busy: boolean;
   onRevoke: () => void;
+  /** Failure from the last revoke; some stores may still have been cleared. */
+  error?: string | null;
   t: (key: LocaleKey) => string;
 }
 
@@ -12,6 +14,7 @@ export function CredentialStorageSection({
   status,
   busy,
   onRevoke,
+  error,
   t,
 }: Props) {
   if (!status) return null;
@@ -29,6 +32,11 @@ export function CredentialStorageSection({
           {t("CredentialRevokeStored")}
         </button>
       </div>
+      {error && (
+        <div className="provider-detail-error" role="alert">
+          {error}
+        </div>
+      )}
       <dl className="provider-detail-grid provider-detail-grid--storage">
         <dt>{t("CredentialApiKeys")}</dt>
         <dd>{storageLabel(status.apiKeys, t)}</dd>

@@ -6,6 +6,9 @@ use crate::provider_config::defaults::*;
 pub struct ApiKeys {
     /// Provider ID -> API key mapping
     pub keys: HashMap<String, ApiKeyEntry>,
+    /// The file exists but couldn't be loaded; saving would wipe it.
+    #[serde(skip)]
+    unreadable: bool,
 }
 
 /// A single API key entry
@@ -30,26 +33,37 @@ impl ApiKeys {
 
     /// Load API keys from disk
     pub fn load() -> Self {
-        if let Some(path) = Self::keys_path()
-            && path.exists()
-            && let Ok(content) = crate::secure_file::read_string(&path)
-        {
-            return serde_json::from_str(&content).unwrap_or_default();
-        }
-        Self::default()
+        Self::keys_path()
+            .map(|path| Self::load_from_path(&path))
+            .unwrap_or_default()
+    }
+
+    /// Load API keys from `path`. An unreadable file loads empty and is
+    /// never overwritten by a later save.
+    pub(crate) fn load_from_path(path: &std::path::Path) -> Self {
+        let (mut keys, unreadable): (Self, bool) = super::secret_store::load_store(path);
+        keys.unreadable = unreadable;
+        keys
     }
 
     /// Save API keys to disk
     pub fn save(&self) -> anyhow::Result<()> {
         let path = Self::keys_path()
             .ok_or_else(|| anyhow::anyhow!("Could not determine API keys path"))?;
+        self.save_to_path(&path)
+    }
 
+    /// Save API keys to `path`, creating its folder first.
+    pub(crate) fn save_to_path(&self, path: &std::path::Path) -> anyhow::Result<()> {
+        if self.unreadable {
+            return Err(super::secret_store::refuse_overwrite(path));
+        }
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
 
         let json = serde_json::to_string_pretty(self)?;
-        crate::secure_file::write_string(&path, &json)?;
+        crate::secure_file::write_string(path, &json)?;
 
         Ok(())
     }

@@ -363,6 +363,51 @@ describe("ProviderDetailPane", () => {
     expect(tauri.getCredentialStorageStatus).toHaveBeenCalledTimes(2);
   });
 
+  it("reloads the credentials after a partial revoke and still shows the failure", async () => {
+    tauri.getProviderDetail.mockResolvedValue(detail("codex"));
+    tauri.getCredentialStorageStatus.mockResolvedValue({
+      apiKeys: "unreadable",
+      manualCookies: "missing",
+      tokenAccounts: "missing",
+      accessTokens: "missing",
+    });
+    tauri.revokeProviderCredentials.mockRejectedValue("API key: api_keys.json could not be read");
+    await renderPane("codex");
+    const detailCalls = tauri.getProviderDetail.mock.calls.length;
+
+    await act(async () =>
+      fireEvent.click(screen.getByRole("button", { name: "CredentialRevokeStored" })),
+    );
+
+    await waitFor(() =>
+      expect(screen.getByText(/API key: api_keys.json could not be read/)).toBeInTheDocument(),
+    );
+    expect(tauri.getProviderDetail.mock.calls.length).toBeGreaterThan(detailCalls);
+  });
+
+  it("keeps the revoke failure when the reload after it also fails", async () => {
+    tauri.getProviderDetail.mockResolvedValue(detail("codex"));
+    tauri.getCredentialStorageStatus.mockResolvedValue({
+      apiKeys: "unreadable",
+      manualCookies: "missing",
+      tokenAccounts: "missing",
+      accessTokens: "missing",
+    });
+    tauri.revokeProviderCredentials.mockRejectedValue("API key: api_keys.json could not be read");
+    await renderPane("codex");
+    tauri.getProviderDetail.mockRejectedValue("detail offline");
+
+    await act(async () =>
+      fireEvent.click(screen.getByRole("button", { name: "CredentialRevokeStored" })),
+    );
+
+    await waitFor(() =>
+      expect(
+        screen.getByText(/API key: api_keys.json could not be read detail offline/),
+      ).toBeInTheDocument(),
+    );
+  });
+
   it("ignores a credential reload that finishes after another provider was selected", async () => {
     tauri.getProviderDetail.mockResolvedValue(detail("codex"));
     const view = await renderPane("codex");
