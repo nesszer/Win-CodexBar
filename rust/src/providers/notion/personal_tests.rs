@@ -224,10 +224,11 @@ fn measured_january_31_to_february_28_period_gets_reset_window_pace() {
     assert!(pace.reset_window_pace(&window, now, None).is_some());
 }
 
-/// The CLI JSON primary pace (`usage_pace_json` in cli/usage/render.rs) is
-/// built from this capability: it is kept when the reset-window pace clears
-/// the 3% minimum. That builder is `pub(in crate::cli)`, so this asserts the
-/// same capability and filter it applies.
+/// The CLI JSON primary pace (`usage_pace_json` in the app crate's
+/// cli/usage/render.rs) is built from this capability: it is kept when the
+/// reset-window pace clears the 3% minimum. That builder is private to the
+/// app crate's cli module, so this asserts the same capability and filter it
+/// applies.
 #[test]
 fn measured_january_31_to_february_28_period_has_json_primary_pace() {
     use chrono::TimeZone;

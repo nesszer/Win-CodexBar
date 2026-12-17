@@ -473,7 +473,7 @@ fn parse_reset_time(raw: &str) -> Option<DateTime<Utc>> {
 /// keep the aggregate session and weekly lanes. When family windows are present the
 /// aggregate minimum is not a lane: each family owns its own baseline. Unknown usage
 /// and cadences other than five hours or one week are skipped.
-pub(crate) fn family_quota_lanes(
+pub fn family_quota_lanes(
     provider: ProviderId,
     usage: &UsageSnapshot,
 ) -> Option<Vec<(HookQuotaWindow, &NamedRateWindow)>> {

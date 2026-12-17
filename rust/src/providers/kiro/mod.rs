@@ -267,7 +267,8 @@ impl KiroProvider {
     }
 
     /// Parse CLI output to extract usage information
-    fn parse_cli_output(&self, output: &str) -> Result<UsageSnapshot, ProviderError> {
+    #[doc(hidden)]
+    pub fn parse_cli_output(&self, output: &str) -> Result<UsageSnapshot, ProviderError> {
         let stripped = Self::strip_ansi(output);
         let trimmed = stripped.trim();
         Self::validate_cli_output(trimmed, &stripped)?;

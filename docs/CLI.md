@@ -1,6 +1,6 @@
 # CodexBar CLI on Windows
 
-The `codexbar` CLI prints provider usage and local cost, gates scripts on remaining quota, and serves a local dashboard. It is built from the `rust/` crate and shares its settings with the desktop app.
+The `codexbar` CLI prints provider usage and local cost, gates scripts on remaining quota, and serves a local dashboard. It is built from the `codexbar` crate in `rust/app/` (package `codexbar`, on top of the shared `codexbar-base` backend in `rust/`) and shares its settings with the desktop app.
 
 This page covers the Windows port. The upstream macOS install paths (`/Applications`, Homebrew, Sparkle helpers) don't apply.
 

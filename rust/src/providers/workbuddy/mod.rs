@@ -11,6 +11,8 @@
 //! errors.
 
 mod model;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -132,7 +134,7 @@ impl WorkBuddyProvider {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     fn with_parts(
         base_url: &str,
         client: Client,

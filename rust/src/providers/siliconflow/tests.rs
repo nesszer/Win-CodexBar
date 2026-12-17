@@ -111,14 +111,6 @@ async fn balance_amount_is_the_primary_detail_line() {
 }
 
 #[tokio::test]
-async fn brief_cli_prints_the_balance_without_unavailable() {
-    let result = fetch(CN_CONTRACT, None).await;
-    let brief = crate::cli::usage::render_brief_text(ProviderId::SiliconFlow, &result);
-    assert!(brief.contains("Balance CN¥88.88"), "{brief}");
-    assert!(!brief.contains("unavailable"), "{brief}");
-}
-
-#[tokio::test]
 async fn global_region_reports_usd_and_a_non_normal_status() {
     let result = fetch(GLOBAL_OVERDUE, Some("global")).await;
     assert_eq!(detail(&result, "Balance").as_deref(), Some("-$1.50"));

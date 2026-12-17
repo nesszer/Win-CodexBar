@@ -53,7 +53,7 @@ pub mod fal;
 pub mod fetch_context_builder;
 pub mod fireworks;
 pub mod flora;
-pub(crate) mod format;
+pub mod format;
 pub mod futureagi;
 pub mod gemini;
 pub mod gitkraken;
@@ -118,8 +118,8 @@ pub mod sub2api;
 pub mod synthetic;
 pub mod t3chat;
 pub mod tavily;
-#[cfg(test)]
-pub(crate) mod test_support;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 pub mod tinyapi;
 pub mod traecn;
 pub mod tripo;
@@ -265,7 +265,7 @@ pub use zoommate::ZoomMateProvider;
 
 // Provider dispatch and fetch-context orchestration
 pub use dispatch::instantiate as instantiate_provider;
-pub(crate) use dispatch::{cost_cli_extension_for, cost_cli_extensions};
+pub use dispatch::{cost_cli_extension_for, cost_cli_extensions};
 #[cfg(test)]
 pub(crate) use fetch_context_builder::test_browser_cookie;
 pub use fetch_context_builder::{
@@ -457,7 +457,7 @@ pub(crate) fn browser_cookie_candidates_for_domain(
 /// All non-empty values for one cookie name in a `Cookie:` header, in order.
 /// Returns every value so callers can reject duplicates instead of silently
 /// picking the first.
-pub(crate) fn cookie_values<'a>(cookie_header: &'a str, name: &str) -> Vec<&'a str> {
+pub fn cookie_values<'a>(cookie_header: &'a str, name: &str) -> Vec<&'a str> {
     cookie_header
         .split(';')
         .filter_map(|part| {
@@ -474,7 +474,7 @@ pub(crate) fn cookie_values<'a>(cookie_header: &'a str, name: &str) -> Vec<&'a s
 /// Accepts either the raw header value or a full, case-insensitive `Cookie:` line.
 /// Empty values and control characters are rejected before the value reaches an
 /// HTTP client.
-pub(crate) fn normalize_cookie_header(raw: &str) -> Option<String> {
+pub fn normalize_cookie_header(raw: &str) -> Option<String> {
     let value = strip_cookie_prefix(raw.trim());
     (!value.is_empty() && !value.chars().any(char::is_control)).then(|| value.to_string())
 }

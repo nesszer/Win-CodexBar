@@ -5,7 +5,7 @@
 //! `Number.prototype.toFixed`, so ported rows render the same strings, plus
 //! the small dollar and count formats several native providers share.
 
-pub(crate) use crate::core::token_format::token_count;
+pub use crate::core::token_format::token_count;
 
 /// `ctx.format.number(value, { maximumFractionDigits })`: fixed to
 /// `max_fraction_digits`, trailing fractional zeros trimmed, and the integer

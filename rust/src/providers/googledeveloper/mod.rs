@@ -52,7 +52,8 @@ use crate::providers::{
 };
 
 const BASE_URL: &str = "https://me.developers.google.com";
-const BENEFITS_PATH: &str = "/benefits";
+#[doc(hidden)]
+pub const BENEFITS_PATH: &str = "/benefits";
 const DASHBOARD_URL: &str = "https://me.developers.google.com/benefits";
 const BENEFITS_HINT: &str = "me.developers.google.com/benefits";
 const SIGN_IN_URL: &str = "https://me.developers.google.com/";
@@ -64,7 +65,8 @@ pub(crate) const COOKIE_SCOPE: CookieRequestScope = CookieRequestScope {
 };
 const TOKEN_KEY: &str = "SNlM0e";
 const EMAIL_KEY: &str = "oPEP7c";
-const RPC_ID: &str = "Ro0AYc";
+#[doc(hidden)]
+pub const RPC_ID: &str = "Ro0AYc";
 /// Benefit type of the monthly Gen AI and Cloud credit of Google AI Pro/Ultra.
 const CREDIT_BENEFIT_TYPE: i64 = 19;
 /// Accounts a profile can expose through the `authuser` index.
@@ -92,7 +94,8 @@ pub struct GoogleDeveloperProvider {
     base_url: String,
     /// The clock that decides which grants have expired. Production reads the
     /// wall clock; tests pin it so fixture expiries do not drift.
-    clock: fn() -> DateTime<Utc>,
+    #[doc(hidden)]
+    pub clock: fn() -> DateTime<Utc>,
 }
 
 /// What one browser session produced.
@@ -146,7 +149,8 @@ impl GoogleDeveloperProvider {
         Self::with_base_url(BASE_URL)
     }
 
-    fn with_base_url(base_url: &str) -> Self {
+    #[doc(hidden)]
+    pub fn with_base_url(base_url: &str) -> Self {
         let client = crate::core::credentialed_http_client_builder()
             .cookie_store(false)
             .redirect(reqwest::redirect::Policy::none())
@@ -183,7 +187,8 @@ impl GoogleDeveloperProvider {
 
     /// A pasted header is the only session tried. Otherwise each browser's
     /// session is tried in turn, moving on only after a rejected session.
-    async fn fetch_web<S: BrowserCookieStore>(
+    #[doc(hidden)]
+    pub async fn fetch_web<S: BrowserCookieStore>(
         &self,
         ctx: &FetchContext,
         store: S,

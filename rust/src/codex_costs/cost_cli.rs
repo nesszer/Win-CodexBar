@@ -30,14 +30,14 @@ pub(crate) static CODEX_COST_CLI: CodexCostCli = CodexCostCli {
 };
 
 /// `None` paths use the user's Codex home and workspace sidecar.
-pub(crate) struct CodexCostCli {
+pub struct CodexCostCli {
     codex_home: Option<PathBuf>,
     sidecar_path: Option<PathBuf>,
 }
 
 impl CodexCostCli {
-    #[cfg(test)]
-    pub(crate) fn with_paths(codex_home: PathBuf, sidecar_path: PathBuf) -> Self {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_paths(codex_home: PathBuf, sidecar_path: PathBuf) -> Self {
         Self {
             codex_home: Some(codex_home),
             sidecar_path: Some(sidecar_path),

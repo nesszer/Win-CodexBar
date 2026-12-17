@@ -236,12 +236,12 @@ impl RateWindow {
         self
     }
 
-    pub(crate) fn with_usage_known(mut self, usage_known: bool) -> Self {
+    pub fn with_usage_known(mut self, usage_known: bool) -> Self {
         self.usage_known = usage_known;
         self
     }
 
-    pub(crate) fn usage_known(&self) -> bool {
+    pub fn usage_known(&self) -> bool {
         self.usage_known
     }
 

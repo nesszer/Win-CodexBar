@@ -12,24 +12,24 @@ use std::time::Duration;
 
 /// A scripted reply: HTTP status and JSON body.
 #[derive(Debug, Clone)]
-pub(crate) struct Reply {
-    pub(crate) status: u16,
-    pub(crate) body: &'static str,
+pub struct Reply {
+    pub status: u16,
+    pub body: &'static str,
 }
 
-pub(crate) fn ok(body: &'static str) -> Reply {
+pub fn ok(body: &'static str) -> Reply {
     Reply { status: 200, body }
 }
 
 /// A running fake that stops when dropped.
-pub(crate) struct FakeGitHub {
-    pub(crate) origin: String,
+pub struct FakeGitHub {
+    pub origin: String,
     requests: Arc<Mutex<Vec<String>>>,
     stop: Arc<AtomicBool>,
 }
 
 impl FakeGitHub {
-    pub(crate) fn start(routes: Vec<(&'static str, Vec<Reply>)>) -> Self {
+    pub fn start(routes: Vec<(&'static str, Vec<Reply>)>) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback fake");
         listener.set_nonblocking(true).expect("nonblocking");
         let origin = format!("http://{}", listener.local_addr().expect("local addr"));
@@ -59,7 +59,7 @@ impl FakeGitHub {
     }
 
     /// Recorded requests, in arrival order, as `"METHOD /path"`.
-    pub(crate) fn requests(&self) -> Vec<String> {
+    pub fn requests(&self) -> Vec<String> {
         self.requests.lock().expect("requests lock").clone()
     }
 }

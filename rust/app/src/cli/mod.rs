@@ -24,6 +24,9 @@ pub mod toon;
 pub mod usage;
 pub mod workspaces;
 
+#[cfg(test)]
+mod provider_output_tests;
+
 use clap::{Parser, Subcommand};
 
 /// Exit codes matching original CodexBar

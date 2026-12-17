@@ -29,4 +29,4 @@ fi
 
 export PATH="$llvm_bin:$PATH"
 export CARGO_TARGET_DIR="${WCB_XWIN_TARGET_DIR:-$HOME/Library/Caches/wcb-xwin-target}"
-exec cargo "+$pinned" xwin clippy --target x86_64-pc-windows-msvc -p codexbar --all-targets -- -D warnings
+exec cargo "+$pinned" xwin clippy --target x86_64-pc-windows-msvc -p codexbar-base -p codexbar --all-targets -- -D warnings

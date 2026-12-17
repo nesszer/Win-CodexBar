@@ -4,14 +4,14 @@ use chrono::{DateTime, Utc};
 
 /// 日期来源用于区分实时接口与历史记录，不携带提供方或账号身份。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SubscriptionDateSource {
+pub enum SubscriptionDateSource {
     ProviderApi,
     CredentialRecord,
 }
 
 /// 由提供方显式填充的临时观测；历史周期终点与确认到期日期分别保存。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct SubscriptionObservation {
+pub struct SubscriptionObservation {
     pub starts_at: Option<DateTime<Utc>>,
     pub expires_at: Option<DateTime<Utc>>,
     pub renews_at: Option<DateTime<Utc>>,

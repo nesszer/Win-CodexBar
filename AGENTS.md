@@ -4,16 +4,16 @@ Win-CodexBar is the Windows port of CodexBar: a tray app that shows AI-provider 
 
 ## How to use this file
 
-- Read the code before you rely on memory or on a doc. The sources of truth are `apps/desktop-tauri` and `rust/src`. When a doc and the code disagree, the code wins; fix the doc.
+- Read the code before you rely on memory or on a doc. The sources of truth are `apps/desktop-tauri`, `rust/src` and `rust/app/src`. When a doc and the code disagree, the code wins; fix the doc.
 - Precedence: the user's instructions in the current task come first, then this file, then other docs. Upstream macOS docs under `docs/` are historical unless the task is about upstream parity.
 - Do the reversible work first (reading, editing, local builds and tests, local commits). Ask the user before anything in [Ask first](#ask-first).
 
 ## Project overview
 
 - The product is the Tauri 2 desktop app in `apps/desktop-tauri`, not the CLI.
-- The shared backend and the CLI are the `rust/` crate `codexbar`.
-- The root `Cargo.toml` is a workspace with members `rust` and `apps/desktop-tauri/src-tauri`. The Tauri crate is the default member, so plain `cargo` commands from the repo root target the desktop app. Use `cd rust` only for CLI or backend-only work.
-- The Tauri crate depends on `codexbar = { path = "../../../rust" }`.
+- The shared backend is the `rust/` crate `codexbar-base` (lib `codexbar_base`). The CLI and the `codexbar` binary are the `rust/app/` crate `codexbar`, which re-exports `codexbar_base::*` so `codexbar::...` paths keep working.
+- The root `Cargo.toml` is a workspace with members `rust`, `rust/app` and `apps/desktop-tauri/src-tauri`. The Tauri crate is the default member, so plain `cargo` commands from the repo root target the desktop app. Use `cd rust` only for backend-only work and `cd rust/app` for CLI work.
+- The Tauri crate depends on `codexbar = { path = "../../../rust/app", features = ["ts"] }`.
 - The frontend is React 18 and Vite in `apps/desktop-tauri/src/`. The typed invoke bridge is `src/lib/tauri.ts`; its DTOs are in `src/types/bridge.ts`.
 
 ## Architecture and data flow
@@ -39,7 +39,8 @@ Win-CodexBar is the Windows port of CodexBar: a tray app that shows AI-provider 
 | `rust/src/settings/` | Settings model, load and save |
 | `rust/src/browser/` | Windows browser detection and cookie extraction |
 | `rust/src/tray/` | Shared tray-icon renderer |
-| `rust/src/cli/` | CLI subcommands (`codexbar` binary) |
+| `rust/app/src/cli/` | CLI subcommands (`codexbar` binary) |
+| `rust/app/src/login.rs` | `codexbar login` account sign-in flows |
 | `scripts/` | `dev.ps1`, `local-check.ps1`, release, smoke and safety scripts. There is no root `Scripts/` (capital S) pipeline. |
 | `docs/` | Windows port docs and ADRs. Upstream macOS docs there are read-only reference. |
 | `.circleci/config.yml` | Primary hosted Windows PR and push gate |
@@ -78,7 +79,9 @@ Run from the repo root unless a line says otherwise.
 
 # Rust backend and CLI
 cargo test --manifest-path rust/Cargo.toml
+cargo test --manifest-path rust/app/Cargo.toml
 cargo clippy --manifest-path rust/Cargo.toml --all-targets -- -D warnings
+cargo clippy --manifest-path rust/app/Cargo.toml --all-targets -- -D warnings
 cargo build -p codexbar
 cargo run -p codexbar -- --help
 

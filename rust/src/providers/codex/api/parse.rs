@@ -57,8 +57,8 @@ impl CodexApi {
         Ok((usage, cost))
     }
 
-    #[cfg(test)]
-    pub(crate) fn build_result_from_json_for_test(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn build_result_from_json_for_test(
         &self,
         json: &serde_json::Value,
     ) -> Result<(UsageSnapshot, Option<CostSnapshot>), ProviderError> {

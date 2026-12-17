@@ -24,7 +24,8 @@ use crate::providers::{BoundedBodyError, format, read_bounded_response, resolve_
 
 const ORIGIN_CN: &str = "https://api.siliconflow.cn";
 const ORIGIN_GLOBAL: &str = "https://api.siliconflow.com";
-const BALANCE_PATH: &str = "/v1/user/info";
+#[doc(hidden)]
+pub const BALANCE_PATH: &str = "/v1/user/info";
 const API_KEY_ENV: &str = "SILICONFLOW_API_KEY";
 const BASE_URL_ENV: &str = "SILICONFLOW_BASE_URL";
 const CREDENTIAL_TARGET: &str = "codexbar-siliconflow";
@@ -194,8 +195,9 @@ impl SiliconFlowProvider {
         }
     }
 
-    #[cfg(test)]
-    fn with_base_url(base_url: &str) -> Self {
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn with_base_url(base_url: &str) -> Self {
         Self {
             base_url: Some(base_url.trim_end_matches('/').to_owned()),
             ..Self::new()

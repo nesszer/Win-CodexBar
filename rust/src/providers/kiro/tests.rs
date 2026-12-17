@@ -4,7 +4,7 @@ use std::cell::{Cell, RefCell};
 use std::future::ready;
 
 use super::{CliRun, KiroProvider, resolve_usage, run_usage_command, usage_limits};
-use crate::core::{Provider, ProviderError, ProviderFetchResult, ProviderId, RateWindow};
+use crate::core::{Provider, ProviderError, ProviderId, RateWindow};
 
 fn parse(output: &str) -> crate::core::UsageSnapshot {
     KiroProvider::new()
@@ -86,17 +86,6 @@ fn summary_with_real_zero_usage_keeps_available_allowance() {
     assert!(!usage.primary.is_informational);
     assert_eq!(usage.primary.used_percent, 0.0);
     assert!(usage.primary.resets_at.is_some());
-}
-
-#[test]
-fn cli_brief_summary_reports_unavailable_instead_of_zero() {
-    let result =
-        ProviderFetchResult::new(parse("Plan: KIRO PRO MAX | 1 usage breakdowns\n"), "test");
-    let brief = crate::cli::usage::render_brief_text(ProviderId::Kiro, &result);
-
-    assert!(brief.contains("Session unavailable"));
-    assert!(!brief.contains("Session 0%"));
-    assert!(brief.contains("KIRO PRO MAX"));
 }
 
 #[test]

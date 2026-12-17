@@ -168,8 +168,8 @@ Windows-native behavior.
 
 ```powershell
 # Focused provider / parser examples
-cargo test -p codexbar notion
-cargo test -p codexbar xai
+cargo test -p codexbar-base notion
+cargo test -p codexbar-base xai
 
 # CLI smoke examples
 cargo run -p codexbar -- usage -p notion -v

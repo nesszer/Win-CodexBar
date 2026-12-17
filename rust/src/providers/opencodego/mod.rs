@@ -8,7 +8,7 @@
 
 mod cli_credential;
 pub(crate) mod console;
-pub(crate) mod cost_cli;
+pub mod cost_cli;
 mod legacy;
 pub(crate) use crate::opencodego_local as local;
 mod session_overlay;

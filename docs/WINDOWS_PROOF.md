@@ -249,7 +249,7 @@ git push -u origin HEAD     # the guest fetches from origin
 scripts/vm.sh sync          # check out the current branch in C:\dev\Win-CodexBar
 scripts/vm.sh check         # .\scripts\local-check.ps1 -Slice ci in the guest
 scripts/vm.sh build         # fresh debug desktop exe for the proof loop
-scripts/vm.sh run 'cargo test -p codexbar providers::claude'
+scripts/vm.sh run 'cargo test -p codexbar-base providers::claude'
 ```
 
 - `setup` reads the pins from `scripts/circleci-pinned-rust.txt`, `scripts/circleci-pinned-node.txt` (zip SHA-256 checked) and `packageManager`. It refuses a Git or VS installer without a valid Authenticode signature and a rustup-init whose SHA-256 doesn't match the published one. It turns on Developer Mode so tests can create symlinks, and adds Defender exclusions for `C:\dev\cargo-target` and `C:\dev\Win-CodexBar` only.

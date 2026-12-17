@@ -2,9 +2,11 @@
 
 use std::path::PathBuf;
 
+#[cfg(test)]
 use mockito::{Matcher, Mock, ServerGuard};
 
 /// A mock answering `method path` with `status` and `body`.
+#[cfg(test)]
 pub(crate) async fn mock_response(
     server: &mut ServerGuard,
     method: &str,
@@ -21,6 +23,7 @@ pub(crate) async fn mock_response(
 }
 
 /// [`mock_response`] that expects exactly `hits` requests.
+#[cfg(test)]
 pub(crate) async fn mock_response_expect(
     server: &mut ServerGuard,
     method: &str,
@@ -39,6 +42,7 @@ pub(crate) async fn mock_response_expect(
 }
 
 /// A mock answering `method path` with `status` and an empty body.
+#[cfg(test)]
 pub(crate) async fn mock_status(
     server: &mut ServerGuard,
     method: &str,
@@ -53,6 +57,7 @@ pub(crate) async fn mock_status(
 }
 
 /// [`mock_status`] that expects exactly `hits` requests.
+#[cfg(test)]
 pub(crate) async fn mock_status_expect(
     server: &mut ServerGuard,
     method: &str,
@@ -74,7 +79,7 @@ pub(crate) async fn mock_status_expect(
 /// binary sits in `target/<profile>/deps`, but with a separate build dir it
 /// sits under `target/<profile>/build/...` instead. Walk up from the test
 /// binary and return the first `examples/<name>` that exists.
-pub(crate) fn fake_example(name: &str) -> PathBuf {
+pub fn fake_example(name: &str) -> PathBuf {
     let exe = std::env::current_exe().expect("test binary path");
     let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
     let mut searched = Vec::new();

@@ -43,7 +43,8 @@ const SESSION_COOKIE: &str = "sessionKey";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
 /// Upstream grants with this program are the subscription API credit lane.
-const SUBSCRIPTION_PROGRAM: &str = "subscription_api_credit";
+#[doc(hidden)]
+pub const SUBSCRIPTION_PROGRAM: &str = "subscription_api_credit";
 const OTHER_GRANTS_SECTION: &str = "Other credit grants";
 const BILLING_SECTION: &str = "Billing";
 /// `Number.MAX_SAFE_INTEGER`: upstream accepts only safe-integer minor units.
@@ -90,7 +91,8 @@ impl ClaudePlatformProvider {
         Self::with_base_url(BASE_URL)
     }
 
-    pub(crate) fn with_base_url(base_url: &str) -> Self {
+    #[doc(hidden)]
+    pub fn with_base_url(base_url: &str) -> Self {
         let client = crate::core::credentialed_http_client_builder()
             .cookie_store(false)
             .redirect(reqwest::redirect::Policy::none())
@@ -120,7 +122,8 @@ impl ClaudePlatformProvider {
     /// each browser holding a `sessionKey` for platform.claude.com is tried in
     /// browser order, moving on only after the Console rejects a session
     /// (upstream `rejectCookie`).
-    async fn fetch_web<S: BrowserCookieStore>(
+    #[doc(hidden)]
+    pub async fn fetch_web<S: BrowserCookieStore>(
         &self,
         ctx: &FetchContext,
         store: S,

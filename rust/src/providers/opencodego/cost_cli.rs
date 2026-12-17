@@ -11,9 +11,11 @@ use crate::cost_scanner::CostSummary;
 /// Provider key for the shared total rule (cache counts are separate from input).
 const PROVIDER: &str = "opencodego";
 
-pub(crate) static OPENCODEGO_COST_CLI: OpenCodeGoCostCli = OpenCodeGoCostCli;
+#[doc(hidden)]
+pub static OPENCODEGO_COST_CLI: OpenCodeGoCostCli = OpenCodeGoCostCli;
 
-pub(crate) struct OpenCodeGoCostCli;
+#[doc(hidden)]
+pub struct OpenCodeGoCostCli;
 
 /// Unknown-token rows for one model, `0` when every row recorded usable tokens.
 fn unknown_rows(summary: &CostSummary, model: &str) -> u32 {
@@ -85,7 +87,6 @@ mod tests {
     use std::collections::HashMap;
 
     use super::*;
-    use crate::cli::cost_period::cost_totals_json;
     use crate::cost_scanner::ModelTokenCounts;
 
     fn summary_with_unknown_glm() -> CostSummary {
@@ -136,30 +137,5 @@ mod tests {
         assert!(by_model["glm-5"]["inputTokens"].is_null());
         assert!(by_model["glm-5"]["totalTokens"].is_null());
         assert_eq!(by_model["glm-5"]["unknownTokenRowCount"], 2);
-    }
-
-    #[test]
-    fn totals_json_nulls_tokens_but_keeps_cost() {
-        let summary = summary_with_unknown_glm();
-        let totals = cost_totals_json("opencodego", &summary);
-        assert!(totals["inputTokens"].is_null());
-        assert!(totals["totalTokens"].is_null());
-        assert_eq!(totals["totalCost"], 1.5);
-    }
-
-    #[test]
-    fn known_tokens_keep_numeric_totals() {
-        let summary = CostSummary {
-            unknown_token_rows: 0,
-            ..summary_with_unknown_glm()
-        };
-        let totals = cost_totals_json("opencodego", &summary);
-        assert_eq!(totals["inputTokens"], 1000);
-        assert_eq!(totals["totalTokens"], 1450);
-        assert!(summary.tokens_known());
-        assert_eq!(
-            OPENCODEGO_COST_CLI.json_fields(&summary, false)[0].1["kimi-k2"]["totalTokens"],
-            1450
-        );
     }
 }

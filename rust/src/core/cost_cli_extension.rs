@@ -13,14 +13,14 @@ use crate::cost_scanner::CostSummary;
 
 /// A grouped text report requested with `--group-by`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CostGrouping {
+pub enum CostGrouping {
     Project,
     Session,
 }
 
 /// When an exclusive mode runs relative to reporting-period resolution.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CostCliMode {
+pub enum CostCliMode {
     /// Runs before the reporting period is resolved; saved settings and the
     /// saved cost period never apply.
     BeforePeriod,
@@ -30,33 +30,33 @@ pub(crate) enum CostCliMode {
 }
 
 /// Provider-neutral view of the `cost` arguments an exclusive mode inspects.
-pub(crate) struct CostCliInvocation<'a> {
+pub struct CostCliInvocation<'a> {
     /// The raw `--provider` value.
-    pub(crate) provider_arg: Option<&'a str>,
+    pub provider_arg: Option<&'a str>,
     /// The resolved provider selection.
-    pub(crate) providers: &'a [ProviderId],
-    pub(crate) json: bool,
-    pub(crate) pretty: bool,
-    pub(crate) days: Option<u32>,
-    pub(crate) period_set: bool,
-    pub(crate) group_by_set: bool,
-    pub(crate) remote: Option<&'a str>,
-    pub(crate) summary_only: bool,
-    pub(crate) identified_only: bool,
-    pub(crate) identified_end: Option<i64>,
+    pub providers: &'a [ProviderId],
+    pub json: bool,
+    pub pretty: bool,
+    pub days: Option<u32>,
+    pub period_set: bool,
+    pub group_by_set: bool,
+    pub remote: Option<&'a str>,
+    pub summary_only: bool,
+    pub identified_only: bool,
+    pub identified_end: Option<i64>,
 }
 
 /// Inputs for one provider's grouped text report.
-pub(crate) struct CostGroupedReportContext<'a> {
-    pub(crate) summary: &'a CostSummary,
+pub struct CostGroupedReportContext<'a> {
+    pub summary: &'a CostSummary,
     /// Rolling history window in days (1...365).
-    pub(crate) history_days: u32,
+    pub history_days: u32,
     /// The reporting period's label ("Last 30 days", "All"), the same text the report title uses.
-    pub(crate) period_label: &'a str,
-    pub(crate) hide_personal_info: bool,
+    pub period_label: &'a str,
+    pub hide_personal_info: bool,
 }
 
-pub(crate) trait CostCliExtension: Sync {
+pub trait CostCliExtension: Sync {
     /// The exclusive mode these arguments select, if this extension owns one.
     /// An exclusive mode replaces the whole report and validates the provider
     /// selection itself, so its errors stay owned by the provider.
@@ -109,7 +109,7 @@ pub(crate) trait CostCliExtension: Sync {
 }
 
 /// Formats a count with comma thousands separators.
-pub(crate) fn format_count(n: u64) -> String {
+pub fn format_count(n: u64) -> String {
     let s = n.to_string();
     let mut result = String::new();
     let chars: Vec<char> = s.chars().collect();

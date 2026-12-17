@@ -379,7 +379,7 @@ fn known_token_payload_keeps_numeric_fields_and_omits_unknown_count() {
 
 #[test]
 fn pi_json_projects_withhold_paths_under_hide_personal_info() {
-    use crate::pi_session_cost::{PiProjectBreakdown, PiUsageTotals};
+    use crate::{PiProjectBreakdown, PiUsageTotals};
     let results = [CostResult {
         provider: "pi".to_string(),
         display_name: "Pi".to_string(),
@@ -426,7 +426,7 @@ fn pi_json_projects_withhold_paths_under_hide_personal_info() {
 
 #[test]
 fn pi_session_text_uses_the_report_period_label() {
-    use crate::pi_session_cost::{PiSessionBreakdown, PiUsageTotals};
+    use crate::{PiSessionBreakdown, PiUsageTotals};
     let result = CostResult {
         provider: "pi".to_string(),
         display_name: "Pi".to_string(),

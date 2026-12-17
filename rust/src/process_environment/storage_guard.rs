@@ -16,7 +16,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use regex_lite::Regex;
 
 /// Shipped source roots, relative to the repository root.
-const SCANNED_ROOTS: &[&str] = &["rust/src", "apps/desktop-tauri/src-tauri/src"];
+const SCANNED_ROOTS: &[&str] = &[
+    "rust/src",
+    "rust/app/src",
+    "apps/desktop-tauri/src-tauri/src",
+];
 
 /// Reviewed fields that may keep a plain environment, as `(path, "Owner.field: Type")`.
 ///

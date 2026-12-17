@@ -6,16 +6,17 @@ This page shows how Win-CodexBar is put together: the crates, the windows, and h
 
 | Area | Path | Role |
 | --- | --- | --- |
-| Shared backend and CLI | `rust/` (crate `codexbar`) | Providers, settings, browser cookies, tray icon pixels, the CLI |
+| Shared backend | `rust/` (crate `codexbar-base`, lib `codexbar_base`) | Providers, settings, browser cookies, tray icon pixels |
+| CLI and binary | `rust/app/` (crate `codexbar`) | CLI subcommands, `codexbar login`, the `codexbar` binary; re-exports `codexbar_base::*` |
 | Desktop shell | `apps/desktop-tauri/src-tauri/` (crate `codexbar-desktop-tauri`) | Tauri 2 host: tray, windows, commands, float bar, proof harness |
 | Frontend | `apps/desktop-tauri/src/` | React 18 and Vite: tray panel, Settings, float bar |
 
-The root `Cargo.toml` is a workspace with the members `rust` and `apps/desktop-tauri/src-tauri`. The Tauri crate is the default member. It depends on `codexbar = { path = "../../../rust" }`.
+The root `Cargo.toml` is a workspace with the members `rust`, `rust/app` and `apps/desktop-tauri/src-tauri`. The Tauri crate is the default member. It depends on `codexbar = { path = "../../../rust/app", features = ["ts"] }`.
 
 ## Entry points
 
 - **Desktop app:** `apps/desktop-tauri/src-tauri/src/main.rs`. It loads settings, reads the proof harness variables, sets up the tray and float bar, starts auto refresh and registers the commands. Cargo builds it as `codexbar-desktop-tauri.exe`.
-- **CLI:** `rust/src/main.rs`. It has no GUI. Run with no subcommand, it prints a hint and exits with code 64. Cargo builds it as `codexbar.exe`.
+- **CLI:** `rust/app/src/main.rs`. It has no GUI. Run with no subcommand, it prints a hint and exits with code 64. Cargo builds it as `codexbar.exe`.
 - **Frontend:** `apps/desktop-tauri/src/App.tsx` picks the surface from the window label.
 
 Release builds rename both binaries. See [BUILDING.md](./BUILDING.md#build-a-release-on-windows).

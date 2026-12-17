@@ -186,7 +186,7 @@ pub fn instantiate(id: ProviderId) -> Box<dyn Provider> {
 /// `codexbar cost` extension declared by a provider's module. Exhaustive over
 /// [`ProviderId`]: a new variant is a compile error until it is listed here,
 /// and providers without extra cost modes map to `None`.
-pub(crate) fn cost_cli_extension_for(id: ProviderId) -> Option<&'static dyn CostCliExtension> {
+pub fn cost_cli_extension_for(id: ProviderId) -> Option<&'static dyn CostCliExtension> {
     match id {
         ProviderId::Codex => Some(&crate::codex_costs::CODEX_COST_CLI),
         ProviderId::OpenCodeGo => {
@@ -314,7 +314,7 @@ pub(crate) fn cost_cli_extension_for(id: ProviderId) -> Option<&'static dyn Cost
 }
 
 /// Every registered `codexbar cost` extension, in [`ProviderId::all`] order.
-pub(crate) fn cost_cli_extensions() -> impl Iterator<Item = &'static dyn CostCliExtension> {
+pub fn cost_cli_extensions() -> impl Iterator<Item = &'static dyn CostCliExtension> {
     ProviderId::all()
         .iter()
         .filter_map(|&id| cost_cli_extension_for(id))
