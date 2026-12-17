@@ -2,7 +2,8 @@
 //! come from tray_plan (the Tauri shell's tray_presentation policy) and the
 //! shared codexbar::tray renderer. Left click toggles the flyout; the menu
 //! follows tray_menu.rs: status rows, Refresh, Open, Float bar, Providers,
-//! Quit. Settings, Check for updates and About wait for the Settings port.
+//! Settings, Check for updates, About, Quit. Check for updates opens the
+//! About pane (the updater itself isn't ported).
 //! Per-provider mode keeps one icon, as the Tauri shell does today.
 
 use codexbar::core::ProviderId;
@@ -31,6 +32,8 @@ enum Event {
     Refresh,
     FloatBar,
     ToggleProvider(String),
+    Settings,
+    About,
     Quit,
 }
 
@@ -40,6 +43,9 @@ impl Global for Tray {}
 const OPEN: &str = "pop_out";
 const REFRESH: &str = "refresh";
 const QUIT: &str = "quit";
+const SETTINGS: &str = "settings";
+const CHECK_UPDATES: &str = "check_for_updates";
+const ABOUT: &str = "about";
 const FLOAT_BAR: &str = "toggle_float_bar";
 const TOGGLE_PROVIDER: &str = "toggle_provider:";
 
@@ -98,6 +104,14 @@ fn build_menu(s: &Settings, status_rows: &[(String, String)]) -> Option<Menu> {
         providers.append(&item).ok()?;
     }
     items.push(Box::new(providers));
+    items.push(Box::new(PredefinedMenuItem::separator()));
+    for (id, key) in [
+        (SETTINGS, LocaleKey::TraySettings),
+        (CHECK_UPDATES, LocaleKey::TrayCheckForUpdates),
+        (ABOUT, LocaleKey::MenuAbout),
+    ] {
+        items.push(Box::new(MenuItem::with_id(id, text(key), true, None)));
+    }
     items.push(Box::new(PredefinedMenuItem::separator()));
     items.push(Box::new(MenuItem::with_id(
         QUIT,
@@ -161,6 +175,8 @@ pub fn install(cx: &mut App) {
             REFRESH => Event::Refresh,
             FLOAT_BAR => Event::FloatBar,
             QUIT => Event::Quit,
+            SETTINGS => Event::Settings,
+            CHECK_UPDATES | ABOUT => Event::About,
             _ => match id.strip_prefix(TOGGLE_PROVIDER) {
                 Some(p) => Event::ToggleProvider(p.to_string()),
                 None => return,
@@ -179,6 +195,12 @@ pub fn install(cx: &mut App) {
                     sync(cx);
                 }
                 Event::ToggleProvider(id) => toggle_provider(&id, cx),
+                Event::Settings => {
+                    crate::settings_window::open(crate::settings_window::Pane::General, cx)
+                }
+                Event::About => {
+                    crate::settings_window::open(crate::settings_window::Pane::About, cx)
+                }
                 Event::Quit => crate::quit(cx),
             });
         }
