@@ -11,6 +11,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use regex_lite::Regex;
 
@@ -97,23 +98,22 @@ fn shipped_environment_storage_uses_the_redacting_wrapper() {
         files.len()
     );
 
-    let sources: Vec<(String, String)> = files
-        .iter()
-        .map(|path| {
-            let text = std::fs::read_to_string(path)
-                .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
-            (relative_path(repo, path), sanitize(&text))
-        })
-        .collect();
+    let sources: Vec<(String, String)> = parallel_map(&files, &|path: &PathBuf| {
+        let text = std::fs::read_to_string(path)
+            .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
+        (relative_path(repo, path), sanitize(&text))
+    });
     let aliases = environment_aliases(sources.iter().map(|(_, source)| source.as_str()));
-    let findings: Vec<(String, Field)> = sources
-        .iter()
-        .flat_map(|(path, source)| {
-            unprotected_fields(source, &aliases)
-                .into_iter()
-                .map(move |field| (path.clone(), field))
-        })
-        .collect();
+    let findings: Vec<(String, Field)> = parallel_map(&sources, &|entry: &(String, String)| {
+        let (path, source) = entry;
+        unprotected_fields(source, &aliases)
+            .into_iter()
+            .map(|field| (path.clone(), field))
+            .collect::<Vec<_>>()
+    })
+    .into_iter()
+    .flatten()
+    .collect();
 
     let problems = review(&findings, REVIEWED_EXCEPTIONS);
     assert!(problems.is_empty(), "{}", problems.join("\n"));
@@ -263,6 +263,50 @@ fn run(environment: HashMap<String, String>) -> HashMap<String, String> {
 }
 "###;
 
+/// `items.iter().map(f)` spread over the available cores with results kept in
+/// input order. The shipped-tree scan is tens of seconds of regex work on one
+/// thread; the per-file passes are independent, so scoped workers split it.
+fn parallel_map<T, R>(items: &[T], f: &(dyn Fn(&T) -> R + Sync)) -> Vec<R>
+where
+    T: Sync,
+    R: Send,
+{
+    let workers = std::thread::available_parallelism()
+        .map_or(1, |count| count.get())
+        .min(items.len());
+    if workers <= 1 {
+        return items.iter().map(f).collect();
+    }
+    let next = AtomicUsize::new(0);
+    let chunks: Vec<Vec<(usize, R)>> = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..workers)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut local = Vec::new();
+                    loop {
+                        let index = next.fetch_add(1, Ordering::Relaxed);
+                        if index >= items.len() {
+                            break;
+                        }
+                        local.push((index, f(&items[index])));
+                    }
+                    local
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|handle| match handle.join() {
+                Ok(local) => local,
+                Err(payload) => std::panic::resume_unwind(payload),
+            })
+            .collect()
+    });
+    let mut indexed: Vec<(usize, R)> = chunks.into_iter().flatten().collect();
+    indexed.sort_by_key(|(index, _)| *index);
+    indexed.into_iter().map(|(_, value)| value).collect()
+}
+
 fn collect_rust_files(directory: &Path, files: &mut Vec<PathBuf>) {
     let entries = std::fs::read_dir(directory)
         .unwrap_or_else(|error| panic!("read {}: {error}", directory.display()));
@@ -403,18 +447,21 @@ fn char_literal_end(bytes: &[u8], index: usize) -> Option<usize> {
 
 /// Local `type` aliases that name an environment map, resolved through aliases of aliases.
 fn environment_aliases<'a>(sources: impl IntoIterator<Item = &'a str>) -> BTreeSet<String> {
-    let definitions: Vec<(String, String)> = sources
-        .into_iter()
+    let sources: Vec<&'a str> = sources.into_iter().collect();
+    let definitions: Vec<(String, String)> = parallel_map(&sources, &|&source| {
         // The alias pattern needs the literal `type`, so other sources cannot define an alias.
-        .filter(|source| source.contains("type"))
-        .flat_map(|source| {
-            patterns()
-                .alias
-                .captures_iter(source)
-                .map(|captures| (captures[1].to_string(), captures[2].to_string()))
-                .collect::<Vec<_>>()
-        })
-        .collect();
+        if !source.contains("type") {
+            return Vec::new();
+        }
+        patterns()
+            .alias
+            .captures_iter(source)
+            .map(|captures| (captures[1].to_string(), captures[2].to_string()))
+            .collect()
+    })
+    .into_iter()
+    .flatten()
+    .collect();
     let mut names = BTreeSet::new();
     loop {
         let before = names.len();
