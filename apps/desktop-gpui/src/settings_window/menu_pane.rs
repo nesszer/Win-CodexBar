@@ -7,9 +7,9 @@
 //! The tray panel scale, float bar opacity and float bar size are drag sliders
 //! (step 5, clamped to the Tauri ranges). The history window's period select has
 //! a Custom option; a 1-365 day input appears under it.
-//! Not ported: the reset tray panel position action. The GPUI flyout never stores a
-//! moved position (flyout_origin in main.rs always anchors it to the tray), so there
-//! is nothing to reset. The button stays disabled with its label.
+//! Ported: "Put it back next to the tray" clears the saved tray panel position
+//! (crate::reset_flyout_position) and reopens the flyout at the tray. It is enabled
+//! only while the panel is movable and a position is saved.
 
 use codexbar::cost_reporting_period::CostReportingPeriod;
 use codexbar::settings::{CostSummaryDisplayStyle, WorkdayTickStyle};
@@ -173,6 +173,7 @@ impl SettingsView {
             |this, v, cx| this.update(cx, |st| st.tray_panel_movable = v),
             cx,
         );
+        let placed = s.tray_panel_movable && crate::flyout_placement::stored().is_some();
         let reset_button = disabled_if(
             SettingsView::button_in(
                 pal,
@@ -180,8 +181,12 @@ impl SettingsView {
                 t(K::TrayPanelResetPositionButton),
                 false,
             )
+            .on_click(cx.listener(|_this, _, _window, cx| {
+                crate::reset_flyout_position(cx);
+                cx.notify();
+            }))
             .into_any_element(),
-            true,
+            !placed,
         );
         let exhausted = self.toggle(
             "menu-reset-exhausted",

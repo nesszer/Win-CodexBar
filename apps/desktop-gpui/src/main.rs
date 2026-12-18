@@ -1,16 +1,26 @@
 //! Spike: CodexBar on GPUI instead of Tauri + WebView2: a tray icon and menu,
-//! the TrayPanel flyout (left click toggles it, losing focus hides it) and live
+//! the TrayPanel flyout (left click toggles it, losing focus hides it unless a moved
+//! panel stays open) and live
 //! provider refresh through the shared codexbar crate. With
 //! CODEXBAR_SEED_USAGE_JSON it shows that file instead, opens the flyout at
 //! launch and keeps it open, like the Tauri proof harness, so the eval
 //! compares both shells on identical data. Sizes,
 //! colors and strings follow the dark Tauri panel as measured over CDP
 //! (eval/tauri-dom.json); EVAL.md lists what is and isn't ported.
+//! Ported: the movable tray panel (settings.tray_panel_movable). A grip strip at
+//! the top of the flyout drags it; the position goes to the shared
+//! window_geometry.json (key "flyout") and reopens there, clamped to the display.
+//! A double-click on the strip, or Settings > Menu > "Put it back next to the
+//! tray", clears it. A moved panel stays open on blur. Quota cards whose last
+//! refresh failed keep their last good reading and dim, like Tauri's retained bars.
+//! Not ported: the Win32 WM_EXITSIZEMOVE save (we save after a debounce), the
+//! taskbar work-area exclusion, and Tauri's always-on-top blur rule.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod accounts;
 mod claude_reconcile;
 mod floatbar;
+mod flyout_placement;
 mod hotkey;
 mod live;
 mod model;
@@ -29,8 +39,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use codexbar::locale::{LocaleKey, current_language, get_text};
 use gpui::{
     App, AssetSource, Bounds, ClipboardItem, Context, Div, Entity, FocusHandle, FontWeight, Global,
-    Hsla, KeyBinding, SharedString, Stateful, Window, WindowBounds, WindowHandle, WindowKind,
-    WindowOptions, actions, div, point, prelude::*, px, rgb, rgba, size, svg,
+    Hsla, KeyBinding, MouseButton, MouseDownEvent, SharedString, Stateful, Window, WindowBounds,
+    WindowHandle, WindowKind, WindowOptions, actions, div, point, prelude::*, px, rgb, rgba, size,
+    svg,
 };
 use gpui_platform::application;
 use model::{Display, Provider, Row, RowKind, Spend};
@@ -159,6 +170,8 @@ struct Flyout {
     handle: Option<WindowHandle<Panel>>,
     opening: bool,
     blurred_at: Option<Instant>,
+    /// The tray anchor of the last open, reused when the panel is put back.
+    last_anchor: Option<tray::Anchor>,
 }
 impl Global for Flyout {}
 
@@ -234,6 +247,7 @@ pub fn toggle_flyout(anchor: Option<tray::Anchor>, cx: &mut App) {
     if recently_blurred {
         return;
     }
+    cx.default_global::<Flyout>().last_anchor = anchor;
     open_flyout(anchor, cx);
 }
 
@@ -416,6 +430,13 @@ struct Panel {
     focus: FocusHandle,
     /// The card whose error was just copied; it shows a checkmark.
     copied: Option<usize>,
+    /// Settings > Menu > "movable tray panel" was on when the flyout opened.
+    movable: bool,
+    /// When the flyout opened; moves within SETTLE of it are the opening, not the user.
+    opened_at: Instant,
+    tracker: flyout_placement::MoveTracker,
+    /// Keeps the window-bounds observer alive.
+    _bounds: Option<gpui::Subscription>,
 }
 
 impl Panel {
@@ -790,7 +811,12 @@ impl Panel {
         };
         let rows = rows_of(p, &look);
         let classic = look.display.classic;
-        let color = accent(&p.id);
+        // Retained (last-good) readings dim to neutral, like Tauri's `retained` bars.
+        let color = if model::is_stale(&p.id) {
+            pal.text_2
+        } else {
+            accent(&p.id)
+        };
         let subtitle = match &p.error {
             Some(e) => {
                 let error = SharedString::from(e.clone());
@@ -1011,6 +1037,7 @@ impl Render for Panel {
             .as_ref()
             .filter(|_| self.selected.is_none())
             .map(|s| Self::spend_section(pal, s));
+        let strip = self.movable.then(|| self.move_strip(pal, cx));
         div()
             .id("panel")
             .key_context("Panel")
@@ -1028,6 +1055,7 @@ impl Render for Panel {
             .py(px(SURFACE_PAD))
             .flex()
             .flex_col()
+            .children(strip)
             .child(self.grid(cx))
             .child(
                 div()
@@ -1058,6 +1086,9 @@ pub(crate) fn proof_origin() -> Option<gpui::Point<gpui::Pixels>> {
 /// bottom right.
 fn flyout_origin(anchor: Option<tray::Anchor>, height: f32, cx: &App) -> gpui::Point<gpui::Pixels> {
     if let Some(p) = proof_origin() {
+        return p;
+    }
+    if let Some(p) = stored_origin(height, cx) {
         return p;
     }
     let Some(display) = cx.primary_display() else {
@@ -1093,6 +1124,113 @@ pub fn show_flyout(cx: &mut App) {
     let open = cx.default_global::<Flyout>().handle.is_some();
     if !open {
         open_flyout(None, cx);
+    }
+}
+
+/// The saved position when the panel is movable and the position still fits a display.
+fn stored_origin(height: f32, cx: &App) -> Option<gpui::Point<gpui::Pixels>> {
+    if !codexbar::settings::Settings::load().tray_panel_movable {
+        return None;
+    }
+    let areas: Vec<flyout_placement::Rect> = cx
+        .displays()
+        .iter()
+        .map(|d| {
+            // The work area (taskbar excluded), as Tauri clamps to.
+            let b = d.visible_bounds();
+            flyout_placement::Rect {
+                x: f32::from(b.origin.x),
+                y: f32::from(b.origin.y),
+                w: f32::from(b.size.width),
+                h: f32::from(b.size.height),
+            }
+        })
+        .collect();
+    let (x, y) =
+        flyout_placement::placed_origin(flyout_placement::stored()?, (PANEL_W, height), &areas)?;
+    Some(point(px(x), px(y)))
+}
+
+/// A moved panel stays open when it loses focus (Tauri: no blur dismiss while placed).
+fn stays_open_on_blur() -> bool {
+    codexbar::settings::Settings::load().tray_panel_movable && flyout_placement::stored().is_some()
+}
+
+/// Forgets the saved position and puts the flyout back next to the tray.
+pub(crate) fn reset_flyout_position(cx: &mut App) {
+    if let Err(e) = flyout_placement::clear() {
+        eprintln!("flyout: {e}");
+    }
+    if let Some(handle) = cx.default_global::<Flyout>().handle.take() {
+        handle
+            .update(cx, |_, window, _| window.remove_window())
+            .ok();
+    }
+    let anchor = cx.global::<Flyout>().last_anchor;
+    open_flyout(anchor, cx);
+}
+
+impl Panel {
+    /// Saves where the user dragged the panel. Moves inside the settle window
+    /// after opening are the flyout being placed, so they are not saved.
+    fn on_bounds(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.movable || proof_origin().is_some() {
+            return;
+        }
+        let b = window.bounds();
+        let origin = (f32::from(b.origin.x), f32::from(b.origin.y));
+        if let Some(ticket) = self.tracker.moved(origin, self.opened_at.elapsed()) {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(flyout_placement::SAVE_DEBOUNCE)
+                    .await;
+                this.update(cx, |this, _| {
+                    if this.tracker.is_current(ticket) {
+                        let _ = flyout_placement::save(origin.0, origin.1);
+                    }
+                })
+                .ok();
+            })
+            .detach();
+        }
+    }
+
+    /// The grip above the grid: drag to move, double-click to put the panel back.
+    fn move_strip(
+        &self,
+        pal: crate::theme::Palette,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        div()
+            .id("panel-move")
+            .w_full()
+            .h(px(18.0))
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(2.0))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|_this, event: &MouseDownEvent, window, cx| {
+                    if event.click_count >= 2 {
+                        cx.defer(|cx| reset_flyout_position(cx));
+                    } else {
+                        window.start_window_move();
+                    }
+                }),
+            )
+            .child(
+                div()
+                    .w(px(28.0))
+                    .h(px(3.0))
+                    .rounded(px(2.0))
+                    .bg(rgb(pal.text_2)),
+            )
+            .child(Self::small(
+                pal,
+                get_text(current_language(), LocaleKey::TrayMoveHandleHint),
+            ))
     }
 }
 
@@ -1132,9 +1270,14 @@ fn open_flyout(anchor: Option<tray::Anchor>, cx: &mut App) {
                     this.sync(window, cx)
                 })
                 .detach();
+                let bounds_sub = cx
+                    .observe_window_bounds(window, |this: &mut Panel, window, cx| {
+                        this.on_bounds(window, cx)
+                    });
+                let movable = codexbar::settings::Settings::load().tray_panel_movable;
                 if blur_dismiss {
                     cx.observe_window_activation(window, |_, window, cx| {
-                        if !window.is_window_active() {
+                        if !window.is_window_active() && !stays_open_on_blur() {
                             let f = cx.default_global::<Flyout>();
                             f.handle = None;
                             f.blurred_at = Some(Instant::now());
@@ -1154,6 +1297,10 @@ fn open_flyout(anchor: Option<tray::Anchor>, cx: &mut App) {
                     look,
                     focus,
                     copied: None,
+                    movable,
+                    opened_at: Instant::now(),
+                    tracker: Default::default(),
+                    _bounds: Some(bounds_sub),
                 }
             })
         },

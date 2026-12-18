@@ -539,6 +539,7 @@ impl SettingsView {
         self.popup = None;
         self.recording = false;
         self.switcher_sheet = false;
+        self.switcher_reset();
         self.content_scroll.set_offset(point(px(0.0), px(0.0)));
         // Reopening the pane rescans silently, like the Tauri tab's mount.
         self.spend.requested = false;
