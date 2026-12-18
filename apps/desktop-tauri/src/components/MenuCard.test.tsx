@@ -791,7 +791,7 @@ describe("MenuCard", () => {
 
   it("renders Wayfinder details from the bridge-shaped gateway snapshot", async () => {
     // Same JSON the Rust bridge emits for the Mac-parity Wayfinder pack
-    // (rust/providers/src/providers/wayfinder.rs, pack_snapshot_serializes_camel_case_keys_for_the_bridge).
+    // (rust/provider-groups/g07/src/providers/wayfinder.rs, pack_snapshot_serializes_camel_case_keys_for_the_bridge).
     const bridgeJson = {
       gatewayStatus: "ok",
       offline: false,

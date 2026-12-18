@@ -5,6 +5,14 @@ members = [
     "rust/provider-kit",
     "rust/provider-groups/claude",
     "rust/providers",
+    "rust/provider-groups/antigravity",
+    "rust/provider-groups/g01",
+    "rust/provider-groups/g02",
+    "rust/provider-groups/g03",
+    "rust/provider-groups/g04",
+    "rust/provider-groups/g05",
+    "rust/provider-groups/g06",
+    "rust/provider-groups/g07",
     "apps/desktop-tauri/src-tauri",
 ]
 default-members = ["apps/desktop-tauri/src-tauri"]

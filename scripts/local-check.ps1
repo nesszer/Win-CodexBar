@@ -310,15 +310,15 @@ if ($Slice -ne '') {
             Invoke-Step "Rust clippy (workspace)" "cargo" @("clippy", "--workspace", "--all-targets", "--", "-D", "warnings")
         }
         # The two test slices split the workspace by crate, so each node builds
-        # only its own test binaries: ci-tests-a builds and runs the
-        # codexbar-providers tests, the largest test binary, and ci-tests-b the
-        # other three crates. Until 2026-12-18 both nodes built every test binary
+        # only its own test binaries: ci-tests-a builds and runs the provider
+        # kit, the provider group crates and the codexbar-providers facade, and
+        # ci-tests-b the other three crates. Until 2026-12-18 both nodes built every test binary
         # and split the run by test path; job 2907 spent about 7 minutes per node
         # on that duplicated cold build. The two package lists must cover every
         # workspace member; circleci-pr.tests.ps1 checks that against Cargo.toml.
         if ($Slice -in @('ci', 'ci-tests-a', 'ci-tests-b')) {
             $testPackages = @(switch ($Slice) {
-                'ci-tests-a' { @("-p", "codexbar-provider-kit", "-p", "codexbar-providers-claude", "-p", "codexbar-providers") }
+                'ci-tests-a' { @("-p", "codexbar-provider-kit", "-p", "codexbar-providers", "-p", "codexbar-providers-antigravity", "-p", "codexbar-providers-claude", "-p", "codexbar-providers-g01", "-p", "codexbar-providers-g02", "-p", "codexbar-providers-g03", "-p", "codexbar-providers-g04", "-p", "codexbar-providers-g05", "-p", "codexbar-providers-g06", "-p", "codexbar-providers-g07") }
                 'ci-tests-b' { @("-p", "codexbar-base", "-p", "codexbar", "-p", "codexbar-desktop-tauri") }
                 default { @("--workspace") }
             })
@@ -363,7 +363,12 @@ try {
     if ($All -or $Clippy) {
         Invoke-Step "Shared Rust clippy" "cargo" @("clippy", "--manifest-path", "rust\Cargo.toml", "--all-targets", "--", "-D", "warnings")
         Invoke-Step "Provider kit Rust clippy" "cargo" @("clippy", "--manifest-path", "rust\provider-kit\Cargo.toml", "--all-targets", "--", "-D", "warnings")
-        Invoke-Step "Claude provider Rust clippy" "cargo" @("clippy", "--manifest-path", "rust\provider-groups\claude\Cargo.toml", "--all-targets", "--", "-D", "warnings")
+        foreach ($groupDir in Get-ChildItem -LiteralPath (Join-Path $RepoRoot "rust\provider-groups") -Directory | Sort-Object Name) {
+            $groupManifest = Join-Path $groupDir.FullName "Cargo.toml"
+            if (Test-Path -LiteralPath $groupManifest) {
+                Invoke-Step "Provider group $($groupDir.Name) Rust clippy" "cargo" @("clippy", "--manifest-path", $groupManifest, "--all-targets", "--", "-D", "warnings")
+            }
+        }
         Invoke-Step "Providers Rust clippy" "cargo" @("clippy", "--manifest-path", "rust\providers\Cargo.toml", "--all-targets", "--", "-D", "warnings")
         Invoke-Step "App Rust clippy" "cargo" @("clippy", "--manifest-path", "rust\app\Cargo.toml", "--all-targets", "--", "-D", "warnings")
         Invoke-Step "Tauri Rust clippy" "cargo" @("clippy", "--manifest-path", "apps\desktop-tauri\src-tauri\Cargo.toml", "--all-targets", "--", "-D", "warnings")
@@ -371,7 +376,12 @@ try {
     if ($All -or $Rust) {
         Invoke-Step "Shared Rust tests" "cargo" @("test", "--manifest-path", "rust\Cargo.toml")
         Invoke-Step "Provider kit Rust tests" "cargo" @("test", "--manifest-path", "rust\provider-kit\Cargo.toml")
-        Invoke-Step "Claude provider Rust tests" "cargo" @("test", "--manifest-path", "rust\provider-groups\claude\Cargo.toml")
+        foreach ($groupDir in Get-ChildItem -LiteralPath (Join-Path $RepoRoot "rust\provider-groups") -Directory | Sort-Object Name) {
+            $groupManifest = Join-Path $groupDir.FullName "Cargo.toml"
+            if (Test-Path -LiteralPath $groupManifest) {
+                Invoke-Step "Provider group $($groupDir.Name) Rust tests" "cargo" @("test", "--manifest-path", $groupManifest)
+            }
+        }
         Invoke-Step "Providers Rust tests" "cargo" @("test", "--manifest-path", "rust\providers\Cargo.toml")
         Invoke-Step "App Rust tests" "cargo" @("test", "--manifest-path", "rust\app\Cargo.toml")
     }

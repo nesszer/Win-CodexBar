@@ -11,8 +11,8 @@ Win-CodexBar is the Windows port of CodexBar: a tray app that shows AI-provider 
 ## Project overview
 
 - The product is the Tauri 2 desktop app in `apps/desktop-tauri`, not the CLI.
-- The shared backend is the `rust/` crate `codexbar-base` (lib `codexbar_base`). The providers live in the `rust/providers/` crate `codexbar-providers` (lib `codexbar_providers`), which re-exports the shared helpers in `rust/provider-kit/` (crate `codexbar-provider-kit`, lib `codexbar_provider_kit`) and the Claude provider in `rust/provider-groups/claude/` (crate `codexbar-providers-claude`, lib `codexbar_providers_claude`). The CLI and the `codexbar` binary are the `rust/app/` crate `codexbar`, which re-exports `codexbar_base::*` and `codexbar_providers::providers` so `codexbar::...` paths keep working.
-- The root `Cargo.toml` is a workspace with members `rust`, `rust/provider-kit`, `rust/provider-groups/claude`, `rust/providers`, `rust/app` and `apps/desktop-tauri/src-tauri`. The Tauri crate is the default member, so plain `cargo` commands from the repo root target the desktop app. Use `cd rust` only for backend-only work, `cd rust/providers` for provider work and `cd rust/app` for CLI work.
+- The shared backend is the `rust/` crate `codexbar-base` (lib `codexbar_base`). The providers live in group crates under `rust/provider-groups/<group>/` (package `codexbar-providers-<group>`; the groups are listed in `rust/provider-groups/groups.json` and `rust/provider-groups/split.mjs` is the generator that moves providers between the facade and the groups). The `rust/providers/` facade crate `codexbar-providers` (lib `codexbar_providers`) re-exports the shared helpers in `rust/provider-kit/` (crate `codexbar-provider-kit`, lib `codexbar_provider_kit`) and every group crate, and keeps `dispatch`, `fetch_context_builder` and the providers that call them. The CLI and the `codexbar` binary are the `rust/app/` crate `codexbar`, which re-exports `codexbar_base::*` and `codexbar_providers::providers` so `codexbar::...` paths keep working.
+- The root `Cargo.toml` is a workspace with members `rust`, `rust/provider-kit`, every `rust/provider-groups/<group>/` crate, `rust/providers`, `rust/app` and `apps/desktop-tauri/src-tauri`. The Tauri crate is the default member, so plain `cargo` commands from the repo root target the desktop app. Use `cd rust` only for backend-only work, `cd rust/providers` for provider work and `cd rust/app` for CLI work.
 - The Tauri crate depends on `codexbar = { path = "../../../rust/app", features = ["ts"] }`.
 - The frontend is React 18 and Vite in `apps/desktop-tauri/src/`. The typed invoke bridge is `src/lib/tauri.ts`; its DTOs are in `src/types/bridge.ts`.
 
@@ -34,9 +34,9 @@ Win-CodexBar is the Windows port of CodexBar: a tray app that shows AI-provider 
 | `apps/desktop-tauri/src/` | React UI: surfaces, hooks, i18n, bridge types |
 | `apps/desktop-tauri/src-tauri/src/` | Tauri shell: `main`, tray, floatbar, shell windows, commands, proof_harness |
 | `rust/src/core/` | `ProviderId`, the `Provider` trait |
-| `rust/providers/src/providers/` | One module per provider: fetch, parse, auth; plus `dispatch` (the factory) and `fetch_context_builder` |
+| `rust/providers/src/providers/` | The provider facade: `dispatch` (the factory), `fetch_context_builder` and the providers that call them; group crates are re-exported |
 | `rust/provider-kit/src/providers/` | Shared provider helpers (`format`, `http_util`, `json`, `test_support`, cookie/API-key/URL helpers) |
-| `rust/provider-groups/claude/src/providers/claude/` | The Claude provider, split out of `codexbar-providers` |
+| `rust/provider-groups/<group>/` | Provider group crates (`codexbar-providers-<group>`), one per group in `rust/provider-groups/groups.json`; `rust/provider-groups/split.mjs` generates and moves them |
 | `rust/src/provider_config/` | Provider values and validators that settings and core read (URLs, env names, regions, ID checks); no `ProviderId` branching |
 | `rust/src/settings/` | Settings model, load and save |
 | `rust/src/browser/` | Windows browser detection and cookie extraction |
@@ -82,12 +82,12 @@ Run from the repo root unless a line says otherwise.
 # Rust backend and CLI
 cargo test --manifest-path rust/Cargo.toml
 cargo test --manifest-path rust/provider-kit/Cargo.toml
-cargo test --manifest-path rust/provider-groups/claude/Cargo.toml
+cargo test -p codexbar-providers-claude -p codexbar-providers-antigravity -p codexbar-providers-g01 -p codexbar-providers-g02 -p codexbar-providers-g03 -p codexbar-providers-g04 -p codexbar-providers-g05 -p codexbar-providers-g06 -p codexbar-providers-g07
 cargo test --manifest-path rust/providers/Cargo.toml
 cargo test --manifest-path rust/app/Cargo.toml
 cargo clippy --manifest-path rust/Cargo.toml --all-targets -- -D warnings
 cargo clippy --manifest-path rust/provider-kit/Cargo.toml --all-targets -- -D warnings
-cargo clippy --manifest-path rust/provider-groups/claude/Cargo.toml --all-targets -- -D warnings
+cargo clippy -p codexbar-providers-claude -p codexbar-providers-antigravity -p codexbar-providers-g01 -p codexbar-providers-g02 -p codexbar-providers-g03 -p codexbar-providers-g04 -p codexbar-providers-g05 -p codexbar-providers-g06 -p codexbar-providers-g07 --all-targets -- -D warnings
 cargo clippy --manifest-path rust/providers/Cargo.toml --all-targets -- -D warnings
 cargo clippy --manifest-path rust/app/Cargo.toml --all-targets -- -D warnings
 cargo build -p codexbar
@@ -130,8 +130,8 @@ pnpm run tauri:build
 ## Code conventions
 
 - Prefer small typed structs and enums in focused modules. Keep changes local.
-- Keep provider-specific logic inside `rust/providers/src/providers/<name>/` (the Claude provider lives in `rust/provider-groups/claude/`). The exception is values and validators that settings or core must read: those go in `rust/src/provider_config/` (one file per provider, plus `defaults.rs` for plain constants and `endpoint_policy.rs` for the shared URL check), and the provider uses them from there, so shared modules never import `crate::providers`. Shared paths have no cross-provider branching; when shared code needs a provider-specific answer, add a typed field or a trait method with a default.
-- **New provider:** (1) a `ProviderId` variant in `rust/src/core/provider/id.rs` and its metadata row (`cli_name`, `display_name`, ...) in `spec.rs` beside it, (2) a provider module that implements `Provider` in `rust/providers/src/providers/<name>/` for now, (3) a match arm in `instantiate` in `providers/dispatch.rs` and in `pace_capability` in `core/provider/pace_dispatch.rs`. Both matches are exhaustive, so a missing arm doesn't compile. Never add a second factory in the shell or the CLI. See [docs/PROVIDERS.md](docs/PROVIDERS.md#add-a-provider).
+- Keep provider-specific logic inside the provider's own module: `rust/provider-groups/<group>/src/providers/<name>/` for grouped providers, `rust/providers/src/providers/<name>/` for the ones still in the facade. The exception is values and validators that settings or core must read: those go in `rust/src/provider_config/` (one file per provider, plus `defaults.rs` for plain constants and `endpoint_policy.rs` for the shared URL check), and the provider uses them from there, so shared modules never import `crate::providers`. Shared paths have no cross-provider branching; when shared code needs a provider-specific answer, add a typed field or a trait method with a default.
+- **New provider:** (1) a `ProviderId` variant in `rust/src/core/provider/id.rs` and its metadata row (`cli_name`, `display_name`, ...) in `spec.rs` beside it, (2) a provider module that implements `Provider` in `rust/providers/src/providers/<name>/`, then `node rust/provider-groups/split.mjs propose` and `apply` to move it into a `rust/provider-groups/<group>/` crate (or leave it in the facade), (3) a match arm in `instantiate` in `providers/dispatch.rs` and in `pace_capability` in `core/provider/pace_dispatch.rs`. Both matches are exhaustive, so a missing arm doesn't compile. Never add a second factory in the shell or the CLI. See [docs/PROVIDERS.md](docs/PROVIDERS.md#add-a-provider).
 - Errors: `thiserror` (`ProviderError`), and `anyhow` where it is already used. Keep user-facing messages friendly.
 - Logging: `tracing` only. Never log secrets, cookies, tokens or raw API keys.
 - Frontend tests sit next to the code as `*.test.ts` / `*.test.tsx`. `types/bridge.ts` must match the Rust command payloads, including the settings tab ids.
@@ -179,7 +179,7 @@ These need the user's confirmation, because they are hard to undo or affect shar
 - Rust: prefer focused `#[cfg(test)]` unit tests next to the changed module. After a Rust change, run the tests for both manifests.
 - Frontend: Vitest 3 with jsdom and Testing Library. From `apps/desktop-tauri`: `pnpm test` (`src/**/*.{test,spec}.{ts,tsx}`).
 - Parser and fetcher changes: add deterministic samples or fixtures where practical.
-- In `codexbar-base` unit tests, and in tests of the `codexbar-provider-kit`, `codexbar-providers-claude`, `codexbar-providers` and `codexbar` crates (their dev-dependencies turn on base's `test-support` feature), `credentialed_http_client_builder()` and `apply_app_proxy()` connect direct: no saved app proxy, no OS proxy. Any other client a test builds for a mock server adds `.no_proxy()`, because reqwest's `system-proxy` feature can send loopback through the OS proxy. Release builds (the desktop app, the CLI) never enable `test-support`, so there those two functions read the saved app proxy, which applies even to loopback.
+- In `codexbar-base` unit tests, and in tests of the `codexbar-provider-kit`, the `codexbar-providers-<group>` crates under `rust/provider-groups/`, `codexbar-providers` and `codexbar` (their dev-dependencies turn on base's `test-support` feature), `credentialed_http_client_builder()` and `apply_app_proxy()` connect direct: no saved app proxy, no OS proxy. Any other client a test builds for a mock server adds `.no_proxy()`, because reqwest's `system-proxy` feature can send loopback through the OS proxy. Release builds (the desktop app, the CLI) never enable `test-support`, so there those two functions read the saved app proxy, which applies even to loopback.
 - Tests with expiry or reset dates pass in a fixed `now`. A fixed future date checked against `Utc::now()` starts failing when that date passes.
 - Run the checks that fit the change. There are no coverage thresholds; don't invent any.
 - **Hosted PR check.** CircleCI Windows is the primary gate. It runs `scripts/local-check.ps1 -Slice ci` split over three parallel nodes (`ci-rust-checks`, `ci-tests-a` and `ci-tests-b`, one status) for same-repository ordinary and canonical PRs and for `main`, and never for fork PRs. A `main` or merge-queue push whose tree already passed as a PR head skips; see `.github/CI.md`. Micro PRs that target `port/upstream-*` skip hosted Windows compute on purpose; a micro-named PR that targets `main` does not. The `ci-frontend` slice runs on a Blacksmith Linux runner in `.github/workflows/frontend-check.yml` (required status "Frontend check"), only when frontend inputs change; when Blacksmith minutes run out, set the Actions variable `FRONTEND_CHECK_RUNNER` to `ubuntu-latest`. `.github/workflows/pr-check.yml` is a manual Blacksmith Windows reserve only. Budget details are in `CONTEXT.md`, `.github/CI.md` and `docs/adr/`.

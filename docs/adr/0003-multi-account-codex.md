@@ -6,7 +6,7 @@ Status: Accepted. The tray-flyout parts of PR 5/5 were superseded by #813. See "
 ## Context
 
 CodexBar shows exactly one `codex` provider snapshot. The ambient
-single-account Codex provider in `rust/providers/src/providers/codex/` produces it. The
+single-account Codex provider in `rust/provider-groups/g01/src/providers/codex/` produces it. The
 provider reads whichever identity is active in `~/.codex` (`auth.json`), calls
 `fetch_usage`, and publishes the result through the standard provider pipeline
 to the tray, the flyout and Settings.
@@ -33,7 +33,7 @@ reviewable slices.
 ## Decision
 
 **COEXISTENCE-NOW.** The ambient single-account provider
-(`rust/providers/src/providers/codex/`) remains the source of truth for the single
+(`rust/provider-groups/g01/src/providers/codex/`) remains the source of truth for the single
 `codex` provider snapshot published through the existing pipeline today.
 `rust/src/codex_accounts/` is added as a *parallel* managed-account domain:
 
@@ -90,7 +90,7 @@ Added 2026-10-12. The decision above is kept as history.
 
 - The enum variant is `CodexAccountSource::ManagedByApp`
   (`rust/src/codex_accounts/models.rs`). Earlier text called it `Managed`.
-- The ambient provider has not retired. `rust/providers/src/providers/codex/` still
+- The ambient provider has not retired. `rust/provider-groups/g01/src/providers/codex/` still
   publishes the single `codex` snapshot.
 - #813 (`feat/mac-card-anatomy`) removed the React `CodexAccountsMenu` and
   `ClaudeAccountsMenu` flyouts from the tray panel. A Codex card now ends with

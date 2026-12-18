@@ -13,13 +13,15 @@ test("runs for frontend sources and lockfiles", () => {
   assert.equal(needsFrontendCheck(["apps/desktop-tauri/pnpm-lock.yaml"]), true);
   assert.equal(needsFrontendCheck(["Cargo.lock"]), true);
   assert.equal(needsFrontendCheck(["rust/src/locale/en-US.ftl"]), true);
+  assert.equal(needsFrontendCheck(["rust/provider-groups/g01/Cargo.toml"]), true);
   assert.equal(needsFrontendCheck(["scripts/local-check.ps1"]), true);
   assert.equal(needsFrontendCheck([".github/workflows/frontend-check.yml"]), true);
 });
 
 test("skips Rust-only, docs-only and CircleCI-only changes", () => {
-  assert.equal(needsFrontendCheck(["rust/providers/src/providers/codex/mod.rs"]), false);
+  assert.equal(needsFrontendCheck(["rust/providers/src/providers/grok/mod.rs"]), false);
   assert.equal(needsFrontendCheck(["rust/provider-groups/claude/src/providers/claude/mod.rs"]), false);
+  assert.equal(needsFrontendCheck(["rust/provider-groups/g01/src/providers/codex/mod.rs"]), false);
   assert.equal(needsFrontendCheck(["rust/provider-kit/src/providers/mod.rs"]), false);
   assert.equal(needsFrontendCheck(["apps/desktop-tauri/src-tauri/src/main.rs"]), false);
   assert.equal(needsFrontendCheck(["docs/CLI.md", "AGENTS.md"]), false);

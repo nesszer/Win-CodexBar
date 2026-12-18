@@ -201,7 +201,7 @@ This uses `cargo-xwin` with Homebrew `llvm` and `lld`, and builds `target/x86_64
 | `vmsh` | `scripts/vm.sh` or `scripts/vm.tests.sh` changed | `bash scripts/vm.tests.sh` |
 | `ciscripts` | `scripts/circleci-pr*.ps1`, `scripts/local-check.ps1` or `scripts/run-circleci-pr-check.ps1` changed | `pwsh -NoProfile -File scripts/circleci-pr.tests.ps1`; prints `skipped: no pwsh` without PowerShell |
 | `interaction` | `.github/scripts/` changed | `node --test .github/scripts/*.test.mjs` |
-| `clippy-win` | only with `PRECHECK_WIN_CLIPPY=1` | `scripts/precheck-win-clippy.sh`: Windows-target clippy for the `codexbar-base`, `codexbar-provider-kit`, `codexbar-providers-claude`, `codexbar-providers` and `codexbar` crates through `cargo-xwin` and the Rust version in `scripts/circleci-pinned-rust.txt` (about 50 s warm after a provider edit, 4 min cold, 4.7 GB cache). The Tauri crate stays CI-only. Setup commands are at the top of the script. |
+| `clippy-win` | only with `PRECHECK_WIN_CLIPPY=1` | `scripts/precheck-win-clippy.sh`: Windows-target clippy for the `codexbar-base`, `codexbar-provider-kit`, every `codexbar-providers-<group>` crate under `rust/provider-groups/`, `codexbar-providers` and `codexbar` through `cargo-xwin` and the Rust version in `scripts/circleci-pinned-rust.txt` (about 50 s warm after a provider edit, 4 min cold, 4.7 GB cache). The Tauri crate stays CI-only. Setup commands are at the top of the script. |
 
 `pnpm` commands run inside `apps/desktop-tauri` so Corepack picks the `packageManager`-pinned version. `scripts/precheck.tests.sh` covers the step selection.
 
@@ -217,9 +217,9 @@ Win-CodexBar/
 │       ├── floatbar/            Float bar window
 │       ├── tray_bridge.rs       Tray icon and menu
 │       └── main.rs              Desktop entry point
-├── rust/providers/src/providers/  Provider modules, the provider factory (codexbar-providers)
+├── rust/providers/src/providers/  Provider facade: dispatch, fetch_context_builder and the providers that call them (codexbar-providers)
 ├── rust/provider-kit/           Shared provider helpers (codexbar-provider-kit)
-├── rust/provider-groups/<group>/  Providers split into their own crates, e.g. claude (codexbar-providers-claude)
+├── rust/provider-groups/<group>/  Provider group crates (codexbar-providers-<group>), one per group in groups.json; split.mjs generates them
 ├── rust/                        Shared backend crate (codexbar-base)
 │   └── src/
 │       ├── core/                Provider ids and the Provider trait
