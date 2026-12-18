@@ -1176,6 +1176,10 @@ fn main() {
         // CODEXBAR_PROOF_MODE=floatbar opens only the float bar;
         // settings:<tab> opens only Settings on that tab.
         let proof = std::env::var("CODEXBAR_PROOF_MODE").ok();
+        // Proof runs never bind a port (as in the Tauri shell).
+        if proof.is_none() {
+            settings_window::advanced_pane::http_server::start_saved();
+        }
         if proof.as_deref() == Some("floatbar") {
             floatbar::open(cx);
         } else if let Some(tab) = proof.as_deref().and_then(|p| p.strip_prefix("settings:")) {

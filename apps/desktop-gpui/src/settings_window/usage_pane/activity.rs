@@ -9,8 +9,10 @@
 //! move the highlight and scroll it into view; Enter or Space selects it), horizontal mouse-wheel
 //! scrolling (a horizontal wheel, or shift + wheel), and a viewport width measured from the scroller.
 //!
-//! Not ported: saving the mode in localStorage (the mode lasts for this session only, since there is
-//! no Rust settings field for it), the aria live region, and the CSS label widths (approximated at
+//! The mode is saved in the `spend_activity_view_mode` settings field (Tauri: localStorage
+//! `codexbar.spendActivityViewMode`) and read back on open.
+//!
+//! Not ported: the aria live region, and the CSS label widths (approximated at
 //! 6.5 px per character). The keyboard highlight is not cleared when focus leaves the grid.
 
 mod logic;
@@ -48,10 +50,27 @@ pub(crate) enum Mode {
     Cumulative,
 }
 
+/// The saved settings string for a mode (the same values as the Tauri localStorage key).
+pub(crate) fn mode_setting(mode: Mode) -> &'static str {
+    match mode {
+        Mode::Daily => "daily",
+        Mode::Weekly => "weekly",
+        Mode::Cumulative => "cumulative",
+    }
+}
+
+/// The mode for a saved settings string; unknown values show Daily.
+pub(crate) fn mode_from_setting(value: &str) -> Mode {
+    match value {
+        "weekly" => Mode::Weekly,
+        "cumulative" => Mode::Cumulative,
+        _ => Mode::Daily,
+    }
+}
+
 /// State kept in `SpendState.activity`.
 #[derive(Default)]
 pub(crate) struct ActivityState {
-    mode: Mode,
     /// Flat cell index (column * 7 + row) under the pointer.
     hovered: Option<usize>,
     /// Selected day as `YYYY-MM-DD` (daily mode only).
@@ -129,6 +148,11 @@ fn level_swatch(level: u32) -> Div {
 }
 
 impl SettingsView {
+    /// The mode shown on the card, read from the saved settings.
+    fn activity_mode(&self) -> Mode {
+        mode_from_setting(&self.settings.spend_activity_view_mode)
+    }
+
     pub(crate) fn token_activity(&self, summary: &Value, cx: &mut Context<Self>) -> Div {
         if !self.tracking() {
             return div();
@@ -144,7 +168,7 @@ impl SettingsView {
         };
         let series = Rc::new(build_series(&merged, today));
         let state = &self.spend.activity;
-        let mode = state.mode;
+        let mode = self.activity_mode();
         let viewport = viewport_px(state);
         let keyboard = if mode == Mode::Daily {
             state.keyboard
@@ -407,7 +431,7 @@ impl SettingsView {
                 if keys.modifiers.control || keys.modifiers.alt || keys.modifiers.platform {
                     return;
                 }
-                if this.spend.activity.mode != Mode::Daily {
+                if this.activity_mode() != Mode::Daily {
                     return;
                 }
                 let activity = &mut this.spend.activity;
@@ -585,7 +609,7 @@ impl SettingsView {
     }
 
     fn mode_tabs(&self, cx: &mut Context<Self>) -> Div {
-        let active = self.spend.activity.mode;
+        let active = self.activity_mode();
         let tabs = [
             (Mode::Daily, K::TokenActivityDaily),
             (Mode::Weekly, K::TokenActivityWeekly),
@@ -620,7 +644,9 @@ impl SettingsView {
                     .when(is_active, |d| d.bg(white(0.06)))
                     .child(self.t(key))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.spend.activity.mode = mode;
+                        this.update(cx, |s| {
+                            s.spend_activity_view_mode = mode_setting(mode).to_string()
+                        });
                         this.spend.activity.keyboard = None;
                         this.spend.activity.hovered = None;
                         cx.notify();
@@ -687,6 +713,14 @@ fn last_visible_index(offset: f32, viewport: f32, pitch: f32) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saved_mode_round_trips() {
+        for mode in [Mode::Daily, Mode::Weekly, Mode::Cumulative] {
+            assert!(mode_from_setting(mode_setting(mode)) == mode);
+        }
+        assert!(mode_from_setting("bogus") == Mode::Daily);
+    }
 
     #[test]
     fn navigation_stays_on_the_grid() {

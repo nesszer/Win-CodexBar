@@ -150,6 +150,9 @@ fn account_card(base: &Provider, a: &Account, hide: bool, words: &Words) -> Prov
         windows,
         source_label: base.source_label.clone(),
         cost: None,
+        error_state: codexbar::core::ProviderStateKind::Ready,
+        token_account_id: None,
+        organization: None,
     }
 }
 
@@ -476,6 +479,9 @@ mod tests {
             windows: vec![("Session".into(), rate_window(&win(99.0)), Lane::Primary)],
             source_label: String::new(),
             cost: None,
+            error_state: codexbar::core::ProviderStateKind::Ready,
+            token_account_id: None,
+            organization: None,
         }
     }
 

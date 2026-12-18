@@ -1,7 +1,6 @@
 //! Diagnostics copy (apps/desktop-tauri/src-tauri/src/commands/diagnostics.rs).
 //! Ported: the same report with the redacted log tail and the log path reduced to
-//! its last three segments. The version line reads "unknown": the GPUI crate's own
-//! version is 0.0.0 and rust/src exposes no public version constant.
+//! its last three segments. The version line is this GPUI crate's `CARGO_PKG_VERSION`.
 
 use std::path::Path;
 
@@ -38,7 +37,8 @@ pub(crate) fn diagnostics_report(
     let log_dir = config_relative_path(log_path);
     let tail = log_tail.unwrap_or("log file unavailable"); // TODO locale
     format!(
-        "CodexBar diagnostics\n-------------------\nversion: unknown\nos: {}\nchannel: {channel}\nlog file: {log_dir}\n--- last log lines (redacted) ---\n{tail}",
+        "CodexBar diagnostics\n-------------------\nversion: {}\nos: {}\nchannel: {channel}\nlog file: {log_dir}\n--- last log lines (redacted) ---\n{tail}",
+        env!("CARGO_PKG_VERSION"),
         std::env::consts::OS
     )
 }

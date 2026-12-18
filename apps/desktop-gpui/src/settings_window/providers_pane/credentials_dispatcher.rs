@@ -1,6 +1,9 @@
 //! Tauri: apps/desktop-tauri/src/surfaces/settings/providers/sections/CredentialsDispatcher.tsx.
 //! Routes a provider to its credential rows. One file per kind lives in
 //! `credentials_dispatcher/`. Secrets are never displayed; only a set/not-set state.
+//! Not dispatched: `copilot_seat` (Tauri never renders CopilotSeatCreditOptions), `claude_swap_path`
+//! (already rendered by providers_pane/options.rs under the same key) and `claude_swap_accounts`
+//! (belongs inside the Claude accounts section, not this dispatcher).
 use super::*;
 use crate::{TEXT, TEXT_2};
 
@@ -55,9 +58,4 @@ pub(super) fn cred_caption(value: impl Into<SharedString>) -> AnyElement {
         .text_color(rgb(TEXT_2))
         .child(value.into())
         .into_any_element()
-}
-
-/// Control for a row whose backend or text input is not wired in GPUI yet.
-pub(super) fn cred_not_ported() -> AnyElement {
-    cred_caption("Not ported to GPUI yet.")
 }

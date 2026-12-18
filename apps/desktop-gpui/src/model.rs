@@ -1,11 +1,16 @@
 //! Data model for the GPUI tray panel: reads bridge-shaped
 //! `ProviderUsageSnapshot` seeds and ports the row presentation rules of
 //! `apps/desktop-tauri/src/lib/metricRowModel.ts` (English strings only).
-//! The detail fields the rows need beyond `Provider` (inventory, display
+//! Ported to `Provider` for credential alerts and identity: the typed
+//! `error_state` (bridge `errorState`), the organization (bridge
+//! `accountOrganization`) and the token-account id. The bridge snapshot has no
+//! provider-level token-account id, so seeds leave it `None`; live fetches set
+//! it in `live.rs`. The detail fields the rows need beyond `Provider` (inventory, display
 //! details, plan dates, cost limit, forecast, burndown) are parsed into a side
 //! table keyed by provider id (`provider_detail`), so `Provider` literals
 //! elsewhere stay unchanged.
 
+use codexbar::core::ProviderStateKind;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::{OnceLock, RwLock};
@@ -79,6 +84,12 @@ pub struct Provider {
     pub source_label: String,
     /// Provider-reported cost (bridge `cost`), read by Usage & Spend.
     pub cost: Option<crate::usage_spend::CostSnapshotBridge>,
+    /// Typed failure kind (bridge `errorState`); `Ready` when no error.
+    pub error_state: ProviderStateKind,
+    /// Active token-account id as a string (`Uuid` text), for warning keys.
+    pub token_account_id: Option<String>,
+    /// Account organization (bridge `accountOrganization`), for warning keys.
+    pub organization: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -326,6 +337,12 @@ pub fn provider_from_value(v: &Value) -> Option<Provider> {
         cost: v
             .get("cost")
             .and_then(|c| serde_json::from_value(c.clone()).ok()),
+        error_state: v
+            .get("errorState")
+            .and_then(|s| serde_json::from_value(s.clone()).ok())
+            .unwrap_or_default(),
+        token_account_id: None,
+        organization: string(v, "accountOrganization"),
     })
 }
 

@@ -34,7 +34,7 @@ const ACCENT: u32 = 0x0a84ff;
 const MENU_BG: u32 = 0x2c2c2e;
 const ERROR: u32 = 0xff453a;
 mod about_pane;
-mod advanced_pane;
+pub(crate) mod advanced_pane;
 mod hooks_pane;
 mod menu_bar_pane;
 mod menu_pane;
@@ -230,6 +230,8 @@ pub struct SettingsView {
     recording: bool,
     chip_focus: FocusHandle,
     shortcut_error: Option<String>,
+    /// The last failed save; shown as a banner until a save succeeds.
+    save_error: Option<String>,
     transfer: Option<Result<String, String>>,
     switcher_sheet: bool,
     sidebar_scroll: ScrollHandle,
@@ -448,6 +450,7 @@ impl SettingsView {
             recording: false,
             chip_focus: cx.focus_handle(),
             shortcut_error: None,
+            save_error: None,
             transfer: None,
             switcher_sheet: false,
             sidebar_scroll: ScrollHandle::new(),
@@ -477,13 +480,31 @@ impl SettingsView {
     fn update(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Settings)) {
         let mut s = Settings::load();
         change(&mut s);
-        if let Err(e) = s.save() {
-            eprintln!("settings: save: {e}");
+        match s.save() {
+            Ok(()) => self.save_error = None,
+            Err(e) => {
+                // TODO: switch to tracing::warn once desktop-gpui depends on tracing.
+                eprintln!("settings: save: {e:#}");
+                self.save_error = Some(format!("{e:#}"));
+            }
         }
         self.settings = s;
         crate::tray::sync(cx);
         crate::settings_changed(cx);
         cx.notify();
+    }
+
+    /// One-line error banner for the last failed save, at the top of the pane.
+    fn save_error_banner(&self) -> Option<AnyElement> {
+        self.save_error.as_ref().map(|error| {
+            div()
+                .mb(px(12.0))
+                .text_size(px(12.0))
+                .line_height(px(16.8))
+                .text_color(rgb(ERROR))
+                .child(format!("{} {}", self.t(K::ErrorPrefix), error))
+                .into_any_element()
+        })
     }
 
     fn navigate(&mut self, nav: Nav, cx: &mut Context<Self>) {
@@ -1999,6 +2020,7 @@ impl SettingsView {
                             .w(px(CONTENT_W))
                             .pt(px(16.0))
                             .pb(px(24.0))
+                            .children(self.save_error_banner())
                             .child(body),
                     ),
             )
@@ -2038,6 +2060,7 @@ impl Render for SettingsView {
                     this.go_forward(cx);
                 } else if k.key == "escape" && this.switcher_sheet {
                     this.switcher_sheet = false;
+                    this.switcher_reset();
                     cx.notify();
                 }
             }))

@@ -499,6 +499,9 @@ mod tests {
             ],
             source_label: String::new(),
             cost: None,
+            error_state: codexbar::core::ProviderStateKind::Ready,
+            token_account_id: None,
+            organization: None,
         }
     }
 

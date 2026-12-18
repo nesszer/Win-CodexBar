@@ -156,7 +156,9 @@ impl SettingsView {
     }
 
     /// Reads hooks.json. An unreadable file locks the rules so it is never overwritten.
+    /// Drops the cached text boxes first, so each one is rebuilt from the file just read.
     fn hooks_reload(&mut self) {
+        self.hooks_drop_inputs();
         let state = &mut self.hooks;
         state.rules.clear();
         state.file_enabled = false;
@@ -255,13 +257,19 @@ impl SettingsView {
             .values()
             .map(|(field, entity)| (*field, entity.read(cx).text()))
             .collect();
-        self.hooks.subs.borrow_mut().clear();
-        self.hooks.inputs.borrow_mut().clear();
+        self.hooks_drop_inputs();
         let mut changed = false;
         for (field, draft) in pending {
             changed |= self.hooks_apply(field, draft);
         }
         changed
+    }
+
+    /// Forgets every cached text box. The next render builds each one from the stored value.
+    /// Unsaved drafts in the boxes are discarded.
+    fn hooks_drop_inputs(&self) {
+        self.hooks.subs.borrow_mut().clear();
+        self.hooks.inputs.borrow_mut().clear();
     }
 
     fn hooks_stored(&self, field: HooksField) -> String {

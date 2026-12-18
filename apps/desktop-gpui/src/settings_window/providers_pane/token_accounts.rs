@@ -3,9 +3,10 @@
 //! badge, dates, edit, reorder, set active, remove), edit form, add form, Claude
 //! config directory (show, clear, choose with the native folder dialog), Copilot GitHub
 //! device sign-in (Tauri run_copilot_device_login + LoginProgressNotice).
-//! BLOCKED: the Claude cost-cache reset Tauri runs when a config directory mapping
-//! changes. Its clear function (clear_provider_local_usage_cache) exists only in the
-//! Tauri shell; rust/src has none, so it is not ported.
+//! Not needed: Tauri clears its in-process cost memo when a config directory mapping
+//! changes. GPUI keeps no such memo (usage_spend rescans through JsonlScanner), so
+//! there is nothing to clear. Gap: GPUI's Claude cost estimate does not yet follow
+//! the mapped config directory; it always scans the combined history.
 use super::*;
 use gpui::{Entity, Focusable};
 use std::cell::RefCell;

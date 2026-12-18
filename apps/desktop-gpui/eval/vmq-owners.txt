@@ -29,3 +29,13 @@ cgclaude: apps/desktop-gpui/src/settings_window/providers_pane/claude_accounts.r
 cggrok: apps/desktop-gpui/src/settings_window/providers_pane/grok_accounts.rs apps/desktop-gpui/eval/cggrok-*
 optlive: apps/desktop-gpui/src/settings_window/providers_pane/options.rs apps/desktop-gpui/eval/optlive-*
 optrest: apps/desktop-gpui/src/settings_window/providers_pane/quick_actions.rs apps/desktop-gpui/src/settings_window/providers_pane/usage_source.rs apps/desktop-gpui/src/settings_window/providers_pane/usage_item_visibility.rs apps/desktop-gpui/eval/optrest-*
+r2dispatch: apps/desktop-gpui/src/settings_window/providers_pane/credentials_dispatcher.rs apps/desktop-gpui/src/settings_window/providers_pane/credentials_dispatcher/jetbrains.rs apps/desktop-gpui/src/text_input.rs apps/desktop-gpui/eval/r2dispatch-*
+r2hooksfix: apps/desktop-gpui/src/settings_window/hooks_pane.rs apps/desktop-gpui/eval/r2hooksfix-*
+r2advfix: apps/desktop-gpui/src/settings_window/advanced_pane.rs apps/desktop-gpui/src/settings_window/advanced_pane/http_server.rs apps/desktop-gpui/src/settings_window/advanced_pane/diagnostics.rs apps/desktop-gpui/src/main.rs apps/desktop-gpui/eval/r2advfix-*
+r2updatefix: apps/desktop-gpui/src/settings_window.rs apps/desktop-gpui/src/settings_window/switcher_dialog.rs apps/desktop-gpui/src/settings_window/about_pane.rs apps/desktop-gpui/eval/r2updatefix-*
+r2remember: rust/src/settings.rs rust/src/settings/types.rs rust/src/settings/raw.rs rust/src/settings/provider_accessors.rs rust/src/settings/tests.rs apps/desktop-gpui/src/settings_window/usage_pane/activity.rs apps/desktop-gpui/eval/r2remember-*
+r2costcache: rust/src/cost_cache.rs rust/src/lib.rs apps/desktop-tauri/src-tauri/src/commands/chart/local_usage_cache.rs apps/desktop-gpui/src/settings_window/providers_pane/token_accounts.rs apps/desktop-gpui/eval/r2costcache-*
+r2notifycred: apps/desktop-gpui/src/live.rs apps/desktop-gpui/src/notify.rs apps/desktop-gpui/src/model.rs apps/desktop-gpui/eval/r2notifycred-*
+r2openailive: apps/desktop-gpui/src/settings_window/providers_pane/options.rs apps/desktop-gpui/eval/r2openailive-*
+r2reconcile: rust/src/claude_reconciliation.rs apps/desktop-gpui/src/settings_window/providers_pane/claude_accounts.rs apps/desktop-gpui/eval/r2reconcile-*
+r2orglimits: apps/desktop-gpui/src/settings_window/providers_pane/options.rs apps/desktop-gpui/eval/r2orglimits-*

@@ -4,15 +4,14 @@
 //! date when CODEXBAR_BUILD_DATE is set at compile time); the Updates group
 //! (auto-download switch, channel select, check button, and the status rows); the
 //! Links group (GitHub, Website, Original project, Submit an Issue, each opened with
-//! cx.open_url, with the link-error footer cleared on each open); the
+//! cx.open_url); the
 //! Acknowledgements page, parsed from the bundled third-party notices JSON; and the
 //! copyright line, whose app name opens the original project. The update state
 //! machine is in about_pane/updater.rs.
 //!
 //! Not ported: the periodic background update check (checks run only on click; the
 //! reference also checks once on mount, and the Rust updater has no interval). The
-//! link-error footer is never set, because cx.open_url returns no result, so an open
-//! failure cannot be detected. The Acknowledgements parse is synchronous, so there is
+//! link open failures are not reported, because cx.open_url returns no result. The Acknowledgements parse is synchronous, so there is
 //! no loading state. The version is the codexbar crate version. The app does not exit
 //! after the installer starts.
 
@@ -44,8 +43,6 @@ const THIRD_PARTY_NOTICES: &str =
 pub(crate) struct AboutState {
     pub(crate) updates: UpdateStore,
     pub(crate) ack_open: bool,
-    /// Set when a link fails to open; shown as a footer under the Links group.
-    pub(crate) link_error: Option<String>,
     /// Indexes of the acknowledgement rows that are expanded.
     pub(crate) ack_expanded: BTreeSet<usize>,
     /// Lives here because settings_window.rs has no field for the switcher dialog.
@@ -57,7 +54,6 @@ impl AboutState {
         Self {
             updates: UpdateStore::default(),
             ack_open: false,
-            link_error: None,
             ack_expanded: BTreeSet::new(),
             switcher: SwitcherState::new(cx),
         }
@@ -256,7 +252,6 @@ impl SettingsView {
                 .items_center()
                 .justify_between()
                 .on_click(cx.listener(|this, _, _, cx| {
-                    this.about.link_error = None;
                     this.about.ack_open = true;
                     cx.notify();
                 }))
@@ -268,15 +263,6 @@ impl SettingsView {
                 .child(div().text_size(px(13.0)).text_color(rgb(TEXT_2)).child("›"))
                 .into_any_element(),
         ];
-        let links_footer = self.about.link_error.as_ref().map(|error| {
-            div()
-                .text_size(px(12.0))
-                .line_height(px(16.8))
-                .text_color(rgb(ERROR))
-                .child(format!("{} {}", self.t(K::ErrorPrefix), error))
-                .into_any_element()
-        });
-
         let copyright = div()
             .py(px(12.0))
             .flex()
@@ -304,11 +290,7 @@ impl SettingsView {
                 update_rows,
                 None,
             ))
-            .child(Self::group(
-                Some(self.t(K::SectionLinks)),
-                link_rows,
-                links_footer,
-            ))
+            .child(Self::group(Some(self.t(K::SectionLinks)), link_rows, None))
             .child(copyright)
     }
 
@@ -443,8 +425,7 @@ impl SettingsView {
             .text_size(px(12.0))
             .text_color(rgb(ACCENT))
             .child(label)
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.about.link_error = None;
+            .on_click(cx.listener(move |_, _, _, cx| {
                 cx.open_url(&url);
                 cx.notify();
             }))
@@ -469,8 +450,7 @@ impl SettingsView {
             .flex()
             .items_center()
             .justify_between()
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.about.link_error = None;
+            .on_click(cx.listener(move |_, _, _, cx| {
                 cx.open_url(url);
                 cx.notify();
             }))
