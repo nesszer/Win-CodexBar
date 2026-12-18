@@ -14,13 +14,15 @@ use codexbar::settings::{
     ApiKeys, ManualCookies, ProviderConfigInfo, Settings, get_api_key_providers,
 };
 use rune::tok::TextStyle;
-use rune::{Cx, El, TextEdit, Tx, col, row, text};
+use rune::{Cx, El, TextEdit, Tx, col, el, row, text};
 use rune_kit::{Kit, TextInput};
 
 use crate::settings::SettingsWin;
 use crate::settings::ui;
 
 mod gemini_cli;
+mod jetbrains;
+mod kiro;
 mod vertex_ai;
 
 const MAX_COOKIE_HEADER_LEN: usize = 64 * 1024;
@@ -30,6 +32,8 @@ pub struct State {
     api_key: Silo<ApiKeyDraft>,
     cookie: Silo<CookieDraft>,
     user_agent: Silo<TextEdit>,
+    jetbrains_path: Silo<TextEdit>,
+    jetbrains_found: Silo<Vec<PathBuf>>,
     storage_error: Silo<String>,
 }
 
@@ -122,6 +126,8 @@ pub fn sections(
     out.push(storage_group(s, id));
     match id {
         ProviderId::Gemini => out.push(gemini_cli::section(s, id)),
+        ProviderId::JetBrains => out.push(jetbrains::section(s, id, k)),
+        ProviderId::Kiro => out.push(kiro::section(s)),
         ProviderId::VertexAI => out.push(vertex_ai::section(s, id)),
         _ => {}
     }
