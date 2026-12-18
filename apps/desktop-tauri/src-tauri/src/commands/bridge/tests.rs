@@ -149,7 +149,9 @@ fn secondary_label_key_crosses_the_bridge_only_when_the_provider_sets_it() {
         )
     };
     let bridge = |id: ProviderId, usage: codexbar::core::UsageSnapshot| {
-        let metadata = codexbar::core::instantiate_provider(id).metadata().clone();
+        let metadata = codexbar::providers::instantiate_provider(id)
+            .metadata()
+            .clone();
         let result = ProviderFetchResult::new(usage, "web");
         serde_json::to_value(ProviderUsageSnapshot::from_fetch_result(
             id, &metadata, &result, None, None,
@@ -194,7 +196,7 @@ fn provider_card_wording_crosses_the_bridge() {
     assert_eq!(placeholder["isPlaceholder"], true);
     assert!(hidden_json.get("resetRegenerates").is_none());
 
-    let metadata = codexbar::core::instantiate_provider(ProviderId::LithosAI)
+    let metadata = codexbar::providers::instantiate_provider(ProviderId::LithosAI)
         .metadata()
         .clone();
     let cost = codexbar::core::CostSnapshot::new(0.0, "USD", "Prepaid credits")
@@ -247,7 +249,7 @@ fn card_cost_drops_a_balance_the_provider_keeps_off_the_card() {
 
 #[test]
 fn plan_observation_is_carried_from_fetch_result_for_the_hook() {
-    let metadata = codexbar::core::instantiate_provider(ProviderId::Codex)
+    let metadata = codexbar::providers::instantiate_provider(ProviderId::Codex)
         .metadata()
         .clone();
     let observation = codexbar::core::ProviderPlanObservation::new(
@@ -291,7 +293,7 @@ fn nous_lanes_take_daily_weekly_and_monthly_labels_at_the_bridge() {
     let usage = codexbar::core::UsageSnapshot::new(window(10.0, 1_440, 1))
         .with_secondary(window(30.0, 10_080, 4))
         .with_tertiary(window(50.0, 43_200, 20));
-    let metadata = codexbar::core::instantiate_provider(ProviderId::Nous)
+    let metadata = codexbar::providers::instantiate_provider(ProviderId::Nous)
         .metadata()
         .clone();
     let result = ProviderFetchResult::new(usage, "api");

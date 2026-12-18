@@ -44,6 +44,8 @@ mod preferences_document;
 mod provider_accessors;
 mod provider_workspace;
 mod raw;
+mod secret_store;
+mod serve_args;
 mod spend_dashboard;
 mod start_at_login;
 mod system_language;
@@ -62,6 +64,7 @@ pub use optional_details::provider_has_optional_details;
 pub use preferences_document::*;
 pub use provider_workspace::*;
 use raw::RawSettings;
+pub use serve_args::*;
 pub use spend_dashboard::*;
 pub use types::*;
 
@@ -824,7 +827,9 @@ const DEFAULT_PROVIDER_SOURCE: &str = "auto";
 /// Default API region for providers that expose one.
 fn default_api_region(id: ProviderId) -> &'static str {
     match id {
-        ProviderId::Alibaba => crate::providers::AlibabaRegion::Singapore.settings_value(),
+        ProviderId::Alibaba => {
+            crate::provider_config::alibaba_region::AlibabaRegion::Singapore.settings_value()
+        }
         ProviderId::AlibabaTokenPlan => "cn",
         ProviderId::Zai | ProviderId::MiniMax => "global",
         _ => "",

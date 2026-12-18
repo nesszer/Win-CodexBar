@@ -2,12 +2,12 @@
 setlocal
 
 set "VERSION="
-for /f "tokens=3" %%A in ('findstr /b /c:"version = " rust\Cargo.toml') do (
+for /f "tokens=3" %%A in ('findstr /b /c:"version = " rust\app\Cargo.toml') do (
   if not defined VERSION set "VERSION=%%~A"
 )
 
 if not defined VERSION (
-  echo Failed to determine version from rust\Cargo.toml
+  echo Failed to determine version from rust\app\Cargo.toml
   exit /b 1
 )
 

@@ -11,7 +11,7 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-RUST_DIR="$REPO_ROOT/rust"
+RUST_DIR="$REPO_ROOT/rust/app"
 TAURI_APP_DIR="$REPO_ROOT/apps/desktop-tauri"
 
 # ── Parse arguments ──────────────────────────────────────────────────────────

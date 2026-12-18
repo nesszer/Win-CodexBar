@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use codexbar::settings::{Settings, ThemePreference};
-use tauri::{AppHandle, Manager, PhysicalPosition, WebviewUrl};
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WebviewUrl};
 
 use super::activation::{self, Activation};
 use crate::state::AppState;
@@ -112,13 +112,14 @@ fn open_with_anchor(
         } else {
             reanchor(app)?;
         }
-        // The hidden page keeps its theme current through its own poll, but
-        // that can be up to a second old, so the native frame is checked here
-        // right before the show. The page catches up on its next read.
+        // The hidden page doesn't poll the theme, so the native frame is
+        // checked here right before the show, and the page re-reads it on
+        // TRAY_PANEL_SHOWN (#1282).
         let dark = panel_is_dark(settings.theme, || {
             crate::commands::get_system_theme() == "dark"
         });
         show_themed(&window, dark)?;
+        let _ = app.emit_to(FLYOUT_LABEL, crate::events::TRAY_PANEL_SHOWN, ());
         activation::apply(&window, activation)?;
         if show_grace_starts_now(false) {
             mark_shown(app);

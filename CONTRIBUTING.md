@@ -7,8 +7,8 @@ Thanks for helping improve Win-CodexBar. This repo is the Windows/Tauri port, so
 - `apps\desktop-tauri\` is the default desktop app.
 - `apps\desktop-tauri\src\` contains the React frontend.
 - `apps\desktop-tauri\src-tauri\src\` contains the Tauri shell, tray bridge, commands, and desktop integration.
-- `rust\src\` contains shared backend/domain logic and the standalone `codexbar` CLI.
-- `rust\src\providers\` contains provider-specific fetch, auth, and parsing logic.
+- `rust\src\` contains shared backend/domain logic.
+- `rust\providers\src\providers\` contains provider-specific fetch, auth, and parsing logic.
 - `docs\` may include upstream or historical macOS notes. Do not treat those as authoritative for Windows/Tauri work unless the issue is explicitly about upstream parity.
 
 ## Before filing an issue
@@ -33,9 +33,11 @@ Common commands from the repo root:
 
 ```powershell
 cargo test --manifest-path rust\Cargo.toml
+cargo test --manifest-path rust\app\Cargo.toml
 cargo test --manifest-path apps\desktop-tauri\src-tauri\Cargo.toml
 cargo fmt --all
 cargo clippy --manifest-path rust\Cargo.toml --all-targets -- -D warnings
+cargo clippy --manifest-path rust\app\Cargo.toml --all-targets -- -D warnings
 cargo clippy --manifest-path apps\desktop-tauri\src-tauri\Cargo.toml --all-targets -- -D warnings
 pnpm --dir apps\desktop-tauri test
 pnpm --dir apps\desktop-tauri run build
@@ -52,7 +54,7 @@ Raw `cargo build --release` for the Tauri crate is not the preferred desktop bui
 ## Coding expectations
 
 - Keep provider-specific logic inside the provider module when possible.
-- Route new provider construction through `codexbar::core::instantiate_provider`.
+- Route new provider construction through `codexbar::providers::instantiate_provider`.
 - Keep settings and ordering behavior in shared Rust when it is cross-surface state.
 - Use existing helpers instead of adding near-duplicate logic.
 - Avoid logging or storing raw secrets.

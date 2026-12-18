@@ -264,6 +264,7 @@ mod tests {
             codex_unresolved_fork_parent: false,
             codex_request_ledger: None,
             codex_archived: None,
+            codex_request_split: Default::default(),
         }
     }
 
@@ -395,6 +396,7 @@ mod tests {
             .to_string();
         let archived = || CostUsageFileUsage {
             codex_archived: Some(true),
+            codex_request_split: Default::default(),
             ..usage("2026-01-01", 10)
         };
         let mut cache = CostUsageCache {

@@ -101,7 +101,8 @@ pub(crate) fn publish(state: &std::sync::Mutex<AppState>, share_usage_with_cli: 
 mod tests {
     use super::*;
     use codexbar::cli_usage_cache::CliUsageCache;
-    use codexbar::core::{ProviderStateKind, RateWindow, instantiate_provider};
+    use codexbar::core::{ProviderStateKind, RateWindow};
+    use codexbar::providers::instantiate_provider;
 
     fn usage() -> UsageSnapshot {
         let mut usage = UsageSnapshot::new(RateWindow::with_details(42.0, Some(300), None, None));

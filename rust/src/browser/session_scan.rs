@@ -274,8 +274,8 @@ impl<S: BrowserCookieStore> Iterator for BrowserCookieScan<S> {
     }
 }
 
-#[cfg(test)]
-pub(crate) mod test_support {
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support {
     use std::cell::RefCell;
     use std::collections::HashMap;
     use std::path::PathBuf;
@@ -285,7 +285,7 @@ pub(crate) mod test_support {
 
     /// What a fake browser returns for a domain.
     #[derive(Clone)]
-    pub(crate) enum FakeRead {
+    pub enum FakeRead {
         Cookies(Vec<(&'static str, &'static str)>),
         /// `(host_key, name, value)` rows, for reads that span several hosts.
         HostCookies(Vec<(&'static str, &'static str, &'static str)>),
@@ -295,19 +295,19 @@ pub(crate) mod test_support {
 
     /// In-memory browsers that record every cookie read.
     #[derive(Default)]
-    pub(crate) struct FakeCookieStore {
+    pub struct FakeCookieStore {
         browsers: Vec<BrowserType>,
         reads: HashMap<(BrowserType, String), FakeRead>,
-        pub(crate) read_log: RefCell<Vec<(BrowserType, String)>>,
+        pub read_log: RefCell<Vec<(BrowserType, String)>>,
     }
 
     impl FakeCookieStore {
-        pub(crate) fn browser(mut self, browser: BrowserType) -> Self {
+        pub fn browser(mut self, browser: BrowserType) -> Self {
             self.browsers.push(browser);
             self
         }
 
-        pub(crate) fn with(mut self, browser: BrowserType, domain: &str, read: FakeRead) -> Self {
+        pub fn with(mut self, browser: BrowserType, domain: &str, read: FakeRead) -> Self {
             if !self.browsers.contains(&browser) {
                 self.browsers.push(browser);
             }
@@ -315,7 +315,7 @@ pub(crate) mod test_support {
             self
         }
 
-        pub(crate) fn cookies(
+        pub fn cookies(
             self,
             browser: BrowserType,
             domain: &str,
@@ -324,7 +324,7 @@ pub(crate) mod test_support {
             self.with(browser, domain, FakeRead::Cookies(cookies.to_vec()))
         }
 
-        pub(crate) fn host_cookies(
+        pub fn host_cookies(
             self,
             browser: BrowserType,
             domain: &str,
@@ -333,7 +333,7 @@ pub(crate) mod test_support {
             self.with(browser, domain, FakeRead::HostCookies(cookies.to_vec()))
         }
 
-        pub(crate) fn reads(&self) -> Vec<(BrowserType, String)> {
+        pub fn reads(&self) -> Vec<(BrowserType, String)> {
             self.read_log.borrow().clone()
         }
     }

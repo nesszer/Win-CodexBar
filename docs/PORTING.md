@@ -129,9 +129,9 @@ Hosted CI and review granularity are intentionally different:
 
 New or materially changed provider — touch the full registration path:
 
-1. Provider module — `rust/src/providers/<name>/` (parse, auth, `fetch_usage`)
+1. Provider module — `rust/providers/src/providers/<name>/` for a new provider; existing providers live in their group crate under `rust/provider-groups/` (parse, auth, `fetch_usage`)
 2. `ProviderId` — `rust/src/core/provider/id.rs`, plus its row in `rust/src/core/provider/spec.rs` (`cli_name`, display, cookie domain, …)
-3. Factory arm — `rust/src/core/provider_factory.rs` (exhaustive match)
+3. Factory arm — `rust/providers/src/providers/dispatch.rs` (exhaustive match)
 4. Token accounts / multi-account plumbing if the provider uses it
 5. Frontend catalog — `providerIcons` / `providerCatalog` (and any settings
    detail UI)
@@ -168,8 +168,8 @@ Windows-native behavior.
 
 ```powershell
 # Focused provider / parser examples
-cargo test -p codexbar notion
-cargo test -p codexbar xai
+cargo test -p codexbar-providers notion
+cargo test -p codexbar-providers xai
 
 # CLI smoke examples
 cargo run -p codexbar -- usage -p notion -v

@@ -14,19 +14,29 @@
                         other branch push skips.
     3. Docs-only gate - PRs whose diff touches only docs/**, **/*.md,
                         CONTEXT.md, and .github/CI.md skip.
-    2b. Proven-tree gate - main/master pushes (not PRs, not merge-queue
-                        pushes) whose HEAD tree equals a parent's tree skip
-                        when that parent has a success 'ci/circleci: pr-check'
-                        status. Any git or API error runs the full checks. On a
-                        skip, a node whose slice refreshes the target cache
+    3b. Frontend-only gate - PRs whose diff touches only docs or frontend
+                        files (apps/desktop-tauri/src/**, its manifests and
+                        configs, scripts/, tools/ and public/) skip, except
+                        paths on the never-skip list: src/types/generated/**,
+                        every file Rust reads or embeds (include_str!/
+                        include_bytes! targets computed by
+                        Get-RustIncludedPaths, plus the currency catalog the
+                        Rust tests read), all from Get-FrontendNeverSkipPaths.
+                        Any scan error runs the full checks.
+    2b. Proven-tree gate - main/master pushes and merge-queue pushes (not PRs)
+                        whose HEAD tree equals a parent's tree skip when that
+                        parent has a success 'ci/circleci: pr-check' status.
+                        Any git or API error runs the full checks. On a skip,
+                        a main node whose slice refreshes the target cache
                         writes .circleci-refresh-check and continues to a
                         cache-age check instead of halting; every other node
-                        halts.
+                        halts (master and merge-queue pushes always halt).
 
     Each true skip calls `circleci-agent step halt`, except the proven-tree
     cache-refresh check above. main/master and
-    merge-queue pushes never reach the docs-only gate, so they can never be
-    skipped by a multi-commit docs-only diff. Unknown bases fail open (the checks run).
+    merge-queue pushes never reach the docs-only or frontend-only gates, so
+    they can never be skipped by a multi-commit docs-only or frontend-only
+    diff. Unknown bases fail open (the checks run).
 
     Pure decision logic lives in scripts\circleci-pr-common.ps1 and is
     exercised by scripts\circleci-pr.tests.ps1 without CircleCI.
@@ -194,8 +204,9 @@ if ($trigger.Skip) {
 Write-Host "CI_BUDGET_MODE is '$BudgetMode': hosted pr-check passes budget gate."
 Write-Host $trigger.Reason
 
-# Gate 2b - proven main tree. Only main/master pushes that are not PR builds.
-if (($Branch -in @('main', 'master')) -and [string]::IsNullOrWhiteSpace($PrUrl)) {
+# Gate 2b - proven tree. main/master and merge-queue pushes that are not PR
+# builds; a proven identical parent tree skips, anything else runs the checks.
+if (Test-ProvenTreeGateApplies -Branch $Branch -PrUrl $PrUrl) {
     $proven = Get-ProvenTreeGateDecision -RepoRoot $RepoRoot -Sha $Sha
     if ($proven.Skip) {
         # A node whose slice refreshes the target cache does not halt: it marks
@@ -208,8 +219,9 @@ if (($Branch -in @('main', 'master')) -and [string]::IsNullOrWhiteSpace($PrUrl))
         } catch {
             Write-Host "Node slice lookup failed ($($_.Exception.Message)): halting as before."
         }
-        # Only main refreshes: master saves under 'base' in branch scope, so a
-        # stale stamp there could never be replaced and every push would rebuild.
+        # Only main refreshes: master and merge-queue branches save under
+        # 'branch:' scope with a 'base' epoch, so a stale stamp there could
+        # never be replaced and every push would rebuild.
         if ($Branch -ceq 'main' -and (Get-ProvenSkipSliceAction -Slice $nodeSlice -RefreshLimits $script:TargetCacheRefreshLimits) -eq 'refresh-check') {
             Write-Host "$($proven.Reason) (checking target cache age)"
             if (-not $PlanOnly) {
@@ -226,14 +238,18 @@ if (($Branch -in @('main', 'master')) -and [string]::IsNullOrWhiteSpace($PrUrl))
     Write-Host $proven.Reason
 }
 
-# Gate 3 - docs-only: mirror paths-ignore (docs/**, **/*.md, CONTEXT.md,
-# .github/CI.md). Applies to PR pipelines only; main/master and merge-queue
-# pushes always run the checks, so a multi-commit docs-only history can never
-# suppress them. When the base cannot be determined the gate fails open.
+# Gates 3 and 3b - docs-only, then frontend-only: docs-only mirrors
+# paths-ignore (docs/**, **/*.md, CONTEXT.md, .github/CI.md); frontend-only
+# accepts the docs set plus the frontend files the Windows slices never
+# read, minus the never-skip list. Both apply to PR pipelines only;
+# main/master and merge-queue pushes always run the checks (the proven-tree
+# gate may already have halted a queue build whose merge tree passed), so a
+# multi-commit docs-only or frontend-only history can never suppress them.
+# When the base cannot be determined the gates fail open.
 $isMainPush = Test-MainLikePushBranch -Branch $Branch
 $base = $PrBaseSha
 if ($isMainPush) {
-    Write-Host "Push to '$Branch' runs the full checks (docs-only skip never applies to main, master or merge-queue pushes)."
+    Write-Host "Push to '$Branch' runs the full checks (docs-only and frontend-only skips never apply to main, master or merge-queue pushes)."
 } elseif ([string]::IsNullOrWhiteSpace($base)) {
     # PR association without a populated event value (e.g. api trigger):
     # resolve the base from the public GitHub pulls API.
@@ -249,9 +265,9 @@ if ($isMainPush) {
         & git fetch origin $baseSha --depth=1
         if ($LASTEXITCODE -ne 0) { throw "git fetch base.sha exited with code $LASTEXITCODE" }
         $base = $baseSha
-        Write-Host "Docs gate base resolved from GitHub pulls API: $baseSha"
+        Write-Host "Diff gates base resolved from GitHub pulls API: $baseSha"
     } catch {
-        Write-Host "Docs gate base resolution failed ($($_.Exception.Message)): running full checks (fail open)."
+        Write-Host "Diff gates base resolution failed ($($_.Exception.Message)): running full checks (fail open)."
         $base = ''
     }
 }
@@ -264,7 +280,7 @@ if ($isMainPush -or -not [string]::IsNullOrWhiteSpace($base)) {
         # docs/lib.md lists only docs/lib.md and would pass as docs-only.
         $changed = & git -C $RepoRoot diff --name-only --no-renames "$base..$Sha"
         if ($LASTEXITCODE -ne 0) {
-            Write-Host 'git diff against base failed: cannot evaluate docs-only gate; running full checks (fail open).'
+            Write-Host 'git diff against base failed: cannot evaluate the diff gates; running full checks (fail open).'
             $changed = $null
         }
         if ($null -ne $changed) {
@@ -274,6 +290,40 @@ if ($isMainPush -or -not [string]::IsNullOrWhiteSpace($base)) {
                 exit 0
             }
             Write-Host "$($changed.Count) changed file(s), at least one outside paths-ignore: hosted pr-check passes docs gate."
+
+            # Gate 3b - frontend-only: same PR-only rule, same fail-open
+            # posture as the docs gate. The never-skip list covers what the
+            # Windows slices still read inside the frontend tree; it is only
+            # computed when every changed path is already a frontend
+            # candidate, so Rust diffs never pay for the source scan. A scan
+            # error runs the full checks.
+            $frontendOutside = @(
+                $changed | Where-Object {
+                    $_ -and -not (Test-FrontendSkipSafePath -Path $_ -NeverSkipPaths @())
+                }
+            )
+            if ($frontendOutside.Count -gt 0) {
+                Write-Host "$($changed.Count) changed file(s), first outside the frontend skip set: $($frontendOutside[0]): hosted pr-check passes frontend gate."
+            } else {
+                $neverSkip = $null
+                try {
+                    $neverSkip = @(Get-FrontendNeverSkipPaths -RepoRoot $RepoRoot)
+                } catch {
+                    Write-Host "Frontend never-skip scan failed ($($_.Exception.Message)): running full checks (fail open)."
+                }
+                if ($null -ne $neverSkip) {
+                    if (Test-FrontendOnlyDiff -ChangedFiles $changed -NeverSkipPaths $neverSkip) {
+                        Invoke-GateHalt -Reason "All $($changed.Count) changed file(s) are docs-only or frontend-only and clear of the never-skip list: hosted pr-check skips."
+                        exit 0
+                    }
+                    $neverHit = $changed |
+                        Where-Object { $_ -and -not (Test-FrontendSkipSafePath -Path $_ -NeverSkipPaths $neverSkip) } |
+                        Select-Object -First 1
+                    $hitText = ''
+                    if ($null -ne $neverHit) { $hitText = " (never-skip: $neverHit)" }
+                    Write-Host "$($changed.Count) changed file(s), frontend candidates but$hitText on the never-skip list: hosted pr-check passes frontend gate."
+                }
+            }
         }
     }
 }

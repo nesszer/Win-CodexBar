@@ -34,6 +34,9 @@ export default defineConfig(({ mode }) => {
     clearScreen: false,
     test: {
       environment: "jsdom",
+      // Each test file runs in its own VM context on a shared worker instead of
+      // a fresh process: 50 s -> 24 s for the suite on a 4-vCPU Linux box.
+      pool: "vmThreads",
       globals: true,
       setupFiles: ["./src/test/setup.ts"],
       include: ["src/**/*.{test,spec}.{ts,tsx}"],

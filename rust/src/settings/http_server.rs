@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::cli::serve::ServeArgs;
+use super::serve_args::ServeArgs;
 
 pub const HTTP_SERVER_CONFIG_FILE: &str = "http_server.json";
 

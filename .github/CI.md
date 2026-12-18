@@ -7,6 +7,9 @@ Win-CodexBar separates continuous validation from release signing.
 - GitHub Actions Windows is the sole canonical tag-release producer. Its
   release workflow builds, signs through SignPath, verifies the signed files,
   and creates a draft GitHub Release.
+- Blacksmith Linux runs the frontend slice on PRs in
+  .github/workflows/frontend-check.yml (status "Frontend check"), only when
+  frontend inputs changed. See "Frontend check (Blacksmith Linux)" below.
 - Blacksmith Windows remains a manual reserve workflow in
   .github/workflows/pr-check.yml.
 - interaction-guard.yml is a lightweight GitHub-hosted policy guard.
@@ -18,24 +21,28 @@ tags are ignored by that workflow so CircleCI cannot create a competing
 release build or publisher. The validation job has no GitHub release-write
 credential.
 
-The pr-check job runs on four parallel nodes. All nodes run the same job, so
+The pr-check job runs on three parallel nodes. All nodes run the same job, so
 GitHub still shows one status, `ci/circleci: pr-check`:
 
 - Node 0 runs `-Slice ci-rust-checks`: the CI helper tests, format and
   write-safety tests, then `cargo clippy --workspace`.
-- Node 1 runs `-Slice ci-tests-a`: `cargo test --workspace --no-run
-  --timings`, then `cargo test --workspace -- providers:: cli:: commands::`,
-  then the generated bridge types drift check.
-- Node 3 runs `-Slice ci-tests-b`: the same test build, then
-  `cargo test --workspace -- --skip providers:: --skip cli:: --skip commands::`,
-  then the drift and orphan checks. libtest runs a test whose path contains any
-  filter and skips one that contains any `--skip`, so the two halves are
-  complementary and every test runs once. The split filters live in one list
-  in `local-check.ps1`. With `providers::` alone, warm job 2475 took 29 s of
-  lib tests on node 1 and 59 s plus 18 s of Tauri tests on node 3, so `cli::`
-  and the Tauri `commands::` tests moved to node 1.
-- Node 2 runs `-Slice ci-frontend`: the guard script tests, then the frontend
-  install, notices, lint, anti-slop checks, build and tests.
+- Node 1 runs `-Slice ci-tests-a`: `cargo test --no-run --timings`, then
+  `cargo test`, both for `-p codexbar-provider-kit`, `-p codexbar-providers`
+  and every `codexbar-providers-<group>` crate under `rust/provider-groups/`.
+- Node 2 runs `-Slice ci-tests-b`: the same two steps for `-p codexbar-base
+  -p codexbar -p codexbar-desktop-tauri`, then the generated bridge types
+  drift and orphan checks (every ts-rs export test lives in the Tauri crate).
+  The two package lists live in `local-check.ps1`, and
+  `circleci-pr.tests.ps1` checks that together they name every workspace
+  member once. Until 2026-12-18 both nodes built every test binary and split
+  the run by test path; job 2907, the last run with that layout (after the
+  crate split, before this node split), spent about 7 minutes per node on
+  that duplicated cold build, with the providers test binary
+  alone at about 6 minutes.
+- `-Slice ci-frontend` (the guard and scope script tests, then the frontend
+  install, notices, lint, anti-slop checks, build and tests) no longer runs on
+  CircleCI. It moved to Linux on 2026-12-17 (ADR 0007); until then it was
+  node 2 and the test-b slice was node 3, which the history below refers to.
 - `-Slice ci` runs every step once, in the order below: the fast checks,
   then the frontend, then clippy and the Rust tests. Blacksmith, fork
   validation and local runs use it.
@@ -53,7 +60,7 @@ The test nodes run the Rust tests with `RUST_TEST_THREADS=8`. Most tests wait on
 processes, sockets or timeouts, so the lib tests take about 70 s with 8 threads
 instead of 84 s with 4. The 16-thread run was faster, but it slowed one
 timeout-bound PTY test too much. `Get-CiSliceForNode` throws on any split other
-than four nodes, so a parallelism change can't silently drop a slice.
+than three nodes, so a parallelism change can't silently drop a slice.
 
 `scripts/run-circleci-pr-check.ps1` picks the slice from `CIRCLE_NODE_INDEX`
 and `CIRCLE_NODE_TOTAL`. The hosted PR check delegates to
@@ -84,34 +91,34 @@ minute. Caches save only after a green run: keys are immutable, so a run that
 fails before the Rust compile must not claim the key with an empty `target`.
 Each node has its own cache keys (the node index is part of the key). Parallel
 nodes that share one immutable key would race: the first finisher keeps a cache
-that lacks the other node's files, for example the pnpm store, which only node 2
-fills.
+that lacks the other node's files.
 
 Toolchains are not cached on CircleCI. Rust is installed fresh on every run:
 rustup fetches the pinned Rust version over HTTPS from static.rust-lang.org and
 checks each component against that release's manifest, which comes from the
-same host. Only node 2 (`ci-frontend`) needs Node. If the CircleCI image already
+same host. No CircleCI node needs Node now; `-Slice ci` and `ci-frontend`
+still provision it when run. If the CircleCI image already
 reports the exact pinned version, that image Node is used as part of the trusted
 base image, with no download. Otherwise, the official zip is downloaded fresh
 and checked against the SHA-256 pinned in `scripts/circleci-pinned-node.sha256`
 before it is extracted. Any pipeline can write a
 CircleCI cache, so an executable toolchain is never restored from one. Setup
-seconds (Rust, and Node and pnpm on node 2) are written to
+seconds are written to
 `setup-timings-<slice>.txt` in the `ci-timings` artifact.
 
-The build caches (`pr-check-target-v6`, `pr-check-cargo-v2` and
-`pr-check-pnpm-v2`) still restore code that later runs execute: build-script
-and proc-macro binaries, crate sources and pnpm packages. They are kept on
+The build caches (`pr-check-target-v6` and `pr-check-cargo-v2`) still
+restore code that later runs execute: build-script and proc-macro binaries and
+crate sources. (`pr-check-pnpm-v2` is no longer written since the frontend
+slice left CircleCI.) They are kept on
 purpose (decided 2026-12-09) because of where the trust boundary sits:
 - Only people with push access can start a pipeline that writes them. Fork PRs
   never run on CircleCI.
 - The job holds no secrets, and nothing it builds ships.
 
-The worst a planted cache can do is fake a green `pr-check`. If any of the
-three is suspect, bump all three key prefixes together (for example
-`pr-check-target-v6` to `-v7`, `pr-check-cargo-v2` to `-v3`, and
-`pr-check-pnpm-v2` to `-v3`). A restored target cache runs build scripts and
-proc macros, and those can write into the Cargo registry or pnpm store that the
+The worst a planted cache can do is fake a green `pr-check`. If either is
+suspect, bump both key prefixes together (for example `pr-check-target-v6` to
+`-v7` and `pr-check-cargo-v2` to `-v3`). A restored target cache runs build
+scripts and proc macros, and those can write into the Cargo registry that the
 same job saves later, so bumping only one prefix is not enough. The bump only
 protects runs whose config has the new prefixes: the old caches stay in place,
 and a run on a commit without the bump still restores them. Cancel runs that
@@ -190,12 +197,11 @@ fresh build then took 55-61 s and an aged week cache 108-186 s, so the limit
 never fired; it is now 90 s.
 
 A PR branch saves its target cache only when that node's compile step (clippy
-on node 0, the test build on nodes 1 and 3) ran past the same 90 s limit; the
+on node 0, the test build on nodes 1 and 2) ran past the same 90 s limit; the
 provision step writes the decision to `.circleci-target-save`. A fast branch
 build halts before the target save, after the artifacts upload, so a small PR
-skips the 1.3 GiB, 45-67 s target saves on nodes 1 and 3 and the 0.7 GiB one
-on node 0. Node 2 has no compile limit and still saves its small target cache
-(0 s in jobs 2527 and 2541), and the registry and pnpm saves still run before
+skips the 1.3 GiB, 45-67 s target saves on the two test nodes and the 0.7 GiB one
+on node 0. The registry save still runs before
 the halt; their lockfile keys usually exist already, so they upload nothing.
 
 Before the save, `Remove-StaleIncrementalSessions` deletes every incremental
@@ -297,13 +303,36 @@ Each node writes `step-timings-<slice>.txt` (seconds per step) and, when cargo
 produced one, `cargo-timing.html` to `~/ci-timings`. CircleCI stores that folder
 as the job artifact `ci-timings`, including when a step fails.
 
-Main-push skip: a push to `main` or `master` skips the full checks when HEAD has
-the same git tree as one of its parents, that parent is the head of a PR into
-`main` or `master`, and every CircleCI job that reported `ci/circleci: pr-check`
-on it finished green. A branch-push pipeline halts green under the same status
+PR diff gates: after the budget and scope gates, a PR pipeline diffs its base
+against HEAD (`--no-renames`) and halts all three nodes green when every
+changed file is docs-only (`docs/**`, `**/*.md`) or — the frontend-only gate —
+frontend-only: docs paths plus `apps/desktop-tauri/src/**`, the frontend
+`package.json` and `pnpm-lock.yaml`, `vite.config.*`, `vitest.config.*`,
+`eslint.config.*`, `tsconfig*.json`, `proof.html`, `index.html`, and the
+`apps/desktop-tauri` `scripts/`, `tools/` and `public/` folders. Anything else,
+including `src-tauri/`, `oxlint.config.ts`, `pnpm-workspace.yaml`, `.npmrc` and
+build output, runs the checks. A never-skip list overrides the frontend
+folders: `src/types/generated/` (the committed bridge-types step rewrites it),
+`src/lib/currencyCatalog.generated.ts` (a Rust test reads it) and every file a
+Rust crate embeds through `include_str!`/`include_bytes!`, computed at CI time
+— today `src/lib/trayScale.ts`, `src/styles/tray-panel.css`,
+`src/styles/tokens-and-forms.css` and `src/surfaces/tray-card-dark.css` under
+`apps/desktop-tauri`. The frontend itself is still checked on Linux by
+`frontend-check.yml`, so a skipped PR keeps its frontend coverage. 34 of 339
+merges in the 90 days to 2026-12-17 were frontend-only, and each waited about
+10 minutes for a Rust gate its diff can't change. The halt reports success
+with the reason, like every gate halt; `main`, `master` and merge-queue pushes
+never take either diff skip, and an unknown base or any scan error fails open
+to the full checks.
+
+Main-push skip: a push to `main` or `master`, or a merge-queue push
+(`gh-readonly-queue/...`), skips the full checks when HEAD has the same git
+tree as one of its parents, that parent is the head of a PR into `main` or
+`master`, and every CircleCI job that reported `ci/circleci: pr-check` on it
+finished green. A branch-push pipeline halts green under the same status
 name, so one green job is not enough: a PR job still running or failed blocks the
 skip. A green status is not proof on its own, because every gate halt (budget-off,
-docs-only, proven tree, scope) also reports green — and so does a cache-age
+docs-only, frontend-only, proven tree, scope) also reports green — and so does a cache-age
 check that found the target cache fresh. At least one of those jobs must
 have run every node's slice: the gate follows the status link to the CircleCI job
 (public v2 and v1.1 reads in the project pinned by `CBX_CIRCLECI_PROJECT`) and
@@ -313,9 +342,13 @@ local-check slice, prepare the target cache". `scripts/circleci-pr.tests.ps1`
 fails if `config.yml` renames that step. Jobs from a branch whose `config.yml` used
 an older step name don't count. The skip runs after the budget and scope gates and
 fails open: any git, API or rate-limit error runs the full checks, and the log says
-why. Merge-queue pushes (`gh-readonly-queue/...`) and PR builds never take this
-skip. Cost: merging a docs-only PR (which halted at the docs-only gate) runs the
-full checks on its `main` push. Limit: the gate guards against PR runs that halted
+why. Merge-queue pushes (`gh-readonly-queue/...`) take the same skip when the
+queue merge's tree equals a parent's: 87 of 186 merges to `main` from
+2026-12-03 to 2026-12-17 (merge tree equal to the PR head tree)
+rebuilt an already-passed tree at 7-21 minutes and three Windows nodes each;
+every other queue push past the budget gate runs the full checks. PR builds never take this skip.
+Cost: merging a docs-only or frontend-only PR (which halted at a diff gate)
+runs the full checks on its `main` push. Limit: the gate guards against PR runs that halted
 before the checks, not against a reviewed tree whose scripts behave differently on
 PR runs; the gate and the project pin are part of that same tree.
 
@@ -327,14 +360,15 @@ matches, so a marker committed to the tree never skips a slice. It then reads th
 `target/.circleci-cache-stamp`. A stamp from the same UTC date and 6-hour block
 as now means the cache is fresh, so the node halts and no save runs; a missing
 or stale stamp runs the slice as normal and saves under a unique epoch
-(`-RefreshCheck`). Node 2 (`ci-frontend`) and unsplit runs halt as before, so
-such a job reports green but never counts as proof for a later skip.
+(`-RefreshCheck`). Unsplit runs halt as before. A refresh-check job counts
+as proof for a later skip only when every node ran its slice.
 
 CircleCI's GitHub App trigger and auto-cancel settings live outside the
 repository. Keep PR, default-branch, and budget rules there; do not add a
 second tag trigger. Merge-queue builds (`gh-readonly-queue/...` pushes) need
 the "Pushes to merge queues" trigger turned on there; the scope gate runs
-them as full checks, never as docs-only skips.
+them as full checks, never as docs-only or frontend-only skips, and the proven-tree gate above
+can still halt one whose merge tree already passed.
 
 ## Fork pull requests
 
@@ -379,7 +413,8 @@ the `CodeRabbit` check is pending. Comment `@coderabbitai rate limit` to see whe
 is free; it spends a chat message, not a review.
 
 A green `CodeRabbit` check doesn't mean the PR was reviewed: skipped and
-rate-limited reviews also end green or neutral. Before merging, confirm a
+rate-limited reviews also end green or neutral. Unless an Opus
+fallback review (below) covers the head commit, before merging confirm a
 review by `coderabbitai[bot]` exists on the head commit, it was submitted
 after the latest "Review limit reached" comment was last updated (that
 comment is edited in place), and no review thread is unresolved. A
@@ -389,6 +424,22 @@ than the last push and the latest limit comment. To close an outdated
 thread CodeRabbit left open, reply `@coderabbitai resolve` in that thread; a
 top-level `@coderabbitai resolve` closes every CodeRabbit thread, so use it
 only once each finding is fixed or answered.
+
+When CodeRabbit reports "Review limit reached", don't wait for the reset. Have
+a fresh Opus agent, not the one that wrote the change, review the PR instead:
+
+1. Give it the full diff against `main`, AGENTS.md, and the path instructions
+   and pre-merge checks in .coderabbit.yaml. It only reads; it doesn't edit.
+2. It reports each finding with the file, line and failure it causes, or says
+   there are none.
+3. Fix or answer every finding, then post the result as a PR comment that says
+   "Opus fallback review" and names the head commit it covers. After a later
+   push, the same kind of review must cover the new commits.
+
+That comment replaces the CodeRabbit review in the merge gate. A green
+`ci/circleci: pr-check`, "Frontend check" when it runs, resolved threads and UI
+proof are still required. If CodeRabbit requested changes on an earlier commit,
+resolve those findings first; the fallback doesn't override them.
 
 Some PRs get no review even when asked: a PR that only changes files
 CodeRabbit excludes by default, such as `pnpm-lock.yaml`, ends with "No
@@ -438,8 +489,34 @@ in GitHub Actions because SignPath verifies GitHub-hosted build provenance.
 There is no parallel CircleCI tag build.
 
 Keep the existing CircleCI budget gates, cache reuse, and auto-cancel settings.
-Use the manual Blacksmith workflow only when an independent Windows result is
-needed. Protect main and the canonical vX.Y.Z tag namespace.
+Use the manual Blacksmith Windows workflow only when an independent Windows
+result is needed.
+
+## Frontend check (Blacksmith Linux)
+
+`.github/workflows/frontend-check.yml` runs `scripts/local-check.ps1 -Slice
+ci-frontend` under pwsh on `blacksmith-2vcpu-ubuntu-2404` (ADR 0007). Blacksmith
+minutes are limited and shared with `linear-cli`, so the paid job runs only when
+it can find something:
+
+- A free `ubuntu-latest` scope job diffs the PR base against its head with
+  `.github/scripts/frontend-check-scope.mjs`. The paid job runs only when a
+  changed file is under `apps/desktop-tauri/` (not `src-tauri/`) or is one of
+  the outside files the frontend reads (`FRONTEND_READS`: Cargo manifests and
+  lockfile, NOTICE, locale files, the provider spec, bridge fixtures, the
+  check's own scripts). Rust-only, docs-only and CircleCI-only PRs skip it. Any
+  error fails open and runs the check. `frontend-check-scope.test.mjs` fails
+  when a frontend file reads a new `rust/` or `src-tauri/` path the list
+  doesn't cover.
+- Merge-queue runs skip the paid job: strict branch protection already ran it
+  on the PR merged with the current `main`.
+- Fork PRs run on the free `ubuntu-latest` runner, never on Blacksmith.
+- A skipped job reports success, so the required "Frontend check" status never
+  blocks a PR that doesn't need it.
+- `CI_BUDGET_MODE=off` skips the whole workflow.
+- **Out of Blacksmith minutes:** set the Actions variable
+  `FRONTEND_CHECK_RUNNER` to `ubuntu-latest`. Every run moves to GitHub's free
+  runner with no code change; unset it to move back. Protect main and the canonical vX.Y.Z tag namespace.
 
 v0.60.3 is an immutable unsigned release from before the SignPath cutover.
 Do not replace its assets. The first signed release is the next normal version

@@ -1,5 +1,5 @@
 [package]
-name = "codexbar"
+name = "codexbar-base"
 version = "0.87.0"
 edition = "2024"
 authors = ["CodexBar Contributors"]
@@ -10,12 +10,16 @@ keywords = ["ai", "usage", "monitoring", "claude", "codex"]
 categories = ["command-line-utilities"]
 
 [lib]
+name = "codexbar_base"
 path = "src/lib.rs"
 
 [features]
 default = []
 # TypeScript bindings for the types the desktop bridge sends to the webview.
 ts = ["dep:ts-rs"]
+# Exposes the test fixtures (fake_example, FakeCookieStore, provider test
+# seams) so the sibling `codexbar` app crate's tests can reuse them.
+test-support = []
 
 [dependencies]
 # Async runtime
@@ -65,9 +69,6 @@ base64 = "0.22"
 # Hashing for update verification
 sha2 = "0.10"
 
-# Secure credential storage
-keyring = "3"
-
 # UUID generation
 uuid = { version = "1", features = ["v4", "serde"] }
 
@@ -86,8 +87,6 @@ portable-pty = "0.9"
 # Dirs - standard directories
 dirs = "6"
 
-# Open URLs in browser
-open = "5"
 fluent-templates = "0.13"
 unic-langid = "0.9"
 
@@ -118,14 +117,8 @@ windows = { version = "0.58", features = [
 winreg = "0.55"
 
 [dev-dependencies]
-tokio-test = "0.4"
 tempfile = "3"
-mockito = "1.4"
 proptest = { version = "1.12", default-features = false, features = ["std"] }
-
-[[bin]]
-name = "codexbar"
-path = "src/main.rs"
 
 [lints]
 workspace = true

@@ -27,6 +27,130 @@ function Test-DocsOnlyDiff {
 
 <#
 .SYNOPSIS
+    True when one repo-relative changed path is safe for the frontend-only
+    skip: docs-only (the same set Test-DocsOnlyDiff accepts) or a frontend
+    file the Windows Rust slices cannot observe, and not on the never-skip
+    list. A -NeverSkipPaths entry ending in '/' is a directory prefix; any
+    other entry is an exact repo-relative file path. Git paths and globs are
+    case-sensitive, so every match is ordinal.
+#>
+function Test-FrontendSkipSafePath {
+    param(
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Path,
+        [AllowEmptyCollection()][string[]]$NeverSkipPaths
+    )
+
+    foreach ($entry in @($NeverSkipPaths)) {
+        if ([string]::IsNullOrEmpty($entry)) { continue }
+        if ($entry.EndsWith('/')) {
+            if ($Path.StartsWith($entry, [System.StringComparison]::Ordinal)) { return $false }
+        } elseif ($Path -ceq $entry) {
+            return $false
+        }
+    }
+
+    if ($Path -cmatch '^(docs/.*|.*\.md)$') { return $true }
+
+    # The frontend tree the ci-frontend slice owns: src/** plus the manifest,
+    # lockfile, configs, entry HTML and the scripts/, tools/ and public/
+    # folders. Everything else under apps/desktop-tauri (src-tauri/, dist/,
+    # node_modules/, oxlint.config.ts, pnpm-workspace.yaml, .npmrc) is not
+    # listed and runs the checks.
+    if ($Path -cmatch '^apps/desktop-tauri/src/') { return $true }
+    if ($Path -cmatch '^apps/desktop-tauri/(scripts|tools|public)/') { return $true }
+    if ($Path -cmatch '^apps/desktop-tauri/(package\.json|pnpm-lock\.yaml|proof\.html|index\.html)$') { return $true }
+    if ($Path -cmatch '^apps/desktop-tauri/(vite\.config\.|vitest\.config\.|eslint\.config\.)[^/]*$') { return $true }
+    if ($Path -cmatch '^apps/desktop-tauri/tsconfig[^/]*\.json$') { return $true }
+
+    return $false
+}
+
+<#
+.SYNOPSIS
+    Frontend-only diff test for the hosted pr-check's third skip gate: every
+    changed path must be docs-only or frontend skip-safe, and none may match
+    -NeverSkipPaths. Pure: the caller supplies the changed paths and the
+    never-skip list (Get-FrontendNeverSkipPaths).
+#>
+function Test-FrontendOnlyDiff {
+    param(
+        [AllowEmptyCollection()][string[]]$ChangedFiles,
+        [AllowEmptyCollection()][string[]]$NeverSkipPaths
+    )
+
+    $unsafeFiles = @(
+        $ChangedFiles | Where-Object {
+            $_ -and -not (Test-FrontendSkipSafePath -Path $_ -NeverSkipPaths $NeverSkipPaths)
+        }
+    )
+    return ($unsafeFiles.Count -eq 0)
+}
+
+<#
+.SYNOPSIS
+    Repo-relative paths (forward slashes, sorted, deduplicated) of every file
+    a Rust crate pulls in at compile time with include_str! or
+    include_bytes!. Scans rust/**/*.rs and apps/desktop-tauri/src-tauri/**/*.rs
+    for the literal form include_(str|bytes)!("<path>") and resolves each
+    path against the folder of the .rs file that names it; targets outside
+    the repo are dropped, and concat!-style dynamic includes never match the
+    literal pattern (today's only one is crate-internal). Missing scan roots
+    are skipped; any read failure throws so the caller can fail open to the
+    full checks.
+#>
+function Get-RustIncludedPaths {
+    param([Parameter(Mandatory)][string]$RepoRoot)
+
+    $rootFull = [IO.Path]::GetFullPath($RepoRoot)
+    if (-not $rootFull.EndsWith([IO.Path]::DirectorySeparatorChar)) {
+        $rootFull += [IO.Path]::DirectorySeparatorChar
+    }
+    $found = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+    foreach ($scanRoot in @('rust', 'apps/desktop-tauri/src-tauri')) {
+        $scanFull = Join-Path $RepoRoot $scanRoot
+        if (-not (Test-Path -LiteralPath $scanFull -PathType Container)) { continue }
+        foreach ($rsFile in @(Get-ChildItem -LiteralPath $scanFull -Recurse -Filter '*.rs' -File)) {
+            $rsText = [IO.File]::ReadAllText($rsFile.FullName)
+            foreach ($incMatch in [regex]::Matches($rsText, 'include_(?:str|bytes)!\(\s*"([^"]+)"\s*\)')) {
+                $target = [IO.Path]::GetFullPath((Join-Path (Split-Path -Parent $rsFile.FullName) $incMatch.Groups[1].Value))
+                if (-not $target.StartsWith($rootFull, [System.StringComparison]::OrdinalIgnoreCase)) { continue }
+                [void]$found.Add($target.Substring($rootFull.Length).Replace('\', '/'))
+            }
+        }
+    }
+    return @($found | Sort-Object)
+}
+
+<#
+.SYNOPSIS
+    The never-skip list for the frontend-only gate: repo-relative paths (a
+    trailing '/' marks a directory prefix) inside the frontend tree that the
+    Windows pr-check still reads or writes. Test-FrontendOnlyDiff treats any
+    changed path matching an entry as unsafe. Entries outside the skip-safe
+    set are harmless: those paths already run the checks.
+#>
+function Get-FrontendNeverSkipPaths {
+    param([Parameter(Mandatory)][string]$RepoRoot)
+
+    $paths = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+    # The 'Generated bridge types are committed' step in scripts/local-check.ps1
+    # checks this whole directory with git status, and the ts-rs export tests
+    # (export_to = "../../src/types/generated/") plus bridge_names.rs rewrite it.
+    [void]$paths.Add('apps/desktop-tauri/src/types/generated/')
+    # rust/src/currency.rs test
+    # currency_catalog_typescript_matches_the_checked_in_module reads this
+    # generated TypeScript module at test time.
+    [void]$paths.Add('apps/desktop-tauri/src/lib/currencyCatalog.generated.ts')
+    # Every file a Rust crate embeds at compile time, computed from the
+    # sources so a new embed fails open instead of slipping through the skip.
+    foreach ($included in (Get-RustIncludedPaths -RepoRoot $RepoRoot)) {
+        [void]$paths.Add($included)
+    }
+    return @($paths | Sort-Object)
+}
+
+<#
+.SYNOPSIS
     True for pushes that always run the full checks and never take the
     docs-only skip: main/master, and GitHub merge-queue builds, which push to
     gh-readonly-queue/<base>/pr-<N>-<sha> and carry no PR URL.
@@ -36,6 +160,24 @@ function Test-MainLikePushBranch {
 
     if ($Branch -in @('main', 'master')) { return $true }
     return ($Branch -match '^gh-readonly-queue/')
+}
+
+<#
+.SYNOPSIS
+    True when the proven-tree gate (Gate 2b) evaluates this build: a
+    main/master push or a merge-queue push (gh-readonly-queue/...) that is not
+    a PR build. PR builds and every other branch never reach the gate. A queue
+    commit's parents are the base head and the PR head, so a merge tree equal
+    to the PR head's tree can prove itself the same way a main push can.
+#>
+function Test-ProvenTreeGateApplies {
+    param(
+        [AllowEmptyString()][string]$Branch,
+        [AllowEmptyString()][string]$PrUrl
+    )
+
+    if (-not [string]::IsNullOrWhiteSpace($PrUrl)) { return $false }
+    return (Test-MainLikePushBranch -Branch $Branch)
 }
 
 <#
@@ -150,9 +292,10 @@ function Assert-FileSha256 {
 <#
 .SYNOPSIS
     Map a CircleCI node to its pr-check slice. Pure: the node values come in as
-    strings (CIRCLE_NODE_INDEX / CIRCLE_NODE_TOTAL). A numeric total of 4 splits
-    the work: node 0 runs ci-rust-checks, node 1 runs ci-tests-a, node 2
-    runs ci-frontend and node 3 runs ci-tests-b. Any other split total throws, so a parallelism change can never
+    strings (CIRCLE_NODE_INDEX / CIRCLE_NODE_TOTAL). A numeric total of 3 splits
+    the work: node 0 runs ci-rust-checks, node 1 runs ci-tests-a and node 2
+    runs ci-tests-b. ci-frontend runs on Linux in
+    .github/workflows/frontend-check.yml, not on CircleCI. Any other split total throws, so a parallelism change can never
     silently drop a slice. A missing, non-numeric or 1 total runs the full 'ci'
     slice.
 #>
@@ -166,8 +309,8 @@ function Get-CiSliceForNode {
     if (-not [int]::TryParse($NodeTotal, [ref]$total) -or $total -le 1) {
         return 'ci'
     }
-    if ($total -ne 4) {
-        throw "CIRCLE_NODE_TOTAL=$total is not supported: pr-check splits over exactly 4 nodes."
+    if ($total -ne 3) {
+        throw "CIRCLE_NODE_TOTAL=$total is not supported: pr-check splits over exactly 3 nodes."
     }
     $index = 0
     if (-not [int]::TryParse($NodeIndex, [ref]$index)) {
@@ -176,19 +319,18 @@ function Get-CiSliceForNode {
     switch ($index) {
         0 { return 'ci-rust-checks' }
         1 { return 'ci-tests-a' }
-        2 { return 'ci-frontend' }
-        3 { return 'ci-tests-b' }
-        default { throw "No CI slice for node $index of ${total}: only nodes 0 to 3 are defined." }
+        2 { return 'ci-tests-b' }
+        default { throw "No CI slice for node $index of ${total}: only nodes 0 to 2 are defined." }
     }
 }
 
 <#
 .SYNOPSIS
-    Decide whether a main/master push can skip the full checks because a parent
-    commit with the same git tree already passed pr-check. Pure: the caller
-    supplies the HEAD tree and, per parent, its Sha, Tree and the state of its
-    'ci/circleci: pr-check' commit status ('' when absent). Anything unexpected
-    runs the full checks.
+    Decide whether a main/master or merge-queue push can skip the full checks
+    because a parent commit with the same git tree already passed pr-check.
+    Pure: the caller supplies the HEAD tree and, per parent, its Sha, Tree and
+    the state of its 'ci/circleci: pr-check' commit status ('' when absent).
+    Anything unexpected runs the full checks.
 #>
 function Get-ProvenTreeDecision {
     param(
@@ -621,7 +763,8 @@ function Get-ProvenSkipSliceAction {
 <#
 .SYNOPSIS
     True only when the gate wrote .circleci-refresh-check for this very job: a
-    main push that is not a PR build (master never refreshes), with marker text equal to the
+    main push that is not a PR build (master and merge-queue builds never
+    refresh), with marker text equal to the
     non-empty CIRCLE_WORKFLOW_JOB_ID. A marker committed to the tree cannot know
     that id, so it never turns the cache-age halt on.
 #>
@@ -672,6 +815,97 @@ function Format-SetupTimingLine {
     )
     $secondsText = [math]::Round($Seconds, 1).ToString('0.0', [System.Globalization.CultureInfo]::InvariantCulture)
     return ('{0,-32} {1,8}' -f $Name, $secondsText)
+}
+
+# One row of step-timings-<slice>.txt, the same shape local-check.ps1's
+# Write-StepTimings writes: name padded to 48 columns, seconds to one decimal.
+function Format-StepTimingLine {
+    param(
+        [Parameter(Mandatory)][string]$Name,
+        [Parameter(Mandatory)][double]$Seconds
+    )
+    $secondsText = [math]::Round($Seconds, 1).ToString('0.0', [System.Globalization.CultureInfo]::InvariantCulture)
+    return ('{0,-48} {1,10}' -f $Name, $secondsText)
+}
+
+<#
+.SYNOPSIS
+    Parse libtest --format json output (one JSON object per line) into rows for
+    the per-test timing report: every "type":"test" event "ok" or "failed"
+    that carries exec_time, in file order. exec_time may be a JSON number of
+    seconds or a string like "0.000s"; both normalize to seconds. Suite events,
+    started/ignored/bench tests, lines without exec_time and non-JSON lines are
+    skipped.
+#>
+function Get-TestTimeRows {
+    param([AllowNull()][AllowEmptyCollection()][string[]]$Lines)
+
+    $rows = [System.Collections.Generic.List[object]]::new()
+    $invariant = [System.Globalization.CultureInfo]::InvariantCulture
+    foreach ($line in @($Lines)) {
+        if ($null -eq $line) { continue }
+        $text = [string]$line
+        if ($text -notmatch '"type"\s*:\s*"test"') { continue }
+        if ($text -notmatch 'exec_time') { continue }
+        try {
+            $entry = $text | ConvertFrom-Json
+            if ($null -eq $entry -or [string]$entry.type -cne 'test') { continue }
+            if ([string]$entry.event -cnotin @('ok', 'failed')) { continue }
+            $seconds = $null
+            $rawTime = $entry.exec_time
+            if ($rawTime -is [double] -or $rawTime -is [single] -or $rawTime -is [decimal] -or
+                $rawTime -is [int] -or $rawTime -is [long]) {
+                $seconds = [double]$rawTime
+            } elseif ($null -ne $rawTime) {
+                $rawText = ([string]$rawTime).Trim()
+                if ($rawText.EndsWith('s')) { $rawText = $rawText.Substring(0, $rawText.Length - 1) }
+                $parsed = 0.0
+                if ([double]::TryParse($rawText, [System.Globalization.NumberStyles]::Float, $invariant, [ref]$parsed)) {
+                    $seconds = $parsed
+                }
+            }
+            if ($null -eq $seconds) { continue }
+            $rows.Add([pscustomobject]@{
+                Name    = [string]$entry.name
+                Seconds = [double]$seconds
+                Event   = [string]$entry.event
+            })
+        } catch { continue }
+    }
+    return $rows.ToArray()
+}
+
+<#
+.SYNOPSIS
+    Render Get-TestTimeRows output as the per-test timing table: a header, a
+    column row, up to $Top rows of "seconds  test-name" sorted slowest first,
+    and a summary with the total exec_time and the count over one second. The
+    caller prints the lines and writes the same text to test-times-<slice>.txt.
+#>
+function Format-TestTimeTable {
+    param(
+        [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Rows,
+        [int]$Top = 30
+    )
+
+    $invariant = [System.Globalization.CultureInfo]::InvariantCulture
+    $rowList = @($Rows | Where-Object { $null -ne $_ })
+    $sorted = @($rowList | Sort-Object { [double]$_.Seconds } -Descending)
+    $lines = [System.Collections.Generic.List[string]]::new()
+    $lines.Add("per-test exec_time in seconds (slowest first, top $Top of $($rowList.Count))")
+    $lines.Add(('seconds'.PadLeft(10)) + '  test')
+    foreach ($row in @($sorted | Select-Object -First $Top)) {
+        $secondsText = ([double]$row.Seconds).ToString('0.000', $invariant)
+        $lines.Add($secondsText.PadLeft(10) + '  ' + [string]$row.Name)
+    }
+    $total = 0.0
+    $overOne = 0
+    foreach ($row in $rowList) {
+        $total += [double]$row.Seconds
+        if ([double]$row.Seconds -gt 1) { $overOne++ }
+    }
+    $lines.Add('total exec_time ' + $total.ToString('0.0', $invariant) + 's across ' + $rowList.Count + ' tests; ' + $overOne + ' over 1s')
+    return $lines.ToArray()
 }
 
 # rustc keeps each crate's incremental state in sessions named
@@ -725,6 +959,63 @@ function Remove-StaleIncrementalSessions {
     return $removed
 }
 
+# Workspace crate names for Remove-StaleWorkspaceOutputs, read from
+# 'cargo metadata --no-deps --format-version 1' so a crate added to the
+# workspace (the upcoming split crates) is pruned without a script edit.
+# Only lib, bin and example target names are kept (see
+# Get-WorkspaceCrateNamesFromMetadata); each name gets the '-' to '_' mapping
+# rustc applies to crate names.
+# Throws when cargo fails or lists no prunable targets: the caller falls back to the
+# built-in list and logs why, so this never fails the job on its own.
+function Get-WorkspaceCrateNames {
+    param([Parameter(Mandatory)][string]$RepoRoot)
+
+    # Same ProcessStartInfo pattern as Get-BuildScriptStampFromRepo: git and
+    # cargo resolve through PATH, stdout is read as UTF-8, stderr is inherited
+    # so diagnostics reach the job log and can never fill a pipe buffer.
+    $startInfo = New-Object System.Diagnostics.ProcessStartInfo
+    $startInfo.FileName = 'cargo'
+    $startInfo.Arguments = 'metadata --no-deps --format-version 1'
+    $startInfo.WorkingDirectory = $RepoRoot
+    $startInfo.UseShellExecute = $false
+    $startInfo.CreateNoWindow = $true
+    $startInfo.RedirectStandardOutput = $true
+    $startInfo.StandardOutputEncoding = New-Object System.Text.UTF8Encoding($false)
+    $process = [System.Diagnostics.Process]::Start($startInfo)
+    $output = $process.StandardOutput.ReadToEnd()
+    $process.WaitForExit()
+    if ($process.ExitCode -ne 0) { throw "cargo metadata --no-deps failed with exit code $($process.ExitCode)" }
+    return Get-WorkspaceCrateNamesFromMetadata -MetadataJson $output
+}
+
+# Library, binary and example targets only. A build script's outputs are not
+# rewritten when codexbar rebuilds, and test or bench targets can share a
+# third-party crate's name, so pruning by those names would delete live files.
+function Get-WorkspaceCrateNamesFromMetadata {
+    param([AllowEmptyString()][string]$MetadataJson)
+
+    $metadata = $null
+    if (-not [string]::IsNullOrWhiteSpace($MetadataJson)) { $metadata = $MetadataJson | ConvertFrom-Json }
+    if ($null -eq $metadata) { throw 'cargo metadata returned no JSON.' }
+
+    $prunableKinds = @('lib', 'rlib', 'dylib', 'cdylib', 'staticlib', 'proc-macro', 'bin', 'example')
+    $names = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+    foreach ($package in @($metadata.packages)) {
+        foreach ($target in @($package.targets)) {
+            $name = [string]$target.name
+            $kinds = @($target.kind | ForEach-Object { [string]$_ })
+            $prunable = @($kinds | Where-Object { $prunableKinds -contains $_ }).Count -gt 0
+            if ($prunable -and -not [string]::IsNullOrWhiteSpace($name)) {
+                [void]$names.Add($name.Replace('-', '_'))
+            }
+        }
+    }
+    if ($names.Count -eq 0) { throw 'cargo metadata listed no workspace targets.' }
+    $sorted = [string[]]$names
+    [Array]::Sort($sorted, [System.StringComparer]::Ordinal)
+    return $sorted
+}
+
 # CircleCI only, right before the target cache is saved, next to
 # Remove-StaleIncrementalSessions: when this job rebuilt the codexbar library
 # (its .fingerprint/codexbar-<hash>/lib-codexbar entry written at or after the job start), every
@@ -736,10 +1027,16 @@ function Remove-StaleIncrementalSessions {
 # anything written during this job are never touched. Deleting an output is
 # always safe (cargo rebuilds it), it only costs time, so the trigger keeps
 # the prune off jobs that did not rebuild. Per-item failures skip that item.
+#
+# -WorkspaceCrateNames carries the crate names the patterns match, normally
+# from Get-WorkspaceCrateNames (cargo metadata) gathered once by the caller.
+# An empty or missing list falls back to the crates the prune covered before
+# the names came from the workspace, so the prune never goes blind.
 function Remove-StaleWorkspaceOutputs {
     param(
         [Parameter(Mandatory)][string]$TargetDebugDir,
-        [Parameter(Mandatory)][datetime]$JobStartUtc
+        [Parameter(Mandatory)][datetime]$JobStartUtc,
+        [AllowNull()][AllowEmptyCollection()][string[]]$WorkspaceCrateNames = @()
     )
 
     $result = [pscustomobject]@{ Triggered = $false; FilesRemoved = 0; DirsRemoved = 0; BytesRemoved = [long]0 }
@@ -765,9 +1062,26 @@ function Remove-StaleWorkspaceOutputs {
     if (-not $triggered) { return $result }
     $result.Triggered = $true
 
-    $depsPattern = '^(lib)?(codexbar|codexbar_desktop_tauri)-[0-9a-f]{16}\.'
-    $examplesPattern = '^fake_[a-z0-9_]+-[0-9a-f]{16}\.'
-    $incrementalPattern = '^(codexbar|codexbar_desktop_tauri|fake_[a-z0-9_]+)-[0-9a-z]+$'
+    # The crate names come from the caller (cargo metadata over the workspace);
+    # an empty list falls back to the crates the prune covered before the names
+    # were read from the workspace. fake_* stays a wildcard so example targets
+    # the metadata did not name are still covered.
+    $crateNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+    foreach ($crateName in @($WorkspaceCrateNames)) {
+        if ([string]::IsNullOrWhiteSpace($crateName)) { continue }
+        [void]$crateNames.Add(([string]$crateName).Replace('-', '_'))
+    }
+    if ($crateNames.Count -eq 0) {
+        [void]$crateNames.Add('codexbar')
+        [void]$crateNames.Add('codexbar_desktop_tauri')
+    }
+    $nameList = [string[]]$crateNames
+    [Array]::Sort($nameList, [System.StringComparer]::Ordinal)
+    $nameAlt = (@($nameList | ForEach-Object { [regex]::Escape($_) })) -join '|'
+
+    $depsPattern = "^(lib)?($nameAlt)-[0-9a-f]{16}\."
+    $examplesPattern = "^($nameAlt|fake_[a-z0-9_]+)-[0-9a-f]{16}\."
+    $incrementalPattern = "^($nameAlt|fake_[a-z0-9_]+)-[0-9a-z]+$"
 
     foreach ($file in [System.IO.Directory]::GetFiles($depsDir)) {
         $name = [System.IO.Path]::GetFileName($file)
@@ -817,6 +1131,40 @@ function Remove-StaleWorkspaceOutputs {
     }
 
     return $result
+}
+
+# Byte size of what the target cache save carries, bucketed by top folder:
+# deps, incremental, build and .fingerprint under target\debug plus 'other'
+# for everything else (debug root files, examples, cargo timings, the source
+# manifest, files outside debug). Diagnostics for the pre-save log line only:
+# a missing dir reads as all zeros, unreadable entries are skipped, and a
+# mid-walk failure keeps the buckets counted so far.
+function Get-TargetCacheFolderSizes {
+    param([Parameter(Mandatory)][string]$TargetDir)
+
+    $buckets = [ordered]@{
+        deps           = [long]0
+        incremental    = [long]0
+        build          = [long]0
+        '.fingerprint' = [long]0
+        other          = [long]0
+    }
+    if (-not [System.IO.Directory]::Exists($TargetDir)) { return $buckets }
+    try {
+        foreach ($file in [System.IO.Directory]::EnumerateFiles($TargetDir, '*', [System.IO.SearchOption]::AllDirectories)) {
+            try {
+                $size = ([System.IO.FileInfo]::new($file)).Length
+            } catch { continue }
+            $relative = $file.Substring($TargetDir.Length).TrimStart([char[]]@('\', '/'))
+            $segments = $relative -split '[\\/]'
+            $bucket = 'other'
+            if ($segments.Count -ge 2 -and $segments[0] -ceq 'debug' -and $buckets.Contains($segments[1])) {
+                $bucket = $segments[1]
+            }
+            $buckets[$bucket] += $size
+        }
+    } catch { }
+    return $buckets
 }
 
 <#

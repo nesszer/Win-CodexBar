@@ -408,7 +408,7 @@ mod parsers;
 pub mod pi_family;
 mod remote;
 pub use focus::{focus_session, request_session_attention};
-pub(crate) use remote::RemoteDiscoveryGate;
+pub use remote::RemoteDiscoveryGate;
 use remote::{HiddenProcessSpawner, RemoteContext};
 
 struct CodexRollout {
@@ -891,7 +891,7 @@ impl AgentSessionDiscovery {
     /// Discovery with an explicit remote gate. The CLI passes
     /// `RemoteDiscoveryGate::explicit_request()` because its `--ssh-host` and Tailscale
     /// discovery are direct requests that do not depend on desktop settings.
-    pub(crate) async fn scan_with_gate(
+    pub async fn scan_with_gate(
         &self,
         mode: AgentSessionDiscoveryMode,
         gate: RemoteDiscoveryGate,

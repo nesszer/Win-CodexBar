@@ -60,14 +60,14 @@ struct ImportTarget {
 
 impl ImportTarget {
     fn resolve(pid: codexbar::core::ProviderId, settings: &Settings) -> Option<Self> {
-        if let Some(scope) = codexbar::core::instantiate_provider(pid).cookie_request_scope() {
+        if let Some(scope) = codexbar::providers::instantiate_provider(pid).cookie_request_scope() {
             return Some(Self {
                 host: scope.host,
                 scan_domain: scope.scan_domain,
                 scope: Some(scope),
             });
         }
-        let host = codexbar::core::provider_cookie_domain(pid, settings)?;
+        let host = codexbar::providers::provider_cookie_domain(pid, settings)?;
         Some(Self {
             host,
             scan_domain: host,
@@ -91,6 +91,7 @@ impl ImportTarget {
 /// Returns the updated manual-cookies list on success.
 #[tauri::command]
 pub fn import_browser_cookies(
+    app: tauri::AppHandle,
     provider_id: String,
     browser_type: String,
 ) -> Result<Vec<CookieInfoBridge>, String> {
@@ -128,6 +129,7 @@ pub fn import_browser_cookies(
     let mut manual = ManualCookies::load();
     manual.set(pid.cli_name(), &cookie_header);
     manual.save().map_err(|e| e.to_string())?;
+    super::provider_refresh::credentials_changed(&app, pid);
 
     Ok(get_manual_cookies())
 }
@@ -174,7 +176,7 @@ mod tests {
             .copied()
             .find(|pid| {
                 pid.cookie_domain().is_some()
-                    && codexbar::core::instantiate_provider(*pid)
+                    && codexbar::providers::instantiate_provider(*pid)
                         .cookie_request_scope()
                         .is_none()
             })
@@ -182,7 +184,7 @@ mod tests {
         let target = ImportTarget::resolve(pid, &settings).unwrap();
         assert_eq!(
             Some(target.host),
-            codexbar::core::provider_cookie_domain(pid, &settings)
+            codexbar::providers::provider_cookie_domain(pid, &settings)
         );
         assert_eq!(target.scan_domain, target.host);
 

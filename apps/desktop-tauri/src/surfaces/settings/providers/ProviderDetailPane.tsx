@@ -151,6 +151,9 @@ export function ProviderDetailPane({
   // A load started for another provider (e.g. a credential save that finished
   // after the selection changed) must not replace the current provider.
   const selectedProviderId = useRef(providerId);
+  // Shown beside the revoke button; the pane-level error only renders
+  // while no detail is loaded.
+  const [revokeError, setRevokeError] = useState<string | null>(null);
   // When the detail was last requested; drives the once-a-minute silent reload.
   const detailRequestedAt = useRef(0);
   selectedProviderId.current = providerId;
@@ -162,8 +165,18 @@ export function ProviderDetailPane({
     markCodeCopied: markLoginCodeCopied,
   } = useLoginPhase(providerId);
 
-  const load = useCallback(async (id: string, signal?: { stale: boolean }) => {
+  const load = useCallback(async (
+    id: string,
+    signal?: { stale: boolean },
+    { keepRevokeError = false }: { keepRevokeError?: boolean } = {},
+  ) => {
     const isStale = () => signal?.stale === true || selectedProviderId.current !== id;
+    // A reload for a provider that is no longer selected (a save that finished
+    // after the switch) would only be dropped; it must not touch this pane.
+    if (isStale()) return;
+    // A revoke failure belongs to the reload the revoke started; any later
+    // load reports only its own outcome.
+    if (!keepRevokeError) setRevokeError(null);
     dispatch({ type: "LOAD_START" });
     detailRequestedAt.current = Date.now();
     try {
@@ -246,6 +259,7 @@ export function ProviderDetailPane({
   }, []);
 
   useEffect(() => {
+    setRevokeError(null);
     if (!providerId) {
       dispatch({ type: "LOAD_CLEAR", mode: "empty" });
       return;
@@ -319,7 +333,9 @@ export function ProviderDetailPane({
     return emptyDetail(t("StateLoadingProviders"));
   }
   if (error && !detail) {
-    return emptyDetail(`${t("StateError")}: ${error}`, true);
+    // A failed revoke followed by a failed reload: keep saying what wasn't removed.
+    const message = revokeError ? `${revokeError} ${error}` : error;
+    return emptyDetail(`${t("StateError")}: ${message}`, true);
   }
   if (!detail) return null;
 
@@ -356,15 +372,26 @@ export function ProviderDetailPane({
 
   const handleRevokeCredentials = async () => {
     setBusy(true);
-    dispatch({ type: "SET_ERROR", error: null });
+    setRevokeError(null);
+    let failure: { error: unknown } | null = null;
     try {
       await revokeProviderCredentials(detail.id);
-      dispatch({ type: "BUMP_CREDENTIAL_REVISION" });
-      await load(detail.id);
     } catch (e) {
-      setErr(e);
+      failure = { error: e };
+    }
+    try {
+      // Reload after a failure too: revoke tries every store, so some may
+      // have been cleared even when another one failed.
+      dispatch({ type: "BUMP_CREDENTIAL_REVISION" });
+      await load(detail.id, undefined, { keepRevokeError: true });
+    } catch (e) {
+      failure ??= { error: e };
     } finally {
       setBusy(false);
+    }
+    // A revoke for a provider that is no longer selected says nothing here.
+    if (failure && selectedProviderId.current === detail.id) {
+      setRevokeError(String(failure.error));
     }
   };
 
@@ -550,6 +577,7 @@ export function ProviderDetailPane({
           status={credentialStatus}
           busy={busy}
           onRevoke={handleRevokeCredentials}
+          error={revokeError}
           t={t}
         />
       </SettingsGroup>

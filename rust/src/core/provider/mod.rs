@@ -3,6 +3,7 @@
 mod context;
 mod error;
 mod id;
+pub mod pace_dispatch;
 mod setup;
 mod spec;
 mod traits;

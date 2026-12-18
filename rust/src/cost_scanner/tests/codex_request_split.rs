@@ -77,6 +77,80 @@ fn two_200k_astra_requests_cost_four_dollars_inside_the_debounce_window() {
     );
 }
 
+/// One more gpt-6-astra request line of 200,000 input and 5 output tokens,
+/// `offset` seconds after the fixture start, carrying running totals for
+/// `count` requests.
+fn astra_request_line(offset: i64, count: i64) -> String {
+    let stamp = (recent_codex_fixture_time() + Duration::seconds(offset))
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string();
+    format!(
+        r#"{{"timestamp":"{stamp}","type":"event_msg","payload":{{"type":"token_count","info":{{"model":"gpt-6-astra","last_token_usage":{{"input_tokens":200000,"cached_input_tokens":0,"output_tokens":5}},"total_token_usage":{{"input_tokens":{},"cached_input_tokens":0,"output_tokens":{}}}}}}}}}"#,
+        200_000 * count,
+        5 * count
+    )
+}
+
+/// The start of a line Codex has not finished writing yet.
+const UNFINISHED_LINE: &str =
+    r#"{"timestamp":"2026-01-01T00:00:00.000Z","type":"event_msg","payload":{"type":"tok"#;
+
+fn append(path: &Path, text: &str) {
+    use std::io::Write;
+    let mut file = std::fs::OpenOptions::new().append(true).open(path).unwrap();
+    file.write_all(text.as_bytes()).unwrap();
+}
+
+#[test]
+fn two_200k_requests_in_a_file_still_being_written_cost_four_dollars() {
+    let (_root, sessions, cache_root) = codex_scan_dirs();
+    let path = write_two_astra_requests(&sessions);
+    append(&path, UNFINISHED_LINE);
+    let scanner = app_scanner(7, &cache_root, &sessions);
+    let (summary, _, cache) = scanner.scan_codex_detailed_with_cache(None);
+    assert!(
+        !cache
+            .codex_source_rows
+            .contains_key(&path.to_string_lossy().to_string()),
+        "precondition: a file with an unfinished line keeps no source rows"
+    );
+    assert!(
+        (summary.total_cost_usd - TWO_ASTRA_REQUESTS_COST).abs() < 1e-9,
+        "active file: expected 4.0005, got {}",
+        summary.total_cost_usd
+    );
+}
+
+#[test]
+fn an_active_file_keeps_per_request_pricing_across_a_reload_and_an_append() {
+    let (_root, sessions, cache_root) = codex_scan_dirs();
+    let path = write_two_astra_requests(&sessions);
+    append(&path, UNFINISHED_LINE);
+    app_scanner(7, &cache_root, &sessions).scan_codex_detailed_with_cache(None);
+
+    // Codex finishes nothing new on the old line; it writes a third request
+    // after it and starts another line. A fresh scanner reads the saved cache.
+    append(
+        &path,
+        &format!("\n{}\n{UNFINISHED_LINE}", astra_request_line(2, 3)),
+    );
+    let (summary, _, cache) =
+        app_scanner(7, &cache_root, &sessions).scan_codex_detailed_with_cache(None);
+    assert!(
+        !cache
+            .codex_source_rows
+            .contains_key(&path.to_string_lossy().to_string()),
+        "precondition: the file still keeps no source rows"
+    );
+    // Three 200,000-input requests at $2.00 each, plus 15 output tokens.
+    let expected = 6.0 + 15.0 * 5e-5;
+    assert!(
+        (summary.total_cost_usd - expected).abs() < 1e-9,
+        "after reload and append: expected {expected}, got {}",
+        summary.total_cost_usd
+    );
+}
+
 // ----- request-level cache fixtures -------------------------------------------
 
 const DAY: &str = "2026-09-08";

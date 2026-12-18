@@ -556,7 +556,7 @@ fn powershell_single_quoted(value: &str) -> String {
 /// Absolute path to Windows PowerShell. Never a bare name: a bare name is searched on the
 /// parent PATH, which can hold `.`, so a copy in the working directory could run.
 /// Hosts other than Windows have no such binary, so the bare name is returned there unchanged.
-pub(crate) fn windows_powershell_path() -> PathBuf {
+pub fn windows_powershell_path() -> PathBuf {
     #[cfg(windows)]
     {
         let root = std::env::var_os("SystemRoot")

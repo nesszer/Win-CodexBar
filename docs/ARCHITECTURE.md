@@ -6,16 +6,20 @@ This page shows how Win-CodexBar is put together: the crates, the windows, and h
 
 | Area | Path | Role |
 | --- | --- | --- |
-| Shared backend and CLI | `rust/` (crate `codexbar`) | Providers, settings, browser cookies, tray icon pixels, the CLI |
+| Shared backend | `rust/` (crate `codexbar-base`, lib `codexbar_base`) | Settings, browser cookies, tray icon pixels, shared contracts |
+| Provider kit | `rust/provider-kit/` (crate `codexbar-provider-kit`, lib `codexbar_provider_kit`) | Shared provider helpers: bounded reads, browser-cookie sessions, API-key resolution, format/JSON readers |
+| Providers | `rust/providers/` (crate `codexbar-providers`, lib `codexbar_providers`) | The provider facade: `dispatch`, `fetch_context_builder` and the providers that call them; re-exports the kit helpers and every group crate |
+| Provider groups | `rust/provider-groups/<group>/` (crate `codexbar-providers-<group>`) | One crate per provider group; the groups are listed in `rust/provider-groups/groups.json` and `rust/provider-groups/split.mjs` is the generator that moves providers |
+| CLI and binary | `rust/app/` (crate `codexbar`) | CLI subcommands, `codexbar login`, the `codexbar` binary; re-exports `codexbar_base::*` and `codexbar_providers::providers` |
 | Desktop shell | `apps/desktop-tauri/src-tauri/` (crate `codexbar-desktop-tauri`) | Tauri 2 host: tray, windows, commands, float bar, proof harness |
 | Frontend | `apps/desktop-tauri/src/` | React 18 and Vite: tray panel, Settings, float bar |
 
-The root `Cargo.toml` is a workspace with the members `rust` and `apps/desktop-tauri/src-tauri`. The Tauri crate is the default member. It depends on `codexbar = { path = "../../../rust" }`.
+The root `Cargo.toml` is a workspace with the members `rust`, `rust/provider-kit`, every `rust/provider-groups/<group>/` crate, `rust/providers`, `rust/app` and `apps/desktop-tauri/src-tauri`. The Tauri crate is the default member. It depends on `codexbar = { path = "../../../rust/app", features = ["ts"] }`.
 
 ## Entry points
 
 - **Desktop app:** `apps/desktop-tauri/src-tauri/src/main.rs`. It loads settings, reads the proof harness variables, sets up the tray and float bar, starts auto refresh and registers the commands. Cargo builds it as `codexbar-desktop-tauri.exe`.
-- **CLI:** `rust/src/main.rs`. It has no GUI. Run with no subcommand, it prints a hint and exits with code 64. Cargo builds it as `codexbar.exe`.
+- **CLI:** `rust/app/src/main.rs`. It has no GUI. Run with no subcommand, it prints a hint and exits with code 64. Cargo builds it as `codexbar.exe`.
 - **Frontend:** `apps/desktop-tauri/src/App.tsx` picks the surface from the window label.
 
 Release builds rename both binaries. See [BUILDING.md](./BUILDING.md#build-a-release-on-windows).
@@ -56,7 +60,7 @@ The float bar is an optional always-on-top strip. `floatbar/` owns it. Its windo
 
 ### Provider refresh
 
-1. `codexbar::core::instantiate_provider` in `rust/src/core/provider_factory.rs` builds each provider. It is the only provider factory.
+1. `codexbar::providers::instantiate_provider` in `rust/providers/src/providers/dispatch.rs` builds each provider. It is the only provider factory.
 2. `commands/providers.rs` in the shell calls `Provider::fetch_usage`. It runs at most 8 fetches at once.
 3. Each fetch has a timeout: 75 seconds for Claude, Codex and Copilot, and 35 seconds for the others. LiteLLM gets 40 seconds when optional details are on. A longer web timeout in settings (plus 5 seconds) can raise the 35-second and 40-second timeouts, but never above 65 seconds. It doesn't change the 75-second timeout for Claude, Codex and Copilot.
 4. Results go into `AppState.provider_cache`.
@@ -89,7 +93,7 @@ The shell sends these Tauri events (`events.rs`): `surface-mode-changed`, `provi
 
 Pace compares how much of a window you have used with how much time of it has passed. `commands/bridge/pace.rs` scores it into seven stages, from `far_behind` to `far_ahead`.
 
-Session and weekly windows get pace from their length and reset time. Providers that refill on a billing date opt in to reset-window pace: each declares a `PACE_CAPABILITY` in its own module, and `pace_capability()` in `provider_factory.rs` maps every `ProviderId` to it or to `ProviderPaceCapability::UNSUPPORTED`. The match is exhaustive, so a new provider must state its pace support to compile. [PROVIDERS.md](./PROVIDERS.md#pace) lists the rules.
+Session and weekly windows get pace from their length and reset time. Providers that refill on a billing date opt in to reset-window pace: each has a `<NAME>_PACE_CAPABILITY` in `provider_config/pace.rs`, and `pace_capability()` in `core/provider/pace_dispatch.rs` maps every `ProviderId` to it or to `ProviderPaceCapability::UNSUPPORTED`. The match is exhaustive, so a new provider must state its pace support to compile. [PROVIDERS.md](./PROVIDERS.md#pace) lists the rules.
 
 ### CLI
 

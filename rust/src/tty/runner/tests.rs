@@ -28,7 +28,10 @@ fn script_accepted_matches_markers_case_insensitively_through_ansi() {
 fn trigger_printed_inside_initial_delay_is_still_sent() {
     let opts = TtyCommandOptions::new()
         .with_timeout(10.0)
-        .with_idle_timeout(3.0)
+        // Output stops after the echo; this silence window ends the run.
+        // 1.5 s is far past the echo's latency and matches the other ConPTY
+        // tests on this runner.
+        .with_idle_timeout(1.5)
         .with_initial_delay(1.5)
         .with_send_on_substring("Microsoft Windows", "echo LATE_%OS%\nexit\n");
     let result = TtyCommandRunner::new()

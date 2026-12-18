@@ -108,6 +108,17 @@ Write-Host "Release doctor: Win-CodexBar $Version"
 Write-Host ""
 
 Assert-Version "rust/Cargo.toml" $rustVersion $Version
+Assert-Version "rust/app/Cargo.toml" (Get-CargoVersion (Join-Path $RepoRoot "rust\app\Cargo.toml")) $Version
+Assert-Version "rust/provider-kit/Cargo.toml" (Get-CargoVersion (Join-Path $RepoRoot "rust\provider-kit\Cargo.toml")) $Version
+Get-ChildItem -LiteralPath (Join-Path $RepoRoot "rust\provider-groups") -Directory |
+    Sort-Object Name |
+    ForEach-Object {
+        $groupManifest = Join-Path $_.FullName "Cargo.toml"
+        if (Test-Path -LiteralPath $groupManifest) {
+            Assert-Version "rust/provider-groups/$($_.Name)/Cargo.toml" (Get-CargoVersion $groupManifest) $Version
+        }
+    }
+Assert-Version "rust/providers/Cargo.toml" (Get-CargoVersion (Join-Path $RepoRoot "rust\providers\Cargo.toml")) $Version
 Assert-Version "apps/desktop-tauri/src-tauri/Cargo.toml" (Get-CargoVersion (Join-Path $RepoRoot "apps\desktop-tauri\src-tauri\Cargo.toml")) $Version
 Assert-Version "version.env" (Get-VersionEnvValue (Join-Path $RepoRoot "version.env")) $Version
 

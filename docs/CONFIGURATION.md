@@ -56,6 +56,7 @@ The app keeps its files in `%APPDATA%\CodexBar` (`dirs::config_dir()` plus `Code
 
 - Files marked DPAPI are written through `secure_file` in `rust/src/settings/`. On Windows it wraps them with DPAPI for the current user every time it saves.
 - `settings.json` is always wrapped. The app still reads a plain JSON file you edited by hand, but the next save wraps it again. If the file exists but can't be read or parsed (for example DPAPI can't decrypt it), the app runs on the defaults but never overwrites the file: every save fails and logs a warning until the file loads again. Repair or move the file to save settings again. A missing file is a first run and saves normally.
+- `api_keys.json` and `manual_cookies.json` follow the same rule: an unreadable file loads empty, and every save to it (including **Revoke stored credentials**) fails until the file is repaired or moved. Settings > Providers shows how each file is protected, not whether it loaded, so a broken file can still show as plaintext or protected.
 - Browser cookies are read from the browser profiles when a refresh needs them. See [COOKIES.md](./COOKIES.md).
 - `token-accounts.json` falls back to `~/.codexbar/` only when Windows reports no config folder.
 - A Claude token account can store an optional `claude_config_directory` (set with **Choose folder…** under Settings > Providers > Claude > Token accounts). While that account is active, local Claude cost estimates scan only `<folder>\projects`; the default `CLAUDE_CONFIG_DIR` / `%USERPROFILE%\.claude` history, claude-swap homes and Pi history are left out. A missing folder leaves the estimate unavailable. Clearing the folder restores the combined history. Quota fetching and credentials are unaffected.
@@ -492,7 +493,7 @@ Other providers keep their own override rules.
 
 ## Source mode
 
-The CLI `--source` values are `auto`, `web`, `cli` and `oauth` (see `codexbar usage --help`). Which ones a provider supports is defined by its module in `rust/src/providers/`. Upstream also documents `api`; don't copy upstream tables.
+The CLI `--source` values are `auto`, `web`, `cli` and `oauth` (see `codexbar usage --help`). Which ones a provider supports is defined by its module in `rust/providers/src/providers/`. Upstream also documents `api`; don't copy upstream tables.
 
 ## Hooks
 

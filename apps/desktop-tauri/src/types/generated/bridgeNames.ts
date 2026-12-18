@@ -170,6 +170,7 @@ export const EVENTS = {
   SETTINGS_CHANGE_TAB: "settings-change-tab",
   STAY_AWAKE_CHANGED: "stay-awake-changed",
   SURFACE_MODE_CHANGED: "surface-mode-changed",
+  TRAY_PANEL_SHOWN: "tray-panel-shown",
   UPDATE_STATE_CHANGED: "update-state-changed",
 } as const;
 

@@ -2,8 +2,9 @@ use super::openai_usage::OpenAiApiUsageSnapshot;
 use crate::commands::ProviderUsageSnapshot;
 use codexbar::core::{
     OpenAiApiDailyUsage, OpenAiApiLineItemCost, OpenAiApiModelUsage, OpenAiApiUsageHistory,
-    ProviderFetchResult, ProviderId, RateWindow, UsageSnapshot, instantiate_provider,
+    ProviderFetchResult, ProviderId, RateWindow, UsageSnapshot,
 };
+use codexbar::providers::instantiate_provider;
 
 fn history() -> OpenAiApiUsageHistory {
     OpenAiApiUsageHistory {

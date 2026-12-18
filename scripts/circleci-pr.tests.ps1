@@ -75,6 +75,54 @@ Assert-True (Test-DocsOnlyDiff -ChangedFiles @()) 'empty diff treated as docs-on
 Assert-True (-not (Test-DocsOnlyDiff -ChangedFiles @('DOCS/a.rs'))) 'paths-ignore is case-sensitive: DOCS/ is code'
 Assert-True (-not (Test-DocsOnlyDiff -ChangedFiles @('x.MD'))) 'paths-ignore is case-sensitive: .MD is code'
 
+Write-Host '==> Frontend-only diff test (Test-FrontendOnlyDiff)'
+$neverSkipSample = @(
+    'apps/desktop-tauri/src/types/generated/',
+    'apps/desktop-tauri/src/lib/currencyCatalog.generated.ts',
+    'apps/desktop-tauri/src/lib/trayScale.ts',
+    'apps/desktop-tauri/src/styles/tray-panel.css'
+)
+Assert-True (Test-FrontendOnlyDiff -ChangedFiles @('apps/desktop-tauri/src/App.tsx', 'apps/desktop-tauri/src/hooks/useProviders.ts', 'apps/desktop-tauri/package.json', 'docs/guide.md') -NeverSkipPaths $neverSkipSample) 'frontend-only diff detected'
+Assert-True (Test-FrontendOnlyDiff -ChangedFiles @('apps/desktop-tauri/vite.config.ts', 'apps/desktop-tauri/vitest.config.mts', 'apps/desktop-tauri/tsconfig.anti-slop.json', 'apps/desktop-tauri/eslint.config.js', 'apps/desktop-tauri/proof.html', 'apps/desktop-tauri/index.html', 'apps/desktop-tauri/pnpm-lock.yaml') -NeverSkipPaths $neverSkipSample) 'listed frontend root files skip'
+Assert-True (Test-FrontendOnlyDiff -ChangedFiles @('apps/desktop-tauri/scripts/proof-check.mjs', 'apps/desktop-tauri/tools/oxlint/rules/a.ts', 'apps/desktop-tauri/public/favicon.png') -NeverSkipPaths $neverSkipSample) 'frontend scripts, tools and public folders skip'
+Assert-True (-not (Test-FrontendOnlyDiff -ChangedFiles @('apps/desktop-tauri/src/styles/tray-panel.css') -NeverSkipPaths $neverSkipSample)) 'an include_str! target runs the checks'
+Assert-True (-not (Test-FrontendOnlyDiff -ChangedFiles @('apps/desktop-tauri/src/types/generated/ProviderUsage.ts') -NeverSkipPaths $neverSkipSample)) 'a generated bridge type runs the checks'
+Assert-True (-not (Test-FrontendOnlyDiff -ChangedFiles @('apps/desktop-tauri/src/lib/currencyCatalog.generated.ts') -NeverSkipPaths $neverSkipSample)) 'the runtime-read currency catalog runs the checks'
+Assert-True (Test-FrontendOnlyDiff -ChangedFiles @('apps/desktop-tauri/src/lib/trayScale.ts.bak') -NeverSkipPaths @('apps/desktop-tauri/src/lib/trayScale.ts')) 'an exact never-skip entry does not overmatch siblings'
+Assert-True (Test-FrontendOnlyDiff -ChangedFiles @() -NeverSkipPaths $neverSkipSample) 'empty diff treated as frontend-only'
+Assert-True (-not (Test-FrontendOnlyDiff -ChangedFiles @('rust/src/lib.rs', 'apps/desktop-tauri/src/App.tsx') -NeverSkipPaths $neverSkipSample)) 'mixed Rust and frontend runs the checks'
+Assert-True (-not (Test-FrontendOnlyDiff -ChangedFiles @('apps/desktop-tauri/src-tauri/src/main.rs') -NeverSkipPaths $neverSkipSample)) 'src-tauri is not frontend skip-safe'
+Assert-True (-not (Test-FrontendOnlyDiff -ChangedFiles @('apps/desktop-tauri/oxlint.config.ts') -NeverSkipPaths $neverSkipSample)) 'unlisted frontend root file runs the checks'
+Assert-True (-not (Test-FrontendOnlyDiff -ChangedFiles @('apps/desktop-tauri/pnpm-workspace.yaml') -NeverSkipPaths $neverSkipSample)) 'unlisted workspace file runs the checks'
+Assert-True (-not (Test-FrontendOnlyDiff -ChangedFiles @('apps/desktop-tauri/.npmrc') -NeverSkipPaths $neverSkipSample)) 'unlisted dotfile runs the checks'
+Assert-True (-not (Test-FrontendOnlyDiff -ChangedFiles @('apps/desktop-tauri/dist/index.js') -NeverSkipPaths $neverSkipSample)) 'build output is not skip-safe'
+Assert-True (-not (Test-FrontendOnlyDiff -ChangedFiles @('Apps/Desktop-Tauri/src/App.tsx') -NeverSkipPaths $neverSkipSample)) 'frontend paths are case-sensitive'
+Assert-True (Test-FrontendSkipSafePath -Path 'apps/desktop-tauri/src/types/generated-other/x.ts' -NeverSkipPaths $neverSkipSample) 'a generated-sibling folder is not under the never-skip prefix'
+Assert-True (-not (Test-FrontendSkipSafePath -Path 'apps/desktop-tauri/src/types/generated/ProviderUsage.ts' -NeverSkipPaths $neverSkipSample)) 'a file inside the generated dir hits the never-skip prefix'
+
+Write-Host '==> Rust include scan (Get-RustIncludedPaths)'
+$realIncludes = @(Get-RustIncludedPaths -RepoRoot $repoRoot)
+foreach ($expected in @('apps/desktop-tauri/src/lib/trayScale.ts', 'apps/desktop-tauri/src/styles/tray-panel.css', 'apps/desktop-tauri/src/styles/tokens-and-forms.css', 'apps/desktop-tauri/src/surfaces/tray-card-dark.css')) {
+    Assert-True ($realIncludes -contains $expected) "include scan finds $expected"
+}
+$realNeverSkip = @(Get-FrontendNeverSkipPaths -RepoRoot $repoRoot)
+Assert-True ($realNeverSkip -contains 'apps/desktop-tauri/src/types/generated/') 'never-skip list carries the generated types dir'
+Assert-True ($realNeverSkip -contains 'apps/desktop-tauri/src/lib/currencyCatalog.generated.ts') 'never-skip list carries the currency catalog'
+foreach ($included in $realIncludes) {
+    Assert-True ($realNeverSkip -contains $included) "never-skip list carries include target $included"
+}
+$incFixture = Join-Path $testRoot 'include-fixture'
+New-Item -ItemType Directory -Force -Path (Join-Path $incFixture 'rust/src'), (Join-Path $incFixture 'rust/assets/sounds'), (Join-Path $incFixture 'apps/desktop-tauri/src-tauri/src'), (Join-Path $incFixture 'apps/desktop-tauri/src/lib') | Out-Null
+[IO.File]::WriteAllText((Join-Path $incFixture 'rust/src/sound.rs'), 'const W: &[u8] = include_bytes!("../assets/sounds/x.wav");' + "`n")
+[IO.File]::WriteAllText((Join-Path $incFixture 'apps/desktop-tauri/src-tauri/src/lib.rs'), 'const CSS: &str = include_str!("../../src/lib/fixture.css");' + "`n" + 'const ICON: &[u8] = include_bytes!("../../../../rust/icons/icon.png");' + "`n" + 'const DYN: &str = include_str!(concat!("icons/", "x.svg"));' + "`n")
+$incPaths = @(Get-RustIncludedPaths -RepoRoot $incFixture)
+Assert-True ($incPaths -contains 'rust/assets/sounds/x.wav') 'include scan resolves a rust-crate embed'
+Assert-True ($incPaths -contains 'apps/desktop-tauri/src/lib/fixture.css') 'include scan resolves a synthetic frontend embed'
+Assert-True ($incPaths -contains 'rust/icons/icon.png') 'include scan resolves a synthetic rust icon embed'
+Assert-True (-not (@($incPaths) | Where-Object { $_ -match 'x\.svg' })) 'concat! includes are never resolved'
+Assert-True (-not (Test-FrontendOnlyDiff -ChangedFiles @('apps/desktop-tauri/src/lib/fixture.css') -NeverSkipPaths $incPaths)) 'a changed include_str! target runs the checks'
+Assert-True (Test-FrontendOnlyDiff -ChangedFiles @('apps/desktop-tauri/src/lib/other.ts') -NeverSkipPaths $incPaths) 'a sibling frontend file still skips'
+
 Write-Host '==> Trigger trigger gate decisions (Get-TriggerGateDecision)'
 $decision = Get-TriggerGateDecision -BudgetMode 'off' -Branch 'feature/x' -PrUrl 'https://github.com/nesszer/Win-CodexBar/pull/405'
 Assert-True $decision.Skip 'budget off skips'
@@ -104,6 +152,15 @@ Assert-True $decision.Skip 'branch containing the queue prefix mid-name still sk
 $decision = Get-TriggerGateDecision -BudgetMode 'off' -Branch 'gh-readonly-queue/main/pr-805-abc' -PrUrl ''
 Assert-True $decision.Skip 'budget off wins over merge-queue push'
 
+Write-Host '==> Proven-tree gate branch scope (Test-ProvenTreeGateApplies)'
+Assert-True (Test-ProvenTreeGateApplies -Branch 'main' -PrUrl '') 'a main push without a PR URL reaches the proven-tree gate'
+Assert-True (Test-ProvenTreeGateApplies -Branch 'master' -PrUrl '') 'a master push without a PR URL reaches the proven-tree gate'
+Assert-True (Test-ProvenTreeGateApplies -Branch 'gh-readonly-queue/main/pr-1-abc' -PrUrl '') 'a merge-queue push reaches the proven-tree gate'
+Assert-True (-not (Test-ProvenTreeGateApplies -Branch 'feature/x' -PrUrl '')) 'a feature branch never reaches the proven-tree gate'
+Assert-True (-not (Test-ProvenTreeGateApplies -Branch 'main' -PrUrl 'https://github.com/o/r/pull/1')) 'a PR build on main never reaches the proven-tree gate'
+Assert-True (-not (Test-ProvenTreeGateApplies -Branch 'gh-readonly-queue/main/pr-1-abc' -PrUrl 'https://github.com/o/r/pull/1')) 'a PR-associated queue build never reaches the proven-tree gate'
+Assert-True (-not (Test-ProvenTreeGateApplies -Branch '' -PrUrl '')) 'an empty branch never reaches the proven-tree gate'
+
 Write-Host '==> Hosted Node provisioning guard'
 $prRunnerText = Get-Content -Raw -LiteralPath (Join-Path $scriptRoot 'run-circleci-pr-check.ps1')
 Assert-True ($prRunnerText -match '\$installedNodeVersion\s*=\s*\$imageNodeVersion') 'Node status is initialized when the hosted image already has the pinned version'
@@ -114,16 +171,17 @@ Write-Host '==> CI node slice mapping (Get-CiSliceForNode)'
 Assert-Equal (Get-CiSliceForNode -NodeIndex '' -NodeTotal '1') 'ci' 'total 1 runs the full ci slice'
 Assert-Equal (Get-CiSliceForNode -NodeIndex '0' -NodeTotal '') 'ci' 'unset total runs the full ci slice'
 Assert-Equal (Get-CiSliceForNode -NodeIndex '0' -NodeTotal 'abc') 'ci' 'non-numeric total runs the full ci slice'
-Assert-Equal (Get-CiSliceForNode -NodeIndex '0' -NodeTotal '4') 'ci-rust-checks' 'node 0 of 4 runs ci-rust-checks'
-Assert-Equal (Get-CiSliceForNode -NodeIndex '1' -NodeTotal '4') 'ci-tests-a' 'node 1 of 4 runs ci-tests-a'
-Assert-Equal (Get-CiSliceForNode -NodeIndex '2' -NodeTotal '4') 'ci-frontend' 'node 2 of 4 runs ci-frontend'
-Assert-Equal (Get-CiSliceForNode -NodeIndex '3' -NodeTotal '4') 'ci-tests-b' 'node 3 of 4 runs ci-tests-b'
-Assert-Throws { Get-CiSliceForNode -NodeIndex '4' -NodeTotal '4' } 'node 4 of 4 throws'
-Assert-Throws { Get-CiSliceForNode -NodeIndex '0' -NodeTotal '3' } 'a 3-node split throws instead of dropping a slice'
-Assert-Throws { Get-CiSliceForNode -NodeIndex '0' -NodeTotal '5' } 'a 5-node split throws'
-Assert-Throws { Get-CiSliceForNode -NodeIndex 'x' -NodeTotal '4' } 'non-numeric node index of a split run throws'
+Assert-Equal (Get-CiSliceForNode -NodeIndex '0' -NodeTotal '3') 'ci-rust-checks' 'node 0 of 3 runs ci-rust-checks'
+Assert-Equal (Get-CiSliceForNode -NodeIndex '1' -NodeTotal '3') 'ci-tests-a' 'node 1 of 3 runs ci-tests-a'
+Assert-Equal (Get-CiSliceForNode -NodeIndex '2' -NodeTotal '3') 'ci-tests-b' 'node 2 of 3 runs ci-tests-b'
+Assert-Throws { Get-CiSliceForNode -NodeIndex '3' -NodeTotal '3' } 'node 3 of 3 throws'
+Assert-Throws { Get-CiSliceForNode -NodeIndex '0' -NodeTotal '2' } 'a 2-node split throws instead of dropping a slice'
+Assert-Throws { Get-CiSliceForNode -NodeIndex '0' -NodeTotal '4' } 'a 4-node split throws'
+Assert-Throws { Get-CiSliceForNode -NodeIndex 'x' -NodeTotal '3' } 'non-numeric node index of a split run throws'
 $configText = Get-Content -Raw -LiteralPath (Join-Path (Split-Path -Parent $scriptRoot) '.circleci\config.yml')
-Assert-True ($configText -match '(?m)^\s*parallelism:\s*4\s*$') 'config.yml runs the four nodes Get-CiSliceForNode maps'
+Assert-True ($configText -match '(?m)^\s*parallelism:\s*3\s*$') 'config.yml runs the three nodes Get-CiSliceForNode maps'
+$frontendWorkflowText = Get-Content -Raw -LiteralPath (Join-Path (Split-Path -Parent $scriptRoot) '.github\workflows\frontend-check.yml')
+Assert-True ($frontendWorkflowText -match 'local-check\.ps1 -Slice ci-frontend') 'the GitHub frontend-check workflow runs the ci-frontend slice CircleCI no longer runs'
 
 Write-Host '==> Proven main tree decision (Get-ProvenTreeDecision)'
 $treeA = 'aaaa'
@@ -292,6 +350,67 @@ Assert-Equal (@(& git -C $repoRoot diff --name-only -M "$probeBase..$probeHead")
 $gateOutput = (& (Join-Path $scriptRoot 'circleci-pr-gates.ps1') -BudgetMode '' -Branch 'test/gate-probe' -PrUrl 'https://github.com/nesszer/Win-CodexBar/pull/1' -PrBaseSha $probeBase -Sha $probeHead -PlanOnly -RepoRoot $repoRoot 6>&1 | Out-String)
 Assert-True ($gateOutput -match '2 changed file\(s\), at least one outside paths-ignore') "renaming lib.rs to lib.md runs the checks (gate said: $($gateOutput.Trim()))"
 
+# A merge commit whose tree matches neither parent: the proven-tree gate can
+# evaluate it end to end with no API read, because no parent tree matches and
+# no status lookup runs. Queue pushes carry no PR URL, like main pushes.
+$savedIndex = $env:GIT_INDEX_FILE
+$env:GIT_INDEX_FILE = Join-Path (& git -C $repoRoot rev-parse --absolute-git-dir) 'gate-probe-index'
+try {
+    & git -C $repoRoot read-tree --empty
+    & git -C $repoRoot update-index --add --cacheinfo "100644,$probeBlob,lib.rs"
+    & git -C $repoRoot update-index --add --cacheinfo "100644,$probeBlob,lib.md"
+    $probeTreeBoth = (& git -C $repoRoot write-tree)
+} finally {
+    $env:GIT_INDEX_FILE = $savedIndex
+}
+$probeMerge = (& git -C $repoRoot @gitId commit-tree $probeTreeBoth -p $probeBase -p $probeHead -m 'gate probe merge')
+$queueOutput = (& (Join-Path $scriptRoot 'circleci-pr-gates.ps1') -BudgetMode '' -Branch 'gh-readonly-queue/main/pr-1-abc' -PrUrl '' -Sha $probeMerge -PlanOnly -RepoRoot $repoRoot 6>&1 | Out-String)
+Assert-True ($queueOutput -match 'No parent has tree') "merge-queue push reaches the proven-tree gate (gate said: $($queueOutput.Trim()))"
+Assert-True ($queueOutput -match 'frontend-only skips never apply') 'merge-queue push with an unproven tree runs the full checks'
+$mainOutput = (& (Join-Path $scriptRoot 'circleci-pr-gates.ps1') -BudgetMode '' -Branch 'main' -PrUrl '' -Sha $probeMerge -PlanOnly -RepoRoot $repoRoot 6>&1 | Out-String)
+Assert-True ($mainOutput -match 'No parent has tree' -and $mainOutput -match 'frontend-only skips never apply') 'a main push with an unproven tree still runs the full checks'
+$featureOutput = (& (Join-Path $scriptRoot 'circleci-pr-gates.ps1') -BudgetMode '' -Branch 'feature/x' -PrUrl '' -Sha $probeMerge -PlanOnly -RepoRoot $repoRoot 6>&1 | Out-String)
+Assert-True ($featureOutput -match 'hosted pr-check skips' -and $featureOutput -notmatch 'No parent has tree') 'a feature branch still skips at the trigger gate and never reaches the proven-tree gate'
+
+# Frontend-only gate: a PR diff of only frontend files halts with the skip
+# reason; a never-skip path runs the checks; main and merge-queue pushes
+# never take the skip. Same scratch-index probe commits.
+$savedIndex = $env:GIT_INDEX_FILE
+$env:GIT_INDEX_FILE = Join-Path (& git -C $repoRoot rev-parse --absolute-git-dir) 'gate-probe-index'
+try {
+    & git -C $repoRoot read-tree --empty
+    $probeTreeEmpty = (& git -C $repoRoot write-tree)
+    & git -C $repoRoot read-tree --empty
+    & git -C $repoRoot update-index --add --cacheinfo "100644,$probeBlob,apps/desktop-tauri/src/App.tsx"
+    $probeTreeFe = (& git -C $repoRoot write-tree)
+    & git -C $repoRoot read-tree --empty
+    & git -C $repoRoot update-index --add --cacheinfo "100644,$probeBlob,apps/desktop-tauri/src/styles/tray-panel.css"
+    $probeTreeCss = (& git -C $repoRoot write-tree)
+} finally {
+    $env:GIT_INDEX_FILE = $savedIndex
+}
+$probeFeBase = (& git -C $repoRoot @gitId commit-tree $probeTreeEmpty -m 'gate probe fe base')
+$probeFeHead = (& git -C $repoRoot @gitId commit-tree $probeTreeFe -p $probeFeBase -m 'gate probe fe head')
+$probeCssHead = (& git -C $repoRoot @gitId commit-tree $probeTreeCss -p $probeFeBase -m 'gate probe css head')
+$feDiff = @(& git -C $repoRoot diff --name-only --no-renames "$probeFeBase..$probeFeHead")
+Assert-Equal ($feDiff -join ',') 'apps/desktop-tauri/src/App.tsx' 'probe: the frontend-only diff lists one file'
+$feOutput = (& (Join-Path $scriptRoot 'circleci-pr-gates.ps1') -BudgetMode '' -Branch 'test/frontend-probe' -PrUrl 'https://github.com/nesszer/Win-CodexBar/pull/1' -PrBaseSha $probeFeBase -Sha $probeFeHead -PlanOnly -RepoRoot $repoRoot 6>&1 | Out-String)
+Assert-True ($feOutput -match 'frontend-only' -and $feOutput -match 'hosted pr-check skips') "a frontend-only PR diff skips the Windows gate (gate said: $($feOutput.Trim()))"
+$cssOutput = (& (Join-Path $scriptRoot 'circleci-pr-gates.ps1') -BudgetMode '' -Branch 'test/css-probe' -PrUrl 'https://github.com/nesszer/Win-CodexBar/pull/1' -PrBaseSha $probeFeBase -Sha $probeCssHead -PlanOnly -RepoRoot $repoRoot 6>&1 | Out-String)
+Assert-True ($cssOutput -match 'never-skip: apps/desktop-tauri/src/styles/tray-panel.css' -and $cssOutput -match 'passes frontend gate') "an include_str! target runs the full checks (gate said: $($cssOutput.Trim()))"
+$mainFeOutput = (& (Join-Path $scriptRoot 'circleci-pr-gates.ps1') -BudgetMode '' -Branch 'main' -PrUrl '' -Sha $probeFeHead -PlanOnly -RepoRoot $repoRoot 6>&1 | Out-String)
+Assert-True ($mainFeOutput -match 'frontend-only skips never apply' -and $mainFeOutput -notmatch 'clear of the never-skip list') 'a main push with a frontend-only tree never takes the frontend skip'
+$queueFeOutput = (& (Join-Path $scriptRoot 'circleci-pr-gates.ps1') -BudgetMode '' -Branch 'gh-readonly-queue/main/pr-9-abc' -PrUrl '' -Sha $probeFeHead -PlanOnly -RepoRoot $repoRoot 6>&1 | Out-String)
+Assert-True ($queueFeOutput -match 'frontend-only skips never apply' -and $queueFeOutput -notmatch 'clear of the never-skip list') 'a merge-queue push with a frontend-only tree never takes the frontend skip'
+
+Write-Host '==> Proven-tree gate wiring (circleci-pr-gates.ps1)'
+$gatesText = Get-Content -Raw -LiteralPath (Join-Path $scriptRoot 'circleci-pr-gates.ps1')
+Assert-True ($gatesText.Contains('Test-ProvenTreeGateApplies -Branch $Branch -PrUrl $PrUrl')) 'the proven-tree gate scopes itself through Test-ProvenTreeGateApplies'
+$markerWriteAt = $gatesText.IndexOf('WriteAllText($markerPath')
+$mainOnlyGuardAt = $gatesText.IndexOf('if ($Branch -ceq ''main'' -and (Get-ProvenSkipSliceAction')
+Assert-True ($markerWriteAt -gt $mainOnlyGuardAt -and ($markerWriteAt - $mainOnlyGuardAt) -lt 800) 'the refresh-check marker write stays inside the $Branch -ceq main refresh-check branch'
+Assert-Equal ([regex]::Matches($gatesText, 'WriteAllText\(\$markerPath')).Count 1 'the refresh-check marker has a single write site'
+
 Write-Host '==> Gate git helper (Invoke-GitFirstLine)'
 $gatesAst = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $scriptRoot 'circleci-pr-gates.ps1'), [ref]$null, [ref]$null)
 $gitFirstLine = $gatesAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Invoke-GitFirstLine' }, $true)[0]
@@ -309,7 +428,7 @@ Assert-Equal $missing.Line '' 'a failing git call returns no line'
 Write-Host '==> Local check slices (local-check.ps1 text guard)'
 $localCheckText = Get-Content -Raw -LiteralPath (Join-Path $scriptRoot 'local-check.ps1')
 Assert-True ($localCheckText -match '\[ValidateSet\("ci",\s*"ci-rust-checks",\s*"ci-frontend",\s*"ci-tests-a",\s*"ci-tests-b"\)\]') 'local-check -Slice accepts ci, ci-rust-checks, ci-frontend and both test slices'
-Assert-True ($localCheckText -match '"test", "--workspace", "--no-run", "--timings"') 'local-check builds the test binaries in their own step'
+Assert-True ($localCheckText -match [regex]::Escape('(@("test") + $testPackages + @("--no-run", "--timings"))')) 'local-check builds the test binaries in their own step'
 Assert-True ($localCheckText -match '"clippy", "--workspace"') 'local-check runs workspace clippy'
 $sliceSteps = @(
     'CircleCI helper tests', 'Rust format check', 'GitHub write-safety tests', 'Interaction guard script tests',
@@ -323,10 +442,19 @@ foreach ($step in $sliceSteps) {
 Assert-True ($localCheckText -match [regex]::Escape('$Slice -in @(''ci'', ''ci-rust-checks'')')) 'the ci slice still includes the ci-rust-checks steps'
 Assert-True ($localCheckText -match [regex]::Escape('$Slice -in @(''ci'', ''ci-frontend'')')) 'the ci slice still includes the ci-frontend steps'
 Assert-True ($localCheckText -match [regex]::Escape('$Slice -in @(''ci'', ''ci-tests-a'', ''ci-tests-b'')')) 'the ci slice still includes the test steps'
-Assert-True ($localCheckText -match [regex]::Escape('''ci-tests-a'' { @("--") + $testSplit }')) 'ci-tests-a runs the tests that match the split filters'
-Assert-True ($localCheckText -match [regex]::Escape('''ci-tests-b'' { @("--") + @($testSplit | ForEach-Object { "--skip", $_ }) }')) 'ci-tests-b skips exactly those tests, so the halves are complementary'
-Assert-True ($localCheckText -match [regex]::Escape('default { @() }')) 'the ci slice runs the tests unfiltered'
-Assert-True ($localCheckText -match [regex]::Escape('Assert-GeneratedBindingsClean -SkipOrphanCheck:($Slice -eq ''ci-tests-a'')')) 'both test slices check binding drift; only ci-tests-b and ci run the orphan check'
+$packagesA = [regex]::Match($localCheckText, "'ci-tests-a' \{ @\(([^)]*)\) \}")
+$packagesB = [regex]::Match($localCheckText, "'ci-tests-b' \{ @\(([^)]*)\) \}")
+Assert-True ($packagesA.Success -and $packagesB.Success) 'local-check.ps1 names the packages of each test slice on one line'
+$slicePackages = @(($packagesA.Groups[1].Value + ',' + $packagesB.Groups[1].Value) -split ',' |
+    ForEach-Object { $_.Trim().Trim('"') } | Where-Object { $_ -and $_ -ne '-p' })
+$workspaceMembers = @([regex]::Match((Get-Content -Raw -LiteralPath (Join-Path $repoRoot 'Cargo.toml')), 'members\s*=\s*\[([^\]]*)\]').Groups[1].Value -split ',' |
+    ForEach-Object { $_.Trim().Trim('"') } | Where-Object { $_ } |
+    ForEach-Object { [regex]::Match((Get-Content -Raw -LiteralPath (Join-Path $repoRoot "$_/Cargo.toml")), '(?m)^name\s*=\s*"([^"]+)"').Groups[1].Value })
+Assert-True ($workspaceMembers.Count -ge 4) 'the root Cargo.toml lists the workspace members'
+Assert-Equal ((@($slicePackages | Sort-Object) -join ',')) ((@($workspaceMembers | Sort-Object) -join ',')) 'the two test slices together test every workspace member exactly once'
+Assert-True ($localCheckText -match [regex]::Escape('default { @("--workspace") }')) 'the ci slice tests the whole workspace'
+Assert-True ($localCheckText -match [regex]::Escape('& cargo test @TestPackages export_bindings')) 'the orphan check re-exports with the slice''s own packages'
+Assert-True ($localCheckText -match [regex]::Escape('Assert-GeneratedBindingsClean -TestPackages $testPackages')) 'the binding checks get the slice''s package list'
 
 Write-Host '==> ISO week stamp for the target cache key (Get-IsoWeekStamp)'
 Assert-Equal (Get-IsoWeekStamp -Date ([datetime]'2026-12-09')) '2026-W50' 'Wed 2026-12-09 is in 2026-W50'
@@ -692,6 +820,8 @@ $outsidePrefixes = @($repoSourcePaths | Where-Object {
 Assert-Equal $outsidePrefixes.Count 0 "every listed path stays under a manifest prefix (unexpected: $($outsidePrefixes -join ', '))"
 Assert-True ($repoSourcePaths -contains 'Cargo.lock') 'the list contains Cargo.lock'
 Assert-True ($repoSourcePaths -contains 'rust/Cargo.toml') 'the list contains rust/Cargo.toml'
+Assert-True ($repoSourcePaths -contains 'rust/app/Cargo.toml') 'the list contains rust/app/Cargo.toml'
+Assert-True ($repoSourcePaths -contains 'rust/providers/Cargo.toml') 'the list contains rust/providers/Cargo.toml'
 # Every file a Rust crate embeds with include_str!/include_bytes! must be in the
 # manifest list, or its crate rebuilds on every job (slower, never wrong).
 $repoPathSet = [System.Collections.Generic.HashSet[string]]::new([string[]]$repoSourcePaths, [System.StringComparer]::Ordinal)
@@ -927,6 +1057,100 @@ Assert-True (-not (Test-Path -LiteralPath ((Join-Path (Join-Path $outDebug3 'dep
 $outResult4 = Remove-StaleWorkspaceOutputs -TargetDebugDir (Join-Path $outBase 'debug-empty') -JobStartUtc $jobStart
 Assert-True (-not $outResult4.Triggered) 'a debug dir without deps or fingerprints does not trigger and does not throw'
 
+# Workspace crate names drive the prune patterns: a crate the built-in list
+# does not know (the upcoming split crates) is pruned only when the caller
+# passes its name.
+$outDebug5 = Join-Path $outBase 'debug5'
+$deps5 = Join-Path $outDebug5 'deps'
+$incr5 = Join-Path $outDebug5 'incremental'
+foreach ($d in @($deps5, $incr5, (Join-Path $incr5 'codexbar_base-oldhash'), (Join-Path $incr5 'codexbar_base-freshsess'))) {
+    New-Item -ItemType Directory -Force -Path $d | Out-Null
+}
+New-StaleTestFile -Path (Join-Path $deps5 "libcodexbar_base-$oldHash.rlib") -Mtime $oldTime
+New-StaleTestFile -Path (Join-Path $deps5 "libcodexbar_base-$newHash.rlib") -Mtime $newTime
+New-StaleTestFile -Path (Join-Path $deps5 "codexbar_base-$oldHash.d") -Mtime $oldTime
+New-StaleTestFile -Path (Join-Path $deps5 "codexbar_base-$newHash.d") -Mtime $newTime
+New-StaleTestFile -Path (Join-Path $incr5 'codexbar_base-oldhash\session.bin') -Mtime $oldTime
+[IO.Directory]::SetLastWriteTimeUtc((Join-Path $incr5 'codexbar_base-oldhash'), $oldTime)
+New-StaleTestFile -Path (Join-Path $incr5 'codexbar_base-freshsess\session.bin') -Mtime $newTime
+[IO.Directory]::SetLastWriteTimeUtc((Join-Path $incr5 'codexbar_base-freshsess'), $newTime)
+New-UnitFingerprint -DebugDir $outDebug5 -Hash $newHash -Kind 'lib' -Mtime $newTime
+$outResult5 = Remove-StaleWorkspaceOutputs -TargetDebugDir $outDebug5 -JobStartUtc $jobStart -WorkspaceCrateNames @('codexbar', 'codexbar_base', 'codexbar_desktop_tauri')
+Assert-True $outResult5.Triggered 'a passed crate list still triggers on the codexbar library fingerprint'
+Assert-Equal $outResult5.FilesRemoved 2 'stale codexbar_base rlib and dep-info are removed'
+Assert-Equal $outResult5.DirsRemoved 1 'the stale codexbar_base incremental folder is removed'
+foreach ($gone in @(
+        (Join-Path $deps5 "libcodexbar_base-$oldHash.rlib"),
+        (Join-Path $deps5 "codexbar_base-$oldHash.d"),
+        (Join-Path $incr5 'codexbar_base-oldhash'))) {
+    Assert-True (-not (Test-Path -LiteralPath $gone)) "stale codexbar_base output removed: $gone"
+}
+foreach ($kept in @(
+        (Join-Path $deps5 "libcodexbar_base-$newHash.rlib"),
+        (Join-Path $deps5 "codexbar_base-$newHash.d"),
+        (Join-Path $incr5 'codexbar_base-freshsess'))) {
+    Assert-True (Test-Path -LiteralPath $kept) "current codexbar_base output kept: $kept"
+}
+
+# A crate missing from the passed names keeps its stale outputs.
+New-StaleTestFile -Path (Join-Path $deps5 "libcodexbar_base-$oldHash.rlib") -Mtime $oldTime
+$outResult6 = Remove-StaleWorkspaceOutputs -TargetDebugDir $outDebug5 -JobStartUtc $jobStart -WorkspaceCrateNames @('codexbar', 'codexbar_desktop_tauri')
+Assert-Equal $outResult6.FilesRemoved 0 'codexbar_base is not pruned when its name is not passed'
+Assert-True (Test-Path -LiteralPath (Join-Path $deps5 "libcodexbar_base-$oldHash.rlib")) 'codexbar_base rlib survives without its name in the list'
+
+# An empty name list falls back to the built-in crates: codexbar is pruned,
+# codexbar_base is not.
+$outDebug6 = Join-Path $outBase 'debug6'
+$deps6 = Join-Path $outDebug6 'deps'
+New-Item -ItemType Directory -Force -Path $deps6 | Out-Null
+New-StaleTestFile -Path (Join-Path $deps6 "libcodexbar-$oldHash.rlib") -Mtime $oldTime
+New-StaleTestFile -Path (Join-Path $deps6 "libcodexbar_base-$oldHash.rlib") -Mtime $oldTime
+New-UnitFingerprint -DebugDir $outDebug6 -Hash $newHash -Kind 'lib' -Mtime $newTime
+$outResult7 = Remove-StaleWorkspaceOutputs -TargetDebugDir $outDebug6 -JobStartUtc $jobStart -WorkspaceCrateNames @()
+Assert-True $outResult7.Triggered 'the empty-name fallback still triggers on the codexbar library fingerprint'
+Assert-Equal $outResult7.FilesRemoved 1 'the fallback prunes only the built-in codexbar crate'
+Assert-True (-not (Test-Path -LiteralPath (Join-Path $deps6 "libcodexbar-$oldHash.rlib"))) 'fallback removes the stale codexbar rlib'
+Assert-True (Test-Path -LiteralPath (Join-Path $deps6 "libcodexbar_base-$oldHash.rlib")) 'fallback keeps codexbar_base, which the built-in list does not know'
+
+Write-Host '==> Workspace crate names from cargo metadata (Get-WorkspaceCrateNamesFromMetadata)'
+$metaJson = @'
+{"packages":[
+ {"name":"codexbar","targets":[{"name":"codexbar","kind":["lib"]},{"name":"codexbar","kind":["bin"]},{"name":"fake-grok-cli","kind":["example"]},{"name":"http","kind":["test"]},{"name":"perf","kind":["bench"]}]},
+ {"name":"codexbar-desktop-tauri","targets":[{"name":"codexbar-desktop-tauri","kind":["bin"]},{"name":"build-script-build","kind":["custom-build"]}]}
+]}
+'@
+$metaNames = Get-WorkspaceCrateNamesFromMetadata -MetadataJson $metaJson
+Assert-Equal ($metaNames -join ',') 'codexbar,codexbar_desktop_tauri,fake_grok_cli' 'metadata names keep lib, bin and example targets with dashes mapped'
+Assert-True (-not ($metaNames -contains 'build_script_build')) 'build scripts are never pruned by name'
+Assert-True (-not ($metaNames -contains 'http')) 'test targets that share a dependency name are skipped'
+Assert-Throws { Get-WorkspaceCrateNamesFromMetadata -MetadataJson '' } 'empty metadata throws so the caller falls back'
+Assert-Throws { Get-WorkspaceCrateNamesFromMetadata -MetadataJson '{"packages":[{"name":"x","targets":[{"name":"build-script-build","kind":["custom-build"]}]}]}' } 'metadata with no prunable targets throws'
+
+Write-Host '==> Step timing row and target size buckets'
+Assert-Equal (Format-StepTimingLine -Name 'Target cache save prep' -Seconds 12.34) ('Target cache save prep'.PadRight(48) + ' ' + '12.3'.PadLeft(10)) 'step timing row is padded and rounded'
+$sizeBase = Join-Path ([IO.Path]::GetTempPath()) ('win-codexbar-size-tests-' + [guid]::NewGuid().ToString('N'))
+$sizeTarget = Join-Path $sizeBase 'target'
+foreach ($d in @('debug/deps', 'debug/incremental', 'debug/build/c', 'debug/.fingerprint/d', 'debug/examples', 'cargo-timings')) {
+    New-Item -ItemType Directory -Force -Path (Join-Path $sizeTarget $d) | Out-Null
+}
+[IO.File]::WriteAllText((Join-Path $sizeTarget 'debug/deps/a.rlib'), ('x' * 100))
+[IO.File]::WriteAllText((Join-Path $sizeTarget 'debug/incremental/b.bin'), ('x' * 200))
+[IO.File]::WriteAllText((Join-Path $sizeTarget 'debug/build/c/out.txt'), ('x' * 300))
+[IO.File]::WriteAllText((Join-Path $sizeTarget 'debug/.fingerprint/d/lib-x'), ('x' * 400))
+[IO.File]::WriteAllText((Join-Path $sizeTarget 'debug/examples/e.exe'), ('x' * 500))
+[IO.File]::WriteAllText((Join-Path $sizeTarget 'cargo-timings/f.html'), ('x' * 600))
+[IO.File]::WriteAllText((Join-Path $sizeTarget 'debug/codexbar.exe'), ('x' * 700))
+[IO.File]::WriteAllText((Join-Path $sizeTarget 'CACHEDIR.TAG'), 'tag')
+$sizeBuckets = Get-TargetCacheFolderSizes -TargetDir $sizeTarget
+Assert-Equal $sizeBuckets['deps'] 100 'deps bucket counts its files'
+Assert-Equal $sizeBuckets['incremental'] 200 'incremental bucket counts its files'
+Assert-Equal $sizeBuckets['build'] 300 'build bucket counts its files'
+Assert-Equal $sizeBuckets['.fingerprint'] 400 '.fingerprint bucket counts its files'
+Assert-Equal $sizeBuckets['other'] 1803 'other bucket catches examples, debug root, cargo timings and the tag'
+Assert-Equal (@($sizeBuckets.Keys) -join ',') 'deps,incremental,build,.fingerprint,other' 'bucket order is fixed'
+$missingBuckets = Get-TargetCacheFolderSizes -TargetDir (Join-Path $sizeBase 'missing')
+Assert-Equal $missingBuckets['other'] 0 'a missing target dir reads as zeros'
+
 Write-Host '==> Source mtime manifest wiring (config.yml)'
 $provisionStart = $configText.IndexOf('name: Provision pinned toolchain')
 $restoreAt = $configText.IndexOf('Restore-SourceMtimes -RepoRoot $root')
@@ -942,5 +1166,41 @@ $trimAt = $configText.IndexOf('Remove-StaleWorkspaceOutputs -TargetDebugDir')
 Assert-True ($jobStartAt -gt $provisionStart -and $jobStartAt -lt $sliceAt) 'the job start time is taken before the slice builds anything'
 Assert-True ($trimAt -gt $sliceAt -and $trimAt -lt $pruneAt -and $trimAt -lt $targetSaveAt) 'stale workspace outputs are removed after the slice, before the session prune and the target save'
 Assert-True (-not (Test-Path -LiteralPath (Join-Path $repoRoot 'rust\build.rs'))) 'rust/build.rs stays removed: a per-commit build script rebuilds codexbar on every job'
+
+Write-Host '==> Workspace crate names and save-size logging (config.yml)'
+$crateNamesAt = $configText.IndexOf('Get-WorkspaceCrateNames -RepoRoot $root')
+Assert-True ($crateNamesAt -ge 0 -and $crateNamesAt -lt $trimAt -and ($trimAt - $crateNamesAt) -lt 800) 'workspace crate names are gathered right before the stale-output prune'
+Assert-True ($configText.Contains('-WorkspaceCrateNames $workspaceCrateNames')) 'the prune call receives the gathered crate names'
+$prepStartAt = $configText.IndexOf('$savePrepStopwatch = [System.Diagnostics.Stopwatch]::StartNew()')
+$sizeLogAt = $configText.IndexOf('Get-TargetCacheFolderSizes -TargetDir $targetDir')
+$timingsAppendAt = $configText.IndexOf('Add-Content -LiteralPath $timingsPath')
+Assert-True ($prepStartAt -gt $sliceAt -and $prepStartAt -lt $sizeLogAt) 'the save-prep timer starts after the slice and the size log is inside it'
+Assert-True ($sizeLogAt -gt $sliceAt -and $sizeLogAt -lt $targetSaveAt) 'the target size is logged after the slice, before the target save'
+Assert-True ($timingsAppendAt -gt $sizeLogAt -and $timingsAppendAt -lt $targetSaveAt) 'the save-prep seconds are appended to step timings before the target save'
+Assert-True ($configText.Contains("Format-StepTimingLine -Name 'Target cache save prep'")) 'the appended timing row uses the step-timings format'
+
+Write-Host '==> Libtest JSON per-test times (Get-TestTimeRows, Format-TestTimeTable)'
+$timeFixture = @(
+    '{"type":"test","event":"ok","name":"fast::test","exec_time":"0.500s"}',
+    '{"type":"test","event":"failed","name":"slow::test","exec_time":2.5}',
+    '{"type":"test","event":"ignored","name":"skip::test"}',
+    '{"type":"suite","event":"ok","passed":1,"failed":1,"ignored":1,"measured":0,"filtered_out":0,"exec_time":3.1}'
+)
+$timeRows = @(Get-TestTimeRows -Lines $timeFixture)
+Assert-Equal $timeRows.Count 2 'only ok/failed test events with exec_time become rows'
+Assert-Equal $timeRows[0].Name 'fast::test' 'rows keep file order: the ok event first'
+Assert-Equal $timeRows[0].Seconds 0.5 'a "0.500s" string exec_time parses to seconds'
+Assert-Equal $timeRows[1].Name 'slow::test' 'the failed event becomes a row too'
+Assert-Equal $timeRows[1].Seconds 2.5 'a numeric exec_time passes through'
+Assert-Equal $timeRows[1].Event 'failed' 'the event kind is kept on the row'
+$timeTable = (Format-TestTimeTable -Rows $timeRows) -join "`n"
+Assert-True ($timeTable -match '2\.500\s+slow::test[\s\S]*0\.500\s+fast::test') 'the failed test prints first, slowest first'
+Assert-True ($timeTable -match 'total exec_time 3\.0s across 2 tests; 1 over 1s') 'the summary totals exec_time and counts tests over 1s'
+Assert-True ($timeTable -notmatch 'skip::test') 'an ignored test never reaches the table'
+$manyTimeRows = @(1..35 | ForEach-Object { [pscustomobject]@{ Name = "t$_"; Seconds = [double]$_; Event = 'ok' } })
+$manyTimeTable = (Format-TestTimeTable -Rows $manyTimeRows) -join "`n"
+Assert-Equal ([regex]::Matches($manyTimeTable, '(?m)^\s*\d+\.\d{3}\s{2}\S')).Count 30 'the table caps at 30 rows'
+Assert-True ($manyTimeTable -match '35\.000\s+t35') 'the slowest row sorts first'
+Assert-True ($manyTimeTable -match '630\.0s across 35 tests; 34 over 1s') 'the summary covers every row, not just the shown 30'
 
 Write-Host 'CircleCI focused tests passed.'

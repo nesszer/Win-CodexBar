@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
 import { getSystemTheme } from "../lib/tauri";
+import type { EventName } from "../types/generated/bridgeNames";
 import type { ThemePreference } from "../types/bridge";
 
 export type ResolvedTheme = "light" | "dark";
@@ -49,13 +51,15 @@ function apply(theme: ResolvedTheme) {
  * to `onTheme`. Every native window is pinned Dark, so the webview's media
  * query can't report the OS setting. The shell is re-asked on focus, when the
  * page becomes visible, on settings changes, and every `pollMs` while the page
- * is visible. No theme-change event is used: the pinned theme may suppress
- * one. A failed or malformed read calls `onError` instead.
+ * is visible, and on `refreshEvent` from the shell when given. No
+ * theme-change event is used: the pinned theme may suppress one. A failed or
+ * malformed read calls `onError` instead.
  */
 function followWindowsTheme(
   onTheme: (theme: ResolvedTheme) => void,
   pollMs: number = SYSTEM_THEME_POLL_MS,
   onError?: () => void,
+  refreshEvent?: EventName,
 ): () => void {
   let cancelled = false;
   // Reads can overlap (focus during a poll); only the latest one may apply.
@@ -82,9 +86,19 @@ function followWindowsTheme(
   window.addEventListener("focus", sync);
   document.addEventListener("visibilitychange", sync);
   window.addEventListener("codexbar:settings-updated", sync);
+  let unlistenShell: (() => void) | undefined;
+  if (refreshEvent && hasTauriBridge()) {
+    listen(refreshEvent, sync)
+      .then((unlisten) => {
+        if (cancelled) unlisten();
+        else unlistenShell = unlisten;
+      })
+      .catch(() => {});
+  }
 
   return () => {
     cancelled = true;
+    unlistenShell?.();
     window.clearInterval(timer);
     window.removeEventListener("focus", sync);
     document.removeEventListener("visibilitychange", sync);
@@ -140,6 +154,8 @@ export function useTheme(preference: ThemePreference, options: UseThemeOptions =
 export interface UseResolvedThemeOptions {
   /** How often a visible window re-reads the Windows theme under `auto`. */
   pollMs?: number;
+  /** A shell event that also triggers a re-read, e.g. the tray panel being shown. */
+  refreshEvent?: EventName;
 }
 
 /**
@@ -157,6 +173,7 @@ export function useResolvedTheme(
   options: UseResolvedThemeOptions = {},
 ): ResolvedTheme | null {
   const pollMs = options.pollMs ?? SYSTEM_THEME_POLL_MS;
+  const refreshEvent = options.refreshEvent;
   const [systemTheme, setSystemTheme] = useState<ResolvedTheme | null>(null);
 
   useEffect(() => {
@@ -170,13 +187,14 @@ export function useResolvedTheme(
       },
       pollMs,
       fallBack,
+      refreshEvent,
     );
     return () => {
       window.clearTimeout(timeout);
       stop();
       setSystemTheme(null);
     };
-  }, [preference, pollMs]);
+  }, [preference, pollMs, refreshEvent]);
 
   if (preference !== "auto") return resolveTheme(preference);
   return systemTheme === null ? null : resolveTheme(preference, systemTheme === "light");

@@ -7,7 +7,8 @@ pub mod agent_sessions;
 pub mod atomic_file;
 pub mod browser;
 pub mod claude_cli;
-pub mod cli;
+pub mod claude_cost_account;
+pub mod claude_quota_history;
 pub mod cli_usage_cache;
 pub mod codex_accounts;
 pub mod codex_cli;
@@ -19,14 +20,14 @@ pub mod currency;
 pub mod host;
 pub mod locale;
 pub mod logging;
-pub mod login;
 #[cfg(windows)]
 pub mod managed_process;
 pub mod notifications;
 pub mod openai_subscription;
+pub mod opencodego_local;
 pub mod power_assertion;
 pub mod process_environment;
-pub mod providers;
+pub mod provider_config;
 pub mod secure_file;
 pub mod settings;
 pub mod sound;
@@ -44,3 +45,7 @@ pub mod wsl;
 pub mod codex_costs;
 mod codex_sessions;
 mod pi_session_cost;
+
+// The CLI's cost tests build Pi breakdown fixtures; the types are already
+// public through `CostSummary`'s fields, so re-export them by name.
+pub use pi_session_cost::{PiProjectBreakdown, PiSessionBreakdown, PiUsageTotals};

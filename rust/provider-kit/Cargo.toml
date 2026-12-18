@@ -1,0 +1,54 @@
+[package]
+name = "codexbar-provider-kit"
+version = "0.87.0"
+edition = "2024"
+authors = ["CodexBar Contributors"]
+description = "Windows and WSL system tray app for monitoring AI provider usage limits"
+license = "MIT"
+repository = "https://github.com/Finesssee/Win-CodexBar"
+keywords = ["ai", "usage", "monitoring", "claude", "codex"]
+categories = ["command-line-utilities"]
+
+[lib]
+name = "codexbar_provider_kit"
+path = "src/lib.rs"
+
+[features]
+default = []
+# Exposes the provider test seams (mock helpers, fake_example) and turns on the
+# base crate's test-support seams so sibling crates' tests can reuse them.
+test-support = ["codexbar-base/test-support", "dep:mockito"]
+
+[dependencies]
+codexbar-base = { path = ".." }
+
+# HTTP client. Same feature set as codexbar-base: rustls trusts the bundled
+# webpki roots plus the OS store, and system-proxy follows the OS settings.
+reqwest = { version = "0.12", features = ["json", "cookies", "rustls-tls", "rustls-tls-native-roots", "stream", "http2", "system-proxy"], default-features = false }
+
+# Serialization
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Async utilities
+futures = "0.3"
+
+# Secure credential storage
+keyring = "3"
+
+# Date/time
+chrono = { version = "0.4", features = ["serde"] }
+
+# Regex (lite version for simple matching)
+regex-lite = "0.1"
+
+# Mock HTTP server for the test seams; only built with test-support or tests.
+mockito = { version = "1.4", optional = true }
+
+[dev-dependencies]
+codexbar-base = { path = "..", features = ["test-support"] }
+mockito = "1.4"
+tokio = { version = "1", features = ["full"] }
+
+[lints]
+workspace = true

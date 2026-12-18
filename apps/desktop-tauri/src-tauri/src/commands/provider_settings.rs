@@ -205,7 +205,10 @@ pub fn has_openrouter_management_api_key() -> bool {
 }
 
 #[tauri::command]
-pub fn set_openrouter_management_api_key(api_key: String) -> Result<(), String> {
+pub fn set_openrouter_management_api_key(
+    api_key: String,
+    app: tauri::AppHandle,
+) -> Result<(), String> {
     let trimmed = api_key.trim();
     if trimmed.is_empty() {
         return Err("Management API key must not be empty".to_string());
@@ -213,14 +216,18 @@ pub fn set_openrouter_management_api_key(api_key: String) -> Result<(), String> 
     validate_single_line_secret(trimmed, "Management API key", MAX_API_KEY_LEN)?;
     let mut settings = Settings::load();
     settings.set_management_api_token(ProviderId::OpenRouter, Some(trimmed.to_string()));
-    settings.save().map_err(|error| error.to_string())
+    settings.save().map_err(|error| error.to_string())?;
+    super::provider_refresh::credentials_changed(&app, ProviderId::OpenRouter);
+    Ok(())
 }
 
 #[tauri::command]
-pub fn remove_openrouter_management_api_key() -> Result<(), String> {
+pub fn remove_openrouter_management_api_key(app: tauri::AppHandle) -> Result<(), String> {
     let mut settings = Settings::load();
     settings.set_management_api_token(ProviderId::OpenRouter, None);
-    settings.save().map_err(|error| error.to_string())
+    settings.save().map_err(|error| error.to_string())?;
+    super::provider_refresh::credentials_changed(&app, ProviderId::OpenRouter);
+    Ok(())
 }
 
 // ── Vercel personal budget access token ──────────────────────────────
@@ -233,7 +240,7 @@ pub fn has_vercel_access_token() -> bool {
 }
 
 #[tauri::command]
-pub fn set_vercel_access_token(access_token: String) -> Result<(), String> {
+pub fn set_vercel_access_token(access_token: String, app: tauri::AppHandle) -> Result<(), String> {
     let trimmed = access_token.trim();
     if trimmed.is_empty() {
         return Err("Vercel access token must not be empty".to_string());
@@ -241,14 +248,18 @@ pub fn set_vercel_access_token(access_token: String) -> Result<(), String> {
     validate_single_line_secret(trimmed, "Vercel access token", MAX_API_KEY_LEN)?;
     let mut settings = Settings::load();
     settings.set_management_api_token(ProviderId::Vercel, Some(trimmed.to_string()));
-    settings.save().map_err(|error| error.to_string())
+    settings.save().map_err(|error| error.to_string())?;
+    super::provider_refresh::credentials_changed(&app, ProviderId::Vercel);
+    Ok(())
 }
 
 #[tauri::command]
-pub fn remove_vercel_access_token() -> Result<(), String> {
+pub fn remove_vercel_access_token(app: tauri::AppHandle) -> Result<(), String> {
     let mut settings = Settings::load();
     settings.set_management_api_token(ProviderId::Vercel, None);
-    settings.save().map_err(|error| error.to_string())
+    settings.save().map_err(|error| error.to_string())?;
+    super::provider_refresh::credentials_changed(&app, ProviderId::Vercel);
+    Ok(())
 }
 
 // ── Azure OpenAI API version ─────────────────────────────────────────
@@ -399,7 +410,7 @@ pub(crate) fn provider_region_lookup(settings: &Settings, provider_id: &str) -> 
             Some(settings.api_region(id))
                 .filter(|region| !region.is_empty())
                 .or_else(|| {
-                    let provider = codexbar::core::instantiate_provider(id);
+                    let provider = codexbar::providers::instantiate_provider(id);
                     provider.default_api_region().or_else(|| {
                         provider
                             .api_region_options()
@@ -1125,7 +1136,7 @@ pub fn region_options_for(provider_id: &str, lang: Language) -> Vec<RegionOption
         // Providers that declare their regions themselves (MiMo).
         _ => declared_region_provider(provider_id)
             .map(|id| {
-                codexbar::core::instantiate_provider(id)
+                codexbar::providers::instantiate_provider(id)
                     .api_region_options()
                     .iter()
                     .map(|region| option(region.value, region.label_key))
@@ -1144,7 +1155,7 @@ fn declared_cookie_source_provider(provider_id: &str) -> Option<codexbar::core::
 /// A provider whose region picker comes from its `api_region_options` hook.
 fn declared_region_provider(provider_id: &str) -> Option<codexbar::core::ProviderId> {
     let id = codexbar::core::ProviderId::from_cli_name(provider_id)?;
-    (!codexbar::core::instantiate_provider(id)
+    (!codexbar::providers::instantiate_provider(id)
         .api_region_options()
         .is_empty())
     .then_some(id)

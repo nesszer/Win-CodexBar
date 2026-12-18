@@ -5,6 +5,9 @@ use super::*;
 pub struct ManualCookies {
     /// Provider ID -> cookie header mapping
     pub cookies: HashMap<String, ManualCookieEntry>,
+    /// The file exists but couldn't be loaded; saving would wipe it.
+    #[serde(skip)]
+    unreadable: bool,
 }
 
 /// A single manual cookie entry
@@ -22,13 +25,17 @@ impl ManualCookies {
 
     /// Load manual cookies from disk
     pub fn load() -> Self {
-        if let Some(path) = Self::cookies_path()
-            && path.exists()
-            && let Ok(content) = crate::secure_file::read_string(&path)
-        {
-            return serde_json::from_str(&content).unwrap_or_default();
-        }
-        Self::default()
+        Self::cookies_path()
+            .map(|path| Self::load_from_path(&path))
+            .unwrap_or_default()
+    }
+
+    /// Load manual cookies from `path`. An unreadable file loads empty and
+    /// is never overwritten by a later save.
+    pub fn load_from_path(path: &std::path::Path) -> Self {
+        let (mut cookies, unreadable): (Self, bool) = super::secret_store::load_store(path);
+        cookies.unreadable = unreadable;
+        cookies
     }
 
     /// Save manual cookies to disk
@@ -39,7 +46,10 @@ impl ManualCookies {
     }
 
     /// Save manual cookies to `path`, creating its folder first.
-    pub(crate) fn save_to_path(&self, path: &std::path::Path) -> anyhow::Result<()> {
+    pub fn save_to_path(&self, path: &std::path::Path) -> anyhow::Result<()> {
+        if self.unreadable {
+            return Err(super::secret_store::refuse_overwrite(path));
+        }
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
