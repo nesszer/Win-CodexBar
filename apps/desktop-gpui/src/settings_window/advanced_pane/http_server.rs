@@ -1,16 +1,23 @@
-//! HTTP server section (apps/desktop-tauri/src/surfaces/settings/tabs/HttpServerSection.tsx).
-//! Ported: the enable switch (starts and stops the server in this process through
-//! codexbar::cli::serve), the status line, and the dashboard URL with its copy
-//! button (the URL never carries the token). Still captioned: token generation and
-//! editing, bind, port, cache, timeout and identity editing, Apply, the plain-HTTP
-//! switch and the corrupt-file overwrite confirm. Start at launch lives in main.rs.
+//! Ported: the HTTP server section of the Advanced pane (Tauri:
+//! apps/desktop-tauri/src/surfaces/settings/tabs/HttpServerSection.tsx). The enable
+//! switch starts and stops the server in this process. The bind, port, cache, timeout,
+//! identity and token boxes (token masked, with Show/Hide) hold a draft that Apply
+//! validates and saves on one path, as in Tauri. Plain HTTP is a switch on that same
+//! Apply path. A corrupt config file needs an inline Overwrite/Cancel confirm first.
+//! The dashboard URL never carries the token and has a copy button.
+//! Generate fills the token box with 32 random bytes as hex (Tauri: crypto.getRandomValues),
+//! from the Windows system RNG (BCryptGenRandom). main.rs starts a saved, enabled and
+//! valid server at launch, except in proof runs, as the Tauri shell does.
 
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 
-use codexbar::settings::{HTTP_SERVER_IDENTITY_FULL, HttpServerConfig, HttpServerValidationError};
+use codexbar::settings::{HttpServerConfig, HttpServerValidationError};
 use futures::StreamExt;
 use futures::channel::{mpsc, oneshot};
+
+use crate::text_input::TextInput;
+use gpui::{App, Entity};
 
 use super::*;
 
@@ -114,32 +121,109 @@ fn serve(
     })
 }
 
-/// The copy of the server config the pane edits, and where it is saved.
+/// The copy of the server config the pane edits, and where it is saved. The text
+/// boxes hold the draft until Apply.
 pub(crate) struct HttpServerUi {
     pub(crate) config: HttpServerConfig,
     config_path: Option<PathBuf>,
-    /// The saved file could not be read, so the pane changes nothing (no overwrite).
+    /// The saved file could not be read; Apply asks before it replaces the file.
     load_failed: bool,
+    /// The inline Overwrite/Cancel row is showing.
+    confirm_overwrite: bool,
+    plain_http: bool,
+    token_revealed: bool,
+    bind: Entity<TextInput>,
+    port: Entity<TextInput>,
+    token: Entity<TextInput>,
+    cache: Entity<TextInput>,
+    timeout: Entity<TextInput>,
+    identity: Entity<TextInput>,
     notice: Option<K>,
 }
 
+/// A text box holding `text`. Masked boxes draw every character as a bullet.
+fn text_box(text: String, masked: bool, cx: &mut Context<SettingsView>) -> Entity<TextInput> {
+    cx.new(|cx| TextInput::new("", cx).masked(masked).with_text(text))
+}
+
+/// Starts the server and redraws the pane whenever its status changes.
+fn start_with_redraw(config: &HttpServerConfig, cx: &mut Context<SettingsView>) {
+    let (notify, mut changes) = mpsc::unbounded::<()>();
+    cx.spawn(async move |this, cx| {
+        while changes.next().await.is_some() {
+            if this.update(cx, |_, cx| cx.notify()).is_err() {
+                break;
+            }
+        }
+    })
+    .detach();
+    start(config, notify);
+}
+
 impl HttpServerUi {
-    pub(crate) fn load() -> Self {
+    pub(crate) fn load(cx: &mut Context<SettingsView>) -> Self {
         let config_path = HttpServerConfig::default_path();
         let (config, load_failed) = match config_path.as_deref().map(HttpServerConfig::load_from) {
             None => (HttpServerConfig::default(), false),
             Some(Ok(config)) => (config, false),
             Some(Err(_)) => (HttpServerConfig::default(), true),
         };
+        let plain_http = config.allow_plain_http;
+        let bind = text_box(config.host.clone(), false, cx);
+        let port = text_box(config.port.to_string(), false, cx);
+        let token = text_box(config.token.clone(), true, cx);
+        let cache = text_box(config.refresh_interval_secs.to_string(), false, cx);
+        let timeout = text_box(config.request_timeout_secs.to_string(), false, cx);
+        let identity = text_box(config.identity.clone(), false, cx);
         Self {
             config,
             config_path,
             load_failed,
+            confirm_overwrite: false,
+            plain_http,
+            token_revealed: false,
+            bind,
+            port,
+            token,
+            cache,
+            timeout,
+            identity,
             notice: None,
         }
     }
 
-    /// Applies an enable or disable click. Returns the config to start now, if any.
+    /// The config the draft describes. The host is trimmed and "localhost" becomes
+    /// 127.0.0.1, as in the Tauri pane. A number that does not parse becomes a value
+    /// that fails validation, so Apply reports it instead of saving it.
+    fn candidate(&self, cx: &App) -> HttpServerConfig {
+        let host = self.bind.read(cx).text();
+        let host = host.trim();
+        let host = if host.eq_ignore_ascii_case("localhost") {
+            "127.0.0.1".to_string()
+        } else {
+            host.to_string()
+        };
+        let timing = |entity: &Entity<TextInput>| {
+            entity
+                .read(cx)
+                .text()
+                .trim()
+                .parse::<f64>()
+                .unwrap_or(f64::NAN)
+        };
+        HttpServerConfig {
+            enabled: self.config.enabled,
+            host,
+            port: self.port.read(cx).text().trim().parse::<u32>().unwrap_or(0),
+            token: self.token.read(cx).text(),
+            refresh_interval_secs: timing(&self.cache),
+            request_timeout_secs: timing(&self.timeout),
+            identity: self.identity.read(cx).text().trim().to_string(),
+            allow_plain_http: self.plain_http,
+        }
+    }
+
+    /// Applies an enable or disable click.    /// Applies an enable or disable click. Returns the config to start now, if any.
     fn set_enabled(&mut self, on: bool) -> Option<HttpServerConfig> {
         self.notice = None;
         if self.load_failed {
@@ -186,6 +270,42 @@ pub(crate) fn enable_decision(
     Ok(next)
 }
 
+/// Starts the saved server at launch when the config enables it and passes validation.
+/// Nothing listens for status changes until the pane opens and reads current_status().
+pub(crate) fn start_saved() {
+    let Some(config) = HttpServerConfig::default_path()
+        .as_deref()
+        .and_then(|path| HttpServerConfig::load_from(path).ok())
+    else {
+        return;
+    };
+    if config.enabled && config.validation_error().is_none() {
+        start(&config, mpsc::unbounded::<()>().0);
+    }
+}
+
+/// 32 random bytes as lowercase hex, like Tauri's generateToken. None if the system
+/// RNG fails, so the box keeps its value.
+#[cfg(windows)]
+pub(crate) fn generate_token() -> Option<String> {
+    use windows::Win32::Security::Cryptography::{
+        BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom,
+    };
+    let mut bytes = [0u8; 32];
+    // SAFETY: the buffer is a valid, writable slice for the length passed.
+    let status = unsafe { BCryptGenRandom(None, &mut bytes, BCRYPT_USE_SYSTEM_PREFERRED_RNG) };
+    status.is_ok().then(|| to_hex(&bytes))
+}
+
+#[cfg(not(windows))]
+pub(crate) fn generate_token() -> Option<String> {
+    None
+}
+
+fn to_hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
 /// The locale key for a validation error.
 pub(crate) fn validation_key(error: HttpServerValidationError) -> K {
     match error {
@@ -209,35 +329,109 @@ fn plain_value(value: SharedString) -> AnyElement {
 impl SettingsView {
     pub(crate) fn advanced_http_set_enabled(&mut self, on: bool, cx: &mut Context<Self>) {
         if let Some(config) = self.advanced.http.set_enabled(on) {
-            let (notify, mut changes) = mpsc::unbounded::<()>();
-            cx.spawn(async move |this, cx| {
-                while changes.next().await.is_some() {
-                    if this.update(cx, |_, cx| cx.notify()).is_err() {
-                        break;
-                    }
-                }
-            })
-            .detach();
-            start(&config, notify);
+            start_with_redraw(&config, cx);
         }
+        cx.notify();
+    }
+
+    /// Apply: one validation and save path for the whole draft, as in Tauri.
+    pub(crate) fn advanced_http_apply(&mut self, cx: &mut Context<Self>) {
+        let candidate = self.advanced.http.candidate(cx);
+        let http = &mut self.advanced.http;
+        http.notice = None;
+        if http.load_failed && !http.confirm_overwrite {
+            http.confirm_overwrite = true;
+            cx.notify();
+            return;
+        }
+        if candidate.enabled {
+            if let Some(error) = candidate.validation_error() {
+                stop();
+                http.notice = Some(validation_key(error));
+                cx.notify();
+                return;
+            }
+        }
+        stop();
+        let saved = http
+            .config_path
+            .as_ref()
+            .is_some_and(|path| candidate.save_to(path).is_ok());
+        if !saved {
+            http.notice = Some(K::HttpServerApplyFailed);
+            cx.notify();
+            return;
+        }
+        http.config = candidate.clone();
+        http.load_failed = false;
+        http.confirm_overwrite = false;
+        if candidate.enabled {
+            start_with_redraw(&candidate, cx);
+        }
+        cx.notify();
+    }
+
+    /// Overwrite in the corrupt-file row: the user has confirmed, so Apply saves.
+    pub(crate) fn advanced_http_overwrite(&mut self, cx: &mut Context<Self>) {
+        self.advanced.http.confirm_overwrite = true;
+        self.advanced_http_apply(cx);
+    }
+
+    pub(crate) fn advanced_http_cancel_overwrite(&mut self, cx: &mut Context<Self>) {
+        self.advanced.http.confirm_overwrite = false;
+        self.advanced.http.notice = None;
+        cx.notify();
+    }
+
+    /// Show/Hide: the token box is rebuilt, because masking is set when it is built.
+    pub(crate) fn advanced_http_toggle_token(&mut self, cx: &mut Context<Self>) {
+        let http = &mut self.advanced.http;
+        let text = http.token.read(cx).text();
+        http.token_revealed = !http.token_revealed;
+        http.token = text_box(text, !http.token_revealed, cx);
+        cx.notify();
+    }
+
+    /// Generate: a fresh token goes into the draft; Apply saves it.
+    pub(crate) fn advanced_http_generate_token(&mut self, cx: &mut Context<Self>) {
+        let Some(token) = generate_token() else {
+            return;
+        };
+        let http = &mut self.advanced.http;
+        http.token = text_box(token, !http.token_revealed, cx);
         cx.notify();
     }
 
     pub(crate) fn advanced_http_group(&self, cx: &mut Context<Self>) -> Div {
         let http = &self.advanced.http;
         let config = &http.config;
-        let dim = !config.enabled;
-        let identity = if config.identity == HTTP_SERVER_IDENTITY_FULL {
-            K::HttpServerIdentityFull
-        } else {
-            K::HttpServerIdentityRedacted
-        };
         let (status_text, dashboard) = match current_status() {
             ServerStatus::Stopped => (self.t(K::HttpServerStatusStopped), None),
             ServerStatus::Running(url) => (self.t(K::HttpServerStatusRunning), Some(url)),
             ServerStatus::Failed(key) => (self.t(key), None),
         };
 
+        let token_row = div()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .child(http.token.clone())
+            .child(
+                Self::button(
+                    "advanced-http-token-reveal",
+                    self.t(if http.token_revealed {
+                        K::HttpServerHideToken
+                    } else {
+                        K::HttpServerShowToken
+                    }),
+                    false,
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.advanced_http_toggle_token(cx))),
+            )
+            .into_any_element();
+        let apply = Self::button("advanced-http-apply", self.t(K::HttpServerApply), true)
+            .on_click(cx.listener(|this, _, _, cx| this.advanced_http_apply(cx)));
+        let plain_note = http.plain_http.then(|| self.t(K::HttpServerWarning));
         let mut fields = vec![
             Self::field(
                 self.t(K::HttpServerEnableLabel),
@@ -252,38 +446,87 @@ impl SettingsView {
             Self::field(
                 self.t(K::HttpServerBindLabel),
                 None,
-                read_only(shown(&config.host), dim),
+                http.bind.clone().into_any_element(),
             ),
             Self::field(
                 self.t(K::HttpServerPortLabel),
                 None,
-                read_only(shown(&config.port.to_string()), dim),
+                http.port.clone().into_any_element(),
             ),
-            stub(self.t(K::HttpServerTokenLabel)),
-            stub(self.t(K::HttpServerGenerateToken)),
+            Self::field(self.t(K::HttpServerTokenLabel), None, token_row),
+            Self::field(
+                SharedString::from(""),
+                None,
+                Self::button(
+                    "advanced-http-token-generate",
+                    self.t(K::HttpServerGenerateToken),
+                    false,
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.advanced_http_generate_token(cx)))
+                .into_any_element(),
+            ),
             Self::field(
                 self.t(K::HttpServerCacheLabel),
                 None,
-                read_only(shown(&config.refresh_interval_secs.to_string()), dim),
+                http.cache.clone().into_any_element(),
             ),
             Self::field(
                 self.t(K::HttpServerTimeoutLabel),
                 None,
-                read_only(shown(&config.request_timeout_secs.to_string()), dim),
+                http.timeout.clone().into_any_element(),
             ),
             Self::field(
                 self.t(K::HttpServerIdentityLabel),
                 None,
-                read_only(self.t(identity), dim),
+                http.identity.clone().into_any_element(),
             ),
-            stub(self.t(K::HttpServerPlainHttpLabel)),
-            stub(self.t(K::HttpServerApply)),
+            Self::field(
+                self.t(K::HttpServerPlainHttpLabel),
+                plain_note,
+                self.toggle(
+                    "advanced-http-plain",
+                    http.plain_http,
+                    |this, on, cx| {
+                        this.advanced.http.plain_http = on;
+                        cx.notify();
+                    },
+                    cx,
+                ),
+            ),
             Self::field(
                 self.t(K::HttpServerStatusLabel),
                 None,
-                plain_value(status_text),
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(plain_value(status_text))
+                    .child(apply)
+                    .into_any_element(),
             ),
         ];
+        if http.confirm_overwrite {
+            let confirm = div()
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .child(
+                    // TODO locale: "Overwrite" has no LocaleKey yet
+                    Self::button("advanced-http-overwrite", "Overwrite".into(), true)
+                        .on_click(cx.listener(|this, _, _, cx| this.advanced_http_overwrite(cx))),
+                )
+                .child(
+                    Self::button("advanced-http-cancel", self.t(K::Cancel), false).on_click(
+                        cx.listener(|this, _, _, cx| this.advanced_http_cancel_overwrite(cx)),
+                    ),
+                )
+                .into_any_element();
+            fields.push(Self::field(
+                self.t(K::HttpServerCorruptConfirm),
+                None,
+                confirm,
+            ));
+        }
         if let Some(url) = dashboard {
             let copy_url = url.clone();
             let copy = Self::button("advanced-http-copy-url", self.t(K::HttpServerCopy), false)
@@ -303,7 +546,10 @@ impl SettingsView {
             ));
         }
 
-        let footer = match http.notice {
+        let footer_key = http
+            .notice
+            .or(http.load_failed.then_some(K::HttpServerCorruptWarning));
+        let footer = match footer_key {
             Some(key) => div()
                 .text_size(px(12.0))
                 .text_color(rgb(ERROR))
@@ -321,6 +567,16 @@ impl SettingsView {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn token_hex_is_64_lowercase_chars() {
+        let hex = super::to_hex(&[0xab; 32]);
+        assert_eq!(hex.len(), 64);
+        assert!(
+            hex.chars()
+                .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+        );
+    }
+
     use super::*;
 
     fn ready_config() -> HttpServerConfig {

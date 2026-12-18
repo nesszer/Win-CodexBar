@@ -2,17 +2,20 @@
 //! manager, as the Tauri shell's commands/providers/notify.rs does after each
 //! refresh. Ported: session thresholds plus depleted and restored, weekly
 //! thresholds, identity-gap dedupe across accounts (email and unresolved Claude
-//! lanes; the token-account and organization inputs are not on the GPUI
-//! Provider yet), limit-reset observation (batch persisted after the borrow),
-//! predictive pace for Claude and Codex, and quota threshold hooks.
-//! Blocked: credential toasts, because live.rs keeps only the error string and
-//! drops the typed ProviderStateKind that the failure episode needs.
+//! lanes, token account, then email, then organization), limit-reset
+//! observation (batch persisted after the borrow), predictive pace for Claude
+//! and Codex, quota threshold hooks, and credential toasts: a sign-in failure
+//! (typed ProviderStateKind from live.rs) opens one episode per account key,
+//! recovery closes it, and episodes of disabled providers are retired.
+//! Not ported: Tauri's last-good snapshot fallback for a failed refresh. GPUI
+//! fetches statelessly, so a failed row keys on its token account only (empty
+//! wildcard key without one).
 //! Seeded data never toasts: a seed env var short-circuits observe.
 use chrono::{DateTime, Utc};
 use codexbar::core::{ProviderId, UsagePace, emit_quota_threshold_hooks};
 use codexbar::notifications::{
-    LimitResetAccount, LimitResetObservation, LimitResetSample, NotificationManager,
-    PredictiveWarningWindow, WarningScope,
+    CredentialAlertPolicy, LimitResetAccount, LimitResetObservation, LimitResetSample,
+    NotificationManager, PredictiveWarningWindow, WarningScope,
 };
 use codexbar::settings::Settings;
 use gpui::{App, Global};
@@ -33,20 +36,38 @@ pub fn observe(providers: &[Provider], cx: &mut App) {
     }
     let settings = Settings::load();
     let now = Utc::now();
+    let policy = CredentialAlertPolicy::from_settings(&settings);
     let persistence = {
         let manager = &mut cx.global_mut::<Manager>().0;
-        for p in providers.iter().filter(|p| p.error.is_none()) {
+        let mut enabled = Vec::new();
+        for p in providers {
             let Some(id) = ProviderId::from_cli_name(&p.id) else {
                 continue;
             };
+            enabled.push(id);
+            if p.error.is_some() {
+                if p.error_state.needs_sign_in() {
+                    let account = credential_account(id, p);
+                    manager.observe_credential_failure(policy, id, &account, p.error_state);
+                }
+                continue;
+            }
             observe_provider(manager, id, p, &settings);
+            manager.observe_credential_recovery(id, &credential_account(id, p));
         }
+        manager.retire_credential_episodes_except(&enabled);
         manager.finish_limit_reset_batch(&settings, now)
     };
     // Write the limit-reset state only after the global borrow is released.
     if let Some(persistence) = persistence {
         persistence.apply();
     }
+}
+
+/// Credential episode key for a provider row: token account, else email, else
+/// organization (see WarningIdentity::threshold_key).
+fn credential_account(id: ProviderId, p: &Provider) -> String {
+    WarningIdentity::from_provider(id, p).threshold_key()
 }
 
 fn observe_provider(
@@ -57,7 +78,7 @@ fn observe_provider(
 ) {
     let primary = lane_window(p, Lane::Primary);
     let secondary = lane_window(p, Lane::Secondary);
-    let identity = WarningIdentity::new(id, &p.source_label, p.email.as_deref());
+    let identity = WarningIdentity::from_provider(id, p);
     let scope = identity.scope();
     let account = identity.threshold_key();
     let observed_at = epoch_to_utc(p.updated_at);
@@ -284,37 +305,71 @@ impl SourceLane {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum AccountState {
+    Token(String),
     Email(String),
+    Organization(String),
     Unresolved,
     Missing,
 }
 
 /// Pure identity keys for toast dedupe, quota hooks, limit reset and predictive
-/// pace. Port of the Tauri shell's WarningIdentity (commands/warning_identity.rs)
-/// without token-account and organization inputs, which the GPUI Provider lacks.
+/// pace. Port of the Tauri shell's WarningIdentity (commands/warning_identity.rs).
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct WarningIdentity {
     provider: ProviderId,
     lane: Option<SourceLane>,
     email: Option<String>,
+    organization: Option<String>,
+    token_account_id: Option<String>,
 }
 
 impl WarningIdentity {
-    fn new(provider: ProviderId, source_label: &str, account_email: Option<&str>) -> Self {
+    fn from_provider(id: ProviderId, p: &Provider) -> Self {
+        Self::new(
+            id,
+            &p.source_label,
+            p.email.as_deref(),
+            p.organization.as_deref(),
+            p.token_account_id.as_deref(),
+        )
+    }
+
+    fn new(
+        provider: ProviderId,
+        source_label: &str,
+        account_email: Option<&str>,
+        account_organization: Option<&str>,
+        token_account_id: Option<&str>,
+    ) -> Self {
         let email = account_email
             .map(str::trim)
             .filter(|value| !value.is_empty())
             .map(str::to_ascii_lowercase);
+        let organization = account_organization
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string);
+        let token_account_id = token_account_id
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string);
         Self {
             provider,
             lane: SourceLane::from_label(provider, source_label),
             email,
+            organization,
+            token_account_id,
         }
     }
 
+    /// Precedence matches the Tauri shell: token account, email, organization.
     fn account(&self) -> AccountState {
-        if let Some(email) = &self.email {
+        if let Some(id) = &self.token_account_id {
+            AccountState::Token(id.clone())
+        } else if let Some(email) = &self.email {
             AccountState::Email(email.clone())
+        } else if let Some(org) = &self.organization {
+            AccountState::Organization(org.clone())
         } else if self.unresolved_key().is_some() {
             AccountState::Unresolved
         } else {
@@ -334,7 +389,9 @@ impl WarningIdentity {
 
     fn threshold_key(&self) -> String {
         match self.account() {
+            AccountState::Token(id) => format!("token-account:{id}"),
             AccountState::Email(email) => email,
+            AccountState::Organization(org) => format!("org:{org}"),
             AccountState::Unresolved => self.unresolved_key().unwrap_or_default(),
             AccountState::Missing => String::new(),
         }
@@ -362,7 +419,9 @@ impl WarningIdentity {
         hide_personal_info: bool,
     ) -> Option<LimitResetAccount> {
         let (key, requires_low_confirmation) = match self.account() {
-            AccountState::Email(_) => (self.threshold_key(), false),
+            AccountState::Token(_) | AccountState::Email(_) | AccountState::Organization(_) => {
+                (self.threshold_key(), false)
+            }
             AccountState::Unresolved => match self.lane {
                 Some(SourceLane::ClaudeCli) => (self.unresolved_key()?, true),
                 _ => return None,
@@ -391,12 +450,13 @@ impl WarningIdentity {
     /// Predictive-pace key: "{lane}:{email}" when both are known, else the unresolved key.
     fn predictive_key(&self) -> Option<String> {
         match self.account() {
+            AccountState::Token(id) => Some(format!("token-account:{id}")),
             AccountState::Email(email) => self
                 .lane
                 .as_ref()
                 .map(|lane| format!("{}:{email}", lane.key())),
             AccountState::Unresolved => self.unresolved_key(),
-            AccountState::Missing => None,
+            AccountState::Organization(_) | AccountState::Missing => None,
         }
     }
 }
@@ -418,7 +478,13 @@ mod tests {
 
     #[test]
     fn claude_cli_email_dedupes_against_unresolved_lane() {
-        let id = WarningIdentity::new(ProviderId::Claude, "CLI", Some(" Person@Example.com "));
+        let id = WarningIdentity::new(
+            ProviderId::Claude,
+            "CLI",
+            Some(" Person@Example.com "),
+            None,
+            None,
+        );
         let scope = id.scope();
         assert_eq!(
             scope_shape(&scope),
@@ -428,7 +494,7 @@ mod tests {
 
     #[test]
     fn claude_oauth_without_email_is_unresolved_scope() {
-        let id = WarningIdentity::new(ProviderId::Claude, "oauth", None);
+        let id = WarningIdentity::new(ProviderId::Claude, "oauth", None, None, None);
         let scope = id.scope();
         assert_eq!(
             scope_shape(&scope),
@@ -438,7 +504,13 @@ mod tests {
 
     #[test]
     fn email_without_lane_is_independent() {
-        let id = WarningIdentity::new(ProviderId::Claude, "", Some("person@example.com"));
+        let id = WarningIdentity::new(
+            ProviderId::Claude,
+            "",
+            Some("person@example.com"),
+            None,
+            None,
+        );
         let scope = id.scope();
         assert_eq!(
             scope_shape(&scope),
@@ -449,7 +521,7 @@ mod tests {
 
     #[test]
     fn no_identity_is_independent_empty_key() {
-        let id = WarningIdentity::new(ProviderId::Codex, "", None);
+        let id = WarningIdentity::new(ProviderId::Codex, "", None, None, None);
         let scope = id.scope();
         assert_eq!(scope_shape(&scope), ("independent", "", None));
         assert_eq!(id.threshold_key(), "");
@@ -457,18 +529,30 @@ mod tests {
 
     #[test]
     fn predictive_key_uses_lane_and_email() {
-        let id = WarningIdentity::new(ProviderId::Claude, "oauth", Some("Person@Example.com"));
+        let id = WarningIdentity::new(
+            ProviderId::Claude,
+            "oauth",
+            Some("Person@Example.com"),
+            None,
+            None,
+        );
         assert_eq!(
             id.predictive_key().as_deref(),
             Some("oauth:person@example.com")
         );
-        let cli = WarningIdentity::new(ProviderId::Claude, "cli", None);
+        let cli = WarningIdentity::new(ProviderId::Claude, "cli", None, None, None);
         assert_eq!(cli.predictive_key().as_deref(), Some("claude:cli:unknown"));
     }
 
     #[test]
     fn limit_reset_account_for_email_and_label_rules() {
-        let id = WarningIdentity::new(ProviderId::Claude, "oauth", Some("person@example.com"));
+        let id = WarningIdentity::new(
+            ProviderId::Claude,
+            "oauth",
+            Some("person@example.com"),
+            None,
+            None,
+        );
         let shown = id
             .limit_reset_account(Some(" Team "), false)
             .expect("email tracked");
@@ -483,14 +567,67 @@ mod tests {
 
     #[test]
     fn limit_reset_unresolved_only_for_cli_lane() {
-        let cli = WarningIdentity::new(ProviderId::Claude, "cli", None);
+        let cli = WarningIdentity::new(ProviderId::Claude, "cli", None, None, None);
         let account = cli
             .limit_reset_account(None, false)
             .expect("cli lane tracked");
         assert_eq!(account.key, "claude:cli:unknown");
         assert!(account.requires_low_confirmation);
-        let oauth = WarningIdentity::new(ProviderId::Claude, "oauth", None);
+        let oauth = WarningIdentity::new(ProviderId::Claude, "oauth", None, None, None);
         assert_eq!(oauth.limit_reset_account(None, false), None);
+    }
+
+    #[test]
+    fn token_account_id_beats_email_and_organization() {
+        let id = WarningIdentity::new(
+            ProviderId::Claude,
+            "oauth",
+            Some("Person@Example.com"),
+            Some("Acme"),
+            Some(" 1234 "),
+        );
+        assert_eq!(id.threshold_key(), "token-account:1234");
+        assert_eq!(id.predictive_key().as_deref(), Some("token-account:1234"));
+        let shown = id
+            .limit_reset_account(Some("Person@Example.com"), false)
+            .expect("token account tracked");
+        assert_eq!(shown.key, "token-account:1234");
+        assert!(!shown.requires_low_confirmation);
+    }
+
+    #[test]
+    fn organization_is_the_identity_without_email_or_token() {
+        let id = WarningIdentity::new(ProviderId::Codex, "", None, Some(" Acme "), None);
+        assert_eq!(id.threshold_key(), "org:Acme");
+        assert_eq!(id.predictive_key(), None);
+        let shown = id
+            .limit_reset_account(None, false)
+            .expect("organization tracked");
+        assert_eq!(shown.key, "org:Acme");
+    }
+
+    #[test]
+    fn email_beats_organization_without_token() {
+        let id = WarningIdentity::new(
+            ProviderId::Codex,
+            "",
+            Some("person@example.com"),
+            Some("Acme"),
+            None,
+        );
+        assert_eq!(id.threshold_key(), "person@example.com");
+    }
+
+    #[test]
+    fn blank_token_account_id_is_ignored() {
+        let id = WarningIdentity::new(
+            ProviderId::Codex,
+            "",
+            Some("person@example.com"),
+            None,
+            Some("  "),
+        );
+        assert_eq!(id.threshold_key(), "person@example.com");
     }
 
     #[test]

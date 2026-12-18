@@ -75,15 +75,10 @@ impl SettingsView {
                     let msg = format!("JetBrains IDE path is not a directory: {trimmed}");
                     return jetbrains_fail(this, cx, &kb, msg);
                 }
-                let mut settings = codexbar::settings::Settings::load();
-                settings.set_jetbrains_ide_base_path(pb.to_string_lossy().into_owned());
-                if let Err(e) = settings.save() {
-                    // TODO locale: no key for this save-failure message
-                    let msg = format!("Could not save the JetBrains IDE path: {e}");
-                    return jetbrains_fail(this, cx, &kb, msg);
-                }
+                this.update(cx, |s| {
+                    s.set_jetbrains_ide_base_path(pb.to_string_lossy().into_owned())
+                });
                 this.prov_error_set(&kb, None);
-                this.settings = settings;
                 cx.notify();
             },
         );

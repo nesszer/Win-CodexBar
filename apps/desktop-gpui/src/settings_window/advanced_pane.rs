@@ -1,15 +1,16 @@
 //! Advanced pane (apps/desktop-tauri/src/surfaces/settings/tabs/AdvancedTab.tsx).
 //! Ported: the privacy and keychain toggles, PowerToys pipe, CLI usage sharing,
-//! the proxy enable toggle, the saved-password Clear button, the HTTP server
-//! enable switch with status and dashboard copy (http_server.rs), and the
-//! Diagnostics copy (diagnostics.rs). Still captioned "Not ported to GPUI yet.":
-//! text values (Codex log dirs, proxy URL and user, proxy password, HTTP server
-//! bind, port, cache, timeout and identity), HTTP server token and Apply, the
-//! plain-HTTP switch, and the corrupt-file overwrite confirm.
+//! the proxy enable toggle, the saved-password Clear button, the Diagnostics copy
+//! (diagnostics.rs), and the HTTP server section (http_server.rs): enable switch,
+//! status, dashboard copy, editable bind, port, cache, timeout and identity, masked
+//! token with Show/Hide, plain-HTTP switch, one Apply path, and the corrupt-file
+//! Overwrite/Cancel confirm. Still captioned "Not ported to GPUI yet.": text values
+//! (Codex log dirs, proxy URL and user, proxy password) and the HTTP token Generate
+//! button (blocked: no codexbar:: generator; see http_server.rs).
 use super::*;
 
 mod diagnostics;
-mod http_server;
+pub(crate) mod http_server;
 
 pub(crate) struct AdvancedState {
     http: http_server::HttpServerUi,
@@ -17,24 +18,12 @@ pub(crate) struct AdvancedState {
 }
 
 impl AdvancedState {
-    pub(crate) fn new(_cx: &mut Context<SettingsView>) -> Self {
+    pub(crate) fn new(cx: &mut Context<SettingsView>) -> Self {
         Self {
-            http: http_server::HttpServerUi::load(),
+            http: http_server::HttpServerUi::load(cx),
             diagnostics_copied: false,
         }
     }
-}
-
-/// A row that names a control GPUI can't drive yet.
-fn stub(label: SharedString) -> AnyElement {
-    div()
-        .py(px(10.0))
-        .flex()
-        .flex_col()
-        .gap(px(3.0))
-        .child(div().text_size(px(13.0)).child(label))
-        .child(caption())
-        .into_any_element()
 }
 
 fn caption() -> Div {

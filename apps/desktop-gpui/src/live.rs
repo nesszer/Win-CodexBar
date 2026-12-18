@@ -3,12 +3,17 @@
 //! provider factory, per-provider timeout), turned straight into the panel
 //! model without the webview bridge. Ports the card-lane pace, daily targets
 //! and monthly-limit blocks of commands/bridge.rs; forecasts live in Settings.
+//! Also carries what credential alerts and warning identity need: the typed
+//! failure kind (`error_state`), the token-account id of the active account and
+//! the account organization. Fetch errors keep their `ProviderStateKind`
+//! instead of collapsing to a string. Not ported: the last-good snapshot that
+//! Tauri falls back to on failure (this shell fetches statelessly).
 
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use codexbar::core::{
-    BlockedWindows, FetchContext, PaceStage, ProviderFetchResult, ProviderId,
+    BlockedWindows, FetchContext, PaceStage, ProviderFetchResult, ProviderId, ProviderStateKind,
     RateWindow as CoreWindow, UsagePace, build_fetch_context, instantiate_provider,
 };
 use codexbar::settings::{ApiKeys, ManualCookies, Settings};
@@ -118,7 +123,7 @@ fn window(
 
 fn to_provider(
     id: ProviderId,
-    result: Result<ProviderFetchResult, String>,
+    result: Result<ProviderFetchResult, (String, ProviderStateKind)>,
     work_days: Option<u8>,
     now: DateTime<Utc>,
 ) -> Provider {
@@ -134,11 +139,15 @@ fn to_provider(
         windows: Vec::new(),
         source_label: String::new(),
         cost: None,
+        error_state: ProviderStateKind::Ready,
+        token_account_id: None,
+        organization: None,
     };
     let result = match result {
         Ok(r) => r,
-        Err(e) => {
-            p.error = Some(e);
+        Err((message, kind)) => {
+            p.error = Some(message);
+            p.error_state = kind;
             return p;
         }
     };
@@ -160,6 +169,7 @@ fn to_provider(
         .map(crate::usage_spend::CostSnapshotBridge::from_core);
     p.plan = u.login_method.clone();
     p.email = u.account_email.clone();
+    p.organization = u.account_organization.clone();
     p.updated_at = Some(u.updated_at.timestamp() as f64);
     let primary_label = u
         .primary_label
@@ -222,6 +232,16 @@ pub fn fetch_all() -> Vec<Provider> {
     else {
         return Vec::new();
     };
+    // Active token-account id per enabled provider, in `ids` order.
+    let account_ids: Vec<Option<String>> = ids
+        .iter()
+        .map(|id| {
+            accounts
+                .get(id)
+                .and_then(|a| a.active_account())
+                .map(|a| a.id.to_string())
+        })
+        .collect();
     let permits = std::sync::Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT));
     let tasks: Vec<_> = ids
         .iter()
@@ -236,16 +256,20 @@ pub fn fetch_all() -> Vec<Provider> {
                     tokio::time::timeout(fetch_timeout(id, &ctx), provider.fetch_usage(&ctx))
                         .await
                         .unwrap_or(Err(codexbar::core::ProviderError::Timeout));
-                outcome.map_err(|e| codexbar::logging::safe_error_message(&e))
+                outcome.map_err(|e| (codexbar::logging::safe_error_message(&e), e.state_kind()))
             })
         })
         .collect();
     let now = Utc::now();
     rt.block_on(async {
         let mut out = Vec::with_capacity(tasks.len());
-        for (task, &id) in tasks.into_iter().zip(&ids) {
-            let result = task.await.unwrap_or_else(|e| Err(e.to_string()));
-            out.push(to_provider(id, result, work_days, now));
+        for (idx, (task, &id)) in tasks.into_iter().zip(&ids).enumerate() {
+            let result = task
+                .await
+                .unwrap_or_else(|e| Err((e.to_string(), ProviderStateKind::Unknown)));
+            let mut p = to_provider(id, result, work_days, now);
+            p.token_account_id = account_ids[idx].clone();
+            out.push(p);
         }
         out
     })

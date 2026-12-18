@@ -5,16 +5,26 @@
 //! mergeProfileHomes does; a failed pick shows an inline error), the OpenAI organization text box,
 //! the OpenAI model-limits editor, the claude-swap executable path text box, and the auto-resume
 //! switches (shown only while the token-account lane is unmanaged, as Tauri does). Text boxes save
-//! on Enter only; Tauri also saves on blur, which GPUI does not do yet. Captioned, not ported: the
-//! OpenAI live usage view.
+//! on Enter only; Tauri also saves on blur, which GPUI does not do yet. Also ported: the OpenAI live usage view (window
+//! buttons, Load, summary and per-model rows; no chart), and its organization project caps (Load,
+//! per-model TPM and RPM rows, the saved-project note and the truncation note).
 use super::*;
 
-use codexbar::settings::{ModelRateLimit, rate_limit_number};
+use codexbar::providers::OpenAIApiProvider;
+use codexbar::providers::openaiapi::live::{
+    LIVE_WINDOW_MINUTES, LiveModelFilter, LiveModelRow, LiveSummary, LiveUsageError,
+};
+use codexbar::providers::openaiapi::org_limits::OrgRateLimitsError;
+use codexbar::settings::{ApiKeys, ModelRateLimit, rate_limit_number};
 
 /// Inline error line key under the Antigravity Add button.
 const ANTIGRAVITY_HOMES_ERROR: &str = "antigravity-profile-homes";
 /// Inline error line key under the OpenAI model-limits Save button.
 const OPENAI_LIMITS_ERROR: &str = "openai-limits";
+/// Error line key under the OpenAI live usage Load button.
+const OPENAI_LIVE_USAGE_ERROR: &str = "openai-live-usage-error";
+/// Error line key under the organization project caps Load button.
+const OPENAI_ORG_LIMITS_ERROR: &str = "openai-org-limits-error";
 /// Largest whole number that stays exact in a JS number (2^53 - 1).
 const OPENAI_LIMIT_MAX_TPM: u64 = 9_007_199_254_740_991;
 
@@ -245,16 +255,6 @@ impl SettingsView {
         }
         cx.notify();
     }
-}
-
-/// Caption for a control that is Tauri-only or not ported yet. Never hide a control.
-fn options_not_ported() -> AnyElement {
-    div()
-        .py(px(4.0))
-        .text_size(px(12.0))
-        .text_color(rgb(TEXT_2))
-        .child("Not ported to GPUI yet.")
-        .into_any_element()
 }
 
 impl SettingsView {
@@ -548,11 +548,7 @@ impl SettingsView {
                 cx,
             ));
             fields.push(self.openai_limits_field(cx));
-            fields.push(Self::field(
-                "OpenAI live usage view".into(), // TODO locale
-                None,
-                options_not_ported(),
-            ));
+            fields.push(self.openai_live_usage_field(cx));
         }
 
         if matches!(id, ProviderId::Antigravity) {
@@ -754,9 +750,493 @@ fn profile_home_key(path: &str) -> String {
         .to_lowercase()
 }
 
+/// What the OpenAI live usage view shows after one fetch.
+#[derive(Debug, Clone, PartialEq)]
+struct LiveResult {
+    /// Project scope the fetch used (None = whole organization).
+    scope: Option<String>,
+    window: u32,
+    summary: LiveSummary,
+    rows: Vec<LiveModelRow>,
+}
+
+/// Live usage view state. Lives in a static because the settings window keeps no per-pane
+/// state for it; it outlives the window, so a scope change discards the stored result.
+struct LiveUsageState {
+    window_minutes: u32,
+    busy: bool,
+    result: Option<LiveResult>,
+}
+
+static LIVE_USAGE: std::sync::Mutex<LiveUsageState> = std::sync::Mutex::new(LiveUsageState {
+    window_minutes: 60,
+    busy: false,
+    result: None,
+});
+
+fn live_state() -> std::sync::MutexGuard<'static, LiveUsageState> {
+    LIVE_USAGE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The OpenAI project id to scope usage to, or None for the whole organization.
+fn live_scope(project: &str) -> Option<String> {
+    let trimmed = project.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_string())
+}
+
+/// A stored result applies only to the scope it was fetched for.
+fn live_result_for_scope<'a>(
+    result: Option<&'a LiveResult>,
+    scope: Option<&str>,
+) -> Option<&'a LiveResult> {
+    result.filter(|r| r.scope.as_deref() == scope)
+}
+
+/// Messages the Tauri live usage command returns for each error. // TODO locale
+fn live_usage_error_text(error: &LiveUsageError) -> String {
+    match error {
+        LiveUsageError::MissingCredential => "Add an OpenAI organization Admin API key in Settings > Providers > OpenAI to see live usage.".to_string(),
+        LiveUsageError::AdminKeyRequired => "Live usage needs an OpenAI organization Admin API key (sk-admin-...). Project and service-account keys cannot read organization usage.".to_string(),
+        LiveUsageError::RateLimited => "OpenAI live usage is rate limited. Try again in a minute.".to_string(),
+        LiveUsageError::ApiFailure(code) => format!("OpenAI live usage API failed (HTTP {code})."),
+        LiveUsageError::ParseFailure => "Could not read the OpenAI live usage response.".to_string(),
+        LiveUsageError::InvalidWindow => "OpenAI live usage supports 15-minute, 1-hour, and 6-hour windows.".to_string(),
+        LiveUsageError::Network => "Could not reach the OpenAI live usage API.".to_string(),
+    }
+}
+
+/// One live usage fetch, run off the UI thread. The key is read here and never shown.
+fn fetch_live_summary(scope: Option<String>, window: u32) -> Result<LiveResult, String> {
+    let key = ApiKeys::load()
+        .get(ProviderId::OpenAIApi.cli_name())
+        .map(str::to_string);
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?;
+    let fetched = rt.block_on(tokio::time::timeout(
+        std::time::Duration::from_secs(30),
+        OpenAIApiProvider::new().fetch_live_usage(key.as_deref(), scope.as_deref(), window),
+    ));
+    let usage = match fetched {
+        Ok(Ok(usage)) => usage,
+        Ok(Err(error)) => return Err(live_usage_error_text(&error)),
+        Err(_) => return Err("OpenAI live usage timed out.".to_string()), // TODO locale
+    };
+    Ok(LiveResult {
+        scope,
+        window,
+        summary: usage.summary(LiveModelFilter::AllModels),
+        rows: usage.model_rows(),
+    })
+}
+
+/// Plain-text rows for a live usage result (no chart yet). // TODO locale
+fn live_result_view(result: &LiveResult) -> AnyElement {
+    let s = &result.summary;
+    let stats = [
+        ("Latest tokens/min", s.latest_tpm.to_string()),
+        (
+            "5-minute average tokens/min",
+            format!("{:.0}", s.five_minute_average_tpm),
+        ),
+        ("Peak tokens/min", s.peak_tpm.to_string()),
+        ("Requests", s.requests.to_string()),
+        ("Total tokens", s.total_tokens.to_string()),
+        ("Input tokens", s.input_tokens.to_string()),
+        ("Cached input tokens", s.cached_input_tokens.to_string()),
+        ("Output tokens", s.output_tokens.to_string()),
+        ("Batch tokens", s.batch_tokens.to_string()),
+    ];
+    let mut view = div()
+        .flex()
+        .flex_col()
+        .gap(px(4.0))
+        .text_size(px(12.0))
+        .child(format!("Last {} minutes", result.window));
+    for (label, value) in stats {
+        view = view.child(
+            div()
+                .flex()
+                .flex_row()
+                .gap(px(8.0))
+                .child(div().w(px(200.0)).text_color(rgb(TEXT_2)).child(label))
+                .child(value),
+        );
+    }
+    for row in &result.rows {
+        let peak = row
+            .peak_tpm_percent
+            .map(|p| format!(", peak {p:.0}% of limit"))
+            .unwrap_or_default();
+        view = view.child(div().pt(px(6.0)).child(format!(
+            "{}: latest {} tokens/min, peak {} tokens/min, total {} tokens, {} requests{}",
+            row.name, row.latest_tpm, row.peak_tpm, row.total_tokens, row.requests, peak
+        )));
+    }
+    view.into_any_element()
+}
+
+/// One project-cap row: a model with its per-minute token and request caps.
+#[derive(Debug, Clone, PartialEq)]
+struct OrgLimitRow {
+    model: String,
+    tokens_per_minute: u64,
+    requests_per_minute: Option<u64>,
+}
+
+/// What the organization project caps view shows after one fetch.
+#[derive(Debug, Clone, PartialEq, Default)]
+struct OrgLimitsView {
+    rows: Vec<OrgLimitRow>,
+    truncated: bool,
+}
+
+/// Project caps state. Static for the same reason as `LIVE_USAGE`.
+struct OrgLimitsState {
+    busy: bool,
+    /// A project id is saved, so the organization-wide caps are not loaded (as Tauri does).
+    scoped: bool,
+    result: Option<OrgLimitsView>,
+}
+
+static ORG_LIMITS: std::sync::Mutex<OrgLimitsState> = std::sync::Mutex::new(OrgLimitsState {
+    busy: false,
+    scoped: false,
+    result: None,
+});
+
+fn org_state() -> std::sync::MutexGuard<'static, OrgLimitsState> {
+    ORG_LIMITS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Messages the Tauri org-limits command returns for each error. // TODO locale
+fn org_limits_error_text(error: &OrgRateLimitsError) -> String {
+    match error {
+        OrgRateLimitsError::MissingCredential => {
+            "Add an OpenAI organization Admin API key to read project limits.".to_string()
+        }
+        OrgRateLimitsError::AdminKeyRequired => {
+            "Project limits need an OpenAI Admin API key with project read permissions.".to_string()
+        }
+        OrgRateLimitsError::RateLimited => {
+            "OpenAI project limits are temporarily rate limited. Try again in a minute.".to_string()
+        }
+        OrgRateLimitsError::ApiFailure(code) => {
+            format!("OpenAI project limits API failed (HTTP {code}).")
+        }
+        OrgRateLimitsError::ParseFailure => {
+            "Could not read the OpenAI project limits response.".to_string()
+        }
+        OrgRateLimitsError::Network => "Could not reach the OpenAI project limits API.".to_string(),
+    }
+}
+
+/// One project-caps fetch, run off the UI thread. The key is read here and never shown.
+fn fetch_org_limits() -> Result<OrgLimitsView, String> {
+    let key = ApiKeys::load()
+        .get(ProviderId::OpenAIApi.cli_name())
+        .map(str::to_string);
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?;
+    let fetched = rt.block_on(tokio::time::timeout(
+        std::time::Duration::from_secs(30),
+        OpenAIApiProvider::new().fetch_org_rate_limits(key.as_deref()),
+    ));
+    let limits = match fetched {
+        Ok(Ok(limits)) => limits,
+        Ok(Err(error)) => return Err(org_limits_error_text(&error)),
+        Err(_) => return Err("OpenAI project limits timed out.".to_string()), // TODO locale
+    };
+    Ok(OrgLimitsView {
+        rows: limits
+            .by_model
+            .iter()
+            .map(|(model, limit)| OrgLimitRow {
+                model: model.clone(),
+                tokens_per_minute: limit.tokens_per_minute,
+                requests_per_minute: limit.requests_per_minute,
+            })
+            .collect(),
+        truncated: limits.truncated,
+    })
+}
+
+/// Compact token count, as Tauri's `formatTokens` (Intl en-US compact, max 1 fraction digit):
+/// 999 stays, 1234 -> "1.2K", 999950 -> "1M".
+fn compact_count(n: u64) -> String {
+    const UNITS: [(f64, &str); 4] = [(1e3, "K"), (1e6, "M"), (1e9, "B"), (1e12, "T")];
+    if n < 1_000 {
+        return n.to_string();
+    }
+    let value = n as f64;
+    let mut idx = UNITS
+        .iter()
+        .rposition(|(div, _)| value >= *div)
+        .unwrap_or(0);
+    let mut scaled = round_tenth(value / UNITS[idx].0);
+    if scaled >= 1000.0 && idx + 1 < UNITS.len() {
+        idx += 1;
+        scaled = round_tenth(value / UNITS[idx].0);
+    }
+    let text = format!("{scaled:.1}");
+    let text = text.strip_suffix(".0").unwrap_or(&text);
+    format!("{text}{}", UNITS[idx].1)
+}
+
+fn round_tenth(x: f64) -> f64 {
+    (x * 10.0).round() / 10.0
+}
+
+/// Small grey helper line, as the Tauri helper text under the org controls.
+fn small_text(text: impl IntoElement) -> AnyElement {
+    div()
+        .text_size(px(12.0))
+        .text_color(rgb(TEXT_2))
+        .child(text)
+        .into_any_element()
+}
+
+impl SettingsView {
+    /// Starts one fetch for the saved project scope, unless one is already running.
+    fn load_openai_live_usage(&mut self, cx: &mut Context<Self>) {
+        let (window, scope) = {
+            let mut st = live_state();
+            if st.busy {
+                return;
+            }
+            st.busy = true;
+            (
+                st.window_minutes,
+                live_scope(self.settings.workspace_id(ProviderId::OpenAIApi)),
+            )
+        };
+        self.prov_error_set(OPENAI_LIVE_USAGE_ERROR, None);
+        cx.notify();
+        let bg = cx.background_executor().clone();
+        let start = bg.spawn(async move { fetch_live_summary(scope, window) });
+        cx.spawn(async move |this, cx| {
+            let outcome = start.await;
+            this.update(cx, |this, cx| {
+                live_state().busy = false;
+                match outcome {
+                    Ok(result) => live_state().result = Some(result),
+                    Err(message) => {
+                        live_state().result = None;
+                        this.prov_error_set(OPENAI_LIVE_USAGE_ERROR, Some(message));
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Picks the window. Ignored while a fetch runs, as Tauri disables the select then.
+    fn set_openai_live_window(&mut self, minutes: u32, cx: &mut Context<Self>) {
+        {
+            let mut st = live_state();
+            if !st.busy {
+                st.window_minutes = minutes;
+            }
+        }
+        cx.notify();
+    }
+
+    /// Starts one project-caps fetch. A saved project id skips it, as Tauri does.
+    fn load_openai_org_limits(&mut self, cx: &mut Context<Self>) {
+        {
+            let mut st = org_state();
+            if st.busy {
+                return;
+            }
+            st.scoped = false;
+        }
+        self.prov_error_set(OPENAI_ORG_LIMITS_ERROR, None);
+        if live_scope(self.settings.workspace_id(ProviderId::OpenAIApi)).is_some() {
+            {
+                let mut st = org_state();
+                st.scoped = true;
+                st.result = None;
+            }
+            cx.notify();
+            return;
+        }
+        org_state().busy = true;
+        cx.notify();
+        let bg = cx.background_executor().clone();
+        let start = bg.spawn(async move { fetch_org_limits() });
+        cx.spawn(async move |this, cx| {
+            let outcome = start.await;
+            this.update(cx, |this, cx| {
+                org_state().busy = false;
+                match outcome {
+                    Ok(view) => org_state().result = Some(view),
+                    Err(message) => {
+                        org_state().result = None;
+                        this.prov_error_set(OPENAI_ORG_LIMITS_ERROR, Some(message));
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The organization project caps block under the live usage view (Tauri's OpenAiLiveUsageSection).
+    fn openai_org_limits_block(&self, cx: &mut Context<Self>) -> AnyElement {
+        let (busy, scoped, result) = {
+            let st = org_state();
+            (st.busy, st.scoped, st.result.clone())
+        };
+        let load = Self::button("openai-org-load", self.t(K::OpenAiOrgLimitsLoad), !busy)
+            .on_click(cx.listener(|this, _, _, cx| this.load_openai_org_limits(cx)));
+        let mut block = div()
+            .flex()
+            .flex_col()
+            .gap(px(6.0))
+            .pt(px(10.0))
+            .child(
+                div()
+                    .text_size(px(12.0))
+                    .text_color(rgb(TEXT_2))
+                    .child(self.t(K::OpenAiOrgLimitsTitle)),
+            )
+            .child(load.into_any_element());
+        if scoped {
+            block = block.child(small_text(self.t(K::OpenAiOrgLimitsScoped)));
+        }
+        if let Some(err) = self.prov_error(OPENAI_ORG_LIMITS_ERROR) {
+            block = block.child(err);
+        }
+        if let Some(view) = result {
+            block = block.child(self.org_limits_view(&view));
+        }
+        block.into_any_element()
+    }
+
+    /// Plain-text project caps rows (no table yet). // TODO locale
+    fn org_limits_view(&self, view: &OrgLimitsView) -> AnyElement {
+        if view.rows.is_empty() {
+            return small_text(self.t(K::OpenAiOrgLimitsEmpty));
+        }
+        let mut list = div().flex().flex_col().gap(px(4.0)).text_size(px(12.0));
+        for row in &view.rows {
+            let mut caps = format!(
+                "{}: {}",
+                self.t(K::OpenAiLimitTpmLabel),
+                compact_count(row.tokens_per_minute)
+            );
+            if let Some(rpm) = row.requests_per_minute {
+                caps.push_str(&format!(
+                    " · {}: {}",
+                    self.t(K::OpenAiLimitRpmLabel),
+                    compact_count(rpm)
+                ));
+            }
+            list = list.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .w(px(200.0))
+                            .text_color(rgb(TEXT_2))
+                            .child(row.model.clone()),
+                    )
+                    .child(caps),
+            );
+        }
+        if view.truncated {
+            list = list.child(small_text(self.t(K::OpenAiOrgLimitsTruncated)));
+        }
+        list.into_any_element()
+    }
+
+    fn openai_live_usage_field(&self, cx: &mut Context<Self>) -> AnyElement {
+        let (window, busy, result) = {
+            let st = live_state();
+            (st.window_minutes, st.busy, st.result.clone())
+        };
+        let scope = live_scope(self.settings.workspace_id(ProviderId::OpenAIApi));
+        let shown = live_result_for_scope(result.as_ref(), scope.as_deref());
+
+        let mut window_row = div().flex().flex_row().items_center().gap(px(6.0)).child(
+            div()
+                .text_size(px(12.0))
+                .text_color(rgb(TEXT_2))
+                .child(self.t(K::OpenAiLiveWindowLabel)),
+        );
+        for minutes in LIVE_WINDOW_MINUTES {
+            let (id, label) = match minutes {
+                15 => ("openai-live-window-15", K::OpenAiLiveWindow15),
+                60 => ("openai-live-window-60", K::OpenAiLiveWindow60),
+                _ => ("openai-live-window-360", K::OpenAiLiveWindow360),
+            };
+            window_row = window_row.child(
+                Self::button(id, self.t(label), minutes == window)
+                    .on_click(
+                        cx.listener(move |this, _, _, cx| this.set_openai_live_window(minutes, cx)),
+                    )
+                    .into_any_element(),
+            );
+        }
+
+        let load_label = if busy {
+            K::OpenAiLiveUsageLoading
+        } else {
+            K::OpenAiLiveUsageLoad
+        };
+        let load = Self::button("openai-live-load", self.t(load_label), true)
+            .on_click(cx.listener(|this, _, _, cx| this.load_openai_live_usage(cx)));
+        let mut footer = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(8.0))
+            .child(load.into_any_element());
+        if let Some(err) = self.prov_error(OPENAI_LIVE_USAGE_ERROR) {
+            footer = footer.child(err);
+        }
+
+        let mut list = div()
+            .flex()
+            .flex_col()
+            .gap(px(6.0))
+            .child(window_row.into_any_element())
+            .child(footer.into_any_element());
+        if let Some(result) = shown {
+            list = list.child(live_result_view(result));
+        }
+        list = list.child(self.openai_org_limits_block(cx));
+        Self::field(
+            self.t(K::OpenAiLiveUsageTitle),
+            None,
+            list.into_any_element(),
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compact_count_matches_intl_compact() {
+        assert_eq!(compact_count(0), "0");
+        assert_eq!(compact_count(999), "999");
+        assert_eq!(compact_count(1_000), "1K");
+        assert_eq!(compact_count(1_234), "1.2K");
+        assert_eq!(compact_count(12_345), "12.3K");
+        assert_eq!(compact_count(999_950), "1M");
+        assert_eq!(compact_count(1_500_000), "1.5M");
+        assert_eq!(compact_count(2_000_000_000), "2B");
+    }
 
     #[test]
     fn openai_limit_rows_validates_like_the_editor() {
@@ -769,6 +1249,26 @@ mod tests {
         assert!(openai_limit_rows(&[row("gpt-a", "1000", "x")]).is_err());
         assert!(openai_limit_rows(&[row("gpt-a", "1", ""), row("gpt-a", "2", "")]).is_err());
         assert!(openai_limit_rows(&[row("", "5", "")]).is_err());
+    }
+
+    #[test]
+    fn live_usage_errors_match_the_tauri_messages() {
+        assert_eq!(
+            live_usage_error_text(&LiveUsageError::ApiFailure(429)),
+            "OpenAI live usage API failed (HTTP 429)."
+        );
+        assert_eq!(
+            live_usage_error_text(&LiveUsageError::RateLimited),
+            "OpenAI live usage is rate limited. Try again in a minute."
+        );
+        assert!(live_usage_error_text(&LiveUsageError::AdminKeyRequired).contains("sk-admin-"));
+    }
+
+    #[test]
+    fn live_scope_trims_and_drops_blank() {
+        assert_eq!(live_scope("  proj_1 "), Some("proj_1".to_string()));
+        assert_eq!(live_scope("   "), None);
+        assert_eq!(live_scope(""), None);
     }
 
     #[test]
