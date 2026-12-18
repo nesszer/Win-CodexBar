@@ -2,6 +2,8 @@
 members = [
     "rust",
     "rust/app",
+    "rust/provider-kit",
+    "rust/provider-groups/claude",
     "rust/providers",
     "apps/desktop-tauri/src-tauri",
 ]

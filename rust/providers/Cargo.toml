@@ -16,13 +16,20 @@ path = "src/lib.rs"
 [features]
 default = []
 # TypeScript bindings for the types the desktop bridge sends to the webview.
-ts = ["codexbar-base/ts", "dep:ts-rs"]
+ts = ["codexbar-base/ts", "codexbar-providers-claude/ts", "dep:ts-rs"]
 # Exposes the provider test seams (mock helpers, fake_example) and turns on the
-# base crate's test-support seams so sibling crates' tests can reuse them.
-test-support = ["codexbar-base/test-support"]
+# base and provider-kit crates' test-support seams so sibling crates' tests can
+# reuse them.
+test-support = [
+    "codexbar-base/test-support",
+    "codexbar-provider-kit/test-support",
+    "codexbar-providers-claude/test-support",
+]
 
 [dependencies]
 codexbar-base = { path = ".." }
+codexbar-provider-kit = { path = "../provider-kit" }
+codexbar-providers-claude = { path = "../provider-groups/claude" }
 
 # Async runtime
 tokio = { version = "1", features = ["full"] }
@@ -89,6 +96,8 @@ winreg = "0.55"
 
 [dev-dependencies]
 codexbar-base = { path = "..", features = ["test-support"] }
+codexbar-provider-kit = { path = "../provider-kit", features = ["test-support"] }
+codexbar-providers-claude = { path = "../provider-groups/claude", features = ["test-support"] }
 mockito = "1.4"
 proptest = { version = "1.12", default-features = false, features = ["std"] }
 tempfile = "3"

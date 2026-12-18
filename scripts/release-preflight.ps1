@@ -145,6 +145,8 @@ try {
     $versionFiles = [ordered]@{
         'rust/Cargo.toml' = Get-CargoPackageVersion (Join-Path $RepoRoot 'rust\Cargo.toml')
         'rust/app/Cargo.toml' = Get-CargoPackageVersion (Join-Path $RepoRoot 'rust\app\Cargo.toml')
+        'rust/provider-kit/Cargo.toml' = Get-CargoPackageVersion (Join-Path $RepoRoot 'rust/provider-kit/Cargo.toml')
+        'rust/provider-groups/claude/Cargo.toml' = Get-CargoPackageVersion (Join-Path $RepoRoot 'rust/provider-groups/claude/Cargo.toml')
         'rust/providers/Cargo.toml' = Get-CargoPackageVersion (Join-Path $RepoRoot 'rust/providers/Cargo.toml')
         'apps/desktop-tauri/src-tauri/Cargo.toml' = Get-CargoPackageVersion (Join-Path $RepoRoot 'apps\desktop-tauri\src-tauri\Cargo.toml')
         'apps/desktop-tauri/package.json' = ((Get-Content -Raw -LiteralPath (Join-Path $RepoRoot 'apps\desktop-tauri\package.json') | ConvertFrom-Json).version)

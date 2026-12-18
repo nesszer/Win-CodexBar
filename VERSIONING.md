@@ -75,7 +75,7 @@ Use pre-release tags for testing before stable release:
 
 ### Before Release
 
-1. **Update version** in `rust/Cargo.toml`, `rust/providers/Cargo.toml` and `rust/app/Cargo.toml`
+1. **Update version** in `rust/Cargo.toml`, `rust/provider-kit/Cargo.toml`, `rust/provider-groups/claude/Cargo.toml`, `rust/providers/Cargo.toml` and `rust/app/Cargo.toml`
 2. **Update CHANGELOG.md** with release notes
 3. **Run tests**: `cargo test`
 4. **Build release**: `cargo build --release`
@@ -85,7 +85,7 @@ Use pre-release tags for testing before stable release:
 
 ```bash
 # 1. Commit version bump
-git add rust/Cargo.toml rust/providers/Cargo.toml rust/app/Cargo.toml rust/CHANGELOG.md
+git add rust/Cargo.toml rust/provider-kit/Cargo.toml rust/provider-groups/claude/Cargo.toml rust/providers/Cargo.toml rust/app/Cargo.toml rust/CHANGELOG.md
 git commit -m "chore: bump version to X.Y.Z"
 
 # 2. Create annotated tag
@@ -135,6 +135,8 @@ Update version in these files:
 | File | Field |
 |------|-------|
 | `rust/Cargo.toml` | `version = "X.Y.Z"` |
+| `rust/provider-kit/Cargo.toml` | `version = "X.Y.Z"` |
+| `rust/provider-groups/claude/Cargo.toml` | `version = "X.Y.Z"` |
 | `rust/providers/Cargo.toml` | `version = "X.Y.Z"` |
 | `rust/app/Cargo.toml` | `version = "X.Y.Z"` |
 | `rust/CHANGELOG.md` | `## X.Y.Z — DATE` |

@@ -10,26 +10,26 @@ pub use crate::core::token_format::token_count;
 /// `ctx.format.number(value, { maximumFractionDigits })`: fixed to
 /// `max_fraction_digits`, trailing fractional zeros trimmed, and the integer
 /// part grouped with commas.
-pub(crate) fn number(value: f64, max_fraction_digits: usize) -> String {
+pub fn number(value: f64, max_fraction_digits: usize) -> String {
     format_number(value, 0, max_fraction_digits)
 }
 
 /// `ctx.format.usd(value)`: a dollar amount with exactly two fractional
 /// digits, grouped, and the sign before the dollar sign.
-pub(crate) fn usd(value: f64) -> String {
+pub fn usd(value: f64) -> String {
     let sign = if value < 0.0 { "-$" } else { "$" };
     format!("{sign}{}", format_number(value.abs(), 2, 2))
 }
 
 /// A dollar amount with two fractional digits and no grouping, as
 /// `format!("${value:.2}")` prints it (`$1234.50`).
-pub(crate) fn usd_plain(value: f64) -> String {
+pub fn usd_plain(value: f64) -> String {
     format!("${value:.2}")
 }
 
 /// `$95.50` / `-$1.25` with no grouping; a negative that rounds to zero
 /// shows no sign.
-pub(crate) fn usd_signed(value: f64) -> String {
+pub fn usd_signed(value: f64) -> String {
     let magnitude = format!("{:.2}", value.abs());
     if value < 0.0 && magnitude != "0.00" {
         format!("-${magnitude}")
@@ -39,12 +39,12 @@ pub(crate) fn usd_signed(value: f64) -> String {
 }
 
 /// An integer count with comma digit groups (`1,234,567`).
-pub(crate) fn count(value: u64) -> String {
+pub fn count(value: u64) -> String {
     group_thousands(&value.to_string())
 }
 
 /// Whole values without decimals, anything else with two (`6182`, `57.20`).
-pub(crate) fn whole_or_two_decimals(value: f64) -> String {
+pub fn whole_or_two_decimals(value: f64) -> String {
     if (value - value.round()).abs() < f64::EPSILON {
         format!("{:.0}", value)
     } else {
@@ -57,7 +57,7 @@ pub(crate) fn whole_or_two_decimals(value: f64) -> String {
 /// Rust's formatter rounds an exact binary tie to even; JavaScript picks the
 /// larger magnitude. Magnitudes of 1e21 or more use JavaScript's exponent
 /// notation, as `toFixed` does.
-pub(crate) fn to_fixed(value: f64, digits: usize) -> String {
+pub fn to_fixed(value: f64, digits: usize) -> String {
     if !value.is_finite() {
         return js_string(value);
     }

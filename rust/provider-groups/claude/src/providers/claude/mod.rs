@@ -11,7 +11,7 @@ mod cli_screen;
 mod cli_text;
 mod cloud_credits;
 pub use codexbar_base::claude_cost_account as cost_account;
-pub(crate) mod cost_cli;
+pub mod cost_cli;
 mod desktop_cookies;
 mod oauth;
 pub use codexbar_base::claude_quota_history as quota_history;

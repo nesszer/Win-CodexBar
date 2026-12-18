@@ -753,6 +753,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "codexbar-provider-kit"
+version = "0.87.0"
+dependencies = [
+ "chrono",
+ "codexbar-base",
+ "futures",
+ "keyring",
+ "mockito",
+ "regex-lite",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "codexbar-providers"
 version = "0.87.0"
 dependencies = [
@@ -763,6 +779,8 @@ dependencies = [
  "chrono",
  "chrono-tz",
  "codexbar-base",
+ "codexbar-provider-kit",
+ "codexbar-providers-claude",
  "dirs",
  "futures",
  "keyring",
@@ -782,6 +800,36 @@ dependencies = [
  "uuid",
  "windows 0.58.0",
  "winreg 0.55.0",
+]
+
+[[package]]
+name = "codexbar-providers-claude"
+version = "0.87.0"
+dependencies = [
+ "aes-gcm",
+ "anyhow",
+ "async-trait",
+ "base64 0.22.1",
+ "chrono",
+ "chrono-tz",
+ "codexbar-base",
+ "codexbar-provider-kit",
+ "dirs",
+ "keyring",
+ "mockito",
+ "proptest",
+ "regex-lite",
+ "reqwest 0.12.28",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.18",
+ "tokio",
+ "tracing",
+ "ts-rs",
+ "uuid",
+ "windows 0.58.0",
 ]
 
 [[package]]

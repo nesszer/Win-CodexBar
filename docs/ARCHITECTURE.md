@@ -7,12 +7,14 @@ This page shows how Win-CodexBar is put together: the crates, the windows, and h
 | Area | Path | Role |
 | --- | --- | --- |
 | Shared backend | `rust/` (crate `codexbar-base`, lib `codexbar_base`) | Settings, browser cookies, tray icon pixels, shared contracts |
-| Providers | `rust/providers/` (crate `codexbar-providers`, lib `codexbar_providers`) | One module per provider: fetch, parse, auth; the `providers` module |
+| Provider kit | `rust/provider-kit/` (crate `codexbar-provider-kit`, lib `codexbar_provider_kit`) | Shared provider helpers: bounded reads, browser-cookie sessions, API-key resolution, format/JSON readers |
+| Providers | `rust/providers/` (crate `codexbar-providers`, lib `codexbar_providers`) | One module per provider: fetch, parse, auth; the `providers` module, `dispatch` and `fetch_context_builder`; re-exports the kit helpers and the Claude crate |
+| Claude provider | `rust/provider-groups/claude/` (crate `codexbar-providers-claude`, lib `codexbar_providers_claude`) | The Claude provider module and its fixtures |
 | CLI and binary | `rust/app/` (crate `codexbar`) | CLI subcommands, `codexbar login`, the `codexbar` binary; re-exports `codexbar_base::*` and `codexbar_providers::providers` |
 | Desktop shell | `apps/desktop-tauri/src-tauri/` (crate `codexbar-desktop-tauri`) | Tauri 2 host: tray, windows, commands, float bar, proof harness |
 | Frontend | `apps/desktop-tauri/src/` | React 18 and Vite: tray panel, Settings, float bar |
 
-The root `Cargo.toml` is a workspace with the members `rust`, `rust/providers`, `rust/app` and `apps/desktop-tauri/src-tauri`. The Tauri crate is the default member. It depends on `codexbar = { path = "../../../rust/app", features = ["ts"] }`.
+The root `Cargo.toml` is a workspace with the members `rust`, `rust/provider-kit`, `rust/provider-groups/claude`, `rust/providers`, `rust/app` and `apps/desktop-tauri/src-tauri`. The Tauri crate is the default member. It depends on `codexbar = { path = "../../../rust/app", features = ["ts"] }`.
 
 ## Entry points
 

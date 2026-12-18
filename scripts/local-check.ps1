@@ -318,7 +318,7 @@ if ($Slice -ne '') {
         # workspace member; circleci-pr.tests.ps1 checks that against Cargo.toml.
         if ($Slice -in @('ci', 'ci-tests-a', 'ci-tests-b')) {
             $testPackages = @(switch ($Slice) {
-                'ci-tests-a' { @("-p", "codexbar-providers") }
+                'ci-tests-a' { @("-p", "codexbar-provider-kit", "-p", "codexbar-providers-claude", "-p", "codexbar-providers") }
                 'ci-tests-b' { @("-p", "codexbar-base", "-p", "codexbar", "-p", "codexbar-desktop-tauri") }
                 default { @("--workspace") }
             })
@@ -362,12 +362,16 @@ try {
     }
     if ($All -or $Clippy) {
         Invoke-Step "Shared Rust clippy" "cargo" @("clippy", "--manifest-path", "rust\Cargo.toml", "--all-targets", "--", "-D", "warnings")
+        Invoke-Step "Provider kit Rust clippy" "cargo" @("clippy", "--manifest-path", "rust\provider-kit\Cargo.toml", "--all-targets", "--", "-D", "warnings")
+        Invoke-Step "Claude provider Rust clippy" "cargo" @("clippy", "--manifest-path", "rust\provider-groups\claude\Cargo.toml", "--all-targets", "--", "-D", "warnings")
         Invoke-Step "Providers Rust clippy" "cargo" @("clippy", "--manifest-path", "rust\providers\Cargo.toml", "--all-targets", "--", "-D", "warnings")
         Invoke-Step "App Rust clippy" "cargo" @("clippy", "--manifest-path", "rust\app\Cargo.toml", "--all-targets", "--", "-D", "warnings")
         Invoke-Step "Tauri Rust clippy" "cargo" @("clippy", "--manifest-path", "apps\desktop-tauri\src-tauri\Cargo.toml", "--all-targets", "--", "-D", "warnings")
     }
     if ($All -or $Rust) {
         Invoke-Step "Shared Rust tests" "cargo" @("test", "--manifest-path", "rust\Cargo.toml")
+        Invoke-Step "Provider kit Rust tests" "cargo" @("test", "--manifest-path", "rust\provider-kit\Cargo.toml")
+        Invoke-Step "Claude provider Rust tests" "cargo" @("test", "--manifest-path", "rust\provider-groups\claude\Cargo.toml")
         Invoke-Step "Providers Rust tests" "cargo" @("test", "--manifest-path", "rust\providers\Cargo.toml")
         Invoke-Step "App Rust tests" "cargo" @("test", "--manifest-path", "rust\app\Cargo.toml")
     }

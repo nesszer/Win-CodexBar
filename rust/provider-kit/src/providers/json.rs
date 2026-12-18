@@ -4,7 +4,7 @@ use serde_json::Value;
 
 /// A JSON number, or a string holding one once trimmed and stripped of
 /// thousands commas. Strings that parse to a non-finite value pass through.
-pub(crate) fn lenient_f64(value: Option<&Value>) -> Option<f64> {
+pub fn lenient_f64(value: Option<&Value>) -> Option<f64> {
     match value? {
         Value::Number(number) => number.as_f64(),
         Value::String(text) => text.trim().replace(',', "").parse().ok(),
@@ -13,7 +13,7 @@ pub(crate) fn lenient_f64(value: Option<&Value>) -> Option<f64> {
 }
 
 /// [`lenient_f64`], keeping finite values only.
-pub(crate) fn lenient_finite_f64(value: &Value) -> Option<f64> {
+pub fn lenient_finite_f64(value: &Value) -> Option<f64> {
     lenient_f64(Some(value)).filter(|value| value.is_finite())
 }
 

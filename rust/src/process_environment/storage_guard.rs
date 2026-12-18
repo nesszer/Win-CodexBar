@@ -20,6 +20,8 @@ const SCANNED_ROOTS: &[&str] = &[
     "rust/src",
     "rust/app/src",
     "rust/providers/src",
+    "rust/provider-kit/src",
+    "rust/provider-groups",
     "apps/desktop-tauri/src-tauri/src",
 ];
 

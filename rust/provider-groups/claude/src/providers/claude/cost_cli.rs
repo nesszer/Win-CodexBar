@@ -15,9 +15,11 @@ use crate::cost_scanner::{
     ClaudeProjectBreakdown, ClaudeSessionBreakdown, ClaudeUsageTotals, CostSummary,
 };
 
-pub(crate) static CLAUDE_COST_CLI: ClaudeCostCli = ClaudeCostCli;
+/// The Claude cost extension that `dispatch` hands to `codexbar cost`.
+pub static CLAUDE_COST_CLI: ClaudeCostCli = ClaudeCostCli;
 
-pub(crate) struct ClaudeCostCli;
+/// Renders Claude's `--group-by project` and `--group-by session` reports.
+pub struct ClaudeCostCli;
 
 /// Same estimate disclaimer the Pi report prints; Claude rows are local-log
 /// estimates too, never a subscription bill.
