@@ -30,13 +30,15 @@ trap 'rm -rf "$LOCK"' EXIT
 echo "queue wait $(( $(date +%s) - start ))s"
 ST=$G/.vmq/stage-$w; rm -rf "$ST"; mkdir -p "$ST"
 cd "$G" || exit 2
-git archive HEAD apps/desktop-gpui/src apps/desktop-gpui/eval apps/desktop-gpui/assets rust/src | tar -x -C "$ST"
+git archive HEAD apps/desktop-gpui/Cargo.toml apps/desktop-gpui/src apps/desktop-gpui/eval apps/desktop-gpui/assets rust/src | tar -x -C "$ST"
 # git pathspec globs (macOS bash 3.2 has no globstar); tracked and untracked files.
 specs=(); for pat in $owners; do specs+=(":(glob)$pat"); done
 git ls-files -co -- "${specs[@]}" | while IFS= read -r f; do
   [ -f "$f" ] && { mkdir -p "$ST/$(dirname "$f")"; cp "$f" "$ST/$f"; }
 done
 # No -t: changed files get a fresh mtime so cargo always sees them.
+# The VM builds from $X/Cargo.toml; keep it at HEAD's copy (profile changes too).
+rsync --checksum "$ST/apps/desktop-gpui/Cargo.toml" "$X/Cargo.toml"
 rsync -r --checksum --delete "$ST/apps/desktop-gpui/src/" "$X/src/"
 rsync -r --checksum "$ST/apps/desktop-gpui/eval/" "$X/eval/"
 rsync -r --checksum "$ST/apps/desktop-gpui/assets/" "$X/assets/"
