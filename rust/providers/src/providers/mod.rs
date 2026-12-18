@@ -5,133 +5,24 @@
     reason = "provider traits and helpers are shared across modules; not all are consumed in every build"
 )]
 
-pub mod abacus;
-pub mod abliteration;
-pub mod aerostack;
-pub mod aiand;
-pub mod aixy;
-pub mod alibaba;
-pub mod alibabatokenplan;
-pub mod amp;
-pub mod antigravity;
-pub mod atlascloud;
-pub mod augment;
-pub mod azureopenai;
-pub mod bedrock;
-pub mod bifrost;
 pub mod chart;
-pub mod chatbox;
-pub mod chutes;
-pub mod claudeplatform;
-pub mod clawrouter;
-pub mod clinepass;
 pub mod codebuddy;
-pub mod codebuff;
-pub mod coderabbit;
-pub mod codex;
-pub mod commandcode;
-pub mod copilot;
-pub mod cosmic;
-pub mod crossmodel;
-pub mod cursor;
-pub mod deepgram;
-pub mod deepinfra;
-pub mod deepseek;
-pub mod devin;
-pub mod devpass;
 pub mod dispatch;
 #[cfg(test)]
 mod dispatch_tests;
-pub mod doubao;
-pub mod elevenlabs;
-pub mod exa;
-pub mod factory;
-pub mod fal;
 pub mod fetch_context_builder;
-pub mod fireworks;
-pub mod flora;
-pub mod futureagi;
-pub mod gemini;
-pub mod gitkraken;
-pub mod googledeveloper;
 pub mod grok;
 pub mod groq;
-pub mod helmcode;
-pub mod huggingface;
-pub mod hyper;
-pub mod ibmbob;
-pub mod infini;
-pub mod jetbrains;
-pub mod kilo;
-pub mod kimi;
-pub mod kimik2;
-pub mod kiro;
-pub mod langdock;
-pub mod linkup;
-pub mod litellm;
-pub mod lithosai;
-pub mod llmman;
-pub mod llmproxy;
-pub mod longcat;
-pub mod manus;
-pub mod meta;
 pub mod mimo;
 pub mod minimax;
 pub mod mistral;
-pub mod munito;
-pub mod muse;
-pub mod museai;
-pub mod nanogpt;
-pub mod neuralwatt;
-pub mod notion;
-pub mod nous;
-pub mod ollama;
-pub mod openai;
 pub mod openaiapi;
 pub mod opencode;
 pub mod opencodego;
 pub mod opendesign;
-pub mod openrouter;
-pub mod parallel;
-pub mod perplexity;
-pub mod pi;
-pub mod poe;
 #[cfg(test)]
 mod provider_registry_snapshot_tests;
-pub mod qoder;
-pub mod qwencloud;
-pub mod raycast;
-pub mod replicate;
-pub mod sailresearch;
-pub mod sakana;
-pub mod siliconflow;
-pub mod sofya;
-pub mod soniox;
-pub mod stepfun;
-pub mod sub2api;
-pub mod synthetic;
-pub mod t3chat;
-pub mod tavily;
-pub mod tinyapi;
-pub mod traecn;
-pub mod tripo;
-pub mod trustedrouter;
-pub mod typesafe;
-pub mod v0;
-pub mod venice;
-pub mod vercel;
-pub mod vertexai;
-pub mod warp;
-pub mod wayfinder;
-pub mod windsurf;
 pub mod workbuddy;
-pub mod xai;
-pub mod xapi;
-pub mod xkiro;
-pub mod zai;
-pub mod zed;
-pub mod zenmux;
-pub mod zoommate;
 
 // Re-export provider implementations
 pub use abacus::AbacusProvider;
@@ -158,6 +49,33 @@ pub use codebuddy::CodeBuddyProvider;
 pub use codebuff::CodebuffProvider;
 pub use coderabbit::CodeRabbitProvider;
 pub use codex::CodexProvider;
+pub use codexbar_providers_antigravity::providers::antigravity;
+pub use codexbar_providers_claude::providers::claude;
+pub use codexbar_providers_g01::providers::{codex, cursor, kimi, openai};
+pub use codexbar_providers_g02::providers::{
+    alibabatokenplan, copilot, deepseek, litellm, munito, muse, qwencloud, zai,
+};
+pub use codexbar_providers_g03::providers::{
+    amp, commandcode, gemini, googledeveloper, jetbrains, kiro, ollama, openrouter, qoder, venice,
+};
+pub use codexbar_providers_g04::providers::{
+    bedrock, bifrost, chutes, claudeplatform, helmcode, huggingface, hyper, museai, notion, nous,
+    raycast, soniox, vercel, xai,
+};
+pub use codexbar_providers_g05::providers::{
+    abacus, aixy, chatbox, clawrouter, doubao, factory, ibmbob, kilo, lithosai, llmproxy,
+    neuralwatt, perplexity, sub2api, synthetic, traecn, zed, zoommate,
+};
+pub use codexbar_providers_g06::providers::{
+    alibaba, augment, clinepass, coderabbit, cosmic, deepinfra, devin, devpass, elevenlabs, exa,
+    flora, futureagi, gitkraken, kimik2, langdock, llmman, manus, parallel, replicate, sakana,
+    siliconflow, sofya, stepfun, tavily, tinyapi, vertexai, xapi,
+};
+pub use codexbar_providers_g07::providers::{
+    abliteration, aerostack, aiand, atlascloud, azureopenai, codebuff, crossmodel, deepgram, fal,
+    fireworks, infini, linkup, longcat, meta, nanogpt, pi, poe, sailresearch, t3chat, tripo,
+    trustedrouter, typesafe, v0, warp, wayfinder, windsurf, xkiro, zenmux,
+};
 pub use commandcode::CommandCodeProvider;
 pub use copilot::CopilotProvider;
 pub use cosmic::CosmicProvider;
@@ -256,7 +174,6 @@ pub use zenmux::ZenMuxProvider;
 pub use zoommate::ZoomMateProvider;
 
 pub use codexbar_provider_kit::providers::*;
-pub use codexbar_providers_claude::providers::claude;
 
 // Provider dispatch and fetch-context orchestration
 pub use dispatch::instantiate as instantiate_provider;

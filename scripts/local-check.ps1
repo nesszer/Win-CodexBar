@@ -318,7 +318,7 @@ if ($Slice -ne '') {
         # workspace member; circleci-pr.tests.ps1 checks that against Cargo.toml.
         if ($Slice -in @('ci', 'ci-tests-a', 'ci-tests-b')) {
             $testPackages = @(switch ($Slice) {
-                'ci-tests-a' { @("-p", "codexbar-provider-kit", "-p", "codexbar-providers-claude", "-p", "codexbar-providers") }
+                'ci-tests-a' { @("-p", "codexbar-providers", "-p", "codexbar-providers-antigravity", "-p", "codexbar-providers-claude", "-p", "codexbar-providers-g01", "-p", "codexbar-providers-g02", "-p", "codexbar-providers-g03", "-p", "codexbar-providers-g04", "-p", "codexbar-providers-g05", "-p", "codexbar-providers-g06", "-p", "codexbar-providers-g07") }
                 'ci-tests-b' { @("-p", "codexbar-base", "-p", "codexbar", "-p", "codexbar-desktop-tauri") }
                 default { @("--workspace") }
             })

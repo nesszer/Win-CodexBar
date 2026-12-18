@@ -16,7 +16,7 @@ path = "src/lib.rs"
 [features]
 default = []
 # TypeScript bindings for the types the desktop bridge sends to the webview.
-ts = ["codexbar-base/ts", "codexbar-providers-claude/ts", "dep:ts-rs"]
+ts = ["codexbar-base/ts", "codexbar-providers-claude/ts", "dep:ts-rs", "codexbar-providers-antigravity/ts", "codexbar-providers-g01/ts", "codexbar-providers-g02/ts", "codexbar-providers-g03/ts", "codexbar-providers-g04/ts", "codexbar-providers-g05/ts", "codexbar-providers-g06/ts", "codexbar-providers-g07/ts"]
 # Exposes the provider test seams (mock helpers, fake_example) and turns on the
 # base and provider-kit crates' test-support seams so sibling crates' tests can
 # reuse them.
@@ -24,11 +24,27 @@ test-support = [
     "codexbar-base/test-support",
     "codexbar-provider-kit/test-support",
     "codexbar-providers-claude/test-support",
+    "codexbar-providers-antigravity/test-support",
+    "codexbar-providers-g01/test-support",
+    "codexbar-providers-g02/test-support",
+    "codexbar-providers-g03/test-support",
+    "codexbar-providers-g04/test-support",
+    "codexbar-providers-g05/test-support",
+    "codexbar-providers-g06/test-support",
+    "codexbar-providers-g07/test-support",
 ]
 
 [dependencies]
 codexbar-base = { path = ".." }
 codexbar-provider-kit = { path = "../provider-kit" }
+codexbar-providers-antigravity = { path = "../provider-groups/antigravity" }
+codexbar-providers-g01 = { path = "../provider-groups/g01" }
+codexbar-providers-g02 = { path = "../provider-groups/g02" }
+codexbar-providers-g03 = { path = "../provider-groups/g03" }
+codexbar-providers-g04 = { path = "../provider-groups/g04" }
+codexbar-providers-g05 = { path = "../provider-groups/g05" }
+codexbar-providers-g06 = { path = "../provider-groups/g06" }
+codexbar-providers-g07 = { path = "../provider-groups/g07" }
 codexbar-providers-claude = { path = "../provider-groups/claude" }
 
 # Async runtime
