@@ -2,7 +2,7 @@
 //! The fetch flow is the GPUI spike's `fetch_all` without its last-good cache and burndown.
 
 use std::sync::{Arc, Mutex, mpsc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use codexbar::core::{
     FetchContext, ProviderError, ProviderFetchResult, ProviderId, RateWindow, TokenAccountStore,
@@ -14,7 +14,9 @@ use codexbar::settings::{ApiKeys, ManualCookies, Settings};
 use serde_json::{Value, json};
 
 const MAX_CONCURRENT: usize = 4;
-const REFRESH_INTERVAL: Duration = Duration::from_secs(300);
+const ADAPTIVE_INTERVAL: Duration = Duration::from_secs(300);
+const LOW_POWER_FLOOR: Duration = Duration::from_secs(30 * 60);
+const POLL_SLICE: Duration = Duration::from_secs(5);
 
 static REQUESTS: Mutex<Option<mpsc::Sender<()>>> = Mutex::new(None);
 
@@ -28,14 +30,39 @@ pub fn start() {
         *slot = Some(sender);
     }
     std::thread::spawn(move || {
+        super::publish_providers(fetch_all());
+        let mut last = Instant::now();
         loop {
-            super::publish_providers(fetch_all());
-            match receiver.recv_timeout(REFRESH_INTERVAL) {
-                Ok(()) | Err(mpsc::RecvTimeoutError::Timeout) => {}
+            let requested = match receiver.recv_timeout(POLL_SLICE) {
+                Ok(()) => true,
+                Err(mpsc::RecvTimeoutError::Timeout) => false,
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            };
+            let due = refresh_interval(&Settings::load())
+                .is_some_and(|interval| last.elapsed() >= interval);
+            if requested || due {
+                super::publish_providers(fetch_all());
+                last = Instant::now();
             }
         }
     });
+}
+
+/// The automatic refresh period, mirroring the GPUI shell: adaptive uses a fixed 5 minutes,
+/// 0 disables it, and low power mode raises a set interval to at least 30 minutes.
+fn refresh_interval(settings: &Settings) -> Option<Duration> {
+    if settings.adaptive_refresh {
+        return Some(ADAPTIVE_INTERVAL);
+    }
+    if settings.refresh_interval_secs == 0 {
+        return None;
+    }
+    let requested = Duration::from_secs(settings.refresh_interval_secs);
+    if settings.low_power_mode_preference.resolve(false) {
+        Some(requested.max(LOW_POWER_FLOOR))
+    } else {
+        Some(requested)
+    }
 }
 
 pub fn request() {
