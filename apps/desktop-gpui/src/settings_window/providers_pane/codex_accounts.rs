@@ -9,10 +9,10 @@
 //! `cx.background_executor()`. They take the account mutation lock the same
 //! way the Tauri shell does; Refresh usage takes none.
 //!
-//! Reauthenticate shows only on rows whose last Refresh usage reported the
-//! account as needing sign-in, as Tauri does. The flag is session-only.
-//! Tauri's background refresh also sets it; this port does not yet, because
-//! that refresh lives in `main.rs`.
+//! Reauthenticate shows on rows that need sign-in, as Tauri does. The flag
+//! comes from two places: the last Refresh usage (session-only, in
+//! `CODEX_UI`), and the background Codex lane refresh in `live.rs`, which
+//! writes the `model::codex_lane` registry that this file reads.
 //!
 //! A failed Refresh usage keeps the last good snapshot on the row: the store
 //! saves only successful reads. The row does not yet mark that snapshot stale.
@@ -20,19 +20,20 @@
 //! UI state (busy, last error, last switch) lives in a session-only
 //! `thread_local`, because this file is the only one this port may edit.
 //!
-//! Follow-up: `reconcile` and `snapshot_belongs` are copies of the private
-//! helpers in `accounts.rs`. Make `accounts::reconcile` `pub(crate)` or export
-//! one backend helper, then delete the copies.
+//! `load_codex_accounts` and `snapshot_belongs` come from `crate::live`
+//! (`pub(crate)`), which also runs the lanes. The private copies that were here
+//! are gone. `accounts.rs` still has its own private copies (not an owner file).
 
 use std::cell::RefCell;
 use std::time::Duration;
 
 use super::*;
 use crate::accounts::{self, Account, Window};
+use crate::live::{load_codex_accounts, snapshot_belongs};
 use codexbar::codex_accounts::{
-    AccountStore, AccountUsageSnapshot, CodexAccount, CodexAccountApi, CodexAccountManager,
-    CodexAccountManagerError, CodexAccountRuntime, CodexAccountSource, CodexApiError,
-    RegistryOperation, SnapshotStore, display_names_by_id, ordinals_by_id, restart_codex_desktop,
+    AccountStore, CodexAccount, CodexAccountApi, CodexAccountManager, CodexAccountManagerError,
+    CodexAccountRuntime, CodexAccountSource, CodexApiError, RegistryOperation, SnapshotStore,
+    display_names_by_id, ordinals_by_id, restart_codex_desktop,
 };
 
 const FETCH_TIMEOUT_SECONDS: u64 = 60;
@@ -372,19 +373,6 @@ fn codex_button(
         .into_any_element()
 }
 
-/// Loads, reconciles and persists the Codex account list, as the Tauri shell does.
-fn load_codex_accounts() -> Result<Vec<CodexAccount>, String> {
-    let stored = AccountStore::new()
-        .load_accounts()
-        .map_err(|error| error.to_string())?;
-    let manager = CodexAccountManager::new();
-    let managed = manager
-        .discover_managed_accounts(&stored)
-        .unwrap_or_default();
-    let ambient = manager.discover_ambient_account(&stored);
-    Ok(reconcile(&stored, &managed, ambient))
-}
-
 fn persist_codex_accounts(op: RegistryOperation, accounts: &[CodexAccount]) -> Result<(), String> {
     let store = AccountStore::new();
     let (_existing, removed) = store.load().map_err(|error| error.to_string())?;
@@ -408,60 +396,6 @@ fn persist_materialized(account: &CodexAccount) -> Result<(), String> {
         None => accounts.push(account.clone()),
     }
     persist_codex_accounts(RegistryOperation::RegistryWrite, &accounts)
-}
-
-/// Copy of `accounts::reconcile` (private there). See the header follow-up.
-fn reconcile(
-    existing: &[CodexAccount],
-    managed: &[CodexAccount],
-    ambient: Option<CodexAccount>,
-) -> Vec<CodexAccount> {
-    let mut merged: Vec<CodexAccount> = managed.to_vec();
-    if let Some(ambient) = ambient {
-        if let Some(entry) = merged.iter_mut().find(|a| a.matches(&ambient)) {
-            entry.merge_from(&ambient);
-        } else {
-            merged.push(ambient);
-        }
-    }
-    let mut out: Vec<CodexAccount> = existing
-        .iter()
-        .filter(|a| a.source.owns_files())
-        .filter(|a| {
-            !managed.iter().any(|fresh| {
-                fresh.standardized_home_path() == a.standardized_home_path() && !fresh.matches(a)
-            })
-        })
-        .map(|a| {
-            let mut a = a.clone();
-            if let Some(fresh) = managed.iter().find(|fresh| fresh.matches(&a)) {
-                a.merge_from(fresh);
-            }
-            a
-        })
-        .collect();
-    for candidate in &merged {
-        if !out.iter().any(|a| a.matches(candidate)) {
-            out.push(candidate.clone());
-        }
-    }
-    out
-}
-
-/// Copy of `accounts::snapshot_belongs` (private there). A snapshot counts
-/// only for the workspace it was fetched for.
-fn snapshot_belongs(account: &CodexAccount, s: &AccountUsageSnapshot) -> bool {
-    let workspace = s
-        .provider_account_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|id| !id.is_empty())
-        .map(str::to_lowercase);
-    match (account.effective_workspace_account_id(), workspace) {
-        (Some(a), Some(b)) => a == b,
-        (None, None) => true,
-        _ => false,
-    }
 }
 
 /// Usage text for one window, e.g. "7d 25% used" or "2h 75% left".
@@ -589,7 +523,8 @@ impl SettingsView {
             busy,
             cx,
         );
-        let needs_auth = codex_state(|u| u.needs_auth.contains(&account.id));
+        let needs_auth = codex_state(|u| u.needs_auth.contains(&account.id))
+            || crate::model::codex_lane_needs_auth(&account.id);
         let mut buttons = div()
             .flex()
             .flex_row()
