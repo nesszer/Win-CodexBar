@@ -5,7 +5,7 @@
 //! Deviations: Open folder reveals the IDE entry in its folder (GPUI has no openPath); Refresh
 //! re-scans the IDE list only and does not refresh providers; no blur-save (Tauri has none).
 use super::*;
-use codexbar::locale::{LocaleKey as K, get_text};
+use codexbar::locale::{LocaleKey as K, format_locale, get_text};
 
 fn jetbrains_ide_name(path: &std::path::Path) -> String {
     path.file_name()
@@ -57,22 +57,16 @@ impl SettingsView {
                 let text = this.prov_field_text(&kb, cx);
                 let trimmed = text.trim().to_string();
                 if trimmed.is_empty() {
-                    // TODO locale: no key for this backend message
-                    return jetbrains_fail(this, cx, &kb, "JetBrains IDE path is empty".into());
+                    let msg = get_text(this.lang(), K::JetBrainsPathEmpty);
+                    return jetbrains_fail(this, cx, &kb, msg);
                 }
                 let pb = std::path::PathBuf::from(&trimmed);
                 if !pb.is_absolute() {
-                    // TODO locale: no key for this backend message
-                    return jetbrains_fail(
-                        this,
-                        cx,
-                        &kb,
-                        "JetBrains IDE path must be absolute".into(),
-                    );
+                    let msg = get_text(this.lang(), K::JetBrainsPathNotAbsolute);
+                    return jetbrains_fail(this, cx, &kb, msg);
                 }
                 if !pb.is_dir() {
-                    // TODO locale: no key for this backend message
-                    let msg = format!("JetBrains IDE path is not a directory: {trimmed}");
+                    let msg = format_locale(this.lang(), K::JetBrainsPathNotDirectory, &[&trimmed]);
                     return jetbrains_fail(this, cx, &kb, msg);
                 }
                 this.update(cx, |s| {
@@ -147,12 +141,12 @@ impl SettingsView {
                                 .min_w_0()
                                 .child(
                                     div()
-                                        .text_color(rgb(TEXT))
+                                        .text_color(rgb(crate::theme::current().text))
                                         .child(SharedString::from(name.clone())),
                                 )
                                 .child(
                                     div()
-                                        .text_color(rgb(TEXT_2))
+                                        .text_color(rgb(crate::theme::current().text_2))
                                         .child(SharedString::from(path.clone())),
                                 ),
                         )
@@ -165,7 +159,7 @@ impl SettingsView {
                                 .rounded(px(6.0))
                                 .border_1()
                                 .border_color(white(0.12))
-                                .text_color(rgb(TEXT))
+                                .text_color(rgb(crate::theme::current().text))
                                 .child(open_label.clone())
                                 .on_click(move |_, _, cx| cx.reveal_path(&p)),
                         )

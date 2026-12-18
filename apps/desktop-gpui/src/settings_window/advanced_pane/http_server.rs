@@ -321,7 +321,7 @@ pub(crate) fn validation_key(error: HttpServerValidationError) -> K {
 fn plain_value(value: SharedString) -> AnyElement {
     div()
         .text_size(px(12.0))
-        .text_color(rgb(TEXT))
+        .text_color(rgb(crate::theme::current().text))
         .child(value)
         .into_any_element()
 }
@@ -511,8 +511,7 @@ impl SettingsView {
                 .items_center()
                 .gap(px(8.0))
                 .child(
-                    // TODO locale: "Overwrite" has no LocaleKey yet
-                    Self::button("advanced-http-overwrite", "Overwrite".into(), true)
+                    Self::button("advanced-http-overwrite", self.t(K::Overwrite), true)
                         .on_click(cx.listener(|this, _, _, cx| this.advanced_http_overwrite(cx))),
                 )
                 .child(
@@ -552,12 +551,12 @@ impl SettingsView {
         let footer = match footer_key {
             Some(key) => div()
                 .text_size(px(12.0))
-                .text_color(rgb(ERROR))
+                .text_color(rgb(crate::theme::current().error_row))
                 .child(self.t(key))
                 .into_any_element(),
             None => div()
                 .text_size(px(12.0))
-                .text_color(rgb(TEXT_2))
+                .text_color(rgb(crate::theme::current().text_2))
                 .child(self.t(K::HttpServerCaption))
                 .into_any_element(),
         };

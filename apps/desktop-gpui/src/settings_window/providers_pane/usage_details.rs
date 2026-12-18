@@ -18,13 +18,13 @@ fn not_ported_row(label: SharedString) -> Div {
         .child(
             div()
                 .text_size(px(12.0))
-                .text_color(rgb(TEXT_2))
+                .text_color(rgb(crate::theme::current().text_2))
                 .child(label),
         )
         .child(
             div()
                 .text_size(px(11.0))
-                .text_color(rgb(TEXT_2))
+                .text_color(rgb(crate::theme::current().text_2))
                 .child(NOT_PORTED),
         )
 }
@@ -38,20 +38,20 @@ fn value_row(label: SharedString, value: String, caption: bool) -> Div {
         .child(
             div()
                 .text_size(px(12.0))
-                .text_color(rgb(TEXT_2))
+                .text_color(rgb(crate::theme::current().text_2))
                 .child(label),
         )
         .child(
             div()
                 .text_size(px(12.0))
-                .text_color(rgb(TEXT))
+                .text_color(rgb(crate::theme::current().text))
                 .child(SharedString::from(value)),
         );
     if caption {
         col = col.child(
             div()
                 .text_size(px(11.0))
-                .text_color(rgb(TEXT_2))
+                .text_color(rgb(crate::theme::current().text_2))
                 .child(NOT_PORTED),
         );
     }
@@ -86,11 +86,9 @@ impl SettingsView {
                     &self.t(K::SessionEquivalentEstimate),
                     &[text, unit.to_string()],
                 );
-                // TODO locale: "Session forecast" has no locale key yet.
-                rows.push(value_row("Session forecast".into(), value, false).into_any_element());
+                rows.push(value_row(self.t(K::SessionForecast), value, false).into_any_element());
             }
-            // TODO locale: "Pace bars" has no locale key yet.
-            rows.push(not_ported_row("Pace bars".into()).into_any_element());
+            rows.push(not_ported_row(self.t(K::PaceBars)).into_any_element());
             if let Some(left) = detail.as_ref().and_then(|d| d.burndown_remaining) {
                 rows.push(
                     value_row(

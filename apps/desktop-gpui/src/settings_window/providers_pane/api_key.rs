@@ -82,7 +82,7 @@ impl SettingsView {
             div()
                 .py(px(6.0))
                 .text_size(px(12.48))
-                .text_color(rgb(TEXT))
+                .text_color(rgb(crate::theme::current().text))
                 .child(status)
                 .into_any_element(),
         );
@@ -91,7 +91,7 @@ impl SettingsView {
                 rows.push(
                     div()
                         .text_size(px(12.0))
-                        .text_color(rgb(TEXT_2))
+                        .text_color(rgb(crate::theme::current().text_2))
                         .child(label.to_string())
                         .into_any_element(),
                 );
@@ -101,7 +101,7 @@ impl SettingsView {
             rows.push(
                 div()
                     .text_size(px(12.0))
-                    .text_color(rgb(TEXT_2))
+                    .text_color(rgb(crate::theme::current().text_2))
                     .child(updated)
                     .into_any_element(),
             );
@@ -111,7 +111,7 @@ impl SettingsView {
                 div()
                     .py(px(4.0))
                     .text_size(px(12.0))
-                    .text_color(rgb(TEXT_2))
+                    .text_color(rgb(crate::theme::current().text_2))
                     .child(help)
                     .into_any_element(),
             );

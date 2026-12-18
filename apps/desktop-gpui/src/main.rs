@@ -17,6 +17,7 @@ mod notify;
 mod provider_icons;
 mod settings_window;
 mod text_input;
+mod theme;
 mod tray;
 mod tray_plan;
 mod usage_spend;
@@ -40,13 +41,8 @@ const CONTENT_W: f32 = 268.0;
 pub(crate) const FONT: &str = "Segoe UI Variable Text";
 /// The Tauri app version the reference panel showed in its About row.
 const APP_VERSION: &str = "0.87.0";
-const BG: u32 = 0x1c1c1e;
 const TEXT: u32 = 0xf5f5f7;
 const TEXT_2: u32 = 0x8e8e93;
-const SELECTION: u32 = 0x0078d4;
-const DEFICIT: u32 = 0xff3b30;
-const RESERVE: u32 = 0x34c759;
-const ERROR: u32 = 0xff3b30; // --mac-error
 
 fn white(alpha: f32) -> Hsla {
     rgba(0xffffff00 | (alpha * 255.0).round() as u32).into()
@@ -254,6 +250,7 @@ const SURFACE_PAD: f32 = 5.0;
 /// Card display settings and the clock the rows are formatted against.
 #[derive(Clone)]
 struct Look {
+    theme: codexbar::settings::ThemePreference,
     display: Display,
     now: chrono::DateTime<chrono::Utc>,
     /// Overview (no provider selected); compact when the layout setting says so.
@@ -272,6 +269,7 @@ impl Look {
             overview: true,
             all_accounts: settings.merged_overview_all_accounts,
             hide_personal_info: settings.hide_personal_info,
+            theme: settings.theme,
         }
     }
 
@@ -412,6 +410,7 @@ struct Panel {
     selected: Option<usize>,
     now: f64,
     look: Look,
+    pal: crate::theme::Palette,
     focus: FocusHandle,
     /// The card whose error was just copied; it shows a checkmark.
     copied: Option<usize>,
@@ -485,7 +484,7 @@ impl Panel {
         self.select((next > 0).then(|| next as usize - 1), window, cx);
     }
 
-    fn grid_item(id: SharedString, active: bool) -> Stateful<Div> {
+    fn grid_item(pal: crate::theme::Palette, id: SharedString, active: bool) -> Stateful<Div> {
         div()
             .id(id)
             .relative()
@@ -495,19 +494,20 @@ impl Panel {
             .flex()
             .flex_col()
             .items_center()
-            .when(active, |d| d.bg(rgb(SELECTION)))
-            .when(!active, |d| d.hover(|s| s.bg(white(0.1))))
+            .when(active, |d| d.bg(rgb(pal.selection)))
+            .when(!active, |d| d.hover(|s| s.bg(pal.tint(0.1))))
     }
 
     fn grid(&self, cx: &mut Context<Self>) -> Div {
-        let overview = Self::grid_item("grid-overview".into(), self.selected.is_none())
+        let pal = self.pal;
+        let overview = Self::grid_item(pal, "grid-overview".into(), self.selected.is_none())
             .child(
                 div()
                     .mt(px(6.5))
                     .h(px(17.0))
                     .text_size(px(16.0))
                     .line_height(px(17.0))
-                    .text_color(rgb(0xffffff))
+                    .text_color(rgb(pal.ink))
                     .child("⊞"),
             )
             .on_click(cx.listener(|this, _, window, cx| this.select(None, window, cx)));
@@ -525,7 +525,7 @@ impl Panel {
                 svg()
                     .path(SharedString::from(format!("icons/{}.svg", p.id)))
                     .size(px(17.0))
-                    .text_color(if active { rgb(0xffffff) } else { rgb(color) })
+                    .text_color(if active { rgb(pal.ink) } else { rgb(color) })
                     .into_any_element()
             } else {
                 div()
@@ -535,7 +535,7 @@ impl Panel {
                     .into_any_element()
             };
             let pct = model::switcher_percent(p) as f32;
-            let mut button = Self::grid_item(format!("grid-{}", p.id).into(), active)
+            let mut button = Self::grid_item(pal, format!("grid-{}", p.id).into(), active)
                 .child(div().mt(px(6.5)).child(icon));
             if !active {
                 button = button.child(
@@ -546,7 +546,7 @@ impl Panel {
                         .w(px(20.0))
                         .h(px(2.0))
                         .rounded(px(1.0))
-                        .bg(white(0.1))
+                        .bg(pal.tint(0.1))
                         .child(
                             div()
                                 .h_full()
@@ -563,7 +563,7 @@ impl Panel {
         row
     }
 
-    fn spend_section(spend: &Spend) -> Div {
+    fn spend_section(pal: crate::theme::Palette, spend: &Spend) -> Div {
         let total = match spend.total {
             Some(t) => format!(
                 "{}${t:.2}",
@@ -589,7 +589,7 @@ impl Panel {
                     .child(
                         div()
                             .ml(px(3.5))
-                            .text_color(rgb(TEXT_2))
+                            .text_color(rgb(pal.text_2))
                             .child(format!("· {}", spend.period)),
                     ),
             )
@@ -608,7 +608,7 @@ impl Panel {
                     .h(px(13.0))
                     .text_size(px(10.0))
                     .line_height(px(13.0))
-                    .text_color(rgb(TEXT_2))
+                    .text_color(rgb(pal.text_2))
                     .child(format!(
                         "{} of {} providers have spend · local/provider estimates",
                         spend.included, spend.considered
@@ -616,7 +616,7 @@ impl Panel {
             )
     }
 
-    fn bar(r: &Row, color: u32, height: f32) -> Div {
+    fn bar(pal: crate::theme::Palette, r: &Row, color: u32, height: f32) -> Div {
         let x = |pct: f64| CONTENT_W * pct as f32 / 100.0;
         // UsageProgressBar masks: the panel shows through a gap at 90%, then a
         // thin tick sits on top.
@@ -629,7 +629,7 @@ impl Panel {
                 .h(px(height))
                 .bg(c)
         };
-        let gap: Hsla = rgba((BG << 8) | 0xe6).into();
+        let gap: Hsla = rgba((pal.bg << 8) | 0xe6).into();
         let radius = height / 2.0;
         let mut bar = div()
             .relative()
@@ -640,7 +640,7 @@ impl Panel {
                     .absolute()
                     .size_full()
                     .rounded(px(radius))
-                    .bg(white(0.1)),
+                    .bg(pal.tint(0.1)),
             )
             .child(
                 div()
@@ -658,7 +658,7 @@ impl Panel {
             bar = bar.child(strip(p, 6.0, gap));
         }
         for m in warnings() {
-            bar = bar.child(strip(m, 1.0, rgba(0xf5f5f7ad).into()));
+            bar = bar.child(strip(m, 1.0, rgba((pal.text << 8) | 0xad).into()));
         }
         // Workday ticks: text-primary at 30% (subtle, 1 px) or 85% (2 px).
         let (tick_w, tick_a) = if r.high_contrast_ticks {
@@ -667,21 +667,29 @@ impl Panel {
             (1.0, 0x4d)
         };
         for m in r.markers.iter().filter(|m| m.workday) {
-            bar = bar.child(strip(m.percent, tick_w, rgba((TEXT << 8) | tick_a).into()));
+            bar = bar.child(strip(
+                m.percent,
+                tick_w,
+                rgba((pal.text << 8) | tick_a).into(),
+            ));
         }
         if let Some(p) = r.pace_percent {
-            let c = if r.pace_deficit { DEFICIT } else { RESERVE };
+            let c = if r.pace_deficit {
+                pal.deficit
+            } else {
+                pal.reserve
+            };
             bar = bar.child(strip(p, 2.0, rgb(c).into()));
         }
         bar
     }
 
-    fn small(text: String) -> Div {
+    fn small(pal: crate::theme::Palette, text: String) -> Div {
         div()
             .h(px(LINE_H))
             .text_size(px(10.0))
             .line_height(px(LINE_H))
-            .text_color(rgb(TEXT_2))
+            .text_color(rgb(pal.text_2))
             .child(text)
     }
 
@@ -695,13 +703,13 @@ impl Panel {
     }
 
     /// CardMetricRow: blocked status, informational, then classic or modern.
-    fn metric(r: &Row, color: u32, classic: bool) -> Div {
+    fn metric(pal: crate::theme::Palette, r: &Row, color: u32, classic: bool) -> Div {
         let col = div().flex().flex_col().gap(px(6.0));
         match &r.kind {
             RowKind::Blocked => {
                 return col
                     .child(Self::title(r.label.clone()))
-                    .child(Self::small("Blocked by monthly limit".into()));
+                    .child(Self::small(pal, "Blocked by monthly limit".into()));
             }
             RowKind::Info { primary, secondary } => {
                 return col.child(Self::title(r.label.clone())).child(
@@ -710,8 +718,8 @@ impl Panel {
                         .flex()
                         .justify_between()
                         .gap(px(8.0))
-                        .child(Self::small(primary.clone()).text_color(rgb(TEXT)))
-                        .children(secondary.clone().map(Self::small)),
+                        .child(Self::small(pal, primary.clone()).text_color(rgb(pal.text)))
+                        .children(secondary.clone().map(|t| Self::small(pal, t))),
                 );
             }
             RowKind::Metric => {}
@@ -727,9 +735,13 @@ impl Panel {
                     .flex()
                     .justify_between()
                     .child(Self::title(title))
-                    .children(r.reset_text.clone().map(|t| Self::small(t).mt(px(3.0)))),
+                    .children(
+                        r.reset_text
+                            .clone()
+                            .map(|t| Self::small(pal, t).mt(px(3.0))),
+                    ),
             )
-            .child(Self::bar(r, color, 6.0))
+            .child(Self::bar(pal, r, color, 6.0))
         } else {
             let head = (r.percent_text.is_some() || r.reset_text.is_some()).then(|| {
                 div()
@@ -740,28 +752,29 @@ impl Panel {
                     .children(
                         r.percent_text
                             .clone()
-                            .map(|p| Self::small(p).text_color(rgb(TEXT))),
+                            .map(|p| Self::small(pal, p).text_color(rgb(pal.text))),
                     )
-                    .children(r.reset_text.clone().map(Self::small))
+                    .children(r.reset_text.clone().map(|t| Self::small(pal, t)))
             });
             col.child(Self::title(r.label.clone()))
-                .child(Self::bar(r, color, 8.0))
+                .child(Self::bar(pal, r, color, 8.0))
                 .children(head)
         };
-        col.children(r.meta_text.clone().map(Self::small))
-            .children(r.detail_text.clone().map(Self::small))
+        col.children(r.meta_text.clone().map(|t| Self::small(pal, t)))
+            .children(r.detail_text.clone().map(|t| Self::small(pal, t)))
             .children(r.exhausted.then(|| {
                 div()
                     .h(px(EXHAUSTED_H))
                     .text_size(px(10.0))
                     .line_height(px(EXHAUSTED_H))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(rgb(ERROR))
+                    .text_color(rgb(pal.error))
                     .child("Exhausted")
             }))
     }
 
     fn card(&self, n: usize, entry: &accounts::Entry, cx: &mut Context<Self>) -> Div {
+        let pal = self.pal;
         let p = &entry.provider;
         // An account row's label is already privacy-safe; a plain card hides
         // its email under Hide personal information.
@@ -796,7 +809,7 @@ impl Panel {
                             .min_w_0()
                             .text_size(px(10.0))
                             .line_height(px(13.0))
-                            .text_color(rgb(ERROR))
+                            .text_color(rgb(pal.error))
                             .line_clamp(4)
                             .child(error.clone()),
                     )
@@ -810,15 +823,17 @@ impl Panel {
                             .justify_center()
                             .rounded(px(4.0))
                             .opacity(0.75)
-                            .hover(|s| s.opacity(1.0).bg(white(0.08)))
-                            .child(svg().path(icon).size(px(10.0)).text_color(rgb(TEXT_2)))
+                            .hover(|s| s.opacity(1.0).bg(pal.tint(0.08)))
+                            .child(svg().path(icon).size(px(10.0)).text_color(rgb(pal.text_2)))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.copy_error(n, error.clone(), cx)
                             })),
                     )
                     .into_any_element()
             }
-            None => Self::small(model::relative_updated(p.updated_at, self.now)).into_any_element(),
+            None => {
+                Self::small(pal, model::relative_updated(p.updated_at, self.now)).into_any_element()
+            }
         };
         div()
             .px(px(20.0))
@@ -841,7 +856,7 @@ impl Panel {
                             .h(px(14.0))
                             .text_size(px(11.0))
                             .line_height(px(14.0))
-                            .text_color(rgb(TEXT_2))
+                            .text_color(rgb(pal.text_2))
                             .child(e)
                     })),
             )
@@ -853,22 +868,23 @@ impl Panel {
                     .justify_between()
                     .gap(px(8.0))
                     .child(subtitle)
-                    .children(p.plan.clone().map(Self::small)),
+                    .children(p.plan.clone().map(|t| Self::small(pal, t))),
             )
             .when(!header_only(p, &rows), |card| {
-                card.child(div().mt(px(6.0)).h(px(1.0)).bg(white(0.12)))
+                card.child(div().mt(px(6.0)).h(px(1.0)).bg(pal.tint(0.12)))
                     .child(
                         div()
                             .mt(px(16.0))
                             .flex()
                             .flex_col()
                             .gap(px(12.0))
-                            .children(rows.iter().map(|r| Self::metric(r, color, classic))),
+                            .children(rows.iter().map(|r| Self::metric(pal, r, color, classic))),
                     )
             })
     }
 
     fn footer_row(
+        pal: crate::theme::Palette,
         id: &'static str,
         label: SharedString,
         icon: Option<&'static str>,
@@ -892,46 +908,48 @@ impl Panel {
                     .top(px(2.0))
                     .bottom(px(2.0))
                     .rounded(px(6.0))
-                    .group_hover(id, |s| s.bg(rgb(SELECTION))),
+                    .group_hover(id, |s| s.bg(rgb(pal.selection))),
             )
             .children(icon.map(|path| {
                 svg()
                     .path(path)
                     .size(px(16.0))
-                    .text_color(rgb(TEXT))
-                    .group_hover(id, |s| s.text_color(rgb(0xffffff)))
+                    .text_color(rgb(pal.text))
+                    .group_hover(id, |s| s.text_color(rgb(pal.ink)))
             }))
             .child(
                 div()
                     .flex_1()
                     .text_size(px(13.0))
                     .line_height(px(16.0))
-                    .group_hover(id, |s| s.text_color(rgb(0xffffff)))
+                    .group_hover(id, |s| s.text_color(rgb(pal.ink)))
                     .child(label),
             )
             .children(shortcut.map(|s| {
                 div()
                     .text_size(px(13.0))
                     .line_height(px(16.0))
-                    .text_color(rgba(0xebebf573))
-                    .group_hover(id, |st| st.text_color(rgb(0xffffff)))
+                    .text_color(rgba((pal.soft << 8) | 0x73))
+                    .group_hover(id, |st| st.text_color(rgb(pal.ink)))
                     .child(s)
             }))
     }
 
     fn footer(&self, _cx: &mut Context<Self>) -> Div {
+        let pal = self.pal;
         div()
             .mt(px(1.0))
             .flex()
             .flex_col()
-            .child(div().mx(px(14.0)).mt(px(5.0)).h(px(1.0)).bg(white(0.08)))
+            .child(div().mx(px(14.0)).mt(px(5.0)).h(px(1.0)).bg(pal.tint(0.08)))
             .child(
-                Self::footer_row("refresh", "Refresh".into(), None, Some("Ctrl+R"), 24.0)
+                Self::footer_row(pal, "refresh", "Refresh".into(), None, Some("Ctrl+R"), 24.0)
                     .mt(px(5.0))
                     .on_click(|_, _, cx| refresh_all(cx)),
             )
             .child(
                 Self::footer_row(
+                    pal,
                     "settings",
                     "Settings...".into(),
                     Some("icons/settings.svg"),
@@ -942,6 +960,7 @@ impl Panel {
             )
             .child(
                 Self::footer_row(
+                    pal,
                     "about",
                     format!("About CodexBar (v{APP_VERSION})").into(),
                     Some("icons/about.svg"),
@@ -952,6 +971,7 @@ impl Panel {
             )
             .child(
                 Self::footer_row(
+                    pal,
                     "quit",
                     "Quit".into(),
                     Some("icons/quit.svg"),
@@ -964,11 +984,14 @@ impl Panel {
 }
 
 impl Render for Panel {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let pal = crate::theme::palette(self.look.theme, window.appearance());
+        self.pal = pal;
+        crate::theme::set_current(pal);
         let mut stack = div().flex().flex_col();
         for (n, entry) in self.entries.iter().enumerate() {
             if n > 0 {
-                stack = stack.child(div().mx(px(14.0)).my(px(7.0)).h(px(1.0)).bg(white(0.08)));
+                stack = stack.child(div().mx(px(14.0)).my(px(7.0)).h(px(1.0)).bg(pal.tint(0.08)));
             }
             stack = stack.child(self.card(n, entry, cx));
         }
@@ -976,7 +999,7 @@ impl Render for Panel {
             .spend
             .as_ref()
             .filter(|_| self.selected.is_none())
-            .map(Self::spend_section);
+            .map(|s| Self::spend_section(pal, s));
         div()
             .id("panel")
             .key_context("Panel")
@@ -986,9 +1009,9 @@ impl Render for Panel {
             .on_action(cx.listener(|this, _: &PrevProvider, window, cx| this.step(-1, window, cx)))
             .on_action(|_: &QuitApp, _, cx| quit(cx))
             .size_full()
-            .bg(rgb(BG))
+            .bg(rgb(pal.bg))
             .font_family(FONT)
-            .text_color(rgb(TEXT))
+            .text_color(rgb(pal.text))
             .text_size(px(13.0))
             .px(px(1.0))
             .py(px(SURFACE_PAD))
@@ -1001,7 +1024,7 @@ impl Render for Panel {
                     .mt(px(7.0))
                     .mb(px(5.0))
                     .h(px(1.0))
-                    .bg(white(0.08)),
+                    .bg(pal.tint(0.08)),
             )
             .children(spend)
             .child(stack)
@@ -1110,6 +1133,7 @@ fn open_flyout(anchor: Option<tray::Anchor>, cx: &mut App) {
                     .detach();
                 }
                 Panel {
+                    pal: crate::theme::DARK,
                     providers,
                     accounts: sources,
                     entries: shown,

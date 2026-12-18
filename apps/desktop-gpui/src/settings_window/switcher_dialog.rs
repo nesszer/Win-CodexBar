@@ -174,7 +174,7 @@ impl SettingsView {
                 .child(
                     div()
                         .text_size(px(12.0))
-                        .text_color(rgb(TEXT_2))
+                        .text_color(rgb(crate::theme::current().text_2))
                         .child(shown),
                 )
                 .child(record)
@@ -188,7 +188,7 @@ impl SettingsView {
             footer.push(
                 div()
                     .text_size(px(12.0))
-                    .text_color(rgb(TEXT_2))
+                    .text_color(rgb(crate::theme::current().text_2))
                     .child(self.t(K::SwitcherShortcutRecordingHint))
                     .into_any_element(),
             );
@@ -198,7 +198,7 @@ impl SettingsView {
             footer.push(
                 div()
                     .text_size(px(12.0))
-                    .text_color(rgb(ERROR))
+                    .text_color(rgb(crate::theme::current().error_row))
                     .child(msg)
                     .into_any_element(),
             );
@@ -231,7 +231,7 @@ impl SettingsView {
                     this.switcher_key(ev, window, cx)
                 }))
                 .w(px(420.0))
-                .bg(rgb(MENU_BG))
+                .bg(rgb(crate::theme::current().menu_bg))
                 .border_1()
                 .border_color(white(0.12))
                 .rounded(px(10.0))
@@ -249,7 +249,7 @@ impl SettingsView {
                 .child(
                     div()
                         .text_size(px(12.0))
-                        .text_color(rgb(TEXT_2))
+                        .text_color(rgb(crate::theme::current().text_2))
                         .child(self.t(K::SwitcherShortcutsHelper)),
                 )
                 .child(list)

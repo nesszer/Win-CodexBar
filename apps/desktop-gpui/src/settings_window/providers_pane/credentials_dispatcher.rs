@@ -5,7 +5,6 @@
 //! (already rendered by providers_pane/options.rs under the same key) and `claude_swap_accounts`
 //! (belongs inside the Claude accounts section, not this dispatcher).
 use super::*;
-use crate::{TEXT, TEXT_2};
 
 mod claude_swap_accounts;
 mod claude_swap_path;
@@ -47,7 +46,7 @@ pub(super) fn cred_section(title: SharedString, rows: Vec<AnyElement>) -> Div {
 /// Read-only value text for a row.
 pub(super) fn cred_value(value: impl Into<SharedString>) -> AnyElement {
     div()
-        .text_color(rgb(TEXT))
+        .text_color(rgb(crate::theme::current().text))
         .child(value.into())
         .into_any_element()
 }
@@ -55,7 +54,7 @@ pub(super) fn cred_value(value: impl Into<SharedString>) -> AnyElement {
 /// Muted caption text.
 pub(super) fn cred_caption(value: impl Into<SharedString>) -> AnyElement {
     div()
-        .text_color(rgb(TEXT_2))
+        .text_color(rgb(crate::theme::current().text_2))
         .child(value.into())
         .into_any_element()
 }

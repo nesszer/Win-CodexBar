@@ -29,7 +29,7 @@ impl AdvancedState {
 fn caption() -> Div {
     div()
         .text_size(px(12.0))
-        .text_color(rgb(TEXT_2))
+        .text_color(rgb(crate::theme::current().text_2))
         .child("Not ported to GPUI yet.")
 }
 
@@ -43,7 +43,11 @@ fn read_only(value: SharedString, dim: bool) -> AnyElement {
         .child(
             div()
                 .text_size(px(12.0))
-                .text_color(rgb(if dim { TEXT_2 } else { TEXT }))
+                .text_color(rgb(if dim {
+                    crate::theme::current().text_2
+                } else {
+                    crate::theme::current().text
+                }))
                 .child(value),
         )
         .child(caption())
@@ -81,6 +85,7 @@ impl SettingsView {
             diagnostics::channel_label(&self.settings.update_channel),
             log_path.as_deref(),
             log_tail.as_deref(),
+            self.lang(),
         );
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(report));
         self.advanced.diagnostics_copied = true;
@@ -244,7 +249,7 @@ impl SettingsView {
         let diagnostics_footer = self.advanced.diagnostics_copied.then(|| {
             div()
                 .text_size(px(12.0))
-                .text_color(rgb(TEXT_2))
+                .text_color(rgb(crate::theme::current().text_2))
                 .child(self.t(K::DiagnosticsCopied))
                 .into_any_element()
         });

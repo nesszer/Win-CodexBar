@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 
 use codexbar::core::ProviderId;
 use codexbar::cost_reporting_period::CostReportingPeriod;
-use codexbar::locale::{LocaleKey, current_language, get_text};
+use codexbar::locale::{LocaleKey, current_language, format_locale, get_text};
 use codexbar::settings::Settings;
 
 use crate::model::{Lane, Provider, RateWindow, SESSION_MINUTES, WEEK_MINUTES};
@@ -254,8 +254,13 @@ fn period_label(raw: &str) -> String {
             Some(CostReportingPeriod::Rolling(1)) => LocaleKey::CostPeriodToday,
             Some(CostReportingPeriod::MonthToDate) => LocaleKey::CostPeriodMonthToDate,
             Some(CostReportingPeriod::AllAvailable) => LocaleKey::CostPeriodAll,
-            // TODO locale: no LocaleKey for rolling windows of n days yet.
-            Some(p) => return p.label(),
+            Some(CostReportingPeriod::Rolling(n)) => {
+                return format_locale(
+                    current_language(),
+                    LocaleKey::CostPeriodLastDays,
+                    &[&n.to_string()],
+                );
+            }
             None => return raw.to_string(),
         },
     };

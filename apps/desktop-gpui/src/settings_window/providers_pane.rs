@@ -68,7 +68,7 @@ pub(crate) fn not_ported_section(name: &str) -> Div {
             div()
                 .py(px(10.0))
                 .text_size(px(12.0))
-                .text_color(rgb(TEXT_2))
+                .text_color(rgb(crate::theme::current().text_2))
                 .child("Not ported to GPUI yet.")
                 .into_any_element(),
         ],
@@ -162,7 +162,7 @@ impl SettingsView {
         Some(
             div()
                 .text_size(px(12.0))
-                .text_color(rgb(ERROR))
+                .text_color(rgb(crate::theme::current().error_row))
                 .child(SharedString::from(msg))
                 .into_any_element(),
         )
@@ -256,7 +256,7 @@ impl SettingsView {
             .child(
                 div()
                     .text_size(px(12.0))
-                    .text_color(rgb(TEXT_2))
+                    .text_color(rgb(crate::theme::current().text_2))
                     .child(subtitle),
             );
 

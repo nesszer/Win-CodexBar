@@ -266,8 +266,8 @@ impl SettingsView {
 
         let notice = self.spend.share.notice.clone().map(|result| {
             let (msg, color) = match result {
-                Ok(msg) => (msg, rgb(TEXT_2)),
-                Err(msg) => (msg, rgb(ERROR)),
+                Ok(msg) => (msg, rgb(crate::theme::DARK.text_2)),
+                Err(msg) => (msg, rgb(crate::theme::DARK.error_row)),
             };
             div()
                 .text_size(px(12.0))
@@ -357,11 +357,12 @@ impl SettingsView {
     /// Save PNG: crops the card from the last paint, then asks where to save it.
     fn save_share_png(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(bounds) = self.spend.share.card_bounds.get() else {
-            self.spend.share.notice = Some(Err("Open the share dialog first.".to_string())); // TODO locale
+            let msg = get_text(self.lang(), K::ShareOpenDialogFirst);
+            self.spend.share.notice = Some(Err(msg));
             cx.notify();
             return;
         };
-        let image = match capture_card(window, bounds) {
+        let image = match capture_card(window, bounds, self.lang()) {
             Ok(image) => image,
             Err(err) => {
                 self.spend.share.notice = Some(Err(err));
@@ -373,11 +374,14 @@ impl SettingsView {
             .map(|home| PathBuf::from(home).join("Documents"))
             .unwrap_or_else(|| PathBuf::from("."));
         let rx = cx.prompt_for_new_path(&dir, Some("codexbar-usage-spend.png"));
+        let lang = self.lang();
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(path))) = rx.await else {
                 return;
             };
-            let result = encode_png(&image, &path).map(|_| format!("Saved {}", path.display())); // TODO locale
+            let saved = path.display().to_string();
+            let result = encode_png(&image, &path, lang)
+                .map(|_| format_locale(lang, K::ShareSavedTo, &[&saved]));
             this.update(cx, |this, cx| {
                 this.spend.share.notice = Some(result);
                 cx.notify();
@@ -413,7 +417,11 @@ fn crop_bgra(src: *const u8, win_w: i32, x0: i32, y0: i32, cw: i32, ch: i32) -> 
 
 /// Renders the Settings window with PrintWindow into a DIB and crops the card's rectangle.
 #[cfg(windows)]
-fn capture_card(window: &Window, card: Bounds<Pixels>) -> Result<CardImage, String> {
+fn capture_card(
+    window: &Window,
+    card: Bounds<Pixels>,
+    lang: codexbar::settings::Language,
+) -> Result<CardImage, String> {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use windows::Win32::Foundation::{HWND, RECT};
     use windows::Win32::Graphics::Gdi::{
@@ -424,16 +432,16 @@ fn capture_card(window: &Window, card: Bounds<Pixels>) -> Result<CardImage, Stri
     use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
 
     let Ok(handle) = HasWindowHandle::window_handle(window) else {
-        return Err("The Settings window has no native handle.".to_string()); // TODO locale
+        return Err(format_locale(lang, K::ShareErrNoWindowHandle, &[]));
     };
     let RawWindowHandle::Win32(raw) = handle.as_raw() else {
-        return Err("Save PNG needs a Win32 window.".to_string()); // TODO locale
+        return Err(format_locale(lang, K::ShareErrNeedsWin32, &[]));
     };
     let hwnd = HWND(raw.hwnd.get() as *mut core::ffi::c_void);
 
     let mut client = RECT::default();
     unsafe { GetClientRect(hwnd, &mut client) }
-        .map_err(|e| format!("GetClientRect failed: {e}"))?; // TODO locale
+        .map_err(|e| format_locale(lang, K::ShareErrClientRect, &[&e.to_string()]))?;
     let win_w = (client.right - client.left).max(1);
     let win_h = (client.bottom - client.top).max(1);
 
@@ -482,18 +490,22 @@ fn capture_card(window: &Window, card: Bounds<Pixels>) -> Result<CardImage, Stri
             let _ = DeleteDC(mem);
         }
     }
-    image.ok_or_else(|| "Could not capture the share card (PrintWindow failed).".to_string()) // TODO locale
+    image.ok_or_else(|| format_locale(lang, K::ShareErrCaptureFailed, &[]))
 }
 
 /// Writes the captured card as a PNG through WIC.
 #[cfg(windows)]
-fn encode_png(image: &CardImage, path: &Path) -> Result<(), String> {
+fn encode_png(
+    image: &CardImage,
+    path: &Path,
+    lang: codexbar::settings::Language,
+) -> Result<(), String> {
     use std::os::windows::ffi::OsStrExt;
     use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
 
     let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
     let started = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
-    let result = write_png(image, &wide);
+    let result = write_png(image, &wide, lang);
     if started {
         unsafe { CoUninitialize() };
     }
@@ -501,7 +513,11 @@ fn encode_png(image: &CardImage, path: &Path) -> Result<(), String> {
 }
 
 #[cfg(windows)]
-fn write_png(image: &CardImage, wide_path: &[u16]) -> Result<(), String> {
+fn write_png(
+    image: &CardImage,
+    wide_path: &[u16],
+    lang: codexbar::settings::Language,
+) -> Result<(), String> {
     use windows::Win32::Graphics::Imaging::{
         CLSID_WICImagingFactory, GUID_ContainerFormatPng, GUID_WICPixelFormat32bppBGRA,
         IWICImagingFactory, WICBitmapEncoderNoCache,
@@ -512,7 +528,7 @@ fn write_png(image: &CardImage, wide_path: &[u16]) -> Result<(), String> {
 
     const GENERIC_WRITE: u32 = 0x4000_0000;
     fn wic<T>(r: windows::core::Result<T>, what: &str) -> Result<T, String> {
-        r.map_err(|e| format!("{what}: {e}")) // TODO locale
+        r.map_err(|e| format!("{what}: {e}"))
     }
     unsafe {
         let factory: IWICImagingFactory = wic(
@@ -541,7 +557,7 @@ fn write_png(image: &CardImage, wide_path: &[u16]) -> Result<(), String> {
         let mut props = None;
         wic(encoder.CreateNewFrame(&mut frame, &mut props), "WIC frame")?;
         let Some(frame) = frame else {
-            return Err("WIC returned no frame.".to_string()); // TODO locale
+            return Err(format_locale(lang, K::ShareErrWicNoFrame, &[]));
         };
         wic(frame.Initialize(None::<&IPropertyBag2>), "WIC frame init")?;
         wic(frame.SetSize(image.width, image.height), "WIC size")?;
@@ -558,13 +574,21 @@ fn write_png(image: &CardImage, wide_path: &[u16]) -> Result<(), String> {
 }
 
 #[cfg(not(windows))]
-fn capture_card(_window: &Window, _card: Bounds<Pixels>) -> Result<CardImage, String> {
-    Err("Save PNG is only available on Windows.".to_string()) // TODO locale
+fn capture_card(
+    _window: &Window,
+    _card: Bounds<Pixels>,
+    lang: codexbar::settings::Language,
+) -> Result<CardImage, String> {
+    Err(format_locale(lang, K::ShareErrNotWindows, &[]))
 }
 
 #[cfg(not(windows))]
-fn encode_png(_image: &CardImage, _path: &Path) -> Result<(), String> {
-    Err("Save PNG is only available on Windows.".to_string()) // TODO locale
+fn encode_png(
+    _image: &CardImage,
+    _path: &Path,
+    lang: codexbar::settings::Language,
+) -> Result<(), String> {
+    Err(format_locale(lang, K::ShareErrNotWindows, &[]))
 }
 
 #[cfg(test)]

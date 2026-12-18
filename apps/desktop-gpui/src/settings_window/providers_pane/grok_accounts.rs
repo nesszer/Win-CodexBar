@@ -57,7 +57,7 @@ fn grok_caption(text: impl Into<SharedString>) -> Div {
     div()
         .flex_none()
         .text_size(px(11.0))
-        .text_color(rgb(TEXT_2))
+        .text_color(rgb(crate::theme::current().text_2))
         .child(text.into())
 }
 
@@ -402,7 +402,7 @@ impl SettingsView {
                 div()
                     .text_size(px(13.0))
                     .font_weight(FontWeight(650.0))
-                    .text_color(rgb(TEXT))
+                    .text_color(rgb(crate::theme::current().text))
                     .child(name),
             );
         if row.is_active {
@@ -501,7 +501,11 @@ impl SettingsView {
             None => self.t(K::GrokUsageResetUnavailable).to_string(),
         };
         let fill = percent.clamp(2, 100) as f32 / 100.0;
-        let color = if percent >= 100 { ERROR } else { ACCENT };
+        let color = if percent >= 100 {
+            crate::theme::current().error_row
+        } else {
+            crate::theme::current().accent
+        };
         div()
             .flex()
             .flex_col()

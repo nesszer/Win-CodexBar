@@ -3,9 +3,9 @@
 //! Enter in the box and the Save button both save. Save is enabled only when the draft differs
 //! from the saved value. The LiteLLM base URL cannot change while a LiteLLM API key is saved (the
 //! Tauri retarget rule). Save errors show inline. Not ported: the busy state. Blur-save is not
-//! supported (Tauri has none). Labels with no locale key are English literals (TODO locale).
+//! supported (Tauri has none). Placeholders are example values, not translated text.
 use super::*;
-use codexbar::locale::LocaleKey as K;
+use codexbar::locale::{LocaleKey as K, get_text};
 use codexbar::settings::{ApiKeys, validate_provider_workspace_value};
 
 /// Providers that get the workspace extra row (WORKSPACE_EXTRA_IDS in the Tauri source).
@@ -30,11 +30,11 @@ pub(super) fn has_workspace_extra(id: ProviderId) -> bool {
     )
 }
 
-/// A locale key when one exists, else an English literal.
+/// A locale key, or a non-translatable example placeholder (e.g. `wrk_...`).
 #[derive(Clone, Copy)]
 enum ExtraText {
     Key(K),
-    Lit(&'static str), // TODO locale
+    Example(&'static str),
 }
 
 /// Copy for one provider's workspace row (title, field label, help, placeholder).
@@ -46,7 +46,7 @@ struct ExtraCopy {
 }
 
 fn extra_copy(id: ProviderId) -> ExtraCopy {
-    use ExtraText::{Key, Lit};
+    use ExtraText::{Example, Key};
     let copy = |title, label, help, placeholder| ExtraCopy {
         title,
         label,
@@ -76,7 +76,7 @@ fn extra_copy(id: ProviderId) -> ExtraCopy {
             Key(K::OpenCodeGoWorkspaceTitle),
             Key(K::OpenCodeGoWorkspaceLabel),
             Key(K::OpenCodeGoWorkspaceHelp),
-            Lit("wrk_..."),
+            Example("wrk_..."),
         ),
         ProviderId::Zed => copy(
             Key(K::ZedApiTitle),
@@ -100,19 +100,19 @@ fn extra_copy(id: ProviderId) -> ExtraCopy {
             Key(K::XaiTeamTitle),
             Key(K::XaiTeamIdLabel),
             Key(K::XaiTeamIdHelp),
-            Lit("xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"),
+            Example("xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"),
         ),
         ProviderId::Fireworks => copy(
             Key(K::FireworksAccountTitle),
             Key(K::FireworksAccountSlugLabel),
             Key(K::FireworksAccountHelp),
-            Lit("your-account-slug"),
+            Example("your-account-slug"),
         ),
         ProviderId::GitKraken => copy(
             Key(K::GitKrakenOrgTitle),
             Key(K::GitKrakenOrgIdLabel),
             Key(K::GitKrakenOrgHelp),
-            Lit("organization-id"),
+            Example("organization-id"),
         ),
         ProviderId::Exa => copy(
             Key(K::ExaApiTitle),
@@ -130,13 +130,13 @@ fn extra_copy(id: ProviderId) -> ExtraCopy {
             Key(K::FloraWorkspaceTitle),
             Key(K::FloraWorkspaceIdLabel),
             Key(K::FloraWorkspaceHelp),
-            Lit("ws_…"),
+            Example("ws_…"),
         ),
         ProviderId::Vercel => copy(
             Key(K::VercelTeamTitle),
             Key(K::VercelTeamIdLabel),
             Key(K::VercelTeamIdHelp),
-            Lit("team_..."),
+            Example("team_..."),
         ),
         _ => copy(
             Key(K::OpenAiAdminApiTitle),
@@ -151,7 +151,7 @@ impl SettingsView {
     fn extra_text(&self, text: ExtraText) -> SharedString {
         match text {
             ExtraText::Key(key) => self.t(key),
-            ExtraText::Lit(lit) => lit.into(),
+            ExtraText::Example(example) => example.into(),
         }
     }
 
@@ -184,11 +184,8 @@ impl SettingsView {
                     let current = this.settings.workspace_id(id).trim().trim_end_matches('/');
                     let proposed = next.trim_end_matches('/');
                     if !current.eq_ignore_ascii_case(proposed) && ApiKeys::load().has_key(cli) {
-                        // TODO locale
-                        this.prov_error_set(
-                            &key,
-                            Some("The LiteLLM base URL can't change while an API key is saved. Remove the key first.".to_string()),
-                        );
+                        let msg = get_text(this.lang(), K::LiteLlmBaseUrlLocked);
+                        this.prov_error_set(&key, Some(msg));
                         cx.notify();
                         return;
                     }

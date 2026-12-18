@@ -56,7 +56,7 @@ pub(super) fn small_button(
         .hover(|s| s.bg(white(0.10)))
         .text_size(px(12.48))
         .font_weight(FontWeight(600.0))
-        .text_color(rgb(TEXT_2))
+        .text_color(rgb(crate::theme::current().text_2))
         .whitespace_nowrap()
         .child(label.into())
 }
@@ -127,7 +127,7 @@ impl SettingsView {
                             div()
                                 .h(px(15.0))
                                 .text_size(px(12.0))
-                                .text_color(rgb(TEXT_2))
+                                .text_color(rgb(crate::theme::current().text_2))
                                 .child(get_text(lang, *key)),
                         )
                         .child(
@@ -234,7 +234,7 @@ impl SettingsView {
                                         .h_full()
                                         .w(relative(s.clamp(0.0, 1.0) as f32))
                                         .rounded(px(2.0))
-                                        .bg(rgb(ACCENT)),
+                                        .bg(rgb(crate::theme::current().accent)),
                                 ),
                             )
                         }),

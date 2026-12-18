@@ -24,12 +24,12 @@ mod sessions;
 mod share;
 mod trend;
 
-use super::{ACCENT, ERROR, SettingsView};
-use crate::{TEXT, TEXT_2, white};
+use super::SettingsView;
+use crate::white;
 
 /// `settings-section__caption`: rgba(235,235,245,.5).
-fn caption_color() -> Hsla {
-    gpui::rgba(0xebebf580).into()
+fn caption_color_in(pal: crate::theme::Palette) -> Hsla {
+    gpui::rgba((pal.soft << 8) | 0x80).into()
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -396,6 +396,7 @@ impl SettingsView {
 
     // ── Pane ──────────────────────────────────────────────────────────
     pub(super) fn usage_spend(&self, cx: &mut Context<Self>) -> Div {
+        let pal = self.pal;
         let lang = self.lang();
         let t = |k| -> SharedString { get_text(lang, k).into() };
         let tracking = self.tracking();
@@ -411,13 +412,14 @@ impl SettingsView {
                 div()
                     .mt(px(8.0))
                     .text_size(px(12.0))
-                    .text_color(rgb(ERROR))
+                    .text_color(rgb(pal.error_row))
                     .child(format!("{}: {e}", t(K::UsageSpendRefreshFailures))),
             );
         }
         if !tracking {
             pane = pane.child(
-                Self::group(
+                Self::group_in(
+                    pal,
                     None,
                     vec![
                         div()
@@ -435,7 +437,7 @@ impl SettingsView {
                                 div()
                                     .text_size(px(12.0))
                                     .line_height(px(16.8))
-                                    .text_color(rgb(TEXT_2))
+                                    .text_color(rgb(pal.text_2))
                                     .child(t(K::UsageSpendTrackingOffBody)),
                             )
                             .into_any_element(),
@@ -447,20 +449,25 @@ impl SettingsView {
         } else if let Some(summary) = self.visible() {
             pane = pane.child(self.spend_body(&summary, cx));
         } else if self.spend.loading {
-            pane = pane.child(Self::caption(t(K::UsageSpendLoading)).mt(px(20.0)));
+            pane = pane.child(Self::caption_in(pal, t(K::UsageSpendLoading)).mt(px(20.0)));
         }
         pane.child(self.spend_controls(tracking, cx))
     }
 
     fn caption(text: impl Into<SharedString>) -> Div {
+        Self::caption_in(crate::theme::current(), text)
+    }
+
+    fn caption_in(pal: crate::theme::Palette, text: impl Into<SharedString>) -> Div {
         div()
             .text_size(px(11.0))
             .line_height(px(15.4))
-            .text_color(caption_color())
+            .text_color(caption_color_in(pal))
             .child(text.into())
     }
 
     fn spend_header(&self, tracking: bool, cx: &mut Context<Self>) -> Div {
+        let pal = self.pal;
         let lang = self.lang();
         let enabled = tracking && !self.spend.loading;
         let label: SharedString = if self.spend.loading {
@@ -468,14 +475,14 @@ impl SettingsView {
         } else {
             get_text(lang, K::UsageSpendRefresh).into()
         };
-        let refresh = Self::button("spend-refresh", label, false)
+        let refresh = Self::button_in(pal, "spend-refresh", label, false)
             .gap(px(4.0))
             .when(!self.spend.loading, |b| {
                 b.child(
                     svg()
                         .path("icons/reset.svg")
                         .size(px(12.0))
-                        .text_color(rgb(TEXT_2)),
+                        .text_color(rgb(pal.text_2)),
                 )
                 .flex_row_reverse()
             })
@@ -501,12 +508,13 @@ impl SettingsView {
                             .font_weight(FontWeight(600.0))
                             .child(get_text(lang, K::UsageSpendTitle)),
                     )
-                    .child(Self::caption(get_text(lang, K::UsageSpendCaption))),
+                    .child(Self::caption_in(pal, get_text(lang, K::UsageSpendCaption))),
             )
             .child(refresh)
     }
 
     fn period_picker(&self, cx: &mut Context<Self>) -> Div {
+        let pal = self.pal;
         let current = self.settings.spend_dashboard_period;
         let mut options: Vec<CostReportingPeriod> = PERIODS
             .iter()
@@ -521,9 +529,9 @@ impl SettingsView {
             .p(px(2.0))
             .gap(px(2.0))
             .flex()
-            .bg(white(0.03))
+            .bg(pal.tint(0.03))
             .border_1()
-            .border_color(white(0.06))
+            .border_color(pal.tint(0.06))
             .rounded(px(8.0));
         for (i, p) in options.into_iter().enumerate() {
             let active = p == current;
@@ -538,12 +546,12 @@ impl SettingsView {
                     .rounded(px(6.0))
                     .text_size(px(13.0))
                     .text_color(if active {
-                        rgb(TEXT).into()
+                        rgb(pal.text).into()
                     } else {
-                        caption_color()
+                        caption_color_in(pal)
                     })
-                    .when(active, |d| d.bg(white(0.06)))
-                    .when(!active, |d| d.hover(|s| s.text_color(rgb(TEXT))))
+                    .when(active, |d| d.bg(pal.tint(0.06)))
+                    .when(!active, |d| d.hover(|s| s.text_color(rgb(pal.text))))
                     .child(self.period_label(p, p != CostReportingPeriod::MonthToDate))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if this.settings.spend_dashboard_period != p {
@@ -556,6 +564,7 @@ impl SettingsView {
     }
 
     fn spend_body(&self, summary: &Value, cx: &mut Context<Self>) -> Div {
+        let pal = self.pal;
         let lang = self.lang();
         let t = |k| -> SharedString { get_text(lang, k).into() };
         let rows = array(summary, "rows");
@@ -563,7 +572,7 @@ impl SettingsView {
         let contract = summary.get("contract").unwrap_or(&null);
         let mut body = div().flex().flex_col();
         if rows.is_empty() {
-            body = body.child(Self::caption(t(K::UsageSpendEmpty)).mt(px(20.0)));
+            body = body.child(Self::caption_in(pal, t(K::UsageSpendEmpty)).mt(px(20.0)));
         }
         for total in totals_by_currency(rows) {
             body = body.child(
@@ -580,24 +589,27 @@ impl SettingsView {
                             .font_weight(FontWeight(650.0))
                             .child(total.currency.clone()),
                     )
-                    .child(Self::caption(t(K::UsageSpendLocalHistory)))
+                    .child(Self::caption_in(pal, t(K::UsageSpendLocalHistory)))
                     .child(
                         div()
                             .mt(px(8.0))
                             .pb(px(16.0))
                             .border_b_1()
-                            .border_color(white(0.08))
+                            .border_color(pal.tint(0.08))
                             .flex()
                             .gap(px(12.0))
                             .child(Self::stat(
+                                pal,
                                 t(K::UsageSpendEstimatedSpend),
                                 format_money(total.cost, &total.currency),
                             ))
                             .child(Self::stat(
+                                pal,
                                 t(K::UsageSpendTrackedTokens),
                                 format_compact(total.tokens),
                             ))
                             .child(Self::stat(
+                                pal,
                                 t(K::UsageSpendSources),
                                 total.sources.to_string(),
                             )),
@@ -611,7 +623,7 @@ impl SettingsView {
             body = body.child(mix);
         }
         if let Some(line) = self.coverage_line(contract) {
-            body = body.child(Self::caption(line).mt(px(16.0)));
+            body = body.child(Self::caption_in(pal, line).mt(px(16.0)));
         }
         body = body.child(self.spend_card(summary, contract, cx));
         if !array(contract, "daily").is_empty() {
@@ -620,7 +632,7 @@ impl SettingsView {
         body.child(self.ledger(array(contract, "daily"), cx))
     }
 
-    fn stat(label: SharedString, value: String) -> Div {
+    fn stat(pal: crate::theme::Palette, label: SharedString, value: String) -> Div {
         div()
             .flex_1()
             .min_w(px(0.0))
@@ -630,7 +642,7 @@ impl SettingsView {
                 div()
                     .h(px(15.0))
                     .text_size(px(12.0))
-                    .text_color(rgb(TEXT_2))
+                    .text_color(rgb(pal.text_2))
                     .child(label),
             )
             .child(
@@ -687,6 +699,7 @@ impl SettingsView {
     }
 
     fn spend_card(&self, summary: &Value, contract: &Value, cx: &mut Context<Self>) -> Div {
+        let pal = self.pal;
         let lang = self.lang();
         let t = |k| -> SharedString { get_text(lang, k).into() };
         let has_models = !array(summary, "modelGroups").is_empty();
@@ -708,9 +721,9 @@ impl SettingsView {
             .p(px(2.0))
             .gap(px(2.0))
             .flex()
-            .bg(white(0.03))
+            .bg(pal.tint(0.03))
             .border_1()
-            .border_color(white(0.06))
+            .border_color(pal.tint(0.06))
             .rounded(px(8.0));
         for (i, (view, label)) in views.into_iter().enumerate() {
             let active = active_view == view;
@@ -725,11 +738,11 @@ impl SettingsView {
                     .rounded(px(6.0))
                     .text_size(px(13.0))
                     .text_color(if active {
-                        rgb(TEXT).into()
+                        rgb(pal.text).into()
                     } else {
-                        caption_color()
+                        caption_color_in(pal)
                     })
-                    .when(active, |d| d.bg(white(0.06)))
+                    .when(active, |d| d.bg(pal.tint(0.06)))
                     .child(label)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.spend.view = view;
@@ -746,9 +759,9 @@ impl SettingsView {
         div()
             .mt(px(28.0))
             .p(px(12.0))
-            .bg(white(0.05))
+            .bg(pal.tint(0.05))
             .border_1()
-            .border_color(white(0.08))
+            .border_color(pal.tint(0.08))
             .rounded(px(6.0))
             .flex()
             .flex_col()
@@ -759,6 +772,7 @@ impl SettingsView {
     /// `buildSpendProviderRowGroups`: one group per row, by cost, then
     /// tokens, then name.
     fn provider_groups(&self, summary: &Value, contract: &Value, cx: &mut Context<Self>) -> Div {
+        let pal = self.pal;
         let lang = self.lang();
         let tokens_word = get_text(lang, K::UsageSpendTokens);
         let tokens = |n: Option<f64>| match n {
@@ -843,7 +857,7 @@ impl SettingsView {
                         .path(path)
                         .flex_none()
                         .size(px(20.0))
-                        .text_color(white(if mono { 0.7 } else { 0.85 }))
+                        .text_color(pal.tint(if mono { 0.7 } else { 0.85 }))
                         .into_any_element(),
                     None => div()
                         .flex_none()
@@ -896,7 +910,7 @@ impl SettingsView {
                                 cx.notify();
                             })),
                     )
-                    .child(Self::caption(detail).mt(px(4.0)))
+                    .child(Self::caption_in(pal, detail).mt(px(4.0)))
                     .when(has_models && !collapsed, |d| {
                         d.child(self.provider_models(id, contract, || make_icon(true), cx))
                     }),
@@ -905,11 +919,12 @@ impl SettingsView {
         div()
             .flex()
             .flex_col()
-            .child(Self::caption(caption))
+            .child(Self::caption_in(pal, caption))
             .child(list)
     }
 
     fn ledger(&self, daily: &[Value], cx: &mut Context<Self>) -> Div {
+        let pal = self.pal;
         let lang = self.lang();
         let t = |k| -> SharedString { get_text(lang, k).into() };
         let mut points: Vec<&Value> = daily.iter().collect();
@@ -928,9 +943,9 @@ impl SettingsView {
                     .font_weight(FontWeight::BOLD)
                     .child(t(K::UsageSpendDailyLedger)),
             )
-            .child(Self::caption(t(K::UsageSpendDailyLedgerHelper)).mt(px(2.0)));
+            .child(Self::caption_in(pal, t(K::UsageSpendDailyLedgerHelper)).mt(px(2.0)));
         if points.is_empty() {
-            return section.child(Self::caption(t(K::UsageSpendNoDailyData)).mt(px(16.0)));
+            return section.child(Self::caption_in(pal, t(K::UsageSpendNoDailyData)).mt(px(16.0)));
         }
         let cell = |s: SharedString, head: bool| {
             div()
@@ -938,7 +953,7 @@ impl SettingsView {
                 .py(px(4.0))
                 .text_size(px(12.0))
                 .when(head, |d| {
-                    d.text_color(rgb(TEXT_2)).font_weight(FontWeight(600.0))
+                    d.text_color(rgb(pal.text_2)).font_weight(FontWeight(600.0))
                 })
                 .child(s)
         };
@@ -946,7 +961,7 @@ impl SettingsView {
             div()
                 .flex()
                 .border_b_1()
-                .border_color(white(0.08))
+                .border_color(pal.tint(0.08))
                 .child(cell(t(K::UsageSpendColDate), true))
                 .child(cell(t(K::UsageSpendColCost), true))
                 .child(cell(t(K::UsageSpendColTokens), true)),
@@ -980,7 +995,7 @@ impl SettingsView {
                 format!("{} ({})", t(K::UsageSpendShowAll), daily.len()).into()
             };
             section = section.child(div().mt(px(8.0)).flex().child(
-                Self::button("spend-ledger-all", label, false).on_click(cx.listener(
+                Self::button_in(pal, "spend-ledger-all", label, false).on_click(cx.listener(
                     |this, _, _, cx| {
                         this.spend.ledger_all = !this.spend.ledger_all;
                         cx.notify();
@@ -991,7 +1006,7 @@ impl SettingsView {
         section
     }
 
-    fn checkbox(id: SharedString, on: bool) -> Div {
+    fn checkbox(pal: crate::theme::Palette, id: SharedString, on: bool) -> Div {
         let _ = id;
         div()
             .flex_none()
@@ -1001,17 +1016,18 @@ impl SettingsView {
             .items_center()
             .justify_center()
             .when(on, |d| {
-                d.bg(rgb(ACCENT)).child(
+                d.bg(rgb(pal.accent)).child(
                     svg()
                         .path("icons/check.svg")
                         .size(px(12.0))
-                        .text_color(rgb(0xffffff)),
+                        .text_color(rgb(pal.ink)),
                 )
             })
-            .when(!on, |d| d.border_1().border_color(white(0.35)))
+            .when(!on, |d| d.border_1().border_color(pal.tint(0.35)))
     }
 
     fn spend_controls(&self, tracking: bool, cx: &mut Context<Self>) -> Div {
+        let pal = self.pal;
         let lang = self.lang();
         let t = |k| -> SharedString { get_text(lang, k).into() };
         let s = &self.settings;
@@ -1036,7 +1052,8 @@ impl SettingsView {
         if !open {
             return section;
         }
-        let mut fields = vec![Self::field(
+        let mut fields = vec![Self::field_in(
+            pal,
             t(K::UsageSpendTrackCosts),
             Some(t(K::UsageSpendTrackCostsHelper)),
             self.toggle(
@@ -1047,7 +1064,8 @@ impl SettingsView {
             ),
         )];
         if tracking {
-            fields.push(Self::field(
+            fields.push(Self::field_in(
+                pal,
                 t(K::UsageSpendOpenCodexImport),
                 None,
                 self.toggle(
@@ -1058,7 +1076,8 @@ impl SettingsView {
                 ),
             ));
             if s.open_codex_usage_logs_enabled {
-                fields.push(Self::field(
+                fields.push(Self::field_in(
+                    pal,
                     t(K::UsageSpendHideNativeCodex),
                     None,
                     self.toggle(
@@ -1076,7 +1095,7 @@ impl SettingsView {
             fields.push(self.sources_fieldset(cx));
         }
         let has_payload = !self.spend.loading && self.spend.summary.is_some();
-        let copy = Self::button("spend-copy", t(K::UsageSpendCopyJson), false)
+        let copy = Self::button_in(pal, "spend-copy", t(K::UsageSpendCopyJson), false)
             .when(!has_payload, |b| b.opacity(0.5))
             .when(has_payload, |b| {
                 b.on_click(cx.listener(|this, _, _, cx| {
@@ -1085,12 +1104,12 @@ impl SettingsView {
                     }
                 }))
             });
-        let save = Self::button("spend-save", t(K::UsageSpendSaveJson), false)
+        let save = Self::button_in(pal, "spend-save", t(K::UsageSpendSaveJson), false)
             .when(!has_payload, |b| b.opacity(0.5))
             .when(has_payload, |b| {
                 b.on_click(cx.listener(|this, _, _, cx| this.export_spend(cx)))
             });
-        let share = Self::button("spend-share", t(K::UsageSpendShare), false)
+        let share = Self::button_in(pal, "spend-share", t(K::UsageSpendShare), false)
             .on_click(cx.listener(|this, _, _, cx| this.share_stats(cx)));
         fields.push(
             div()
@@ -1105,17 +1124,18 @@ impl SettingsView {
         );
         let footer = self.spend.notice.as_ref().map(|n| {
             let (text, color): (String, Hsla) = match n {
-                Ok(path) => (path.clone(), rgb(TEXT_2).into()),
-                Err(e) => (e.clone(), rgb(ERROR).into()),
+                Ok(path) => (path.clone(), rgb(pal.text_2).into()),
+                Err(e) => (e.clone(), rgb(pal.error_row).into()),
             };
             div().text_color(color).child(text).into_any_element()
         });
-        section = section.child(Self::group(None, fields, footer));
+        section = section.child(Self::group_in(pal, None, fields, footer));
         section
     }
 
     /// `spendSources`: every row plus hidden ids, by display name.
     fn sources_fieldset(&self, cx: &mut Context<Self>) -> AnyElement {
+        let pal = self.pal;
         let lang = self.lang();
         let hidden = &self.settings.spend_dashboard_hidden_source_ids;
         let mut sources: Vec<(String, String)> = Vec::new();
@@ -1153,7 +1173,7 @@ impl SettingsView {
                     .items_center()
                     .gap(px(8.0))
                     .text_size(px(13.0))
-                    .child(Self::checkbox(id.clone().into(), shown))
+                    .child(Self::checkbox(pal, id.clone().into(), shown))
                     .child(name)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         let id = id.clone();
@@ -1216,4 +1236,9 @@ mod tests {
         assert_eq!(t[0].sources, 2);
         assert_eq!(t[1].currency, "EUR");
     }
+}
+
+// Dark-palette entry points for callers outside this file's owner set.
+fn caption_color() -> Hsla {
+    caption_color_in(crate::theme::current())
 }

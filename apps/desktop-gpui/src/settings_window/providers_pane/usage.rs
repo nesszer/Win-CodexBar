@@ -22,7 +22,7 @@ fn usage_small(text: String) -> Div {
         .h(px(USAGE_LINE_H))
         .text_size(px(10.0))
         .line_height(px(USAGE_LINE_H))
-        .text_color(rgb(TEXT_2))
+        .text_color(rgb(crate::theme::current().text_2))
         .child(text)
 }
 
@@ -32,7 +32,7 @@ fn usage_title(text: String) -> Div {
         .text_size(px(13.0))
         .line_height(px(16.0))
         .font_weight(FontWeight::MEDIUM)
-        .text_color(rgb(TEXT))
+        .text_color(rgb(crate::theme::current().text))
         .child(text)
 }
 
@@ -75,8 +75,12 @@ fn usage_bar(r: &Row) -> Div {
             .h(px(h))
             .bg(c)
     };
-    let fill = if r.exhausted { ERROR } else { ACCENT };
-    let gap: Hsla = rgba((BG << 8) | 0xe6).into();
+    let fill = if r.exhausted {
+        crate::theme::current().error_row
+    } else {
+        crate::theme::current().accent
+    };
+    let gap: Hsla = rgba((crate::theme::current().bg << 8) | 0xe6).into();
     let mut bar = div()
         .relative()
         .w_full()
@@ -110,7 +114,11 @@ fn usage_bar(r: &Row) -> Div {
         (1.0, 0x4d)
     };
     for m in r.markers.iter().filter(|m| m.workday) {
-        bar = bar.child(strip(m.percent, tick_w, rgba((TEXT << 8) | tick_a).into()));
+        bar = bar.child(strip(
+            m.percent,
+            tick_w,
+            rgba((crate::theme::current().text << 8) | tick_a).into(),
+        ));
     }
     if let Some(p) = r.pace_percent {
         let c = if r.pace_deficit {
@@ -124,13 +132,13 @@ fn usage_bar(r: &Row) -> Div {
 }
 
 /// One window row, the modern layout of main.rs `metric`.
-fn usage_row(r: &Row) -> Div {
+fn usage_row(r: &Row, lang: codexbar::settings::Language) -> Div {
     let col = div().flex().flex_col().gap(px(6.0));
     match &r.kind {
         RowKind::Blocked => {
             return col
                 .child(usage_title(r.label.clone()))
-                .child(usage_small("Blocked by monthly limit".into())); // TODO locale
+                .child(usage_small(get_text(lang, K::PanelBlockedByMonthlyLimit)));
         }
         RowKind::Info { primary, secondary } => {
             return col.child(usage_title(r.label.clone())).child(
@@ -139,7 +147,9 @@ fn usage_row(r: &Row) -> Div {
                     .flex()
                     .justify_between()
                     .gap(px(8.0))
-                    .child(usage_small(primary.clone()).text_color(rgb(TEXT)))
+                    .child(
+                        usage_small(primary.clone()).text_color(rgb(crate::theme::current().text)),
+                    )
                     .children(secondary.clone().map(usage_small)),
             );
         }
@@ -154,7 +164,7 @@ fn usage_row(r: &Row) -> Div {
             .children(
                 r.percent_text
                     .clone()
-                    .map(|p| usage_small(p).text_color(rgb(TEXT))),
+                    .map(|p| usage_small(p).text_color(rgb(crate::theme::current().text))),
             )
             .children(r.reset_text.clone().map(usage_small))
     });
@@ -169,8 +179,8 @@ fn usage_row(r: &Row) -> Div {
                 .text_size(px(10.0))
                 .line_height(px(12.0))
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(rgb(ERROR))
-                .child("Exhausted") // TODO locale
+                .text_color(rgb(crate::theme::current().error_row))
+                .child(SharedString::from(get_text(lang, K::DetailWindowExhausted)))
         }))
 }
 
@@ -228,7 +238,7 @@ fn detail_bar(pct: f32) -> Div {
                 .h_full()
                 .w(relative(pct / 100.0))
                 .rounded(px(3.0))
-                .bg(rgb(ACCENT)),
+                .bg(rgb(crate::theme::current().accent)),
         )
 }
 
@@ -247,7 +257,7 @@ fn detail_row(item: &DisplayDetail) -> Div {
         .gap(px(8.0))
         .child(usage_small(item.title.clone()));
     if !value.is_empty() {
-        head = head.child(usage_small(value).text_color(rgb(TEXT)));
+        head = head.child(usage_small(value).text_color(rgb(crate::theme::current().text)));
     }
     let mut col = div().flex().flex_col().gap(px(4.0)).child(head);
     if let Some((used, total)) = item.progress {
@@ -288,9 +298,10 @@ impl SettingsView {
             return div();
         }
         shown.sort_by_key(|(rank, _)| *rank);
+        let lang = self.lang();
         let mut rows: Vec<AnyElement> = shown
             .iter()
-            .map(|(_, r)| usage_row(r).into_any_element())
+            .map(|(_, r)| usage_row(r, lang).into_any_element())
             .collect();
         let detail = provider_detail(cli);
         let now_ts = now.timestamp() as f64;
@@ -308,11 +319,10 @@ impl SettingsView {
                 &self.t(K::InventoryAvailableCount),
                 &[count_text(item.available_count)],
             );
-            let mut col = div()
-                .flex()
-                .flex_col()
-                .gap(px(2.0))
-                .child(usage_small(format!("{}: {}", item.title, count)).text_color(rgb(TEXT)));
+            let mut col = div().flex().flex_col().gap(px(2.0)).child(
+                usage_small(format!("{}: {}", item.title, count))
+                    .text_color(rgb(crate::theme::current().text)),
+            );
             if let Some(at) = item.next_expires_at {
                 let text = match expiry(at, now_ts) {
                     Expiry::DueNow => self.t(K::NextExpiresDueNow).to_string(),

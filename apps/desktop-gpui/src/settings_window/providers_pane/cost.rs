@@ -10,7 +10,7 @@ use crate::model::provider_detail;
 fn cost_not_ported() -> AnyElement {
     div()
         .text_size(px(11.0))
-        .text_color(rgb(TEXT_2))
+        .text_color(rgb(crate::theme::current().text_2))
         .child("Not ported to GPUI yet.")
         .into_any_element()
 }
@@ -18,7 +18,7 @@ fn cost_not_ported() -> AnyElement {
 fn cost_text(text: String) -> AnyElement {
     div()
         .text_size(px(12.0))
-        .text_color(rgb(TEXT))
+        .text_color(rgb(crate::theme::current().text))
         .child(SharedString::from(text))
         .into_any_element()
 }

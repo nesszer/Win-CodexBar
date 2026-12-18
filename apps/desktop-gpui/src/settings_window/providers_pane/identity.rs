@@ -5,23 +5,22 @@
 
 use super::*;
 use crate::model::{provider_detail, relative_updated};
-use crate::white;
 use gpui::Hsla;
 
 /// A value row: the text on the right side of the field.
-fn value_text(text: String) -> AnyElement {
+fn value_text(pal: crate::theme::Palette, text: String) -> AnyElement {
     div()
         .text_size(px(12.0))
-        .text_color(rgb(TEXT))
+        .text_color(rgb(pal.text))
         .child(text)
         .into_any_element()
 }
 
 /// A value that is not ported yet, shown as a caption, never hidden.
-fn not_ported_value() -> AnyElement {
+fn not_ported_value(pal: crate::theme::Palette) -> AnyElement {
     div()
         .text_size(px(11.0))
-        .text_color(rgb(TEXT_2))
+        .text_color(rgb(pal.text_2))
         .child("Not ported to GPUI yet.")
         .into_any_element()
 }
@@ -53,41 +52,51 @@ fn hide_openai_project(value: &str, hide: bool) -> String {
 
 impl SettingsView {
     pub(crate) fn prov_identity(&self, id: ProviderId, cx: &mut Context<Self>) -> Div {
+        let pal = self.pal;
         let cli = id.cli_name();
         let entry = self.providers.providers.iter().find(|p| p.id == cli);
         let hide = self.settings.hide_personal_info;
         let enabled = self.settings.enabled_providers.contains(cli);
 
         let mut rows: Vec<AnyElement> = Vec::new();
-        rows.push(SettingsView::field(
+        rows.push(SettingsView::field_in(
+            pal,
             self.t(K::ProviderEnabled),
             None,
             self.provider_enable_toggle(cli, enabled, cx),
         ));
-        rows.push(SettingsView::field(
+        rows.push(SettingsView::field_in(
+            pal,
             self.t(K::ActionRefresh),
             None,
-            SettingsView::button("prov-identity-refresh", self.t(K::ActionRefresh), false)
-                .on_click(cx.listener(|_, _, _, cx| crate::refresh_all(cx)))
-                .into_any_element(),
+            SettingsView::button_in(
+                pal,
+                "prov-identity-refresh",
+                self.t(K::ActionRefresh),
+                false,
+            )
+            .on_click(cx.listener(|_, _, _, cx| crate::refresh_all(cx)))
+            .into_any_element(),
         ));
 
         if let Some(entry) = entry {
             let source = entry.source_label.trim();
             if !source.is_empty() {
-                rows.push(SettingsView::field(
+                rows.push(SettingsView::field_in(
+                    pal,
                     self.t(K::Source),
                     None,
-                    value_text(source.to_string()),
+                    value_text(pal, source.to_string()),
                 ));
             }
             if let Some(updated) = entry.updated_at {
                 let now = chrono::Utc::now().timestamp() as f64;
                 let text = relative_updated(Some(updated), now);
-                rows.push(SettingsView::field(
+                rows.push(SettingsView::field_in(
+                    pal,
                     self.t(K::Updated),
                     None,
-                    value_text(text),
+                    value_text(pal, text),
                 ));
             }
             if !hide {
@@ -103,10 +112,11 @@ impl SettingsView {
                             .filter(|o| !o.trim().is_empty())
                     });
                 if let Some(account) = account {
-                    rows.push(SettingsView::field(
+                    rows.push(SettingsView::field_in(
+                        pal,
                         self.t(K::Account),
                         None,
-                        value_text(account),
+                        value_text(pal, account),
                     ));
                 }
             }
@@ -118,19 +128,29 @@ impl SettingsView {
                 } else {
                     plan.to_string()
                 };
-                rows.push(SettingsView::field(self.t(K::Plan), None, value_text(plan)));
+                rows.push(SettingsView::field_in(
+                    pal,
+                    self.t(K::Plan),
+                    None,
+                    value_text(pal, plan),
+                ));
             }
             let auth = provider_detail(cli)
                 .and_then(|d| d.auth_type)
                 .filter(|a| !a.trim().is_empty());
             let auth_control = match auth {
-                Some(auth) => value_text(auth),
-                None => not_ported_value(),
+                Some(auth) => value_text(pal, auth),
+                None => not_ported_value(pal),
             };
-            rows.push(SettingsView::field(self.t(K::AuthType), None, auth_control));
+            rows.push(SettingsView::field_in(
+                pal,
+                self.t(K::AuthType),
+                None,
+                auth_control,
+            ));
         }
 
-        SettingsView::group(None, rows, None)
+        SettingsView::group_in(pal, None, rows, None)
     }
 
     /// The per-provider enable switch. toggle() takes a plain fn pointer and cannot capture the
@@ -141,11 +161,16 @@ impl SettingsView {
         on: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let track: Hsla = if on { rgb(ACCENT).into() } else { white(0.16) };
-        let knob: Hsla = if on {
-            rgb(0xffffff).into()
+        let pal = self.pal;
+        let track: Hsla = if on {
+            rgb(pal.accent).into()
         } else {
-            rgb(0xe8e8ea).into()
+            pal.tint(0.16)
+        };
+        let knob: Hsla = if on {
+            rgb(pal.ink).into()
+        } else {
+            rgb(pal.control).into()
         };
         div()
             .id("prov-identity-enabled")

@@ -35,7 +35,6 @@ const WEBSITE_URL: &str = "https://codexbar.app";
 const ORIGINAL_URL: &str = "https://github.com/steipete/CodexBar";
 const ISSUE_URL: &str =
     "https://github.com/nesszer/Win-CodexBar/issues/new?labels=bug&template=bug_report.yml";
-const TAGLINE: &str = "May your tokens never run out—keep agent limits in view."; // TODO locale: TaglineLiteral
 const BUILD_DATE: Option<&str> = option_env!("CODEXBAR_BUILD_DATE");
 const THIRD_PARTY_NOTICES: &str =
     include_str!("../../../desktop-tauri/src/generated/third-party-notices.json");
@@ -123,20 +122,20 @@ impl SettingsView {
             .child(
                 div()
                     .text_size(px(12.0))
-                    .text_color(rgb(TEXT_2))
+                    .text_color(rgb(crate::theme::current().text_2))
                     .child(version_line.clone()),
             )
             .child(
                 div()
                     .text_size(px(12.0))
-                    .text_color(rgb(TEXT_2))
-                    .child(TAGLINE),
+                    .text_color(rgb(crate::theme::current().text_2))
+                    .child(self.t(K::AboutTagline)),
             );
         if let Some(date) = BUILD_DATE {
             hero = hero.child(
                 div()
                     .text_size(px(12.0))
-                    .text_color(rgb(TEXT_2))
+                    .text_color(rgb(crate::theme::current().text_2))
                     .child(self.t(K::AboutBuilt).to_string().replace("{}", date)),
             );
         }
@@ -190,7 +189,11 @@ impl SettingsView {
         match &store.status {
             Status::Idle => {
                 if store.has_checked {
-                    update_rows.push(status_row(self.t(K::AboutUpToDate), TEXT_2, None));
+                    update_rows.push(status_row(
+                        self.t(K::AboutUpToDate),
+                        crate::theme::current().text_2,
+                        None,
+                    ));
                 }
             }
             Status::Checking => {}
@@ -206,11 +209,19 @@ impl SettingsView {
                     Some(info) => Some(self.open_release_button(info.release_url.clone(), cx)),
                     None => None,
                 };
-                update_rows.push(status_row(message.into(), TEXT, action));
+                update_rows.push(status_row(
+                    message.into(),
+                    crate::theme::current().text,
+                    action,
+                ));
             }
             Status::Downloading(progress) => {
                 let message = format!("{} {:.0}%", self.t(K::UpdateDownloading), *progress * 100.0);
-                update_rows.push(status_row(message.into(), TEXT, None));
+                update_rows.push(status_row(
+                    message.into(),
+                    crate::theme::current().text,
+                    None,
+                ));
             }
             Status::Ready(_) => {
                 let action = match info {
@@ -222,11 +233,19 @@ impl SettingsView {
                     Some(info) => Some(self.open_release_button(info.release_url.clone(), cx)),
                     None => None,
                 };
-                update_rows.push(status_row(self.t(K::UpdateReady), TEXT, action));
+                update_rows.push(status_row(
+                    self.t(K::UpdateReady),
+                    crate::theme::current().text,
+                    action,
+                ));
             }
             Status::Error(message) => {
                 let text = format!("{} {}", self.t(K::ErrorPrefix), message);
-                update_rows.push(status_row(text.into(), ERROR, None));
+                update_rows.push(status_row(
+                    text.into(),
+                    crate::theme::current().error_row,
+                    None,
+                ));
             }
         }
 
@@ -260,7 +279,12 @@ impl SettingsView {
                         .text_size(px(13.0))
                         .child(self.t(K::AboutLinkAcknowledgements)),
                 )
-                .child(div().text_size(px(13.0)).text_color(rgb(TEXT_2)).child("›"))
+                .child(
+                    div()
+                        .text_size(px(13.0))
+                        .text_color(rgb(crate::theme::current().text_2))
+                        .child("›"),
+                )
                 .into_any_element(),
         ];
         let copyright = div()
@@ -270,12 +294,12 @@ impl SettingsView {
             .justify_center()
             .gap(px(4.0))
             .text_size(px(12.0))
-            .text_color(rgb(TEXT_2))
+            .text_color(rgb(crate::theme::current().text_2))
             .child(self.t(K::AboutCopyrightBefore))
             .child(
                 div()
                     .id("about-copyright-link")
-                    .text_color(rgb(ACCENT))
+                    .text_color(rgb(crate::theme::current().accent))
                     .on_click(cx.listener(|_, _, _, cx| cx.open_url(ORIGINAL_URL)))
                     .child(self.t(K::AppName)),
             )
@@ -313,7 +337,7 @@ impl SettingsView {
             Err(error) => vec![
                 div()
                     .text_size(px(12.0))
-                    .text_color(rgb(ERROR))
+                    .text_color(rgb(crate::theme::current().error_row))
                     .child(format!("{} {}", self.t(K::ErrorPrefix), error))
                     .into_any_element(),
             ],
@@ -321,7 +345,7 @@ impl SettingsView {
         let footer = div()
             .text_size(px(12.0))
             .line_height(px(16.8))
-            .text_color(rgb(TEXT_2))
+            .text_color(rgb(crate::theme::current().text_2))
             .child(self.t(K::AcknowledgementsFooter))
             .into_any_element();
         div()
@@ -354,7 +378,7 @@ impl SettingsView {
             .child(
                 div()
                     .text_size(px(13.0))
-                    .text_color(rgb(TEXT_2))
+                    .text_color(rgb(crate::theme::current().text_2))
                     .child(if expanded { "⌄" } else { "›" }),
             );
         let mut row = div().flex().flex_col().child(header);
@@ -380,7 +404,7 @@ impl SettingsView {
             .gap(px(4.0))
             .pb(px(8.0))
             .text_size(px(12.0))
-            .text_color(rgb(TEXT_2))
+            .text_color(rgb(crate::theme::current().text_2))
             .child(format!(
                 "{}: {}",
                 self.t(author_key),
@@ -423,7 +447,7 @@ impl SettingsView {
         div()
             .id(id)
             .text_size(px(12.0))
-            .text_color(rgb(ACCENT))
+            .text_color(rgb(crate::theme::current().accent))
             .child(label)
             .on_click(cx.listener(move |_, _, _, cx| {
                 cx.open_url(&url);
@@ -455,7 +479,12 @@ impl SettingsView {
                 cx.notify();
             }))
             .child(div().text_size(px(13.0)).child(label))
-            .child(div().text_size(px(13.0)).text_color(rgb(TEXT_2)).child("↗"))
+            .child(
+                div()
+                    .text_size(px(13.0))
+                    .text_color(rgb(crate::theme::current().text_2))
+                    .child("↗"),
+            )
             .into_any_element()
     }
 

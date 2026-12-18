@@ -11,9 +11,6 @@ fn valid_secret(v: &str) -> bool {
     !t.is_empty() && t.len() <= 4096 && !t.contains(['\r', '\n'])
 }
 
-// TODO locale: Tauri shows the backend's validation text here.
-const INVALID_KEY: &str = "Enter the key on one line, 4 KB or less.";
-
 impl SettingsView {
     pub(crate) fn cred_openrouter(&self, cx: &mut Context<Self>) -> Div {
         let id = ProviderId::OpenRouter;
@@ -29,7 +26,8 @@ impl SettingsView {
                         return;
                     }
                     if !valid_secret(&v) {
-                        this.prov_error_set(&key, Some(INVALID_KEY.to_string()));
+                        let msg = get_text(this.lang(), K::OpenRouterKeyInvalid);
+                        this.prov_error_set(&key, Some(msg));
                         cx.notify();
                         return;
                     }

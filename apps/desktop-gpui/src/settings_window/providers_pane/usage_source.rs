@@ -3,12 +3,11 @@
 //! the source at once, and the selected option's description is the field help text.
 //! Not ported: the busy state (the GPUI save is synchronous, so nothing is pending) and the inline
 //! error (set_usage_source is infallible and SettingsView::update swallows save() errors).
-//! Labels and descriptions without a locale key stay English literals (see the TODO locale line).
+//! Labels and descriptions are locale keys (`Text::Key`).
 use super::*;
 
 /// Label or description text: a fixed English literal or a locale key.
 enum Text {
-    Lit(&'static str),
     Key(K),
 }
 
@@ -29,31 +28,30 @@ fn opt(value: &'static str, label: Text, desc: Text) -> UsageOption {
 }
 
 /// Port of usageSourcePolicy.ts. `None` means the provider has no usage-source choice.
-// TODO locale: literal labels and descriptions below have no locale keys yet.
 fn usage_source_policy(id: &str) -> Option<UsagePolicy> {
-    use Text::{Key, Lit};
+    use Text::Key;
     let (options, hide_cookie): (Vec<UsageOption>, &'static [&'static str]) = match id {
         "grok" => (
             vec![
                 opt(
                     "auto",
-                    Lit("Auto"),
-                    Lit("Tries the local Grok login first, then browser cookies."),
+                    Key(K::UsageSourceAuto),
+                    Key(K::UsageSourceGrokCliAutoDesc),
                 ),
                 opt(
                     "cli",
-                    Lit("Grok CLI"),
-                    Lit("Uses the locally selected Grok login principal only."),
+                    Key(K::UsageSourceGrokCli),
+                    Key(K::UsageSourceGrokCliDesc),
                 ),
                 opt(
                     "oauth",
-                    Lit("SuperGrok OAuth"),
-                    Lit("Uses the local SuperGrok OAuth principal only, without browser cookies."),
+                    Key(K::UsageSourceSuperGrokOAuth),
+                    Key(K::UsageSourceSuperGrokOAuthDesc),
                 ),
                 opt(
                     "web",
-                    Lit("Browser cookies"),
-                    Lit("Uses the configured grok.com browser session only."),
+                    Key(K::ProviderMiMoBrowserCookies),
+                    Key(K::UsageSourceGrokWebDesc),
                 ),
             ],
             &[],
@@ -62,18 +60,18 @@ fn usage_source_policy(id: &str) -> Option<UsagePolicy> {
             vec![
                 opt(
                     "auto",
-                    Lit("Auto"),
-                    Lit("Tries the signed-in Bailian CLI first, then browser cookies."),
+                    Key(K::UsageSourceAuto),
+                    Key(K::UsageSourceBailianAutoDesc),
                 ),
                 opt(
                     "cli",
-                    Lit("Bailian CLI"),
-                    Lit("Uses the locally signed-in Bailian CLI only."),
+                    Key(K::UsageSourceBailianCli),
+                    Key(K::UsageSourceBailianCliDesc),
                 ),
                 opt(
                     "web",
-                    Lit("Browser cookies"),
-                    Lit("Uses the configured Model Studio / Bailian browser session only."),
+                    Key(K::ProviderMiMoBrowserCookies),
+                    Key(K::UsageSourceBailianWebDesc),
                 ),
             ],
             &["cli"],
@@ -82,24 +80,18 @@ fn usage_source_policy(id: &str) -> Option<UsagePolicy> {
             vec![
                 opt(
                     "auto",
-                    Lit("Auto"),
-                    Lit(
-                        "Auto skips agy reports without account identity for selected or injected Google accounts. Try Local API / agy CLI to use the local app or agy's signed-in account, which may differ.",
-                    ),
+                    Key(K::UsageSourceAuto),
+                    Key(K::UsageSourceAutoAgyDesc),
                 ),
                 opt(
                     "cli",
-                    Lit("Local API / agy CLI"),
-                    Lit(
-                        "Uses the local Antigravity app or agy's signed-in account, which may differ from the selected Google account.",
-                    ),
+                    Key(K::UsageSourceAgyLocal),
+                    Key(K::UsageSourceAgyLocalDesc),
                 ),
                 opt(
                     "oauth",
-                    Lit("Google OAuth"),
-                    Lit(
-                        "Reads quota from the Google API with the Antigravity OAuth credentials saved in ~/.codexbar/antigravity/oauth_creds.json.",
-                    ),
+                    Key(K::UsageSourceGoogleOAuth),
+                    Key(K::UsageSourceGoogleOAuthDesc),
                 ),
             ],
             &[],
@@ -108,13 +100,13 @@ fn usage_source_policy(id: &str) -> Option<UsagePolicy> {
             vec![
                 opt(
                     "auto",
-                    Lit("Auto"),
-                    Lit("Uses the Hermes Agent login or the configured Nous token."),
+                    Key(K::UsageSourceAuto),
+                    Key(K::UsageSourceHermesAutoDesc),
                 ),
                 opt(
                     "oauth",
-                    Lit("Hermes OAuth"),
-                    Lit("Uses the read-only Nous Portal token from Hermes Agent."),
+                    Key(K::UsageSourceHermesOAuth),
+                    Key(K::UsageSourceHermesOAuthDesc),
                 ),
             ],
             &[],
@@ -123,19 +115,15 @@ fn usage_source_policy(id: &str) -> Option<UsagePolicy> {
             vec![
                 opt(
                     "auto",
-                    Lit("Auto"),
-                    Lit("Tries the Charm Hyper browser session, then the configured API key."),
+                    Key(K::UsageSourceAuto),
+                    Key(K::UsageSourceCharmAutoDesc),
                 ),
                 opt(
                     "web",
-                    Lit("Browser session"),
-                    Lit("Uses the selected hyper.charm.land browser session only."),
+                    Key(K::ProviderZedBrowserSession),
+                    Key(K::UsageSourceCharmWebDesc),
                 ),
-                opt(
-                    "oauth",
-                    Lit("API"),
-                    Lit("Uses the configured Charm Hyper API key only."),
-                ),
+                opt("oauth", Key(K::Api), Key(K::UsageSourceCharmApiDesc)),
             ],
             &[],
         ),
@@ -143,21 +131,15 @@ fn usage_source_policy(id: &str) -> Option<UsagePolicy> {
             vec![
                 opt(
                     "auto",
-                    Lit("Auto"),
-                    Lit(
-                        "Tries the console.groq.com browser session, then Enterprise Prometheus metrics with the API key.",
-                    ),
+                    Key(K::UsageSourceAuto),
+                    Key(K::UsageSourceGroqWebFallbackDesc),
                 ),
                 opt(
                     "web",
-                    Lit("Browser session"),
-                    Lit("Uses the console.groq.com browser session or manual cookie header only."),
+                    Key(K::ProviderZedBrowserSession),
+                    Key(K::UsageSourceGroqWebDesc),
                 ),
-                opt(
-                    "oauth",
-                    Lit("API"),
-                    Lit("Uses the configured API key for Enterprise Prometheus metrics only."),
-                ),
+                opt("oauth", Key(K::Api), Key(K::UsageSourcePrometheusApiDesc)),
             ],
             &[],
         ),
@@ -205,14 +187,10 @@ fn usage_source_policy(id: &str) -> Option<UsagePolicy> {
             vec![
                 opt(
                     "auto",
-                    Lit("Auto"),
-                    Lit("Uses the configured GitKraken access token."),
+                    Key(K::UsageSourceAuto),
+                    Key(K::UsageSourceGitKrakenAutoDesc),
                 ),
-                opt(
-                    "oauth",
-                    Lit("API"),
-                    Lit("Uses the configured GitKraken access token only."),
-                ),
+                opt("oauth", Key(K::Api), Key(K::UsageSourceGitKrakenDesc)),
             ],
             &[],
         ),
@@ -220,14 +198,10 @@ fn usage_source_policy(id: &str) -> Option<UsagePolicy> {
             vec![
                 opt(
                     "auto",
-                    Lit("Auto"),
-                    Lit("Uses the configured Bifrost gateway and virtual key."),
+                    Key(K::UsageSourceAuto),
+                    Key(K::UsageSourceBifrostAutoDesc),
                 ),
-                opt(
-                    "oauth",
-                    Lit("API"),
-                    Lit("Uses the configured Bifrost gateway and virtual key only."),
-                ),
+                opt("oauth", Key(K::Api), Key(K::UsageSourceBifrostDesc)),
             ],
             &[],
         ),
@@ -235,14 +209,10 @@ fn usage_source_policy(id: &str) -> Option<UsagePolicy> {
             vec![
                 opt(
                     "auto",
-                    Lit("Auto"),
-                    Lit("Uses the configured Aixy API key."),
+                    Key(K::UsageSourceAuto),
+                    Key(K::UsageSourceAixyAutoDesc),
                 ),
-                opt(
-                    "oauth",
-                    Lit("API"),
-                    Lit("Uses the configured Aixy API key only."),
-                ),
+                opt("oauth", Key(K::Api), Key(K::UsageSourceAixyDesc)),
             ],
             &[],
         ),
@@ -250,13 +220,13 @@ fn usage_source_policy(id: &str) -> Option<UsagePolicy> {
             vec![
                 opt(
                     "auto",
-                    Lit("Auto"),
-                    Lit("Uses the local Muse Code device login."),
+                    Key(K::UsageSourceAuto),
+                    Key(K::UsageSourceMuseAutoDesc),
                 ),
                 opt(
                     "oauth",
-                    Lit("Muse Code login"),
-                    Lit("Uses the local Muse Code device-code login only."),
+                    Key(K::UsageSourceMuseCodeLogin),
+                    Key(K::UsageSourceMuseCodeDesc),
                 ),
             ],
             &[],
@@ -265,30 +235,26 @@ fn usage_source_policy(id: &str) -> Option<UsagePolicy> {
             vec![
                 opt(
                     "auto",
-                    Lit("Auto"),
-                    Lit(
-                        "Uses the Venice API key or token account; browser sessions are used only when Web is selected.",
-                    ),
+                    Key(K::UsageSourceAuto),
+                    Key(K::UsageSourceVeniceWebDesc),
                 ),
-                opt(
-                    "oauth",
-                    Lit("API"),
-                    Lit("Uses the Venice API key or token account only."),
-                ),
+                opt("oauth", Key(K::Api), Key(K::UsageSourceVeniceDesc)),
                 opt(
                     "web",
-                    Lit("Browser session"),
-                    Lit(
-                        "Reads Venice subscription credits from the selected browser session or manual cookie header.",
-                    ),
+                    Key(K::ProviderZedBrowserSession),
+                    Key(K::UsageSourceVeniceCreditsDesc),
                 ),
             ],
             &[],
         ),
         "mimo" => (
             vec![
-                opt("auto", Lit("Auto"), Key(K::ProviderMiMoUsageSourceAutoHelp)),
-                opt("oauth", Lit("API"), Key(K::ProviderMiMoUsageSourceApiHelp)),
+                opt(
+                    "auto",
+                    Key(K::UsageSourceAuto),
+                    Key(K::ProviderMiMoUsageSourceAutoHelp),
+                ),
+                opt("oauth", Key(K::Api), Key(K::ProviderMiMoUsageSourceApiHelp)),
                 opt(
                     "web",
                     Key(K::ProviderMiMoBrowserCookies),
@@ -301,22 +267,14 @@ fn usage_source_policy(id: &str) -> Option<UsagePolicy> {
             vec![
                 opt(
                     "auto",
-                    Lit("Auto"),
-                    Lit(
-                        "Uses the active saved session only when the cookie source is Manual; otherwise the configured Command Code API key or browser cookies.",
-                    ),
+                    Key(K::UsageSourceAuto),
+                    Key(K::UsageSourceCommandCodeManualDesc),
                 ),
-                opt(
-                    "oauth",
-                    Lit("API"),
-                    Lit(
-                        "Uses the configured Command Code API key only; browser cookies are never read.",
-                    ),
-                ),
+                opt("oauth", Key(K::Api), Key(K::UsageSourceCommandCodeApiDesc)),
                 opt(
                     "web",
-                    Lit("Browser cookies"),
-                    Lit("Uses the commandcode.ai browser session or manual cookie header only."),
+                    Key(K::ProviderMiMoBrowserCookies),
+                    Key(K::UsageSourceCommandCodeWebDesc),
                 ),
             ],
             &["oauth"],
@@ -340,7 +298,6 @@ pub(crate) fn should_show_cookie_source(id: &str, usage_source: Option<&str>) ->
 impl SettingsView {
     fn usage_text(&self, text: Text) -> SharedString {
         match text {
-            Text::Lit(s) => s.into(),
             Text::Key(k) => self.t(k),
         }
     }
@@ -382,16 +339,16 @@ impl SettingsView {
                 .cursor_pointer()
                 .child(label);
             let opt = if active {
-                opt.text_color(rgb(ACCENT))
+                opt.text_color(rgb(crate::theme::current().accent))
                     .bg(gpui::rgba(0x0a84ff26))
                     .border_color(gpui::rgba(0x0a84ff4d))
             } else {
-                opt.text_color(rgb(TEXT_2))
+                opt.text_color(rgb(crate::theme::current().text_2))
                     .bg(white(0.06))
                     .border_color(white(0.1))
                     .hover(|s| {
                         s.bg(white(0.1))
-                            .text_color(rgb(TEXT))
+                            .text_color(rgb(crate::theme::current().text))
                             .border_color(white(0.18))
                     })
             };

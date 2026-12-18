@@ -8,6 +8,7 @@
 //! import errors show inline via prov_error_set. Blur-save is not ported: Tauri has none.
 //! Deviation: the browser list drops repeated browser keys; Tauri lists every store it finds.
 use super::*;
+use codexbar::locale::{format_locale, get_text};
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -54,13 +55,13 @@ fn placeholder_key(id: ProviderId) -> K {
 }
 
 /// Tauri's validate_single_line_secret rules, on a trimmed value. The reason never includes the value.
-fn cookie_header_error(value: &str) -> Option<&'static str> {
+fn cookie_header_error(value: &str) -> Option<K> {
     if value.is_empty() {
-        Some("Cookie header is empty") // TODO locale
+        Some(K::CookieHeaderEmpty)
     } else if value.len() > MAX_COOKIE_HEADER_LEN {
-        Some("Cookie header is too long") // TODO locale
+        Some(K::CookieHeaderTooLong)
     } else if value.contains('\r') || value.contains('\n') {
-        Some("Cookie header must be a single line") // TODO locale
+        Some(K::CookieHeaderSingleLine)
     } else {
         None
     }
@@ -169,18 +170,18 @@ fn import_target(id: ProviderId, settings: &Settings) -> Option<ImportTarget> {
 
 /// Runs on the background executor. Reads the chosen browser's cookies for the provider and
 /// saves them as the manual cookie header. No error message contains a cookie value.
-fn import_browser_cookies(id: ProviderId, key: &str) -> Result<(), String> {
+fn import_browser_cookies(
+    id: ProviderId,
+    key: &str,
+    lang: codexbar::settings::Language,
+) -> Result<(), String> {
     let settings = Settings::load();
-    let target = import_target(id, &settings).ok_or_else(|| {
-        format!(
-            "Provider '{}' does not use cookie authentication",
-            id.cli_name()
-        ) // TODO locale
-    })?;
+    let target = import_target(id, &settings)
+        .ok_or_else(|| format_locale(lang, K::CookieImportUnsupported, &[id.cli_name()]))?;
     let browser = importable_cookie_stores(id)
         .into_iter()
         .find(|b| b.browser_type.key() == key)
-        .ok_or_else(|| format!("Browser '{key}' not found or not installed"))?; // TODO locale
+        .ok_or_else(|| format_locale(lang, K::CookieImportBrowserMissing, &[key]))?;
     let browser_name = browser.browser_type.display_name();
     let mut cookies = CookieExtractor::extract_for_domain(&browser, target.domain)
         .map_err(|e| e.user_message_for_browser(browser.browser_type))?;
@@ -188,20 +189,21 @@ fn import_browser_cookies(id: ProviderId, key: &str) -> Result<(), String> {
         scope.retain(&mut cookies);
     }
     if cookies.is_empty() {
-        return Err(format!(
-            "No cookies found for {} in {browser_name}. Make sure you are signed in to that site in the browser.", // TODO locale
-            target.domain
+        return Err(format_locale(
+            lang,
+            K::CookieImportNoCookies,
+            &[target.domain, browser_name],
         ));
     }
     let header = CookieExtractor::build_cookie_header(&cookies);
     if let Some(reason) = cookie_header_error(&header) {
-        return Err(reason.to_string());
+        return Err(get_text(lang, reason));
     }
     let mut manual = ManualCookies::load();
     manual.set(id.cli_name(), &header);
     manual
         .save()
-        .map_err(|_| "Could not save the imported cookies".to_string()) // TODO locale
+        .map_err(|_| get_text(lang, K::CookieImportSaveFailed))
 }
 
 impl SettingsView {
@@ -225,9 +227,10 @@ impl SettingsView {
         };
         self.prov_error_set(&error_key, None);
         cx.notify();
+        let lang = self.lang();
         let task = cx
             .background_executor()
-            .spawn(async move { import_browser_cookies(id, &browser) });
+            .spawn(async move { import_browser_cookies(id, &browser, lang) });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             COOKIE_BROWSERS.with(|m| {
@@ -270,11 +273,11 @@ impl SettingsView {
                     .rounded(px(6.0))
                     .bg(white(0.05))
                     .text_size(px(12.0))
-                    .text_color(rgb(TEXT))
+                    .text_color(rgb(crate::theme::current().text))
                     .child(self.t(K::BrowserCookieSavedBadge));
                 let date = div()
                     .text_size(px(12.0))
-                    .text_color(rgb(TEXT_2))
+                    .text_color(rgb(crate::theme::current().text_2))
                     .child(SharedString::from(entry.saved_at));
                 let rk = save_key.clone();
                 let remove = Self::button("cookie-remove", self.t(K::BrowserCookieRemove), false)
@@ -283,10 +286,10 @@ impl SettingsView {
                         cookies.remove(cli);
                         match cookies.save() {
                             Ok(()) => this.prov_error_set(&rk, None),
-                            Err(_) => this.prov_error_set(
-                                &rk,
-                                Some("Could not remove the saved cookie header".to_string()), // TODO locale
-                            ),
+                            Err(_) => {
+                                let msg = get_text(this.lang(), K::CookieRemoveFailed);
+                                this.prov_error_set(&rk, Some(msg))
+                            }
                         }
                         cx.notify();
                     }));
@@ -300,7 +303,7 @@ impl SettingsView {
             }
             None => div()
                 .text_size(px(12.0))
-                .text_color(rgb(TEXT_2))
+                .text_color(rgb(crate::theme::current().text_2))
                 .child(self.t(K::BrowserCookieNoneSaved)),
         };
 
@@ -312,7 +315,7 @@ impl SettingsView {
             import = import.child(
                 div()
                     .text_size(px(12.0))
-                    .text_color(rgb(TEXT_2))
+                    .text_color(rgb(crate::theme::current().text_2))
                     .child(self.t(K::NoBrowsersDetectedHint)),
             );
         } else if let Some(selected) = selected.clone() {
@@ -359,7 +362,7 @@ impl SettingsView {
             import = import.child(
                 div()
                     .text_size(px(12.0))
-                    .text_color(rgb(TEXT_2))
+                    .text_color(rgb(crate::theme::current().text_2))
                     .child(self.t(K::BrowserCookieImportSuccess)),
             );
         }
@@ -379,17 +382,16 @@ impl SettingsView {
                     return;
                 }
                 if let Some(reason) = cookie_header_error(&value) {
-                    this.prov_error_set(&sk, Some(reason.to_string()));
+                    let msg = get_text(this.lang(), reason);
+                    this.prov_error_set(&sk, Some(msg));
                     cx.notify();
                     return;
                 }
                 let mut cookies = ManualCookies::load();
                 cookies.set(cli, &value);
                 if cookies.save().is_err() {
-                    this.prov_error_set(
-                        &sk,
-                        Some("Could not save the cookie header".to_string()), // TODO locale
-                    );
+                    let msg = get_text(this.lang(), K::CookieSaveFailed);
+                    this.prov_error_set(&sk, Some(msg));
                     cx.notify();
                     return;
                 }
@@ -437,23 +439,21 @@ impl SettingsView {
 #[cfg(test)]
 mod tests {
     use super::{MAX_COOKIE_HEADER_LEN, cookie_header_error, effective_selection};
+    use codexbar::locale::LocaleKey as K;
 
     #[test]
     fn header_rules_match_tauri() {
-        assert_eq!(cookie_header_error(""), Some("Cookie header is empty"));
+        assert_eq!(cookie_header_error(""), Some(K::CookieHeaderEmpty));
         assert_eq!(
             cookie_header_error("a=b\nc=d"),
-            Some("Cookie header must be a single line")
+            Some(K::CookieHeaderSingleLine)
         );
         assert_eq!(
             cookie_header_error("a=b\rc=d"),
-            Some("Cookie header must be a single line")
+            Some(K::CookieHeaderSingleLine)
         );
         let long = "x".repeat(MAX_COOKIE_HEADER_LEN + 1);
-        assert_eq!(
-            cookie_header_error(&long),
-            Some("Cookie header is too long")
-        );
+        assert_eq!(cookie_header_error(&long), Some(K::CookieHeaderTooLong));
         assert_eq!(cookie_header_error("a=b; c=d"), None);
     }
 

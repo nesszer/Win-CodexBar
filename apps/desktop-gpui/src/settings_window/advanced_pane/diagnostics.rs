@@ -4,19 +4,20 @@
 
 use std::path::Path;
 
-use codexbar::settings::UpdateChannel;
+use codexbar::locale::{LocaleKey, format_locale};
+use codexbar::settings::{Language, UpdateChannel};
 
-/// The last three segments of \`path\`, or "unresolvable" when there are fewer.
-pub(crate) fn config_relative_path(path: Option<&Path>) -> String {
+/// The last three segments of \`path\`, or the localized "unresolvable" when there are fewer.
+pub(crate) fn config_relative_path(path: Option<&Path>, lang: Language) -> String {
     let Some(path) = path else {
-        return "unresolvable".to_string(); // TODO locale
+        return format_locale(lang, LocaleKey::DiagnosticsUnresolvable, &[]);
     };
     let segments: Vec<String> = path
         .iter()
         .map(|segment| segment.to_string_lossy().into_owned())
         .collect();
     if segments.len() < 3 {
-        return "unresolvable".to_string(); // TODO locale
+        return format_locale(lang, LocaleKey::DiagnosticsUnresolvable, &[]);
     }
     segments[segments.len() - 3..].join("/")
 }
@@ -33,9 +34,12 @@ pub(crate) fn diagnostics_report(
     channel: &str,
     log_path: Option<&Path>,
     log_tail: Option<&str>,
+    lang: Language,
 ) -> String {
-    let log_dir = config_relative_path(log_path);
-    let tail = log_tail.unwrap_or("log file unavailable"); // TODO locale
+    let log_dir = config_relative_path(log_path, lang);
+    let tail = log_tail
+        .map(str::to_owned)
+        .unwrap_or_else(|| format_locale(lang, LocaleKey::DiagnosticsLogUnavailable, &[]));
     format!(
         "CodexBar diagnostics\n-------------------\nversion: {}\nos: {}\nchannel: {channel}\nlog file: {log_dir}\n--- last log lines (redacted) ---\n{tail}",
         env!("CARGO_PKG_VERSION"),
@@ -50,16 +54,19 @@ mod tests {
     #[test]
     fn relative_path_keeps_last_three_segments() {
         assert_eq!(
-            config_relative_path(Some(Path::new("/a/b/c/d/log.txt"))),
+            config_relative_path(Some(Path::new("/a/b/c/d/log.txt")), Language::English),
             "c/d/log.txt"
         );
     }
 
     #[test]
     fn relative_path_is_unresolvable_when_short_or_missing() {
-        assert_eq!(config_relative_path(None), "unresolvable");
         assert_eq!(
-            config_relative_path(Some(Path::new("log.txt"))),
+            config_relative_path(None, Language::English),
+            "unresolvable"
+        );
+        assert_eq!(
+            config_relative_path(Some(Path::new("log.txt")), Language::English),
             "unresolvable"
         );
     }
@@ -72,7 +79,12 @@ mod tests {
 
     #[test]
     fn report_has_header_and_fallback_tail() {
-        let report = diagnostics_report("beta", Some(Path::new("/a/b/c/d/log.txt")), None);
+        let report = diagnostics_report(
+            "beta",
+            Some(Path::new("/a/b/c/d/log.txt")),
+            None,
+            Language::English,
+        );
         assert!(report.starts_with("CodexBar diagnostics\n"));
         assert!(report.contains("channel: beta\n"));
         assert!(report.contains("log file: c/d/log.txt\n"));
