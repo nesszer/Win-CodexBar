@@ -4,7 +4,11 @@
 //! lanes, warn/crit tones from the usage thresholds, used-or-left labels,
 //! inline reset, horizontal and vertical layout, scale, opacity, dark text,
 //! click-through, dragging by the handle, and sizing the window to content.
-//! Not ported: the taskbar style, position memory and the cost pill.
+//! Also ported: the taskbar style (light glass, FloatBar.css), position memory
+//! (floatbar-position.json in the settings folder: restored on open, written
+//! after a user move) and the cost pill (today and period cost per provider,
+//! float_bar_show_cost). Not ported: the cost pill's estimate tag and hover
+//! tooltip (the cost bridge has no estimate flag and there is no tooltip view).
 
 use gpui::{
     App, Context, FontWeight, Hsla, MouseButton, Pixels, SharedString, Window,
@@ -12,7 +16,12 @@ use gpui::{
     point, prelude::*, px, rgb, rgba, size, svg,
 };
 
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
 use codexbar::core::ProviderId;
+use codexbar::cost_reporting_period::CostReportingPeriod;
+use codexbar::locale::{LocaleKey, current_language, get_text};
 use codexbar::settings::Settings;
 
 use crate::model::{Lane, Provider, RateWindow, SESSION_MINUTES, WEEK_MINUTES};
@@ -130,8 +139,9 @@ fn metrics(p: &Provider, s: &Settings) -> Vec<(RateWindow, &'static str)> {
         .unwrap_or_default()
 }
 
-fn pills(providers: &[Provider], s: &Settings) -> Vec<Pill> {
-    let mut shown: Vec<&Provider> = providers
+/// The providers the float bar shows, in display order.
+fn visible<'a>(providers: &'a [Provider], s: &Settings) -> Vec<&'a Provider> {
+    let mut shown: Vec<&'a Provider> = providers
         .iter()
         .filter(|p| s.enabled_providers.is_empty() || s.enabled_providers.contains(&p.id))
         .filter(|p| s.float_bar_provider_ids.is_empty() || s.float_bar_provider_ids.contains(&p.id))
@@ -154,6 +164,10 @@ fn pills(providers: &[Provider], s: &Settings) -> Vec<Pill> {
         shown.sort_by(|a, b| used(b).total_cmp(&used(a)));
     }
     shown
+}
+
+fn pills(providers: &[Provider], s: &Settings) -> Vec<Pill> {
+    visible(providers, s)
         .into_iter()
         .map(|p| {
             let id = ProviderId::from_cli_name(&p.id);
@@ -193,14 +207,175 @@ fn pills(providers: &[Provider], s: &Settings) -> Vec<Pill> {
         .collect()
 }
 
+/// One cost pill: the labelled amounts for one provider.
+struct CostPill {
+    id: String,
+    items: Vec<String>,
+}
+
+/// The cost pills (FloatBar.tsx): one per visible provider with cost data,
+/// only with float_bar_show_cost. "Today" is the day's amount from the daily
+/// series; the period is the snapshot's total.
+fn cost_pills(shown: &[&Provider], s: &Settings) -> Vec<CostPill> {
+    if !s.float_bar_show_cost {
+        return Vec::new();
+    }
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    shown
+        .iter()
+        .filter_map(|p| {
+            let c = p.cost.as_ref()?;
+            let mut items = Vec::new();
+            if let Some(d) = c.daily.iter().find(|d| d.day == today) {
+                items.push(format!(
+                    "{} {}",
+                    get_text(current_language(), LocaleKey::CostPeriodToday),
+                    money(Some(d.amount), &c.currency_code)
+                ));
+            }
+            items.push(format!(
+                "{} {}",
+                period_label(&c.period),
+                money(Some(c.used), &c.currency_code)
+            ));
+            Some(CostPill {
+                id: p.id.clone(),
+                items,
+            })
+        })
+        .collect()
+}
+
+/// The period's name for the cost pill.
+fn period_label(raw: &str) -> String {
+    let key = match raw {
+        "month" => LocaleKey::CostPeriodThisMonth,
+        _ => match CostReportingPeriod::parse(raw) {
+            Some(CostReportingPeriod::Rolling(1)) => LocaleKey::CostPeriodToday,
+            Some(CostReportingPeriod::MonthToDate) => LocaleKey::CostPeriodMonthToDate,
+            Some(CostReportingPeriod::AllAvailable) => LocaleKey::CostPeriodAll,
+            // TODO locale: no LocaleKey for rolling windows of n days yet.
+            Some(p) => return p.label(),
+            None => return raw.to_string(),
+        },
+    };
+    get_text(current_language(), key)
+}
+
+/// "$1,234.50" for USD (or no code), "EUR 3.00" otherwise; a dash when there
+/// is no finite number.
+fn money(v: Option<f64>, code: &str) -> String {
+    let Some(v) = v.filter(|v| v.is_finite()) else {
+        return "\u{2014}".into();
+    };
+    let cents = (v.abs() * 100.0).round() as u64;
+    let sign = if v < 0.0 && cents > 0 { "-" } else { "" };
+    let body = format!("{}.{:02}", group(cents / 100), cents % 100);
+    if code.is_empty() || code.eq_ignore_ascii_case("USD") {
+        let sym = "$";
+        format!("{sign}{sym}{body}")
+    } else {
+        format!("{sign}{code} {body}")
+    }
+}
+
+/// Thousands separators: 1234567 -> "1,234,567".
+fn group(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
 pub struct FloatBar {
     settings: Settings,
+    /// When the window opened; moves inside SETTLE are not the user's.
+    opened_at: Instant,
+    last_origin: Option<(f32, f32)>,
+    /// Counts moves so only the last one of a burst is written.
+    save_gen: u64,
+    _bounds: Option<gpui::Subscription>,
 }
 
 impl FloatBar {
+    /// Remembers where the user moved the bar (floatbar/placement.rs: only
+    /// user-driven moves persist). Size-only changes are skipped.
+    fn on_bounds(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if crate::proof_origin().is_some() {
+            return;
+        }
+        let b = window.bounds();
+        let now = (f32::from(b.origin.x), f32::from(b.origin.y));
+        if self.opened_at.elapsed() < SETTLE {
+            self.last_origin = Some(now);
+            return;
+        }
+        if self.last_origin == Some(now) {
+            return;
+        }
+        self.last_origin = Some(now);
+        self.save_gen += 1;
+        let ticket = self.save_gen;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SAVE_DEBOUNCE).await;
+            this.update(cx, |this, _| {
+                if this.save_gen == ticket {
+                    save_saved(now.0, now.1);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         self.settings = Settings::load();
         cx.notify();
+    }
+}
+
+/// Colours for the three looks. The taskbar style is the light glass of
+/// FloatBar.css; otherwise float_bar_dark_text picks dark ink, else light ink.
+struct Palette {
+    text: Hsla,
+    pill_bg: Hsla,
+    ink: u32,
+    warn: (u32, u32),
+    crit: (u32, u32),
+}
+
+fn palette(s: &Settings) -> Palette {
+    const LIGHT_WARN: (u32, u32) = (0xb45309, 0x92400e);
+    const LIGHT_CRIT: (u32, u32) = (0xb91c1c, 0x991b1b);
+    if s.float_bar_style == "taskbar" {
+        Palette {
+            text: hex_alpha(0x182a36, 0.94),
+            pill_bg: hex_alpha(0xd5e7f2, 0.74),
+            ink: 0x192f3c,
+            warn: LIGHT_WARN,
+            crit: LIGHT_CRIT,
+        }
+    } else if s.float_bar_dark_text {
+        Palette {
+            text: hex_alpha(0x14161a, 0.95),
+            pill_bg: hex_alpha(0xffffff, 0.55),
+            ink: 0x14161a,
+            warn: LIGHT_WARN,
+            crit: LIGHT_CRIT,
+        }
+    } else {
+        Palette {
+            text: hex_alpha(0xffffff, 0.95),
+            pill_bg: hex_alpha(0xffffff, 0.08),
+            ink: 0xffffff,
+            warn: (0xf59e0b, 0xfbbf24),
+            crit: (0xef4444, 0xfca5a5),
+        }
     }
 }
 
@@ -213,26 +388,12 @@ impl Render for FloatBar {
         let s = &self.settings;
         let k = f32::from(s.float_bar_scale.clamp(75, 200)) / 100.0;
         let vertical = s.float_bar_orientation == "vertical";
-        let light = s.float_bar_dark_text;
-        let text = if light {
-            hex_alpha(0x14161a, 0.95)
-        } else {
-            hex_alpha(0xffffff, 0.95)
-        };
-        let pill_bg = if light {
-            hex_alpha(0xffffff, 0.55)
-        } else {
-            hex_alpha(0xffffff, 0.08)
-        };
-        let (warn, crit) = if light {
-            ((0xb45309, 0x92400e), (0xb91c1c, 0x991b1b))
-        } else {
-            ((0xf59e0b, 0xfbbf24), (0xef4444, 0xfca5a5))
-        };
+        let pal = palette(s);
+        let (text, pill_bg, warn, crit, ink) = (pal.text, pal.pill_bg, pal.warn, pal.crit, pal.ink);
         let providers = crate::store(cx).read(cx).providers.clone();
 
         // FloatBar.css: 1 px dots (white .7) on a 3 x 4 px grid, scaled.
-        let dot = hex_alpha(if light { 0x14161a } else { 0xffffff }, 0.7);
+        let dot = hex_alpha(ink, 0.7);
         let rows = (0..4).map(|_| {
             div().flex().children((0..3).map(|_| {
                 div()
@@ -254,7 +415,7 @@ impl Render for FloatBar {
             .flex()
             .flex_col()
             .items_center()
-            .bg(hex_alpha(if light { 0x14161a } else { 0xffffff }, 0.10))
+            .bg(hex_alpha(ink, 0.10))
             .children(rows)
             .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move());
 
@@ -330,6 +491,34 @@ impl Render for FloatBar {
             pill
         });
 
+        // Cost pills (float_bar_show_cost): accent border, like the usage pills.
+        let cost_views = cost_pills(&visible(&providers, s), s).into_iter().map(|c| {
+            let border: Hsla = rgb(crate::accent(&c.id)).into();
+            let mut pill = div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(3.0 * k))
+                .px(px(5.0 * k))
+                .py(px(1.0 * k))
+                .min_h(px(16.0 * k))
+                .rounded_full()
+                .bg(pill_bg)
+                .border_1()
+                .border_color(border)
+                .text_color(text);
+            if vertical {
+                pill = pill.flex_col();
+            }
+            for (i, item) in c.items.into_iter().enumerate() {
+                if i > 0 {
+                    pill = pill.child(div().w(px(1.0)).h(px(10.0 * k)).bg(text).opacity(0.35));
+                }
+                pill = pill.child(item);
+            }
+            pill
+        });
+
         // Size the window to the content each frame it changes.
         let viewport = window.viewport_size();
         let measure = canvas(
@@ -363,6 +552,7 @@ impl Render for FloatBar {
             .text_color(text)
             .child(handle)
             .children(pill_views)
+            .children(cost_views)
             .child(measure);
         if vertical {
             content = content.flex_col();
@@ -381,8 +571,77 @@ impl Render for FloatBar {
 pub struct FloatBarWindow(pub Option<WindowHandle<FloatBar>>);
 impl gpui::Global for FloatBarWindow {}
 
-fn origin(w: f32, cx: &App) -> gpui::Point<Pixels> {
+/// Saved position: floatbar-position.json in the settings folder.
+const POSITION_FILE: &str = "floatbar-position.json";
+/// Moves in the first seconds after open are the app placing the window.
+const SETTLE: Duration = Duration::from_secs(3);
+/// A drag writes its final position once it has been still this long.
+const SAVE_DEBOUNCE: Duration = Duration::from_millis(500);
+
+fn saved_path() -> Option<PathBuf> {
+    codexbar::logging::settings_dir().map(|d| d.join(POSITION_FILE))
+}
+
+fn parse_saved(raw: &str) -> Option<(f32, f32)> {
+    let v: serde_json::Value = serde_json::from_str(raw).ok()?;
+    let x = v.get("x")?.as_f64()? as f32;
+    let y = v.get("y")?.as_f64()? as f32;
+    (x.is_finite() && y.is_finite()).then_some((x, y))
+}
+
+fn load_saved() -> Option<(f32, f32)> {
+    parse_saved(&std::fs::read_to_string(saved_path()?).ok()?)
+}
+
+fn save_saved(x: f32, y: f32) {
+    let Some(path) = saved_path() else {
+        return;
+    };
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let body = serde_json::json!({ "x": x, "y": y }).to_string();
+    if let Err(e) = codexbar::atomic_file::write_atomic(&path, body.as_bytes()) {
+        eprintln!("floatbar: save position: {e:#}");
+    }
+}
+
+/// True when the top-left corner is on a display, so a spot saved on an
+/// unplugged monitor is ignored. Minimized windows park far off-screen; those
+/// coordinates are never kept.
+fn usable_on(x: f32, y: f32, w: f32, h: f32, displays: &[(f32, f32, f32, f32)]) -> bool {
+    if x < -10_000.0 || y < -10_000.0 {
+        return false;
+    }
+    let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+    displays
+        .iter()
+        .any(|&(dx, dy, dw, dh)| cx >= dx && cx < dx + dw && cy >= dy && cy < dy + dh)
+}
+
+fn saved_origin(w: f32, h: f32, cx: &App) -> Option<gpui::Point<Pixels>> {
+    let (x, y) = load_saved()?;
+    let displays: Vec<(f32, f32, f32, f32)> = cx
+        .displays()
+        .iter()
+        .map(|d| {
+            let b = d.bounds();
+            (
+                f32::from(b.origin.x),
+                f32::from(b.origin.y),
+                f32::from(b.size.width),
+                f32::from(b.size.height),
+            )
+        })
+        .collect();
+    usable_on(x, y, w, h, &displays).then(|| point(px(x), px(y)))
+}
+
+fn origin(w: f32, h: f32, cx: &App) -> gpui::Point<Pixels> {
     if let Some(p) = crate::proof_origin() {
+        return p;
+    }
+    if let Some(p) = saved_origin(w, h, cx) {
         return p;
     }
     match cx.primary_display() {
@@ -448,7 +707,7 @@ pub fn open(cx: &mut App) {
     } else {
         (360.0 * k, 36.0 * k)
     };
-    let bounds = gpui::Bounds::new(origin(w, cx), size(px(w), px(h)));
+    let bounds = gpui::Bounds::new(origin(w, h, cx), size(px(w), px(h)));
     let click_through = settings.float_bar_click_through;
     let opened = cx.open_window(
         WindowOptions {
@@ -464,13 +723,27 @@ pub fn open(cx: &mut App) {
         },
         move |window, cx| {
             set_native_styles(window, click_through);
-            cx.new(|cx| {
+            let view = cx.new(|cx| {
                 cx.observe(&crate::store(cx), |this: &mut FloatBar, _, cx| {
                     this.reload(cx)
                 })
                 .detach();
-                FloatBar { settings }
-            })
+                FloatBar {
+                    settings,
+                    opened_at: Instant::now(),
+                    last_origin: None,
+                    save_gen: 0,
+                    _bounds: None,
+                }
+            });
+            view.update(cx, |this, cx| {
+                this._bounds = Some(
+                    cx.observe_window_bounds(window, |this: &mut FloatBar, window, cx| {
+                        this.on_bounds(window, cx)
+                    }),
+                );
+            });
+            view
         },
     );
     cx.spawn(async move |cx| {
@@ -504,5 +777,44 @@ pub fn toggle(cx: &mut App) {
         open(cx);
     } else {
         close(cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn money_formats_usd_and_other_codes() {
+        assert_eq!(money(Some(1234.5), "USD"), "$1,234.50");
+        assert_eq!(money(Some(0.0), "USD"), "$0.00");
+        assert_eq!(money(Some(-0.5), "USD"), "-$0.50");
+        assert_eq!(money(Some(3.0), "EUR"), "EUR 3.00");
+        assert_eq!(money(None, "USD"), "\u{2014}");
+        assert_eq!(money(Some(f64::NAN), "USD"), "\u{2014}");
+    }
+
+    #[test]
+    fn saved_position_parses_and_rejects_bad_input() {
+        assert_eq!(parse_saved(r#"{"x": 10.5, "y": 20}"#), Some((10.5, 20.0)));
+        assert_eq!(parse_saved("not json"), None);
+        assert_eq!(parse_saved(r#"{"x": 1}"#), None);
+    }
+
+    #[test]
+    fn saved_position_must_sit_on_a_display() {
+        let displays = [(0.0, 0.0, 1920.0, 1080.0), (1920.0, 0.0, 1920.0, 1080.0)];
+        assert!(usable_on(100.0, 100.0, 360.0, 36.0, &displays));
+        assert!(usable_on(2500.0, 500.0, 360.0, 36.0, &displays));
+        assert!(!usable_on(4000.0, 4000.0, 360.0, 36.0, &displays));
+        assert!(!usable_on(-32000.0, -32000.0, 360.0, 36.0, &displays));
+        assert!(!usable_on(100.0, 100.0, 360.0, 36.0, &[]));
+    }
+
+    #[test]
+    fn group_inserts_thousands_separators() {
+        assert_eq!(group(0), "0");
+        assert_eq!(group(999), "999");
+        assert_eq!(group(1_234_567), "1,234,567");
     }
 }

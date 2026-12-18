@@ -1,11 +1,16 @@
 //! Tauri: apps/desktop-tauri/src/surfaces/settings/providers/sections/UsageSection.tsx (174 lines).
-//! Ported: the usage bars in order (session, weekly, model-specific, tertiary, extras) with their
-//! percent, reset, meta and detail text, the pace tick, workday markers, Blocked and Info rows, the
-//! Exhausted label, and the hidden-item filter. Hidden if the key or the window title is in the
-//! provider's hidden list (the visibility section writes titles). Not ported: the usage inventory,
-//! the Claude plan note and the detail groups; shown as one captioned row, never hidden.
+//! Ported: the usage bars in order (session, weekly, model-specific, tertiary, extras) with percent, reset, meta and detail text,
+//! the pace tick, workday markers, Blocked and Info rows, the Exhausted label, the hidden-item filter (keys or window titles in
+//! the provider's hidden list), the usage inventory with its expiry, the Claude plan note, and the display-detail groups
+//! (consecutive rows by section title, 24 rows per section, progress bar when the seed has used and total).
+//! Detail fields come from model.rs provider_detail (the seed file).
+
 use super::*;
-use crate::model::{Display, Lane, Row, RowKind, row};
+use crate::model::{
+    Display, DisplayDetail, Expiry, Lane, PlanNote, Row, RowKind, claude_plan_note, expiry,
+    provider_detail, row,
+};
+use crate::white;
 use gpui::{FontWeight, Hsla, relative, rgba};
 
 const USAGE_LINE_H: f32 = 13.0;
@@ -29,14 +34,6 @@ fn usage_title(text: String) -> Div {
         .font_weight(FontWeight::MEDIUM)
         .text_color(rgb(TEXT))
         .child(text)
-}
-
-fn usage_not_ported() -> AnyElement {
-    div()
-        .text_size(px(11.0))
-        .text_color(rgb(TEXT_2))
-        .child("Not ported to GPUI yet.")
-        .into_any_element()
 }
 
 /// Tauri hidden-item key for a window: the Model-specific label first, then the lane.
@@ -177,6 +174,91 @@ fn usage_row(r: &Row) -> Div {
         }))
 }
 
+/// Rows shown per display-detail section (Tauri MAX_ROWS_PER_SECTION).
+const DETAIL_ROWS_PER_SECTION: usize = 24;
+
+/// Fills each "{}" in order with the given values.
+pub(super) fn fill(template: &str, values: &[String]) -> String {
+    let mut out = template.to_string();
+    for v in values {
+        out = out.replacen("{}", v, 1);
+    }
+    out
+}
+
+/// Whole numbers without a decimal, others with one.
+fn count_text(v: f64) -> String {
+    if (v - v.round()).abs() < 1e-9 {
+        format!("{}", v.round() as i64)
+    } else {
+        format!("{v:.1}")
+    }
+}
+
+/// Groups consecutive details that share a section title (ProviderDisplayRow).
+fn detail_groups(items: &[DisplayDetail]) -> Vec<(Option<String>, Vec<&DisplayDetail>)> {
+    let mut groups: Vec<(Option<String>, Vec<&DisplayDetail>)> = Vec::new();
+    for item in items {
+        let title = item.section_title.clone().filter(|t| !t.trim().is_empty());
+        let same = groups.last().is_some_and(|(last, _)| *last == title);
+        if same {
+            if let Some((_, list)) = groups.last_mut() {
+                list.push(item);
+            }
+        } else {
+            groups.push((title, vec![item]));
+        }
+    }
+    groups
+}
+
+/// Thin progress bar for a display detail (0 to 100).
+fn detail_bar(pct: f32) -> Div {
+    div()
+        .relative()
+        .w_full()
+        .h(px(6.0))
+        .rounded(px(3.0))
+        .bg(white(0.1))
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .h_full()
+                .w(relative(pct / 100.0))
+                .rounded(px(3.0))
+                .bg(rgb(ACCENT)),
+        )
+}
+
+/// One display detail: title and value on a line, then the bar when the seed has progress.
+fn detail_row(item: &DisplayDetail) -> Div {
+    let value = match (&item.value, &item.secondary_value) {
+        (Some(v), Some(s)) => format!("{v} {s}"),
+        (Some(v), None) => v.clone(),
+        (None, Some(s)) => s.clone(),
+        (None, None) => String::new(),
+    };
+    let mut head = div()
+        .h(px(USAGE_LINE_H))
+        .flex()
+        .justify_between()
+        .gap(px(8.0))
+        .child(usage_small(item.title.clone()));
+    if !value.is_empty() {
+        head = head.child(usage_small(value).text_color(rgb(TEXT)));
+    }
+    let mut col = div().flex().flex_col().gap(px(4.0)).child(head);
+    if let Some((used, total)) = item.progress {
+        if used.is_finite() && total.is_finite() && total > 0.0 {
+            let pct = ((used / total) * 100.0).clamp(0.0, 100.0) as f32;
+            col = col.child(detail_bar(pct));
+        }
+    }
+    col
+}
+
 impl SettingsView {
     pub(crate) fn prov_usage(&self, id: ProviderId, _cx: &mut Context<Self>) -> Div {
         let cli = id.cli_name();
@@ -210,7 +292,56 @@ impl SettingsView {
             .iter()
             .map(|(_, r)| usage_row(r).into_any_element())
             .collect();
-        rows.push(usage_not_ported());
+        let detail = provider_detail(cli);
+        let now_ts = now.timestamp() as f64;
+        if let Some(note) =
+            claude_plan_note(cli, detail.as_ref().and_then(|d| d.subscription.as_ref()))
+        {
+            let text = match note {
+                PlanNote::Renews(date) => fill(&self.t(K::PlanRenewsOn), &[date]),
+                PlanNote::Expires(date) => fill(&self.t(K::PlanExpiresOn), &[date]),
+            };
+            rows.push(usage_small(text).into_any_element());
+        }
+        for item in detail.iter().flat_map(|d| &d.inventory) {
+            let count = fill(
+                &self.t(K::InventoryAvailableCount),
+                &[count_text(item.available_count)],
+            );
+            let mut col = div()
+                .flex()
+                .flex_col()
+                .gap(px(2.0))
+                .child(usage_small(format!("{}: {}", item.title, count)).text_color(rgb(TEXT)));
+            if let Some(at) = item.next_expires_at {
+                let text = match expiry(at, now_ts) {
+                    Expiry::DueNow => self.t(K::NextExpiresDueNow).to_string(),
+                    Expiry::Minutes(m) => fill(&self.t(K::NextExpiresInMinutes), &[m.to_string()]),
+                    Expiry::HoursMinutes(h, m) => fill(
+                        &self.t(K::NextExpiresInHoursMinutes),
+                        &[h.to_string(), m.to_string()],
+                    ),
+                    Expiry::DaysHours(d, h) => fill(
+                        &self.t(K::NextExpiresInDaysHours),
+                        &[d.to_string(), h.to_string()],
+                    ),
+                };
+                col = col.child(usage_small(text));
+            }
+            rows.push(col.into_any_element());
+        }
+        if let Some(d) = &detail {
+            for (title, items) in detail_groups(&d.display_details) {
+                let mut col = div().flex().flex_col().gap(px(6.0));
+                if let Some(title) = title {
+                    col = col.child(usage_title(title));
+                }
+                for item in items.into_iter().take(DETAIL_ROWS_PER_SECTION) {
+                    col = col.child(detail_row(item));
+                }
+                rows.push(col.into_any_element());
+            }
+        }
         SettingsView::group(Some(self.t(K::ProviderUsage)), rows, None)
     }
 }

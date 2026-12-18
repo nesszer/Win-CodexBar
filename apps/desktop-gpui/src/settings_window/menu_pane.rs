@@ -4,20 +4,26 @@
 //! Ported: every select and toggle in both files, each wired to Settings through
 //! SettingsView::update. The Agent sessions SSH host list is an inline text input:
 //! Enter saves, Escape discards, Backspace, typed text and paste edit it.
-//! The tray panel scale, float bar opacity and float bar size use -/+ steppers
-//! (step 5, clamped to the Tauri ranges) instead of drag sliders.
-//! Not ported: the drag sliders (no slider helper exists in settings_window.rs);
-//! the custom day count for the history window (preset choices only); and the
-//! reset tray panel position action, which is shown disabled with its label
-//! because there is no GPUI backend for reset_flyout_position.
+//! The tray panel scale, float bar opacity and float bar size are drag sliders
+//! (step 5, clamped to the Tauri ranges). The history window's period select has
+//! a Custom option; a 1-365 day input appears under it.
+//! Not ported: the reset tray panel position action. It is shown disabled with its
+//! label because there is no GPUI backend for reset_flyout_position.
 
 use codexbar::cost_reporting_period::CostReportingPeriod;
 use codexbar::settings::{CostSummaryDisplayStyle, WorkdayTickStyle};
+use gpui::{MouseDownEvent, canvas};
+use std::cell::Cell;
+use std::rc::Rc;
 
 use super::*;
 
-/// Step size of the -/+ steppers, in the same units as the Settings value.
+/// Slider snap step, in the same units as the Settings value.
 const STEP: u16 = 5;
+/// Width of a drag slider track, in logical pixels.
+const SLIDER_WIDTH: f32 = 180.0;
+/// Period select value for the custom day count input.
+const CUSTOM_PERIOD: &str = "custom";
 const TRAY_SCALE_RANGE: (u16, u16) = (100, 200);
 const FLOAT_OPACITY_RANGE: (u16, u16) = (30, 100);
 const FLOAT_SCALE_RANGE: (u16, u16) = (75, 200);
@@ -30,6 +36,16 @@ pub(crate) struct MenuState {
     ssh_focus: FocusHandle,
     /// Text being typed in the SSH host input; None when not editing.
     ssh_draft: Option<String>,
+    /// Slider being dragged and its live value; None when no drag is on.
+    slider_drag: Option<(SliderKind, u16)>,
+    /// Track (origin x, width) in window pixels, measured at paint for each slider.
+    slider_bounds: [Rc<Cell<Option<(f32, f32)>>>; 3],
+    /// True while the period select is on the custom day count.
+    custom_open: bool,
+    /// Text typed in the custom day count input; None when closed.
+    custom_draft: Option<String>,
+    /// Focus target for the custom day count input.
+    custom_focus: FocusHandle,
 }
 
 impl MenuState {
@@ -37,6 +53,11 @@ impl MenuState {
         Self {
             ssh_focus: cx.focus_handle(),
             ssh_draft: None,
+            slider_drag: None,
+            slider_bounds: std::array::from_fn(|_| Rc::new(Cell::new(None))),
+            custom_open: false,
+            custom_draft: None,
+            custom_focus: cx.focus_handle(),
         }
     }
 }
@@ -175,14 +196,7 @@ impl SettingsView {
             |this, v, cx| this.update(cx, |st| st.tray_panel_style = v.to_string()),
             cx,
         );
-        let scale = menu_stepper(
-            ("menu-scale-down", "menu-scale-up"),
-            s.tray_scale_percent,
-            TRAY_SCALE_RANGE,
-            |st, v| st.tray_scale_percent = v,
-            false,
-            cx,
-        );
+        let scale = self.slider(SliderKind::TrayScale, false, cx);
 
         // Content
         let highlight = self.toggle(
@@ -248,23 +262,51 @@ impl SettingsView {
             },
             cx,
         );
-        let period_options: Vec<(String, SharedString)> =
+        let mut period_options: Vec<(String, SharedString)> =
             cost_period_values(s.cost_reporting_period)
                 .into_iter()
                 .map(|p| (p.raw(), cost_period_label(lang, p)))
                 .collect();
-        let period_value = s.cost_reporting_period.raw();
-        let period = self.select(
+        period_options.push((CUSTOM_PERIOD.to_string(), t(K::CostPeriodCustom)));
+        let period_value = if self.menu.custom_open {
+            CUSTOM_PERIOD.to_string()
+        } else {
+            s.cost_reporting_period.raw()
+        };
+        let period_select = self.select(
             "menu-cost-period",
             period_options,
             &period_value,
             |this, v, cx| {
+                if v == CUSTOM_PERIOD {
+                    let seed = match this.settings.cost_reporting_period {
+                        CostReportingPeriod::Rolling(n) => n.to_string(),
+                        _ => "30".to_string(),
+                    };
+                    this.menu.custom_open = true;
+                    this.menu.custom_draft = Some(seed);
+                    cx.notify();
+                    return;
+                }
+                this.menu.custom_open = false;
+                this.menu.custom_draft = None;
                 if let Some(p) = CostReportingPeriod::parse(v) {
                     this.update(cx, |st| st.cost_reporting_period = p);
                 }
             },
             cx,
         );
+        let period = if self.menu.custom_open {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .child(period_select)
+                .child(self.custom_days_row(cx))
+                .into_any_element()
+        } else {
+            period_select
+        };
 
         // Float bar
         let float_enabled = self.toggle(
@@ -302,22 +344,8 @@ impl SettingsView {
             ),
             float_off,
         );
-        let opacity = menu_stepper(
-            ("menu-float-opacity-down", "menu-float-opacity-up"),
-            u16::from(s.float_bar_opacity),
-            FLOAT_OPACITY_RANGE,
-            |st, v| st.float_bar_opacity = v as u8,
-            float_off,
-            cx,
-        );
-        let size = menu_stepper(
-            ("menu-float-size-down", "menu-float-size-up"),
-            u16::from(s.float_bar_scale),
-            FLOAT_SCALE_RANGE,
-            |st, v| st.float_bar_scale = v as u8,
-            float_off,
-            cx,
-        );
+        let opacity = self.slider(SliderKind::FloatOpacity, float_off, cx);
+        let size = self.slider(SliderKind::FloatSize, float_off, cx);
         let show_cost = disabled_if(
             self.toggle(
                 "menu-float-cost",
@@ -536,8 +564,299 @@ impl SettingsView {
             ),
         ];
 
-        div().flex().flex_col().gap(px(16.)).children(groups)
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(16.))
+            .children(groups)
+            .on_mouse_move(
+                cx.listener(|this, ev: &MouseMoveEvent, _, cx| slider_move(this, ev, cx)),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| slider_end(this, cx)),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| slider_end(this, cx)),
+            )
     }
+
+    /// Drag slider with a value label. The drag value stays in MenuState until
+    /// release; then one update() saves it, so Settings is written once per drag.
+    fn slider(&self, kind: SliderKind, disabled: bool, cx: &mut Context<Self>) -> AnyElement {
+        let (lo, hi) = kind.range();
+        let shown = match self.menu.slider_drag {
+            Some((k, v)) if k == kind => v,
+            _ => kind.get(&self.settings),
+        };
+        let frac = if hi > lo {
+            f32::from(shown - lo) / f32::from(hi - lo)
+        } else {
+            0.0
+        };
+        let fill = SLIDER_WIDTH * frac;
+        let measured = self.menu.slider_bounds[kind.index()].clone();
+        let track = div()
+            .relative()
+            .w(px(SLIDER_WIDTH))
+            .h(px(20.))
+            .child(
+                canvas(
+                    move |bounds, _, _| {
+                        measured.set(Some((
+                            f32::from(bounds.origin.x),
+                            f32::from(bounds.size.width),
+                        )));
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full(),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top(px(9.))
+                    .left_0()
+                    .w(px(SLIDER_WIDTH))
+                    .h(px(2.))
+                    .rounded_full()
+                    .bg(rgb(0x48484a)),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top(px(9.))
+                    .left_0()
+                    .w(px(fill))
+                    .h(px(2.))
+                    .rounded_full()
+                    .bg(rgb(ACCENT)),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top(px(3.))
+                    .left(px(fill - 7.))
+                    .size(px(14.))
+                    .rounded_full()
+                    .bg(rgb(0xffffff)),
+            )
+            .when(!disabled, |d| {
+                d.on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                        let Some((origin, width)) = this.menu.slider_bounds[kind.index()].get()
+                        else {
+                            return;
+                        };
+                        let v = slider_value_at(f32::from(ev.position.x), origin, width, lo, hi);
+                        this.menu.slider_drag = Some((kind, v));
+                        cx.notify();
+                    }),
+                )
+            });
+        let label = div()
+            .min_w(px(44.))
+            .text_color(rgb(TEXT))
+            .child(format!("{shown}%"));
+        let row = div()
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .child(track)
+            .child(label);
+        disabled_if(row.into_any_element(), disabled)
+    }
+
+    /// Custom day count input for the history window, shown under the period select.
+    fn custom_days_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let draft = self.menu.custom_draft.clone().unwrap_or_default();
+        let invalid = !draft.is_empty() && parse_custom_days(&draft).is_none();
+        let (border, color) = if invalid {
+            (ERROR, ERROR)
+        } else {
+            (0x48484a, TEXT)
+        };
+        let text = if draft.is_empty() {
+            let placeholder: SharedString = get_text(self.lang(), K::CostPeriodCustomDays).into();
+            div().text_color(rgb(TEXT_2)).child(placeholder)
+        } else {
+            div()
+                .text_color(rgb(color))
+                .child(SharedString::from(draft))
+        };
+        div()
+            .id("menu-custom-days")
+            .track_focus(&self.menu.custom_focus)
+            .w(px(180.))
+            .h(px(28.))
+            .px(px(11.))
+            .flex()
+            .items_center()
+            .rounded(px(5.))
+            .bg(rgb(MENU_BG))
+            .border_1()
+            .border_color(rgb(border))
+            .on_click(cx.listener(|this, _, window, cx| {
+                window.focus(&this.menu.custom_focus, cx);
+                cx.notify();
+            }))
+            .on_key_down(
+                cx.listener(|this, ev: &KeyDownEvent, _, cx| custom_days_key(this, ev, cx)),
+            )
+            .child(text)
+            .into_any_element()
+    }
+}
+
+/// Which menu slider a drag or value belongs to.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SliderKind {
+    TrayScale,
+    FloatOpacity,
+    FloatSize,
+}
+
+impl SliderKind {
+    fn index(self) -> usize {
+        match self {
+            Self::TrayScale => 0,
+            Self::FloatOpacity => 1,
+            Self::FloatSize => 2,
+        }
+    }
+
+    fn range(self) -> (u16, u16) {
+        match self {
+            Self::TrayScale => TRAY_SCALE_RANGE,
+            Self::FloatOpacity => FLOAT_OPACITY_RANGE,
+            Self::FloatSize => FLOAT_SCALE_RANGE,
+        }
+    }
+
+    fn get(self, s: &Settings) -> u16 {
+        match self {
+            Self::TrayScale => s.tray_scale_percent,
+            Self::FloatOpacity => u16::from(s.float_bar_opacity),
+            Self::FloatSize => u16::from(s.float_bar_scale),
+        }
+    }
+
+    fn set(self, s: &mut Settings, v: u16) {
+        match self {
+            Self::TrayScale => s.tray_scale_percent = v,
+            Self::FloatOpacity => s.float_bar_opacity = v as u8,
+            Self::FloatSize => s.float_bar_scale = v as u8,
+        }
+    }
+}
+
+/// Rounds a raw slider position to the nearest STEP and clamps it to the range.
+fn slider_snap(raw: f32, lo: u16, hi: u16) -> u16 {
+    let stepped = (raw / f32::from(STEP)).round() as u16 * STEP;
+    stepped.clamp(lo, hi)
+}
+
+/// Maps a pointer x position onto the track (origin and width in window pixels).
+fn slider_value_at(x: f32, origin: f32, width: f32, lo: u16, hi: u16) -> u16 {
+    let frac = if width > 0.0 {
+        ((x - origin) / width).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    slider_snap(f32::from(lo) + frac * f32::from(hi - lo), lo, hi)
+}
+
+/// Mouse move while a slider is dragged: updates the live value, saves nothing.
+fn slider_move(this: &mut SettingsView, ev: &MouseMoveEvent, cx: &mut Context<SettingsView>) {
+    let Some((kind, current)) = this.menu.slider_drag else {
+        return;
+    };
+    if ev.pressed_button != Some(MouseButton::Left) {
+        return;
+    }
+    let Some((origin, width)) = this.menu.slider_bounds[kind.index()].get() else {
+        return;
+    };
+    let (lo, hi) = kind.range();
+    let v = slider_value_at(f32::from(ev.position.x), origin, width, lo, hi);
+    if v != current {
+        this.menu.slider_drag = Some((kind, v));
+        cx.notify();
+    }
+}
+
+/// Mouse release: saves the dragged value once, if it changed.
+fn slider_end(this: &mut SettingsView, cx: &mut Context<SettingsView>) {
+    let Some((kind, v)) = this.menu.slider_drag.take() else {
+        return;
+    };
+    if kind.get(&this.settings) != v {
+        this.update(cx, move |st| kind.set(st, v));
+    } else {
+        cx.notify();
+    }
+}
+
+/// Parses the custom history day count: whole days from 1 to 365.
+fn parse_custom_days(raw: &str) -> Option<CostReportingPeriod> {
+    let n: u32 = raw.trim().parse().ok()?;
+    (1..=365)
+        .contains(&n)
+        .then(|| CostReportingPeriod::rolling(n))
+}
+
+/// Keys for the custom day input: digits, Backspace, Enter saves, Escape closes.
+fn custom_days_key(this: &mut SettingsView, ev: &KeyDownEvent, cx: &mut Context<SettingsView>) {
+    let Some(mut draft) = this.menu.custom_draft.clone() else {
+        return;
+    };
+    let mods = &ev.keystroke.modifiers;
+    let command = mods.platform || mods.control;
+    let mut close = false;
+    match ev.keystroke.key.as_str() {
+        "escape" => close = true,
+        "enter" => {
+            if let Some(p) = parse_custom_days(&draft) {
+                this.update(cx, |st| st.cost_reporting_period = p);
+                close = true;
+            }
+        }
+        "backspace" => {
+            draft.pop();
+        }
+        "v" if command => {
+            if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) {
+                for ch in text.chars().filter(|c| c.is_ascii_digit()) {
+                    if draft.len() < 3 {
+                        draft.push(ch);
+                    }
+                }
+            }
+        }
+        _ => {
+            if !command {
+                if let Some(text) = ev.keystroke.key_char.as_deref() {
+                    for ch in text.chars().filter(|c| c.is_ascii_digit()) {
+                        if draft.len() < 3 {
+                            draft.push(ch);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if close {
+        this.menu.custom_open = false;
+        this.menu.custom_draft = None;
+    } else {
+        this.menu.custom_draft = Some(draft);
+    }
+    cx.notify();
 }
 
 /// SSH host list input. Click to edit, Enter saves, Escape discards.
@@ -618,47 +937,6 @@ fn ssh_hosts_input(
 fn push_draft(this: &mut SettingsView, text: &str) {
     let base = this.settings.agent_session_ssh_hosts.join(", ");
     this.menu.ssh_draft.get_or_insert(base).push_str(text);
-}
-
-/// -/+ stepper for a numeric setting. Ids are (down, up).
-fn menu_stepper(
-    ids: (&'static str, &'static str),
-    value: u16,
-    range: (u16, u16),
-    set: fn(&mut Settings, u16),
-    disabled: bool,
-    cx: &mut Context<SettingsView>,
-) -> AnyElement {
-    let down = step_value(value, false, range.0, range.1);
-    let up = step_value(value, true, range.0, range.1);
-    let row =
-        div()
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .child(SettingsView::button(ids.0, "-".into(), false).on_click(
-                cx.listener(move |this, _, _, cx| this.update(cx, move |st| set(st, down))),
-            ))
-            .child(
-                div()
-                    .min_w(px(44.))
-                    .text_color(rgb(TEXT))
-                    .child(format!("{value}%")),
-            )
-            .child(SettingsView::button(ids.1, "+".into(), false).on_click(
-                cx.listener(move |this, _, _, cx| this.update(cx, move |st| set(st, up))),
-            ));
-    disabled_if(row.into_any_element(), disabled)
-}
-
-/// Moves a stepper value by STEP and clamps it to the range.
-fn step_value(value: u16, up: bool, lo: u16, hi: u16) -> u16 {
-    let next = if up {
-        value.saturating_add(STEP)
-    } else {
-        value.saturating_sub(STEP)
-    };
-    next.clamp(lo, hi)
 }
 
 /// Local copy of the notifications pane helper: dims and blocks a control.
@@ -777,12 +1055,28 @@ mod tests {
     }
 
     #[test]
-    fn stepper_moves_by_five_and_stops_at_bounds() {
-        assert_eq!(step_value(100, false, 100, 200), 100);
-        assert_eq!(step_value(100, true, 100, 200), 105);
-        assert_eq!(step_value(195, true, 100, 200), 200);
-        assert_eq!(step_value(103, false, 100, 200), 100);
-        assert_eq!(step_value(30, false, 30, 100), 30);
+    fn slider_values_snap_to_five_within_bounds() {
+        assert_eq!(slider_snap(101.0, 100, 200), 100);
+        assert_eq!(slider_snap(103.0, 100, 200), 105);
+        assert_eq!(slider_snap(10.0, 30, 100), 30);
+        assert_eq!(slider_snap(999.0, 75, 200), 200);
+        assert_eq!(slider_value_at(150.0, 100.0, 200.0, 100, 200), 125);
+        assert_eq!(slider_value_at(-50.0, 100.0, 200.0, 30, 100), 30);
+    }
+
+    #[test]
+    fn custom_days_accept_one_to_365_only() {
+        for bad in ["0", "", "abc", "366"] {
+            assert!(parse_custom_days(bad).is_none(), "{bad}");
+        }
+        assert!(matches!(
+            parse_custom_days("1"),
+            Some(CostReportingPeriod::Rolling(1))
+        ));
+        assert!(matches!(
+            parse_custom_days("365"),
+            Some(CostReportingPeriod::Rolling(365))
+        ));
     }
 
     #[test]

@@ -3,9 +3,10 @@
 //! Ported: the status states (idle, checking, available, downloading, ready, error),
 //! the guards on check, download and install, the 15 s check timeout, and the
 //! messages the Tauri commands return.
-//! Not ported: the Tauri command layer and its shared app state, the periodic
-//! background auto-check, and an explicit app exit after the installer starts
-//! (Tauri's apply_ready_update has none either).
+//! Not ported: the Tauri command layer and its shared app state; the periodic
+//! background auto-check (the reference has none; see about_pane.rs); and an
+//! explicit app exit after the installer starts (the reference's apply step has
+//! none either).
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;

@@ -1,16 +1,27 @@
 //! Advanced pane (apps/desktop-tauri/src/surfaces/settings/tabs/AdvancedTab.tsx).
 //! Ported: the privacy and keychain toggles, PowerToys pipe, CLI usage sharing,
-//! the proxy enable toggle and the saved-password Clear button. Text values
-//! (Codex log dirs, proxy URL and user, proxy password) show read-only, because
-//! GPUI here has no text field. The HTTP server section and diagnostics copy
-//! need Tauri-only pieces. Each of those says "Not ported to GPUI yet.".
+//! the proxy enable toggle, the saved-password Clear button, the HTTP server
+//! enable switch with status and dashboard copy (http_server.rs), and the
+//! Diagnostics copy (diagnostics.rs). Still captioned "Not ported to GPUI yet.":
+//! text values (Codex log dirs, proxy URL and user, proxy password, HTTP server
+//! bind, port, cache, timeout and identity), HTTP server token and Apply, the
+//! plain-HTTP switch, and the corrupt-file overwrite confirm.
 use super::*;
 
-pub(crate) struct AdvancedState {}
+mod diagnostics;
+mod http_server;
+
+pub(crate) struct AdvancedState {
+    http: http_server::HttpServerUi,
+    diagnostics_copied: bool,
+}
 
 impl AdvancedState {
     pub(crate) fn new(_cx: &mut Context<SettingsView>) -> Self {
-        Self {}
+        Self {
+            http: http_server::HttpServerUi::load(),
+            diagnostics_copied: false,
+        }
     }
 }
 
@@ -72,6 +83,20 @@ fn shown(value: &str) -> SharedString {
 
 impl SettingsView {
     pub(crate) fn advanced_ensure(&mut self, _cx: &mut Context<Self>) {}
+
+    /// Copies the same report as the Tauri get_safe_diagnostics command.
+    fn advanced_copy_diagnostics(&mut self, cx: &mut Context<Self>) {
+        let log_path = codexbar::logging::log_file_path();
+        let log_tail = codexbar::logging::read_log_tail();
+        let report = diagnostics::diagnostics_report(
+            diagnostics::channel_label(&self.settings.update_channel),
+            log_path.as_deref(),
+            log_tail.as_deref(),
+        );
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(report));
+        self.advanced.diagnostics_copied = true;
+        cx.notify();
+    }
 
     pub(crate) fn advanced_pane(&self, cx: &mut Context<Self>) -> Div {
         let s = &self.settings;
@@ -160,12 +185,7 @@ impl SettingsView {
             None,
         );
 
-        // HTTP server (Tauri-only section)
-        let http_server = Self::group(
-            Some(self.t(K::HttpServerTitle)),
-            vec![stub(self.t(K::HttpServerEnableLabel))],
-            None,
-        );
+        let http_group = self.advanced_http_group(cx);
 
         // Network proxy
         let password_control = {
@@ -231,11 +251,24 @@ impl SettingsView {
             ),
         );
 
-        // Diagnostics (copy reads the Tauri-only get_safe_diagnostics command)
+        // Diagnostics (copy builds the same report as the Tauri get_safe_diagnostics command)
+        let diagnostics_footer = self.advanced.diagnostics_copied.then(|| {
+            div()
+                .text_size(px(12.0))
+                .text_color(rgb(TEXT_2))
+                .child(self.t(K::DiagnosticsCopied))
+                .into_any_element()
+        });
+        let copy = Self::button(
+            "advanced-diagnostics-copy",
+            self.t(K::DiagnosticsCopyButton),
+            false,
+        )
+        .on_click(cx.listener(|this, _, _, cx| this.advanced_copy_diagnostics(cx)));
         let diagnostics = Self::group(
             Some(self.t(K::DiagnosticsSectionHeading)),
-            vec![stub(self.t(K::DiagnosticsCopyButton))],
-            None,
+            vec![div().py(px(6.0)).child(copy).into_any_element()],
+            diagnostics_footer,
         );
 
         div()
@@ -245,7 +278,7 @@ impl SettingsView {
             .child(privacy)
             .child(codex_logs)
             .child(integrations)
-            .child(http_server)
+            .child(http_group)
             .child(proxy)
             .child(diagnostics)
     }

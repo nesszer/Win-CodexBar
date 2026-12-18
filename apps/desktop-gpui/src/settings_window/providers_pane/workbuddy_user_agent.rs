@@ -1,8 +1,8 @@
 //! Tauri: apps/desktop-tauri/src/surfaces/settings/providers/sections/WorkBuddyUserAgentField.tsx (69 lines).
 //! Shown only when the cookie source is "manual". Ported: the editable User-Agent box (full width),
-//! saved as typed with Enter or the Save button (same as Tauri, which stores the value unchanged;
-//! Save is skipped when it equals the saved value), and Clear (empties the box and clears the saved
-//! value). Blur-save is not supported in GPUI.
+//! saved as typed on Enter, when focus leaves the box (Tauri's onBlur), or with the Save button
+//! (Save is skipped when the value equals the saved one), and Clear (empties the box and clears
+//! the saved value).
 //! Not ported: nothing else in this section.
 use super::*;
 
@@ -14,7 +14,7 @@ impl SettingsView {
         let box_key = format!("workbuddy-ua:{}", id.cli_name());
         let saved = self.settings.manual_user_agent(id).to_string();
 
-        // Enter and Save share one save closure.
+        // Enter, blur and Save share one save closure.
         let kb = box_key.clone();
         let save = std::rc::Rc::new(
             move |this: &mut SettingsView, cx: &mut Context<SettingsView>| {
@@ -27,6 +27,7 @@ impl SettingsView {
         );
         let s1 = save.clone();
         let s2 = save.clone();
+        let s3 = save.clone();
         let input = self.prov_field(
             &box_key,
             "".into(),
@@ -35,6 +36,7 @@ impl SettingsView {
             move |this, _, cx| s1(this, cx),
             cx,
         );
+        self.prov_field_on_blur(&box_key, move |this, _, cx| s3(this, cx), cx);
         let has_value = !input.read(cx).text().trim().is_empty();
 
         let clear_key = box_key.clone();

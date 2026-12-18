@@ -1,24 +1,47 @@
-//! Tauri: apps/desktop-tauri/src/surfaces/settings/providers/CookieSection.tsx (245 lines).
+//! Tauri: apps/desktop-tauri/src/surfaces/settings/providers/CookieSection.tsx (245 lines),
+//! import backend: apps/desktop-tauri/src-tauri/src/commands/browser_import.rs.
 //! Ported: the saved state (badge and save date only; the cookie header is never shown),
-//! Remove (clears the saved header in manual_cookies.json), and the paste box: a masked
-//! TextInput saved with Enter or the Save button, using set_manual_cookie's rules (trimmed,
-//! non-empty, one line, at most 64 KiB). Blur-save is not supported.
-//! Not ported: browser detection and import (needs the Tauri importable-store filter and the
-//! cookie extractor wiring) and the inline save-error line (save errors go to stderr only).
-//! Import is shown disabled with its caption, never hidden.
+//! Remove, the paste box (masked, saved with Enter or Save, using set_manual_cookie's rules:
+//! trimmed, non-empty, one line, at most 64 KiB), browser detection with an explicit browser
+//! select (never a silent default browser: the first detected one is only pre-selected), and
+//! Import from Browser. Detection and import run on the background executor. Save, remove and
+//! import errors show inline via prov_error_set. Blur-save is not ported: Tauri has none.
+//! Deviation: the browser list drops repeated browser keys; Tauri lists every store it finds.
 use super::*;
-use codexbar::settings::ManualCookies;
+use std::cell::RefCell;
+use std::collections::HashMap;
 
-const NOT_PORTED: &str = "Not ported to GPUI yet."; // TODO locale
+use codexbar::browser::cookies::{CookieExtractor, CookieRequestScope};
+use codexbar::browser::detection::{BrowserDetector, DetectedBrowser};
+use codexbar::core::{instantiate_provider, provider_cookie_domain};
+use codexbar::settings::{ManualCookies, Settings};
 
 /// Same limit as Tauri's commands::MAX_COOKIE_HEADER_LEN.
 const MAX_COOKIE_HEADER_LEN: usize = 64 * 1024;
 
-fn caption() -> Div {
-    div()
-        .text_size(px(12.0))
-        .text_color(rgb(TEXT_2))
-        .child(NOT_PORTED) // TODO locale
+/// One detected browser store, as the select shows it.
+#[derive(Clone)]
+struct BrowserChoice {
+    key: &'static str,
+    display: &'static str,
+    profiles: usize,
+}
+
+/// Per-provider state for the browser select and Import from Browser.
+#[derive(Clone, Default)]
+struct CookieBrowsers {
+    /// Detection has been started (it runs once per provider per session).
+    loaded: bool,
+    detected: Vec<BrowserChoice>,
+    /// The key the user picked; None means the first detected browser.
+    selected: Option<String>,
+    busy: bool,
+    imported: bool,
+}
+
+thread_local! {
+    static COOKIE_BROWSERS: RefCell<HashMap<&'static str, CookieBrowsers>> =
+        RefCell::new(HashMap::new());
 }
 
 /// Same mapping as Tauri's cookiePlaceholder: ollama and t3chat get their own hint.
@@ -33,23 +56,207 @@ fn placeholder_key(id: ProviderId) -> K {
 /// Tauri's validate_single_line_secret rules, on a trimmed value. The reason never includes the value.
 fn cookie_header_error(value: &str) -> Option<&'static str> {
     if value.is_empty() {
-        Some("Cookie header is empty")
+        Some("Cookie header is empty") // TODO locale
     } else if value.len() > MAX_COOKIE_HEADER_LEN {
-        Some("Cookie header is too long")
+        Some("Cookie header is too long") // TODO locale
     } else if value.contains('\r') || value.contains('\n') {
-        Some("Cookie header must be a single line")
+        Some("Cookie header must be a single line") // TODO locale
     } else {
         None
     }
 }
 
+/// The key the select shows: the picked one if it is still detected, else the first one.
+fn effective_selection(keys: &[&str], selected: Option<&str>) -> Option<String> {
+    match selected {
+        Some(s) if keys.contains(&s) => Some(s.to_string()),
+        _ => keys.first().map(|k| k.to_string()),
+    }
+}
+
+/// Same store list as Tauri's importable_cookie_stores: every detected browser, plus the
+/// provider's own app store (Claude Desktop) when it is installed.
+fn importable_cookie_stores(id: ProviderId) -> Vec<DetectedBrowser> {
+    let mut stores = BrowserDetector::detect_all();
+    stores.extend(id.app_cookie_store().and_then(BrowserDetector::detect));
+    stores
+}
+
+/// Runs on the background executor: the browsers the select offers, one per key.
+fn list_choices(id: ProviderId) -> Vec<BrowserChoice> {
+    let mut out: Vec<BrowserChoice> = Vec::new();
+    for store in importable_cookie_stores(id) {
+        let key = store.browser_type.key();
+        if out.iter().any(|c| c.key == key) {
+            continue;
+        }
+        out.push(BrowserChoice {
+            key,
+            display: store.browser_type.display_name(),
+            profiles: store.profiles.len(),
+        });
+    }
+    out
+}
+
+/// Starts detection the first time the section is drawn for `id`.
+fn ensure_browsers_loaded(id: ProviderId, cx: &mut Context<SettingsView>) {
+    let cli = id.cli_name();
+    let started = COOKIE_BROWSERS.with(|m| {
+        let mut m = m.borrow_mut();
+        let s = m.entry(cli).or_default();
+        if s.loaded {
+            return false;
+        }
+        s.loaded = true;
+        true
+    });
+    if !started {
+        return;
+    }
+    let task = cx
+        .background_executor()
+        .spawn(async move { list_choices(id) });
+    cx.spawn(async move |this, cx| {
+        let found = task.await;
+        COOKIE_BROWSERS.with(|m| {
+            m.borrow_mut().entry(cli).or_default().detected = found;
+        });
+        this.update(cx, |_, cx| cx.notify()).ok();
+    })
+    .detach();
+}
+
+/// Select pick: stores the browser the user chose for this provider. Ignored while an import runs.
+fn pick_cookie_browser(this: &mut SettingsView, value: &str, cx: &mut Context<SettingsView>) {
+    let Some(id) = this
+        .nav
+        .provider
+        .as_deref()
+        .and_then(ProviderId::from_cli_name)
+    else {
+        return;
+    };
+    COOKIE_BROWSERS.with(|m| {
+        let mut m = m.borrow_mut();
+        let s = m.entry(id.cli_name()).or_default();
+        if !s.busy {
+            s.selected = Some(value.to_string());
+        }
+    });
+    cx.notify();
+}
+
+/// Where the import reads cookies: the provider's scan domain, plus the request scope that
+/// filters what was read (Tauri's ImportTarget::resolve).
+struct ImportTarget {
+    domain: &'static str,
+    scope: Option<CookieRequestScope>,
+}
+
+fn import_target(id: ProviderId, settings: &Settings) -> Option<ImportTarget> {
+    if let Some(scope) = instantiate_provider(id).cookie_request_scope() {
+        return Some(ImportTarget {
+            domain: scope.scan_domain,
+            scope: Some(scope),
+        });
+    }
+    Some(ImportTarget {
+        domain: provider_cookie_domain(id, settings)?,
+        scope: None,
+    })
+}
+
+/// Runs on the background executor. Reads the chosen browser's cookies for the provider and
+/// saves them as the manual cookie header. No error message contains a cookie value.
+fn import_browser_cookies(id: ProviderId, key: &str) -> Result<(), String> {
+    let settings = Settings::load();
+    let target = import_target(id, &settings).ok_or_else(|| {
+        format!(
+            "Provider '{}' does not use cookie authentication",
+            id.cli_name()
+        ) // TODO locale
+    })?;
+    let browser = importable_cookie_stores(id)
+        .into_iter()
+        .find(|b| b.browser_type.key() == key)
+        .ok_or_else(|| format!("Browser '{key}' not found or not installed"))?; // TODO locale
+    let browser_name = browser.browser_type.display_name();
+    let mut cookies = CookieExtractor::extract_for_domain(&browser, target.domain)
+        .map_err(|e| e.user_message_for_browser(browser.browser_type))?;
+    if let Some(scope) = target.scope {
+        scope.retain(&mut cookies);
+    }
+    if cookies.is_empty() {
+        return Err(format!(
+            "No cookies found for {} in {browser_name}. Make sure you are signed in to that site in the browser.", // TODO locale
+            target.domain
+        ));
+    }
+    let header = CookieExtractor::build_cookie_header(&cookies);
+    if let Some(reason) = cookie_header_error(&header) {
+        return Err(reason.to_string());
+    }
+    let mut manual = ManualCookies::load();
+    manual.set(id.cli_name(), &header);
+    manual
+        .save()
+        .map_err(|_| "Could not save the imported cookies".to_string()) // TODO locale
+}
+
 impl SettingsView {
+    /// Import from Browser: guarded against a second click while one runs and against no selection.
+    fn cookie_import(&mut self, id: ProviderId, cx: &mut Context<Self>) {
+        let cli = id.cli_name();
+        let error_key = format!("cookie-import:{cli}");
+        let Some(browser) = COOKIE_BROWSERS.with(|m| {
+            let mut m = m.borrow_mut();
+            let s = m.entry(cli).or_default();
+            if s.busy {
+                return None;
+            }
+            let keys: Vec<&str> = s.detected.iter().map(|c| c.key).collect();
+            let key = effective_selection(&keys, s.selected.as_deref())?;
+            s.busy = true;
+            s.imported = false;
+            Some(key)
+        }) else {
+            return;
+        };
+        self.prov_error_set(&error_key, None);
+        cx.notify();
+        let task = cx
+            .background_executor()
+            .spawn(async move { import_browser_cookies(id, &browser) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            COOKIE_BROWSERS.with(|m| {
+                let mut m = m.borrow_mut();
+                let s = m.entry(cli).or_default();
+                s.busy = false;
+                s.imported = result.is_ok();
+            });
+            this.update(cx, |this, cx| {
+                this.prov_error_set(&error_key, result.err());
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     pub(crate) fn prov_cookie(&self, id: ProviderId, cx: &mut Context<Self>) -> Div {
         // Tauri renders nothing for providers without a cookie domain.
         if id.cookie_domain().is_none() {
             return div();
         }
         let cli = id.cli_name();
+        ensure_browsers_loaded(id, cx);
+        let browsers = COOKIE_BROWSERS.with(|m| m.borrow().get(cli).cloned().unwrap_or_default());
+        // Save, remove and paste-box errors share one line, under the paste box.
+        let save_key = format!("cookie-save:{cli}");
+        let import_key = format!("cookie-import:{cli}");
+
         let saved = ManualCookies::load()
             .get_all_for_display()
             .into_iter()
@@ -69,12 +276,17 @@ impl SettingsView {
                     .text_size(px(12.0))
                     .text_color(rgb(TEXT_2))
                     .child(SharedString::from(entry.saved_at));
+                let rk = save_key.clone();
                 let remove = Self::button("cookie-remove", self.t(K::BrowserCookieRemove), false)
-                    .on_click(cx.listener(move |_this, _, _, cx| {
+                    .on_click(cx.listener(move |this, _, _, cx| {
                         let mut cookies = ManualCookies::load();
                         cookies.remove(cli);
-                        if let Err(e) = cookies.save() {
-                            eprintln!("settings: manual cookies save: {e}");
+                        match cookies.save() {
+                            Ok(()) => this.prov_error_set(&rk, None),
+                            Err(_) => this.prov_error_set(
+                                &rk,
+                                Some("Could not remove the saved cookie header".to_string()), // TODO locale
+                            ),
                         }
                         cx.notify();
                     }));
@@ -92,41 +304,96 @@ impl SettingsView {
                 .child(self.t(K::BrowserCookieNoneSaved)),
         };
 
-        // Import from a detected browser: shown disabled, with the caption.
-        let import = div()
-            .flex()
-            .flex_col()
-            .gap(px(6.0))
-            .child(
-                Self::button(
-                    "cookie-import",
-                    self.t(K::BrowserCookieImportFromBrowser),
-                    false,
-                )
-                .opacity(0.5),
+        // Browser select and Import from Browser. Empty detection shows the hint instead.
+        let keys: Vec<&str> = browsers.detected.iter().map(|c| c.key).collect();
+        let selected = effective_selection(&keys, browsers.selected.as_deref());
+        let mut import = div().flex().flex_col().gap(px(6.0));
+        if browsers.loaded && browsers.detected.is_empty() {
+            import = import.child(
+                div()
+                    .text_size(px(12.0))
+                    .text_color(rgb(TEXT_2))
+                    .child(self.t(K::NoBrowsersDetectedHint)),
+            );
+        } else if let Some(selected) = selected.clone() {
+            let options: Vec<(String, SharedString)> = browsers
+                .detected
+                .iter()
+                .map(|c| {
+                    let unit = if c.profiles == 1 {
+                        self.t(K::BrowserCookieProfileSingular)
+                    } else {
+                        self.t(K::BrowserCookieProfilePlural)
+                    };
+                    (
+                        c.key.to_string(),
+                        SharedString::from(format!("{} ({} {})", c.display, c.profiles, unit)),
+                    )
+                })
+                .collect();
+            let picker = self.select(
+                "cookie-browser",
+                options,
+                &selected,
+                pick_cookie_browser,
+                cx,
+            );
+            let ready = !browsers.busy;
+            let import_btn = Self::button(
+                "cookie-import",
+                self.t(K::BrowserCookieImportFromBrowser),
+                ready,
             )
-            .child(caption());
+            .on_click(cx.listener(move |this, _, _, cx| this.cookie_import(id, cx)));
+            import = import.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(picker)
+                    .child(import_btn),
+            );
+        }
+        if browsers.imported {
+            import = import.child(
+                div()
+                    .text_size(px(12.0))
+                    .text_color(rgb(TEXT_2))
+                    .child(self.t(K::BrowserCookieImportSuccess)),
+            );
+        }
+        if let Some(e) = self.prov_error(&import_key) {
+            import = import.child(e);
+        }
 
         // Paste box: masked, editable. Enter and Save share one save closure.
         let box_key = format!("cookie:{cli}");
         let kb = box_key.clone();
+        let sk = save_key.clone();
         let save = std::rc::Rc::new(
             move |this: &mut SettingsView, cx: &mut Context<SettingsView>| {
                 let value = this.prov_field_text(&kb, cx);
-                let value = value.trim();
+                let value = value.trim().to_string();
                 if value.is_empty() {
                     return;
                 }
-                if let Some(reason) = cookie_header_error(value) {
-                    eprintln!("settings: manual cookies: {reason}");
+                if let Some(reason) = cookie_header_error(&value) {
+                    this.prov_error_set(&sk, Some(reason.to_string()));
+                    cx.notify();
                     return;
                 }
                 let mut cookies = ManualCookies::load();
-                cookies.set(cli, value);
-                if let Err(e) = cookies.save() {
-                    eprintln!("settings: manual cookies save: {e}");
+                cookies.set(cli, &value);
+                if cookies.save().is_err() {
+                    this.prov_error_set(
+                        &sk,
+                        Some("Could not save the cookie header".to_string()), // TODO locale
+                    );
+                    cx.notify();
                     return;
                 }
+                this.prov_error_set(&sk, None);
                 this.prov_field_clear(&kb, cx);
                 cx.notify();
             },
@@ -142,12 +409,15 @@ impl SettingsView {
             cx,
         );
         let has_value = !input.read(cx).text().trim().is_empty();
-        let paste = div().flex().flex_col().gap(px(6.0)).child(input).child(
+        let mut paste = div().flex().flex_col().gap(px(6.0)).child(input).child(
             div().flex().flex_row().items_center().gap(px(8.0)).child(
                 Self::button("cookie-save", self.t(K::BrowserCookieSave), has_value)
                     .on_click(cx.listener(move |this, _, _, cx| s2(this, cx))),
             ),
         );
+        if let Some(e) = self.prov_error(&save_key) {
+            paste = paste.child(e);
+        }
 
         let body = div()
             .flex()
@@ -161,5 +431,45 @@ impl SettingsView {
             vec![body.into_any_element()],
             None,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MAX_COOKIE_HEADER_LEN, cookie_header_error, effective_selection};
+
+    #[test]
+    fn header_rules_match_tauri() {
+        assert_eq!(cookie_header_error(""), Some("Cookie header is empty"));
+        assert_eq!(
+            cookie_header_error("a=b\nc=d"),
+            Some("Cookie header must be a single line")
+        );
+        assert_eq!(
+            cookie_header_error("a=b\rc=d"),
+            Some("Cookie header must be a single line")
+        );
+        let long = "x".repeat(MAX_COOKIE_HEADER_LEN + 1);
+        assert_eq!(
+            cookie_header_error(&long),
+            Some("Cookie header is too long")
+        );
+        assert_eq!(cookie_header_error("a=b; c=d"), None);
+    }
+
+    #[test]
+    fn selection_defaults_to_first_detected_browser() {
+        let keys = ["chrome", "edge"];
+        assert_eq!(effective_selection(&keys, None).as_deref(), Some("chrome"));
+        assert_eq!(
+            effective_selection(&keys, Some("edge")).as_deref(),
+            Some("edge")
+        );
+        // A pick that is no longer detected falls back to the first one.
+        assert_eq!(
+            effective_selection(&keys, Some("firefox")).as_deref(),
+            Some("chrome")
+        );
+        assert_eq!(effective_selection(&[], None), None);
     }
 }

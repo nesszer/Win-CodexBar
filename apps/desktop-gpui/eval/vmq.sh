@@ -41,6 +41,8 @@ rsync -r --checksum --delete "$ST/apps/desktop-gpui/src/" "$X/src/"
 rsync -r --checksum "$ST/apps/desktop-gpui/eval/" "$X/eval/"
 rsync -r --checksum "$ST/apps/desktop-gpui/assets/" "$X/assets/"
 rsync -r --checksum --delete "$ST/rust/src/" "$X/_rust/src/"
+# about_pane include_str!s Tauri's generated third-party notices.
+mkdir -p "$X/_tauri_gen"; rsync -r --checksum "$G/apps/desktop-tauri/src/generated/third-party-notices.json" "$X/_tauri_gen/"
 cmd=vm-build-notest.cmd; [ "$mode" = test ] && cmd=vm-build.cmd; [ "$mode" = check ] && cmd=vm-check.cmd
 rm -f "$X/build.log"
 perl -e 'alarm 900; exec @ARGV' prlctl exec "Windows 11" --current-user cmd /c "\\\\Mac\\Home\\Downloads\\gpui-spike-xfer\\$cmd" > "$OUT/vm.txt" 2>&1
