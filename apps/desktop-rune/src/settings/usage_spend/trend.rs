@@ -1,5 +1,7 @@
 //! Spend trend. Owned by piece C9; see `settings/mod.rs` for the frozen contract.
 
+mod model;
+
 use rune::{Cx, El};
 use rune_kit::Kit;
 
