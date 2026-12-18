@@ -20,6 +20,9 @@ use rune_kit::{Kit, TextInput};
 use crate::settings::SettingsWin;
 use crate::settings::ui;
 
+mod gemini_cli;
+mod vertex_ai;
+
 const MAX_COOKIE_HEADER_LEN: usize = 64 * 1024;
 
 #[derive(Default)]
@@ -117,6 +120,11 @@ pub fn sections(
         out.push(group);
     }
     out.push(storage_group(s, id));
+    match id {
+        ProviderId::Gemini => out.push(gemini_cli::section(s, id)),
+        ProviderId::VertexAI => out.push(vertex_ai::section(s, id)),
+        _ => {}
+    }
     let mut fields = api_key_fields(s, id, k);
     fields.extend(cookie_fields(s, id, k, layer));
     if accepts_user_agent(s, id) {
