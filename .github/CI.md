@@ -10,6 +10,8 @@ Win-CodexBar separates continuous validation from release signing.
 - Blacksmith Linux runs the frontend slice on PRs in
   .github/workflows/frontend-check.yml (status "Frontend check"), only when
   frontend inputs changed. See "Frontend check (Blacksmith Linux)" below.
+- There is no hosted Windows fallback since 2026-12-18, when the manual
+  Blacksmith Windows workflow was deleted.
 - interaction-guard.yml is a lightweight GitHub-hosted policy guard. Its issue
   runs work, but its pull_request_target runs have ended in startup_failure
   since 2026-12-03: GitHub's default Actions policy blocks pull_request_target
@@ -17,8 +19,6 @@ Win-CodexBar separates continuous validation from release signing.
   policy that allows pull_request_target for this workflow (Settings > Actions
   policies; see
   https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target).
-  There is no hosted Windows fallback since 2026-12-18, when the manual
-  Blacksmith Windows workflow was deleted.
 
 ## CircleCI validation
 
