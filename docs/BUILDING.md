@@ -4,7 +4,7 @@ This page shows how to build and test Win-CodexBar on Windows. The desktop app i
 
 ## Prerequisites
 
-- Rust stable with the `x86_64-pc-windows-msvc` target. CI pins the version in `scripts/circleci-pinned-rust.txt` (1.98.0).
+- Rust stable with the `x86_64-pc-windows-msvc` target. CI pins the version in `scripts/circleci-pinned-rust.txt` (1.100.1).
 - Visual Studio Build Tools with the **Desktop development with C++** workload.
 - Node.js. CI uses Node 24.22.1, so use the same version locally.
 - pnpm, at the exact version in the `packageManager` field of `apps/desktop-tauri/package.json` (`pnpm@11.25.0`). Corepack can activate it. Don't use npm or yarn.
