@@ -40,8 +40,8 @@ use codexbar::locale::{LocaleKey, current_language, get_text};
 use gpui::{
     App, AssetSource, Bounds, ClipboardItem, Context, Div, Entity, FocusHandle, FontWeight, Global,
     Hsla, KeyBinding, MouseButton, MouseDownEvent, SharedString, Stateful, Window, WindowBounds,
-    WindowHandle, WindowKind, WindowOptions, actions, div, point, prelude::*, px, rgb, rgba, size,
-    svg,
+    WindowControlArea, WindowHandle, WindowKind, WindowOptions, actions, div, point, prelude::*,
+    px, rgb, rgba, size, svg,
 };
 use gpui_platform::application;
 use model::{Display, Provider, Row, RowKind, Spend};
@@ -1210,12 +1210,16 @@ impl Panel {
             .items_center()
             .justify_center()
             .gap(px(2.0))
+            // GPUI's Windows backend has no start_window_move; a Drag area hit-tests
+            // as the caption, so Windows runs its own move loop from this strip.
+            .window_control_area(WindowControlArea::Drag)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|_this, event: &MouseDownEvent, window, cx| {
                     if event.click_count >= 2 {
+                        cx.stop_propagation();
                         cx.defer(|cx| reset_flyout_position(cx));
-                    } else {
+                    } else if !cfg!(windows) {
                         window.start_window_move();
                     }
                 }),

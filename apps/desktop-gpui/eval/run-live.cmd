@@ -7,4 +7,5 @@ set LIVE_COPY_X=771
 set LIVE_COPY_Y=324
 set LIVE_COPY_SCROLL=4
 set DRAG_GRIP_Y=14
+if "%2"=="force" set DRAG_FORCE=1
 powershell -ExecutionPolicy Bypass -File %S%\eval\live-check.ps1 -Out %O% -Pass %1
