@@ -331,12 +331,13 @@ fn collect<'a>(candidate: &'a Value, out: &mut Vec<&'a Value>) {
     match candidate {
         Value::Array(items) => items.iter().for_each(|item| collect(item, out)),
         Value::Object(_) if is_quota(candidate) => out.push(candidate),
-        // Sort the keys, as upstream's `Object.keys(candidate).sort()` does.
+        // Sort the keys, as upstream's `Object.keys(candidate).sort()` does
+        // (JavaScript compares UTF-16 code units).
         // serde_json's map only iterates sorted while no crate in the build
         // turns on its `preserve_order` feature (gpui's schemars does).
         Value::Object(map) => {
             let mut keys: Vec<&String> = map.keys().collect();
-            keys.sort();
+            keys.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
             keys.into_iter()
                 .for_each(|key| collect(&map[key.as_str()], out));
         }
