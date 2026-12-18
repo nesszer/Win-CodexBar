@@ -309,3 +309,25 @@ Ported, using GPUI's built-in native dialogs (no new crate):
 Checks: VM build and tests pass (125 tests; dead-code warnings 21 to 2). A VM look at Providers, Copilot shows the token-accounts panel with an enabled Sign in with GitHub button (`.vmq/lead/gh-g*.png`). Not checked live: the sign-in itself (it needs a real GitHub approval) and the dialogs (they are native windows the background harness doesn't drive). No perf rerun: nothing on the first-paint or idle path changed.
 
 Gaps that remain: token-account label and token boxes still use the older custom input (no IME or clipboard), JetBrains detected-IDE list, the native color picker, credential revoke, Share's Save PNG, drag sliders in Menu, reset tray panel position, the light theme, saving on blur, inline validation error lines, and Tauri's Claude cost-cache reset when a config directory mapping changes.
+
+## Round 16 (2026-12-18): remaining ports, light theme, locale, rerun vs v0.87.0
+
+Ported every item the earlier rounds listed as missing, using parallel Haiku workers plus lead fixes (commits 45815c616, e0c368eee, 63cd85144): credential revoke, the native accent color picker, inline validation lines, saving on blur, cookie import, notification sounds and credential failure/recovery alerts, hooks, Share's Save PNG, token accounts (Claude, Codex, Grok), the JetBrains detected-IDE list, Menu drag sliders, tray panel position reset, float bar drag-save, the Advanced HTTP server (editable fields, token generation via the system RNG, overwrite confirm for a corrupt config, start at launch), diagnostics, About licences, OpenAI live usage and organization rate limits, and the remembered spend activity view. A light theme follows the saved Auto/Light/Dark setting (Auto tracks the OS live; the float bar and the share card stay dark, as in Tauri). The 99 English placeholder strings now have locale keys in all 10 languages (`pnpm run check-locale` passes).
+
+Checks: VM build with no warnings, 191 GPUI tests pass. Not run here: the Rust locale tests in `rust/` (CircleCI runs them on push). Not driven live: the share PNG capture, native dialogs, the light theme on screen, Copilot and other live sign-ins.
+
+Two eval runs (5 runs each, same seed). First paint is the first frame that matches the settled window at 97%; on this run many Tauri runs never matched (live content kept changing), so first paint uses the medians of the warm runs that matched, pooled over both runs.
+
+| Metric (median) | Tauri 0.87.0 flyout | GPUI flyout | Tauri 0.87.0 Settings | GPUI Settings |
+| --- | --- | --- | --- | --- |
+| Time to first painted frame (warm, matched runs) | 2,076 ms (2 runs) | 217 ms (7) | 1,166 ms (2) | 170 ms (4) |
+| Time to window handle (warm) | 46 ms | 124 ms | 46 ms | 108 ms |
+| Process-tree private memory | 161 MB (8 processes) | 17.7 MB (1) | 146 MB (7) | 30.3 MB (1) |
+| Idle CPU per 10 s | 31 ms | 0 ms | 62 ms | 0 ms |
+| Exe size | 48.0 MB | 53.1 MB | | |
+
+Porting everything cost 5.7 MB of exe size (47.4 to 53.1 MB) and no measurable memory or idle CPU. GPUI still gets its window handle later than Tauri but paints its settled frame 5-10x sooner, with about a tenth of the memory and one process.
+
+Gaps that remain: Claude reconciliation prompt (no GPUI refresh flow starts it), claude-swap accounts, the OpenAI/Groq usage chart, DeepSeek pricing and authType, pace bars and the burndown chart, currency display, the cost pill tooltip, Switch account, Claude cost not following a mapped config directory, revoke's auto-resume, quota steppers, credits as bars, a last-good snapshot fallback, Reauth on every Codex row, and developer-only diagnostics text left in English.
+
+Verdict: on the measured numbers GPUI is better (first paint, memory, processes, idle CPU); exe size and time to window handle are worse. The remaining gaps are mostly provider-specific detail views, so it is not yet a drop-in replacement.
