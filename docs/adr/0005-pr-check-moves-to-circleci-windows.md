@@ -143,3 +143,7 @@ Added 2026-10-12. The decision above is kept as history.
 - Update (2026-12-18): `.github/workflows/pr-check.yml` was deleted. Its
   last run was 2026-09-12 and its last five runs failed or were cancelled.
   CircleCI Windows is the only hosted Windows check.
+- Update (2026-12-19): `.github/workflows/interaction-guard.yml` and its
+  script tests were deleted, so the check slice no longer runs them. GitHub's
+  built-in interaction limits (Settings > Moderation) are the replacement if
+  spam appears.

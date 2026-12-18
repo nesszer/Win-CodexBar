@@ -38,7 +38,7 @@ check_scope "vm.sh runs fmt and vmsh" $'fmt\nvmsh' "scripts/vm.sh"
 check_scope "JS lockfile runs fmt, notices and frontend" $'fmt\nnotices\nfrontend' "apps/desktop-tauri/pnpm-lock.yaml"
 check_scope "NOTICE runs fmt, notices and frontend" $'fmt\nnotices\nfrontend' "NOTICE"
 check_scope "mixed docs and lockfile union the steps" $'fmt\nnotices\nfrontend' "docs/X.md" "Cargo.lock"
-check_scope ".github script runs fmt, frontend and interaction" $'fmt\nfrontend\ninteraction' ".github/scripts/interaction-guard.mjs"
+check_scope ".github script runs fmt, frontend and ghscripts" $'fmt\nfrontend\nghscripts' ".github/scripts/frontend-check-scope.mjs"
 check_scope "empty diff fails open to frontend" $'fmt\nfrontend'
 
 if [ "$FAILS" -eq 0 ]; then

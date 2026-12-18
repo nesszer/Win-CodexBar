@@ -12,13 +12,10 @@ Win-CodexBar separates continuous validation from release signing.
   frontend inputs changed. See "Frontend check (Blacksmith Linux)" below.
 - There is no hosted Windows fallback since 2026-12-18, when the manual
   Blacksmith Windows workflow was deleted.
-- interaction-guard.yml is a lightweight GitHub-hosted policy guard. Its issue
-  runs work, but its pull_request_target runs have ended in startup_failure
-  since 2026-12-03: GitHub's default Actions policy blocks pull_request_target
-  on public repositories. Re-enabling PR runs needs a repo Actions event
-  policy that allows pull_request_target for this workflow (Settings > Actions
-  policies; see
-  https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target).
+- There is no interaction guard since 2026-12-19, when interaction-guard.yml
+  and its script were deleted. If spam from new accounts appears, use
+  GitHub's built-in interaction limits (Settings > Moderation > Interaction
+  limits).
 
 ## CircleCI validation
 
@@ -45,7 +42,7 @@ GitHub still shows one status, `ci/circleci: pr-check`:
   crate split, before this node split), spent about 7 minutes per node on
   that duplicated cold build, with the providers test binary
   alone at about 6 minutes.
-- `-Slice ci-frontend` (the guard and scope script tests, then the frontend
+- `-Slice ci-frontend` (the frontend check scope tests, then the frontend
   install, notices, lint, anti-slop checks, build and tests) no longer runs on
   CircleCI. It moved to Linux on 2026-12-17 (ADR 0007); until then it was
   node 2 and the test-b slice was node 3, which the history below refers to.
@@ -79,7 +76,7 @@ cargo fmt --all --check
 $gitBash = Join-Path (Split-Path (Split-Path (Split-Path (git --exec-path).Trim()))) 'bin\bash.exe'
 if (-not (Test-Path -LiteralPath $gitBash -PathType Leaf)) { throw "Git Bash not found at $gitBash" }
 & $gitBash scripts/gh-safe.tests.sh
-node --test .github/scripts/interaction-guard.test.mjs
+node --test .github/scripts/frontend-check-scope.test.mjs
 pnpm --dir apps/desktop-tauri install --frozen-lockfile
 pnpm --dir apps/desktop-tauri run notices:check
 pnpm --dir apps/desktop-tauri run lint

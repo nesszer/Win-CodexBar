@@ -294,7 +294,6 @@ if ($Slice -ne '') {
         }
         if ($Slice -in @('ci', 'ci-frontend')) {
             # Forward slashes: GitHub's Linux frontend-check job runs this slice under pwsh.
-            Invoke-Step "Interaction guard script tests" "node" @("--test", ".github/scripts/interaction-guard.test.mjs")
             Invoke-Step "Frontend check scope tests" "node" @("--test", ".github/scripts/frontend-check-scope.test.mjs")
             Invoke-Step "Frontend install" "pnpm" @("--dir", "apps/desktop-tauri", "install", "--frozen-lockfile")
             Invoke-Step "Third-party notices freshness" "pnpm" @("--dir", "apps/desktop-tauri", "run", "notices:check")

@@ -48,3 +48,9 @@ Added 2026-10-12. The decision above is kept as history.
 - Update (2026-12-18): `.github/workflows/pr-check.yml` was deleted. Its
   last run was 2026-09-12 and its last five runs failed or were cancelled.
   CircleCI Windows is the only hosted Windows check.
+- Update (2026-12-19): `.github/workflows/interaction-guard.yml` and its
+  script were deleted. Its `pull_request_target` runs had failed at startup
+  since 2026-12-03, because GitHub's default policy for public repositories
+  blocks that trigger. `CI_BUDGET_MODE` in GitHub Actions now gates only
+  `frontend-check.yml`. GitHub's built-in interaction limits (Settings >
+  Moderation) are the replacement if spam appears.

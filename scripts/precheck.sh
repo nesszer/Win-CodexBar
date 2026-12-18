@@ -67,7 +67,7 @@ scope_for_files() {
   fi
 
   if printf '%s\n' "$files" | grep -qE '^\.github/scripts/'; then
-    steps+=(interaction)
+    steps+=(ghscripts)
   fi
 
   if [ "${PRECHECK_WIN_CLIPPY:-0}" = "1" ]; then
@@ -108,7 +108,7 @@ step_ciscripts() {
   pwsh -NoProfile -File scripts/circleci-pr.tests.ps1
 }
 
-step_interaction() { node --test .github/scripts/*.test.mjs; }
+step_ghscripts() { node --test .github/scripts/*.test.mjs; }
 
 step_clippy_win() {
   if [ ! -f scripts/precheck-win-clippy.sh ]; then
