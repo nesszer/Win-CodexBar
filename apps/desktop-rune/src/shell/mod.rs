@@ -7,7 +7,10 @@ use std::cell::RefCell;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use rune::{AppHandle, Display, Tray, TrayEvent, TrayIcon, TrayItem, TraySpec, Tx, Waker, WindowOptions, WindowsWindowOptions};
+use rune::{
+    AppHandle, Display, Tray, TrayEvent, TrayIcon, TrayItem, TraySpec, Tx, Waker, WindowOptions,
+    WindowsWindowOptions,
+};
 use serde_json::Value;
 
 use crate::panel::{PanelAction, PanelState};
@@ -48,7 +51,8 @@ fn primary_display() -> Option<Display> {
 
 /// Logical flyout height: the panel's content height, capped to the primary display height.
 pub fn flyout_height() -> f32 {
-    let content = PanelState::default().content_height();
+    // Size from the data the flyout opens with (the seed in proof runs), not an empty state.
+    let content = PanelState::from_env().content_height();
     match primary_display() {
         Some(display) => content.min(display.size.1 as f32 / display.scale as f32),
         None => content,
@@ -64,7 +68,9 @@ pub fn flyout_options() -> WindowOptions {
 }
 
 pub fn windows_options() -> WindowsWindowOptions {
-    WindowsWindowOptions::default().skip_taskbar(true).tool_window(true)
+    WindowsWindowOptions::default()
+        .skip_taskbar(true)
+        .tool_window(true)
 }
 
 pub fn setup(_state: &mut PanelState, _waker: Waker) {
@@ -84,7 +90,11 @@ pub fn setup(_state: &mut PanelState, _waker: Waker) {
 /// Rune runs `setup` for headless entry points too (`--snap` and friends), and `rune::is_headless`
 /// stays false without tooling features, so the tray is skipped by reading the flags here.
 fn headless_run() -> bool {
-    std::env::args().skip(1).any(|arg| ["--snap", "--tree", "--script", "--html"].iter().any(|flag| arg.starts_with(flag)))
+    std::env::args().skip(1).any(|arg| {
+        ["--snap", "--tree", "--script", "--html"]
+            .iter()
+            .any(|flag| arg.starts_with(flag))
+    })
 }
 
 fn tray_icon(session: f64, weekly: Option<f64>, has_error: bool) -> TrayIcon {
@@ -147,7 +157,9 @@ fn show_flyout() {
 /// Physical top-left for the flyout: centred under the tray icon, or bottom-right without one.
 fn anchor(tray: Option<[i32; 4]>, (width, height): (f32, f32)) -> (i32, i32) {
     let (width, height) = (width as i32, height as i32);
-    let Some(display) = primary_display() else { return (0, 0) };
+    let Some(display) = primary_display() else {
+        return (0, 0);
+    };
     let (dx, dy) = display.position;
     let (dw, dh) = (display.size.0 as i32, display.size.1 as i32);
     match tray {
@@ -200,7 +212,9 @@ pub fn publish_providers(values: Vec<Value>) {
 
 fn refresh_tray_icon(state: &PanelState) {
     let first = state.raw.first();
-    let session = first.and_then(|v| v["primary"]["usedPercent"].as_f64()).unwrap_or(0.0);
+    let session = first
+        .and_then(|v| v["primary"]["usedPercent"].as_f64())
+        .unwrap_or(0.0);
     let weekly = first.and_then(|v| v["secondary"]["usedPercent"].as_f64());
     let has_error = state.raw.iter().any(|v| !v["error"].is_null());
     let icon = tray_icon(session, weekly, has_error);
@@ -212,4 +226,3 @@ fn refresh_tray_icon(state: &PanelState) {
         }
     });
 }
-

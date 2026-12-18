@@ -97,7 +97,10 @@ impl Spend {
     }
 
     pub fn caption(&self) -> String {
-        format!("{} of {} providers have spend · local/provider estimates", self.included, self.considered)
+        format!(
+            "{} of {} providers have spend · local/provider estimates",
+            self.included, self.considered
+        )
     }
 }
 
@@ -169,7 +172,9 @@ pub fn switcher_percent(p: &Provider) -> f32 {
         .filter(|w| w.rate.minutes == Some(WEEK_MINUTES))
         .max_by(|a, b| a.rate.used.total_cmp(&b.rate.used));
     let pick = weekly.or_else(|| {
-        p.windows.iter().find(|w| matches!(w.lane, Lane::Primary | Lane::Secondary))
+        p.windows
+            .iter()
+            .find(|w| matches!(w.lane, Lane::Primary | Lane::Secondary))
     });
     pick.map_or(0.0, |w| w.rate.remaining.clamp(0.0, 100.0) as f32)
 }
@@ -196,7 +201,10 @@ fn row(w: &Window, now: DateTime<Utc>) -> Row {
         .zip(pace_kind(w.lane, rate))
         .and_then(|(p, kind)| pace_line(p, kind));
     let (pace_percent, pace_deficit) = match (&meta_text, &rate.pace) {
-        (Some(_), Some(p)) => (Some((100.0 - p.expected).clamp(0.0, 100.0) as f32), p.actual > p.expected),
+        (Some(_), Some(p)) => (
+            Some((100.0 - p.expected).clamp(0.0, 100.0) as f32),
+            p.actual > p.expected,
+        ),
         _ => (None, false),
     };
     Row {
@@ -204,18 +212,29 @@ fn row(w: &Window, now: DateTime<Utc>) -> Row {
         percent_text,
         reset_text: reset_text(rate, now),
         meta_text,
-        detail_text: rate.description_is_detail.then(|| rate.reset.clone()).flatten(),
+        detail_text: rate
+            .description_is_detail
+            .then(|| rate.reset.clone())
+            .flatten(),
         exhausted: rate.exhausted,
         fill: shown as f32,
         pace_percent,
         pace_deficit,
-        markers: WARNING_USED.iter().rev().map(|t| (100.0 - t) as f32).collect(),
+        markers: WARNING_USED
+            .iter()
+            .rev()
+            .map(|t| (100.0 - t) as f32)
+            .collect(),
     }
 }
 
 fn reset_text(rate: &RateWindow, now: DateTime<Utc>) -> Option<String> {
     let Some(at) = rate.resets_at else {
-        return if rate.description_is_detail { None } else { rate.reset.clone() };
+        return if rate.description_is_detail {
+            None
+        } else {
+            rate.reset.clone()
+        };
     };
     let secs = (at - now).num_milliseconds() as f64 / 1000.0;
     Some(match (countdown(secs), rate.regenerates) {
@@ -233,11 +252,13 @@ fn pace_kind(lane: Lane, rate: &RateWindow) -> Option<PaceKind> {
     }
     match lane {
         Lane::Tertiary => None,
-        Lane::Primary | Lane::Secondary => Some(if rate.minutes.unwrap_or(WEEK_MINUTES) <= SESSION_MINUTES {
-            PaceKind::Session
-        } else {
-            PaceKind::Weekly
-        }),
+        Lane::Primary | Lane::Secondary => {
+            Some(if rate.minutes.unwrap_or(WEEK_MINUTES) <= SESSION_MINUTES {
+                PaceKind::Session
+            } else {
+                PaceKind::Weekly
+            })
+        }
     }
 }
 
@@ -282,20 +303,36 @@ fn provider_from_value(v: &Value) -> Option<Provider> {
         let label = string(v, "primaryLabel")
             .or_else(|| fallback_label(rate.minutes))
             .unwrap_or_else(|| "Primary".to_string());
-        windows.push(Window { label, lane: Lane::Primary, rate });
+        windows.push(Window {
+            label,
+            lane: Lane::Primary,
+            rate,
+        });
     }
     if let Some(rate) = v.get("secondary").and_then(rate_window) {
         let label = string(v, "secondaryLabel")
             .or_else(|| fallback_label(rate.minutes))
             .unwrap_or_else(|| "Secondary".to_string());
-        windows.push(Window { label, lane: Lane::Secondary, rate });
+        windows.push(Window {
+            label,
+            lane: Lane::Secondary,
+            rate,
+        });
     }
     if let Some(rate) = v.get("modelSpecific").and_then(rate_window) {
-        windows.push(Window { label: "Model-specific".to_string(), lane: Lane::Tertiary, rate });
+        windows.push(Window {
+            label: "Model-specific".to_string(),
+            lane: Lane::Tertiary,
+            rate,
+        });
     }
     if let Some(rate) = v.get("tertiary").and_then(rate_window) {
         let label = string(v, "tertiaryLabel").unwrap_or_else(|| "Tertiary".to_string());
-        windows.push(Window { label, lane: Lane::Tertiary, rate });
+        windows.push(Window {
+            label,
+            lane: Lane::Tertiary,
+            rate,
+        });
     }
     Some(Provider {
         name: string(v, "displayName").unwrap_or_else(|| id.clone()),
@@ -323,7 +360,10 @@ fn rate_window(v: &Value) -> Option<RateWindow> {
         informational: flag(v, "isInformational"),
         exhausted: flag(v, "isExhausted"),
         description_is_detail: flag(v, "descriptionIsDetail"),
-        pace: v.get("pace").filter(|p| p.is_object()).map(|p| pace(p, used)),
+        pace: v
+            .get("pace")
+            .filter(|p| p.is_object())
+            .map(|p| pace(p, used)),
     })
 }
 
@@ -359,7 +399,11 @@ fn ago(n: i64, unit: &str) -> String {
 }
 
 fn string(v: &Value, key: &str) -> Option<String> {
-    v.get(key)?.as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
+    v.get(key)?
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
 }
 
 fn num(v: &Value, key: &str) -> Option<f64> {
@@ -371,7 +415,9 @@ fn flag(v: &Value, key: &str) -> bool {
 }
 
 fn parse_date(s: &str) -> Option<DateTime<Utc>> {
-    DateTime::parse_from_rfc3339(s).ok().map(|d| d.with_timezone(&Utc))
+    DateTime::parse_from_rfc3339(s)
+        .ok()
+        .map(|d| d.with_timezone(&Utc))
 }
 
 #[cfg(test)]
@@ -389,7 +435,10 @@ mod tests {
         let session = &card_rows[0];
         assert_eq!(session.percent_text, "66% left");
         assert_eq!(session.reset_text.as_deref(), Some("Resets in 2h 10m"));
-        assert_eq!(session.meta_text.as_deref(), Some("6% in deficit · Lasts until reset"));
+        assert_eq!(
+            session.meta_text.as_deref(),
+            Some("6% in deficit · Lasts until reset")
+        );
         assert_eq!(session.pace_percent, Some(72.0));
         assert!(session.pace_deficit);
         assert_eq!(session.markers, vec![10.0, 30.0]);
@@ -399,6 +448,9 @@ mod tests {
     fn spend_total_is_an_estimate_while_providers_lack_spend() {
         let spend = load_spend_from(SPEND3).unwrap();
         assert_eq!(spend.total_text(), "~$0.00");
-        assert_eq!(spend.caption(), "1 of 3 providers have spend · local/provider estimates");
+        assert_eq!(
+            spend.caption(),
+            "1 of 3 providers have spend · local/provider estimates"
+        );
     }
 }

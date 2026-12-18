@@ -57,7 +57,11 @@ impl PanelState {
             .ok()
             .and_then(|path| std::fs::read_to_string(path).ok())
             .and_then(|text| model::load_spend_from(&text));
-        Self { raw, spend, ..Self::default() }
+        Self {
+            raw,
+            spend,
+            ..Self::default()
+        }
     }
 
     pub fn set_providers(&mut self, raw: Vec<Value>) {
@@ -71,7 +75,11 @@ impl PanelState {
     /// Flyout height in logical px for the current data (GPUI layout constants).
     pub fn content_height(&self) -> f32 {
         let cards = self.visible_providers();
-        let spend_h = if self.selected.is_none() && self.spend.is_some() { SPEND_H } else { 0.0 };
+        let spend_h = if self.selected.is_none() && self.spend.is_some() {
+            SPEND_H
+        } else {
+            0.0
+        };
         let cards_h: f32 = cards.iter().map(card_height).sum::<f32>()
             + CARD_SEP_H * cards.len().saturating_sub(1) as f32;
         2.0 * SURFACE_PAD + GRID_H + GRID_DIVIDER_H + spend_h + cards_h + FOOTER_H
@@ -92,7 +100,12 @@ pub fn view(s: &PanelState, _: &mut Cx<PanelState>) -> El {
     let all = model::providers_from_values(&s.raw);
     let selected = s.selected.filter(|&i| i < all.len());
 
-    let mut body = col().w_full().grow(1.0).min_h(0.0).gap(0.0).scroll(ScrollSpec::default());
+    let mut body = col()
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .gap(0.0)
+        .scroll(ScrollSpec::default());
     if selected.is_none() {
         if let Some(spend) = &s.spend {
             body = body.child(spend_section(&t, spend));
@@ -112,7 +125,12 @@ pub fn view(s: &PanelState, _: &mut Cx<PanelState>) -> El {
         body = body.child(card(&t, p, now));
     }
 
-    col().w_full().h_full().fill(t.bg).px(SURFACE_PAD).py(1.0)
+    col()
+        .w_full()
+        .h_full()
+        .fill(t.bg)
+        .px(SURFACE_PAD)
+        .py(1.0)
         .child(tab_bar(&t, &all, selected))
         .child(divider(tint(0.08), 14.0, 7.0))
         .child(body)
@@ -120,10 +138,18 @@ pub fn view(s: &PanelState, _: &mut Cx<PanelState>) -> El {
 }
 
 fn tab_bar(t: &Palette, all: &[Provider], selected: Option<usize>) -> El {
-    let overview_fill = if selected.is_none() { t.selection } else { tint(0.0) };
+    let overview_fill = if selected.is_none() {
+        t.selection
+    } else {
+        tint(0.0)
+    };
     let mut bar = row().w_full().px(16.0).py(8.0).gap(8.0);
     bar = bar.child(
-        el().key("tab-overview").focusable(true).size(26.0, 30.0).radius(6.0).fill(overview_fill)
+        el().key("tab-overview")
+            .focusable(true)
+            .size(26.0, 30.0)
+            .radius(6.0)
+            .fill(overview_fill)
             .on_press(|s: &mut PanelState| s.selected = None)
             .child(overview_glyph(t, selected.is_none())),
     );
@@ -135,7 +161,11 @@ fn tab_bar(t: &Palette, all: &[Provider], selected: Option<usize>) -> El {
             .font(TextStyle::new(10.0, 600.0))
             .color(chip_color);
         bar = bar.child(
-            el().key(format!("tab-{}", p.id)).focusable(true).size(26.0, 30.0).radius(6.0).fill(fill)
+            el().key(format!("tab-{}", p.id))
+                .focusable(true)
+                .size(26.0, 30.0)
+                .radius(6.0)
+                .fill(fill)
                 .on_press(move |s: &mut PanelState| s.selected = Some(i))
                 .child(chip),
         );
@@ -146,32 +176,67 @@ fn tab_bar(t: &Palette, all: &[Provider], selected: Option<usize>) -> El {
 fn overview_glyph(t: &Palette, active: bool) -> El {
     let c = if active { t.ink } else { t.text };
     let square = |color: Color| el().size(6.0, 6.0).radius(1.0).fill(color);
-    col().gap(2.0).px(10.0).py(8.0)
+    col()
+        .gap(2.0)
+        .px(10.0)
+        .py(8.0)
         .child(row().gap(2.0).child(square(c)).child(square(c)))
         .child(row().gap(2.0).child(square(c)).child(square(c)))
 }
 
 fn spend_section(t: &Palette, spend: &Spend) -> El {
-    col().w_full().px(20.0).py(10.0).gap(2.0)
+    col()
+        .w_full()
+        .px(20.0)
+        .py(10.0)
+        .gap(2.0)
         .child(
-            row().gap(4.0)
-                .child(text("Usage & Spend").font(TextStyle::new(13.0, 600.0)).color(t.text))
-                .child(text(format!("· {}", spend.period)).font(TextStyle::new(13.0, 400.0)).color(t.text_2)),
+            row()
+                .gap(4.0)
+                .child(
+                    text("Usage & Spend")
+                        .font(TextStyle::new(13.0, 600.0))
+                        .color(t.text),
+                )
+                .child(
+                    text(format!("· {}", spend.period))
+                        .font(TextStyle::new(13.0, 400.0))
+                        .color(t.text_2),
+                ),
         )
-        .child(text(spend.total_text()).font(TextStyle::new(17.0, 700.0)).color(t.text))
+        .child(
+            text(spend.total_text())
+                .font(TextStyle::new(17.0, 700.0))
+                .color(t.text),
+        )
         .child(small(spend.caption(), t.text_2))
 }
 
 fn card(t: &Palette, p: &Provider, now: DateTime<Utc>) -> El {
     let accent_color = accent(&p.id);
-    let subtitle = row().w_full().justify_between().gap(8.0)
+    let subtitle = row()
+        .w_full()
+        .justify_between()
+        .gap(8.0)
         .child(small(model::relative_updated(p.updated_at, now), t.text_2))
         .child(small(p.plan.clone().unwrap_or_default(), t.text_2));
-    let header = col().w_full().gap(2.0)
-        .child(text(p.name.clone()).font(TextStyle::new(13.0, 600.0)).color(t.text))
+    let header = col()
+        .w_full()
+        .gap(2.0)
+        .child(
+            text(p.name.clone())
+                .font(TextStyle::new(13.0, 600.0))
+                .color(t.text),
+        )
         .child(small(p.email.clone().unwrap_or_default(), t.text_2))
         .child(subtitle);
-    let mut content = col().w_full().px(20.0).py(6.0).gap(6.0).child(header).child(divider(tint(0.12), 0.0, 6.0));
+    let mut content = col()
+        .w_full()
+        .px(20.0)
+        .py(6.0)
+        .gap(6.0)
+        .child(header)
+        .child(divider(tint(0.12), 0.0, 6.0));
     if let Some(err) = &p.error {
         content = content.child(small(err.clone(), t.error));
         return content;
@@ -185,10 +250,19 @@ fn card(t: &Palette, p: &Provider, now: DateTime<Utc>) -> El {
 
 fn metric(t: &Palette, r: &Row, accent_color: Color) -> El {
     // Tauri key: "Session 66% left" on the left, the reset text right-aligned, then the bar.
-    let head = row().w_full().justify_between().gap(8.0)
-        .child(text(format!("{} {}", r.label, r.percent_text)).font(TextStyle::new(13.0, 600.0)).color(t.text))
+    let head = row()
+        .w_full()
+        .justify_between()
+        .gap(8.0)
+        .child(
+            text(format!("{} {}", r.label, r.percent_text))
+                .font(TextStyle::new(13.0, 600.0))
+                .color(t.text),
+        )
         .child(small(r.reset_text.clone().unwrap_or_default(), t.text_2));
-    let mut m = col().w_full().gap(5.0)
+    let mut m = col()
+        .w_full()
+        .gap(5.0)
         .child(head)
         .child(bar(t, r, accent_color));
     if let Some(meta) = &r.meta_text {
@@ -236,33 +310,85 @@ fn bar(t: &Palette, r: &Row, accent_color: Color) -> El {
             .iter()
             .find(|(x, w, _)| mid >= *x && mid < x + w)
             .map(|(_, _, c)| *c)
-            .unwrap_or(if mid < fill_x { accent_color } else { tint(0.1) });
+            .unwrap_or(if mid < fill_x {
+                accent_color
+            } else {
+                tint(0.1)
+            });
         bar_row = bar_row.child(el().size(b - a, BAR_H).fill(color));
     }
     bar_row
 }
 
 fn footer(t: &Palette) -> El {
-    col().w_full().padding(0.0).gap(0.0)
+    col()
+        .w_full()
+        .padding(0.0)
+        .gap(0.0)
         .child(divider(tint(0.08), 14.0, 5.0))
-        .child(footer_row(t, "footer-refresh", "Refresh".to_string(), Some("Ctrl+R"), PanelAction::Refresh))
-        .child(footer_row(t, "footer-settings", "Settings...".to_string(), Some("Ctrl+,"), PanelAction::Settings))
-        .child(footer_row(t, "footer-about", format!("About CodexBar (v{APP_VERSION})"), None, PanelAction::About))
-        .child(footer_row(t, "footer-quit", "Quit".to_string(), Some("Ctrl+Q"), PanelAction::Quit))
+        .child(footer_row(
+            t,
+            "footer-refresh",
+            "Refresh".to_string(),
+            Some("Ctrl+R"),
+            PanelAction::Refresh,
+        ))
+        .child(footer_row(
+            t,
+            "footer-settings",
+            "Settings...".to_string(),
+            Some("Ctrl+,"),
+            PanelAction::Settings,
+        ))
+        .child(footer_row(
+            t,
+            "footer-about",
+            format!("About CodexBar (v{APP_VERSION})"),
+            None,
+            PanelAction::About,
+        ))
+        .child(footer_row(
+            t,
+            "footer-quit",
+            "Quit".to_string(),
+            Some("Ctrl+Q"),
+            PanelAction::Quit,
+        ))
 }
 
-fn footer_row(t: &Palette, key: &str, label: String, shortcut: Option<&str>, action: PanelAction) -> El {
-    let mut r = row().key(key).focusable(true).w_full().px(15.0).py(4.0).gap(6.0).justify_between()
+fn footer_row(
+    t: &Palette,
+    key: &str,
+    label: String,
+    shortcut: Option<&str>,
+    action: PanelAction,
+) -> El {
+    let mut r = row()
+        .key(key)
+        .focusable(true)
+        .w_full()
+        .px(15.0)
+        .py(4.0)
+        .gap(6.0)
+        .justify_between()
         .on_press(move |s: &mut PanelState| s.actions.push(action))
         .child(text(label).font(TextStyle::new(13.0, 400.0)).color(t.text));
     if let Some(keys) = shortcut {
-        r = r.child(text(keys.to_string()).font(TextStyle::new(13.0, 400.0)).color(t.text.alpha(0.45)));
+        r = r.child(
+            text(keys.to_string())
+                .font(TextStyle::new(13.0, 400.0))
+                .color(t.text.alpha(0.45)),
+        );
     }
     r
 }
 
 fn divider(color: Color, margin_x: f32, margin_y: f32) -> El {
-    col().w_full().px(margin_x).py(margin_y).child(el::hairline(color).w_full())
+    col()
+        .w_full()
+        .px(margin_x)
+        .py(margin_y)
+        .child(el::hairline(color).w_full())
 }
 
 fn small(content: String, color: Color) -> El {
@@ -276,7 +402,8 @@ fn card_height(p: &Provider) -> f32 {
     }
     let now = Utc::now();
     let rows = model::rows(p, now);
-    let metrics: f32 = rows.iter().map(row_height).sum::<f32>() + 12.0 * rows.len().saturating_sub(1) as f32;
+    let metrics: f32 =
+        rows.iter().map(row_height).sum::<f32>() + 12.0 * rows.len().saturating_sub(1) as f32;
     6.0 + 33.0 + 6.0 + 1.0 + 16.0 + metrics + 6.0
 }
 
@@ -307,7 +434,10 @@ mod tests {
 
     #[test]
     fn quit_press_pushes_quit_action() {
-        let env = Env { system_dark: true, scale: 2.0 };
+        let env = Env {
+            system_dark: true,
+            scale: 2.0,
+        };
         let mut rt = Runtime::new(PanelState::default(), view, (310.0, 720.0), env);
         rt.frame(0.0);
         let (x, y) = rt.find("footer-quit").unwrap();

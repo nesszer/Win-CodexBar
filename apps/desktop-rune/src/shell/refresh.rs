@@ -4,10 +4,12 @@
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
-use codexbar::core::{FetchContext, ProviderError, ProviderFetchResult, ProviderId, RateWindow, TokenAccountStore};
+use codexbar::core::{
+    FetchContext, ProviderError, ProviderFetchResult, ProviderId, RateWindow, TokenAccountStore,
+};
+use codexbar::logging::safe_error_message;
 use codexbar::providers::fetch_context_builder::build_fetch_context;
 use codexbar::providers::instantiate_provider;
-use codexbar::logging::safe_error_message;
 use codexbar::settings::{ApiKeys, ManualCookies, Settings};
 use serde_json::{Value, json};
 
@@ -79,9 +81,10 @@ pub fn fetch_all() -> Vec<Value> {
                     return error_value(id, &ProviderError::Timeout);
                 };
                 let provider = instantiate_provider(id);
-                let outcome = tokio::time::timeout(fetch_timeout(id, &ctx), provider.fetch_usage(&ctx))
-                    .await
-                    .unwrap_or(Err(ProviderError::Timeout));
+                let outcome =
+                    tokio::time::timeout(fetch_timeout(id, &ctx), provider.fetch_usage(&ctx))
+                        .await
+                        .unwrap_or(Err(ProviderError::Timeout));
                 match outcome {
                     Ok(result) => snapshot_value(id, &result),
                     Err(err) => error_value(id, &err),
@@ -137,4 +140,3 @@ fn error_value(id: ProviderId, err: &ProviderError) -> Value {
         "secondary": null,
     })
 }
-
