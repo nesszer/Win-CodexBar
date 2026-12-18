@@ -23,6 +23,8 @@ use crate::settings::ui;
 mod gemini_cli;
 mod jetbrains;
 mod kiro;
+mod openrouter;
+mod vercel;
 mod vertex_ai;
 
 const MAX_COOKIE_HEADER_LEN: usize = 64 * 1024;
@@ -34,6 +36,8 @@ pub struct State {
     user_agent: Silo<TextEdit>,
     jetbrains_path: Silo<TextEdit>,
     jetbrains_found: Silo<Vec<PathBuf>>,
+    openrouter_token: Silo<TextEdit>,
+    vercel_token: Silo<TextEdit>,
     storage_error: Silo<String>,
 }
 
@@ -128,6 +132,8 @@ pub fn sections(
         ProviderId::Gemini => out.push(gemini_cli::section(s, id)),
         ProviderId::JetBrains => out.push(jetbrains::section(s, id, k)),
         ProviderId::Kiro => out.push(kiro::section(s)),
+        ProviderId::OpenRouter => out.push(openrouter::section(s, k)),
+        ProviderId::Vercel => out.push(vercel::section(s, k)),
         ProviderId::VertexAI => out.push(vertex_ai::section(s, id)),
         _ => {}
     }
