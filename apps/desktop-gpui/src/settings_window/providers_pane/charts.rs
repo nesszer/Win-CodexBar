@@ -10,10 +10,14 @@
 //! cache is not invalidated. Dashboard data is used only when the cached OpenAI account email
 //! matches this provider's email.
 //! OpenAI API usage chart (openaiapi, groq) lives in api_usage_chart.rs, fed from ProviderDetail.open_ai_api_usage.
-//! Bar animation is not ported.
+//! Bar grow-in: ported (600 ms ease-out cubic, 20 ms stagger per bar, capped at 30 bars; see
+//! bar_grow_progress). Not ported: Tauri skips the animation under prefers-reduced-motion; GPUI here does not check it.
 use super::*;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::time::Duration;
+
+use gpui::{Animation, AnimationExt};
 
 use codexbar::core::{OpenAIDashboardCacheStore, RateWindow as CoreRateWindow};
 use codexbar::providers::chart::build_chart_snapshot;
@@ -275,6 +279,26 @@ fn last_n<T>(mut rows: Vec<T>, n: usize) -> Vec<T> {
     }
 }
 
+/// Tauri useChartAnimation.ts: each bar grows over this many ms after its stagger delay.
+const BAR_GROW_MS: f32 = 600.0;
+/// Tauri useChartAnimation.ts: delay between neighbouring bars.
+const BAR_STAGGER_MS: f32 = 20.0;
+/// Tauri useChartAnimation.ts: bars past this index start with the same delay as this one.
+const BAR_STAGGER_MAX: usize = 30;
+
+fn bar_grow_delay_ms(index: usize) -> f32 {
+    index.min(BAR_STAGGER_MAX) as f32 * BAR_STAGGER_MS
+}
+
+/// Growth progress of bar `index` at `delta` (0..1 over the whole animation), with ease-out cubic.
+fn bar_grow_progress(delta: f32, index: usize) -> f32 {
+    let delay = bar_grow_delay_ms(index);
+    let total = delay + BAR_GROW_MS;
+    let elapsed = delta.clamp(0.0, 1.0) * total;
+    let t = ((elapsed - delay) / BAR_GROW_MS).clamp(0.0, 1.0);
+    1.0 - (1.0 - t).powi(3)
+}
+
 /// One column per value, scaled so the largest value is CHART_H tall, with a range and summary footer.
 fn charts_bars(values: &[f64], colour: u32, first: &str, last: &str, summary: String) -> Div {
     let max = values.iter().cloned().fold(0.0_f64, f64::max);
@@ -291,6 +315,16 @@ fn charts_bars(values: &[f64], colour: u32, first: &str, last: &str, summary: St
         } else {
             0.0
         };
+        let total_ms = (bar_grow_delay_ms(index) + BAR_GROW_MS) as u64;
+        let grow = div()
+            .w_full()
+            .h(px(height))
+            .bg(Hsla::from(rgb(colour)))
+            .with_animation(
+                ("charts-bar-grow", index),
+                Animation::new(Duration::from_millis(total_ms)),
+                move |el, delta| el.h(px(height * bar_grow_progress(delta, index))),
+            );
         bars = bars.child(
             div()
                 .id(("charts-bar", index))
@@ -298,7 +332,7 @@ fn charts_bars(values: &[f64], colour: u32, first: &str, last: &str, summary: St
                 .h_full()
                 .flex()
                 .items_end()
-                .child(div().w_full().h(px(height)).bg(Hsla::from(rgb(colour)))),
+                .child(grow),
         );
     }
     let range = SharedString::from(format!("{first} – {last}"));
@@ -683,5 +717,20 @@ mod tests {
         assert_eq!(service_colour("GitHub Review", 0), SERVICE_REVIEW_RGB);
         assert_eq!(service_colour("API usage", 0), SERVICE_API_RGB);
         assert_eq!(service_colour("other", 6), SERVICE_SLOTS[1]);
+    }
+
+    #[test]
+    fn bar_grow_progress_follows_tauri_timing() {
+        let close = |a: f32, b: f32| (a - b).abs() < 1e-4;
+        // First bar: starts at 0, is half-way at half its 600 ms, ends at 1.
+        assert!(close(bar_grow_progress(0.0, 0), 0.0));
+        assert!(close(bar_grow_progress(0.5, 0), 0.875));
+        assert!(close(bar_grow_progress(1.0, 0), 1.0));
+        // Bar 30 waits 600 ms, so nothing shows before 600 of 1200 ms.
+        assert!(close(bar_grow_delay_ms(30), 600.0));
+        assert!(close(bar_grow_progress(0.5, 30), 0.0));
+        // Bars past 30 use the same delay as bar 30.
+        assert!(close(bar_grow_delay_ms(45), 600.0));
+        assert!(close(bar_grow_progress(1.0, 45), 1.0));
     }
 }
