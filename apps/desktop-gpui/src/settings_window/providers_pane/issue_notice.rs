@@ -3,7 +3,7 @@
 //! error_state), the privacy-safe detail line while collapsed, the Show/Hide details toggle
 //! (per provider, kept in a thread_local; hidden by default when hide_personal_info is on),
 //! and the error text with emails hidden under hide_personal_info.
-//! Not ported: the 900 ms "copied" label on the copy button (needs a per-view flag).
+//! The copy button reads "Copied" for 900 ms after a click, as in Tauri.
 use super::*;
 use codexbar::core::{PersonalInfoRedactor, ProviderStateKind};
 use gpui::ClipboardItem;
@@ -13,7 +13,12 @@ use std::collections::HashMap;
 thread_local! {
     /// Show/Hide details choices made this session. A missing entry uses the default.
     static DETAILS_SHOWN: RefCell<HashMap<ProviderId, bool>> = RefCell::new(HashMap::new());
+    /// The provider whose copy button shows "Copied", with a click counter so an
+    /// older timer does not clear a newer click.
+    static COPIED: RefCell<Option<(ProviderId, u64)>> = const { RefCell::new(None) };
 }
+
+const COPIED_FOR: std::time::Duration = std::time::Duration::from_millis(900);
 
 /// Locale key for the state-label preview (Tauri describeProviderState labelKey).
 fn state_label_key(kind: ProviderStateKind) -> K {
@@ -70,11 +75,33 @@ impl SettingsView {
         let shown =
             PersonalInfoRedactor::hide_emails_in_text(Some(&error), hide).unwrap_or_default();
         let copy_text = format!("{name}: {shown}");
-        let copy = Self::button("prov-issue-copy", self.t(K::ActionCopyError), false).on_click(
-            move |_, _, cx| {
+        let copied = COPIED.with(|c| c.borrow().is_some_and(|(p, _)| p == id));
+        let label = if copied {
+            self.t(K::PanelCopied)
+        } else {
+            self.t(K::ActionCopyError)
+        };
+        let copy = Self::button("prov-issue-copy", label, false).on_click(cx.listener(
+            move |_, _, _, cx| {
                 cx.write_to_clipboard(ClipboardItem::new_string(copy_text.clone()));
+                let n = COPIED.with(|c| {
+                    let n = c.borrow().map_or(0, |(_, n)| n + 1);
+                    *c.borrow_mut() = Some((id, n));
+                    n
+                });
+                cx.notify();
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(COPIED_FOR).await;
+                    COPIED.with(|c| {
+                        if c.borrow().is_some_and(|(_, m)| m == n) {
+                            *c.borrow_mut() = None;
+                        }
+                    });
+                    this.update(cx, |_, cx| cx.notify()).ok();
+                })
+                .detach();
             },
-        );
+        ));
         let header = div()
             .flex()
             .items_center()

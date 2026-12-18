@@ -11,7 +11,8 @@
 //! matches this provider's email.
 //! OpenAI API usage chart (openaiapi, groq) lives in api_usage_chart.rs, fed from ProviderDetail.open_ai_api_usage.
 //! Bar grow-in: ported (600 ms ease-out cubic, 20 ms stagger per bar, capped at 30 bars; see
-//! bar_grow_progress). Not ported: Tauri skips the animation under prefers-reduced-motion; GPUI here does not check it.
+//! bar_grow_progress). Reduced motion: ported. When Windows client-area animations are off
+//! (SPI_GETCLIENTAREAANIMATION), bars draw at full height with no grow-in, as Tauri does under prefers-reduced-motion.
 use super::*;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -299,6 +300,34 @@ fn bar_grow_progress(delta: f32, index: usize) -> f32 {
     1.0 - (1.0 - t).powi(3)
 }
 
+/// Windows "Show animations in Windows" (SPI_GETCLIENTAREAANIMATION). Off skips the grow-in.
+/// A failed query keeps the animation.
+#[cfg(windows)]
+fn client_area_animation_enabled() -> bool {
+    use std::ffi::c_void;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
+    };
+    use windows::core::BOOL;
+    let mut enabled = BOOL(1);
+    let queried = unsafe {
+        SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            Some(&mut enabled as *mut BOOL as *mut c_void),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+    };
+    match queried {
+        Ok(()) => enabled.as_bool(),
+        Err(_) => true,
+    }
+}
+
+#[cfg(not(windows))]
+fn client_area_animation_enabled() -> bool {
+    true
+}
 /// One column per value, scaled so the largest value is CHART_H tall, with a range and summary footer.
 fn charts_bars(values: &[f64], colour: u32, first: &str, last: &str, summary: String) -> Div {
     let max = values.iter().cloned().fold(0.0_f64, f64::max);
@@ -309,22 +338,25 @@ fn charts_bars(values: &[f64], colour: u32, first: &str, last: &str, summary: St
         .flex()
         .items_end()
         .gap(px(2.0));
+    let animate = client_area_animation_enabled();
     for (index, value) in values.iter().enumerate() {
         let height = if max > 0.0 {
             (*value / max) as f32 * CHART_H
         } else {
             0.0
         };
-        let total_ms = (bar_grow_delay_ms(index) + BAR_GROW_MS) as u64;
-        let grow = div()
-            .w_full()
-            .h(px(height))
-            .bg(Hsla::from(rgb(colour)))
-            .with_animation(
+        let bar = div().w_full().h(px(height)).bg(Hsla::from(rgb(colour)));
+        let grow = if animate {
+            let total_ms = (bar_grow_delay_ms(index) + BAR_GROW_MS) as u64;
+            bar.with_animation(
                 ("charts-bar-grow", index),
                 Animation::new(Duration::from_millis(total_ms)),
                 move |el, delta| el.h(px(height * bar_grow_progress(delta, index))),
-            );
+            )
+            .into_any_element()
+        } else {
+            bar.into_any_element()
+        };
         bars = bars.child(
             div()
                 .id(("charts-bar", index))
