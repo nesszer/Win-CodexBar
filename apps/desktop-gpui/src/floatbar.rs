@@ -784,6 +784,7 @@ pub fn open(cx: &mut App) {
         },
         move |window, cx| {
             set_native_styles(window, click_through);
+            crate::window_place::pin_origin(window, bounds.origin, cx);
             let view = cx.new(|cx| {
                 cx.observe(&crate::store(cx), |this: &mut FloatBar, _, cx| {
                     this.reload(cx)

@@ -32,6 +32,7 @@ mod theme;
 mod tray;
 mod tray_plan;
 mod usage_spend;
+mod window_place;
 
 use std::borrow::Cow;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -1267,6 +1268,7 @@ fn open_flyout(anchor: Option<tray::Anchor>, cx: &mut App) {
             ..Default::default()
         },
         move |window, cx| {
+            window_place::pin_origin(window, bounds.origin, cx);
             cx.new(|cx| {
                 let focus = cx.focus_handle();
                 window.focus(&focus, cx);
