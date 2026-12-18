@@ -25,6 +25,12 @@ Win-CodexBar, bir düzine pano açmadan yapay zekâ kodlama araçlarının kulla
 - Kullanım, maliyet, yapılandırma, tanılama ve geri döngü entegrasyonlarını betiklemek için **kurulu yerel CLI**.
 - WebView2 ve VC++ çalışma zamanı önyüklemesi ile SHA-256 sağlama toplamı dosyaları içeren **yükleyici ve taşınabilir derlemeler**.
 
+> [!WARNING]
+> **Windows Defender veya SmartScreen, Win-CodexBar için uyarı verebilir ya da onu engelleyebilir.** Sürümler henüz kod imzalı değil: SignPath Foundation projeyi onayladı ve Release sertifikası verildiğinde imzalama açılacak. Bazı antivirüs motorları da tarayıcı çerez içe aktarma özelliğini (çerezleri kötü amaçlı yazılımlar gibi Windows DPAPI ile okur) `Trojan:Win32/Wacatac.B!ml` gibi makine öğrenimi tespitleriyle işaretleyebilir. Bunlar hatalı pozitiftir. "Windows bilgisayarınızı korudu" ekranında **Ek bilgi**'ye, ardından **Yine de çalıştır**'a tıklayın. Her sürüm VirusTotal'da taranır (bağlantılar sürüm notlarının sonunda). Güncellemeler ve bildirimler: [#1356](https://github.com/nesszer/Win-CodexBar/issues/1356).
+
+> [!IMPORTANT]
+> Resmi indirme kaynakları yalnızca [GitHub Releases](https://github.com/nesszer/Win-CodexBar/releases) ve `winget install Finesssee.Win-CodexBar`'dir. CodexBar'ı başka sitelerden kurmayın ve birinin "çözüm" diye paylaştığı komutları yapıştırmayın.
+
 ## Kurulum
 
 Windows Paket Yöneticisi ile kurun:

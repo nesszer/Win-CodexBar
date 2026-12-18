@@ -107,6 +107,12 @@
 - StepFun Oasis 在存在 access/refresh 组合 token 时可刷新过期 token。
 - 托盘和设置 UI 显示更丰富的 Ollama pace windows 与 Antigravity per-model quota windows。
 
+> [!WARNING]
+> **Windows Defender 或 SmartScreen 可能会警告或拦截 Win-CodexBar。** 发布版本尚未进行代码签名：SignPath Foundation 已批准本项目，签发 Release 证书后即会开启签名。部分杀毒引擎还会因浏览器 Cookie 导入功能（与恶意软件一样使用 Windows DPAPI 读取 Cookie）而触发机器学习检测，例如 `Trojan:Win32/Wacatac.B!ml`。这些都是误报。看到“Windows 已保护你的电脑”时，点击**更多信息**，再点击**仍要运行**。每个版本都会在 VirusTotal 上扫描（链接在发布说明末尾）。更新与反馈：[#1356](https://github.com/nesszer/Win-CodexBar/issues/1356)。
+
+> [!IMPORTANT]
+> 唯一官方下载渠道是 [GitHub Releases](https://github.com/nesszer/Win-CodexBar/releases) 和 `winget install Finesssee.Win-CodexBar`。请勿从其他网站安装 CodexBar，也不要粘贴他人发布的所谓“修复”命令。
+
 ## 快速开始
 
 ```powershell

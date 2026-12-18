@@ -25,6 +25,12 @@ Win-CodexBar es una aplicación de bandeja del sistema para Windows que mantiene
 - **CLI local instalada** para consultar uso, costo, configuración, diagnóstico e integraciones de bucle local.
 - **Compilaciones con instalador y portable** con arranque de WebView2 Runtime, arranque de VC++ Runtime y archivos de suma de verificación SHA-256.
 
+> [!WARNING]
+> **Windows Defender o SmartScreen pueden advertir sobre Win-CodexBar o bloquearlo.** Las versiones aún no tienen firma de código: SignPath Foundation aprobó el proyecto y la firma se activará cuando emita el certificado Release. Algunos antivirus también marcan la importación de cookies del navegador (lee las cookies con Windows DPAPI, igual que el malware) con detecciones de aprendizaje automático como `Trojan:Win32/Wacatac.B!ml`. Son falsos positivos. Si ves "Windows protegió tu PC", haz clic en **Más información** y luego en **Ejecutar de todas formas**. Cada versión se analiza en VirusTotal (enlaces al final de las notas de la versión). Novedades y reportes: [#1356](https://github.com/nesszer/Win-CodexBar/issues/1356).
+
+> [!IMPORTANT]
+> Las únicas descargas oficiales son [GitHub Releases](https://github.com/nesszer/Win-CodexBar/releases) y `winget install Finesssee.Win-CodexBar`. No instales CodexBar desde otros sitios ni pegues comandos que alguien publique como "solución".
+
 ## Instalación
 
 Instalar con el Administrador de Paquetes de Windows:
