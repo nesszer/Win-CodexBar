@@ -1,5 +1,7 @@
 # Win-CodexBar
 
+[![VirusTotal：發行版本已掃描，報告連結在發行說明末尾](https://img.shields.io/badge/VirusTotal-releases_scanned-3d3d44?labelColor=232326)](https://github.com/nesszer/Win-CodexBar/releases/latest)
+
 [English](./README.md) | [简体中文](./README.zh-CN.md) | [繁體中文（臺灣）](./README.zh-TW.md) | [日本語](./README.ja-JP.md) | [한국어](./README.ko-KR.md) | [Español mexicano](./README.es-MX.md) | [Português (Brasil)](./README.pt-BR.md) | [Türkçe](./README.tr-TR.md)
 
 [CodexBar](https://github.com/steipete/CodexBar) 的 Windows 移植版 —— 一個系統系統匣應用，讓你隨時掌握各個 AI 程式設計工具的用量額度。
