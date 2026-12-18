@@ -5,9 +5,9 @@ param([string]$Out, [string]$Pass = 'snap')
 $ErrorActionPreference = 'Continue'
 $src = Join-Path $env:USERPROFILE 'gpui-spike\eval'
 $exe = Join-Path $env:USERPROFILE 'cargo-target\gpui-spike\release\codexbar-desktop-gpui.exe'
-$dir = Join-Path $env:APPDATA 'CodexBar'; $cfg = Join-Path $dir 'settings.json'; $geo = Join-Path $dir 'window_geometry.json'
+$dir = Join-Path $env:APPDATA 'CodexBar'; $cfg = Join-Path $dir 'settings.json'; $geo = Join-Path $dir 'window_geometry.json'; $fbp = Join-Path $dir 'floatbar-position.json'
 $keep = @{}
-foreach ($f in @($cfg, $geo)) { if (Test-Path $f) { Copy-Item $f "$f.live.bak" -Force; $keep[$f] = $true } else { $keep[$f] = $false } }
+foreach ($f in @($cfg, $geo, $fbp)) { if (Test-Path $f) { Copy-Item $f "$f.live.bak" -Force; $keep[$f] = $true } else { $keep[$f] = $false } }
 Add-Type -ReferencedAssemblies System.Drawing @"
 using System; using System.Drawing; using System.Drawing.Imaging; using System.Runtime.InteropServices;
 public static class W {
@@ -36,6 +36,10 @@ public static class W {
   public static string Thread(IntPtr h) { uint pid; uint t = GetWindowThreadProcessId(h, out pid); var g = new GTI(); g.cb = (uint)Marshal.SizeOf(g); GetGUIThreadInfo(t, ref g); return "flags=0x" + g.flags.ToString("x") + " capture=" + g.c + " active=" + g.a; }
   public static string Cur() { POINT p; GetCursorPos(out p); return p.X + "," + p.Y; }
   public static void MoveAbs(int x, int y) { int w = GetSystemMetrics(0) - 1, hh = GetSystemMetrics(1) - 1; mouse_event(0x8001, x * 65535 / w, y * 65535 / hh, 0, IntPtr.Zero); }
+  delegate bool EnumProc(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f, IntPtr l);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  public static IntPtr Smallest(int pid) { IntPtr best = IntPtr.Zero; int bh = int.MaxValue; EnumWindows((h, l) => { uint p; GetWindowThreadProcessId(h, out p); if (p == pid && IsWindowVisible(h)) { var r = Rect(h); if (r[3] > 0 && r[3] < bh) { bh = r[3]; best = h; } } return true; }, IntPtr.Zero); return best; }
   public static void Down() { mouse_event(0x0002, 0, 0, 0, IntPtr.Zero); }
   public static void Up() { mouse_event(0x0004, 0, 0, 0, IntPtr.Zero); }
   public static void Wheel(IntPtr h, int sx, int sy, int d) { PostMessage(h, 0x020A, (IntPtr)(d << 16), L(sx, sy)); }
@@ -155,8 +159,34 @@ try {
     if ($q) { "after double-click $(([W]::Rect($q.MainWindowHandle)) -join ',')" } else { "after double-click: no window" }
     if (Test-Path $geo) { "geometry: $((Get-Content -Raw $geo) -replace '\s+',' ')" } else { "geometry: no file" }
   }
+  if ($Pass -eq 'fbdrag') {
+    if ($env:DRAG_FORCE -ne '1') { "SKIP: needs the owner's go"; return }
+    Remove-Item Env:CODEXBAR_PROOF_WINDOW_ORIGIN
+    @{ enabled_providers = @('codex','claude','gemini'); ui_language = 'english'; ui_language_follows_system = $false
+       theme = 'dark'; float_bar_enabled = $true; float_bar_scale = 150; float_bar_opacity = 100
+       start_at_login = $false; check_for_updates = $false } | ConvertTo-Json | Set-Content -Path $cfg -Encoding UTF8
+    if (Test-Path $fbp) { Remove-Item $fbp }
+    $fg = [W]::GetForegroundWindow()
+    $p = Open $null; Start-Sleep 2; $h = [W]::Smallest($p.Id); $r = [W]::Rect($h); $s = [W]::GetDpiForWindow($h) / 96.0
+    "float bar at $($r -join ',') scale $s"
+    [W]::Shot($h, (Join-Path $Out 'fb-before.png'))
+    $c = New-Object W+POINT; [void][W]::GetCursorPos([ref]$c)
+    $gx = $r[0] + [int](12 * $s); $gy = $r[1] + [int]($r[3] / 2)
+    try {
+      [W]::MoveAbs($gx, $gy); Start-Sleep -Milliseconds 150
+      [W]::Down(); Start-Sleep -Milliseconds 150
+      for ($i = 1; $i -le 20; $i++) { [W]::MoveAbs($gx - 15 * $i, $gy + 10 * $i); Start-Sleep -Milliseconds 25 }
+      "mid-drag: window $(([W]::Rect($h)) -join ','); thread $([W]::Thread($h))"
+      Start-Sleep -Milliseconds 150; [W]::Up()
+    } finally { [W]::Up(); [void][W]::SetCursorPos($c.X, $c.Y); [void][W]::SetForegroundWindow($fg) }
+    Start-Sleep 2
+    "after drag $(([W]::Rect($h)) -join ',') (expected about $($r[0] - 300),$($r[1] + 200))"
+    [W]::Shot($h, (Join-Path $Out 'fb-after.png'))
+    if (Test-Path $fbp) { "position file: $((Get-Content -Raw $fbp) -replace '\s+',' ')" } else { "position file: none" }
+    $p = Open $null; Start-Sleep 2; "reopened at $(([W]::Rect([W]::Smallest($p.Id))) -join ',')"
+  }
 } finally {
   Get-Process codexbar* -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
-  foreach ($f in @($cfg, $geo)) { if ($keep[$f]) { Move-Item "$f.live.bak" $f -Force } else { Remove-Item $f -ErrorAction SilentlyContinue } }
+  foreach ($f in @($cfg, $geo, $fbp)) { if ($keep[$f]) { Move-Item "$f.live.bak" $f -Force } else { Remove-Item $f -ErrorAction SilentlyContinue } }
   "restored settings and geometry"
 }
