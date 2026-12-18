@@ -29,7 +29,7 @@ The spike edits files outside `apps/desktop-gpui`: locale keys in `rust/src/loca
 
 ### Stage 2: CI (normal)
 - Bump the Rust pin (gate 2), fix any new lints across the workspace, and add `codexbar-desktop-gpui` tests and clippy to the `ci-rust-checks` and `ci-tests-*` slices in `scripts/local-check.ps1`.
-- Release profile: fat LTO took a clean build from about 5 to about 21 min in the VM. Use it only for release builds; PR checks keep thin LTO through a separate `ci` profile.
+- Release profile: GPUI now uses the root profile (fat LTO, one codegen unit, `panic = "unwind"`). The spike's round 21 `panic = "abort"` is dropped: the panic hook in `rust/src/logging.rs` and tokio's JoinError need unwinding.
 - Done when: CircleCI is green on the PR with GPUI in the gate.
 
 ### Stage 3: close the real gaps (normal, hard where marked)
@@ -64,6 +64,14 @@ From the code's own "Not ported" notes, plus what the Tauri shell has and GPUI d
 - Untested: screen readers (accesskit is compiled in, never checked), IME in the older token-account boxes, mixed-DPI multi-monitor setups, and machines without a usable GPU (RDP, WARP fallback). Each gets one VM check in stage 4 before stage 6.
 - Release build time goes up about 4x with fat LTO; check it fits the CircleCI release budget.
 
+## Pilot results (2026-12-19)
+
+- Gates 1 and 2 are done: #1353 pins CI Rust to 1.100.1, and stage 0 merged as #1354.
+- Stage 1 and the GPUI part of stage 2 are on the spike: GPUI is a workspace member, and `ci-tests-a` tests it. CircleCI is green on 90c9823 (255 GPUI tests, workspace clippy).
+- Feature unification is a new risk: gpui pulls in schemars with serde_json `preserve_order`, so in any build that includes GPUI, `serde_json::Map` keeps insertion order instead of sorting. Synthetic's quota parser relied on sorted keys (fixed in #1355). The provider crates' tests pass with the feature on; `codexbar-base` and `codexbar` are tested only without it.
+- Single instance: named mutex plus a reopen event (`src/single_instance.rs`). It passes clippy but hasn't run on Windows yet.
+- The Mac compile loop works for GPUI: `cargo xwin clippy --target x86_64-pc-windows-msvc -p codexbar-desktop-gpui` in about 1-2 min warm. `eval/vmq.sh` assumed the spike's own workspace; use `scripts/vm.sh` instead.
+
 ## Pilot
 
-Build stages 0 and 1 and the single-instance piece first, then replan with what they show. Workers are Haiku 5.5 (owner's pick for GPUI work), with VM builds through `eval/vmq.sh`.
+Build stages 0 and 1 and the single-instance piece first, then replan with what they show. Workers are Haiku 5.5 (owner's pick for GPUI work), with VM builds through `scripts/vm.sh`.
