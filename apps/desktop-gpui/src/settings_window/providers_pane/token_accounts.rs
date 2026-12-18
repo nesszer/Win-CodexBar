@@ -1,8 +1,9 @@
 //! Tauri: apps/desktop-tauri/src/surfaces/settings/tokens/TokenAccountsPanel.tsx
 //! and ClaudeConfigDirField.tsx. Ported: subtitle, error line, saved list (active
 //! badge, dates, edit, reorder, set active, remove), edit form, add form, Claude
-//! config directory (show, clear). Not ported (caption shown): Copilot GitHub
-//! sign-in and the folder picker.
+//! config directory (show, clear, choose with the native folder dialog), Copilot GitHub
+//! device sign-in (Tauri run_copilot_device_login + LoginProgressNotice). Not ported: the
+//! Claude cost-cache reset Tauri runs when a config directory mapping changes.
 use super::*;
 use std::cell::RefCell;
 
@@ -11,6 +12,9 @@ use codexbar::core::{
     TokenAccountSupport,
 };
 use codexbar::providers::claude::cost_account::is_config_directory_available;
+use codexbar::providers::copilot::CopilotApi;
+use codexbar::providers::copilot::device_flow::CopilotDeviceFlow;
+use codexbar::providers::copilot::login::{finish_device_login, start_device_login};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Field {
@@ -30,6 +34,21 @@ enum Act {
     Move(usize, usize),
     Remove(usize),
     ClearDir(usize),
+    ChooseDir(usize),
+    GithubLogin,
+}
+
+/// Copilot device sign-in progress (Tauri LoginPhase). The device code shown here is the
+/// one the user types into GitHub; the polling device_code and the token are never kept.
+#[derive(Clone, Default)]
+enum GhPhase {
+    #[default]
+    Idle,
+    Requesting,
+    Waiting {
+        uri: String,
+        code: String,
+    },
 }
 
 #[derive(Clone)]
@@ -68,6 +87,7 @@ struct Drafts {
 thread_local! {
     static DRAFTS: RefCell<Drafts> = RefCell::new(Drafts::default());
     static HANDLES: RefCell<Option<Handles>> = RefCell::new(None);
+    static GH: RefCell<GhPhase> = RefCell::new(GhPhase::Idle);
 }
 
 fn tok_handles(cx: &mut App) -> Handles {
@@ -293,8 +313,128 @@ fn tok_run(id: ProviderId, act: Act, window: &mut Window, cx: &mut Context<Setti
                 None => Err(TokenAccountEditError::OutOfRange.to_string()),
             });
         }
+        Act::ChooseDir(i) => tok_choose_dir(id, i, cx),
+        Act::GithubLogin => tok_github_login(cx),
     }
     cx.notify();
+}
+
+/// Tauri ClaudeConfigDirField: native folder dialog, then set_token_account_claude_config_dir
+/// (normalize, save). Cancel leaves the mapping alone.
+fn tok_choose_dir(id: ProviderId, i: usize, cx: &mut Context<SettingsView>) {
+    let rx = cx.prompt_for_paths(PathPromptOptions {
+        files: false,
+        directories: true,
+        multiple: false,
+        prompt: None,
+    });
+    cx.spawn(async move |this, cx| {
+        let Ok(Ok(Some(paths))) = rx.await else {
+            return;
+        };
+        let Some(path) = paths.into_iter().next() else {
+            return;
+        };
+        let picked = path.to_string_lossy().to_string();
+        this.update(cx, |_this, cx| {
+            tok_persist(id, cx, move |data| {
+                let dir = codexbar::providers::claude::cost_account::normalize_config_directory(
+                    Some(&picked),
+                )?;
+                match data.accounts.get_mut(i) {
+                    Some(acc) => {
+                        acc.claude_config_directory = dir;
+                        Ok(())
+                    }
+                    None => Err(TokenAccountEditError::OutOfRange.to_string()),
+                }
+            });
+        })
+        .ok();
+    })
+    .detach();
+}
+
+fn gh_runtime() -> Result<tokio::runtime::Runtime, String> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())
+}
+
+/// Tauri run_copilot_device_login: request a device code, copy it, show it with the
+/// verification page, open the browser, then poll until GitHub approves and save the
+/// account. One runtime carries the flow's HTTP client through both steps.
+fn tok_github_login(cx: &mut Context<SettingsView>) {
+    if GH.with(|g| !matches!(*g.borrow(), GhPhase::Idle)) {
+        return;
+    }
+    GH.with(|g| *g.borrow_mut() = GhPhase::Requesting);
+    DRAFTS.with(|d| d.borrow_mut().error = None);
+    let bg = cx.background_executor().clone();
+    let start = bg.spawn(async move {
+        let rt = gh_runtime()?;
+        let flow = CopilotDeviceFlow::new();
+        let device = rt
+            .block_on(start_device_login(&flow))
+            .map_err(|e| e.to_string())?;
+        Ok::<_, String>((rt, flow, device))
+    });
+    cx.spawn(async move |this, cx| {
+        let (rt, flow, device) = match start.await {
+            Ok(started) => started,
+            Err(e) => {
+                gh_finish(Some(e));
+                this.update(cx, |_, cx| cx.notify()).ok();
+                return;
+            }
+        };
+        let shown = this.update(cx, |_, cx| {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(device.user_code.clone()));
+            GH.with(|g| {
+                *g.borrow_mut() = GhPhase::Waiting {
+                    uri: device.verification_uri.clone(),
+                    code: device.user_code.clone(),
+                }
+            });
+            cx.open_url(device.verification_url_to_open());
+            cx.notify();
+        });
+        if shown.is_err() {
+            gh_finish(None);
+            return;
+        }
+        let result = bg
+            .spawn(async move {
+                let api = CopilotApi::new();
+                let store = TokenAccountStore::new();
+                let result = rt
+                    .block_on(finish_device_login(&flow, &api, &store, &device))
+                    .map(|_| ())
+                    .map_err(|e| e.to_string());
+                drop(rt);
+                result
+            })
+            .await;
+        let ok = result.is_ok();
+        gh_finish(result.err());
+        this.update(cx, |_, cx| {
+            if ok {
+                crate::tray::sync(cx);
+                crate::settings_changed(cx);
+            }
+            cx.notify();
+        })
+        .ok();
+    })
+    .detach();
+}
+
+fn gh_finish(error: Option<String>) {
+    GH.with(|g| *g.borrow_mut() = GhPhase::Idle);
+    if error.is_some() {
+        DRAFTS.with(|d| d.borrow_mut().error = error);
+    }
 }
 
 fn tok_heading(text: SharedString) -> AnyElement {
@@ -304,14 +444,6 @@ fn tok_heading(text: SharedString) -> AnyElement {
         .font_weight(FontWeight(600.0))
         .text_color(rgb(TEXT_2))
         .child(text)
-        .into_any_element()
-}
-
-fn tok_caption() -> AnyElement {
-    div()
-        .text_size(px(11.0))
-        .text_color(rgb(TEXT_2))
-        .child("Not ported to GPUI yet.")
         .into_any_element()
 }
 
@@ -506,7 +638,8 @@ impl SettingsView {
 
         fields.push(tok_heading(self.t(K::SectionAddAccount)));
         if matches!(id, ProviderId::Copilot) {
-            // Stub: GitHub device sign-in is not wired in GPUI yet.
+            let phase = GH.with(|g| g.borrow().clone());
+            let idle = matches!(phase, GhPhase::Idle);
             fields.push(
                 div()
                     .flex()
@@ -518,12 +651,14 @@ impl SettingsView {
                         self.t(K::TokenAccountGithubLoginButton),
                         false,
                         id,
-                        None,
+                        idle.then_some(Act::GithubLogin),
                         cx,
                     ))
-                    .child(tok_caption())
                     .into_any_element(),
             );
+            if let Some(notice) = self.tok_login_notice(&phase) {
+                fields.push(notice);
+            }
         }
         let add_ok = !drafts.add_label.trim().is_empty() && !drafts.add_token.trim().is_empty();
         fields.push(
@@ -742,7 +877,7 @@ impl SettingsView {
     }
 
     /// Claude config directory: shows the path, the unavailable badge and Clear.
-    /// Choose needs a folder picker, which GPUI does not have yet, so it is disabled.
+    /// Choose opens the native folder dialog.
     fn tok_claude_dir(
         &self,
         id: ProviderId,
@@ -779,16 +914,14 @@ impl SettingsView {
                 cx,
             ));
         }
-        line = line
-            .child(tok_button(
-                ("tok-cfgchoose", i),
-                self.t(K::TokenAccountClaudeConfigDirChoose),
-                false,
-                id,
-                None,
-                cx,
-            ))
-            .child(tok_caption());
+        line = line.child(tok_button(
+            ("tok-cfgchoose", i),
+            self.t(K::TokenAccountClaudeConfigDirChoose),
+            false,
+            id,
+            Some(Act::ChooseDir(i)),
+            cx,
+        ));
         div()
             .flex()
             .flex_col()
@@ -801,5 +934,60 @@ impl SettingsView {
                     .child(self.t(K::TokenAccountClaudeConfigDirHelp)),
             )
             .into_any_element()
+    }
+
+    /// Tauri LoginProgressNotice: the phase line, then for a device code the code (copied
+    /// to the clipboard), where to enter it, the waiting line and a Copy code button.
+    fn tok_login_notice(&self, phase: &GhPhase) -> Option<AnyElement> {
+        let line = |text: SharedString| {
+            div()
+                .text_size(px(12.0))
+                .text_color(rgb(TEXT_2))
+                .child(text)
+        };
+        match phase {
+            GhPhase::Idle => None,
+            GhPhase::Requesting => Some(line(self.t(K::LoginPhaseRequesting)).into_any_element()),
+            GhPhase::Waiting { uri, code } => {
+                let lang = self.lang();
+                let copy_code = code.clone();
+                Some(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.0))
+                        .py(px(4.0))
+                        .child(line(self.t(K::LoginPhaseWaitingBrowser)))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.0))
+                                .child(line(
+                                    format_locale(
+                                        lang,
+                                        K::CopilotDeviceCodeCopied,
+                                        &[code.as_str()],
+                                    )
+                                    .into(),
+                                ))
+                                .child(
+                                    Self::button("tok-gh-copy", self.t(K::CopilotCopyCode), false)
+                                        .on_click(move |_, _, cx| {
+                                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                                                copy_code.clone(),
+                                            ))
+                                        }),
+                                ),
+                        )
+                        .child(line(
+                            format_locale(lang, K::CopilotDeviceCodeVerifyAt, &[uri.as_str()])
+                                .into(),
+                        ))
+                        .child(line(self.t(K::CopilotDeviceCodeWaiting)))
+                        .into_any_element(),
+                )
+            }
+        }
     }
 }

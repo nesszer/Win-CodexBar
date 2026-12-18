@@ -296,3 +296,16 @@ The text input cost nothing measurable: memory and first paint are within run-to
 Gaps that remain, still labeled in the app: the token-account list (code exists, not rendered), file and folder pickers (Antigravity folder, Notifications sound, JetBrains detected-IDE list), the native color picker, Copilot device login, credential revoke, Share's Save PNG, drag sliders in Menu (steppers instead), reset tray panel position, the light theme, saving on blur, and inline validation error lines (errors go to stderr).
 
 Verdict: GPUI still beats the release on memory and first paint by the same margins, and the text-entry gap that blocked a drop-in replacement is closed. Pickers, Copilot login and the token-account list are the remaining blockers for parity.
+
+## Round 15 (2026-12-18): pickers, Copilot sign-in, token accounts
+
+Ported, using GPUI's built-in native dialogs (no new crate):
+
+- Notifications: the per-event sound file button opens a file dialog; a pick without a `.wav` extension is refused, as in Tauri.
+- Providers, Antigravity: Add opens a multi-select folder dialog and merges the picks into the profile homes (trimmed, `/` to `\`, case-insensitive dedupe, order kept, as Tauri). Unit test added.
+- Providers, token accounts: the panel is now rendered for every provider with token-account support. The Claude config directory Choose button opens a folder dialog and saves the normalized path.
+- Copilot: Sign in with GitHub runs the same device flow as Tauri (`start_device_login`, copy the code, open the verification page, `finish_device_login` saves the account). The panel shows the phase, the code, where to enter it, the waiting line and a Copy code button. The device_code and the token are never shown or logged.
+
+Checks: VM build and tests pass (125 tests; dead-code warnings 21 to 2). A VM look at Providers, Copilot shows the token-accounts panel with an enabled Sign in with GitHub button (`.vmq/lead/gh-g*.png`). Not checked live: the sign-in itself (it needs a real GitHub approval) and the dialogs (they are native windows the background harness doesn't drive). No perf rerun: nothing on the first-paint or idle path changed.
+
+Gaps that remain: token-account label and token boxes still use the older custom input (no IME or clipboard), JetBrains detected-IDE list, the native color picker, credential revoke, Share's Save PNG, drag sliders in Menu, reset tray panel position, the light theme, saving on blur, inline validation error lines, and Tauri's Claude cost-cache reset when a config directory mapping changes.

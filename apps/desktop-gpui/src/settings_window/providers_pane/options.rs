@@ -1,10 +1,11 @@
 //! Tauri: apps/desktop-tauri/src/surfaces/settings/providers/sections/OptionsSection.tsx (282 lines),
 //! with OptionalDetailsSection, AutoResumeSection, OpenAiOrganizationField, OpenAiLiveUsageSection
 //! and AntigravityProfileHomesField. Ported: every switch, the claude-swap source select and the
-//! Antigravity profile-home list with remove, the OpenAI organization text box and the claude-swap
+//! Antigravity profile-home list with remove and Add (native multi-folder dialog, merged as Tauri
+//! mergeProfileHomes does), the OpenAI organization text box and the claude-swap
 //! executable path text box. Both text boxes save on Enter only; Tauri also saves on blur, which
 //! GPUI does not do yet. Captioned, not ported: the live usage view and model-limits editor, the
-//! Antigravity folder picker and the managed token-account gate on auto-resume.
+//! pick-failed error line and the managed token-account gate on auto-resume.
 use super::*;
 
 /// Caption for a control that is Tauri-only or not ported yet. Never hide a control.
@@ -364,10 +365,41 @@ impl SettingsView {
                 Some(self.t(K::AntigravityProfileHomesHelp)),
                 list.into_any_element(),
             ));
+            let add = Self::button(
+                "antigravity-add-homes",
+                self.t(K::AntigravityProfileHomesAdd),
+                false,
+            )
+            .on_click(cx.listener(|_this, _, _, cx| {
+                let rx = cx.prompt_for_paths(PathPromptOptions {
+                    files: false,
+                    directories: true,
+                    multiple: true,
+                    prompt: None,
+                });
+                cx.spawn(async move |this, cx| {
+                    let Ok(Ok(Some(paths))) = rx.await else {
+                        return;
+                    };
+                    let picked: Vec<String> = paths
+                        .iter()
+                        .map(|p| p.to_string_lossy().to_string())
+                        .collect();
+                    this.update(cx, |this, cx| {
+                        let current = this.settings.antigravity_additional_profile_homes.clone();
+                        let next = merge_profile_homes(&current, &picked);
+                        if next != current {
+                            this.update(cx, |st| st.antigravity_additional_profile_homes = next);
+                        }
+                    })
+                    .ok();
+                })
+                .detach();
+            }));
             fields.push(Self::field(
                 self.t(K::AntigravityProfileHomesAdd),
                 None,
-                options_not_ported(),
+                add.into_any_element(),
             ));
         }
 
@@ -438,5 +470,42 @@ impl SettingsView {
             self.t(help)
         };
         Self::field(self.t(label), Some(desc), self.toggle(id, on, flip, cx))
+    }
+}
+
+/// Tauri mergeProfileHomes: saved folders first, then picked ones; trimmed, blanks dropped,
+/// duplicates (by profile_home_key) dropped.
+fn merge_profile_homes(current: &[String], picked: &[String]) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for path in current.iter().chain(picked) {
+        let trimmed = path.trim();
+        if trimmed.is_empty() || !seen.insert(profile_home_key(trimmed)) {
+            continue;
+        }
+        out.push(trimmed.to_string());
+    }
+    out
+}
+
+/// Tauri profileHomeKey: Windows paths compare case-insensitively, either slash, no trailing slash.
+fn profile_home_key(path: &str) -> String {
+    path.replace('/', "\\")
+        .trim_end_matches('\\')
+        .to_lowercase()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn merge_profile_homes_dedupes_and_keeps_order() {
+        let current = vec!["C:\\A".to_string()];
+        let picked = vec!["c:/a".to_string(), " C:\\B ".to_string(), "".to_string()];
+        assert_eq!(
+            merge_profile_homes(&current, &picked),
+            vec!["C:\\A", "C:\\B"]
+        );
     }
 }
