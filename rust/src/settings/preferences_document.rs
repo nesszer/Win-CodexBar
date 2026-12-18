@@ -155,6 +155,9 @@ const ALLOWED_PREFERENCES: &[(&str, Validator)] = &[
         "spend_dashboard_hidden_source_ids",
         spend_dashboard_hidden_source_ids,
     ),
+    ("spend_activity_view_mode", |v| {
+        one_of(v, &["daily", "weekly", "cumulative"])
+    }),
     ("preferred_currency_code", preferred_currency_code),
     ("switcher_shortcuts", switcher_shortcut_overrides),
 ];
