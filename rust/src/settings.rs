@@ -503,6 +503,11 @@ pub struct Settings {
     #[serde(default)]
     pub float_bar_show_cost: bool,
 
+    /// Token activity view on Usage & Spend: "daily", "weekly" or "cumulative".
+    /// Unknown values load as "daily".
+    #[serde(default = "default_spend_activity_view_mode")]
+    pub spend_activity_view_mode: String,
+
     /// When true, each pill shows the session window followed by the weekly
     /// window instead of the single menu bar metric.
     #[serde(default)]
@@ -700,6 +705,10 @@ fn default_float_bar_style() -> String {
     "floating".to_string()
 }
 
+fn default_spend_activity_view_mode() -> String {
+    "daily".to_string()
+}
+
 /// Clamp the floating-bar opacity to the supported range.
 ///
 /// Opacity values below 30% would make the bar effectively invisible, so we
@@ -729,6 +738,15 @@ pub fn normalize_float_bar_style(value: &str) -> String {
     match value {
         "taskbar" => "taskbar".to_string(),
         _ => "floating".to_string(),
+    }
+}
+
+/// Normalize the Usage & Spend token activity view mode. Only "daily", "weekly"
+/// and "cumulative" are kept; anything else falls back to "daily".
+pub fn normalize_spend_activity_view_mode(value: &str) -> String {
+    match value {
+        "daily" | "weekly" | "cumulative" => value.to_string(),
+        _ => "daily".to_string(),
     }
 }
 
@@ -941,6 +959,7 @@ impl Default for Settings {
             float_bar_dark_text: false,
             float_bar_show_reset_inline: false,
             float_bar_show_cost: false,
+            spend_activity_view_mode: default_spend_activity_view_mode(),
             float_bar_show_weekly: false,
             float_bar_use_provider_order: false,
             promote_tray_icon: true,

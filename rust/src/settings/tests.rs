@@ -2074,3 +2074,27 @@ fn google_developer_cookie_source_defaults_to_automatic_session_import() {
         "manual"
     );
 }
+
+#[test]
+fn spend_activity_view_mode_defaults_to_daily_when_missing() {
+    let loaded = defaulted();
+    assert_eq!(loaded.spend_activity_view_mode, "daily");
+}
+
+#[test]
+fn spend_activity_view_mode_normalizes_unknown_values_to_daily() {
+    assert_eq!(normalize_spend_activity_view_mode("daily"), "daily");
+    assert_eq!(normalize_spend_activity_view_mode("weekly"), "weekly");
+    assert_eq!(
+        normalize_spend_activity_view_mode("cumulative"),
+        "cumulative"
+    );
+    assert_eq!(normalize_spend_activity_view_mode(""), "daily");
+    assert_eq!(normalize_spend_activity_view_mode("Weekly"), "daily");
+    assert_eq!(normalize_spend_activity_view_mode("yearly"), "daily");
+    let loaded: Settings = serde_json::from_str(
+        r#"{ "enabled_providers": [], "spend_activity_view_mode": "yearly" }"#,
+    )
+    .expect("parse");
+    assert_eq!(loaded.spend_activity_view_mode, "daily");
+}
