@@ -20,6 +20,8 @@ export const FRONTEND_READS = [
   "NOTICE",
   "rust/Cargo.toml",
   "rust/app/Cargo.toml",
+  "rust/provider-kit/Cargo.toml",
+  "rust/provider-groups/claude/Cargo.toml",
   "rust/providers/Cargo.toml",
   "rust/src/locale/",
   "rust/src/core/provider/spec.rs",

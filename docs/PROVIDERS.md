@@ -11,6 +11,8 @@ This page explains how a provider is added and fetched in Win-CodexBar, how its 
 
 Both matches are exhaustive, so a missing arm doesn't compile. A test checks that every id can be built.
 
+Provider modules live in the `codexbar-providers` crate under `rust/providers/src/providers/<name>/` for now; the Claude provider is split out in `rust/provider-groups/claude/` (crate `codexbar-providers-claude`), and the helpers every provider shares live in `rust/provider-kit/` (crate `codexbar-provider-kit`). `codexbar-providers` re-exports both, so `codexbar::providers::<helper>` and `codexbar::providers::<name>` paths are unchanged.
+
 `ProviderId` lives in `rust/src/core/provider/id.rs`. Its names, aliases, brand color and metadata are one row in `rust/src/core/provider/spec.rs`. The factory match is **exhaustive** (a missing arm is a compile error). Tests make sure every id instantiates.
 
 Rules:
@@ -1553,7 +1555,7 @@ Upstream's WidgetKit provider-widget settings have no Windows version. Win-Codex
 Upstream `docs/providers.md` is a large table of fallback orders for the macOS app. Use it for ideas when you port a provider. For what Windows actually does, read:
 
 1. `rust/src/core/provider/id.rs` (`ProviderId`) and `rust/src/core/provider/spec.rs` (its spec row)
-2. `rust/providers/src/providers/<id>/`
+2. `rust/providers/src/providers/<id>/` (Claude: `rust/provider-groups/claude/src/providers/claude/`)
 3. the output of `codexbar usage -p <id> -v`, or the error on the provider's Settings page
 
 ## Related docs

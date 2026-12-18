@@ -2,12 +2,12 @@
 
 use std::path::PathBuf;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use mockito::{Matcher, Mock, ServerGuard};
 
 /// A mock answering `method path` with `status` and `body`.
-#[cfg(test)]
-pub(crate) async fn mock_response(
+#[cfg(any(test, feature = "test-support"))]
+pub async fn mock_response(
     server: &mut ServerGuard,
     method: &str,
     path: impl Into<Matcher>,
@@ -23,8 +23,8 @@ pub(crate) async fn mock_response(
 }
 
 /// [`mock_response`] that expects exactly `hits` requests.
-#[cfg(test)]
-pub(crate) async fn mock_response_expect(
+#[cfg(any(test, feature = "test-support"))]
+pub async fn mock_response_expect(
     server: &mut ServerGuard,
     method: &str,
     path: impl Into<Matcher>,
@@ -42,8 +42,8 @@ pub(crate) async fn mock_response_expect(
 }
 
 /// A mock answering `method path` with `status` and an empty body.
-#[cfg(test)]
-pub(crate) async fn mock_status(
+#[cfg(any(test, feature = "test-support"))]
+pub async fn mock_status(
     server: &mut ServerGuard,
     method: &str,
     path: impl Into<Matcher>,
@@ -57,8 +57,8 @@ pub(crate) async fn mock_status(
 }
 
 /// [`mock_status`] that expects exactly `hits` requests.
-#[cfg(test)]
-pub(crate) async fn mock_status_expect(
+#[cfg(any(test, feature = "test-support"))]
+pub async fn mock_status_expect(
     server: &mut ServerGuard,
     method: &str,
     path: impl Into<Matcher>,

@@ -29,6 +29,16 @@ reviews:
         fetch or parse changes that come without deterministic samples or
         fixtures. Flag any provider that reads, shows, or stores identity,
         plan, or email belonging to another provider.
+    - path: "rust/provider-groups/**"
+      instructions: >-
+        Provider-specific logic must stay inside its own provider module. Flag
+        fetch or parse changes that come without deterministic samples or
+        fixtures. Flag any provider that reads, shows, or stores identity,
+        plan, or email belonging to another provider.
+    - path: "rust/provider-kit/**"
+      instructions: >-
+        Shared provider helpers live here. Flag provider-specific logic,
+        ProviderId branching, or helpers that only one provider uses.
     - path: "rust/src/provider_config/**"
       instructions: >-
         Holds provider values and validators that settings and core read, moved
@@ -81,7 +91,8 @@ reviews:
           account label, or email from one provider (or one account) in
           another provider's or account's UI, payload, or storage, or if it
           adds cross-provider branching (matching on specific ProviderId
-          values) in shared code outside rust/providers/src/providers/<name>/ and
+          values) in shared code outside rust/providers/src/providers/<name>/,
+          rust/provider-groups/<name>/src/providers/<name>/ and
           rust/providers/src/providers/dispatch.rs. Adding a new ProviderId variant
           to an existing arm of an exhaustive match, where the compiler
           requires every variant and the arm adds no behaviour (for example

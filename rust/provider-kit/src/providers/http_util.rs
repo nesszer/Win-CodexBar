@@ -9,7 +9,7 @@ use serde::de::DeserializeOwned;
 use crate::core::ProviderError;
 
 /// How one endpoint turns a non-success status into a `ProviderError`.
-pub(crate) struct StatusPolicy<'a> {
+pub struct StatusPolicy<'a> {
     label: &'a str,
     auth: &'a [StatusCode],
     forbidden: Option<String>,
@@ -17,17 +17,17 @@ pub(crate) struct StatusPolicy<'a> {
 
 impl<'a> StatusPolicy<'a> {
     /// 401 and 403 both mean the key was rejected.
-    pub(crate) fn auth_401_403(label: &'a str) -> Self {
+    pub fn auth_401_403(label: &'a str) -> Self {
         Self::with_auth(label, &[StatusCode::UNAUTHORIZED, StatusCode::FORBIDDEN])
     }
 
     /// Only 401 means the key was rejected; 403 is reported as a status error.
-    pub(crate) fn auth_401(label: &'a str) -> Self {
+    pub fn auth_401(label: &'a str) -> Self {
         Self::with_auth(label, &[StatusCode::UNAUTHORIZED])
     }
 
     /// Every non-success status, 401 included, is reported as a status error.
-    pub(crate) fn status_only(label: &'a str) -> Self {
+    pub fn status_only(label: &'a str) -> Self {
         Self::with_auth(label, &[])
     }
 
@@ -40,12 +40,12 @@ impl<'a> StatusPolicy<'a> {
     }
 
     /// Reports 403 with this message instead of the generic status error.
-    pub(crate) fn forbidden(mut self, message: String) -> Self {
+    pub fn forbidden(mut self, message: String) -> Self {
         self.forbidden = Some(message);
         self
     }
 
-    pub(crate) fn check(&self, status: StatusCode) -> Result<(), ProviderError> {
+    pub fn check(&self, status: StatusCode) -> Result<(), ProviderError> {
         if self.auth.contains(&status) {
             return Err(ProviderError::AuthRequired);
         }
@@ -65,7 +65,7 @@ impl<'a> StatusPolicy<'a> {
 }
 
 /// Decodes a JSON body, reporting failures as "Failed to parse <label>: <error>".
-pub(crate) async fn parse_json<T: DeserializeOwned>(
+pub async fn parse_json<T: DeserializeOwned>(
     response: Response,
     label: &str,
 ) -> Result<T, ProviderError> {
@@ -76,7 +76,7 @@ pub(crate) async fn parse_json<T: DeserializeOwned>(
 }
 
 /// Sends `request`, applies `policy` to the status, then decodes the JSON body.
-pub(crate) async fn send_json<T: DeserializeOwned>(
+pub async fn send_json<T: DeserializeOwned>(
     request: RequestBuilder,
     policy: &StatusPolicy<'_>,
     parse_label: &str,
@@ -88,8 +88,8 @@ pub(crate) async fn send_json<T: DeserializeOwned>(
 
 /// Test helper: renders a policy's verdict for `status` as "ok", "auth",
 /// or the error message. Provider modules use it to pin their own labels.
-#[cfg(test)]
-pub(crate) fn status_outcome(policy: &StatusPolicy<'_>, status: u16) -> String {
+#[cfg(any(test, feature = "test-support"))]
+pub fn status_outcome(policy: &StatusPolicy<'_>, status: u16) -> String {
     match policy.check(StatusCode::from_u16(status).unwrap()) {
         Ok(()) => "ok".to_string(),
         Err(ProviderError::AuthRequired) => "auth".to_string(),

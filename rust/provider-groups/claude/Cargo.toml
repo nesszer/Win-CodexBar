@@ -1,0 +1,94 @@
+[package]
+name = "codexbar-providers-claude"
+version = "0.87.0"
+edition = "2024"
+authors = ["CodexBar Contributors"]
+description = "Windows and WSL system tray app for monitoring AI provider usage limits"
+license = "MIT"
+repository = "https://github.com/Finesssee/Win-CodexBar"
+keywords = ["ai", "usage", "monitoring", "claude", "codex"]
+categories = ["command-line-utilities"]
+
+[lib]
+name = "codexbar_providers_claude"
+path = "src/lib.rs"
+
+[features]
+default = []
+# TypeScript bindings for the types the desktop bridge sends to the webview.
+ts = ["codexbar-base/ts", "dep:ts-rs"]
+# Exposes the provider test seams (mock helpers, fake_example) and turns on the
+# base and kit crates' test-support seams so sibling crates' tests can reuse them.
+test-support = ["codexbar-base/test-support", "codexbar-provider-kit/test-support"]
+
+[dependencies]
+codexbar-base = { path = "../.." }
+codexbar-provider-kit = { path = "../../provider-kit" }
+
+# Async runtime
+tokio = { version = "1", features = ["full"] }
+
+# HTTP client. Same feature set as codexbar-base: rustls trusts the bundled
+# webpki roots plus the OS store, and system-proxy follows the OS settings.
+reqwest = { version = "0.12", features = ["json", "cookies", "rustls-tls", "rustls-tls-native-roots", "stream", "http2", "system-proxy"], default-features = false }
+
+# Serialization
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ts-rs = { version = "12.0.1", features = ["serde-compat"], optional = true }
+
+# Logging
+tracing = "0.1"
+
+# Error handling
+thiserror = "2"
+anyhow = "1"
+
+# Date/time
+chrono = { version = "0.4", features = ["serde"] }
+chrono-tz = "0.10"
+
+# Async utilities
+async-trait = "0.1"
+
+# SQLite for reading browser cookies and local provider state
+rusqlite = { version = "0.32", features = ["bundled"] }
+
+# Encryption for cookie decryption
+aes-gcm = "0.10"
+base64 = "0.22"
+
+# Secure credential storage
+keyring = "3"
+
+# UUID generation
+uuid = { version = "1", features = ["v4", "serde"] }
+
+# Regex (lite version for simple matching)
+regex-lite = "0.1"
+
+# Dirs - standard directories
+dirs = "6"
+
+# Windows-only
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.58", features = [
+    "Win32_Foundation",
+    "Win32_Security_Credentials",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Console",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+] }
+
+[dev-dependencies]
+codexbar-base = { path = "../..", features = ["test-support"] }
+codexbar-provider-kit = { path = "../../provider-kit", features = ["test-support"] }
+mockito = "1.4"
+proptest = { version = "1.12", default-features = false, features = ["std"] }
+tempfile = "3"
+tokio = { version = "1", features = ["test-util"] }
+
+[lints]
+workspace = true

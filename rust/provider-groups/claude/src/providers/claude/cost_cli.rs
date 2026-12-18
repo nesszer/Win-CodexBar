@@ -15,9 +15,9 @@ use crate::cost_scanner::{
     ClaudeProjectBreakdown, ClaudeSessionBreakdown, ClaudeUsageTotals, CostSummary,
 };
 
-pub(crate) static CLAUDE_COST_CLI: ClaudeCostCli = ClaudeCostCli;
+pub static CLAUDE_COST_CLI: ClaudeCostCli = ClaudeCostCli;
 
-pub(crate) struct ClaudeCostCli;
+pub struct ClaudeCostCli;
 
 /// Same estimate disclaimer the Pi report prints; Claude rows are local-log
 /// estimates too, never a subscription bill.
