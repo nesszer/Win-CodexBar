@@ -274,12 +274,15 @@ fn primary_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> S
         .border_1()
         .border_color(gpui::rgba(0x0a84ff4d))
         .bg(gpui::rgba(0x0a84ff26))
-        .hover(|s| s.bg(gpui::rgba(0x0a84ff40)).text_color(rgb(TEXT)))
+        .hover(|s| {
+            s.bg(gpui::rgba(0x0a84ff40))
+                .text_color(rgb(crate::theme::current().text))
+        })
         .flex()
         .items_center()
         .text_size(px(12.48))
         .font_weight(FontWeight(600.0))
-        .text_color(rgb(ACCENT))
+        .text_color(rgb(crate::theme::current().accent))
         .child(label.into())
 }
 
@@ -624,7 +627,7 @@ impl SettingsView {
             .border_1()
             .border_color(white(0.06))
             .bg(white(0.03))
-            .focus(|s| s.border_color(rgb(ACCENT)))
+            .focus(|s| s.border_color(rgb(crate::theme::current().accent)))
             .flex()
             .items_center()
             .overflow_hidden()
@@ -633,7 +636,7 @@ impl SettingsView {
             .text_color(if query.is_empty() {
                 white(0.35)
             } else {
-                rgb(TEXT).into()
+                rgb(crate::theme::current().text).into()
             })
             .child(if query.is_empty() {
                 placeholder
@@ -713,7 +716,7 @@ impl SettingsView {
                             div()
                                 .line_height(px(15.0))
                                 .text_size(px(12.0))
-                                .text_color(rgb(TEXT_2))
+                                .text_color(rgb(crate::theme::current().text_2))
                                 .child(t(*key)),
                         )
                         .child(
@@ -920,7 +923,7 @@ impl SettingsView {
                         SharedString::from(format!("spend-tools-{key}")),
                         t(K::UsageSpendToolsTitle),
                     )
-                    .text_color(rgb(TEXT))
+                    .text_color(rgb(crate::theme::current().text))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         let state = this.spend.sessions.tools.entry(k.clone()).or_default();
                         state.open = !state.open;

@@ -115,7 +115,7 @@ impl SettingsView {
             K::QuotaWarningProviderDisabled
         };
         let footer = div()
-            .text_color(rgb(TEXT_2))
+            .text_color(rgb(crate::theme::current().text_2))
             .child(self.t(footer_key))
             .into_any_element();
 
@@ -163,7 +163,7 @@ impl SettingsView {
                         div()
                             .py(px(6.0))
                             .text_size(px(12.0))
-                            .text_color(rgb(TEXT_2))
+                            .text_color(rgb(crate::theme::current().text_2))
                             .child(text)
                             .into_any_element(),
                     );
@@ -196,7 +196,11 @@ impl SettingsView {
                             .items_center()
                             .gap(px(6.0))
                             .child(div().w(px(64.0)).child(input))
-                            .child(div().text_color(rgb(TEXT_2)).child("%"))
+                            .child(
+                                div()
+                                    .text_color(rgb(crate::theme::current().text_2))
+                                    .child("%"),
+                            )
                             .into_any_element();
                         fields.push(Self::field(self.t(label), None, control));
                     }

@@ -140,7 +140,7 @@ impl SettingsView {
             .map(|(label, value)| {
                 let value = div()
                     .text_size(px(12.0))
-                    .text_color(rgb(TEXT))
+                    .text_color(rgb(crate::theme::current().text))
                     .child(SharedString::from(value));
                 Self::field(label, None, value.into_any_element())
             })

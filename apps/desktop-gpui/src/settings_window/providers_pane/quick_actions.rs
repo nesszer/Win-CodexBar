@@ -56,8 +56,8 @@ impl SettingsView {
                 div()
                     .py(px(4.0))
                     .text_size(px(12.0))
-                    .text_color(rgb(TEXT_2))
-                    .child("Switch account: not ported to GPUI yet.") // TODO locale
+                    .text_color(rgb(crate::theme::current().text_2))
+                    .child(self.t(K::SwitchAccountNotPorted))
                     .into_any_element(),
             );
         }

@@ -22,7 +22,7 @@ use gpui::{
     WindowOptions, anchored, deferred, div, img, point, prelude::*, px, rgb, size, svg,
 };
 
-use crate::{BG, FONT, TEXT, TEXT_2, white};
+use crate::{FONT, white};
 
 const WIN_W: f32 = 880.0;
 const WIN_H: f32 = 620.0;
@@ -30,9 +30,7 @@ const TITLE_H: f32 = 32.0;
 const SIDEBAR_W: f32 = 240.0;
 const CONTENT_W: f32 = 541.0;
 const CONTENT_LEFT: f32 = 44.0;
-const ACCENT: u32 = 0x0a84ff;
 const MENU_BG: u32 = 0x2c2c2e;
-const ERROR: u32 = 0xff453a;
 mod about_pane;
 pub(crate) mod advanced_pane;
 mod hooks_pane;
@@ -216,6 +214,7 @@ type Pick = fn(&mut SettingsView, &str, &mut Context<SettingsView>);
 type Flip = fn(&mut SettingsView, bool, &mut Context<SettingsView>);
 
 pub struct SettingsView {
+    pal: crate::theme::Palette,
     settings: Settings,
     nav: Nav,
     back: Vec<Nav>,
@@ -423,18 +422,21 @@ pub fn refresh_interval(s: &Settings) -> Option<Duration> {
 }
 
 impl SettingsView {
-    fn new(pane: Pane, _window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(pane: Pane, window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.observe(&crate::store(cx), |this, _, cx| {
             this.schedule_spend_reload(cx);
             cx.notify();
         })
         .detach();
+        cx.observe_window_appearance(window, |_, _, cx| cx.notify())
+            .detach();
         cx.on_release(|_, cx| {
             cx.default_global::<Open>().handle = None;
         })
         .detach();
         let search_focus = cx.focus_handle();
         Self {
+            pal: crate::theme::DARK,
             settings: Settings::load(),
             nav: Nav {
                 pane,
@@ -496,12 +498,13 @@ impl SettingsView {
 
     /// One-line error banner for the last failed save, at the top of the pane.
     fn save_error_banner(&self) -> Option<AnyElement> {
+        let pal = self.pal;
         self.save_error.as_ref().map(|error| {
             div()
                 .mb(px(12.0))
                 .text_size(px(12.0))
                 .line_height(px(16.8))
-                .text_color(rgb(ERROR))
+                .text_color(rgb(pal.error_row))
                 .child(format!("{} {}", self.t(K::ErrorPrefix), error))
                 .into_any_element()
         })
@@ -564,24 +567,26 @@ impl SettingsView {
     }
 
     fn popup_menu(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let pal = self.pal;
         div()
             .id("popup-menu")
             .occlude()
             .min_w(px(140.0))
             .max_h(px(320.0))
             .overflow_y_scroll()
-            .bg(rgb(MENU_BG))
+            .bg(rgb(pal.menu_bg))
             .border_1()
-            .border_color(white(0.12))
+            .border_color(pal.tint(0.12))
             .rounded(px(6.0))
             .p(px(4.0))
             .shadow_lg()
             .text_size(px(13.0))
-            .text_color(rgb(TEXT))
+            .text_color(rgb(pal.text))
             .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_popup(cx)))
     }
 
     fn menu_item(
+        pal: crate::theme::Palette,
         id: SharedString,
         label: SharedString,
         checked: Option<bool>,
@@ -601,14 +606,14 @@ impl SettingsView {
                     svg()
                         .path("icons/menu-check.svg")
                         .size(px(12.0))
-                        .text_color(rgb(TEXT))
+                        .text_color(rgb(pal.text))
                 }))
             }))
             .child(label);
         if enabled {
-            row.hover(|s| s.bg(rgb(crate::SELECTION)))
+            row.hover(|s| s.bg(rgb(pal.selection)))
         } else {
-            row.text_color(white(0.3))
+            row.text_color(pal.tint(0.3))
         }
     }
 
@@ -622,6 +627,7 @@ impl SettingsView {
         pick: Pick,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let pal = self.pal;
         let current = options
             .iter()
             .find(|(v, _)| v == selected)
@@ -669,7 +675,7 @@ impl SettingsView {
                     .top(px(11.0))
                     .w(px(10.0))
                     .h(px(6.0))
-                    .text_color(rgb(TEXT_2)),
+                    .text_color(rgb(pal.text_2)),
             )
             .on_click(cx.listener(move |this, _, _, cx| this.toggle_popup(Popup::Select(id), cx)));
         if open {
@@ -677,7 +683,7 @@ impl SettingsView {
             for (n, (value, label)) in options.into_iter().enumerate() {
                 let on = value == selected;
                 menu = menu.child(
-                    Self::menu_item(format!("{id}-opt-{n}").into(), label, Some(on), true)
+                    Self::menu_item(pal, format!("{id}-opt-{n}").into(), label, Some(on), true)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.popup = None;
                             pick(this, &value, cx);
@@ -700,10 +706,11 @@ impl SettingsView {
     }
 
     fn toggle(&self, id: &'static str, on: bool, flip: Flip, cx: &mut Context<Self>) -> AnyElement {
+        let pal = self.pal;
         let (track, knob): (Hsla, Hsla) = if on {
-            (rgb(ACCENT).into(), rgb(0xffffff).into())
+            (rgb(pal.accent).into(), rgb(0xffffff).into())
         } else {
-            (white(0.16), rgb(0xe8e8ea).into())
+            (pal.tint(0.16), rgb(pal.control).into())
         };
         div()
             .id(id)
@@ -729,7 +736,12 @@ impl SettingsView {
     }
 
     /// `credential-btn`: padding 5 12, 0.78rem semibold, tinted.
-    fn button(id: &'static str, label: SharedString, primary: bool) -> Stateful<Div> {
+    fn button_in(
+        pal: crate::theme::Palette,
+        id: &'static str,
+        label: SharedString,
+        primary: bool,
+    ) -> Stateful<Div> {
         let b = div()
             .id(id)
             .flex_none()
@@ -745,18 +757,18 @@ impl SettingsView {
             .whitespace_nowrap()
             .child(label);
         if primary {
-            b.text_color(rgb(ACCENT))
-                .bg(gpui::rgba(0x0a84ff26))
-                .border_color(gpui::rgba(0x0a84ff4d))
-                .hover(|s| s.bg(gpui::rgba(0x0a84ff40)))
+            b.text_color(rgb(pal.accent))
+                .bg(gpui::rgba((pal.accent << 8) | 0x26))
+                .border_color(gpui::rgba((pal.accent << 8) | 0x4d))
+                .hover(|s| s.bg(gpui::rgba((pal.accent << 8) | 0x40)))
         } else {
-            b.text_color(rgb(TEXT_2))
-                .bg(white(0.06))
-                .border_color(white(0.1))
+            b.text_color(rgb(pal.text_2))
+                .bg(pal.tint(0.06))
+                .border_color(pal.tint(0.1))
                 .hover(|s| {
-                    s.bg(white(0.1))
-                        .text_color(rgb(TEXT))
-                        .border_color(white(0.18))
+                    s.bg(pal.tint(0.1))
+                        .text_color(rgb(pal.text))
+                        .border_color(pal.tint(0.18))
                 })
         }
     }
@@ -774,11 +786,16 @@ impl SettingsView {
     }
 
     fn title_bar(&self, cx: &mut Context<Self>) -> Div {
+        let pal = self.pal;
         let history = |id, icon, enabled: bool| {
-            let color: Hsla = if enabled { white(0.82) } else { white(0.3) };
+            let color: Hsla = if enabled {
+                pal.tint(0.82)
+            } else {
+                pal.tint(0.3)
+            };
             let el = Self::control(id).child(svg().path(icon).size(px(12.0)).text_color(color));
             if enabled {
-                el.hover(|s| s.bg(white(0.12)))
+                el.hover(|s| s.bg(pal.tint(0.12)))
             } else {
                 el
             }
@@ -786,7 +803,7 @@ impl SettingsView {
         div()
             .flex_none()
             .h(px(TITLE_H))
-            .bg(rgb(BG))
+            .bg(rgb(pal.bg))
             .flex()
             .items_center()
             .child(
@@ -817,13 +834,13 @@ impl SettingsView {
             .child(
                 Self::control("win-min")
                     .window_control_area(WindowControlArea::Min)
-                    .hover(|s| s.bg(white(0.12)))
+                    .hover(|s| s.bg(pal.tint(0.12)))
                     .child(
                         div()
                             .w(px(10.0))
                             .h(px(1.0))
                             .rounded(px(1.0))
-                            .bg(white(0.82)),
+                            .bg(pal.tint(0.82)),
                     )
                     .on_click(|_, window, _| window.minimize_window()),
             )
@@ -835,7 +852,7 @@ impl SettingsView {
                         svg()
                             .path("icons/win-close.svg")
                             .size(px(12.0))
-                            .text_color(white(0.82)),
+                            .text_color(pal.tint(0.82)),
                     )
                     .on_click(|_, window, _| window.remove_window()),
             )
@@ -843,6 +860,7 @@ impl SettingsView {
 
     // ── Sidebar ───────────────────────────────────────────────────────
     fn search_box(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let pal = self.pal;
         let focused = self.search_focus.is_focused(window);
         let text: SharedString = if self.search.is_empty() {
             self.t(K::SettingsSidebarSearch)
@@ -858,9 +876,9 @@ impl SettingsView {
             .bg(gpui::rgba(0x00000033))
             .border_1()
             .border_color(if focused {
-                rgb(ACCENT).into()
+                rgb(pal.accent).into()
             } else {
-                white(0.08)
+                pal.tint(0.08)
             })
             .flex()
             .items_center()
@@ -872,7 +890,7 @@ impl SettingsView {
                     .path("icons/search.svg")
                     .flex_none()
                     .size(px(12.0))
-                    .text_color(rgb(TEXT_2)),
+                    .text_color(rgb(pal.text_2)),
             )
             .child(
                 div()
@@ -883,13 +901,13 @@ impl SettingsView {
                     .items_center()
                     .text_size(px(13.0))
                     .text_color(if self.search.is_empty() {
-                        rgb(TEXT_2)
+                        rgb(pal.text_2)
                     } else {
-                        rgb(TEXT)
+                        rgb(pal.text)
                     })
                     .child(text)
                     .when(focused, |d| {
-                        d.child(div().ml(px(1.0)).w(px(1.0)).h(px(15.0)).bg(rgb(TEXT)))
+                        d.child(div().ml(px(1.0)).w(px(1.0)).h(px(15.0)).bg(rgb(pal.text)))
                     }),
             )
             .when(!self.search.is_empty(), |d| {
@@ -902,12 +920,12 @@ impl SettingsView {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .hover(|s| s.bg(white(0.12)))
+                        .hover(|s| s.bg(pal.tint(0.12)))
                         .child(
                             svg()
                                 .path("icons/clear.svg")
                                 .size(px(10.0))
-                                .text_color(rgb(TEXT_2)),
+                                .text_color(rgb(pal.text_2)),
                         )
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.search.clear();
@@ -945,6 +963,7 @@ impl SettingsView {
     }
 
     fn toolbar(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        let pal = self.pal;
         let s = &self.settings;
         let filter_open = self.popup == Some(Popup::Filter);
         let reorderable = s.providers_sorted_alphabetically || s.provider_order != default_order();
@@ -958,12 +977,12 @@ impl SettingsView {
             .flex()
             .items_center()
             .justify_center()
-            .hover(|st| st.bg(white(0.08)))
+            .hover(|st| st.bg(pal.tint(0.08)))
             .child(
                 svg()
                     .path("icons/chevron-down.svg")
                     .size(px(10.0))
-                    .text_color(rgb(TEXT_2)),
+                    .text_color(rgb(pal.text_2)),
             )
             .on_click(cx.listener(|this, _, _, cx| this.toggle_popup(Popup::Filter, cx)));
         if filter_open {
@@ -971,6 +990,7 @@ impl SettingsView {
                 .popup_menu(cx)
                 .child(
                     Self::menu_item(
+                        pal,
                         "filter-enabled".into(),
                         self.t(K::ProviderSidebarShowEnabledOnly),
                         Some(s.providers_enabled_only),
@@ -982,9 +1002,10 @@ impl SettingsView {
                         this.update(cx, |s| s.providers_enabled_only = on);
                     })),
                 )
-                .child(div().my(px(4.0)).h(px(1.0)).bg(white(0.12)))
+                .child(div().my(px(4.0)).h(px(1.0)).bg(pal.tint(0.12)))
                 .child({
                     let item = Self::menu_item(
+                        pal,
                         "filter-restore".into(),
                         self.t(K::ProviderSidebarRestoreDefaultOrder),
                         Some(false),
@@ -1009,6 +1030,7 @@ impl SettingsView {
                 .child({
                     let can_undo = self.undo_order.is_some();
                     let item = Self::menu_item(
+                        pal,
                         "filter-undo".into(),
                         self.t(K::ProviderSidebarUndoOrder),
                         Some(false),
@@ -1059,13 +1081,17 @@ impl SettingsView {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .when(sorted, |d| d.bg(white(0.12)))
-                    .hover(|st| st.bg(white(0.08)))
+                    .when(sorted, |d| d.bg(pal.tint(0.12)))
+                    .hover(|st| st.bg(pal.tint(0.08)))
                     .child(
                         svg()
                             .path("icons/sort.svg")
                             .size(px(14.0))
-                            .text_color(if sorted { rgb(TEXT) } else { rgb(TEXT_2) }),
+                            .text_color(if sorted {
+                                rgb(pal.text)
+                            } else {
+                                rgb(pal.text_2)
+                            }),
                     )
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.undo_order = Some((
@@ -1080,6 +1106,7 @@ impl SettingsView {
     }
 
     fn pane_row(&self, pane: Pane, cx: &mut Context<Self>) -> AnyElement {
+        let pal = self.pal;
         let active = self.nav.pane == pane && pane != Pane::Providers;
         let chip = match pane.glyph() {
             Some(glyph) => div()
@@ -1090,7 +1117,7 @@ impl SettingsView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(svg().path(glyph).size(px(14.0)).text_color(rgb(0xffffff))),
+                .child(svg().path(glyph).size(px(14.0)).text_color(rgb(pal.ink))),
             None => div()
                 .flex_none()
                 .size(px(20.0))
@@ -1107,8 +1134,8 @@ impl SettingsView {
             .flex()
             .items_center()
             .gap(px(8.0))
-            .when(active, |d| d.bg(white(0.12)))
-            .when(!active, |d| d.hover(|s| s.bg(white(0.05))))
+            .when(active, |d| d.bg(pal.tint(0.12)))
+            .when(!active, |d| d.hover(|s| s.bg(pal.tint(0.05))))
             .child(chip)
             .child(
                 div()
@@ -1129,6 +1156,7 @@ impl SettingsView {
     }
 
     fn provider_row(&self, p: SidebarProvider, cx: &mut Context<Self>) -> AnyElement {
+        let pal = self.pal;
         let active =
             self.nav.pane == Pane::Providers && self.nav.provider.as_deref() == Some(&p.id);
         let (icon, letter) = crate::provider_icons::icon(&p.id);
@@ -1137,7 +1165,7 @@ impl SettingsView {
                 .path(path)
                 .flex_none()
                 .size(px(16.0))
-                .text_color(white(0.85))
+                .text_color(pal.tint(0.85))
                 .into_any_element(),
             None => div()
                 .flex_none()
@@ -1147,7 +1175,7 @@ impl SettingsView {
                 .justify_center()
                 .text_size(px(11.0))
                 .font_weight(FontWeight(700.0))
-                .text_color(white(0.85))
+                .text_color(pal.tint(0.85))
                 .child(letter)
                 .into_any_element(),
         };
@@ -1185,8 +1213,8 @@ impl SettingsView {
             .items_center()
             .gap(px(8.0))
             .when(!p.enabled, |d| d.opacity(0.62))
-            .when(active, |d| d.bg(white(0.12)))
-            .when(!active, |d| d.hover(|s| s.bg(white(0.05))))
+            .when(active, |d| d.bg(pal.tint(0.12)))
+            .when(!active, |d| d.hover(|s| s.bg(pal.tint(0.05))))
             .child(icon)
             .child(
                 div()
@@ -1211,6 +1239,7 @@ impl SettingsView {
     }
 
     fn sidebar(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        let pal = self.pal;
         let lang = self.lang();
         let query = self.search.trim();
         let panes: Vec<Pane> = SIDEBAR_PANES
@@ -1249,7 +1278,7 @@ impl SettingsView {
                     .px(px(8.0))
                     .py(px(6.0))
                     .text_size(px(12.0))
-                    .text_color(rgb(TEXT_2))
+                    .text_color(rgb(pal.text_2))
                     .child(self.t(K::SettingsSidebarNoMatches)),
             );
         }
@@ -1262,7 +1291,7 @@ impl SettingsView {
                 .flex()
                 .gap(px(8.0))
                 .text_size(px(12.0))
-                .text_color(rgb(TEXT_2))
+                .text_color(rgb(pal.text_2))
                 .child(
                     div()
                         .font_weight(FontWeight(650.0))
@@ -1280,7 +1309,7 @@ impl SettingsView {
                     .px(px(8.0))
                     .py(px(6.0))
                     .text_size(px(12.0))
-                    .text_color(rgb(TEXT_2))
+                    .text_color(rgb(pal.text_2))
                     .child(self.t(K::ProviderSidebarNoMatches)),
             );
         }
@@ -1292,9 +1321,9 @@ impl SettingsView {
             .w(px(SIDEBAR_W))
             .h_full()
             .relative()
-            .bg(white(0.043))
+            .bg(pal.tint(0.043))
             .border_r_1()
-            .border_color(white(0.08))
+            .border_color(pal.tint(0.08))
             .flex()
             .flex_col()
             .child(self.toolbar(window, cx))
@@ -1316,6 +1345,7 @@ impl SettingsView {
     }
 
     fn thumb(&self, content: bool, right: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let pal = self.pal;
         let handle = if content {
             &self.content_scroll
         } else {
@@ -1337,8 +1367,8 @@ impl SettingsView {
                 .w(px(7.0))
                 .h(px(h))
                 .rounded(px(4.0))
-                .bg(white(if dragging { 0.5 } else { 0.3 }))
-                .hover(|s| s.bg(white(0.45)))
+                .bg(pal.tint(if dragging { 0.5 } else { 0.3 }))
+                .hover(|s| s.bg(pal.tint(0.45)))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
@@ -1386,15 +1416,16 @@ impl SettingsView {
     }
 
     // ── Content: groups and fields ────────────────────────────────────
-    fn group(
+    fn group_in(
+        pal: crate::theme::Palette,
         title: Option<SharedString>,
         fields: Vec<AnyElement>,
         footer: Option<AnyElement>,
     ) -> Div {
         let mut boxed = div()
-            .bg(white(0.05))
+            .bg(pal.tint(0.05))
             .border_1()
-            .border_color(white(0.08))
+            .border_color(pal.tint(0.08))
             .rounded(px(6.0))
             .px(px(12.0))
             .flex()
@@ -1402,7 +1433,7 @@ impl SettingsView {
         for (n, f) in fields.into_iter().enumerate() {
             boxed = boxed.child(
                 div()
-                    .when(n > 0, |d| d.border_t_1().border_color(white(0.08)))
+                    .when(n > 0, |d| d.border_t_1().border_color(pal.tint(0.08)))
                     .child(f),
             );
         }
@@ -1427,12 +1458,17 @@ impl SettingsView {
                     .px(px(12.0))
                     .text_size(px(12.0))
                     .line_height(px(16.8))
-                    .text_color(rgb(TEXT_2))
+                    .text_color(rgb(pal.text_2))
                     .child(f)
             }))
     }
 
-    fn field(label: SharedString, desc: Option<SharedString>, control: AnyElement) -> AnyElement {
+    fn field_in(
+        pal: crate::theme::Palette,
+        label: SharedString,
+        desc: Option<SharedString>,
+        control: AnyElement,
+    ) -> AnyElement {
         div()
             .py(px(10.0))
             .flex()
@@ -1450,7 +1486,7 @@ impl SettingsView {
                             .mt(px(3.0))
                             .text_size(px(12.0))
                             .line_height(px(16.8))
-                            .text_color(rgb(TEXT_2))
+                            .text_color(rgb(pal.text_2))
                             .child(d)
                     })),
             )
@@ -1459,6 +1495,7 @@ impl SettingsView {
     }
 
     fn general(&self, cx: &mut Context<Self>) -> Div {
+        let pal = self.pal;
         let s = &self.settings;
         let lang = self.lang();
         let t = |k| -> SharedString { get_text(lang, k).into() };
@@ -1494,10 +1531,12 @@ impl SettingsView {
             ThemePreference::Light => "light",
             ThemePreference::Dark => "dark",
         };
-        let system = Self::group(
+        let system = Self::group_in(
+            pal,
             Some(t(K::StartupSettings)),
             vec![
-                Self::field(
+                Self::field_in(
+                    pal,
                     t(K::InterfaceLanguage),
                     Some(t(K::GeneralLanguageHelper)),
                     self.select(
@@ -1521,7 +1560,8 @@ impl SettingsView {
                         cx,
                     ),
                 ),
-                Self::field(
+                Self::field_in(
+                    pal,
                     t(K::PreferredCurrencyLabel),
                     Some(t(K::PreferredCurrencyHelper)),
                     self.select(
@@ -1535,7 +1575,8 @@ impl SettingsView {
                         cx,
                     ),
                 ),
-                Self::field(
+                Self::field_in(
+                    pal,
                     t(K::Appearance),
                     Some(t(K::ThemeHelper)),
                     self.select(
@@ -1553,7 +1594,8 @@ impl SettingsView {
                         cx,
                     ),
                 ),
-                Self::field(
+                Self::field_in(
+                    pal,
                     t(K::StartAtLogin),
                     None,
                     self.toggle(
@@ -1569,7 +1611,8 @@ impl SettingsView {
                         cx,
                     ),
                 ),
-                Self::field(
+                Self::field_in(
+                    pal,
                     t(K::StartMinimized),
                     Some(t(K::StartMinimizedHelper)),
                     self.toggle(
@@ -1626,10 +1669,12 @@ impl SettingsView {
             LowPowerModePreference::On => "on",
             LowPowerModePreference::Automatic => "automatic",
         };
-        let refreshing = Self::group(
+        let refreshing = Self::group_in(
+            pal,
             Some(t(K::SectionRefreshing)),
             vec![
-                Self::field(
+                Self::field_in(
+                    pal,
                     t(K::RefreshIntervalLabel),
                     None,
                     self.select(
@@ -1650,7 +1695,8 @@ impl SettingsView {
                         cx,
                     ),
                 ),
-                Self::field(
+                Self::field_in(
+                    pal,
                     t(K::RefreshAllProvidersOnMenuOpen),
                     None,
                     self.toggle(
@@ -1662,7 +1708,8 @@ impl SettingsView {
                         cx,
                     ),
                 ),
-                Self::field(
+                Self::field_in(
+                    pal,
                     t(K::LowPowerMode),
                     Some(t(K::LowPowerModeHelper)),
                     self.select(
@@ -1680,7 +1727,8 @@ impl SettingsView {
                         cx,
                     ),
                 ),
-                Self::field(
+                Self::field_in(
+                    pal,
                     t(K::CheckProviderStatus),
                     Some(t(K::CheckProviderStatusHelper)),
                     self.toggle(
@@ -1701,11 +1749,11 @@ impl SettingsView {
                 .flex()
                 .gap(px(8.0))
                 .child(
-                    Self::button("prefs-export", t(K::PreferencesExportButton), false)
+                    Self::button_in(pal, "prefs-export", t(K::PreferencesExportButton), false)
                         .on_click(cx.listener(|this, _, _, cx| this.export(cx))),
                 )
                 .child(
-                    Self::button("prefs-import", t(K::PreferencesImportButton), false)
+                    Self::button_in(pal, "prefs-import", t(K::PreferencesImportButton), false)
                         .on_click(cx.listener(|this, _, _, cx| this.import(cx))),
                 )
                 .into_any_element(),
@@ -1713,18 +1761,23 @@ impl SettingsView {
                 .py(px(10.0))
                 .flex()
                 .child(
-                    Self::button("switcher-open", t(K::SwitcherShortcutsOpenButton), false)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.switcher_sheet = true;
-                            cx.notify();
-                        })),
+                    Self::button_in(
+                        pal,
+                        "switcher-open",
+                        t(K::SwitcherShortcutsOpenButton),
+                        false,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.switcher_sheet = true;
+                        cx.notify();
+                    })),
                 )
                 .into_any_element(),
         ];
         if let Some(outcome) = &self.transfer {
             let (msg, color) = match outcome {
-                Ok(m) => (m.clone(), rgb(TEXT_2)),
-                Err(m) => (m.clone(), rgb(ERROR)),
+                Ok(m) => (m.clone(), rgb(pal.text_2)),
+                Err(m) => (m.clone(), rgb(pal.error_row)),
             };
             transfer_fields.push(
                 div()
@@ -1735,7 +1788,8 @@ impl SettingsView {
                     .into_any_element(),
             );
         }
-        let transfer = Self::group(
+        let transfer = Self::group_in(
+            pal,
             Some(t(K::SectionPreferencesTransfer)),
             transfer_fields,
             Some(
@@ -1753,12 +1807,14 @@ impl SettingsView {
             .children(
                 self.shortcut_error
                     .clone()
-                    .map(|e| div().text_color(rgb(ERROR)).child(e)),
+                    .map(|e| div().text_color(rgb(pal.error_row)).child(e)),
             )
             .into_any_element();
-        let keyboard = Self::group(
+        let keyboard = Self::group_in(
+            pal,
             Some(t(K::SectionKeyboard)),
-            vec![Self::field(
+            vec![Self::field_in(
+                pal,
                 t(K::GlobalShortcutFieldLabel),
                 None,
                 self.shortcut_capture(cx),
@@ -1774,10 +1830,11 @@ impl SettingsView {
             .justify_between()
             .gap(px(12.0))
             .text_size(px(12.0))
-            .text_color(rgb(TEXT_2))
+            .text_color(rgb(pal.text_2))
             .child(version)
             .child(
-                Self::button("quit", t(K::QuitCodexBar), true).on_click(|_, _, cx| crate::quit(cx)),
+                Self::button_in(pal, "quit", t(K::QuitCodexBar), true)
+                    .on_click(|_, _, cx| crate::quit(cx)),
             );
 
         div()
@@ -1792,6 +1849,7 @@ impl SettingsView {
     }
 
     fn shortcut_capture(&self, cx: &mut Context<Self>) -> AnyElement {
+        let pal = self.pal;
         let value = self.settings.global_shortcut.clone();
         let (text, mono, dim): (SharedString, bool, bool) = if self.recording {
             (self.t(K::ShortcutRecordingHint), false, true)
@@ -1807,12 +1865,12 @@ impl SettingsView {
             .h(px(30.0))
             .px(px(12.0))
             .rounded(px(8.0))
-            .bg(white(0.03))
+            .bg(pal.tint(0.03))
             .border_1()
             .border_color(if self.recording {
-                rgb(ACCENT).into()
+                rgb(pal.accent).into()
             } else {
-                white(0.06)
+                pal.tint(0.06)
             })
             .flex()
             .items_center()
@@ -1820,7 +1878,7 @@ impl SettingsView {
             .whitespace_nowrap()
             .text_size(px(13.6))
             .when(mono, |d| d.font_family("Consolas"))
-            .when(dim, |d| d.text_color(rgb(TEXT_2)).italic())
+            .when(dim, |d| d.text_color(rgb(pal.text_2)).italic())
             .child(text)
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
                 if !this.recording {
@@ -1850,10 +1908,10 @@ impl SettingsView {
                 .flex()
                 .items_center()
                 .rounded(px(8.0))
-                .bg(white(0.03))
+                .bg(pal.tint(0.03))
                 .border_1()
-                .border_color(white(0.06))
-                .hover(|s| s.bg(white(0.08)))
+                .border_color(pal.tint(0.06))
+                .hover(|s| s.bg(pal.tint(0.08)))
                 .text_size(px(13.12))
                 .font_weight(FontWeight(weight))
                 .whitespace_nowrap()
@@ -1960,13 +2018,15 @@ impl SettingsView {
     }
 
     fn not_ported(&self) -> Div {
+        let pal = self.pal;
         let mut title = self.t(self.nav.pane.key()).to_string();
         if let Some(id) = &self.nav.provider {
             if let Some(p) = ProviderId::from_cli_name(id) {
                 title = p.display_name().to_string();
             }
         }
-        Self::group(
+        Self::group_in(
+            pal,
             None,
             vec![
                 div()
@@ -1978,7 +2038,7 @@ impl SettingsView {
                     .child(
                         div()
                             .text_size(px(12.0))
-                            .text_color(rgb(TEXT_2))
+                            .text_color(rgb(pal.text_2))
                             .child("Not ported to GPUI yet."),
                     )
                     .into_any_element(),
@@ -2026,10 +2086,28 @@ impl SettingsView {
             )
             .children(self.thumb(true, 22.0, cx))
     }
+
+    // Dark-palette entry points for callers outside this file's owner set.
+    fn group(
+        title: Option<SharedString>,
+        fields: Vec<AnyElement>,
+        footer: Option<AnyElement>,
+    ) -> Div {
+        Self::group_in(crate::theme::current(), title, fields, footer)
+    }
+    fn button(id: &'static str, label: SharedString, primary: bool) -> Stateful<Div> {
+        Self::button_in(crate::theme::current(), id, label, primary)
+    }
+    fn field(label: SharedString, desc: Option<SharedString>, control: AnyElement) -> AnyElement {
+        Self::field_in(crate::theme::current(), label, desc, control)
+    }
 }
 
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let pal = crate::theme::palette(self.settings.theme, window.appearance());
+        self.pal = pal;
+        crate::theme::set_current(pal);
         self.ensure_spend(cx);
         self.notifications_ensure(cx);
         self.menu_bar_ensure(cx);
@@ -2046,9 +2124,9 @@ impl Render for SettingsView {
             .id("settings-root")
             .size_full()
             .relative()
-            .bg(rgb(BG))
+            .bg(rgb(pal.bg))
             .font_family(FONT)
-            .text_color(rgb(TEXT))
+            .text_color(rgb(pal.text))
             .text_size(px(13.0))
             .flex()
             .flex_col()

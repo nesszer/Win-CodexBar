@@ -7,6 +7,7 @@ use crate::model::Lane;
 
 impl SettingsView {
     pub(crate) fn prov_usage_item_visibility(&self, id: ProviderId, cx: &mut Context<Self>) -> Div {
+        let pal = self.pal;
         // (key, label). Keys match Tauri lib/usageItemVisibility.ts so both apps share settings.
         let mut items: Vec<(String, String)> = Vec::new();
         if let Some(provider) = self
@@ -48,11 +49,11 @@ impl SettingsView {
                 .justify_center();
             let check = if visible {
                 check
-                    .bg(rgb(ACCENT))
-                    .border_color(rgb(ACCENT))
-                    .child(div().size(px(6.0)).rounded(px(1.0)).bg(rgb(0xffffff)))
+                    .bg(rgb(pal.accent))
+                    .border_color(rgb(pal.accent))
+                    .child(div().size(px(6.0)).rounded(px(1.0)).bg(rgb(pal.ink)))
             } else {
-                check.border_color(rgb(TEXT_2))
+                check.border_color(rgb(pal.text_2))
             };
             let row = div()
                 .id(SharedString::from(format!(
@@ -64,7 +65,7 @@ impl SettingsView {
                 .gap(px(8.0))
                 .py(px(4.0))
                 .text_size(px(12.5))
-                .text_color(rgb(TEXT))
+                .text_color(rgb(pal.text))
                 .child(check)
                 .child(SharedString::from(title.clone()))
                 .on_click(cx.listener({
@@ -85,7 +86,8 @@ impl SettingsView {
                 }));
             list = list.child(row);
         }
-        let restore = Self::button(
+        let restore = Self::button_in(
+            pal,
             "usage-restore-defaults",
             self.t(K::ProviderRestoreDefaults),
             false,
@@ -103,7 +105,8 @@ impl SettingsView {
             .gap(px(8.0))
             .child(list)
             .child(div().flex().justify_end().child(restore));
-        Self::group(
+        Self::group_in(
+            pal,
             Some(self.t(K::ProviderVisibleUsageItems)),
             vec![body.into_any_element()],
             Some(

@@ -212,7 +212,7 @@ impl SettingsView {
                     .border_1()
                     .border_color(white(0.1))
                     .text_size(px(12.48))
-                    .text_color(rgb(TEXT))
+                    .text_color(rgb(crate::theme::current().text))
                     .child(format!("{}", value)),
             )
             .child(
@@ -538,7 +538,7 @@ impl SettingsView {
         }
         let sound_footer = self.notifications.sound_error.as_ref().map(|e| {
             div()
-                .text_color(rgb(ERROR))
+                .text_color(rgb(crate::theme::current().error_row))
                 .child(e.clone())
                 .into_any_element()
         });

@@ -40,7 +40,7 @@ impl SettingsView {
         let has_value = !input.read(cx).text().trim().is_empty();
 
         let clear_key = box_key.clone();
-        let clear = Self::button("workbuddy-ua-clear", "Clear".into(), false) // TODO locale
+        let clear = Self::button("workbuddy-ua-clear", self.t(K::ShortcutClearButton), false)
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.prov_field_clear(&clear_key, cx);
                 this.update(cx, move |s| s.set_manual_user_agent(id, ""));

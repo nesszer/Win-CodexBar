@@ -36,7 +36,7 @@ const FETCH_TIMEOUT_SECONDS: u64 = 60;
 fn pane_caption(text: impl Into<SharedString>) -> Div {
     div()
         .text_size(px(11.0))
-        .text_color(rgb(TEXT_2))
+        .text_color(rgb(crate::theme::current().text_2))
         .child(text.into())
 }
 
@@ -314,11 +314,11 @@ fn codex_button(
         .whitespace_nowrap()
         .child(label);
     let base = if primary {
-        base.text_color(rgb(ACCENT))
+        base.text_color(rgb(crate::theme::current().accent))
             .bg(gpui::rgba(0x0a84ff26))
             .border_color(gpui::rgba(0x0a84ff4d))
     } else {
-        base.text_color(rgb(TEXT))
+        base.text_color(rgb(crate::theme::current().text))
             .bg(white(0.06))
             .border_color(white(0.10))
     };
@@ -479,7 +479,7 @@ impl SettingsView {
             rows.push(
                 div()
                     .text_size(px(12.0))
-                    .text_color(rgb(ERROR))
+                    .text_color(rgb(crate::theme::current().error_row))
                     .child(SharedString::from(message))
                     .into_any_element(),
             );
@@ -574,7 +574,7 @@ impl SettingsView {
             .rounded(px(6.0))
             .bg(white(0.05))
             .text_size(px(12.0))
-            .text_color(rgb(TEXT_2))
+            .text_color(rgb(crate::theme::current().text_2))
             .child(self.codex_usage_line(account));
 
         div()
@@ -587,7 +587,7 @@ impl SettingsView {
                 div()
                     .text_size(px(13.0))
                     .font_weight(FontWeight(650.0))
-                    .text_color(rgb(TEXT))
+                    .text_color(rgb(crate::theme::current().text))
                     .child(name),
             )
             .child(pane_caption(source))

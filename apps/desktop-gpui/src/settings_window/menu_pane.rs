@@ -67,6 +67,7 @@ impl SettingsView {
     pub(crate) fn menu_ensure(&mut self, _cx: &mut Context<Self>) {}
 
     pub(crate) fn menu_pane(&self, cx: &mut Context<Self>) -> Div {
+        let pal = self.pal;
         let s = &self.settings;
         let lang = self.lang();
         let t = |k: K| -> SharedString { get_text(lang, k).into() };
@@ -172,7 +173,8 @@ impl SettingsView {
             cx,
         );
         let reset_button = disabled_if(
-            SettingsView::button(
+            SettingsView::button_in(
+                pal,
                 "menu-reset-panel",
                 t(K::TrayPanelResetPositionButton),
                 false,
@@ -244,7 +246,7 @@ impl SettingsView {
             ),
             local_off,
         );
-        let ssh = ssh_hosts_input(self, ssh_off, cx);
+        let ssh = ssh_hosts_input(pal, self, ssh_off, cx);
 
         // Cost
         let summary = self.select(
@@ -402,64 +404,80 @@ impl SettingsView {
         );
 
         let groups = vec![
-            Self::group(
+            Self::group_in(
+                pal,
                 Some(t(K::MenuUsageSectionTitle)),
                 vec![
-                    Self::field(t(K::UsageBarsFillLabel), None, fill),
-                    Self::field(
+                    Self::field_in(pal, t(K::UsageBarsFillLabel), None, fill),
+                    Self::field_in(
+                        pal,
                         t(K::QuotaWarningMarkersLabel),
                         Some(t(K::QuotaWarningMarkersHelper)),
                         quota,
                     ),
-                    Self::field(t(K::ShowPace), Some(t(K::ShowPaceHelper)), pace),
-                    Self::field(t(K::WorkDaysLabel), None, work_days),
-                    Self::field(
+                    Self::field_in(pal, t(K::ShowPace), Some(t(K::ShowPaceHelper)), pace),
+                    Self::field_in(pal, t(K::WorkDaysLabel), None, work_days),
+                    Self::field_in(
+                        pal,
                         t(K::WorkdayTickAppearanceLabel),
                         Some(t(K::WorkdayTickAppearanceHelper)),
                         tick,
                     ),
-                    Self::field(t(K::ResetTimesLabel), None, resets),
+                    Self::field_in(pal, t(K::ResetTimesLabel), None, resets),
                 ],
                 None,
             ),
-            Self::group(
+            Self::group_in(
+                pal,
                 Some(t(K::MenuWindowsSectionTitle)),
                 vec![
-                    Self::field(
+                    Self::field_in(
+                        pal,
                         t(K::TrayPanelAlwaysOnTopLabel),
                         Some(t(K::TrayPanelAlwaysOnTopHelper)),
                         always_top,
                     ),
-                    Self::field(
+                    Self::field_in(
+                        pal,
                         t(K::TrayPanelMovableLabel),
                         Some(t(K::TrayPanelMovableHelper)),
                         movable,
                     ),
                     reset_button,
-                    Self::field(
+                    Self::field_in(
+                        pal,
                         t(K::ShowResetWhenExhausted),
                         Some(t(K::ShowResetWhenExhaustedHelper)),
                         exhausted,
                     ),
-                    Self::field(
+                    Self::field_in(
+                        pal,
                         t(K::PanelStyleLabel),
                         Some(t(K::PanelStyleHelper)),
                         panel_style,
                     ),
-                    Self::field(t(K::PanelScaleLabel), Some(t(K::PanelScaleHelper)), scale),
+                    Self::field_in(
+                        pal,
+                        t(K::PanelScaleLabel),
+                        Some(t(K::PanelScaleHelper)),
+                        scale,
+                    ),
                 ],
                 None,
             ),
-            Self::group(
+            Self::group_in(
+                pal,
                 Some(t(K::MenuContentSectionTitle)),
                 vec![
-                    Self::field(t(K::HighlightMenuCardsOnHoverLabel), None, highlight),
-                    Self::field(
+                    Self::field_in(pal, t(K::HighlightMenuCardsOnHoverLabel), None, highlight),
+                    Self::field_in(
+                        pal,
                         t(K::OverviewLayoutLabel),
                         Some(t(K::OverviewLayoutHelper)),
                         layout,
                     ),
-                    Self::field(
+                    Self::field_in(
+                        pal,
                         t(K::ShowAllTokenAccountsLabel),
                         Some(t(K::ShowAllTokenAccountsHelper)),
                         token_accounts,
@@ -467,25 +485,30 @@ impl SettingsView {
                 ],
                 None,
             ),
-            Self::group(
+            Self::group_in(
+                pal,
                 Some(t(K::AgentSessionsTitle)),
                 vec![
-                    Self::field(
+                    Self::field_in(
+                        pal,
                         t(K::AgentSessionsStayAwakeLabel),
                         Some(t(K::AgentSessionsStayAwakeHelper)),
                         stay_awake,
                     ),
-                    Self::field(
+                    Self::field_in(
+                        pal,
                         t(K::AgentSessionsEnableLabel),
                         Some(t(K::AgentSessionsEnableHelper)),
                         sessions,
                     ),
-                    Self::field(
+                    Self::field_in(
+                        pal,
                         t(K::AgentSessionsLocalOnlyLabel),
                         Some(t(K::AgentSessionsLocalOnlyHelper)),
                         local_only,
                     ),
-                    Self::field(
+                    Self::field_in(
+                        pal,
                         t(K::AgentSessionsSshHostsLabel),
                         Some(t(K::AgentSessionsSshHostsHelper)),
                         ssh,
@@ -493,15 +516,18 @@ impl SettingsView {
                 ],
                 None,
             ),
-            Self::group(
+            Self::group_in(
+                pal,
                 Some(t(K::MenuCostSummarySectionTitle)),
                 vec![
-                    Self::field(
+                    Self::field_in(
+                        pal,
                         t(K::CostSummaryDisplayStyle),
                         Some(t(K::CostSummaryDisplayStyleHelper)),
                         summary,
                     ),
-                    Self::field(
+                    Self::field_in(
+                        pal,
                         t(K::CostPeriodHistoryWindow),
                         Some(t(K::CostPeriodHistoryWindowHelper)),
                         period,
@@ -509,52 +535,72 @@ impl SettingsView {
                 ],
                 None,
             ),
-            Self::group(
+            Self::group_in(
+                pal,
                 Some(t(K::FloatBarSectionTitle)),
                 vec![
-                    Self::field(
+                    Self::field_in(
+                        pal,
                         t(K::FloatBarShowFloatingBar),
                         Some(t(K::FloatBarShowFloatingBarHelper)),
                         float_enabled,
                     ),
-                    Self::field(
+                    Self::field_in(
+                        pal,
                         t(K::FloatBarOrientation),
                         Some(t(K::FloatBarOrientationHelper)),
                         orientation,
                     ),
-                    Self::field(t(K::FloatBarStyle), Some(t(K::FloatBarStyleHelper)), style),
-                    Self::field(
+                    Self::field_in(
+                        pal,
+                        t(K::FloatBarStyle),
+                        Some(t(K::FloatBarStyleHelper)),
+                        style,
+                    ),
+                    Self::field_in(
+                        pal,
                         t(K::FloatBarOpacity),
                         Some(t(K::FloatBarOpacityHelper)),
                         opacity,
                     ),
-                    Self::field(t(K::FloatBarSize), Some(t(K::FloatBarSizeHelper)), size),
-                    Self::field(
+                    Self::field_in(
+                        pal,
+                        t(K::FloatBarSize),
+                        Some(t(K::FloatBarSizeHelper)),
+                        size,
+                    ),
+                    Self::field_in(
+                        pal,
                         t(K::FloatBarShowCost),
                         Some(t(K::FloatBarShowCostDescription)),
                         show_cost,
                     ),
-                    Self::field(
+                    Self::field_in(
+                        pal,
                         t(K::FloatBarShowResetInline),
                         Some(t(K::FloatBarShowResetInlineHelper)),
                         show_reset,
                     ),
-                    Self::field(
+                    Self::field_in(
+                        pal,
                         t(K::FloatBarShowWeekly),
                         Some(t(K::FloatBarShowWeeklyHelper)),
                         show_weekly,
                     ),
-                    Self::field(
+                    Self::field_in(
+                        pal,
                         t(K::FloatBarUseProviderOrder),
                         Some(t(K::FloatBarUseProviderOrderHelper)),
                         provider_order,
                     ),
-                    Self::field(
+                    Self::field_in(
+                        pal,
                         t(K::FloatBarInvertColors),
                         Some(t(K::FloatBarInvertColorsHelper)),
                         invert,
                     ),
-                    Self::field(
+                    Self::field_in(
+                        pal,
                         t(K::FloatBarClickThrough),
                         Some(t(K::FloatBarClickThroughHelper)),
                         click_through,
@@ -585,6 +631,7 @@ impl SettingsView {
     /// Drag slider with a value label. The drag value stays in MenuState until
     /// release; then one update() saves it, so Settings is written once per drag.
     fn slider(&self, kind: SliderKind, disabled: bool, cx: &mut Context<Self>) -> AnyElement {
+        let pal = self.pal;
         let (lo, hi) = kind.range();
         let shown = match self.menu.slider_drag {
             Some((k, v)) if k == kind => v,
@@ -624,7 +671,7 @@ impl SettingsView {
                     .w(px(SLIDER_WIDTH))
                     .h(px(2.))
                     .rounded_full()
-                    .bg(rgb(0x48484a)),
+                    .bg(rgb(pal.track)),
             )
             .child(
                 div()
@@ -634,7 +681,7 @@ impl SettingsView {
                     .w(px(fill))
                     .h(px(2.))
                     .rounded_full()
-                    .bg(rgb(ACCENT)),
+                    .bg(rgb(pal.accent)),
             )
             .child(
                 div()
@@ -643,7 +690,7 @@ impl SettingsView {
                     .left(px(fill - 7.))
                     .size(px(14.))
                     .rounded_full()
-                    .bg(rgb(0xffffff)),
+                    .bg(rgb(pal.ink)),
             )
             .when(!disabled, |d| {
                 d.on_mouse_down(
@@ -661,7 +708,7 @@ impl SettingsView {
             });
         let label = div()
             .min_w(px(44.))
-            .text_color(rgb(TEXT))
+            .text_color(rgb(pal.text))
             .child(format!("{shown}%"));
         let row = div()
             .flex()
@@ -674,16 +721,17 @@ impl SettingsView {
 
     /// Custom day count input for the history window, shown under the period select.
     fn custom_days_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let pal = self.pal;
         let draft = self.menu.custom_draft.clone().unwrap_or_default();
         let invalid = !draft.is_empty() && parse_custom_days(&draft).is_none();
         let (border, color) = if invalid {
-            (ERROR, ERROR)
+            (pal.error_row, pal.error_row)
         } else {
-            (0x48484a, TEXT)
+            (pal.track, pal.text)
         };
         let text = if draft.is_empty() {
             let placeholder: SharedString = get_text(self.lang(), K::CostPeriodCustomDays).into();
-            div().text_color(rgb(TEXT_2)).child(placeholder)
+            div().text_color(rgb(pal.text_2)).child(placeholder)
         } else {
             div()
                 .text_color(rgb(color))
@@ -698,7 +746,7 @@ impl SettingsView {
             .flex()
             .items_center()
             .rounded(px(5.))
-            .bg(rgb(MENU_BG))
+            .bg(rgb(pal.menu_bg))
             .border_1()
             .border_color(rgb(border))
             .on_click(cx.listener(|this, _, window, cx| {
@@ -861,6 +909,7 @@ fn custom_days_key(this: &mut SettingsView, ev: &KeyDownEvent, cx: &mut Context<
 
 /// SSH host list input. Click to edit, Enter saves, Escape discards.
 fn ssh_hosts_input(
+    pal: crate::theme::Palette,
     this: &SettingsView,
     disabled: bool,
     cx: &mut Context<SettingsView>,
@@ -872,11 +921,11 @@ fn ssh_hosts_input(
         .clone()
         .unwrap_or_else(|| this.settings.agent_session_ssh_hosts.join(", "));
     let (shown, color) = if text.is_empty() {
-        (SSH_PLACEHOLDER.to_string(), TEXT_2)
+        (SSH_PLACEHOLDER.to_string(), pal.text_2)
     } else {
-        (text, TEXT)
+        (text, pal.text)
     };
-    let border = if editing { ACCENT } else { MENU_BG };
+    let border = if editing { pal.accent } else { pal.menu_bg };
     let input = div()
         .id("menu-ssh-hosts")
         .track_focus(&this.menu.ssh_focus)
@@ -886,7 +935,7 @@ fn ssh_hosts_input(
         .flex()
         .items_center()
         .rounded(px(5.))
-        .bg(rgb(MENU_BG))
+        .bg(rgb(pal.menu_bg))
         .border_1()
         .border_color(rgb(border))
         .text_color(rgb(color))

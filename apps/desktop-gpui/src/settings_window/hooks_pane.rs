@@ -395,16 +395,21 @@ impl SettingsView {
         self.hooks_persist(Some(on), cx);
     }
 
-    fn hooks_key_row(text: SharedString) -> Div {
+    fn hooks_key_row(pal: crate::theme::Palette, text: SharedString) -> Div {
         div()
             .py(px(8.0))
             .text_size(px(12.0))
             .line_height(px(16.8))
-            .text_color(rgb(TEXT_2))
+            .text_color(rgb(pal.text_2))
             .child(text)
     }
 
-    fn hooks_switch(key: SharedString, on: bool, disabled: bool) -> Stateful<Div> {
+    fn hooks_switch(
+        pal: crate::theme::Palette,
+        key: SharedString,
+        on: bool,
+        disabled: bool,
+    ) -> Stateful<Div> {
         div()
             .id(key)
             .relative()
@@ -412,8 +417,8 @@ impl SettingsView {
             .w(px(32.0))
             .h(px(18.0))
             .rounded(px(9.0))
-            .when(on, |d| d.bg(rgb(ACCENT)))
-            .when(!on, |d| d.bg(white(0.16)))
+            .when(on, |d| d.bg(rgb(pal.accent)))
+            .when(!on, |d| d.bg(pal.tint(0.16)))
             .when(disabled, |d| d.opacity(0.5))
             .child(
                 div()
@@ -422,21 +427,31 @@ impl SettingsView {
                     .left(px(if on { 15.0 } else { 1.0 }))
                     .size(px(16.0))
                     .rounded(px(8.0))
-                    .bg(rgb(0xe8e8ea)),
+                    .bg(rgb(pal.control)),
             )
     }
 
-    fn hooks_link(key: SharedString, label: SharedString, disabled: bool) -> Stateful<Div> {
+    fn hooks_link(
+        pal: crate::theme::Palette,
+        key: SharedString,
+        label: SharedString,
+        disabled: bool,
+    ) -> Stateful<Div> {
         div()
             .id(key)
             .py(px(4.0))
             .text_size(px(12.5))
-            .text_color(rgb(ACCENT))
+            .text_color(rgb(pal.accent))
             .when(disabled, |d| d.opacity(0.4))
             .child(label)
     }
 
-    fn hooks_icon(key: SharedString, destructive: bool, disabled: bool) -> Stateful<Div> {
+    fn hooks_icon(
+        pal: crate::theme::Palette,
+        key: SharedString,
+        destructive: bool,
+        disabled: bool,
+    ) -> Stateful<Div> {
         div()
             .id(key)
             .flex()
@@ -446,12 +461,16 @@ impl SettingsView {
             .size(px(22.0))
             .rounded(px(5.0))
             .when(disabled, |d| d.opacity(0.4))
-            .hover(|s| s.bg(white(0.08)))
+            .hover(|s| s.bg(pal.tint(0.08)))
             .child(
                 svg()
                     .path("icons/clear.svg")
                     .size(px(12.0))
-                    .text_color(rgb(if destructive { ERROR } else { TEXT_2 })),
+                    .text_color(rgb(if destructive {
+                        pal.error_row
+                    } else {
+                        pal.text_2
+                    })),
             )
     }
 
@@ -472,6 +491,7 @@ impl SettingsView {
     }
 
     fn hooks_select_trigger(
+        pal: crate::theme::Palette,
         key: SharedString,
         label: SharedString,
         width: f32,
@@ -488,10 +508,10 @@ impl SettingsView {
             .pr(px(29.0))
             .rounded(px(5.0))
             .border_1()
-            .border_color(white(0.08))
-            .bg(white(0.05))
+            .border_color(pal.tint(0.08))
+            .bg(pal.tint(0.05))
             .text_size(px(12.5))
-            .text_color(rgb(TEXT))
+            .text_color(rgb(pal.text))
             .when(disabled, |d| d.opacity(0.5))
             .child(
                 div()
@@ -508,7 +528,7 @@ impl SettingsView {
                     .right(px(9.0))
                     .top(px(10.0))
                     .size(px(8.0))
-                    .text_color(rgb(TEXT_2)),
+                    .text_color(rgb(pal.text_2)),
             )
     }
 
@@ -519,6 +539,7 @@ impl SettingsView {
         items: Vec<(HooksPick, SharedString, bool)>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let pal = self.pal;
         let rows: Vec<Stateful<Div>> = items
             .into_iter()
             .enumerate()
@@ -532,15 +553,15 @@ impl SettingsView {
                     .px(px(10.0))
                     .rounded(px(4.0))
                     .text_size(px(12.5))
-                    .text_color(rgb(TEXT))
-                    .hover(|s| s.bg(white(0.08)))
+                    .text_color(rgb(pal.text))
+                    .hover(|s| s.bg(pal.tint(0.08)))
                     .child(label)
                     .when(selected, |d| {
                         d.child(
                             svg()
                                 .path("icons/menu-check.svg")
                                 .size(px(12.0))
-                                .text_color(rgb(TEXT)),
+                                .text_color(rgb(pal.text)),
                         )
                     })
                     .on_click(cx.listener(move |this, _, _, cx| this.hooks_pick(pick.clone(), cx)))
@@ -556,9 +577,9 @@ impl SettingsView {
                         .min_w(px(180.0))
                         .p(px(4.0))
                         .rounded(px(8.0))
-                        .bg(rgb(MENU_BG))
+                        .bg(rgb(pal.menu_bg))
                         .border_1()
-                        .border_color(white(0.08))
+                        .border_color(pal.tint(0.08))
                         .flex()
                         .flex_col()
                         .children(rows)
@@ -582,11 +603,12 @@ impl SettingsView {
         locked: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let pal = self.pal;
         if locked {
             let value = self.hooks_stored(field);
             let shown = if value.is_empty() {
                 div()
-                    .text_color(white(0.35))
+                    .text_color(pal.tint(0.35))
                     .child(placeholder)
                     .into_any_element()
             } else {
@@ -605,10 +627,10 @@ impl SettingsView {
                 .items_center()
                 .rounded(px(6.0))
                 .border_1()
-                .border_color(white(0.06))
-                .bg(white(0.03))
+                .border_color(pal.tint(0.06))
+                .bg(pal.tint(0.03))
                 .text_size(px(12.5))
-                .text_color(rgb(TEXT))
+                .text_color(rgb(pal.text))
                 .opacity(0.5)
                 .child(shown)
                 .into_any_element();
@@ -628,6 +650,7 @@ impl SettingsView {
         locked: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let pal = self.pal;
         let event = rule_event(rule.event, &rule.events);
         let event_items: Vec<(HooksPick, SharedString, bool)> = HookEventType::ALL
             .iter()
@@ -668,6 +691,7 @@ impl SettingsView {
         };
 
         let enabled_toggle = Self::hooks_switch(
+            pal,
             SharedString::from(format!("hooks-rule-enabled-{i}")),
             rule.enabled,
             locked,
@@ -682,6 +706,7 @@ impl SettingsView {
             }))
         });
         let event_trigger = Self::hooks_select_trigger(
+            pal,
             SharedString::from(format!("hooks-event-{i}")),
             SharedString::from(event.as_str()),
             150.0,
@@ -693,6 +718,7 @@ impl SettingsView {
             )
         });
         let provider_trigger = Self::hooks_select_trigger(
+            pal,
             SharedString::from(format!("hooks-provider-{i}")),
             provider_label,
             180.0,
@@ -704,6 +730,7 @@ impl SettingsView {
             )
         });
         let delete = Self::hooks_icon(
+            pal,
             SharedString::from(format!("hooks-rule-delete-{i}")),
             true,
             locked,
@@ -756,11 +783,16 @@ impl SettingsView {
                     .child(
                         div()
                             .text_size(px(12.5))
-                            .text_color(rgb(TEXT_2))
+                            .text_color(rgb(pal.text_2))
                             .child(self.t(K::HooksThreshold)),
                     )
                     .child(div().w(px(64.0)).child(threshold))
-                    .child(div().text_size(px(12.5)).text_color(rgb(TEXT_2)).child("%")),
+                    .child(
+                        div()
+                            .text_size(px(12.5))
+                            .text_color(rgb(pal.text_2))
+                            .child("%"),
+                    ),
             );
         }
         let executable = self.hooks_input(
@@ -774,6 +806,7 @@ impl SettingsView {
 
         let can_add_arg = !locked && can_add_argument(rule.arguments.len());
         let add_arg = Self::hooks_link(
+            pal,
             SharedString::from(format!("hooks-add-arg-{i}")),
             SharedString::from(format!("+ {}", self.t(K::HooksAddArgument))),
             !can_add_arg,
@@ -797,7 +830,7 @@ impl SettingsView {
                 .child(
                     div()
                         .text_size(px(12.5))
-                        .text_color(rgb(TEXT_2))
+                        .text_color(rgb(pal.text_2))
                         .child(self.t(K::HooksArguments)),
                 )
                 .child(add_arg),
@@ -811,6 +844,7 @@ impl SettingsView {
                 cx,
             );
             let remove = Self::hooks_icon(
+                pal,
                 SharedString::from(format!("hooks-arg-delete-{i}-{j}")),
                 false,
                 locked,
@@ -839,6 +873,7 @@ impl SettingsView {
     }
 
     pub(crate) fn hooks_pane(&self, cx: &mut Context<Self>) -> Div {
+        let pal = self.pal;
         let state = &self.hooks;
         let lang = self.lang();
         let locked = state.load_error.is_some();
@@ -846,12 +881,13 @@ impl SettingsView {
         let on = settings_on && state.file_enabled;
         let partly_on = settings_on != state.file_enabled;
 
-        let switch = Self::hooks_switch(SharedString::from("hooks-enabled"), on, locked)
+        let switch = Self::hooks_switch(pal, SharedString::from("hooks-enabled"), on, locked)
             .when(!locked, |d| {
                 d.on_click(cx.listener(move |this, _, _, cx| this.hooks_set_enabled(!on, cx)))
             });
         let mut enable_fields: Vec<AnyElement> = vec![
-            Self::field(
+            Self::field_in(
+                pal,
                 self.t(K::HooksEnableLabel),
                 Some(self.t(K::HooksEnableSubtitle)),
                 switch.into_any_element(),
@@ -863,32 +899,34 @@ impl SettingsView {
                 .py(px(8.0))
                 .text_size(px(12.0))
                 .line_height(px(16.8))
-                .text_color(rgb(TEXT_2))
+                .text_color(rgb(pal.text_2))
                 .child(Self::hooks_warning_mark())
                 .child(div().flex_1().child(self.t(K::HooksTrustWarning)))
                 .into_any_element(),
         ];
         if partly_on {
-            enable_fields.push(Self::hooks_key_row(self.t(K::HooksPartlyOn)).into_any_element());
+            enable_fields
+                .push(Self::hooks_key_row(pal, self.t(K::HooksPartlyOn)).into_any_element());
         }
-        let enable_group = Self::group(Some(self.t(K::TabHooks)), enable_fields, None);
+        let enable_group = Self::group_in(pal, Some(self.t(K::TabHooks)), enable_fields, None);
 
         let mut rule_fields: Vec<AnyElement> = Vec::new();
         if let Some(message) = &state.load_error {
             let text = format_locale(lang, K::HooksLoadError, &[message.as_str()]);
             rule_fields.push(
-                Self::hooks_key_row(SharedString::from(text))
-                    .text_color(rgb(ERROR))
+                Self::hooks_key_row(pal, SharedString::from(text))
+                    .text_color(rgb(pal.error_row))
                     .into_any_element(),
             );
         } else if state.rules.is_empty() {
-            rule_fields.push(Self::hooks_key_row(self.t(K::HooksEmpty)).into_any_element());
+            rule_fields.push(Self::hooks_key_row(pal, self.t(K::HooksEmpty)).into_any_element());
         }
         for (i, rule) in state.rules.iter().enumerate() {
             rule_fields.push(self.hooks_rule_row(i, rule, locked, cx));
         }
         let can_add = !locked && can_add_rule(state.rules.len());
         let add_rule = Self::hooks_link(
+            pal,
             SharedString::from("hooks-add-rule"),
             SharedString::from(format!("+ {}", self.t(K::HooksAddRule))),
             !can_add,
@@ -906,8 +944,8 @@ impl SettingsView {
         if let Some(message) = &state.save_error {
             let text = format_locale(lang, K::HooksSaveError, &[message.as_str()]);
             rule_fields.push(
-                Self::hooks_key_row(SharedString::from(text))
-                    .text_color(rgb(ERROR))
+                Self::hooks_key_row(pal, SharedString::from(text))
+                    .text_color(rgb(pal.error_row))
                     .into_any_element(),
             );
         }
@@ -916,7 +954,8 @@ impl SettingsView {
             let text = format_locale(lang, K::HooksRulesFooter, &[shown.as_str()]);
             div().child(text).into_any_element()
         });
-        let rules_group = Self::group(Some(self.t(K::HooksRulesHeader)), rule_fields, footer);
+        let rules_group =
+            Self::group_in(pal, Some(self.t(K::HooksRulesHeader)), rule_fields, footer);
 
         div().child(
             div()

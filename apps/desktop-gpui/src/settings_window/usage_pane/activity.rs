@@ -121,7 +121,7 @@ fn tooltip_box(title: String, subtitle: String, height: f32) -> Div {
         .child(
             div()
                 .text_size(px(12.0))
-                .text_color(rgb(TEXT))
+                .text_color(rgb(crate::theme::current().text))
                 .child(SharedString::from(title)),
         )
         .child(
@@ -306,7 +306,7 @@ impl SettingsView {
                 && covered
                 && selected.as_deref() == Some(day_key(series.day(i)).as_str());
             let border: Hsla = if is_selected {
-                color(TEXT)
+                color(crate::theme::current().text)
             } else if hovered == Some(i) {
                 white(0.5)
             } else {
@@ -568,7 +568,7 @@ impl SettingsView {
             div()
                 .text_size(px(13.0))
                 .font_weight(FontWeight(600.0))
-                .text_color(rgb(TEXT))
+                .text_color(rgb(crate::theme::current().text))
                 .child(self.t(K::TokenActivityTitle)),
         );
         if let Some(text) = summary_text {
@@ -637,7 +637,7 @@ impl SettingsView {
                     .rounded(px(6.0))
                     .text_size(px(13.0))
                     .text_color(if is_active {
-                        color(TEXT)
+                        color(crate::theme::current().text)
                     } else {
                         caption_color()
                     })

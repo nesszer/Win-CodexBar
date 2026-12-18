@@ -77,7 +77,7 @@ fn pick_color_native(_window: &gpui::Window, _current: &str) -> Option<String> {
 impl SettingsView {
     pub(crate) fn prov_accent_color(&self, id: ProviderId, cx: &mut Context<Self>) -> Div {
         let effective = self.settings.effective_accent_color(id);
-        let swatch_rgb = parse_hex_rgb(&effective).unwrap_or(ACCENT);
+        let swatch_rgb = parse_hex_rgb(&effective).unwrap_or(crate::theme::current().accent);
         let swatch = div()
             .flex_none()
             .size(px(16.0))
@@ -93,7 +93,7 @@ impl SettingsView {
             .child(
                 div()
                     .text_size(px(12.5))
-                    .text_color(rgb(TEXT))
+                    .text_color(rgb(crate::theme::current().text))
                     .child(SharedString::from(effective.clone())),
             );
         let mut controls = div().flex().items_center().gap(px(8.0)).child(value);
@@ -163,10 +163,9 @@ impl SettingsView {
         let save_button = Self::button("accent-save", self.t(K::Save), true)
             .on_click(cx.listener(move |this, _, _, cx| s2(this, cx)));
 
-        // TODO locale: no existing key for "Pick color"; add AccentColorPick = Pick color… to the locale files.
         let picker_key = key.clone();
         let s4 = save.clone();
-        let picker_button = Self::button("accent-picker", SharedString::from("Pick color…"), false)
+        let picker_button = Self::button("accent-picker", self.t(K::AccentColorPick), false)
             .on_click(cx.listener(move |this, _, window, cx| {
                 let current = this.settings.effective_accent_color(id);
                 let Some(hex) = pick_color_native(window, &current) else {

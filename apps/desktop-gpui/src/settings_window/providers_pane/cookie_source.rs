@@ -74,7 +74,7 @@ impl SettingsView {
             column = column
                 .child(
                     div()
-                        .text_color(rgb(TEXT_2))
+                        .text_color(rgb(crate::theme::current().text_2))
                         .child(self.t(K::ProviderManualCookieMissing)),
                 )
                 .child(use_auto);

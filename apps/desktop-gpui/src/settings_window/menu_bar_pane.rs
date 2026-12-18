@@ -147,6 +147,7 @@ impl SettingsView {
     pub(crate) fn menu_bar_ensure(&mut self, _cx: &mut Context<Self>) {}
 
     pub(crate) fn menu_bar_pane(&self, cx: &mut Context<Self>) -> Div {
+        let pal = self.pal;
         let s = &self.settings;
         let t = |k: K| self.t(k);
         let enabled = enabled_in_order(s);
@@ -211,23 +212,32 @@ impl SettingsView {
             cx,
         );
         let icon_fields = vec![
-            Self::field(
+            Self::field_in(
+                pal,
                 t(K::MenuBarIconStyleLabel),
                 Some(t(K::MenuBarIconStyleHelper)),
                 dimmed(style, stacked),
             ),
-            Self::field(
+            Self::field_in(
+                pal,
                 t(K::ColorPaceInTray),
                 Some(t(K::ColorPaceInTrayHelper)),
                 color_pace,
             ),
-            Self::field(
+            Self::field_in(
+                pal,
                 t(K::ColorByProviderInTray),
                 Some(t(K::ColorByProviderInTrayHelper)),
                 color_provider,
             ),
-            Self::field(t(K::PaceSignLabel), Some(t(K::PaceSignHelper)), pace_sign),
-            Self::field(
+            Self::field_in(
+                pal,
+                t(K::PaceSignLabel),
+                Some(t(K::PaceSignHelper)),
+                pace_sign,
+            ),
+            Self::field_in(
+                pal,
                 t(K::PromoteTrayIconLabel),
                 Some(t(K::PromoteTrayIconHelper)),
                 promote,
@@ -235,7 +245,8 @@ impl SettingsView {
         ];
 
         // Combined group (CombinedIconSectionTitle).
-        let mut combined = vec![Self::field(
+        let mut combined = vec![Self::field_in(
+            pal,
             t(K::CombinedIconStyleLabel),
             None,
             self.select(
@@ -260,7 +271,8 @@ impl SettingsView {
             let top = s.stacked_tray_top_provider.clone().unwrap_or_default();
             let bottom = s.stacked_tray_bottom_provider.clone().unwrap_or_default();
             let automatic = t(K::Automatic);
-            combined.push(Self::field(
+            combined.push(Self::field_in(
+                pal,
                 t(K::StackedTrayTopProvider),
                 None,
                 self.select(
@@ -274,7 +286,8 @@ impl SettingsView {
                     cx,
                 ),
             ));
-            combined.push(Self::field(
+            combined.push(Self::field_in(
+                pal,
                 t(K::StackedTrayBottomProvider),
                 None,
                 self.select(
@@ -305,12 +318,14 @@ impl SettingsView {
             },
             cx,
         );
-        combined.push(Self::field(
+        combined.push(Self::field_in(
+            pal,
             t(K::ShowEveryProviderInTrayMenuLabel),
             Some(t(K::ShowEveryProviderInTrayMenuHelper)),
             dimmed(show_every, stacked),
         ));
-        combined.push(Self::field(
+        combined.push(Self::field_in(
+            pal,
             t(K::SwitcherRowsLabel),
             None,
             self.select(
@@ -342,7 +357,8 @@ impl SettingsView {
             },
             cx,
         );
-        combined.push(Self::field(
+        combined.push(Self::field_in(
+            pal,
             t(K::PreferHighestUsage),
             Some(t(K::PreferHighestUsageHelper)),
             dimmed(highest, stacked),
@@ -359,7 +375,8 @@ impl SettingsView {
                 .join(", ")
         };
         let has_enabled = !enabled.is_empty();
-        let configure = Self::button(
+        let configure = Self::button_in(
+            pal,
             "menu-bar-overview-open",
             t(K::OverviewProvidersConfigure),
             false,
@@ -373,7 +390,8 @@ impl SettingsView {
                 cx.notify();
             }))
         });
-        combined.push(Self::field(
+        combined.push(Self::field_in(
+            pal,
             t(K::OverviewProvidersLabel),
             Some(SharedString::from(summary)),
             dimmed(configure.into_any_element(), !has_enabled),
@@ -384,7 +402,8 @@ impl SettingsView {
             |this, on, cx| this.update(cx, move |s| s.merged_overview_all_accounts = on),
             cx,
         );
-        combined.push(Self::field(
+        combined.push(Self::field_in(
+            pal,
             t(K::OverviewAllAccountsLabel),
             Some(t(K::OverviewAllAccountsHelper)),
             all_accounts,
@@ -396,12 +415,14 @@ impl SettingsView {
             .flex()
             .flex_col()
             .gap(px(16.0))
-            .child(Self::group(
+            .child(Self::group_in(
+                pal,
                 Some(t(K::MenuBarIconSectionTitle)),
                 icon_fields,
                 None,
             ))
-            .child(Self::group(
+            .child(Self::group_in(
+                pal,
                 Some(t(K::CombinedIconSectionTitle)),
                 combined,
                 None,
@@ -422,10 +443,11 @@ impl SettingsView {
         locked: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let pal = self.pal;
         let (track, knob): (gpui::Hsla, gpui::Hsla) = if on {
-            (rgb(ACCENT).into(), rgb(0xffffff).into())
+            (rgb(pal.accent).into(), rgb(0xffffff).into())
         } else {
-            (white(0.16), rgb(0xe8e8ea).into())
+            (pal.tint(0.16), rgb(pal.control).into())
         };
         let id_owned = id.to_string();
         let want = !on;
@@ -472,6 +494,7 @@ impl SettingsView {
 
     /// The "choose up to N" sheet, drawn over the pane. A click on the backdrop or OK closes it.
     fn overview_sheet(&self, enabled: &[String], cx: &mut Context<Self>) -> AnyElement {
+        let pal = self.pal;
         let selection = effective_overview_selection(
             enabled,
             &self.settings.merged_overview_selected_providers,
@@ -521,9 +544,9 @@ impl SettingsView {
                 div()
                     .id("menu-bar-overview-card")
                     .w(px(420.0))
-                    .bg(rgb(MENU_BG))
+                    .bg(rgb(pal.menu_bg))
                     .border_1()
-                    .border_color(white(0.12))
+                    .border_color(pal.tint(0.12))
                     .rounded(px(10.0))
                     .p(px(16.0))
                     .flex()
@@ -538,7 +561,7 @@ impl SettingsView {
                     )
                     .children(rows)
                     .child(div().flex().justify_end().child(
-                        Self::button("menu-bar-overview-done", "OK".into(), true).on_click(
+                        Self::button_in(pal, "menu-bar-overview-done", "OK".into(), true).on_click(
                             cx.listener(|this, _, _, cx| {
                                 this.menu_bar.overview_open = false;
                                 cx.notify();

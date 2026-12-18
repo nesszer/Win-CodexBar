@@ -198,7 +198,7 @@ fn trend_button(id: impl Into<ElementId>, label: SharedString, enabled: bool) ->
         .border_1()
         .border_color(white(0.06))
         .text_size(px(12.0))
-        .text_color(rgb(TEXT))
+        .text_color(rgb(crate::theme::current().text))
         .when(!enabled, |d| d.opacity(0.4))
         .child(label)
 }
@@ -425,12 +425,14 @@ impl SettingsView {
                     .rounded(px(6.0))
                     .text_size(px(13.0))
                     .text_color(if active {
-                        rgb(TEXT).into()
+                        rgb(crate::theme::current().text).into()
                     } else {
                         caption_color()
                     })
                     .when(active, |d| d.bg(white(0.06)))
-                    .when(!active, |d| d.hover(|s| s.text_color(rgb(TEXT))))
+                    .when(!active, |d| {
+                        d.hover(|s| s.text_color(rgb(crate::theme::current().text)))
+                    })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.trend_update(&w, cx, move |s| s.hourly = is_hourly)
                     }))

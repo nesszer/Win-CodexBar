@@ -229,7 +229,7 @@ fn tok_heading(text: SharedString) -> AnyElement {
         .pt(px(12.0))
         .text_size(px(12.0))
         .font_weight(FontWeight(600.0))
-        .text_color(rgb(TEXT_2))
+        .text_color(rgb(crate::theme::current().text_2))
         .child(text)
         .into_any_element()
 }
@@ -243,11 +243,11 @@ fn tok_badge(text: SharedString, warn: bool) -> AnyElement {
         .child(text);
     if warn {
         b.bg(gpui::rgba(0xff453a26))
-            .text_color(rgb(ERROR))
+            .text_color(rgb(crate::theme::current().error_row))
             .into_any_element()
     } else {
         b.bg(gpui::rgba(0x0a84ff26))
-            .text_color(rgb(ACCENT))
+            .text_color(rgb(crate::theme::current().accent))
             .into_any_element()
     }
 }
@@ -276,11 +276,11 @@ fn tok_button(
         .whitespace_nowrap()
         .child(label);
     let base = if primary {
-        base.text_color(rgb(ACCENT))
+        base.text_color(rgb(crate::theme::current().accent))
             .bg(gpui::rgba(0x0a84ff26))
             .border_color(gpui::rgba(0x0a84ff4d))
     } else {
-        base.text_color(rgb(TEXT))
+        base.text_color(rgb(crate::theme::current().text))
             .bg(white(0.06))
             .border_color(white(0.10))
     };
@@ -490,7 +490,7 @@ impl SettingsView {
                 div()
                     .py(px(10.0))
                     .text_size(px(12.0))
-                    .text_color(rgb(TEXT_2))
+                    .text_color(rgb(crate::theme::current().text_2))
                     .child(support.subtitle)
                     .into_any_element(),
             );
@@ -500,7 +500,7 @@ impl SettingsView {
                 div()
                     .py(px(8.0))
                     .text_size(px(12.0))
-                    .text_color(rgb(ERROR))
+                    .text_color(rgb(crate::theme::current().error_row))
                     .child(SharedString::from(msg))
                     .into_any_element(),
             );
@@ -512,7 +512,7 @@ impl SettingsView {
                 div()
                     .py(px(10.0))
                     .text_size(px(12.0))
-                    .text_color(rgb(TEXT_2))
+                    .text_color(rgb(crate::theme::current().text_2))
                     .child(self.t(K::TokenAccountEmpty))
                     .into_any_element(),
             );
@@ -683,7 +683,7 @@ impl SettingsView {
             .child(
                 div()
                     .text_size(px(11.0))
-                    .text_color(rgb(TEXT_2))
+                    .text_color(rgb(crate::theme::current().text_2))
                     .child(SharedString::from(meta)),
             );
         if matches!(id, ProviderId::Claude) {
@@ -710,7 +710,7 @@ impl SettingsView {
             .child(
                 div()
                     .text_size(px(11.0))
-                    .text_color(rgb(TEXT_2))
+                    .text_color(rgb(crate::theme::current().text_2))
                     .child(self.t(K::TokenAccountEditKeepCredentialHint)),
             )
             .child(
@@ -754,12 +754,12 @@ impl SettingsView {
             .items_center()
             .gap(px(8.0))
             .text_size(px(12.0))
-            .text_color(rgb(TEXT_2))
+            .text_color(rgb(crate::theme::current().text_2))
             .child(self.t(K::TokenAccountClaudeConfigDirLabel));
         if let Some(dir) = dir {
             line = line.child(
                 div()
-                    .text_color(rgb(TEXT))
+                    .text_color(rgb(crate::theme::current().text))
                     .child(SharedString::from(dir.to_string())),
             );
             if !is_config_directory_available(dir) {
@@ -793,7 +793,7 @@ impl SettingsView {
             .child(
                 div()
                     .text_size(px(11.0))
-                    .text_color(rgb(TEXT_2))
+                    .text_color(rgb(crate::theme::current().text_2))
                     .child(self.t(K::TokenAccountClaudeConfigDirHelp)),
             )
             .into_any_element()
@@ -805,7 +805,7 @@ impl SettingsView {
         let line = |text: SharedString| {
             div()
                 .text_size(px(12.0))
-                .text_color(rgb(TEXT_2))
+                .text_color(rgb(crate::theme::current().text_2))
                 .child(text)
         };
         match phase {

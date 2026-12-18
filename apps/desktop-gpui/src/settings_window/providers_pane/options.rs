@@ -135,7 +135,7 @@ impl SettingsView {
                             .py(px(4.0))
                             .rounded(px(4.0))
                             .text_size(px(12.0))
-                            .text_color(rgb(TEXT_2))
+                            .text_color(rgb(crate::theme::current().text_2))
                             .cursor_pointer()
                             .child(self.t(K::OpenAiLimitRemove))
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -394,18 +394,22 @@ impl SettingsView {
             if s.disable_keychain_access {
                 // Locked by the Advanced switch: show the value read-only, no toggle.
                 let state = if s.claude_avoid_keychain_prompts() {
-                    "On"
+                    self.t(K::LowPowerModeOn)
                 } else {
-                    "Off"
-                }; // TODO locale
+                    self.t(K::LowPowerModeOff)
+                };
                 fields.push(Self::field(
                     self.t(K::ProviderClaudeAvoidKeychainPrompts),
                     Some(self.t(K::ProviderClaudeAvoidKeychainPromptsHelp)),
                     div()
                         .py(px(4.0))
                         .text_size(px(12.0))
-                        .text_color(rgb(TEXT_2))
-                        .child(format!("{state} (locked by Disable keychain access)")) // TODO locale
+                        .text_color(rgb(crate::theme::current().text_2))
+                        .child(format_locale(
+                            self.lang(),
+                            K::ProviderKeychainLockedBy,
+                            &[&*state],
+                        ))
                         .into_any_element(),
                 ));
             } else {
@@ -558,7 +562,7 @@ impl SettingsView {
                 list = list.child(
                     div()
                         .text_size(px(12.0))
-                        .text_color(rgb(TEXT_2))
+                        .text_color(rgb(crate::theme::current().text_2))
                         .child(self.t(K::AntigravityProfileHomesEmpty)),
                 );
             }
@@ -583,7 +587,7 @@ impl SettingsView {
                                 .py(px(4.0))
                                 .rounded(px(4.0))
                                 .text_size(px(12.0))
-                                .text_color(rgb(TEXT_2))
+                                .text_color(rgb(crate::theme::current().text_2))
                                 .cursor_pointer()
                                 .child(self.t(K::AntigravityProfileHomesRemove))
                                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -792,21 +796,29 @@ fn live_result_for_scope<'a>(
     result.filter(|r| r.scope.as_deref() == scope)
 }
 
-/// Messages the Tauri live usage command returns for each error. // TODO locale
-fn live_usage_error_text(error: &LiveUsageError) -> String {
+/// Messages the Tauri live usage command returns for each error.
+fn live_usage_error_text(error: &LiveUsageError, lang: Language) -> String {
     match error {
-        LiveUsageError::MissingCredential => "Add an OpenAI organization Admin API key in Settings > Providers > OpenAI to see live usage.".to_string(),
-        LiveUsageError::AdminKeyRequired => "Live usage needs an OpenAI organization Admin API key (sk-admin-...). Project and service-account keys cannot read organization usage.".to_string(),
-        LiveUsageError::RateLimited => "OpenAI live usage is rate limited. Try again in a minute.".to_string(),
-        LiveUsageError::ApiFailure(code) => format!("OpenAI live usage API failed (HTTP {code})."),
-        LiveUsageError::ParseFailure => "Could not read the OpenAI live usage response.".to_string(),
-        LiveUsageError::InvalidWindow => "OpenAI live usage supports 15-minute, 1-hour, and 6-hour windows.".to_string(),
-        LiveUsageError::Network => "Could not reach the OpenAI live usage API.".to_string(),
+        LiveUsageError::MissingCredential => {
+            format_locale(lang, K::LiveUsageMissingCredential, &[])
+        }
+        LiveUsageError::AdminKeyRequired => format_locale(lang, K::LiveUsageAdminKey, &[]),
+        LiveUsageError::RateLimited => format_locale(lang, K::LiveUsageRateLimited, &[]),
+        LiveUsageError::ApiFailure(code) => {
+            format_locale(lang, K::LiveUsageApiFailure, &[&code.to_string()])
+        }
+        LiveUsageError::ParseFailure => format_locale(lang, K::LiveUsageParseFailure, &[]),
+        LiveUsageError::InvalidWindow => format_locale(lang, K::LiveUsageInvalidWindow, &[]),
+        LiveUsageError::Network => format_locale(lang, K::LiveUsageNetwork, &[]),
     }
 }
 
 /// One live usage fetch, run off the UI thread. The key is read here and never shown.
-fn fetch_live_summary(scope: Option<String>, window: u32) -> Result<LiveResult, String> {
+fn fetch_live_summary(
+    scope: Option<String>,
+    window: u32,
+    lang: Language,
+) -> Result<LiveResult, String> {
     let key = ApiKeys::load()
         .get(ProviderId::OpenAIApi.cli_name())
         .map(str::to_string);
@@ -820,8 +832,8 @@ fn fetch_live_summary(scope: Option<String>, window: u32) -> Result<LiveResult, 
     ));
     let usage = match fetched {
         Ok(Ok(usage)) => usage,
-        Ok(Err(error)) => return Err(live_usage_error_text(&error)),
-        Err(_) => return Err("OpenAI live usage timed out.".to_string()), // TODO locale
+        Ok(Err(error)) => return Err(live_usage_error_text(&error, lang)),
+        Err(_) => return Err(format_locale(lang, K::LiveUsageTimedOut, &[])),
     };
     Ok(LiveResult {
         scope,
@@ -831,47 +843,67 @@ fn fetch_live_summary(scope: Option<String>, window: u32) -> Result<LiveResult, 
     })
 }
 
-/// Plain-text rows for a live usage result (no chart yet). // TODO locale
-fn live_result_view(result: &LiveResult) -> AnyElement {
+/// Plain-text rows for a live usage result (no chart yet).
+fn live_result_view(result: &LiveResult, lang: Language) -> AnyElement {
     let s = &result.summary;
     let stats = [
-        ("Latest tokens/min", s.latest_tpm.to_string()),
+        (K::LiveStatLatest, s.latest_tpm.to_string()),
         (
-            "5-minute average tokens/min",
+            K::LiveStatAverage,
             format!("{:.0}", s.five_minute_average_tpm),
         ),
-        ("Peak tokens/min", s.peak_tpm.to_string()),
-        ("Requests", s.requests.to_string()),
-        ("Total tokens", s.total_tokens.to_string()),
-        ("Input tokens", s.input_tokens.to_string()),
-        ("Cached input tokens", s.cached_input_tokens.to_string()),
-        ("Output tokens", s.output_tokens.to_string()),
-        ("Batch tokens", s.batch_tokens.to_string()),
+        (K::LiveStatPeak, s.peak_tpm.to_string()),
+        (K::OpenAIChartRequests, s.requests.to_string()),
+        (K::LiveStatTotal, s.total_tokens.to_string()),
+        (K::OpenAIChartInputTokens, s.input_tokens.to_string()),
+        (
+            K::OpenAIChartCachedTokens,
+            s.cached_input_tokens.to_string(),
+        ),
+        (K::OpenAIChartOutputTokens, s.output_tokens.to_string()),
+        (K::LiveStatBatch, s.batch_tokens.to_string()),
     ];
     let mut view = div()
         .flex()
         .flex_col()
         .gap(px(4.0))
         .text_size(px(12.0))
-        .child(format!("Last {} minutes", result.window));
+        .child(format_locale(
+            lang,
+            K::LiveWindowMinutes,
+            &[&result.window.to_string()],
+        ));
     for (label, value) in stats {
         view = view.child(
             div()
                 .flex()
                 .flex_row()
                 .gap(px(8.0))
-                .child(div().w(px(200.0)).text_color(rgb(TEXT_2)).child(label))
+                .child(
+                    div()
+                        .w(px(200.0))
+                        .text_color(rgb(crate::theme::current().text_2))
+                        .child(format_locale(lang, label, &[])),
+                )
                 .child(value),
         );
     }
     for row in &result.rows {
         let peak = row
             .peak_tpm_percent
-            .map(|p| format!(", peak {p:.0}% of limit"))
+            .map(|p| format_locale(lang, K::LivePeakOfLimit, &[&format!("{p:.0}")]))
             .unwrap_or_default();
-        view = view.child(div().pt(px(6.0)).child(format!(
-            "{}: latest {} tokens/min, peak {} tokens/min, total {} tokens, {} requests{}",
-            row.name, row.latest_tpm, row.peak_tpm, row.total_tokens, row.requests, peak
+        view = view.child(div().pt(px(6.0)).child(format_locale(
+            lang,
+            K::LiveRowSummary,
+            &[
+                &row.name,
+                &row.latest_tpm.to_string(),
+                &row.peak_tpm.to_string(),
+                &row.total_tokens.to_string(),
+                &row.requests.to_string(),
+                &peak,
+            ],
         )));
     }
     view.into_any_element()
@@ -910,30 +942,24 @@ fn org_state() -> std::sync::MutexGuard<'static, OrgLimitsState> {
     ORG_LIMITS.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Messages the Tauri org-limits command returns for each error. // TODO locale
-fn org_limits_error_text(error: &OrgRateLimitsError) -> String {
+/// Messages the Tauri org-limits command returns for each error.
+fn org_limits_error_text(error: &OrgRateLimitsError, lang: Language) -> String {
     match error {
         OrgRateLimitsError::MissingCredential => {
-            "Add an OpenAI organization Admin API key to read project limits.".to_string()
+            format_locale(lang, K::OrgLimitsMissingCredential, &[])
         }
-        OrgRateLimitsError::AdminKeyRequired => {
-            "Project limits need an OpenAI Admin API key with project read permissions.".to_string()
-        }
-        OrgRateLimitsError::RateLimited => {
-            "OpenAI project limits are temporarily rate limited. Try again in a minute.".to_string()
-        }
+        OrgRateLimitsError::AdminKeyRequired => format_locale(lang, K::OrgLimitsAdminKey, &[]),
+        OrgRateLimitsError::RateLimited => format_locale(lang, K::OrgLimitsRateLimited, &[]),
         OrgRateLimitsError::ApiFailure(code) => {
-            format!("OpenAI project limits API failed (HTTP {code}).")
+            format_locale(lang, K::OrgLimitsApiFailure, &[&code.to_string()])
         }
-        OrgRateLimitsError::ParseFailure => {
-            "Could not read the OpenAI project limits response.".to_string()
-        }
-        OrgRateLimitsError::Network => "Could not reach the OpenAI project limits API.".to_string(),
+        OrgRateLimitsError::ParseFailure => format_locale(lang, K::OrgLimitsParseFailure, &[]),
+        OrgRateLimitsError::Network => format_locale(lang, K::OrgLimitsNetwork, &[]),
     }
 }
 
 /// One project-caps fetch, run off the UI thread. The key is read here and never shown.
-fn fetch_org_limits() -> Result<OrgLimitsView, String> {
+fn fetch_org_limits(lang: Language) -> Result<OrgLimitsView, String> {
     let key = ApiKeys::load()
         .get(ProviderId::OpenAIApi.cli_name())
         .map(str::to_string);
@@ -947,8 +973,8 @@ fn fetch_org_limits() -> Result<OrgLimitsView, String> {
     ));
     let limits = match fetched {
         Ok(Ok(limits)) => limits,
-        Ok(Err(error)) => return Err(org_limits_error_text(&error)),
-        Err(_) => return Err("OpenAI project limits timed out.".to_string()), // TODO locale
+        Ok(Err(error)) => return Err(org_limits_error_text(&error, lang)),
+        Err(_) => return Err(format_locale(lang, K::OrgLimitsTimedOut, &[])),
     };
     Ok(OrgLimitsView {
         rows: limits
@@ -994,7 +1020,7 @@ fn round_tenth(x: f64) -> f64 {
 fn small_text(text: impl IntoElement) -> AnyElement {
     div()
         .text_size(px(12.0))
-        .text_color(rgb(TEXT_2))
+        .text_color(rgb(crate::theme::current().text_2))
         .child(text)
         .into_any_element()
 }
@@ -1016,7 +1042,8 @@ impl SettingsView {
         self.prov_error_set(OPENAI_LIVE_USAGE_ERROR, None);
         cx.notify();
         let bg = cx.background_executor().clone();
-        let start = bg.spawn(async move { fetch_live_summary(scope, window) });
+        let lang = self.lang();
+        let start = bg.spawn(async move { fetch_live_summary(scope, window, lang) });
         cx.spawn(async move |this, cx| {
             let outcome = start.await;
             this.update(cx, |this, cx| {
@@ -1068,7 +1095,8 @@ impl SettingsView {
         org_state().busy = true;
         cx.notify();
         let bg = cx.background_executor().clone();
-        let start = bg.spawn(async move { fetch_org_limits() });
+        let lang = self.lang();
+        let start = bg.spawn(async move { fetch_org_limits(lang) });
         cx.spawn(async move |this, cx| {
             let outcome = start.await;
             this.update(cx, |this, cx| {
@@ -1103,7 +1131,7 @@ impl SettingsView {
             .child(
                 div()
                     .text_size(px(12.0))
-                    .text_color(rgb(TEXT_2))
+                    .text_color(rgb(crate::theme::current().text_2))
                     .child(self.t(K::OpenAiOrgLimitsTitle)),
             )
             .child(load.into_any_element());
@@ -1119,7 +1147,7 @@ impl SettingsView {
         block.into_any_element()
     }
 
-    /// Plain-text project caps rows (no table yet). // TODO locale
+    /// Plain-text project caps rows (no table yet).
     fn org_limits_view(&self, view: &OrgLimitsView) -> AnyElement {
         if view.rows.is_empty() {
             return small_text(self.t(K::OpenAiOrgLimitsEmpty));
@@ -1146,7 +1174,7 @@ impl SettingsView {
                     .child(
                         div()
                             .w(px(200.0))
-                            .text_color(rgb(TEXT_2))
+                            .text_color(rgb(crate::theme::current().text_2))
                             .child(row.model.clone()),
                     )
                     .child(caps),
@@ -1169,7 +1197,7 @@ impl SettingsView {
         let mut window_row = div().flex().flex_row().items_center().gap(px(6.0)).child(
             div()
                 .text_size(px(12.0))
-                .text_color(rgb(TEXT_2))
+                .text_color(rgb(crate::theme::current().text_2))
                 .child(self.t(K::OpenAiLiveWindowLabel)),
         );
         for minutes in LIVE_WINDOW_MINUTES {
@@ -1211,7 +1239,7 @@ impl SettingsView {
             .child(window_row.into_any_element())
             .child(footer.into_any_element());
         if let Some(result) = shown {
-            list = list.child(live_result_view(result));
+            list = list.child(live_result_view(result, self.lang()));
         }
         list = list.child(self.openai_org_limits_block(cx));
         Self::field(
@@ -1254,14 +1282,17 @@ mod tests {
     #[test]
     fn live_usage_errors_match_the_tauri_messages() {
         assert_eq!(
-            live_usage_error_text(&LiveUsageError::ApiFailure(429)),
+            live_usage_error_text(&LiveUsageError::ApiFailure(429), Language::English),
             "OpenAI live usage API failed (HTTP 429)."
         );
         assert_eq!(
-            live_usage_error_text(&LiveUsageError::RateLimited),
+            live_usage_error_text(&LiveUsageError::RateLimited, Language::English),
             "OpenAI live usage is rate limited. Try again in a minute."
         );
-        assert!(live_usage_error_text(&LiveUsageError::AdminKeyRequired).contains("sk-admin-"));
+        assert!(
+            live_usage_error_text(&LiveUsageError::AdminKeyRequired, Language::English)
+                .contains("sk-admin-")
+        );
     }
 
     #[test]

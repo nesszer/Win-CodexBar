@@ -75,6 +75,8 @@ export const SHELL_LOCALE_KEYS = [
   "TokenAccountEdit",
   "TokenAccountEditSave",
   "TokenAccountEditCancel",
+  "ShareOpenDialogFirst",
+  "ShareSavedTo",
   "TokenAccountEditKeepCredentialHint",
   "TokenAccountMoveUp",
   "TokenAccountMoveDown",

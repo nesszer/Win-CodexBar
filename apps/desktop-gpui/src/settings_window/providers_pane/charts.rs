@@ -230,12 +230,11 @@ fn chart_note(text: impl Into<SharedString>) -> Div {
     div()
         .py(px(10.0))
         .text_size(px(12.0))
-        .text_color(rgb(TEXT_2))
+        .text_color(rgb(crate::theme::current().text_2))
         .child(text.into())
 }
 
 /// Thousands separators (Intl.NumberFormat in Tauri).
-/// TODO locale: grouping follows the user's locale in Tauri.
 fn group_digits(n: u64) -> String {
     let s = n.to_string();
     let mut out = String::new();
@@ -308,7 +307,7 @@ fn charts_bars(values: &[f64], colour: u32, first: &str, last: &str, summary: St
             .flex()
             .justify_between()
             .text_size(px(11.0))
-            .text_color(rgb(TEXT_2))
+            .text_color(rgb(crate::theme::current().text_2))
             .child(range)
             .child(SharedString::from(summary)),
     )
@@ -370,7 +369,7 @@ fn charts_usage_body(dash: &DashboardData) -> Div {
                     div()
                         .w(px(64.0))
                         .text_size(px(11.0))
-                        .text_color(rgb(TEXT_2))
+                        .text_color(rgb(crate::theme::current().text_2))
                         .child(SharedString::from(day.clone())),
                 )
                 .child(track),
@@ -382,7 +381,7 @@ fn charts_usage_body(dash: &DashboardData) -> Div {
         .flex_wrap()
         .gap(px(8.0))
         .text_size(px(11.0))
-        .text_color(rgb(TEXT_2));
+        .text_color(rgb(crate::theme::current().text_2));
     for name in ordered.iter().take(USAGE_LEGEND) {
         legend = legend.child(
             div()
@@ -425,10 +424,9 @@ impl SettingsView {
         let live = provider.and_then(live_window_for);
         charts_ensure_loaded(key, email, live, cx);
         let Some(data) = CHART_CACHE.with(|c| c.borrow().get(key).cloned()) else {
-            // TODO locale: "Loading…"
             return SettingsView::group(
                 None,
-                vec![chart_note("Loading…").into_any_element()],
+                vec![chart_note(self.t(K::AboutLoading)).into_any_element()],
                 None,
             );
         };
@@ -489,7 +487,11 @@ impl SettingsView {
                     .border_1()
                     .border_color(hsla(0.0, 0.0, 1.0, 0.06))
                     .text_size(px(12.0))
-                    .text_color(rgb(if active { TEXT } else { TEXT_2 }))
+                    .text_color(rgb(if active {
+                        crate::theme::current().text
+                    } else {
+                        crate::theme::current().text_2
+                    }))
                     .when(active, |d| d.bg(hsla(0.0, 0.0, 1.0, 0.08)))
                     .on_click(cx.listener(move |_this, _, _, cx| {
                         CHART_TAB.with(|t| t.borrow_mut().insert(key, tab));
@@ -526,14 +528,14 @@ impl SettingsView {
             SharedString::from(""),
             self.t(K::DetailChartTokens),
             self.t(K::DetailChartCost),
-            TEXT_2,
+            crate::theme::current().text_2,
         ));
         for row in rows {
             list = list.child(line(
                 SharedString::from(row.range.clone()),
                 SharedString::from(row.tokens.clone()),
                 SharedString::from(row.cost.clone()),
-                TEXT,
+                crate::theme::current().text,
             ));
         }
         SettingsView::group(
@@ -580,7 +582,7 @@ impl SettingsView {
             col = col.child(
                 div()
                     .text_size(px(11.0))
-                    .text_color(rgb(TEXT_2))
+                    .text_color(rgb(crate::theme::current().text_2))
                     .child(self.t(K::DetailChartRefreshing)),
             );
         }

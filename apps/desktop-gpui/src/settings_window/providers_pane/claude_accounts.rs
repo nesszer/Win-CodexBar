@@ -78,7 +78,7 @@ fn section_caption(text: impl Into<SharedString>) -> Div {
     div()
         .flex_none()
         .text_size(px(11.0))
-        .text_color(rgb(TEXT_2))
+        .text_color(rgb(crate::theme::current().text_2))
         .child(text.into())
 }
 
@@ -321,10 +321,10 @@ impl SettingsView {
             return self.t(K::ClaudeSwapUsageUnavailable);
         };
         if usage.needs_auth {
-            return "Sign in again to check this Claude account.".into(); // TODO locale
+            return self.t(K::ClaudeSignInAgainCheck);
         }
         if usage.failed {
-            return "Claude usage check failed. Will retry automatically.".into(); // TODO locale
+            return self.t(K::ClaudeUsageCheckFailedRetry);
         }
         if usage.windows.is_empty() {
             return self.t(K::ClaudeSwapUsageUnavailable);
@@ -416,14 +416,9 @@ impl SettingsView {
         }
         fields.push(actions.into_any_element());
         // The reconciliation prompt's state lives only in the Tauri shell.
-        fields.push(
-            section_caption("Claude reconciliation prompt. Not ported to GPUI yet.")
-                .into_any_element(),
-        ); // TODO locale
+        fields.push(section_caption(self.t(K::ClaudeReconciliationNotPorted)).into_any_element());
         // ClaudeSwapAccountsSection is Tauri-only for now; the control is captioned, not hidden.
-        fields.push(
-            section_caption("Claude swap accounts. Not ported to GPUI yet.").into_any_element(),
-        ); // TODO locale
+        fields.push(section_caption(self.t(K::ClaudeSwapAccountsNotPorted)).into_any_element());
 
         SettingsView::group(Some(self.t(K::ClaudeAccountsTitle)), fields, None)
     }
@@ -446,7 +441,7 @@ impl SettingsView {
                 div()
                     .text_size(px(13.0))
                     .font_weight(FontWeight(650.0))
-                    .text_color(rgb(TEXT))
+                    .text_color(rgb(crate::theme::current().text))
                     .child(name),
             );
         if row.is_active {
