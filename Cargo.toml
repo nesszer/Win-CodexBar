@@ -17,9 +17,9 @@ resolver = "3"
 # tables, so panics and backtraces still show file and line, but drop full
 # variable debug info; dependencies keep none. Smaller objects and PDBs link
 # faster on Windows. CircleCI already overrides this with
-# CARGO_PROFILE_DEV_DEBUG=0. For locals in a debugger, set
-# CARGO_PROFILE_DEV_DEBUG=true (workspace crates) and pass
-# --config 'profile.dev.package."*".debug=true' for dependencies.
+# CARGO_PROFILE_DEV_DEBUG=0. For locals in a debugger, change both debug
+# values below to true in your local checkout; that works for plain cargo,
+# tauri:build:debug and every shell.
 [profile.dev]
 debug = "line-tables-only"
 
