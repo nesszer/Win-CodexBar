@@ -1,5 +1,5 @@
-//! Providers pane: Codex accounts. Token, Claude, Claude swap and Grok accounts and the
-//! switcher shortcuts are not ported yet.
+//! Providers pane: token and Codex accounts. Claude, Claude swap and Grok accounts are not
+//! ported yet.
 use std::collections::HashSet;
 use std::time::Duration;
 
@@ -8,7 +8,7 @@ use codexbar::codex_accounts::{
     CodexAccountManagerError, CodexAccountRuntime, CodexAccountSource, CodexApiError,
     RegistryOperation, SnapshotStore, display_names_by_id, ordinals_by_id, restart_codex_desktop,
 };
-use codexbar::core::ProviderId;
+use codexbar::core::{ProviderId, TokenAccountSupport};
 use codexbar::locale::LocaleKey as K;
 use rune::tok::TextStyle;
 use rune::{Color, Cx, El, col, el, row, text};
@@ -17,11 +17,14 @@ use rune_kit::Kit;
 use crate::settings::SettingsWin;
 use crate::settings::ui;
 
+mod token;
+
 /// How long a Codex usage fetch may run before it is reported as timed out.
 const FETCH_TIMEOUT_SECONDS: u64 = 60;
 
 #[derive(Default)]
 pub struct State {
+    token: token::TokenDrafts,
     codex: CodexUi,
 }
 
@@ -53,13 +56,17 @@ pub fn sections(
     s: &SettingsWin,
     id: ProviderId,
     _cx: &mut Cx<SettingsWin>,
-    _k: &Kit,
+    k: &Kit,
     _layer: &mut Vec<El>,
 ) -> Vec<El> {
-    if !matches!(id, ProviderId::Codex) {
-        return Vec::new();
+    let mut groups = Vec::new();
+    if let Some(support) = TokenAccountSupport::for_provider(id) {
+        groups.push(token::token_group(s, id, &support, k));
     }
-    vec![codex_group(s)]
+    if matches!(id, ProviderId::Codex) {
+        groups.push(codex_group(s));
+    }
+    groups
 }
 
 fn codex_group(s: &SettingsWin) -> El {
