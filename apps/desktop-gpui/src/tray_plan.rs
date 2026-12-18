@@ -506,9 +506,10 @@ mod tests {
     }
 
     fn settings() -> Settings {
-        let mut s = Settings::default();
-        s.provider_order = vec!["codex".into(), "claude".into()];
-        s
+        Settings {
+            provider_order: vec!["codex".into(), "claude".into()],
+            ..Settings::default()
+        }
     }
 
     #[test]

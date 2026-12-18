@@ -58,7 +58,7 @@ struct Drafts {
 
 thread_local! {
     static DRAFTS: RefCell<Drafts> = RefCell::new(Drafts::default());
-    static GH: RefCell<GhPhase> = RefCell::new(GhPhase::Idle);
+    static GH: RefCell<GhPhase> = const { RefCell::new(GhPhase::Idle) };
 }
 
 fn tok_load(id: ProviderId) -> Result<ProviderAccountData, String> {
@@ -384,22 +384,22 @@ impl SettingsView {
                     .prov_field_text(&tok_box_key(id, "edit-token"), cx)
                     .trim()
                     .to_string();
-                if let Some(aid) = aid {
-                    if !label.is_empty() {
-                        // A blank token keeps the saved credential.
-                        let token = (!token.is_empty()).then_some(token);
-                        if tok_persist(id, cx, move |data| {
-                            let uid = data
-                                .accounts
-                                .iter()
-                                .find(|a| a.id.to_string() == aid)
-                                .map(|a| a.id)
-                                .ok_or_else(|| TokenAccountEditError::NotFound.to_string())?;
-                            data.update_account(uid, Some(label.as_str()), token.as_deref())
-                                .map_err(|e| e.to_string())
-                        }) {
-                            self.tok_clear_edit(id, cx);
-                        }
+                if let Some(aid) = aid
+                    && !label.is_empty()
+                {
+                    // A blank token keeps the saved credential.
+                    let token = (!token.is_empty()).then_some(token);
+                    if tok_persist(id, cx, move |data| {
+                        let uid = data
+                            .accounts
+                            .iter()
+                            .find(|a| a.id.to_string() == aid)
+                            .map(|a| a.id)
+                            .ok_or_else(|| TokenAccountEditError::NotFound.to_string())?;
+                        data.update_account(uid, Some(label.as_str()), token.as_deref())
+                            .map_err(|e| e.to_string())
+                    }) {
+                        self.tok_clear_edit(id, cx);
                     }
                 }
             }
@@ -639,7 +639,7 @@ impl SettingsView {
                 self.t(K::TokenAccountEdit),
                 false,
                 id,
-                (!is_editing).then(|| Act::Edit(i)),
+                (!is_editing).then_some(Act::Edit(i)),
                 cx,
             ))
             .child(tok_button(

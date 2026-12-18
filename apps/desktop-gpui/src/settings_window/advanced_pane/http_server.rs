@@ -262,10 +262,8 @@ pub(crate) fn enable_decision(
 ) -> Result<HttpServerConfig, HttpServerValidationError> {
     let mut next = config.clone();
     next.enabled = enable;
-    if enable {
-        if let Some(error) = next.validation_error() {
-            return Err(error);
-        }
+    if enable && let Some(error) = next.validation_error() {
+        return Err(error);
     }
     Ok(next)
 }
@@ -344,13 +342,13 @@ impl SettingsView {
             cx.notify();
             return;
         }
-        if candidate.enabled {
-            if let Some(error) = candidate.validation_error() {
-                stop();
-                http.notice = Some(validation_key(error));
-                cx.notify();
-                return;
-            }
+        if candidate.enabled
+            && let Some(error) = candidate.validation_error()
+        {
+            stop();
+            http.notice = Some(validation_key(error));
+            cx.notify();
+            return;
         }
         stop();
         let saved = http

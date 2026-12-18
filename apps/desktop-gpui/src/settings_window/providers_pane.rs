@@ -223,10 +223,10 @@ impl SettingsView {
             .map(|d| d.as_secs_f64())
             .unwrap_or(0.0);
         let mut parts: Vec<String> = Vec::new();
-        if let Some(p) = entry {
-            if !p.source_label.is_empty() {
-                parts.push(p.source_label.clone());
-            }
+        if let Some(p) = entry
+            && !p.source_label.is_empty()
+        {
+            parts.push(p.source_label.clone());
         }
         if updated.is_some() {
             parts.push(crate::model::relative_updated(updated, now));

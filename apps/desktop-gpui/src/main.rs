@@ -233,13 +233,12 @@ pub fn quit(cx: &mut App) {
 /// next to the icon.
 pub fn toggle_flyout(anchor: Option<tray::Anchor>, cx: &mut App) {
     let flyout = cx.default_global::<Flyout>();
-    if let Some(handle) = flyout.handle.take() {
-        if handle
+    if let Some(handle) = flyout.handle.take()
+        && handle
             .update(cx, |_, window, _| window.remove_window())
             .is_ok()
-        {
-            return;
-        }
+    {
+        return;
     }
     let recently_blurred = cx
         .global::<Flyout>()
@@ -1219,7 +1218,7 @@ impl Panel {
                 cx.listener(|_this, event: &MouseDownEvent, window, cx| {
                     if event.click_count >= 2 {
                         cx.stop_propagation();
-                        cx.defer(|cx| reset_flyout_position(cx));
+                        cx.defer(reset_flyout_position);
                     } else if !cfg!(windows) {
                         window.start_window_move();
                     }

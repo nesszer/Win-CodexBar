@@ -155,14 +155,14 @@ impl SettingsView {
                     .into_any_element(),
             );
         }
-        if meta.supports_credits {
-            if let Some(url) = meta.dashboard_url {
-                buttons.push(
-                    Self::button("quick-buy-credits", self.t(K::ActionBuyCredits), false)
-                        .on_click(cx.listener(move |_, _, _, cx| cx.open_url(url)))
-                        .into_any_element(),
-                );
-            }
+        if meta.supports_credits
+            && let Some(url) = meta.dashboard_url
+        {
+            buttons.push(
+                Self::button("quick-buy-credits", self.t(K::ActionBuyCredits), false)
+                    .on_click(cx.listener(move |_, _, _, cx| cx.open_url(url)))
+                    .into_any_element(),
+            );
         }
         let mut body: Vec<AnyElement> = vec![
             div()

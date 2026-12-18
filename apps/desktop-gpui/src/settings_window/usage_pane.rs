@@ -101,7 +101,7 @@ fn group_thousands(n: u64) -> String {
     let s = n.to_string();
     let mut out = String::with_capacity(s.len() + s.len() / 3);
     for (i, c) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i) % 3 == 0 {
+        if i > 0 && (s.len() - i).is_multiple_of(3) {
             out.push(',');
         }
         out.push(c);
@@ -186,18 +186,18 @@ fn visible_summary(summary: &Value, hidden: &[String]) -> Value {
         .get("contract")
         .map(|c| string(c, "providerId").to_string())
         .unwrap_or_default();
-    if is_hidden(&contract_id) {
-        if let Some(c) = out.get_mut("contract").and_then(Value::as_object_mut) {
-            for key in [
-                "models",
-                "projects",
-                "conversations",
-                "daily",
-                "hourlyActivity",
-            ] {
-                if let Some(slot) = c.get_mut(key) {
-                    *slot = Value::Array(Vec::new());
-                }
+    if is_hidden(&contract_id)
+        && let Some(c) = out.get_mut("contract").and_then(Value::as_object_mut)
+    {
+        for key in [
+            "models",
+            "projects",
+            "conversations",
+            "daily",
+            "hourlyActivity",
+        ] {
+            if let Some(slot) = c.get_mut(key) {
+                *slot = Value::Array(Vec::new());
             }
         }
     }
@@ -1194,6 +1194,11 @@ impl SettingsView {
     }
 }
 
+// Dark-palette entry points for callers outside this file's owner set.
+fn caption_color() -> Hsla {
+    caption_color_in(crate::theme::current())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1236,9 +1241,4 @@ mod tests {
         assert_eq!(t[0].sources, 2);
         assert_eq!(t[1].currency, "EUR");
     }
-}
-
-// Dark-palette entry points for callers outside this file's owner set.
-fn caption_color() -> Hsla {
-    caption_color_in(crate::theme::current())
 }
