@@ -14,11 +14,19 @@ use codexbar::settings::{
     ApiKeys, ManualCookies, ProviderConfigInfo, Settings, get_api_key_providers,
 };
 use rune::tok::TextStyle;
-use rune::{Cx, El, TextEdit, Tx, col, row, text};
+use rune::{Cx, El, TextEdit, Tx, col, el, row, text};
 use rune_kit::{Kit, TextInput};
 
 use crate::settings::SettingsWin;
 use crate::settings::ui;
+
+mod gemini_cli;
+mod jetbrains;
+mod kiro;
+mod openai_extras;
+mod openrouter;
+mod vercel;
+mod vertex_ai;
 
 const MAX_COOKIE_HEADER_LEN: usize = 64 * 1024;
 
@@ -27,6 +35,12 @@ pub struct State {
     api_key: Silo<ApiKeyDraft>,
     cookie: Silo<CookieDraft>,
     user_agent: Silo<TextEdit>,
+    jetbrains_path: Silo<TextEdit>,
+    jetbrains_found: Silo<Vec<PathBuf>>,
+    openrouter_token: Silo<TextEdit>,
+    vercel_token: Silo<TextEdit>,
+    workspace: Silo<TextEdit>,
+    workspace_error: Silo<String>,
     storage_error: Silo<String>,
 }
 
@@ -117,6 +131,18 @@ pub fn sections(
         out.push(group);
     }
     out.push(storage_group(s, id));
+    match id {
+        ProviderId::Gemini => out.push(gemini_cli::section(s, id)),
+        ProviderId::JetBrains => out.push(jetbrains::section(s, id, k)),
+        ProviderId::Kiro => out.push(kiro::section(s)),
+        ProviderId::OpenRouter => out.push(openrouter::section(s, k)),
+        ProviderId::Vercel => out.push(vercel::section(s, k)),
+        ProviderId::VertexAI => out.push(vertex_ai::section(s, id)),
+        _ => {}
+    }
+    if openai_extras::has_workspace_extra(id) {
+        out.push(openai_extras::section(s, id, k));
+    }
     let mut fields = api_key_fields(s, id, k);
     fields.extend(cookie_fields(s, id, k, layer));
     if accepts_user_agent(s, id) {
