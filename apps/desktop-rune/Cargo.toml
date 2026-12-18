@@ -1,0 +1,24 @@
+[package]
+name = "codexbar-desktop-rune"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Spike: CodexBar tray app drawn with Rune instead of Tauri/WebView2"
+
+# Own workspace so the spike never touches the root Cargo.lock.
+[workspace]
+
+[dependencies]
+# Pinned dev rev (Rune is pre-release; dev is never rewritten). Owner asked for this port 2026-12-18.
+rune = { git = "https://github.com/anomalyco/rune", rev = "9abba7e5047e649493a4cfd80df465f4b9054398" }
+# Shared backend the Tauri shell also uses.
+codexbar = { path = "../../rust/app" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = "0.4"
+tokio = { version = "1", features = ["rt-multi-thread", "time", "sync"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true
