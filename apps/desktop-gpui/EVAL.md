@@ -331,3 +331,32 @@ Porting everything cost 5.7 MB of exe size (47.4 to 53.1 MB) and no measurable m
 Gaps that remain: Claude reconciliation prompt (no GPUI refresh flow starts it), claude-swap accounts, the OpenAI/Groq usage chart, DeepSeek pricing and authType, pace bars and the burndown chart, currency display, the cost pill tooltip, Switch account, Claude cost not following a mapped config directory, revoke's auto-resume, quota steppers, credits as bars, a last-good snapshot fallback, Reauth on every Codex row, and developer-only diagnostics text left in English.
 
 Verdict: on the measured numbers GPUI is better (first paint, memory, processes, idle CPU); exe size and time to window handle are worse. The remaining gaps are mostly provider-specific detail views, so it is not yet a drop-in replacement.
+
+## Round 18 (2026-12-18): last ports, rerun vs v0.87.0
+
+Ported the gaps round 16 listed, using parallel Haiku workers plus lead fixes (commits 28437eb53 through 708b74110):
+- Switch account (Copilot and Kiro sign-in, dashboard links for the rest) and the OpenAI/Groq usage chart fed from live history.
+- The pace chart, quota steppers that save per keystroke, the DeepSeek pricing repaint and pricing-transition toasts.
+- A last-good usage fallback with a stale marker, and per-account Codex sign-in state.
+- The issue-notice details toggle and its 900 ms "Copied" label.
+- The claude-swap forecast line plus its "Refreshing Claude usage…" reconciliation line.
+- Editable proxy and Codex log fields, the one-time update check with auto-download, and a movable tray panel (saved in logical pixels inside the work area).
+- Stale usage dimmed, the full 190-entry window-label table, chart grow-in skipped when Windows animations are off, Switcher Tab order, and the cookie-source row gated as in Tauri.
+
+Checks: VM release build with no warnings, 253 GPUI tests pass. Not driven live: the new views on screen, the tray-panel drag, the light theme, and live sign-ins.
+
+Two eval runs (5 runs each, same seed), pooled. Every run matched its settled frame this time. Medians of the warm runs (run 1 is a cold start and is left out):
+
+| Metric (median) | Tauri 0.87.0 flyout | GPUI flyout | Tauri 0.87.0 Settings | GPUI Settings |
+| --- | --- | --- | --- | --- |
+| Time to first painted frame (warm) | 1,483 ms | 197 ms | 1,238 ms | 442 ms |
+| Time to window handle (warm) | 46 ms | 108 ms | 46 ms | 109 ms |
+| Process-tree private memory | 161 MB (8 processes) | 18.5 MB (1) | 145 MB (7) | 29.6 MB (1) |
+| Idle CPU per 10 s | 31 ms | 0 ms | 39 ms | 0 ms |
+| Exe size | 48.0 MB | 54.1 MB | | |
+
+The last ports cost 1.0 MB of exe size (53.1 to 54.1 MB) and no measurable memory or idle CPU. GPUI Settings first paint rose from 170 ms (round 16) to 442 ms. 3 of its 8 warm runs settled late (1.0, 2.3 and 2.4 s). The suspected cause is content that keeps changing after the window opens (async account and update loads repainting); this is not checked. Cold starts were 8.3 s (GPUI) and 9.2 s (Tauri) on the first run after a VM idle, so they say nothing about either UI.
+
+Gaps that remain: Tauri's WM_EXITSIZEMOVE save hook (GPUI saves after a bounds change), the flyout's always-on-top blur rule, live exchange rates (the offline table is used), lane snapshots not saved across restarts, and the Chinese-duration and scoped-weekly label branches, which are built and tested but not reached from the settings list.
+
+Verdict: GPUI still wins on first paint (about 7x on the flyout, 3x on Settings), memory (about 8x less, one process) and idle CPU (zero). It loses on exe size (+6.1 MB) and time to window handle (+62 ms). Feature parity is now close. The next step is a live pass on screen, not more porting.
