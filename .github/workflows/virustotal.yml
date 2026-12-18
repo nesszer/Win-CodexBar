@@ -38,7 +38,8 @@ jobs:
         id: vt
         if: ${{ env.VT_API_KEY != '' }}
         # Each file is looked up by its SHA-256 first: one VirusTotal already has (sent by the release run, or the same bytes as
-        # before) gets its existing report, and only unknown files are uploaded. Uploading a file again while its first analysis
+        # before) gets its existing report, and only files it answers 404 for are uploaded. Any file left without a report fails the job
+        # before the release notes are touched. Uploading a file again while its first analysis
         # was pending answered 409 and stopped the whole step, so a second run never reached the last file. The links go out as
         # `analysis` ("path=url,path=url"), as the action used before gave them. The free API allows 4 requests a minute.
         run: |
@@ -47,13 +48,20 @@ jobs:
           KEY = os.environ["VT_API_KEY"]
           API = "https://www.virustotal.com/api/v3"
           def call(url, data=None, headers=None):
-              time.sleep(16)  # 4 requests a minute
-              req = urllib.request.Request(url, data=data, headers={"x-apikey": KEY, **(headers or {})})
-              try:
-                  with urllib.request.urlopen(req, timeout=600) as r:
-                      return r.status, json.load(r)
-              except urllib.error.HTTPError as e:
-                  return e.code, None
+              # Retries rate limits, server errors and network failures; other answers return at once.
+              for attempt in range(3):
+                  time.sleep(16 * (attempt + 1))  # 4 requests a minute
+                  req = urllib.request.Request(url, data=data, headers={"x-apikey": KEY, **(headers or {})})
+                  try:
+                      with urllib.request.urlopen(req, timeout=600) as r:
+                          return r.status, json.load(r)
+                  except urllib.error.HTTPError as e:
+                      code = e.code
+                  except (urllib.error.URLError, TimeoutError):
+                      code = None
+                  if code is not None and code != 429 and code < 500:
+                      return code, None
+              return code, None
           def upload(path):
               size = os.path.getsize(path)
               url = f"{API}/files"
@@ -66,12 +74,15 @@ jobs:
               head = f'--{b}\r\nContent-Disposition: form-data; name="file"; filename="{os.path.basename(path)}"\r\nContent-Type: application/octet-stream\r\n\r\n'.encode()
               body = head + open(path, "rb").read() + f"\r\n--{b}--\r\n".encode()
               return call(url, body, {"Content-Type": f"multipart/form-data; boundary={b}"})
-          links = []
+          links, failed = [], []
           for path in sorted(glob.glob("vt/*")):
               sha = hashlib.sha256(open(path, "rb").read()).hexdigest()
               code, _ = call(f"{API}/files/{sha}")
               if code == 200:
                   links.append(f"{path}=https://www.virustotal.com/gui/file/{sha}/detection")
+                  continue
+              if code != 404:
+                  failed.append(f"{path}: lookup answered {code}")
                   continue
               code, j = upload(path)
               if code == 200 and j:
@@ -79,8 +90,12 @@ jobs:
               elif code == 409:
                   links.append(f"{path}=https://www.virustotal.com/gui/file/{sha}/detection")
               else:
-                  print(f"{path}: VirusTotal answered {code}", file=sys.stderr)
+                  failed.append(f"{path}: upload answered {code}")
+          # A partial list would replace the release notes' scan section, so any failure stops the job before that step.
+          for f in failed:
+              print(f, file=sys.stderr)
           print("analysis=" + ",".join(links))
+          sys.exit(1 if failed else 0)
           PY
       - name: The report shown under Deployments
         id: report

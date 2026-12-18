@@ -16,7 +16,7 @@ Win-CodexBar is a Windows tray app that shows how much of your AI coding-tool qu
 </table>
 
 > [!WARNING]
-> **Windows Defender or SmartScreen may warn about or block Win-CodexBar.** Releases aren't code-signed yet: SignPath Foundation approved the project, and signing turns on once its Release certificate is issued. Some antivirus engines also flag the app's browser cookie import (it reads cookies with Windows DPAPI, like malware does) with machine-learning detections such as `Trojan:Win32/Wacatac.B!ml`. These are false positives. Every release is scanned on VirusTotal (links at the end of the release notes). Updates and reports: [#1356](https://github.com/nesszer/Win-CodexBar/issues/1356).
+> **Windows Defender or SmartScreen may warn about or block Win-CodexBar.** Releases aren't code-signed yet: SignPath Foundation approved the project, and signing turns on once its Release certificate is issued. Some antivirus engines also flag the app's browser cookie import (it reads cookies with Windows DPAPI, like malware does) with machine-learning detections such as `Trojan:Win32/Wacatac.B!ml`. These are false positives. New releases are scanned on VirusTotal once published; when a scan finishes, its links are at the end of the release notes. Updates and reports: [#1356](https://github.com/nesszer/Win-CodexBar/issues/1356).
 
 > [!IMPORTANT]
 > The only official downloads are [GitHub Releases](https://github.com/nesszer/Win-CodexBar/releases) and `winget install Finesssee.Win-CodexBar`. Don't install CodexBar from other sites, and never paste a command someone posts as a "fix".
@@ -36,7 +36,7 @@ Or download a build from [GitHub Releases](https://github.com/nesszer/Win-CodexB
 - CLI only: `CodexBarCLI-v<version>-windows-x64.zip`
 - Each file has a `.sha256` checksum next to it.
 
-Windows shows "Windows protected your PC" for unsigned downloads. Click **More info**, then **Run anyway**. Check the file first with `Get-FileHash .\CodexBar-<version>-Setup.exe` against its `.sha256`.
+Windows shows "Windows protected your PC" for unsigned downloads. Check the file first: in your download folder, run `Get-FileHash .\CodexBar-0.87.0-Setup.exe` (put in the version you downloaded) and compare the hash with the one in its `.sha256` file. Then click **More info**, then **Run anyway**.
 
 The installer installs the WebView2 runtime if it is missing. Release builds link the C runtime statically, so they don't need the VC++ redistributable.
 
@@ -44,7 +44,7 @@ Winget packages come from [microsoft/winget-pkgs](https://github.com/microsoft/w
 
 ### Code signing
 
-Releases are not signed yet. SignPath.io is set up in the GitHub Actions release workflow, but signing stays off until SignPath issues the Release certificate 2026 and the `release-signing` policy is valid. Until then, check each download against its `.sha256` file and the VirusTotal links in the release notes. See [docs/CODE_SIGNING.md](docs/CODE_SIGNING.md).
+Releases are not signed yet. SignPath.io is set up in the GitHub Actions release workflow, but signing stays off until SignPath issues the Release certificate 2026 and the `release-signing` policy is valid. Until then, check each download against its `.sha256` file and, when present, the VirusTotal links in the release notes. See [docs/CODE_SIGNING.md](docs/CODE_SIGNING.md).
 
 Free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org).
 
