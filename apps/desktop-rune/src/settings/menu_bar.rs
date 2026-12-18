@@ -4,8 +4,7 @@ use codexbar::locale::LocaleKey as K;
 use codexbar::settings::{
     MERGED_OVERVIEW_PROVIDER_LIMIT, MenuBarIconStyle, TrayIconMode, normalize_provider_order,
 };
-use rune::tok::TextStyle;
-use rune::{Color, Cx, El, Tx, col, el, row, text};
+use rune::{Color, Cx, El, Tx, col, el};
 use rune_kit::{Dialog, Kit};
 
 use crate::settings::{SettingsWin, ui};
@@ -26,7 +25,11 @@ fn effective_overview_selection(ordered: &[String], selection: &[String]) -> Vec
         .filter(|id| selection.contains(*id))
         .cloned()
         .collect();
-    let base = if picked.is_empty() { ordered.to_vec() } else { picked };
+    let base = if picked.is_empty() {
+        ordered.to_vec()
+    } else {
+        picked
+    };
     base.into_iter().take(OVERVIEW_LIMIT).collect()
 }
 
@@ -138,7 +141,11 @@ fn set_show_every(s: &mut SettingsWin, on: bool) {
     if stacked_mode(s) {
         return;
     }
-    let mode = if on { TrayIconMode::PerProvider } else { TrayIconMode::Single };
+    let mode = if on {
+        TrayIconMode::PerProvider
+    } else {
+        TrayIconMode::Single
+    };
     s.update(move |st| st.tray_icon_mode = mode);
 }
 
@@ -176,12 +183,27 @@ fn close_overview(s: &mut SettingsWin, _tx: &mut Tx) {
     s.panes.menu_bar.overview_open = false;
 }
 
+/// Dims a control that does nothing in the current mode; its write is a no-op too.
+fn dimmed(control: El, off: bool) -> El {
+    if off { control.opacity(0.45) } else { control }
+}
+
 fn icon_group(s: &SettingsWin, k: &Kit, layer: &mut Vec<El>) -> El {
+    let stacked = stacked_mode(s);
     let style_id = s.settings.menu_bar_icon_style.as_str().to_string();
     let style_options = vec![
-        (MenuBarIconStyle::Bars.as_str().to_string(), s.t(K::MenuBarIconStyleBars)),
-        (MenuBarIconStyle::Percent.as_str().to_string(), s.t(K::MenuBarIconStylePercent)),
-        (MenuBarIconStyle::StackedBars.as_str().to_string(), s.t(K::MenuBarIconStyleStackedBars)),
+        (
+            MenuBarIconStyle::Bars.as_str().to_string(),
+            s.t(K::MenuBarIconStyleBars),
+        ),
+        (
+            MenuBarIconStyle::Percent.as_str().to_string(),
+            s.t(K::MenuBarIconStylePercent),
+        ),
+        (
+            MenuBarIconStyle::StackedBars.as_str().to_string(),
+            s.t(K::MenuBarIconStyleStackedBars),
+        ),
     ];
     let style = ui::select(
         k,
@@ -195,7 +217,11 @@ fn icon_group(s: &SettingsWin, k: &Kit, layer: &mut Vec<El>) -> El {
         ("ahead".to_string(), s.t(K::PaceSignAheadPositive)),
         ("reserve".to_string(), s.t(K::PaceSignReservePositive)),
     ];
-    let pace_sign_current = if s.settings.menu_bar_pace_reserve_positive { "reserve" } else { "ahead" };
+    let pace_sign_current = if s.settings.menu_bar_pace_reserve_positive {
+        "reserve"
+    } else {
+        "ahead"
+    };
     let pace_sign = ui::select(
         k,
         layer,
@@ -209,13 +235,17 @@ fn icon_group(s: &SettingsWin, k: &Kit, layer: &mut Vec<El>) -> El {
             "menu-bar-icon-style",
             &s.t(K::MenuBarIconStyleLabel),
             Some(&s.t(K::MenuBarIconStyleHelper)),
-            style,
+            dimmed(style, stacked),
         ),
         ui::field(
             "menu-bar-color-pace",
             &s.t(K::ColorPaceInTray),
             Some(&s.t(K::ColorPaceInTrayHelper)),
-            ui::toggle("menu-bar-color-pace-switch", s.settings.menu_bar_color_pace, set_color_pace),
+            ui::toggle(
+                "menu-bar-color-pace-switch",
+                s.settings.menu_bar_color_pace,
+                set_color_pace,
+            ),
         ),
         ui::field(
             "menu-bar-color-by-provider",
@@ -237,10 +267,19 @@ fn icon_group(s: &SettingsWin, k: &Kit, layer: &mut Vec<El>) -> El {
             "menu-bar-promote-tray",
             &s.t(K::PromoteTrayIconLabel),
             Some(&s.t(K::PromoteTrayIconHelper)),
-            ui::toggle("menu-bar-promote-tray-switch", s.settings.promote_tray_icon, set_promote),
+            ui::toggle(
+                "menu-bar-promote-tray-switch",
+                s.settings.promote_tray_icon,
+                set_promote,
+            ),
         ),
     ];
-    ui::group("menu-bar-icon", Some(&s.t(K::MenuBarIconSectionTitle)), fields, None)
+    ui::group(
+        "menu-bar-icon",
+        Some(&s.t(K::MenuBarIconSectionTitle)),
+        fields,
+        None,
+    )
 }
 
 fn combined_group(s: &SettingsWin, k: &Kit, layer: &mut Vec<El>, enabled: &[String]) -> El {
@@ -265,8 +304,16 @@ fn combined_group(s: &SettingsWin, k: &Kit, layer: &mut Vec<El>, enabled: &[Stri
         style,
     )];
     if stacked {
-        let top = s.settings.stacked_tray_top_provider.clone().unwrap_or_default();
-        let bottom = s.settings.stacked_tray_bottom_provider.clone().unwrap_or_default();
+        let top = s
+            .settings
+            .stacked_tray_top_provider
+            .clone()
+            .unwrap_or_default();
+        let bottom = s
+            .settings
+            .stacked_tray_bottom_provider
+            .clone()
+            .unwrap_or_default();
         let top_options = stacked_options(&s.t(K::Automatic), enabled, &bottom);
         let bottom_options = stacked_options(&s.t(K::Automatic), enabled, &top);
         let top_select = ui::select(
@@ -302,17 +349,24 @@ fn combined_group(s: &SettingsWin, k: &Kit, layer: &mut Vec<El>, enabled: &[Stri
         "menu-bar-show-every",
         &s.t(K::ShowEveryProviderInTrayMenuLabel),
         Some(&s.t(K::ShowEveryProviderInTrayMenuHelper)),
-        ui::toggle(
-            "menu-bar-show-every-switch",
-            matches!(s.settings.tray_icon_mode, TrayIconMode::PerProvider),
-            set_show_every,
+        dimmed(
+            ui::toggle(
+                "menu-bar-show-every-switch",
+                matches!(s.settings.tray_icon_mode, TrayIconMode::PerProvider),
+                set_show_every,
+            ),
+            stacked,
         ),
     ));
     let rows_options = vec![
         ("icons".to_string(), s.t(K::SwitcherRowsProviderIcons)),
         ("weekly".to_string(), s.t(K::SwitcherRowsWeeklyProgress)),
     ];
-    let rows_current = if s.settings.switcher_shows_icons { "icons" } else { "weekly" };
+    let rows_current = if s.settings.switcher_shows_icons {
+        "icons"
+    } else {
+        "weekly"
+    };
     let rows = ui::select(
         k,
         layer,
@@ -321,15 +375,23 @@ fn combined_group(s: &SettingsWin, k: &Kit, layer: &mut Vec<El>, enabled: &[Stri
         rows_current,
         set_switcher_rows,
     );
-    fields.push(ui::field("menu-bar-switcher-rows", &s.t(K::SwitcherRowsLabel), None, rows));
+    fields.push(ui::field(
+        "menu-bar-switcher-rows",
+        &s.t(K::SwitcherRowsLabel),
+        None,
+        rows,
+    ));
     fields.push(ui::field(
         "menu-bar-prefer-highest",
         &s.t(K::PreferHighestUsage),
         Some(&s.t(K::PreferHighestUsageHelper)),
-        ui::toggle(
-            "menu-bar-prefer-highest-switch",
-            s.settings.menu_bar_shows_highest_usage,
-            set_prefer_highest,
+        dimmed(
+            ui::toggle(
+                "menu-bar-prefer-highest-switch",
+                s.settings.menu_bar_shows_highest_usage,
+                set_prefer_highest,
+            ),
+            stacked,
         ),
     ));
     fields.push(overview_field(s, enabled));
@@ -343,7 +405,12 @@ fn combined_group(s: &SettingsWin, k: &Kit, layer: &mut Vec<El>, enabled: &[Stri
             set_overview_all,
         ),
     ));
-    ui::group("menu-bar-combined", Some(&s.t(K::CombinedIconSectionTitle)), fields, None)
+    ui::group(
+        "menu-bar-combined",
+        Some(&s.t(K::CombinedIconSectionTitle)),
+        fields,
+        None,
+    )
 }
 
 fn overview_field(s: &SettingsWin, enabled: &[String]) -> El {
@@ -365,7 +432,12 @@ fn overview_field(s: &SettingsWin, enabled: &[String]) -> El {
         open_overview,
     )
     .disabled(enabled.is_empty());
-    ui::field("menu-bar-overview", &s.t(K::OverviewProvidersLabel), Some(&summary), button)
+    ui::field(
+        "menu-bar-overview",
+        &s.t(K::OverviewProvidersLabel),
+        Some(&summary),
+        button,
+    )
 }
 
 fn overview_row(enabled: &[String], selection: &[String], id: &str) -> El {
@@ -392,14 +464,18 @@ fn overview_row(enabled: &[String], selection: &[String], id: &str) -> El {
             app.update(move |st| st.merged_overview_selected_providers = next);
         })
         .child(
-            el()
-                .key("knob")
+            el().key("knob")
                 .size(14.0, 14.0)
                 .absolute(if on { 16.0 } else { 2.0 }, 2.0)
                 .radius(7.0)
                 .fill(knob),
         );
-    ui::field(&format!("overview-row-{id}"), &provider_label(id), None, switch)
+    ui::field(
+        &format!("overview-row-{id}"),
+        &provider_label(id),
+        None,
+        switch,
+    )
 }
 
 fn overview_sheet(s: &SettingsWin, k: &Kit, layer: &mut Vec<El>, enabled: &[String]) {
@@ -433,7 +509,10 @@ pub fn view(s: &SettingsWin, _cx: &mut Cx<SettingsWin>, k: &Kit, layer: &mut Vec
     if s.panes.menu_bar.overview_open && !enabled.is_empty() {
         overview_sheet(s, k, layer, &enabled);
     }
-    col().key("menu-bar").gap(16.0).children(vec![icon, combined])
+    col()
+        .key("menu-bar")
+        .gap(16.0)
+        .children(vec![icon, combined])
 }
 
 #[cfg(test)]
@@ -451,21 +530,30 @@ mod tests {
     #[test]
     fn empty_selection_shows_first_six_and_is_default() {
         let all = eight();
-        assert_eq!(effective_overview_selection(&all, &[]), ids(&["a", "b", "c", "d", "e", "f"]));
+        assert_eq!(
+            effective_overview_selection(&all, &[]),
+            ids(&["a", "b", "c", "d", "e", "f"])
+        );
         assert!(overview_is_default(&all, &[]));
     }
 
     #[test]
     fn selection_keeps_provider_order() {
         let all = eight();
-        assert_eq!(effective_overview_selection(&all, &ids(&["d", "b"])), ids(&["b", "d"]));
+        assert_eq!(
+            effective_overview_selection(&all, &ids(&["d", "b"])),
+            ids(&["b", "d"])
+        );
         assert!(!overview_is_default(&all, &ids(&["d", "b"])));
     }
 
     #[test]
     fn unmatched_selection_falls_back_to_default() {
         let all = eight();
-        assert_eq!(effective_overview_selection(&all, &ids(&["zz"])), ids(&["a", "b", "c", "d", "e", "f"]));
+        assert_eq!(
+            effective_overview_selection(&all, &ids(&["zz"])),
+            ids(&["a", "b", "c", "d", "e", "f"])
+        );
         assert!(overview_is_default(&all, &ids(&["zz"])));
     }
 
@@ -476,18 +564,29 @@ mod tests {
 
     #[test]
     fn unchecking_from_default_removes_that_provider() {
-        assert_eq!(toggle_overview_provider(&eight(), &[], "a", false), ids(&["b", "c", "d", "e", "f"]));
+        assert_eq!(
+            toggle_overview_provider(&eight(), &[], "a", false),
+            ids(&["b", "c", "d", "e", "f"])
+        );
     }
 
     #[test]
     fn checking_adds_below_cap_and_is_ignored_when_full() {
-        assert_eq!(toggle_overview_provider(&eight(), &ids(&["a"]), "c", true), ids(&["a", "c"]));
-        assert_eq!(toggle_overview_provider(&eight(), &[], "g", true), ids(&["a", "b", "c", "d", "e", "f"]));
+        assert_eq!(
+            toggle_overview_provider(&eight(), &ids(&["a"]), "c", true),
+            ids(&["a", "c"])
+        );
+        assert_eq!(
+            toggle_overview_provider(&eight(), &[], "g", true),
+            ids(&["a", "b", "c", "d", "e", "f"])
+        );
     }
 
     #[test]
     fn stacked_choices_skip_the_other_slot() {
-        assert_eq!(stacked_choices(&ids(&["a", "b", "c"]), "b"), ids(&["a", "c"]));
+        assert_eq!(
+            stacked_choices(&ids(&["a", "b", "c"]), "b"),
+            ids(&["a", "c"])
+        );
     }
 }
-
