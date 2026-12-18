@@ -1,5 +1,7 @@
 # Win-CodexBar
 
+[![VirusTotal: リリースはスキャン済み、レポートのリンクはリリースノートの末尾](https://img.shields.io/badge/VirusTotal-releases_scanned-3d3d44?labelColor=232326)](https://github.com/nesszer/Win-CodexBar/releases/latest)
+
 [English](./README.md) | [简体中文](./README.zh-CN.md) | [繁體中文（臺灣）](./README.zh-TW.md) | [日本語](./README.ja-JP.md) | [한국어](./README.ko-KR.md) | [Español mexicano](./README.es-MX.md) | [Português (Brasil)](./README.pt-BR.md) | [Türkçe](./README.tr-TR.md)
 
 Win-CodexBar は、複数の AI コーディングツールの使用量を Windows のシステムトレイから確認できるデスクトップアプリです。[CodexBar](https://github.com/steipete/CodexBar) の考え方を、Tauri + React のデスクトップシェルと共有 Rust バックエンドで Windows 向けに移植しています。
@@ -24,6 +26,12 @@ Win-CodexBar は、複数の AI コーディングツールの使用量を Windo
 - **ブラウザー Cookie インポート**: Chrome、Edge、Brave、Firefox に対応。プロバイダーごとに明示的に有効化します。
 - **ローカル CLI**: 使用量、コスト、設定、診断、ローカル連携をスクリプトから利用できます。
 - **インストーラー / ポータブルビルド**: WebView2 Runtime、VC++ Runtime、SHA-256 チェックサムを含みます。
+
+> [!WARNING]
+> **Windows Defender や SmartScreen が Win-CodexBar を警告またはブロックすることがあります。** リリースはまだコード署名されていません。SignPath Foundation はプロジェクトを承認済みで、Release 証明書の発行後に署名が有効になります。また、ブラウザーの Cookie インポート機能（マルウェアと同じく Windows DPAPI で Cookie を読み取る）により、`Trojan:Win32/Wacatac.B!ml` のような機械学習ベースの検出が出ることがあります。これらは誤検知です。実行する前に、ダウンロードしたフォルダーで、ダウンロードしたファイルに対して `Get-FileHash` (PowerShell; cmd: `certutil -hashfile <file> SHA256`) を実行し（例: `Get-FileHash .\CodexBar-0.87.0-Setup.exe`）、対応する `.sha256` ファイルのハッシュと比較してください。一致しない場合はファイルを削除してください。一致した場合にのみ、「Windows によって PC が保護されました」と表示されたら、**詳細情報**、**実行** の順にクリックしてください。新しいリリースは公開後に VirusTotal でスキャンされ、スキャンが完了するとリンクがリリースノートの末尾に追加されます。最新情報と報告: [#1356](https://github.com/nesszer/Win-CodexBar/issues/1356)。
+
+> [!IMPORTANT]
+> 公式のダウンロード元は [GitHub Releases](https://github.com/nesszer/Win-CodexBar/releases) と `winget install Finesssee.Win-CodexBar` のみです。他のサイトから CodexBar をインストールしたり、誰かが「修正」として投稿したコマンドを貼り付けたりしないでください。
 
 ## インストール
 

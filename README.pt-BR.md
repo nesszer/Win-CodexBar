@@ -1,5 +1,7 @@
 # Win-CodexBar
 
+[![VirusTotal: versões verificadas, links dos relatórios no fim das notas da versão](https://img.shields.io/badge/VirusTotal-releases_scanned-3d3d44?labelColor=232326)](https://github.com/nesszer/Win-CodexBar/releases/latest)
+
 [English](./README.md) | [简体中文](./README.zh-CN.md) | [繁體中文（臺灣）](./README.zh-TW.md) | [日本語](./README.ja-JP.md) | [한국어](./README.ko-KR.md) | [Español mexicano](./README.es-MX.md) | [Português (Brasil)](./README.pt-BR.md) | [Türkçe](./README.tr-TR.md)
 
 O Win-CodexBar é um aplicativo para a bandeja do sistema do Windows que mantém visível o uso das suas ferramentas de programação com IA, sem precisar abrir vários painéis. Ele traz a proposta do [CodexBar](https://github.com/steipete/CodexBar) para uma aplicação desktop em Tauri + React, apoiada por uma lógica compartilhada de provedores escrita em Rust.
@@ -24,6 +26,12 @@ O Win-CodexBar é um aplicativo para a bandeja do sistema do Windows que mantém
 - **Importação de cookies do navegador** para Chrome, Edge, Brave e Firefox, ativada individualmente para cada provedor.
 - **CLI local instalada** para automatizar consultas de uso, custos, configurações, diagnósticos e integrações via loopback.
 - **Versões instalável e portátil**, com inicialização do runtime do WebView2 e do runtime do VC++, além de arquivos de verificação SHA-256.
+
+> [!WARNING]
+> **O Windows Defender ou o SmartScreen podem alertar sobre o Win-CodexBar ou bloqueá-lo.** As versões ainda não têm assinatura de código: a SignPath Foundation aprovou o projeto e a assinatura será ativada quando o certificado Release for emitido. Alguns antivírus também sinalizam a importação de cookies do navegador (ela lê cookies com o Windows DPAPI, como os malwares fazem) com detecções de aprendizado de máquina como `Trojan:Win32/Wacatac.B!ml`. São falsos positivos. Antes de executar, na pasta de downloads rode `Get-FileHash` (PowerShell; cmd: `certutil -hashfile <file> SHA256`) no arquivo baixado (por exemplo `Get-FileHash .\CodexBar-0.87.0-Setup.exe`) e compare o hash com o do arquivo `.sha256` correspondente; se forem diferentes, apague o arquivo. Só se forem iguais: se aparecer "O Windows protegeu o computador", clique em **Mais informações** e depois em **Executar assim mesmo**. As versões novas são verificadas no VirusTotal após a publicação; quando a verificação termina, os links ficam no fim das notas da versão. Novidades e relatos: [#1356](https://github.com/nesszer/Win-CodexBar/issues/1356).
+
+> [!IMPORTANT]
+> Os únicos downloads oficiais são o [GitHub Releases](https://github.com/nesszer/Win-CodexBar/releases) e `winget install Finesssee.Win-CodexBar`. Não instale o CodexBar a partir de outros sites nem cole comandos que alguém publique como "correção".
 
 ## Instalação
 
