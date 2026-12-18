@@ -1,16 +1,31 @@
-//! CodexBar on Rune. Piece B owns this file and `shell/`; piece A owns `panel/`, `model.rs`, `theme.rs`.
+//! CodexBar on Rune: tray, flyout (`panel`), Settings (`settings`) and float bar (`floatbar`).
 
 // Release builds are GUI apps: no console window (and no conhost child) on Windows.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
-
+mod floatbar;
 mod panel;
+mod settings;
 mod shell;
 
 use panel::PanelState;
 use rune::{App, AppSpec};
 
 fn main() {
+    // Proof mode can run Settings or the float bar as the main window (headless --snap too).
+    let mode = std::env::var("CODEXBAR_PROOF_MODE").unwrap_or_default();
+    if mode.starts_with("settings") {
+        let mut options = rune::WindowOptions::default();
+        options.position = shell::proof_origin();
+        let app = App::new(settings::app_spec()).window_options(options);
+        settings::publish_handle(app.handle());
+        app.run();
+        return;
+    }
+    if mode == "floatbar" {
+        App::new(floatbar::app_spec()).run();
+        return;
+    }
     let spec = AppSpec::<PanelState> {
         setup: Some(shell::setup),
         poll: Some(shell::poll),

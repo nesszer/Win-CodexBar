@@ -39,7 +39,7 @@ pub fn proof_mode() -> bool {
     std::env::var_os("CODEXBAR_PROOF_MODE").is_some()
 }
 
-fn proof_origin() -> Option<(i32, i32)> {
+pub fn proof_origin() -> Option<(i32, i32)> {
     let raw = std::env::var("CODEXBAR_PROOF_WINDOW_ORIGIN").ok()?;
     let (x, y) = raw.split_once(',')?;
     Some((x.trim().parse().ok()?, y.trim().parse().ok()?))
@@ -176,9 +176,8 @@ fn apply(action: PanelAction, tx: &mut Tx) {
     match action {
         PanelAction::Refresh => refresh::request(),
         PanelAction::Quit => tx.quit(),
-        PanelAction::Settings | PanelAction::About => {
-            eprintln!("{action:?} is not ported in the Rune spike");
-        }
+        PanelAction::Settings => crate::settings::open(crate::settings::Pane::General),
+        PanelAction::About => crate::settings::open(crate::settings::Pane::About),
     }
 }
 
@@ -201,8 +200,15 @@ pub fn on_focus(_state: &mut PanelState, focused: bool, tx: &mut Tx) {
     tx.close_window();
 }
 
+/// Settings were saved: the tray, flyout and float bar follow. Pieces C10/C11 extend this.
+pub fn settings_changed(settings: &codexbar::settings::Settings) {
+    crate::floatbar::sync(settings);
+}
+
 /// Called from the refresh thread with the bridge-shaped provider values.
 pub fn publish_providers(values: Vec<Value>) {
+    crate::settings::publish_providers(values.clone());
+    crate::floatbar::publish_providers(values.clone());
     let Some(handle) = handle() else { return };
     handle.update(move |state, _| {
         state.set_providers(values);

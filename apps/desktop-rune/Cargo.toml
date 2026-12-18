@@ -13,6 +13,8 @@ description = "Spike: CodexBar tray app drawn with Rune instead of Tauri/WebView
 rune = { git = "https://github.com/anomalyco/rune", rev = "9abba7e5047e649493a4cfd80df465f4b9054398" }
 # Shared backend the Tauri shell also uses.
 codexbar = { path = "../../rust/app" }
+# Rune's component kit (Select, text fields, charts), same pinned rev.
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "9abba7e5047e649493a4cfd80df465f4b9054398", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 chrono = "0.4"
