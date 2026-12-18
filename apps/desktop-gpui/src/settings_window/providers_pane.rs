@@ -7,17 +7,22 @@ pub(crate) use crate::text_input::{TextInput, TextInputEvent};
 
 mod accent_color;
 mod api_key;
+mod api_usage_chart;
 mod azure_api_version;
+mod burndown;
 mod charts;
 mod claude_accounts;
+mod claude_swap_accounts;
 mod codex_accounts;
 mod cookie;
 mod cookie_source;
 mod cost;
 mod credential_storage;
 mod credentials_dispatcher;
+mod deepseek;
 mod grok_accounts;
 mod identity;
+mod issue_notice;
 mod menu_bar_metric;
 mod muse_browser_team;
 mod options;
@@ -274,23 +279,13 @@ impl SettingsView {
             self.prov_usage(id, cx),
             self.prov_cost(id, cx),
             self.prov_usage_details(id, cx),
+            self.prov_burndown(id, cx),
             self.prov_charts(id, cx),
             self.prov_quick_actions(id, cx),
         ]));
         pane = pane.child(self.prov_usage_item_visibility(id, cx));
         if let Some(err) = error {
-            // TODO: port ProviderIssueNotice (Tauri providers/ProviderIssueNotice.tsx); plain text for now.
-            pane = pane.child(Self::group(
-                None,
-                vec![
-                    div()
-                        .py(px(10.0))
-                        .text_size(px(12.0))
-                        .child(err.to_string())
-                        .into_any_element(),
-                ],
-                None,
-            ));
+            pane = pane.child(self.prov_issue_notice(id, err.to_string(), cx));
         }
         pane = pane.child(self.prov_menu_bar_metric(id, cx));
 
@@ -331,7 +326,10 @@ impl SettingsView {
         let mut accounts: Vec<Div> = Vec::new();
         match cli {
             "codex" => accounts.push(self.prov_codex_accounts(id, cx)),
-            "claude" => accounts.push(self.prov_claude_accounts(id, cx)),
+            "claude" => {
+                accounts.push(self.prov_claude_accounts(id, cx));
+                accounts.push(self.prov_claude_swap_accounts(id, cx));
+            }
             "grok" => accounts.push(self.prov_grok_accounts(id, cx)),
             _ => {}
         }
@@ -342,6 +340,7 @@ impl SettingsView {
         pane = pane.child(self.prov_accent_color(id, cx));
         pane = pane.child(self.prov_quota_warnings(id, cx));
         pane = pane.child(self.prov_options(id, cx));
+        pane = pane.child(self.prov_deepseek(id, cx));
         pane
     }
 }

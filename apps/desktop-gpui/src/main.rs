@@ -9,6 +9,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod accounts;
+mod claude_reconcile;
 mod floatbar;
 mod hotkey;
 mod live;
