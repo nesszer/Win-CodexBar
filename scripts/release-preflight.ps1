@@ -146,13 +146,20 @@ try {
         'rust/Cargo.toml' = Get-CargoPackageVersion (Join-Path $RepoRoot 'rust\Cargo.toml')
         'rust/app/Cargo.toml' = Get-CargoPackageVersion (Join-Path $RepoRoot 'rust\app\Cargo.toml')
         'rust/provider-kit/Cargo.toml' = Get-CargoPackageVersion (Join-Path $RepoRoot 'rust/provider-kit/Cargo.toml')
-        'rust/provider-groups/claude/Cargo.toml' = Get-CargoPackageVersion (Join-Path $RepoRoot 'rust/provider-groups/claude/Cargo.toml')
         'rust/providers/Cargo.toml' = Get-CargoPackageVersion (Join-Path $RepoRoot 'rust/providers/Cargo.toml')
         'apps/desktop-tauri/src-tauri/Cargo.toml' = Get-CargoPackageVersion (Join-Path $RepoRoot 'apps\desktop-tauri\src-tauri\Cargo.toml')
         'apps/desktop-tauri/package.json' = ((Get-Content -Raw -LiteralPath (Join-Path $RepoRoot 'apps\desktop-tauri\package.json') | ConvertFrom-Json).version)
         'apps/desktop-tauri/src-tauri/tauri.conf.json' = ((Get-Content -Raw -LiteralPath (Join-Path $RepoRoot 'apps\desktop-tauri\src-tauri\tauri.conf.json') | ConvertFrom-Json).version)
         'version.env' = Get-VersionEnvValue (Join-Path $RepoRoot 'version.env')
     }
+    Get-ChildItem -LiteralPath (Join-Path $RepoRoot 'rust/provider-groups') -Directory |
+        Sort-Object Name |
+        ForEach-Object {
+            $groupManifest = Join-Path $_.FullName 'Cargo.toml'
+            if (Test-Path -LiteralPath $groupManifest) {
+                $versionFiles["rust/provider-groups/$($_.Name)/Cargo.toml"] = Get-CargoPackageVersion $groupManifest
+            }
+        }
     foreach ($entry in $versionFiles.GetEnumerator()) {
         Assert-VersionEqual $entry.Key ([string]$entry.Value) $version
     }

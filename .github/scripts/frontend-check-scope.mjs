@@ -21,7 +21,7 @@ export const FRONTEND_READS = [
   "rust/Cargo.toml",
   "rust/app/Cargo.toml",
   "rust/provider-kit/Cargo.toml",
-  "rust/provider-groups/claude/Cargo.toml",
+  "rust/provider-groups/*/Cargo.toml",
   "rust/providers/Cargo.toml",
   "rust/src/locale/",
   "rust/src/core/provider/spec.rs",
@@ -33,9 +33,18 @@ export const FRONTEND_READS = [
 ];
 
 function matchesRead(file) {
-  return FRONTEND_READS.some((entry) =>
-    entry.endsWith("/") ? file.startsWith(entry) : file === entry,
-  );
+  return FRONTEND_READS.some((entry) => {
+    if (entry.endsWith("/")) return file.startsWith(entry);
+    if (entry.includes("*")) {
+      // One '*' matches a single path segment, e.g. a provider group name.
+      const pattern = entry
+        .split("*")
+        .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+        .join("[^/]*");
+      return new RegExp(`^${pattern}$`).test(file);
+    }
+    return file === entry;
+  });
 }
 
 // True when the frontend slice could see a difference.

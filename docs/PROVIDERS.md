@@ -5,13 +5,13 @@ This page explains how a provider is added and fetched in Win-CodexBar, how its 
 ## Add a provider
 
 1. Add a `ProviderId` variant in `rust/src/core/provider/id.rs`, and its metadata row in `rust/src/core/provider/spec.rs`: `cli_name`, `display_name`, `from_cli_name` and, if it uses cookies, the cookie domain.
-2. Implement the `Provider` trait in `rust/providers/src/providers/<name>/`.
+2. Implement the `Provider` trait in `rust/providers/src/providers/<name>/`, then run `node rust/provider-groups/split.mjs propose` and `apply` to move it into a `rust/provider-groups/<group>/` crate — or leave it in the facade.
 3. Add a match arm in `instantiate` in `rust/providers/src/providers/dispatch.rs`.
 4. Add a match arm in `pace_capability` in `rust/src/core/provider/pace_dispatch.rs`. Map the provider to its `<NAME>_PACE_CAPABILITY` in `rust/src/provider_config/pace.rs`, or to `ProviderPaceCapability::UNSUPPORTED`. See [Pace](#pace).
 
 Both matches are exhaustive, so a missing arm doesn't compile. A test checks that every id can be built.
 
-Provider modules live in the `codexbar-providers` crate under `rust/providers/src/providers/<name>/` for now; the Claude provider is split out in `rust/provider-groups/claude/` (crate `codexbar-providers-claude`), and the helpers every provider shares live in `rust/provider-kit/` (crate `codexbar-provider-kit`). `codexbar-providers` re-exports both, so `crate::providers::<helper>` and `codexbar::providers::<name>` paths still resolve; the shared helpers are now `pub`.
+Provider modules live in group crates under `rust/provider-groups/<group>/` (crate `codexbar-providers-<group>`); the groups are listed in `rust/provider-groups/groups.json` and `rust/provider-groups/split.mjs` is the generator that moves providers between the facade and the groups. The `codexbar-providers` facade in `rust/providers/` keeps `dispatch`, `fetch_context_builder` and the providers that call them, and re-exports every group crate plus the shared helpers in `rust/provider-kit/` (crate `codexbar-provider-kit`), so `crate::providers::<helper>` and `codexbar::providers::<name>` paths still resolve; the shared helpers are `pub`.
 
 `ProviderId` lives in `rust/src/core/provider/id.rs`. Its names, aliases, brand color and metadata are one row in `rust/src/core/provider/spec.rs`. The factory match is **exhaustive** (a missing arm is a compile error). Tests make sure every id instantiates.
 
@@ -1555,7 +1555,7 @@ Upstream's WidgetKit provider-widget settings have no Windows version. Win-Codex
 Upstream `docs/providers.md` is a large table of fallback orders for the macOS app. Use it for ideas when you port a provider. For what Windows actually does, read:
 
 1. `rust/src/core/provider/id.rs` (`ProviderId`) and `rust/src/core/provider/spec.rs` (its spec row)
-2. `rust/providers/src/providers/<id>/` (Claude: `rust/provider-groups/claude/src/providers/claude/`)
+2. `rust/provider-groups/<group>/src/providers/<id>/` for grouped providers, `rust/providers/src/providers/<id>/` for facade ones (Claude: `rust/provider-groups/claude/src/providers/claude/`)
 3. the output of `codexbar usage -p <id> -v`, or the error on the provider's Settings page
 
 ## Related docs
