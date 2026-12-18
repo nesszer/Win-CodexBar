@@ -26,7 +26,7 @@ Win-CodexBar, bir düzine pano açmadan yapay zekâ kodlama araçlarının kulla
 - WebView2 ve VC++ çalışma zamanı önyüklemesi ile SHA-256 sağlama toplamı dosyaları içeren **yükleyici ve taşınabilir derlemeler**.
 
 > [!WARNING]
-> **Windows Defender veya SmartScreen, Win-CodexBar için uyarı verebilir ya da onu engelleyebilir.** Sürümler henüz kod imzalı değil: SignPath Foundation projeyi onayladı ve Release sertifikası verildiğinde imzalama açılacak. Bazı antivirüs motorları da tarayıcı çerez içe aktarma özelliğini (çerezleri kötü amaçlı yazılımlar gibi Windows DPAPI ile okur) `Trojan:Win32/Wacatac.B!ml` gibi makine öğrenimi tespitleriyle işaretleyebilir. Bunlar hatalı pozitiftir. Çalıştırmadan önce indirme klasöründe `Get-FileHash .\CodexBar-<version>-Setup.exe` komutunu çalıştırın (`<version>` yerine indirdiğiniz sürümü yazın) ve hash değerini ilgili `.sha256` dosyasındakiyle karşılaştırın. "Windows bilgisayarınızı korudu" ekranında **Ek bilgi**'ye, ardından **Yine de çalıştır**'a tıklayın. Yeni sürümler yayımlandıktan sonra VirusTotal'da taranır; tarama bitince bağlantılar sürüm notlarının sonuna eklenir. Güncellemeler ve bildirimler: [#1356](https://github.com/nesszer/Win-CodexBar/issues/1356).
+> **Windows Defender veya SmartScreen, Win-CodexBar için uyarı verebilir ya da onu engelleyebilir.** Sürümler henüz kod imzalı değil: SignPath Foundation projeyi onayladı ve Release sertifikası verildiğinde imzalama açılacak. Bazı antivirüs motorları da tarayıcı çerez içe aktarma özelliğini (çerezleri kötü amaçlı yazılımlar gibi Windows DPAPI ile okur) `Trojan:Win32/Wacatac.B!ml` gibi makine öğrenimi tespitleriyle işaretleyebilir. Bunlar hatalı pozitiftir. Çalıştırmadan önce indirme klasöründe indirdiğiniz dosya için `Get-FileHash` çalıştırın (örneğin `Get-FileHash .\CodexBar-0.87.0-Setup.exe`) ve hash değerini ilgili `.sha256` dosyasındakiyle karşılaştırın; farklıysa dosyayı silin. Yalnızca aynıysa "Windows bilgisayarınızı korudu" ekranında **Ek bilgi**'ye, ardından **Yine de çalıştır**'a tıklayın. Yeni sürümler yayımlandıktan sonra VirusTotal'da taranır; tarama bitince bağlantılar sürüm notlarının sonuna eklenir. Güncellemeler ve bildirimler: [#1356](https://github.com/nesszer/Win-CodexBar/issues/1356).
 
 > [!IMPORTANT]
 > Resmi indirme kaynakları yalnızca [GitHub Releases](https://github.com/nesszer/Win-CodexBar/releases) ve `winget install Finesssee.Win-CodexBar`'dir. CodexBar'ı başka sitelerden kurmayın ve birinin "çözüm" diye paylaştığı komutları yapıştırmayın.
@@ -49,7 +49,7 @@ Winget dağıtımı [microsoft/winget-pkgs](https://github.com/microsoft/winget-
 
 ## Kod İmzalama
 
-> **Kod imzalama:** SignPath.io üzerinden ücretsiz imzalama (sertifika: SignPath Foundation) **planlanmıştır, katılım beklenmektedir ve henüz sürüm işlem hattına bağlanmamıştır**. İmzalama ilkeleri için [docs/CODE_SIGNING.md](docs/CODE_SIGNING.md) belgesine bakın.
+> **Kod imzalama:** SignPath Foundation projeyi onayladı ve SignPath.io imzalaması GitHub Actions sürüm iş akışına bağlı. Üretim imzalaması, Release 2026 sertifikası verilip `release-signing` ilkesi geçerli olana kadar kapalı kalır; o zamana kadar indirmeleri `.sha256` dosyalarıyla doğrulayın. İmzalama ilkeleri için [docs/CODE_SIGNING.md](docs/CODE_SIGNING.md) belgesine bakın.
 > Windows sürüm yükleyicileri şu anda imzasızdır; bu durum hatalı bir SmartScreen/Defender uyarısına neden olabilir. Sürümle birlikte yayımlanan SHA-256 değerini doğrulayın; veri işleme bilgileri için [docs/PRIVACY.md](docs/PRIVACY.md) belgesine bakın.
 
 ## İlk Çalıştırma
