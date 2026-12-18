@@ -1,7 +1,7 @@
 //! The Rune shell: tray icon and menu, the flyout window, proof mode and the live refresh.
 //! Piece B owns this module. The flyout content comes from `panel` (piece A) through its frozen contract.
 
-mod refresh;
+pub(crate) mod refresh;
 
 use std::cell::RefCell;
 use std::sync::Mutex;

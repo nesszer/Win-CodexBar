@@ -1,5 +1,7 @@
 //! Providers pane: usage and API usage charts, pace, burndown, usage item visibility. Owned by piece C4.
 
+pub mod api;
+
 use codexbar::core::ProviderId;
 use rune::{Cx, El};
 use rune_kit::Kit;

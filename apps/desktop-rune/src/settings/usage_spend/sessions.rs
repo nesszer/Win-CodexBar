@@ -69,8 +69,14 @@ pub fn view(s: &SettingsWin, _cx: &mut Cx<SettingsWin>, k: &Kit, layer: &mut Vec
     );
 
     let sort_options = vec![
-        (SessionSort::Activity.id().to_owned(), s.t(K::UsageSpendRecentActivity)),
-        (SessionSort::Tokens.id().to_owned(), s.t(K::UsageSpendColTokens)),
+        (
+            SessionSort::Activity.id().to_owned(),
+            s.t(K::UsageSpendRecentActivity),
+        ),
+        (
+            SessionSort::Tokens.id().to_owned(),
+            s.t(K::UsageSpendColTokens),
+        ),
         (SessionSort::Cost.id().to_owned(), s.t(K::UsageSpendColCost)),
     ];
     let order_label = s.t(if state.ascending {
@@ -125,8 +131,13 @@ pub fn view(s: &SettingsWin, _cx: &mut Cx<SettingsWin>, k: &Kit, layer: &mut Vec
     };
     let pane = col().key("usage-session-detail").grow(3.0).child(detail);
 
-    page.child(toolbar)
-        .child(row().key("usage-sessions-body").gap(12.0).child(list).child(pane))
+    page.child(toolbar).child(
+        row()
+            .key("usage-sessions-body")
+            .gap(12.0)
+            .child(list)
+            .child(pane),
+    )
 }
 
 fn load_summary(s: &SettingsWin) -> Value {
@@ -157,7 +168,10 @@ fn session_row(s: &SettingsWin, session: &Value, selected: Option<&str>) -> El {
         s.t(K::UsageSpendTokens)
     );
     if session.get("latestActivity").is_some_and(Value::is_string) {
-        meta.push_str(&format!(" \u{b7} {}", local_time(session.get("latestActivity"))));
+        meta.push_str(&format!(
+            " \u{b7} {}",
+            local_time(session.get("latestActivity"))
+        ));
     }
     let cost = summary_cost_text(session);
     let is_selected = selected == Some(id.as_str());
@@ -170,7 +184,11 @@ fn session_row(s: &SettingsWin, session: &Value, selected: Option<&str>) -> El {
         .px(8.0)
         .py(6.0)
         .radius(6.0)
-        .fill(if is_selected { ui::tint(0.10) } else { ui::tint(0.0) })
+        .fill(if is_selected {
+            ui::tint(0.10)
+        } else {
+            ui::tint(0.0)
+        })
         .hover(ui::tint(0.08))
         .on_press(move |s: &mut SettingsWin| {
             s.panes.usage_spend.sessions.selected = Some(select_id.clone());
@@ -203,7 +221,10 @@ fn session_detail(s: &SettingsWin, session: &Value) -> El {
     sub.push(local_time(session.get("latestActivity")));
     let metrics = [
         (K::UsageSpendTokenInput, compact(totals, "inputTokens")),
-        (K::UsageSpendCachedInput, compact(totals, "cachedInputTokens")),
+        (
+            K::UsageSpendCachedInput,
+            compact(totals, "cachedInputTokens"),
+        ),
         (K::UsageSpendTokenOutput, compact(totals, "outputTokens")),
         (K::UsageSpendColTokens, compact(totals, "totalTokens")),
         (K::UsageSpendEstimatedSpend, summary_cost_text(session)),
@@ -228,7 +249,12 @@ fn session_detail(s: &SettingsWin, session: &Value) -> El {
     col()
         .key("usage-session-detail-body")
         .gap(10.0)
-        .child(words(&string(session, "displayTitle").to_owned(), 14.0, 700.0, p.text))
+        .child(words(
+            &string(session, "displayTitle").to_owned(),
+            14.0,
+            700.0,
+            p.text,
+        ))
         .child(words(&sub.join(" \u{b7} "), 12.0, 400.0, p.text_2))
         .child(mix)
         .child(ui::note(&s.t(K::UsageSpendCachedReasoningNote)))
@@ -245,7 +271,9 @@ fn compact(v: &Value, key: &str) -> String {
 fn matches(session: &Value, query: &str) -> bool {
     let needle = query.trim().to_lowercase();
     needle.is_empty()
-        || string(session, "displayTitle").to_lowercase().contains(&needle)
+        || string(session, "displayTitle")
+            .to_lowercase()
+            .contains(&needle)
         || string(session, "id").to_lowercase().contains(&needle)
 }
 
