@@ -64,3 +64,4 @@ r5cost: apps/desktop-gpui/src/settings_window/providers_pane/cost.rs apps/deskto
 r5ui: apps/desktop-gpui/src/settings_window/providers_pane/usage_item_visibility.rs apps/desktop-gpui/src/settings_window/switcher_dialog.rs apps/desktop-gpui/src/settings_window/providers_pane/charts.rs
 r6flyout: apps/desktop-gpui/src/main.rs apps/desktop-gpui/src/flyout_placement.rs apps/desktop-gpui/src/settings_window/menu_pane.rs
 r6codexauth: apps/desktop-gpui/src/live.rs apps/desktop-gpui/src/model.rs apps/desktop-gpui/src/settings_window/providers_pane/codex_accounts.rs
+r6labels: apps/desktop-gpui/src/settings_window/providers_pane/usage_item_visibility.rs apps/desktop-gpui/src/settings_window/providers_pane/charts.rs

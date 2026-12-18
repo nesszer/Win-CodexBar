@@ -1,10 +1,12 @@
 //! Tauri: surfaces/settings/providers/sections/credentials/ClaudeSwapAccountsSection.tsx.
 //! Ported: the claude-swap / TCR account rows for the Claude provider (quota labels,
-//! spend, last-known usage, Switch and Re-authenticate buttons). Backend calls run on
-//! the background executor. Not ported: the session forecast line and the
-//! reconciliation line / refresh-after-change (Tauri shell only), Tauri's process-wide
-//! mutation locks (a busy flag stands in), and last-good provenance
-//! (lib/claudeSwapProvenance.ts).
+//! spend, last-known usage, the session forecast line, Switch and Re-authenticate
+//! buttons). A successful switch or re-authenticate re-reads the list and refreshes
+//! the tray and settings (`tray::sync`, `settings_changed`). Backend calls run on
+//! the background executor. Not ported: the reconciliation status line and its
+//! outcome handling (Tauri's useClaudeReconciliation; `switch_claude_account` takes a
+//! managed-account id, not a swap slot), Tauri's process-wide mutation locks (a busy
+//! flag stands in), and last-good provenance (lib/claudeSwapProvenance.ts).
 
 use super::*;
 use codexbar::providers::claude::claude_swap::{
@@ -83,6 +85,9 @@ struct SwapLabels {
     reauth_button: String,
     switched: String,
     reauthenticated: String,
+    forecast_template: String,
+    quota_singular: String,
+    quota_plural: String,
 }
 
 #[derive(Default)]
@@ -127,6 +132,7 @@ struct SwapAction {
 struct SwapCard {
     label: String,
     meta: Option<String>,
+    forecast: Option<String>,
     historical: Option<String>,
     active: bool,
     active_label: String,
@@ -134,6 +140,13 @@ struct SwapCard {
     disabled_label: String,
     error: Option<String>,
     action: Option<SwapAction>,
+}
+
+/// Tauri `formatSessionEquivalentEstimate`: the forecast line, or None without a finite forecast.
+fn forecast_text(raw: Option<f64>, template: &str, singular: &str, plural: &str) -> Option<String> {
+    let (number, is_singular) = crate::model::session_estimate(raw?)?;
+    let unit = if is_singular { singular } else { plural };
+    Some(super::usage::fill(template, &[number, unit.to_string()]))
 }
 
 /// Quota text as Tauri's quotaPercent: used is clamped to 0..=100 and flipped in left mode.
@@ -353,6 +366,7 @@ fn swap_run(cx: &mut Context<SettingsView>, ctx: SwapCtx, op: SwapOp, done: Stri
     });
     cx.spawn(async move |this, cx| {
         let (outcome, listed) = task.await;
+        let applied = outcome.is_ok();
         SWAP_SECTION.with(|s| {
             let mut s = s.borrow_mut();
             s.busy = false;
@@ -366,7 +380,14 @@ fn swap_run(cx: &mut Context<SettingsView>, ctx: SwapCtx, op: SwapOp, done: Stri
             }
         });
         apply_listed(&target, listed);
-        this.update(cx, |_, cx| cx.notify()).ok();
+        this.update(cx, |_, cx| {
+            if applied {
+                crate::tray::sync(cx);
+                crate::settings_changed(cx);
+            }
+            cx.notify();
+        })
+        .ok();
     })
     .detach();
 }
@@ -401,6 +422,9 @@ fn swap_card_element(
         );
     if let Some(meta) = card.meta {
         col = col.child(swap_line(meta, 12.0, pal.text_2));
+    }
+    if let Some(forecast) = card.forecast {
+        col = col.child(swap_line(forecast, 12.0, pal.text_2));
     }
     if let Some(historical) = card.historical {
         col = col.child(swap_line(historical, 12.0, pal.text_2));
@@ -503,9 +527,18 @@ fn swap_card(a: &ClaudeSwapAccount, quota: &Quota, labels: &SwapLabels) -> SwapC
             done: labels.reauthenticated.clone(),
         },
     });
+    let forecast = forecast_text(
+        a.session_equivalent_forecast
+            .as_ref()
+            .map(|f| f.estimated_windows_to_exhaust_weekly),
+        &labels.forecast_template,
+        &labels.quota_singular,
+        &labels.quota_plural,
+    );
     SwapCard {
         label: a.label.clone(),
         meta,
+        forecast,
         historical,
         active: a.is_active,
         active_label: labels.active.clone(),
@@ -567,6 +600,9 @@ impl SettingsView {
             reauth_button: self.t(K::ClaudeSwapReauthenticateButton).to_string(),
             switched: self.t(K::ClaudeSwapSwitched).to_string(),
             reauthenticated: self.t(K::ClaudeSwapReauthenticated).to_string(),
+            forecast_template: self.t(K::SessionEquivalentEstimate).to_string(),
+            quota_singular: self.t(K::SessionQuotaLeftSingular).to_string(),
+            quota_plural: self.t(K::SessionQuotaLeftPlural).to_string(),
         };
         let title = self.t(title_key).to_string();
         let configured = !path.is_empty();
@@ -601,6 +637,22 @@ impl SettingsView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn forecast_text_formats_estimate_and_unit() {
+        let t = "Estimated: {} {}";
+        let (s, p) = ("session quota left", "session quotas left");
+        assert_eq!(
+            forecast_text(Some(6.5), t, s, p).as_deref(),
+            Some("Estimated: 6.5 session quotas left")
+        );
+        assert_eq!(
+            forecast_text(Some(1.0), t, s, p).as_deref(),
+            Some("Estimated: 1 session quota left")
+        );
+        assert_eq!(forecast_text(Some(f64::NAN), t, s, p), None);
+        assert_eq!(forecast_text(None, t, s, p), None);
+    }
 
     #[test]
     fn quota_text_shows_used_or_left() {

@@ -1,13 +1,14 @@
 //! Switcher dialog (the Settings switcher sheet).
 //!
-//! Ported: the Tab focus trap (Tab keeps focus on the dialog instead of leaving it);
-//! the stale error line and recording state are cleared when the sheet closes
-//! (switcher_reset), so a reopen after Escape starts clean.
+//! Ported: the Tab focus trap, now a cycle. Tab and Shift+Tab move through Record and
+//! Clear (per row), then Restore, then Done, wrapping at both ends. Tab from the dialog
+//! itself goes to the first Record; Shift+Tab goes to Done. Enter or Space runs the
+//! focused control. The stale error line and recording state are cleared when the sheet
+//! closes (switcher_reset), so a reopen after Escape starts clean.
 //!
-//! Not ported: Tab does not cycle between the Record, Clear, Restore and Done
-//! controls, because those are not focusable in GPUI here. The root Escape branch in
-//! settings_window.rs (not owned here) sets switcher_sheet = false without calling
-//! close_switcher, so it must also call switcher_reset().
+//! Not ported: the root Escape branch in settings_window.rs (not owned here) sets
+//! switcher_sheet = false without calling close_switcher, so it must also call
+//! switcher_reset().
 
 use std::collections::BTreeMap;
 
@@ -50,6 +51,8 @@ pub(crate) struct SwitcherState {
     pub(crate) error: Option<(&'static str, SwitcherShortcutError)>,
     /// Focused while recording, so key presses reach the dialog.
     pub(crate) focus: FocusHandle,
+    /// Tab order: Record and Clear per row, then Restore, then Done.
+    pub(crate) order: Vec<FocusHandle>,
 }
 
 impl SwitcherState {
@@ -58,6 +61,9 @@ impl SwitcherState {
             recording: None,
             error: None,
             focus: cx.focus_handle(),
+            order: (0..2 * switcher_shortcuts::DEFAULTS.len() + 2)
+                .map(|_| cx.focus_handle())
+                .collect(),
         }
     }
 }
@@ -140,6 +146,7 @@ impl SettingsView {
 
     pub(crate) fn sheet(&self, cx: &mut Context<Self>) -> AnyElement {
         let st = &self.about.switcher;
+        let n = switcher_shortcuts::DEFAULTS.len();
         let effective = switcher_shortcuts::resolve_or_default(&self.settings.switcher_shortcuts);
 
         let mut rows = Vec::new();
@@ -159,14 +166,22 @@ impl SettingsView {
             } else {
                 self.t(K::ShortcutRecordButton)
             };
-            let record = Self::button(RECORD_IDS[i], record_label, false).on_click(
-                cx.listener(move |this, _, window, cx| this.switcher_start(action, window, cx)),
-            );
-            let clear = Self::button(CLEAR_IDS[i], self.t(K::ShortcutClearButton), false).on_click(
-                cx.listener(move |this, _, _, cx| {
-                    this.switcher_assign(action, switcher_shortcuts::NONE, cx)
-                }),
-            );
+            let record = div()
+                .id(("sw-focus-rec", i))
+                .track_focus(&st.order[2 * i])
+                .child(Self::button(RECORD_IDS[i], record_label, false).on_click(
+                    cx.listener(move |this, _, window, cx| this.switcher_start(action, window, cx)),
+                ));
+            let clear = div()
+                .id(("sw-focus-clr", i))
+                .track_focus(&st.order[2 * i + 1])
+                .child(
+                    Self::button(CLEAR_IDS[i], self.t(K::ShortcutClearButton), false).on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            this.switcher_assign(action, switcher_shortcuts::NONE, cx)
+                        }),
+                    ),
+                );
             let control = div()
                 .flex()
                 .items_center()
@@ -215,12 +230,22 @@ impl SettingsView {
             .justify_end()
             .gap(px(8.0))
             .child(
-                Self::button("switcher-restore", self.t(K::SwitcherShortcutReset), false)
-                    .on_click(cx.listener(|this, _, _, cx| this.switcher_restore(cx))),
+                div()
+                    .id("sw-focus-restore")
+                    .track_focus(&st.order[2 * n])
+                    .child(
+                        Self::button("switcher-restore", self.t(K::SwitcherShortcutReset), false)
+                            .on_click(cx.listener(|this, _, _, cx| this.switcher_restore(cx))),
+                    ),
             )
             .child(
-                Self::button("switcher-done", self.t(K::DialogDone), true)
-                    .on_click(cx.listener(|this, _, _, cx| this.close_switcher(cx))),
+                div()
+                    .id("sw-focus-done")
+                    .track_focus(&st.order[2 * n + 1])
+                    .child(
+                        Self::button("switcher-done", self.t(K::DialogDone), true)
+                            .on_click(cx.listener(|this, _, _, cx| this.close_switcher(cx))),
+                    ),
             );
 
         let dialog =
@@ -282,10 +307,46 @@ impl SettingsView {
         cx.notify();
     }
 
+    /// Runs the control at `index` in the Tab order (see SwitcherState::order).
+    fn switcher_activate(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let rows = switcher_shortcuts::DEFAULTS.len();
+        if index == 2 * rows {
+            self.switcher_restore(cx);
+        } else if index > 2 * rows {
+            self.close_switcher(cx);
+        } else {
+            let action = switcher_shortcuts::DEFAULTS[index / 2].0;
+            if index % 2 == 0 {
+                self.switcher_start(action, window, cx);
+            } else {
+                self.switcher_assign(action, switcher_shortcuts::NONE, cx);
+            }
+        }
+    }
+
     fn switcher_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let focused = self
+            .about
+            .switcher
+            .order
+            .iter()
+            .position(|h| h.is_focused(window));
         if ev.keystroke.key == "tab" {
             cx.stop_propagation();
-            window.focus(&self.about.switcher.focus, cx);
+            let back = ev.keystroke.modifiers.shift;
+            let len = self.about.switcher.order.len();
+            let next = next_focus_index(focused, len, back);
+            let handle = self.about.switcher.order[next].clone();
+            window.focus(&handle, cx);
+            return;
+        }
+        if self.about.switcher.recording.is_none()
+            && matches!(ev.keystroke.key.as_str(), "enter" | "space")
+        {
+            if let Some(index) = focused {
+                cx.stop_propagation();
+                self.switcher_activate(index, window, cx);
+            }
             return;
         }
         let Some(action) = self.about.switcher.recording else {
@@ -334,8 +395,7 @@ impl SettingsView {
         self.update(cx, |s| s.switcher_shortcuts = BTreeMap::new());
     }
 
-    /// Clears the recording state and the error line. The root Escape branch in
-    /// settings_window.rs must call this too; that file is not owned here.
+    /// Clears the recording state and the error line (also on Escape and navigation).
     pub(crate) fn switcher_reset(&mut self) {
         self.about.switcher.recording = None;
         self.about.switcher.error = None;
@@ -403,5 +463,36 @@ mod tests {
     fn display_capitalizes_each_part() {
         assert_eq!(display_shortcut("ctrl+1"), "Ctrl+1");
         assert_eq!(display_shortcut("ctrl+alt+left"), "Ctrl+Alt+Left");
+    }
+}
+
+/// Index of the control that Tab (or Shift+Tab when back is true) moves to, wrapping at both
+/// ends. None means focus is on the dialog itself: Tab goes to the first control and
+/// Shift+Tab to the last.
+fn next_focus_index(current: Option<usize>, len: usize, back: bool) -> usize {
+    if len == 0 {
+        return 0;
+    }
+    match (current, back) {
+        (None, false) => 0,
+        (None, true) => len - 1,
+        (Some(i), false) => (i + 1) % len,
+        (Some(i), true) => (i + len - 1) % len,
+    }
+}
+
+#[cfg(test)]
+mod focus_order_tests {
+    use super::next_focus_index;
+
+    #[test]
+    fn tab_order_wraps_at_both_ends() {
+        assert_eq!(next_focus_index(None, 4, false), 0);
+        assert_eq!(next_focus_index(None, 4, true), 3);
+        assert_eq!(next_focus_index(Some(0), 4, false), 1);
+        assert_eq!(next_focus_index(Some(3), 4, false), 0);
+        assert_eq!(next_focus_index(Some(0), 4, true), 3);
+        assert_eq!(next_focus_index(Some(2), 4, true), 1);
+        assert_eq!(next_focus_index(Some(0), 0, false), 0);
     }
 }
