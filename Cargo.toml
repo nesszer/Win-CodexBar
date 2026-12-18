@@ -14,9 +14,10 @@ members = [
     "rust/provider-groups/g06",
     "rust/provider-groups/g07",
     "apps/desktop-tauri/src-tauri",
+    "apps/desktop-gpui",
 ]
 default-members = ["apps/desktop-tauri/src-tauri"]
-exclude = ["vendor/tray-icon", "apps/desktop-gpui"]
+exclude = ["vendor/tray-icon"]
 resolver = "3"
 
 # Cargo reads profiles only from the workspace root; one set in a member's
@@ -53,3 +54,6 @@ cast_possible_wrap = "deny"
 # legacy layout and cuts tray tooltips at 64 UTF-16 units. See vendor/tray-icon/PATCHED.md.
 [patch.crates-io]
 tray-icon = { path = "vendor/tray-icon" }
+# GPUI's Windows backend with demand-driven frames (no redraw at every vblank
+# while idle). See apps/desktop-gpui/vendor/gpui_platform_windows/PATCHED.md.
+gpui_platform_windows = { path = "apps/desktop-gpui/vendor/gpui_platform_windows" }
