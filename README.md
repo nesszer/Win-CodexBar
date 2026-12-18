@@ -38,7 +38,7 @@ Or download a build from [GitHub Releases](https://github.com/nesszer/Win-CodexB
 - CLI only: `CodexBarCLI-v<version>-windows-x64.zip`
 - Each file has a `.sha256` checksum next to it.
 
-Windows shows "Windows protected your PC" for unsigned downloads. Check the file first: in your download folder, run `Get-FileHash` on the file you downloaded (for example `Get-FileHash .\CodexBar-0.87.0-Setup.exe`) and compare the hash with the one in its `.sha256` file. Only if they match, click **More info**, then **Run anyway**. If they differ, delete the file.
+Windows shows "Windows protected your PC" for unsigned downloads. Check the file first: in your download folder, run `Get-FileHash` (PowerShell) on the file you downloaded (for example `Get-FileHash .\CodexBar-0.87.0-Setup.exe`) and compare the hash with the one in its `.sha256` file. Only if they match, click **More info**, then **Run anyway**. If they differ, delete the file.
 
 The installer installs the WebView2 runtime if it is missing. Release builds link the C runtime statically, so they don't need the VC++ redistributable.
 
