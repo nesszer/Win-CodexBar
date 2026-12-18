@@ -87,11 +87,26 @@ fn json_secret_regex() -> &'static Regex {
     })
 }
 
+/// A JSON secret pair escaped inside another string (`{\"token\":\"abc\"}`),
+/// as when a provider error quotes a response body. The value ends at the
+/// next escaped quote, which is kept.
+fn escaped_json_secret_regex() -> &'static Regex {
+    static REGEX: OnceLock<Regex> = OnceLock::new();
+    REGEX.get_or_init(|| {
+        Regex::new(
+            r#"(?i)(\\+"(?:api_key|apiKey|x-api-key|x-goog-api-key|token|access_token|refresh_token|id_token|oauth_token|device_code|verification_code|authorization_code|client_secret|secret|password)\\+"\s*:\s*\\+")(?:[^"\\]|\\+[^"\\])+"#,
+        )
+        .expect("Invalid escaped JSON secret regex")
+    })
+}
+
+/// The value alternatives: a value that is itself an auth header
+/// (`password=x-api-key: abc`) takes the header's own value with it.
 fn secret_field_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| {
         Regex::new(
-            r#"(?i)(\b(?:api_key|access_token|refresh_token|id_token|oauth_token|device_code|verification_code|authorization_code|client_secret|secret|password)\b\s*[:=]\s*)(?:\[REDACTED\]|"(?:[^"\\]|\\.)*"[^\s,;}\]]*|'[^']*'[^\s,;}\]]*|[^\s,;}\]]+|\][^\s,;}]*)"#,
+            r#"(?i)(\b(?:api_key|access_token|refresh_token|id_token|oauth_token|device_code|verification_code|authorization_code|client_secret|secret|password)\b\s*[:=]\s*)(?:(?:x-api-key|x-goog-api-key|authorization)\s*[:=]\s*(?:basic\s+|bearer\s+)?(?:\[REDACTED\]|[^\s,;}\]]+)|\[REDACTED\]|"(?:[^"\\]|\\.)*"[^\s,;}\]]*|'[^']*'[^\s,;}\]]*|[^\s,;}\]]+|\][^\s,;}]*)"#,
         )
         .expect("Invalid secret field regex")
     })
@@ -133,6 +148,7 @@ impl SecretRedactor {
         let redacted = bearer_regex().replace_all(text, "${1}[REDACTED]");
         let redacted = cookie_header_regex().replace_all(&redacted, "${1}[REDACTED]");
         let redacted = query_secret_regex().replace_all(&redacted, "${1}[REDACTED]");
+        let redacted = escaped_json_secret_regex().replace_all(&redacted, "${1}[REDACTED]");
         let redacted = json_secret_regex().replace_all(&redacted, "${1}[REDACTED]\"");
         let redacted = secret_field_regex().replace_all(&redacted, "${1}[REDACTED]");
         let redacted = basic_auth_regex().replace_all(&redacted, "${1}[REDACTED]");
@@ -428,6 +444,40 @@ mod tests {
         }
     }
 
+    /// Bug #1300: a JSON secret escaped inside another string, and a secret
+    /// field whose value is itself an auth header.
+    #[test]
+    fn redacts_escaped_json_and_header_shaped_values() {
+        for (input, expected) in [
+            (
+                r#"{\"access_token\":\"eyJ123\"}"#,
+                r#"{\"access_token\":\"[REDACTED]\"}"#,
+            ),
+            (
+                r#"error: "{\"error\":{\"password\": \"hunter2\",\"code\":1}}""#,
+                r#"error: "{\"error\":{\"password\": \"[REDACTED]\",\"code\":1}}""#,
+            ),
+            (
+                r#"{\\\"token\\\":\\\"abc\\\"}"#,
+                r#"{\\\"token\\\":\\\"[REDACTED]\\\"}"#,
+            ),
+            (
+                r#"{\"code\":\"rate_limited\"}"#,
+                r#"{\"code\":\"rate_limited\"}"#,
+            ),
+            ("password=x-api-key: abc", "password=[REDACTED]"),
+            ("secret=Authorization: Basic abc", "secret=[REDACTED]"),
+            (
+                "password=x-goog-api-key:abc next",
+                "password=[REDACTED] next",
+            ),
+        ] {
+            let once = SecretRedactor::redact(input);
+            assert_eq!(once, expected, "{input}");
+            assert_eq!(SecretRedactor::redact(&once), once, "{input}");
+        }
+    }
+
     /// Bug #1285 review: API-key headers with a quoted value, plain or as a
     /// JSON header map.
     #[test]
@@ -458,7 +508,7 @@ mod properties {
 
     /// One secret-bearing template per `SecretRedactor::redact` rule, in the
     /// order the rules run. `{s}` is replaced by the generated secret.
-    const SECRET_FORMS: [&str; 14] = [
+    const SECRET_FORMS: [&str; 17] = [
         "Bearer {s}",
         "Cookie: session={s}",
         "https://api.example.com/cb?token={s}&x=1",
@@ -473,6 +523,9 @@ mod properties {
         "password = \"two {s}\"",
         "secret='a {s}'",
         "password=]{s}",
+        "{\\\"access_token\\\":\\\"{s}\\\"}",
+        "password=x-api-key: {s}",
+        "secret=Authorization: Basic {s}",
     ];
 
     /// Tokens the redactor's rules key on, including an existing marker, so
