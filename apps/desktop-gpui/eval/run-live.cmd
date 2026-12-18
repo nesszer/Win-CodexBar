@@ -6,4 +6,5 @@ if not exist %O% mkdir %O%
 set LIVE_COPY_X=771
 set LIVE_COPY_Y=324
 set LIVE_COPY_SCROLL=4
+set DRAG_GRIP_Y=14
 powershell -ExecutionPolicy Bypass -File %S%\eval\live-check.ps1 -Out %O% -Pass %1

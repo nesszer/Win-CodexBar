@@ -411,11 +411,14 @@ impl SettingsView {
             ServerStatus::Failed(key) => (self.t(key), None),
         };
 
+        // The input takes the room left of Show; without a width it collapses.
         let token_row = div()
+            .flex_1()
+            .min_w(px(0.0))
             .flex()
             .items_center()
             .gap(px(8.0))
-            .child(http.token.clone())
+            .child(div().flex_1().min_w(px(0.0)).child(http.token.clone()))
             .child(
                 Self::button(
                     "advanced-http-token-reveal",
