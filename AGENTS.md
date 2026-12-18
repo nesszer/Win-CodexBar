@@ -81,9 +81,13 @@ Run from the repo root unless a line says otherwise.
 
 # Rust backend and CLI
 cargo test --manifest-path rust/Cargo.toml
+cargo test --manifest-path rust/provider-kit/Cargo.toml
+cargo test --manifest-path rust/provider-groups/claude/Cargo.toml
 cargo test --manifest-path rust/providers/Cargo.toml
 cargo test --manifest-path rust/app/Cargo.toml
 cargo clippy --manifest-path rust/Cargo.toml --all-targets -- -D warnings
+cargo clippy --manifest-path rust/provider-kit/Cargo.toml --all-targets -- -D warnings
+cargo clippy --manifest-path rust/provider-groups/claude/Cargo.toml --all-targets -- -D warnings
 cargo clippy --manifest-path rust/providers/Cargo.toml --all-targets -- -D warnings
 cargo clippy --manifest-path rust/app/Cargo.toml --all-targets -- -D warnings
 cargo build -p codexbar
@@ -175,7 +179,7 @@ These need the user's confirmation, because they are hard to undo or affect shar
 - Rust: prefer focused `#[cfg(test)]` unit tests next to the changed module. After a Rust change, run the tests for both manifests.
 - Frontend: Vitest 3 with jsdom and Testing Library. From `apps/desktop-tauri`: `pnpm test` (`src/**/*.{test,spec}.{ts,tsx}`).
 - Parser and fetcher changes: add deterministic samples or fixtures where practical.
-- In `codexbar-base` unit tests, and in tests of the `codexbar-providers` and `codexbar` crates (their dev-dependencies turn on base's `test-support` feature), `credentialed_http_client_builder()` and `apply_app_proxy()` connect direct: no saved app proxy, no OS proxy. Any other client a test builds for a mock server adds `.no_proxy()`, because reqwest's `system-proxy` feature can send loopback through the OS proxy. Release builds (the desktop app, the CLI) never enable `test-support`, so there those two functions read the saved app proxy, which applies even to loopback.
+- In `codexbar-base` unit tests, and in tests of the `codexbar-provider-kit`, `codexbar-providers-claude`, `codexbar-providers` and `codexbar` crates (their dev-dependencies turn on base's `test-support` feature), `credentialed_http_client_builder()` and `apply_app_proxy()` connect direct: no saved app proxy, no OS proxy. Any other client a test builds for a mock server adds `.no_proxy()`, because reqwest's `system-proxy` feature can send loopback through the OS proxy. Release builds (the desktop app, the CLI) never enable `test-support`, so there those two functions read the saved app proxy, which applies even to loopback.
 - Tests with expiry or reset dates pass in a fixed `now`. A fixed future date checked against `Utc::now()` starts failing when that date passes.
 - Run the checks that fit the change. There are no coverage thresholds; don't invent any.
 - **Hosted PR check.** CircleCI Windows is the primary gate. It runs `scripts/local-check.ps1 -Slice ci` split over three parallel nodes (`ci-rust-checks`, `ci-tests-a` and `ci-tests-b`, one status) for same-repository ordinary and canonical PRs and for `main`, and never for fork PRs. A `main` or merge-queue push whose tree already passed as a PR head skips; see `.github/CI.md`. Micro PRs that target `port/upstream-*` skip hosted Windows compute on purpose; a micro-named PR that targets `main` does not. The `ci-frontend` slice runs on a Blacksmith Linux runner in `.github/workflows/frontend-check.yml` (required status "Frontend check"), only when frontend inputs change; when Blacksmith minutes run out, set the Actions variable `FRONTEND_CHECK_RUNNER` to `ubuntu-latest`. `.github/workflows/pr-check.yml` is a manual Blacksmith Windows reserve only. Budget details are in `CONTEXT.md`, `.github/CI.md` and `docs/adr/`.

@@ -55,7 +55,8 @@ The hosted Windows check runs this command from the repo root:
 
 It runs these steps in order. `-Slice ci-rust-checks` runs steps 1 to 3 and 13,
 `-Slice ci-frontend` runs steps 4 to 12, `-Slice ci-tests-a` runs steps 14
-and 15 on `codexbar-providers`, and `-Slice ci-tests-b` runs steps 14 to 16
+and 15 on `codexbar-provider-kit`, `codexbar-providers-claude` and
+`codexbar-providers`, and `-Slice ci-tests-b` runs steps 14 to 16
 on the other three crates (see `.github/CI.md`). On CircleCI the three Rust slices run on
 three parallel nodes (`ci-rust-checks`, `ci-tests-a` and `ci-tests-b` on nodes 0,
 1 and 2) and report one `ci/circleci: pr-check` status. `ci-frontend` runs on a

@@ -17,8 +17,7 @@ path = "src/lib.rs"
 default = []
 # TypeScript bindings for the types the desktop bridge sends to the webview.
 ts = ["codexbar-base/ts", "dep:ts-rs"]
-# Exposes the provider test seams (mock helpers, fake_example) and turns on the
-# base and kit crates' test-support seams so sibling crates' tests can reuse them.
+# Gates no code here; it turns on the base and kit crates' test-support seams so sibling crates' tests can reuse them.
 test-support = ["codexbar-base/test-support", "codexbar-provider-kit/test-support"]
 
 [dependencies]
