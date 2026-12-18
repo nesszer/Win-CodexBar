@@ -184,13 +184,13 @@ fn card(t: &Palette, p: &Provider, now: DateTime<Utc>) -> El {
 }
 
 fn metric(t: &Palette, r: &Row, accent_color: Color) -> El {
+    // Tauri key: "Session 66% left" on the left, the reset text right-aligned, then the bar.
     let head = row().w_full().justify_between().gap(8.0)
-        .child(text(r.percent_text.clone()).font(TextStyle::new(13.0, 500.0)).color(t.text))
+        .child(text(format!("{} {}", r.label, r.percent_text)).font(TextStyle::new(13.0, 600.0)).color(t.text))
         .child(small(r.reset_text.clone().unwrap_or_default(), t.text_2));
-    let mut m = col().w_full().gap(6.0)
-        .child(text(r.label.clone()).font(TextStyle::new(13.0, 500.0)).color(t.text))
-        .child(bar(t, r, accent_color))
-        .child(head);
+    let mut m = col().w_full().gap(5.0)
+        .child(head)
+        .child(bar(t, r, accent_color));
     if let Some(meta) = &r.meta_text {
         m = m.child(small(meta.clone(), t.text_2));
     }
