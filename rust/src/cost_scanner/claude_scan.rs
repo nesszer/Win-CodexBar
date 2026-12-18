@@ -18,10 +18,10 @@ use super::{
     ClaudeEvent, ClaudeFileScanResult, ClaudeUsageRecord, CostSummary, is_cancelled,
     is_preliminary_claude_usage, today,
 };
-use crate::cost_reporting_period::cost_bucket_zone;
-use crate::providers::claude::quota_history::{
+use crate::claude_quota_history::{
     ClaudeHistoryAttribution, ClaudeQuotaDedupKey, ClaudeQuotaHistoryRecord,
 };
+use crate::cost_reporting_period::cost_bucket_zone;
 
 pub(super) fn scan_claude_file_with_pricing<F>(
     path: &Path,

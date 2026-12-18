@@ -1,6 +1,6 @@
 # Building from source
 
-This page shows how to build and test Win-CodexBar on Windows. The desktop app is the Tauri shell in `apps/desktop-tauri`. The CLI and the shared backend are the `codexbar` crate in `rust/`.
+This page shows how to build and test Win-CodexBar on Windows. The desktop app is the Tauri shell in `apps/desktop-tauri`. The shared backend is the `codexbar-base` crate in `rust/`; the CLI and the `codexbar` binary are the `codexbar` crate in `rust/app/`.
 
 ## Prerequisites
 
@@ -187,6 +187,24 @@ pnpm --dir apps/desktop-tauri run tauri:build:windows-cross
 
 This uses `cargo-xwin` with Homebrew `llvm` and `lld`, and builds `target/x86_64-pc-windows-msvc/release/codexbar-desktop-tauri.exe`. It catches frontend, Tauri and Windows-target Rust compile errors. It doesn't replace a Windows build: installer packaging, tray behavior, WebView2, DPAPI, startup and smoke install still need a real Windows PC. On a Mac with a Parallels Windows VM, `scripts/vm.sh` runs those in the VM; see [WINDOWS_PROOF.md](./WINDOWS_PROOF.md#windows-vm-on-a-mac-parallels).
 
+## Pre-push check on macOS
+
+`scripts/precheck.sh` runs only the checks the pending diff can break. It covers the fast part of CI's frontend slice; `vite build` is left to CI. It is not a git hook; run it by hand before pushing. The diff is `git diff <base>...HEAD` plus uncommitted and untracked files, with `<base>` = `PRECHECK_BASE` or `origin/main`. `--list` prints the selected steps without running them. Every selected step runs even after a failure; the script exits 1 when any step fails.
+
+| Step | Runs when | What it runs |
+| --- | --- | --- |
+| `fmt` | always | `cargo fmt --all --check` |
+| `notices` | `Cargo.lock`, any `Cargo.toml`, `NOTICE`, `apps/desktop-tauri/package.json` or `pnpm-lock.yaml` changed | `pnpm run notices:check` in `apps/desktop-tauri` |
+| `frontend` | `needsFrontendCheck` in `.github/scripts/frontend-check-scope.mjs` says the diff reaches the frontend slice | `pnpm run lint`, `check-locale`, `check:anti-slop`, `test:anti-slop`, `tsc --noEmit` and `vitest run --changed <base>` in `apps/desktop-tauri` |
+| `locale` | `rust/src/locale*` or `apps/desktop-tauri/src/i18n/` changed, and `frontend` did not already run `check-locale` | `pnpm run check-locale` |
+| `ghsafe` | `scripts/gh-safe*` changed | `bash scripts/gh-safe.tests.sh` |
+| `vmsh` | `scripts/vm.sh` or `scripts/vm.tests.sh` changed | `bash scripts/vm.tests.sh` |
+| `ciscripts` | `scripts/circleci-pr*.ps1`, `scripts/local-check.ps1` or `scripts/run-circleci-pr-check.ps1` changed | `pwsh -NoProfile -File scripts/circleci-pr.tests.ps1`; prints `skipped: no pwsh` without PowerShell |
+| `interaction` | `.github/scripts/` changed | `node --test .github/scripts/*.test.mjs` |
+| `clippy-win` | only with `PRECHECK_WIN_CLIPPY=1` | `scripts/precheck-win-clippy.sh`: Windows-target clippy for the `codexbar-base`, `codexbar-provider-kit`, every `codexbar-providers-<group>` crate under `rust/provider-groups/`, `codexbar-providers` and `codexbar` through `cargo-xwin` and the Rust version in `scripts/circleci-pinned-rust.txt` (about 50 s warm after a provider edit, 4 min cold, 4.7 GB cache). The Tauri crate stays CI-only. Setup commands are at the top of the script. |
+
+`pnpm` commands run inside `apps/desktop-tauri` so Corepack picks the `packageManager`-pinned version. `scripts/precheck.tests.sh` covers the step selection.
+
 ## Project layout
 
 ```
@@ -199,14 +217,19 @@ Win-CodexBar/
 │       ├── floatbar/            Float bar window
 │       ├── tray_bridge.rs       Tray icon and menu
 │       └── main.rs              Desktop entry point
-├── rust/                        Shared backend crate and CLI
+├── rust/providers/src/providers/  Provider facade: dispatch, fetch_context_builder and the providers that call them (codexbar-providers)
+├── rust/provider-kit/           Shared provider helpers (codexbar-provider-kit)
+├── rust/provider-groups/<group>/  Provider group crates (codexbar-providers-<group>), one per group in groups.json; split.mjs generates them
+├── rust/                        Shared backend crate (codexbar-base)
 │   └── src/
-│       ├── core/                Provider ids, the Provider trait, the provider factory
-│       ├── providers/           One module per provider
+│       ├── core/                Provider ids and the Provider trait
 │       ├── settings/            Settings model, load and save
 │       ├── browser/             Browser detection and cookie import
-│       ├── tray/                Tray icon renderer
+│       └── tray/                Tray icon renderer
+├── rust/app/                    CLI crate (codexbar) and binary
+│   └── src/
 │       ├── cli/                 CLI subcommands
+│       ├── login.rs             Account sign-in flows
 │       └── main.rs              CLI entry point
 ├── docs/                        Documentation
 └── scripts/                     Dev, check and release scripts
@@ -237,10 +260,10 @@ A process environment carries API keys, tokens and cookies. Every struct, union 
 - Deref, iteration, `get` and `insert` still return the original values for the child process. Never log what they return.
 - Function parameters and locals are short-lived and stay unwrapped.
 
-The `process_environment::storage_guard` test scans `rust/src` and `apps/desktop-tauri/src-tauri/src` for fields with an environment-like name whose type is a string map or a string pair list. It looks through `Option`, `Box`, `Arc`, references, slices and local `type` aliases, and fails on any field that is not wrapped. Each entry in its `REVIEWED_EXCEPTIONS` list must match exactly one declaration, so stale or duplicate exceptions fail too.
+The `process_environment::storage_guard` test scans `rust/src`, `rust/app/src`, `rust/providers/src`, `rust/provider-kit/src`, `rust/provider-groups` and `apps/desktop-tauri/src-tauri/src` for fields with an environment-like name whose type is a string map or a string pair list. It looks through `Option`, `Box`, `Arc`, references, slices and local `type` aliases, and fails on any field that is not wrapped. Each entry in its `REVIEWED_EXCEPTIONS` list must match exactly one declaration, so stale or duplicate exceptions fail too.
 
 The guard matches text. It doesn't check types. Generic parameters, fields with other names and explicit logging of an unwrapped map still need code review.
 
 ```bash
-cargo test -p codexbar process_environment
+cargo test -p codexbar-base process_environment
 ```

@@ -44,7 +44,7 @@ static DPAPI_DECRYPT_FAILURE_OBSERVED: AtomicBool = AtomicBool::new(false);
 
 /// Record that this process failed to decrypt a DPAPI-protected secret.
 /// Called by `secure_file` and the browser cookie decryptor.
-pub(crate) fn note_dpapi_decrypt_failure() {
+pub fn note_dpapi_decrypt_failure() {
     DPAPI_DECRYPT_FAILURE_OBSERVED.store(true, Ordering::Relaxed);
 }
 

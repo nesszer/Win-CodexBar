@@ -8,9 +8,9 @@
 //! sentinel (or a missing length, for Copilot) is replaced by the calendar
 //! month that ends at the reset, so a February cycle is scored as 28 days.
 //!
-//! Each opted-in provider declares its rule as `PACE_CAPABILITY` in its own
-//! module (`providers/<name>/`), as upstream descriptors do. The exhaustive
-//! dispatch is `provider_factory::pace_capability`, reached through
+//! Each opted-in provider's rule lives in `crate::provider_config::pace` as a
+//! `<PROVIDER>_PACE_CAPABILITY` const. The exhaustive dispatch is
+//! `provider::pace_dispatch::pace_capability`, reached through
 //! [`super::ProviderId::pace_capability`].
 
 use chrono::{DateTime, TimeZone, Utc};

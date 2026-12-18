@@ -48,6 +48,9 @@ event_names! {
     FLOAT_BAR_CONFIG_CHANGED = "float-bar-config-changed";
     /// Sent only to the Settings window when it is reopened on another tab.
     SETTINGS_CHANGE_TAB = "settings-change-tab";
+    /// Sent only to the tray panel right after the shell shows it again, so a
+    /// panel hidden since the last read re-reads the Windows theme.
+    TRAY_PANEL_SHOWN = "tray-panel-shown";
 }
 
 // ── Payloads ─────────────────────────────────────────────────────────

@@ -1,7 +1,7 @@
 use super::credential_alerts::{self, FetchAttempt};
 use super::provider_refresh::{
     ProviderRefreshCompletion, ProviderRefreshReservation, complete_provider_refresh,
-    reserve_provider_refresh, unpinned_refresh_ids,
+    record_provider_refresh_result, reserve_provider_refresh, unpinned_refresh_ids,
 };
 use super::warning_identity::WarningIdentity;
 use super::*;
@@ -451,11 +451,7 @@ async fn refresh_provider(
                 snapshot.error.is_some(),
             );
             upsert_provider_cache(&mut guard.provider_cache, snapshot.clone());
-            if fresh_snapshot {
-                guard
-                    .provider_cache_updated_at_by_provider
-                    .insert(id, std::time::Instant::now());
-            }
+            record_provider_refresh_result(&mut guard, id, fresh_snapshot);
             if observe_refresh(&mut guard, id, token_account_id, fresh_snapshot, &snapshot) {
                 account_usage_to_persist = Some(snapshot_after_change(&mut guard));
             }

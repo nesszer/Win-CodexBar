@@ -103,6 +103,85 @@ function Write-StepTimings {
     }
 }
 
+# Diagnostics only; never set it in CircleCI's config. CI job 2857 measured
+# about 20 extra minutes per test node in this mode, suspected to be full
+# rebuilds because cargo fingerprints RUSTC_BOOTSTRAP. The timed run relies on
+# the earlier --no-run step to build examples such as fake_grok_acp.
+# CBX_TEST_REPORT_TIME=1 only: the "Rust tests (workspace)" step with libtest's
+# JSON reporter and per-test times. The -Z flags reach libtest only: unit, lib,
+# bin and integration targets run under '--lib --bins --tests' and doctests
+# stay in their own step (rustdoc would reject the -Z flags). cargo's stdout
+# lands whole in test-times-<slice>.jsonl under CI_TIMINGS_DIR (the repo target
+# dir when that is unset); the slowest-first table prints and is written to
+# test-times-<slice>.txt beside it. A non-zero exit still fails the step, after
+# the table prints.
+function Invoke-TestReportTimeStep {
+    param(
+        [Parameter(Mandatory)][string]$Slice,
+        [Parameter(Mandatory)][string[]]$TestPackages
+    )
+
+    # Pure helpers for the jsonl-to-table parse; dot-sourcing inside the
+    # function keeps its Set-StrictMode Latest out of the rest of the script.
+    . (Join-Path $PSScriptRoot 'circleci-pr-common.ps1')
+
+    Write-Host ""
+    Write-Host "==> Rust tests (workspace)" -ForegroundColor Cyan
+    $stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    try {
+        $timingsDir = $env:CI_TIMINGS_DIR
+        if ([string]::IsNullOrWhiteSpace($timingsDir)) {
+            $targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'target' }
+            if (-not [IO.Path]::IsPathRooted($targetDir)) { $targetDir = Join-Path $RepoRoot $targetDir }
+            $timingsDir = $targetDir
+        }
+        $jsonlPath = Join-Path $timingsDir "test-times-$Slice.jsonl"
+        $txtPath = Join-Path $timingsDir "test-times-$Slice.txt"
+
+        $cargoArgs = @('test') + $TestPackages + @('--lib', '--bins', '--tests', '--', '-Z', 'unstable-options', '--report-time', '--format', 'json')
+
+        $previousBootstrap = $env:RUSTC_BOOTSTRAP
+        $env:RUSTC_BOOTSTRAP = '1'
+        try {
+            # stdout is collected whole, then filtered: no pipe into
+            # Select-String while cargo runs. stderr still streams live.
+            $testStdout = @(& cargo @cargoArgs)
+            $testExitCode = $LASTEXITCODE
+        } finally {
+            # Assigning $null deletes the process env var, matching "was unset".
+            $env:RUSTC_BOOTSTRAP = $previousBootstrap
+        }
+        $testStdout = @($testStdout | Where-Object { $null -ne $_ } | ForEach-Object { [string]$_ })
+
+        # Diagnostics only: a write failure warns and never hides the test result.
+        try {
+            New-Item -ItemType Directory -Force -Path $timingsDir | Out-Null
+            [IO.File]::WriteAllText($jsonlPath, (($testStdout -join "`n") + "`n"), $utf8NoBom)
+        } catch {
+            Write-Warning "Could not write test times to ${jsonlPath}: $($_.Exception.Message)"
+        }
+
+        $rows = @(Get-TestTimeRows -Lines $testStdout)
+        $table = @(Format-TestTimeTable -Rows $rows)
+        $table | ForEach-Object { Write-Host $_ }
+        try {
+            [IO.File]::WriteAllText($txtPath, (($table -join "`n") + "`n"), $utf8NoBom)
+        } catch {
+            Write-Warning "Could not write test times to ${txtPath}: $($_.Exception.Message)"
+        }
+        # Non-JSON stdout lines (for example failure details libtest prints
+        # outside the events) still reach the console.
+        $testStdout | Where-Object { $_ -notmatch '^\s*\{' } | ForEach-Object { Write-Host $_ }
+
+        if ($testExitCode -ne 0) {
+            throw "Rust tests (workspace) failed with exit code $testExitCode"
+        }
+    } finally {
+        Add-StepTiming -Name "Rust tests (workspace)" -Stopwatch $stopwatch
+    }
+}
+
 # Git Bash, found from Git's own install. A bare `bash` can be missing from PATH
 # or resolve to the WSL launcher in System32 on Windows.
 function Resolve-GitBash {
@@ -119,10 +198,10 @@ function Resolve-GitBash {
     return $bash
 }
 
-# `cargo test --workspace` re-exports the ts-rs bridge types; any change or new
+# `cargo test -p codexbar-desktop-tauri` re-exports the ts-rs bridge types; any change or new
 # file under the generated dir means the committed TS has drifted from Rust.
 function Assert-GeneratedBindingsClean {
-    param([switch]$SkipOrphanCheck)
+    param([Parameter(Mandatory = $true)][string[]]$TestPackages)
     $generatedDir = "apps/desktop-tauri/src/types/generated"
     Write-Host ""
     Write-Host "==> Generated bridge types are committed" -ForegroundColor Cyan
@@ -136,9 +215,8 @@ function Assert-GeneratedBindingsClean {
             throw "Generated bridge types in $generatedDir are stale: run cargo test -p codexbar-desktop-tauri export_bindings and commit the result"
         }
     }
-    if ($SkipOrphanCheck) { return }
     Invoke-TimedBlock -Name "Generated bridge types have no orphans" -Block {
-        Assert-NoOrphanGeneratedBindings -GeneratedDir $generatedDir
+        Assert-NoOrphanGeneratedBindings -GeneratedDir $generatedDir -TestPackages $TestPackages
     }
 }
 
@@ -148,7 +226,12 @@ function Assert-GeneratedBindingsClean {
 # fresh scratch base and fail on any committed .ts that this run did not write.
 # bridge_names.rs writes bridgeNames.ts to a fixed path, so it is listed as produced.
 function Assert-NoOrphanGeneratedBindings {
-    param([Parameter(Mandatory = $true)][string]$GeneratedDir)
+    param(
+        [Parameter(Mandatory = $true)][string]$GeneratedDir,
+        # The slice's own package list, so the re-export reuses the test run's
+        # feature set instead of building the Tauri crate's alone.
+        [Parameter(Mandatory = $true)][string[]]$TestPackages
+    )
     Write-Host "==> Generated bridge types have no orphans" -ForegroundColor Cyan
     # The scratch export lives in the Cargo target dir, which is disposable build output.
     $targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { "target" }
@@ -163,7 +246,7 @@ function Assert-NoOrphanGeneratedBindings {
     $previousExportDir = $env:TS_RS_EXPORT_DIR
     try {
         $env:TS_RS_EXPORT_DIR = $base
-        & cargo test --workspace export_bindings
+        & cargo test @TestPackages export_bindings
         if ($LASTEXITCODE -ne 0) {
             throw "export_bindings re-export for the orphan check failed with exit code $LASTEXITCODE"
         }
@@ -195,9 +278,10 @@ function Invoke-WorktreeStorageAudit {
     }
 }
 
-# Hosted pr-check slices. CircleCI runs them on four parallel nodes (see
-# .circleci/config.yml): node 0 runs ci-rust-checks, node 1 runs ci-tests-a,
-# node 2 runs ci-frontend and node 3 runs ci-tests-b. -Slice ci runs every step
+# Hosted pr-check slices. CircleCI runs three of them on three parallel nodes
+# (see .circleci/config.yml): node 0 runs ci-rust-checks, node 1 runs
+# ci-tests-a and node 2 runs ci-tests-b. ci-frontend runs on Linux in
+# .github/workflows/frontend-check.yml. -Slice ci runs every step
 # once; Blacksmith, fork validation and local runs use it. The fast checks run first, so a mistake there fails in about a
 # minute; clippy, the Rust test build and tests come last.
 if ($Slice -ne '') {
@@ -209,39 +293,49 @@ if ($Slice -ne '') {
             Invoke-Step "GitHub write-safety tests" (Resolve-GitBash) @("scripts/gh-safe.tests.sh")
         }
         if ($Slice -in @('ci', 'ci-frontend')) {
+            # Forward slashes: GitHub's Linux frontend-check job runs this slice under pwsh.
             Invoke-Step "Interaction guard script tests" "node" @("--test", ".github/scripts/interaction-guard.test.mjs")
-            Invoke-Step "Frontend install" "pnpm" @("--dir", "apps\desktop-tauri", "install", "--frozen-lockfile")
-            Invoke-Step "Third-party notices freshness" "pnpm" @("--dir", "apps\desktop-tauri", "run", "notices:check")
-            Invoke-Step "Frontend Oxlint" "pnpm" @("--dir", "apps\desktop-tauri", "run", "lint")
-            Invoke-Step "Anti-slop tooling type check" "pnpm" @("--dir", "apps\desktop-tauri", "run", "check:anti-slop")
-            Invoke-Step "Anti-slop rule tests" "pnpm" @("--dir", "apps\desktop-tauri", "run", "test:anti-slop")
-            Invoke-Step "Frontend type check / build" "pnpm" @("--dir", "apps\desktop-tauri", "run", "build")
-            Invoke-Step "Frontend tests" "pnpm" @("--dir", "apps\desktop-tauri", "test")
+            Invoke-Step "Frontend check scope tests" "node" @("--test", ".github/scripts/frontend-check-scope.test.mjs")
+            Invoke-Step "Frontend install" "pnpm" @("--dir", "apps/desktop-tauri", "install", "--frozen-lockfile")
+            Invoke-Step "Third-party notices freshness" "pnpm" @("--dir", "apps/desktop-tauri", "run", "notices:check")
+            Invoke-Step "Frontend Oxlint" "pnpm" @("--dir", "apps/desktop-tauri", "run", "lint")
+            Invoke-Step "Anti-slop tooling type check" "pnpm" @("--dir", "apps/desktop-tauri", "run", "check:anti-slop")
+            Invoke-Step "Anti-slop rule tests" "pnpm" @("--dir", "apps/desktop-tauri", "run", "test:anti-slop")
+            Invoke-Step "Frontend type check / build" "pnpm" @("--dir", "apps/desktop-tauri", "run", "build")
+            Invoke-Step "Frontend tests" "pnpm" @("--dir", "apps/desktop-tauri", "test")
         }
         # Clippy belongs to ci-rust-checks but runs after the frontend steps, so
         # -Slice ci keeps its order: fast checks first, workspace compiles last.
         if ($Slice -in @('ci', 'ci-rust-checks')) {
             Invoke-Step "Rust clippy (workspace)" "cargo" @("clippy", "--workspace", "--all-targets", "--", "-D", "warnings")
         }
-        # The two test slices build the same test binaries and split the run by
-        # test path. libtest runs a test that contains any filter and skips a
-        # test that contains any --skip, so the halves are complementary: every
-        # test runs exactly once across the two nodes. ci-tests-b keeps most of
-        # the process-spawning tests, which share the CPU badly, so ci-tests-a
-        # takes more of the test count (warm job 2475: 29 s against 59 s of lib
-        # tests with providers:: alone).
+        # The two test slices split the workspace by crate, so each node builds
+        # only its own test binaries: ci-tests-a builds and runs the provider
+        # kit, the provider group crates and the codexbar-providers facade, and
+        # ci-tests-b the other three crates. Until 2026-12-18 both nodes built every test binary
+        # and split the run by test path; job 2907 spent about 7 minutes per node
+        # on that duplicated cold build. The two package lists must cover every
+        # workspace member; circleci-pr.tests.ps1 checks that against Cargo.toml.
         if ($Slice -in @('ci', 'ci-tests-a', 'ci-tests-b')) {
-            $testSplit = @("providers::", "cli::", "commands::")
-            $testFilter = @(switch ($Slice) {
-                'ci-tests-a' { @("--") + $testSplit }
-                'ci-tests-b' { @("--") + @($testSplit | ForEach-Object { "--skip", $_ }) }
-                default { @() }
+            $testPackages = @(switch ($Slice) {
+                'ci-tests-a' { @("-p", "codexbar-provider-kit", "-p", "codexbar-providers", "-p", "codexbar-providers-antigravity", "-p", "codexbar-providers-claude", "-p", "codexbar-providers-g01", "-p", "codexbar-providers-g02", "-p", "codexbar-providers-g03", "-p", "codexbar-providers-g04", "-p", "codexbar-providers-g05", "-p", "codexbar-providers-g06", "-p", "codexbar-providers-g07") }
+                'ci-tests-b' { @("-p", "codexbar-base", "-p", "codexbar", "-p", "codexbar-desktop-tauri") }
+                default { @("--workspace") }
             })
-            Invoke-Step "Rust test build (workspace)" "cargo" @("test", "--workspace", "--no-run", "--timings")
-            Invoke-Step "Rust tests (workspace)" "cargo" (@("test", "--workspace") + $testFilter)
-            # Each half rewrites only its own export_bindings files, so both check
-            # for drift. The orphan check reruns every export, so one node is enough.
-            Assert-GeneratedBindingsClean -SkipOrphanCheck:($Slice -eq 'ci-tests-a')
+            Invoke-Step "Rust test build (workspace)" "cargo" (@("test") + $testPackages + @("--no-run", "--timings"))
+            if ($env:CBX_TEST_REPORT_TIME -eq '1') {
+                # Off by default; on, the timed run records per-test exec_time and
+                # doctests run apart so rustdoc never sees the -Z libtest flags.
+                Invoke-TestReportTimeStep -Slice $Slice -TestPackages $testPackages
+                Invoke-Step "Rust tests (workspace, doctests)" "cargo" (@("test") + $testPackages + @("--doc"))
+            } else {
+                Invoke-Step "Rust tests (workspace)" "cargo" (@("test") + $testPackages)
+            }
+            # Every ts-rs export test lives in codexbar-desktop-tauri, so only the
+            # slices that test that crate rewrite and check the generated bindings.
+            if ($Slice -ne 'ci-tests-a') {
+                Assert-GeneratedBindingsClean -TestPackages $testPackages
+            }
         }
     } finally {
         Pop-Location
@@ -268,10 +362,28 @@ try {
     }
     if ($All -or $Clippy) {
         Invoke-Step "Shared Rust clippy" "cargo" @("clippy", "--manifest-path", "rust\Cargo.toml", "--all-targets", "--", "-D", "warnings")
+        Invoke-Step "Provider kit Rust clippy" "cargo" @("clippy", "--manifest-path", "rust\provider-kit\Cargo.toml", "--all-targets", "--", "-D", "warnings")
+        foreach ($groupDir in Get-ChildItem -LiteralPath (Join-Path $RepoRoot "rust\provider-groups") -Directory | Sort-Object Name) {
+            $groupManifest = Join-Path $groupDir.FullName "Cargo.toml"
+            if (Test-Path -LiteralPath $groupManifest) {
+                Invoke-Step "Provider group $($groupDir.Name) Rust clippy" "cargo" @("clippy", "--manifest-path", $groupManifest, "--all-targets", "--", "-D", "warnings")
+            }
+        }
+        Invoke-Step "Providers Rust clippy" "cargo" @("clippy", "--manifest-path", "rust\providers\Cargo.toml", "--all-targets", "--", "-D", "warnings")
+        Invoke-Step "App Rust clippy" "cargo" @("clippy", "--manifest-path", "rust\app\Cargo.toml", "--all-targets", "--", "-D", "warnings")
         Invoke-Step "Tauri Rust clippy" "cargo" @("clippy", "--manifest-path", "apps\desktop-tauri\src-tauri\Cargo.toml", "--all-targets", "--", "-D", "warnings")
     }
     if ($All -or $Rust) {
         Invoke-Step "Shared Rust tests" "cargo" @("test", "--manifest-path", "rust\Cargo.toml")
+        Invoke-Step "Provider kit Rust tests" "cargo" @("test", "--manifest-path", "rust\provider-kit\Cargo.toml")
+        foreach ($groupDir in Get-ChildItem -LiteralPath (Join-Path $RepoRoot "rust\provider-groups") -Directory | Sort-Object Name) {
+            $groupManifest = Join-Path $groupDir.FullName "Cargo.toml"
+            if (Test-Path -LiteralPath $groupManifest) {
+                Invoke-Step "Provider group $($groupDir.Name) Rust tests" "cargo" @("test", "--manifest-path", $groupManifest)
+            }
+        }
+        Invoke-Step "Providers Rust tests" "cargo" @("test", "--manifest-path", "rust\providers\Cargo.toml")
+        Invoke-Step "App Rust tests" "cargo" @("test", "--manifest-path", "rust\app\Cargo.toml")
     }
     if ($All -or $Tauri) {
         Invoke-Step "Tauri Rust tests" "cargo" @("test", "--manifest-path", "apps\desktop-tauri\src-tauri\Cargo.toml")

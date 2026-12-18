@@ -28,7 +28,7 @@ pub struct ProviderThroughput {
 /// Compact menu bar rate such as "12K/min", "1.5M/min" or "0/min" (upstream
 /// `ProviderThroughputSection.count(_) + "/min"`).
 pub fn tokens_per_minute_label(tokens: u64) -> String {
-    format!("{}/min", crate::providers::format::token_count(tokens))
+    format!("{}/min", crate::core::token_format::token_count(tokens))
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

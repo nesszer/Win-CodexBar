@@ -1,4 +1,5 @@
-use codexbar::core::{ProviderFetchResult, ProviderId, instantiate_provider};
+use codexbar::core::{ProviderFetchResult, ProviderId};
+use codexbar::providers::instantiate_provider;
 use codexbar::settings::Settings;
 
 use super::super::ProviderUsageSnapshot;

@@ -424,40 +424,62 @@ pub fn revoke_provider_credentials(
 ) -> Result<(), String> {
     // Best-effort: drop every app-managed credential for this provider so the
     // caller can follow up with a fresh login or import. Missing entries are
-    // silently ignored; only I/O errors propagate.
+    // silently ignored. Each store is tried even when an earlier one fails (an
+    // unreadable store refuses to be overwritten), and every failure is
+    // reported together.
     let id = parse_provider_arg(&provider_id)?;
     let provider_id = id.cli_name();
     crate::auto_resume::clear(&app, id);
+    let mut failures: Vec<String> = Vec::new();
 
     let mut keys = ApiKeys::load();
     keys.remove(provider_id);
-    keys.save().map_err(|e| e.to_string())?;
+    if let Err(error) = keys.save() {
+        failures.push(format!("API key: {error}"));
+    }
 
     let mut cookies = ManualCookies::load();
     cookies.remove(provider_id);
-    cookies.save().map_err(|e| e.to_string())?;
+    if let Err(error) = cookies.save() {
+        failures.push(format!("Manual cookie: {error}"));
+    }
 
     let token_store = TokenAccountStore::new();
-    let mut token_accounts = token_store.load().map_err(|e| e.to_string())?;
-    let removed_accounts = token_accounts.remove(&id);
-    if removed_accounts.is_some() {
-        token_store
-            .save(&token_accounts)
-            .map_err(|e| e.to_string())?;
+    match token_store.load() {
+        Ok(mut token_accounts) => {
+            let removed_accounts = token_accounts.remove(&id);
+            if removed_accounts.is_some()
+                && let Err(error) = token_store.save(&token_accounts)
+            {
+                failures.push(format!("Token accounts: {error}"));
+            } else {
+                let removed_ids: Vec<uuid::Uuid> = removed_accounts
+                    .iter()
+                    .flat_map(|data| data.accounts.iter().map(|account| account.id))
+                    .collect();
+                forget_provider_accounts(&app, id, &removed_ids);
+            }
+        }
+        Err(error) => failures.push(format!("Token accounts: {error}")),
     }
-    let removed_ids: Vec<uuid::Uuid> = removed_accounts
-        .iter()
-        .flat_map(|data| data.accounts.iter().map(|account| account.id))
-        .collect();
-    forget_provider_accounts(&app, id, &removed_ids);
 
     let mut settings = Settings::load();
     if settings.management_api_token(id).is_some() {
         settings.set_management_api_token(id, None);
-        settings.save().map_err(|e| e.to_string())?;
+        if let Err(error) = settings.save() {
+            failures.push(format!("Access token: {error}"));
+        }
     }
 
-    Ok(())
+    // Some stores may be cleared even when another failed, so always drop
+    // the freshness stamp so the next refresh fetches again.
+    super::provider_refresh::credentials_changed(&app, id);
+
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(failures.join(" "))
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]

@@ -1,6 +1,6 @@
 # CodexBar CLI on Windows
 
-The `codexbar` CLI prints provider usage and local cost, gates scripts on remaining quota, and serves a local dashboard. It is built from the `rust/` crate and shares its settings with the desktop app.
+The `codexbar` CLI prints provider usage and local cost, gates scripts on remaining quota, and serves a local dashboard. It is built from the `codexbar` crate in `rust/app/` (package `codexbar`, on top of the shared `codexbar-base` backend in `rust/`) and shares its settings with the desktop app.
 
 This page covers the Windows port. The upstream macOS install paths (`/Applications`, Homebrew, Sparkle helpers) don't apply.
 
@@ -331,7 +331,7 @@ What the metrics export:
 
 The metrics leave out unknown, informational, non-finite and dynamic additional-limit values. They never guess a value or use a sentinel. They don't expose account identity, display labels, source names, free-form provider errors or version strings. Alert on provider health, snapshot age and quota values together.
 
-[Prometheus examples](prometheus/README.zh-CN.md) has a Grafana dashboard, scrape settings and alert rules (in Chinese).
+[Prometheus examples](prometheus/README.md) include English and Chinese Grafana dashboards, scrape settings, alert rules, and subscription-date metric documentation. A [Chinese guide](prometheus/README.zh-CN.md) is also available.
 
 ## Write a dashboard snapshot once
 

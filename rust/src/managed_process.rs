@@ -47,6 +47,7 @@ use windows::Win32::System::Threading::{
 };
 use windows::core::{PCWSTR, PWSTR};
 
+use crate::core::ProviderError;
 use crate::process_environment::ProcessEnvironment;
 
 /// Maximum number of terminal cursor-position replies sent to one child.
@@ -94,6 +95,15 @@ impl ManagedProcessError {
 
 /// Result type for managed-process operations.
 pub type ManagedProcessResult<T> = Result<T, ManagedProcessError>;
+
+/// The managed-process owner stays provider-neutral; the provider only maps its
+/// error surface into [`ProviderError`].
+#[cfg(windows)]
+impl From<ManagedProcessError> for ProviderError {
+    fn from(error: ManagedProcessError) -> Self {
+        ProviderError::Other(error.to_string())
+    }
+}
 
 /// RAII owner for the exact child process it started. Dropping it cannot affect
 /// any process that was already running.

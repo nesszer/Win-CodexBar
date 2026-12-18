@@ -298,7 +298,7 @@ try {
     Invoke-Native $git.Source @("clean", "-ffdq", "-e", "apps/desktop-tauri/node_modules/")
 
     $commit = (& $git.Source rev-parse HEAD).Trim()
-    $version = Get-AppVersion -CargoTomlPath (Join-Path $SourceDir "rust\Cargo.toml")
+    $version = Get-AppVersion -CargoTomlPath (Join-Path $SourceDir "rust\app\Cargo.toml")
 
     $env:APP_VERSION = $version
     $env:CARGO_TARGET_DIR = $DesktopCargoTargetDir
@@ -449,7 +449,7 @@ try {
     Write-Host "CLI Cargo target cache: $CliCargoTargetDir"
     Invoke-Native $cargo.Source @(
         "build",
-        "--manifest-path", "rust\Cargo.toml",
+        "--manifest-path", "rust\app\Cargo.toml",
         "--release",
         "--bin", "codexbar"
     )

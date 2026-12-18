@@ -238,7 +238,7 @@ impl TokenAccountSupport {
             )),
             ProviderId::Neuralwatt => Some(Self {
                 minimum_delay_between_account_refreshes: Some(
-                    crate::providers::neuralwatt::MIN_DELAY_BETWEEN_ACCOUNT_REFRESHES,
+                    crate::provider_config::defaults::NEURALWATT_MIN_DELAY_BETWEEN_ACCOUNT_REFRESHES,
                 ),
                 ..Self::api_key(
                     "API keys",

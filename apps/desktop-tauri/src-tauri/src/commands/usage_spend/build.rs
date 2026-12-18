@@ -185,7 +185,7 @@ pub(super) fn build_usage_spend_summary(
             .map(str::to_string)
             .or_else(|| {
                 codexbar::core::ProviderId::from_cli_name(&provider_id).map(|id| {
-                    codexbar::core::instantiate_provider(id)
+                    codexbar::providers::instantiate_provider(id)
                         .metadata()
                         .display_name
                         .to_string()

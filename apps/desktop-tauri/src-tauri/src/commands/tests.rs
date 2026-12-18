@@ -7,9 +7,10 @@ use crate::surface::SurfaceMode;
 use crate::surface_target::SurfaceTarget;
 use codexbar::core::{
     FetchContext, ProviderDisplayDetail, ProviderError, ProviderFetchResult, ProviderId,
-    ProviderInventoryItem, instantiate_provider,
+    ProviderInventoryItem,
 };
 use codexbar::host::session::launch_block_reason;
+use codexbar::providers::instantiate_provider;
 use codexbar::settings::{Language, Settings};
 
 mod cookie_region_options;
@@ -153,15 +154,15 @@ fn credential_storage_status_serializes_access_tokens() {
 #[test]
 fn command_inputs_reject_invalid_provider_ids_before_storage_writes() {
     assert!(super::credentials::write_api_key("not-a-provider", "sk-test", None).is_err());
-    assert!(super::set_manual_cookie("not-a-provider".into(), "a=b".into()).is_err());
+    assert!(super::credentials::write_manual_cookie("not-a-provider", "a=b").is_err());
     assert!(super::credentials::remove_stored_api_key("bad\nprovider").is_err());
-    assert!(super::remove_manual_cookie("".into()).is_err());
+    assert!(super::credentials::remove_stored_manual_cookie("").is_err());
 }
 
 #[test]
 fn command_inputs_reject_multiline_secrets() {
     assert!(super::credentials::write_api_key("openrouter", "sk-test\nnext", None).is_err());
-    assert!(super::set_manual_cookie("codex".into(), "a=b\nc=d".into()).is_err());
+    assert!(super::credentials::write_manual_cookie("codex", "a=b\nc=d").is_err());
 }
 
 #[test]
@@ -361,7 +362,7 @@ fn siliconflow_region_lookup_defaults_to_china_from_the_declared_list() {
     let mut settings = Settings::default();
     // The unsaved fallback is the first declared option. The environment is not read here.
     assert_eq!(
-        codexbar::core::instantiate_provider(ProviderId::SiliconFlow)
+        codexbar::providers::instantiate_provider(ProviderId::SiliconFlow)
             .api_region_options()
             .first()
             .map(|option| option.value),

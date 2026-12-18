@@ -9,9 +9,9 @@ pub(crate) mod identified_requests;
 mod quota_windows;
 mod summary_contract;
 
-pub(crate) use cost_cli::CODEX_COST_CLI;
-#[cfg(test)]
-pub(crate) use cost_cli::CodexCostCli;
+pub use cost_cli::CODEX_COST_CLI;
+#[cfg(any(test, feature = "test-support"))]
+pub use cost_cli::CodexCostCli;
 pub(crate) use host_costs::{CodexHostCostsArgs, HostOutputFormat, run_codex_host_costs};
 pub(crate) use identified_requests::{
     IdentifiedUsageArgs, MAX_IDENTIFIED_OUTPUT_BYTES, run_codex_identified_usage,
@@ -179,6 +179,43 @@ pub(crate) fn merge_codex_records_into_days(
         let models = days.entry(record.day_key.clone()).or_default();
         let packed = models.entry(record.model.clone()).or_default();
         JsonlScanner::merge_codex_record_into_packed(packed, record);
+    }
+}
+
+/// Add (or, with `retract`, take back) records in one file's request-level
+/// long-context split, keyed like [`merge_codex_records_into_days`]. Models
+/// that are not priced per request are left out, so their buckets keep the
+/// aggregate rule.
+pub(crate) fn merge_codex_records_into_request_split(
+    split: &mut crate::core::CodexFileRequestSplits,
+    records: &[(CodexUsageRecord, i64)],
+    retract: bool,
+) {
+    for (record, _) in records {
+        if !CostUsagePricing::counts_toward_codex_subscription(&record.model)
+            || !CostUsagePricing::codex_request_split_applies(&record.model)
+        {
+            continue;
+        }
+        let input = record.input.max(0);
+        let values = [input, record.cached.max(0), record.output.max(0)];
+        let bucket = split
+            .entry(record.day_key.clone())
+            .or_default()
+            .entry(record.model.clone())
+            .or_default();
+        let target = if CostUsagePricing::codex_request_is_long_context(input.unsigned_abs()) {
+            &mut bucket.long
+        } else {
+            &mut bucket.short
+        };
+        for (slot, value) in target.iter_mut().zip(values) {
+            *slot = if retract {
+                slot.saturating_sub(value)
+            } else {
+                slot.saturating_add(value)
+            };
+        }
     }
 }
 

@@ -5,8 +5,8 @@ use std::collections::HashMap;
 
 use codexbar::core::{
     FetchContext, ProviderAccountData, ProviderId, SourceMode, TokenAccount, TokenAccountKind,
-    instantiate_provider,
 };
+use codexbar::providers::instantiate_provider;
 use codexbar::settings::{ApiKeys, ManualCookies, Settings};
 
 /// Settings, stored secrets and token accounts for one provider. Unset fields

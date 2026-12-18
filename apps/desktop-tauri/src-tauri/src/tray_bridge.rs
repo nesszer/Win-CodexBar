@@ -1522,6 +1522,10 @@ mod properties {
     }
 
     proptest! {
+        // 64 cases still cover the strategy's char mix; the default 256 made
+        // this the slowest property on the Windows test node.
+        #![proptest_config(proptest::test_runner::Config::with_cases(64))]
+
         /// B090 (0.85.0): the tray tooltip shows whole provider lines up to the
         /// Windows 127 UTF-16-unit tip; past that, whole lines drop in order
         /// and the last kept line ends with '…', never splitting a line or a

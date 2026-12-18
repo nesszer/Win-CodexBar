@@ -69,17 +69,19 @@ pub fn validate_provider_workspace_value(
         ProviderId::LiteLLM => validate_litellm_base_url(trimmed),
         ProviderId::Sub2Api => validate_sub2api_base_url(trimmed),
         ProviderId::LLMProxy => validate_llmproxy_base_url(trimmed),
-        ProviderId::LLMMan => crate::providers::llmman::validated_llmman_base_url(trimmed)
-            .map_err(|err| err.to_string()),
+        ProviderId::LLMMan => {
+            crate::provider_config::llmman_endpoint::validated_llmman_base_url(trimmed)
+                .map_err(|err| err.to_string())
+        }
         ProviderId::Flora => validate_id(
             trimmed,
             "FLORA workspace ID",
-            crate::providers::flora::is_workspace_id,
+            crate::provider_config::flora::is_workspace_id,
         ),
         ProviderId::Vercel => validate_id(
             trimmed,
             "Vercel Team ID",
-            crate::providers::vercel::is_team_id,
+            crate::provider_config::vercel::is_team_id,
         ),
         ProviderId::Exa => {
             if trimmed.is_empty() || trimmed == "." || trimmed == ".." {
@@ -94,21 +96,24 @@ pub fn validate_provider_workspace_value(
 }
 
 fn validate_litellm_base_url(raw: &str) -> Result<String, String> {
-    match crate::providers::litellm::validated_base_url(raw) {
+    match crate::provider_config::litellm_endpoint::validated_base_url(raw) {
         Ok(url) => Ok(url.to_string().trim_end_matches('/').to_string()),
         Err(err) => Err(err.to_string()),
     }
 }
 
 fn validate_sub2api_base_url(raw: &str) -> Result<String, String> {
-    match crate::providers::sub2api::validated_sub2api_base_url(raw) {
+    match crate::provider_config::sub2api_endpoint::validated_sub2api_base_url(raw) {
         Ok(url) => Ok(url.to_string().trim_end_matches('/').to_string()),
         Err(err) => Err(err.to_string()),
     }
 }
 
 fn validate_llmproxy_base_url(raw: &str) -> Result<String, String> {
-    match crate::providers::validated_https_or_private_http_url(raw, "LLM Proxy") {
+    match crate::provider_config::endpoint_policy::validated_https_or_private_http_url(
+        raw,
+        "LLM Proxy",
+    ) {
         Ok(url) => Ok(url.to_string()),
         Err(err) => Err(err.to_string()),
     }

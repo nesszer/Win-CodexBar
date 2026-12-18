@@ -382,7 +382,7 @@ static PLAYBACK_QUEUE: OnceLock<Result<mpsc::Sender<PlaybackRequest>, String>> =
 fn enqueue_playback(request: PlaybackRequest) -> Result<(), SoundError> {
     // Unit tests drive the real notification paths; without this every
     // `cargo test` run plays alert sounds on the developer's speakers.
-    if cfg!(test) {
+    if cfg!(any(test, feature = "test-support")) {
         drop(request);
         return Ok(());
     }

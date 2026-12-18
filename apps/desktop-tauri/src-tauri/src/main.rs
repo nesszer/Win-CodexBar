@@ -313,6 +313,7 @@ fn main() {
     let is_proof_mode = proof_config.is_some();
     proof_harness::install_window_origin_from_env(is_proof_mode);
     proof_harness::install_system_theme_from_env(is_proof_mode);
+    proof_harness::install_config_path_from_env();
     let force_start_visible = std::env::var_os("CODEXBAR_START_VISIBLE").is_some();
     let mut settings = codexbar::settings::Settings::load();
     settings.apply_display_mode_fold_migration();

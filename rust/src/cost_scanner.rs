@@ -18,19 +18,20 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use crate::agent_sessions::claude_desktop::{
     ClaudeDesktopCostRoots, ClaudeDesktopProjectsLocator, cost_scan_budget,
 };
+use crate::claude_quota_history::ClaudeQuotaHistoryRecord;
 #[cfg(test)]
 use crate::codex_costs::tests::scan_codex_file_cost;
 use crate::codex_costs::{
     add_codex_days_map_to_summary, add_codex_records_to_summary, codex_scan_dates,
-    merge_codex_records_into_days, unmerge_codex_records_from_days,
+    merge_codex_records_into_days, merge_codex_records_into_request_split,
+    unmerge_codex_records_from_days,
 };
 use crate::core::{
     CachedCostReport, CodexScanPauseReason, CostScanOptions, CostUsageCache, CostUsageDayRange,
     CostUsageFileUsage, JsonlScanner, ProviderId,
 };
 use crate::cost_reporting_period::{CostReportingPeriod, MAX_ROLLING_DAYS};
-use crate::providers::claude::quota_history::ClaudeQuotaHistoryRecord;
-use crate::providers::opencodego::local as opencodego_local;
+use crate::opencodego_local;
 mod claude_breakdowns;
 mod claude_events;
 mod claude_incomplete;
@@ -39,7 +40,7 @@ mod claude_roots;
 mod claude_scan;
 mod claude_usage;
 mod codex;
-pub(crate) use codex::hydrate_request_splits as hydrate_codex_request_splits;
+pub use codex::hydrate_request_splits as hydrate_codex_request_splits;
 mod daily_history;
 mod hourly;
 mod read_receipt;
@@ -414,7 +415,7 @@ enum ClaudeAccountDirectory {
 impl Default for ClaudeAccountDirectory {
     fn default() -> Self {
         // Unit tests never read the developer's real token-accounts file.
-        if cfg!(test) {
+        if cfg!(any(test, feature = "test-support")) {
             Self::Fixed(None)
         } else {
             Self::ActiveTokenAccount
@@ -437,7 +438,7 @@ enum ClaudeDesktopAppData {
 impl Default for ClaudeDesktopAppData {
     fn default() -> Self {
         // Unit tests never read the developer's real Claude Desktop folders.
-        if cfg!(test) {
+        if cfg!(any(test, feature = "test-support")) {
             Self::Fixed(Vec::new())
         } else {
             Self::Discover
@@ -781,7 +782,7 @@ impl CostScanner {
     fn claude_projects_roots(&self) -> claude_roots::ClaudeProjectsRoots {
         let account_dir = match &self.claude_account_directory {
             ClaudeAccountDirectory::ActiveTokenAccount => {
-                crate::providers::claude::cost_account::active_config_directory()
+                crate::claude_cost_account::active_config_directory()
             }
             ClaudeAccountDirectory::Fixed(dir) => dir.clone(),
         };

@@ -1,4 +1,6 @@
+use std::collections::HashSet;
 use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -14,8 +16,33 @@ fn temp_config_path() -> PathBuf {
 }
 
 fn free_port() -> u32 {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("ephemeral port");
-    u32::from(listener.local_addr().expect("addr").port())
+    // Reserve every pick for the life of the test binary: the probe listener
+    // is dropped before the server binds, so without this two parallel tests
+    // can be handed the same port and one `apply` loses the race.
+    static RESERVED: OnceLock<Mutex<HashSet<u16>>> = OnceLock::new();
+    let reserved = RESERVED.get_or_init(|| Mutex::new(HashSet::new()));
+    let mut reserved = reserved.lock().unwrap_or_else(|e| e.into_inner());
+    loop {
+        let port = {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("ephemeral port");
+            listener.local_addr().expect("addr").port()
+        };
+        if reserved.insert(port) {
+            return u32::from(port);
+        }
+    }
+}
+
+/// `StartFailed` whose detail is the address-in-use bind error
+/// (WSAEADDRINUSE 10048 on Windows, EADDRINUSE 98 on Linux, 48 on macOS) —
+/// the residual `free_port` TOCTOU race, worth a re-apply on a fresh port.
+fn start_failed_on_busy_port(status: &HttpServerStatus) -> bool {
+    let HttpServerStatus::StartFailed { detail } = status else {
+        return false;
+    };
+    ["(os error 10048)", "(os error 98)", "(os error 48)"]
+        .iter()
+        .any(|needle| detail.contains(*needle))
 }
 
 fn enabled(port: u32) -> HttpServerConfig {
@@ -100,11 +127,24 @@ fn invalid_apply_stops_the_running_server_and_keeps_the_saved_config() {
     run(async {
         let path = temp_config_path();
         let controller = HttpServerController::new(Some(path.clone()));
-        let port = free_port();
+        let mut port = free_port();
         // The running server stays on loopback: binding 0.0.0.0 here makes
         // Windows Defender Firewall prompt for every freshly built test exe.
-        let lan = enabled(port);
-        let snapshot = controller.apply(lan.clone()).await;
+        let mut lan = enabled(port);
+        // `free_port` keeps its picks to itself, but it can only probe and
+        // release: another test or process can still bind the port before
+        // `apply` does — the TOCTOU race behind the os error 10048 flake.
+        // Re-apply on a fresh port when the first bind loses that race, at
+        // most three attempts; the applies below reuse the bound port.
+        let mut snapshot = controller.apply(lan.clone()).await;
+        for _ in 1..3 {
+            if !start_failed_on_busy_port(&snapshot.status) {
+                break;
+            }
+            port = free_port();
+            lan.port = port;
+            snapshot = controller.apply(lan.clone()).await;
+        }
         assert!(
             matches!(snapshot.status, HttpServerStatus::Running { .. }),
             "{:?}",

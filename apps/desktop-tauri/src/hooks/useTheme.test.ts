@@ -11,6 +11,18 @@ import type { ThemePreference } from "../types/bridge";
 
 vi.mock("../lib/tauri", () => ({ getSystemTheme: vi.fn() }));
 
+const shellListeners = new Map<string, () => void>();
+const unlistenShell = vi.fn();
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: vi.fn((event: string, handler: () => void) => {
+    shellListeners.set(event, handler);
+    return Promise.resolve(() => {
+      shellListeners.delete(event);
+      unlistenShell();
+    });
+  }),
+}));
+
 const mockedGetSystemTheme = vi.mocked(getSystemTheme);
 
 /** The webview's own media query, which every pinned window reports as dark. */
@@ -268,6 +280,38 @@ describe("useResolvedTheme", () => {
       document.dispatchEvent(new Event("visibilitychange"));
     });
     await waitFor(() => expect(result.current).toBe("dark"));
+  });
+
+  it("re-reads Windows when the shell sends the refresh event (#1282)", async () => {
+    setTauriBridge(true);
+    mockedGetSystemTheme.mockResolvedValueOnce("dark").mockResolvedValueOnce("light");
+
+    const { result, unmount } = renderHook(() =>
+      useResolvedTheme("auto", { refreshEvent: "tray-panel-shown" }),
+    );
+    await waitFor(() => expect(result.current).toBe("dark"));
+    await waitFor(() => expect(shellListeners.has("tray-panel-shown")).toBe(true));
+
+    act(() => {
+      shellListeners.get("tray-panel-shown")?.();
+    });
+    await waitFor(() => expect(result.current).toBe("light"));
+
+    unmount();
+    expect(unlistenShell).toHaveBeenCalled();
+    setTauriBridge(false);
+  });
+
+  it("does not poll faster than the default without a pollMs", async () => {
+    vi.useFakeTimers();
+    mockedGetSystemTheme.mockResolvedValue("dark");
+
+    renderHook(() => useResolvedTheme("auto", { refreshEvent: "tray-panel-shown" }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(29_000);
+    });
+
+    expect(mockedGetSystemTheme).toHaveBeenCalledTimes(1);
   });
 
   it("resolves again when the preference changes", async () => {

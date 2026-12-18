@@ -37,9 +37,13 @@ pub(crate) fn derive_request_splits(cache: &CostUsageCache) -> CodexRequestSplit
         // file cannot verify poisons its day/model total, which then keeps the
         // whole-aggregate rule.
         let split_overlay = overlaid.as_ref().and(overlay.as_ref());
-        let file_splits = rows
-            .map(|rows| request_splits_by_bucket(rows, split_overlay))
-            .unwrap_or_default();
+        // A file without stored rows (still being written) falls back to the
+        // split it saved at parse time. Forks never have one.
+        let file_splits = match rows {
+            Some(rows) => request_splits_by_bucket(rows, split_overlay),
+            None if !forked => persisted_request_splits(&usage.codex_request_split),
+            None => CodexRequestSplits::new(),
+        };
         for (day, models) in file_days {
             for (model, packed) in models {
                 let verified = file_splits
@@ -74,9 +78,22 @@ pub(crate) fn derive_request_splits(cache: &CostUsageCache) -> CodexRequestSplit
         .collect()
 }
 
+fn persisted_request_splits(split: &crate::core::CodexFileRequestSplits) -> CodexRequestSplits {
+    split
+        .iter()
+        .map(|(day, models)| {
+            let models = models
+                .iter()
+                .map(|(model, split)| (model.clone(), *split))
+                .collect();
+            (day.clone(), models)
+        })
+        .collect()
+}
+
 /// Derives the splits of a cache loaded from disk. Only `codex_request_splits`
 /// is written; `days` is left exactly as loaded.
-pub(crate) fn hydrate_request_splits(cache: &mut CostUsageCache) {
+pub fn hydrate_request_splits(cache: &mut CostUsageCache) {
     cache.codex_request_splits = derive_request_splits(cache);
 }
 

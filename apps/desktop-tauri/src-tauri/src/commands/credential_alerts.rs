@@ -59,7 +59,8 @@ pub(super) fn observe_attempt(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use codexbar::core::{ProviderError, instantiate_provider};
+    use codexbar::core::ProviderError;
+    use codexbar::providers::instantiate_provider;
 
     fn failed(kind: ProviderStateKind) -> ProviderUsageSnapshot {
         ProviderUsageSnapshot::from_error(

@@ -278,7 +278,7 @@ fn long_provider_daily_history_does_not_widen_the_fixed_columns() {
         .expect("cost fixture");
     let mut snapshot = ProviderUsageSnapshot::from_error(
         codexbar::core::ProviderId::Bedrock,
-        codexbar::core::instantiate_provider(codexbar::core::ProviderId::Bedrock).metadata(),
+        codexbar::providers::instantiate_provider(codexbar::core::ProviderId::Bedrock).metadata(),
         "unused".to_string(),
         codexbar::core::ProviderStateKind::Unknown,
     );

@@ -16,7 +16,7 @@ jobs:
     # Skip maintainer-authored events entirely: no runner spin-up. The guard only
     # exists for untrusted authors. Keep this tiny Node policy job on GitHub's
     # standard Ubuntu runner, which is free for this public repository, so the
-    # Blacksmith allowance stays reserved for manual Windows backup CI.
+    # Blacksmith allowance stays for the frontend check and manual Windows backup CI.
     if: >-
       vars.CI_BUDGET_MODE != 'off' &&
       !contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'),

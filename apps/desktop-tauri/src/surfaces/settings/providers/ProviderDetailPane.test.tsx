@@ -47,12 +47,18 @@ vi.mock("./sections/UsageDetailsSection", () => ({
 vi.mock("./sections/UsageSourceSection", () => ({ UsageSourceSection: stub("usage-source") }));
 vi.mock("./sections/CookieSourceSection", () => ({ CookieSourceSection: () => null }));
 vi.mock("./sections/RegionSection", () => ({ RegionSection: () => null }));
+// The last credentials callback the pane handed out, so a test can fire one
+// that belongs to a provider that is no longer selected.
+const credentialCallbacks = vi.hoisted(() => ({ last: undefined as (() => void) | undefined }));
 vi.mock("./sections/CredentialsDispatcher", () => ({
-  CredentialsDispatcher: ({ onCredentialsChanged }: { onCredentialsChanged?: () => void }) => (
-    <button type="button" onClick={onCredentialsChanged}>
-      stub-token-saved
-    </button>
-  ),
+  CredentialsDispatcher: ({ onCredentialsChanged }: { onCredentialsChanged?: () => void }) => {
+    credentialCallbacks.last = onCredentialsChanged;
+    return (
+      <button type="button" onClick={onCredentialsChanged}>
+        stub-token-saved
+      </button>
+    );
+  },
 }));
 vi.mock("./ApiKeySection", () => ({ ApiKeySection: stub("api-key") }));
 vi.mock("./CookieSection", () => ({ CookieSection: () => null }));
@@ -361,6 +367,119 @@ describe("ProviderDetailPane", () => {
       expect(accessTokens()).toHaveTextContent("CredentialProtectedPrefix (windows-dpapi-user)"),
     );
     expect(tauri.getCredentialStorageStatus).toHaveBeenCalledTimes(2);
+  });
+
+  it("reloads the credentials after a partial revoke and still shows the failure", async () => {
+    tauri.getProviderDetail.mockResolvedValue(detail("codex"));
+    tauri.getCredentialStorageStatus.mockResolvedValue({
+      apiKeys: "unreadable",
+      manualCookies: "missing",
+      tokenAccounts: "missing",
+      accessTokens: "missing",
+    });
+    tauri.revokeProviderCredentials.mockRejectedValue("API key: api_keys.json could not be read");
+    await renderPane("codex");
+    const detailCalls = tauri.getProviderDetail.mock.calls.length;
+
+    await act(async () =>
+      fireEvent.click(screen.getByRole("button", { name: "CredentialRevokeStored" })),
+    );
+
+    await waitFor(() =>
+      expect(screen.getByText(/API key: api_keys.json could not be read/)).toBeInTheDocument(),
+    );
+    expect(tauri.getProviderDetail.mock.calls.length).toBeGreaterThan(detailCalls);
+  });
+
+  it("keeps the revoke failure when the reload after it also fails", async () => {
+    tauri.getProviderDetail.mockResolvedValue(detail("codex"));
+    tauri.getCredentialStorageStatus.mockResolvedValue({
+      apiKeys: "unreadable",
+      manualCookies: "missing",
+      tokenAccounts: "missing",
+      accessTokens: "missing",
+    });
+    tauri.revokeProviderCredentials.mockRejectedValue("API key: api_keys.json could not be read");
+    await renderPane("codex");
+    tauri.getProviderDetail.mockRejectedValue("detail offline");
+
+    await act(async () =>
+      fireEvent.click(screen.getByRole("button", { name: "CredentialRevokeStored" })),
+    );
+
+    await waitFor(() =>
+      expect(
+        screen.getByText(/API key: api_keys.json could not be read detail offline/),
+      ).toBeInTheDocument(),
+    );
+  });
+
+  it("drops the revoke failure once a later, unrelated reload finishes", async () => {
+    tauri.getProviderDetail.mockResolvedValue(detail("codex"));
+    tauri.getCredentialStorageStatus.mockResolvedValue({
+      apiKeys: "unreadable",
+      manualCookies: "missing",
+      tokenAccounts: "missing",
+      accessTokens: "missing",
+    });
+    tauri.revokeProviderCredentials.mockRejectedValue("API key: api_keys.json could not be read");
+    await renderPane("codex");
+    await act(async () =>
+      fireEvent.click(screen.getByRole("button", { name: "CredentialRevokeStored" })),
+    );
+    await waitFor(() =>
+      expect(screen.getByText(/API key: api_keys.json could not be read/)).toBeInTheDocument(),
+    );
+
+    // A later provider refresh whose reload fails reports only its own error.
+    tauri.getProviderDetail.mockRejectedValue("detail offline");
+    await act(async () => {
+      eventListeners.get("provider-updated")?.({ payload: { providerId: "codex" } });
+    });
+    await waitFor(() => expect(screen.getByText(/detail offline/)).toBeInTheDocument());
+    expect(screen.queryByText(/api_keys.json could not be read/)).not.toBeInTheDocument();
+  });
+
+  it("keeps a revoke failure when a reload for a provider no longer selected starts", async () => {
+    tauri.getProviderDetail.mockResolvedValue(detail("codex"));
+    tauri.getCredentialStorageStatus.mockResolvedValue({
+      apiKeys: "unreadable",
+      manualCookies: "missing",
+      tokenAccounts: "missing",
+      accessTokens: "missing",
+    });
+    const view = await renderPane("codex");
+    const codexReload = credentialCallbacks.last;
+    expect(codexReload).toBeDefined();
+
+    tauri.getProviderDetail.mockResolvedValue(detail("claude"));
+    view.rerender(
+      <ProviderDetailPane
+        providerId="claude"
+        settings={baseSettings}
+        catalog={catalog}
+        resetTimeRelative
+        providerMetrics={baseSettings.providerMetrics}
+        copilotSeatCreditEntitlement={baseSettings.copilotSeatCreditEntitlement}
+        providerAccentColors={baseSettings.providerAccentColors}
+        wayfinderGatewayUrl="http://127.0.0.1:8088"
+        hidePersonalInfo={false}
+        settingsDisabled={false}
+        onSettingsChange={view.onSettingsChange}
+      />,
+    );
+    await screen.findByText("Claude");
+    tauri.revokeProviderCredentials.mockRejectedValue("API key: api_keys.json could not be read");
+    await act(async () =>
+      fireEvent.click(screen.getByRole("button", { name: "CredentialRevokeStored" })),
+    );
+    await waitFor(() =>
+      expect(screen.getByText(/API key: api_keys.json could not be read/)).toBeInTheDocument(),
+    );
+
+    // A save that started on Codex finishes now and reloads Codex.
+    await act(async () => codexReload?.());
+    expect(screen.getByText(/API key: api_keys.json could not be read/)).toBeInTheDocument();
   });
 
   it("ignores a credential reload that finishes after another provider was selected", async () => {

@@ -4,16 +4,16 @@ Win-CodexBar is the Windows port of CodexBar: a tray app that shows AI-provider 
 
 ## How to use this file
 
-- Read the code before you rely on memory or on a doc. The sources of truth are `apps/desktop-tauri` and `rust/src`. When a doc and the code disagree, the code wins; fix the doc.
+- Read the code before you rely on memory or on a doc. The sources of truth are `apps/desktop-tauri`, `rust/src` and `rust/app/src`. When a doc and the code disagree, the code wins; fix the doc.
 - Precedence: the user's instructions in the current task come first, then this file, then other docs. Upstream macOS docs under `docs/` are historical unless the task is about upstream parity.
 - Do the reversible work first (reading, editing, local builds and tests, local commits). Ask the user before anything in [Ask first](#ask-first).
 
 ## Project overview
 
 - The product is the Tauri 2 desktop app in `apps/desktop-tauri`, not the CLI.
-- The shared backend and the CLI are the `rust/` crate `codexbar`.
-- The root `Cargo.toml` is a workspace with members `rust` and `apps/desktop-tauri/src-tauri`. The Tauri crate is the default member, so plain `cargo` commands from the repo root target the desktop app. Use `cd rust` only for CLI or backend-only work.
-- The Tauri crate depends on `codexbar = { path = "../../../rust" }`.
+- The shared backend is the `rust/` crate `codexbar-base` (lib `codexbar_base`). The providers live in group crates under `rust/provider-groups/<group>/` (package `codexbar-providers-<group>`; the groups are listed in `rust/provider-groups/groups.json` and `rust/provider-groups/split.mjs` is the generator that moves providers between the facade and the groups). The `rust/providers/` facade crate `codexbar-providers` (lib `codexbar_providers`) re-exports the shared helpers in `rust/provider-kit/` (crate `codexbar-provider-kit`, lib `codexbar_provider_kit`) and every group crate, and keeps `dispatch`, `fetch_context_builder` and the providers that call them. The CLI and the `codexbar` binary are the `rust/app/` crate `codexbar`, which re-exports `codexbar_base::*` and `codexbar_providers::providers` so `codexbar::...` paths keep working.
+- The root `Cargo.toml` is a workspace with members `rust`, `rust/provider-kit`, every `rust/provider-groups/<group>/` crate, `rust/providers`, `rust/app` and `apps/desktop-tauri/src-tauri`. The Tauri crate is the default member, so plain `cargo` commands from the repo root target the desktop app. Use `cd rust` only for backend-only work, `cd rust/providers` for provider work and `cd rust/app` for CLI work.
+- The Tauri crate depends on `codexbar = { path = "../../../rust/app", features = ["ts"] }`.
 - The frontend is React 18 and Vite in `apps/desktop-tauri/src/`. The typed invoke bridge is `src/lib/tauri.ts`; its DTOs are in `src/types/bridge.ts`.
 
 ## Architecture and data flow
@@ -21,7 +21,7 @@ Win-CodexBar is the Windows port of CodexBar: a tray app that shows AI-provider 
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) has the full picture. The rules that matter on every change:
 
 - **Windows.** The hidden `main` webview routes by window label. Settings, the float bar and the tray-panel flyout are separate windows. The flyout's TrayPanel is the only dashboard layout. The old PopOut layout is retired; `SurfaceMode::PopOut` remains only as a data key.
-- **Provider refresh.** `codexbar::core::instantiate_provider` (`rust/src/core/provider_factory.rs`) builds the provider, then `Provider::fetch_usage` runs from the shell's `commands/providers.rs` under a semaphore and a timeout. Results go to `AppState.provider_cache`, then to events, then to the React hook `useProviders`.
+- **Provider refresh.** `codexbar::providers::instantiate_provider` (`rust/providers/src/providers/dispatch.rs`) builds the provider, then `Provider::fetch_usage` runs from the shell's `commands/providers.rs` under a semaphore and a timeout. Results go to `AppState.provider_cache`, then to events, then to the React hook `useProviders`.
 - **Settings.** `%APPDATA%\CodexBar\settings.json` is read and written by `Settings::load` / `save` through `secure_file`, which wraps it with DPAPI on Windows. The frontend sends an `updateSettings` patch; the shell saves it and the UI reloads on `codexbar:settings-updated` and the float-bar config events.
 - **Tray.** `tray_bridge` and `tray_menu` own the icon and the menu. The icon pixels come from the shared `codexbar::tray::{render_bar_icon_rgba, render_percent_icon_rgba}`.
 - **Float bar.** `floatbar/` owns the always-on-top window. Its builder must pin `.theme(Some(tauri::Theme::Dark))`. WebView2 resolves `prefers-color-scheme` on a process profile shared by all windows, so an unpinned float bar flips the other windows when the theme is `auto`. Call this failure the **theme flip**.
@@ -33,15 +33,20 @@ Win-CodexBar is the Windows port of CodexBar: a tray app that shows AI-provider 
 | --- | --- |
 | `apps/desktop-tauri/src/` | React UI: surfaces, hooks, i18n, bridge types |
 | `apps/desktop-tauri/src-tauri/src/` | Tauri shell: `main`, tray, floatbar, shell windows, commands, proof_harness |
-| `rust/src/core/` | `ProviderId`, the `Provider` trait, `instantiate_provider`, fetch context |
-| `rust/src/providers/` | One module per provider: fetch, parse, auth |
+| `rust/src/core/` | `ProviderId`, the `Provider` trait |
+| `rust/providers/src/providers/` | The provider facade: `dispatch` (the factory), `fetch_context_builder` and the providers that call them; group crates are re-exported |
+| `rust/provider-kit/src/providers/` | Shared provider helpers (`format`, `http_util`, `json`, `test_support`, cookie/API-key/URL helpers) |
+| `rust/provider-groups/<group>/` | Provider group crates (`codexbar-providers-<group>`), one per group in `rust/provider-groups/groups.json`; `rust/provider-groups/split.mjs` generates and moves them |
+| `rust/src/provider_config/` | Provider values and validators that settings and core read (URLs, env names, regions, ID checks); no `ProviderId` branching |
 | `rust/src/settings/` | Settings model, load and save |
 | `rust/src/browser/` | Windows browser detection and cookie extraction |
 | `rust/src/tray/` | Shared tray-icon renderer |
-| `rust/src/cli/` | CLI subcommands (`codexbar` binary) |
+| `rust/app/src/cli/` | CLI subcommands (`codexbar` binary) |
+| `rust/app/src/login.rs` | `codexbar login` account sign-in flows |
 | `scripts/` | `dev.ps1`, `local-check.ps1`, release, smoke and safety scripts. There is no root `Scripts/` (capital S) pipeline. |
 | `docs/` | Windows port docs and ADRs. Upstream macOS docs there are read-only reference. |
 | `.circleci/config.yml` | Primary hosted Windows PR and push gate |
+| `.github/workflows/frontend-check.yml` | Frontend slice on Blacksmith Linux, skipped when no frontend input changed |
 | `.github/workflows/pr-check.yml` | Manual Blacksmith Windows reserve |
 | `.github/workflows/interaction-guard.yml` | Lightweight GitHub-hosted policy guard |
 
@@ -53,7 +58,8 @@ Win-CodexBar is the Windows port of CodexBar: a tray app that shows AI-provider 
 | `apps/desktop-tauri/src/App.tsx` | Surface routing by window label |
 | `apps/desktop-tauri/src/lib/tauri.ts` | Frontend invoke bridge |
 | `apps/desktop-tauri/src/types/bridge.ts` | DTOs and `SettingsTabId` |
-| `rust/src/core/provider_factory.rs` | The only provider factory, and `pace_capability` |
+| `rust/providers/src/providers/dispatch.rs` | The only provider factory |
+| `rust/src/core/provider/pace_dispatch.rs` | Per-provider pace, limit-reset and named-extra-metric dispatch (values in `provider_config/`) |
 | `rust/src/core/provider/` | `ProviderId` (`id.rs`), the spec table (`spec.rs`) and the `Provider` trait (`traits.rs`) |
 | `apps/desktop-tauri/src-tauri/src/commands/providers.rs` | Refresh engine |
 | `apps/desktop-tauri/src-tauri/src/tray_bridge.rs` | Tray icon and menu |
@@ -75,7 +81,15 @@ Run from the repo root unless a line says otherwise.
 
 # Rust backend and CLI
 cargo test --manifest-path rust/Cargo.toml
+cargo test --manifest-path rust/provider-kit/Cargo.toml
+cargo test -p codexbar-providers-claude -p codexbar-providers-antigravity -p codexbar-providers-g01 -p codexbar-providers-g02 -p codexbar-providers-g03 -p codexbar-providers-g04 -p codexbar-providers-g05 -p codexbar-providers-g06 -p codexbar-providers-g07
+cargo test --manifest-path rust/providers/Cargo.toml
+cargo test --manifest-path rust/app/Cargo.toml
 cargo clippy --manifest-path rust/Cargo.toml --all-targets -- -D warnings
+cargo clippy --manifest-path rust/provider-kit/Cargo.toml --all-targets -- -D warnings
+cargo clippy -p codexbar-providers-claude -p codexbar-providers-antigravity -p codexbar-providers-g01 -p codexbar-providers-g02 -p codexbar-providers-g03 -p codexbar-providers-g04 -p codexbar-providers-g05 -p codexbar-providers-g06 -p codexbar-providers-g07 --all-targets -- -D warnings
+cargo clippy --manifest-path rust/providers/Cargo.toml --all-targets -- -D warnings
+cargo clippy --manifest-path rust/app/Cargo.toml --all-targets -- -D warnings
 cargo build -p codexbar
 cargo run -p codexbar -- --help
 
@@ -86,6 +100,10 @@ cargo clippy --manifest-path apps/desktop-tauri/src-tauri/Cargo.toml --all-targe
 # Frontend (from apps/desktop-tauri); use pnpm, not npm
 pnpm install
 pnpm test
+pnpm run lint
+pnpm run check:anti-slop
+pnpm run test:anti-slop
+pnpm run check-locale
 pnpm run build
 pnpm run tauri:dev
 pnpm run tauri:build:debug
@@ -101,14 +119,23 @@ pnpm run tauri:build
 - Cargo builds `codexbar.exe` (CLI) and `codexbar-desktop-tauri.exe` (desktop). Release builds rename them: the installer ships `codexbar.exe` (desktop), `codexbar-cli.exe` (CLI) and `codexbar-desktop.exe` (compatibility alias). See [docs/BUILDING.md](docs/BUILDING.md#where-the-binaries-land).
 - When Rust changed, run `cargo fmt --all` before handoff and clippy on both manifests with `-D warnings`. If you skip one, say why.
 
+### Working from a Mac
+
+- Edit, commit and push on the Mac. The PowerShell scripts and Windows-only code need Windows.
+- Builds and tests: push the branch, open the PR as a draft, read its CircleCI result, and mark it ready once that is green. Don't use a remote Linux box (`box run`, `fco-heavy`) for this repo; clippy with `-D warnings` fails there on `cfg(windows)` code.
+- Desktop proof (tray, DPAPI, WebView2, CUA): use the Parallels VM through `scripts/vm.sh`. Start with `scripts/vm.sh doctor`, push, then `sync` and `build`. See [docs/WINDOWS_PROOF.md](docs/WINDOWS_PROOF.md#windows-vm-on-a-mac-parallels).
+- `pnpm proof:check` runs on the Mac.
+- Before each push, run `scripts/precheck.sh` (it picks checks from the diff; `--list` shows them).
+
 ## Code conventions
 
 - Prefer small typed structs and enums in focused modules. Keep changes local.
-- Keep provider-specific logic inside `rust/src/providers/<name>/`. Shared paths have no cross-provider branching; when shared code needs a provider-specific answer, add a typed field or a trait method with a default.
-- **New provider:** (1) a `ProviderId` variant with its metadata methods (`cli_name`, `display_name`, ...), (2) a provider module that implements `Provider`, (3) a match arm in `instantiate` and in `pace_capability` in `core/provider_factory.rs`. Both matches are exhaustive, so a missing arm doesn't compile. Never add a second factory in the shell or the CLI. See [docs/PROVIDERS.md](docs/PROVIDERS.md#add-a-provider).
+- Keep provider-specific logic inside the provider's own module: `rust/provider-groups/<group>/src/providers/<name>/` for grouped providers, `rust/providers/src/providers/<name>/` for the ones still in the facade. The exception is values and validators that settings or core must read: those go in `rust/src/provider_config/` (one file per provider, plus `defaults.rs` for plain constants and `endpoint_policy.rs` for the shared URL check), and the provider uses them from there, so shared modules never import `crate::providers`. Shared paths have no cross-provider branching; when shared code needs a provider-specific answer, add a typed field or a trait method with a default.
+- **New provider:** (1) a `ProviderId` variant in `rust/src/core/provider/id.rs` and its metadata row (`cli_name`, `display_name`, ...) in `spec.rs` beside it, (2) a provider module that implements `Provider` in `rust/providers/src/providers/<name>/`, then `node rust/provider-groups/split.mjs propose` and `apply` to move it into a `rust/provider-groups/<group>/` crate (or leave it in the facade), (3) a match arm in `instantiate` in `providers/dispatch.rs` and in `pace_capability` in `core/provider/pace_dispatch.rs`. Both matches are exhaustive, so a missing arm doesn't compile. Never add a second factory in the shell or the CLI. See [docs/PROVIDERS.md](docs/PROVIDERS.md#add-a-provider).
 - Errors: `thiserror` (`ProviderError`), and `anyhow` where it is already used. Keep user-facing messages friendly.
 - Logging: `tracing` only. Never log secrets, cookies, tokens or raw API keys.
 - Frontend tests sit next to the code as `*.test.ts` / `*.test.tsx`. `types/bridge.ts` must match the Rust command payloads, including the settings tab ids.
+- **User-visible text** needs a locale key, including labels built in Rust (window names, tray rows). Add the key to `locale_keys!` in `rust/src/locale.rs`, to all 10 `rust/src/locale/*.ftl` files with a real translation and the same placeholders, and to `apps/desktop-tauri/src/i18n/keyGroups/`. `pnpm run check-locale` compares only the Rust and TypeScript key lists; the Rust locale tests check the translations.
 - **Settings tab ids** are case-sensitive: `general`, `providers`, `notifications`, `menuBar`, `menu`, `usageSpend`, `advanced`, `hooks`, `about`. The backend whitelist in `surface_target.rs` must match the frontend `SettingsTabId` and `TAB_META`. Unknown ids fall back to General in the UI. The old ids `display`, `apiKeys` and `cookies` are not settings tabs.
 - Cookie import uses **explicit browser selection** in Settings. Don't assume Chrome.
 - Claude CLI output is user-configurable. Don't treat a customizable status line as the usage source of truth.
@@ -152,11 +179,13 @@ These need the user's confirmation, because they are hard to undo or affect shar
 - Rust: prefer focused `#[cfg(test)]` unit tests next to the changed module. After a Rust change, run the tests for both manifests.
 - Frontend: Vitest 3 with jsdom and Testing Library. From `apps/desktop-tauri`: `pnpm test` (`src/**/*.{test,spec}.{ts,tsx}`).
 - Parser and fetcher changes: add deterministic samples or fixtures where practical.
+- In `codexbar-base` unit tests, and in tests of the `codexbar-provider-kit`, the `codexbar-providers-<group>` crates under `rust/provider-groups/`, `codexbar-providers` and `codexbar` (their dev-dependencies turn on base's `test-support` feature), `credentialed_http_client_builder()` and `apply_app_proxy()` connect direct: no saved app proxy, no OS proxy. Any other client a test builds for a mock server adds `.no_proxy()`, because reqwest's `system-proxy` feature can send loopback through the OS proxy. Release builds (the desktop app, the CLI) never enable `test-support`, so there those two functions read the saved app proxy, which applies even to loopback.
+- Tests with expiry or reset dates pass in a fixed `now`. A fixed future date checked against `Utc::now()` starts failing when that date passes.
 - Run the checks that fit the change. There are no coverage thresholds; don't invent any.
-- **Hosted PR check.** CircleCI Windows is the primary gate. It runs `scripts/local-check.ps1 -Slice ci` split over four parallel nodes (`ci-rust-checks`, `ci-tests-a`, `ci-frontend` and `ci-tests-b`, one status) for same-repository ordinary and canonical PRs and for `main`, and never for fork PRs. A `main` push whose tree already passed as a PR head skips; see `.github/CI.md`. Micro PRs that target `port/upstream-*` skip hosted Windows compute on purpose; a micro-named PR that targets `main` does not. `.github/workflows/pr-check.yml` is a manual Blacksmith Windows reserve only. Budget details are in `CONTEXT.md`, `.github/CI.md` and `docs/adr/`.
+- **Hosted PR check.** CircleCI Windows is the primary gate. It runs `scripts/local-check.ps1 -Slice ci` split over three parallel nodes (`ci-rust-checks`, `ci-tests-a` and `ci-tests-b`, one status) for same-repository ordinary and canonical PRs and for `main`, and never for fork PRs. A `main` or merge-queue push whose tree already passed as a PR head skips; see `.github/CI.md`. Micro PRs that target `port/upstream-*` skip hosted Windows compute on purpose; a micro-named PR that targets `main` does not. The `ci-frontend` slice runs on a Blacksmith Linux runner in `.github/workflows/frontend-check.yml` (required status "Frontend check"), only when frontend inputs change; when Blacksmith minutes run out, set the Actions variable `FRONTEND_CHECK_RUNNER` to `ubuntu-latest`. `.github/workflows/pr-check.yml` is a manual Blacksmith Windows reserve only. Budget details are in `CONTEXT.md`, `.github/CI.md` and `docs/adr/`.
 - **Local mirror.** `.\scripts\local-check.ps1 -Slice ci` mirrors the hosted check. The default developer slice, with no parameters, doesn't run the full installer or smoke test unless asked.
 - **Fork PRs and reviews.** CircleCI never runs on fork PRs, and this project adds no CircleCI API token. Read the full diff. Then run the `-Slice ci` steps from main's copy of `scripts/local-check.ps1` against the fork head (`pull/<number>/head`) in a disposable, credential-free Windows environment (Windows Sandbox or a throwaway VM; a worktree is not isolation), and post the result (see `.github/CI.md`).
-- **CodeRabbit** (`.coderabbit.yaml`) reviews non-draft PRs into `main` against these rules. Fix or answer its findings before merging. Its review budget, how to request a review, and the merge gate (including PRs it never reviews) are defined once in `.github/CI.md` (Code review); follow that section.
+- **CodeRabbit** (`.coderabbit.yaml`) reviews non-draft PRs into `main` against these rules. Fix or answer its findings before merging. Its review budget, how to request a review, and the merge gate (including PRs it never reviews) are defined once in `.github/CI.md` (Code review); follow that section. When its free review limit is reached, don't wait: have a fresh Opus agent review the PR instead, as that section describes.
 
 ### UI validation with CUA ([trycua/cua](https://github.com/trycua/cua))
 
@@ -165,6 +194,7 @@ Unit tests and `local-check` don't prove tray, Settings, float bar, theme or Web
 1. **Rebuild** a desktop binary that includes the change: `pnpm --dir apps/desktop-tauri run tauri:build:debug` or `.\scripts\dev.ps1`. Proof from an exe built before the change (a **stale exe**) proves nothing.
 2. **Close** any running CodexBar. The single-instance plugin can hand a new launch to the old process.
 3. **Launch** the new binary in proof mode, for example `$env:CODEXBAR_PROOF_MODE = 'settings:menu'`. The float bar section is on the `menu` pane. For CDP, also set `$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=<port>'`, one port per parallel lane.
+   **Protect the real settings.** Setting `APPDATA` doesn't isolate a proof run; the app still writes the signed-in user's `%APPDATA%\CodexBar` ([#1312](https://github.com/nesszer/Win-CodexBar/issues/1312)). Before a proof that changes settings, copy `settings.json` aside and restore it in a `finally` block after the app exits.
 4. **Drive in the background only.** Never use `bring_to_front`, foreground mode, `hotkey` or `type_text`; they take the user's focus or keyboard. Use CDP for webview controls: attach to the window's own page target by URL, never the first target, click with `Input.dispatchMouseEvent`, and assert the DOM state and the persisted value through the bridge (`get_settings_snapshot`). Use cua-driver 0.31+ with `element_token` from `get_window_state`, and pass one `session` label on the state read and every action that uses its tokens.
 5. **Prove with CUA every time:** `verify_state` for window existence and bounds, real-pixel screenshots through `get_window_state` with `--screenshot-out-file`, and native facts CDP can't see (DWM dark under `auto`, float bar topmost and layered, window frame). CDP screenshots are not proof.
 6. **Attach the proof** to the PR: CDP assertions and CUA screenshots. List what isn't covered, such as tray icon or tray menu pixels. If CUA can't run, say why and attach equivalent manual proof (PR template).
@@ -184,32 +214,20 @@ The React surfaces also run in a plain browser over mocked IPC (`apps/desktop-ta
 
 ### Off-machine proof (Cloudflare)
 
-Every Cloudflare runtime (Workers, Containers, Sandbox, Browser Rendering) runs Linux. None of them can run the Tauri shell, WebView2, the tray or DWM. Off-machine evidence supplements the CUA loop. It never replaces CUA for tray, theme, float-bar or window-chrome changes.
-
-- **What it can prove:** React surface layout, copy and i18n, rendered data, provider siloing, the DOM and accessibility tree, and console errors (Browser Rendering's headless Chromium against a static frontend build). It can also prove tray icon pixels from `codexbar::tray::{render_bar_icon_rgba, render_percent_icon_rgba}`, exported without a desktop.
-- **Frontend adapter:** the [browser proof](#browser-proof-pnpm-proofcheck) build. `pnpm build:proof` writes a static `dist-proof/`. `pnpm proof:check -- --url <base>` or `--cdp <ws-url>` runs the same scenarios against a hosted copy or a remote browser. The mock stays out of the production bundle (`src/proof/isolation.test.ts`).
-- **Fixtures only.** Never upload real settings, cookies, tokens, account emails or provider responses.
-- **Labeling.** Mark these screenshots in PRs as "Chromium (Linux), mocked IPC". Fonts, scrollbars and DPI differ from WebView2.
-- **Windows-only checks away from the dev machine.** Use a Windows host (a CircleCI `windows` orb or a disposable Windows VM) and run the same rebuild, proof mode, then CDP and CUA loop. Cloudflare may front that host with a `cloudflared` tunnel behind Cloudflare Access and store its artifacts, but the proof itself must come from Windows.
-- **Account safety.** The Cloudflare account is shared with unrelated projects, and no Win-CodexBar resources exist on it yet. Read-only `list` and `get` calls are fine. Don't reuse, redeploy or bind into another project's Workers, Browser Rendering bindings or containers. Creating, deploying or editing any Cloudflare resource needs explicit approval from the user in the current turn. Never delete Cloudflare resources. Keep Cloudflare tokens out of the repo, logs and PR text.
+Cloudflare runtimes are Linux, so they can't prove the Tauri shell, WebView2, the tray or DWM, and never replace the CUA loop. Before any Cloudflare work, read [docs/WINDOWS_PROOF.md](docs/WINDOWS_PROOF.md#off-machine-proof-cloudflare). Creating, deploying or editing a Cloudflare resource needs the user's explicit approval in the current turn. Never delete one, never reuse, redeploy or bind into another project's resources, and never upload real settings, cookies, tokens, emails or provider responses. Keep Cloudflare tokens out of the repo, logs and PR text.
 
 ## Commits and PRs
 
 - Short imperative commit messages, for example `Fix Claude CLI parser` or `Improve cookie import errors`. One change per commit.
 - A PR includes: a summary of behavior changes, the commands you ran (`cargo test`, `pnpm test`, `.\scripts\local-check.ps1` ...), Windows screenshots or GIFs for UI changes, and the linked issue or reference.
-- `ci/circleci: pr-check` is the primary Windows gate; `.github/workflows/pr-check.yml` is the manual Blacksmith backup. Porting micro PRs that target `port/upstream-*` use focused local evidence and skip automatic hosted Windows CI on purpose. Same-repository PRs to `main` always get the hosted gate; fork PRs never do (see Fork PRs and reviews).
+- `ci/circleci: pr-check` is the primary Windows gate and "Frontend check" the Linux frontend gate; `.github/workflows/pr-check.yml` is the manual Blacksmith backup. Porting micro PRs that target `port/upstream-*` use focused local evidence and skip automatic hosted Windows CI on purpose. Same-repository PRs to `main` always get the hosted gate; fork PRs never do (see Fork PRs and reviews).
 - Webview-only UI PRs may attach `pnpm proof:check` output and screenshots instead (see [Browser proof](#browser-proof-pnpm-proofcheck)).
 - Other UI, tray, Settings, float-bar and visual PRs need hybrid proof by default: CDP for actions and state, CUA for real pixels and native checks, after a fresh local rebuild. See [UI validation with CUA](#ui-validation-with-cua-trycuacua).
 - Before a non-trivial merge, run the thermo-nuclear structure review when the project process requires it.
 
 ## Release and Winget
 
-- Update Winget as a normal release step, after the GitHub release artifacts are stable.
-- Every version needs its own immutable manifest folder in `microsoft/winget-pkgs`, for example `manifests/f/Finesssee/Win-CodexBar/0.23.6/`. Winget doesn't track "latest".
-- For a routine bump, copy the previous approved folder and change only `PackageVersion`, `InstallerUrl`, `InstallerSha256`, `DisplayName`, `DisplayVersion`, `ReleaseNotes` and `ReleaseNotesUrl`.
-- Keep `PackageIdentifier`, `InstallerType`, `Scope`, `ProductCode`, `Publisher`, the package URLs and the silent install behavior unchanged unless there is a real packaging reason.
-- Before you open a Winget PR, check that the installer URL resolves and recompute the SHA-256 from the downloaded file. On Windows, run `winget validate` when it is available.
-- The first submission was approved in `microsoft/winget-pkgs#366653` and the v0.23.5 update in `microsoft/winget-pkgs#366794`. Later updates still go through Microsoft validation and review.
+Updating Winget is a normal release step, after the GitHub release artifacts are stable. Follow [docs/release/winget.md](docs/release/winget.md).
 
 ## Docs index
 
@@ -217,11 +235,12 @@ Every Cloudflare runtime (Workers, Containers, Sandbox, Browser Rendering) runs 
 | --- | --- |
 | Windows, data flow, events, pace | `docs/ARCHITECTURE.md` |
 | Settings panes, keys, files, portable preferences, hooks | `docs/CONFIGURATION.md` |
-| Adding a provider, windows, pace rules, provider notes | `docs/PROVIDERS.md` |
+| Adding a provider, windows, pace rules, provider notes | `docs/PROVIDERS.md` (over 100 KB: run `grep -n '^#' docs/PROVIDERS.md` and read only the sections you need) |
 | CLI commands and flags | `docs/CLI.md` |
 | Build, checks, release builds, binary names | `docs/BUILDING.md` |
 | Browser cookie import | `docs/COOKIES.md` |
-| Proof mode, seeding, CDP, cua-driver | `docs/WINDOWS_PROOF.md` |
+| Proof mode, seeding, CDP, cua-driver, Mac VM, Cloudflare proof | `docs/WINDOWS_PROOF.md` |
+| Winget update | `docs/release/winget.md` |
 | CI roles and budget terms | `CONTEXT.md`, `.github/CI.md`, `docs/adr/` |
 | Porting from upstream | `docs/PORTING.md` |
 

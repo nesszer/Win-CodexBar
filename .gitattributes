@@ -22,4 +22,4 @@ apps/desktop-tauri/src/types/generated/** text eol=lf
 *.sh text eol=lf
 
 # Upstream Claude PTY captures are byte-exact copies (they contain CR bytes); never EOL-convert them.
-rust/src/providers/fixtures/claude/*.ansi -text
+rust/provider-groups/claude/src/providers/fixtures/claude/*.ansi -text

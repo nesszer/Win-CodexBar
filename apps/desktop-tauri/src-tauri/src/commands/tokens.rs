@@ -145,7 +145,7 @@ pub fn add_token_account(
     let mut data = store.load_provider(id).map_err(|e| e.to_string())?;
     data.add_account(TokenAccount::new(label, token.trim()));
     store.save_provider(id, &data).map_err(|e| e.to_string())?;
-    crate::auto_resume::clear(&app, id);
+    super::provider_refresh::credentials_changed(&app, id);
     let active = data.clamped_active_index();
     Ok(build_provider_token_accounts(
         id,
@@ -173,7 +173,7 @@ pub fn remove_token_account(
     store.save_provider(id, &data).map_err(|e| e.to_string())?;
     super::forget_token_account(&app, id, uuid);
     clear_costs_if_mapping_changed(id, before, &data);
-    crate::auto_resume::clear(&app, id);
+    super::provider_refresh::credentials_changed(&app, id);
     let active = data.clamped_active_index();
     Ok(build_provider_token_accounts(
         id,
@@ -200,7 +200,7 @@ pub fn set_active_token_account(
     data.set_active_by_id(uuid);
     store.save_provider(id, &data).map_err(|e| e.to_string())?;
     clear_costs_if_mapping_changed(id, before, &data);
-    crate::auto_resume::clear(&app, id);
+    super::provider_refresh::credentials_changed(&app, id);
     let active = data.clamped_active_index();
     Ok(build_provider_token_accounts(
         id,
@@ -237,7 +237,7 @@ pub fn update_token_account(
     let store = TokenAccountStore::new();
     let mut data = store.load_provider(id).map_err(|e| e.to_string())?;
     // Only a replaced credential on the active account changes what the next
-    // fetch sends, so only that case drops pending auto-resume state.
+    // fetch sends, so only that case drops auto-resume and freshness state.
     let replaces_active_credential = token.is_some()
         && data
             .active_account()
@@ -246,7 +246,7 @@ pub fn update_token_account(
         .map_err(|e| e.to_string())?;
     store.save_provider(id, &data).map_err(|e| e.to_string())?;
     if replaces_active_credential {
-        crate::auto_resume::clear(&app, id);
+        super::provider_refresh::credentials_changed(&app, id);
     }
     let active = data.clamped_active_index();
     Ok(build_provider_token_accounts(

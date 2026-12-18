@@ -377,7 +377,7 @@ fn menu_bar_pace_window(
     now: DateTime<Utc>,
 ) -> Option<RateWindowSnapshot> {
     let declared = ProviderId::from_cli_name(&snapshot.provider_id)
-        .and_then(|id| codexbar::core::instantiate_provider(id).menu_bar_pace_lane());
+        .and_then(|id| codexbar::providers::instantiate_provider(id).menu_bar_pace_lane());
     match declared {
         Some(IconLane::Primary) => Some(snapshot.primary.clone()),
         Some(IconLane::Secondary) => snapshot.secondary.clone(),

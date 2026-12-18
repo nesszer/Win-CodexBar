@@ -6,11 +6,12 @@ orbs:
 
 jobs:
   pr-check:
-    # Four nodes: node 0 runs ci-rust-checks (helper tests, fmt, clippy), node 1 runs
-    # ci-tests-a, node 2 runs ci-frontend and node 3 runs ci-tests-b (see
-    # run-circleci-pr-check.ps1). Nodes 1 and 3 each build the full test binaries and
-    # run part of the tests by path, so no node runs all of them.
-    parallelism: 4
+    # Three nodes: node 0 runs ci-rust-checks (helper tests, fmt, clippy), node 1 runs
+    # ci-tests-a and node 2 runs ci-tests-b (see run-circleci-pr-check.ps1). Nodes 1
+    # and 2 each build the full test binaries and run part of the tests by path, so
+    # no node runs all of them. The ci-frontend slice runs on Linux in
+    # .github/workflows/frontend-check.yml (ADR 0007).
+    parallelism: 3
     executor:
       name: win/default
       size: medium
@@ -94,18 +95,12 @@ jobs:
             Write-Host "Target cache scope: $scope"
       # Caches are per node (CIRCLE_NODE_INDEX). Parallel nodes that share one
       # immutable key race: the first finisher saves the key, and the other node's
-      # files never reach it. For example, only node 2 fills the pnpm store, so a
-      # node 0 or node 1 save under a shared key would freeze a cache with no pnpm store.
+      # files never reach it.
       - restore_cache:
           name: Restore Cargo registry and git cache
           keys:
             - pr-check-cargo-v2-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum "Cargo.lock" }}
             - pr-check-cargo-v2-{{ .Environment.CIRCLE_NODE_INDEX }}-
-      - restore_cache:
-          name: Restore pnpm store cache
-          keys:
-            - pr-check-pnpm-v2-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum "apps/desktop-tauri/pnpm-lock.yaml" }}
-            - pr-check-pnpm-v2-{{ .Environment.CIRCLE_NODE_INDEX }}-
       # Target keys are immutable and saved once. The scope checksum right after
       # the node index comes from .circleci-cache-scope ('main' on a non-PR
       # main push, 'branch:<name>' otherwise, master included) or the constant
@@ -130,9 +125,9 @@ jobs:
       - restore_cache:
           name: Restore Cargo target cache (own scope this week, then main scope)
           keys:
-            - pr-check-target-v6-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum ".circleci-cache-scope" }}-{{ checksum "scripts/circleci-pinned-rust.txt" }}-{{ checksum "Cargo.lock" }}-{{ checksum "Cargo.toml" }}-{{ checksum "rust/Cargo.toml" }}-{{ checksum "apps/desktop-tauri/src-tauri/Cargo.toml" }}-{{ checksum ".circleci-cache-buildrs" }}-{{ checksum ".circleci-cache-week" }}-
-            - pr-check-target-v6-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum ".circleci-cache-scope-main" }}-{{ checksum "scripts/circleci-pinned-rust.txt" }}-{{ checksum "Cargo.lock" }}-{{ checksum "Cargo.toml" }}-{{ checksum "rust/Cargo.toml" }}-{{ checksum "apps/desktop-tauri/src-tauri/Cargo.toml" }}-{{ checksum ".circleci-cache-buildrs" }}-{{ checksum ".circleci-cache-week" }}-
-            - pr-check-target-v6-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum ".circleci-cache-scope-main" }}-{{ checksum "scripts/circleci-pinned-rust.txt" }}-{{ checksum "Cargo.lock" }}-{{ checksum "Cargo.toml" }}-{{ checksum "rust/Cargo.toml" }}-{{ checksum "apps/desktop-tauri/src-tauri/Cargo.toml" }}-{{ checksum ".circleci-cache-buildrs" }}-
+            - pr-check-target-v6-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum ".circleci-cache-scope" }}-{{ checksum "scripts/circleci-pinned-rust.txt" }}-{{ checksum "Cargo.lock" }}-{{ checksum "Cargo.toml" }}-{{ checksum "rust/Cargo.toml" }}-{{ checksum "rust/app/Cargo.toml" }}-{{ checksum "rust/provider-kit/Cargo.toml" }}-{{ checksum "rust/provider-groups/claude/Cargo.toml" }}-{{ checksum "rust/provider-groups/antigravity/Cargo.toml" }}-{{ checksum "rust/provider-groups/g01/Cargo.toml" }}-{{ checksum "rust/provider-groups/g02/Cargo.toml" }}-{{ checksum "rust/provider-groups/g03/Cargo.toml" }}-{{ checksum "rust/provider-groups/g04/Cargo.toml" }}-{{ checksum "rust/provider-groups/g05/Cargo.toml" }}-{{ checksum "rust/provider-groups/g06/Cargo.toml" }}-{{ checksum "rust/provider-groups/g07/Cargo.toml" }}-{{ checksum "rust/providers/Cargo.toml" }}-{{ checksum "apps/desktop-tauri/src-tauri/Cargo.toml" }}-{{ checksum ".circleci-cache-buildrs" }}-{{ checksum ".circleci-cache-week" }}-
+            - pr-check-target-v6-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum ".circleci-cache-scope-main" }}-{{ checksum "scripts/circleci-pinned-rust.txt" }}-{{ checksum "Cargo.lock" }}-{{ checksum "Cargo.toml" }}-{{ checksum "rust/Cargo.toml" }}-{{ checksum "rust/app/Cargo.toml" }}-{{ checksum "rust/provider-kit/Cargo.toml" }}-{{ checksum "rust/provider-groups/claude/Cargo.toml" }}-{{ checksum "rust/provider-groups/antigravity/Cargo.toml" }}-{{ checksum "rust/provider-groups/g01/Cargo.toml" }}-{{ checksum "rust/provider-groups/g02/Cargo.toml" }}-{{ checksum "rust/provider-groups/g03/Cargo.toml" }}-{{ checksum "rust/provider-groups/g04/Cargo.toml" }}-{{ checksum "rust/provider-groups/g05/Cargo.toml" }}-{{ checksum "rust/provider-groups/g06/Cargo.toml" }}-{{ checksum "rust/provider-groups/g07/Cargo.toml" }}-{{ checksum "rust/providers/Cargo.toml" }}-{{ checksum "apps/desktop-tauri/src-tauri/Cargo.toml" }}-{{ checksum ".circleci-cache-buildrs" }}-{{ checksum ".circleci-cache-week" }}-
+            - pr-check-target-v6-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum ".circleci-cache-scope-main" }}-{{ checksum "scripts/circleci-pinned-rust.txt" }}-{{ checksum "Cargo.lock" }}-{{ checksum "Cargo.toml" }}-{{ checksum "rust/Cargo.toml" }}-{{ checksum "rust/app/Cargo.toml" }}-{{ checksum "rust/provider-kit/Cargo.toml" }}-{{ checksum "rust/provider-groups/claude/Cargo.toml" }}-{{ checksum "rust/provider-groups/antigravity/Cargo.toml" }}-{{ checksum "rust/provider-groups/g01/Cargo.toml" }}-{{ checksum "rust/provider-groups/g02/Cargo.toml" }}-{{ checksum "rust/provider-groups/g03/Cargo.toml" }}-{{ checksum "rust/provider-groups/g04/Cargo.toml" }}-{{ checksum "rust/provider-groups/g05/Cargo.toml" }}-{{ checksum "rust/provider-groups/g06/Cargo.toml" }}-{{ checksum "rust/provider-groups/g07/Cargo.toml" }}-{{ checksum "rust/providers/Cargo.toml" }}-{{ checksum "apps/desktop-tauri/src-tauri/Cargo.toml" }}-{{ checksum ".circleci-cache-buildrs" }}-
             - pr-check-target-v6-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum ".circleci-cache-scope-main" }}-{{ checksum "scripts/circleci-pinned-rust.txt" }}-{{ checksum "Cargo.lock" }}-
             - pr-check-target-v6-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum ".circleci-cache-scope-main" }}-{{ checksum "scripts/circleci-pinned-rust.txt" }}-
       - run:
@@ -192,6 +187,11 @@ jobs:
               -NodeVersion $pinnedNode `
               -NodeMajor 24
             if ($LASTEXITCODE -ne 0) { throw "run-circleci-pr-check.ps1 failed with exit code $LASTEXITCODE" }
+            # Everything from here to the target save_cache step prepares
+            # target/ for the cache; its seconds are appended to
+            # step-timings-<slice>.txt at the end so the ci-timings artifact
+            # carries the save-prep cost next to the slice.
+            $savePrepStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
             # A main push whose Rust compile step ran past its limit, or a
             # proven-tree-skipped push checking the cache age, saves a fresh target
             # cache under a unique epoch, so every slow main run saves; every other
@@ -219,9 +219,17 @@ jobs:
             # cache would otherwise carry forever (1.3 GiB grew to 3.3 GiB in a
             # day). It acts only when this job rebuilt codexbar, so every current
             # output was rewritten after $jobStartUtc; deleting an output can only
-            # cost a rebuild, never a wrong result.
+            # cost a rebuild, never a wrong result. The crate names come from
+            # cargo metadata so a crate added to the workspace is pruned without
+            # a script edit; when metadata fails the prune uses its built-in list.
+            $workspaceCrateNames = @()
+            try {
+                $workspaceCrateNames = @(Get-WorkspaceCrateNames -RepoRoot $root)
+            } catch {
+                Write-Host "Workspace crate names unavailable, the stale-output prune uses its built-in list: $($_.Exception.Message)"
+            }
             $trimStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
-            $trim = Remove-StaleWorkspaceOutputs -TargetDebugDir (Join-Path $root 'target\debug') -JobStartUtc $jobStartUtc
+            $trim = Remove-StaleWorkspaceOutputs -TargetDebugDir (Join-Path $root 'target\debug') -JobStartUtc $jobStartUtc -WorkspaceCrateNames $workspaceCrateNames
             Write-Host ("Stale workspace outputs: triggered {0}, removed {1} files and {2} folders ({3:N2} GiB) in {4:N1} s" -f $trim.Triggered, $trim.FilesRemoved, $trim.DirsRemoved, ($trim.BytesRemoved / 1GB), $trimStopwatch.Elapsed.TotalSeconds)
             # Only the newest incremental session of each crate is ever loaded again.
             $pruneStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
@@ -237,17 +245,28 @@ jobs:
                 Write-Host "Source manifest not written, the next job rebuilds every crate: $($_.Exception.Message)"
                 if (Test-Path -LiteralPath $sourceManifest) { Remove-Item -LiteralPath $sourceManifest -Force }
             }
+            # What the save is about to carry, by top folder, plus this prep
+            # block's seconds appended to the slice's step timings. Logging
+            # only: the save_cache step itself is unchanged.
+            $folderSizes = Get-TargetCacheFolderSizes -TargetDir $targetDir
+            $sizeText = (@($folderSizes.GetEnumerator() | ForEach-Object { '{0} {1:N1} MiB' -f $_.Key, ($_.Value / 1MB) })) -join ', '
+            Write-Host "Target cache size before save: $sizeText"
+            $savePrepSeconds = [math]::Round($savePrepStopwatch.Elapsed.TotalSeconds, 1)
+            Write-Host ("Target cache save prep: {0:N1} s" -f $savePrepSeconds)
+            $timingsPath = Join-Path $env:USERPROFILE "ci-timings\step-timings-$slice.txt"
+            if (Test-Path -LiteralPath $timingsPath -PathType Leaf) {
+                try {
+                    Add-Content -LiteralPath $timingsPath -Value (Format-StepTimingLine -Name 'Target cache save prep' -Seconds $savePrepSeconds) -Encoding UTF8
+                } catch {
+                    Write-Warning "Could not append the save-prep timing to $timingsPath`: $($_.Exception.Message)"
+                }
+            }
       - save_cache:
           name: Save Cargo registry and git cache
           key: pr-check-cargo-v2-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum "Cargo.lock" }}
           paths:
             - ~/.cargo/registry
             - ~/.cargo/git
-      - save_cache:
-          name: Save pnpm store cache
-          key: pr-check-pnpm-v2-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum "apps/desktop-tauri/pnpm-lock.yaml" }}
-          paths:
-            - ~/AppData/Local/pnpm/store
       - store_artifacts:
           name: Store step timings and cargo timing report
           path: ~/ci-timings
@@ -274,7 +293,7 @@ jobs:
             }
       - save_cache:
           name: Save Cargo target cache
-          key: pr-check-target-v6-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum ".circleci-cache-scope" }}-{{ checksum "scripts/circleci-pinned-rust.txt" }}-{{ checksum "Cargo.lock" }}-{{ checksum "Cargo.toml" }}-{{ checksum "rust/Cargo.toml" }}-{{ checksum "apps/desktop-tauri/src-tauri/Cargo.toml" }}-{{ checksum ".circleci-cache-buildrs" }}-{{ checksum ".circleci-cache-week" }}-{{ checksum ".circleci-cache-epoch" }}
+          key: pr-check-target-v6-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ checksum ".circleci-cache-scope" }}-{{ checksum "scripts/circleci-pinned-rust.txt" }}-{{ checksum "Cargo.lock" }}-{{ checksum "Cargo.toml" }}-{{ checksum "rust/Cargo.toml" }}-{{ checksum "rust/app/Cargo.toml" }}-{{ checksum "rust/provider-kit/Cargo.toml" }}-{{ checksum "rust/provider-groups/claude/Cargo.toml" }}-{{ checksum "rust/provider-groups/antigravity/Cargo.toml" }}-{{ checksum "rust/provider-groups/g01/Cargo.toml" }}-{{ checksum "rust/provider-groups/g02/Cargo.toml" }}-{{ checksum "rust/provider-groups/g03/Cargo.toml" }}-{{ checksum "rust/provider-groups/g04/Cargo.toml" }}-{{ checksum "rust/provider-groups/g05/Cargo.toml" }}-{{ checksum "rust/provider-groups/g06/Cargo.toml" }}-{{ checksum "rust/provider-groups/g07/Cargo.toml" }}-{{ checksum "rust/providers/Cargo.toml" }}-{{ checksum "apps/desktop-tauri/src-tauri/Cargo.toml" }}-{{ checksum ".circleci-cache-buildrs" }}-{{ checksum ".circleci-cache-week" }}-{{ checksum ".circleci-cache-epoch" }}
           paths:
             - target
 

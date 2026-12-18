@@ -1,8 +1,9 @@
 use crate::commands::ProviderUsageSnapshot;
 use codexbar::core::{
     ProviderFetchResult, ProviderId, ProviderThroughput, RateWindow, ThroughputMinute,
-    ThroughputModel, UsageSnapshot, instantiate_provider,
+    ThroughputModel, UsageSnapshot,
 };
+use codexbar::providers::instantiate_provider;
 
 fn throughput() -> ProviderThroughput {
     ProviderThroughput {
