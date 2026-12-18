@@ -428,7 +428,7 @@ Assert-Equal $missing.Line '' 'a failing git call returns no line'
 Write-Host '==> Local check slices (local-check.ps1 text guard)'
 $localCheckText = Get-Content -Raw -LiteralPath (Join-Path $scriptRoot 'local-check.ps1')
 Assert-True ($localCheckText -match '\[ValidateSet\("ci",\s*"ci-rust-checks",\s*"ci-frontend",\s*"ci-tests-a",\s*"ci-tests-b"\)\]') 'local-check -Slice accepts ci, ci-rust-checks, ci-frontend and both test slices'
-Assert-True ($localCheckText -match '"test", "--workspace", "--no-run", "--timings"') 'local-check builds the test binaries in their own step'
+Assert-True ($localCheckText -match [regex]::Escape('(@("test") + $testPackages + @("--no-run", "--timings"))')) 'local-check builds the test binaries in their own step'
 Assert-True ($localCheckText -match '"clippy", "--workspace"') 'local-check runs workspace clippy'
 $sliceSteps = @(
     'CircleCI helper tests', 'Rust format check', 'GitHub write-safety tests', 'Interaction guard script tests',
@@ -442,15 +442,19 @@ foreach ($step in $sliceSteps) {
 Assert-True ($localCheckText -match [regex]::Escape('$Slice -in @(''ci'', ''ci-rust-checks'')')) 'the ci slice still includes the ci-rust-checks steps'
 Assert-True ($localCheckText -match [regex]::Escape('$Slice -in @(''ci'', ''ci-frontend'')')) 'the ci slice still includes the ci-frontend steps'
 Assert-True ($localCheckText -match [regex]::Escape('$Slice -in @(''ci'', ''ci-tests-a'', ''ci-tests-b'')')) 'the ci slice still includes the test steps'
-Assert-True ($localCheckText -match [regex]::Escape('''ci-tests-a'' { @("--") + $testSplit }')) 'ci-tests-a runs the tests that match the split filters'
-Assert-True ($localCheckText -match [regex]::Escape('''ci-tests-b'' { @("--") + @($testSplit | ForEach-Object { "--skip", $_ }) }')) 'ci-tests-b skips exactly those tests, so the halves are complementary'
-$splitLine = [regex]::Match($localCheckText, '\$testSplit = @\(([^)]*)\)')
-Assert-True $splitLine.Success 'local-check.ps1 defines the test split list on one line'
-$splitItems = @([regex]::Matches($splitLine.Groups[1].Value, '"([^"]*)"') | ForEach-Object { $_.Groups[1].Value })
-Assert-True ($splitItems.Count -ge 3) 'the test split list has its filters'
-Assert-True (@($splitItems | Where-Object { -not $_.EndsWith('::') }).Count -eq 0) 'every test split filter is a module path ending in ::'
-Assert-True ($localCheckText -match [regex]::Escape('default { @() }')) 'the ci slice runs the tests unfiltered'
-Assert-True ($localCheckText -match [regex]::Escape('Assert-GeneratedBindingsClean -SkipOrphanCheck:($Slice -eq ''ci-tests-a'')')) 'both test slices check binding drift; only ci-tests-b and ci run the orphan check'
+$packagesA = [regex]::Match($localCheckText, "'ci-tests-a' \{ @\(([^)]*)\) \}")
+$packagesB = [regex]::Match($localCheckText, "'ci-tests-b' \{ @\(([^)]*)\) \}")
+Assert-True ($packagesA.Success -and $packagesB.Success) 'local-check.ps1 names the packages of each test slice on one line'
+$slicePackages = @(($packagesA.Groups[1].Value + ',' + $packagesB.Groups[1].Value) -split ',' |
+    ForEach-Object { $_.Trim().Trim('"') } | Where-Object { $_ -and $_ -ne '-p' })
+$workspaceMembers = @([regex]::Match((Get-Content -Raw -LiteralPath (Join-Path $repoRoot 'Cargo.toml')), 'members\s*=\s*\[([^\]]*)\]').Groups[1].Value -split ',' |
+    ForEach-Object { $_.Trim().Trim('"') } | Where-Object { $_ } |
+    ForEach-Object { [regex]::Match((Get-Content -Raw -LiteralPath (Join-Path $repoRoot "$_/Cargo.toml")), '(?m)^name\s*=\s*"([^"]+)"').Groups[1].Value })
+Assert-True ($workspaceMembers.Count -ge 4) 'the root Cargo.toml lists the workspace members'
+Assert-Equal ((@($slicePackages | Sort-Object) -join ',')) ((@($workspaceMembers | Sort-Object) -join ',')) 'the two test slices together test every workspace member exactly once'
+Assert-True ($localCheckText -match [regex]::Escape('default { @("--workspace") }')) 'the ci slice tests the whole workspace'
+Assert-True ($localCheckText -match [regex]::Escape('& cargo test @TestPackages export_bindings')) 'the orphan check re-exports with the slice''s own packages'
+Assert-True ($localCheckText -match [regex]::Escape('Assert-GeneratedBindingsClean -TestPackages $testPackages')) 'the binding checks get the slice''s package list'
 
 Write-Host '==> ISO week stamp for the target cache key (Get-IsoWeekStamp)'
 Assert-Equal (Get-IsoWeekStamp -Date ([datetime]'2026-12-09')) '2026-W50' 'Wed 2026-12-09 is in 2026-W50'

@@ -118,7 +118,7 @@ function Write-StepTimings {
 function Invoke-TestReportTimeStep {
     param(
         [Parameter(Mandatory)][string]$Slice,
-        [Parameter(Mandatory)][AllowEmptyCollection()][string[]]$TestFilter
+        [Parameter(Mandatory)][string[]]$TestPackages
     )
 
     # Pure helpers for the jsonl-to-table parse; dot-sourcing inside the
@@ -139,13 +139,7 @@ function Invoke-TestReportTimeStep {
         $jsonlPath = Join-Path $timingsDir "test-times-$Slice.jsonl"
         $txtPath = Join-Path $timingsDir "test-times-$Slice.txt"
 
-        # The slices' filters already start with '--'; the unfiltered 'ci' run
-        # needs it added so the libtest flags land after the separator.
-        $testArgs = @($TestFilter)
-        if ($testArgs.Count -eq 0 -or $testArgs[0] -cne '--') {
-            $testArgs = @('--') + $testArgs
-        }
-        $cargoArgs = @('test', '--workspace', '--lib', '--bins', '--tests') + $testArgs + @('-Z', 'unstable-options', '--report-time', '--format', 'json')
+        $cargoArgs = @('test') + $TestPackages + @('--lib', '--bins', '--tests', '--', '-Z', 'unstable-options', '--report-time', '--format', 'json')
 
         $previousBootstrap = $env:RUSTC_BOOTSTRAP
         $env:RUSTC_BOOTSTRAP = '1'
@@ -204,10 +198,10 @@ function Resolve-GitBash {
     return $bash
 }
 
-# `cargo test --workspace` re-exports the ts-rs bridge types; any change or new
+# `cargo test -p codexbar-desktop-tauri` re-exports the ts-rs bridge types; any change or new
 # file under the generated dir means the committed TS has drifted from Rust.
 function Assert-GeneratedBindingsClean {
-    param([switch]$SkipOrphanCheck)
+    param([Parameter(Mandatory = $true)][string[]]$TestPackages)
     $generatedDir = "apps/desktop-tauri/src/types/generated"
     Write-Host ""
     Write-Host "==> Generated bridge types are committed" -ForegroundColor Cyan
@@ -221,9 +215,8 @@ function Assert-GeneratedBindingsClean {
             throw "Generated bridge types in $generatedDir are stale: run cargo test -p codexbar-desktop-tauri export_bindings and commit the result"
         }
     }
-    if ($SkipOrphanCheck) { return }
     Invoke-TimedBlock -Name "Generated bridge types have no orphans" -Block {
-        Assert-NoOrphanGeneratedBindings -GeneratedDir $generatedDir
+        Assert-NoOrphanGeneratedBindings -GeneratedDir $generatedDir -TestPackages $TestPackages
     }
 }
 
@@ -233,7 +226,12 @@ function Assert-GeneratedBindingsClean {
 # fresh scratch base and fail on any committed .ts that this run did not write.
 # bridge_names.rs writes bridgeNames.ts to a fixed path, so it is listed as produced.
 function Assert-NoOrphanGeneratedBindings {
-    param([Parameter(Mandatory = $true)][string]$GeneratedDir)
+    param(
+        [Parameter(Mandatory = $true)][string]$GeneratedDir,
+        # The slice's own package list, so the re-export reuses the test run's
+        # feature set instead of building the Tauri crate's alone.
+        [Parameter(Mandatory = $true)][string[]]$TestPackages
+    )
     Write-Host "==> Generated bridge types have no orphans" -ForegroundColor Cyan
     # The scratch export lives in the Cargo target dir, which is disposable build output.
     $targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { "target" }
@@ -248,7 +246,7 @@ function Assert-NoOrphanGeneratedBindings {
     $previousExportDir = $env:TS_RS_EXPORT_DIR
     try {
         $env:TS_RS_EXPORT_DIR = $base
-        & cargo test --workspace export_bindings
+        & cargo test @TestPackages export_bindings
         if ($LASTEXITCODE -ne 0) {
             throw "export_bindings re-export for the orphan check failed with exit code $LASTEXITCODE"
         }
@@ -311,36 +309,33 @@ if ($Slice -ne '') {
         if ($Slice -in @('ci', 'ci-rust-checks')) {
             Invoke-Step "Rust clippy (workspace)" "cargo" @("clippy", "--workspace", "--all-targets", "--", "-D", "warnings")
         }
-        # The two test slices build the same test binaries and split the run by
-        # test path. libtest runs a test that contains any filter and skips a
-        # test that contains any --skip, so the halves are complementary: every
-        # test runs exactly once across the two nodes. ci-tests-b keeps most of
-        # the process-spawning tests, which share the CPU badly, so ci-tests-a
-        # takes more of the test count (warm job 2475: 29 s against 59 s of lib
-        # tests with providers:: alone). Queue job 2854 still ran 57 s on A
-        # against 77 s on B; the per-test times from CBX_TEST_REPORT_TIME
-        # (job 2857) put cost_scanner:: and spend_contract:: at about 85 s of
-        # CPU on B, mostly in-process parsing (plus 5 re-run and 3 mklink tests in
-        # cost_scanner::), so they moved to A.
+        # The two test slices split the workspace by crate, so each node builds
+        # only its own test binaries: ci-tests-a builds and runs the
+        # codexbar-providers tests, the largest test binary, and ci-tests-b the
+        # other three crates. Until 2026-12-18 both nodes built every test binary
+        # and split the run by test path; job 2907 spent about 7 minutes per node
+        # on that duplicated cold build. The two package lists must cover every
+        # workspace member; circleci-pr.tests.ps1 checks that against Cargo.toml.
         if ($Slice -in @('ci', 'ci-tests-a', 'ci-tests-b')) {
-            $testSplit = @("providers::", "cli::", "commands::", "cost_scanner::", "spend_contract::")
-            $testFilter = @(switch ($Slice) {
-                'ci-tests-a' { @("--") + $testSplit }
-                'ci-tests-b' { @("--") + @($testSplit | ForEach-Object { "--skip", $_ }) }
-                default { @() }
+            $testPackages = @(switch ($Slice) {
+                'ci-tests-a' { @("-p", "codexbar-providers") }
+                'ci-tests-b' { @("-p", "codexbar-base", "-p", "codexbar", "-p", "codexbar-desktop-tauri") }
+                default { @("--workspace") }
             })
-            Invoke-Step "Rust test build (workspace)" "cargo" @("test", "--workspace", "--no-run", "--timings")
+            Invoke-Step "Rust test build (workspace)" "cargo" (@("test") + $testPackages + @("--no-run", "--timings"))
             if ($env:CBX_TEST_REPORT_TIME -eq '1') {
                 # Off by default; on, the timed run records per-test exec_time and
                 # doctests run apart so rustdoc never sees the -Z libtest flags.
-                Invoke-TestReportTimeStep -Slice $Slice -TestFilter $testFilter
-                Invoke-Step "Rust tests (workspace, doctests)" "cargo" (@("test", "--workspace", "--doc") + $testFilter)
+                Invoke-TestReportTimeStep -Slice $Slice -TestPackages $testPackages
+                Invoke-Step "Rust tests (workspace, doctests)" "cargo" (@("test") + $testPackages + @("--doc"))
             } else {
-                Invoke-Step "Rust tests (workspace)" "cargo" (@("test", "--workspace") + $testFilter)
+                Invoke-Step "Rust tests (workspace)" "cargo" (@("test") + $testPackages)
             }
-            # Each half rewrites only its own export_bindings files, so both check
-            # for drift. The orphan check reruns every export, so one node is enough.
-            Assert-GeneratedBindingsClean -SkipOrphanCheck:($Slice -eq 'ci-tests-a')
+            # Every ts-rs export test lives in codexbar-desktop-tauri, so only the
+            # slices that test that crate rewrite and check the generated bindings.
+            if ($Slice -ne 'ci-tests-a') {
+                Assert-GeneratedBindingsClean -TestPackages $testPackages
+            }
         }
     } finally {
         Pop-Location
