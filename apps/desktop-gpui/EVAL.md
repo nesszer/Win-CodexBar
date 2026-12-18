@@ -382,7 +382,7 @@ Rerun with the fixed match (r18c + r18d pooled, warm medians):
 - Snap: Codex, Claude, Gemini, Advanced, About and Menu panes render scrolled top to bottom, in dark and light, plus the flyout in light. Checked by looking at the frames.
 - Copy error: a click shows "Copied", it reverts to "Copy error" after 900 ms, and the clipboard holds `Gemini: Example: the usage endpoint returned HTTP 503 (synthetic).` Checked by frames and a clipboard read.
 - Movable panel: a SetWindowPos move to (300,200) saved `{"flyout_gpui":{"x":308,"y":200}}`. The reopened panel came back at (307,31): y is clamped because the 828-px panel would not fit in the work area. With Movable off it opens at the default spot. The real drag gesture is not tested.
-- Two bugs found and fixed (commit 4238764f4, VM build with no warnings, 253 tests pass, re-snapped): empty sections added a ~70 px blank in the Gemini error view (they now return `div().hidden()`, which flex skips), and Advanced's "Bind IPv4 address" label wrapped one letter per line beside a full-width input (labels now keep at least 140 px).
+- Two bugs found and fixed (commit 88719bc96, VM build with no warnings, 253 tests pass, re-snapped): empty sections added a ~70 px blank in the Gemini error view (they now return `div().hidden()`, which flex skips), and Advanced's "Bind IPv4 address" label wrapped one letter per line beside a full-width input (labels now keep at least 140 px).
 
 Not covered: live sign-ins and real provider data, the tray icon and menu pixels, the drag gesture, and DWM facts under `auto`. Noticed but not fixed: Advanced's Server token input is drawn very narrow next to Show.
 
