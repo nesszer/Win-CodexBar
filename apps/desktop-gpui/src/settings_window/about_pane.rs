@@ -3,22 +3,24 @@
 //! Ported: the app icon; the hero (app name, "Version X", tagline, and the build
 //! date when CODEXBAR_BUILD_DATE is set at compile time); the Updates group
 //! (auto-download switch, channel select, check button, and the status rows); the
-//! Links group (GitHub, Website, Original project, Submit an Issue, each opened with
-//! cx.open_url); the
-//! Acknowledgements page, parsed from the bundled third-party notices JSON; and the
-//! copyright line, whose app name opens the original project. The update state
-//! machine is in about_pane/updater.rs.
+//! check once after start, 2 s after the first paint as App.tsx does, with
+//! auto-download when the setting is on (once per app process, not per settings
+//! open); the Links group (GitHub, Website, Original project, Submit an Issue, each
+//! opened with cx.open_url); the Acknowledgements page, parsed from the bundled
+//! third-party notices JSON; and the copyright line, whose app name opens the
+//! original project. The update state machine is in about_pane/updater.rs.
 //!
-//! Not ported: the periodic background update check (checks run only on click; the
-//! reference also checks once on mount, and the Rust updater has no interval). The
-//! link open failures are not reported, because cx.open_url returns no result. The Acknowledgements parse is synchronous, so there is
-//! no loading state. The version is the codexbar crate version. The app does not exit
-//! after the installer starts.
+//! Not ported: a periodic update check. The reference has no interval (App.tsx runs
+//! one check after the first paint), so none is added. The link open failures are
+//! not reported, because cx.open_url returns no result. The Acknowledgements parse is
+//! synchronous, so there is no loading state. The version is the codexbar crate
+//! version. The app does not exit after the installer starts.
 
 mod updater;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use codexbar::settings::UpdateChannel;
@@ -28,7 +30,7 @@ use tokio::sync::watch;
 
 use super::switcher_dialog::SwitcherState;
 use super::*;
-use updater::{Status, UpdateStore};
+use updater::{Status, UpdateStore, auto_download_due};
 
 const REPO_URL: &str = "https://github.com/nesszer/Win-CodexBar";
 const WEBSITE_URL: &str = "https://codexbar.app";
@@ -36,6 +38,9 @@ const ORIGINAL_URL: &str = "https://github.com/steipete/CodexBar";
 const ISSUE_URL: &str =
     "https://github.com/nesszer/Win-CodexBar/issues/new?labels=bug&template=bug_report.yml";
 const BUILD_DATE: Option<&str> = option_env!("CODEXBAR_BUILD_DATE");
+/// Process-wide, like the reference's once-per-app-load mount check.
+static AUTO_CHECK_STARTED: AtomicBool = AtomicBool::new(false);
+const AUTO_CHECK_DELAY: Duration = Duration::from_secs(2);
 const THIRD_PARTY_NOTICES: &str =
     include_str!("../../../desktop-tauri/src/generated/third-party-notices.json");
 
@@ -91,7 +96,17 @@ fn status_row(message: SharedString, color: u32, action: Option<AnyElement>) -> 
 }
 
 impl SettingsView {
-    pub(crate) fn about_ensure(&mut self, _cx: &mut Context<Self>) {}
+    pub(crate) fn about_ensure(&mut self, cx: &mut Context<Self>) {
+        if AUTO_CHECK_STARTED.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(AUTO_CHECK_DELAY).await;
+            this.update(cx, |this, cx| this.about_run_check(true, cx))
+                .ok();
+        })
+        .detach();
+    }
 
     pub(crate) fn about_pane(&self, cx: &mut Context<Self>) -> Div {
         if self.about.ack_open {
@@ -489,6 +504,12 @@ impl SettingsView {
     }
 
     fn about_check(&mut self, cx: &mut Context<Self>) {
+        self.about_run_check(false, cx);
+    }
+
+    /// The button and the start check share this path. `on_start` also runs the
+    /// reference's auto-download step after a check that finds an update.
+    fn about_run_check(&mut self, on_start: bool, cx: &mut Context<Self>) {
         if !self.about.updates.begin_check() {
             return;
         }
@@ -502,6 +523,15 @@ impl SettingsView {
             this.update(cx, |this, cx| {
                 this.about.updates.finish_check(result);
                 cx.notify();
+                if on_start
+                    && auto_download_due(
+                        this.settings.auto_download_updates,
+                        &this.about.updates.status,
+                        this.about.updates.info.as_ref(),
+                    )
+                {
+                    this.about_download(cx);
+                }
             })
             .ok();
         })

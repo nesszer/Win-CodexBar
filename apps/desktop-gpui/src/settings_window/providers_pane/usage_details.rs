@@ -1,15 +1,17 @@
 //! Tauri: surfaces/settings/providers/sections/UsageDetailsSection.tsx (277 lines).
 //! Ported: the section frame, the empty state, the on-pace budget blocks (weeklyBudgets: same windows and
-//! gates as Tauri, values from codexbar's pace_budget_in), the session forecast (shown only when the seed has
-//! it) and the pace bars (primary window). Not ported here: the pace chart (PaceDetailsChart), which Tauri
-//! draws under each budget block. The quota burndown chart is in burndown.rs. DeepSeek pricing is in deepseek.rs.
+//! gates as Tauri, values from codexbar's pace_budget_in), the pace chart under each budget block (PaceDetailsChart,
+//! in pace_chart.rs), the session forecast (shown only when the seed has it) and the pace bars (primary window).
+//! The quota burndown chart is in burndown.rs. DeepSeek pricing is in deepseek.rs.
 //! GPUI has no provider-level pace, so the bars use the primary window's pace (model.rs `Lane::Primary`).
 
 use super::usage::fill;
 use super::*;
 use crate::model::{Lane, Pace, Provider, RateWindow, provider_detail, session_estimate};
 use chrono::{DateTime, Local, Utc};
-use codexbar::core::pace_budget::{PaceBudget, PaceWindowInput, pace_budget_in};
+use codexbar::core::pace_budget::{
+    PaceBudget, PaceChart, PaceWindowInput, pace_budget_in, pace_chart,
+};
 use gpui::relative;
 
 /// A label over a value.
@@ -54,14 +56,15 @@ fn window_blocked(block: Option<Option<DateTime<Utc>>>, now: DateTime<Utc>) -> b
 /// Tauri `WEEKLY_WINDOW_MINUTES`: only windows at least this long get a budget.
 const WEEKLY_WINDOW_MINUTES: f64 = 10_080.0;
 
-/// Tauri `weeklyBudgets`: the on-pace budget of each long window, in Tauri's order (primary, secondary,
-/// model-specific, tertiary, extras). Empty unless the provider's pace is authoritative. Skips the wayfinder
-/// primary, exhausted, informational, blocked and short windows.
+/// Tauri `weeklyBudgets` and `paces`: the on-pace budget of each long window, in Tauri's order (primary,
+/// secondary, model-specific, tertiary, extras), with the pace chart for that window when codexbar has one. Empty
+/// unless the provider's pace is authoritative. The chart shows only where the budget block shows (Tauri renders
+/// `chart && <PaceDetailsChart>` under the budget values).
 fn budget_rows(
     id: &str,
     entry: Option<&Provider>,
     now: DateTime<Utc>,
-) -> Vec<(String, PaceBudget)> {
+) -> Vec<(String, PaceBudget, Option<PaceChart>)> {
     let Some(entry) = entry.filter(|p| p.pace_authoritative) else {
         return Vec::new();
     };
@@ -69,13 +72,28 @@ fn budget_rows(
         .windows
         .iter()
         .filter_map(|(label, window, lane)| {
-            budget_for(id, *lane, window, now).map(|budget| (label.clone(), budget))
+            let input = window_input(id, *lane, window, now)?;
+            let budget = pace_budget_in(&input, now, &Local)?;
+            Some((label.clone(), budget, pace_chart(&input, now)))
         })
         .collect()
 }
 
 /// One window's Tauri `weeklyBudgets` gate and budget; None when the window gets no budget row.
+#[cfg(test)]
 fn budget_for(id: &str, lane: Lane, window: &RateWindow, now: DateTime<Utc>) -> Option<PaceBudget> {
+    let input = window_input(id, lane, window, now)?;
+    pace_budget_in(&input, now, &Local)
+}
+
+/// The Tauri `weeklyBudgets` gate: the pace input for a window that gets a budget, None for the rest.
+/// Skips the wayfinder primary, exhausted, informational, blocked and short windows.
+fn window_input(
+    id: &str,
+    lane: Lane,
+    window: &RateWindow,
+    now: DateTime<Utc>,
+) -> Option<PaceWindowInput> {
     if id == "wayfinder" && lane == Lane::Primary {
         return None;
     }
@@ -85,15 +103,14 @@ fn budget_for(id: &str, lane: Lane, window: &RateWindow, now: DateTime<Utc>) -> 
     let minutes = window
         .minutes
         .filter(|m| m.is_finite() && *m >= WEEKLY_WINDOW_MINUTES)?;
-    let input = PaceWindowInput {
+    Some(PaceWindowInput {
         used_percent: window.used,
         remaining_percent: window.remaining,
         window_minutes: Some(minutes.round() as u32),
         resets_at: window.resets_at,
         is_exhausted: window.exhausted,
         reset_regenerates: window.regenerates,
-    };
-    pace_budget_in(&input, now, &Local)
+    })
 }
 
 /// Tauri `formatBudget`: one decimal below 10 (trailing ".0" dropped), whole numbers otherwise.
@@ -216,7 +233,7 @@ impl SettingsView {
 
 impl SettingsView {
     /// One budget block: the window's title, then Now, 1 hour, 5 hours and today's budget.
-    fn budget_block(&self, label: &str, budget: &PaceBudget) -> Div {
+    fn budget_block(&self, label: &str, budget: &PaceBudget, chart: Option<&PaceChart>) -> Div {
         let title = format!("{label} · {}", self.t(K::PanelOnPaceBudget));
         let mut col = div().flex().flex_col().gap(px(4.0)).child(
             div()
@@ -235,6 +252,9 @@ impl SettingsView {
                 format!("{}%", format_budget(value)),
             ));
         }
+        if let Some(chart) = chart {
+            col = col.child(self.prov_pace_chart(chart));
+        }
         col
     }
 
@@ -249,8 +269,11 @@ impl SettingsView {
         let now = Utc::now();
         let detail = provider_detail(cli);
         let mut rows: Vec<AnyElement> = Vec::new();
-        for (label, budget) in budget_rows(cli, entry, now) {
-            rows.push(self.budget_block(&label, &budget).into_any_element());
+        for (label, budget, chart) in budget_rows(cli, entry, now) {
+            rows.push(
+                self.budget_block(&label, &budget, chart.as_ref())
+                    .into_any_element(),
+            );
         }
         if let Some((text, singular)) = detail
             .as_ref()

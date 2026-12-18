@@ -6,17 +6,25 @@
 //! Also carries what credential alerts and warning identity need: the typed
 //! failure kind (`error_state`), the token-account id of the active account and
 //! the account organization. Fetch errors keep their `ProviderStateKind`
-//! instead of collapsing to a string. Not ported: the last-good snapshot that
-//! Tauri falls back to on failure (this shell fetches statelessly).
+//! instead of collapsing to a string.
+//! Ported: Tauri's last-good fallback. A failed refresh keeps the previous good
+//! snapshot (rows and live detail) when the failure's policy and ownership allow
+//! it, and marks the provider stale (model::is_stale). The failure text shows
+//! only when nothing is retained.
+//! Not ported: Codex per-account needs-auth from the background refresh; this
+//! fetch does not run the per-account Codex lanes.
 
+use std::collections::{HashMap, HashSet};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use codexbar::core::{
-    BlockedWindows, FetchContext, PaceStage, PlanUtilizationHistoryEntry,
-    PlanUtilizationSeriesHistory, PlanUtilizationSeriesName, ProviderFetchResult, ProviderId,
-    ProviderStateKind, QuotaBurndownModel, RateWindow as CoreWindow, UsagePace, UsageSnapshot,
-    build_fetch_context, instantiate_provider, load_persisted_history,
+    BlockedWindows, FailureOwnership, FetchContext, LastGoodFailurePolicy, LastGoodOwner,
+    PaceStage, PlanUtilizationHistoryEntry, PlanUtilizationSeriesHistory,
+    PlanUtilizationSeriesName, ProviderFetchResult, ProviderId, ProviderStateKind,
+    QuotaBurndownModel, RateWindow as CoreWindow, UsagePace, UsageSnapshot, build_fetch_context,
+    instantiate_provider, load_persisted_history,
 };
 use codexbar::settings::{ApiKeys, ManualCookies, Settings};
 
@@ -217,6 +225,100 @@ fn to_provider(
     p
 }
 
+/// The last successful fetch per provider cli name. A failed refresh falls back
+/// to it (Tauri's last-good snapshot).
+#[derive(Clone)]
+struct LastGood {
+    provider: Provider,
+    detail: model::LiveDetail,
+    owner: Option<LastGoodOwner>,
+    /// Failures in a row already served from this snapshot.
+    failures: u32,
+}
+
+static LAST_GOOD: OnceLock<Mutex<HashMap<String, LastGood>>> = OnceLock::new();
+
+fn last_good() -> MutexGuard<'static, HashMap<String, LastGood>> {
+    LAST_GOOD
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+}
+
+/// Whether a failed refresh keeps the cached snapshot, given the provider's
+/// policy and how many failures in a row it has already covered (Tauri's rule).
+fn retain_on_failure(policy: LastGoodFailurePolicy, failures: u32) -> bool {
+    match policy {
+        LastGoodFailurePolicy::Replace => false,
+        LastGoodFailurePolicy::Preserve => true,
+        LastGoodFailurePolicy::PreserveOnce | LastGoodFailurePolicy::PreserveOnceThenSurface => {
+            failures == 0
+        }
+    }
+}
+
+/// One provider's row and live detail for this round. A failed refresh falls
+/// back to the last good snapshot when the failure's policy and ownership allow
+/// it. The bool is true when the row is that retained snapshot (stale).
+fn settle(
+    id: ProviderId,
+    fresh: Result<ProviderFetchResult, (String, ProviderStateKind)>,
+    failure: Option<(LastGoodFailurePolicy, FailureOwnership)>,
+    token_account_id: Option<&str>,
+    work_days: Option<u8>,
+    now: DateTime<Utc>,
+) -> (Provider, model::LiveDetail, bool) {
+    let key = id.cli_name().to_string();
+    let mut cache = last_good();
+    let (message, kind) = match fresh {
+        Ok(result) => {
+            let owner = result.last_good_owner.clone();
+            let detail = live_detail(id, Some(&result), token_account_id, now);
+            let provider = to_provider(id, Ok(result), work_days, now);
+            let entry = LastGood {
+                provider: provider.clone(),
+                detail: detail.clone(),
+                owner,
+                failures: 0,
+            };
+            cache.insert(key, entry);
+            return (provider, detail, false);
+        }
+        Err(e) => e,
+    };
+    let previous = cache.remove(&key);
+    let retained = match (previous, failure) {
+        (Some(last), Some((policy, ownership)))
+            if ownership.allows_retention(last.owner.as_ref()) =>
+        {
+            Some((last, policy))
+        }
+        _ => None,
+    };
+    match retained {
+        Some((mut last, policy)) if retain_on_failure(policy, last.failures) => {
+            last.failures += 1;
+            let mut provider = last.provider.clone();
+            provider.error = None;
+            let detail = last.detail.clone();
+            cache.insert(key, last);
+            (provider, detail, true)
+        }
+        Some((last, LastGoodFailurePolicy::PreserveOnceThenSurface)) => {
+            // The failure is shown once: the cached rows with the fresh error.
+            let mut provider = last.provider;
+            provider.error = Some(message);
+            provider.error_state = kind;
+            (provider, last.detail, true)
+        }
+        _ => (
+            to_provider(id, Err((message, kind)), work_days, now),
+            model::LiveDetail::default(),
+            false,
+        ),
+    }
+}
+
 /// Fetch every enabled provider once. Blocking: run it off the UI thread.
 pub fn fetch_all() -> Vec<Provider> {
     let settings = Settings::load();
@@ -258,28 +360,49 @@ pub fn fetch_all() -> Vec<Provider> {
                     tokio::time::timeout(fetch_timeout(id, &ctx), provider.fetch_usage(&ctx))
                         .await
                         .unwrap_or(Err(codexbar::core::ProviderError::Timeout));
-                outcome.map_err(|e| (codexbar::logging::safe_error_message(&e), e.state_kind()))
+                match outcome {
+                    Ok(result) => (Ok(result), None),
+                    Err(e) => {
+                        let policy = provider.last_good_failure_policy_for_error(&e);
+                        let ownership = e.failure_ownership();
+                        let message = codexbar::logging::safe_error_message(&e);
+                        (Err((message, e.state_kind())), Some((policy, ownership)))
+                    }
+                }
             })
         })
         .collect();
     let now = Utc::now();
     let mut details = Vec::with_capacity(tasks.len());
+    let mut stale: HashSet<String> = HashSet::new();
     let out = rt.block_on(async {
         let mut out = Vec::with_capacity(tasks.len());
         for (idx, (task, &id)) in tasks.into_iter().zip(&ids).enumerate() {
-            let result = task
+            let (fresh, failure) = task
                 .await
-                .unwrap_or_else(|e| Err((e.to_string(), ProviderStateKind::Unknown)));
-            // Read the live-only fields before `to_provider` consumes the result.
-            let detail = live_detail(id, result.as_ref().ok(), account_ids[idx].as_deref(), now);
-            details.push((id.cli_name().to_string(), detail));
-            let mut p = to_provider(id, result, work_days, now);
+                .unwrap_or_else(|e| (Err((e.to_string(), ProviderStateKind::Unknown)), None));
+            let (mut p, detail, is_stale) = settle(
+                id,
+                fresh,
+                failure,
+                account_ids[idx].as_deref(),
+                work_days,
+                now,
+            );
             p.token_account_id = account_ids[idx].clone();
+            details.push((id.cli_name().to_string(), detail));
+            if is_stale {
+                stale.insert(id.cli_name().to_string());
+            }
             out.push(p);
         }
         out
     });
+    // Drop cached snapshots for providers that are no longer enabled.
+    let enabled: HashSet<String> = ids.iter().map(|id| id.cli_name().to_string()).collect();
+    last_good().retain(|name, _| enabled.contains(name));
     model::set_live_details(details);
+    model::set_stale_providers(stale);
     out
 }
 
@@ -397,5 +520,22 @@ mod account_key_tests {
             Some("org:org")
         );
         assert_eq!(account_key_from(None, None, None), None);
+    }
+}
+
+#[cfg(test)]
+mod last_good_tests {
+    use super::*;
+
+    #[test]
+    fn retain_on_failure_follows_the_policy_and_failure_count() {
+        use LastGoodFailurePolicy::*;
+        assert!(!retain_on_failure(Replace, 0));
+        assert!(retain_on_failure(Preserve, 0));
+        assert!(retain_on_failure(Preserve, 5));
+        assert!(retain_on_failure(PreserveOnce, 0));
+        assert!(!retain_on_failure(PreserveOnce, 1));
+        assert!(retain_on_failure(PreserveOnceThenSurface, 0));
+        assert!(!retain_on_failure(PreserveOnceThenSurface, 1));
     }
 }

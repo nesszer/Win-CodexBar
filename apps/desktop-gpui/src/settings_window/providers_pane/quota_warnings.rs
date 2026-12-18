@@ -1,9 +1,9 @@
 //! Tauri: apps/desktop-tauri/src/surfaces/settings/providers/sections/QuotaWarningsSection.tsx (184 lines).
 //! The mode selects are ported and save per window. Custom high and critical thresholds are text boxes
-//! (shared TextInput) that save on Enter and when focus leaves them, clamped to 0-100 and rounded as
+//! (shared TextInput) that save on every edit, on Enter and when focus leaves them, clamped to 0-100 and rounded as
 //! Tauri does. Each box has "−" and "+" step buttons (1 point, saved per click) in place of Tauri's
-//! NumberInput arrows. Tauri's NumberInput saves on every keystroke; that is not ported (it needs
-//! text_input.rs, which this section does not own).
+//! NumberInput arrows. Tauri's NumberInput saves on every keystroke; the custom boxes do too, through
+//! TextInput's on-change callback (text_input.rs), so each valid value is stored as it is typed.
 //! The notification markers toggle is
 //! not part of this Tauri section, so it is not ported here.
 use super::*;
@@ -64,6 +64,18 @@ fn set_quota_mode(
     });
 }
 
+/// Tauri's number reading for a threshold box: a number with an optional "%", clamped to 0-100
+/// and rounded. None for empty text or anything that is not a finite number (Tauri ignores those too).
+fn parse_threshold(text: &str) -> Option<f64> {
+    let value = text
+        .trim()
+        .trim_end_matches('%')
+        .trim()
+        .parse::<f64>()
+        .ok()?;
+    value.is_finite().then(|| value.clamp(0.0, 100.0).round())
+}
+
 /// Tauri setThreshold: enable the window, keep the other threshold (or the global one),
 /// write this one clamped to 0-100 and rounded. Text that is not a number is ignored.
 fn set_threshold(
@@ -74,13 +86,9 @@ fn set_threshold(
     text: &str,
     cx: &mut Context<SettingsView>,
 ) {
-    let Ok(value) = text.trim().trim_end_matches('%').trim().parse::<f64>() else {
+    let Some(value) = parse_threshold(text) else {
         return;
     };
-    if !value.is_finite() {
-        return;
-    }
-    let value = value.clamp(0.0, 100.0).round();
     this.update(cx, |s| {
         let high_default = s.high_usage_threshold;
         let critical_default = s.critical_usage_threshold;
@@ -98,6 +106,20 @@ fn set_threshold(
         }
         s.set_quota_warnings(id, all);
     });
+}
+
+/// Per-keystroke save for a custom box (Tauri NumberInput onChange): each edit runs set_threshold.
+fn live_save(
+    view: gpui::WeakEntity<SettingsView>,
+    id: ProviderId,
+    window: String,
+    part: String,
+) -> impl Fn(String, &mut gpui::App) + 'static {
+    move |text: String, cx: &mut gpui::App| {
+        let _ = view.update(cx, |this, cx| {
+            set_threshold(this, id, &window, &part, &text, cx)
+        });
+    }
 }
 
 impl SettingsView {
@@ -188,6 +210,15 @@ impl SettingsView {
                             move |this, text, cx| set_threshold(this, id, window, part, &text, cx),
                             cx,
                         );
+                        let view = cx.entity().downgrade();
+                        input.update(cx, |i, _| {
+                            i.set_on_change(live_save(
+                                view,
+                                id,
+                                window.to_string(),
+                                part.to_string(),
+                            ))
+                        });
                         self.prov_field_on_blur(
                             &key,
                             move |this, text, cx| set_threshold(this, id, window, part, &text, cx),
@@ -251,5 +282,23 @@ impl SettingsView {
 
         Self::group(Some(self.t(K::QuotaWarningsTitle)), fields, Some(footer))
             .when(!live, |d| d.opacity(0.62))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_threshold;
+
+    #[test]
+    fn threshold_text_is_clamped_rounded_and_rejects_non_numbers() {
+        assert_eq!(parse_threshold("150"), Some(100.0));
+        assert_eq!(parse_threshold(" 42.6% "), Some(43.0));
+        assert_eq!(parse_threshold("-5"), Some(0.0));
+        assert_eq!(parse_threshold("80"), Some(80.0));
+        assert_eq!(parse_threshold(""), None);
+        assert_eq!(parse_threshold("-"), None);
+        assert_eq!(parse_threshold("abc"), None);
+        assert_eq!(parse_threshold("NaN"), None);
+        assert_eq!(parse_threshold("inf"), None);
     }
 }
