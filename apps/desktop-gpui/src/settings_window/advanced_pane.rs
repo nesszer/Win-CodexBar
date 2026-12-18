@@ -1,13 +1,19 @@
 //! Advanced pane (apps/desktop-tauri/src/surfaces/settings/tabs/AdvancedTab.tsx).
-//! Ported: the privacy and keychain toggles, PowerToys pipe, CLI usage sharing,
-//! the proxy enable toggle, the saved-password Clear button, the Diagnostics copy
-//! (diagnostics.rs), and the HTTP server section (http_server.rs): enable switch,
-//! status, dashboard copy, editable bind, port, cache, timeout and identity, masked
-//! token with Show/Hide, plain-HTTP switch, one Apply path, and the corrupt-file
-//! Overwrite/Cancel confirm. Still captioned "Not ported to GPUI yet.": text values
-//! (Codex log dirs, proxy URL and user, proxy password) and the HTTP token Generate
-//! button (blocked: no codexbar:: generator; see http_server.rs).
+//! Ported: the privacy and keychain toggles, PowerToys pipe, CLI usage sharing, the
+//! Codex log dirs, the proxy enable toggle, the proxy URL, user and password text boxes,
+//! the Diagnostics copy (diagnostics.rs), and the HTTP server section (http_server.rs):
+//! enable switch, status, dashboard copy, editable bind, port, cache, timeout and
+//! identity, masked token with Show/Hide, plain-HTTP switch, one Apply path, and the
+//! corrupt-file Overwrite/Cancel confirm.
+//! Text boxes save on blur or Enter, as Tauri does. The proxy password is write-only:
+//! never shown, only a saved badge, and Clear removes it. URL, user and password are not
+//! editable while the proxy is off, as Tauri disables them; URL and user show their value.
+//! The HTTP token Generate button lives in http_server.rs.
 use super::*;
+
+use crate::text_input::{TextInput, TextInputEvent};
+use codexbar::settings::Settings;
+use gpui::{Entity, Subscription};
 
 mod diagnostics;
 pub(crate) mod http_server;
@@ -15,43 +21,131 @@ pub(crate) mod http_server;
 pub(crate) struct AdvancedState {
     http: http_server::HttpServerUi,
     diagnostics_copied: bool,
+    codex_dirs: Entity<TextInput>,
+    proxy_url: Entity<TextInput>,
+    proxy_username: Entity<TextInput>,
+    proxy_password: Entity<TextInput>,
+    // Kept alive for the life of the pane.
+    _subs: Vec<Subscription>,
 }
 
 impl AdvancedState {
     pub(crate) fn new(cx: &mut Context<SettingsView>) -> Self {
+        let s = Settings::load();
+        let codex_dirs = text_editor(
+            s.codex_custom_sessions_dirs.join("; "),
+            // Tauri placeholder (a path example, not translated).
+            r"\\wsl.localhost\<distro>\home\<user>\.codex",
+            false,
+            cx,
+        );
+        // Tauri placeholder (a URL example, not translated).
+        let proxy_url = text_editor(s.http_proxy_url.clone(), "http://127.0.0.1:7890", false, cx);
+        let proxy_username = text_editor(s.http_proxy_username.clone(), "", false, cx);
+        let proxy_password = text_editor(String::new(), "", true, cx);
+        let subs = vec![
+            on_commit(&codex_dirs, SettingsView::advanced_save_codex_dirs, cx),
+            on_commit(&proxy_url, SettingsView::advanced_save_proxy_url, cx),
+            on_commit(
+                &proxy_username,
+                SettingsView::advanced_save_proxy_username,
+                cx,
+            ),
+            on_commit(
+                &proxy_password,
+                SettingsView::advanced_save_proxy_password,
+                cx,
+            ),
+        ];
         Self {
             http: http_server::HttpServerUi::load(cx),
             diagnostics_copied: false,
+            codex_dirs,
+            proxy_url,
+            proxy_username,
+            proxy_password,
+            _subs: subs,
         }
     }
 }
 
-fn caption() -> Div {
-    div()
-        .text_size(px(12.0))
-        .text_color(rgb(crate::theme::current().text_2))
-        .child("Not ported to GPUI yet.")
+/// A text box holding "text". Masked boxes draw every character as a bullet.
+fn text_editor(
+    text: String,
+    placeholder: &'static str,
+    masked: bool,
+    cx: &mut Context<SettingsView>,
+) -> Entity<TextInput> {
+    cx.new(|cx| {
+        TextInput::new(placeholder, cx)
+            .masked(masked)
+            .with_text(text)
+    })
 }
 
-/// A value shown without an editor, with the not-ported caption under it.
-fn read_only(value: SharedString, dim: bool) -> AnyElement {
+/// Runs "save" when the box loses focus or Enter is pressed (Tauri's onBlur and Enter).
+fn on_commit(
+    entity: &Entity<TextInput>,
+    save: fn(&mut SettingsView, &mut Context<SettingsView>),
+    cx: &mut Context<SettingsView>,
+) -> Subscription {
+    cx.subscribe(entity, move |this, _, ev: &TextInputEvent, cx| {
+        if matches!(ev, TextInputEvent::Blur(_) | TextInputEvent::Submit(_)) {
+            save(this, cx);
+            cx.notify();
+        }
+    })
+}
+
+/// Splits the Codex log dirs box as Tauri does: on ";" or newline, trimmed, no empty
+/// entries. An entry matching an earlier one (after "/" becomes "\" and case folds) is
+/// dropped; the first spelling is kept.
+fn parse_codex_dirs(text: &str) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    let mut dirs = Vec::new();
+    for part in text.split([';', '\n']) {
+        let trimmed = part.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let key = trimmed.replace('/', "\\").to_ascii_lowercase();
+        if seen.insert(key) {
+            dirs.push(trimmed.to_string());
+        }
+    }
+    dirs
+}
+
+#[cfg(test)]
+mod codex_dirs_tests {
+    use super::parse_codex_dirs;
+
+    #[test]
+    fn codex_dirs_split_trim_and_dedupe() {
+        assert_eq!(
+            parse_codex_dirs(" C:\\a ;\n\n; c:/A ; D:\\b "),
+            vec!["C:\\a".to_string(), "D:\\b".to_string()]
+        );
+        assert!(parse_codex_dirs(" ; \n ").is_empty());
+    }
+}
+
+/// A value shown without an editor (a field the proxy switch has disabled).
+fn plain_value(value: SharedString, dim: bool) -> AnyElement {
     div()
-        .flex()
-        .flex_col()
-        .items_end()
-        .gap(px(2.0))
-        .child(
-            div()
-                .text_size(px(12.0))
-                .text_color(rgb(if dim {
-                    crate::theme::current().text_2
-                } else {
-                    crate::theme::current().text
-                }))
-                .child(value),
-        )
-        .child(caption())
+        .text_size(px(12.0))
+        .text_color(rgb(if dim {
+            crate::theme::current().text_2
+        } else {
+            crate::theme::current().text
+        }))
+        .child(value)
         .into_any_element()
+}
+
+/// A text box at the field's control width.
+fn editor_box(entity: Entity<TextInput>) -> AnyElement {
+    div().w(px(260.0)).child(entity).into_any_element()
 }
 
 fn badge(label: SharedString) -> Div {
@@ -76,6 +170,67 @@ fn shown(value: &str) -> SharedString {
 
 impl SettingsView {
     pub(crate) fn advanced_ensure(&mut self, _cx: &mut Context<Self>) {}
+
+    /// Saves the Codex log dirs on blur, then shows them in the stored form.
+    fn advanced_save_codex_dirs(&mut self, cx: &mut Context<Self>) {
+        let dirs = parse_codex_dirs(&self.advanced.codex_dirs.read(cx).text());
+        let text = dirs.join("; ");
+        self.update(cx, |s| s.codex_custom_sessions_dirs = dirs);
+        self.advanced
+            .codex_dirs
+            .update(cx, |e, cx| e.set_text(text, cx));
+    }
+
+    /// Saves the proxy URL on blur when it changed. Trimmed, as in Tauri.
+    fn advanced_save_proxy_url(&mut self, cx: &mut Context<Self>) {
+        let next = self.advanced.proxy_url.read(cx).text().trim().to_string();
+        if next != self.settings.http_proxy_url {
+            let value = next.clone();
+            self.update(cx, |s| s.http_proxy_url = value);
+        }
+        self.advanced
+            .proxy_url
+            .update(cx, |e, cx| e.set_text(next, cx));
+    }
+
+    /// Saves the proxy user on blur when it changed. Trimmed, as in Tauri.
+    fn advanced_save_proxy_username(&mut self, cx: &mut Context<Self>) {
+        let next = self
+            .advanced
+            .proxy_username
+            .read(cx)
+            .text()
+            .trim()
+            .to_string();
+        if next != self.settings.http_proxy_username {
+            let value = next.clone();
+            self.update(cx, |s| s.http_proxy_username = value);
+        }
+        self.advanced
+            .proxy_username
+            .update(cx, |e, cx| e.set_text(next, cx));
+    }
+
+    /// Saves a typed password on blur or Enter, untrimmed, then empties the box. An empty
+    /// box keeps the saved password, as in Tauri. The value is never displayed.
+    fn advanced_save_proxy_password(&mut self, cx: &mut Context<Self>) {
+        let draft = self.advanced.proxy_password.read(cx).text();
+        if draft.is_empty() {
+            return;
+        }
+        self.update(cx, |s| s.http_proxy_password = draft);
+        self.advanced
+            .proxy_password
+            .update(cx, |e, cx| e.set_text("", cx));
+    }
+
+    /// Removes the saved proxy password and empties the box.
+    fn advanced_clear_proxy_password(&mut self, cx: &mut Context<Self>) {
+        self.update(cx, |s| s.http_proxy_password.clear());
+        self.advanced
+            .proxy_password
+            .update(cx, |e, cx| e.set_text("", cx));
+    }
 
     /// Copies the same report as the Tauri get_safe_diagnostics command.
     fn advanced_copy_diagnostics(&mut self, cx: &mut Context<Self>) {
@@ -131,18 +286,13 @@ impl SettingsView {
             privacy_footer,
         );
 
-        // Codex local logs (the directory list is read-only here)
-        let codex_dirs = if s.codex_custom_sessions_dirs.is_empty() {
-            SharedString::from("-")
-        } else {
-            SharedString::from(s.codex_custom_sessions_dirs.join("; "))
-        };
+        // Codex local logs
         let codex_logs = Self::group(
             Some(self.t(K::CodexLocalLogsTitle)),
             vec![Self::field(
                 self.t(K::CodexLogPathsLabel),
                 Some(self.t(K::CodexLogPathsHelper)),
-                read_only(codex_dirs, false),
+                editor_box(self.advanced.codex_dirs.clone()),
             )],
             Some(
                 div()
@@ -182,32 +332,43 @@ impl SettingsView {
         let http_group = self.advanced_http_group(cx);
 
         // Network proxy
+        let url_value = if proxy_on {
+            editor_box(self.advanced.proxy_url.clone())
+        } else {
+            plain_value(shown(&s.http_proxy_url), true)
+        };
+        let user_value = if proxy_on {
+            editor_box(self.advanced.proxy_username.clone())
+        } else {
+            plain_value(shown(&s.http_proxy_username), true)
+        };
         let password_control = {
-            let mut row = div().flex().items_center().gap(px(8.0));
+            let mut col = div().flex().flex_col().items_end().gap(px(6.0));
+            if proxy_on {
+                col = col.child(editor_box(self.advanced.proxy_password.clone()));
+            }
             if password_saved {
-                row = row.child(badge(self.t(K::NetworkProxyPasswordSaved)));
+                let mut row = div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(badge(self.t(K::NetworkProxyPasswordSaved)));
                 let clear = Self::button(
                     "advanced-proxy-password-clear",
                     self.t(K::NetworkProxyPasswordClear),
                     false,
                 );
                 let clear = if proxy_on {
-                    clear.on_click(cx.listener(|this, _, _, cx| {
-                        this.update(cx, |s| s.http_proxy_password.clear())
-                    }))
+                    clear.on_click(
+                        cx.listener(|this, _, _, cx| this.advanced_clear_proxy_password(cx)),
+                    )
                 } else {
                     clear
                 };
                 row = row.child(clear);
+                col = col.child(row);
             }
-            div()
-                .flex()
-                .flex_col()
-                .items_end()
-                .gap(px(2.0))
-                .child(row)
-                .child(caption())
-                .into_any_element()
+            col.into_any_element()
         };
         let proxy = Self::group(
             Some(self.t(K::NetworkProxyTitle)),
@@ -225,13 +386,9 @@ impl SettingsView {
                 Self::field(
                     self.t(K::NetworkProxyUrlLabel),
                     Some(self.t(K::NetworkProxyUrlHelper)),
-                    read_only(shown(&s.http_proxy_url), !proxy_on),
+                    url_value,
                 ),
-                Self::field(
-                    self.t(K::NetworkProxyUserLabel),
-                    None,
-                    read_only(shown(&s.http_proxy_username), !proxy_on),
-                ),
+                Self::field(self.t(K::NetworkProxyUserLabel), None, user_value),
                 Self::field(
                     self.t(K::NetworkProxyPasswordLabel),
                     Some(self.t(K::NetworkProxyPasswordHelper)),
