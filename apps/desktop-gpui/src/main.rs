@@ -27,6 +27,7 @@ mod model;
 mod notify;
 mod provider_icons;
 mod settings_window;
+mod single_instance;
 mod text_input;
 mod theme;
 mod tray;
@@ -1332,6 +1333,12 @@ fn open_flyout(anchor: Option<tray::Anchor>, cx: &mut App) {
 }
 
 fn main() {
+    if let single_instance::Launch::Secondary = single_instance::claim() {
+        if single_instance::reopen_from_args(std::env::args().skip(1)) {
+            single_instance::signal_reopen();
+        }
+        return;
+    }
     let seeded = seed_mode();
     // Read the seed files on a side thread while the platform starts up;
     // the window still opens with the data, so the panel height is right.
@@ -1359,6 +1366,7 @@ fn main() {
         });
         cx.set_global(StoreGlobal(store));
         cx.set_global(Flyout::default());
+        single_instance::listen(cx, show_flyout);
         // CODEXBAR_PROOF_MODE=floatbar opens only the float bar;
         // settings:<tab> opens only Settings on that tab.
         let proof = std::env::var("CODEXBAR_PROOF_MODE").ok();
