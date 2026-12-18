@@ -411,9 +411,9 @@ impl SettingsView {
             ServerStatus::Failed(key) => (self.t(key), None),
         };
 
-        // The input takes the room left of Show; without a width it collapses.
+        // Full width like the other inputs; the input takes the room left of Show.
         let token_row = div()
-            .flex_1()
+            .w_full()
             .min_w(px(0.0))
             .flex()
             .items_center()
