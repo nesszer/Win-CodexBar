@@ -11,14 +11,21 @@
 //! snapshot (rows and live detail) when the failure's policy and ownership allow
 //! it, and marks the provider stale (model::is_stale). The failure text shows
 //! only when nothing is retained.
-//! Not ported: Codex per-account needs-auth from the background refresh; this
-//! fetch does not run the per-account Codex lanes.
+//! Ported: per-account Codex lanes. After the Codex fetch, each stored account
+//! fetches its own snapshot as Tauri's background refresh does (60 s cap, four
+//! at once). The needs-auth flag and last good snapshot go to the
+//! `model::codex_lane_needs_auth` registry, which codex_accounts.rs reads.
+//! Not ported: lane snapshots are not saved to the snapshot store, so a restart
+//! drops them until the next refresh.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
+use codexbar::codex_accounts::{
+    AccountStore, AccountUsageSnapshot, CodexAccount, CodexAccountApi, CodexAccountManager,
+};
 use codexbar::core::{
     BlockedWindows, FailureOwnership, FetchContext, LastGoodFailurePolicy, LastGoodOwner,
     PaceStage, PlanUtilizationHistoryEntry, PlanUtilizationSeriesHistory,
@@ -34,6 +41,8 @@ const SESSION_FALLBACK_MINUTES: u32 = 300;
 const WEEKLY_FALLBACK_MINUTES: u32 = 10_080;
 /// Same bound as the Tauri refresh engine (MAX_CONCURRENT_PROVIDER_FETCHES).
 const MAX_CONCURRENT: usize = 4;
+/// Same bound as the Tauri refresh engine (DEFAULT_FETCH_TIMEOUT_SECONDS) for each Codex lane.
+const CODEX_LANE_TIMEOUT_SECONDS: u64 = 60;
 
 pub(crate) fn stage_str(stage: PaceStage) -> &'static str {
     match stage {
@@ -398,12 +407,148 @@ pub fn fetch_all() -> Vec<Provider> {
         }
         out
     });
+    // Codex lanes run after the provider fetch, as Tauri does. A failed account
+    // load keeps the registry as it was.
+    let lanes = if ids.contains(&ProviderId::Codex) {
+        fetch_codex_lanes(&rt)
+    } else {
+        Some(Vec::new())
+    };
+    if let Some(lanes) = lanes {
+        model::set_codex_lanes(lanes);
+    }
     // Drop cached snapshots for providers that are no longer enabled.
     let enabled: HashSet<String> = ids.iter().map(|id| id.cli_name().to_string()).collect();
     last_good().retain(|name, _| enabled.contains(name));
     model::set_live_details(details);
     model::set_stale_providers(stale);
     out
+}
+
+/// Loads and reconciles the stored Codex account list, as the Tauri shell does.
+pub(crate) fn load_codex_accounts() -> Result<Vec<CodexAccount>, String> {
+    let stored = AccountStore::new()
+        .load_accounts()
+        .map_err(|error| error.to_string())?;
+    let manager = CodexAccountManager::new();
+    let managed = manager
+        .discover_managed_accounts(&stored)
+        .unwrap_or_default();
+    let ambient = manager.discover_ambient_account(&stored);
+    Ok(reconcile(&stored, &managed, ambient))
+}
+
+/// Per-account Codex lane fetch, run as Tauri's background refresh runs it: four
+/// at once, 60 s each. Returns `None` when the account list can't load.
+fn fetch_codex_lanes(
+    rt: &tokio::runtime::Runtime,
+) -> Option<Vec<(String, model::LaneState<AccountUsageSnapshot>)>> {
+    let accounts = load_codex_accounts().ok()?;
+    let permits = std::sync::Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT));
+    let outcomes = rt.block_on(async {
+        let mut tasks = Vec::with_capacity(accounts.len());
+        for account in accounts {
+            let permits = permits.clone();
+            tasks.push(tokio::spawn(async move {
+                let _permit = permits.acquire_owned().await;
+                let api = CodexAccountApi::new();
+                let workspace = account.effective_workspace_account_id();
+                let fetch = api.fetch_snapshot_for_workspace(
+                    &account.codex_home_path,
+                    account.email_hint.as_deref(),
+                    workspace.as_deref(),
+                    true,
+                );
+                let outcome = match tokio::time::timeout(
+                    Duration::from_secs(CODEX_LANE_TIMEOUT_SECONDS),
+                    fetch,
+                )
+                .await
+                {
+                    Err(_elapsed) => model::LaneOutcome::Skipped,
+                    Ok(Ok(snapshot)) if snapshot_belongs(&account, &snapshot) => {
+                        model::LaneOutcome::Fetched(snapshot)
+                    }
+                    Ok(Ok(_)) => model::LaneOutcome::Skipped,
+                    Ok(Err(error)) if error.state_kind().needs_sign_in() => {
+                        model::LaneOutcome::NeedsSignIn
+                    }
+                    Ok(Err(_)) => model::LaneOutcome::Failed,
+                };
+                (account, outcome)
+            }));
+        }
+        let mut out = Vec::with_capacity(tasks.len());
+        for task in tasks {
+            if let Ok(pair) = task.await {
+                out.push(pair);
+            }
+        }
+        out
+    });
+    Some(
+        outcomes
+            .into_iter()
+            .map(|(account, outcome)| {
+                let id = account.id.to_string();
+                let lane = model::next_lane_state(model::codex_lane(&id), outcome);
+                (id, lane)
+            })
+            .collect(),
+    )
+}
+
+/// Reconciles the stored accounts with the discovered managed and ambient ones.
+fn reconcile(
+    existing: &[CodexAccount],
+    managed: &[CodexAccount],
+    ambient: Option<CodexAccount>,
+) -> Vec<CodexAccount> {
+    let mut merged: Vec<CodexAccount> = managed.to_vec();
+    if let Some(ambient) = ambient {
+        if let Some(entry) = merged.iter_mut().find(|a| a.matches(&ambient)) {
+            entry.merge_from(&ambient);
+        } else {
+            merged.push(ambient);
+        }
+    }
+    let mut out: Vec<CodexAccount> = existing
+        .iter()
+        .filter(|a| a.source.owns_files())
+        .filter(|a| {
+            !managed.iter().any(|fresh| {
+                fresh.standardized_home_path() == a.standardized_home_path() && !fresh.matches(a)
+            })
+        })
+        .map(|a| {
+            let mut a = a.clone();
+            if let Some(fresh) = managed.iter().find(|fresh| fresh.matches(&a)) {
+                a.merge_from(fresh);
+            }
+            a
+        })
+        .collect();
+    for candidate in &merged {
+        if !out.iter().any(|a| a.matches(candidate)) {
+            out.push(candidate.clone());
+        }
+    }
+    out
+}
+
+/// A snapshot counts only for the workspace it was fetched for.
+pub(crate) fn snapshot_belongs(account: &CodexAccount, s: &AccountUsageSnapshot) -> bool {
+    let workspace = s
+        .provider_account_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .map(str::to_lowercase);
+    match (account.effective_workspace_account_id(), workspace) {
+        (Some(a), Some(b)) => a == b,
+        (None, None) => true,
+        _ => false,
+    }
 }
 
 /// Live-only fields for one provider from its fetch result (the burndown and

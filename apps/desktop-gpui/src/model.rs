@@ -8,8 +8,11 @@
 //! it in `live.rs`. The detail fields the rows need beyond `Provider` (inventory, display
 //! details, plan dates, cost limit, forecast, burndown) are parsed into a side
 //! table keyed by provider id (`provider_detail`), so `Provider` literals
-//! elsewhere stay unchanged.
+//! elsewhere stay unchanged. Per-account Codex lanes (needs-auth flag and last
+//! good snapshot) are a registry keyed by account id (`set_codex_lanes`,
+//! `codex_lane_needs_auth`), written by `live.rs` and read by `codex_accounts.rs`.
 
+use codexbar::codex_accounts::AccountUsageSnapshot;
 use codexbar::core::ProviderStateKind;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -458,6 +461,77 @@ pub fn set_live_details(entries: Vec<(String, LiveDetail)>) {
     if let Ok(mut map) = live_details().write() {
         *map = entries.into_iter().collect();
     }
+}
+
+/// Per-account Codex lane state from the last background refresh round.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LaneState<T> {
+    /// The lane's sign-in was rejected on its last fetch.
+    pub needs_auth: bool,
+    /// The last good snapshot, kept across failed rounds.
+    pub snapshot: Option<T>,
+}
+
+/// Outcome of one account lane fetch in a refresh round.
+#[derive(Debug, Clone, PartialEq)]
+pub enum LaneOutcome<T> {
+    Fetched(T),
+    NeedsSignIn,
+    Failed,
+    /// Timed out, or returned a snapshot for another account. The lane keeps its previous state.
+    Skipped,
+}
+
+/// Folds one fetch outcome into the lane's previous state, as Tauri's refresh
+/// does. A fresh snapshot replaces the old one and clears the flag. A skipped
+/// fetch keeps the whole previous state. A failure clears the flag and keeps the
+/// old snapshot. A sign-in rejection sets the flag and keeps the old snapshot.
+pub fn next_lane_state<T>(previous: Option<LaneState<T>>, outcome: LaneOutcome<T>) -> LaneState<T> {
+    match outcome {
+        LaneOutcome::Fetched(snapshot) => LaneState {
+            needs_auth: false,
+            snapshot: Some(snapshot),
+        },
+        LaneOutcome::Skipped => previous.unwrap_or(LaneState {
+            needs_auth: false,
+            snapshot: None,
+        }),
+        LaneOutcome::NeedsSignIn => LaneState {
+            needs_auth: true,
+            snapshot: previous.and_then(|state| state.snapshot),
+        },
+        LaneOutcome::Failed => LaneState {
+            needs_auth: false,
+            snapshot: previous.and_then(|state| state.snapshot),
+        },
+    }
+}
+
+static CODEX_LANES: OnceLock<RwLock<HashMap<String, LaneState<AccountUsageSnapshot>>>> =
+    OnceLock::new();
+
+fn codex_lanes() -> &'static RwLock<HashMap<String, LaneState<AccountUsageSnapshot>>> {
+    CODEX_LANES.get_or_init(|| RwLock::new(HashMap::new()))
+}
+
+/// Replaces the per-account Codex lane states after a refresh round, so an
+/// account removed since the last round drops out.
+pub fn set_codex_lanes(entries: Vec<(String, LaneState<AccountUsageSnapshot>)>) {
+    if let Ok(mut map) = codex_lanes().write() {
+        *map = entries.into_iter().collect();
+    }
+}
+
+/// The last lane state for a Codex account, if a refresh round has set one.
+pub fn codex_lane(account_id: &str) -> Option<LaneState<AccountUsageSnapshot>> {
+    codex_lanes().read().ok()?.get(account_id).cloned()
+}
+
+/// Whether a Codex account's lane was rejected for sign-in on the last round.
+pub fn codex_lane_needs_auth(account_id: &str) -> bool {
+    codex_lanes()
+        .read()
+        .is_ok_and(|map| map.get(account_id).is_some_and(|lane| lane.needs_auth))
 }
 
 fn details() -> &'static RwLock<HashMap<String, ProviderDetail>> {
@@ -1456,6 +1530,63 @@ mod detail_tests {
         assert_eq!(
             claude_plan_note("claude", Some(&renews)),
             Some(PlanNote::Renews("Jan 1, 2027".into()))
+        );
+    }
+}
+
+#[cfg(test)]
+mod codex_lane_tests {
+    use super::*;
+
+    #[test]
+    fn lane_outcome_keeps_last_good_snapshot_unless_fetched() {
+        let fetched = next_lane_state(None, LaneOutcome::Fetched(7u32));
+        assert_eq!(
+            fetched,
+            LaneState {
+                needs_auth: false,
+                snapshot: Some(7)
+            }
+        );
+        let rejected = next_lane_state(Some(fetched), LaneOutcome::NeedsSignIn);
+        assert_eq!(
+            rejected,
+            LaneState {
+                needs_auth: true,
+                snapshot: Some(7)
+            }
+        );
+        let skipped = next_lane_state(Some(rejected.clone()), LaneOutcome::Skipped);
+        assert_eq!(skipped, rejected);
+        let failed = next_lane_state(Some(skipped), LaneOutcome::Failed);
+        assert_eq!(
+            failed,
+            LaneState {
+                needs_auth: false,
+                snapshot: Some(7)
+            }
+        );
+        let recovered = next_lane_state(Some(failed), LaneOutcome::Fetched(9u32));
+        assert_eq!(
+            recovered,
+            LaneState {
+                needs_auth: false,
+                snapshot: Some(9)
+            }
+        );
+        assert_eq!(
+            next_lane_state::<u32>(None, LaneOutcome::NeedsSignIn),
+            LaneState {
+                needs_auth: true,
+                snapshot: None
+            }
+        );
+        assert_eq!(
+            next_lane_state::<u32>(None, LaneOutcome::Skipped),
+            LaneState {
+                needs_auth: false,
+                snapshot: None
+            }
         );
     }
 }
