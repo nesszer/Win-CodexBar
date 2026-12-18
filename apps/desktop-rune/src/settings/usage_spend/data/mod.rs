@@ -3,9 +3,14 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use codexbar::currency::CURRENCIES;
 use serde_json::Value;
+
+mod spend;
 
 /// Largest export the Tauri build writes (`write_usage_spend_export`).
 pub const EXPORT_LIMIT_BYTES: usize = 8 * 1024 * 1024;
@@ -13,15 +18,68 @@ pub const EXPORT_LIMIT_BYTES: usize = 8 * 1024 * 1024;
 /// Seed file read by the proof harness (`CODEXBAR_SEED_SPEND_JSON`).
 const SEED_ENV: &str = "CODEXBAR_SEED_SPEND_JSON";
 
-/// The spend summary the overview renders. Live builds are not ported yet, so
-/// the summary comes from the proof seed; with no seed it is an empty summary.
+/// How long a live summary is reused before the local logs are scanned again.
+const LIVE_TTL: Duration = Duration::from_secs(60);
+
+/// The last live summary and when it was built.
+static LIVE_CACHE: Mutex<Option<(Instant, Value)>> = Mutex::new(None);
+
+/// True while a background scan of the local cost logs is running.
+static BUILDING: AtomicBool = AtomicBool::new(false);
+
+/// The spend summary the overview renders. With `CODEXBAR_SEED_SPEND_JSON` set it
+/// is the seed file. Otherwise it is the last live build from the local cost
+/// logs; when that is missing or older than `LIVE_TTL`, a background thread
+/// rescans and pushes the result into the open Settings window. The UI thread
+/// never scans (the first scan of a large log folder takes minutes).
 pub fn load_summary() -> Value {
+    if let Some(seed) = seed_summary() {
+        return seed;
+    }
+    let cached = LIVE_CACHE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
+    let fresh = cached
+        .as_ref()
+        .is_some_and(|(built_at, _)| built_at.elapsed() < LIVE_TTL);
+    if !fresh {
+        start_live_build();
+    }
+    cached
+        .map(|(_, value)| value)
+        .unwrap_or_else(|| serde_json::json!({ "rows": [] }))
+}
+
+fn start_live_build() {
+    if BUILDING.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let spawned = std::thread::Builder::new()
+        .name("usage-spend-scan".into())
+        .spawn(|| {
+            let value = serde_json::to_value(spend::summary(&[], None, false))
+                .unwrap_or_else(|_| serde_json::json!({ "rows": [] }));
+            *LIVE_CACHE
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) =
+                Some((Instant::now(), value.clone()));
+            BUILDING.store(false, Ordering::Release);
+            if let Some(handle) = super::super::handle() {
+                handle.update(move |s, _| s.panes.usage_spend.overview.summary = Some(value));
+            }
+        });
+    if spawned.is_err() {
+        BUILDING.store(false, Ordering::Release);
+    }
+}
+
+fn seed_summary() -> Option<Value> {
     let raw = std::env::var(SEED_ENV)
         .ok()
         .and_then(|path| std::fs::read_to_string(path).ok());
     raw.and_then(|text| serde_json::from_str::<Value>(&text).ok())
         .filter(Value::is_object)
-        .unwrap_or_else(|| serde_json::json!({ "rows": [] }))
 }
 
 pub fn group_thousands(n: u64) -> String {
