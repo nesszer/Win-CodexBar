@@ -880,6 +880,10 @@ export function generateLibRs(root, members, reexports = new Map()) {
   return (
     `${header ? header + "\n\n" : ""}use codexbar_base::*;\n\n` +
     `pub mod providers {\n` +
+    `    #![allow(\n` +
+    `        dead_code,\n` +
+    `        reason = "provider traits and helpers are shared across modules; not all are consumed in every build"\n` +
+    `    )]\n\n` +
     `    pub use codexbar_provider_kit::providers::*;\n` +
     `${mods}\n` +
     (uses.length > 0 ? `${uses.join("\n")}\n` : "") +
@@ -1239,6 +1243,17 @@ export function apply(root, { dryRun = false } = {}) {
   for (const group of Object.keys(groups).sort()) {
     const members = [...new Set(groups[group])].sort();
     const crateDir = path.join(root, GROUPS_REL, group);
+    // A group crate that already declares every member (e.g. 8a's claude
+    // crate) is hand-kept: leave its Cargo.toml and lib.rs alone.
+    const existingLib = path.join(crateDir, "src", "lib.rs");
+    if (
+      fs.existsSync(existingLib) &&
+      members.every((m) =>
+        new RegExp(`^\\s*pub mod ${m}\\s*;`, "m").test(fs.readFileSync(existingLib, "utf8")),
+      )
+    ) {
+      continue;
+    }
     writeFile(
       path.join(crateDir, "Cargo.toml"),
       generateCargoToml(root, group, providersToml, claudeToml),

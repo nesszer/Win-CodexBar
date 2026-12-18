@@ -688,3 +688,28 @@ test("apply declares group crates in rust/providers/Cargo.toml and forwards feat
     /test-support = \[[^\]]*"codexbar-base\/test-support"[^\]]*"codexbar-provider-kit\/test-support"/,
   );
 });
+
+test("apply puts allow(dead_code) inside the generated providers module", () => {
+  const root = makeRepo();
+  run(root, "propose");
+  const r = run(root, "apply");
+  assert.equal(r.status, 0, r.stderr);
+  const lib = fs.readFileSync(path.join(root, "rust/provider-groups/g01/src/lib.rs"), "utf8");
+  assert.match(lib, /pub mod providers \{\n    #!\[allow\(\n        dead_code,/);
+});
+
+test("apply leaves an existing group crate that already declares its members", () => {
+  const root = makeRepo();
+  run(root, "propose");
+  const groups = readJson(root).groups;
+  const [g] = Object.keys(groups).filter((k) => k.startsWith("g")).sort();
+  const crate = path.join(root, "rust/provider-groups", g);
+  fs.mkdirSync(path.join(crate, "src"), { recursive: true });
+  const kept = "//! hand-kept\n" + groups[g].map((m) => `pub mod ${m};`).join("\n") + "\n";
+  fs.writeFileSync(path.join(crate, "src/lib.rs"), kept);
+  fs.writeFileSync(path.join(crate, "Cargo.toml"), "# hand-kept\n");
+  const r = run(root, "apply");
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(fs.readFileSync(path.join(crate, "src/lib.rs"), "utf8"), kept);
+  assert.equal(fs.readFileSync(path.join(crate, "Cargo.toml"), "utf8"), "# hand-kept\n");
+});
