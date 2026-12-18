@@ -360,3 +360,30 @@ The last ports cost 1.0 MB of exe size (53.1 to 54.1 MB) and no measurable memor
 Gaps that remain: Tauri's WM_EXITSIZEMOVE save hook (GPUI saves after a bounds change), the flyout's always-on-top blur rule, live exchange rates (the offline table is used), lane snapshots not saved across restarts, and the Chinese-duration and scoped-weekly label branches, which are built and tested but not reached from the settings list.
 
 Verdict: GPUI still wins on first paint (about 7x on the flyout, 3x on Settings), memory (about 8x less, one process) and idle CPU (zero). It loses on exe size (+6.1 MB) and time to window handle (+62 ms). Feature parity is now close. The next step is a live pass on screen, not more porting.
+
+## Round 19 (2026-12-18): Settings slowdown found, first live pass
+
+**The Settings slowdown was the harness, not the app.** A per-frame trace (`eval/trace.ps1`) showed GPUI Settings fully drawn by about 245 ms. Windows' open animation finishes by about 400 ms, and from then on every frame was the same. The eval still scored those frames 0.965–0.98 against the final frame because the outer ring of its 48×48 sample grid sits on the window edge, which blends with whatever draws behind the window (a game was running in the VM). `FirstPaint.Match` now skips that ring.
+
+A/B under identical conditions (`.vmq/batch/ab.sh`): the round-16 commit 63cd85144 and HEAD, built back to back and traced 5 runs × 2 each. Warm runs settle at 426–480 ms (round 16) and 430–463 ms (HEAD); content first shows at about 280–315 ms in both. No regression. Round 16's 170 ms came from scoring before the open animation ended.
+
+Rerun with the fixed match (r18c + r18d pooled, warm medians):
+
+| Metric (warm median) | Tauri 0.87.0 | GPUI |
+| --- | --- | --- |
+| Flyout first paint | 1,237 ms (3 warm runs never matched) | 178 ms |
+| Settings first paint | 1,196 ms | 396 ms (outliers 1,216 and 3,058 ms) |
+| Window handle | 46 ms | 108 ms |
+| Private memory, flyout / Settings | 160 / 145 MB | 17.7 / 29.5 MB |
+| Idle CPU per 10 s, flyout / Settings | 39 / 23.5 ms | 0 / 0 ms |
+| Exe size | 48.0 MB | 54.1 MB |
+
+**Live pass** (`eval/live-check.ps1`, seed `seed5.json` with a synthetic Gemini error; background PostMessage input only; settings.json and window_geometry.json restored in `finally`):
+- Snap: Codex, Claude, Gemini, Advanced, About and Menu panes render scrolled top to bottom, in dark and light, plus the flyout in light. Checked by looking at the frames.
+- Copy error: a click shows "Copied", it reverts to "Copy error" after 900 ms, and the clipboard holds `Gemini: Example: the usage endpoint returned HTTP 503 (synthetic).` Checked by frames and a clipboard read.
+- Movable panel: a SetWindowPos move to (300,200) saved `{"flyout_gpui":{"x":308,"y":200}}`. The reopened panel came back at (307,31): y is clamped because the 828-px panel would not fit in the work area. With Movable off it opens at the default spot. The real drag gesture is not tested.
+- Two bugs found and fixed (commit 4238764f4, VM build with no warnings, 253 tests pass, re-snapped): empty sections added a ~70 px blank in the Gemini error view (they now return `div().hidden()`, which flex skips), and Advanced's "Bind IPv4 address" label wrapped one letter per line beside a full-width input (labels now keep at least 140 px).
+
+Not covered: live sign-ins and real provider data, the tray icon and menu pixels, the drag gesture, and DWM facts under `auto`. Noticed but not fixed: Advanced's Server token input is drawn very narrow next to Show.
+
+Verdict: unchanged from round 18, with a cleaner number. GPUI paints the flyout about 7x faster and Settings about 3x faster, uses about 8x less memory in one process and no idle CPU. It loses on exe size (+6.1 MB) and window handle (+62 ms).

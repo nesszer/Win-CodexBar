@@ -4,6 +4,6 @@ robocopy \\Mac\Home\Downloads\gpui-spike-xfer\eval %S%\eval /NFL /NDL /NJH /NJS 
 set O=\\Mac\Home\Downloads\gpui-spike-xfer\live
 if not exist %O% mkdir %O%
 set LIVE_COPY_X=771
-set LIVE_COPY_Y=385
+set LIVE_COPY_Y=324
 set LIVE_COPY_SCROLL=4
 powershell -ExecutionPolicy Bypass -File %S%\eval\live-check.ps1 -Out %O% -Pass %1
