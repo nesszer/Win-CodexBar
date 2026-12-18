@@ -7,9 +7,11 @@ orbs:
 jobs:
   pr-check:
     # Three nodes: node 0 runs ci-rust-checks (helper tests, fmt, clippy), node 1 runs
-    # ci-tests-a and node 2 runs ci-tests-b (see run-circleci-pr-check.ps1). Nodes 1
-    # and 2 each build the full test binaries and run part of the tests by path, so
-    # no node runs all of them. The ci-frontend slice runs on Linux in
+    # ci-tests-a and node 2 runs ci-tests-b (see run-circleci-pr-check.ps1). Since
+    # 2026-12-18 the test nodes split by package: node 1 builds and runs the test
+    # binaries of the provider crates (provider-kit, providers, every provider
+    # group), node 2 those of codexbar-base, codexbar and codexbar-desktop-tauri
+    # plus the generated-type checks. The ci-frontend slice runs on Linux in
     # .github/workflows/frontend-check.yml (ADR 0007).
     parallelism: 3
     executor:

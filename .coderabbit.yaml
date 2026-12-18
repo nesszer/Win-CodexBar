@@ -75,8 +75,8 @@ reviews:
       instructions: >-
         Treat workflow changes as security-sensitive. Flag
         pull_request_target jobs that check out or execute PR code, broad
-        permissions, secrets exposed to fork code, and any automatic trigger
-        added to the manual Blacksmith reserve workflow.
+        permissions, secrets exposed to fork code, and new self-hosted or
+        paid runners added without a budget gate.
   pre_merge_checks:
     docstrings:
       mode: "off"

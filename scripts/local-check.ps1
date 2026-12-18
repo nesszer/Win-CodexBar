@@ -282,7 +282,7 @@ function Invoke-WorktreeStorageAudit {
 # (see .circleci/config.yml): node 0 runs ci-rust-checks, node 1 runs
 # ci-tests-a and node 2 runs ci-tests-b. ci-frontend runs on Linux in
 # .github/workflows/frontend-check.yml. -Slice ci runs every step
-# once; Blacksmith, fork validation and local runs use it. The fast checks run first, so a mistake there fails in about a
+# once; fork validation and local runs use it. The fast checks run first, so a mistake there fails in about a
 # minute; clippy, the Rust test build and tests come last.
 if ($Slice -ne '') {
     Push-Location $RepoRoot

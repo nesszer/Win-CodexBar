@@ -3,6 +3,10 @@ name: Interaction guard
 on:
   issues:
     types: [opened, reopened]
+  # GitHub's default policy for public repos blocks pull_request_target, so
+  # these runs have ended in startup_failure since 2026-12-03 until a repo
+  # Actions policy allows the trigger (see .github/CI.md). The job checks out
+  # only the default branch and never runs PR code.
   pull_request_target:
     types: [opened, reopened]
 
@@ -16,7 +20,7 @@ jobs:
     # Skip maintainer-authored events entirely: no runner spin-up. The guard only
     # exists for untrusted authors. Keep this tiny Node policy job on GitHub's
     # standard Ubuntu runner, which is free for this public repository, so the
-    # Blacksmith allowance stays for the frontend check and manual Windows backup CI.
+    # Blacksmith allowance stays for the frontend check.
     if: >-
       vars.CI_BUDGET_MODE != 'off' &&
       !contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'),

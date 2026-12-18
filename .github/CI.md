@@ -10,9 +10,15 @@ Win-CodexBar separates continuous validation from release signing.
 - Blacksmith Linux runs the frontend slice on PRs in
   .github/workflows/frontend-check.yml (status "Frontend check"), only when
   frontend inputs changed. See "Frontend check (Blacksmith Linux)" below.
-- Blacksmith Windows remains a manual reserve workflow in
-  .github/workflows/pr-check.yml.
-- interaction-guard.yml is a lightweight GitHub-hosted policy guard.
+- interaction-guard.yml is a lightweight GitHub-hosted policy guard. Its issue
+  runs work, but its pull_request_target runs have ended in startup_failure
+  since 2026-12-03: GitHub's default Actions policy blocks pull_request_target
+  on public repositories. Re-enabling PR runs needs a repo Actions event
+  policy that allows pull_request_target for this workflow (Settings > Actions
+  policies; see
+  https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target).
+  There is no hosted Windows fallback since 2026-12-18, when the manual
+  Blacksmith Windows workflow was deleted.
 
 ## CircleCI validation
 
@@ -44,8 +50,8 @@ GitHub still shows one status, `ci/circleci: pr-check`:
   CircleCI. It moved to Linux on 2026-12-17 (ADR 0007); until then it was
   node 2 and the test-b slice was node 3, which the history below refers to.
 - `-Slice ci` runs every step once, in the order below: the fast checks,
-  then the frontend, then clippy and the Rust tests. Blacksmith, fork
-  validation and local runs use it.
+  then the frontend, then clippy and the Rust tests. Fork validation and
+  local runs use it.
 
 The test nodes set the run time, because each test build has to finish before
 its tests. Measured on PRs without Rust changes (2026-12-10), the warm
@@ -108,8 +114,7 @@ seconds are written to
 
 The build caches (`pr-check-target-v6` and `pr-check-cargo-v2`) still
 restore code that later runs execute: build-script and proc-macro binaries and
-crate sources. (`pr-check-pnpm-v2` is no longer written since the frontend
-slice left CircleCI.) They are kept on
+crate sources. They are kept on
 purpose (decided 2026-12-09) because of where the trust boundary sits:
 - Only people with push access can start a pipeline that writes them. Fork PRs
   never run on CircleCI.
@@ -489,8 +494,9 @@ in GitHub Actions because SignPath verifies GitHub-hosted build provenance.
 There is no parallel CircleCI tag build.
 
 Keep the existing CircleCI budget gates, cache reuse, and auto-cancel settings.
-Use the manual Blacksmith Windows workflow only when an independent Windows
-result is needed.
+There is no hosted Windows fallback since 2026-12-18. An independent Windows
+result comes from a local `-Slice ci` run on a Windows host or on the Parallels
+VM (`scripts/vm.sh`).
 
 ## Frontend check (Blacksmith Linux)
 

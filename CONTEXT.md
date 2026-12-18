@@ -9,14 +9,13 @@ Trigger rules, caches, fork PRs and the release workflow are in [`.github/CI.md`
 - **CircleCI Windows** runs the hosted PR and `main` check (`pr-check`). It builds no releases.
 - **GitHub Actions Windows** (`windows-latest`) builds, signs and drafts tagged releases in `.github/workflows/release.yml`.
 - **Blacksmith Linux** runs the frontend slice (`-Slice ci-frontend`) in `.github/workflows/frontend-check.yml` on PRs whose changes reach the frontend.
-- **Blacksmith Windows** runs `.github/workflows/pr-check.yml` by manual dispatch only, as a reserve or second opinion.
 - **GitHub-hosted Ubuntu** (`ubuntu-latest`) runs the interaction guard for authors who are not owners, members or collaborators.
 
-The CircleCI Rust slices and the Blacksmith Linux frontend slice together cover `scripts/local-check.ps1 -Slice ci`, which the Blacksmith Windows reserve runs whole.
+The CircleCI Rust slices and the Blacksmith Linux frontend slice together cover `scripts/local-check.ps1 -Slice ci`.
 
 ## Blacksmith pool
 
-Win-CodexBar shares its Blacksmith allowance with `linear-cli`. Win-CodexBar spends it on two things: the frontend check on the cheapest Linux runner, only for PRs that change frontend inputs and never for merge-queue or fork runs, and the manual Windows reserve. Don't run the Windows reserve beside a healthy CircleCI run. When the allowance runs out, set the Actions variable `FRONTEND_CHECK_RUNNER` to `ubuntu-latest` (see `.github/CI.md`).
+Win-CodexBar shares its Blacksmith allowance with `linear-cli`. Win-CodexBar spends it on the frontend check only, on the cheapest Linux runner, only for PRs that change frontend inputs and never for merge-queue or fork runs. When the allowance runs out, set the Actions variable `FRONTEND_CHECK_RUNNER` to `ubuntu-latest` (see `.github/CI.md`).
 
 The original split between the repos was about **60% Win-CodexBar, 30% linear-cli and 10% buffer**. That split is budget history. It is not a reason to run duplicate checks.
 
@@ -24,11 +23,11 @@ The original split between the repos was about **60% Win-CodexBar, 30% linear-cl
 
 `CI_BUDGET_MODE` is the emergency stop for hosted checks. It takes `normal`, `thin` or `off`. Unset or empty means `normal`.
 
-| Mode | CircleCI PR check | Frontend check | Interaction guard | Blacksmith reserve | Release |
-| --- | --- | --- | --- | --- | --- |
-| `normal` | runs when in scope | runs when frontend inputs change | runs when needed | manual only | GitHub Actions on a canonical `vX.Y.Z` tag |
-| `thin` | runs when in scope | runs when frontend inputs change | runs when needed | manual only | GitHub Actions on a canonical `vX.Y.Z` tag |
-| `off` | skips | skips | skips | skips | GitHub Actions on a canonical `vX.Y.Z` tag |
+| Mode | CircleCI PR check | Frontend check | Interaction guard | Release |
+| --- | --- | --- | --- | --- |
+| `normal` | runs when in scope | runs when frontend inputs change | runs when needed | GitHub Actions on a canonical `vX.Y.Z` tag |
+| `thin` | runs when in scope | runs when frontend inputs change | runs when needed | GitHub Actions on a canonical `vX.Y.Z` tag |
+| `off` | skips | skips | skips | GitHub Actions on a canonical `vX.Y.Z` tag |
 
 The release workflow triggers on any `v*.*.*` tag, then fails at once unless the tag is canonical `vX.Y.Z` (no leading zeros, no suffix). Only canonical tags produce a draft release.
 
@@ -41,7 +40,7 @@ A PR whose diff is docs-only or frontend-only also skips the Windows check: the 
 Set the variable in each CI service's settings, not in source code:
 
 - CircleCI: Project Settings > Environment Variables > `CI_BUDGET_MODE`. The `pr-check` gate reads it.
-- GitHub Actions: Settings > Secrets and variables > Actions > Variables. `pr-check.yml`, `frontend-check.yml` and `interaction-guard.yml` read it.
+- GitHub Actions: Settings > Secrets and variables > Actions > Variables. `frontend-check.yml` and `interaction-guard.yml` read it.
 
 `release.yml` doesn't read `CI_BUDGET_MODE`, so budget mode never stops a tagged release.
 

@@ -140,3 +140,6 @@ Added 2026-10-12. The decision above is kept as history.
   steps.
 - The `-Slice ci` check now has 12 steps, including oxlint and the anti-slop
   checks. `CONTEXT.md` under "Local check slice" lists them.
+- Update (2026-12-18): `.github/workflows/pr-check.yml` was deleted. Its
+  last run was 2026-09-12 and its last five runs failed or were cancelled.
+  CircleCI Windows is the only hosted Windows check.
