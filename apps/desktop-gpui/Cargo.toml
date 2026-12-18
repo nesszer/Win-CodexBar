@@ -27,7 +27,15 @@ global-hotkey = "0.7"
 # Float bar: WS_EX_NOACTIVATE and click-through on its HWND. Both are already
 # in the lockfile through gpui_platform_windows.
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Controls_Dialogs",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_Imaging",
+    "Win32_System_Com",
+    "Win32_Storage_Xps",
+] }
 raw-window-handle = "0.6"
 
 # Demand-driven frames on Windows; see vendor/gpui_platform_windows/PATCHED.md.

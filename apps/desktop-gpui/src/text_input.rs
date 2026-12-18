@@ -9,8 +9,8 @@ use gpui::{
     App, Bounds, ClipboardItem, Context, CursorStyle, ElementId, ElementInputHandler, Entity,
     EntityInputHandler, EventEmitter, FocusHandle, Focusable, GlobalElementId, KeyBinding,
     LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point,
-    ShapedLine, SharedString, Style, TextRun, UTF16Selection, UnderlineStyle, Window, actions, div,
-    fill, point, prelude::*, px, relative, rgb, rgba, size,
+    ShapedLine, SharedString, Style, Subscription, TextRun, UTF16Selection, UnderlineStyle, Window,
+    actions, div, fill, point, prelude::*, px, relative, rgb, rgba, size,
 };
 
 use crate::{TEXT, TEXT_2, white};
@@ -69,6 +69,8 @@ pub enum TextInputEvent {
     Cancel,
     /// Any edit.
     Changed,
+    /// Focus left the box: the current text (Tauri's onBlur).
+    Blur(String),
 }
 
 pub struct TextInput {
@@ -83,6 +85,8 @@ pub struct TextInput {
     last_display: SharedString,
     last_bounds: Option<Bounds<Pixels>>,
     is_selecting: bool,
+    /// on_blur needs a Window, which new() doesn't get; made on first render.
+    blur_sub: Option<Subscription>,
 }
 
 impl EventEmitter<TextInputEvent> for TextInput {}
@@ -101,6 +105,7 @@ impl TextInput {
             last_display: SharedString::default(),
             last_bounds: None,
             is_selecting: false,
+            blur_sub: None,
         }
     }
 
@@ -753,6 +758,12 @@ impl Element for TextElement {
 impl Render for TextInput {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let focused = self.focus_handle.is_focused(window);
+        if self.blur_sub.is_none() {
+            let handle = self.focus_handle.clone();
+            self.blur_sub = Some(cx.on_blur(&handle, window, |this, _, cx| {
+                cx.emit(TextInputEvent::Blur(this.content.to_string()));
+            }));
+        }
         div()
             .flex()
             .items_center()

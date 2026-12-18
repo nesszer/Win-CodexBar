@@ -1,5 +1,6 @@
 #!/bin/bash
 # One-VM build and eval queue for the parallel GPUI port.
+#   vmq.sh <worker> check      cargo check only (fastest; use it while editing)
 #   vmq.sh <worker> build      release build only; prints errors and warnings
 #   vmq.sh <worker> test       release build + unit tests
 #   vmq.sh <worker> eval <steps.txt> [pane-id] [settings.json] [usage-spend-seed.json] [usage-seed.json]
@@ -40,7 +41,7 @@ rsync -r --checksum --delete "$ST/apps/desktop-gpui/src/" "$X/src/"
 rsync -r --checksum "$ST/apps/desktop-gpui/eval/" "$X/eval/"
 rsync -r --checksum "$ST/apps/desktop-gpui/assets/" "$X/assets/"
 rsync -r --checksum --delete "$ST/rust/src/" "$X/_rust/src/"
-cmd=vm-build-notest.cmd; [ "$mode" = test ] && cmd=vm-build.cmd
+cmd=vm-build-notest.cmd; [ "$mode" = test ] && cmd=vm-build.cmd; [ "$mode" = check ] && cmd=vm-check.cmd
 rm -f "$X/build.log"
 perl -e 'alarm 900; exec @ARGV' prlctl exec "Windows 11" --current-user cmd /c "\\\\Mac\\Home\\Downloads\\gpui-spike-xfer\\$cmd" > "$OUT/vm.txt" 2>&1
 grep -E "^(BUILD|TEST)" "$OUT/vm.txt"

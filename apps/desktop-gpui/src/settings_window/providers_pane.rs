@@ -38,6 +38,10 @@ pub(crate) struct ProvidersState {
     /// Text boxes by "<section>:<provider>[:<part>]", made on first render.
     inputs: std::cell::RefCell<std::collections::HashMap<String, gpui::Entity<TextInput>>>,
     subs: std::cell::RefCell<Vec<gpui::Subscription>>,
+    /// Keys whose box already has a blur handler (prov_field_on_blur).
+    blur_keys: std::cell::RefCell<std::collections::HashSet<String>>,
+    /// Inline error line per section key (Tauri's role="alert" lines); see prov_error.
+    errors: std::cell::RefCell<std::collections::HashMap<String, String>>,
     /// Sections with an open edit form, by the same kind of key.
     pub(crate) editing: std::collections::HashSet<String>,
 }
@@ -49,6 +53,8 @@ impl ProvidersState {
             providers: crate::load_providers(),
             inputs: Default::default(),
             subs: Default::default(),
+            blur_keys: Default::default(),
+            errors: Default::default(),
             editing: Default::default(),
         }
     }
@@ -110,6 +116,56 @@ impl SettingsView {
             .borrow_mut()
             .insert(key.to_string(), entity.clone());
         entity
+    }
+
+    /// Runs `on_blur` with the box's text when focus leaves the box at `key` (Tauri's
+    /// blur-save). Call it right after prov_field; repeat calls for the same key are ignored.
+    pub(crate) fn prov_field_on_blur(
+        &self,
+        key: &str,
+        on_blur: impl Fn(&mut SettingsView, String, &mut Context<SettingsView>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        if !self
+            .providers
+            .blur_keys
+            .borrow_mut()
+            .insert(key.to_string())
+        {
+            return;
+        }
+        let Some(entity) = self.providers.inputs.borrow().get(key).cloned() else {
+            self.providers.blur_keys.borrow_mut().remove(key);
+            return;
+        };
+        let sub = cx.subscribe(&entity, move |this, _, ev: &TextInputEvent, cx| {
+            if let TextInputEvent::Blur(t) = ev {
+                on_blur(this, t.clone(), cx);
+                cx.notify();
+            }
+        });
+        self.providers.subs.borrow_mut().push(sub);
+    }
+
+    /// Sets (Some) or clears (None) the inline error line for `key`.
+    pub(crate) fn prov_error_set(&self, key: &str, error: Option<String>) {
+        let mut errors = self.providers.errors.borrow_mut();
+        match error {
+            Some(e) => errors.insert(key.to_string(), e),
+            None => errors.remove(key),
+        };
+    }
+
+    /// The inline error line for `key`, in the error color, or None when there is none.
+    pub(crate) fn prov_error(&self, key: &str) -> Option<AnyElement> {
+        let msg = self.providers.errors.borrow().get(key).cloned()?;
+        Some(
+            div()
+                .text_size(px(12.0))
+                .text_color(rgb(ERROR))
+                .child(SharedString::from(msg))
+                .into_any_element(),
+        )
     }
 
     /// Current text of the box at `key` ("" when it was never drawn).
