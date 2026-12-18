@@ -5,9 +5,6 @@ edition = "2024"
 publish = false
 description = "Spike: CodexBar tray panel drawn with GPUI instead of Tauri/WebView2"
 
-# Own workspace so the spike never touches the root Cargo.lock.
-[workspace]
-
 [dependencies]
 gpui = "0.3.0"
 gpui_platform = { version = "0.3.0", features = ["font-kit"] }
@@ -15,7 +12,7 @@ serde_json = "1"
 # Already in the lockfile through codexbar; derives for the Usage & Spend summary.
 serde = { version = "1", features = ["derive"] }
 # Live data: the shared backend the Tauri shell also uses.
-codexbar = { path = "../../rust" }
+codexbar = { path = "../../rust/app" }
 chrono = "0.4"
 tokio = { version = "1", features = ["rt-multi-thread", "time", "sync"] }
 futures = "0.3"
@@ -39,16 +36,3 @@ windows = { version = "0.62", features = [
 ] }
 raw-window-handle = "0.6"
 
-# Demand-driven frames on Windows; see vendor/gpui_platform_windows/PATCHED.md.
-[patch.crates-io]
-gpui_platform_windows = { path = "vendor/gpui_platform_windows" }
-# The Tauri shell's patched tray-icon (full-length tooltips; vendor/tray-icon/PATCHED.md).
-tray-icon = { path = "../../vendor/tray-icon" }
-
-[profile.release]
-opt-level = 3
-# Fat LTO, one codegen unit and no unwinding tables: smaller exe, faster start.
-lto = true
-codegen-units = 1
-panic = "abort"
-strip = true
