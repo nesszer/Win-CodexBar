@@ -66,22 +66,6 @@ impl ProvidersState {
     }
 }
 
-/// Placeholder group for a section with no GPUI port yet.
-pub(crate) fn not_ported_section(name: &str) -> Div {
-    SettingsView::group(
-        Some(name.to_string().into()),
-        vec![
-            div()
-                .py(px(10.0))
-                .text_size(px(12.0))
-                .text_color(rgb(crate::theme::current().text_2))
-                .child("Not ported to GPUI yet.")
-                .into_any_element(),
-        ],
-        None,
-    )
-}
-
 /// Stacks section output in one column (Tauri's SettingsGroup wrapper).
 fn stack(children: Vec<Div>) -> Div {
     children
@@ -292,8 +276,11 @@ impl SettingsView {
 
         let is_gateway = matches!(cli, "wayfinder" | "bifrost" | "aixy" | "clawrouter");
         let mut connection: Vec<Div> = vec![self.prov_usage_source(id, cx)];
-        // TODO: hide CookieSource per usage-source policy (Tauri shouldShowCookieSource); needs live usage source.
-        connection.push(self.prov_cookie_source(id, cx));
+        // Tauri shouldShowCookieSource: some usage sources hide the cookie source picker.
+        let source = self.settings.usage_source(id).to_string();
+        if usage_source::should_show_cookie_source(cli, Some(&source)) {
+            connection.push(self.prov_cookie_source(id, cx));
+        }
         if cli == "muse" {
             connection.push(self.prov_muse_browser_team(id, cx));
         }

@@ -3,12 +3,14 @@
 //! spend, last-known usage, the session forecast line, Switch and Re-authenticate
 //! buttons). A successful switch or re-authenticate re-reads the list and refreshes
 //! the tray and settings (`tray::sync`, `settings_changed`). Backend calls run on
-//! the background executor. Not ported: the reconciliation status line and its
-//! outcome handling (Tauri's useClaudeReconciliation; `switch_claude_account` takes a
-//! managed-account id, not a swap slot), Tauri's process-wide mutation locks (a busy
-//! flag stands in), and last-good provenance (lib/claudeSwapProvenance.ts).
+//! the background executor. Each action opens a reconciliation generation
+//! (claude_reconcile.rs, Tauri's useClaudeReconciliation) and shows "Refreshing Claude
+//! usage…" until the reload after it completes the generation. Not ported: Tauri's
+//! process-wide mutation locks (a busy flag stands in) and last-good provenance
+//! (lib/claudeSwapProvenance.ts).
 
 use super::*;
+use crate::claude_reconcile::{self, ClaudeReconciliationState, ClaudeReconciliationStatus};
 use codexbar::providers::claude::claude_swap::{
     self, ClaudeSwapAccount, ClaudeSwapAccountAction, ClaudeSwapAccountList, ClaudeSwapAccountRow,
     ClaudeSwapAccountSource, ClaudeSwapUsageStatus,
@@ -54,6 +56,7 @@ struct SwapSection {
     list_error: Option<String>,
     error: Option<String>,
     message: Option<String>,
+    reconcile: ClaudeReconciliationState,
 }
 
 thread_local! {
@@ -352,12 +355,14 @@ fn swap_run(cx: &mut Context<SettingsView>, ctx: SwapCtx, op: SwapOp, done: Stri
     if SWAP_SECTION.with(|s| s.borrow().busy) {
         return;
     }
-    SWAP_SECTION.with(|s| {
+    let token = SWAP_SECTION.with(|s| {
         let mut s = s.borrow_mut();
         s.busy = true;
         s.error = None;
         s.message = None;
+        s.reconcile.begin().0
     });
+    cx.notify();
     let target = ctx.target.clone();
     let task = cx.background_executor().spawn(async move {
         let outcome = run_swap_op(&ctx.path, ctx.source, op);
@@ -370,6 +375,10 @@ fn swap_run(cx: &mut Context<SettingsView>, ctx: SwapCtx, op: SwapOp, done: Stri
         SWAP_SECTION.with(|s| {
             let mut s = s.borrow_mut();
             s.busy = false;
+            let step = outcome.as_ref().map(|_| ()).map_err(Clone::clone);
+            let reload = listed.as_ref().map(|_| ()).map_err(Clone::clone);
+            s.reconcile
+                .complete(token, claude_reconcile::result_from_steps(step, reload));
             match outcome {
                 Ok(None) => s.message = Some(done),
                 Ok(Some(warning)) => {
@@ -570,9 +579,12 @@ impl SettingsView {
         if SWAP_SECTION.with(|s| s.borrow().target != ctx.target) {
             swap_load(cx, ctx.clone());
         }
-        let (busy, accounts, list_error, error, message) = SWAP_SECTION.with(|s| {
+        let (reconciling, busy, accounts, list_error, error, message) = SWAP_SECTION.with(|s| {
             let s = s.borrow();
             (
+                s.reconcile
+                    .snapshot()
+                    .is_some_and(|snap| snap.status == ClaudeReconciliationStatus::Pending),
                 s.busy,
                 s.accounts.clone(),
                 s.list_error.clone(),
@@ -617,6 +629,10 @@ impl SettingsView {
         let has_error = error.is_some() || list_error.is_some();
         let mut fields: Vec<AnyElement> =
             vec![swap_line(status, 12.0, pal.text_2).into_any_element()];
+        if reconciling {
+            let line = self.t(K::ClaudeSwapReconciling).to_string();
+            fields.push(swap_line(line, 12.0, pal.text_2).into_any_element());
+        }
         if let Some(message) = message {
             fields.push(swap_line(message, 12.0, pal.accent).into_any_element());
         }

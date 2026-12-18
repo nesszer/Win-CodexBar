@@ -287,8 +287,7 @@ fn usage_source_policy(id: &str) -> Option<UsagePolicy> {
     })
 }
 
-/// Port of shouldShowCookieSource. Intended for the cookie-source section, which is not ported yet.
-#[allow(dead_code)]
+/// Port of shouldShowCookieSource; providers_pane.rs gates the cookie-source section with it.
 pub(crate) fn should_show_cookie_source(id: &str, usage_source: Option<&str>) -> bool {
     let hidden = usage_source_policy(id)
         .is_some_and(|p| p.hide_cookie.contains(&usage_source.unwrap_or("auto")));

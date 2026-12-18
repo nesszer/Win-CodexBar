@@ -1,7 +1,7 @@
 //! Ported: the enable toggle (ProviderEnabled), the refresh button (ActionRefresh, refreshes all providers because
 //! GPUI has no per-provider refresh), and the Source, Updated, Account and Plan rows. Account is hidden when
 //! hide_personal_info is on, as in Tauri; otherwise it is the email, else the seed's organization. AuthType comes from
-//! the seed when it carries one, otherwise it is a captioned row. The header (title, subtitle) lives in providers_pane.rs.
+//! the seed when it carries one; with no auth type the row is omitted, as in Tauri. The header (title, subtitle) lives in providers_pane.rs.
 
 use super::*;
 use crate::model::{provider_detail, relative_updated};
@@ -13,15 +13,6 @@ fn value_text(pal: crate::theme::Palette, text: String) -> AnyElement {
         .text_size(px(12.0))
         .text_color(rgb(pal.text))
         .child(text)
-        .into_any_element()
-}
-
-/// A value that is not ported yet, shown as a caption, never hidden.
-fn not_ported_value(pal: crate::theme::Palette) -> AnyElement {
-    div()
-        .text_size(px(11.0))
-        .text_color(rgb(pal.text_2))
-        .child("Not ported to GPUI yet.")
         .into_any_element()
 }
 
@@ -138,16 +129,14 @@ impl SettingsView {
             let auth = provider_detail(cli)
                 .and_then(|d| d.auth_type)
                 .filter(|a| !a.trim().is_empty());
-            let auth_control = match auth {
-                Some(auth) => value_text(pal, auth),
-                None => not_ported_value(pal),
-            };
-            rows.push(SettingsView::field_in(
-                pal,
-                self.t(K::AuthType),
-                None,
-                auth_control,
-            ));
+            if let Some(auth) = auth {
+                rows.push(SettingsView::field_in(
+                    pal,
+                    self.t(K::AuthType),
+                    None,
+                    value_text(pal, auth),
+                ));
+            }
         }
 
         SettingsView::group_in(pal, None, rows, None)

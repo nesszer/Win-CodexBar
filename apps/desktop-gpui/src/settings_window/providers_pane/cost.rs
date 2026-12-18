@@ -1,19 +1,14 @@
 //! Tauri: surfaces/settings/providers/sections/CostSection.tsx (54 lines).
-//! Ported: the used amount, the limit (only when the seed has one) and the reset date (raw, as Tauri shows it).
-//! Not ported: currency conversion; when the preferred currency differs, the used row gets a captioned note.
-//! The amount is formatted here as "CODE 0.00", not with the Tauri Intl formatter.
+//! Ported: the used amount and the limit (only when the seed has one), shown in the preferred currency when it differs
+//! from the source currency, with Tauri's formatDisplayCurrency rule (converted amount, currency symbol, two decimals).
+//! Rates are the offline table (codexbar::currency::fallback_rates); the reset date is raw, as Tauri shows it.
+//! Not ported: live exchange rates. Tauri fetches them, caches them and falls back to the offline table
+//! (commands/currency.rs); GPUI always converts with the offline table. Intl digit rules (e.g. JPY) are not matched:
+//! amounts always get two decimals.
 //! Limit and reset come from model.rs provider_detail (the seed file).
 
 use super::*;
 use crate::model::provider_detail;
-
-fn cost_not_ported() -> AnyElement {
-    div()
-        .text_size(px(11.0))
-        .text_color(rgb(crate::theme::current().text_2))
-        .child("Not ported to GPUI yet.")
-        .into_any_element()
-}
 
 fn cost_text(text: String) -> AnyElement {
     div()
@@ -21,6 +16,28 @@ fn cost_text(text: String) -> AnyElement {
         .text_color(rgb(crate::theme::current().text))
         .child(SharedString::from(text))
         .into_any_element()
+}
+
+/// Tauri formatDisplayCurrency for one amount. `preferred` is already normalized ("AUTO" or a supported code).
+/// AUTO, or the same code as the source, shows the source amount as "CODE 0.00". Otherwise the amount is converted
+/// with the offline rates and shown with the currency symbol; when no rate exists the source amount is shown.
+fn cost_amount(amount: f64, source: &str, preferred: &str) -> String {
+    let source_text = format!("{source} {amount:.2}");
+    if preferred == "AUTO" || preferred == source || !amount.is_finite() {
+        return source_text;
+    }
+    let rates = codexbar::currency::sanitize_rates(&codexbar::currency::fallback_rates());
+    let Some(converted) = codexbar::currency::convert_amount(amount, source, preferred, &rates)
+    else {
+        return source_text;
+    };
+    match codexbar::currency::CURRENCIES
+        .iter()
+        .find(|c| c.code == preferred)
+    {
+        Some(info) => format!("{}{converted:.2}", info.symbol),
+        None => format!("{preferred} {converted:.2}"),
+    }
 }
 
 impl SettingsView {
@@ -36,30 +53,20 @@ impl SettingsView {
             return div();
         };
         let detail = provider_detail(cli);
-        let preferred = self.settings.preferred_currency_code.as_str();
-
-        let mut used = div()
-            .flex()
-            .flex_col()
-            .gap(px(4.0))
-            .child(cost_text(format!(
-                "{} {:.2}",
-                cost.currency_code, cost.used
-            )));
-        if preferred != "AUTO" && preferred != cost.currency_code {
-            used = used.child(cost_not_ported());
-        }
+        let preferred = codexbar::currency::normalize_preferred_currency(
+            &self.settings.preferred_currency_code,
+        );
 
         let mut rows: Vec<AnyElement> = vec![SettingsView::field(
             self.t(K::DetailCostUsed),
             None,
-            used.into_any_element(),
+            cost_text(cost_amount(cost.used, &cost.currency_code, &preferred)),
         )];
         if let Some(limit) = detail.as_ref().and_then(|d| d.cost_limit) {
             rows.push(SettingsView::field(
                 self.t(K::DetailCostLimit),
                 None,
-                cost_text(format!("{} {:.2}", cost.currency_code, limit)),
+                cost_text(cost_amount(limit, &cost.currency_code, &preferred)),
             ));
         }
         if let Some(resets) = detail.as_ref().and_then(|d| d.cost_resets_at.clone()) {
@@ -71,5 +78,32 @@ impl SettingsView {
         }
 
         SettingsView::group(Some(self.t(K::DetailCostTitle)), rows, None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cost_amount_keeps_source_text_for_auto_and_same_currency() {
+        assert_eq!(cost_amount(12.5, "USD", "AUTO"), "USD 12.50");
+        assert_eq!(cost_amount(12.5, "USD", "USD"), "USD 12.50");
+    }
+
+    #[test]
+    fn cost_amount_converts_with_symbol_and_falls_back_without_rate() {
+        let rates = codexbar::currency::sanitize_rates(&codexbar::currency::fallback_rates());
+        let expected = codexbar::currency::convert_amount(10.0, "USD", "EUR", &rates).unwrap();
+        let symbol = codexbar::currency::CURRENCIES
+            .iter()
+            .find(|c| c.code == "EUR")
+            .unwrap()
+            .symbol;
+        assert_eq!(
+            cost_amount(10.0, "USD", "EUR"),
+            format!("{symbol}{expected:.2}")
+        );
+        assert_eq!(cost_amount(10.0, "XXX", "EUR"), "XXX 10.00");
     }
 }
