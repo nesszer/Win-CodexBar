@@ -566,3 +566,17 @@ async fn web_and_cli_sources_are_unsupported() {
         ));
     }
 }
+
+#[test]
+fn fallback_keys_sort_by_utf16_code_units_like_javascript() {
+    // U+1F600 is the surrogate pair D83D DE00 in UTF-16, so it sorts before
+    // U+FF21 there, though after it in UTF-8 byte order.
+    let payload = serde_json::json!({
+        "limits": {
+            "\u{1F600}": { "used": 9, "limit": 10, "window": "1h" },
+            "\u{FF21}": { "used": 1, "limit": 10, "window": "5h" }
+        }
+    });
+    let parsed = parse_quotas(&payload).expect("payload parses");
+    assert_eq!(parsed.primary.as_ref().map(|q| q.used_percent), Some(90.0));
+}
