@@ -2,13 +2,15 @@
 //! Composition, frozen 2026-12-18: the detail view is `core` (header, enable, options, usage,
 //! identity, quota warnings), then `credentials` (API keys, cookies, credential sources), then
 //! `accounts` (token, Codex, Claude, Claude swap, Grok accounts, switcher), then `charts`
-//! (usage charts, pace, burndown, item visibility). Piece C2 owns `core.rs` and this file's
+//! (usage charts, pace, burndown, item visibility). `usage` (added 2026-12-19) sits right after
+//! `core`: usage rows, cost and usage details, the pace chart and the issue notice. Piece C2 owns `core.rs` and this file's
 //! layout details; C3 owns `credentials.rs` and `accounts.rs`; C4 owns `charts.rs`.
 
 pub mod accounts;
 pub mod charts;
 pub mod core;
 pub mod credentials;
+pub mod usage;
 
 use rune::{Cx, El, col};
 use rune_kit::Kit;
@@ -21,6 +23,7 @@ pub struct State {
     pub credentials: credentials::State,
     pub accounts: accounts::State,
     pub charts: charts::State,
+    pub usage: usage::State,
 }
 
 pub fn view(s: &SettingsWin, cx: &mut Cx<SettingsWin>, k: &Kit, layer: &mut Vec<El>) -> El {
@@ -30,6 +33,7 @@ pub fn view(s: &SettingsWin, cx: &mut Cx<SettingsWin>, k: &Kit, layer: &mut Vec<
     let mut c = col().key("provider").gap(20.0);
     for part in [
         core::sections(s, id, cx, k, layer),
+        usage::sections(s, id, cx, k, layer),
         credentials::sections(s, id, cx, k, layer),
         accounts::sections(s, id, cx, k, layer),
         charts::sections(s, id, cx, k, layer),

@@ -6,7 +6,7 @@
 //! - `PanelState::content_height()` is the flyout height in logical px for the current data.
 //! - `view` draws the whole flyout.
 
-mod model;
+pub(crate) mod model;
 mod theme;
 
 use chrono::{DateTime, Utc};
