@@ -561,7 +561,7 @@ fn swap_card(a: &ClaudeSwapAccount, quota: &Quota, labels: &SwapLabels) -> SwapC
 impl SettingsView {
     pub(crate) fn prov_claude_swap_accounts(&self, id: ProviderId, cx: &mut Context<Self>) -> Div {
         if !matches!(id, ProviderId::Claude) || !self.settings.claude_swap_enabled() {
-            return div();
+            return div().hidden();
         }
         let source = self.settings.claude_swap_source();
         let path = self

@@ -273,11 +273,11 @@ impl SettingsView {
     pub(crate) fn prov_usage(&self, id: ProviderId, _cx: &mut Context<Self>) -> Div {
         let cli = id.cli_name();
         let Some(entry) = self.providers.providers.iter().find(|p| p.id == cli) else {
-            return div();
+            return div().hidden();
         };
         // Tauri renders nothing without a live snapshot.
         if !entry.error.as_deref().is_none_or(str::is_empty) {
-            return div();
+            return div().hidden();
         }
         let display = Display::from_settings(&self.settings, &self.providers.providers);
         let hidden = self.settings.hidden_usage_item_ids(id);
@@ -295,7 +295,7 @@ impl SettingsView {
             shown.push((usage_rank(&key), r));
         }
         if shown.is_empty() {
-            return div();
+            return div().hidden();
         }
         shown.sort_by_key(|(rank, _)| *rank);
         let lang = self.lang();

@@ -531,7 +531,7 @@ impl SettingsView {
             return self.prov_api_usage_chart(id, cx);
         }
         if !matches!(key, "claude" | "codex" | "muse" | "openai" | "pi") {
-            return div();
+            return div().hidden();
         }
         let provider = self.providers.providers.iter().find(|p| p.id == key);
         let email = provider.and_then(|p| p.email.clone());

@@ -67,6 +67,8 @@ impl ProvidersState {
 }
 
 /// Stacks section output in one column (Tauri's SettingsGroup wrapper).
+/// Sections with nothing to show return `div().hidden()` (display: none), which flex
+/// layout skips, so it adds no gap.
 fn stack(children: Vec<Div>) -> Div {
     children
         .into_iter()

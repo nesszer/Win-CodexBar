@@ -251,7 +251,7 @@ impl SettingsView {
     pub(crate) fn prov_cookie(&self, id: ProviderId, cx: &mut Context<Self>) -> Div {
         // Tauri renders nothing for providers without a cookie domain.
         if id.cookie_domain().is_none() {
-            return div();
+            return div().hidden();
         }
         let cli = id.cli_name();
         ensure_browsers_loaded(id, cx);

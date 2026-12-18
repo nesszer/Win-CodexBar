@@ -442,7 +442,7 @@ impl SettingsView {
             }
         }
         if items.is_empty() {
-            return div();
+            return div().hidden();
         }
         let hidden = self.settings.hidden_usage_item_ids(id);
         let mut list = div().flex().flex_col().gap(px(2.0));

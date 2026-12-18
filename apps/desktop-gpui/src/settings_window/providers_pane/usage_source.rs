@@ -304,7 +304,7 @@ impl SettingsView {
     pub(crate) fn prov_usage_source(&self, id: ProviderId, cx: &mut Context<Self>) -> Div {
         // Tauri returns null when the provider has no policy.
         let Some(policy) = usage_source_policy(id.cli_name()) else {
-            return div();
+            return div().hidden();
         };
         let selected = self.settings.usage_source(id).to_string();
         let mut options: Vec<(String, SharedString)> = Vec::new();

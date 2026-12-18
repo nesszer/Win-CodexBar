@@ -91,15 +91,15 @@ impl SettingsView {
     pub(crate) fn prov_burndown(&self, id: ProviderId, _cx: &mut Context<Self>) -> Div {
         let Some(burndown) = crate::model::provider_detail(id.cli_name()).and_then(|d| d.burndown)
         else {
-            return div();
+            return div().hidden();
         };
         let model = burndown.model;
         let (start, reset) = (model.start, model.reset);
         let Some(last) = model.samples.last().cloned() else {
-            return div();
+            return div().hidden();
         };
         if reset <= start {
-            return div();
+            return div().hidden();
         }
         let span_secs = (reset - start).num_seconds();
         let palette = crate::theme::current();

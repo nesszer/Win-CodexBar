@@ -8,7 +8,7 @@ impl SettingsView {
     pub(crate) fn prov_region(&self, id: ProviderId, cx: &mut Context<Self>) -> Div {
         let declared = instantiate_provider(id).api_region_options();
         if declared.is_empty() {
-            return div();
+            return div().hidden();
         }
         let options: Vec<(String, SharedString)> = declared
             .iter()

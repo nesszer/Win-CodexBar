@@ -32,7 +32,7 @@ impl SettingsView {
                 stack(vec![self.cred_vercel(cx), self.cred_openai_extras(id, cx)])
             }
             _ if openai_extras::has_workspace_extra(id) => self.cred_openai_extras(id, cx),
-            _ => div(),
+            _ => div().hidden(),
         }
     }
 }

@@ -72,7 +72,7 @@ fn start_pricing_repaint(cx: &mut Context<SettingsView>) {
 impl SettingsView {
     pub(crate) fn prov_deepseek(&self, id: ProviderId, cx: &mut Context<Self>) -> Div {
         if id.cli_name() != "deepseek" || !self.settings.enabled_providers.contains("deepseek") {
-            return div();
+            return div().hidden();
         }
         start_pricing_repaint(cx);
         let pal = self.pal;

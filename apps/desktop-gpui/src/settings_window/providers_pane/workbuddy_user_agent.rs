@@ -9,7 +9,7 @@ use super::*;
 impl SettingsView {
     pub(crate) fn prov_workbuddy_user_agent(&self, id: ProviderId, cx: &mut Context<Self>) -> Div {
         if self.settings.cookie_source(id) != "manual" {
-            return div();
+            return div().hidden();
         }
         let box_key = format!("workbuddy-ua:{}", id.cli_name());
         let saved = self.settings.manual_user_agent(id).to_string();

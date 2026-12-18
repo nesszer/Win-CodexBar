@@ -60,7 +60,7 @@ impl SettingsView {
     pub(crate) fn prov_api_key(&self, id: ProviderId, cx: &mut Context<Self>) -> Div {
         // Tauri renders nothing for providers outside the API-key list.
         let Some(info) = get_api_key_providers().into_iter().find(|p| p.id == id) else {
-            return div();
+            return div().hidden();
         };
         let lang = self.lang();
         let cli = id.cli_name();

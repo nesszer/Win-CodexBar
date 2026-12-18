@@ -263,7 +263,7 @@ impl SettingsView {
         let entry = self.providers.providers.iter().find(|p| p.id == cli);
         let has_data = entry.is_some_and(|p| p.error.as_deref().is_none_or(str::is_empty));
         if !has_data {
-            return div();
+            return div().hidden();
         }
 
         let now = Utc::now();

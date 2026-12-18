@@ -50,7 +50,7 @@ impl SettingsView {
             .find(|p| p.id == cli)
             .and_then(|p| p.cost.as_ref())
         else {
-            return div();
+            return div().hidden();
         };
         let detail = provider_detail(cli);
         let preferred = codexbar::currency::normalize_preferred_currency(

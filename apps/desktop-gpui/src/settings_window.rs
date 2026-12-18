@@ -1476,9 +1476,11 @@ impl SettingsView {
             .items_center()
             .gap(px(12.0))
             .child(
+                // A full-width control (a text input) would otherwise squeeze
+                // the label to one letter per line; keep it readable.
                 div()
                     .flex_1()
-                    .min_w(px(0.0))
+                    .min_w(px(140.0))
                     .flex()
                     .flex_col()
                     .child(div().text_size(px(13.0)).line_height(px(18.2)).child(label))
