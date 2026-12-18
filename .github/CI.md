@@ -13,6 +13,9 @@ Win-CodexBar separates continuous validation from release signing.
 - Blacksmith Windows remains a manual reserve workflow in
   .github/workflows/pr-check.yml.
 - interaction-guard.yml is a lightweight GitHub-hosted policy guard.
+- virustotal.yml runs on GitHub-hosted ubuntu-latest when a release is
+  published, or by manual dispatch for a tag. It reads the VT_API_KEY secret
+  and appends VirusTotal report links to the release notes.
 
 ## CircleCI validation
 

@@ -10,7 +10,7 @@ Trigger rules, caches, fork PRs and the release workflow are in [`.github/CI.md`
 - **GitHub Actions Windows** (`windows-latest`) builds, signs and drafts tagged releases in `.github/workflows/release.yml`.
 - **Blacksmith Linux** runs the frontend slice (`-Slice ci-frontend`) in `.github/workflows/frontend-check.yml` on PRs whose changes reach the frontend.
 - **Blacksmith Windows** runs `.github/workflows/pr-check.yml` by manual dispatch only, as a reserve or second opinion.
-- **GitHub-hosted Ubuntu** (`ubuntu-latest`) runs the interaction guard for authors who are not owners, members or collaborators.
+- **GitHub-hosted Ubuntu** (`ubuntu-latest`) runs the interaction guard for authors who are not owners, members or collaborators. It also runs `.github/workflows/virustotal.yml` when a release is published or by manual dispatch for a tag: it reads the `VT_API_KEY` secret and appends VirusTotal report links to the release notes.
 
 The CircleCI Rust slices and the Blacksmith Linux frontend slice together cover `scripts/local-check.ps1 -Slice ci`, which the Blacksmith Windows reserve runs whole.
 

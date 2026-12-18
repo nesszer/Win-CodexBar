@@ -49,6 +49,7 @@ Win-CodexBar is the Windows port of CodexBar: a tray app that shows AI-provider 
 | `.github/workflows/frontend-check.yml` | Frontend slice on Blacksmith Linux, skipped when no frontend input changed |
 | `.github/workflows/pr-check.yml` | Manual Blacksmith Windows reserve |
 | `.github/workflows/interaction-guard.yml` | Lightweight GitHub-hosted policy guard |
+| `.github/workflows/virustotal.yml` | GitHub-hosted Ubuntu job, on release publish or manual dispatch for a tag; reads `VT_API_KEY` and appends VirusTotal report links to the release notes |
 
 ## Important files
 

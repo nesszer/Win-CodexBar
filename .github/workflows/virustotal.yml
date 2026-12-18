@@ -18,6 +18,11 @@ on:
 permissions:
   contents: write
 
+# Two runs for the same tag would overwrite each other's edit of the release notes, so they queue instead.
+concurrency:
+  group: virustotal-${{ inputs.tag || github.event.release.tag_name }}
+  cancel-in-progress: false
+
 jobs:
   scan:
     runs-on: ubuntu-latest
@@ -85,9 +90,8 @@ jobs:
                   failed.append(f"{path}: lookup answered {code}")
                   continue
               code, j = upload(path)
-              if code == 200 and j:
-                  links.append(f"{path}=https://www.virustotal.com/gui/file-analysis/{j['data']['id']}/detection")
-              elif code == 409:
+              # The file report page by SHA-256 is permanent; an analysis page can still read "queued" later.
+              if (code == 200 and j) or code == 409:
                   links.append(f"{path}=https://www.virustotal.com/gui/file/{sha}/detection")
               else:
                   failed.append(f"{path}: upload answered {code}")
