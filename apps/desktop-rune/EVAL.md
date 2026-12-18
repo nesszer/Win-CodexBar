@@ -25,7 +25,29 @@ Rune (github.com/anomalyco/rune, dev rev 9abba7e) against the shipped Tauri + We
 
 Raw rows: `eval/results-2026-12-18.txt`. Run 3 of the three-way batch lost its process in every shell (procs 0) and is left out. The first Rune batch ran with a 420x400 window and a console child (conhost), both since fixed; the table uses the rerun.
 
-Read with care: the GPUI spike ports nearly the whole app (Settings, float bar, accounts, 37k lines), and Rune ports only the flyout and tray. Rune's memory and paint lead over GPUI is not an apples-to-apples result until both carry the same features. Both beat Tauri by about 10x on memory and first paint.
+Read with care: these runtime numbers are from the flyout-and-tray pilot. The full-app port below has not been measured on Windows (see the next section). Both beat Tauri by about 10x on memory and first paint.
+
+## Full app (2026-12-19)
+
+Rune now carries the whole app, like GPUI: the flyout, tray, every Settings pane (General, Usage & Spend, Notifications, Menu Bar, Menu, Advanced, Hooks, About, and the per-provider pages with usage, cost, pace chart, credentials, token and Codex accounts, and the usage charts) and the float bar. 130 unit tests pass; the Windows release build passes from the Mac (`eval/xwin-check.sh build --release`, 3m35s cold).
+
+| | Rune | GPUI | Tauri |
+| --- | --- | --- | --- |
+| Source lines (Rust/TS/CSS, no tests) | 20.8k | 38.7k | 50.6k UI + 51.8k shell |
+| Release exe | 81 MB | 54 MB (pilot-era) | 48 MB (portable) |
+
+The Rune exe grew 18 MB with Settings, rune-kit charts and the bundled third-party notices (about 1 MB, `include_str!`).
+
+Not measured: the Windows runtime numbers (paint, memory, CPU) for the full app. The Parallels VM was removed on 2026-12-19, so the three-way rerun is blocked until a Windows host exists. Checked instead: headless `--snap` renders on the Mac for every pane with the pace seed (looked at by eye, not pixel-diffed against Tauri).
+
+Full-app gaps (from the worker reports):
+
+- Shell: no global hotkey, no OS notifications, tray "Check for updates" disabled, flyout tabs are letter chips, float bar has no provider icons.
+- Settings frame: sidebar not restyled to Tauri's; no file dialog for export.
+- Providers: connection and quota warnings missing; Claude, Claude swap and Grok accounts not ported; no folder chooser or Copilot device login; some validation messages lack locale keys; the disabled Save button looks enabled.
+- Advanced: proxy URL, user and password fields and the HTTP server section left out.
+- Usage & Spend: no session turn list or tool activity; activity mode is not saved.
+- About: no tagline or app icon.
 
 ## Parity (flyout, seed3)
 
@@ -40,7 +62,8 @@ Read with care: the GPUI spike ports nearly the whole app (Settings, float bar, 
 
 - Flyout: tab bar with selection, Usage & Spend, provider cards, bars with pace markers, scrolling body, footer actions.
 - Shell: Rune `Tray` with the shared `render_bar_icon_rgba` icon and a 5-item menu, borderless always-on-top skip-taskbar flyout anchored to the tray, blur-hide, proof mode and `CODEXBAR_PROOF_WINDOW_ORIGIN`, live refresh every 5 min through the shared backend when not seeded.
-- Not ported: Settings, float bar, account lanes, detail views, hotkey, notifications, light theme. Not proven on Windows: the tray click, blur-hide and live refresh (only the proof-mode flyout ran in the VM).
+- Since 2026-12-19: Settings (every pane) and the float bar; see Full app.
+- Not ported: hotkey, notifications, light theme. Not proven on Windows: the tray click, blur-hide, live refresh, Settings and the float bar (only the pilot's proof-mode flyout ran in the VM).
 
 ## Rune notes
 
@@ -49,3 +72,5 @@ Read with care: the GPUI spike ports nearly the whole app (Settings, float bar, 
 - Default minimum window size is 420x400: set `AppSpec::min_size`.
 - `AppHandle` can't resize a window, `poll` doesn't run while no window is open, and `setup` runs on headless entry points, so the tray needs a manual headless guard.
 - The default Windows build is a console app: add `windows_subsystem = "windows"`.
+- rune-kit's BarChart and LineChart need its `chart` feature (on since 2026-12-19).
+- Work that takes seconds (the local spend scan) must run off the UI thread and post back with `AppHandle::update`; on the UI thread it froze Settings for minutes.
