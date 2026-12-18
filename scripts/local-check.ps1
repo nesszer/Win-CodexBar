@@ -201,6 +201,7 @@ function Resolve-GitBash {
 # `cargo test -p codexbar-desktop-tauri` re-exports the ts-rs bridge types; any change or new
 # file under the generated dir means the committed TS has drifted from Rust.
 function Assert-GeneratedBindingsClean {
+    param([Parameter(Mandatory = $true)][string[]]$TestPackages)
     $generatedDir = "apps/desktop-tauri/src/types/generated"
     Write-Host ""
     Write-Host "==> Generated bridge types are committed" -ForegroundColor Cyan
@@ -215,7 +216,7 @@ function Assert-GeneratedBindingsClean {
         }
     }
     Invoke-TimedBlock -Name "Generated bridge types have no orphans" -Block {
-        Assert-NoOrphanGeneratedBindings -GeneratedDir $generatedDir
+        Assert-NoOrphanGeneratedBindings -GeneratedDir $generatedDir -TestPackages $TestPackages
     }
 }
 
@@ -225,7 +226,12 @@ function Assert-GeneratedBindingsClean {
 # fresh scratch base and fail on any committed .ts that this run did not write.
 # bridge_names.rs writes bridgeNames.ts to a fixed path, so it is listed as produced.
 function Assert-NoOrphanGeneratedBindings {
-    param([Parameter(Mandatory = $true)][string]$GeneratedDir)
+    param(
+        [Parameter(Mandatory = $true)][string]$GeneratedDir,
+        # The slice's own package list, so the re-export reuses the test run's
+        # feature set instead of building the Tauri crate's alone.
+        [Parameter(Mandatory = $true)][string[]]$TestPackages
+    )
     Write-Host "==> Generated bridge types have no orphans" -ForegroundColor Cyan
     # The scratch export lives in the Cargo target dir, which is disposable build output.
     $targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { "target" }
@@ -240,7 +246,7 @@ function Assert-NoOrphanGeneratedBindings {
     $previousExportDir = $env:TS_RS_EXPORT_DIR
     try {
         $env:TS_RS_EXPORT_DIR = $base
-        & cargo test -p codexbar-desktop-tauri export_bindings
+        & cargo test @TestPackages export_bindings
         if ($LASTEXITCODE -ne 0) {
             throw "export_bindings re-export for the orphan check failed with exit code $LASTEXITCODE"
         }
@@ -328,7 +334,7 @@ if ($Slice -ne '') {
             # Every ts-rs export test lives in codexbar-desktop-tauri, so only the
             # slices that test that crate rewrite and check the generated bindings.
             if ($Slice -ne 'ci-tests-a') {
-                Assert-GeneratedBindingsClean
+                Assert-GeneratedBindingsClean -TestPackages $testPackages
             }
         }
     } finally {

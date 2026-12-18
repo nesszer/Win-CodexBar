@@ -74,13 +74,13 @@ Blacksmith Linux runner and reports "Frontend check".
 11. `pnpm --dir apps/desktop-tauri run build`
 12. `pnpm --dir apps/desktop-tauri test`
 13. `cargo clippy --workspace --all-targets -- -D warnings`
-14. `cargo test --workspace --no-run --timings` (builds the test binaries; writes the cargo timing report)
-15. `cargo test --workspace`
+14. `cargo test --workspace --no-run --timings` (builds the test binaries; writes the cargo timing report; the test slices pass their own `-p` list instead of `--workspace`)
+15. `cargo test --workspace` (likewise per slice)
 16. Generated bridge types match the committed files and have no orphans
 
 The fast checks run first, so a format or frontend mistake fails in about a
-minute. Clippy and the test build compile the whole workspace and run after
-them. Each step's elapsed seconds print at the end of a run. With
+minute. Clippy and the test build run after them; clippy compiles the whole
+workspace, and each test slice builds only its own crates. Each step's elapsed seconds print at the end of a run. With
 `CI_TIMINGS_DIR` set, they are also written to `step-timings-<slice>.txt`, and
 CircleCI copies that folder to the `ci-timings` artifact.
 
