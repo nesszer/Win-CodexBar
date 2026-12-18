@@ -13,10 +13,13 @@ resolver = "3"
 # Cargo.toml is ignored with a warning. panic stays "unwind": the panic hook in
 # rust/src/logging.rs logs panics, and tokio turns a panicking task into a
 # JoinError instead of ending the process.
-# Dev and test builds keep line tables, so panics and backtraces still show
-# file and line, but drop full variable debug info; dependencies keep none.
-# Smaller objects and PDBs make Windows linking and the CI target cache faster.
-# Set CARGO_PROFILE_DEV_DEBUG=true for a debugger session that needs locals.
+# Local dev and test builds (cargo, tauri:build:debug, the VM) keep line
+# tables, so panics and backtraces still show file and line, but drop full
+# variable debug info; dependencies keep none. Smaller objects and PDBs link
+# faster on Windows. CircleCI already overrides this with
+# CARGO_PROFILE_DEV_DEBUG=0. For locals in a debugger, set
+# CARGO_PROFILE_DEV_DEBUG=true (workspace crates) and pass
+# --config 'profile.dev.package."*".debug=true' for dependencies.
 [profile.dev]
 debug = "line-tables-only"
 
