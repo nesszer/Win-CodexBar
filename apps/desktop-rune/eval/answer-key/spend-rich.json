@@ -1,0 +1,4718 @@
+{
+  "period": "30d",
+  "costTrackingEnabled": true,
+  "rows": [
+    {
+      "providerId": "codex",
+      "periodCost": 46.2
+    },
+    {
+      "providerId": "claude",
+      "periodCost": 19.4
+    }
+  ],
+  "tokenActivity": [
+    {
+      "providerId": "codex",
+      "days": [
+        {
+          "day": "2025-12-20",
+          "totalTokens": 170000,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-21",
+          "totalTokens": 195827,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-22",
+          "totalTokens": 220624,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-23",
+          "totalTokens": 243404,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-24",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-25",
+          "totalTokens": 111817,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-26",
+          "totalTokens": 115350,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-27",
+          "totalTokens": 298108,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-28",
+          "totalTokens": 299945,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-29",
+          "totalTokens": 296600,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-30",
+          "totalTokens": 288209,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-31",
+          "totalTokens": 275105,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-01",
+          "totalTokens": 105343,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-02",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-03",
+          "totalTokens": 213548,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-04",
+          "totalTokens": 188346,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-05",
+          "totalTokens": 162411,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-06",
+          "totalTokens": 136780,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-07",
+          "totalTokens": 112472,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-08",
+          "totalTokens": 55138,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-09",
+          "totalTokens": 49485,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-10",
+          "totalTokens": 56695,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-11",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-12",
+          "totalTokens": 40820,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-13",
+          "totalTokens": 40499,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-14",
+          "totalTokens": 45340,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-15",
+          "totalTokens": 44545,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-16",
+          "totalTokens": 48862,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-17",
+          "totalTokens": 87935,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-18",
+          "totalTokens": 109602,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-19",
+          "totalTokens": 133676,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-20",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-21",
+          "totalTokens": 185151,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-22",
+          "totalTokens": 91150,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-23",
+          "totalTokens": 98270,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-24",
+          "totalTokens": 255408,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-25",
+          "totalTokens": 273177,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-26",
+          "totalTokens": 286832,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-27",
+          "totalTokens": 295830,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-28",
+          "totalTokens": 299811,
+          "isScanned": false
+        },
+        {
+          "day": "2026-01-29",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-30",
+          "totalTokens": 115688,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-31",
+          "totalTokens": 281098,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-01",
+          "totalTokens": 265472,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-02",
+          "totalTokens": 246039,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-03",
+          "totalTokens": 223575,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-04",
+          "totalTokens": 198976,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-05",
+          "totalTokens": 79966,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-06",
+          "totalTokens": 72201,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-07",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-08",
+          "totalTokens": 99277,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-09",
+          "totalTokens": 79016,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-10",
+          "totalTokens": 62383,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-11",
+          "totalTokens": 50039,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-12",
+          "totalTokens": 40743,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-13",
+          "totalTokens": 40000,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-14",
+          "totalTokens": 42707,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-15",
+          "totalTokens": 50487,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-16",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-17",
+          "totalTokens": 79842,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-18",
+          "totalTokens": 100246,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-19",
+          "totalTokens": 65029,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-20",
+          "totalTokens": 72541,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-21",
+          "totalTokens": 174371,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-22",
+          "totalTokens": 200096,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-23",
+          "totalTokens": 224622,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-24",
+          "totalTokens": 246970,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-25",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-26",
+          "totalTokens": 112507,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-27",
+          "totalTokens": 115804,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-28",
+          "totalTokens": 298779,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-01",
+          "totalTokens": 299743,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-02",
+          "totalTokens": 295536,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-03",
+          "totalTokens": 286323,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-04",
+          "totalTokens": 272473,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-05",
+          "totalTokens": 104361,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-06",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-07",
+          "totalTokens": 209405,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-08",
+          "totalTokens": 184008,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-09",
+          "totalTokens": 158052,
+          "isScanned": false
+        },
+        {
+          "day": "2026-03-10",
+          "totalTokens": 132573,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-11",
+          "totalTokens": 108585,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-12",
+          "totalTokens": 54114,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-13",
+          "totalTokens": 48644,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-14",
+          "totalTokens": 54616,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-15",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-16",
+          "totalTokens": 40403,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-17",
+          "totalTokens": 40954,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-18",
+          "totalTokens": 46650,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-19",
+          "totalTokens": 45179,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-20",
+          "totalTokens": 49711,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-21",
+          "totalTokens": 91372,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-22",
+          "totalTokens": 113506,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-23",
+          "totalTokens": 137893,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-24",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-25",
+          "totalTokens": 189484,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-26",
+          "totalTokens": 92389,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-27",
+          "totalTokens": 99400,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-28",
+          "totalTokens": 258655,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-29",
+          "totalTokens": 275778,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-30",
+          "totalTokens": 288683,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-31",
+          "totalTokens": 296857,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-01",
+          "totalTokens": 299973,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-02",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-03",
+          "totalTokens": 115223,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-04",
+          "totalTokens": 278765,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-05",
+          "totalTokens": 262451,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-06",
+          "totalTokens": 242451,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-07",
+          "totalTokens": 219563,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-08",
+          "totalTokens": 194698,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-09",
+          "totalTokens": 78655,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-10",
+          "totalTokens": 70914,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-11",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-12",
+          "totalTokens": 95650,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-13",
+          "totalTokens": 75946,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-14",
+          "totalTokens": 59991,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-15",
+          "totalTokens": 48423,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-16",
+          "totalTokens": 40510,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-17",
+          "totalTokens": 40028,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-18",
+          "totalTokens": 43666,
+          "isScanned": false
+        },
+        {
+          "day": "2026-04-19",
+          "totalTokens": 52275,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-20",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-21",
+          "totalTokens": 83042,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-22",
+          "totalTokens": 103973,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-23",
+          "totalTokens": 66261,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-24",
+          "totalTokens": 73838,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-25",
+          "totalTokens": 178737,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-26",
+          "totalTokens": 204332,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-27",
+          "totalTokens": 228557,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-28",
+          "totalTokens": 250449,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-29",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-30",
+          "totalTokens": 113159,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-01",
+          "totalTokens": 116217,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-02",
+          "totalTokens": 299304,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-03",
+          "totalTokens": 299396,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-04",
+          "totalTokens": 294329,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-05",
+          "totalTokens": 284305,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-06",
+          "totalTokens": 269725,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-07",
+          "totalTokens": 103351,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-08",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-09",
+          "totalTokens": 205218,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-10",
+          "totalTokens": 179655,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-11",
+          "totalTokens": 153706,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-12",
+          "totalTokens": 128408,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-13",
+          "totalTokens": 104767,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-14",
+          "totalTokens": 53118,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-15",
+          "totalTokens": 47838,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-16",
+          "totalTokens": 52668,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-17",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-18",
+          "totalTokens": 40132,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-19",
+          "totalTokens": 41556,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-20",
+          "totalTokens": 48100,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-21",
+          "totalTokens": 45851,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-22",
+          "totalTokens": 50594,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-23",
+          "totalTokens": 94897,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-24",
+          "totalTokens": 117475,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-25",
+          "totalTokens": 142147,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-26",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-27",
+          "totalTokens": 193795,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-28",
+          "totalTokens": 93613,
+          "isScanned": false
+        },
+        {
+          "day": "2026-05-29",
+          "totalTokens": 100506,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-30",
+          "totalTokens": 261802,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-31",
+          "totalTokens": 278259,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-01",
+          "totalTokens": 290400,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-02",
+          "totalTokens": 297740,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-03",
+          "totalTokens": 299989,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-04",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-05",
+          "totalTokens": 114717,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-06",
+          "totalTokens": 276310,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-07",
+          "totalTokens": 259326,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-08",
+          "totalTokens": 238781,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-09",
+          "totalTokens": 215494,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-10",
+          "totalTokens": 190393,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-11",
+          "totalTokens": 77344,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-12",
+          "totalTokens": 69636,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-13",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-14",
+          "totalTokens": 92106,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-15",
+          "totalTokens": 72981,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-16",
+          "totalTokens": 57725,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-17",
+          "totalTokens": 46944,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-18",
+          "totalTokens": 40321,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-19",
+          "totalTokens": 40100,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-20",
+          "totalTokens": 44768,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-21",
+          "totalTokens": 54195,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-22",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-23",
+          "totalTokens": 86340,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-24",
+          "totalTokens": 107776,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-25",
+          "totalTokens": 67508,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-26",
+          "totalTokens": 75141,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-27",
+          "totalTokens": 183093,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-28",
+          "totalTokens": 208528,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-29",
+          "totalTokens": 232427,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-30",
+          "totalTokens": 253837,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-01",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-02",
+          "totalTokens": 113773,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-03",
+          "totalTokens": 116588,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-04",
+          "totalTokens": 299682,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-05",
+          "totalTokens": 298901,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-06",
+          "totalTokens": 292982,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-07",
+          "totalTokens": 282159,
+          "isScanned": false
+        },
+        {
+          "day": "2026-07-08",
+          "totalTokens": 266865,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-09",
+          "totalTokens": 102313,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-10",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-11",
+          "totalTokens": 200990,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-12",
+          "totalTokens": 175290,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-13",
+          "totalTokens": 149379,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-14",
+          "totalTokens": 124290,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-15",
+          "totalTokens": 101023,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-16",
+          "totalTokens": 52152,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-17",
+          "totalTokens": 47067,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-18",
+          "totalTokens": 50852,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-19",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-20",
+          "totalTokens": 40009,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-21",
+          "totalTokens": 42303,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-22",
+          "totalTokens": 49688,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-23",
+          "totalTokens": 46561,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-24",
+          "totalTokens": 51508,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-25",
+          "totalTokens": 98507,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-26",
+          "totalTokens": 121503,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-27",
+          "totalTokens": 146432,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-28",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-29",
+          "totalTokens": 198078,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-30",
+          "totalTokens": 94821,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-31",
+          "totalTokens": 101587,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-01",
+          "totalTokens": 264845,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-02",
+          "totalTokens": 280617,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-03",
+          "totalTokens": 291980,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-04",
+          "totalTokens": 298480,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-05",
+          "totalTokens": 299857,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-06",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-07",
+          "totalTokens": 114170,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-08",
+          "totalTokens": 273734,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-09",
+          "totalTokens": 256100,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-10",
+          "totalTokens": 235033,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-11",
+          "totalTokens": 211373,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-12",
+          "totalTokens": 186065,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-13",
+          "totalTokens": 76035,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-14",
+          "totalTokens": 68368,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-15",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-16",
+          "totalTokens": 88651,
+          "isScanned": false
+        },
+        {
+          "day": "2026-08-17",
+          "totalTokens": 70127,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-18",
+          "totalTokens": 55585,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-19",
+          "totalTokens": 45604,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-20",
+          "totalTokens": 40175,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-21",
+          "totalTokens": 40216,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-22",
+          "totalTokens": 46012,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-23",
+          "totalTokens": 56247,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-24",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-25",
+          "totalTokens": 89733,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-26",
+          "totalTokens": 111649,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-27",
+          "totalTokens": 68767,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-28",
+          "totalTokens": 76448,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-29",
+          "totalTokens": 187435,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-30",
+          "totalTokens": 212681,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-31",
+          "totalTokens": 236225,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-01",
+          "totalTokens": 257130,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-02",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-03",
+          "totalTokens": 114347,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-04",
+          "totalTokens": 116916,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-05",
+          "totalTokens": 299914,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-06",
+          "totalTokens": 298262,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-07",
+          "totalTokens": 291495,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-08",
+          "totalTokens": 279885,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-09",
+          "totalTokens": 263895,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-10",
+          "totalTokens": 101248,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-11",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-12",
+          "totalTokens": 196728,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-13",
+          "totalTokens": 170920,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-14",
+          "totalTokens": 145075,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-15",
+          "totalTokens": 120224,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-16",
+          "totalTokens": 97357,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-17",
+          "totalTokens": 51216,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-18",
+          "totalTokens": 46333,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-19",
+          "totalTokens": 49171,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-20",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-21",
+          "totalTokens": 40032,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-22",
+          "totalTokens": 43194,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-23",
+          "totalTokens": 51412,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-24",
+          "totalTokens": 47307,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-25",
+          "totalTokens": 52454,
+          "isScanned": false
+        },
+        {
+          "day": "2026-09-26",
+          "totalTokens": 102198,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-27",
+          "totalTokens": 125586,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-28",
+          "totalTokens": 150744,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-29",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-30",
+          "totalTokens": 202330,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-01",
+          "totalTokens": 96010,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-02",
+          "totalTokens": 102644,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-03",
+          "totalTokens": 267781,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-04",
+          "totalTokens": 282851,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-05",
+          "totalTokens": 293423,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-06",
+          "totalTokens": 299073,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-07",
+          "totalTokens": 299579,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-08",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-09",
+          "totalTokens": 113583,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-10",
+          "totalTokens": 271041,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-11",
+          "totalTokens": 252776,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-12",
+          "totalTokens": 231211,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-13",
+          "totalTokens": 207206,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-14",
+          "totalTokens": 181718,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-15",
+          "totalTokens": 74729,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-16",
+          "totalTokens": 67112,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-17",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-18",
+          "totalTokens": 85287,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-19",
+          "totalTokens": 67385,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-20",
+          "totalTokens": 53574,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-21",
+          "totalTokens": 44405,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-22",
+          "totalTokens": 40073,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-23",
+          "totalTokens": 40376,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-24",
+          "totalTokens": 47396,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-25",
+          "totalTokens": 58427,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-26",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-27",
+          "totalTokens": 93217,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-28",
+          "totalTokens": 115588,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-29",
+          "totalTokens": 70039,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-30",
+          "totalTokens": 77758,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-31",
+          "totalTokens": 191756,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-01",
+          "totalTokens": 216785,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-02",
+          "totalTokens": 239949,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-03",
+          "totalTokens": 260324,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-04",
+          "totalTokens": null,
+          "isScanned": false
+        },
+        {
+          "day": "2026-11-05",
+          "totalTokens": 114881,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-06",
+          "totalTokens": 117202,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-07",
+          "totalTokens": 300000,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-08",
+          "totalTokens": 297477,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-09",
+          "totalTokens": 289872,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-10",
+          "totalTokens": 277488,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-11",
+          "totalTokens": 260819,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-12",
+          "totalTokens": 100159,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-13",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-14",
+          "totalTokens": 192435,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-15",
+          "totalTokens": 166548,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-16",
+          "totalTokens": 140799,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-17",
+          "totalTokens": 116214,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-18",
+          "totalTokens": 93774,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-19",
+          "totalTokens": 50312,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-20",
+          "totalTokens": 45635,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-21",
+          "totalTokens": 47627,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-22",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-23",
+          "totalTokens": 40202,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-24",
+          "totalTokens": 44229,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-25",
+          "totalTokens": 53269,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-26",
+          "totalTokens": 48089,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-27",
+          "totalTokens": 53430,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-28",
+          "totalTokens": 105966,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-29",
+          "totalTokens": 129719,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-30",
+          "totalTokens": 155078,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-01",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-02",
+          "totalTokens": 206546,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-03",
+          "totalTokens": 97181,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-04",
+          "totalTokens": 103673,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-05",
+          "totalTokens": 270606,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-06",
+          "totalTokens": 284957,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-07",
+          "totalTokens": 294725,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-08",
+          "totalTokens": 299521,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-09",
+          "totalTokens": 299154,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-10",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-11",
+          "totalTokens": 112957,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-12",
+          "totalTokens": 268233,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-13",
+          "totalTokens": 249359,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-14",
+          "totalTokens": 227320,
+          "isScanned": false
+        },
+        {
+          "day": "2026-12-15",
+          "totalTokens": 202997,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-16",
+          "totalTokens": 177358,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-17",
+          "totalTokens": 73428,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-18",
+          "totalTokens": 65870,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-19",
+          "totalTokens": null,
+          "isScanned": true
+        }
+      ]
+    },
+    {
+      "providerId": "claude",
+      "days": [
+        {
+          "day": "2025-12-20",
+          "totalTokens": 243404,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-21",
+          "totalTokens": 263256,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-22",
+          "totalTokens": 279391,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-23",
+          "totalTokens": 291165,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-24",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-25",
+          "totalTokens": 117983,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-26",
+          "totalTokens": 116980,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-27",
+          "totalTokens": 288209,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-28",
+          "totalTokens": 275105,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-29",
+          "totalTokens": 257810,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-30",
+          "totalTokens": 237015,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-31",
+          "totalTokens": 213548,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-01",
+          "totalTokens": 84504,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-02",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-03",
+          "totalTokens": 136780,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-04",
+          "totalTokens": 112472,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-05",
+          "totalTokens": 90458,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-06",
+          "totalTokens": 71616,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-07",
+          "totalTokens": 56695,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-08",
+          "totalTokens": 41888,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-09",
+          "totalTokens": 40246,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-10",
+          "totalTokens": 40499,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-11",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-12",
+          "totalTokens": 55151,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-13",
+          "totalTokens": 69541,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-14",
+          "totalTokens": 87935,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-15",
+          "totalTokens": 60881,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-16",
+          "totalTokens": 68103,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-17",
+          "totalTokens": 159198,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-18",
+          "totalTokens": 185151,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-19",
+          "totalTokens": 210500,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-20",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-21",
+          "totalTokens": 255408,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-22",
+          "totalTokens": 109953,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-23",
+          "totalTokens": 114050,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-24",
+          "totalTokens": 295830,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-25",
+          "totalTokens": 299811,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-26",
+          "totalTokens": 298617,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-27",
+          "totalTokens": 292295,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-28",
+          "totalTokens": 281098,
+          "isScanned": false
+        },
+        {
+          "day": "2026-01-29",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-30",
+          "totalTokens": 101812,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-31",
+          "totalTokens": 223575,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-01",
+          "totalTokens": 198976,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-02",
+          "totalTokens": 173221,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-03",
+          "totalTokens": 147338,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-04",
+          "totalTokens": 122358,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-05",
+          "totalTokens": 57783,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-06",
+          "totalTokens": 51705,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-07",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-08",
+          "totalTokens": 50039,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-09",
+          "totalTokens": 42478,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-10",
+          "totalTokens": 40001,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-11",
+          "totalTokens": 42707,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-12",
+          "totalTokens": 43146,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-13",
+          "totalTokens": 46910,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-14",
+          "totalTokens": 79842,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-15",
+          "totalTokens": 100246,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-16",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-17",
+          "totalTokens": 148471,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-18",
+          "totalTokens": 174371,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-19",
+          "totalTokens": 88029,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-20",
+          "totalTokens": 95387,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-21",
+          "totalTokens": 246970,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-22",
+          "totalTokens": 266249,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-23",
+          "totalTokens": 281691,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-24",
+          "totalTokens": 292680,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-25",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-26",
+          "totalTokens": 117923,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-27",
+          "totalTokens": 116661,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-28",
+          "totalTokens": 286323,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-01",
+          "totalTokens": 272473,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-02",
+          "totalTokens": 254537,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-03",
+          "totalTokens": 233232,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-04",
+          "totalTokens": 209405,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-05",
+          "totalTokens": 83202,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-06",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-07",
+          "totalTokens": 132573,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-08",
+          "totalTokens": 108585,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-09",
+          "totalTokens": 87046,
+          "isScanned": false
+        },
+        {
+          "day": "2026-03-10",
+          "totalTokens": 68814,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-11",
+          "totalTokens": 54616,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-12",
+          "totalTokens": 41505,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-13",
+          "totalTokens": 40121,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-14",
+          "totalTokens": 40954,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-15",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-16",
+          "totalTokens": 57264,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-17",
+          "totalTokens": 72372,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-18",
+          "totalTokens": 91372,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-19",
+          "totalTokens": 62052,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-20",
+          "totalTokens": 69368,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-21",
+          "totalTokens": 163560,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-22",
+          "totalTokens": 189484,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-23",
+          "totalTokens": 214631,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-24",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-25",
+          "totalTokens": 258655,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-26",
+          "totalTokens": 110733,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-27",
+          "totalTokens": 114605,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-28",
+          "totalTokens": 296857,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-29",
+          "totalTokens": 299973,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-30",
+          "totalTokens": 297908,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-31",
+          "totalTokens": 290743,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-01",
+          "totalTokens": 278765,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-02",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-03",
+          "totalTokens": 100735,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-04",
+          "totalTokens": 219563,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-05",
+          "totalTokens": 194698,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-06",
+          "totalTokens": 168849,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-07",
+          "totalTokens": 143046,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-08",
+          "totalTokens": 118318,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-09",
+          "totalTokens": 56695,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-10",
+          "totalTokens": 50784,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-11",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-12",
+          "totalTokens": 48423,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-13",
+          "totalTokens": 41701,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-14",
+          "totalTokens": 40094,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-15",
+          "totalTokens": 43666,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-16",
+          "totalTokens": 43682,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-17",
+          "totalTokens": 47673,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-18",
+          "totalTokens": 83042,
+          "isScanned": false
+        },
+        {
+          "day": "2026-04-19",
+          "totalTokens": 103973,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-20",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-21",
+          "totalTokens": 152794,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-22",
+          "totalTokens": 178737,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-23",
+          "totalTokens": 89299,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-24",
+          "totalTokens": 96567,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-25",
+          "totalTokens": 250449,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-26",
+          "totalTokens": 269133,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-27",
+          "totalTokens": 283865,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-28",
+          "totalTokens": 294057,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-29",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-30",
+          "totalTokens": 117819,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-01",
+          "totalTokens": 116299,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-02",
+          "totalTokens": 284305,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-03",
+          "totalTokens": 269725,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-04",
+          "totalTokens": 251169,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-05",
+          "totalTokens": 229377,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-06",
+          "totalTokens": 205218,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-07",
+          "totalTokens": 81896,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-08",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-09",
+          "totalTokens": 128408,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-10",
+          "totalTokens": 104767,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-11",
+          "totalTokens": 83728,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-12",
+          "totalTokens": 66127,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-13",
+          "totalTokens": 52668,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-14",
+          "totalTokens": 41166,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-15",
+          "totalTokens": 40040,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-16",
+          "totalTokens": 41556,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-17",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-18",
+          "totalTokens": 59504,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-19",
+          "totalTokens": 75313,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-20",
+          "totalTokens": 94897,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-21",
+          "totalTokens": 63243,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-22",
+          "totalTokens": 70644,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-23",
+          "totalTokens": 167930,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-24",
+          "totalTokens": 193795,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-25",
+          "totalTokens": 218711,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-26",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-27",
+          "totalTokens": 261802,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-28",
+          "totalTokens": 111478,
+          "isScanned": false
+        },
+        {
+          "day": "2026-05-29",
+          "totalTokens": 115120,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-30",
+          "totalTokens": 297740,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-31",
+          "totalTokens": 299989,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-01",
+          "totalTokens": 297055,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-02",
+          "totalTokens": 289055,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-03",
+          "totalTokens": 276310,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-04",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-05",
+          "totalTokens": 99634,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-06",
+          "totalTokens": 215494,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-07",
+          "totalTokens": 190393,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-08",
+          "totalTokens": 164479,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-09",
+          "totalTokens": 138785,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-10",
+          "totalTokens": 114336,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-11",
+          "totalTokens": 55632,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-12",
+          "totalTokens": 49894,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-13",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-14",
+          "totalTokens": 46944,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-15",
+          "totalTokens": 41069,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-16",
+          "totalTokens": 40334,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-17",
+          "totalTokens": 44768,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-18",
+          "totalTokens": 44259,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-19",
+          "totalTokens": 48472,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-20",
+          "totalTokens": 86340,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-21",
+          "totalTokens": 107776,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-22",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-23",
+          "totalTokens": 157137,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-24",
+          "totalTokens": 183093,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-25",
+          "totalTokens": 90558,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-26",
+          "totalTokens": 97728,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-27",
+          "totalTokens": 253837,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-28",
+          "totalTokens": 271904,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-29",
+          "totalTokens": 285909,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-30",
+          "totalTokens": 295293,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-01",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-02",
+          "totalTokens": 117670,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-03",
+          "totalTokens": 115894,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-04",
+          "totalTokens": 282159,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-05",
+          "totalTokens": 266865,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-06",
+          "totalTokens": 247709,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-07",
+          "totalTokens": 225455,
+          "isScanned": false
+        },
+        {
+          "day": "2026-07-08",
+          "totalTokens": 200990,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-09",
+          "totalTokens": 80587,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-10",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-11",
+          "totalTokens": 124290,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-12",
+          "totalTokens": 101023,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-13",
+          "totalTokens": 80507,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-14",
+          "totalTokens": 63558,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-15",
+          "totalTokens": 50852,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-16",
+          "totalTokens": 40869,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-17",
+          "totalTokens": 40003,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-18",
+          "totalTokens": 42303,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-19",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-20",
+          "totalTokens": 61869,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-21",
+          "totalTokens": 78362,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-22",
+          "totalTokens": 98507,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-23",
+          "totalTokens": 64451,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-24",
+          "totalTokens": 71930,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-25",
+          "totalTokens": 172301,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-26",
+          "totalTokens": 198078,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-27",
+          "totalTokens": 222736,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-28",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-29",
+          "totalTokens": 264845,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-30",
+          "totalTokens": 112185,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-31",
+          "totalTokens": 115594,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-01",
+          "totalTokens": 298480,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-02",
+          "totalTokens": 299857,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-03",
+          "totalTokens": 296058,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-04",
+          "totalTokens": 287232,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-05",
+          "totalTokens": 273734,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-06",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-07",
+          "totalTokens": 98510,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-08",
+          "totalTokens": 211373,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-09",
+          "totalTokens": 186065,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-10",
+          "totalTokens": 160115,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-11",
+          "totalTokens": 134560,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-12",
+          "totalTokens": 110418,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-13",
+          "totalTokens": 54595,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-14",
+          "totalTokens": 49038,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-15",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-16",
+          "totalTokens": 45604,
+          "isScanned": false
+        },
+        {
+          "day": "2026-08-17",
+          "totalTokens": 40582,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-18",
+          "totalTokens": 40720,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-19",
+          "totalTokens": 46012,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-20",
+          "totalTokens": 44874,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-21",
+          "totalTokens": 49305,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-22",
+          "totalTokens": 89733,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-23",
+          "totalTokens": 111649,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-24",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-25",
+          "totalTokens": 161493,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-26",
+          "totalTokens": 187435,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-27",
+          "totalTokens": 91804,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-28",
+          "totalTokens": 98868,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-29",
+          "totalTokens": 257130,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-30",
+          "totalTokens": 274561,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-31",
+          "totalTokens": 287823,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-01",
+          "totalTokens": 296388,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-02",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-03",
+          "totalTokens": 117478,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-04",
+          "totalTokens": 115449,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-05",
+          "totalTokens": 279885,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-06",
+          "totalTokens": 263895,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-07",
+          "totalTokens": 244161,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-08",
+          "totalTokens": 221470,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-09",
+          "totalTokens": 196728,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-10",
+          "totalTokens": 79276,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-11",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-12",
+          "totalTokens": 120224,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-13",
+          "totalTokens": 97357,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-14",
+          "totalTokens": 77387,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-15",
+          "totalTokens": 61108,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-16",
+          "totalTokens": 49171,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-17",
+          "totalTokens": 40615,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-18",
+          "totalTokens": 40010,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-19",
+          "totalTokens": 43194,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-20",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-21",
+          "totalTokens": 64357,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-22",
+          "totalTokens": 81514,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-23",
+          "totalTokens": 102198,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-24",
+          "totalTokens": 65676,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-25",
+          "totalTokens": 73223,
+          "isScanned": false
+        },
+        {
+          "day": "2026-09-26",
+          "totalTokens": 176670,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-27",
+          "totalTokens": 202330,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-28",
+          "totalTokens": 226701,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-29",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-30",
+          "totalTokens": 267781,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-01",
+          "totalTokens": 112855,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-02",
+          "totalTokens": 116027,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-03",
+          "totalTokens": 299073,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-04",
+          "totalTokens": 299579,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-05",
+          "totalTokens": 294918,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-06",
+          "totalTokens": 285277,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-07",
+          "totalTokens": 271041,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-08",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-09",
+          "totalTokens": 97363,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-10",
+          "totalTokens": 207206,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-11",
+          "totalTokens": 181718,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-12",
+          "totalTokens": 155762,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-13",
+          "totalTokens": 130375,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-14",
+          "totalTokens": 106567,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-15",
+          "totalTokens": 53586,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-16",
+          "totalTokens": 48216,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-17",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-18",
+          "totalTokens": 44405,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-19",
+          "totalTokens": 40242,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-20",
+          "totalTokens": 41253,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-21",
+          "totalTokens": 47396,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-22",
+          "totalTokens": 45528,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-23",
+          "totalTokens": 50172,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-24",
+          "totalTokens": 93217,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-25",
+          "totalTokens": 115588,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-26",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-27",
+          "totalTokens": 165860,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-28",
+          "totalTokens": 191756,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-29",
+          "totalTokens": 93036,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-30",
+          "totalTokens": 99985,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-31",
+          "totalTokens": 260324,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-01",
+          "totalTokens": 277099,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-02",
+          "totalTokens": 289603,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-03",
+          "totalTokens": 297340,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-04",
+          "totalTokens": null,
+          "isScanned": false
+        },
+        {
+          "day": "2026-11-05",
+          "totalTokens": 117243,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-06",
+          "totalTokens": 114961,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-07",
+          "totalTokens": 277488,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-08",
+          "totalTokens": 260819,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-09",
+          "totalTokens": 240529,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-10",
+          "totalTokens": 217427,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-11",
+          "totalTokens": 192435,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-12",
+          "totalTokens": 77965,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-13",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-14",
+          "totalTokens": 116214,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-15",
+          "totalTokens": 93774,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-16",
+          "totalTokens": 74372,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-17",
+          "totalTokens": 58782,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-18",
+          "totalTokens": 47627,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-19",
+          "totalTokens": 40405,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-20",
+          "totalTokens": 40061,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-21",
+          "totalTokens": 44229,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-22",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-23",
+          "totalTokens": 66964,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-24",
+          "totalTokens": 84766,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-25",
+          "totalTokens": 105966,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-26",
+          "totalTokens": 66916,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-27",
+          "totalTokens": 74523,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-28",
+          "totalTokens": 181032,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-29",
+          "totalTokens": 206546,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-30",
+          "totalTokens": 230603,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-01",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-02",
+          "totalTokens": 270606,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-03",
+          "totalTokens": 113487,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-04",
+          "totalTokens": 116418,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-05",
+          "totalTokens": 299521,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-06",
+          "totalTokens": 299154,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-07",
+          "totalTokens": 293637,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-08",
+          "totalTokens": 283191,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-09",
+          "totalTokens": 268233,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-10",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-11",
+          "totalTokens": 96196,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-12",
+          "totalTokens": 202997,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-13",
+          "totalTokens": 177358,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-14",
+          "totalTokens": 151426,
+          "isScanned": false
+        },
+        {
+          "day": "2026-12-15",
+          "totalTokens": 126234,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-16",
+          "totalTokens": 102787,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-17",
+          "totalTokens": 52606,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-18",
+          "totalTokens": 47428,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-19",
+          "totalTokens": null,
+          "isScanned": true
+        }
+      ]
+    }
+  ],
+  "trend": {
+    "startDay": "2026-11-20",
+    "endDay": "2026-12-19",
+    "timeZone": "UTC",
+    "sources": [
+      {
+        "id": "codex:example-work",
+        "providerId": "codex",
+        "displayName": "Example Codex Work",
+        "knownZero": false
+      },
+      {
+        "id": "codex:example-home",
+        "providerId": "codex",
+        "displayName": "Example Codex Home",
+        "knownZero": false
+      },
+      {
+        "id": "claude:example-main",
+        "providerId": "claude",
+        "displayName": "Example Claude",
+        "knownZero": false
+      }
+    ],
+    "daily": [
+      {
+        "sourceId": "codex:example-work",
+        "day": "2026-11-20",
+        "costUsd": 0.43
+      },
+      {
+        "sourceId": "codex:example-home",
+        "day": "2026-11-20",
+        "costUsd": 0.16
+      },
+      {
+        "sourceId": "claude:example-main",
+        "day": "2026-11-20",
+        "costUsd": 0.42
+      },
+      {
+        "sourceId": "codex:example-work",
+        "day": "2026-11-21",
+        "costUsd": 0.63
+      },
+      {
+        "sourceId": "codex:example-home",
+        "day": "2026-11-21",
+        "costUsd": 0.24
+      },
+      {
+        "sourceId": "claude:example-main",
+        "day": "2026-11-21",
+        "costUsd": 0.55
+      },
+      {
+        "sourceId": "codex:example-work",
+        "day": "2026-11-22",
+        "costUsd": 0.82
+      },
+      {
+        "sourceId": "codex:example-home",
+        "day": "2026-11-22",
+        "costUsd": 0.31
+      },
+      {
+        "sourceId": "claude:example-main",
+        "day": "2026-11-22",
+        "costUsd": 0.66
+      },
+      {
+        "sourceId": "codex:example-work",
+        "day": "2026-11-23",
+        "costUsd": 0.99
+      },
+      {
+        "sourceId": "codex:example-home",
+        "day": "2026-11-23",
+        "costUsd": 0.37
+      },
+      {
+        "sourceId": "claude:example-main",
+        "day": "2026-11-23",
+        "costUsd": 0.75
+      },
+      {
+        "sourceId": "codex:example-work",
+        "day": "2026-11-24",
+        "costUsd": 1.12
+      },
+      {
+        "sourceId": "codex:example-home",
+        "day": "2026-11-24",
+        "costUsd": 0.42
+      },
+      {
+        "sourceId": "claude:example-main",
+        "day": "2026-11-24",
+        "costUsd": 0.79
+      },
+      {
+        "sourceId": "codex:example-work",
+        "day": "2026-11-25",
+        "costUsd": 1.19
+      },
+      {
+        "sourceId": "codex:example-home",
+        "day": "2026-11-25",
+        "costUsd": 0.45
+      },
+      {
+        "sourceId": "claude:example-main",
+        "day": "2026-11-25",
+        "costUsd": 0.8
+      },
+      {
+        "sourceId": "codex:example-work",
+        "day": "2026-11-26",
+        "costUsd": 1.19
+      },
+      {
+        "sourceId": "codex:example-home",
+        "day": "2026-11-26",
+        "costUsd": 0.45
+      },
+      {
+        "sourceId": "claude:example-main",
+        "day": "2026-11-26",
+        "costUsd": 0.75
+      },
+      {
+        "sourceId": "codex:example-work",
+        "day": "2026-11-27",
+        "costUsd": 1.13
+      },
+      {
+        "sourceId": "codex:example-home",
+        "day": "2026-11-27",
+        "costUsd": 0.42
+      },
+      {
+        "sourceId": "claude:example-main",
+        "day": "2026-11-27",
+        "costUsd": null
+      },
+      {
+        "sourceId": "codex:example-work",
+        "day": "2026-11-28",
+        "costUsd": 1.01
+      },
+      {
+        "sourceId": "codex:example-home",
+        "day": "2026-11-28",
+        "costUsd": 0.38
+      },
+      {
+        "sourceId": "claude:example-main",
+        "day": "2026-11-28",
+        "costUsd": 0.56
+      },
+      {
+        "sourceId": "codex:example-work",
+        "day": "2026-11-29",
+        "costUsd": 0.85
+      },
+      {
+        "sourceId": "codex:example-home",
+        "day": "2026-11-29",
+        "costUsd": 0.32
+      },
+      {
+        "sourceId": "claude:example-main",
+        "day": "2026-11-29",
+        "costUsd": 0.44
+      },
+      {
+        "sourceId": "codex:example-work",
+        "day": "2026-11-30",
+        "costUsd": 0.65
+      },
+      {
+        "sourceId": "codex:example-home",
+        "day": "2026-11-30",
+        "costUsd": 0.25
+      },
+      {
+        "sourceId": "claude:example-main",
+        "day": "2026-11-30",
+        "costUsd": 0.3
+      },
+      {
+        "sourceId": "codex:example-work",
+        "day": "2026-12-01",
+        "costUsd": 0.46
+      },
+      {
+        "sourceId": "codex:example-home",
+        "day": "2026-12-01",
+        "costUsd": 0.17
+      },
+      {
+        "sourceId": "claude:example-main",
+        "day": "2026-12-01",
+        "costUsd": 0.18
+      },
+      {
+        "sourceId": "codex:example-work",
+        "day": "2026-12-02",
+        "costUsd": 0.27
+      },
+      {
+        "sourceId": "codex:example-home",
+        "day": "2026-12-02",
+        "costUsd": 0.1
+      },
+      {
+        "sourceId": "claude:example-main",
+        "day": "2026-12-02",
+        "costUsd": 0.08
+      },
+      {
+        "sourceId": "codex:example-work",
+        "day": "2026-12-03",
+        "costUsd": 0.13
+      },
+      {
+        "sourceId": "codex:example-home",
+        "day": "2026-12-03",
+        "costUsd": 0.05
+      },
+      {
+        "sourceId": "claude:example-main",
+        "day": "2026-12-03",
+        "costUsd": 0.02
+      },
+      {
+        "sourceId": "codex:example-work",
+        "day": "2026-12-04",
+        "costUsd": 0.03
+      },
+      {
+        "sourceId": "codex:example-home",
+        "day": "2026-12-04",
+        "costUsd": 0.01
+      },
+      {
+        "sourceId": "claude:example-main",
+        "day": "2026-12-04",
+        "costUsd": 0
+      },
+      {
+        "sourceId": "codex:example-work",
+        "day": "2026-12-05",
+        "costUsd": 0
+      },
+      {
+        "sourceId": "codex:example-home",
+        "day": "2026-12-05",
+        "costUsd": 0
+      },
+      {
+        "sourceId": "claude:example-main",
+        "day": "2026-12-05",
+        "costUsd": 0.02
+      },
+      {
+        "sourceId": "codex:example-work",
+        "day": "2026-12-06",
+        "costUsd": 0.03
+      },
+      {
+        "sourceId": "codex:example-home",
+        "day": "2026-12-06",
+        "costUsd": 0.01
+      },
+      {
+        "sourceId": "claude:example-main",
+        "day": "2026-12-06",
+        "costUsd": 0.09
+      },
+      {
+        "sourceId": "codex:example-work",
+        "day": "2026-12-07",
+        "costUsd": 0.13
+      },
+      {
+        "sourceId": "codex:example-home",
+        "day": "2026-12-07",
+        "costUsd": 0.05
+      },
+      {
+        "sourceId": "claude:example-main",
+        "day": "2026-12-07",
+        "costUsd": 0.19
+      },
+      {
+        "sourceId": "codex:example-work",
+        "day": "2026-12-08",
+        "costUsd": 0.28
+      },
+      {
+        "sourceId": "codex:example-home",
+        "day": "2026-12-08",
+        "costUsd": 0.1
+      },
+      {
+        "sourceId": "claude:example-main",
+        "day": "2026-12-08",
+        "costUsd": null
+      },
+      {
+        "sourceId": "codex:example-work",
+        "day": "2026-12-09",
+        "costUsd": 0.46
+      },
+      {
+        "sourceId": "codex:example-home",
+        "day": "2026-12-09",
+        "costUsd": 0.17
+      },
+      {
+        "sourceId": "claude:example-main",
+        "day": "2026-12-09",
+        "costUsd": 0.44
+      },
+      {
+        "sourceId": "codex:example-work",
+        "day": "2026-12-10",
+        "costUsd": 0.66
+      },
+      {
+        "sourceId": "codex:example-home",
+        "day": "2026-12-10",
+        "costUsd": 0.25
+      },
+      {
+        "sourceId": "claude:example-main",
+        "day": "2026-12-10",
+        "costUsd": 0.57
+      },
+      {
+        "sourceId": "codex:example-work",
+        "day": "2026-12-11",
+        "costUsd": 0.85
+      },
+      {
+        "sourceId": "codex:example-home",
+        "day": "2026-12-11",
+        "costUsd": 0.32
+      },
+      {
+        "sourceId": "claude:example-main",
+        "day": "2026-12-11",
+        "costUsd": 0.68
+      },
+      {
+        "sourceId": "codex:example-work",
+        "day": "2026-12-12",
+        "costUsd": 1.02
+      },
+      {
+        "sourceId": "codex:example-home",
+        "day": "2026-12-12",
+        "costUsd": 0.38
+      },
+      {
+        "sourceId": "claude:example-main",
+        "day": "2026-12-12",
+        "costUsd": 0.76
+      },
+      {
+        "sourceId": "codex:example-work",
+        "day": "2026-12-13",
+        "costUsd": 1.13
+      },
+      {
+        "sourceId": "codex:example-home",
+        "day": "2026-12-13",
+        "costUsd": 0.43
+      },
+      {
+        "sourceId": "claude:example-main",
+        "day": "2026-12-13",
+        "costUsd": 0.8
+      },
+      {
+        "sourceId": "codex:example-work",
+        "day": "2026-12-14",
+        "costUsd": 1.19
+      },
+      {
+        "sourceId": "codex:example-home",
+        "day": "2026-12-14",
+        "costUsd": 0.45
+      },
+      {
+        "sourceId": "claude:example-main",
+        "day": "2026-12-14",
+        "costUsd": 0.79
+      },
+      {
+        "sourceId": "codex:example-work",
+        "day": "2026-12-15",
+        "costUsd": 1.19
+      },
+      {
+        "sourceId": "codex:example-home",
+        "day": "2026-12-15",
+        "costUsd": 0.45
+      },
+      {
+        "sourceId": "claude:example-main",
+        "day": "2026-12-15",
+        "costUsd": 0.75
+      },
+      {
+        "sourceId": "codex:example-work",
+        "day": "2026-12-16",
+        "costUsd": 1.12
+      },
+      {
+        "sourceId": "codex:example-home",
+        "day": "2026-12-16",
+        "costUsd": 0.42
+      },
+      {
+        "sourceId": "claude:example-main",
+        "day": "2026-12-16",
+        "costUsd": 0.66
+      },
+      {
+        "sourceId": "codex:example-work",
+        "day": "2026-12-17",
+        "costUsd": 0.99
+      },
+      {
+        "sourceId": "codex:example-home",
+        "day": "2026-12-17",
+        "costUsd": 0.37
+      },
+      {
+        "sourceId": "claude:example-main",
+        "day": "2026-12-17",
+        "costUsd": 0.55
+      },
+      {
+        "sourceId": "codex:example-work",
+        "day": "2026-12-18",
+        "costUsd": 0.82
+      },
+      {
+        "sourceId": "codex:example-home",
+        "day": "2026-12-18",
+        "costUsd": 0.31
+      },
+      {
+        "sourceId": "claude:example-main",
+        "day": "2026-12-18",
+        "costUsd": 0.42
+      },
+      {
+        "sourceId": "codex:example-work",
+        "day": "2026-12-19",
+        "costUsd": 0.62
+      },
+      {
+        "sourceId": "codex:example-home",
+        "day": "2026-12-19",
+        "costUsd": 0.23
+      },
+      {
+        "sourceId": "claude:example-main",
+        "day": "2026-12-19",
+        "costUsd": null
+      }
+    ],
+    "hourly": [
+      {
+        "sourceId": "codex:example-work",
+        "hour": "2026-12-18T00:00:00Z",
+        "costUsd": 0.02
+      },
+      {
+        "sourceId": "codex:example-home",
+        "hour": "2026-12-18T00:00:00Z",
+        "costUsd": 0.02
+      },
+      {
+        "sourceId": "claude:example-main",
+        "hour": "2026-12-18T00:00:00Z",
+        "costUsd": 0.05
+      },
+      {
+        "sourceId": "codex:example-work",
+        "hour": "2026-12-18T01:00:00Z",
+        "costUsd": 0.19
+      },
+      {
+        "sourceId": "codex:example-home",
+        "hour": "2026-12-18T01:00:00Z",
+        "costUsd": 0.19
+      },
+      {
+        "sourceId": "claude:example-main",
+        "hour": "2026-12-18T02:00:00Z",
+        "costUsd": 0.17
+      },
+      {
+        "sourceId": "codex:example-work",
+        "hour": "2026-12-18T03:00:00Z",
+        "costUsd": 0.1
+      },
+      {
+        "sourceId": "codex:example-home",
+        "hour": "2026-12-18T03:00:00Z",
+        "costUsd": 0.1
+      },
+      {
+        "sourceId": "claude:example-main",
+        "hour": "2026-12-18T03:00:00Z",
+        "costUsd": 0.12
+      },
+      {
+        "sourceId": "codex:example-work",
+        "hour": "2026-12-18T04:00:00Z",
+        "costUsd": 0.05
+      },
+      {
+        "sourceId": "codex:example-home",
+        "hour": "2026-12-18T04:00:00Z",
+        "costUsd": 0.05
+      },
+      {
+        "sourceId": "claude:example-main",
+        "hour": "2026-12-18T04:00:00Z",
+        "costUsd": 0.07
+      },
+      {
+        "sourceId": "codex:example-work",
+        "hour": "2026-12-18T05:00:00Z",
+        "costUsd": 0.22
+      },
+      {
+        "sourceId": "codex:example-home",
+        "hour": "2026-12-18T05:00:00Z",
+        "costUsd": 0.22
+      },
+      {
+        "sourceId": "claude:example-main",
+        "hour": "2026-12-18T06:00:00Z",
+        "costUsd": 0.19
+      },
+      {
+        "sourceId": "codex:example-work",
+        "hour": "2026-12-18T07:00:00Z",
+        "costUsd": 0.12
+      },
+      {
+        "sourceId": "codex:example-home",
+        "hour": "2026-12-18T07:00:00Z",
+        "costUsd": 0.12
+      },
+      {
+        "sourceId": "claude:example-main",
+        "hour": "2026-12-18T07:00:00Z",
+        "costUsd": 0.14
+      },
+      {
+        "sourceId": "codex:example-work",
+        "hour": "2026-12-18T08:00:00Z",
+        "costUsd": 0.07
+      },
+      {
+        "sourceId": "codex:example-home",
+        "hour": "2026-12-18T08:00:00Z",
+        "costUsd": 0.07
+      },
+      {
+        "sourceId": "claude:example-main",
+        "hour": "2026-12-18T08:00:00Z",
+        "costUsd": 0.1
+      },
+      {
+        "sourceId": "codex:example-work",
+        "hour": "2026-12-18T09:00:00Z",
+        "costUsd": 0.02
+      },
+      {
+        "sourceId": "codex:example-home",
+        "hour": "2026-12-18T09:00:00Z",
+        "costUsd": 0.02
+      },
+      {
+        "sourceId": "claude:example-main",
+        "hour": "2026-12-18T10:00:00Z",
+        "costUsd": 0.22
+      },
+      {
+        "sourceId": "codex:example-work",
+        "hour": "2026-12-18T11:00:00Z",
+        "costUsd": 0.14
+      },
+      {
+        "sourceId": "codex:example-home",
+        "hour": "2026-12-18T11:00:00Z",
+        "costUsd": 0.14
+      },
+      {
+        "sourceId": "claude:example-main",
+        "hour": "2026-12-18T11:00:00Z",
+        "costUsd": 0.17
+      },
+      {
+        "sourceId": "codex:example-work",
+        "hour": "2026-12-18T12:00:00Z",
+        "costUsd": 0.1
+      },
+      {
+        "sourceId": "codex:example-home",
+        "hour": "2026-12-18T12:00:00Z",
+        "costUsd": 0.1
+      },
+      {
+        "sourceId": "claude:example-main",
+        "hour": "2026-12-18T12:00:00Z",
+        "costUsd": 0.12
+      },
+      {
+        "sourceId": "codex:example-work",
+        "hour": "2026-12-18T13:00:00Z",
+        "costUsd": 0.05
+      },
+      {
+        "sourceId": "codex:example-home",
+        "hour": "2026-12-18T13:00:00Z",
+        "costUsd": 0.05
+      },
+      {
+        "sourceId": "claude:example-main",
+        "hour": "2026-12-18T14:00:00Z",
+        "costUsd": 0.02
+      },
+      {
+        "sourceId": "codex:example-work",
+        "hour": "2026-12-18T15:00:00Z",
+        "costUsd": 0.17
+      },
+      {
+        "sourceId": "codex:example-home",
+        "hour": "2026-12-18T15:00:00Z",
+        "costUsd": 0.17
+      },
+      {
+        "sourceId": "claude:example-main",
+        "hour": "2026-12-18T15:00:00Z",
+        "costUsd": 0.19
+      },
+      {
+        "sourceId": "codex:example-work",
+        "hour": "2026-12-18T16:00:00Z",
+        "costUsd": 0.12
+      },
+      {
+        "sourceId": "codex:example-home",
+        "hour": "2026-12-18T16:00:00Z",
+        "costUsd": 0.12
+      },
+      {
+        "sourceId": "claude:example-main",
+        "hour": "2026-12-18T16:00:00Z",
+        "costUsd": 0.14
+      },
+      {
+        "sourceId": "codex:example-work",
+        "hour": "2026-12-18T17:00:00Z",
+        "costUsd": 0.07
+      },
+      {
+        "sourceId": "codex:example-home",
+        "hour": "2026-12-18T17:00:00Z",
+        "costUsd": 0.07
+      },
+      {
+        "sourceId": "claude:example-main",
+        "hour": "2026-12-18T18:00:00Z",
+        "costUsd": 0.05
+      },
+      {
+        "sourceId": "codex:example-work",
+        "hour": "2026-12-18T19:00:00Z",
+        "costUsd": 0.19
+      },
+      {
+        "sourceId": "codex:example-home",
+        "hour": "2026-12-18T19:00:00Z",
+        "costUsd": 0.19
+      },
+      {
+        "sourceId": "claude:example-main",
+        "hour": "2026-12-18T19:00:00Z",
+        "costUsd": 0.22
+      },
+      {
+        "sourceId": "codex:example-work",
+        "hour": "2026-12-18T20:00:00Z",
+        "costUsd": 0.14
+      },
+      {
+        "sourceId": "codex:example-home",
+        "hour": "2026-12-18T20:00:00Z",
+        "costUsd": 0.14
+      },
+      {
+        "sourceId": "claude:example-main",
+        "hour": "2026-12-18T20:00:00Z",
+        "costUsd": 0.17
+      },
+      {
+        "sourceId": "codex:example-work",
+        "hour": "2026-12-18T21:00:00Z",
+        "costUsd": 0.1
+      },
+      {
+        "sourceId": "codex:example-home",
+        "hour": "2026-12-18T21:00:00Z",
+        "costUsd": 0.1
+      },
+      {
+        "sourceId": "claude:example-main",
+        "hour": "2026-12-18T22:00:00Z",
+        "costUsd": 0.07
+      },
+      {
+        "sourceId": "codex:example-work",
+        "hour": "2026-12-18T23:00:00Z",
+        "costUsd": 0.22
+      },
+      {
+        "sourceId": "codex:example-home",
+        "hour": "2026-12-18T23:00:00Z",
+        "costUsd": 0.22
+      },
+      {
+        "sourceId": "claude:example-main",
+        "hour": "2026-12-18T23:00:00Z",
+        "costUsd": 0.02
+      }
+    ],
+    "hourlyDays": [
+      {
+        "day": "2026-12-18",
+        "start": "2026-12-18T00:00:00Z",
+        "end": "2026-12-19T00:00:00Z",
+        "hours": [
+          {
+            "start": "2026-12-18T00:00:00Z",
+            "offsetMinutes": 0
+          },
+          {
+            "start": "2026-12-18T01:00:00Z",
+            "offsetMinutes": 0
+          },
+          {
+            "start": "2026-12-18T02:00:00Z",
+            "offsetMinutes": 0
+          },
+          {
+            "start": "2026-12-18T03:00:00Z",
+            "offsetMinutes": 0
+          },
+          {
+            "start": "2026-12-18T04:00:00Z",
+            "offsetMinutes": 0
+          },
+          {
+            "start": "2026-12-18T05:00:00Z",
+            "offsetMinutes": 0
+          },
+          {
+            "start": "2026-12-18T06:00:00Z",
+            "offsetMinutes": 0
+          },
+          {
+            "start": "2026-12-18T07:00:00Z",
+            "offsetMinutes": 0
+          },
+          {
+            "start": "2026-12-18T08:00:00Z",
+            "offsetMinutes": 0
+          },
+          {
+            "start": "2026-12-18T09:00:00Z",
+            "offsetMinutes": 0
+          },
+          {
+            "start": "2026-12-18T10:00:00Z",
+            "offsetMinutes": 0
+          },
+          {
+            "start": "2026-12-18T11:00:00Z",
+            "offsetMinutes": 0
+          },
+          {
+            "start": "2026-12-18T12:00:00Z",
+            "offsetMinutes": 0
+          },
+          {
+            "start": "2026-12-18T13:00:00Z",
+            "offsetMinutes": 0
+          },
+          {
+            "start": "2026-12-18T14:00:00Z",
+            "offsetMinutes": 0
+          },
+          {
+            "start": "2026-12-18T15:00:00Z",
+            "offsetMinutes": 0
+          },
+          {
+            "start": "2026-12-18T16:00:00Z",
+            "offsetMinutes": 0
+          },
+          {
+            "start": "2026-12-18T17:00:00Z",
+            "offsetMinutes": 0
+          },
+          {
+            "start": "2026-12-18T18:00:00Z",
+            "offsetMinutes": 0
+          },
+          {
+            "start": "2026-12-18T19:00:00Z",
+            "offsetMinutes": 0
+          },
+          {
+            "start": "2026-12-18T20:00:00Z",
+            "offsetMinutes": 0
+          },
+          {
+            "start": "2026-12-18T21:00:00Z",
+            "offsetMinutes": 0
+          },
+          {
+            "start": "2026-12-18T22:00:00Z",
+            "offsetMinutes": 0
+          },
+          {
+            "start": "2026-12-18T23:00:00Z",
+            "offsetMinutes": 0
+          }
+        ]
+      }
+    ]
+  },
+  "contract": {
+    "historyDays": 30,
+    "daily": [
+      {
+        "day": "2026-11-20",
+        "costUsd": 1.01
+      },
+      {
+        "day": "2026-11-21",
+        "costUsd": 1.42
+      },
+      {
+        "day": "2026-11-22",
+        "costUsd": 1.79
+      },
+      {
+        "day": "2026-11-23",
+        "costUsd": 2.11
+      },
+      {
+        "day": "2026-11-24",
+        "costUsd": 2.33
+      },
+      {
+        "day": "2026-11-25",
+        "costUsd": 2.44
+      },
+      {
+        "day": "2026-11-26",
+        "costUsd": 2.39
+      },
+      {
+        "day": "2026-11-27",
+        "costUsd": 1.55
+      },
+      {
+        "day": "2026-11-28",
+        "costUsd": 1.95
+      },
+      {
+        "day": "2026-11-29",
+        "costUsd": 1.61
+      },
+      {
+        "day": "2026-11-30",
+        "costUsd": 1.2
+      },
+      {
+        "day": "2026-12-01",
+        "costUsd": 0.81
+      },
+      {
+        "day": "2026-12-02",
+        "costUsd": 0.45
+      },
+      {
+        "day": "2026-12-03",
+        "costUsd": 0.2
+      },
+      {
+        "day": "2026-12-04",
+        "costUsd": 0.04
+      },
+      {
+        "day": "2026-12-05",
+        "costUsd": 0.02
+      },
+      {
+        "day": "2026-12-06",
+        "costUsd": 0.13
+      },
+      {
+        "day": "2026-12-07",
+        "costUsd": 0.37
+      },
+      {
+        "day": "2026-12-08",
+        "costUsd": 0.38
+      },
+      {
+        "day": "2026-12-09",
+        "costUsd": 1.07
+      },
+      {
+        "day": "2026-12-10",
+        "costUsd": 1.48
+      },
+      {
+        "day": "2026-12-11",
+        "costUsd": 1.85
+      },
+      {
+        "day": "2026-12-12",
+        "costUsd": 2.16
+      },
+      {
+        "day": "2026-12-13",
+        "costUsd": 2.36
+      },
+      {
+        "day": "2026-12-14",
+        "costUsd": 2.43
+      },
+      {
+        "day": "2026-12-15",
+        "costUsd": 2.39
+      },
+      {
+        "day": "2026-12-16",
+        "costUsd": 2.2
+      },
+      {
+        "day": "2026-12-17",
+        "costUsd": 1.91
+      },
+      {
+        "day": "2026-12-18",
+        "costUsd": 1.55
+      },
+      {
+        "day": "2026-12-19",
+        "costUsd": 0.85
+      }
+    ],
+    "conversations": [
+      {
+        "id": "example-session-1",
+        "displayTitle": "Example refactor of the parser",
+        "latestActivity": "2026-12-18T14:20:00Z",
+        "firstActivity": "2026-12-17T09:05:00Z",
+        "totals": {
+          "inputTokens": 820000,
+          "cachedInputTokens": 610000,
+          "outputTokens": 42000,
+          "reasoningTokens": 9000,
+          "totalTokens": 862000
+        },
+        "costEstimate": {
+          "knownUsd": 1.84,
+          "unknownTokens": 0
+        },
+        "topModel": "example-model-a",
+        "turns": [],
+        "toolActivity": []
+      },
+      {
+        "id": "example-session-2",
+        "displayTitle": "Example docs pass",
+        "latestActivity": "2026-12-16T10:11:00Z",
+        "firstActivity": "2026-12-16T09:40:00Z",
+        "totals": {
+          "inputTokens": 120000,
+          "cachedInputTokens": 30000,
+          "outputTokens": 6000,
+          "reasoningTokens": 0,
+          "totalTokens": 126000
+        },
+        "costEstimate": {
+          "knownUsd": 0.2134,
+          "unknownTokens": 5000
+        },
+        "topModel": "example-model-b",
+        "turns": [],
+        "toolActivity": []
+      },
+      {
+        "id": "example-session-3",
+        "displayTitle": "Example unpriced run",
+        "latestActivity": "2026-12-12T08:00:00Z",
+        "firstActivity": "2026-12-12T07:30:00Z",
+        "totals": {
+          "inputTokens": 4000,
+          "cachedInputTokens": 0,
+          "outputTokens": 900,
+          "reasoningTokens": 0,
+          "totalTokens": 4900
+        },
+        "costEstimate": {
+          "knownUsd": 0,
+          "unknownTokens": 4900
+        },
+        "topModel": "example-model-c",
+        "turns": [],
+        "toolActivity": []
+      }
+    ],
+    "costTrackingEnabled": true
+  }
+}
