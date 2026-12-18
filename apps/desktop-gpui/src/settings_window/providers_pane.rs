@@ -308,7 +308,7 @@ impl SettingsView {
             self.prov_cookie(id, cx),
         ];
         // Tauri: WorkBuddyUserAgentField when the provider accepts a manual User-Agent.
-        if codexbar::core::instantiate_provider(id).accepts_manual_user_agent() {
+        if codexbar::providers::instantiate_provider(id).accepts_manual_user_agent() {
             fields.push(self.prov_workbuddy_user_agent(id, cx));
         }
         pane = pane.child(stack(fields));

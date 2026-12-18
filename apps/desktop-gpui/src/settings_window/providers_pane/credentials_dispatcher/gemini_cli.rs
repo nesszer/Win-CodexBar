@@ -17,7 +17,7 @@ pub(crate) struct SignInFileCopy {
 impl SettingsView {
     /// Setup link for a provider: the region dashboard, else the login-method dashboard.
     pub(crate) fn cred_setup_url(&self, id: ProviderId) -> Option<String> {
-        let provider = codexbar::core::instantiate_provider(id);
+        let provider = codexbar::providers::instantiate_provider(id);
         provider
             .dashboard_url_for_region(self.settings.api_region(id))
             .or_else(|| {

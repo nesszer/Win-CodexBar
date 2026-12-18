@@ -14,7 +14,7 @@ use std::collections::HashMap;
 
 use codexbar::browser::cookies::{CookieExtractor, CookieRequestScope};
 use codexbar::browser::detection::{BrowserDetector, DetectedBrowser};
-use codexbar::core::{instantiate_provider, provider_cookie_domain};
+use codexbar::providers::{instantiate_provider, provider_cookie_domain};
 use codexbar::settings::{ManualCookies, Settings};
 
 /// Same limit as Tauri's commands::MAX_COOKIE_HEADER_LEN.

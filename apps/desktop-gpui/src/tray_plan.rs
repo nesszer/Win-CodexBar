@@ -13,9 +13,9 @@
 use chrono::{DateTime, Utc};
 use codexbar::core::{
     IconLane, PersonalInfoRedactor, ProviderId, RateWindow as CoreWindow, UsagePace,
-    instantiate_provider,
 };
 use codexbar::locale::{LocaleKey, get_text};
+use codexbar::providers::instantiate_provider;
 use codexbar::settings::{Language, MenuBarIconStyle, MetricPreference, Settings, TrayIconMode};
 use codexbar::tray::{
     TrayPaceColor, render_bar_icon_rgba_tinted, render_percent_icon_rgba_tinted,

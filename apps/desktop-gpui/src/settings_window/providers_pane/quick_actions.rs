@@ -40,7 +40,7 @@ fn switch_dashboard_url(id: ProviderId) -> Option<String> {
             settings.workspace_id(id),
         ))),
         _ => {
-            let provider = codexbar::core::instantiate_provider(id);
+            let provider = codexbar::providers::instantiate_provider(id);
             provider
                 .dashboard_url_for_region(settings.api_region(id))
                 .or_else(|| {
