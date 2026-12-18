@@ -389,3 +389,20 @@ Follow-up the same day (commits 5d7f86120, f0e5aae50, 430639b34): the Server tok
 Not covered: live sign-ins and real provider data, the tray icon and menu pixels, and DWM facts under `auto`.
 
 Verdict: unchanged from round 18, with a cleaner number. GPUI paints the flyout about 7x faster and Settings about 3x faster, uses about 8x less memory in one process and no idle CPU. It loses on exe size (+6.1 MB) and window handle (+62 ms).
+
+## Round 20 (2026-12-18): rerun on the latest build (c7902c74f)
+
+Same harness as round 19 (edge ring skipped), same seed, two eval runs of 5 runs each, pooled. Warm medians (run 1 left out):
+
+| Metric (warm median) | Tauri 0.87.0 | GPUI |
+| --- | --- | --- |
+| Flyout first paint | 1,414 ms | 195 ms |
+| Settings first paint | 1,299 ms | 375 ms (one outlier at 997 ms) |
+| Window handle | 46 ms | 117 ms flyout, 108 ms Settings |
+| Private memory, flyout / Settings | 159 / 145 MB (8 / 7 processes) | 18.5 / 29.6 MB (1 process) |
+| Idle CPU per 10 s, flyout / Settings | 23.5 / 46.5 ms | 0 / 0 ms (median; 2 of 10 flyout runs read 16 ms, one timer tick) |
+| Exe size | 48.0 MB | 54.1 MB |
+
+All 32 warm runs matched their settled frame. Against round 19 the fixes since (hidden empty sections, label widths, drag areas, window placement) moved nothing measurable: GPUI flyout 178 to 195 ms and Settings 396 to 375 ms are within the run-to-run spread, and memory is the same.
+
+Verdict: unchanged. GPUI paints the flyout about 7x and Settings about 3.5x faster than Tauri 0.87.0, with about 8x less memory in one process and no idle CPU. It still loses on exe size (+6.1 MB) and window handle (+62–71 ms).
