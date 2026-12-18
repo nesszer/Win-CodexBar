@@ -12,7 +12,7 @@
 
 use codexbar::core::ProviderStateKind;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{OnceLock, RwLock};
 
 pub const SESSION_MINUTES: f64 = 300.0;
@@ -430,6 +430,26 @@ static LIVE_DETAILS: OnceLock<RwLock<HashMap<String, LiveDetail>>> = OnceLock::n
 
 fn live_details() -> &'static RwLock<HashMap<String, LiveDetail>> {
     LIVE_DETAILS.get_or_init(|| RwLock::new(HashMap::new()))
+}
+
+/// Providers whose row is the retained last-good snapshot after a failed refresh.
+static STALE_PROVIDERS: OnceLock<RwLock<HashSet<String>>> = OnceLock::new();
+
+fn stale_providers() -> &'static RwLock<HashSet<String>> {
+    STALE_PROVIDERS.get_or_init(|| RwLock::new(HashSet::new()))
+}
+
+/// Replaces the stale set after a fetch round, so a provider that recovered
+/// drops its stale marker.
+pub fn set_stale_providers(ids: HashSet<String>) {
+    if let Ok(mut set) = stale_providers().write() {
+        *set = ids;
+    }
+}
+
+/// Whether this provider's row is a retained last-good snapshot.
+pub fn is_stale(id: &str) -> bool {
+    stale_providers().read().is_ok_and(|set| set.contains(id))
 }
 
 /// Replaces the live-fetch details after a fetch round, so a provider that

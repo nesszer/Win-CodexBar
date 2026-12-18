@@ -7,8 +7,9 @@
 //! The tray panel scale, float bar opacity and float bar size are drag sliders
 //! (step 5, clamped to the Tauri ranges). The history window's period select has
 //! a Custom option; a 1-365 day input appears under it.
-//! Not ported: the reset tray panel position action. It is shown disabled with its
-//! label because there is no GPUI backend for reset_flyout_position.
+//! Not ported: the reset tray panel position action. The GPUI flyout never stores a
+//! moved position (flyout_origin in main.rs always anchors it to the tray), so there
+//! is nothing to reset. The button stays disabled with its label.
 
 use codexbar::cost_reporting_period::CostReportingPeriod;
 use codexbar::settings::{CostSummaryDisplayStyle, WorkdayTickStyle};

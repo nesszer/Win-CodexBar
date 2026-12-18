@@ -2,13 +2,17 @@
 //! Ported: the DeepSeek pricing block (period, current local time, next transition or a dash, effective date and
 //! advice), computed from the codexbar pricing schedule on each render. Shown only when DeepSeek is enabled, as in
 //! Tauri. The authType row is not here: identity.rs already renders it.
-//! Not ported: the 60-second poll (the pane recomputes on render; a timer needs providers_pane.rs) and the pricing
-//! transition notification (it needs notify.rs to expose its notification manager).
+//! The pane repaints every 60 s while it shows DeepSeek, as Tauri's poll does, so the period, the current time and
+//! the next transition stay current. The pricing transition toast is in notify.rs, polled app-wide as in Tauri.
 
 use super::*;
 use chrono::{DateTime, Local, TimeZone, Utc};
 use codexbar::providers::deepseek::pricing::{EFFECTIVE_AT, PricingPeriod, status_at};
+use gpui::EntityId;
+use std::cell::RefCell;
+use std::collections::HashSet;
 use std::fmt::Display;
+use std::time::Duration;
 
 /// The period label key for a schedule period (Tauri's period switch).
 fn period_label_key(period: PricingPeriod) -> K {
@@ -39,11 +43,38 @@ fn pricing_value(pal: crate::theme::Palette, text: String) -> AnyElement {
         .into_any_element()
 }
 
+const REPAINT_EVERY: Duration = Duration::from_secs(60);
+
+thread_local! {
+    // Main-thread state: settings views whose DeepSeek repaint loop is running.
+    static PRICING_REPAINT: RefCell<HashSet<EntityId>> = RefCell::new(HashSet::new());
+}
+
+/// Repaints this view every 60 s while it lives, so the pricing rows re-evaluate the clock.
+/// One loop per view; the loop ends when the view is dropped.
+fn start_pricing_repaint(cx: &mut Context<SettingsView>) {
+    let id = cx.entity_id();
+    if !PRICING_REPAINT.with(|s| s.borrow_mut().insert(id)) {
+        return;
+    }
+    cx.spawn(async move |this, cx| {
+        loop {
+            cx.background_executor().timer(REPAINT_EVERY).await;
+            if this.update(cx, |_, cx| cx.notify()).is_err() {
+                PRICING_REPAINT.with(|s| s.borrow_mut().remove(&id));
+                break;
+            }
+        }
+    })
+    .detach();
+}
+
 impl SettingsView {
-    pub(crate) fn prov_deepseek(&self, id: ProviderId, _cx: &mut Context<Self>) -> Div {
+    pub(crate) fn prov_deepseek(&self, id: ProviderId, cx: &mut Context<Self>) -> Div {
         if id.cli_name() != "deepseek" || !self.settings.enabled_providers.contains("deepseek") {
             return div();
         }
+        start_pricing_repaint(cx);
         let pal = self.pal;
         let now = Utc::now();
         let schedule = status_at(now);

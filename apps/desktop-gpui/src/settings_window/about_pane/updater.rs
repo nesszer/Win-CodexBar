@@ -1,8 +1,8 @@
 //! Update state machine for the About pane (apps/desktop-tauri/src-tauri/src/commands/updater.rs).
 //!
 //! Ported: the status states (idle, checking, available, downloading, ready, error),
-//! the guards on check, download and install, the 15 s check timeout, and the
-//! messages the Tauri commands return.
+//! the guards on check, download and install, the 15 s check timeout, the messages
+//! the Tauri commands return, and the auto-download decision after the start check.
 //! Not ported: the Tauri command layer and its shared app state; the periodic
 //! background auto-check (the reference has none; see about_pane.rs); and an
 //! explicit app exit after the installer starts (the reference's apply step has
@@ -121,6 +121,17 @@ fn runtime() -> Result<tokio::runtime::Runtime, String> {
 }
 
 /// Runs the check on the calling thread with the 15 s timeout.
+/// The reference's `settings.autoDownloadUpdates && update.canDownload` after a check.
+pub(crate) fn auto_download_due(
+    setting_on: bool,
+    status: &Status,
+    info: Option<&UpdateInfo>,
+) -> bool {
+    setting_on
+        && matches!(status, Status::Available(_))
+        && info.is_some_and(|i| i.supports_auto_download())
+}
+
 pub(crate) fn check_blocking(channel: UpdateChannel) -> Result<Option<UpdateInfo>, String> {
     runtime()?.block_on(async {
         tokio::time::timeout(
@@ -158,6 +169,16 @@ mod tests {
             release_notes: String::new(),
             delivery,
         }
+    }
+
+    #[test]
+    fn auto_download_only_when_setting_on_and_update_downloadable() {
+        let installer = info(UpdateDelivery::Installer, Some("abc"));
+        let available = Status::Available("1.2.3".into());
+        assert!(auto_download_due(true, &available, Some(&installer)));
+        assert!(!auto_download_due(false, &available, Some(&installer)));
+        assert!(!auto_download_due(true, &Status::Idle, Some(&installer)));
+        assert!(!auto_download_due(true, &available, None));
     }
 
     #[test]

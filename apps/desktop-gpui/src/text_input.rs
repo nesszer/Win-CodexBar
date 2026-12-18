@@ -87,6 +87,8 @@ pub struct TextInput {
     is_selecting: bool,
     /// on_blur needs a Window, which new() doesn't get; made on first render.
     blur_sub: Option<Subscription>,
+    /// Runs with the text after each user edit (not set_text); see set_on_change.
+    on_change: Option<std::rc::Rc<dyn Fn(String, &mut gpui::App)>>,
 }
 
 impl EventEmitter<TextInputEvent> for TextInput {}
@@ -106,6 +108,7 @@ impl TextInput {
             last_bounds: None,
             is_selecting: false,
             blur_sub: None,
+            on_change: None,
         }
     }
 
@@ -123,6 +126,19 @@ impl TextInput {
 
     pub fn text(&self) -> String {
         self.content.to_string()
+    }
+
+    /// Calls `f` with the text after each user edit (typing, paste, cut, delete, IME). The call is
+    /// deferred, so `f` may update other entities. set_text does not call it.
+    pub fn set_on_change(&mut self, f: impl Fn(String, &mut gpui::App) + 'static) {
+        self.on_change = Some(std::rc::Rc::new(f));
+    }
+
+    fn fire_on_change(&self, cx: &mut Context<Self>) {
+        if let Some(f) = self.on_change.clone() {
+            let text = self.text();
+            cx.defer(move |cx| f(text, cx));
+        }
     }
 
     pub fn set_text(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
@@ -466,6 +482,7 @@ impl EntityInputHandler for TextInput {
         self.marked_range.take();
         window.notify_text_input_changed(&self.focus_handle);
         cx.emit(TextInputEvent::Changed);
+        self.fire_on_change(cx);
         cx.notify();
     }
 
@@ -497,6 +514,7 @@ impl EntityInputHandler for TextInput {
         self.selection_reversed = false;
         window.notify_text_input_changed(&self.focus_handle);
         cx.emit(TextInputEvent::Changed);
+        self.fire_on_change(cx);
         cx.notify();
     }
 

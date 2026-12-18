@@ -26,6 +26,7 @@ mod usage_spend;
 use std::borrow::Cow;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use codexbar::locale::{LocaleKey, current_language, get_text};
 use gpui::{
     App, AssetSource, Bounds, ClipboardItem, Context, Div, Entity, FocusHandle, FontWeight, Global,
     Hsla, KeyBinding, SharedString, Stateful, Window, WindowBounds, WindowHandle, WindowKind,
@@ -833,7 +834,16 @@ impl Panel {
                     .into_any_element()
             }
             None => {
-                Self::small(pal, model::relative_updated(p.updated_at, self.now)).into_any_element()
+                let when = model::relative_updated(p.updated_at, self.now);
+                let text = if model::is_stale(&p.id) {
+                    format!(
+                        "{when} · {}",
+                        get_text(current_language(), LocaleKey::ProviderStatusStale)
+                    )
+                } else {
+                    when
+                };
+                Self::small(pal, text).into_any_element()
             }
         };
         div()

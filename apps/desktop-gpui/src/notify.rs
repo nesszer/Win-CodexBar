@@ -10,6 +10,8 @@
 //! Not ported: Tauri's last-good snapshot fallback for a failed refresh. GPUI
 //! fetches statelessly, so a failed row keys on its token account only (empty
 //! wildcard key without one).
+//! DeepSeek pricing transition toasts: the schedule is re-evaluated every 60 s
+//! app-wide, as Tauri's App.tsx poll does; the core manager dedupes on a period change.
 //! Seeded data never toasts: a seed env var short-circuits observe.
 use chrono::{DateTime, Utc};
 use codexbar::core::{ProviderId, UsagePace, emit_quota_threshold_hooks};
@@ -17,8 +19,11 @@ use codexbar::notifications::{
     CredentialAlertPolicy, LimitResetAccount, LimitResetObservation, LimitResetSample,
     NotificationManager, PredictiveWarningWindow, WarningScope,
 };
+use codexbar::providers::deepseek::pricing::{PricingPeriod, status_at};
 use codexbar::settings::Settings;
 use gpui::{App, Global};
+use std::cell::Cell;
+use std::time::Duration;
 
 use crate::model::{Lane, Provider, RateWindow};
 
@@ -31,9 +36,8 @@ pub fn observe(providers: &[Provider], cx: &mut App) {
     if seed_data_present() {
         return;
     }
-    if !cx.has_global::<Manager>() {
-        cx.set_global(Manager(NotificationManager::new()));
-    }
+    ensure_manager(cx);
+    start_deepseek_pricing_poll(cx);
     let settings = Settings::load();
     let now = Utc::now();
     let policy = CredentialAlertPolicy::from_settings(&settings);
@@ -61,6 +65,60 @@ pub fn observe(providers: &[Provider], cx: &mut App) {
     // Write the limit-reset state only after the global borrow is released.
     if let Some(persistence) = persistence {
         persistence.apply();
+    }
+}
+
+const PRICING_POLL: Duration = Duration::from_secs(60);
+
+thread_local! {
+    // Main-thread state: set once the DeepSeek pricing poll has started.
+    static PRICING_POLL_STARTED: Cell<bool> = const { Cell::new(false) };
+}
+
+fn ensure_manager(cx: &mut App) {
+    if !cx.has_global::<Manager>() {
+        cx.set_global(Manager(NotificationManager::new()));
+    }
+}
+
+/// Starts the app-wide DeepSeek pricing poll once. Tauri runs the same 60-second poll from
+/// App.tsx, so the transition toast fires even when no DeepSeek pane is open.
+fn start_deepseek_pricing_poll(cx: &mut App) {
+    if PRICING_POLL_STARTED.with(|s| s.replace(true)) {
+        return;
+    }
+    cx.spawn(async move |cx| {
+        loop {
+            cx.update(deepseek_pricing_tick);
+            cx.background_executor().timer(PRICING_POLL).await;
+        }
+    })
+    .detach();
+}
+
+/// One pricing check. When DeepSeek is enabled it reports the current schedule period to the
+/// core manager, which toasts only when the period differs from the previous check.
+fn deepseek_pricing_tick(cx: &mut App) {
+    if seed_data_present() {
+        return;
+    }
+    let settings = Settings::load();
+    if !settings.enabled_providers.contains("deepseek") {
+        return;
+    }
+    ensure_manager(cx);
+    let period = pricing_period_key(status_at(Utc::now()).period);
+    cx.global_mut::<Manager>()
+        .0
+        .notify_pricing_transition(period, &settings);
+}
+
+/// The period string Tauri's pricing status passes to notify_pricing_transition.
+fn pricing_period_key(period: PricingPeriod) -> &'static str {
+    match period {
+        PricingPeriod::Standard => "standard",
+        PricingPeriod::Peak => "peak",
+        PricingPeriod::OffPeak => "offPeak",
     }
 }
 
@@ -464,6 +522,13 @@ impl WarningIdentity {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pricing_periods_use_tauris_period_strings() {
+        assert_eq!(pricing_period_key(PricingPeriod::Standard), "standard");
+        assert_eq!(pricing_period_key(PricingPeriod::Peak), "peak");
+        assert_eq!(pricing_period_key(PricingPeriod::OffPeak), "offPeak");
+    }
 
     fn scope_shape(scope: &WarningScope) -> (&'static str, &str, Option<&str>) {
         match scope {
