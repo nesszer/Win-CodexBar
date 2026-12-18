@@ -31,6 +31,9 @@ const FLOAT_SCALE_RANGE: (u16, u16) = (75, 200);
 /// Placeholder shown in the SSH host input when it is empty (literal in Tauri too).
 const SSH_PLACEHOLDER: &str = "user@host, user@host";
 
+/// A slider track's (origin x, width) in window pixels, set at paint.
+type TrackBounds = Rc<Cell<Option<(f32, f32)>>>;
+
 /// Per-window state for this pane.
 pub(crate) struct MenuState {
     /// Focus target for the SSH host input.
@@ -40,7 +43,7 @@ pub(crate) struct MenuState {
     /// Slider being dragged and its live value; None when no drag is on.
     slider_drag: Option<(SliderKind, u16)>,
     /// Track (origin x, width) in window pixels, measured at paint for each slider.
-    slider_bounds: [Rc<Cell<Option<(f32, f32)>>>; 3],
+    slider_bounds: [TrackBounds; 3],
     /// True while the period select is on the custom day count.
     custom_open: bool,
     /// Text typed in the custom day count input; None when closed.
@@ -893,12 +896,10 @@ fn custom_days_key(this: &mut SettingsView, ev: &KeyDownEvent, cx: &mut Context<
             }
         }
         _ => {
-            if !command {
-                if let Some(text) = ev.keystroke.key_char.as_deref() {
-                    for ch in text.chars().filter(|c| c.is_ascii_digit()) {
-                        if draft.len() < 3 {
-                            draft.push(ch);
-                        }
+            if !command && let Some(text) = ev.keystroke.key_char.as_deref() {
+                for ch in text.chars().filter(|c| c.is_ascii_digit()) {
+                    if draft.len() < 3 {
+                        draft.push(ch);
                     }
                 }
             }
@@ -975,10 +976,8 @@ fn ssh_hosts_input(
                     }
                 }
                 _ => {
-                    if !command {
-                        if let Some(typed) = ev.keystroke.key_char.clone() {
-                            push_draft(this, &typed);
-                        }
+                    if !command && let Some(typed) = ev.keystroke.key_char.clone() {
+                        push_draft(this, &typed);
                     }
                 }
             }
@@ -1010,7 +1009,7 @@ fn disabled_if(control: AnyElement, disabled: bool) -> AnyElement {
 
 /// Splits the SSH host text on commas and newlines; trims and drops empties.
 fn parse_ssh_hosts(raw: &str) -> Vec<String> {
-    raw.split(|c| c == ',' || c == '\n')
+    raw.split([',', '\n'])
         .map(str::trim)
         .filter(|host| !host.is_empty())
         .map(str::to_string)

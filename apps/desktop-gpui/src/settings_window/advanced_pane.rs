@@ -116,20 +116,6 @@ fn parse_codex_dirs(text: &str) -> Vec<String> {
     dirs
 }
 
-#[cfg(test)]
-mod codex_dirs_tests {
-    use super::parse_codex_dirs;
-
-    #[test]
-    fn codex_dirs_split_trim_and_dedupe() {
-        assert_eq!(
-            parse_codex_dirs(" C:\\a ;\n\n; c:/A ; D:\\b "),
-            vec!["C:\\a".to_string(), "D:\\b".to_string()]
-        );
-        assert!(parse_codex_dirs(" ; \n ").is_empty());
-    }
-}
-
 /// A value shown without an editor (a field the proxy switch has disabled).
 fn plain_value(value: SharedString, dim: bool) -> AnyElement {
     div()
@@ -432,5 +418,19 @@ impl SettingsView {
             .child(http_group)
             .child(proxy)
             .child(diagnostics)
+    }
+}
+
+#[cfg(test)]
+mod codex_dirs_tests {
+    use super::parse_codex_dirs;
+
+    #[test]
+    fn codex_dirs_split_trim_and_dedupe() {
+        assert_eq!(
+            parse_codex_dirs(" C:\\a ;\n\n; c:/A ; D:\\b "),
+            vec!["C:\\a".to_string(), "D:\\b".to_string()]
+        );
+        assert!(parse_codex_dirs(" ; \n ").is_empty());
     }
 }

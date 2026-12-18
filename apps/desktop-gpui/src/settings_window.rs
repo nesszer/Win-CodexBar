@@ -2023,10 +2023,10 @@ impl SettingsView {
     fn not_ported(&self) -> Div {
         let pal = self.pal;
         let mut title = self.t(self.nav.pane.key()).to_string();
-        if let Some(id) = &self.nav.provider {
-            if let Some(p) = ProviderId::from_cli_name(id) {
-                title = p.display_name().to_string();
-            }
+        if let Some(id) = &self.nav.provider
+            && let Some(p) = ProviderId::from_cli_name(id)
+        {
+            title = p.display_name().to_string();
         }
         Self::group_in(
             pal,
@@ -2195,9 +2195,11 @@ mod tests {
 
     #[test]
     fn sorted_sidebar_puts_enabled_first() {
-        let mut s = Settings::default();
-        s.enabled_providers = ["gemini".to_string(), "claude".to_string()].into();
-        s.providers_sorted_alphabetically = true;
+        let mut s = Settings {
+            enabled_providers: ["gemini".to_string(), "claude".to_string()].into(),
+            providers_sorted_alphabetically: true,
+            ..Settings::default()
+        };
         let rows = sidebar_providers(&s);
         assert_eq!(rows[0].id, "claude");
         assert_eq!(rows[1].id, "gemini");
@@ -2208,9 +2210,11 @@ mod tests {
 
     #[test]
     fn manual_refresh_has_no_interval_and_low_power_floors() {
-        let mut s = Settings::default();
-        s.adaptive_refresh = false;
-        s.refresh_interval_secs = 0;
+        let mut s = Settings {
+            adaptive_refresh: false,
+            refresh_interval_secs: 0,
+            ..Settings::default()
+        };
         assert_eq!(refresh_interval(&s), None);
         s.refresh_interval_secs = 120;
         s.low_power_mode_preference = LowPowerModePreference::On;

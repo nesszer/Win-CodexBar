@@ -680,10 +680,10 @@ impl SettingsView {
         let null = Value::Null;
         let totals = session.get("totals").unwrap_or(&null);
         let mut sub: Vec<String> = Vec::new();
-        if let Some(model) = session.get("topModel").and_then(Value::as_str) {
-            if !model.is_empty() {
-                sub.push(model.to_string());
-            }
+        if let Some(model) = session.get("topModel").and_then(Value::as_str)
+            && !model.is_empty()
+        {
+            sub.push(model.to_string());
         }
         sub.push(local_time(session.get("latestActivity")));
 
@@ -1093,16 +1093,17 @@ impl SettingsView {
                 if flag(op, "needsAttention") {
                     row = row.border_l_2().border_color(rgb(ATTENTION));
                 }
-                if let Some(preview) = op.get("preview").and_then(Value::as_str) {
-                    if !redacted && !preview.is_empty() {
-                        row = row.child(
-                            div()
-                                .h(px(15.4))
-                                .font_family("Consolas")
-                                .truncate()
-                                .child(preview.to_string()),
-                        );
-                    }
+                if let Some(preview) = op.get("preview").and_then(Value::as_str)
+                    && !redacted
+                    && !preview.is_empty()
+                {
+                    row = row.child(
+                        div()
+                            .h(px(15.4))
+                            .font_family("Consolas")
+                            .truncate()
+                            .child(preview.to_string()),
+                    );
                 }
                 row = row.child(
                     div().child(format!("{} · {outcome}", local_time(op.get("completedAt")))),

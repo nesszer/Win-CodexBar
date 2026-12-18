@@ -222,13 +222,13 @@ fn run_codex_action(
             // Keep the snapshot only if the account is still listed and the
             // snapshot belongs to its workspace.
             let current = load_codex_accounts()?;
-            if let Some(account) = current.iter().find(|a| a.id == target.id) {
-                if snapshot_belongs(account, &snapshot) {
-                    let store = SnapshotStore::new();
-                    let mut snapshots = store.load().map_err(|error| error.to_string())?;
-                    snapshots.insert(account.id, snapshot);
-                    store.save(&snapshots).map_err(|error| error.to_string())?;
-                }
+            if let Some(account) = current.iter().find(|a| a.id == target.id)
+                && snapshot_belongs(account, &snapshot)
+            {
+                let store = SnapshotStore::new();
+                let mut snapshots = store.load().map_err(|error| error.to_string())?;
+                snapshots.insert(account.id, snapshot);
+                store.save(&snapshots).map_err(|error| error.to_string())?;
             }
             refresh_persisted(RegistryOperation::RegistryWrite)?;
             Ok(None)

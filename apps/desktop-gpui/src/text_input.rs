@@ -88,8 +88,10 @@ pub struct TextInput {
     /// on_blur needs a Window, which new() doesn't get; made on first render.
     blur_sub: Option<Subscription>,
     /// Runs with the text after each user edit (not set_text); see set_on_change.
-    on_change: Option<std::rc::Rc<dyn Fn(String, &mut gpui::App)>>,
+    on_change: Option<OnChange>,
 }
+
+type OnChange = std::rc::Rc<dyn Fn(String, &mut gpui::App)>;
 
 impl EventEmitter<TextInputEvent> for TextInput {}
 
@@ -169,7 +171,7 @@ impl TextInput {
         }
     }
 
-    fn from_display(&self, offset: usize) -> usize {
+    fn content_offset(&self, offset: usize) -> usize {
         if self.masked {
             unmasked_offset(&self.content, offset)
         } else {
@@ -329,7 +331,7 @@ impl TextInput {
         if position.y > bounds.bottom() {
             return self.content.len();
         }
-        self.from_display(line.closest_index_for_x(position.x - bounds.left()))
+        self.content_offset(line.closest_index_for_x(position.x - bounds.left()))
     }
 
     fn select_to(&mut self, offset: usize, window: &Window, cx: &mut Context<Self>) {
@@ -553,7 +555,7 @@ impl EntityInputHandler for TextInput {
         if self.last_display != self.display_text() {
             return None;
         }
-        let idx = self.from_display(line.closest_index_for_x(local.x));
+        let idx = self.content_offset(line.closest_index_for_x(local.x));
         Some(self.offset_to_utf16(idx))
     }
 }

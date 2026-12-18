@@ -260,11 +260,13 @@ fn detail_row(item: &DisplayDetail) -> Div {
         head = head.child(usage_small(value).text_color(rgb(crate::theme::current().text)));
     }
     let mut col = div().flex().flex_col().gap(px(4.0)).child(head);
-    if let Some((used, total)) = item.progress {
-        if used.is_finite() && total.is_finite() && total > 0.0 {
-            let pct = ((used / total) * 100.0).clamp(0.0, 100.0) as f32;
-            col = col.child(detail_bar(pct));
-        }
+    if let Some((used, total)) = item.progress
+        && used.is_finite()
+        && total.is_finite()
+        && total > 0.0
+    {
+        let pct = ((used / total) * 100.0).clamp(0.0, 100.0) as f32;
+        col = col.child(detail_bar(pct));
     }
     col
 }

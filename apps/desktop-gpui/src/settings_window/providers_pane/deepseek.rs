@@ -83,13 +83,12 @@ impl SettingsView {
             None => "\u{2014}".to_string(), // the dash Tauri shows when there is no next transition
         };
 
-        let mut rows: Vec<AnyElement> = Vec::new();
-        rows.push(SettingsView::field_in(
+        let mut rows: Vec<AnyElement> = vec![SettingsView::field_in(
             pal,
             self.t(K::DeepSeekPricingTitle),
             None,
             pricing_value(pal, self.t(period_label_key(schedule.period)).to_string()),
-        ));
+        )];
         rows.push(SettingsView::field_in(
             pal,
             self.t(K::DeepSeekPricingCurrent),

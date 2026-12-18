@@ -405,7 +405,7 @@ fn crop_bgra(src: *const u8, win_w: i32, x0: i32, y0: i32, cw: i32, ch: i32) -> 
         let line = unsafe { std::slice::from_raw_parts(src.add(start), (cw * 4) as usize) };
         bgra.extend_from_slice(line);
     }
-    for px in bgra.chunks_exact_mut(4) {
+    for px in bgra.as_chunks_mut::<4>().0 {
         px[3] = 255;
     }
     CardImage {

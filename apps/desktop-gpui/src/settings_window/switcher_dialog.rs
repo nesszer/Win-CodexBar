@@ -209,7 +209,7 @@ impl SettingsView {
             );
         }
         if let Some((action, err)) = &st.error {
-            let msg = format!("{}: {}", self.action_label(*action), self.t(error_key(err)));
+            let msg = format!("{}: {}", self.action_label(action), self.t(error_key(err)));
             footer.push(
                 div()
                     .text_size(px(12.0))
@@ -316,7 +316,7 @@ impl SettingsView {
             self.close_switcher(cx);
         } else {
             let action = switcher_shortcuts::DEFAULTS[index / 2].0;
-            if index % 2 == 0 {
+            if index.is_multiple_of(2) {
                 self.switcher_start(action, window, cx);
             } else {
                 self.switcher_assign(action, switcher_shortcuts::NONE, cx);

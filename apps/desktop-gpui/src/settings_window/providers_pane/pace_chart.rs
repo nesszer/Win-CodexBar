@@ -176,15 +176,15 @@ impl SettingsView {
             .text_color(rgb(palette.text_2))
             .child(legend_item(
                 palette.accent,
-                SharedString::from(self.t(K::PaceChartLegendAverageSoFar)),
+                self.t(K::PaceChartLegendAverageSoFar),
             ))
             .child(legend_item(
                 palette.reserve,
-                SharedString::from(self.t(K::PaceChartLegendIdealPace)),
+                self.t(K::PaceChartLegendIdealPace),
             ))
             .child(legend_item(
                 palette.text_2,
-                SharedString::from(self.t(K::PaceChartLegendProjection)),
+                self.t(K::PaceChartLegendProjection),
             ));
 
         div()

@@ -120,8 +120,11 @@ pub struct Display {
     /// Global warning thresholds (used %).
     pub thresholds: (f64, f64),
     /// Per provider window: `(cli id, "session"|"weekly", thresholds or None when Off)`.
-    pub provider_thresholds: Vec<(String, &'static str, Option<(f64, f64)>)>,
+    pub provider_thresholds: Vec<ProviderThreshold>,
 }
+
+/// `(cli id, "session"|"weekly", (warn, critical) or None when Off)`.
+pub type ProviderThreshold = (String, &'static str, Option<(f64, f64)>);
 
 impl Default for Display {
     fn default() -> Self {
@@ -158,7 +161,7 @@ impl Display {
                 provider_thresholds.push((
                     p.id.clone(),
                     window,
-                    on.then_some((f64::from(t.high), f64::from(t.critical))),
+                    on.then_some((t.high, t.critical)),
                 ));
             }
         }
@@ -173,10 +176,7 @@ impl Display {
             workday_ticks: s.workday_tick_style != WorkdayTickStyle::Hidden,
             high_contrast_ticks: s.workday_tick_style == WorkdayTickStyle::HighContrast,
             classic: s.tray_panel_style == "classic",
-            thresholds: (
-                f64::from(s.high_usage_threshold),
-                f64::from(s.critical_usage_threshold),
-            ),
+            thresholds: (s.high_usage_threshold, s.critical_usage_threshold),
             provider_thresholds,
         }
     }
@@ -288,7 +288,7 @@ fn fallback_label(minutes: Option<f64>, default: &str) -> String {
     match minutes {
         Some(m) if m == SESSION_MINUTES => "Session".into(),
         Some(m) if m == WEEK_MINUTES => "Weekly".into(),
-        Some(m) if m == 1440.0 => "Daily".into(),
+        Some(1440.0) => "Daily".into(),
         _ => default.into(),
     }
 }

@@ -708,6 +708,8 @@ impl SettingsView {
     }
 
     /// One switch row. `inert` marks a row that does nothing on Windows.
+    // Each argument is one visible part of the row; a struct would only rename them.
+    #[allow(clippy::too_many_arguments)]
     fn option_row(
         &self,
         label: K,

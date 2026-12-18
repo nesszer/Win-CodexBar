@@ -579,11 +579,9 @@ impl SettingsView {
                     .update(cx, |this, cx| {
                         let downloading =
                             matches!(this.about.updates.status, Status::Downloading(_));
-                        if downloading {
-                            if let Some(p) = progress {
-                                this.about.updates.set_progress(p);
-                                cx.notify();
-                            }
+                        if downloading && let Some(p) = progress {
+                            this.about.updates.set_progress(p);
+                            cx.notify();
                         }
                         downloading
                     })

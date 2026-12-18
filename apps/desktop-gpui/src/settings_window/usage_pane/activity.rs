@@ -437,15 +437,15 @@ impl SettingsView {
                 let activity = &mut this.spend.activity;
                 let key = keys.key.as_str();
                 if matches!(key, "enter" | "space" | " ") {
-                    if let Some(index) = activity.keyboard {
-                        if let Some(next) = selection_after_activating(
+                    if let Some(index) = activity.keyboard
+                        && let Some(next) = selection_after_activating(
                             &key_series,
                             index,
                             activity.selected.as_deref(),
-                        ) {
-                            activity.selected = next;
-                            cx.notify();
-                        }
+                        )
+                    {
+                        activity.selected = next;
+                        cx.notify();
                     }
                     return;
                 }

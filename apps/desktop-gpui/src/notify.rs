@@ -145,10 +145,10 @@ fn observe_provider(
         Some(w) => toast_account(manager, id, &scope, "session", w, settings),
         None => scope.key().to_string(),
     };
-    if let Some(w) = primary {
-        if manager.check_session_lane(id, &session_account, w.used, w.informational, settings) {
-            dispatch_quota_hooks(settings, id, &account, "session", w.used);
-        }
+    if let Some(w) = primary
+        && manager.check_session_lane(id, &session_account, w.used, w.informational, settings)
+    {
+        dispatch_quota_hooks(settings, id, &account, "session", w.used);
     }
 
     if let Some(w) = secondary.filter(|w| !w.informational) {

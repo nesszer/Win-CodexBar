@@ -235,7 +235,7 @@ fn provider_label_key(lower: &str) -> Option<K> {
 /// Tauri `fill`: replaces each `{}` in turn with the next value.
 fn fill(template: &str, values: &[&str]) -> String {
     values.iter().fold(template.to_string(), |text, value| {
-        text.replacen("{}", *value, 1)
+        text.replacen("{}", value, 1)
     })
 }
 
@@ -291,13 +291,12 @@ fn generic_label(trimmed: &str, lang: Language) -> Option<String> {
     if let Some(inner) = normalized
         .strip_prefix("session (")
         .and_then(|s| s.strip_suffix(')'))
+        && digits_before(inner, "h").is_some()
     {
-        if digits_before(inner, "h").is_some() {
-            return Some(format!(
-                "{} ({inner})",
-                get_text(lang, K::ProviderSessionLabel)
-            ));
-        }
+        return Some(format!(
+            "{} ({inner})",
+            get_text(lang, K::ProviderSessionLabel)
+        ));
     }
     if let Some(n) = ["-hour", "-hours", " hour", " hours"]
         .iter()
@@ -326,12 +325,11 @@ fn translate_label(trimmed: &str, lang: Language) -> Option<String> {
     {
         return Some(fill(&get_text(lang, K::ProviderLabelModelOnly), &[model]));
     }
-    if let Some(name) = trimmed.strip_prefix("Team ") {
-        if name.starts_with(|c: char| c.is_ascii_uppercase() || c.is_ascii_digit())
-            && no_line_break(name)
-        {
-            return Some(fill(&get_text(lang, K::ProviderLabelTeamNamed), &[name]));
-        }
+    if let Some(name) = trimmed.strip_prefix("Team ")
+        && name.starts_with(|c: char| c.is_ascii_uppercase() || c.is_ascii_digit())
+        && no_line_break(name)
+    {
+        return Some(fill(&get_text(lang, K::ProviderLabelTeamNamed), &[name]));
     }
     if let Some(head) =
         strip_suffix_ci(trimmed, " balance").filter(|h| !h.is_empty() && no_line_break(h))
@@ -391,14 +389,15 @@ pub(crate) fn localize_window_label(
         };
         return fill(&get_text(lang, K::ClaudeScopedWeeklyLabel), &[model]);
     }
-    if language == Some(Language::Chinese) && normalized == "session" {
-        if let Some(m) = minutes {
-            if m == 7.0 * 24.0 * 60.0 {
-                return get_text(lang, K::ProviderWeeklyLabel);
-            }
-            if (60.0..=720.0).contains(&m) && m % 60.0 == 0.0 {
-                return format!("{} 小时", m / 60.0);
-            }
+    if language == Some(Language::Chinese)
+        && normalized == "session"
+        && let Some(m) = minutes
+    {
+        if m == 7.0 * 24.0 * 60.0 {
+            return get_text(lang, K::ProviderWeeklyLabel);
+        }
+        if (60.0..=720.0).contains(&m) && m % 60.0 == 0.0 {
+            return format!("{} 小时", m / 60.0);
         }
     }
     match normalized.as_str() {
