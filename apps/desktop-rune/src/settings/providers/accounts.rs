@@ -180,7 +180,7 @@ fn codex_account_card(
         .py(4.0)
         .radius(6.0)
         .fill(Color::srgb(0xffffff).alpha(0.05))
-        .child(status_text(usage).wrap());
+        .child(status_text(usage));
     col()
         .key(format!("codex-account-{index}"))
         .gap(6.0)
@@ -233,6 +233,7 @@ fn status_text(value: &str) -> El {
     text(value)
         .font(TextStyle::new(12.0, 400.0))
         .color(ui::pal().text_2)
+        .wrap()
 }
 
 fn error_text(value: &str) -> El {
