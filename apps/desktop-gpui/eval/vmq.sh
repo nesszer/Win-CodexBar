@@ -21,7 +21,7 @@ mkdir -p "$OUT"
 start=$(date +%s)
 until mkdir "$LOCK" 2>/dev/null; do
   age=$(( $(date +%s) - $(stat -f %m "$LOCK" 2>/dev/null || date +%s) ))
-  if [ "$age" -gt 1500 ]; then rm -rf "$LOCK"; continue; fi
+  if [ "$age" -gt 2700 ]; then rm -rf "$LOCK"; continue; fi
   if [ $(( $(date +%s) - start )) -gt 480 ]; then echo "QUEUE BUSY ($(cat "$LOCK/owner" 2>/dev/null)); run the same command again"; exit 75; fi
   sleep 5
 done
@@ -47,7 +47,8 @@ rsync -r --checksum --delete "$ST/rust/src/" "$X/_rust/src/"
 mkdir -p "$X/_tauri_gen"; rsync -r --checksum "$G/apps/desktop-tauri/src/generated/third-party-notices.json" "$X/_tauri_gen/"
 cmd=vm-build-notest.cmd; [ "$mode" = test ] && cmd=vm-build.cmd; [ "$mode" = check ] && cmd=vm-check.cmd
 rm -f "$X/build.log"
-perl -e 'alarm 900; exec @ARGV' prlctl exec "Windows 11" --current-user cmd /c "\\\\Mac\\Home\\Downloads\\gpui-spike-xfer\\$cmd" > "$OUT/vm.txt" 2>&1
+# Fat LTO: a clean release build plus tests takes ~25 min in the VM.
+perl -e 'alarm 2400; exec @ARGV' prlctl exec "Windows 11" --current-user cmd /c "\\\\Mac\\Home\\Downloads\\gpui-spike-xfer\\$cmd" > "$OUT/vm.txt" 2>&1
 grep -E "^(BUILD|TEST)" "$OUT/vm.txt"
 cp "$X/build.log" "$OUT/build.log" 2>/dev/null
 grep -E "^(error|warning)" -A14 "$OUT/build.log" | head -200
