@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap};
 
 mod build;
+pub(crate) use build::clear_claude_trend_memo;
 use build::{
     PeriodModelSource, build_usage_spend_summary, cost_tracking_off_summary, model_groups_for_view,
 };

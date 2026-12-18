@@ -391,6 +391,23 @@ pub struct PlanDates {
     pub expires_at_is_date_only: bool,
 }
 
+/// Quota burndown chart inputs for one window, from the live fetch (Tauri
+/// `QuotaBurndownSnapshot`, carried as the core model instead of strings).
+#[derive(Clone, Debug)]
+pub struct QuotaBurndown {
+    /// Samples, ideal line, start and reset (Tauri `samples`, `ideal`, `start`, `reset`).
+    pub model: codexbar::core::QuotaBurndownModel,
+}
+
+/// Live-fetch fields that the seed does not carry, keyed by provider id.
+#[derive(Clone, Debug, Default)]
+pub struct LiveDetail {
+    pub burndown: Option<QuotaBurndown>,
+    /// OpenAI API usage history (Tauri `openAiApiUsage`), taken from
+    /// `ProviderFetchResult::open_ai_api_usage`.
+    pub open_ai_api_usage: Option<codexbar::core::OpenAiApiUsageHistory>,
+}
+
 /// Seed fields that `Provider` does not carry.
 #[derive(Clone, Debug, Default)]
 pub struct ProviderDetail {
@@ -402,18 +419,47 @@ pub struct ProviderDetail {
     pub cost_limit: Option<f64>,
     pub cost_resets_at: Option<String>,
     pub session_forecast: Option<f64>,
-    pub burndown_remaining: Option<f64>,
+    /// Live burndown from the last fetch; `None` on the seed path.
+    pub burndown: Option<QuotaBurndown>,
+    /// OpenAI API usage history from the last fetch; `None` on the seed path.
+    pub open_ai_api_usage: Option<codexbar::core::OpenAiApiUsageHistory>,
 }
 
 static DETAILS: OnceLock<RwLock<HashMap<String, ProviderDetail>>> = OnceLock::new();
+static LIVE_DETAILS: OnceLock<RwLock<HashMap<String, LiveDetail>>> = OnceLock::new();
+
+fn live_details() -> &'static RwLock<HashMap<String, LiveDetail>> {
+    LIVE_DETAILS.get_or_init(|| RwLock::new(HashMap::new()))
+}
+
+/// Replaces the live-fetch details after a fetch round, so a provider that
+/// was disabled since the last round drops out.
+pub fn set_live_details(entries: Vec<(String, LiveDetail)>) {
+    if let Ok(mut map) = live_details().write() {
+        *map = entries.into_iter().collect();
+    }
+}
 
 fn details() -> &'static RwLock<HashMap<String, ProviderDetail>> {
     DETAILS.get_or_init(|| RwLock::new(HashMap::new()))
 }
 
-/// Detail fields from the last seed load, keyed by provider id.
+/// Detail fields for a provider: seed fields from the last seed load, merged
+/// with the live-fetch fields from the last fetch round.
 pub fn provider_detail(id: &str) -> Option<ProviderDetail> {
-    details().read().ok()?.get(id).cloned()
+    let seed = details().read().ok()?.get(id).cloned();
+    let live = live_details().read().ok()?.get(id).cloned();
+    match (seed, live) {
+        (None, None) => None,
+        (seed, live) => {
+            let mut detail = seed.unwrap_or_default();
+            if let Some(live) = live {
+                detail.burndown = live.burndown;
+                detail.open_ai_api_usage = live.open_ai_api_usage;
+            }
+            Some(detail)
+        }
+    }
 }
 
 fn record_details(snapshots: &[&Value]) {
@@ -481,12 +527,8 @@ fn detail_from_value(v: &Value) -> ProviderDetail {
         session_forecast: v
             .get("sessionEquivalentForecast")
             .and_then(|f| num(f, "estimatedWindowsToExhaustWeekly")),
-        burndown_remaining: v
-            .get("quotaBurndown")
-            .and_then(|b| b.get("samples"))
-            .and_then(Value::as_array)
-            .and_then(|s| s.last())
-            .and_then(|s| num(s, "remainingPercent")),
+        burndown: None,
+        open_ai_api_usage: None,
     }
 }
 
@@ -1340,7 +1382,6 @@ mod detail_tests {
             Some("2026-12-01T00:00:00+00:00")
         );
         assert_eq!(d.session_forecast, Some(6.5));
-        assert_eq!(d.burndown_remaining, Some(65.0));
         assert!(
             d.subscription
                 .as_ref()
@@ -1396,5 +1437,41 @@ mod detail_tests {
             claude_plan_note("claude", Some(&renews)),
             Some(PlanNote::Renews("Jan 1, 2027".into()))
         );
+    }
+}
+
+#[cfg(test)]
+mod live_detail_tests {
+    use super::*;
+
+    #[test]
+    fn live_burndown_merges_into_provider_detail() {
+        let id = "r4-live-merge-test";
+        let start = chrono::DateTime::parse_from_rfc3339("2026-12-01T00:00:00Z")
+            .expect("valid timestamp")
+            .with_timezone(&chrono::Utc);
+        let sample = |remaining_percent| codexbar::core::QuotaBurndownSample {
+            captured_at: start,
+            remaining_percent,
+        };
+        let model = codexbar::core::QuotaBurndownModel {
+            start,
+            reset: start + chrono::Duration::seconds(18_000),
+            samples: vec![sample(80.0)],
+            ideal: [sample(100.0), sample(0.0)],
+        };
+        set_live_details(vec![(
+            id.to_string(),
+            LiveDetail {
+                burndown: Some(QuotaBurndown { model }),
+                open_ai_api_usage: None,
+            },
+        )]);
+        let detail = provider_detail(id).expect("live detail is present");
+        let burndown = detail.burndown.expect("burndown is merged");
+        assert_eq!(burndown.model.samples.len(), 1);
+        assert!(detail.subscription.is_none());
+        set_live_details(Vec::new());
+        assert!(provider_detail(id).is_none());
     }
 }

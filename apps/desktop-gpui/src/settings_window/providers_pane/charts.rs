@@ -2,14 +2,15 @@
 //! CostHistoryChart, TokensHistoryChart, UsageBreakdownChart, CreditsHistoryChart) and
 //! components/QuotaWindowHistory.tsx. Data comes from the same functions the Tauri command uses
 //! (commands/chart.rs: build_chart_snapshot and load_openai_dashboard_chart_data).
-//! Ported: tabs (tokens, cost, credits, usage), 30-day cost, token and credit bars drawn as divs,
+//! Ported: tabs (tokens, cost, credits, usage), 30-day cost and token bars drawn as divs, credits as a line,
 //! the 14-day service usage breakdown, the incomplete-request note and quota-window history.
-//! Deviations: credits are bars, not a line; the incomplete count is a 30-day total; the usage
+//! Deviations: the incomplete count is a 30-day total; the usage
 //! breakdown has no per-value text.
 //! Data is loaded once per provider on the background executor and cached for the session; the
 //! cache is not invalidated. Dashboard data is used only when the cached OpenAI account email
 //! matches this provider's email.
-//! Not ported (caption shown): OpenAI API usage chart (openaiapi, groq). Bar animation is not ported.
+//! OpenAI API usage chart (openaiapi, groq) lives in api_usage_chart.rs, fed from ProviderDetail.open_ai_api_usage.
+//! Bar animation is not ported.
 use super::*;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -24,7 +25,6 @@ const CHART_DAYS: usize = 30;
 const USAGE_DAYS: usize = 14;
 const USAGE_LEGEND: usize = 8;
 const CHART_H: f32 = 120.0;
-const NOT_PORTED: &str = "Not ported to GPUI yet.";
 const WEEK_MINUTES: u32 = 7 * 24 * 60;
 const CREDITS_RGB: u32 = 0x49a3b0;
 const SERVICE_CLI_RGB: u32 = 0x428cf5;
@@ -313,12 +313,65 @@ fn charts_bars(values: &[f64], colour: u32, first: &str, last: &str, summary: St
     )
 }
 
+/// Credits as one line through each day's value, scaled to the largest value, drawn on a canvas.
+fn charts_credits_line(values: &[f64], first: &str, last: &str, summary: String) -> Div {
+    let max = values.iter().cloned().fold(0.0_f64, f64::max);
+    let points: Vec<f64> = values.to_vec();
+    let line = gpui::canvas(
+        move |bounds, _window, _cx| {
+            let count = points.len();
+            if count == 0 {
+                return None;
+            }
+            let mut builder = gpui::PathBuilder::stroke(px(2.0));
+            for (index, value) in points.iter().enumerate() {
+                let x_frac = if count > 1 {
+                    index as f32 / (count - 1) as f32
+                } else {
+                    0.5
+                };
+                let y_frac = if max > 0.0 {
+                    (*value / max) as f32
+                } else {
+                    0.0
+                };
+                let x = bounds.origin.x + bounds.size.width * x_frac;
+                let y = bounds.origin.y + bounds.size.height * (1.0 - y_frac);
+                let point = gpui::point(x, y);
+                if index == 0 {
+                    builder.move_to(point);
+                } else {
+                    builder.line_to(point);
+                }
+            }
+            builder.build().ok()
+        },
+        |_bounds, path, window, _cx| {
+            if let Some(path) = path {
+                window.paint_path(path, Hsla::from(rgb(CREDITS_RGB)));
+            }
+        },
+    )
+    .w_full()
+    .h(px(CHART_H));
+    let range = SharedString::from(format!("{first} – {last}"));
+    div().flex().flex_col().gap(px(6.0)).child(line).child(
+        div()
+            .flex()
+            .justify_between()
+            .text_size(px(11.0))
+            .text_color(rgb(crate::theme::current().text_2))
+            .child(range)
+            .child(SharedString::from(summary)),
+    )
+}
+
 fn charts_credits_body(dash: &DashboardData) -> Div {
     let values: Vec<f64> = dash.credits.iter().map(|(_, v)| *v).collect();
     let total: f64 = values.iter().sum();
     let first = dash.credits.first().map(|r| r.0.as_str()).unwrap_or("");
     let last = dash.credits.last().map(|r| r.0.as_str()).unwrap_or("");
-    charts_bars(&values, CREDITS_RGB, first, last, format!("{total:.1}"))
+    charts_credits_line(&values, first, last, format!("{total:.1}"))
 }
 
 /// Stacked bar per day (last USAGE_DAYS days), scaled to the largest day, plus a legend of the
@@ -409,12 +462,7 @@ impl SettingsView {
     pub(crate) fn prov_charts(&self, id: ProviderId, cx: &mut Context<Self>) -> Div {
         let key: &'static str = id.cli_name();
         if matches!(key, "openaiapi" | "groq") {
-            // Tauri renders OpenAIApiUsageChart here (openAiApiUsage prop); not ported.
-            return SettingsView::group(
-                Some(self.t(K::OpenAIChartTitle)),
-                vec![chart_note(NOT_PORTED).into_any_element()],
-                None,
-            );
+            return self.prov_api_usage_chart(id, cx);
         }
         if !matches!(key, "claude" | "codex" | "muse" | "openai" | "pi") {
             return div();

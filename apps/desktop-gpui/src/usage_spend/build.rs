@@ -452,17 +452,28 @@ struct ClaudeTrendMemo {
     hourly: HourlyCosts,
 }
 
+/// The last complete Claude trend walk. Keyed by window, zone and day only, so
+/// a change of the mapped config directory must call `clear_claude_trend_memo`.
+static CLAUDE_TREND_MEMO: Mutex<Option<ClaudeTrendMemo>> = Mutex::new(None);
+
+/// Drops the Claude trend memo so the next rebuild re-walks the transcripts.
+/// Called when the active account's Claude config directory mapping changes.
+pub(crate) fn clear_claude_trend_memo() {
+    *CLAUDE_TREND_MEMO
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+}
+
 /// The Claude trend walk reads every transcript in the window with no
 /// incremental cache, so a complete result is reused for the cost scan
 /// debounce interval instead of re-walking on every summary rebuild.
 fn claude_trend_history(days: u32, now: chrono::DateTime<Utc>) -> (DailyCosts, HourlyCosts) {
-    static MEMO: Mutex<Option<ClaudeTrendMemo>> = Mutex::new(None);
     let zone = codexbar::cost_reporting_period::cost_bucket_zone();
     let key: ClaudeTrendKey = (days, zone.date(now), zone.identifier());
     let ttl = std::time::Duration::from_secs(
         codexbar::core::CostScanOptions::default().refresh_min_interval_secs,
     );
-    if let Some(memo) = MEMO
+    if let Some(memo) = CLAUDE_TREND_MEMO
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .as_ref()
@@ -474,7 +485,7 @@ fn claude_trend_history(days: u32, now: chrono::DateTime<Utc>) -> (DailyCosts, H
         codexbar::cost_scanner::get_claude_daily_and_hourly_cost_history(days);
     // A partial walk is never reused, so the next rebuild retries it.
     if complete {
-        *MEMO
+        *CLAUDE_TREND_MEMO
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(ClaudeTrendMemo {
             key,

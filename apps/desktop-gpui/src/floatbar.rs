@@ -7,11 +7,12 @@
 //! Also ported: the taskbar style (light glass, FloatBar.css), position memory
 //! (floatbar-position.json in the settings folder: restored on open, written
 //! after a user move) and the cost pill (today and period cost per provider,
-//! float_bar_show_cost). Not ported: the cost pill's estimate tag and hover
-//! tooltip (the cost bridge has no estimate flag and there is no tooltip view).
+//! float_bar_show_cost). The cost pill also has Tauri's estimate tag (on every
+//! pill) and a hover tooltip ("Provider: Today ... / period ... (estimate)"),
+//! drawn by a small CostTooltip view.
 
 use gpui::{
-    App, Context, FontWeight, Hsla, MouseButton, Pixels, SharedString, Window,
+    App, Context, FontWeight, Hsla, MouseButton, Pixels, Render, SharedString, Window,
     WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions, canvas, div,
     point, prelude::*, px, rgb, rgba, size, svg,
 };
@@ -210,6 +211,7 @@ fn pills(providers: &[Provider], s: &Settings) -> Vec<Pill> {
 /// One cost pill: the labelled amounts for one provider.
 struct CostPill {
     id: String,
+    name: String,
     items: Vec<String>,
 }
 
@@ -240,6 +242,7 @@ fn cost_pills(shown: &[&Provider], s: &Settings) -> Vec<CostPill> {
             ));
             Some(CostPill {
                 id: p.id.clone(),
+                name: p.name.clone(),
                 items,
             })
         })
@@ -247,6 +250,31 @@ fn cost_pills(shown: &[&Provider], s: &Settings) -> Vec<CostPill> {
 }
 
 /// The period's name for the cost pill.
+/// The cost pill's hover text (FloatBar.tsx): "{name}: {items joined ' / '} ({estimate})".
+fn cost_tooltip(name: &str, items: &[String], estimate: &str) -> String {
+    format!("{name}: {} ({estimate})", items.join(" / "))
+}
+
+/// The cost pill's hover tooltip view: the pill text in the pill's colours, inverted.
+struct CostTooltip {
+    text: SharedString,
+    bg: Hsla,
+    fg: Hsla,
+}
+
+impl Render for CostTooltip {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px(px(6.0))
+            .py(px(3.0))
+            .rounded(px(4.0))
+            .bg(self.bg)
+            .text_color(self.fg)
+            .text_size(px(11.0))
+            .child(self.text.clone())
+    }
+}
+
 fn period_label(raw: &str) -> String {
     let key = match raw {
         "month" => LocaleKey::CostPeriodThisMonth,
@@ -499,7 +527,11 @@ impl Render for FloatBar {
         // Cost pills (float_bar_show_cost): accent border, like the usage pills.
         let cost_views = cost_pills(&visible(&providers, s), s).into_iter().map(|c| {
             let border: Hsla = rgb(crate::accent(&c.id)).into();
+            let estimate = get_text(current_language(), LocaleKey::OverviewSpendEstimate);
+            let tip = SharedString::from(cost_tooltip(&c.name, &c.items, &estimate));
+            let tip_fg: Hsla = rgb(crate::theme::current().bg).into();
             let mut pill = div()
+                .id(SharedString::from(format!("cost-pill-{}", c.id)))
                 .flex()
                 .flex_none()
                 .items_center()
@@ -521,7 +553,24 @@ impl Render for FloatBar {
                 }
                 pill = pill.child(item);
             }
-            pill
+            // The estimate tag shows on every pill, as in Tauri.
+            pill = pill
+                .child(div().w(px(1.0)).h(px(10.0 * k)).bg(text).opacity(0.35))
+                .child(
+                    div()
+                        .text_size(px(9.0 * k))
+                        .opacity(0.6)
+                        .child(SharedString::from(estimate)),
+                );
+            pill.tooltip(move |_, cx| {
+                let tip = tip.clone();
+                cx.new(|_| CostTooltip {
+                    text: tip,
+                    bg: text,
+                    fg: tip_fg,
+                })
+                .into()
+            })
         });
 
         // Size the window to the content each frame it changes.
@@ -788,6 +837,15 @@ pub fn toggle(cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cost_tooltip_joins_items_with_name_and_estimate() {
+        let items = vec!["Today $1.00".to_string(), "Month $2.00".to_string()];
+        assert_eq!(
+            cost_tooltip("Codex", &items, "estimate"),
+            "Codex: Today $1.00 / Month $2.00 (estimate)"
+        );
+    }
 
     #[test]
     fn money_formats_usd_and_other_codes() {
