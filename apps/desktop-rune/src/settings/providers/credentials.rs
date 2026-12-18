@@ -23,6 +23,7 @@ use crate::settings::ui;
 mod gemini_cli;
 mod jetbrains;
 mod kiro;
+mod openai_extras;
 mod openrouter;
 mod vercel;
 mod vertex_ai;
@@ -38,6 +39,8 @@ pub struct State {
     jetbrains_found: Silo<Vec<PathBuf>>,
     openrouter_token: Silo<TextEdit>,
     vercel_token: Silo<TextEdit>,
+    workspace: Silo<TextEdit>,
+    workspace_error: Silo<String>,
     storage_error: Silo<String>,
 }
 
@@ -136,6 +139,9 @@ pub fn sections(
         ProviderId::Vercel => out.push(vercel::section(s, k)),
         ProviderId::VertexAI => out.push(vertex_ai::section(s, id)),
         _ => {}
+    }
+    if openai_extras::has_workspace_extra(id) {
+        out.push(openai_extras::section(s, id, k));
     }
     let mut fields = api_key_fields(s, id, k);
     fields.extend(cookie_fields(s, id, k, layer));
