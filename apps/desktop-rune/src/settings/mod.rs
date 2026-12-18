@@ -32,7 +32,7 @@ use std::sync::Mutex;
 
 use codexbar::core::ProviderId;
 use codexbar::locale::{LocaleKey as K, format_locale, get_text};
-use codexbar::settings::{Language, Settings, normalize_provider_order};
+use codexbar::settings::{Language, Settings, ThemePreference, normalize_provider_order};
 use rune::tok::TextStyle;
 use rune::{
     AppHandle, AppSpec, Cx, El, WindowHandle, WindowOptions, WindowSpec, col, el, row, text,
@@ -267,6 +267,8 @@ pub fn publish_providers(values: Vec<Value>) {
 
 /// The whole window: sidebar on the left, the current pane on the right.
 pub fn view(s: &SettingsWin, cx: &mut Cx<SettingsWin>) -> El {
+    // Auto has no OS appearance source in Rune yet, so it renders dark.
+    ui::set_theme(!matches!(s.settings.theme, ThemePreference::Light));
     let p = ui::pal();
     let k = rune_kit::Kit::neutral(true);
     let mut layer = Vec::new();

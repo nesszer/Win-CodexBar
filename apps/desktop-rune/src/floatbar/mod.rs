@@ -4,19 +4,30 @@
 //! - `publish_providers(values)` feeds it the live snapshots.
 //! - Proof: `CODEXBAR_PROOF_MODE=floatbar` runs it as the main window for headless `--snap`.
 
+mod model;
+mod view;
+mod window;
+
 use codexbar::settings::Settings;
-use rune::{AppSpec, Cx, El, row, text};
+use rune::{AppSpec, Cx, El};
 use serde_json::Value;
 
-#[derive(Default)]
+pub use window::{publish_providers, sync};
+
+const OPEN_SIZE: (f32, f32) = (360.0, 36.0);
+
 pub struct FloatState {
+    pub settings: Settings,
     pub providers: Vec<Value>,
+    pub size: (f32, f32),
 }
 
 impl FloatState {
     pub fn from_env() -> Self {
         Self {
+            settings: Settings::load(),
             providers: crate::panel::PanelState::from_env().raw,
+            size: OPEN_SIZE,
         }
     }
 }
@@ -24,21 +35,10 @@ impl FloatState {
 pub fn app_spec() -> AppSpec<FloatState> {
     AppSpec {
         min_size: Some((120.0, 24.0)),
-        ..AppSpec::new(
-            "CodexBar Float Bar",
-            (320.0, 32.0),
-            FloatState::from_env,
-            view,
-        )
+        ..AppSpec::new("CodexBar Float Bar", OPEN_SIZE, FloatState::from_env, view)
     }
 }
 
-pub fn sync(_settings: &Settings) {}
-
-pub fn publish_providers(_values: Vec<Value>) {}
-
-pub fn view(s: &FloatState, _cx: &mut Cx<FloatState>) -> El {
-    row()
-        .key("floatbar")
-        .child(text(format!("{} providers", s.providers.len())))
+pub fn view(s: &FloatState, cx: &mut Cx<FloatState>) -> El {
+    view::draw(s, cx)
 }

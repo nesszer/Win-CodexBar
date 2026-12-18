@@ -10,6 +10,8 @@ mod model;
 mod theme;
 
 use chrono::{DateTime, Utc};
+use codexbar::locale::{LocaleKey, format_locale, get_text};
+use codexbar::settings::Language;
 use model::{Provider, Row, Spend};
 use rune::tok::TextStyle;
 use rune::{Color, Cx, El, ScrollSpec, col, el, row, text};
@@ -40,6 +42,7 @@ pub struct PanelState {
     /// None shows the overview; Some(i) shows provider i's card alone.
     pub selected: Option<usize>,
     pub spend: Option<Spend>,
+    pub lang: Language,
 }
 
 impl PanelState {
@@ -108,7 +111,7 @@ pub fn view(s: &PanelState, _: &mut Cx<PanelState>) -> El {
         .scroll(ScrollSpec::default());
     if selected.is_none() {
         if let Some(spend) = &s.spend {
-            body = body.child(spend_section(&t, spend));
+            body = body.child(spend_section(&t, s.lang, spend));
         }
     }
     let shown: Vec<&Provider> = match selected {
@@ -116,13 +119,16 @@ pub fn view(s: &PanelState, _: &mut Cx<PanelState>) -> El {
         None => all.iter().collect(),
     };
     if shown.is_empty() {
-        body = body.child(small("No providers".to_string(), t.text_2));
+        body = body.child(small(
+            get_text(s.lang, LocaleKey::NoProvidersConfigured),
+            t.text_2,
+        ));
     }
     for (n, p) in shown.iter().enumerate() {
         if n > 0 {
             body = body.child(divider(tint(0.08), 14.0, 7.0));
         }
-        body = body.child(card(&t, p, now));
+        body = body.child(card(&t, s.lang, p, now));
     }
 
     col()
@@ -131,13 +137,13 @@ pub fn view(s: &PanelState, _: &mut Cx<PanelState>) -> El {
         .fill(t.bg)
         .px(SURFACE_PAD)
         .py(1.0)
-        .child(tab_bar(&t, &all, selected))
+        .child(tab_bar(&t, s.lang, &all, selected))
         .child(divider(tint(0.08), 14.0, 7.0))
         .child(body)
-        .child(footer(&t))
+        .child(footer(&t, s.lang))
 }
 
-fn tab_bar(t: &Palette, all: &[Provider], selected: Option<usize>) -> El {
+fn tab_bar(t: &Palette, lang: Language, all: &[Provider], selected: Option<usize>) -> El {
     let overview_fill = if selected.is_none() {
         t.selection
     } else {
@@ -146,6 +152,7 @@ fn tab_bar(t: &Palette, all: &[Provider], selected: Option<usize>) -> El {
     let mut bar = row().w_full().px(16.0).py(8.0).gap(8.0);
     bar = bar.child(
         el().key("tab-overview")
+            .label(get_text(lang, LocaleKey::UsageSpendTitle))
             .focusable(true)
             .size(26.0, 30.0)
             .radius(6.0)
@@ -162,6 +169,7 @@ fn tab_bar(t: &Palette, all: &[Provider], selected: Option<usize>) -> El {
             .color(chip_color);
         bar = bar.child(
             el().key(format!("tab-{}", p.id))
+                .label(p.name.as_str())
                 .focusable(true)
                 .size(26.0, 30.0)
                 .radius(6.0)
@@ -184,7 +192,7 @@ fn overview_glyph(t: &Palette, active: bool) -> El {
         .child(row().gap(2.0).child(square(c)).child(square(c)))
 }
 
-fn spend_section(t: &Palette, spend: &Spend) -> El {
+fn spend_section(t: &Palette, lang: Language, spend: &Spend) -> El {
     col()
         .w_full()
         .px(20.0)
@@ -194,7 +202,7 @@ fn spend_section(t: &Palette, spend: &Spend) -> El {
             row()
                 .gap(4.0)
                 .child(
-                    text("Usage & Spend")
+                    text(get_text(lang, LocaleKey::UsageSpendTitle))
                         .font(TextStyle::new(13.0, 600.0))
                         .color(t.text),
                 )
@@ -212,7 +220,7 @@ fn spend_section(t: &Palette, spend: &Spend) -> El {
         .child(small(spend.caption(), t.text_2))
 }
 
-fn card(t: &Palette, p: &Provider, now: DateTime<Utc>) -> El {
+fn card(t: &Palette, lang: Language, p: &Provider, now: DateTime<Utc>) -> El {
     let accent_color = accent(&p.id);
     let subtitle = row()
         .w_full()
@@ -243,12 +251,12 @@ fn card(t: &Palette, p: &Provider, now: DateTime<Utc>) -> El {
     }
     let mut metrics = col().w_full().gap(12.0);
     for r in model::rows(p, now) {
-        metrics = metrics.child(metric(t, &r, accent_color));
+        metrics = metrics.child(metric(t, lang, &r, accent_color));
     }
     content.child(metrics)
 }
 
-fn metric(t: &Palette, r: &Row, accent_color: Color) -> El {
+fn metric(t: &Palette, lang: Language, r: &Row, accent_color: Color) -> El {
     // Tauri key: "Session 66% left" on the left, the reset text right-aligned, then the bar.
     let head = row()
         .w_full()
@@ -272,7 +280,10 @@ fn metric(t: &Palette, r: &Row, accent_color: Color) -> El {
         m = m.child(small(detail.clone(), t.text_2));
     }
     if r.exhausted {
-        m = m.child(small("Exhausted".to_string(), t.error));
+        m = m.child(small(
+            get_text(lang, LocaleKey::DetailWindowExhausted),
+            t.error,
+        ));
     }
     m
 }
@@ -320,7 +331,7 @@ fn bar(t: &Palette, r: &Row, accent_color: Color) -> El {
     bar_row
 }
 
-fn footer(t: &Palette) -> El {
+fn footer(t: &Palette, lang: Language) -> El {
     col()
         .w_full()
         .padding(0.0)
@@ -329,28 +340,28 @@ fn footer(t: &Palette) -> El {
         .child(footer_row(
             t,
             "footer-refresh",
-            "Refresh".to_string(),
+            get_text(lang, LocaleKey::ActionRefresh),
             Some("Ctrl+R"),
             PanelAction::Refresh,
         ))
         .child(footer_row(
             t,
             "footer-settings",
-            "Settings...".to_string(),
+            get_text(lang, LocaleKey::MenuSettings),
             Some("Ctrl+,"),
             PanelAction::Settings,
         ))
         .child(footer_row(
             t,
             "footer-about",
-            format!("About CodexBar (v{APP_VERSION})"),
+            format_locale(lang, LocaleKey::MenuAboutVersion, &[APP_VERSION]),
             None,
             PanelAction::About,
         ))
         .child(footer_row(
             t,
             "footer-quit",
-            "Quit".to_string(),
+            get_text(lang, LocaleKey::MenuQuit),
             Some("Ctrl+Q"),
             PanelAction::Quit,
         ))
