@@ -158,6 +158,14 @@ impl SettingsWin {
         s
     }
 
+    /// The provider the Providers pane shows: the pick when it is still listed, else the first listed.
+    pub fn shown_provider(&self) -> Option<ProviderId> {
+        let listed = sidebar_providers(&self.settings);
+        self.provider
+            .filter(|id| listed.contains(id))
+            .or_else(|| listed.first().copied())
+    }
+
     pub fn lang(&self) -> Language {
         self.settings.ui_language
     }
@@ -356,7 +364,7 @@ fn sidebar(s: &SettingsWin) -> El {
             .ml(10.0),
     );
     for id in sidebar_providers(&s.settings) {
-        let on = s.pane == Pane::Providers && s.provider == Some(id);
+        let on = s.pane == Pane::Providers && s.shown_provider() == Some(id);
         list = list.child(
             row()
                 .key(format!("provider-{}", id.cli_name()))

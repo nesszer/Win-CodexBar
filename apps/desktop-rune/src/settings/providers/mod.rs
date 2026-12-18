@@ -27,7 +27,8 @@ pub struct State {
 }
 
 pub fn view(s: &SettingsWin, cx: &mut Cx<SettingsWin>, k: &Kit, layer: &mut Vec<El>) -> El {
-    let Some(id) = s.provider else {
+    // Tauri Settings.tsx: no pick (or a stale one) falls back to the first sidebar provider.
+    let Some(id) = s.shown_provider() else {
         return core::overview(s, cx, k, layer);
     };
     let mut c = col().key("provider").gap(20.0);
