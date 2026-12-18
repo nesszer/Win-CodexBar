@@ -30,9 +30,9 @@ use codexbar::core::{
     BlockedWindows, FailureOwnership, FetchContext, LastGoodFailurePolicy, LastGoodOwner,
     PaceStage, PlanUtilizationHistoryEntry, PlanUtilizationSeriesHistory,
     PlanUtilizationSeriesName, ProviderFetchResult, ProviderId, ProviderStateKind,
-    QuotaBurndownModel, RateWindow as CoreWindow, UsagePace, UsageSnapshot, build_fetch_context,
-    instantiate_provider, load_persisted_history,
+    QuotaBurndownModel, RateWindow as CoreWindow, UsagePace, UsageSnapshot, load_persisted_history,
 };
+use codexbar::providers::{build_fetch_context, instantiate_provider};
 use codexbar::settings::{ApiKeys, ManualCookies, Settings};
 
 use crate::model::{self, Lane, Pace, Provider, RateWindow};

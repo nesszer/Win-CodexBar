@@ -2,7 +2,7 @@
 //! Empty when the provider has no API region options. A saved value that is not an option falls
 //! back to the first option, as Tauri does. Busy and error state are not ported (save is sync).
 use super::*;
-use codexbar::core::instantiate_provider;
+use codexbar::providers::instantiate_provider;
 
 impl SettingsView {
     pub(crate) fn prov_region(&self, id: ProviderId, cx: &mut Context<Self>) -> Div {
