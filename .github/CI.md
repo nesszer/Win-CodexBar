@@ -34,8 +34,9 @@ GitHub still shows one status, `ci/circleci: pr-check`:
   The two package lists live in `local-check.ps1`, and
   `circleci-pr.tests.ps1` checks that together they name every workspace
   member once. Until 2026-12-18 both nodes built every test binary and split
-  the run by test path; after the crate split, job 2907 spent about 7 minutes
-  per node on that duplicated cold build, with the providers test binary
+  the run by test path; job 2907, the last run with that layout (after the
+  crate split, before this node split), spent about 7 minutes per node on
+  that duplicated cold build, with the providers test binary
   alone at about 6 minutes.
 - `-Slice ci-frontend` (the guard and scope script tests, then the frontend
   install, notices, lint, anti-slop checks, build and tests) no longer runs on
