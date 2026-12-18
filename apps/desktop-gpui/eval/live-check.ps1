@@ -30,6 +30,12 @@ public static class W {
   [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
   [StructLayout(LayoutKind.Sequential)] struct LASTINPUTINFO { public uint cb, t; }
   public static uint IdleMs() { var i = new LASTINPUTINFO(); i.cb = 8; GetLastInputInfo(ref i); return (uint)Environment.TickCount - i.t; }
+  [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint t, ref GTI g);
+  [DllImport("user32.dll")] static extern int GetSystemMetrics(int i);
+  [StructLayout(LayoutKind.Sequential)] struct GTI { public uint cb, flags; public IntPtr a, f, c, m, ms, caret; public RECT rc; }
+  public static string Thread(IntPtr h) { uint pid; uint t = GetWindowThreadProcessId(h, out pid); var g = new GTI(); g.cb = (uint)Marshal.SizeOf(g); GetGUIThreadInfo(t, ref g); return "flags=0x" + g.flags.ToString("x") + " capture=" + g.c + " active=" + g.a; }
+  public static string Cur() { POINT p; GetCursorPos(out p); return p.X + "," + p.Y; }
+  public static void MoveAbs(int x, int y) { int w = GetSystemMetrics(0) - 1, hh = GetSystemMetrics(1) - 1; mouse_event(0x8001, x * 65535 / w, y * 65535 / hh, 0, IntPtr.Zero); }
   public static void Down() { mouse_event(0x0002, 0, 0, 0, IntPtr.Zero); }
   public static void Up() { mouse_event(0x0004, 0, 0, 0, IntPtr.Zero); }
   public static void Wheel(IntPtr h, int sx, int sy, int d) { PostMessage(h, 0x020A, (IntPtr)(d << 16), L(sx, sy)); }
@@ -113,7 +119,8 @@ try {
     $fgName = (Get-Process -Id $fgPid -ErrorAction SilentlyContinue).ProcessName
     $idle = [W]::IdleMs()
     "gate: idle $idle ms, foreground $fgName"
-    if ($idle -lt 120000 -or $fgName -match 'fc|fifa|league|game|steam|nexon') { "SKIP real drag: VM in use"; return }
+    if ($env:DRAG_FORCE -eq '1') { "gate: owner said the VM is free; idle check skipped" } elseif ($idle -lt 120000 -or $fgName -match 'fc|fifa|league|game|steam|nexon') { "SKIP real drag: VM in use"; return }
+    if ($fgName -match 'fc|fifa|league|game|steam|nexon') { "SKIP real drag: a game is in front"; return }
     Base 'dark' $true
     if (Test-Path $geo) { Remove-Item $geo }
     $p = Open $null; $h = $p.MainWindowHandle; $r = [W]::Rect($h); $s = [W]::GetDpiForWindow($h) / 96.0
@@ -123,9 +130,12 @@ try {
     $c = New-Object W+POINT; [void][W]::GetCursorPos([ref]$c)
     $gx = $r[0] + [int]($r[2] / 2); $gy = $r[1] + [int](($env:DRAG_GRIP_Y -as [int]) * $s)
     try {
-      [void][W]::SetCursorPos($gx, $gy); Start-Sleep -Milliseconds 150
+      [W]::MoveAbs($gx, $gy); Start-Sleep -Milliseconds 150
+      "cursor at $([W]::Cur()) (wanted $gx,$gy); thread $([W]::Thread($h))"
       [W]::Down(); Start-Sleep -Milliseconds 150
-      for ($i = 1; $i -le 20; $i++) { [void][W]::SetCursorPos($gx - 20 * $i, $gy + 8 * $i); Start-Sleep -Milliseconds 25 }
+      "after down: thread $([W]::Thread($h))"
+      for ($i = 1; $i -le 20; $i++) { [W]::MoveAbs($gx - 20 * $i, $gy + 8 * $i); Start-Sleep -Milliseconds 25 }
+      "mid-drag: cursor $([W]::Cur()); window $(([W]::Rect($h)) -join ','); thread $([W]::Thread($h))"
       Start-Sleep -Milliseconds 150; [W]::Up()
     } finally { [W]::Up(); [void][W]::SetCursorPos($c.X, $c.Y) }
     Start-Sleep 2
@@ -134,9 +144,13 @@ try {
     if (Test-Path $geo) { "geometry: $((Get-Content -Raw $geo) -replace '\s+',' ')" } else { "geometry: no file" }
     [void][W]::SetForegroundWindow($fg)
     $p = Open $null; $h = $p.MainWindowHandle; "reopened at $(([W]::Rect($h)) -join ',')"
-    # Double-click the grip (background messages) puts the panel back.
-    [W]::Click($h, [int]($r[2] / 2), [int](($env:DRAG_GRIP_Y -as [int]) * $s)); Start-Sleep -Milliseconds 80
-    [W]::Click($h, [int]($r[2] / 2), [int](($env:DRAG_GRIP_Y -as [int]) * $s)); Start-Sleep 2
+    # A real double-click on the grip puts the panel back next to the tray.
+    $r2 = [W]::Rect($h); $c = New-Object W+POINT; [void][W]::GetCursorPos([ref]$c)
+    try {
+      [W]::MoveAbs($r2[0] + [int]($r2[2] / 2), $r2[1] + [int](($env:DRAG_GRIP_Y -as [int]) * $s)); Start-Sleep -Milliseconds 150
+      [W]::Down(); [W]::Up(); Start-Sleep -Milliseconds 90; [W]::Down(); [W]::Up()
+    } finally { [W]::Up(); [void][W]::SetCursorPos($c.X, $c.Y) }
+    Start-Sleep 2; [void][W]::SetForegroundWindow($fg)
     $q = Get-Process codexbar-desktop-gpui -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
     if ($q) { "after double-click $(([W]::Rect($q.MainWindowHandle)) -join ',')" } else { "after double-click: no window" }
     if (Test-Path $geo) { "geometry: $((Get-Content -Raw $geo) -replace '\s+',' ')" } else { "geometry: no file" }

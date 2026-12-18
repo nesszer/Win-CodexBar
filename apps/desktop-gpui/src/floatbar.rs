@@ -13,8 +13,8 @@
 
 use gpui::{
     App, Context, FontWeight, Hsla, MouseButton, Pixels, Render, SharedString, Window,
-    WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions, canvas, div,
-    point, prelude::*, px, rgb, rgba, size, svg,
+    WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowHandle, WindowKind,
+    WindowOptions, canvas, div, point, prelude::*, px, rgb, rgba, size, svg,
 };
 
 use std::path::PathBuf;
@@ -450,7 +450,14 @@ impl Render for FloatBar {
             .items_center()
             .bg(hex_alpha(ink, 0.10))
             .children(rows)
-            .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move());
+            // GPUI's Windows backend has no start_window_move; a Drag area hit-tests
+            // as the caption, so Windows runs its own move loop from the handle.
+            .window_control_area(WindowControlArea::Drag)
+            .on_mouse_down(MouseButton::Left, |_, window, _| {
+                if !cfg!(windows) {
+                    window.start_window_move();
+                }
+            });
 
         let pill_views = pills(&providers, s).into_iter().map(|p| {
             let (border, color): (Hsla, Hsla) = match p.tone {
