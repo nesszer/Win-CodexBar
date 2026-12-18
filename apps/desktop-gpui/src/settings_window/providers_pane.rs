@@ -255,8 +255,9 @@ impl SettingsView {
         }
         pane = pane.child(stack(connection));
 
-        // TODO: TokenAccountsPanel only when the backend lists this provider in
-        // tokenProviderIds (live state, not in GPUI yet). Not rendered.
+        // Tauri: TokenAccountsPanel for providers in tokenProviderIds, which the backend builds
+        // from TokenAccountSupport::for_provider; prov_token_accounts returns an empty div otherwise.
+        pane = pane.child(self.prov_token_accounts(id, cx));
 
         pane = pane.child(self.prov_credential_storage(id, cx));
 

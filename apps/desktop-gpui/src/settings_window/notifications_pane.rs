@@ -249,11 +249,41 @@ impl SettingsView {
             t(K::NotificationTestSound)
         };
 
-        // No file picker dependency yet: the file button is a disabled placeholder.
-        let file_btn = disabled_if(
-            Self::button(file_id, file_label, false).into_any_element(),
-            true,
-        );
+        // Tauri opens a .wav-filtered file dialog. GPUI's native dialog has no filter, so a
+        // picked file that is not .wav is refused here.
+        let file_btn = Self::button(file_id, file_label, false)
+            .on_click(cx.listener(move |_this, _, _, cx| {
+                let rx = cx.prompt_for_paths(PathPromptOptions {
+                    files: true,
+                    directories: false,
+                    multiple: false,
+                    prompt: None,
+                });
+                cx.spawn(async move |this, cx| {
+                    let Ok(Ok(Some(paths))) = rx.await else {
+                        return;
+                    };
+                    let Some(path) = paths.into_iter().next() else {
+                        return;
+                    };
+                    let is_wav = path
+                        .extension()
+                        .is_some_and(|e| e.eq_ignore_ascii_case("wav"));
+                    if !is_wav {
+                        eprintln!("notifications: sound file must be a .wav file");
+                        return;
+                    }
+                    let picked = path.to_string_lossy().to_string();
+                    this.update(cx, |this, cx| {
+                        this.update(cx, |s| {
+                            *sound_path_mut(&mut s.notification_sound_paths, event) = Some(picked);
+                        });
+                    })
+                    .ok();
+                })
+                .detach();
+            }))
+            .into_any_element();
         let test_btn = disabled_if(
             Self::button(test_id, test_label, false)
                 .on_click(cx.listener(move |this, _, _, cx| {

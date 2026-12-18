@@ -1,0 +1,1 @@
+wait:800;snap:g0;wheel:8;wait:300;snap:g1;wheel:8;wait:300;snap:g2;wheel:8;wait:300;snap:g3
