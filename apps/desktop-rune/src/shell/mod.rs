@@ -1,0 +1,215 @@
+//! The Rune shell: tray icon and menu, the flyout window, proof mode and the live refresh.
+//! Piece B owns this module. The flyout content comes from `panel` (piece A) through its frozen contract.
+
+mod refresh;
+
+use std::cell::RefCell;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use rune::{AppHandle, Display, Tray, TrayEvent, TrayIcon, TrayItem, TraySpec, Tx, Waker, WindowOptions, WindowsWindowOptions};
+use serde_json::Value;
+
+use crate::panel::{PanelAction, PanelState};
+
+pub const FLYOUT_WIDTH: f32 = 310.0;
+const BLUR_HIDE_GUARD: Duration = Duration::from_millis(250);
+
+static HANDLE: Mutex<Option<AppHandle<PanelState>>> = Mutex::new(None);
+static LAST_BLUR_HIDE: Mutex<Option<Instant>> = Mutex::new(None);
+
+thread_local! {
+    static TRAY: RefCell<Option<Tray>> = const { RefCell::new(None) };
+}
+
+pub fn publish_handle(handle: AppHandle<PanelState>) {
+    if let Ok(mut slot) = HANDLE.lock() {
+        *slot = Some(handle);
+    }
+}
+
+fn handle() -> Option<AppHandle<PanelState>> {
+    HANDLE.lock().ok()?.clone()
+}
+
+pub fn proof_mode() -> bool {
+    std::env::var_os("CODEXBAR_PROOF_MODE").is_some()
+}
+
+fn proof_origin() -> Option<(i32, i32)> {
+    let raw = std::env::var("CODEXBAR_PROOF_WINDOW_ORIGIN").ok()?;
+    let (x, y) = raw.split_once(',')?;
+    Some((x.trim().parse().ok()?, y.trim().parse().ok()?))
+}
+
+fn primary_display() -> Option<Display> {
+    rune::displays().into_iter().find(|display| display.primary)
+}
+
+/// Logical flyout height: the panel's content height, capped to the primary display height.
+pub fn flyout_height() -> f32 {
+    let content = PanelState::default().content_height();
+    match primary_display() {
+        Some(display) => content.min(display.size.1 as f32 / display.scale as f32),
+        None => content,
+    }
+}
+
+pub fn flyout_options() -> WindowOptions {
+    let mut options = WindowOptions::default();
+    options.borderless = true;
+    options.always_on_top = true;
+    options.position = if proof_mode() { proof_origin() } else { None };
+    options
+}
+
+pub fn windows_options() -> WindowsWindowOptions {
+    WindowsWindowOptions::default().skip_taskbar(true).tool_window(true)
+}
+
+pub fn setup(_state: &mut PanelState, _waker: Waker) {
+    refresh::start();
+    if headless_run() {
+        return;
+    }
+    let spec = TraySpec::new("codexbar", "CodexBar", tray_icon(0.0, None, false))
+        .tooltip("CodexBar")
+        .menu(tray_menu());
+    match Tray::new(spec, forward_tray_event) {
+        Ok(tray) => TRAY.with(|slot| *slot.borrow_mut() = Some(tray)),
+        Err(err) => eprintln!("CodexBar tray unavailable: {err}"),
+    }
+}
+
+/// Rune runs `setup` for headless entry points too (`--snap` and friends), and `rune::is_headless`
+/// stays false without tooling features, so the tray is skipped by reading the flags here.
+fn headless_run() -> bool {
+    std::env::args().skip(1).any(|arg| ["--snap", "--tree", "--script", "--html"].iter().any(|flag| arg.starts_with(flag)))
+}
+
+fn tray_icon(session: f64, weekly: Option<f64>, has_error: bool) -> TrayIcon {
+    let (pixels, width, height) = codexbar::tray::render_bar_icon_rgba(session, weekly, has_error);
+    TrayIcon::rgba(width, height, pixels)
+}
+
+fn tray_menu() -> Vec<TrayItem> {
+    vec![
+        TrayItem::action("open", "Open CodexBar"),
+        TrayItem::action("refresh", "Refresh"),
+        TrayItem::action("settings", "Settings\u{2026}"),
+        TrayItem::action("about", "About CodexBar"),
+        TrayItem::action("quit", "Quit"),
+    ]
+}
+
+/// Tray events can arrive on the tray's own thread; the work runs on the app thread.
+fn forward_tray_event(event: TrayEvent) {
+    let Some(handle) = handle() else { return };
+    handle.update(move |_, tx| match event {
+        TrayEvent::Activate { .. } => toggle_flyout(tx),
+        TrayEvent::Menu(id) => match id.as_str() {
+            "open" => show_flyout(),
+            "refresh" => refresh::request(),
+            "settings" => apply(PanelAction::Settings, tx),
+            "about" => apply(PanelAction::About, tx),
+            "quit" => apply(PanelAction::Quit, tx),
+            _ => {}
+        },
+        _ => {}
+    });
+}
+
+fn toggle_flyout(tx: &mut Tx) {
+    if tx.window_visible() {
+        tx.close_window();
+        return;
+    }
+    // The click that hid the flyout also blurs it; ignore that click's tray activation.
+    let hidden_by_this_click = LAST_BLUR_HIDE
+        .lock()
+        .ok()
+        .and_then(|slot| *slot)
+        .is_some_and(|at| at.elapsed() < BLUR_HIDE_GUARD);
+    if !hidden_by_this_click {
+        show_flyout();
+    }
+}
+
+fn show_flyout() {
+    let Some(handle) = handle() else { return };
+    let scale = rune::primary_display_scale().unwrap_or(1.0);
+    let size = (FLYOUT_WIDTH * scale, flyout_height() * scale);
+    let tray = TRAY.with(|slot| slot.borrow().as_ref().and_then(Tray::rect));
+    handle.set_position(anchor(tray, size));
+    handle.open();
+}
+
+/// Physical top-left for the flyout: centred under the tray icon, or bottom-right without one.
+fn anchor(tray: Option<[i32; 4]>, (width, height): (f32, f32)) -> (i32, i32) {
+    let (width, height) = (width as i32, height as i32);
+    let Some(display) = primary_display() else { return (0, 0) };
+    let (dx, dy) = display.position;
+    let (dw, dh) = (display.size.0 as i32, display.size.1 as i32);
+    match tray {
+        Some([x, y, w, h]) => {
+            let left = (x + w / 2 - width / 2).clamp(dx, dx + dw - width);
+            let top = if y < dy + dh / 2 { y + h } else { y - height };
+            (left, top.clamp(dy, dy + dh - height))
+        }
+        None => (dx + dw - width, dy + dh - height),
+    }
+}
+
+fn apply(action: PanelAction, tx: &mut Tx) {
+    match action {
+        PanelAction::Refresh => refresh::request(),
+        PanelAction::Quit => tx.quit(),
+        PanelAction::Settings | PanelAction::About => {
+            eprintln!("{action:?} is not ported in the Rune spike");
+        }
+    }
+}
+
+pub fn poll(state: &mut PanelState, _now: f64, tx: &mut Tx) -> bool {
+    let actions = state.take_actions();
+    let changed = !actions.is_empty();
+    for action in actions {
+        apply(action, tx);
+    }
+    changed
+}
+
+pub fn on_focus(_state: &mut PanelState, focused: bool, tx: &mut Tx) {
+    if focused || proof_mode() {
+        return;
+    }
+    if let Ok(mut slot) = LAST_BLUR_HIDE.lock() {
+        *slot = Some(Instant::now());
+    }
+    tx.close_window();
+}
+
+/// Called from the refresh thread with the bridge-shaped provider values.
+pub fn publish_providers(values: Vec<Value>) {
+    let Some(handle) = handle() else { return };
+    handle.update(move |state, _| {
+        state.set_providers(values);
+        refresh_tray_icon(state);
+    });
+}
+
+fn refresh_tray_icon(state: &PanelState) {
+    let first = state.raw.first();
+    let session = first.and_then(|v| v["primary"]["usedPercent"].as_f64()).unwrap_or(0.0);
+    let weekly = first.and_then(|v| v["secondary"]["usedPercent"].as_f64());
+    let has_error = state.raw.iter().any(|v| !v["error"].is_null());
+    let icon = tray_icon(session, weekly, has_error);
+    TRAY.with(|slot| {
+        if let Some(tray) = slot.borrow().as_ref() {
+            if let Err(err) = tray.set_icon(icon) {
+                eprintln!("CodexBar tray icon update failed: {err}");
+            }
+        }
+    });
+}
+
