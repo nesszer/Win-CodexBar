@@ -9,9 +9,13 @@
 //! `cx.background_executor()`. They take the account mutation lock the same
 //! way the Tauri shell does; Refresh usage takes none.
 //!
-//! Deviation: Tauri shows Reauthenticate only when provider refresh reported
-//! the account as needing sign-in. This port has no such flag yet, so the
-//! button is shown on every row.
+//! Reauthenticate shows only on rows whose last Refresh usage reported the
+//! account as needing sign-in, as Tauri does. The flag is session-only.
+//! Tauri's background refresh also sets it; this port does not yet, because
+//! that refresh lives in `main.rs`.
+//!
+//! A failed Refresh usage keeps the last good snapshot on the row: the store
+//! saves only successful reads. The row does not yet mark that snapshot stale.
 //!
 //! UI state (busy, last error, last switch) lives in a session-only
 //! `thread_local`, because this file is the only one this port may edit.
@@ -52,6 +56,8 @@ struct CodexUi {
     busy: bool,
     error: Option<String>,
     switch: Option<SwitchNote>,
+    /// Account ids whose last Refresh usage needed sign-in. Session-only.
+    needs_auth: std::collections::HashSet<String>,
 }
 
 thread_local! {
@@ -60,6 +66,15 @@ thread_local! {
 
 fn codex_state<R>(f: impl FnOnce(&mut CodexUi) -> R) -> R {
     CODEX_UI.with(|state| f(&mut state.borrow_mut()))
+}
+
+/// Sets or clears one account's needs-sign-in flag, as Tauri does after each refresh.
+fn apply_needs_auth(set: &mut std::collections::HashSet<String>, id: &str, needs: bool) {
+    if needs {
+        set.insert(id.to_string());
+    } else {
+        set.remove(id);
+    }
 }
 
 /// What a button does. The String is the account id, or the switch id for Restart.
@@ -99,7 +114,11 @@ fn find_account<'a>(listed: &'a [CodexAccount], id: &str) -> Result<&'a CodexAcc
 }
 
 /// Runs one action. Blocking; called only from the background executor.
-fn run_codex_action(act: CodexAct) -> Result<Option<SwitchNote>, String> {
+/// `auth` receives the needs-sign-in flag for the account, when the action sets one.
+fn run_codex_action(
+    act: CodexAct,
+    auth: &mut Option<(String, bool)>,
+) -> Result<Option<SwitchNote>, String> {
     let runtime = CodexAccountRuntime::new();
     let _lock = if matches!(act, CodexAct::Fetch(_)) {
         None
@@ -148,6 +167,7 @@ fn run_codex_action(act: CodexAct) -> Result<Option<SwitchNote>, String> {
             let remaining: Vec<CodexAccount> =
                 saved.into_iter().filter(|a| a.id != target.id).collect();
             persist_codex_accounts(RegistryOperation::Remove, &remaining)?;
+            *auth = Some((target.id.to_string(), false));
             Ok(None)
         }
         CodexAct::Restart(switch_id) => {
@@ -188,10 +208,16 @@ fn run_codex_action(act: CodexAct) -> Result<Option<SwitchNote>, String> {
             });
             let snapshot = match fetched {
                 Err(_elapsed) => {
+                    *auth = Some((target.id.to_string(), false));
                     return Err("Timed out waiting for the Codex usage API.".to_string());
                 }
-                Ok(result) => result.map_err(api_message)?,
+                Ok(Err(error)) => {
+                    *auth = Some((target.id.to_string(), error.state_kind().needs_sign_in()));
+                    return Err(api_message(error));
+                }
+                Ok(Ok(snapshot)) => snapshot,
             };
+            *auth = Some((target.id.to_string(), false));
             // Keep the snapshot only if the account is still listed and the
             // snapshot belongs to its workspace.
             let current = load_codex_accounts()?;
@@ -212,6 +238,7 @@ fn run_codex_action(act: CodexAct) -> Result<Option<SwitchNote>, String> {
             manager
                 .reauthenticate(&target, None)
                 .map_err(user_message)?;
+            *auth = Some((target.id.to_string(), false));
             refresh_persisted(RegistryOperation::AddOrReauth)?;
             Ok(None)
         }
@@ -264,9 +291,20 @@ fn codex_action(act: CodexAct, cx: &mut Context<SettingsView>) {
     let bg = cx.background_executor().clone();
     cx.notify();
     cx.spawn(async move |this, cx| {
-        let outcome = bg.spawn(async move { run_codex_action(act) }).await;
+        let (outcome, auth) = bg
+            .spawn(async move {
+                let mut auth = None;
+                let outcome = run_codex_action(act, &mut auth);
+                (outcome, auth)
+            })
+            .await;
         this.update(cx, |_, cx| {
-            codex_state(|u| u.busy = false);
+            codex_state(|u| {
+                u.busy = false;
+                if let Some((id, needs)) = auth {
+                    apply_needs_auth(&mut u.needs_auth, &id, needs);
+                }
+            });
             match outcome {
                 Ok(note) => {
                     codex_state(|u| {
@@ -551,23 +589,26 @@ impl SettingsView {
             busy,
             cx,
         );
-        let reauth = codex_button(
-            ("codex-reauth", index),
-            self.t(K::CodexAccountsReauthenticateButton),
-            CodexAct::Reauth(account.id.clone()),
-            false,
-            busy,
-            cx,
-        );
-        let buttons = div()
+        let needs_auth = codex_state(|u| u.needs_auth.contains(&account.id));
+        let mut buttons = div()
             .flex()
             .flex_row()
             .flex_wrap()
             .gap(px(8.0))
             .child(fetch)
             .child(switch)
-            .child(remove)
-            .child(reauth);
+            .child(remove);
+        if needs_auth {
+            let reauth = codex_button(
+                ("codex-reauth", index),
+                self.t(K::CodexAccountsReauthenticateButton),
+                CodexAct::Reauth(account.id.clone()),
+                false,
+                busy,
+                cx,
+            );
+            buttons = buttons.child(reauth);
+        }
         let usage = div()
             .px(px(8.0))
             .py(px(4.0))
@@ -626,7 +667,7 @@ impl SettingsView {
 
 #[cfg(test)]
 mod tests {
-    use super::format_window;
+    use super::{apply_needs_auth, format_window};
 
     #[test]
     fn window_text_uses_days_and_hours_for_whole_periods() {
@@ -659,5 +700,18 @@ mod tests {
             format_window(-5.0, None, false, "used", "left"),
             "100% left"
         );
+    }
+
+    #[test]
+    fn needs_auth_flag_is_set_and_cleared_per_account() {
+        let mut set = std::collections::HashSet::new();
+        apply_needs_auth(&mut set, "a", true);
+        apply_needs_auth(&mut set, "a", true);
+        assert_eq!(set.len(), 1);
+        assert!(set.contains("a"));
+        apply_needs_auth(&mut set, "b", false);
+        assert!(!set.contains("b"));
+        apply_needs_auth(&mut set, "a", false);
+        assert!(set.is_empty());
     }
 }

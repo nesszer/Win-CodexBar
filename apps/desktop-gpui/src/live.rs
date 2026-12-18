@@ -13,8 +13,10 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use codexbar::core::{
-    BlockedWindows, FetchContext, PaceStage, ProviderFetchResult, ProviderId, ProviderStateKind,
-    RateWindow as CoreWindow, UsagePace, build_fetch_context, instantiate_provider,
+    BlockedWindows, FetchContext, PaceStage, PlanUtilizationHistoryEntry,
+    PlanUtilizationSeriesHistory, PlanUtilizationSeriesName, ProviderFetchResult, ProviderId,
+    ProviderStateKind, QuotaBurndownModel, RateWindow as CoreWindow, UsagePace, UsageSnapshot,
+    build_fetch_context, instantiate_provider, load_persisted_history,
 };
 use codexbar::settings::{ApiKeys, ManualCookies, Settings};
 
@@ -261,16 +263,139 @@ pub fn fetch_all() -> Vec<Provider> {
         })
         .collect();
     let now = Utc::now();
-    rt.block_on(async {
+    let mut details = Vec::with_capacity(tasks.len());
+    let out = rt.block_on(async {
         let mut out = Vec::with_capacity(tasks.len());
         for (idx, (task, &id)) in tasks.into_iter().zip(&ids).enumerate() {
             let result = task
                 .await
                 .unwrap_or_else(|e| Err((e.to_string(), ProviderStateKind::Unknown)));
+            // Read the live-only fields before `to_provider` consumes the result.
+            let detail = live_detail(id, result.as_ref().ok(), account_ids[idx].as_deref(), now);
+            details.push((id.cli_name().to_string(), detail));
             let mut p = to_provider(id, result, work_days, now);
             p.token_account_id = account_ids[idx].clone();
             out.push(p);
         }
         out
-    })
+    });
+    model::set_live_details(details);
+    out
+}
+
+/// Live-only fields for one provider from its fetch result (the burndown and
+/// OpenAI API usage that the bridge sends as `quotaBurndown` and `openAiApiUsage`).
+fn live_detail(
+    id: ProviderId,
+    result: Option<&ProviderFetchResult>,
+    token_account_id: Option<&str>,
+    now: DateTime<Utc>,
+) -> model::LiveDetail {
+    let Some(result) = result else {
+        return model::LiveDetail::default();
+    };
+    let usage = &result.usage;
+    let key = account_key(usage, token_account_id);
+    model::LiveDetail {
+        burndown: quota_burndown(
+            id,
+            key.as_deref(),
+            &usage.primary,
+            usage.secondary.as_ref(),
+            now,
+        ),
+        open_ai_api_usage: result.open_ai_api_usage.clone(),
+    }
+}
+
+/// Same key as the bridge's `forecast_account_key`: token account, then email,
+/// then organization.
+fn account_key(usage: &UsageSnapshot, token_account_id: Option<&str>) -> Option<String> {
+    account_key_from(
+        token_account_id,
+        usage.account_email.as_deref(),
+        usage.account_organization.as_deref(),
+    )
+}
+
+fn account_key_from(
+    token_account_id: Option<&str>,
+    email: Option<&str>,
+    organization: Option<&str>,
+) -> Option<String> {
+    if let Some(id) = token_account_id {
+        return Some(format!("token-account:{id}"));
+    }
+    if let Some(email) = email.map(str::trim).filter(|e| !e.is_empty()) {
+        return Some(email.to_lowercase());
+    }
+    organization
+        .map(str::trim)
+        .filter(|o| !o.is_empty())
+        .map(|o| format!("org:{}", o.to_lowercase()))
+}
+
+/// Mirrors the bridge's `quota_burndown_for`: Claude and Codex only; the session
+/// window first, then the weekly window.
+fn quota_burndown(
+    id: ProviderId,
+    account_key: Option<&str>,
+    session: &CoreWindow,
+    weekly: Option<&CoreWindow>,
+    now: DateTime<Utc>,
+) -> Option<model::QuotaBurndown> {
+    if !matches!(id, ProviderId::Claude | ProviderId::Codex) {
+        return None;
+    }
+    let histories = load_persisted_history(id.cli_name(), account_key);
+    let live = |series: &'static str, window: &CoreWindow| {
+        let entries = series_entries(&histories, series);
+        let model = QuotaBurndownModel::build_with_usage_decrease_tolerance(
+            &entries,
+            window,
+            now,
+            id.usage_decrease_tolerance_percent(),
+        )?;
+        // The bridge drops a window without a length.
+        window.window_minutes?;
+        Some(model::QuotaBurndown { model })
+    };
+    live("session", session).or_else(|| weekly.and_then(|w| live("weekly", w)))
+}
+
+/// The history entries for `"session"` or `"weekly"`; empty when none are saved.
+fn series_entries(
+    histories: &[PlanUtilizationSeriesHistory],
+    series: &str,
+) -> Vec<PlanUtilizationHistoryEntry> {
+    histories
+        .iter()
+        .find(|h| match series {
+            "session" => h.name == PlanUtilizationSeriesName::Session,
+            _ => h.name == PlanUtilizationSeriesName::Weekly,
+        })
+        .map(|h| h.entries.clone())
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod account_key_tests {
+    use super::account_key_from;
+
+    #[test]
+    fn token_account_wins_then_email_then_org() {
+        assert_eq!(
+            account_key_from(Some("abc"), Some("a@x.io"), Some("Org")).as_deref(),
+            Some("token-account:abc")
+        );
+        assert_eq!(
+            account_key_from(None, Some("  A@X.io "), Some("Org")).as_deref(),
+            Some("a@x.io")
+        );
+        assert_eq!(
+            account_key_from(None, Some("   "), Some(" Org ")).as_deref(),
+            Some("org:org")
+        );
+        assert_eq!(account_key_from(None, None, None), None);
+    }
 }

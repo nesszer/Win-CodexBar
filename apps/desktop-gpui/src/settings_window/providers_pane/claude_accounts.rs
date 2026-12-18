@@ -1,13 +1,16 @@
 //! Tauri: apps/desktop-tauri/src/surfaces/settings/providers/sections/credentials/ClaudeAccountsSection.tsx (228 lines).
-//! Partly ported. Live: the hint, the signing-in and empty states, each account's label (an
+//! Ported. Live: the hint, the signing-in and empty states, each account's label (an
 //! "Account N" ordinal or "••••" under hidePersonalInfo, never the email), the meta line (organization
 //! and plan), the usage block (quota windows, or the sign-in and check-failed captions), the
 //! needs-authentication flag with Refresh login, and the actions Switch, Save current, Remove, Add,
 //! Refresh login and Cancel login. Those run on codexbar's Claude account manager on a background
-//! thread, then the list reloads, as the Tauri run() does. Blocked, captioned: the reconciliation
-//! prompt (its state lives only in the Tauri shell) and the swap-accounts section (the real one is
-//! claude_swap_accounts.rs).
+//! thread, then the list reloads, as the Tauri run() does. Reconciliation: a switch begins a generation and
+//! shows "reconciling" until the list reloads, then completes it (claude_reconcile.rs), as the Tauri
+//! shell does. Still captioned: the swap-accounts section (the real one is claude_swap_accounts.rs).
 use super::*;
+use crate::claude_reconcile::{
+    self, ClaudeReconciliationState, ClaudeReconciliationStatus, ClaudeReconciliationToken,
+};
 use codexbar::providers::claude::accounts::{self as claude_accounts, AccountManager};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -63,6 +66,7 @@ struct ClaudeSection {
     logging_in: bool,
     error: Option<String>,
     message: Option<SharedString>,
+    reconcile: ClaudeReconciliationState,
 }
 
 thread_local! {
@@ -144,15 +148,32 @@ impl ClaudeAction {
 }
 
 /// Runs one action (or only the reload when `op` is None) and then reloads the list.
+/// Runs a Claude account switch with its reconciliation, as the Switch button does.
+/// `claude_swap_accounts.rs` will call this for its own switch rows once it is ported.
+#[allow(dead_code)] // no caller until claude_swap_accounts.rs is ported
+pub(crate) fn switch_claude_account(
+    cx: &mut Context<SettingsView>,
+    id: String,
+    done: SharedString,
+) {
+    claude_run(
+        cx,
+        Some(ClaudeOp {
+            action: ClaudeAction::Switch(id),
+            done: Some(done),
+        }),
+    );
+}
+
 fn claude_run(cx: &mut Context<SettingsView>, op: Option<ClaudeOp>) {
     let started = CLAUDE_SECTION.with(|s| {
         let mut s = s.borrow_mut();
         s.loaded = true;
         let Some(op) = op.as_ref() else {
-            return true;
+            return Some(None);
         };
         if s.busy {
-            return false;
+            return None;
         }
         s.busy = true;
         s.error = None;
@@ -163,11 +184,16 @@ fn claude_run(cx: &mut Context<SettingsView>, op: Option<ClaudeOp>) {
         ) {
             s.logging_in = true;
         }
-        true
+        // A switch opens a reconciliation generation; the reload below completes it.
+        let token: Option<ClaudeReconciliationToken> = match op.action {
+            ClaudeAction::Switch(_) => Some(s.reconcile.begin().0),
+            _ => None,
+        };
+        Some(token)
     });
-    if !started {
+    let Some(token) = started else {
         return;
-    }
+    };
     let acting = op.is_some();
     let done = op.as_ref().and_then(|o| o.done.clone());
     if acting {
@@ -193,6 +219,11 @@ fn claude_run(cx: &mut Context<SettingsView>, op: Option<ClaudeOp>) {
             let mut s = s.borrow_mut();
             s.busy = false;
             s.logging_in = false;
+            if let Some(token) = token {
+                let reload = listed.as_ref().map(|_| ()).map_err(Clone::clone);
+                let outcome = claude_reconcile::result_from_steps(result.clone(), reload);
+                s.reconcile.complete(token, outcome);
+            }
             match result {
                 Ok(()) => s.message = done,
                 Err(e) => s.error = Some(e),
@@ -364,6 +395,12 @@ impl SettingsView {
                 s.message.clone(),
             )
         });
+        let reconciling = CLAUDE_SECTION.with(|s| {
+            s.borrow()
+                .reconcile
+                .snapshot()
+                .is_some_and(|snap| snap.status == ClaudeReconciliationStatus::Pending)
+        });
         let word = self.t(K::Account);
         let ordinals = claude_ordinals(&rows);
 
@@ -415,10 +452,10 @@ impl SettingsView {
             );
         }
         fields.push(actions.into_any_element());
-        // The reconciliation prompt's state lives only in the Tauri shell.
-        fields.push(section_caption(self.t(K::ClaudeReconciliationNotPorted)).into_any_element());
-        // ClaudeSwapAccountsSection is Tauri-only for now; the control is captioned, not hidden.
-        fields.push(section_caption(self.t(K::ClaudeSwapAccountsNotPorted)).into_any_element());
+        // The reconciliation prompt: shown while a Claude switch reloads the list.
+        if reconciling {
+            fields.push(section_caption(self.t(K::ClaudeAccountsReconciling)).into_any_element());
+        }
 
         SettingsView::group(Some(self.t(K::ClaudeAccountsTitle)), fields, None)
     }

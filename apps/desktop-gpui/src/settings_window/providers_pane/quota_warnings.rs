@@ -1,7 +1,9 @@
 //! Tauri: apps/desktop-tauri/src/surfaces/settings/providers/sections/QuotaWarningsSection.tsx (184 lines).
 //! The mode selects are ported and save per window. Custom high and critical thresholds are text boxes
 //! (shared TextInput) that save on Enter and when focus leaves them, clamped to 0-100 and rounded as
-//! Tauri does. Tauri's NumberInput saves on every change and has stepper arrows; neither is ported.
+//! Tauri does. Each box has "−" and "+" step buttons (1 point, saved per click) in place of Tauri's
+//! NumberInput arrows. Tauri's NumberInput saves on every keystroke; that is not ported (it needs
+//! text_input.rs, which this section does not own).
 //! The notification markers toggle is
 //! not part of this Tauri section, so it is not ported here.
 use super::*;
@@ -191,11 +193,49 @@ impl SettingsView {
                             move |this, text, cx| set_threshold(this, id, window, part, &text, cx),
                             cx,
                         );
+                        // Step button: moves the box by dir points, saves, and updates the box text.
+                        let stepper = |dir: f64, glyph: &'static str, cx: &mut Context<Self>| {
+                            let key = key.clone();
+                            div()
+                                .id(SharedString::from(format!(
+                                    "quota-step-{cli}-{name}-{part}-{glyph}"
+                                )))
+                                .w(px(22.0))
+                                .h(px(22.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(4.0))
+                                .border_1()
+                                .border_color(white(0.1))
+                                .bg(white(0.04))
+                                .cursor_pointer()
+                                .child(glyph)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    let cur = this
+                                        .prov_field_text(&key, cx)
+                                        .trim()
+                                        .trim_end_matches('%')
+                                        .trim()
+                                        .parse::<f64>()
+                                        .unwrap_or(value);
+                                    let shown =
+                                        format!("{:.0}", (cur + dir).clamp(0.0, 100.0).round());
+                                    set_threshold(this, id, window, part, &shown, cx);
+                                    if let Some(e) =
+                                        this.providers.inputs.borrow().get(&key).cloned()
+                                    {
+                                        e.update(cx, |i, cx| i.set_text(shown.clone(), cx));
+                                    }
+                                }))
+                        };
                         let control = div()
                             .flex()
                             .items_center()
                             .gap(px(6.0))
+                            .child(stepper(-1.0, "−", cx))
                             .child(div().w(px(64.0)).child(input))
+                            .child(stepper(1.0, "+", cx))
                             .child(
                                 div()
                                     .text_color(rgb(crate::theme::current().text_2))

@@ -3,10 +3,10 @@
 //! badge, dates, edit, reorder, set active, remove), edit form, add form, Claude
 //! config directory (show, clear, choose with the native folder dialog), Copilot GitHub
 //! device sign-in (Tauri run_copilot_device_login + LoginProgressNotice).
-//! Not needed: Tauri clears its in-process cost memo when a config directory mapping
-//! changes. GPUI keeps no such memo (usage_spend rescans through JsonlScanner), so
-//! there is nothing to clear. Gap: GPUI's Claude cost estimate does not yet follow
-//! the mapped config directory; it always scans the combined history.
+//! Cost memo: when the active account's Claude config directory mapping changes,
+//! tok_persist clears usage_spend's Claude trend memo, as Tauri clears its in-process
+//! cost memo (clear_costs_if_mapping_changed). The shared cost scanner already reads the
+//! mapped directory through claude_projects_roots, so the rescan follows the mapping.
 use super::*;
 use gpui::{Entity, Focusable};
 use std::cell::RefCell;
@@ -75,17 +75,27 @@ fn tok_persist(
     change: impl FnOnce(&mut ProviderAccountData) -> Result<(), String>,
 ) -> bool {
     let store = TokenAccountStore::new();
+    let mut mapping_before = None;
+    let mut mapping_after = None;
     let result = store
         .load_provider(id)
         .map_err(|e| e.to_string())
         .and_then(|mut data| {
+            mapping_before =
+                codexbar::providers::claude::cost_account::mapped_config_directory(&data);
             change(&mut data)?;
+            mapping_after =
+                codexbar::providers::claude::cost_account::mapped_config_directory(&data);
             store.save_provider(id, &data).map_err(|e| e.to_string())
         });
     let ok = result.is_ok();
     let error = result.err();
     DRAFTS.with(|d| d.borrow_mut().error = error);
     if ok {
+        // Clear after the save, so a failed save keeps the memo for the old mapping.
+        if matches!(id, ProviderId::Claude) && mapping_before != mapping_after {
+            crate::usage_spend::clear_claude_trend_memo();
+        }
         crate::tray::sync(cx);
         crate::settings_changed(cx);
     }
@@ -152,7 +162,7 @@ fn gh_runtime() -> Result<tokio::runtime::Runtime, String> {
 /// Tauri run_copilot_device_login: request a device code, copy it, show it with the
 /// verification page, open the browser, then poll until GitHub approves and save the
 /// account. One runtime carries the flow's HTTP client through both steps.
-fn tok_github_login(cx: &mut Context<SettingsView>) {
+pub(crate) fn tok_github_login(cx: &mut Context<SettingsView>) {
     if GH.with(|g| !matches!(*g.borrow(), GhPhase::Idle)) {
         return;
     }
