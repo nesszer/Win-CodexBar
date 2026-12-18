@@ -406,3 +406,25 @@ Same harness as round 19 (edge ring skipped), same seed, two eval runs of 5 runs
 All 32 warm runs matched their settled frame. Against round 19 the fixes since (hidden empty sections, label widths, drag areas, window placement) moved nothing measurable: GPUI flyout 178 to 195 ms and Settings 396 to 375 ms are within the run-to-run spread, and memory is the same.
 
 Verdict: unchanged. GPUI paints the flyout about 7x and Settings about 3.5x faster than Tauri 0.87.0, with about 8x less memory in one process and no idle CPU. It still loses on exe size (+6.1 MB) and window handle (+62–71 ms).
+
+## Round 21 (2026-12-18): smaller build, startup work moved off the window path
+
+Two changes aimed at the two places GPUI lost in round 20:
+
+- c356f6c01: release profile now uses fat LTO, `codegen-units = 1` and `panic = "abort"` (was thin LTO). Seed files load on a side thread during platform start. The tray icon, hotkey, HTTP server and the saved float bar start after the first window is requested.
+- The VM built from a hand-copied `Cargo.toml`, so the first rerun (r21a/b) measured only the startup change. `vmq.sh` now syncs `Cargo.toml` on every build, and r22a/b measured both changes. A clean fat-LTO build takes about 21 min in the VM (was about 5); `vmq.sh` waits 40 min now.
+
+Warm medians, two eval runs of 5 runs each, pooled (run 1 left out):
+
+| Metric (warm median) | Tauri 0.87.0 (r22) | GPUI round 20 | GPUI startup only (r21) | GPUI both (r22) |
+| --- | --- | --- | --- | --- |
+| Exe size | 48.0 MB | 54.1 MB | 54.1 MB | 33.7 MB (35,351,040 B) |
+| Window handle | 46 ms | 117 / 108 ms | 93 / 93 ms | 93 / 93 ms |
+| Flyout first paint | 1,419 ms | 195 ms | 166 ms | 149 ms |
+| Settings first paint | 1,113 ms | 375 ms | 353 ms | 353 ms |
+| Private memory, flyout / Settings | 162 / 144 MB | 18.5 / 29.6 MB | 18.4 / 29.6 MB | 17.8 / 29.4 MB |
+| Idle CPU per 10 s, flyout / Settings | 16 / 47 ms | 0 / 0 ms | 0 / 0 ms | 0 / 0 ms |
+
+Window handle is the median across flyout / Settings runs. Tests: 253 passed and no warnings on the fat-LTO build.
+
+Verdict: the exe-size loss is gone; GPUI is now 14.6 MB smaller than Tauri. Moving startup work cut the window handle by 15–24 ms, but it is still 47 ms behind Tauri. What remains is GPUI's own platform and DirectX start before the first window, not our code.
