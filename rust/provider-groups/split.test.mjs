@@ -713,3 +713,22 @@ test("apply leaves an existing group crate that already declares its members", (
   assert.equal(fs.readFileSync(path.join(crate, "src/lib.rs"), "utf8"), kept);
   assert.equal(fs.readFileSync(path.join(crate, "Cargo.toml"), "utf8"), "# hand-kept\n");
 });
+
+test("apply and check reject a group name that leaves rust/provider-groups", () => {
+  const root = makeRepo();
+  run(root, "propose");
+  const file = path.join(root, "rust/provider-groups/groups.json");
+  const data = JSON.parse(fs.readFileSync(file, "utf8"));
+  const [g] = Object.keys(data.groups).filter((k) => k.startsWith("g")).sort();
+  data.groups["../../escape"] = data.groups[g];
+  delete data.groups[g];
+  fs.writeFileSync(file, JSON.stringify(data, null, 2));
+  commitAll(root);
+  const before = snapshot(root);
+  const r = run(root, "apply");
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /group name '\.\.\/\.\.\/escape'/);
+  assert.deepEqual(snapshot(root), before);
+  assert.equal(fs.existsSync(path.join(root, "..", "escape")), false);
+  assert.equal(run(root, "check").status, 1);
+});

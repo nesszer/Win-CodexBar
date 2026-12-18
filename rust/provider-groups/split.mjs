@@ -24,6 +24,9 @@ import { fileURLToPath } from "node:url";
 export const MAX_GROUP_LINES = 20000;
 
 /** Modules that never move into a group crate (facade or provider-kit). */
+/** Allowed group and member names: lowercase, digits, '-' and '_'. */
+export const GROUP_NAME = /^[a-z][a-z0-9_-]*$/;
+
 export const NEVER_GROUP = new Set([
   "chart",
   "dispatch",
@@ -528,6 +531,9 @@ export function check(root) {
   }
   const groups = data.groups && typeof data.groups === "object" ? data.groups : {};
   const facadeList = Array.isArray(data.facade) ? data.facade : [];
+  for (const g of Object.keys(groups)) {
+    if (!GROUP_NAME.test(g)) problems.push(`group name '${g}' must match ${GROUP_NAME}`);
+  }
 
   const { providers, satellites, names, info, links, facadeSignals } = scanTree(root);
 
@@ -1150,8 +1156,26 @@ export function apply(root, { dryRun = false } = {}) {
       path.join(dstBase, path.relative(srcBase, f)),
     ]);
 
+  // Group keys become directory and crate names; reject anything that is
+  // not a plain lowercase name so groups.json can't write outside
+  // rust/provider-groups/<g>.
+  for (const group of Object.keys(groups)) {
+    if (!GROUP_NAME.test(group)) {
+      plan.errors.push({
+        path: GROUPS_REL,
+        content: `group name '${group}' must match ${GROUP_NAME}`,
+      });
+    }
+  }
+  for (const m of Object.values(groups).flat()) {
+    if (typeof m !== "string" || !GROUP_NAME.test(m)) {
+      plan.errors.push({ path: GROUPS_REL, content: `member name '${m}' must match ${GROUP_NAME}` });
+    }
+  }
+
   const memberGroup = new Map();
   for (const group of Object.keys(groups).sort()) {
+    if (!GROUP_NAME.test(group)) continue;
     const members = [...new Set(groups[group])].sort();
     const provDir = path.join(GROUPS_REL, group, "src", "providers");
     for (const m of members) {
