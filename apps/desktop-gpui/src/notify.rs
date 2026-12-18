@@ -1,40 +1,535 @@
-//! Usage toasts through the shared codexbar NotificationManager, as the
-//! Tauri shell's commands/providers/notify.rs does after each refresh:
-//! session thresholds plus depleted and restored, and weekly thresholds.
-//! Not ported: identity-gap dedupe across accounts, limit-reset, predictive
-//! pace and credential toasts, and quota hooks. Seeded data never toasts.
-
-use codexbar::core::ProviderId;
-use codexbar::notifications::NotificationManager;
+//! Usage toasts and quota hooks through the shared codexbar notification
+//! manager, as the Tauri shell's commands/providers/notify.rs does after each
+//! refresh. Ported: session thresholds plus depleted and restored, weekly
+//! thresholds, identity-gap dedupe across accounts (email and unresolved Claude
+//! lanes; the token-account and organization inputs are not on the GPUI
+//! Provider yet), limit-reset observation (batch persisted after the borrow),
+//! predictive pace for Claude and Codex, and quota threshold hooks.
+//! Blocked: credential toasts, because live.rs keeps only the error string and
+//! drops the typed ProviderStateKind that the failure episode needs.
+//! Seeded data never toasts: a seed env var short-circuits observe.
+use chrono::{DateTime, Utc};
+use codexbar::core::{ProviderId, UsagePace, emit_quota_threshold_hooks};
+use codexbar::notifications::{
+    LimitResetAccount, LimitResetObservation, LimitResetSample, NotificationManager,
+    PredictiveWarningWindow, WarningScope,
+};
 use codexbar::settings::Settings;
 use gpui::{App, Global};
 
-use crate::model::{Lane, Provider};
+use crate::model::{Lane, Provider, RateWindow};
 
 struct Manager(NotificationManager);
+
 impl Global for Manager {}
 
 pub fn observe(providers: &[Provider], cx: &mut App) {
+    // Seeded (fixture) data must never toast, even if a caller forgets to skip it.
+    if seed_data_present() {
+        return;
+    }
     if !cx.has_global::<Manager>() {
         cx.set_global(Manager(NotificationManager::new()));
     }
     let settings = Settings::load();
-    let manager = &mut cx.global_mut::<Manager>().0;
-    for p in providers.iter().filter(|p| p.error.is_none()) {
-        let Some(id) = ProviderId::from_cli_name(&p.id) else {
+    let now = Utc::now();
+    let persistence = {
+        let manager = &mut cx.global_mut::<Manager>().0;
+        for p in providers.iter().filter(|p| p.error.is_none()) {
+            let Some(id) = ProviderId::from_cli_name(&p.id) else {
+                continue;
+            };
+            observe_provider(manager, id, p, &settings);
+        }
+        manager.finish_limit_reset_batch(&settings, now)
+    };
+    // Write the limit-reset state only after the global borrow is released.
+    if let Some(persistence) = persistence {
+        persistence.apply();
+    }
+}
+
+fn observe_provider(
+    manager: &mut NotificationManager,
+    id: ProviderId,
+    p: &Provider,
+    settings: &Settings,
+) {
+    let primary = lane_window(p, Lane::Primary);
+    let secondary = lane_window(p, Lane::Secondary);
+    let identity = WarningIdentity::new(id, &p.source_label, p.email.as_deref());
+    let scope = identity.scope();
+    let account = identity.threshold_key();
+    let observed_at = epoch_to_utc(p.updated_at);
+
+    let session_account = match primary {
+        Some(w) => toast_account(manager, id, &scope, "session", w, settings),
+        None => scope.key().to_string(),
+    };
+    if let Some(w) = primary {
+        if manager.check_session_lane(id, &session_account, w.used, w.informational, settings) {
+            dispatch_quota_hooks(settings, id, &account, "session", w.used);
+        }
+    }
+
+    if let Some(w) = secondary.filter(|w| !w.informational) {
+        let weekly_account = toast_account(manager, id, &scope, "weekly", w, settings);
+        manager.check_and_notify(id, &weekly_account, "weekly", w.used, settings);
+        dispatch_quota_hooks(settings, id, &account, "weekly", w.used);
+    }
+
+    let limit_account =
+        identity.limit_reset_account(p.email.as_deref(), settings.hide_personal_info);
+    let session = primary
+        .filter(|w| is_session_reset_window(w.informational, window_minutes(w)))
+        .and_then(|w| reset_observation(w, observed_at));
+    let weekly = secondary
+        .filter(|w| is_weekly_reset_window(w.informational, window_minutes(w)))
+        .or_else(|| primary.filter(|w| is_weekly_reset_window(w.informational, window_minutes(w))))
+        .and_then(|w| reset_observation(w, observed_at));
+    manager.observe_limit_reset(
+        LimitResetSample {
+            provider: id,
+            account: limit_account,
+            session_transition_account: &session_account,
+            session,
+            weekly,
+        },
+        settings,
+    );
+
+    observe_predictive_pace(
+        manager,
+        id,
+        &identity,
+        primary,
+        secondary,
+        observed_at,
+        settings,
+    );
+}
+
+/// Dedupe key for one toast lane. Informational placeholders keep the plain key,
+/// matching the Tauri shell's resolve_toast_account.
+fn toast_account(
+    manager: &mut NotificationManager,
+    id: ProviderId,
+    scope: &WarningScope,
+    window: &str,
+    w: &RateWindow,
+    settings: &Settings,
+) -> String {
+    if w.informational {
+        return scope.key().to_string();
+    }
+    manager.resolve_warning_account(id, scope, window, w.used, w.resets_at, settings)
+}
+
+fn observe_predictive_pace(
+    manager: &mut NotificationManager,
+    id: ProviderId,
+    identity: &WarningIdentity,
+    primary: Option<&RateWindow>,
+    secondary: Option<&RateWindow>,
+    observed_at: Option<DateTime<Utc>>,
+    settings: &Settings,
+) {
+    let enabled = settings.show_notifications && settings.predictive_pace_warning_enabled;
+    manager.set_predictive_warnings_enabled(id, enabled);
+    if !enabled || !matches!(id, ProviderId::Claude | ProviderId::Codex) {
+        return;
+    }
+    let Some(key) = identity.predictive_key() else {
+        return;
+    };
+    let lanes = [
+        (PredictiveWarningWindow::Session, primary, 300u32),
+        (PredictiveWarningWindow::Weekly, secondary, 10080u32),
+    ];
+    for (warning_window, window, default_minutes) in lanes {
+        let Some(w) = window.filter(|w| !w.informational) else {
             continue;
         };
-        let account = p.email.as_deref().unwrap_or("");
-        for (_, w, lane) in &p.windows {
-            match lane {
-                Lane::Primary => {
-                    manager.check_session_lane(id, account, w.used, w.informational, &settings);
-                }
-                Lane::Secondary if !w.informational => {
-                    manager.check_and_notify(id, account, "weekly", w.used, &settings);
-                }
-                _ => {}
+        let rate_window = to_rate_window(w);
+        let Some(pace) = UsagePace::weekly(
+            &rate_window,
+            observed_at,
+            default_minutes,
+            settings.weekly_progress_work_days,
+        ) else {
+            continue;
+        };
+        manager.check_predictive_pace(id, &key, warning_window, &rate_window, &pace, settings);
+    }
+}
+
+fn dispatch_quota_hooks(
+    settings: &Settings,
+    id: ProviderId,
+    account: &str,
+    window: &str,
+    used: f64,
+) {
+    if !settings.hooks_enabled {
+        return;
+    }
+    let thresholds = settings.usage_thresholds(id, window);
+    let account = (!settings.hide_personal_info)
+        .then_some(account)
+        .filter(|account| !account.is_empty());
+    emit_quota_threshold_hooks(
+        true,
+        id.cli_name(),
+        window,
+        used,
+        thresholds.high,
+        thresholds.critical,
+        account,
+    );
+}
+
+fn lane_window(p: &Provider, lane: Lane) -> Option<&RateWindow> {
+    p.windows
+        .iter()
+        .find(|(_, _, l)| *l == lane)
+        .map(|(_, w, _)| w)
+}
+
+fn window_minutes(w: &RateWindow) -> Option<u32> {
+    w.minutes
+        .filter(|m| m.is_finite() && *m >= 0.0)
+        .map(|m| m.round() as u32)
+}
+
+fn to_rate_window(w: &RateWindow) -> codexbar::core::RateWindow {
+    codexbar::core::RateWindow::with_details(
+        w.used,
+        window_minutes(w),
+        w.resets_at,
+        w.reset.clone(),
+    )
+}
+
+fn reset_observation(
+    w: &RateWindow,
+    observed_at: Option<DateTime<Utc>>,
+) -> Option<LimitResetObservation> {
+    Some(LimitResetObservation {
+        used_percent: w.used,
+        observed_at: observed_at?,
+        reset_boundary: w.resets_at,
+    })
+}
+
+/// Session limit-reset lane: a short window of 1 to 360 minutes that is not informational.
+fn is_session_reset_window(informational: bool, minutes: Option<u32>) -> bool {
+    !informational && matches!(minutes, Some(1..=360))
+}
+
+/// Weekly limit-reset lane: a 10080-minute window that is not informational.
+fn is_weekly_reset_window(informational: bool, minutes: Option<u32>) -> bool {
+    !informational && minutes == Some(10080)
+}
+
+/// Provider update time arrives as epoch seconds (live.rs).
+fn epoch_to_utc(secs: Option<f64>) -> Option<DateTime<Utc>> {
+    let secs = secs.filter(|s| s.is_finite())?;
+    let whole = secs.floor();
+    let nanos = ((secs - whole) * 1e9) as u32;
+    DateTime::from_timestamp(whole as i64, nanos)
+}
+
+/// True when a fixture seed is driving the run; its numbers are not real usage.
+fn seed_data_present() -> bool {
+    std::env::var_os("CODEXBAR_SEED_USAGE_JSON").is_some()
+        || std::env::var_os("CODEXBAR_SEED_ACCOUNTS_JSON").is_some()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum SourceLane {
+    ClaudeOauth,
+    ClaudeCli,
+    Named(String),
+}
+
+impl SourceLane {
+    fn from_label(provider: ProviderId, label: &str) -> Option<Self> {
+        let source = label.trim().to_ascii_lowercase();
+        if source.is_empty() {
+            return None;
+        }
+        if provider == ProviderId::Claude {
+            if source == "oauth" {
+                return Some(Self::ClaudeOauth);
+            }
+            if source == "cli" || source.starts_with("cli ") {
+                return Some(Self::ClaudeCli);
             }
         }
+        Some(Self::Named(source))
+    }
+
+    fn key(&self) -> &str {
+        match self {
+            Self::ClaudeOauth => "oauth",
+            Self::ClaudeCli => "cli",
+            Self::Named(source) => source,
+        }
+    }
+
+    fn supports_unresolved_account(&self) -> bool {
+        matches!(self, Self::ClaudeOauth | Self::ClaudeCli)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum AccountState {
+    Email(String),
+    Unresolved,
+    Missing,
+}
+
+/// Pure identity keys for toast dedupe, quota hooks, limit reset and predictive
+/// pace. Port of the Tauri shell's WarningIdentity (commands/warning_identity.rs)
+/// without token-account and organization inputs, which the GPUI Provider lacks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct WarningIdentity {
+    provider: ProviderId,
+    lane: Option<SourceLane>,
+    email: Option<String>,
+}
+
+impl WarningIdentity {
+    fn new(provider: ProviderId, source_label: &str, account_email: Option<&str>) -> Self {
+        let email = account_email
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_ascii_lowercase);
+        Self {
+            provider,
+            lane: SourceLane::from_label(provider, source_label),
+            email,
+        }
+    }
+
+    fn account(&self) -> AccountState {
+        if let Some(email) = &self.email {
+            AccountState::Email(email.clone())
+        } else if self.unresolved_key().is_some() {
+            AccountState::Unresolved
+        } else {
+            AccountState::Missing
+        }
+    }
+
+    /// Claude with an oauth or cli lane: "{cli}:{lane}:unknown".
+    fn unresolved_key(&self) -> Option<String> {
+        if self.provider != ProviderId::Claude {
+            return None;
+        }
+        let lane = self.lane.as_ref()?;
+        lane.supports_unresolved_account()
+            .then(|| format!("{}:{}:unknown", self.provider.cli_name(), lane.key()))
+    }
+
+    fn threshold_key(&self) -> String {
+        match self.account() {
+            AccountState::Email(email) => email,
+            AccountState::Unresolved => self.unresolved_key().unwrap_or_default(),
+            AccountState::Missing => String::new(),
+        }
+    }
+
+    /// Dedupe scope for toast lanes: an email that shares a Claude lane with an
+    /// unresolved account is resolved against it.
+    fn scope(&self) -> WarningScope {
+        let key = self.threshold_key();
+        match (self.account(), self.unresolved_key()) {
+            (AccountState::Unresolved, _) => WarningScope::Unresolved(key),
+            (AccountState::Email(_), Some(unresolved)) => WarningScope::Resolved {
+                account: key,
+                unresolved,
+            },
+            _ => WarningScope::Independent(key),
+        }
+    }
+
+    /// Limit-reset account. None skips detection: an unresolved oauth sample or
+    /// a missing identity that the provider policy skips.
+    fn limit_reset_account(
+        &self,
+        label: Option<&str>,
+        hide_personal_info: bool,
+    ) -> Option<LimitResetAccount> {
+        let (key, requires_low_confirmation) = match self.account() {
+            AccountState::Email(_) => (self.threshold_key(), false),
+            AccountState::Unresolved => match self.lane {
+                Some(SourceLane::ClaudeCli) => (self.unresolved_key()?, true),
+                _ => return None,
+            },
+            AccountState::Missing => match self.provider.limit_reset_policy().missing_identity {
+                codexbar::core::MissingIdentityRule::Skip => return None,
+                codexbar::core::MissingIdentityRule::Track {
+                    requires_low_confirmation,
+                } => (
+                    self.provider.cli_name().to_string(),
+                    requires_low_confirmation,
+                ),
+            },
+        };
+        let label = label
+            .map(str::trim)
+            .filter(|label| !label.is_empty() && !hide_personal_info)
+            .map(str::to_string);
+        Some(LimitResetAccount {
+            key,
+            label,
+            requires_low_confirmation,
+        })
+    }
+
+    /// Predictive-pace key: "{lane}:{email}" when both are known, else the unresolved key.
+    fn predictive_key(&self) -> Option<String> {
+        match self.account() {
+            AccountState::Email(email) => self
+                .lane
+                .as_ref()
+                .map(|lane| format!("{}:{email}", lane.key())),
+            AccountState::Unresolved => self.unresolved_key(),
+            AccountState::Missing => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scope_shape(scope: &WarningScope) -> (&'static str, &str, Option<&str>) {
+        match scope {
+            WarningScope::Independent(key) => ("independent", key, None),
+            WarningScope::Resolved {
+                account,
+                unresolved,
+            } => ("resolved", account, Some(unresolved)),
+            WarningScope::Unresolved(key) => ("unresolved", key, None),
+        }
+    }
+
+    #[test]
+    fn claude_cli_email_dedupes_against_unresolved_lane() {
+        let id = WarningIdentity::new(ProviderId::Claude, "CLI", Some(" Person@Example.com "));
+        let scope = id.scope();
+        assert_eq!(
+            scope_shape(&scope),
+            ("resolved", "person@example.com", Some("claude:cli:unknown"))
+        );
+    }
+
+    #[test]
+    fn claude_oauth_without_email_is_unresolved_scope() {
+        let id = WarningIdentity::new(ProviderId::Claude, "oauth", None);
+        let scope = id.scope();
+        assert_eq!(
+            scope_shape(&scope),
+            ("unresolved", "claude:oauth:unknown", None)
+        );
+    }
+
+    #[test]
+    fn email_without_lane_is_independent() {
+        let id = WarningIdentity::new(ProviderId::Claude, "", Some("person@example.com"));
+        let scope = id.scope();
+        assert_eq!(
+            scope_shape(&scope),
+            ("independent", "person@example.com", None)
+        );
+        assert_eq!(id.predictive_key(), None);
+    }
+
+    #[test]
+    fn no_identity_is_independent_empty_key() {
+        let id = WarningIdentity::new(ProviderId::Codex, "", None);
+        let scope = id.scope();
+        assert_eq!(scope_shape(&scope), ("independent", "", None));
+        assert_eq!(id.threshold_key(), "");
+    }
+
+    #[test]
+    fn predictive_key_uses_lane_and_email() {
+        let id = WarningIdentity::new(ProviderId::Claude, "oauth", Some("Person@Example.com"));
+        assert_eq!(
+            id.predictive_key().as_deref(),
+            Some("oauth:person@example.com")
+        );
+        let cli = WarningIdentity::new(ProviderId::Claude, "cli", None);
+        assert_eq!(cli.predictive_key().as_deref(), Some("claude:cli:unknown"));
+    }
+
+    #[test]
+    fn limit_reset_account_for_email_and_label_rules() {
+        let id = WarningIdentity::new(ProviderId::Claude, "oauth", Some("person@example.com"));
+        let shown = id
+            .limit_reset_account(Some(" Team "), false)
+            .expect("email tracked");
+        assert_eq!(shown.key, "person@example.com");
+        assert_eq!(shown.label.as_deref(), Some("Team"));
+        assert!(!shown.requires_low_confirmation);
+        let hidden = id
+            .limit_reset_account(Some("Team"), true)
+            .expect("email tracked");
+        assert_eq!(hidden.label, None);
+    }
+
+    #[test]
+    fn limit_reset_unresolved_only_for_cli_lane() {
+        let cli = WarningIdentity::new(ProviderId::Claude, "cli", None);
+        let account = cli
+            .limit_reset_account(None, false)
+            .expect("cli lane tracked");
+        assert_eq!(account.key, "claude:cli:unknown");
+        assert!(account.requires_low_confirmation);
+        let oauth = WarningIdentity::new(ProviderId::Claude, "oauth", None);
+        assert_eq!(oauth.limit_reset_account(None, false), None);
+    }
+
+    #[test]
+    fn session_and_weekly_reset_lanes_by_window_length() {
+        assert!(is_session_reset_window(false, Some(300)));
+        assert!(is_session_reset_window(false, Some(1)));
+        assert!(is_session_reset_window(false, Some(360)));
+        assert!(!is_session_reset_window(false, Some(0)));
+        assert!(!is_session_reset_window(false, Some(361)));
+        assert!(!is_session_reset_window(true, Some(300)));
+        assert!(!is_session_reset_window(false, None));
+        assert!(is_weekly_reset_window(false, Some(10080)));
+        assert!(!is_weekly_reset_window(false, Some(300)));
+        assert!(!is_weekly_reset_window(true, Some(10080)));
+    }
+
+    #[test]
+    fn epoch_seconds_convert_with_fraction() {
+        let t = epoch_to_utc(Some(1.5)).expect("finite epoch");
+        assert_eq!(t.timestamp(), 1);
+        assert_eq!(t.timestamp_subsec_nanos(), 500_000_000);
+        assert_eq!(epoch_to_utc(None), None);
+        assert_eq!(epoch_to_utc(Some(f64::NAN)), None);
+    }
+
+    #[test]
+    fn source_lane_labels() {
+        assert_eq!(
+            SourceLane::from_label(ProviderId::Claude, " OAuth "),
+            Some(SourceLane::ClaudeOauth)
+        );
+        assert_eq!(
+            SourceLane::from_label(ProviderId::Claude, "cli 2.1"),
+            Some(SourceLane::ClaudeCli)
+        );
+        assert_eq!(
+            SourceLane::from_label(ProviderId::Codex, "oauth"),
+            Some(SourceLane::Named("oauth".to_string()))
+        );
+        assert_eq!(SourceLane::from_label(ProviderId::Claude, "  "), None);
     }
 }

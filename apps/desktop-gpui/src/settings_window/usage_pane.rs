@@ -1,9 +1,8 @@
-//! Usage & Spend (tabs/UsageSpendTab.tsx), pilot slice: header with Refresh,
-//! the period picker, per-currency stat strips, the coverage line, the
-//! Providers view, the daily ledger and the data controls with exports.
-//! The Projects and Sessions views, token mix, token activity grid, trend
-//! panel and Share Stats say they aren't ported yet. Sizes are the dark
-//! values measured over CDP from the Tauri proof build.
+//! Usage & Spend (tabs/UsageSpendTab.tsx): the header with Refresh, the
+//! period picker, per-currency stat strips, the coverage line, the Providers
+//! view, the daily ledger, the data controls with exports, and the Share
+//! Stats dialog (see `share`). Sizes are the dark values measured over CDP
+//! from the Tauri proof build.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -459,10 +458,6 @@ impl SettingsView {
             .line_height(px(15.4))
             .text_color(caption_color())
             .child(text.into())
-    }
-
-    fn not_ported_caption(&self, what: SharedString) -> Div {
-        Self::caption(format!("{what}: not ported to GPUI yet.")).mt(px(12.0))
     }
 
     fn spend_header(&self, tracking: bool, cx: &mut Context<Self>) -> Div {

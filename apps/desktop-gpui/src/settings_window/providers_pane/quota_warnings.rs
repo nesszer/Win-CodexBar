@@ -1,7 +1,8 @@
 //! Tauri: apps/desktop-tauri/src/surfaces/settings/providers/sections/QuotaWarningsSection.tsx (184 lines).
 //! The mode selects are ported and save per window. Custom high and critical thresholds are text boxes
-//! (shared TextInput) that save on Enter, clamped to 0-100 and rounded as Tauri does; Tauri's number
-//! stepper arrows and save-on-change are not ported. The notification markers toggle is
+//! (shared TextInput) that save on Enter and when focus leaves them, clamped to 0-100 and rounded as
+//! Tauri does. Tauri's NumberInput saves on every change and has stepper arrows; neither is ported.
+//! The notification markers toggle is
 //! not part of this Tauri section, so it is not ported here.
 use super::*;
 
@@ -182,6 +183,11 @@ impl SettingsView {
                             SharedString::default(),
                             false,
                             move || format!("{:.0}", value),
+                            move |this, text, cx| set_threshold(this, id, window, part, &text, cx),
+                            cx,
+                        );
+                        self.prov_field_on_blur(
+                            &key,
                             move |this, text, cx| set_threshold(this, id, window, part, &text, cx),
                             cx,
                         );

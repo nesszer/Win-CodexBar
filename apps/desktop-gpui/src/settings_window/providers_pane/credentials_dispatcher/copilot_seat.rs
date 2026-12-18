@@ -1,7 +1,6 @@
 //! Tauri: credentials/CopilotSeatCreditOptions.tsx. Shows the saved seat-credit entitlement.
-//! Ported: title, label, editable number box (Enter saves, empty clears, invalid is not saved),
-//! helper text. Tauri also commits on blur; GPUI has no blur commit, so Enter is the only save.
-//! Not ported: the inline invalid-value error line (the value is rejected and logged without it).
+//! Ported: title, label, editable number box, helper text. Enter and blur both save (empty clears);
+//! a value that is not a number above zero is not saved and shows the invalid-value line.
 use super::*;
 use codexbar::locale::{LocaleKey as K, get_text};
 
@@ -13,41 +12,51 @@ impl SettingsView {
         let helper: SharedString = get_text(self.lang(), K::CopilotSeatCreditHelper).into();
         let saved = self.settings.seat_credit_entitlement(id);
         let key = format!("copilot-seat:{}", id.cli_name());
-        let input = self.prov_field(
-            &key,
-            "".into(),
-            false,
-            || saved.map(|v| format!("{v}")).unwrap_or_default(),
-            move |this, text, cx| {
-                let text = text.trim();
+        let error_key = key.clone();
+        let commit = std::rc::Rc::new(
+            move |this: &mut SettingsView, text: String, cx: &mut Context<SettingsView>| {
+                let text = text.trim().to_string();
                 let value = if text.is_empty() {
                     None
                 } else {
                     match text.parse::<f64>() {
                         Ok(v) if v.is_finite() && v > 0.0 => Some(v),
                         _ => {
-                            eprintln!(
-                                "settings: copilot seat credit: not a number above zero, not saved"
-                            );
+                            let msg = get_text(this.lang(), K::CopilotSeatCreditInvalid);
+                            this.prov_error_set(&error_key, Some(msg));
+                            cx.notify();
                             return;
                         }
                     }
                 };
+                this.prov_error_set(&error_key, None);
                 this.update(cx, |s| {
                     if let Err(e) = s.set_seat_credit_entitlement(id, value) {
                         eprintln!("settings: copilot seat credit: {e}");
                     }
                 });
             },
+        );
+        let on_enter = commit.clone();
+        let input = self.prov_field(
+            &key,
+            "".into(),
+            false,
+            || saved.map(|v| format!("{v}")).unwrap_or_default(),
+            move |this, text: String, cx| on_enter(this, text, cx),
             cx,
         );
-        let control = div()
-            .flex()
-            .flex_col()
-            .gap(px(4.0))
-            .child(input)
-            .child(cred_caption(helper))
-            .into_any_element();
+        let on_blur = commit.clone();
+        self.prov_field_on_blur(
+            &key,
+            move |this, text: String, cx| on_blur(this, text, cx),
+            cx,
+        );
+        let mut control = div().flex().flex_col().gap(px(4.0)).child(input);
+        if let Some(error) = self.prov_error(&key) {
+            control = control.child(error);
+        }
+        let control = control.child(cred_caption(helper)).into_any_element();
         SettingsView::group(
             Some(title),
             vec![SettingsView::field(label, None, control)],

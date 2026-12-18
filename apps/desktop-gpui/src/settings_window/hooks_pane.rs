@@ -10,11 +10,13 @@
 //!
 //! Not ported: the Tauri IPC round trip and its queued async saves (this pane
 //! reads and writes hooks.json on the UI thread; the file is small). A text
-//! field commits on Enter or when another control is clicked, not on blur;
-//! Escape discards the edit. Icons are text marks and the clear glyph, because
-//! the assets have no trash, minus or warning svg. The provider picker lists
-//! every provider, not only the enabled ones.
+//! field saves on Enter and when it loses focus (Tauri's onBlur); Escape puts
+//! back the stored value. Each text box is the shared TextInput. Icons are text
+//! marks and the clear glyph, because the assets have no trash, minus or
+//! warning svg. The provider picker lists every provider, not only the enabled
+//! ones.
 use super::*;
+use crate::text_input::{TextInput, TextInputEvent};
 use codexbar::core::{HookEventType, HookRule, HooksConfig, HooksConfigError};
 
 /// Caps the backend enforces (rust/src/core/hooks.rs).
@@ -41,6 +43,12 @@ enum HooksPick {
     Event(usize, HookEventType),
     Provider(usize, Option<String>),
 }
+/// Keeps only digits and '.', the characters a threshold box takes.
+fn threshold_text(text: &str) -> String {
+    text.chars()
+        .filter(|c| accepts_threshold_char(*c))
+        .collect()
+}
 
 pub(crate) struct HooksState {
     loaded: bool,
@@ -51,7 +59,12 @@ pub(crate) struct HooksState {
     load_error: Option<String>,
     save_error: Option<String>,
     menu: Option<HooksMenu>,
-    edit: Option<(HooksField, String)>,
+    /// Open text boxes by key; each saves on Enter and on blur.
+    inputs: std::cell::RefCell<
+        std::collections::HashMap<String, (HooksField, gpui::Entity<TextInput>)>,
+    >,
+    /// Keeps the save subscriptions of `inputs` alive.
+    subs: std::cell::RefCell<Vec<gpui::Subscription>>,
 }
 
 impl HooksState {
@@ -65,7 +78,8 @@ impl HooksState {
             load_error: None,
             save_error: None,
             menu: None,
-            edit: None,
+            inputs: Default::default(),
+            subs: Default::default(),
         }
     }
 }
@@ -196,13 +210,10 @@ impl SettingsView {
         cx.notify();
     }
 
-    /// Applies a pending text edit (Enter, or another control was clicked).
-    fn hooks_commit_edit(&mut self, cx: &mut Context<Self>) {
-        let Some((field, draft)) = self.hooks.edit.take() else {
-            return;
-        };
+    /// Writes one field's draft into the rules. Returns whether a value changed.
+    fn hooks_apply(&mut self, field: HooksField, draft: String) -> bool {
         let rules = &mut self.hooks.rules;
-        let changed = match field {
+        match field {
             HooksField::Threshold(i) => rules.get_mut(i).is_some_and(|rule| {
                 let value = threshold_fraction(&draft);
                 std::mem::replace(&mut rule.threshold, value) != value
@@ -221,10 +232,36 @@ impl SettingsView {
                     *arg = draft;
                     changed
                 }),
-        };
-        if changed {
+        }
+    }
+
+    /// Saves one text field's draft: on Enter, on blur (Tauri's onBlur).
+    fn hooks_commit_text(&mut self, field: HooksField, draft: String, cx: &mut Context<Self>) {
+        if self.hooks.load_error.is_some() {
+            return;
+        }
+        if self.hooks_apply(field, draft) {
             self.hooks_persist(None, cx);
         }
+    }
+
+    /// Saves every open text box and drops the boxes, so rule indexes can change safely.
+    /// Returns whether a value changed.
+    fn hooks_flush_inputs(&mut self, cx: &mut Context<Self>) -> bool {
+        let pending: Vec<(HooksField, String)> = self
+            .hooks
+            .inputs
+            .borrow()
+            .values()
+            .map(|(field, entity)| (*field, entity.read(cx).text()))
+            .collect();
+        self.hooks.subs.borrow_mut().clear();
+        self.hooks.inputs.borrow_mut().clear();
+        let mut changed = false;
+        for (field, draft) in pending {
+            changed |= self.hooks_apply(field, draft);
+        }
+        changed
     }
 
     fn hooks_stored(&self, field: HooksField) -> String {
@@ -245,62 +282,58 @@ impl SettingsView {
         }
     }
 
-    fn hooks_begin_edit(&mut self, field: HooksField, window: &mut Window, cx: &mut Context<Self>) {
-        if self.hooks.load_error.is_some() {
-            return;
+    /// The shared TextInput for one field, created on first use and cached by key.
+    /// Enter and blur save it; Escape puts the stored value back.
+    fn hooks_entity(
+        &self,
+        key: String,
+        field: HooksField,
+        placeholder: SharedString,
+        cx: &mut Context<Self>,
+    ) -> gpui::Entity<TextInput> {
+        if let Some((_, entity)) = self.hooks.inputs.borrow().get(&key) {
+            return entity.clone();
         }
-        window.focus(&self.hooks.focus, cx);
-        if self.hooks.edit.as_ref().is_some_and(|(f, _)| *f == field) {
-            return;
-        }
-        self.hooks_commit_edit(cx);
-        self.hooks.edit = Some((field, self.hooks_stored(field)));
-        cx.notify();
+        let stored = self.hooks_stored(field);
+        let entity = cx.new(|cx| TextInput::new(placeholder, cx).with_text(stored));
+        let sub = cx.subscribe(
+            &entity,
+            move |this, input, ev: &TextInputEvent, cx| match ev {
+                TextInputEvent::Submit(text) | TextInputEvent::Blur(text) => {
+                    this.hooks_commit_text(field, text.clone(), cx);
+                    this.hooks_sync_input(&input, field, cx);
+                }
+                TextInputEvent::Cancel => this.hooks_sync_input(&input, field, cx),
+                TextInputEvent::Changed => {
+                    if matches!(field, HooksField::Threshold(_)) {
+                        let text = input.read(cx).text();
+                        let filtered = threshold_text(&text);
+                        if filtered != text {
+                            input.update(cx, |input, cx| input.set_text(filtered, cx));
+                        }
+                    }
+                }
+            },
+        );
+        self.hooks.subs.borrow_mut().push(sub);
+        self.hooks
+            .inputs
+            .borrow_mut()
+            .insert(key, (field, entity.clone()));
+        entity
     }
 
-    fn hooks_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
-        let Some(field) = self.hooks.edit.as_ref().map(|(f, _)| *f) else {
-            return;
-        };
-        let k = &ev.keystroke;
-        let key: &str = &k.key;
-        match key {
-            "enter" => self.hooks_commit_edit(cx),
-            "escape" => {
-                self.hooks.edit = None;
-                self.hooks.menu = None;
-            }
-            "backspace" => {
-                if let Some((_, draft)) = self.hooks.edit.as_mut() {
-                    draft.pop();
-                }
-            }
-            _ => {
-                let typed = if k.modifiers.control && key == "v" {
-                    cx.read_from_clipboard()
-                        .and_then(|c| c.text())
-                        .unwrap_or_default()
-                } else if !k.modifiers.control && !k.modifiers.platform {
-                    k.key_char
-                        .as_ref()
-                        .map(|c| c.to_string())
-                        .unwrap_or_default()
-                } else {
-                    String::new()
-                };
-                let threshold = matches!(field, HooksField::Threshold(_));
-                let typed: String = typed
-                    .chars()
-                    .filter(|c| *c != '\n' && *c != '\r')
-                    .filter(|c| !threshold || accepts_threshold_char(*c))
-                    .collect();
-                if let Some((_, draft)) = self.hooks.edit.as_mut() {
-                    draft.push_str(&typed);
-                }
-            }
+    /// Puts the stored value back into a box whose text differs from it.
+    fn hooks_sync_input(
+        &self,
+        input: &gpui::Entity<TextInput>,
+        field: HooksField,
+        cx: &mut Context<Self>,
+    ) {
+        let stored = self.hooks_stored(field);
+        if input.read(cx).text() != stored {
+            input.update(cx, |input, cx| input.set_text(stored, cx));
         }
-        cx.stop_propagation();
-        cx.notify();
     }
 
     /// Runs one rule change after any pending text edit, then saves.
@@ -312,7 +345,7 @@ impl SettingsView {
         if self.hooks.load_error.is_some() {
             return;
         }
-        self.hooks_commit_edit(cx);
+        self.hooks_flush_inputs(cx);
         self.hooks.menu = None;
         change(&mut self.hooks.rules);
         self.hooks_persist(None, cx);
@@ -338,7 +371,9 @@ impl SettingsView {
         if self.hooks.load_error.is_some() {
             return;
         }
-        self.hooks_commit_edit(cx);
+        if self.hooks_flush_inputs(cx) {
+            self.hooks_persist(None, cx);
+        }
         self.hooks.menu = Some(menu);
         cx.notify();
     }
@@ -347,7 +382,7 @@ impl SettingsView {
         if self.hooks.load_error.is_some() {
             return;
         }
-        self.hooks_commit_edit(cx);
+        self.hooks_flush_inputs(cx);
         self.hooks.menu = None;
         self.hooks_persist(Some(on), cx);
     }
@@ -529,7 +564,8 @@ impl SettingsView {
         .into_any_element()
     }
 
-    /// A text field. It shows the draft while it is being edited.
+    /// A text field: a shared TextInput that saves on Enter and on blur.
+    /// A locked (unreadable) file shows the stored value, read-only.
     fn hooks_input(
         &self,
         key: String,
@@ -538,39 +574,43 @@ impl SettingsView {
         locked: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let draft = self
-            .hooks
-            .edit
-            .as_ref()
-            .filter(|(f, _)| *f == field)
-            .map(|(_, d)| d.clone());
-        let editing = draft.is_some();
-        let value = draft.unwrap_or_else(|| self.hooks_stored(field));
-        let mut input = div()
-            .id(SharedString::from(key))
+        if locked {
+            let value = self.hooks_stored(field);
+            let shown = if value.is_empty() {
+                div()
+                    .text_color(white(0.35))
+                    .child(placeholder)
+                    .into_any_element()
+            } else {
+                div()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .child(value)
+                    .into_any_element()
+            };
+            return div()
+                .flex_1()
+                .min_w(px(0.0))
+                .h(px(28.0))
+                .px(px(8.0))
+                .flex()
+                .items_center()
+                .rounded(px(6.0))
+                .border_1()
+                .border_color(white(0.06))
+                .bg(white(0.03))
+                .text_size(px(12.5))
+                .text_color(rgb(TEXT))
+                .opacity(0.5)
+                .child(shown)
+                .into_any_element();
+        }
+        let entity = self.hooks_entity(key, field, placeholder, cx);
+        div()
             .flex_1()
             .min_w(px(0.0))
-            .h(px(28.0))
-            .px(px(8.0))
-            .flex()
-            .items_center()
-            .rounded(px(6.0))
-            .border_1()
-            .border_color(white(0.06))
-            .bg(white(0.03))
-            .text_size(px(12.5))
-            .text_color(rgb(TEXT))
-            .when(editing, |d| d.border_color(rgb(ACCENT)))
-            .when(locked, |d| d.opacity(0.5))
-            .on_click(
-                cx.listener(move |this, _, window, cx| this.hooks_begin_edit(field, window, cx)),
-            );
-        input = if value.is_empty() && !editing {
-            input.child(div().text_color(white(0.35)).child(placeholder))
-        } else {
-            input.child(div().overflow_hidden().whitespace_nowrap().child(value))
-        };
-        input.into_any_element()
+            .child(entity)
+            .into_any_element()
     }
 
     fn hooks_rule_row(
@@ -874,7 +914,13 @@ impl SettingsView {
             div()
                 .id("hooks-pane")
                 .track_focus(&state.focus)
-                .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| this.hooks_key(ev, cx)))
+                .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
+                    if ev.keystroke.key == "escape" && this.hooks.menu.is_some() {
+                        this.hooks.menu = None;
+                        cx.stop_propagation();
+                        cx.notify();
+                    }
+                }))
                 .flex()
                 .flex_col()
                 .gap(px(20.0))
@@ -961,5 +1007,10 @@ mod tests {
             error_text(&HooksConfigError::Unreadable("bad json".into())),
             "bad json"
         );
+    }
+    #[test]
+    fn threshold_text_keeps_digits_and_dot() {
+        assert_eq!(threshold_text("9a0.5-%"), "90.5");
+        assert_eq!(threshold_text(""), "");
     }
 }

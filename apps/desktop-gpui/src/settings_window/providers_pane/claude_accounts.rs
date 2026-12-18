@@ -1,16 +1,16 @@
 //! Tauri: apps/desktop-tauri/src/surfaces/settings/providers/sections/credentials/ClaudeAccountsSection.tsx (228 lines).
 //! Partly ported. Live: the hint, the signing-in and empty states, each account's label (an
 //! "Account N" ordinal or "••••" under hidePersonalInfo, never the email), the meta line (organization
-//! and plan), and the actions Switch, Save current, Remove, Add and Cancel login. Those run on
-//! codexbar's Claude account manager on a background thread, then the list reloads, as the Tauri
-//! run() does. Not ported: the usage block, the reconciliation prompt, the needs-authentication flag
-//! (Reauthenticate is listed, disabled and captioned) and the swap-accounts section (captioned).
+//! and plan), the usage block (quota windows, or the sign-in and check-failed captions), the
+//! needs-authentication flag with Refresh login, and the actions Switch, Save current, Remove, Add,
+//! Refresh login and Cancel login. Those run on codexbar's Claude account manager on a background
+//! thread, then the list reloads, as the Tauri run() does. Blocked, captioned: the reconciliation
+//! prompt (its state lives only in the Tauri shell) and the swap-accounts section (the real one is
+//! claude_swap_accounts.rs).
 use super::*;
 use codexbar::providers::claude::accounts::{self as claude_accounts, AccountManager};
 use std::cell::RefCell;
 use std::collections::HashMap;
-
-const NOT_PORTED: &str = "Not ported to GPUI yet.";
 
 /// One saved or live Claude account, as the list shows it. Plain data, so it can cross threads.
 #[derive(Clone)]
@@ -21,6 +21,22 @@ struct ClaudeRow {
     plan: Option<String>,
     is_active: bool,
     is_saved: bool,
+    usage: Option<ClaudeUsage>,
+}
+
+/// One quota window, already clamped to 0..100.
+#[derive(Clone)]
+struct ClaudeWindow {
+    used: f64,
+    minutes: Option<u32>,
+}
+
+/// Usage for one account. `needs_auth` means the saved login must be refreshed.
+#[derive(Clone)]
+struct ClaudeUsage {
+    windows: Vec<ClaudeWindow>,
+    needs_auth: bool,
+    failed: bool,
 }
 
 #[derive(Clone)]
@@ -28,6 +44,7 @@ enum ClaudeAction {
     Switch(String),
     SaveCurrent,
     Remove(String),
+    Reauthenticate(String),
     Add,
 }
 
@@ -78,6 +95,7 @@ fn load_claude_rows() -> Result<Vec<ClaudeRow>, String> {
             plan: a.plan,
             is_active: a.is_active,
             is_saved: a.is_saved,
+            usage: None,
         })
         .collect())
 }
@@ -103,6 +121,14 @@ impl ClaudeAction {
                 let _guard = claude_accounts::CREDENTIAL_OPERATION.blocking_lock();
                 AccountManager::new()
                     .and_then(|m| m.remove(&id))
+                    .map_err(err_text)
+            }
+            ClaudeAction::Reauthenticate(id) => {
+                claude_accounts::begin_login();
+                let login = claude_accounts::login().map_err(err_text)?;
+                let _guard = claude_accounts::CREDENTIAL_OPERATION.blocking_lock();
+                AccountManager::new()
+                    .and_then(|m| m.reauthenticate(&id, login))
                     .map_err(err_text)
             }
             ClaudeAction::Add => {
@@ -131,7 +157,10 @@ fn claude_run(cx: &mut Context<SettingsView>, op: Option<ClaudeOp>) {
         s.busy = true;
         s.error = None;
         s.message = None;
-        if matches!(op.action, ClaudeAction::Add) {
+        if matches!(
+            op.action,
+            ClaudeAction::Add | ClaudeAction::Reauthenticate(_)
+        ) {
             s.logging_in = true;
         }
         true
@@ -149,7 +178,14 @@ fn claude_run(cx: &mut Context<SettingsView>, op: Option<ClaudeOp>) {
             Some(op) => op.action.run(),
             None => Ok(()),
         };
-        (result, load_claude_rows())
+        let listed = load_claude_rows().map(|mut rows| {
+            let mut usage = fetch_claude_usage(&rows);
+            for row in &mut rows {
+                row.usage = usage.remove(&row.id);
+            }
+            rows
+        });
+        (result, listed)
     });
     cx.spawn(async move |this, cx| {
         let (result, listed) = task.await;
@@ -206,7 +242,113 @@ fn claude_meta(row: &ClaudeRow, hide: bool) -> String {
         .join(" · ")
 }
 
+/// Errors that mean the saved login must be refreshed; the same set the Tauri usage check flags.
+fn claude_needs_auth(e: &codexbar::core::ProviderError) -> bool {
+    use codexbar::core::ProviderError;
+    matches!(
+        e,
+        ProviderError::AuthRequired
+            | ProviderError::NoCookies
+            | ProviderError::OAuthRevoked(_)
+            | ProviderError::OAuthExpired(_)
+    )
+}
+
+/// Fetches each account's quota windows on a short-lived current-thread runtime.
+fn fetch_claude_usage(rows: &[ClaudeRow]) -> HashMap<String, ClaudeUsage> {
+    let mut out = HashMap::new();
+    let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    else {
+        return out;
+    };
+    for row in rows {
+        let usage = match rt.block_on(claude_accounts::fetch_usage(&row.id)) {
+            Ok(result) => {
+                let windows = [Some(&result.usage.primary), result.usage.secondary.as_ref()]
+                    .into_iter()
+                    .flatten()
+                    .filter(|w| !w.is_informational && w.used_percent.is_finite())
+                    .map(|w| ClaudeWindow {
+                        used: w.used_percent.clamp(0.0, 100.0),
+                        minutes: w.window_minutes,
+                    })
+                    .collect();
+                ClaudeUsage {
+                    windows,
+                    needs_auth: false,
+                    failed: false,
+                }
+            }
+            Err(e) => ClaudeUsage {
+                windows: Vec::new(),
+                needs_auth: claude_needs_auth(&e),
+                failed: !claude_needs_auth(&e),
+            },
+        };
+        out.insert(row.id.clone(), usage);
+    }
+    out
+}
+
+/// Mirrors codex_accounts' format_window: "7d 25% used" or "2h 75% left".
+fn claude_window_text(
+    used: f64,
+    minutes: Option<u32>,
+    show_as_used: bool,
+    used_label: &str,
+    left_label: &str,
+) -> String {
+    let used = used.round().clamp(0.0, 100.0) as i64;
+    let pct = if show_as_used {
+        format!("{used}% {used_label}")
+    } else {
+        format!("{}% {left_label}", 100 - used)
+    };
+    let span = match minutes.map(i64::from) {
+        Some(m) if m > 0 && m % 1440 == 0 => format!("{}d ", m / 1440),
+        Some(m) if m > 0 && m % 60 == 0 => format!("{}h ", m / 60),
+        _ => String::new(),
+    };
+    format!("{span}{pct}")
+}
+
 impl SettingsView {
+    /// The usage caption under an account's name.
+    fn claude_usage_text(&self, row: &ClaudeRow) -> SharedString {
+        let Some(usage) = row.usage.as_ref() else {
+            return self.t(K::ClaudeSwapUsageUnavailable);
+        };
+        if usage.needs_auth {
+            return "Sign in again to check this Claude account.".into(); // TODO locale
+        }
+        if usage.failed {
+            return "Claude usage check failed. Will retry automatically.".into(); // TODO locale
+        }
+        if usage.windows.is_empty() {
+            return self.t(K::ClaudeSwapUsageUnavailable);
+        }
+        let shown = self.settings.show_as_used;
+        let used_label = self.t(K::PanelUsedSuffix);
+        let left_label = self.t(K::PanelLeftSuffix);
+        usage
+            .windows
+            .iter()
+            .map(|w| {
+                claude_window_text(
+                    w.used,
+                    w.minutes,
+                    shown,
+                    used_label.trim(),
+                    left_label.trim(),
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(" · ")
+            .into()
+    }
+
     pub(crate) fn prov_claude_accounts(&self, _id: ProviderId, cx: &mut Context<Self>) -> Div {
         let hide = self.settings.hide_personal_info;
         if !CLAUDE_SECTION.with(|s| s.borrow().loaded) {
@@ -273,6 +415,11 @@ impl SettingsView {
             );
         }
         fields.push(actions.into_any_element());
+        // The reconciliation prompt's state lives only in the Tauri shell.
+        fields.push(
+            section_caption("Claude reconciliation prompt. Not ported to GPUI yet.")
+                .into_any_element(),
+        ); // TODO locale
         // ClaudeSwapAccountsSection is Tauri-only for now; the control is captioned, not hidden.
         fields.push(
             section_caption("Claude swap accounts. Not ported to GPUI yet.").into_any_element(),
@@ -308,20 +455,22 @@ impl SettingsView {
         if !meta.is_empty() {
             card = card.child(section_caption(meta));
         }
-        // ClaudeAccountUsage is Tauri-only for now.
-        card = card.child(section_caption("Usage: Not ported to GPUI yet.")); // TODO locale
+        card = card.child(section_caption(self.claude_usage_text(row)));
 
         let mut actions = div().flex().flex_wrap().gap(px(6.0)).flex_none();
-        // The needs-authentication flag is not in the GPUI backend, so this stays disabled.
-        actions = actions.child(
-            SettingsView::button(
+        if row.usage.as_ref().is_some_and(|u| u.needs_auth) {
+            actions = actions.child(self.claude_action(
+                cx,
                 "claude-reauthenticate",
                 self.t(K::CodexAccountsReauthenticateButton),
                 false,
-            )
-            .opacity(0.5),
-        );
-        card = card.child(section_caption(NOT_PORTED));
+                !busy,
+                ClaudeOp {
+                    action: ClaudeAction::Reauthenticate(row.id.clone()),
+                    done: Some(self.t(K::ClaudeSwapReauthenticated)),
+                },
+            ));
+        }
         if !row.is_active && row.is_saved {
             actions = actions.child(self.claude_action(
                 cx,

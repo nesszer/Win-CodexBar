@@ -1,24 +1,30 @@
 //! About pane (apps/desktop-tauri/src/surfaces/settings/tabs/AboutTab.tsx).
 //!
-//! Ported: the hero (app name and "Version X"); the Updates group (auto-download
-//! switch, channel select, check button, and the status rows: checking, available,
-//! downloading with percent, ready, error, up to date); the Links group (GitHub,
-//! Website, Original project, Submit an Issue, each opened with cx.open_url); the
-//! Acknowledgements row, which shows a caption instead of its page; the copyright
-//! line, whose app name opens the original project. The update state machine is in
-//! about_pane/updater.rs.
+//! Ported: the app icon; the hero (app name, "Version X", tagline, and the build
+//! date when CODEXBAR_BUILD_DATE is set at compile time); the Updates group
+//! (auto-download switch, channel select, check button, and the status rows); the
+//! Links group (GitHub, Website, Original project, Submit an Issue, each opened with
+//! cx.open_url, with the link-error footer cleared on each open); the
+//! Acknowledgements page, parsed from the bundled third-party notices JSON; and the
+//! copyright line, whose app name opens the original project. The update state
+//! machine is in about_pane/updater.rs.
 //!
-//! Not ported: the app icon, the tagline, the build date, the link-error footer,
-//! the Acknowledgements page, and the periodic background update check (checks run
-//! only on click). The version is the codexbar crate version. The app does not exit
+//! Not ported: the periodic background update check (checks run only on click; the
+//! reference also checks once on mount, and the Rust updater has no interval). The
+//! link-error footer is never set, because cx.open_url returns no result, so an open
+//! failure cannot be detected. The Acknowledgements parse is synchronous, so there is
+//! no loading state. The version is the codexbar crate version. The app does not exit
 //! after the installer starts.
 
 mod updater;
 
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use codexbar::settings::UpdateChannel;
 use codexbar::updater::UpdateState;
+use serde::Deserialize;
 use tokio::sync::watch;
 
 use super::switcher_dialog::SwitcherState;
@@ -30,11 +36,18 @@ const WEBSITE_URL: &str = "https://codexbar.app";
 const ORIGINAL_URL: &str = "https://github.com/steipete/CodexBar";
 const ISSUE_URL: &str =
     "https://github.com/nesszer/Win-CodexBar/issues/new?labels=bug&template=bug_report.yml";
-const ACK_CAPTION: &str = "Acknowledgements are not ported to GPUI yet.";
+const TAGLINE: &str = "May your tokens never run out—keep agent limits in view."; // TODO locale: TaglineLiteral
+const BUILD_DATE: Option<&str> = option_env!("CODEXBAR_BUILD_DATE");
+const THIRD_PARTY_NOTICES: &str =
+    include_str!("../../../desktop-tauri/src/generated/third-party-notices.json");
 
 pub(crate) struct AboutState {
     pub(crate) updates: UpdateStore,
     pub(crate) ack_open: bool,
+    /// Set when a link fails to open; shown as a footer under the Links group.
+    pub(crate) link_error: Option<String>,
+    /// Indexes of the acknowledgement rows that are expanded.
+    pub(crate) ack_expanded: BTreeSet<usize>,
     /// Lives here because settings_window.rs has no field for the switcher dialog.
     pub(crate) switcher: SwitcherState,
 }
@@ -44,6 +57,8 @@ impl AboutState {
         Self {
             updates: UpdateStore::default(),
             ack_open: false,
+            link_error: None,
+            ack_expanded: BTreeSet::new(),
             switcher: SwitcherState::new(cx),
         }
     }
@@ -84,6 +99,9 @@ impl SettingsView {
     pub(crate) fn about_ensure(&mut self, _cx: &mut Context<Self>) {}
 
     pub(crate) fn about_pane(&self, cx: &mut Context<Self>) -> Div {
+        if self.about.ack_open {
+            return self.acknowledgements_page(cx);
+        }
         let store = &self.about.updates;
         let busy = matches!(store.status, Status::Checking | Status::Downloading(_));
         let version_line = format!("{} {}", self.t(K::Version), app_version());
@@ -92,12 +110,14 @@ impl SettingsView {
             UpdateChannel::Beta => "beta",
         };
 
-        let hero = div()
+        let icon = img("icons/app.png").w(px(48.0)).h(px(48.0)).flex_none();
+        let mut hero = div()
             .py(px(14.0))
             .flex()
             .flex_col()
             .items_center()
             .gap(px(4.0))
+            .child(icon)
             .child(
                 div()
                     .text_size(px(18.0))
@@ -109,7 +129,21 @@ impl SettingsView {
                     .text_size(px(12.0))
                     .text_color(rgb(TEXT_2))
                     .child(version_line.clone()),
+            )
+            .child(
+                div()
+                    .text_size(px(12.0))
+                    .text_color(rgb(TEXT_2))
+                    .child(TAGLINE),
             );
+        if let Some(date) = BUILD_DATE {
+            hero = hero.child(
+                div()
+                    .text_size(px(12.0))
+                    .text_color(rgb(TEXT_2))
+                    .child(self.t(K::AboutBuilt).to_string().replace("{}", date)),
+            );
+        }
 
         let check_label = if matches!(store.status, Status::Checking) {
             self.t(K::AboutChecking)
@@ -200,7 +234,6 @@ impl SettingsView {
             }
         }
 
-        let ack_open = self.about.ack_open;
         let link_rows: Vec<AnyElement> = vec![
             Self::link_row("about-github", self.t(K::AboutLinkGitHub), REPO_URL, cx),
             Self::link_row(
@@ -223,7 +256,8 @@ impl SettingsView {
                 .items_center()
                 .justify_between()
                 .on_click(cx.listener(|this, _, _, cx| {
-                    this.about.ack_open = !this.about.ack_open;
+                    this.about.link_error = None;
+                    this.about.ack_open = true;
                     cx.notify();
                 }))
                 .child(
@@ -231,20 +265,15 @@ impl SettingsView {
                         .text_size(px(13.0))
                         .child(self.t(K::AboutLinkAcknowledgements)),
                 )
-                .child(
-                    div()
-                        .text_size(px(13.0))
-                        .text_color(rgb(TEXT_2))
-                        .child(if ack_open { "⌄" } else { "›" }),
-                )
+                .child(div().text_size(px(13.0)).text_color(rgb(TEXT_2)).child("›"))
                 .into_any_element(),
         ];
-        let links_footer = ack_open.then(|| {
+        let links_footer = self.about.link_error.as_ref().map(|error| {
             div()
                 .text_size(px(12.0))
                 .line_height(px(16.8))
-                .text_color(rgb(TEXT_2))
-                .child(ACK_CAPTION)
+                .text_color(rgb(ERROR))
+                .child(format!("{} {}", self.t(K::ErrorPrefix), error))
                 .into_any_element()
         });
 
@@ -283,6 +312,145 @@ impl SettingsView {
             .child(copyright)
     }
 
+    fn acknowledgements_page(&self, cx: &mut Context<Self>) -> Div {
+        let back = Self::button(
+            "about-ack-back",
+            format!("‹ {}", self.t(K::TabAbout)).into(),
+            false,
+        )
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.about.ack_open = false;
+            cx.notify();
+        }));
+        let body: Vec<AnyElement> = match acknowledgements() {
+            Ok(acks) => acks
+                .iter()
+                .enumerate()
+                .map(|(index, ack)| self.ack_row(index, ack, cx))
+                .collect(),
+            Err(error) => vec![
+                div()
+                    .text_size(px(12.0))
+                    .text_color(rgb(ERROR))
+                    .child(format!("{} {}", self.t(K::ErrorPrefix), error))
+                    .into_any_element(),
+            ],
+        };
+        let footer = div()
+            .text_size(px(12.0))
+            .line_height(px(16.8))
+            .text_color(rgb(TEXT_2))
+            .child(self.t(K::AcknowledgementsFooter))
+            .into_any_element();
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .child(back)
+            .child(Self::group(
+                Some(self.t(K::AboutLinkAcknowledgements)),
+                body,
+                Some(footer),
+            ))
+    }
+
+    fn ack_row(&self, index: usize, ack: &Ack, cx: &mut Context<Self>) -> AnyElement {
+        let expanded = self.about.ack_expanded.contains(&index);
+        let header = div()
+            .id(("about-ack-row", index))
+            .py(px(8.0))
+            .flex()
+            .items_center()
+            .justify_between()
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if !this.about.ack_expanded.remove(&index) {
+                    this.about.ack_expanded.insert(index);
+                }
+                cx.notify();
+            }))
+            .child(div().text_size(px(13.0)).child(ack.name.clone()))
+            .child(
+                div()
+                    .text_size(px(13.0))
+                    .text_color(rgb(TEXT_2))
+                    .child(if expanded { "⌄" } else { "›" }),
+            );
+        let mut row = div().flex().flex_col().child(header);
+        if expanded {
+            row = row.child(self.ack_details(index, ack, cx));
+        }
+        row.into_any_element()
+    }
+
+    fn ack_details(&self, index: usize, ack: &Ack, cx: &mut Context<Self>) -> Div {
+        let others = self
+            .t(K::AcknowledgementsOthers)
+            .to_string()
+            .replace("{}", &ack.authors.len().saturating_sub(2).to_string());
+        let author_key = if ack.authors.len() > 1 {
+            K::AcknowledgementsAuthors
+        } else {
+            K::AcknowledgementsAuthor
+        };
+        let mut details = div()
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .pb(px(8.0))
+            .text_size(px(12.0))
+            .text_color(rgb(TEXT_2))
+            .child(format!(
+                "{}: {}",
+                self.t(author_key),
+                author_summary(&ack.authors, &others)
+            ));
+        if !ack.url.is_empty() {
+            details = details.child(self.ack_link(
+                ("about-ack-url", index),
+                ack.url.clone(),
+                ack.url.clone(),
+                cx,
+            ));
+        }
+        details = details.child(format!(
+            "{}: {}",
+            self.t(K::AcknowledgementsLicense),
+            ack.license
+        ));
+        if ack.notices.is_empty() {
+            for (j, id) in spdx_ids(&ack.license).into_iter().enumerate() {
+                let url = spdx_url(&id);
+                details =
+                    details.child(self.ack_link(("about-ack-spdx", index * 100 + j), id, url, cx));
+            }
+        } else {
+            for notice in &ack.notices {
+                details = details.child(notice.text.clone());
+            }
+        }
+        details
+    }
+
+    fn ack_link(
+        &self,
+        id: (&'static str, usize),
+        label: String,
+        url: String,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        div()
+            .id(id)
+            .text_size(px(12.0))
+            .text_color(rgb(ACCENT))
+            .child(label)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.about.link_error = None;
+                cx.open_url(&url);
+                cx.notify();
+            }))
+            .into_any_element()
+    }
+
     fn open_release_button(&self, url: String, cx: &mut Context<Self>) -> AnyElement {
         Self::button("about-release", self.t(K::BannerViewRelease), false)
             .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
@@ -301,7 +469,11 @@ impl SettingsView {
             .flex()
             .items_center()
             .justify_between()
-            .on_click(cx.listener(move |_, _, _, cx| cx.open_url(url)))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.about.link_error = None;
+                cx.open_url(url);
+                cx.notify();
+            }))
             .child(div().text_size(px(13.0)).child(label))
             .child(div().text_size(px(13.0)).text_color(rgb(TEXT_2)).child("↗"))
             .into_any_element()
@@ -420,5 +592,208 @@ mod tests {
         let version = app_version();
         assert_ne!(version, "unknown");
         assert!(version.split('.').count() >= 2, "{version}");
+    }
+}
+
+struct Ack {
+    name: String,
+    authors: Vec<String>,
+    url: String,
+    license: String,
+    notices: Vec<Notice>,
+}
+
+struct Notice {
+    text: String,
+}
+
+#[derive(Deserialize)]
+struct RawNoticesFile {
+    texts: BTreeMap<String, String>,
+    components: Vec<RawComponent>,
+}
+
+#[derive(Deserialize)]
+struct RawComponent {
+    name: String,
+    #[serde(default)]
+    authors: Vec<String>,
+    #[serde(default)]
+    url: String,
+    #[serde(default)]
+    license: String,
+    #[serde(default)]
+    notices: Vec<RawNotice>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawNotice {
+    text_id: String,
+}
+
+/// Same rule as the reference: schema version 1 only; notices whose text is missing
+/// are dropped.
+fn parse_notices(raw: &str) -> Result<Vec<Ack>, String> {
+    let value: serde_json::Value = serde_json::from_str(raw).map_err(|error| error.to_string())?;
+    if value
+        .get("schemaVersion")
+        .and_then(serde_json::Value::as_u64)
+        != Some(1)
+    {
+        return Ok(Vec::new());
+    }
+    let file: RawNoticesFile = serde_json::from_value(value).map_err(|error| error.to_string())?;
+    let RawNoticesFile { texts, components } = file;
+    Ok(components
+        .into_iter()
+        .map(|component| Ack {
+            name: component.name,
+            authors: component.authors,
+            url: component.url,
+            license: component.license,
+            notices: component
+                .notices
+                .into_iter()
+                .filter_map(|notice| {
+                    texts
+                        .get(&notice.text_id)
+                        .map(|text| Notice { text: text.clone() })
+                })
+                .collect(),
+        })
+        .collect())
+}
+
+fn acknowledgements() -> &'static Result<Vec<Ack>, String> {
+    static ACKS: OnceLock<Result<Vec<Ack>, String>> = OnceLock::new();
+    ACKS.get_or_init(|| parse_notices(THIRD_PARTY_NOTICES))
+}
+
+/// Up to three authors in full; otherwise the first two, then the `others` label.
+fn author_summary(authors: &[String], others: &str) -> String {
+    if authors.len() <= 3 {
+        return authors.join(", ");
+    }
+    format!("{}, {}, {}", authors[0], authors[1], others)
+}
+
+/// SPDX identifiers from a license expression, in order, without duplicates.
+fn spdx_ids(license: &str) -> Vec<String> {
+    let mut ids: Vec<String> = Vec::new();
+    for part in license.split(|c: char| "/()".contains(c) || c.is_whitespace()) {
+        let part = part.trim();
+        if part.is_empty() || matches!(part, "OR" | "AND" | "WITH") {
+            continue;
+        }
+        let id = part.trim_end_matches('+');
+        if SPDX_IDS.contains(&id) && !ids.iter().any(|existing| existing == id) {
+            ids.push(id.to_string());
+        }
+    }
+    ids
+}
+
+fn spdx_url(id: &str) -> String {
+    format!(
+        "https://spdx.org/licenses/{}.html",
+        id.trim_end_matches('+')
+    )
+}
+
+const SPDX_IDS: &[&str] = &[
+    "0BSD",
+    "AGPL-3.0",
+    "AGPL-3.0-only",
+    "AGPL-3.0-or-later",
+    "Apache-2.0",
+    "Artistic-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "BlueOak-1.0.0",
+    "CC-BY-4.0",
+    "CC0-1.0",
+    "CDLA-Permissive-2.0",
+    "GPL-2.0",
+    "GPL-2.0-only",
+    "GPL-2.0-or-later",
+    "GPL-3.0",
+    "GPL-3.0-only",
+    "GPL-3.0-or-later",
+    "ISC",
+    "LGPL-2.0",
+    "LGPL-2.1",
+    "LGPL-2.1-only",
+    "LGPL-2.1-or-later",
+    "LGPL-3.0",
+    "LGPL-3.0-only",
+    "LGPL-3.0-or-later",
+    "MIT",
+    "MIT-0",
+    "MPL-2.0",
+    "OFL-1.1",
+    "OpenSSL",
+    "PSF-2.0",
+    "Python-2.0",
+    "Unicode-3.0",
+    "Unicode-DFS-2016",
+    "Unlicense",
+    "WTFPL",
+    "Zlib",
+];
+
+#[cfg(test)]
+mod ack_tests {
+    use super::*;
+
+    #[test]
+    fn author_summary_joins_short_lists() {
+        let authors = vec!["A".to_string(), "B".to_string()];
+        assert_eq!(author_summary(&authors, "and 0 others"), "A, B");
+    }
+
+    #[test]
+    fn author_summary_collapses_long_lists() {
+        let authors: Vec<String> = ["A", "B", "C", "D"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(
+            author_summary(&authors, "and 2 others"),
+            "A, B, and 2 others"
+        );
+    }
+
+    #[test]
+    fn spdx_ids_reads_expressions() {
+        assert_eq!(spdx_ids("MIT OR Apache-2.0"), vec!["MIT", "Apache-2.0"]);
+        assert_eq!(spdx_ids("MIT/MIT"), vec!["MIT"]);
+        assert!(spdx_ids("Proprietary").is_empty());
+    }
+
+    #[test]
+    fn spdx_url_strips_plus() {
+        assert_eq!(
+            spdx_url("GPL-3.0+"),
+            "https://spdx.org/licenses/GPL-3.0.html"
+        );
+    }
+
+    #[test]
+    fn bundled_notices_parse() {
+        let acks = acknowledgements().as_ref().expect("bundled notices parse");
+        assert!(!acks.is_empty());
+    }
+
+    #[test]
+    fn notices_with_missing_text_are_dropped() {
+        let raw = r#"{"schemaVersion":1,"texts":{},"components":[{"name":"x","notices":[{"file":"LICENSE","textId":"missing"}]}]}"#;
+        let acks = parse_notices(raw).expect("parses");
+        assert_eq!(acks.len(), 1);
+        assert!(acks[0].notices.is_empty());
+    }
+
+    #[test]
+    fn other_schema_versions_yield_nothing() {
+        let raw = r#"{"schemaVersion":2,"texts":{},"components":[]}"#;
+        assert!(parse_notices(raw).expect("parses").is_empty());
     }
 }

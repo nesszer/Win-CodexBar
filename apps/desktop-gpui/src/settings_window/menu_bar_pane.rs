@@ -7,13 +7,13 @@
 //! prefer highest usage, overview providers (with its choose-up-to sheet) and
 //! overview all accounts.
 //!
-//! Not ported: the promote toggle's pin-support probe (Tauri
-//! `getTrayVisibilityStatus`). It stays enabled and shows the supported helper
-//! text. No "saving" disabled state (no save-in-flight flag here). Escape does
-//! not close the overview sheet, because the key handler lives in
-//! settings_window.rs. Disabled controls are dimmed and their writes are
-//! no-ops, because the shared `select` and `toggle` helpers take no disabled
-//! parameter.
+//! Blocked: the promote toggle's pin-support probe (Tauri
+//! `getTrayVisibilityStatus`). There is no GPUI bridge for it yet, so the
+//! promote toggle stays enabled and shows the supported helper text. No
+//! "saving" disabled state: writes are synchronous, so no save is in flight.
+//! Escape closes the overview sheet through the sheet's own focus handle.
+//! Disabled controls are dimmed and their writes are no-ops, because the
+//! shared `select` and `toggle` helpers take no disabled parameter.
 
 use super::*;
 use codexbar::core::ProviderId;
@@ -29,12 +29,15 @@ const OVERVIEW_LIMIT: usize = MERGED_OVERVIEW_PROVIDER_LIMIT;
 pub(crate) struct MenuBarState {
     /// The "choose up to N providers" sheet is open.
     overview_open: bool,
+    /// Focus handle for the overview sheet, so Escape reaches its key handler.
+    overview_focus: Option<FocusHandle>,
 }
 
 impl MenuBarState {
     pub(crate) fn new(_cx: &mut Context<SettingsView>) -> Self {
         Self {
             overview_open: false,
+            overview_focus: None,
         }
     }
 }
@@ -362,7 +365,10 @@ impl SettingsView {
             false,
         )
         .when(has_enabled, |b| {
-            b.on_click(cx.listener(|this, _, _, cx| {
+            b.on_click(cx.listener(|this, _, window, cx| {
+                let focus = cx.focus_handle();
+                window.focus(&focus, cx);
+                this.menu_bar.overview_focus = Some(focus);
                 this.menu_bar.overview_open = true;
                 cx.notify();
             }))
@@ -489,6 +495,17 @@ impl SettingsView {
         }
         div()
             .id("menu-bar-overview")
+            .when_some(self.menu_bar.overview_focus.clone(), |b, h| {
+                b.track_focus(&h)
+            })
+            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
+                if ev.keystroke.key == "escape" {
+                    this.menu_bar.overview_open = false;
+                    this.menu_bar.overview_focus = None;
+                    cx.notify();
+                    cx.stop_propagation();
+                }
+            }))
             .absolute()
             .inset_0()
             .occlude()

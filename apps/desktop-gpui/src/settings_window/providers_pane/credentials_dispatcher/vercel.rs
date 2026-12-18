@@ -1,7 +1,8 @@
 //! Tauri: credentials/VercelAccessTokenCreds.tsx. Ported: the masked access-token box (Enter or
 //! Save stores it with set_management_api_token, as Tauri's set_vercel_access_token does), the
-//! placeholder when a token is set, and Remove. The token is never shown or logged. Not ported:
-//! blur-save.
+//! placeholder when a token is set, Remove, and the inline error line for a rejected token. The
+//! token is never shown or logged. Not ported: blur-save (Tauri has none). An empty box is a silent
+//! no-op, as in Tauri, whose Save button is disabled then.
 use super::*;
 use codexbar::locale::{LocaleKey as K, get_text};
 
@@ -11,6 +12,9 @@ fn valid_token(v: &str) -> bool {
     let t = v.trim();
     !t.is_empty() && t.len() <= 16 * 1024 && !t.contains(['\r', '\n'])
 }
+
+// TODO locale: Tauri shows the backend's validation text here.
+const INVALID_TOKEN: &str = "Enter the access token on one line, 16 KB or less.";
 
 impl SettingsView {
     pub(crate) fn cred_vercel(&self, cx: &mut Context<Self>) -> Div {
@@ -23,12 +27,18 @@ impl SettingsView {
             std::rc::Rc::new(
                 move |this: &mut SettingsView, cx: &mut Context<SettingsView>| {
                     let v = this.prov_field_text(&key, cx);
+                    if v.trim().is_empty() {
+                        return;
+                    }
                     if !valid_token(&v) {
+                        this.prov_error_set(&key, Some(INVALID_TOKEN.to_string()));
+                        cx.notify();
                         return;
                     }
                     this.update(cx, |s| {
                         s.set_management_api_token(id, Some(v.trim().to_string()))
                     });
+                    this.prov_error_set(&key, None);
                     this.prov_field_clear(&key, cx);
                 },
             )
@@ -57,10 +67,21 @@ impl SettingsView {
                 Self::button("vercel-token-remove", self.t(K::Remove), false).on_click(
                     cx.listener(move |this, _, _, cx| {
                         this.update(cx, |s| s.set_management_api_token(id, None));
+                        this.prov_error_set(&key_rm, None);
                         this.prov_field_clear(&key_rm, cx);
                     }),
                 ),
             );
+        }
+        let mut column = div()
+            .flex()
+            .flex_col()
+            .gap(px(6.0))
+            .py(px(6.0))
+            .child(input)
+            .child(buttons);
+        if let Some(err) = self.prov_error(&key) {
+            column = column.child(err);
         }
         cred_section(
             title,
@@ -68,14 +89,7 @@ impl SettingsView {
                 SettingsView::field(
                     self.t(K::VercelAccessTokenLabel),
                     None,
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(6.0))
-                        .py(px(6.0))
-                        .child(input)
-                        .child(buttons)
-                        .into_any_element(),
+                    column.into_any_element(),
                 ),
                 cred_caption(self.t(K::VercelAccessTokenHelp)),
             ],

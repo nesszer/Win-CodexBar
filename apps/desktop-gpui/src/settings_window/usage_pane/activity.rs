@@ -5,15 +5,17 @@
 //! Ported: the card and its header (title and summary line), the Daily / Weekly / Cumulative tabs,
 //! the daily grid with month labels, the weekly and cumulative grids, Earlier/Later paging for both
 //! grids, the legend and captions (with the Unavailable marker), hover tooltips, click to select a
-//! day (click again to clear it), and the empty state.
+//! day (click again to clear it), the empty state, keyboard grid navigation in Daily mode (arrows
+//! move the highlight and scroll it into view; Enter or Space selects it), horizontal mouse-wheel
+//! scrolling (a horizontal wheel, or shift + wheel), and a viewport width measured from the scroller.
 //!
-//! Not ported: keyboard grid navigation (arrows, Enter, Space), saving the mode in localStorage,
-//! the native `<title>` tooltips and the aria live region, horizontal mouse-wheel scrolling (only
-//! the Earlier/Later buttons), measuring the viewport (fixed at 509 px), and the CSS label widths
-//! (approximated at 6.5 px per character).
+//! Not ported: saving the mode in localStorage (the mode lasts for this session only, since there is
+//! no Rust settings field for it), the aria live region, and the CSS label widths (approximated at
+//! 6.5 px per character). The keyboard highlight is not cleared when focus leaves the grid.
 
 mod logic;
 
+use std::cell::{Cell, OnceCell};
 use std::rc::Rc;
 
 use super::breakdown::small_button;
@@ -25,7 +27,7 @@ use logic::{
     target_column, tooltip_center_x, tooltip_height, tooltip_origin_y, week_fill,
 };
 
-/// Width of the scrolling grid viewport, in px (the Tauri grid measures it; GPUI uses this fixed value).
+/// Fallback grid viewport width in px, used until the scroller has been measured (first paint).
 const VIEWPORT: f32 = 509.0;
 /// Height of the month-label row above the daily grid.
 const DAILY_HEADER: f32 = 21.0;
@@ -56,6 +58,12 @@ pub(crate) struct ActivityState {
     selected: Option<String>,
     /// Horizontal scroll offset in px; `None` pins the grid to the trailing edge (today).
     scroll: Option<f32>,
+    /// Keyboard-highlighted cell (Daily mode only).
+    keyboard: Option<usize>,
+    /// Focus handle for the scroller, created on first render.
+    focus: OnceCell<gpui::FocusHandle>,
+    /// Measured scroller width in px (0 until the first paint).
+    width: Rc<Cell<f32>>,
 }
 
 fn color(v: u32) -> Hsla {
@@ -137,7 +145,14 @@ impl SettingsView {
         let series = Rc::new(build_series(&merged, today));
         let state = &self.spend.activity;
         let mode = state.mode;
-        let hovered = state.hovered;
+        let viewport = viewport_px(state);
+        let keyboard = if mode == Mode::Daily {
+            state.keyboard
+        } else {
+            None
+        };
+        let focus = state.focus.get_or_init(|| cx.focus_handle()).clone();
+        let hovered = state.hovered.or(keyboard);
         let selected = state.selected.clone();
 
         let total = series.total();
@@ -168,8 +183,8 @@ impl SettingsView {
             (false, false) => None,
         };
 
-        let frame = grid_frame(VIEWPORT);
-        let nav = scroll_nav(frame.width, VIEWPORT, state.scroll);
+        let frame = grid_frame(viewport);
+        let nav = scroll_nav(frame.width, viewport, state.scroll);
         let offset = nav.bounded;
         let pitch = frame.pitch;
         let inset = (pitch - frame.cell) / 2.0;
@@ -343,7 +358,7 @@ impl SettingsView {
                 TOOLTIP_WIDTH_PX,
                 frame.width,
                 offset,
-                offset + VIEWPORT,
+                offset + viewport,
             );
             let top = tooltip_origin_y(anchor_y, height, frame.height);
             Some(
@@ -362,19 +377,100 @@ impl SettingsView {
             .children(month_els)
             .children(cell_els)
             .children(tooltip);
+        let key_series = series.clone();
+        let (key_pitch, key_viewport, key_content) = (pitch, viewport, frame.width);
+        let width_probe = state.width.clone();
+        let probe = gpui::canvas(
+            move |bounds, window, _| {
+                let measured = f32::from(bounds.size.width);
+                if width_probe.get() != measured {
+                    width_probe.set(measured);
+                    window.refresh();
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .top(px(0.0))
+        .left(px(0.0))
+        .w(gpui::relative(1.0))
+        .h(gpui::relative(1.0));
         let scroller = div()
             .id("activity-scroller")
             .relative()
-            .w(px(VIEWPORT))
+            .w(gpui::relative(1.0))
             .h(px(grid_h))
             .overflow_hidden()
+            .track_focus(&focus)
+            .on_key_down(cx.listener(move |this, ev: &gpui::KeyDownEvent, _, cx| {
+                let keys = &ev.keystroke;
+                if keys.modifiers.control || keys.modifiers.alt || keys.modifiers.platform {
+                    return;
+                }
+                if this.spend.activity.mode != Mode::Daily {
+                    return;
+                }
+                let activity = &mut this.spend.activity;
+                let key = keys.key.as_str();
+                if matches!(key, "enter" | "space" | " ") {
+                    if let Some(index) = activity.keyboard {
+                        if let Some(next) = selection_after_activating(
+                            &key_series,
+                            index,
+                            activity.selected.as_deref(),
+                        ) {
+                            activity.selected = next;
+                            cx.notify();
+                        }
+                    }
+                    return;
+                }
+                let bounded = scroll_nav(key_content, key_viewport, activity.scroll).bounded;
+                let current = activity
+                    .keyboard
+                    .unwrap_or_else(|| last_visible_index(bounded, key_viewport, key_pitch));
+                let Some(next) = navigation_candidate(current, key) else {
+                    return;
+                };
+                if !key_series.is_visible(next) {
+                    return;
+                }
+                activity.keyboard = Some(next);
+                activity.hovered = None;
+                if let Some(reveal) =
+                    reveal_offset(next / DAY_COUNT, key_pitch, key_viewport, bounded)
+                {
+                    activity.scroll = Some(reveal);
+                }
+                cx.notify();
+            }))
+            .on_scroll(cx.listener(move |this, ev: &gpui::ScrollEvent, _, cx| {
+                let delta = ev.delta.pixel_delta(px(16.0));
+                let (dx, dy) = (f32::from(delta.x), f32::from(delta.y));
+                let amount = if dx != 0.0 {
+                    dx
+                } else if ev.modifiers.shift {
+                    dy
+                } else {
+                    return;
+                };
+                let max = (key_content - key_viewport).max(0.0);
+                let current =
+                    scroll_nav(key_content, key_viewport, this.spend.activity.scroll).bounded;
+                let next = wheel_offset(current, amount, max);
+                if (next - current).abs() > 0.01 {
+                    this.spend.activity.scroll = Some(next);
+                    cx.notify();
+                }
+            }))
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                 if !*hovered && this.spend.activity.hovered.is_some() {
                     this.spend.activity.hovered = None;
                     cx.notify();
                 }
             }))
-            .child(inner);
+            .child(inner)
+            .child(probe);
 
         let mut earlier = small_button(
             "activity-earlier",
@@ -525,6 +621,7 @@ impl SettingsView {
                     .child(self.t(key))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.spend.activity.mode = mode;
+                        this.spend.activity.keyboard = None;
                         this.spend.activity.hovered = None;
                         cx.notify();
                     })),
@@ -535,10 +632,97 @@ impl SettingsView {
 
     /// Earlier / Later: move the viewport one page, as `targetColumn` does in Tauri.
     fn page_activity(&mut self, earlier: bool, cx: &mut Context<Self>) {
-        let frame = grid_frame(VIEWPORT);
-        let nav = scroll_nav(frame.width, VIEWPORT, self.spend.activity.scroll);
-        let column = target_column(frame.width, VIEWPORT, nav.bounded, earlier);
+        let viewport = viewport_px(&self.spend.activity);
+        let frame = grid_frame(viewport);
+        let nav = scroll_nav(frame.width, viewport, self.spend.activity.scroll);
+        let column = target_column(frame.width, viewport, nav.bounded, earlier);
         self.spend.activity.scroll = Some((column as f32 * frame.pitch).min(nav.max_offset));
         cx.notify();
+    }
+}
+
+/// Viewport width in px: the measured scroller width, or `VIEWPORT` before the first paint.
+fn viewport_px(state: &ActivityState) -> f32 {
+    let measured = state.width.get();
+    if measured > 0.0 { measured } else { VIEWPORT }
+}
+
+/// Keyboard move on the daily grid: up and down within a column, left and right by one week.
+fn navigation_candidate(current: usize, key: &str) -> Option<usize> {
+    let row = current % DAY_COUNT;
+    let col = current / DAY_COUNT;
+    match key {
+        "up" if row > 0 => Some(current - 1),
+        "down" if row + 1 < DAY_COUNT => Some(current + 1),
+        "left" if col > 0 => Some(current - DAY_COUNT),
+        "right" if col + 1 < WEEK_COUNT => Some(current + DAY_COUNT),
+        _ => None,
+    }
+}
+
+/// Scroll offset that brings `column` fully into view, or None when it already is.
+fn reveal_offset(column: usize, pitch: f32, viewport: f32, offset: f32) -> Option<f32> {
+    let left = column as f32 * pitch;
+    let right = left + pitch;
+    if left < offset {
+        Some(left)
+    } else if right > offset + viewport {
+        Some((right - viewport).max(0.0))
+    } else {
+        None
+    }
+}
+
+/// Wheel scroll: move the offset by `delta` px (a negative delta scrolls toward later weeks), clamped to 0..=max.
+fn wheel_offset(offset: f32, delta: f32, max: f32) -> f32 {
+    (offset - delta).clamp(0.0, max.max(0.0))
+}
+
+/// Default keyboard start: the last row of the last column under the viewport.
+fn last_visible_index(offset: f32, viewport: f32, pitch: f32) -> usize {
+    let col = (((offset + viewport) / pitch).ceil().max(1.0) as usize - 1).min(WEEK_COUNT - 1);
+    col * DAY_COUNT + DAY_COUNT - 1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn navigation_stays_on_the_grid() {
+        assert_eq!(navigation_candidate(0, "up"), None);
+        assert_eq!(navigation_candidate(0, "down"), Some(1));
+        assert_eq!(navigation_candidate(0, "left"), None);
+        assert_eq!(navigation_candidate(0, "right"), Some(DAY_COUNT));
+        assert_eq!(navigation_candidate(0, "enter"), None);
+        let last = CELL_COUNT - 1;
+        assert_eq!(navigation_candidate(last, "down"), None);
+        assert_eq!(navigation_candidate(last, "right"), None);
+        assert_eq!(navigation_candidate(last, "up"), Some(last - 1));
+    }
+
+    #[test]
+    fn reveal_moves_the_viewport_only_when_needed() {
+        // pitch 10, viewport 50: columns 0..=4 fit at offset 0.
+        assert_eq!(reveal_offset(4, 10.0, 50.0, 0.0), None);
+        assert_eq!(reveal_offset(5, 10.0, 50.0, 0.0), Some(10.0));
+        assert_eq!(reveal_offset(1, 10.0, 50.0, 20.0), Some(10.0));
+    }
+
+    #[test]
+    fn wheel_offset_is_clamped() {
+        assert_eq!(wheel_offset(0.0, -30.0, 100.0), 30.0);
+        assert_eq!(wheel_offset(90.0, -30.0, 100.0), 100.0);
+        assert_eq!(wheel_offset(10.0, 30.0, 100.0), 0.0);
+        assert_eq!(wheel_offset(5.0, 0.0, -1.0), 0.0);
+    }
+
+    #[test]
+    fn last_visible_index_is_on_last_row() {
+        assert_eq!(
+            last_visible_index(0.0, 50.0, 10.0),
+            4 * DAY_COUNT + DAY_COUNT - 1
+        );
+        assert_eq!(last_visible_index(1000.0, 50.0, 10.0), CELL_COUNT - 1);
     }
 }

@@ -1,6 +1,7 @@
 //! Tauri: apps/desktop-tauri/src/surfaces/settings/providers/sections/UsageItemVisibilitySection.tsx.
-//! Ported: one checkbox per window title, and restore defaults.
-//! Not ported: the not-fetched and cost-summary helpers (the model has no per-item flags); labels are raw window titles. Hidden ids use Tauri's keys (primary, secondary, model-specific, tertiary, extra-<id>).
+//! Ported: one checkbox per visible window (primary, secondary, model-specific, tertiary, extra-<id>), hidden ids saved through `hidden_usage_item_ids`, and the restore-defaults button (disabled when nothing is hidden).
+//! Not ported: the not-fetched helper. GPUI lists only windows present in the snapshot, so no row is ever unavailable (Tauri's placeholder rows for unavailable lanes have no GPUI counterpart).
+//! Not ported: the cost-summary helper. Tauri gates only the Claude Extra usage row (`section:claude-extra-usage`), and GPUI's list has no row with that id (suspected: section rows are Tauri-only). Labels are raw window titles: no GPUI `localizeWindowLabel` equivalent exists yet, so the title text is not translated.
 use super::*;
 use crate::model::Lane;
 

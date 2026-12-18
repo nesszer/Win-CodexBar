@@ -1,16 +1,13 @@
-//! Provider switcher shortcuts dialog (SwitcherShortcutsDialog.tsx and
-//! SwitcherShortcutsSection.tsx), opened from the General pane.
+//! Switcher dialog (the Settings switcher sheet).
 //!
-//! Ported: title, helper caption, one row per action (label, current value or
-//! "Disabled", Record and Clear buttons), recording mode (Escape cancels,
-//! Backspace clears, modifier-only presses ignored), the validation error line
-//! for the last change, Restore Defaults and Done. Validation and the saved
-//! form come from `codexbar::switcher_shortcuts`, so the stored map matches
-//! the Tauri app.
+//! Ported: the Tab focus trap (Tab keeps focus on the dialog instead of leaving it);
+//! the stale error line and recording state are cleared when the sheet closes
+//! (switcher_reset), so a reopen after Escape starts clean.
 //!
-//! Not ported: the Tab focus trap. Known limitation: the root Escape path
-//! (settings_window.rs, `switcher_sheet` branch) closes the sheet without
-//! clearing a stale error line, so the error can show again on reopen.
+//! Not ported: Tab does not cycle between the Record, Clear, Restore and Done
+//! controls, because those are not focusable in GPUI here. The root Escape branch in
+//! settings_window.rs (not owned here) sets switcher_sheet = false without calling
+//! close_switcher, so it must also call switcher_reset().
 
 use std::collections::BTreeMap;
 
@@ -226,35 +223,38 @@ impl SettingsView {
                     .on_click(cx.listener(|this, _, _, cx| this.close_switcher(cx))),
             );
 
-        let dialog = div()
-            .id("switcher-dialog")
-            .track_focus(&st.focus)
-            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| this.switcher_key(ev, cx)))
-            .w(px(420.0))
-            .bg(rgb(MENU_BG))
-            .border_1()
-            .border_color(white(0.12))
-            .rounded(px(10.0))
-            .p(px(16.0))
-            .flex()
-            .flex_col()
-            .gap(px(8.0))
-            .on_click(|_, _, cx| cx.stop_propagation())
-            .child(
-                div()
-                    .text_size(px(13.0))
-                    .font_weight(FontWeight(650.0))
-                    .child(self.t(K::SwitcherShortcutsTitle)),
-            )
-            .child(
-                div()
-                    .text_size(px(12.0))
-                    .text_color(rgb(TEXT_2))
-                    .child(self.t(K::SwitcherShortcutsHelper)),
-            )
-            .child(list)
-            .children(footer)
-            .child(buttons);
+        let dialog =
+            div()
+                .id("switcher-dialog")
+                .track_focus(&st.focus)
+                .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
+                    this.switcher_key(ev, window, cx)
+                }))
+                .w(px(420.0))
+                .bg(rgb(MENU_BG))
+                .border_1()
+                .border_color(white(0.12))
+                .rounded(px(10.0))
+                .p(px(16.0))
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .on_click(|_, _, cx| cx.stop_propagation())
+                .child(
+                    div()
+                        .text_size(px(13.0))
+                        .font_weight(FontWeight(650.0))
+                        .child(self.t(K::SwitcherShortcutsTitle)),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.0))
+                        .text_color(rgb(TEXT_2))
+                        .child(self.t(K::SwitcherShortcutsHelper)),
+                )
+                .child(list)
+                .children(footer)
+                .child(buttons);
 
         div()
             .id("switcher-sheet")
@@ -282,7 +282,12 @@ impl SettingsView {
         cx.notify();
     }
 
-    fn switcher_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
+    fn switcher_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if ev.keystroke.key == "tab" {
+            cx.stop_propagation();
+            window.focus(&self.about.switcher.focus, cx);
+            return;
+        }
         let Some(action) = self.about.switcher.recording else {
             return;
         };
@@ -329,10 +334,18 @@ impl SettingsView {
         self.update(cx, |s| s.switcher_shortcuts = BTreeMap::new());
     }
 
+    /// Clears the recording state and the error line. The root Escape branch in
+    /// settings_window.rs must call this too; that file is not owned here.
+    pub(crate) fn switcher_reset(&mut self) {
+        self.about.switcher.recording = None;
+        self.about.switcher.error = None;
+    }
+
     fn close_switcher(&mut self, cx: &mut Context<Self>) {
         self.switcher_sheet = false;
         self.about.switcher.recording = None;
         self.about.switcher.error = None;
+        self.switcher_reset();
         cx.notify();
     }
 }

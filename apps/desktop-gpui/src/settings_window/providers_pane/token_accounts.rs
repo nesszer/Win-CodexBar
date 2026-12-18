@@ -2,9 +2,12 @@
 //! and ClaudeConfigDirField.tsx. Ported: subtitle, error line, saved list (active
 //! badge, dates, edit, reorder, set active, remove), edit form, add form, Claude
 //! config directory (show, clear, choose with the native folder dialog), Copilot GitHub
-//! device sign-in (Tauri run_copilot_device_login + LoginProgressNotice). Not ported: the
-//! Claude cost-cache reset Tauri runs when a config directory mapping changes.
+//! device sign-in (Tauri run_copilot_device_login + LoginProgressNotice).
+//! BLOCKED: the Claude cost-cache reset Tauri runs when a config directory mapping
+//! changes. Its clear function (clear_provider_local_usage_cache) exists only in the
+//! Tauri shell; rust/src has none, so it is not ported.
 use super::*;
+use gpui::{Entity, Focusable};
 use std::cell::RefCell;
 
 use codexbar::core::{
@@ -15,14 +18,6 @@ use codexbar::providers::claude::cost_account::is_config_directory_available;
 use codexbar::providers::copilot::CopilotApi;
 use codexbar::providers::copilot::device_flow::CopilotDeviceFlow;
 use codexbar::providers::copilot::login::{finish_device_login, start_device_login};
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Field {
-    AddLabel,
-    AddToken,
-    EditLabel,
-    EditToken,
-}
 
 #[derive(Clone, Copy)]
 enum Act {
@@ -51,122 +46,18 @@ enum GhPhase {
     },
 }
 
-#[derive(Clone)]
-struct Handles {
-    add_label: FocusHandle,
-    add_token: FocusHandle,
-    edit_label: FocusHandle,
-    edit_token: FocusHandle,
-}
-
-impl Handles {
-    fn get(&self, f: Field) -> &FocusHandle {
-        match f {
-            Field::AddLabel => &self.add_label,
-            Field::AddToken => &self.add_token,
-            Field::EditLabel => &self.edit_label,
-            Field::EditToken => &self.edit_token,
-        }
-    }
-}
-
-/// Draft text and focus state. Lives here because SettingsView has no fields for it.
-/// Token buffers are never rendered as text; only dots.
+/// Draft state: the account being edited and the last error. Lives here because SettingsView has no fields for it.
+/// Token text lives in the masked text boxes and is never rendered as text.
 #[derive(Default, Clone)]
 struct Drafts {
     provider: Option<&'static str>,
-    add_label: String,
-    add_token: String,
     edit_id: Option<String>,
-    edit_label: String,
-    edit_token: String,
-    active: Option<Field>,
     error: Option<String>,
 }
 
 thread_local! {
     static DRAFTS: RefCell<Drafts> = RefCell::new(Drafts::default());
-    static HANDLES: RefCell<Option<Handles>> = RefCell::new(None);
     static GH: RefCell<GhPhase> = RefCell::new(GhPhase::Idle);
-}
-
-fn tok_handles(cx: &mut App) -> Handles {
-    let cached = HANDLES.with(|h| h.borrow().clone());
-    if let Some(h) = cached {
-        return h;
-    }
-    let h = Handles {
-        add_label: cx.focus_handle(),
-        add_token: cx.focus_handle(),
-        edit_label: cx.focus_handle(),
-        edit_token: cx.focus_handle(),
-    };
-    HANDLES.with(|slot| *slot.borrow_mut() = Some(h.clone()));
-    h
-}
-
-fn tok_buf<R>(field: Field, f: impl FnOnce(&mut String) -> R) -> R {
-    DRAFTS.with(|d| {
-        let mut d = d.borrow_mut();
-        let buf = match field {
-            Field::AddLabel => &mut d.add_label,
-            Field::AddToken => &mut d.add_token,
-            Field::EditLabel => &mut d.edit_label,
-            Field::EditToken => &mut d.edit_token,
-        };
-        f(buf)
-    })
-}
-
-fn tok_clear_edit() {
-    DRAFTS.with(|d| {
-        let mut d = d.borrow_mut();
-        d.edit_id = None;
-        d.edit_label.clear();
-        d.edit_token.clear();
-    });
-}
-
-/// Returns true when the key was consumed. Paste takes the first clipboard line only.
-fn tok_key(field: Field, ev: &KeyDownEvent, cx: &mut App) -> bool {
-    let k = &ev.keystroke;
-    if (k.modifiers.control || k.modifiers.platform) && k.key == "v" {
-        let Some(t) = cx.read_from_clipboard().and_then(|c| c.text()) else {
-            return false;
-        };
-        let line = t.lines().next().unwrap_or("").to_string();
-        tok_buf(field, |s| s.push_str(&line));
-        return true;
-    }
-    if k.modifiers.control || k.modifiers.platform {
-        return false;
-    }
-    match k.key.as_str() {
-        "escape" => {
-            tok_buf(field, |s| s.clear());
-            true
-        }
-        "backspace" => {
-            tok_buf(field, |s| {
-                s.pop();
-            });
-            true
-        }
-        _ => match &k.key_char {
-            Some(c) if !c.chars().any(char::is_control) => {
-                tok_buf(field, |s| s.push_str(c));
-                true
-            }
-            _ => false,
-        },
-    }
-}
-
-fn tok_focus_field(field: Field, window: &mut Window, cx: &mut Context<SettingsView>) {
-    DRAFTS.with(|d| d.borrow_mut().active = Some(field));
-    let handles = tok_handles(cx);
-    window.focus(handles.get(field), cx);
-    cx.notify();
 }
 
 fn tok_load(id: ProviderId) -> Result<ProviderAccountData, String> {
@@ -201,122 +92,17 @@ fn tok_persist(
     ok
 }
 
-fn tok_run(id: ProviderId, act: Act, window: &mut Window, cx: &mut Context<SettingsView>) {
-    match act {
-        Act::Edit(i) => match tok_load(id) {
-            Ok(data) => {
-                if let Some(acc) = data.accounts.get(i) {
-                    let (aid, label) = (acc.id.to_string(), acc.label.clone());
-                    DRAFTS.with(|d| {
-                        let mut d = d.borrow_mut();
-                        d.edit_id = Some(aid);
-                        d.edit_label = label;
-                        d.edit_token.clear();
-                        d.error = None;
-                    });
-                    tok_focus_field(Field::EditLabel, window, cx);
-                }
-            }
-            Err(e) => DRAFTS.with(|d| d.borrow_mut().error = Some(e)),
-        },
-        Act::CancelEdit => tok_clear_edit(),
-        Act::SaveEdit => {
-            let (aid, label, token) = DRAFTS.with(|d| {
-                let d = d.borrow();
-                (
-                    d.edit_id.clone(),
-                    d.edit_label.trim().to_string(),
-                    d.edit_token.trim().to_string(),
-                )
-            });
-            if let Some(aid) = aid {
-                if !label.is_empty() {
-                    // A blank token keeps the saved credential.
-                    let token = (!token.is_empty()).then_some(token);
-                    if tok_persist(id, cx, move |data| {
-                        let uid = data
-                            .accounts
-                            .iter()
-                            .find(|a| a.id.to_string() == aid)
-                            .map(|a| a.id)
-                            .ok_or_else(|| TokenAccountEditError::NotFound.to_string())?;
-                        data.update_account(uid, Some(label.as_str()), token.as_deref())
-                            .map_err(|e| e.to_string())
-                    }) {
-                        tok_clear_edit();
-                    }
-                }
-            }
-        }
-        Act::Add => {
-            let (label, token) = DRAFTS.with(|d| {
-                let d = d.borrow();
-                (
-                    d.add_label.trim().to_string(),
-                    d.add_token.trim().to_string(),
-                )
-            });
-            if !label.is_empty()
-                && !token.is_empty()
-                && tok_persist(id, cx, move |data| {
-                    data.add_account(TokenAccount::new(label, token));
-                    Ok(())
-                })
-            {
-                DRAFTS.with(|d| {
-                    let mut d = d.borrow_mut();
-                    d.add_label.clear();
-                    d.add_token.clear();
-                });
-            }
-        }
-        Act::SetActive(i) => {
-            tok_persist(id, cx, move |data| {
-                if i < data.accounts.len() {
-                    data.set_active(i);
-                    Ok(())
-                } else {
-                    Err(TokenAccountEditError::OutOfRange.to_string())
-                }
-            });
-        }
-        Act::Move(from, to) => {
-            tok_persist(id, cx, move |data| {
-                let uid = data
-                    .accounts
-                    .get(from)
-                    .map(|a| a.id)
-                    .ok_or_else(|| TokenAccountEditError::OutOfRange.to_string())?;
-                data.move_account(uid, to).map_err(|e| e.to_string())
-            });
-        }
-        Act::Remove(i) => {
-            // Removing any row cancels an open edit.
-            tok_clear_edit();
-            tok_persist(id, cx, move |data| {
-                let uid = data
-                    .accounts
-                    .get(i)
-                    .map(|a| a.id)
-                    .ok_or_else(|| TokenAccountEditError::OutOfRange.to_string())?;
-                data.remove_account(uid)
-                    .map(|_| ())
-                    .ok_or_else(|| TokenAccountEditError::NotFound.to_string())
-            });
-        }
-        Act::ClearDir(i) => {
-            tok_persist(id, cx, move |data| match data.accounts.get_mut(i) {
-                Some(acc) => {
-                    acc.claude_config_directory = None;
-                    Ok(())
-                }
-                None => Err(TokenAccountEditError::OutOfRange.to_string()),
-            });
-        }
-        Act::ChooseDir(i) => tok_choose_dir(id, i, cx),
-        Act::GithubLogin => tok_github_login(cx),
-    }
-    cx.notify();
+/// Key of one token-account text box: `tok:<provider>:<name>`.
+fn tok_box_key(id: ProviderId, name: &str) -> String {
+    format!("tok:{}:{name}", id.cli_name())
+}
+
+/// Enter in a token-account box runs the row's action; there is no window there.
+fn tok_submit(
+    id: ProviderId,
+    act: Act,
+) -> impl Fn(&mut SettingsView, String, &mut Context<SettingsView>) + 'static {
+    move |this, _text, cx| this.tok_run(id, act, None, cx)
 }
 
 /// Tauri ClaudeConfigDirField: native folder dialog, then set_token_account_claude_config_dir
@@ -505,64 +291,176 @@ fn tok_button(
     } else {
         base.hover(|s| s.bg(white(0.10)))
     };
-    el.on_click(cx.listener(move |_this, _ev, window, cx| tok_run(pid, act, window, cx)))
-        .into_any_element()
-}
-
-/// Text input: focus-tracked div, keys routed through on_key_down (as search_box does).
-/// Token fields show dots only.
-fn tok_input(
-    field: Field,
-    value: &str,
-    placeholder: SharedString,
-    masked: bool,
-    handles: &Handles,
-    cx: &mut Context<SettingsView>,
-) -> AnyElement {
-    let active = DRAFTS.with(|d| d.borrow().active == Some(field));
-    let shown = if masked {
-        "•".repeat(value.chars().count().min(24))
-    } else {
-        value.to_string()
-    };
-    let body = if value.is_empty() && !active {
-        div().text_color(rgb(TEXT_2)).child(placeholder)
-    } else {
-        let caret = if active { "|" } else { "" };
-        div()
-            .text_color(rgb(TEXT))
-            .child(SharedString::from(format!("{}{}", shown, caret)))
-    };
-    div()
-        .id(("tok-input", field as usize))
-        .track_focus(handles.get(field))
-        .flex_1()
-        .min_w(px(0.0))
-        .h(px(28.0))
-        .px(px(8.0))
-        .flex()
-        .items_center()
-        .overflow_hidden()
-        .rounded(px(6.0))
-        .bg(white(0.06))
-        .border_1()
-        .border_color(if active {
-            rgb(ACCENT).into()
-        } else {
-            white(0.08)
-        })
-        .on_click(cx.listener(move |_this, _ev, window, cx| tok_focus_field(field, window, cx)))
-        .on_key_down(cx.listener(move |_this, ev: &KeyDownEvent, _window, cx| {
-            if tok_key(field, ev, cx) {
-                cx.stop_propagation();
-                cx.notify();
-            }
-        }))
-        .child(body)
+    el.on_click(cx.listener(move |this, _ev, window, cx| this.tok_run(pid, act, Some(window), cx)))
         .into_any_element()
 }
 
 impl SettingsView {
+    /// One token-account text box, keyed `tok:<provider>:<name>`. Token boxes are masked.
+    fn tok_box(
+        &self,
+        id: ProviderId,
+        name: &str,
+        cx: &mut Context<Self>,
+    ) -> Entity<crate::text_input::TextInput> {
+        let masked = name.ends_with("token");
+        let act = if name.starts_with("add") {
+            Act::Add
+        } else {
+            Act::SaveEdit
+        };
+        let placeholder = if masked {
+            let p = TokenAccountSupport::for_provider(id)
+                .map(|s| s.placeholder)
+                .unwrap_or_default();
+            SharedString::from(p)
+        } else {
+            self.t(K::TokenAccountLabelPlaceholder)
+        };
+        self.prov_field(
+            &tok_box_key(id, name),
+            placeholder,
+            masked,
+            String::new,
+            tok_submit(id, act),
+            cx,
+        )
+    }
+
+    /// Clears the edit form: its account id and both boxes.
+    fn tok_clear_edit(&self, id: ProviderId, cx: &mut Context<Self>) {
+        DRAFTS.with(|d| d.borrow_mut().edit_id = None);
+        self.prov_field_clear(&tok_box_key(id, "edit-label"), cx);
+        self.prov_field_clear(&tok_box_key(id, "edit-token"), cx);
+    }
+
+    fn tok_run(
+        &mut self,
+        id: ProviderId,
+        act: Act,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
+        match act {
+            Act::Edit(i) => match tok_load(id) {
+                Ok(data) => {
+                    if let Some(acc) = data.accounts.get(i) {
+                        let (aid, label) = (acc.id.to_string(), acc.label.clone());
+                        DRAFTS.with(|d| {
+                            let mut d = d.borrow_mut();
+                            d.edit_id = Some(aid);
+                            d.error = None;
+                        });
+                        self.prov_field_clear(&tok_box_key(id, "edit-token"), cx);
+                        let label_box = self.tok_box(id, "edit-label", cx);
+                        label_box.update(cx, |text, cx| text.set_text(label, cx));
+                        if let Some(window) = window {
+                            let handle = label_box.read(cx).focus_handle(cx);
+                            window.focus(&handle, cx);
+                        }
+                    }
+                }
+                Err(e) => DRAFTS.with(|d| d.borrow_mut().error = Some(e)),
+            },
+            Act::CancelEdit => self.tok_clear_edit(id, cx),
+            Act::SaveEdit => {
+                let aid = DRAFTS.with(|d| d.borrow().edit_id.clone());
+                let label = self
+                    .prov_field_text(&tok_box_key(id, "edit-label"), cx)
+                    .trim()
+                    .to_string();
+                let token = self
+                    .prov_field_text(&tok_box_key(id, "edit-token"), cx)
+                    .trim()
+                    .to_string();
+                if let Some(aid) = aid {
+                    if !label.is_empty() {
+                        // A blank token keeps the saved credential.
+                        let token = (!token.is_empty()).then_some(token);
+                        if tok_persist(id, cx, move |data| {
+                            let uid = data
+                                .accounts
+                                .iter()
+                                .find(|a| a.id.to_string() == aid)
+                                .map(|a| a.id)
+                                .ok_or_else(|| TokenAccountEditError::NotFound.to_string())?;
+                            data.update_account(uid, Some(label.as_str()), token.as_deref())
+                                .map_err(|e| e.to_string())
+                        }) {
+                            self.tok_clear_edit(id, cx);
+                        }
+                    }
+                }
+            }
+            Act::Add => {
+                let label = self
+                    .prov_field_text(&tok_box_key(id, "add-label"), cx)
+                    .trim()
+                    .to_string();
+                let token = self
+                    .prov_field_text(&tok_box_key(id, "add-token"), cx)
+                    .trim()
+                    .to_string();
+                if !label.is_empty()
+                    && !token.is_empty()
+                    && tok_persist(id, cx, move |data| {
+                        data.add_account(TokenAccount::new(label, token));
+                        Ok(())
+                    })
+                {
+                    self.prov_field_clear(&tok_box_key(id, "add-label"), cx);
+                    self.prov_field_clear(&tok_box_key(id, "add-token"), cx);
+                }
+            }
+            Act::SetActive(i) => {
+                tok_persist(id, cx, move |data| {
+                    if i < data.accounts.len() {
+                        data.set_active(i);
+                        Ok(())
+                    } else {
+                        Err(TokenAccountEditError::OutOfRange.to_string())
+                    }
+                });
+            }
+            Act::Move(from, to) => {
+                tok_persist(id, cx, move |data| {
+                    let uid = data
+                        .accounts
+                        .get(from)
+                        .map(|a| a.id)
+                        .ok_or_else(|| TokenAccountEditError::OutOfRange.to_string())?;
+                    data.move_account(uid, to).map_err(|e| e.to_string())
+                });
+            }
+            Act::Remove(i) => {
+                // Removing any row cancels an open edit.
+                self.tok_clear_edit(id, cx);
+                tok_persist(id, cx, move |data| {
+                    let uid = data
+                        .accounts
+                        .get(i)
+                        .map(|a| a.id)
+                        .ok_or_else(|| TokenAccountEditError::OutOfRange.to_string())?;
+                    data.remove_account(uid)
+                        .map(|_| ())
+                        .ok_or_else(|| TokenAccountEditError::NotFound.to_string())
+                });
+            }
+            Act::ClearDir(i) => {
+                tok_persist(id, cx, move |data| match data.accounts.get_mut(i) {
+                    Some(acc) => {
+                        acc.claude_config_directory = None;
+                        Ok(())
+                    }
+                    None => Err(TokenAccountEditError::OutOfRange.to_string()),
+                });
+            }
+            Act::ChooseDir(i) => tok_choose_dir(id, i, cx),
+            Act::GithubLogin => tok_github_login(cx),
+        }
+        cx.notify();
+    }
+
     pub(crate) fn prov_token_accounts(&self, id: ProviderId, cx: &mut Context<Self>) -> Div {
         let Some(support) = TokenAccountSupport::for_provider(id) else {
             return div();
@@ -579,13 +477,11 @@ impl SettingsView {
             }
             d.clone()
         });
-        let handles = tok_handles(cx);
         let (data, load_err) = match tok_load(id) {
             Ok(data) => (data, None),
             Err(e) => (ProviderAccountData::new(), Some(e)),
         };
         let error = drafts.error.clone().or(load_err);
-        let placeholder = SharedString::from(support.placeholder);
 
         let mut fields: Vec<AnyElement> = Vec::new();
         if !support.subtitle.is_empty() {
@@ -630,8 +526,6 @@ impl SettingsView {
                 i == active_index,
                 i == last,
                 &drafts,
-                &placeholder,
-                &handles,
                 cx,
             ));
         }
@@ -660,29 +554,18 @@ impl SettingsView {
                 fields.push(notice);
             }
         }
-        let add_ok = !drafts.add_label.trim().is_empty() && !drafts.add_token.trim().is_empty();
+        let add_label = self.tok_box(id, "add-label", cx);
+        let add_token = self.tok_box(id, "add-token", cx);
+        let add_ok = !add_label.read(cx).text().trim().is_empty()
+            && !add_token.read(cx).text().trim().is_empty();
         fields.push(
             div()
                 .flex()
                 .flex_col()
                 .gap(px(6.0))
                 .py(px(10.0))
-                .child(tok_input(
-                    Field::AddLabel,
-                    &drafts.add_label,
-                    self.t(K::TokenAccountLabelPlaceholder),
-                    false,
-                    &handles,
-                    cx,
-                ))
-                .child(tok_input(
-                    Field::AddToken,
-                    &drafts.add_token,
-                    placeholder.clone(),
-                    true,
-                    &handles,
-                    cx,
-                ))
+                .child(add_label)
+                .child(add_token)
                 .child(div().flex().justify_end().child(tok_button(
                     ("tok-add", 0),
                     self.t(K::TokenAccountAddButton),
@@ -706,8 +589,6 @@ impl SettingsView {
         is_active: bool,
         is_last: bool,
         d: &Drafts,
-        placeholder: &SharedString,
-        handles: &Handles,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let aid = acc.id.to_string();
@@ -808,42 +689,23 @@ impl SettingsView {
             row = row.child(self.tok_claude_dir(id, i, acc.claude_config_directory.as_deref(), cx));
         }
         if is_editing {
-            row = row.child(self.tok_edit_form(id, placeholder, d, handles, cx));
+            row = row.child(self.tok_edit_form(id, cx));
         }
         row.into_any_element()
     }
 
-    fn tok_edit_form(
-        &self,
-        id: ProviderId,
-        placeholder: &SharedString,
-        d: &Drafts,
-        handles: &Handles,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let save_ok = !d.edit_label.trim().is_empty();
+    fn tok_edit_form(&self, id: ProviderId, cx: &mut Context<Self>) -> AnyElement {
+        let label = self.tok_box(id, "edit-label", cx);
+        let token = self.tok_box(id, "edit-token", cx);
+        let save_ok = !label.read(cx).text().trim().is_empty();
         div()
             .flex()
             .flex_col()
             .gap(px(6.0))
             .pt(px(6.0))
             .pl(px(12.0))
-            .child(tok_input(
-                Field::EditLabel,
-                &d.edit_label,
-                self.t(K::TokenAccountLabelPlaceholder),
-                false,
-                handles,
-                cx,
-            ))
-            .child(tok_input(
-                Field::EditToken,
-                &d.edit_token,
-                placeholder.clone(),
-                true,
-                handles,
-                cx,
-            ))
+            .child(label)
+            .child(token)
             .child(
                 div()
                     .text_size(px(11.0))

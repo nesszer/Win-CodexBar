@@ -1,12 +1,251 @@
-//! Tauri: apps/desktop-tauri/src/surfaces/settings/providers/sections/OptionsSection.tsx (282 lines),
-//! with OptionalDetailsSection, AutoResumeSection, OpenAiOrganizationField, OpenAiLiveUsageSection
-//! and AntigravityProfileHomesField. Ported: every switch, the claude-swap source select and the
+//! Tauri: apps/desktop-tauri/src/surfaces/settings/providers/sections/OptionsSection.tsx,
+//! with OptionalDetailsSection, AutoResumeSection, OpenAiOrganizationField, the OpenAI model-limits
+//! editor and AntigravityProfileHomesField. Ported: every switch, the claude-swap source select, the
 //! Antigravity profile-home list with remove and Add (native multi-folder dialog, merged as Tauri
-//! mergeProfileHomes does), the OpenAI organization text box and the claude-swap
-//! executable path text box. Both text boxes save on Enter only; Tauri also saves on blur, which
-//! GPUI does not do yet. Captioned, not ported: the live usage view and model-limits editor, the
-//! pick-failed error line and the managed token-account gate on auto-resume.
+//! mergeProfileHomes does; a failed pick shows an inline error), the OpenAI organization text box,
+//! the OpenAI model-limits editor, the claude-swap executable path text box, and the auto-resume
+//! switches (shown only while the token-account lane is unmanaged, as Tauri does). Text boxes save
+//! on Enter only; Tauri also saves on blur, which GPUI does not do yet. Captioned, not ported: the
+//! OpenAI live usage view.
 use super::*;
+
+use codexbar::settings::{ModelRateLimit, rate_limit_number};
+
+/// Inline error line key under the Antigravity Add button.
+const ANTIGRAVITY_HOMES_ERROR: &str = "antigravity-profile-homes";
+/// Inline error line key under the OpenAI model-limits Save button.
+const OPENAI_LIMITS_ERROR: &str = "openai-limits";
+/// Largest whole number that stays exact in a JS number (2^53 - 1).
+const OPENAI_LIMIT_MAX_TPM: u64 = 9_007_199_254_740_991;
+
+/// Text-box key for one limit row. An empty model is the blank draft row.
+fn limit_key(kind: &str, model: &str) -> String {
+    format!("openai-limit-{kind}:{model}")
+}
+
+/// Turns the editor's (model, TPM text, RPM text) rows into limits. A blank draft row is skipped.
+/// Err holds the message key of the first bad row.
+fn openai_limit_rows(rows: &[(String, String, String)]) -> Result<Vec<ModelRateLimit>, K> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for (model, tpm, rpm) in rows {
+        let name = model.trim();
+        if name.is_empty() {
+            if tpm.trim().is_empty() && rpm.trim().is_empty() {
+                continue;
+            }
+            return Err(K::OpenAiLimitErrorModel);
+        }
+        if name.chars().count() > 200 || name.contains('\n') {
+            return Err(K::OpenAiLimitErrorLine);
+        }
+        if !seen.insert(name.to_string()) {
+            return Err(K::OpenAiLimitErrorDuplicate);
+        }
+        let tokens = rate_limit_number::parse(tpm.trim())
+            .filter(|v| (1..=OPENAI_LIMIT_MAX_TPM).contains(v))
+            .ok_or(K::OpenAiLimitErrorTpm)?;
+        let requests = match rpm.trim() {
+            "" => None,
+            text => Some(rate_limit_number::parse(text).ok_or(K::OpenAiLimitErrorRpm)?),
+        };
+        out.push(ModelRateLimit::new(name.to_string(), tokens, requests));
+    }
+    Ok(ModelRateLimit::validated(out))
+}
+
+/// Tauri is_auto_resume_available: the switch shows only while the lane is unmanaged (the token
+/// store has no active account; a load error counts as managed). Claude also needs a local
+/// identity.
+fn auto_resume_available(id: ProviderId) -> bool {
+    let unmanaged = codexbar::core::TokenAccountStore::new()
+        .load_provider(id)
+        .map(|data| data.active_account().is_none())
+        .unwrap_or(false);
+    if !unmanaged {
+        return false;
+    }
+    match id {
+        ProviderId::Claude => codexbar::providers::claude::auto_resume_identity().is_some(),
+        _ => true,
+    }
+}
+
+impl SettingsView {
+    /// The OpenAI model-limits editor: one row per saved limit, then a blank draft row.
+    /// Enter in any box saves; Remove drops a saved row at once.
+    fn openai_limits_field(&self, cx: &mut Context<Self>) -> AnyElement {
+        let mut list = div().flex().flex_col().gap(px(6.0));
+        for (i, row) in self
+            .settings
+            .model_rate_limits(ProviderId::OpenAIApi)
+            .iter()
+            .enumerate()
+        {
+            let model = row.model.clone();
+            let gone = model.clone();
+            let tokens = self.prov_field(
+                &limit_key("tpm", &model),
+                self.t(K::OpenAiLimitTpmLabel),
+                false,
+                || row.tokens_per_minute.to_string(),
+                |this, _, cx| this.save_openai_limits(cx),
+                cx,
+            );
+            let requests = self.prov_field(
+                &limit_key("rpm", &model),
+                self.t(K::OpenAiLimitRpmLabel),
+                false,
+                || {
+                    row.requests_per_minute
+                        .map(|v| v.to_string())
+                        .unwrap_or_default()
+                },
+                |this, _, cx| this.save_openai_limits(cx),
+                cx,
+            );
+            list = list.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .w(px(160.0))
+                            .text_size(px(12.0))
+                            .child(SharedString::from(model)),
+                    )
+                    .child(div().flex_1().child(tokens.into_any_element()))
+                    .child(div().flex_1().child(requests.into_any_element()))
+                    .child(
+                        div()
+                            .id(("openai-limit-remove", i))
+                            .px(px(8.0))
+                            .py(px(4.0))
+                            .rounded(px(4.0))
+                            .text_size(px(12.0))
+                            .text_color(rgb(TEXT_2))
+                            .cursor_pointer()
+                            .child(self.t(K::OpenAiLimitRemove))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.remove_openai_limit(&gone, cx);
+                            })),
+                    ),
+            );
+        }
+        let draft_model = self.prov_field(
+            &limit_key("model", ""),
+            self.t(K::OpenAiLimitModelLabel),
+            false,
+            String::new,
+            |this, _, cx| this.save_openai_limits(cx),
+            cx,
+        );
+        let draft_tokens = self.prov_field(
+            &limit_key("tpm", ""),
+            self.t(K::OpenAiLimitTpmLabel),
+            false,
+            String::new,
+            |this, _, cx| this.save_openai_limits(cx),
+            cx,
+        );
+        let draft_requests = self.prov_field(
+            &limit_key("rpm", ""),
+            self.t(K::OpenAiLimitRpmLabel),
+            false,
+            String::new,
+            |this, _, cx| this.save_openai_limits(cx),
+            cx,
+        );
+        list = list.child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(8.0))
+                .child(div().w(px(160.0)).child(draft_model.into_any_element()))
+                .child(div().flex_1().child(draft_tokens.into_any_element()))
+                .child(div().flex_1().child(draft_requests.into_any_element())),
+        );
+        let save = Self::button("openai-limits-save", self.t(K::OpenAiLimitSave), true)
+            .on_click(cx.listener(|this, _, _, cx| this.save_openai_limits(cx)));
+        let mut footer = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(8.0))
+            .child(save.into_any_element());
+        if let Some(err) = self.prov_error(OPENAI_LIMITS_ERROR) {
+            footer = footer.child(err);
+        }
+        list = list.child(footer);
+        Self::field(
+            self.t(K::OpenAiLimitsTitle),
+            Some(self.t(K::OpenAiLimitsHelp)),
+            list.into_any_element(),
+        )
+    }
+
+    /// Validates every row (saved and draft) and saves them. Clears the draft on success.
+    fn save_openai_limits(&mut self, cx: &mut Context<Self>) {
+        let saved: Vec<String> = self
+            .settings
+            .model_rate_limits(ProviderId::OpenAIApi)
+            .iter()
+            .map(|row| row.model.clone())
+            .collect();
+        let mut rows: Vec<(String, String, String)> = Vec::new();
+        for model in saved {
+            rows.push((
+                model.clone(),
+                self.prov_field_text(&limit_key("tpm", &model), cx),
+                self.prov_field_text(&limit_key("rpm", &model), cx),
+            ));
+        }
+        rows.push((
+            self.prov_field_text(&limit_key("model", ""), cx),
+            self.prov_field_text(&limit_key("tpm", ""), cx),
+            self.prov_field_text(&limit_key("rpm", ""), cx),
+        ));
+        match openai_limit_rows(&rows) {
+            Ok(limits) => {
+                self.update(cx, |st| {
+                    st.set_model_rate_limits(ProviderId::OpenAIApi, limits);
+                });
+                self.prov_error_set(OPENAI_LIMITS_ERROR, None);
+                for kind in ["model", "tpm", "rpm"] {
+                    self.prov_field_clear(&limit_key(kind, ""), cx);
+                }
+            }
+            Err(key) => {
+                let msg = self.t(key).to_string();
+                self.prov_error_set(OPENAI_LIMITS_ERROR, Some(msg));
+            }
+        }
+        cx.notify();
+    }
+
+    /// Drops one saved limit and its two text boxes, then saves the rest.
+    fn remove_openai_limit(&mut self, model: &str, cx: &mut Context<Self>) {
+        let rest: Vec<ModelRateLimit> = self
+            .settings
+            .model_rate_limits(ProviderId::OpenAIApi)
+            .iter()
+            .filter(|row| row.model != model)
+            .cloned()
+            .collect();
+        self.update(cx, |st| {
+            st.set_model_rate_limits(ProviderId::OpenAIApi, rest);
+        });
+        {
+            let mut inputs = self.providers.inputs.borrow_mut();
+            inputs.remove(&limit_key("tpm", model));
+            inputs.remove(&limit_key("rpm", model));
+        }
+        cx.notify();
+    }
+}
 
 /// Caption for a control that is Tauri-only or not ported yet. Never hide a control.
 fn options_not_ported() -> AnyElement {
@@ -308,8 +547,9 @@ impl SettingsView {
                 false,
                 cx,
             ));
+            fields.push(self.openai_limits_field(cx));
             fields.push(Self::field(
-                "Live usage view and model limits editor".into(), // TODO locale
+                "OpenAI live usage view".into(), // TODO locale
                 None,
                 options_not_ported(),
             ));
@@ -370,7 +610,8 @@ impl SettingsView {
                 self.t(K::AntigravityProfileHomesAdd),
                 false,
             )
-            .on_click(cx.listener(|_this, _, _, cx| {
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.prov_error_set(ANTIGRAVITY_HOMES_ERROR, None);
                 let rx = cx.prompt_for_paths(PathPromptOptions {
                     files: false,
                     directories: true,
@@ -378,33 +619,61 @@ impl SettingsView {
                     prompt: None,
                 });
                 cx.spawn(async move |this, cx| {
-                    let Ok(Ok(Some(paths))) = rx.await else {
-                        return;
+                    let picked: Result<Vec<String>, String> = match rx.await {
+                        Ok(Ok(Some(paths))) => Ok(paths
+                            .iter()
+                            .map(|p| p.to_string_lossy().to_string())
+                            .collect()),
+                        Ok(Ok(None)) => return,
+                        Ok(Err(err)) => Err(err.to_string()),
+                        Err(_) => Err(String::new()),
                     };
-                    let picked: Vec<String> = paths
-                        .iter()
-                        .map(|p| p.to_string_lossy().to_string())
-                        .collect();
                     this.update(cx, |this, cx| {
-                        let current = this.settings.antigravity_additional_profile_homes.clone();
-                        let next = merge_profile_homes(&current, &picked);
-                        if next != current {
-                            this.update(cx, |st| st.antigravity_additional_profile_homes = next);
+                        match picked {
+                            Ok(picked) => {
+                                let current =
+                                    this.settings.antigravity_additional_profile_homes.clone();
+                                let next = merge_profile_homes(&current, &picked);
+                                if next != current {
+                                    this.update(cx, |st| {
+                                        st.antigravity_additional_profile_homes = next
+                                    });
+                                }
+                            }
+                            Err(detail) => {
+                                let msg = this.t(K::AntigravityProfileHomesPickFailed).to_string();
+                                let line = if detail.is_empty() {
+                                    msg
+                                } else {
+                                    format!("{msg} {detail}")
+                                };
+                                this.prov_error_set(ANTIGRAVITY_HOMES_ERROR, Some(line));
+                            }
                         }
+                        cx.notify();
                     })
                     .ok();
                 })
                 .detach();
             }));
+            let mut add_row = div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(8.0))
+                .child(add.into_any_element());
+            if let Some(err) = self.prov_error(ANTIGRAVITY_HOMES_ERROR) {
+                add_row = add_row.child(err);
+            }
             fields.push(Self::field(
                 self.t(K::AntigravityProfileHomesAdd),
                 None,
-                add.into_any_element(),
+                add_row.into_any_element(),
             ));
         }
 
-        // AutoResumeSection comes last; Codex and Claude only.
-        if matches!(id, ProviderId::Codex) {
+        // AutoResumeSection comes last; Codex and Claude only, while the lane is unmanaged.
+        if matches!(id, ProviderId::Codex) && auto_resume_available(ProviderId::Codex) {
             fields.push(self.option_row(
                 K::ProviderAutoResumeAfterQuotaReset,
                 K::ProviderAutoResumeAfterQuotaResetHelper,
@@ -418,13 +687,8 @@ impl SettingsView {
                 false,
                 cx,
             ));
-            fields.push(Self::field(
-                "Managed token-account lane gate".into(), // TODO locale
-                None,
-                options_not_ported(),
-            ));
         }
-        if matches!(id, ProviderId::Claude) {
+        if matches!(id, ProviderId::Claude) && auto_resume_available(ProviderId::Claude) {
             fields.push(self.option_row(
                 K::ProviderAutoResumeAfterQuotaReset,
                 K::ProviderAutoResumeAfterQuotaResetHelper,
@@ -437,11 +701,6 @@ impl SettingsView {
                 },
                 false,
                 cx,
-            ));
-            fields.push(Self::field(
-                "Managed token-account lane gate".into(), // TODO locale
-                None,
-                options_not_ported(),
             ));
         }
 
@@ -498,6 +757,19 @@ fn profile_home_key(path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn openai_limit_rows_validates_like_the_editor() {
+        let row = |m: &str, t: &str, r: &str| (m.to_string(), t.to_string(), r.to_string());
+        assert_eq!(
+            openai_limit_rows(&[row(" gpt-a ", "1000", ""), row("", "", "")]).ok(),
+            Some(vec![ModelRateLimit::new("gpt-a".to_string(), 1000, None)]),
+        );
+        assert!(openai_limit_rows(&[row("gpt-a", "0", "")]).is_err());
+        assert!(openai_limit_rows(&[row("gpt-a", "1000", "x")]).is_err());
+        assert!(openai_limit_rows(&[row("gpt-a", "1", ""), row("gpt-a", "2", "")]).is_err());
+        assert!(openai_limit_rows(&[row("", "5", "")]).is_err());
+    }
 
     #[test]
     fn merge_profile_homes_dedupes_and_keeps_order() {

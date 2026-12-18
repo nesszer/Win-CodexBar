@@ -1,6 +1,9 @@
 //! Tauri: apps/desktop-tauri/src/surfaces/settings/providers/sections/UsageSourceSection.tsx
-//! and usageSourcePolicy.ts. The segmented radio group becomes a dropdown (select), and the
-//! selected option's description is shown as the field help text.
+//! and usageSourcePolicy.ts. Ported: the segmented option buttons (radio group), a click saves
+//! the source at once, and the selected option's description is the field help text.
+//! Not ported: the busy state (the GPUI save is synchronous, so nothing is pending) and the inline
+//! error (set_usage_source is infallible and SettingsView::update swallows save() errors).
+//! Labels and descriptions without a locale key stay English literals (see the TODO locale line).
 use super::*;
 
 /// Label or description text: a fixed English literal or a locale key.
@@ -357,13 +360,42 @@ impl SettingsView {
             }
             options.push((o.value.to_string(), label));
         }
-        // Not ported to GPUI yet: the segmented radio buttons, the busy state and inline error text.
-        // A failed save goes to stderr, as in azure_api_version.rs.
-        let control = self.select(
-            "usage-source",
-            options,
-            &selected,
-            |this, v, cx| {
+        // Segmented option buttons, styled like settings_window.rs `button()`. A click saves at
+        // once; set_usage_source is infallible, so there is no inline error path.
+        let mut row = div().flex().flex_wrap().gap(px(6.0));
+        for (i, (value, label)) in options.into_iter().enumerate() {
+            let active = value == selected;
+            let picked = value;
+            let opt = div()
+                .id(("usage-source", i))
+                .flex_none()
+                .h(px(27.0))
+                .px(px(12.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(6.0))
+                .border_1()
+                .text_size(px(12.48))
+                .font_weight(FontWeight(600.0))
+                .whitespace_nowrap()
+                .cursor_pointer()
+                .child(label);
+            let opt = if active {
+                opt.text_color(rgb(ACCENT))
+                    .bg(gpui::rgba(0x0a84ff26))
+                    .border_color(gpui::rgba(0x0a84ff4d))
+            } else {
+                opt.text_color(rgb(TEXT_2))
+                    .bg(white(0.06))
+                    .border_color(white(0.1))
+                    .hover(|s| {
+                        s.bg(white(0.1))
+                            .text_color(rgb(TEXT))
+                            .border_color(white(0.18))
+                    })
+            };
+            row = row.child(opt.on_click(cx.listener(move |this, _, _, cx| {
                 let Some(id) = this
                     .nav
                     .provider
@@ -372,11 +404,11 @@ impl SettingsView {
                 else {
                     return;
                 };
-                let value = v.to_string();
+                let value = picked.clone();
                 this.update(cx, |s| s.set_usage_source(id, value));
-            },
-            cx,
-        );
+            })));
+        }
+        let control = row.into_any_element();
         Self::group(
             None,
             vec![Self::field(self.t(K::UsageSource), description, control)],

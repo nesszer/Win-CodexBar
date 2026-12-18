@@ -2,8 +2,8 @@
 //! with its saved value, validation (validate_provider_workspace_value) and a Save button.
 //! Enter in the box and the Save button both save. Save is enabled only when the draft differs
 //! from the saved value. The LiteLLM base URL cannot change while a LiteLLM API key is saved (the
-//! Tauri retarget rule). Not ported: the busy state and the inline save-error line; save errors go
-//! to stderr only. Blur-save is not supported. Labels with no locale key are English literals (TODO locale).
+//! Tauri retarget rule). Save errors show inline. Not ported: the busy state. Blur-save is not
+//! supported (Tauri has none). Labels with no locale key are English literals (TODO locale).
 use super::*;
 use codexbar::locale::LocaleKey as K;
 use codexbar::settings::{ApiKeys, validate_provider_workspace_value};
@@ -170,10 +170,13 @@ impl SettingsView {
                 let next = match validate_provider_workspace_value(id, &raw) {
                     Ok(next) => next,
                     Err(e) => {
-                        eprintln!("settings: {cli} workspace id: {e}");
+                        this.prov_error_set(&key, Some(e.to_string()));
+                        cx.notify();
                         return;
                     }
                 };
+                this.prov_error_set(&key, None);
+                cx.notify();
                 if next == this.settings.workspace_id(id).trim() {
                     return;
                 }
@@ -181,9 +184,12 @@ impl SettingsView {
                     let current = this.settings.workspace_id(id).trim().trim_end_matches('/');
                     let proposed = next.trim_end_matches('/');
                     if !current.eq_ignore_ascii_case(proposed) && ApiKeys::load().has_key(cli) {
-                        eprintln!(
-                            "settings: {cli} base URL not changed: remove the saved API key first"
+                        // TODO locale
+                        this.prov_error_set(
+                            &key,
+                            Some("The LiteLLM base URL can't change while an API key is saved. Remove the key first.".to_string()),
                         );
+                        cx.notify();
                         return;
                     }
                 }
@@ -204,30 +210,24 @@ impl SettingsView {
         );
         let changed = input.read(cx).text().trim() != saved;
         let s2 = save.clone();
-        let control = div()
-            .flex()
-            .flex_col()
-            .gap(px(6.0))
-            .child(input)
-            .child(
-                div().flex().gap(px(8.0)).child(
-                    Self::button("workspace-save", self.t(K::Save), changed)
-                        .on_click(cx.listener(move |this, _, _, cx| s2(this, cx))),
-                ),
-            )
-            .into_any_element();
+        let mut control = div().flex().flex_col().gap(px(6.0)).child(input).child(
+            div().flex().gap(px(8.0)).child(
+                Self::button("workspace-save", self.t(K::Save), changed)
+                    .on_click(cx.listener(move |this, _, _, cx| s2(this, cx))),
+            ),
+        );
+        if let Some(err) = self.prov_error(&key) {
+            control = control.child(err);
+        }
+        let control = control.into_any_element();
 
         cred_section(
             self.extra_text(copy.title),
-            vec![
-                SettingsView::field(
-                    self.extra_text(copy.label),
-                    Some(self.extra_text(copy.help)),
-                    control,
-                ),
-                // TODO locale
-                cred_caption("Save errors are written to the log, not shown here yet."),
-            ],
+            vec![SettingsView::field(
+                self.extra_text(copy.label),
+                Some(self.extra_text(copy.help)),
+                control,
+            )],
         )
     }
 }

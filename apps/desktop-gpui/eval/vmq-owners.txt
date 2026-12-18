@@ -1,14 +1,31 @@
 # Files each parallel worker may edit (paths from the repo root, bash globs).
 # vmq.sh builds HEAD plus only the named worker's files.
 trend: apps/desktop-gpui/src/settings_window/usage_pane/trend.rs apps/desktop-gpui/src/settings_window/usage_pane/trend/** apps/desktop-gpui/eval/trend-*
-activity: apps/desktop-gpui/src/settings_window/usage_pane/activity.rs apps/desktop-gpui/src/settings_window/usage_pane/activity/** apps/desktop-gpui/eval/activity-*
-share: apps/desktop-gpui/src/settings_window/usage_pane/share.rs apps/desktop-gpui/src/settings_window/usage_pane/share/** apps/desktop-gpui/eval/share-*
 notifications: apps/desktop-gpui/src/settings_window/notifications_pane.rs apps/desktop-gpui/src/settings_window/notifications_pane/** apps/desktop-gpui/eval/notifications-*
 menu_bar: apps/desktop-gpui/src/settings_window/menu_bar_pane.rs apps/desktop-gpui/src/settings_window/menu_bar_pane/** apps/desktop-gpui/eval/menu_bar-*
-menu: apps/desktop-gpui/src/settings_window/menu_pane.rs apps/desktop-gpui/src/settings_window/menu_pane/** apps/desktop-gpui/eval/menu-*
-advanced: apps/desktop-gpui/src/settings_window/advanced_pane.rs apps/desktop-gpui/src/settings_window/advanced_pane/** apps/desktop-gpui/eval/advanced-*
-hooks: apps/desktop-gpui/src/settings_window/hooks_pane.rs apps/desktop-gpui/src/settings_window/hooks_pane/** apps/desktop-gpui/eval/hooks-*
-about: apps/desktop-gpui/src/settings_window/about_pane.rs apps/desktop-gpui/src/settings_window/about_pane/** apps/desktop-gpui/src/settings_window/switcher_dialog.rs apps/desktop-gpui/eval/about-*
 providers: apps/desktop-gpui/eval/providers-*
 lead: apps/desktop-gpui/src/** apps/desktop-gpui/eval/** rust/src/**
 batch: apps/desktop-gpui/src/settings_window/menu_bar_pane.rs apps/desktop-gpui/src/settings_window/menu_bar_pane/** apps/desktop-gpui/src/settings_window/advanced_pane.rs apps/desktop-gpui/src/settings_window/advanced_pane/** apps/desktop-gpui/eval/batch-* apps/desktop-gpui/src/settings_window/providers_pane.rs apps/desktop-gpui/src/settings_window/providers_pane/** apps/desktop-gpui/src/settings_window/usage_pane.rs apps/desktop-gpui/src/settings_window/usage_pane/** apps/desktop-gpui/src/settings_window/about_pane.rs apps/desktop-gpui/src/settings_window/about_pane/** apps/desktop-gpui/src/settings_window/switcher_dialog.rs apps/desktop-gpui/src/settings_window/menu_pane.rs
+tokens: apps/desktop-gpui/src/settings_window/providers_pane/token_accounts.rs apps/desktop-gpui/eval/tokens-*
+revoke: apps/desktop-gpui/src/settings_window/providers_pane/credential_storage.rs apps/desktop-gpui/eval/revoke-*
+credfields: apps/desktop-gpui/src/settings_window/providers_pane/credentials_dispatcher/** apps/desktop-gpui/eval/credfields-*
+fields: apps/desktop-gpui/src/settings_window/providers_pane/api_key.rs apps/desktop-gpui/src/settings_window/providers_pane/wayfinder_gateway.rs apps/desktop-gpui/src/settings_window/providers_pane/workbuddy_user_agent.rs apps/desktop-gpui/src/settings_window/providers_pane/quota_warnings.rs apps/desktop-gpui/eval/fields-*
+cookie: apps/desktop-gpui/src/settings_window/providers_pane/cookie.rs apps/desktop-gpui/eval/cookie-*
+accent: apps/desktop-gpui/src/settings_window/providers_pane/accent_color.rs apps/desktop-gpui/eval/accent-*
+options: apps/desktop-gpui/src/settings_window/providers_pane/options.rs apps/desktop-gpui/src/settings_window/providers_pane/quick_actions.rs apps/desktop-gpui/src/settings_window/providers_pane/usage_source.rs apps/desktop-gpui/src/settings_window/providers_pane/usage_item_visibility.rs apps/desktop-gpui/eval/options-*
+pusage: apps/desktop-gpui/src/settings_window/providers_pane/usage.rs apps/desktop-gpui/src/settings_window/providers_pane/usage_details.rs apps/desktop-gpui/src/settings_window/providers_pane/cost.rs apps/desktop-gpui/src/settings_window/providers_pane/identity.rs apps/desktop-gpui/src/model.rs apps/desktop-gpui/eval/pusage-*
+charts: apps/desktop-gpui/src/settings_window/providers_pane/charts.rs apps/desktop-gpui/eval/charts-*
+codexacc: apps/desktop-gpui/src/settings_window/providers_pane/codex_accounts.rs apps/desktop-gpui/eval/codexacc-*
+cgacc: apps/desktop-gpui/src/settings_window/providers_pane/claude_accounts.rs apps/desktop-gpui/src/settings_window/providers_pane/grok_accounts.rs apps/desktop-gpui/eval/cgacc-*
+share: apps/desktop-gpui/src/settings_window/usage_pane/share.rs apps/desktop-gpui/src/settings_window/usage_pane.rs apps/desktop-gpui/eval/share-*
+activity: apps/desktop-gpui/src/settings_window/usage_pane/activity.rs apps/desktop-gpui/eval/activity-*
+advanced: apps/desktop-gpui/src/settings_window/advanced_pane.rs apps/desktop-gpui/src/settings_window/advanced_pane/** apps/desktop-gpui/eval/advanced-*
+about: apps/desktop-gpui/src/settings_window/about_pane.rs apps/desktop-gpui/src/settings_window/about_pane/** apps/desktop-gpui/src/settings_window/switcher_dialog.rs apps/desktop-gpui/eval/about-*
+menu: apps/desktop-gpui/src/settings_window/menu_pane.rs apps/desktop-gpui/src/settings_window/menu_bar_pane.rs apps/desktop-gpui/eval/menu-*
+hooks: apps/desktop-gpui/src/settings_window/hooks_pane.rs apps/desktop-gpui/eval/hooks-*
+floatbar: apps/desktop-gpui/src/floatbar.rs apps/desktop-gpui/eval/floatbar-*
+notify: apps/desktop-gpui/src/notify.rs apps/desktop-gpui/eval/notify-*
+cgclaude: apps/desktop-gpui/src/settings_window/providers_pane/claude_accounts.rs apps/desktop-gpui/eval/cgclaude-*
+cggrok: apps/desktop-gpui/src/settings_window/providers_pane/grok_accounts.rs apps/desktop-gpui/eval/cggrok-*
+optlive: apps/desktop-gpui/src/settings_window/providers_pane/options.rs apps/desktop-gpui/eval/optlive-*
+optrest: apps/desktop-gpui/src/settings_window/providers_pane/quick_actions.rs apps/desktop-gpui/src/settings_window/providers_pane/usage_source.rs apps/desktop-gpui/src/settings_window/providers_pane/usage_item_visibility.rs apps/desktop-gpui/eval/optrest-*

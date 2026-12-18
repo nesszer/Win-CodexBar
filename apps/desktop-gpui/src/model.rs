@@ -1,8 +1,14 @@
 //! Data model for the GPUI tray panel: reads bridge-shaped
 //! `ProviderUsageSnapshot` seeds and ports the row presentation rules of
 //! `apps/desktop-tauri/src/lib/metricRowModel.ts` (English strings only).
+//! The detail fields the rows need beyond `Provider` (inventory, display
+//! details, plan dates, cost limit, forecast, burndown) are parsed into a side
+//! table keyed by provider id (`provider_detail`), so `Provider` literals
+//! elsewhere stay unchanged.
 
 use serde_json::Value;
+use std::collections::HashMap;
+use std::sync::{OnceLock, RwLock};
 
 pub const SESSION_MINUTES: f64 = 300.0;
 pub const WEEK_MINUTES: f64 = 7.0 * 24.0 * 60.0;
@@ -323,15 +329,226 @@ pub fn provider_from_value(v: &Value) -> Option<Provider> {
     })
 }
 
-/// Seed file: one snapshot object or an array of them.
+/// Seed file: one snapshot object or an array of them. Also records the
+/// detail fields (inventory, display details, plan dates, cost limit, session
+/// forecast, burndown) for `provider_detail`.
 pub fn load_providers_from(raw: &str) -> Vec<Provider> {
     let Ok(value) = serde_json::from_str::<Value>(raw) else {
         return Vec::new();
     };
-    match value {
-        Value::Array(items) => items.iter().filter_map(provider_from_value).collect(),
-        other => provider_from_value(&other).into_iter().collect(),
+    let snapshots: Vec<&Value> = match &value {
+        Value::Array(items) => items.iter().collect(),
+        other => vec![other],
+    };
+    record_details(&snapshots);
+    snapshots
+        .into_iter()
+        .filter_map(provider_from_value)
+        .collect()
+}
+
+/// One inventory line, such as reset credits.
+#[derive(Clone, Debug, PartialEq)]
+pub struct InventoryItem {
+    pub title: String,
+    pub available_count: f64,
+    pub next_expires_at: Option<f64>,
+}
+
+/// One display-detail row. Progress is (used, total) when the seed has both.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DisplayDetail {
+    pub section_title: Option<String>,
+    pub title: String,
+    pub value: Option<String>,
+    pub secondary_value: Option<String>,
+    pub progress: Option<(f64, f64)>,
+}
+
+/// Plan dates from the seed subscription block.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PlanDates {
+    pub renews_at: Option<String>,
+    pub renews_at_is_date_only: bool,
+    pub expires_at: Option<String>,
+    pub expires_at_is_date_only: bool,
+}
+
+/// Seed fields that `Provider` does not carry.
+#[derive(Clone, Debug, Default)]
+pub struct ProviderDetail {
+    pub auth_type: Option<String>,
+    pub organization: Option<String>,
+    pub inventory: Vec<InventoryItem>,
+    pub display_details: Vec<DisplayDetail>,
+    pub subscription: Option<PlanDates>,
+    pub cost_limit: Option<f64>,
+    pub cost_resets_at: Option<String>,
+    pub session_forecast: Option<f64>,
+    pub burndown_remaining: Option<f64>,
+}
+
+static DETAILS: OnceLock<RwLock<HashMap<String, ProviderDetail>>> = OnceLock::new();
+
+fn details() -> &'static RwLock<HashMap<String, ProviderDetail>> {
+    DETAILS.get_or_init(|| RwLock::new(HashMap::new()))
+}
+
+/// Detail fields from the last seed load, keyed by provider id.
+pub fn provider_detail(id: &str) -> Option<ProviderDetail> {
+    details().read().ok()?.get(id).cloned()
+}
+
+fn record_details(snapshots: &[&Value]) {
+    if let Ok(mut map) = details().write() {
+        map.clear();
+        for &v in snapshots {
+            if let Some(id) = string(v, "providerId") {
+                map.insert(id, detail_from_value(v));
+            }
+        }
     }
+}
+
+fn detail_from_value(v: &Value) -> ProviderDetail {
+    let inventory = v
+        .get("inventory")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|item| {
+            Some(InventoryItem {
+                title: string(item, "title")?,
+                available_count: num(item, "availableCount")?,
+                next_expires_at: string(item, "nextExpiresAt")
+                    .as_deref()
+                    .and_then(parse_rfc3339),
+            })
+        })
+        .collect();
+    let display_details = v
+        .get("displayDetails")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|item| {
+            Some(DisplayDetail {
+                section_title: string(item, "sectionTitle"),
+                title: string(item, "title")?,
+                value: string(item, "value"),
+                secondary_value: string(item, "secondaryValue"),
+                progress: item
+                    .get("progress")
+                    .and_then(|p| Some((num(p, "used")?, num(p, "total")?))),
+            })
+        })
+        .collect();
+    let subscription = v
+        .get("subscription")
+        .filter(|s| s.is_object())
+        .map(|s| PlanDates {
+            renews_at: string(s, "renewsAt"),
+            renews_at_is_date_only: flag(s, "renewsAtIsDateOnly"),
+            expires_at: string(s, "expiresAt"),
+            expires_at_is_date_only: flag(s, "expiresAtIsDateOnly"),
+        });
+    let cost = v.get("cost");
+    ProviderDetail {
+        auth_type: string(v, "authType"),
+        organization: string(v, "accountOrganization"),
+        inventory,
+        display_details,
+        subscription,
+        cost_limit: cost.and_then(|c| num(c, "limit")),
+        cost_resets_at: cost.and_then(|c| string(c, "resetsAt")),
+        session_forecast: v
+            .get("sessionEquivalentForecast")
+            .and_then(|f| num(f, "estimatedWindowsToExhaustWeekly")),
+        burndown_remaining: v
+            .get("quotaBurndown")
+            .and_then(|b| b.get("samples"))
+            .and_then(Value::as_array)
+            .and_then(|s| s.last())
+            .and_then(|s| num(s, "remainingPercent")),
+    }
+}
+
+/// Session-quota estimate, following the Tauri formatter: one decimal at most,
+/// whole numbers drop the fraction, and a value in (0, 1] takes the singular
+/// unit. Returns (number text, singular).
+pub fn session_estimate(raw: f64) -> Option<(String, bool)> {
+    if !raw.is_finite() {
+        return None;
+    }
+    let rounded = (raw.clamp(0.0, 1e6) * 10.0).round() / 10.0;
+    let display = if (rounded - rounded.round()).abs() < 1e-9 {
+        format!("{}", rounded.round() as i64)
+    } else {
+        format!("{rounded:.1}")
+    };
+    Some((display, rounded > 0.0 && rounded <= 1.0))
+}
+
+/// Relative expiry bucket, as the Tauri reset-time hook picks it.
+#[derive(Debug, PartialEq)]
+pub enum Expiry {
+    DueNow,
+    Minutes(i64),
+    HoursMinutes(i64, i64),
+    DaysHours(i64, i64),
+}
+
+/// Buckets the time left until `at_epoch` (epoch seconds) from `now_epoch`.
+pub fn expiry(at_epoch: f64, now_epoch: f64) -> Expiry {
+    let diff_ms = (at_epoch - now_epoch) * 1000.0;
+    if diff_ms <= 0.0 {
+        return Expiry::DueNow;
+    }
+    let total = (diff_ms / 60_000.0).floor() as i64;
+    let days = total / 1440;
+    let hours = (total % 1440) / 60;
+    let minutes = total % 60;
+    if days > 0 {
+        Expiry::DaysHours(days, hours)
+    } else if hours == 0 {
+        Expiry::Minutes(minutes)
+    } else {
+        Expiry::HoursMinutes(hours, minutes)
+    }
+}
+
+/// English plan date such as "Jan 1, 2027". Date-only values are read as their
+/// calendar day; other timestamps are shown in local time.
+pub fn format_plan_date_en(raw: &str, date_only: bool) -> Option<String> {
+    let date = if date_only {
+        chrono::NaiveDate::parse_from_str(raw.get(..10)?, "%Y-%m-%d").ok()?
+    } else {
+        chrono::DateTime::parse_from_rfc3339(raw)
+            .ok()?
+            .with_timezone(&chrono::Local)
+            .date_naive()
+    };
+    Some(date.format("%b %-d, %Y").to_string())
+}
+
+/// Claude plan note: the renewal date, else the expiry date.
+#[derive(Debug, PartialEq)]
+pub enum PlanNote {
+    Renews(String),
+    Expires(String),
+}
+
+/// Plan note for a provider. Only Claude shows one.
+pub fn claude_plan_note(provider_id: &str, plan: Option<&PlanDates>) -> Option<PlanNote> {
+    if provider_id != "claude" {
+        return None;
+    }
+    let plan = plan?;
+    if let Some(at) = &plan.renews_at {
+        return format_plan_date_en(at, plan.renews_at_is_date_only).map(PlanNote::Renews);
+    }
+    let at = plan.expires_at.as_deref()?;
+    format_plan_date_en(at, plan.expires_at_is_date_only).map(PlanNote::Expires)
 }
 
 /// Spend seed: `{ "period": "30d", "rows": [{ "periodCost": 0.0 }, { "periodCost": null }] }`.
@@ -1067,5 +1284,100 @@ mod tests {
         x.regenerates = false;
         assert_eq!(reset_text(&x, true, now()).as_deref(), Some("Resets now"));
         assert!(reset_text(&x, false, now()).unwrap().starts_with("Resets "));
+    }
+}
+
+#[cfg(test)]
+mod detail_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn detail_parses_seed_fields() {
+        let v = json!({
+            "providerId": "codex",
+            "authType": "oauth",
+            "accountOrganization": "Acme",
+            "inventory": [{"title": "reset-credit", "availableCount": 2, "nextExpiresAt": "2026-12-19T00:00:00+00:00"}],
+            "displayDetails": [{"sectionTitle": "Details", "title": "Requests", "value": "120", "secondaryValue": "of 500", "progress": {"used": 120, "total": 500}}],
+            "subscription": {"renewsAt": "2027-01-01T00:00:00+00:00", "renewsAtIsDateOnly": true},
+            "cost": {"limit": 100, "resetsAt": "2026-12-01T00:00:00+00:00"},
+            "sessionEquivalentForecast": {"estimatedWindowsToExhaustWeekly": 6.5},
+            "quotaBurndown": {"samples": [{"remainingPercent": 70}, {"remainingPercent": 65}]}
+        });
+        let d = detail_from_value(&v);
+        assert_eq!(d.auth_type.as_deref(), Some("oauth"));
+        assert_eq!(d.organization.as_deref(), Some("Acme"));
+        assert_eq!(d.inventory.len(), 1);
+        assert_eq!(d.inventory[0].title, "reset-credit");
+        assert_eq!(d.inventory[0].available_count, 2.0);
+        assert!(d.inventory[0].next_expires_at.is_some());
+        assert_eq!(d.display_details[0].progress, Some((120.0, 500.0)));
+        assert_eq!(
+            d.display_details[0].secondary_value.as_deref(),
+            Some("of 500")
+        );
+        assert_eq!(d.cost_limit, Some(100.0));
+        assert_eq!(
+            d.cost_resets_at.as_deref(),
+            Some("2026-12-01T00:00:00+00:00")
+        );
+        assert_eq!(d.session_forecast, Some(6.5));
+        assert_eq!(d.burndown_remaining, Some(65.0));
+        assert!(
+            d.subscription
+                .as_ref()
+                .is_some_and(|s| s.renews_at_is_date_only)
+        );
+    }
+
+    #[test]
+    fn session_estimate_rounds_and_picks_unit() {
+        assert_eq!(session_estimate(3.04), Some(("3".to_string(), false)));
+        assert_eq!(session_estimate(1.0), Some(("1".to_string(), true)));
+        assert_eq!(session_estimate(0.6), Some(("0.6".to_string(), true)));
+        assert_eq!(session_estimate(0.0), Some(("0".to_string(), false)));
+        assert_eq!(session_estimate(f64::NAN), None);
+    }
+
+    #[test]
+    fn expiry_buckets_match_tauri_thresholds() {
+        let now = 1_000_000.0;
+        assert_eq!(expiry(now - 5.0, now), Expiry::DueNow);
+        assert_eq!(expiry(now + 45.0 * 60.0, now), Expiry::Minutes(45));
+        assert_eq!(expiry(now + 90.0 * 60.0, now), Expiry::HoursMinutes(1, 30));
+        assert_eq!(expiry(now + 26.0 * 3600.0, now), Expiry::DaysHours(1, 2));
+    }
+
+    #[test]
+    fn plan_dates_format_en_and_claude_only() {
+        assert_eq!(
+            format_plan_date_en("2027-01-01T00:00:00+00:00", true).as_deref(),
+            Some("Jan 1, 2027")
+        );
+        assert_eq!(
+            format_plan_date_en("2026-12-31", true).as_deref(),
+            Some("Dec 31, 2026")
+        );
+        assert_eq!(format_plan_date_en("not a date", true), None);
+        let expires = PlanDates {
+            expires_at: Some("2027-03-05".into()),
+            expires_at_is_date_only: true,
+            ..Default::default()
+        };
+        assert_eq!(claude_plan_note("codex", Some(&expires)), None);
+        assert_eq!(
+            claude_plan_note("claude", Some(&expires)),
+            Some(PlanNote::Expires("Mar 5, 2027".into()))
+        );
+        let renews = PlanDates {
+            renews_at: Some("2027-01-01".into()),
+            renews_at_is_date_only: true,
+            ..expires.clone()
+        };
+        assert_eq!(
+            claude_plan_note("claude", Some(&renews)),
+            Some(PlanNote::Renews("Jan 1, 2027".into()))
+        );
     }
 }

@@ -2,18 +2,23 @@
 //! Ported from apps/desktop-tauri/src/surfaces/settings/tabs/UsageSpendTab.tsx (Share, its error line)
 //! and the formatting in apps/desktop-tauri/src/lib/usageSpendSharing.ts (columns, cells, footer, empty state).
 //!
-//! Ported: Share opens a dialog over the Settings window with a preview of the card: title, subtitle,
+//! Share opens a dialog over the Settings window with a preview of the card: title, subtitle,
 //! the six Tauri columns (Provider, the period, 7 days, 30 days, Currency, Source), rows from the visible
 //! summary, the empty state "No spend data yet.", and the footer "Data through <day> · N subscriptions".
-//! "Copy text" puts the same card as tab-separated text on the clipboard. Notices and errors show inside
-//! the dialog. Close and a click on the backdrop close it.
-//!
-//! Not ported: "Save PNG". The Tauri build draws the card to a canvas and downloads a PNG. The GPUI
-//! spike has no PNG encoder crate in apps/desktop-gpui/Cargo.toml, so the button shows a notice instead.
-//! Also not ported: Tauri's check of the summary's IANA timezone (the day is shown from its YYYY-MM-DD value).
+//! The day reads "Oct 1, 2026" only when the summary's dashboardTimezone is a valid IANA name, as in
+//! Tauri; otherwise it shows the raw YYYY-MM-DD value.
+//! "Copy text" puts the same card as tab-separated text on the clipboard. "Save PNG" crops the drawn
+//! card out of the Settings window (Windows: PrintWindow) and writes a PNG (WIC). Notices and errors
+//! show inside the dialog. Close and a click on the backdrop close it.
+
+use std::cell::Cell;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use super::super::MENU_BG;
 use super::*;
+use codexbar::cost_reporting_period::CostTimeZone;
+use gpui::{Bounds, IntoElement, Pixels, Window, canvas};
 
 /// Tauri column widths in px (usageSpendShareColumns colW). They sum to 680, the card's inner width.
 const COL_W: [f32; 6] = [150.0, 130.0, 100.0, 100.0, 70.0, 130.0];
@@ -22,7 +27,6 @@ const CARD_W: f32 = 730.0;
 const ROW_H: f32 = 28.0;
 const SUBTITLE: &str = "Win-CodexBar · local estimates · no account emails";
 const NO_DATA: &str = "No spend data yet.";
-const PNG_NOT_PORTED: &str = "Save PNG is not ported to GPUI yet: it needs a PNG encoder crate that apps/desktop-gpui/Cargo.toml does not list.";
 
 /// State kept in `SpendState.share`.
 #[derive(Default)]
@@ -31,6 +35,8 @@ pub(crate) struct ShareState {
     pub(crate) card: Option<ShareCard>,
     /// Dialog notice: Ok is informational, Err is an error.
     pub(crate) notice: Option<Result<String, String>>,
+    /// Card bounds in window pixels, recorded by `card_bounds_probe` on each paint (Save PNG crops them).
+    pub(crate) card_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
 }
 
 /// The card as shown in the dialog and copied as text. Built once when Share is clicked.
@@ -83,11 +89,15 @@ pub(crate) fn columns(period: &str) -> [String; 6] {
     .map(|s| s.to_string())
 }
 
-/// formatUsageSpendReportingDay: "2026-10-01" becomes "Oct 1, 2026". Anything else is shown as given.
-pub(crate) fn reporting_day_label(day: &str) -> String {
+/// formatUsageSpendReportingDay: "2026-10-01" becomes "Oct 1, 2026" when `zone` is a valid IANA
+/// timezone (Tauri checks it with Intl; an empty or unknown zone keeps the raw day). The zone never
+/// moves the day. Anything else is shown as given.
+pub(crate) fn reporting_day_label(day: &str, zone: &str) -> String {
     match chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d") {
-        Ok(date) => date.format("%b %-d, %Y").to_string(),
-        Err(_) => day.to_string(),
+        Ok(date) if CostTimeZone::is_valid_identifier(zone) => {
+            date.format("%b %-d, %Y").to_string()
+        }
+        _ => day.to_string(),
     }
 }
 
@@ -108,7 +118,7 @@ pub(crate) fn footer_text(summary: &Value) -> String {
     }
     format!(
         "Data through {} · {}",
-        reporting_day_label(day),
+        reporting_day_label(day, string(summary, "dashboardTimezone")),
         subscription_caption(array(summary, "rows").len())
     )
 }
@@ -185,11 +195,9 @@ impl SettingsView {
             .unwrap_or(self.settings.spend_dashboard_period);
         let period_label = self.period_label(period, false).to_string();
         let title = self.t(K::UsageSpendTitle).to_string();
-        self.spend.share = ShareState {
-            open: true,
-            card: Some(build_card(&summary, &title, &period_label)),
-            notice: None,
-        };
+        self.spend.share.open = true;
+        self.spend.share.card = Some(build_card(&summary, &title, &period_label));
+        self.spend.share.notice = None;
         cx.notify();
     }
 
@@ -232,6 +240,7 @@ impl SettingsView {
             .border_1()
             .border_color(rgb(0x243044))
             .rounded(px(10.0))
+            .relative()
             .child(
                 div()
                     .text_size(px(16.0))
@@ -252,7 +261,8 @@ impl SettingsView {
                     .text_size(px(12.0))
                     .text_color(rgb(0x8b9bb4))
                     .child(SharedString::from(card.footer.clone())),
-            );
+            )
+            .child(card_bounds_probe(self.spend.share.card_bounds.clone()));
 
         let notice = self.spend.share.notice.clone().map(|result| {
             let (msg, color) = match result {
@@ -281,12 +291,8 @@ impl SettingsView {
                 )),
             )
             .child(
-                Self::button("share-png", "Save PNG".into(), false).on_click(cx.listener(
-                    |this, _, _, cx| {
-                        this.spend.share.notice = Some(Err(PNG_NOT_PORTED.to_string()));
-                        cx.notify();
-                    },
-                )),
+                Self::button("share-png", "Save PNG".into(), false)
+                    .on_click(cx.listener(|this, _, window, cx| this.save_share_png(window, cx))),
             )
             .child(
                 Self::button("share-close", self.t(K::WindowClose), false).on_click(cx.listener(
@@ -331,6 +337,234 @@ impl SettingsView {
                 .into_any_element(),
         )
     }
+}
+
+/// Raw BGRA pixels of the cropped card, alpha forced opaque.
+pub(crate) struct CardImage {
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) bgra: Vec<u8>,
+}
+
+/// Paints nothing. It records where the card was laid out, so Save PNG can crop it.
+fn card_bounds_probe(slot: Rc<Cell<Option<Bounds<Pixels>>>>) -> impl IntoElement {
+    canvas(move |bounds, _, _| slot.set(Some(bounds)), |_, _, _, _| {})
+        .absolute()
+        .inset_0()
+}
+
+impl SettingsView {
+    /// Save PNG: crops the card from the last paint, then asks where to save it.
+    fn save_share_png(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(bounds) = self.spend.share.card_bounds.get() else {
+            self.spend.share.notice = Some(Err("Open the share dialog first.".to_string())); // TODO locale
+            cx.notify();
+            return;
+        };
+        let image = match capture_card(window, bounds) {
+            Ok(image) => image,
+            Err(err) => {
+                self.spend.share.notice = Some(Err(err));
+                cx.notify();
+                return;
+            }
+        };
+        let dir = std::env::var_os("USERPROFILE")
+            .map(|home| PathBuf::from(home).join("Documents"))
+            .unwrap_or_else(|| PathBuf::from("."));
+        let rx = cx.prompt_for_new_path(&dir, Some("codexbar-usage-spend.png"));
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(path))) = rx.await else {
+                return;
+            };
+            let result = encode_png(&image, &path).map(|_| format!("Saved {}", path.display())); // TODO locale
+            this.update(cx, |this, cx| {
+                this.spend.share.notice = Some(result);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+}
+
+#[cfg(windows)]
+const PW_CLIENTONLY_RENDERFULL: u32 = 3; // PW_CLIENTONLY | PW_RENDERFULLCONTENT
+
+/// Copies the card's rectangle out of a top-down 32-bit client bitmap.
+#[cfg(windows)]
+fn crop_bgra(src: *const u8, win_w: i32, x0: i32, y0: i32, cw: i32, ch: i32) -> CardImage {
+    let mut bgra = Vec::with_capacity((cw * ch * 4) as usize);
+    for row in 0..ch {
+        let start = (((y0 + row) * win_w + x0) * 4) as usize;
+        // SAFETY: the bitmap is win_w * win_h pixels and the crop lies inside it (clamped in capture_card).
+        let line = unsafe { std::slice::from_raw_parts(src.add(start), (cw * 4) as usize) };
+        bgra.extend_from_slice(line);
+    }
+    for px in bgra.chunks_exact_mut(4) {
+        px[3] = 255;
+    }
+    CardImage {
+        width: cw as u32,
+        height: ch as u32,
+        bgra,
+    }
+}
+
+/// Renders the Settings window with PrintWindow into a DIB and crops the card's rectangle.
+#[cfg(windows)]
+fn capture_card(window: &Window, card: Bounds<Pixels>) -> Result<CardImage, String> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use windows::Win32::Foundation::{HWND, RECT};
+    use windows::Win32::Graphics::Gdi::{
+        BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS,
+        DeleteDC, DeleteObject, HGDIOBJ, SelectObject,
+    };
+    use windows::Win32::Storage::Xps::{PRINT_WINDOW_FLAGS, PrintWindow};
+    use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
+
+    let Ok(handle) = HasWindowHandle::window_handle(window) else {
+        return Err("The Settings window has no native handle.".to_string()); // TODO locale
+    };
+    let RawWindowHandle::Win32(raw) = handle.as_raw() else {
+        return Err("Save PNG needs a Win32 window.".to_string()); // TODO locale
+    };
+    let hwnd = HWND(raw.hwnd.get() as *mut core::ffi::c_void);
+
+    let mut client = RECT::default();
+    unsafe { GetClientRect(hwnd, &mut client) }
+        .map_err(|e| format!("GetClientRect failed: {e}"))?; // TODO locale
+    let win_w = (client.right - client.left).max(1);
+    let win_h = (client.bottom - client.top).max(1);
+
+    // Logical card bounds to physical client pixels, clamped to the window.
+    let scale = window.scale_factor();
+    let (left, top) = (f32::from(card.origin.x), f32::from(card.origin.y));
+    let (right, bottom) = (
+        left + f32::from(card.size.width),
+        top + f32::from(card.size.height),
+    );
+    let x0 = ((left * scale).floor() as i32).clamp(0, win_w - 1);
+    let y0 = ((top * scale).floor() as i32).clamp(0, win_h - 1);
+    let x1 = ((right * scale).ceil() as i32).clamp(x0 + 1, win_w);
+    let y1 = ((bottom * scale).ceil() as i32).clamp(y0 + 1, win_h);
+    let (cw, ch) = (x1 - x0, y1 - y0);
+
+    let info = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: win_w,
+            biHeight: -win_h, // negative: top-down rows
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
+    let mut image = None;
+    unsafe {
+        let mem = CreateCompatibleDC(None);
+        if !mem.0.is_null() {
+            if let Ok(dib) = CreateDIBSection(None, &info, DIB_RGB_COLORS, &mut bits, None, 0) {
+                if !bits.is_null() {
+                    let old = SelectObject(mem, HGDIOBJ(dib.0));
+                    if PrintWindow(hwnd, mem, PRINT_WINDOW_FLAGS(PW_CLIENTONLY_RENDERFULL))
+                        .as_bool()
+                    {
+                        image = Some(crop_bgra(bits as *const u8, win_w, x0, y0, cw, ch));
+                    }
+                    SelectObject(mem, old);
+                }
+                let _ = DeleteObject(HGDIOBJ(dib.0));
+            }
+            let _ = DeleteDC(mem);
+        }
+    }
+    image.ok_or_else(|| "Could not capture the share card (PrintWindow failed).".to_string()) // TODO locale
+}
+
+/// Writes the captured card as a PNG through WIC.
+#[cfg(windows)]
+fn encode_png(image: &CardImage, path: &Path) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
+
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    let started = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
+    let result = write_png(image, &wide);
+    if started {
+        unsafe { CoUninitialize() };
+    }
+    result
+}
+
+#[cfg(windows)]
+fn write_png(image: &CardImage, wide_path: &[u16]) -> Result<(), String> {
+    use windows::Win32::Graphics::Imaging::{
+        CLSID_WICImagingFactory, GUID_ContainerFormatPng, GUID_WICPixelFormat32bppBGRA,
+        IWICImagingFactory, WICBitmapEncoderNoCache,
+    };
+    use windows::Win32::System::Com::StructuredStorage::IPropertyBag2;
+    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, IStream};
+    use windows::core::{IUnknown, Interface, PCWSTR};
+
+    const GENERIC_WRITE: u32 = 0x4000_0000;
+    fn wic<T>(r: windows::core::Result<T>, what: &str) -> Result<T, String> {
+        r.map_err(|e| format!("{what}: {e}")) // TODO locale
+    }
+    unsafe {
+        let factory: IWICImagingFactory = wic(
+            CoCreateInstance(
+                &CLSID_WICImagingFactory,
+                None::<&IUnknown>,
+                CLSCTX_INPROC_SERVER,
+            ),
+            "WIC factory",
+        )?;
+        let stream = wic(factory.CreateStream(), "WIC stream")?;
+        wic(
+            stream.InitializeFromFilename(PCWSTR(wide_path.as_ptr()), GENERIC_WRITE),
+            "WIC open file",
+        )?;
+        let istream: IStream = wic(stream.cast(), "WIC stream cast")?;
+        let encoder = wic(
+            factory.CreateEncoder(&GUID_ContainerFormatPng, std::ptr::null()),
+            "WIC encoder",
+        )?;
+        wic(
+            encoder.Initialize(&istream, WICBitmapEncoderNoCache),
+            "WIC encoder init",
+        )?;
+        let mut frame = None;
+        let mut props = None;
+        wic(encoder.CreateNewFrame(&mut frame, &mut props), "WIC frame")?;
+        let Some(frame) = frame else {
+            return Err("WIC returned no frame.".to_string()); // TODO locale
+        };
+        wic(frame.Initialize(None::<&IPropertyBag2>), "WIC frame init")?;
+        wic(frame.SetSize(image.width, image.height), "WIC size")?;
+        let mut format = GUID_WICPixelFormat32bppBGRA;
+        wic(frame.SetPixelFormat(&mut format), "WIC pixel format")?;
+        wic(
+            frame.WritePixels(image.height, image.width * 4, &image.bgra),
+            "WIC pixels",
+        )?;
+        wic(frame.Commit(), "WIC frame commit")?;
+        wic(encoder.Commit(), "WIC commit")?;
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn capture_card(_window: &Window, _card: Bounds<Pixels>) -> Result<CardImage, String> {
+    Err("Save PNG is only available on Windows.".to_string()) // TODO locale
+}
+
+#[cfg(not(windows))]
+fn encode_png(_image: &CardImage, _path: &Path) -> Result<(), String> {
+    Err("Save PNG is only available on Windows.".to_string()) // TODO locale
 }
 
 #[cfg(test)]
@@ -391,18 +625,51 @@ mod tests {
 
     #[test]
     fn reporting_day_is_long_form_or_raw() {
-        assert_eq!(reporting_day_label("2026-10-01"), "Oct 1, 2026");
-        assert_eq!(reporting_day_label("not-a-day"), "not-a-day");
+        assert_eq!(
+            reporting_day_label("2026-10-01", "America/Los_Angeles"),
+            "Oct 1, 2026"
+        );
+        assert_eq!(
+            reporting_day_label("not-a-day", "America/Los_Angeles"),
+            "not-a-day"
+        );
+    }
+
+    #[test]
+    fn timezone_keeps_the_day_or_falls_back() {
+        assert_eq!(
+            reporting_day_label("2026-10-01", "Pacific/Kiritimati"),
+            "Oct 1, 2026"
+        );
+        assert_eq!(
+            reporting_day_label("2026-10-01", "Pacific/Norfolk"),
+            "Oct 1, 2026"
+        );
+        assert_eq!(reporting_day_label("2026-10-01", "Not/AZone"), "2026-10-01");
+        assert_eq!(reporting_day_label("2026-10-01", ""), "2026-10-01");
+        assert_eq!(
+            reporting_day_label("2026-02-31", "America/Los_Angeles"),
+            "2026-02-31"
+        );
+    }
+
+    #[test]
+    fn footer_falls_back_to_raw_day_without_valid_zone() {
+        let bad = json!({"reportingDay": "2026-12-18", "dashboardTimezone": "Not/AZone", "rows": [codex_row()]});
+        assert_eq!(
+            footer_text(&bad),
+            "Data through 2026-12-18 · 1 subscription"
+        );
     }
 
     #[test]
     fn footer_counts_subscriptions() {
-        let one = json!({"reportingDay": "2026-12-18", "rows": [codex_row()]});
+        let one = json!({"reportingDay": "2026-12-18", "dashboardTimezone": "America/Los_Angeles", "rows": [codex_row()]});
         assert_eq!(
             footer_text(&one),
             "Data through Dec 18, 2026 · 1 subscription"
         );
-        let two = json!({"reportingDay": "2026-12-18", "rows": [codex_row(), codex_row()]});
+        let two = json!({"reportingDay": "2026-12-18", "dashboardTimezone": "America/Los_Angeles", "rows": [codex_row(), codex_row()]});
         assert_eq!(
             footer_text(&two),
             "Data through Dec 18, 2026 · 2 subscriptions"

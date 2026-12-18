@@ -1,10 +1,10 @@
-//! Tauri: apps/desktop-tauri/src/surfaces/settings/providers/sections/IdentitySection.tsx (127 lines).
-//! Ported: the enable toggle (ProviderEnabled), the refresh button (ActionRefresh, refreshes all
-//! providers because GPUI has no per-provider refresh), and the Source, Updated, Account and Plan
-//! rows. Account is hidden when hide_personal_info is on, as in Tauri. AuthType is a captioned row
-//! because the GPUI model has no auth type yet. The header (title, subtitle) lives in providers_pane.rs.
+//! Ported: the enable toggle (ProviderEnabled), the refresh button (ActionRefresh, refreshes all providers because
+//! GPUI has no per-provider refresh), and the Source, Updated, Account and Plan rows. Account is hidden when
+//! hide_personal_info is on, as in Tauri; otherwise it is the email, else the seed's organization. AuthType comes from
+//! the seed when it carries one, otherwise it is a captioned row. The header (title, subtitle) lives in providers_pane.rs.
+
 use super::*;
-use crate::model::relative_updated;
+use crate::model::{provider_detail, relative_updated};
 use crate::white;
 use gpui::Hsla;
 
@@ -91,11 +91,22 @@ impl SettingsView {
                 ));
             }
             if !hide {
-                if let Some(email) = entry.email.as_deref().filter(|e| !e.trim().is_empty()) {
+                // Email first, then the seed's organization (Tauri: email || organization).
+                let account = entry
+                    .email
+                    .as_deref()
+                    .filter(|e| !e.trim().is_empty())
+                    .map(str::to_string)
+                    .or_else(|| {
+                        provider_detail(cli)
+                            .and_then(|d| d.organization)
+                            .filter(|o| !o.trim().is_empty())
+                    });
+                if let Some(account) = account {
                     rows.push(SettingsView::field(
                         self.t(K::Account),
                         None,
-                        value_text(email.to_string()),
+                        value_text(account),
                     ));
                 }
             }
@@ -109,12 +120,14 @@ impl SettingsView {
                 };
                 rows.push(SettingsView::field(self.t(K::Plan), None, value_text(plan)));
             }
-            // Auth type and organization are not in the GPUI model yet.
-            rows.push(SettingsView::field(
-                self.t(K::AuthType),
-                None,
-                not_ported_value(),
-            ));
+            let auth = provider_detail(cli)
+                .and_then(|d| d.auth_type)
+                .filter(|a| !a.trim().is_empty());
+            let auth_control = match auth {
+                Some(auth) => value_text(auth),
+                None => not_ported_value(),
+            };
+            rows.push(SettingsView::field(self.t(K::AuthType), None, auth_control));
         }
 
         SettingsView::group(None, rows, None)
