@@ -72,7 +72,7 @@ pub struct TrendModel {
     pub buckets: Vec<Bucket>,
     /// None when there are no drawable buckets.
     pub total: Option<f64>,
-    /// Index into \`buckets\` of the first bucket with the largest total.
+    /// Index into `buckets` of the first bucket with the largest total.
     pub peak: Option<usize>,
     pub y_max: f64,
     /// Local day of an hourly model.
@@ -165,7 +165,7 @@ fn civil_from_days(ordinal: i64) -> (i64, i64, i64) {
     (if m <= 2 { y + 1 } else { y }, m, d)
 }
 
-/// Bucket size for a window of \`days\` days.
+/// Bucket size for a window of `days` days.
 pub fn overview_unit(days: i64) -> Unit {
     if days > MONTHLY_AFTER_DAYS {
         Unit::Month
@@ -319,8 +319,8 @@ fn make_slots(domain: Range, unit: Unit, first_weekday: i64) -> Vec<Slot> {
     slots
 }
 
-/// Daily overview over the window, or over \`focus\` when a slot was drilled into.
-/// \`source_id\` keeps only that source.
+/// Daily overview over the window, or over `focus` when a slot was drilled into.
+/// `source_id` keeps only that source.
 pub fn build_daily_trend_model(
     trend: &SpendTrend,
     focus: Option<Range>,
