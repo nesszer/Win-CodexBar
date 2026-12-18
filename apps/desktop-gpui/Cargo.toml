@@ -47,5 +47,8 @@ tray-icon = { path = "../../vendor/tray-icon" }
 
 [profile.release]
 opt-level = 3
-lto = "thin"
+# Fat LTO, one codegen unit and no unwinding tables: smaller exe, faster start.
+lto = true
+codegen-units = 1
+panic = "abort"
 strip = true

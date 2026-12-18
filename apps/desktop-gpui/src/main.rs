@@ -1334,11 +1334,10 @@ fn open_flyout(anchor: Option<tray::Anchor>, cx: &mut App) {
 
 fn main() {
     let seeded = seed_mode();
-    let (providers, spend, sources) = if seeded {
-        (load_providers(), load_spend(), load_seed_accounts())
-    } else {
-        (Vec::new(), None, None)
-    };
+    // Read the seed files on a side thread while the platform starts up;
+    // the window still opens with the data, so the panel height is right.
+    let seed_loads = seeded
+        .then(|| std::thread::spawn(|| (load_providers(), load_spend(), load_seed_accounts())));
     application().with_assets(Assets).run(move |cx: &mut App| {
         // A tray app lives on with no windows open; only Quit ends it.
         cx.set_quit_mode(gpui::QuitMode::Explicit);
@@ -1349,6 +1348,10 @@ fn main() {
             KeyBinding::new("left", PrevProvider, None),
         ]);
         text_input::bind_keys(cx);
+        let (providers, spend, sources) =
+            seed_loads
+                .and_then(|h| h.join().ok())
+                .unwrap_or((Vec::new(), None, None));
         let store = cx.new(|_| Store {
             providers,
             spend,
@@ -1357,17 +1360,9 @@ fn main() {
         });
         cx.set_global(StoreGlobal(store));
         cx.set_global(Flyout::default());
-        tray::install(cx);
-        if let Err(e) = hotkey::install(cx) {
-            eprintln!("hotkey: {e}");
-        }
         // CODEXBAR_PROOF_MODE=floatbar opens only the float bar;
         // settings:<tab> opens only Settings on that tab.
         let proof = std::env::var("CODEXBAR_PROOF_MODE").ok();
-        // Proof runs never bind a port (as in the Tauri shell).
-        if proof.is_none() {
-            settings_window::advanced_pane::http_server::start_saved();
-        }
         if proof.as_deref() == Some("floatbar") {
             floatbar::open(cx);
         } else if let Some(tab) = proof.as_deref().and_then(|p| p.strip_prefix("settings:")) {
@@ -1378,10 +1373,38 @@ fn main() {
             if seeded || proof.is_some() {
                 open_flyout(None, cx);
             }
-            if codexbar::settings::Settings::load().float_bar_enabled {
-                floatbar::open(cx);
-            }
         }
+        // The tray icon, hotkey, HTTP server and saved float bar come after
+        // the first window has been asked for, so they don't delay it.
+        let bind_port = proof.is_none();
+        let opens_floatbar = proof
+            .as_deref()
+            .is_none_or(|p| p != "floatbar" && !p.starts_with("settings:"));
+        cx.spawn(async move |cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(1))
+                .await;
+            cx.update(|cx| {
+                tray::install(cx);
+                if let Err(e) = hotkey::install(cx) {
+                    eprintln!("hotkey: {e}");
+                }
+                // Proof runs never bind a port (as in the Tauri shell).
+                if bind_port {
+                    settings_window::advanced_pane::http_server::start_saved();
+                }
+            });
+            if opens_floatbar {
+                let on = cx
+                    .background_executor()
+                    .spawn(async { codexbar::settings::Settings::load().float_bar_enabled })
+                    .await;
+                if on {
+                    cx.update(floatbar::open);
+                }
+            }
+        })
+        .detach();
         if !seeded {
             refresh_all(cx);
             // auto_refresh: the saved interval (none when Manual), floored
