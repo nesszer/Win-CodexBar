@@ -51,3 +51,14 @@ r4codex: apps/desktop-gpui/src/settings_window/providers_pane/codex_accounts.rs
 r4misc: apps/desktop-gpui/src/floatbar.rs apps/desktop-gpui/src/settings_window/providers_pane/quota_warnings.rs apps/desktop-gpui/src/settings_window/providers_pane/credential_storage.rs apps/desktop-gpui/src/settings_window/providers_pane/issue_notice.rs apps/desktop-gpui/src/usage_spend/** apps/desktop-gpui/src/settings_window/providers_pane/token_accounts.rs
 r4panel2: apps/desktop-gpui/src/settings_window/providers_pane/claude_accounts.rs apps/desktop-gpui/src/claude_reconcile.rs apps/desktop-gpui/src/settings_window/providers_pane/quick_actions.rs
 r4model: apps/desktop-gpui/src/model.rs apps/desktop-gpui/src/live.rs apps/desktop-gpui/src/settings_window/providers_pane/burndown.rs apps/desktop-gpui/src/settings_window/providers_pane/usage_details.rs
+r5adv: apps/desktop-gpui/src/settings_window/advanced_pane.rs
+r5deepseek: apps/desktop-gpui/src/settings_window/providers_pane/deepseek.rs apps/desktop-gpui/src/notify.rs
+r5notice: apps/desktop-gpui/src/settings_window/providers_pane/issue_notice.rs
+r5swap: apps/desktop-gpui/src/settings_window/providers_pane/claude_swap_accounts.rs
+r5live: apps/desktop-gpui/src/live.rs apps/desktop-gpui/src/model.rs apps/desktop-gpui/src/main.rs
+r5quota: apps/desktop-gpui/src/settings_window/providers_pane/quota_warnings.rs apps/desktop-gpui/src/text_input.rs
+r5pace: apps/desktop-gpui/src/settings_window/providers_pane/pace_chart.rs apps/desktop-gpui/src/settings_window/providers_pane/usage_details.rs
+r5menu: apps/desktop-gpui/src/settings_window/menu_pane.rs
+r5about: apps/desktop-gpui/src/settings_window/about_pane.rs apps/desktop-gpui/src/settings_window/about_pane/updater.rs
+r5cost: apps/desktop-gpui/src/settings_window/providers_pane/cost.rs apps/desktop-gpui/src/settings_window/providers_pane/identity.rs
+r5ui: apps/desktop-gpui/src/settings_window/providers_pane/usage_item_visibility.rs apps/desktop-gpui/src/settings_window/switcher_dialog.rs apps/desktop-gpui/src/settings_window/providers_pane/charts.rs
