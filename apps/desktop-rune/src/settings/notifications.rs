@@ -7,7 +7,7 @@ use codexbar::locale::LocaleKey as K;
 use codexbar::settings::{NotificationSoundPaths, NotificationSoundTheme, Settings};
 use codexbar::sound::{NotificationSoundEvent, play_alert};
 use rune::tok::TextStyle;
-use rune::{Color, Cx, El, col, el, row, text};
+use rune::{Color, Cx, El, Tx, col, el, row, text};
 use rune_kit::Kit;
 
 use crate::settings::{SettingsWin, ui};
@@ -46,10 +46,11 @@ pub fn view(s: &SettingsWin, _cx: &mut Cx<SettingsWin>, k: &Kit, layer: &mut Vec
             .into_iter()
             .map(|hours| (hours.to_string(), lead_label(s, hours)))
             .collect();
-        ui::select(
+        labelled_select(
             k,
             layer,
             "pace-lead",
+            &s.t(K::PredictivePaceWarningLeadLabel),
             &options,
             &saved_lead.to_string(),
             choose_pace_lead,
@@ -198,10 +199,11 @@ pub fn view(s: &SettingsWin, _cx: &mut Cx<SettingsWin>, k: &Kit, layer: &mut Vec
             "sound-theme",
             &s.t(K::NotificationSoundTheme),
             Some(&s.t(K::NotificationSoundThemeHelper)),
-            ui::select(
+            labelled_select(
                 k,
                 layer,
                 "sound-theme-select",
+                &s.t(K::NotificationSoundTheme),
                 &theme_options,
                 current,
                 choose_theme,
@@ -360,10 +362,31 @@ fn action(
     )
 }
 
+/// `ui::select` with an accessible name: `label` is the field label this select stands for.
+fn labelled_select(
+    k: &Kit,
+    layer: &mut Vec<El>,
+    key: &str,
+    label: &str,
+    options: &[(String, String)],
+    current: &str,
+    choose: fn(&mut SettingsWin, &str),
+) -> El {
+    let opts: Vec<rune_kit::SelectOption> = options
+        .iter()
+        .map(|(id, shown)| rune_kit::SelectOption::new(id.clone(), shown.clone()))
+        .collect();
+    rune_kit::Select::options(key.to_owned(), opts)
+        .label(label)
+        .current(Some(current))
+        .on_choose(move |s: &mut SettingsWin, id: &str, _tx: &mut Tx| choose(s, id))
+        .build(k, layer)
+}
+
 /// The Tauri switch; drawn dimmed and inert when `enabled` is false.
-fn switch(key: &str, on: bool, enabled: bool, flip: fn(&mut SettingsWin, bool)) -> El {
+fn switch(key: &str, label: &str, on: bool, enabled: bool, flip: fn(&mut SettingsWin, bool)) -> El {
     if enabled {
-        return ui::toggle(key, on, flip);
+        return ui::toggle(key, on, flip).label(label);
     }
     let p = ui::pal();
     let (track, knob) = if on {
@@ -373,6 +396,7 @@ fn switch(key: &str, on: bool, enabled: bool, flip: fn(&mut SettingsWin, bool)) 
     };
     el().key(key.to_owned())
         .role("switch")
+        .label(label)
         .checked(on)
         .size(32.0, 18.0)
         .radius(9.0)
@@ -399,7 +423,7 @@ fn toggle_row(
         key,
         &s.t(label),
         Some(&s.t(helper)),
-        switch(&format!("{key}-switch"), on, enabled, flip),
+        switch(&format!("{key}-switch"), &s.t(label), on, enabled, flip),
     )
 }
 

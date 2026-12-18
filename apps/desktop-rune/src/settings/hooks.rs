@@ -14,6 +14,27 @@ use rune_kit::{Kit, TextInput};
 
 use crate::settings::{SettingsWin, ui};
 
+/// `ui::select` with an accessible name: `label` is the field label this select stands for.
+fn labelled_select(
+    k: &Kit,
+    layer: &mut Vec<El>,
+    key: &str,
+    label: &str,
+    options: &[(String, String)],
+    current: &str,
+    choose: fn(&mut SettingsWin, &str),
+) -> El {
+    let opts: Vec<rune_kit::SelectOption> = options
+        .iter()
+        .map(|(id, shown)| rune_kit::SelectOption::new(id.clone(), shown.clone()))
+        .collect();
+    rune_kit::Select::options(key.to_owned(), opts)
+        .label(label)
+        .current(Some(current))
+        .on_choose(move |s: &mut SettingsWin, id: &str, _tx: &mut Tx| choose(s, id))
+        .build(k, layer)
+}
+
 /// One editable text box on a rule. Drafts live in [State::drafts] until commit.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Field {
@@ -327,14 +348,18 @@ pub fn view(s: &SettingsWin, _cx: &mut Cx<SettingsWin>, k: &Kit, layer: &mut Vec
             "hooks-enable-row",
             &enable_label,
             Some(enable_subtitle.as_str()),
-            switch("hooks-enabled", on, !locked, move |s: &mut SettingsWin| {
-                set_enabled(s, !on)
-            }),
+            switch(
+                "hooks-enabled",
+                &enable_label,
+                on,
+                !locked,
+                move |s: &mut SettingsWin| set_enabled(s, !on),
+            ),
         ),
-        ui::note(&s.t(K::HooksTrustWarning)),
+        note_row(&s.t(K::HooksTrustWarning)),
     ];
     if partly_on {
-        enable_fields.push(ui::note(&s.t(K::HooksPartlyOn)));
+        enable_fields.push(note_row(&s.t(K::HooksPartlyOn)));
     }
     let enable_group = ui::group(
         "hooks-enable",
@@ -351,13 +376,13 @@ pub fn view(s: &SettingsWin, _cx: &mut Cx<SettingsWin>, k: &Kit, layer: &mut Vec
     let mut rule_fields = Vec::new();
     match &hooks.load_error {
         Some(error) => rule_fields.push(error_note(&s.tf(K::HooksLoadError, &[error.as_str()]))),
-        None if hooks.rules.is_empty() => rule_fields.push(ui::note(&s.t(K::HooksEmpty))),
+        None if hooks.rules.is_empty() => rule_fields.push(note_row(&s.t(K::HooksEmpty))),
         None => {}
     }
     for (i, rule) in hooks.rules.iter().enumerate() {
         rule_fields.push(rule_row(s, k, layer, i, rule, locked));
     }
-    rule_fields.push(action(
+    rule_fields.push(el().py(10.0).child(action(
         "hooks-add-rule",
         &format!("+ {}", s.t(K::HooksAddRule)),
         !locked && can_add_rule(hooks.rules.len()),
@@ -368,7 +393,7 @@ pub fn view(s: &SettingsWin, _cx: &mut Cx<SettingsWin>, k: &Kit, layer: &mut Vec
                 }
             })
         },
-    ));
+    )));
     if let Some(error) = &hooks.save_error {
         rule_fields.push(error_note(&s.tf(K::HooksSaveError, &[error.as_str()])));
     }
@@ -418,22 +443,25 @@ fn rule_row(
         .center_y()
         .child(switch(
             &format!("hook-{i}-enabled"),
+            &s.t(K::HooksRuleEnabled),
             rule.enabled,
             !locked,
             move |s: &mut SettingsWin| toggle_rule(s, i),
         ))
-        .child(ui::select(
+        .child(labelled_select(
             k,
             layer,
             &format!("hook-{i}-event"),
+            &s.t(K::HooksEvent),
             &event_options,
             &format!("{i}|{}", event.as_str()),
             choose_event,
         ))
-        .child(ui::select(
+        .child(labelled_select(
             k,
             layer,
             &format!("hook-{i}-provider"),
+            &s.t(K::HooksProvider),
             &provider_options,
             &provider_current,
             choose_provider,
@@ -567,16 +595,24 @@ fn label(content: &str) -> El {
         .color(ui::pal().text_2)
 }
 
+/// A note inside a group box, padded like the group's rows.
+fn note_row(content: &str) -> El {
+    el().py(10.0).child(ui::note(content))
+}
+
 fn error_note(content: &str) -> El {
-    text(content)
-        .font(TextStyle::new(12.0, 400.0))
-        .color(ui::pal().error)
-        .wrap()
+    el().py(10.0).child(
+        text(content)
+            .font(TextStyle::new(12.0, 400.0))
+            .color(ui::pal().error)
+            .wrap(),
+    )
 }
 
 /// The enable and per-rule switch. Same look as [ui::toggle], but takes a closure.
 fn switch(
     key: &str,
+    label: &str,
     on: bool,
     enabled: bool,
     flip: impl Fn(&mut SettingsWin) + Send + Sync + 'static,
@@ -592,6 +628,7 @@ fn switch(
     let switch_el = el()
         .key(key.to_owned())
         .role("switch")
+        .label(label)
         .checked(on)
         .size(32.0, 18.0)
         .radius(9.0)
