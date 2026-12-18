@@ -103,7 +103,7 @@ impl SettingsView {
         let meta = id.metadata();
         // Tauri renders nothing when the provider has no dashboard and no status page.
         if meta.dashboard_url.is_none() && meta.status_page_url.is_none() {
-            return div();
+            return div().hidden();
         }
         let mut buttons: Vec<AnyElement> = Vec::new();
         let busy = SWITCH.with(|s| s.borrow().busy);

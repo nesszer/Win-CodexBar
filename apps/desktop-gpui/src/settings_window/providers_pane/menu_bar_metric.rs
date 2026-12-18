@@ -87,7 +87,7 @@ impl SettingsView {
             options.push((selected.clone(), label));
         }
         if options.len() <= 1 {
-            return div();
+            return div().hidden();
         }
         let select = self.select("menu-bar-metric", options, &selected, pick_metric, cx);
         Self::group(

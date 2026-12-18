@@ -474,7 +474,7 @@ impl SettingsView {
 
     pub(crate) fn prov_token_accounts(&self, id: ProviderId, cx: &mut Context<Self>) -> Div {
         let Some(support) = TokenAccountSupport::for_provider(id) else {
-            return div();
+            return div().hidden();
         };
         let key = id.cli_name();
         // Drafts belong to one provider; switching providers clears them.

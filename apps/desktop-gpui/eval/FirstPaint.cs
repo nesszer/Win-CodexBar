@@ -44,12 +44,17 @@ public static class FirstPaint {
     }
   }
 
+  // Skips the outer ring of samples: the window border blends with whatever is
+  // behind the window (a live app behind it kept that ring near 0.97 in round 18).
   public static double Match(int[] a, int[] b) {
-    int same = 0;
+    int same = 0, n = 0;
     for (int i = 0; i < a.Length; i++) {
+      int x = i % 48, y = i / 48;
+      if (x == 0 || y == 0 || x == 47 || y == 47) continue;
+      n++;
       int d = Math.Abs(((a[i] >> 16) & 255) - ((b[i] >> 16) & 255)) + Math.Abs(((a[i] >> 8) & 255) - ((b[i] >> 8) & 255)) + Math.Abs((a[i] & 255) - (b[i] & 255));
       if (d < 24) same++;
     }
-    return (double)same / a.Length;
+    return (double)same / n;
   }
 }

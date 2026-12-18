@@ -132,7 +132,7 @@ impl SettingsView {
         let starts: Vec<i64> = days.iter().map(|d| d.start_time).collect();
         let selected = API_DAY.with(|s| s.borrow().get(key).copied());
         let Some(index) = selected_index(&starts, selected) else {
-            return div();
+            return div().hidden();
         };
         let (text_2, accent) = {
             let palette = crate::theme::current();

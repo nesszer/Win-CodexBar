@@ -25,7 +25,7 @@ impl SettingsView {
     pub(crate) fn prov_cookie_source(&self, id: ProviderId, cx: &mut Context<Self>) -> Div {
         let values = id.cookie_source_values();
         if values.is_empty() {
-            return div();
+            return div().hidden();
         }
         let stored = self.settings.cookie_source(id).to_string();
         let selected = if values.contains(&stored.as_str()) {
