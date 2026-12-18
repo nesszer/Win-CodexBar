@@ -26,6 +26,7 @@ mod issue_notice;
 mod menu_bar_metric;
 mod muse_browser_team;
 mod options;
+mod pace_chart;
 mod quick_actions;
 mod quota_warnings;
 mod region;
