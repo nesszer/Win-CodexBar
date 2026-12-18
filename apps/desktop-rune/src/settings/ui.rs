@@ -8,7 +8,7 @@ use rune::{Color, El, Tx, col, el, row, text};
 
 use super::SettingsWin;
 
-/// Dark palette (GPUI theme.rs `DARK`). Light theme follows in the frame piece.
+/// Palette for the active theme (GPUI theme.rs `DARK` and `LIGHT`).
 pub struct Pal {
     pub bg: Color,
     pub text: Color,
@@ -20,16 +20,39 @@ pub struct Pal {
     pub track: Color,
 }
 
+thread_local! {
+    static DARK: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+}
+
+/// Picks the palette for the next `pal()` call. `mod.rs::view()` calls it from `settings.theme`.
+pub fn set_theme(dark: bool) {
+    DARK.with(|d| d.set(dark));
+}
+
+/// Palette for the active theme.
 pub fn pal() -> Pal {
-    Pal {
-        bg: Color::srgb(0x1c1c1e),
-        text: Color::srgb(0xf5f5f7),
-        text_2: Color::srgb(0x8e8e93),
-        accent: Color::srgb(0x0a84ff),
-        error: Color::srgb(0xff453a),
-        menu_bg: Color::srgb(0x2c2c2e),
-        control: Color::srgb(0xe8e8ea),
-        track: Color::srgb(0x48484a),
+    if DARK.with(|d| d.get()) {
+        Pal {
+            bg: Color::srgb(0x1c1c1e),
+            text: Color::srgb(0xf5f5f7),
+            text_2: Color::srgb(0x8e8e93),
+            accent: Color::srgb(0x0a84ff),
+            error: Color::srgb(0xff453a),
+            menu_bg: Color::srgb(0x2c2c2e),
+            control: Color::srgb(0xe8e8ea),
+            track: Color::srgb(0x48484a),
+        }
+    } else {
+        Pal {
+            bg: Color::srgb(0xffffff),
+            text: Color::srgb(0x1d1d1f),
+            text_2: Color::srgb(0x6e6e73),
+            accent: Color::srgb(0x007aff),
+            error: Color::srgb(0xb91c1c),
+            menu_bg: Color::srgb(0xf5f5f7),
+            control: Color::srgb(0xffffff),
+            track: Color::srgb(0xd1d1d6),
+        }
     }
 }
 
@@ -96,7 +119,7 @@ pub fn field(key: &str, label: &str, desc: Option<&str>, control: El) -> El {
         .gap(12.0)
         .center_y()
         .child(left)
-        .child(control)
+        .child(control.label(label.to_owned()))
 }
 
 /// Footer or help text under a group.

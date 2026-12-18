@@ -7,6 +7,9 @@ use std::cell::RefCell;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use codexbar::core::ProviderId;
+use codexbar::locale::{LocaleKey, get_text};
+use codexbar::settings::Settings;
 use rune::{
     AppHandle, Display, Tray, TrayEvent, TrayIcon, TrayItem, TraySpec, Tx, Waker, WindowOptions,
     WindowsWindowOptions,
@@ -23,6 +26,8 @@ static LAST_BLUR_HIDE: Mutex<Option<Instant>> = Mutex::new(None);
 
 thread_local! {
     static TRAY: RefCell<Option<Tray>> = const { RefCell::new(None) };
+    /// Provider error rows at the top of the tray menu, as (provider id, label).
+    static STATUS_ROWS: RefCell<Vec<(String, String)>> = const { RefCell::new(Vec::new()) };
 }
 
 pub fn publish_handle(handle: AppHandle<PanelState>) {
@@ -73,22 +78,22 @@ pub fn windows_options() -> WindowsWindowOptions {
         .tool_window(true)
 }
 
-pub fn setup(_state: &mut PanelState, _waker: Waker) {
+pub fn setup(state: &mut PanelState, _waker: Waker) {
     refresh::start();
+    let settings = Settings::load();
+    state.lang = settings.ui_language;
     if headless_run() {
         return;
     }
     let spec = TraySpec::new("codexbar", "CodexBar", tray_icon(0.0, None, false))
         .tooltip("CodexBar")
-        .menu(tray_menu());
+        .menu(tray_menu(&settings));
     match Tray::new(spec, forward_tray_event) {
         Ok(tray) => TRAY.with(|slot| *slot.borrow_mut() = Some(tray)),
         Err(err) => eprintln!("CodexBar tray unavailable: {err}"),
     }
 }
 
-/// Rune runs `setup` for headless entry points too (`--snap` and friends), and `rune::is_headless`
-/// stays false without tooling features, so the tray is skipped by reading the flags here.
 fn headless_run() -> bool {
     std::env::args().skip(1).any(|arg| {
         ["--snap", "--tree", "--script", "--html"]
@@ -102,34 +107,130 @@ fn tray_icon(session: f64, weekly: Option<f64>, has_error: bool) -> TrayIcon {
     TrayIcon::rgba(width, height, pixels)
 }
 
-fn tray_menu() -> Vec<TrayItem> {
-    vec![
-        TrayItem::action("open", "Open CodexBar"),
-        TrayItem::action("refresh", "Refresh"),
-        TrayItem::action("settings", "Settings\u{2026}"),
-        TrayItem::action("about", "About CodexBar"),
-        TrayItem::action("quit", "Quit"),
-    ]
+/// The tray menu in the Tauri order: status rows, refresh, pop out, float bar, providers,
+/// settings, updates, about, quit.
+fn tray_menu(settings: &Settings) -> Vec<TrayItem> {
+    let lang = settings.ui_language;
+    let status_rows = STATUS_ROWS.with(|rows| rows.borrow().clone());
+    let mut menu = Vec::new();
+    for (id, label) in status_rows.iter() {
+        menu.push(TrayItem::action(format!("status_{id}"), label.clone()).enabled(false));
+    }
+    if !status_rows.is_empty() {
+        menu.push(TrayItem::Separator);
+    }
+    menu.push(TrayItem::action(
+        "refresh",
+        get_text(lang, LocaleKey::TrayRefreshAll),
+    ));
+    menu.push(TrayItem::action(
+        "pop_out",
+        get_text(lang, LocaleKey::TrayPopOutDashboard),
+    ));
+    menu.push(TrayItem::check(
+        "toggle_float_bar",
+        get_text(lang, LocaleKey::TrayShowFloatBar),
+        settings.float_bar_enabled,
+    ));
+    menu.push(TrayItem::Separator);
+    let providers: Vec<TrayItem> = ProviderId::all()
+        .iter()
+        .copied()
+        .filter(|id| settings.is_provider_listed(*id))
+        .map(|id| {
+            TrayItem::check(
+                format!("toggle_provider:{}", id.cli_name()),
+                id.display_name(),
+                settings.is_provider_enabled(id),
+            )
+        })
+        .collect();
+    if !providers.is_empty() {
+        menu.push(TrayItem::submenu(
+            get_text(lang, LocaleKey::TrayProviders),
+            providers,
+        ));
+        menu.push(TrayItem::Separator);
+    }
+    menu.push(TrayItem::action(
+        "settings",
+        get_text(lang, LocaleKey::TraySettings),
+    ));
+    // No updater is wired on Windows yet, so the row is shown disabled.
+    menu.push(
+        TrayItem::action(
+            "check_for_updates",
+            get_text(lang, LocaleKey::TrayCheckForUpdates),
+        )
+        .enabled(false),
+    );
+    menu.push(TrayItem::action(
+        "about",
+        get_text(lang, LocaleKey::MenuAbout),
+    ));
+    menu.push(TrayItem::Separator);
+    menu.push(TrayItem::action(
+        "quit",
+        get_text(lang, LocaleKey::MenuQuit),
+    ));
+    menu
 }
 
 /// Tray events can arrive on the tray's own thread; the work runs on the app thread.
 fn forward_tray_event(event: TrayEvent) {
     let Some(handle) = handle() else { return };
-    handle.update(move |_, tx| match event {
-        TrayEvent::Activate { .. } => toggle_flyout(tx),
-        TrayEvent::Menu(id) => match id.as_str() {
-            "open" => show_flyout(),
-            "refresh" => refresh::request(),
-            "settings" => apply(PanelAction::Settings, tx),
-            "about" => apply(PanelAction::About, tx),
-            "quit" => apply(PanelAction::Quit, tx),
-            _ => {}
-        },
+    handle.update(move |state, tx| match event {
+        TrayEvent::Activate { .. } => toggle_flyout(state, tx),
+        TrayEvent::Menu(id) => menu_action(state, tx, &id),
         _ => {}
     });
 }
 
-fn toggle_flyout(tx: &mut Tx) {
+fn menu_action(state: &mut PanelState, tx: &mut Tx, id: &str) {
+    match id {
+        "pop_out" => show_flyout(state),
+        "refresh" => refresh::request(),
+        "toggle_float_bar" => update_settings(|s| s.float_bar_enabled = !s.float_bar_enabled),
+        "settings" => apply(PanelAction::Settings, tx),
+        "about" => apply(PanelAction::About, tx),
+        "quit" => apply(PanelAction::Quit, tx),
+        _ => {
+            if let Some(cli) = id.strip_prefix("toggle_provider:") {
+                toggle_provider(cli);
+            }
+        }
+    }
+}
+
+fn toggle_provider(cli: &str) {
+    let Some(id) = ProviderId::all()
+        .iter()
+        .copied()
+        .find(|id| id.cli_name() == cli)
+    else {
+        return;
+    };
+    update_settings(|s| {
+        if s.is_provider_enabled(id) {
+            s.enabled_providers.remove(cli);
+        } else {
+            s.enabled_providers.insert(cli.to_string());
+        }
+    });
+    refresh::request();
+}
+
+/// Changes one setting the way the settings window does: load, change, save, then tell the shell.
+fn update_settings(change: impl FnOnce(&mut Settings)) {
+    let mut settings = Settings::load();
+    change(&mut settings);
+    if let Err(err) = settings.save() {
+        eprintln!("settings: save: {err:#}");
+    }
+    settings_changed(&settings);
+}
+
+fn toggle_flyout(state: &mut PanelState, tx: &mut Tx) {
     if tx.window_visible() {
         tx.close_window();
         return;
@@ -141,12 +242,17 @@ fn toggle_flyout(tx: &mut Tx) {
         .and_then(|slot| *slot)
         .is_some_and(|at| at.elapsed() < BLUR_HIDE_GUARD);
     if !hidden_by_this_click {
-        show_flyout();
+        show_flyout(state);
     }
 }
 
-fn show_flyout() {
+fn show_flyout(state: &mut PanelState) {
     let Some(handle) = handle() else { return };
+    let settings = Settings::load();
+    state.lang = settings.ui_language;
+    if settings.refresh_all_providers_on_menu_open {
+        refresh::request();
+    }
     let scale = rune::primary_display_scale().unwrap_or(1.0);
     let size = (FLYOUT_WIDTH * scale, flyout_height() * scale);
     let tray = TRAY.with(|slot| slot.borrow().as_ref().and_then(Tray::rect));
@@ -200,9 +306,18 @@ pub fn on_focus(_state: &mut PanelState, focused: bool, tx: &mut Tx) {
     tx.close_window();
 }
 
-/// Settings were saved: the tray, flyout and float bar follow. Pieces C10/C11 extend this.
-pub fn settings_changed(settings: &codexbar::settings::Settings) {
+/// Settings were saved: the float bar and the tray menu follow.
+pub fn settings_changed(settings: &Settings) {
     crate::floatbar::sync(settings);
+    refresh_tray_menu(settings);
+}
+
+fn refresh_tray_menu(settings: &Settings) {
+    TRAY.with(|slot| {
+        if let Some(tray) = slot.borrow().as_ref() {
+            tray.set_menu(tray_menu(settings));
+        }
+    });
 }
 
 /// Called from the refresh thread with the bridge-shaped provider values.
@@ -213,7 +328,30 @@ pub fn publish_providers(values: Vec<Value>) {
     handle.update(move |state, _| {
         state.set_providers(values);
         refresh_tray_icon(state);
+        refresh_status_rows(state);
     });
+}
+
+fn refresh_status_rows(state: &PanelState) {
+    let rows: Vec<(String, String)> = state
+        .raw
+        .iter()
+        .filter(|v| !v["error"].is_null())
+        .filter_map(|v| {
+            let id = v["providerId"].as_str()?;
+            let provider = ProviderId::all()
+                .iter()
+                .copied()
+                .find(|p| p.cli_name() == id)?;
+            let error = get_text(state.lang, LocaleKey::TrayStatusRowError);
+            Some((
+                id.to_string(),
+                format!("{}: {error}", provider.display_name()),
+            ))
+        })
+        .collect();
+    STATUS_ROWS.with(|slot| *slot.borrow_mut() = rows);
+    refresh_tray_menu(&Settings::load());
 }
 
 fn refresh_tray_icon(state: &PanelState) {

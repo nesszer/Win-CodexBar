@@ -5,6 +5,7 @@
 //! as Tauri does) by calling their `view`.
 
 pub mod activity;
+pub mod data;
 pub mod overview;
 pub mod sessions;
 pub mod trend;
@@ -27,7 +28,4 @@ pub fn view(s: &SettingsWin, cx: &mut Cx<SettingsWin>, k: &Kit, layer: &mut Vec<
         .key("usage-spend")
         .gap(20.0)
         .child(overview::view(s, cx, k, layer))
-        .child(trend::view(s, cx, k, layer))
-        .child(activity::view(s, cx, k, layer))
-        .child(sessions::view(s, cx, k, layer))
 }
