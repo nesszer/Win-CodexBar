@@ -977,16 +977,22 @@ function updateLocalCheck(root, groups, dryRun, actions) {
   const file = path.join(root, "scripts", "local-check.ps1");
   if (!fs.existsSync(file)) return;
   let text = readText(file);
-  const pkgs = ["codexbar-providers"]
-    .concat(Object.keys(groups).sort().map((g) => `codexbar-providers-${g}`))
-    .map((p) => `"-p", "${p}"`)
-    .join(", ");
-  const re = /('ci-tests-a'\s*\{\s*@\()[^)]*(\)\s*\})/;
+  const re = /('ci-tests-a'\s*\{\s*@\()([^)]*)(\)\s*\})/;
   const m = text.match(re);
   if (!m) {
     actions.push({ kind: "error", path: file, content: "ci-tests-a arm not found" });
     return;
   }
+  // Keep the arm's other packages (e.g. codexbar-provider-kit); only the
+  // facade and group crates are regenerated.
+  const kept = [...m[2].matchAll(/"([A-Za-z0-9_-]+)"/g)]
+    .map((x) => x[1])
+    .filter((p) => p !== "-p" && p !== "codexbar-providers" && !p.startsWith("codexbar-providers-"));
+  const pkgs = [...new Set(kept)]
+    .concat(["codexbar-providers"], Object.keys(groups).sort().map((g) => `codexbar-providers-${g}`))
+    .map((p) => `"-p", "${p}"`)
+    .join(", ");
+  m[2] = m[3];
   const next = `${m[1]}${pkgs}${m[2]}`;
   const replaced = text.replace(re, next);
   if (replaced !== text) {

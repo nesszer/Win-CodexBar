@@ -732,3 +732,16 @@ test("apply and check reject a group name that leaves rust/provider-groups", () 
   assert.equal(fs.existsSync(path.join(root, "..", "escape")), false);
   assert.equal(run(root, "check").status, 1);
 });
+
+test("apply keeps non-group packages in the ci-tests-a arm", () => {
+  const root = makeRepo();
+  const ps1 = path.join(root, "scripts/local-check.ps1");
+  fs.writeFileSync(ps1, fs.readFileSync(ps1, "utf8").replace(/('ci-tests-a'\s*\{\s*@\()/, '$1"-p", "codexbar-provider-kit", '));
+  commitAll(root);
+  run(root, "propose");
+  const r = run(root, "apply");
+  assert.equal(r.status, 0, r.stderr);
+  const arm = fs.readFileSync(ps1, "utf8").match(/'ci-tests-a'[^\n]*/)[0];
+  assert.match(arm, /"codexbar-provider-kit"/);
+  assert.match(arm, /"codexbar-providers-g01"/);
+});
