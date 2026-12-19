@@ -7,7 +7,7 @@ use gpui::TestAppContext;
 use crate::settings_window::{Pane, SettingsView};
 
 fn render_pane(pane: Pane) {
-    let mut cx = TestAppContext::single();
+    let mut cx = super::test_cx();
     cx.update(|app| crate::install_store(Vec::new(), None, None, app));
     let window = cx.add_window(|window, cx| SettingsView::new(pane, window, cx));
     cx.run_until_parked();
@@ -38,17 +38,8 @@ fn settings_about_pane_renders() {
 }
 
 #[test]
-fn settings_pane_ids_map_to_their_panes() {
-    assert_eq!(Pane::from_id("providers"), Pane::Providers);
-    assert_eq!(Pane::from_id("advanced"), Pane::Advanced);
-    assert_eq!(Pane::from_id("hooks"), Pane::Hooks);
-    assert_eq!(Pane::from_id("about"), Pane::About);
-    assert_eq!(Pane::from_id("no-such-pane"), Pane::General);
-}
-
-#[test]
 fn settings_providers_inline_error_sets_and_clears() {
-    let mut cx = TestAppContext::single();
+    let mut cx = super::test_cx();
     cx.update(|app| crate::install_store(Vec::new(), None, None, app));
     let window = cx.add_window(|window, cx| SettingsView::new(Pane::Providers, window, cx));
     cx.run_until_parked();

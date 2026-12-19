@@ -28,7 +28,7 @@ fn assert_window_renders(cx: &mut TestAppContext, window: WindowHandle<SettingsV
 
 #[test]
 fn settings_general_pane_renders_seeded_data() {
-    let mut cx = TestAppContext::single();
+    let mut cx = super::test_cx();
     seed_store(&mut cx, SEED_SNAPSHOT);
     let window = open_pane(&mut cx, Pane::General);
     assert_window_renders(&mut cx, window);
@@ -36,7 +36,7 @@ fn settings_general_pane_renders_seeded_data() {
 
 #[test]
 fn settings_notifications_pane_renders_seeded_data() {
-    let mut cx = TestAppContext::single();
+    let mut cx = super::test_cx();
     seed_store(&mut cx, SEED_SNAPSHOT);
     let window = open_pane(&mut cx, Pane::Notifications);
     assert_window_renders(&mut cx, window);
@@ -44,7 +44,7 @@ fn settings_notifications_pane_renders_seeded_data() {
 
 #[test]
 fn settings_menu_bar_pane_renders_seeded_data() {
-    let mut cx = TestAppContext::single();
+    let mut cx = super::test_cx();
     seed_store(&mut cx, SEED_SNAPSHOT);
     let window = open_pane(&mut cx, Pane::MenuBar);
     assert_window_renders(&mut cx, window);
@@ -52,7 +52,7 @@ fn settings_menu_bar_pane_renders_seeded_data() {
 
 #[test]
 fn settings_menu_pane_renders_seeded_data() {
-    let mut cx = TestAppContext::single();
+    let mut cx = super::test_cx();
     seed_store(&mut cx, SEED_SNAPSHOT);
     let window = open_pane(&mut cx, Pane::Menu);
     assert_window_renders(&mut cx, window);
@@ -60,7 +60,7 @@ fn settings_menu_pane_renders_seeded_data() {
 
 #[test]
 fn settings_menu_bar_pane_renders_with_no_providers() {
-    let mut cx = TestAppContext::single();
+    let mut cx = super::test_cx();
     seed_store(&mut cx, "[]");
     let window = open_pane(&mut cx, Pane::MenuBar);
     assert_window_renders(&mut cx, window);
@@ -77,7 +77,7 @@ fn settings_pane_ids_select_their_panes() {
 
 #[test]
 fn settings_notifications_pane_follows_store_change() {
-    let mut cx = TestAppContext::single();
+    let mut cx = super::test_cx();
     seed_store(&mut cx, SEED_SNAPSHOT);
     let window = open_pane(&mut cx, Pane::Notifications);
     cx.update(|app| {
@@ -94,7 +94,7 @@ fn settings_notifications_pane_follows_store_change() {
 
 #[test]
 fn settings_menu_pane_follows_store_change() {
-    let mut cx = TestAppContext::single();
+    let mut cx = super::test_cx();
     seed_store(&mut cx, SEED_SNAPSHOT);
     let window = open_pane(&mut cx, Pane::Menu);
     cx.update(|app| {

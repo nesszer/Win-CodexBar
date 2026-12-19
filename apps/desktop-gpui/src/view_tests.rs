@@ -1,15 +1,35 @@
 //! GPUI view tests on gpui's test platform (no desktop session).
-//! `SettingsView::new` reads the real settings file, so view tests must not save.
+//! Every test starts from `test_cx`, which points this process's settings at a
+//! temp file, so `Settings::load` and saves never touch the user's real settings,
+//! the start-at-login Run key or the migration marker.
 
-#[path = "view_tests/panes_b.rs"]
+mod panes_a;
 mod panes_b;
+
+use std::sync::Once;
 
 use gpui::TestAppContext;
 
 use crate::model;
 use crate::settings_window::{Pane, SettingsView};
 
-mod panes_a;
+/// A test app context whose settings live in a per-process temp file.
+pub(super) fn test_cx() -> TestAppContext {
+    static ISOLATE: Once = Once::new();
+    ISOLATE.call_once(|| {
+        let dir =
+            std::env::temp_dir().join(format!("codexbar-gpui-view-tests-{}", std::process::id()));
+        let file = dir.join("settings.json");
+        let in_effect = codexbar::settings::set_settings_file_override(file.clone());
+        assert_eq!(in_effect, file, "settings override was already set");
+        assert_eq!(
+            codexbar::settings::Settings::settings_path().as_deref(),
+            Some(file.as_path()),
+            "Settings::load must read the temp file"
+        );
+    });
+    TestAppContext::single()
+}
 
 /// Synthetic seed: one Codex snapshot with an example.com identity.
 const SEED_SNAPSHOT: &str = r#"{
@@ -20,7 +40,7 @@ const SEED_SNAPSHOT: &str = r#"{
 
 #[test]
 fn settings_providers_pane_renders_seeded_data() {
-    let mut cx = TestAppContext::single();
+    let mut cx = test_cx();
     let providers = model::load_providers_from(SEED_SNAPSHOT);
     assert_eq!(providers.len(), 1, "seed should parse into one provider");
 
