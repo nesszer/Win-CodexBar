@@ -18,6 +18,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod accounts;
+mod agent_sessions_view;
 mod claude_reconcile;
 mod currency_rates;
 mod floatbar;
@@ -424,6 +425,8 @@ struct Panel {
     /// The cards on screen, rebuilt when the data, settings or selection change.
     entries: Vec<accounts::Entry>,
     spend: Option<Spend>,
+    /// The agent sessions list, when the setting is on.
+    sessions: Option<Entity<agent_sessions_view::AgentSessions>>,
     /// None is Overview (all cards); Some(i) shows provider i only.
     selected: Option<usize>,
     now: f64,
@@ -468,21 +471,25 @@ impl Panel {
         );
     }
 
-    fn fit_window(&mut self, window: &mut Window) {
+    fn sessions_height(&self, cx: &App) -> f32 {
+        self.sessions.as_ref().map_or(0.0, |s| s.read(cx).height())
+    }
+
+    fn fit_window(&mut self, window: &mut Window, cx: &App) {
         self.rebuild();
         let h = content_height(
             &self.entries,
             self.spend.as_ref(),
             self.selected,
             &self.look,
-        );
+        ) + self.sessions_height(cx);
         window.resize(size(px(PANEL_W), px(h)));
     }
 
     fn select(&mut self, selected: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
         if self.selected != selected {
             self.selected = selected;
-            self.fit_window(window);
+            self.fit_window(window, cx);
             cx.notify();
         }
     }
@@ -497,7 +504,7 @@ impl Panel {
         if self.selected.is_some_and(|i| i >= self.providers.len()) {
             self.selected = None;
         }
-        self.fit_window(window);
+        self.fit_window(window, cx);
         cx.notify();
     }
 
@@ -1058,6 +1065,7 @@ impl Render for Panel {
             .flex()
             .flex_col()
             .children(strip)
+            .children(self.sessions.clone())
             .child(self.grid(cx))
             .child(
                 div()
@@ -1250,7 +1258,12 @@ fn open_flyout(anchor: Option<tray::Anchor>, cx: &mut App) {
     };
     let look = Look::load(&providers, now_secs());
     let shown = entries(&providers, sources.as_ref(), None, &look);
-    let height = content_height(&shown, spend.as_ref(), None, &look);
+    let settings = codexbar::settings::Settings::load();
+    let sessions = settings
+        .agent_sessions_enabled
+        .then(|| cx.new(|cx| agent_sessions_view::AgentSessions::new(&settings, cx)));
+    let sessions_h = sessions.as_ref().map_or(0.0, |s| s.read(cx).height());
+    let height = content_height(&shown, spend.as_ref(), None, &look) + sessions_h;
     let bounds = Bounds::new(
         flyout_origin(anchor, height, cx),
         size(px(PANEL_W), px(height)),
@@ -1277,6 +1290,12 @@ fn open_flyout(anchor: Option<tray::Anchor>, cx: &mut App) {
                     this.sync(window, cx)
                 })
                 .detach();
+                if let Some(sessions) = &sessions {
+                    cx.observe_in(sessions, window, |this: &mut Panel, _, window, cx| {
+                        this.fit_window(window, cx)
+                    })
+                    .detach();
+                }
                 let bounds_sub = cx
                     .observe_window_bounds(window, |this: &mut Panel, window, cx| {
                         this.on_bounds(window, cx)
@@ -1308,6 +1327,7 @@ fn open_flyout(anchor: Option<tray::Anchor>, cx: &mut App) {
                     opened_at: Instant::now(),
                     tracker: Default::default(),
                     _bounds: Some(bounds_sub),
+                    sessions,
                 }
             })
         },
