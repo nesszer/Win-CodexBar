@@ -9,6 +9,8 @@ use gpui::TestAppContext;
 use crate::model;
 use crate::settings_window::{Pane, SettingsView};
 
+mod panes_a;
+
 /// Synthetic seed: one Codex snapshot with an example.com identity.
 const SEED_SNAPSHOT: &str = r#"{
     "providerId": "codex",
