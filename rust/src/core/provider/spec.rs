@@ -343,7 +343,7 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
     spec(P::KimiK2, "kimik2", "Kimi K2 (removed)", "#4C00FF")
         .labels("Balance", "Cash")
         .cookie("platform.moonshot.cn")
-        .cookie_sources(&["auto", "manual", "off"])
+        .cookie_sources(&["manual", "auto", "off"])
         .metadata_name("Moonshot / Kimi Open Platform")
         .credits()
         .dashboard("https://platform.moonshot.ai/console/account")
