@@ -12,7 +12,7 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
@@ -202,6 +202,24 @@ impl MoveTracker {
     }
 }
 
+/// Holds off blur dismiss for this long after a drag starts (Tauri's gesture guard cap).
+pub const GESTURE_GUARD: Duration = Duration::from_secs(15);
+
+/// Whether a drag that began at `began` still suppresses blur dismiss at `now`.
+pub fn gesture_guard_active(began: Option<Instant>, now: Instant) -> bool {
+    began.is_some_and(|b| now.duration_since(b) < GESTURE_GUARD)
+}
+
+/// The top edge after a resize from `old_h` to `new_h`. A panel that opens above the
+/// tray grows upward, so its bottom edge (the tray side) stays where it was.
+pub fn reanchored_y(old_y: f32, old_h: f32, new_h: f32, grows_up: bool) -> f32 {
+    if grows_up {
+        old_y + old_h - new_h
+    } else {
+        old_y
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -275,5 +293,29 @@ mod tests {
         assert_eq!(t.moved((3.0, 3.0), Duration::from_secs(5)), Some(2));
         assert!(t.is_current(2));
         assert!(!t.is_current(1));
+    }
+
+    #[test]
+    fn gesture_guard_holds_for_fifteen_seconds_only() {
+        let began = Instant::now();
+        assert!(!gesture_guard_active(None, began));
+        assert!(gesture_guard_active(
+            Some(began),
+            began + Duration::from_secs(14)
+        ));
+        assert!(!gesture_guard_active(
+            Some(began),
+            began + Duration::from_secs(15)
+        ));
+    }
+
+    #[test]
+    fn reanchor_keeps_the_tray_side_edge() {
+        // Grows upward: bottom stays at 800 (500 + 300).
+        assert_eq!(reanchored_y(500.0, 300.0, 400.0, true), 400.0);
+        // Shrinks upward: bottom stays at 800, so the top moves down to 600.
+        assert_eq!(reanchored_y(500.0, 300.0, 200.0, true), 600.0);
+        // Opens below the tray: the top edge is the anchor, so it stays.
+        assert_eq!(reanchored_y(500.0, 300.0, 400.0, false), 500.0);
     }
 }

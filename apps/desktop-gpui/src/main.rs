@@ -44,9 +44,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use codexbar::locale::{LocaleKey, current_language, get_text};
 use gpui::{
     App, AssetSource, Bounds, ClipboardItem, Context, Div, Entity, FocusHandle, FontWeight, Global,
-    Hsla, KeyBinding, MouseButton, MouseDownEvent, SharedString, Stateful, Window, WindowBounds,
-    WindowControlArea, WindowHandle, WindowKind, WindowOptions, actions, div, point, prelude::*,
-    px, rgb, rgba, size, svg,
+    Hsla, KeyBinding, MouseButton, MouseDownEvent, MouseUpEvent, SharedString, Stateful, Window,
+    WindowBounds, WindowControlArea, WindowHandle, WindowKind, WindowOptions, actions, div, point,
+    prelude::*, px, rgb, rgba, size, svg,
 };
 use gpui_platform::application;
 use model::{Display, Provider, Row, RowKind, Spend};
@@ -177,6 +177,8 @@ struct Flyout {
     blurred_at: Option<Instant>,
     /// The tray anchor of the last open, reused when the panel is put back.
     last_anchor: Option<tray::Anchor>,
+    /// When a drag of the move strip began; blur does not dismiss the flyout during it.
+    gesture_began: Option<Instant>,
 }
 impl Global for Flyout {}
 
@@ -445,6 +447,10 @@ struct Panel {
     tracker: flyout_placement::MoveTracker,
     /// Keeps the window-bounds observer alive.
     _bounds: Option<gpui::Subscription>,
+    /// The flyout opens upward from the tray, so a height change keeps its bottom edge.
+    grows_up: bool,
+    /// Where the last height refit moved the panel, so that move is not saved as a user drag.
+    reanchored_to: Option<(f32, f32)>,
 }
 
 impl Panel {
@@ -478,7 +484,7 @@ impl Panel {
         self.sessions.as_ref().map_or(0.0, |s| s.read(cx).height())
     }
 
-    fn fit_window(&mut self, window: &mut Window, cx: &App) {
+    fn fit_window(&mut self, window: &mut Window, cx: &mut App) {
         self.rebuild();
         let h = content_height(
             &self.entries,
@@ -486,7 +492,14 @@ impl Panel {
             self.selected,
             &self.look,
         ) + self.sessions_height(cx);
+        let old = window.bounds();
         window.resize(size(px(PANEL_W), px(h)));
+        let old_y = f32::from(old.origin.y);
+        let y = flyout_placement::reanchored_y(old_y, f32::from(old.size.height), h, self.grows_up);
+        if (y - old_y).abs() >= 0.5 && proof_origin().is_none() && !stays_open_on_blur() {
+            self.reanchored_to = Some((f32::from(old.origin.x), y));
+            window_place::pin_origin(window, point(old.origin.x, px(y)), cx);
+        }
     }
 
     fn select(&mut self, selected: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
@@ -1097,6 +1110,19 @@ pub(crate) fn proof_origin() -> Option<gpui::Point<gpui::Pixels>> {
 /// harness. Otherwise it centers on the tray icon, above it when the taskbar
 /// is at the bottom, kept on the display; without an anchor it sits at the
 /// bottom right.
+/// True when the tray sits in the lower half of the screen, so the flyout opens upward.
+fn tray_grows_up(anchor: Option<&tray::Anchor>, cx: &App) -> bool {
+    let (Some(a), Some(display)) = (anchor, cx.primary_display()) else {
+        return true;
+    };
+    let b = display.bounds();
+    let (top, bottom) = (
+        f32::from(b.origin.y),
+        f32::from(b.origin.y) + f32::from(b.size.height),
+    );
+    a.y + a.h / 2.0 > (top + bottom) / 2.0
+}
+
 fn flyout_origin(anchor: Option<tray::Anchor>, height: f32, cx: &App) -> gpui::Point<gpui::Pixels> {
     if let Some(p) = proof_origin() {
         return p;
@@ -1192,6 +1218,12 @@ impl Panel {
         }
         let b = window.bounds();
         let origin = (f32::from(b.origin.x), f32::from(b.origin.y));
+        if self
+            .reanchored_to
+            .is_some_and(|(x, y)| (x - origin.0).abs() < 1.0 && (y - origin.1).abs() < 1.0)
+        {
+            return;
+        }
         if let Some(ticket) = self.tracker.moved(origin, self.opened_at.elapsed()) {
             cx.spawn(async move |this, cx| {
                 cx.background_executor()
@@ -1232,9 +1264,18 @@ impl Panel {
                     if event.click_count >= 2 {
                         cx.stop_propagation();
                         cx.defer(reset_flyout_position);
-                    } else if !cfg!(windows) {
-                        window.start_window_move();
+                    } else {
+                        cx.default_global::<Flyout>().gesture_began = Some(Instant::now());
+                        if !cfg!(windows) {
+                            window.start_window_move();
+                        }
                     }
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|_this, _: &MouseUpEvent, _, cx| {
+                    cx.default_global::<Flyout>().gesture_began = None;
                 }),
             )
             .child(
@@ -1267,6 +1308,7 @@ fn open_flyout(anchor: Option<tray::Anchor>, cx: &mut App) {
         .then(|| cx.new(|cx| agent_sessions_view::AgentSessions::new(&settings, cx)));
     let sessions_h = sessions.as_ref().map_or(0.0, |s| s.read(cx).height());
     let height = content_height(&shown, spend.as_ref(), None, &look) + sessions_h;
+    let grows_up = tray_grows_up(anchor.as_ref(), cx);
     let bounds = Bounds::new(
         flyout_origin(anchor, height, cx),
         size(px(PANEL_W), px(height)),
@@ -1308,6 +1350,12 @@ fn open_flyout(anchor: Option<tray::Anchor>, cx: &mut App) {
                     cx.observe_window_activation(window, |_, window, cx| {
                         if !window.is_window_active() && !stays_open_on_blur() {
                             let f = cx.default_global::<Flyout>();
+                            if flyout_placement::gesture_guard_active(
+                                f.gesture_began,
+                                Instant::now(),
+                            ) {
+                                return;
+                            }
                             f.handle = None;
                             f.blurred_at = Some(Instant::now());
                             window.remove_window();
@@ -1330,6 +1378,8 @@ fn open_flyout(anchor: Option<tray::Anchor>, cx: &mut App) {
                     opened_at: Instant::now(),
                     tracker: Default::default(),
                     _bounds: Some(bounds_sub),
+                    grows_up,
+                    reanchored_to: None,
                     sessions,
                 }
             })
