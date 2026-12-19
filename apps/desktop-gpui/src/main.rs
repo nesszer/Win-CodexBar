@@ -1234,11 +1234,16 @@ fn capped_height(content: f32, area_h: f32) -> f32 {
     content.min((area_h - 2.0 * 8.0).max(200.0))
 }
 
-fn flyout_origin(anchor: Option<tray::Anchor>, height: f32, cx: &App) -> gpui::Point<gpui::Pixels> {
+fn flyout_origin(
+    anchor: Option<tray::Anchor>,
+    height: f32,
+    settings: &codexbar::settings::Settings,
+    cx: &App,
+) -> gpui::Point<gpui::Pixels> {
     if let Some(p) = proof_origin() {
         return p;
     }
-    if let Some(p) = stored_origin(height, cx) {
+    if let Some(p) = stored_origin(height, settings, cx) {
         return p;
     }
     // The same display the height was capped to: the one under the tray icon.
@@ -1279,8 +1284,12 @@ pub fn show_flyout(cx: &mut App) {
 }
 
 /// The saved position when the panel is movable and the position still fits a display.
-fn stored_origin(height: f32, cx: &App) -> Option<gpui::Point<gpui::Pixels>> {
-    if !codexbar::settings::Settings::load().tray_panel_movable {
+fn stored_origin(
+    height: f32,
+    settings: &codexbar::settings::Settings,
+    cx: &App,
+) -> Option<gpui::Point<gpui::Pixels>> {
+    if !settings.tray_panel_movable {
         return None;
     }
     let areas: Vec<flyout_placement::Rect> = cx
@@ -1413,20 +1422,26 @@ pub(crate) struct FlyoutParts {
     spend: Option<Spend>,
     look: Look,
     sessions: Option<Entity<agent_sessions_view::AgentSessions>>,
+    /// Settings > Menu > "movable tray panel", read with the rest of the settings.
+    movable: bool,
     content_height: f32,
 }
 
+#[cfg(feature = "snap")]
 pub(crate) fn flyout_parts_from_store(cx: &mut App) -> FlyoutParts {
+    flyout_parts(cx, &codexbar::settings::Settings::load())
+}
+
+fn flyout_parts(cx: &mut App, settings: &codexbar::settings::Settings) -> FlyoutParts {
     let (providers, accounts, spend) = {
         let s = store(cx).read(cx);
         (s.providers.clone(), s.accounts.clone(), s.spend.clone())
     };
     let look = Look::load(&providers, now_secs());
     let shown = entries(&providers, accounts.as_ref(), None, &look);
-    let settings = codexbar::settings::Settings::load();
     let sessions = settings
         .agent_sessions_enabled
-        .then(|| cx.new(|cx| agent_sessions_view::AgentSessions::new(&settings, cx)));
+        .then(|| cx.new(|cx| agent_sessions_view::AgentSessions::new(settings, cx)));
     let sessions_h = sessions.as_ref().map_or(0.0, |s| s.read(cx).height());
     let height = content_height(&shown, spend.as_ref(), None, &look) + sessions_h;
     FlyoutParts {
@@ -1436,6 +1451,7 @@ pub(crate) fn flyout_parts_from_store(cx: &mut App) -> FlyoutParts {
         spend,
         look,
         sessions,
+        movable: settings.tray_panel_movable,
         content_height: height,
     }
 }
@@ -1463,6 +1479,7 @@ pub(crate) fn build_panel(
         spend,
         look,
         sessions,
+        movable,
         ..
     } = parts;
     let focus = cx.focus_handle();
@@ -1501,7 +1518,6 @@ pub(crate) fn build_panel(
         #[cfg(feature = "snap")]
         FlyoutMode::Snapshot => None,
     };
-    let movable = codexbar::settings::Settings::load().tray_panel_movable;
     Panel {
         pal: crate::theme::DARK,
         system_accent: None,
@@ -1525,13 +1541,11 @@ pub(crate) fn build_panel(
 }
 
 fn open_flyout(anchor: Option<tray::Anchor>, cx: &mut App) {
-    if !seed_mode() {
-        let settings = codexbar::settings::Settings::load();
-        if settings.refresh_all_providers_on_menu_open {
-            refresh_providers_if_stale(&settings.get_enabled_provider_ids(), cx);
-        }
+    let settings = codexbar::settings::Settings::load();
+    if !seed_mode() && settings.refresh_all_providers_on_menu_open {
+        refresh_providers_if_stale(&settings.get_enabled_provider_ids(), cx);
     }
-    let parts = flyout_parts_from_store(cx);
+    let parts = flyout_parts(cx, &settings);
     let content = parts.content_height;
     let anchor_point = anchor.as_ref().map(|a| (a.x + a.w / 2.0, a.y + a.h / 2.0));
     let height = work_area(anchor_point, cx).map_or(content, |b| {
@@ -1539,7 +1553,7 @@ fn open_flyout(anchor: Option<tray::Anchor>, cx: &mut App) {
     });
     let grows_up = tray_grows_up(anchor.as_ref(), cx);
     let bounds = Bounds::new(
-        flyout_origin(anchor, height, cx),
+        flyout_origin(anchor, height, &settings, cx),
         size(px(PANEL_W), px(height)),
     );
     let blur_dismiss = !seed_mode() && std::env::var_os("CODEXBAR_PROOF_MODE").is_none();
