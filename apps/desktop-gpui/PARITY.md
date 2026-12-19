@@ -4,7 +4,7 @@ Every `#[tauri::command]` in `apps/desktop-tauri/src-tauri/src` (143 commands), 
 
 How it was checked: a first pass read each Tauri command and searched `apps/desktop-gpui/src`. A second pass re-read every row the first pass did not mark PORTED; each PORTED, PARTIAL or NOT_NEEDED verdict there quotes a GPUI line, and a script confirmed every quote is on the cited line. The PORTED rows from the first pass were spot-checked only (sampled). GAP rows list nothing in GPUI after at least 3 searches.
 
-Counts: PORTED 90, PARTIAL 42, NOT_NEEDED 7, GAP 4 (6 gaps closed 2026-12-19 in bf120de8f, CI green, not yet run on Windows; system accent closed on s3/accent).
+Counts: PORTED 105, PARTIAL 31, NOT_NEEDED 7 (after stage 3 batches 1-2, 2026-12-19; CI green per batch, not yet run on Windows).
 
 - **PORTED**: GPUI does the job and its visible side effects.
 - **PARTIAL**: GPUI does the job but misses the piece named in the note. Some notes say "not confirmed": the checker could not find the piece, so treat it as missing until a test shows otherwise.
@@ -13,14 +13,14 @@ Counts: PORTED 90, PARTIAL 42, NOT_NEEDED 7, GAP 4 (6 gaps closed 2026-12-19 in 
 
 | Command | Status | GPUI location | Note |
 | --- | --- | --- | --- |
-| `begin_flyout_gesture` | GAP | - | No gesture guard; blur dismiss runs without drag suppression. |
+| `begin_flyout_gesture` | PORTED | main.rs gesture guard | Ported 2026-12-19 stage 3 batch 2; not yet run on Windows |
 | `dismiss_update` | PORTED | settings_window/about_pane/updater.rs | Ported 2026-12-19 (bf120de8f); not yet run on Windows |
 | `focus_agent_session` | PORTED | agent_sessions_view.rs | Ported 2026-12-19 (bf120de8f); not yet run on Windows |
 | `get_currency_rates` | PORTED | currency_rates.rs | Ported 2026-12-19 (bf120de8f); not yet run on Windows |
-| `get_provider_local_usage_summary` | GAP | - | GPUI has no per-provider local usage summary; Tauri chart data has no native source. |
+| `get_provider_local_usage_summary` | PORTED | floatbar.rs + codexbar::local_usage_summary | Ported 2026-12-19 stage 3 batch 2; not yet run on Windows |
 | `get_provider_statuses` | PORTED | status_poller.rs | Ported 2026-12-19 (bf120de8f); not yet run on Windows |
 | `get_system_accent_color` | PORTED | `rust/src/system_accent.rs`, `apps/desktop-gpui/src/main.rs` (`open_flyout`) | Accent read once per flyout open and applied to the selection colour. Selection-text contrast (`--mac-selection-text`) not ported. |
-| `grok_account_switch` | GAP | - | No Orca account selection on switch; only a local switch. |
+| `grok_account_switch` | PORTED | providers_pane/grok_accounts.rs | Ported 2026-12-19 stage 3 batch 2; not yet run on Windows |
 | `list_agent_sessions` | PORTED | agent_sessions_view.rs | Ported 2026-12-19 (bf120de8f); not yet run on Windows |
 | `open_path` | PORTED | settings_window/providers_pane/credentials_dispatcher/kiro.rs:37, jetbrains.rs:164, gemini_cli.rs:62 | Reveal via `cx.reveal_path` in three credential rows. jetbrains reveals the IDE entry in its folder, not openPath's exact target. |
 | `tray_visibility_status` | PORTED | menu_bar_pane.rs + codexbar::tray::visibility | Ported 2026-12-19 (bf120de8f); not yet run on Windows |
@@ -36,7 +36,7 @@ Counts: PORTED 90, PARTIAL 42, NOT_NEEDED 7, GAP 4 (6 gaps closed 2026-12-19 in 
 | `codex_account_remove` | PARTIAL | settings_window/providers_pane/codex_accounts.rs:170 | Removes registry entry; no auto-resume clear or settings broadcast. |
 | `codex_account_snapshots` | PARTIAL | accounts.rs:13 | Snapshot store read present; tray and cache bridge not confirmed. |
 | `dismiss_tray_panel` | PARTIAL | main.rs:1284 | Blur dismiss exists; no explicit dismiss action for the flyout was found. |
-| `end_flyout_gesture` | PARTIAL | main.rs:1156 | Moved-panel blur rule exists; drag gesture end step not found. |
+| `end_flyout_gesture` | PORTED | main.rs gesture guard | Ported 2026-12-19 stage 3 batch 2; not yet run on Windows |
 | `get_app_info` | PARTIAL | settings_window/about_pane.rs:40 | Hero shows version and build date; build number not shown. |
 | `get_cached_providers` | PARTIAL | main.rs:203 | Providers are fetched live; no shared cache read found, shape not compared. |
 | `get_claude_accounts_state` | PARTIAL | settings_window/providers_pane/options.rs:385 | Credentials toggle present; account list and cached usage merge not confirmed. |
@@ -44,14 +44,14 @@ Counts: PORTED 90, PARTIAL 42, NOT_NEEDED 7, GAP 4 (6 gaps closed 2026-12-19 in 
 | `get_provider_chart_data` | PARTIAL | settings_window/providers_pane/charts.rs:103 | Shared chart builder is called; OpenAI dashboard chart load not confirmed. |
 | `get_provider_cookie_source_options` | PARTIAL | settings_window/providers_pane/cookie_source.rs:4 | Help text mirrors only a subset of Tauri's cookie source options. |
 | `get_provider_detail` | PARTIAL | model.rs:543 | Detail model exists; merge of live snapshot into detail not confirmed. |
-| `get_stay_awake_status` | PARTIAL | settings_window/menu_pane.rs:240 | Toggle saves the setting; no keep-awake hold or held-state readout. |
+| `get_stay_awake_status` | PORTED | stay_awake.rs (no tray status line) | Ported 2026-12-19 stage 3 batch 2; not yet run on Windows |
 | `get_work_area_rect` | PARTIAL | flyout_placement.rs:136 | Native placement picks the panel's work area; the Tauri primary-area rect query has no match. |
-| `grok_account_remove` | PARTIAL | settings_window/providers_pane/grok_accounts.rs:148 | Removes the Grok account but no auto-resume clear or settings refresh is found. |
-| `grok_account_save_current` | PARTIAL | settings_window/providers_pane/grok_accounts.rs:134 | Credential lock taken; save_current call and Grok refresh not confirmed. |
+| `grok_account_remove` | PORTED | providers_pane/grok_accounts.rs | Ported 2026-12-19 stage 3 batch 2; not yet run on Windows |
+| `grok_account_save_current` | PORTED | providers_pane/grok_accounts.rs | Ported 2026-12-19 stage 3 batch 2; not yet run on Windows |
 | `import_browser_cookies` | PARTIAL | settings_window/providers_pane/cookie.rs:186 | Imports cookies; no credential refresh after import. |
-| `import_preferences` | PARTIAL | settings_window.rs:2003 | Import saves and reloads; no local usage cache clear after import. |
+| `import_preferences` | PORTED | advanced pane + local_usage_summary clear | Ported 2026-12-19 stage 3 batch 2; not yet run on Windows |
 | `quit_app` | PARTIAL | main.rs:1019 | Quit works; no install-ready update applied on quit. |
-| `reanchor_tray_panel` | PARTIAL | main.rs:478 | Height refit resizes in place without re-anchoring, so a grown panel can drift off the tray. |
+| `reanchor_tray_panel` | PORTED | flyout_placement.rs reanchored_y | Ported 2026-12-19 stage 3 batch 2; not yet run on Windows |
 | `refresh_providers_if_stale` | PARTIAL | main.rs:1243 | Refreshes on menu open only when the setting is on; no staleness check. |
 | `remove_vercel_access_token` | PARTIAL | settings_window/providers_pane/credential_storage.rs:50 | Token clears and tray syncs; no provider refresh on credential change found. |
 | `reorder_visible_providers` | PORTED | settings_window.rs (restore_default_order) | Restore-default merges the listed order into the current one, keeping hidden slots. GPUI has no drag reorder; undo restores its snapshot. |
@@ -59,13 +59,13 @@ Counts: PORTED 90, PARTIAL 42, NOT_NEEDED 7, GAP 4 (6 gaps closed 2026-12-19 in 
 | `reveal_tray_panel_window` | PARTIAL | main.rs:1124 | Flyout shows natively; Tauri's pending-reveal handshake has no GPUI match, timing unchecked. |
 | `revoke_provider_credentials` | PARTIAL | settings_window/providers_pane/credential_storage.rs:50 | Clears the stored token, but no auto-resume watcher clear or account-usage cache forget. |
 | `save_hooks_config` | PARTIAL | settings_window/hooks_pane.rs:207 | Toggle saves and syncs tray; no settings-changed broadcast found. |
-| `set_provider_auto_resume_after_quota_reset` | PARTIAL | settings_window/providers_pane/options.rs:699 | Sets the flag; no auto-resume clear on watcher events or managed-token rejection. |
+| `set_provider_auto_resume_after_quota_reset` | PORTED | auto_resume.rs | Ported 2026-12-19 stage 3 batch 2; not yet run on Windows |
 | `set_provider_optional_details` | PARTIAL | settings_window/providers_pane/options.rs:289 | Toggle calls the shared setter; no settings-changed refresh after save found. |
 | `set_provider_usage_source` | PORTED | settings_window/providers_pane/usage_source.rs | Click checks the source against the provider's available sources before saving. An unavailable source is ignored with no inline error. |
 | `set_surface_mode` | PARTIAL | main.rs:1156 | Flyout and settings open directly; no surface mode transition or state. |
 | `set_ui_language` | PARTIAL | settings_window.rs:1557 | Saves language; tray not rebuilt on change. |
 | `trigger_provider_login` | PARTIAL | settings_window/providers_pane/quick_actions.rs:124 | Copilot, Kiro and dashboard routes present; Kiro 120 s timeout not confirmed. |
-| `update_settings` | PARTIAL | main.rs:225 | Save only redraws; no tray, float bar or stay-awake side effects. |
+| `update_settings` | PORTED | settings_window.rs save_follow_ups | Ported 2026-12-19 stage 3 batch 2; not yet run on Windows |
 | `get_bootstrap_state` | NOT_NEEDED | settings_window.rs:440 | Launch reads Settings directly; no bootstrap IPC needed. |
 | `get_current_surface_state` | NOT_NEEDED | - | Windows are native GPUI windows, so no label-based surface state query is needed. |
 | `get_locale_strings` | NOT_NEEDED | settings_window/providers_pane/usage_item_visibility.rs:8 | GPUI calls the shared locale lookup directly, so no string bridge is needed. |
