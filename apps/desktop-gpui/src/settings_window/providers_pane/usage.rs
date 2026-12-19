@@ -5,6 +5,7 @@
 //! (consecutive rows by section title, 24 rows per section, progress bar when the seed has used and total).
 //! Detail fields come from model.rs provider_detail (the seed file).
 
+use super::usage_items::usage_window_hidden;
 use super::*;
 use crate::model::{
     Display, DisplayDetail, Expiry, Lane, PlanNote, Row, RowKind, claude_plan_note, expiry,
@@ -290,7 +291,7 @@ impl SettingsView {
                 continue;
             }
             let key = usage_key(label, *lane, w.extra_id.as_deref());
-            if hidden.contains(&key) || hidden.contains(label) {
+            if usage_window_hidden(&hidden, &key) {
                 continue;
             }
             let r = row(label, w, *lane, cli, &display, false, now);

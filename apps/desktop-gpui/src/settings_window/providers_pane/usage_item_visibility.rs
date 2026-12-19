@@ -1,7 +1,7 @@
 //! Tauri: apps/desktop-tauri/src/surfaces/settings/providers/sections/UsageItemVisibilitySection.tsx.
 //! Ported: window titles localized through `localize_window_label`, a port of Tauri `localizeWindowLabel` (lib/windowLabels.ts): the 190-entry `PROVIDER_LABEL_KEYS` table, the Claude scoped-weekly label, the Chinese duration labels, `X only`, `Team X`, `X balance`, hour and day counts, and the brand-name split. Restore-defaults clears the hidden ids.
 //! Rows come from `usage_items::usage_item_rows`, a port of Tauri `usage_item_descriptors`: window rows, detail sections, Claude section rows (subscription, reset credits, Extra usage) and placeholders for hidden ids with no current data. Available rows show a localized title; unavailable rows show the not-fetched note. Rows that need the cost summary show a note when the cost summary is hidden. Hidden ids are saved through `hidden_usage_item_ids`, and restore-defaults clears them (disabled when nothing is hidden).
-//! Window ids keep the raw keys (`primary`, `extra-<id>`) that GPUI already saves. Tauri prefixes them with `metric:`, so the two apps' window ids differ.
+//! Window ids are `metric:` + the raw key (`primary`, `extra-<id>`), the same ids Tauri saves.
 
 use super::usage_items::{UsageItemSource, usage_item_rows};
 use super::*;
@@ -417,7 +417,7 @@ impl SettingsView {
 
     pub(crate) fn prov_usage_item_visibility(&self, id: ProviderId, cx: &mut Context<Self>) -> Div {
         let pal = self.pal;
-        // (key, label). Keys match Tauri lib/usageItemVisibility.ts so both apps share settings.
+        // (raw key, label). Keys match Tauri lib/usageItemVisibility.ts; rows add the `metric:` prefix.
         let mut windows: Vec<(String, String)> = Vec::new();
         let provider = self
             .providers

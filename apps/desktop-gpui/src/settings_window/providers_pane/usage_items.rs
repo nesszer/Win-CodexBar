@@ -2,8 +2,8 @@
 //! Builds the rows of the "Visible usage items" group: windows, detail sections,
 //! Claude section rows, and hidden ids that have no current data (unavailable rows).
 //! Pure functions over GPUI-shaped inputs, so the view and the tests share them.
-//! Ids match the Tauri ids (`detailSection:`, `section:`, `metric:`) except window
-//! rows, which keep the raw keys (`primary`, `extra-<id>`) that GPUI already saves.
+//! Ids match the Tauri ids: window rows are `metric:` + the raw key (`primary`,
+//! `secondary`, `tertiary`, `model-specific`, `extra-<id>`), detail sections and Claude sections use their prefixes.
 
 use std::collections::HashSet;
 
@@ -20,6 +20,16 @@ use crate::model::ProviderDetail;
 /// Inventory title that Tauri matches by id `reset-credits`. GPUI's `InventoryItem` has no id.
 const RESET_CREDITS_INVENTORY_TITLE: &str = "reset-credits";
 
+/// Saved id for a window row: the `metric:` prefix plus the raw key Tauri uses.
+pub(crate) fn usage_window_id(raw_key: &str) -> String {
+    format!("{USAGE_ITEM_METRIC_PREFIX}{raw_key}")
+}
+
+/// Whether the window with `raw_key` is in the provider's saved hidden list.
+pub(crate) fn usage_window_hidden(hidden: &[String], raw_key: &str) -> bool {
+    hidden.contains(&usage_window_id(raw_key))
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct UsageItemRow {
     pub(crate) id: String,
@@ -29,7 +39,7 @@ pub(crate) struct UsageItemRow {
 }
 
 pub(crate) struct UsageItemSource<'a> {
-    /// (key, title) for each window the provider reports now.
+    /// (raw key, title) for each window the provider reports now; `usage_window_id` adds the prefix.
     pub(crate) windows: &'a [(String, String)],
     pub(crate) detail: Option<&'a ProviderDetail>,
     pub(crate) is_claude: bool,
@@ -90,9 +100,10 @@ pub(crate) fn usage_item_rows(source: &UsageItemSource<'_>) -> Vec<UsageItemRow>
 
     // Windows the provider reports now.
     for (key, title) in source.windows {
-        if seen.insert(key.clone()) {
+        let id = usage_window_id(key);
+        if seen.insert(id.clone()) {
             rows.push(UsageItemRow {
-                id: key.clone(),
+                id,
                 title: title.clone(),
                 available: true,
                 requires_cost_summary: false,
@@ -106,9 +117,10 @@ pub(crate) fn usage_item_rows(source: &UsageItemSource<'_>) -> Vec<UsageItemRow>
             && !id.starts_with(USAGE_ITEM_SECTION_PREFIX)
     }) {
         let raw = id.strip_prefix(USAGE_ITEM_METRIC_PREFIX).unwrap_or(id);
-        if seen.insert(raw.to_string()) {
+        let id = usage_window_id(raw);
+        if seen.insert(id.clone()) {
             rows.push(UsageItemRow {
-                id: raw.to_string(),
+                id,
                 title: unavailable_usage_item_title(raw, source.lang),
                 available: false,
                 requires_cost_summary: false,
@@ -239,6 +251,8 @@ fn hide_emails_in_title(text: &str, enabled: bool) -> String {
 mod tests {
     use super::*;
     use crate::model::{DisplayDetail, InventoryItem, PlanDates};
+    use codexbar::core::ProviderId;
+    use codexbar::settings::Settings;
 
     const EN: Language = Language::English;
 
@@ -328,12 +342,12 @@ mod tests {
     #[test]
     fn hidden_window_without_data_becomes_placeholder_row() {
         let windows = vec![("secondary".to_string(), "Weekly".to_string())];
-        let hidden = vec!["primary".to_string(), "secondary".to_string()];
+        let hidden = vec!["metric:primary".to_string(), "metric:secondary".to_string()];
         let rows = usage_item_rows(&source(&windows, None, &hidden));
         assert_eq!(rows.len(), 2);
-        assert_eq!(rows[0].id, "secondary");
+        assert_eq!(rows[0].id, "metric:secondary");
         assert!(rows[0].available);
-        assert_eq!(rows[1].id, "primary");
+        assert_eq!(rows[1].id, "metric:primary");
         assert!(!rows[1].available);
     }
 
@@ -390,5 +404,32 @@ mod tests {
         let rows = usage_item_rows(&source(&[], Some(&detail), &[]));
         assert_eq!(rows[0].title, "Account a@example.com");
         assert_eq!(rows[0].id, "detailSection:Account a@example.com");
+    }
+
+    #[test]
+    fn metric_prefixed_secondary_counts_as_hidden_in_list_and_filter() {
+        let windows = [("secondary".to_string(), "Weekly".to_string())];
+        let hidden = vec!["metric:secondary".to_string()];
+        let rows = usage_item_rows(&source(&windows, None, &hidden));
+        let row = rows
+            .iter()
+            .find(|r| r.id == "metric:secondary")
+            .expect("secondary window row keeps the metric: id");
+        assert!(row.available);
+        assert!(usage_window_hidden(&hidden, "secondary"));
+        assert!(!usage_window_hidden(&hidden, "primary"));
+    }
+
+    #[test]
+    fn hidden_metric_ids_survive_settings_round_trip() {
+        let mut settings = Settings::default();
+        settings.set_hidden_usage_item_ids(
+            ProviderId::Codex,
+            vec!["metric:secondary".to_string(), "secondary".to_string()],
+        );
+        assert_eq!(
+            settings.hidden_usage_item_ids(ProviderId::Codex),
+            vec!["metric:secondary".to_string()]
+        );
     }
 }
