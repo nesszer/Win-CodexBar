@@ -4,7 +4,7 @@ Every `#[tauri::command]` in `apps/desktop-tauri/src-tauri/src` (143 commands), 
 
 How it was checked: a first pass read each Tauri command and searched `apps/desktop-gpui/src`. A second pass re-read every row the first pass did not mark PORTED; each PORTED, PARTIAL or NOT_NEEDED verdict there quotes a GPUI line, and a script confirmed every quote is on the cited line. The PORTED rows from the first pass were spot-checked only (sampled). GAP rows list nothing in GPUI after at least 3 searches.
 
-Counts: PORTED 105, PARTIAL 31, NOT_NEEDED 7 (after stage 3 batches 1-2, 2026-12-19; CI green per batch, not yet run on Windows).
+Counts: PORTED 130, PARTIAL 2, NOT_NEEDED 11 (after stage 3 batches 1-3, 2026-12-19; CI per batch, not yet run on Windows). The 2 PARTIAL rows need Tauri-only code moved to shared first: provider detail usage items and subscription mapping, and a GPUI panel for the Codex workspaces snapshot.
 
 - **PORTED**: GPUI does the job and its visible side effects.
 - **PARTIAL**: GPUI does the job but misses the piece named in the note. Some notes say "not confirmed": the checker could not find the piece, so treat it as missing until a test shows otherwise.
@@ -24,47 +24,47 @@ Counts: PORTED 105, PARTIAL 31, NOT_NEEDED 7 (after stage 3 batches 1-2, 2026-12
 | `list_agent_sessions` | PORTED | agent_sessions_view.rs | Ported 2026-12-19 (bf120de8f); not yet run on Windows |
 | `open_path` | PORTED | settings_window/providers_pane/credentials_dispatcher/kiro.rs:37, jetbrains.rs:164, gemini_cli.rs:62 | Reveal via `cx.reveal_path` in three credential rows. jetbrains reveals the IDE entry in its folder, not openPath's exact target. |
 | `tray_visibility_status` | PORTED | menu_bar_pane.rs + codexbar::tray::visibility | Ported 2026-12-19 (bf120de8f); not yet run on Windows |
-| `claude_account_add` | PARTIAL | settings_window/providers_pane/claude_accounts.rs:132 | Adds account via login; no auto-resume clear on add. |
-| `claude_account_cancel_login` | PARTIAL | settings_window/providers_pane/claude_accounts.rs:451 | Cancel calls cancel_login; no UI refresh after cancel found. |
-| `claude_account_remove` | PARTIAL | settings_window/providers_pane/claude_accounts.rs:127 | Removes the account but skips the managed-account forget and auto-resume clear. |
-| `claude_account_switch` | PARTIAL | settings_window/providers_pane/claude_accounts.rs:113 | Checks CLI is closed before switching; no post-switch refresh seen. |
+| `claude_account_add` | PORTED | settings_window/providers_pane/claude_accounts.rs ClaudeAction::Add | mutation guard, reconcile token, tray sync. |
+| `claude_account_cancel_login` | PORTED | settings_window/providers_pane/claude_accounts.rs cancel_login | matches Tauri. |
+| `claude_account_remove` | PORTED | settings_window/providers_pane/claude_accounts.rs ClaudeAction::Remove | usage-cache forget not needed: GPUI has no such cache. |
+| `claude_account_switch` | PORTED | settings_window/providers_pane/claude_accounts.rs ClaudeAction::Switch | also clears auto-resume (Tauri doesn't). |
 | `claude_swap_account_reauthenticate` | PORTED | settings_window/providers_pane/claude_accounts.rs:135 | A second click is refused with the Tauri "already in progress" text (English literal, no locale key); the credential lock still serializes the write. |
-| `claude_swap_account_switch` | PARTIAL | settings_window/providers_pane/claude_swap_accounts.rs:287 | Switch call present; Tauri's mutation try-lock guard not found. |
-| `claude_swap_accounts_list` | PARTIAL | settings_window/providers_pane/claude_swap_accounts.rs:234 | Lists accounts; no pool usage observation recorded. |
-| `close_settings_window` | PARTIAL | settings_window.rs:858 | Close removes the window natively; no dismiss or surface reset call. |
-| `codex_account_add` | PARTIAL | settings_window/providers_pane/codex_accounts.rs:132 | Add and refresh run; auto-resume clear and mutation guard not found. |
-| `codex_account_remove` | PARTIAL | settings_window/providers_pane/codex_accounts.rs:170 | Removes registry entry; no auto-resume clear or settings broadcast. |
-| `codex_account_snapshots` | PARTIAL | accounts.rs:13 | Snapshot store read present; tray and cache bridge not confirmed. |
-| `dismiss_tray_panel` | PARTIAL | main.rs:1284 | Blur dismiss exists; no explicit dismiss action for the flyout was found. |
+| `claude_swap_account_switch` | PORTED | settings_window/providers_pane/claude_swap_accounts.rs swap_run | shares the Claude mutation lock. |
+| `claude_swap_accounts_list` | NOT_NEEDED | settings_window/providers_pane/claude_swap_accounts.rs:226 | pool cache and observation feed only Tauri's Overview command. |
+| `close_settings_window` | PORTED | settings_window.rs ~883 | window removed; app stays alive via QuitMode::Explicit. |
+| `codex_account_add` | PORTED | settings_window/providers_pane/codex_accounts.rs:131 | mutation lock, add, persist, auto-resume clear; refresh via shared Ok path. |
+| `codex_account_remove` | PORTED | settings_window/providers_pane/codex_accounts.rs:158 | removal, restart invalidation, persist; settings and tray refresh via shared Ok path. |
+| `codex_account_snapshots` | PORTED | settings_window/providers_pane/codex_accounts.rs:261 | same store read; filtered by snapshot_belongs. |
+| `dismiss_tray_panel` | PORTED | main.rs toggle_flyout | flyout window removed. |
 | `end_flyout_gesture` | PORTED | main.rs gesture guard | Ported 2026-12-19 stage 3 batch 2; not yet run on Windows |
-| `get_app_info` | PARTIAL | settings_window/about_pane.rs:40 | Hero shows version and build date; build number not shown. |
-| `get_cached_providers` | PARTIAL | main.rs:203 | Providers are fetched live; no shared cache read found, shape not compared. |
-| `get_claude_accounts_state` | PARTIAL | settings_window/providers_pane/options.rs:385 | Credentials toggle present; account list and cached usage merge not confirmed. |
-| `get_codex_workspaces_snapshot` | PARTIAL | settings_window/usage_pane/sessions.rs:314 | Workspace details are built natively; Tauri's snapshot load path has no match. |
-| `get_provider_chart_data` | PARTIAL | settings_window/providers_pane/charts.rs:103 | Shared chart builder is called; OpenAI dashboard chart load not confirmed. |
-| `get_provider_cookie_source_options` | PARTIAL | settings_window/providers_pane/cookie_source.rs:4 | Help text mirrors only a subset of Tauri's cookie source options. |
-| `get_provider_detail` | PARTIAL | model.rs:543 | Detail model exists; merge of live snapshot into detail not confirmed. |
+| `get_app_info` | PORTED | settings_window/about_pane.rs:131 | build number shown in About hero; hidden for dev builds. |
+| `get_cached_providers` | PORTED | main.rs open_flyout | reads the store directly. |
+| `get_claude_accounts_state` | PORTED | settings_window/providers_pane/claude_accounts.rs claude_credentials_off_usage | credentials gate; English text same as Tauri and the Claude provider. |
+| `get_codex_workspaces_snapshot` | PARTIAL | settings_window/usage_pane/sessions.rs:297 | persisted snapshot never read; GPUI has no projects/totals panel yet. |
+| `get_provider_chart_data` | PORTED | settings_window/providers_pane/charts.rs:72 | shared chart builder; cancel-on-supersede not needed, charts_ensure_loaded dedupes per key. |
+| `get_provider_cookie_source_options` | PORTED | settings_window/providers_pane/cookie_source.rs | options and help keys come from the shared spec (ProviderId::cookie_source_help_key) for both apps. |
+| `get_provider_detail` | PARTIAL | model.rs:550 | usage_items descriptors (usage_items.rs:142) and subscription mapping (bridge.rs:368) are Tauri-only; move to shared first. |
 | `get_stay_awake_status` | PORTED | stay_awake.rs (no tray status line) | Ported 2026-12-19 stage 3 batch 2; not yet run on Windows |
-| `get_work_area_rect` | PARTIAL | flyout_placement.rs:136 | Native placement picks the panel's work area; the Tauri primary-area rect query has no match. |
+| `get_work_area_rect` | NOT_NEEDED | flyout_placement.rs:136 | Tauri's rect only sizes the webview frontend; GPUI places natively. |
 | `grok_account_remove` | PORTED | providers_pane/grok_accounts.rs | Ported 2026-12-19 stage 3 batch 2; not yet run on Windows |
 | `grok_account_save_current` | PORTED | providers_pane/grok_accounts.rs | Ported 2026-12-19 stage 3 batch 2; not yet run on Windows |
-| `import_browser_cookies` | PARTIAL | settings_window/providers_pane/cookie.rs:186 | Imports cookies; no credential refresh after import. |
+| `import_browser_cookies` | PORTED | settings_window/providers_pane/cookie.rs | import clears auto-resume and the freshness stamp, then refreshes. |
 | `import_preferences` | PORTED | advanced pane + local_usage_summary clear | Ported 2026-12-19 stage 3 batch 2; not yet run on Windows |
-| `quit_app` | PARTIAL | main.rs:1019 | Quit works; no install-ready update applied on quit. |
+| `quit_app` | PORTED | main.rs quit | install-ready update applied on quit. |
 | `reanchor_tray_panel` | PORTED | flyout_placement.rs reanchored_y | Ported 2026-12-19 stage 3 batch 2; not yet run on Windows |
-| `refresh_providers_if_stale` | PARTIAL | main.rs:1243 | Refreshes on menu open only when the setting is on; no staleness check. |
-| `remove_vercel_access_token` | PARTIAL | settings_window/providers_pane/credential_storage.rs:50 | Token clears and tray syncs; no provider refresh on credential change found. |
+| `refresh_providers_if_stale` | PORTED | main.rs refresh_providers_if_stale | 30 s freshness per enabled provider; credential changes clear the stamp. |
+| `remove_vercel_access_token` | PORTED | settings_window/providers_pane/credentials_dispatcher/vercel.rs | update() runs tray sync and settings_changed. |
 | `reorder_visible_providers` | PORTED | settings_window.rs (restore_default_order) | Restore-default merges the listed order into the current one, keeping hidden slots. GPUI has no drag reorder; undo restores its snapshot. |
-| `resize_float_bar` | PARTIAL | floatbar.rs:593 | Resize keeps size; click-through is set only at open, not reapplied. |
-| `reveal_tray_panel_window` | PARTIAL | main.rs:1124 | Flyout shows natively; Tauri's pending-reveal handshake has no GPUI match, timing unchecked. |
-| `revoke_provider_credentials` | PARTIAL | settings_window/providers_pane/credential_storage.rs:50 | Clears the stored token, but no auto-resume watcher clear or account-usage cache forget. |
-| `save_hooks_config` | PARTIAL | settings_window/hooks_pane.rs:207 | Toggle saves and syncs tray; no settings-changed broadcast found. |
+| `resize_float_bar` | PORTED | floatbar.rs ~639 | click-through reapplied after resize. |
+| `reveal_tray_panel_window` | NOT_NEEDED | main.rs open_flyout | JS reveal handshake; GPUI shows the window directly. |
+| `revoke_provider_credentials` | PORTED | settings_window/providers_pane/credential_storage.rs:25 | clears token, auto-resume and freshness; account-usage cache is Tauri-only AppState. |
+| `save_hooks_config` | PORTED | settings_window/hooks_pane.rs:200 | update() covers the change. |
 | `set_provider_auto_resume_after_quota_reset` | PORTED | auto_resume.rs | Ported 2026-12-19 stage 3 batch 2; not yet run on Windows |
-| `set_provider_optional_details` | PARTIAL | settings_window/providers_pane/options.rs:289 | Toggle calls the shared setter; no settings-changed refresh after save found. |
+| `set_provider_optional_details` | PORTED | settings_window/providers_pane/options.rs:287 | update() covers tray and settings. |
 | `set_provider_usage_source` | PORTED | settings_window/providers_pane/usage_source.rs | Click checks the source against the provider's available sources before saving. An unavailable source is ignored with no inline error. |
-| `set_surface_mode` | PARTIAL | main.rs:1156 | Flyout and settings open directly; no surface mode transition or state. |
-| `set_ui_language` | PARTIAL | settings_window.rs:1557 | Saves language; tray not rebuilt on change. |
-| `trigger_provider_login` | PARTIAL | settings_window/providers_pane/quick_actions.rs:124 | Copilot, Kiro and dashboard routes present; Kiro 120 s timeout not confirmed. |
+| `set_surface_mode` | NOT_NEEDED | none | only the TrayPanel exists; PopOut retired. |
+| `set_ui_language` | PORTED | settings_window.rs:1584 | update() rebuilds the tray. |
+| `trigger_provider_login` | PORTED | settings_window/providers_pane/quick_actions.rs:67 | Kiro 120 s timeout matches. |
 | `update_settings` | PORTED | settings_window.rs save_follow_ups | Ported 2026-12-19 stage 3 batch 2; not yet run on Windows |
 | `get_bootstrap_state` | NOT_NEEDED | settings_window.rs:440 | Launch reads Settings directly; no bootstrap IPC needed. |
 | `get_current_surface_state` | NOT_NEEDED | - | Windows are native GPUI windows, so no label-based surface state query is needed. |
