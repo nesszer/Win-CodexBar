@@ -1,11 +1,12 @@
 //! Tauri: surfaces/settings/providers/sections/CostSection.tsx (54 lines).
 //! Ported: the used amount and the limit (only when the seed has one), shown in the preferred currency when it differs
 //! from the source currency, with Tauri's formatDisplayCurrency rule (converted amount, currency symbol, two decimals).
-//! Rates are the offline table (codexbar::currency::fallback_rates); the reset date is raw, as Tauri shows it.
-//! Not ported: live exchange rates. Tauri fetches them, caches them and falls back to the offline table
-//! (commands/currency.rs); GPUI always converts with the offline table. Intl digit rules (e.g. JPY) are not matched:
-//! amounts always get two decimals.
+//! Rates come from currency_rates::current_rates(): the offline table merged with the last live fetch, which
+//! currency_rates refreshes in the background once a day (Tauri: commands/currency.rs). The reset date is raw, as Tauri shows it.
+//! Not ported: Intl digit rules (e.g. JPY) are not matched: amounts always get two decimals.
 //! Limit and reset come from model.rs provider_detail (the seed file).
+
+use std::collections::HashMap;
 
 use super::*;
 use crate::model::provider_detail;
@@ -20,14 +21,27 @@ fn cost_text(text: String) -> AnyElement {
 
 /// Tauri formatDisplayCurrency for one amount. `preferred` is already normalized ("AUTO" or a supported code).
 /// AUTO, or the same code as the source, shows the source amount as "CODE 0.00". Otherwise the amount is converted
-/// with the offline rates and shown with the currency symbol; when no rate exists the source amount is shown.
+/// with the live-or-offline rates and shown with the currency symbol; when no rate exists the source amount is shown.
 fn cost_amount(amount: f64, source: &str, preferred: &str) -> String {
+    cost_amount_with_rates(
+        amount,
+        source,
+        preferred,
+        &crate::currency_rates::current_rates(),
+    )
+}
+
+fn cost_amount_with_rates(
+    amount: f64,
+    source: &str,
+    preferred: &str,
+    rates: &HashMap<String, f64>,
+) -> String {
     let source_text = format!("{source} {amount:.2}");
     if preferred == "AUTO" || preferred == source || !amount.is_finite() {
         return source_text;
     }
-    let rates = codexbar::currency::sanitize_rates(&codexbar::currency::fallback_rates());
-    let Some(converted) = codexbar::currency::convert_amount(amount, source, preferred, &rates)
+    let Some(converted) = codexbar::currency::convert_amount(amount, source, preferred, rates)
     else {
         return source_text;
     };
@@ -93,17 +107,28 @@ mod tests {
 
     #[test]
     fn cost_amount_converts_with_symbol_and_falls_back_without_rate() {
-        let rates = codexbar::currency::sanitize_rates(&codexbar::currency::fallback_rates());
-        let expected = codexbar::currency::convert_amount(10.0, "USD", "EUR", &rates).unwrap();
+        let rates = HashMap::from([("USD".to_string(), 1.0), ("EUR".to_string(), 0.5)]);
         let symbol = codexbar::currency::CURRENCIES
             .iter()
             .find(|c| c.code == "EUR")
             .unwrap()
             .symbol;
         assert_eq!(
-            cost_amount(10.0, "USD", "EUR"),
-            format!("{symbol}{expected:.2}")
+            cost_amount_with_rates(10.0, "USD", "EUR", &rates),
+            format!("{symbol}20.00")
         );
-        assert_eq!(cost_amount(10.0, "XXX", "EUR"), "XXX 10.00");
+        assert_eq!(
+            cost_amount_with_rates(10.0, "XXX", "EUR", &rates),
+            "XXX 10.00"
+        );
+    }
+
+    #[test]
+    fn cost_amount_uses_the_offline_table_when_no_live_rates_exist() {
+        let rates = codexbar::currency::sanitize_rates(&codexbar::currency::fallback_rates());
+        let expected = codexbar::currency::convert_amount(10.0, "USD", "EUR", &rates).unwrap();
+        assert!(
+            cost_amount_with_rates(10.0, "USD", "EUR", &rates).ends_with(&format!("{expected:.2}"))
+        );
     }
 }
