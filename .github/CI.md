@@ -16,6 +16,9 @@ Win-CodexBar separates continuous validation from release signing.
   and its script were deleted. If spam from new accounts appears, use
   GitHub's built-in interaction limits (Settings > Moderation > Interaction
   limits).
+- virustotal.yml runs on GitHub-hosted ubuntu-latest when a release is
+  published, or by manual dispatch for a tag. It reads the VT_API_KEY secret
+  and appends VirusTotal report links to the release notes.
 
 ## CircleCI validation
 

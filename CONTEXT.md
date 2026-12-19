@@ -9,6 +9,7 @@ Trigger rules, caches, fork PRs and the release workflow are in [`.github/CI.md`
 - **CircleCI Windows** runs the hosted PR and `main` check (`pr-check`). It builds no releases.
 - **GitHub Actions Windows** (`windows-latest`) builds, signs and drafts tagged releases in `.github/workflows/release.yml`.
 - **Blacksmith Linux** runs the frontend slice (`-Slice ci-frontend`) in `.github/workflows/frontend-check.yml` on PRs whose changes reach the frontend.
+- **GitHub-hosted Ubuntu** (`ubuntu-latest`) runs `.github/workflows/virustotal.yml` when a release is published or by manual dispatch for a tag: it reads the `VT_API_KEY` secret and appends VirusTotal report links to the release notes.
 
 There is no interaction guard workflow since 2026-12-19. If spam from new accounts appears, use GitHub's built-in interaction limits (Settings > Moderation > Interaction limits).
 
