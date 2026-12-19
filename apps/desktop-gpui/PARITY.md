@@ -22,13 +22,13 @@ Counts: PORTED 89, PARTIAL 42, NOT_NEEDED 7, GAP 5 (6 gaps closed 2026-12-19 in 
 | `get_system_accent_color` | GAP | - | No system accent colour read; only per-provider accents. |
 | `grok_account_switch` | GAP | - | No Orca account selection on switch; only a local switch. |
 | `list_agent_sessions` | PORTED | agent_sessions_view.rs | Ported 2026-12-19 (bf120de8f); not yet run on Windows |
-| `open_path` | GAP | - | Reveal-in-folder exists in three credential rows only; no generic open-path. |
+| `open_path` | PORTED | settings_window/providers_pane/credentials_dispatcher/kiro.rs:37, jetbrains.rs:164, gemini_cli.rs:62 | Reveal via `cx.reveal_path` in three credential rows. jetbrains reveals the IDE entry in its folder, not openPath's exact target. |
 | `tray_visibility_status` | PORTED | menu_bar_pane.rs + codexbar::tray::visibility | Ported 2026-12-19 (bf120de8f); not yet run on Windows |
 | `claude_account_add` | PARTIAL | settings_window/providers_pane/claude_accounts.rs:132 | Adds account via login; no auto-resume clear on add. |
 | `claude_account_cancel_login` | PARTIAL | settings_window/providers_pane/claude_accounts.rs:451 | Cancel calls cancel_login; no UI refresh after cancel found. |
 | `claude_account_remove` | PARTIAL | settings_window/providers_pane/claude_accounts.rs:127 | Removes the account but skips the managed-account forget and auto-resume clear. |
 | `claude_account_switch` | PARTIAL | settings_window/providers_pane/claude_accounts.rs:113 | Checks CLI is closed before switching; no post-switch refresh seen. |
-| `claude_swap_account_reauthenticate` | PARTIAL | settings_window/providers_pane/claude_accounts.rs:135 | Reauth runs under a blocking lock, so a second click queues instead of being refused. |
+| `claude_swap_account_reauthenticate` | PORTED | settings_window/providers_pane/claude_accounts.rs:135 | A second click is refused with the Tauri "already in progress" text (English literal, no locale key); the credential lock still serializes the write. |
 | `claude_swap_account_switch` | PARTIAL | settings_window/providers_pane/claude_swap_accounts.rs:287 | Switch call present; Tauri's mutation try-lock guard not found. |
 | `claude_swap_accounts_list` | PARTIAL | settings_window/providers_pane/claude_swap_accounts.rs:234 | Lists accounts; no pool usage observation recorded. |
 | `close_settings_window` | PARTIAL | settings_window.rs:858 | Close removes the window natively; no dismiss or surface reset call. |
@@ -54,14 +54,14 @@ Counts: PORTED 89, PARTIAL 42, NOT_NEEDED 7, GAP 5 (6 gaps closed 2026-12-19 in 
 | `reanchor_tray_panel` | PARTIAL | main.rs:478 | Height refit resizes in place without re-anchoring, so a grown panel can drift off the tray. |
 | `refresh_providers_if_stale` | PARTIAL | main.rs:1243 | Refreshes on menu open only when the setting is on; no staleness check. |
 | `remove_vercel_access_token` | PARTIAL | settings_window/providers_pane/credential_storage.rs:50 | Token clears and tray syncs; no provider refresh on credential change found. |
-| `reorder_visible_providers` | PARTIAL | settings_window.rs:1045 | Visible-only merge keeping hidden slots not found; whole order is replaced. |
+| `reorder_visible_providers` | PORTED | settings_window.rs (restore_default_order) | Restore-default merges the listed order into the current one, keeping hidden slots. GPUI has no drag reorder; undo restores its snapshot. |
 | `resize_float_bar` | PARTIAL | floatbar.rs:593 | Resize keeps size; click-through is set only at open, not reapplied. |
 | `reveal_tray_panel_window` | PARTIAL | main.rs:1124 | Flyout shows natively; Tauri's pending-reveal handshake has no GPUI match, timing unchecked. |
 | `revoke_provider_credentials` | PARTIAL | settings_window/providers_pane/credential_storage.rs:50 | Clears the stored token, but no auto-resume watcher clear or account-usage cache forget. |
 | `save_hooks_config` | PARTIAL | settings_window/hooks_pane.rs:207 | Toggle saves and syncs tray; no settings-changed broadcast found. |
 | `set_provider_auto_resume_after_quota_reset` | PARTIAL | settings_window/providers_pane/options.rs:699 | Sets the flag; no auto-resume clear on watcher events or managed-token rejection. |
 | `set_provider_optional_details` | PARTIAL | settings_window/providers_pane/options.rs:289 | Toggle calls the shared setter; no settings-changed refresh after save found. |
-| `set_provider_usage_source` | PARTIAL | settings_window/providers_pane/usage_source.rs:364 | Saves the source without checking it against the provider's available sources. |
+| `set_provider_usage_source` | PORTED | settings_window/providers_pane/usage_source.rs | Click checks the source against the provider's available sources before saving. An unavailable source is ignored with no inline error. |
 | `set_surface_mode` | PARTIAL | main.rs:1156 | Flyout and settings open directly; no surface mode transition or state. |
 | `set_ui_language` | PARTIAL | settings_window.rs:1557 | Saves language; tray not rebuilt on change. |
 | `trigger_provider_login` | PARTIAL | settings_window/providers_pane/quick_actions.rs:124 | Copilot, Kiro and dashboard routes present; Kiro 120 s timeout not confirmed. |

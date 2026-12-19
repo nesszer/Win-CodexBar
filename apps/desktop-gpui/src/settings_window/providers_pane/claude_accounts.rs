@@ -104,6 +104,12 @@ fn load_claude_rows() -> Result<Vec<ClaudeRow>, String> {
         .collect())
 }
 
+/// Refuses a second reauthenticate click while one runs, as the Tauri shell's `MUTATION` try-lock does.
+static REAUTH_MUTATION: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// The Tauri shell's refusal text. No locale key exists for it.
+const CLAUDE_OPERATION_BUSY: &str = "A Claude account operation is already in progress.";
+
 impl ClaudeAction {
     /// Runs on a background thread. Mutations hold the credential lock, as the Tauri shell does.
     fn run(self) -> Result<(), String> {
@@ -128,6 +134,13 @@ impl ClaudeAction {
                     .map_err(err_text)
             }
             ClaudeAction::Reauthenticate(id) => {
+                let _mutation = match REAUTH_MUTATION.try_lock() {
+                    Ok(guard) => guard,
+                    Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+                    Err(std::sync::TryLockError::WouldBlock) => {
+                        return Err(CLAUDE_OPERATION_BUSY.to_string());
+                    }
+                };
                 claude_accounts::begin_login();
                 let login = claude_accounts::login().map_err(err_text)?;
                 let _guard = claude_accounts::CREDENTIAL_OPERATION.blocking_lock();

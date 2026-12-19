@@ -1,10 +1,13 @@
 //! Tauri: apps/desktop-tauri/src/surfaces/settings/providers/sections/UsageSourceSection.tsx
 //! and usageSourcePolicy.ts. Ported: the segmented option buttons (radio group), a click saves
-//! the source at once, and the selected option's description is the field help text.
+//! the source at once when the provider offers it (the check Tauri's command makes), and the
+//! selected option's description is the field help text.
 //! Not ported: the busy state (the GPUI save is synchronous, so nothing is pending) and the inline
 //! error (set_usage_source is infallible and SettingsView::update swallows save() errors).
 //! Labels and descriptions are locale keys (`Text::Key`).
 use super::*;
+use codexbar::core::SourceMode;
+use codexbar::providers::instantiate_provider;
 
 /// Label or description text: a fixed English literal or a locale key.
 enum Text {
@@ -361,7 +364,12 @@ impl SettingsView {
                     return;
                 };
                 let value = picked.clone();
-                this.update(cx, |s| s.set_usage_source(id, value));
+                let available = SourceMode::parse(value.trim()).is_some_and(|mode| {
+                    instantiate_provider(id).available_sources().contains(&mode)
+                });
+                if available {
+                    this.update(cx, |s| s.set_usage_source(id, value));
+                }
             })));
         }
         let control = row.into_any_element();

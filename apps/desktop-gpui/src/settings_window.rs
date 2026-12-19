@@ -327,6 +327,12 @@ fn sidebar_providers(s: &Settings) -> Vec<SidebarProvider> {
     rows
 }
 
+/// Restore-default merges the listed order into the current full order, keeping hidden providers' slots.
+fn restore_default_order(current: &[String], listed: &[String]) -> Vec<String> {
+    codexbar::settings::merge_visible_provider_order(current, listed)
+        .unwrap_or_else(|| current.to_vec())
+}
+
 fn default_order() -> Vec<String> {
     normalize_provider_order(&[])
 }
@@ -1040,7 +1046,9 @@ impl SettingsView {
                             ));
                             this.update(cx, |s| {
                                 s.providers_sorted_alphabetically = false;
-                                s.provider_order = default_order();
+                                let current = normalize_provider_order(&s.provider_order);
+                                let listed = s.provider_default_order_names();
+                                s.provider_order = restore_default_order(&current, &listed);
                             });
                         }))
                     } else {
@@ -2233,6 +2241,25 @@ fn save_follow_ups(before: &Settings, after: &Settings) -> SaveFollowUps {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn restore_default_order_keeps_hidden_slots() {
+        let to_vec = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<Vec<String>>();
+        let current = to_vec(&["codex", "kimik2", "claude", "gemini"]);
+        let listed = to_vec(&["claude", "codex", "gemini"]);
+        assert_eq!(
+            restore_default_order(&current, &listed),
+            to_vec(&["claude", "kimik2", "codex", "gemini"])
+        );
+    }
+
+    #[test]
+    fn restore_default_order_keeps_current_when_listed_is_unknown() {
+        let to_vec = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<Vec<String>>();
+        let current = to_vec(&["codex", "claude"]);
+        let listed = to_vec(&["codex", "nope"]);
+        assert_eq!(restore_default_order(&current, &listed), current);
+    }
 
     #[test]
     fn search_words_all_match_accent_insensitive() {
