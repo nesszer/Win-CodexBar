@@ -17,9 +17,10 @@ pub(crate) use codexbar::local_usage_summary::{
     current_reporting_period, load_local_usage_summary_cached, load_provider_local_usage_summary,
     local_usage_summary_from_cost_summary, muse_local_usage_summary, muse_period_report,
     period_summary_for, record_local_usage_fetch_failure, refresh_provider_local_usage_cache,
-    store_local_usage_summary, total_tokens,
+    store_local_usage_summary,
 };
 use codexbar::locale;
+use codexbar::providers::muse::local_usage as muse_local_usage;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
