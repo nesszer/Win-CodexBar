@@ -62,6 +62,9 @@ export function useSettings(initial: SettingsSnapshot): UseSettingsReturn {
   const [error, setError] = useState<string | null>(null);
   // Saves started from this window that have not answered yet.
   const pendingSaves = useRef(0);
+  // Responses of overlapping saves may arrive out of order; only the latest
+  // one is applied so an older snapshot cannot undo a newer change.
+  const latestRequest = useRef(0);
   const [anyPending, setAnyPending] = useState(false);
 
   useEffect(() => {
@@ -69,9 +72,16 @@ export function useSettings(initial: SettingsSnapshot): UseSettingsReturn {
 
     setSettings(initial);
 
+    // A save started after this read was sent is newer than its reply, so
+    // the reply only applies when no save has started since.
+    const requestAtMount = latestRequest.current;
     getSettingsSnapshot()
       .then((fresh) => {
-        if (!cancelled) {
+        if (
+          !cancelled &&
+          latestRequest.current === requestAtMount &&
+          pendingSaves.current === 0
+        ) {
           setSettings(fresh);
         }
       })
@@ -116,10 +126,6 @@ export function useSettings(initial: SettingsSnapshot): UseSettingsReturn {
     return () => window.clearTimeout(timer);
   }, [anyPending]);
 
-  // Responses of overlapping saves may arrive out of order; only the latest
-  // one is applied so an older snapshot cannot undo a newer change.
-  const latestRequest = useRef(0);
-
   const update = useCallback(async (patch: SettingsUpdate) => {
     const request = ++latestRequest.current;
     pendingSaves.current += 1;
@@ -145,9 +151,12 @@ export function useSettings(initial: SettingsSnapshot): UseSettingsReturn {
       if (request !== latestRequest.current) return;
       const msg = err instanceof Error ? err.message : String(err);
       setError(msg);
-      // Re-fetch to stay in sync with disk state on failure
+      // Re-fetch to stay in sync with disk state on failure. A save started
+      // while the re-fetch was in flight owns the shown state, so check the
+      // order again before applying the older disk copy.
       try {
         const fresh = await getSettingsSnapshot();
+        if (request !== latestRequest.current) return;
         setSettings(fresh);
       } catch {
         // ignore secondary failure
