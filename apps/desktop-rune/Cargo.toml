@@ -24,3 +24,11 @@ tokio = { version = "1", features = ["rt-multi-thread", "time", "sync"] }
 opt-level = 3
 lto = "thin"
 strip = true
+
+# Same settings as the GPUI spike's release-gpui build (fat LTO, one codegen unit, opt-level z),
+# so the exe sizes in EVAL.md compare like for like.
+[profile.release-small]
+inherits = "release"
+opt-level = "z"
+lto = true
+codegen-units = 1
