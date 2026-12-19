@@ -481,6 +481,7 @@ impl SettingsView {
     /// Load, change, save, then let the tray and flyout follow.
     fn update(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Settings)) {
         let mut s = Settings::load();
+        let currency_before = s.preferred_currency_code.clone();
         change(&mut s);
         match s.save() {
             Ok(()) => self.save_error = None,
@@ -489,6 +490,9 @@ impl SettingsView {
                 eprintln!("settings: save: {e:#}");
                 self.save_error = Some(format!("{e:#}"));
             }
+        }
+        if s.preferred_currency_code != currency_before {
+            crate::currency_rates::refresh_if_stale(cx, &s.preferred_currency_code);
         }
         self.settings = s;
         crate::tray::sync(cx);

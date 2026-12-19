@@ -19,6 +19,7 @@
 
 mod accounts;
 mod claude_reconcile;
+mod currency_rates;
 mod floatbar;
 mod flyout_placement;
 mod hotkey;
@@ -1421,6 +1422,7 @@ fn main() {
         .detach();
         if !seeded {
             refresh_all(cx);
+            currency_rates::refresh_for_saved_preference(cx);
             // auto_refresh: the saved interval (none when Manual), floored
             // to 30 minutes under Low Power.
             cx.spawn(async move |cx| {
