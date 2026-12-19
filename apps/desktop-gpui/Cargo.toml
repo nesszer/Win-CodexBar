@@ -5,6 +5,10 @@ edition = "2024"
 publish = false
 description = "Spike: CodexBar tray panel drawn with GPUI instead of Tauri/WebView2"
 
+[features]
+# Headless PNG capture (--snap): gpui's offscreen render path, not used by the app.
+snap = ["gpui_platform/test-support"]
+
 [dependencies]
 gpui = "0.3.0"
 gpui_platform = { version = "0.3.0", features = ["font-kit"] }

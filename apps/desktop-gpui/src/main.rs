@@ -29,6 +29,8 @@ mod live;
 mod model;
 mod notify;
 mod provider_icons;
+#[cfg(feature = "snap")]
+mod snap;
 mod settings_window;
 mod single_instance;
 mod status_poller;
@@ -1518,6 +1520,17 @@ fn open_flyout(anchor: Option<tray::Anchor>, cx: &mut App) {
 }
 
 fn main() {
+    #[cfg(feature = "snap")]
+    if let Some(out) = std::env::args().nth(1).filter(|a| a == "--snap").and_then(|_| std::env::args().nth(2)) {
+        match snap::run(std::path::Path::new(&out)) {
+            Ok(()) => println!("wrote {out}"),
+            Err(e) => {
+                eprintln!("snap: {e}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
     if let single_instance::Launch::Secondary = single_instance::claim() {
         if single_instance::reopen_from_args(std::env::args().skip(1)) {
             single_instance::signal_reopen();
