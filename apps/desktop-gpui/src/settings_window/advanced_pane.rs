@@ -31,7 +31,9 @@ pub(crate) struct AdvancedState {
 
 impl AdvancedState {
     pub(crate) fn new(cx: &mut Context<SettingsView>) -> Self {
+        let mut lap = Instant::now();
         let s = Settings::load();
+        paint_trace("advanced Settings::load", &mut lap);
         let codex_dirs = text_editor(
             s.codex_custom_sessions_dirs.join("; "),
             // Tauri placeholder (a path example, not translated).

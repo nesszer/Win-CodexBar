@@ -3,7 +3,7 @@
 //! comes from `CODEXBAR_SEED_USAGE_JSON`, the same loaders the app uses. Build with
 //! `--features snap`; gpui's Metal shaders need Xcode's toolchain via `DEVELOPER_DIR`.
 
-use std::{path::Path, sync::Arc};
+use std::{path::Path, sync::Arc, time::Instant};
 
 use gpui::{AnyWindowHandle, AppContext, px, size};
 use gpui_platform::current_platform;
@@ -11,7 +11,7 @@ use gpui_platform::current_platform;
 use crate::{
     Assets, FlyoutMode, PANEL_W, build_panel, flyout_parts_from_store, install_store,
     load_providers, load_seed_accounts, load_spend,
-    settings_window::{Pane, SettingsView, WIN_H, WIN_W},
+    settings_window::{Pane, SettingsView, WIN_H, WIN_W, paint_trace},
 };
 
 /// Settings tabs accepted after `settings:`, matching `surface_target.rs`.
@@ -32,6 +32,7 @@ pub fn run(view: &str, out: &Path) -> Result<(), String> {
         gpui::VisualTestAppContext::with_asset_source(current_platform(false), Arc::new(Assets));
     let (providers, spend, accounts) = (load_providers(), load_spend(), load_seed_accounts());
     cx.update(|app| install_store(providers, spend, accounts, app));
+    let mut lap = Instant::now();
     let handle: AnyWindowHandle = if view == "flyout" {
         let height = cx.update(|app| flyout_parts_from_store(app).content_height);
         cx.open_offscreen_window(size(px(PANEL_W), px(height)), |window, cx| {
@@ -45,16 +46,20 @@ pub fn run(view: &str, out: &Path) -> Result<(), String> {
             .strip_prefix("settings:")
             .filter(|t| TABS.contains(t))
             .ok_or_else(|| format!("unknown view `{view}`; use flyout or settings:<tab>"))?;
-        cx.open_offscreen_window(size(px(WIN_W), px(WIN_H)), |window, cx| {
-            cx.new(|cx| SettingsView::new(Pane::from_id(tab), window, cx))
-        })
-        .map_err(|e| format!("open settings: {e}"))?
-        .into()
+        let window = cx
+            .open_offscreen_window(size(px(WIN_W), px(WIN_H)), |window, cx| {
+                cx.new(|cx| SettingsView::new(Pane::from_id(tab), window, cx))
+            })
+            .map_err(|e| format!("open settings: {e}"))?;
+        paint_trace("snap open_offscreen_window", &mut lap);
+        window.into()
     };
     cx.run_until_parked();
+    paint_trace("snap run_until_parked", &mut lap);
     let image = cx
         .capture_screenshot(handle)
         .map_err(|e| format!("capture: {e}"))?;
+    paint_trace("snap capture_screenshot", &mut lap);
     write_png(out, image.width(), image.height(), image.as_raw())
 }
 

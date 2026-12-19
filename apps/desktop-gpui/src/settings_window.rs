@@ -45,6 +45,18 @@ mod usage_pane;
 
 const SELECT_CLOSE_GRACE: Duration = Duration::from_millis(400);
 
+/// With `CODEXBAR_PAINT_TRACE` set, prints the time since `lap` for one first-paint step
+/// and restarts `lap`. Off by default.
+pub(crate) fn paint_trace(step: &str, lap: &mut Instant) {
+    if std::env::var_os("CODEXBAR_PAINT_TRACE").is_some() {
+        eprintln!(
+            "paint-trace: {step}: {:.1} ms",
+            lap.elapsed().as_secs_f64() * 1000.0
+        );
+    }
+    *lap = Instant::now();
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Pane {
     General,
@@ -443,9 +455,26 @@ impl SettingsView {
         })
         .detach();
         let search_focus = cx.focus_handle();
+        let mut lap = Instant::now();
+        let settings = Settings::load();
+        paint_trace("Settings::load", &mut lap);
+        let notifications = notifications_pane::NotificationsState::new(cx);
+        paint_trace("notifications state", &mut lap);
+        let menu_bar = menu_bar_pane::MenuBarState::new(cx);
+        paint_trace("menu bar state", &mut lap);
+        let menu = menu_pane::MenuState::new(cx);
+        paint_trace("menu state", &mut lap);
+        let advanced = advanced_pane::AdvancedState::new(cx);
+        paint_trace("advanced state", &mut lap);
+        let hooks = hooks_pane::HooksState::new(cx);
+        paint_trace("hooks state", &mut lap);
+        let about = about_pane::AboutState::new(cx);
+        paint_trace("about state", &mut lap);
+        let providers = providers_pane::ProvidersState::new(cx);
+        paint_trace("providers state (load_providers)", &mut lap);
         Self {
             pal: crate::theme::DARK,
-            settings: Settings::load(),
+            settings,
             nav: Nav {
                 pane,
                 provider: None,
@@ -468,13 +497,13 @@ impl SettingsView {
             drag: None,
             undo_order: None,
             spend: usage_pane::SpendState::default(),
-            notifications: notifications_pane::NotificationsState::new(cx),
-            menu_bar: menu_bar_pane::MenuBarState::new(cx),
-            menu: menu_pane::MenuState::new(cx),
-            advanced: advanced_pane::AdvancedState::new(cx),
-            hooks: hooks_pane::HooksState::new(cx),
-            about: about_pane::AboutState::new(cx),
-            providers: providers_pane::ProvidersState::new(cx),
+            notifications,
+            menu_bar,
+            menu,
+            advanced,
+            hooks,
+            about,
+            providers,
         }
     }
 
