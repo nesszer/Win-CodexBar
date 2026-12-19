@@ -39,7 +39,7 @@ From the code's own "Not ported" notes, plus what the Tauri shell has and GPUI d
 - **Last-good snapshot fallback** on a failed refresh (`notify.rs`), and lane snapshots kept across restarts (`live.rs`).
 - **Synchronous saves.** Several panes save on the UI thread, which is why they have no busy state. Move DPAPI saves to the background executor and add the busy state back (`usage_source.rs`, `openai_extras.rs`, `region.rs`).
 - Smaller: live exchange rates (`cost.rs`), the WM_EXITSIZEMOVE position save (GPUI saves after a debounce now), the flyout's always-on-top blur rule, the Claude reconcile event, `tracing` in place of `eprintln!` (`settings_window.rs:488`).
-- **Answer key (normal, done 2026-12-19).** [PARITY.md](PARITY.md) maps all 143 Tauri commands to GPUI code: 83 ported, 42 partial, 11 gaps, 7 not needed. Any GAP or PARTIAL row is open work. This list is the parity promise the reviews check.
+- **Answer key (normal, done 2026-12-19).** [PARITY.md](PARITY.md) maps all 143 Tauri commands to GPUI code: 83 ported, 42 partial, 11 gaps, 7 not needed at first; on 2026-12-20 one PARTIAL row is left (`get_provider_detail`). Any GAP or PARTIAL row is open work. This list is the parity promise the reviews check.
 
 ### Stage 4: proof without a webview (normal)
 `pnpm proof:check`, Vitest and the frontend CI job test the React UI, so they retire with it. Replace them with:

@@ -40,7 +40,7 @@ Counts: PORTED 130, PARTIAL 2, NOT_NEEDED 11 (after stage 3 batches 1-3, 2026-12
 | `get_app_info` | PORTED | settings_window/about_pane.rs:131 | build number shown in About hero; hidden for dev builds. |
 | `get_cached_providers` | PORTED | main.rs open_flyout | reads the store directly. |
 | `get_claude_accounts_state` | PORTED | settings_window/providers_pane/claude_accounts.rs claude_credentials_off_usage | credentials gate; English text same as Tauri and the Claude provider. |
-| `get_codex_workspaces_snapshot` | PARTIAL | settings_window/usage_pane/sessions.rs:297 | persisted snapshot never read; GPUI has no projects/totals panel yet. |
+| `get_codex_workspaces_snapshot` | NOT NEEDED | - | The React UI never invokes it (only `proof/router.ts` mocks it); the Projects view reads the Usage & Spend summary, which GPUI ports in settings_window/usage_pane/breakdown.rs `projects_view`. |
 | `get_provider_chart_data` | PORTED | settings_window/providers_pane/charts.rs:72 | shared chart builder; cancel-on-supersede not needed, charts_ensure_loaded dedupes per key. |
 | `get_provider_cookie_source_options` | PORTED | settings_window/providers_pane/cookie_source.rs | options and help keys come from the shared spec (ProviderId::cookie_source_help_key) for both apps. |
 | `get_provider_detail` | PARTIAL | model.rs:550 | usage_items descriptors (usage_items.rs:142) and subscription mapping (bridge.rs:368) are Tauri-only; move to shared first. |
