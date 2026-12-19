@@ -69,7 +69,9 @@ From the code's own "Not ported" notes, plus what the Tauri shell has and GPUI d
 - Gates 1 and 2 are done: #1353 pins CI Rust to 1.100.1, and stage 0 merged as #1354.
 - Stage 1 and the GPUI part of stage 2 are on the spike: GPUI is a workspace member, and `ci-tests-a` tests it. CircleCI is green on 90c9823 (255 GPUI tests, workspace clippy).
 - Feature unification is a new risk: gpui pulls in schemars with serde_json `preserve_order`, so in any build that includes GPUI, `serde_json::Map` keeps insertion order instead of sorting. Synthetic's quota parser relied on sorted keys (fixed in #1355). The provider crates' tests pass with the feature on; `codexbar-base` and `codexbar` are tested only without it.
-- Single instance: named mutex plus a reopen event (`src/single_instance.rs`). It passes clippy but hasn't run on Windows yet.
+- Single instance: named mutex plus a reopen event (`src/single_instance.rs`). On Windows 11 (release exe, 3619f0bc4), a second launch exits in 45 ms with code 0 and the first keeps running. The reopen path (showing the flyout) wasn't run, so the test window couldn't take focus.
+- Exe size with the root profile (`+crt-static`, xwin build of 3619f0bc4): 53.7 MB with `panic = "unwind"`, 36.4 MB with `abort`. Unwinding adds 17 MB and puts GPUI above Tauri's 48.0 MB. The round 21 eval's 33.7 MB used `abort`.
+- A fresh Windows install without the VC++ runtime can't start a dynamic-CRT build (0xC0000135), so test exes need `+crt-static` the way release builds do.
 - The Mac compile loop works for GPUI: `cargo xwin clippy --target x86_64-pc-windows-msvc -p codexbar-desktop-gpui` in about 1-2 min warm. `eval/vmq.sh` assumed the spike's own workspace; use `scripts/vm.sh` instead.
 
 ## Pilot
