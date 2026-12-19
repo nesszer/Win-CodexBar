@@ -40,6 +40,8 @@ struct ClaudeUsage {
     windows: Vec<ClaudeWindow>,
     needs_auth: bool,
     failed: bool,
+    /// Set when no check ran, so the caption shows the reason instead of a quota.
+    error: Option<&'static str>,
 }
 
 #[derive(Clone)]
@@ -110,6 +112,10 @@ static CLAUDE_MUTATION: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// The Tauri shell's refusal text. No locale key exists for it.
 const CLAUDE_OPERATION_BUSY: &str = "A Claude account operation is already in progress.";
+
+/// The Tauri shell's caption when the credentials setting is off. No locale key exists for it.
+const CLAUDE_CREDENTIALS_OFF: &str =
+    "Enable Allow reading Claude Code's credentials in Settings to check saved accounts.";
 
 /// Takes the Claude mutation lock, or refuses with the Tauri shell's text when one is running.
 pub(crate) fn claude_mutation_guard() -> Result<std::sync::MutexGuard<'static, ()>, String> {
@@ -232,7 +238,11 @@ fn claude_run(cx: &mut Context<SettingsView>, op: Option<ClaudeOp>) {
             None => Ok(()),
         };
         let listed = load_claude_rows().map(|mut rows| {
-            let mut usage = fetch_claude_usage(&rows);
+            let mut usage = if Settings::load().claude_allow_reading_claude_code_credentials {
+                fetch_claude_usage(&rows)
+            } else {
+                claude_credentials_off_usage(&rows)
+            };
             for row in &mut rows {
                 row.usage = usage.remove(&row.id);
             }
@@ -345,17 +355,35 @@ fn fetch_claude_usage(rows: &[ClaudeRow]) -> HashMap<String, ClaudeUsage> {
                     windows,
                     needs_auth: false,
                     failed: false,
+                    error: None,
                 }
             }
             Err(e) => ClaudeUsage {
                 windows: Vec::new(),
                 needs_auth: claude_needs_auth(&e),
                 failed: !claude_needs_auth(&e),
+                error: None,
             },
         };
         out.insert(row.id.clone(), usage);
     }
     out
+}
+
+/// Usage for every account when the credentials setting is off: no fetch runs, and each caption
+/// says how to turn it on. Matches the Tauri get_claude_accounts_state gate.
+fn claude_credentials_off_usage(rows: &[ClaudeRow]) -> HashMap<String, ClaudeUsage> {
+    rows.iter()
+        .map(|row| {
+            let usage = ClaudeUsage {
+                windows: Vec::new(),
+                needs_auth: false,
+                failed: false,
+                error: Some(CLAUDE_CREDENTIALS_OFF),
+            };
+            (row.id.clone(), usage)
+        })
+        .collect()
 }
 
 /// Mirrors codex_accounts' format_window: "7d 25% used" or "2h 75% left".
@@ -386,6 +414,9 @@ impl SettingsView {
         let Some(usage) = row.usage.as_ref() else {
             return self.t(K::ClaudeSwapUsageUnavailable);
         };
+        if let Some(error) = usage.error {
+            return SharedString::from(error);
+        }
         if usage.needs_auth {
             return self.t(K::ClaudeSignInAgainCheck);
         }
