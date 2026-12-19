@@ -43,7 +43,7 @@ Counts: PORTED 130, PARTIAL 2, NOT_NEEDED 11 (after stage 3 batches 1-3, 2026-12
 | `get_codex_workspaces_snapshot` | NOT NEEDED | - | The React UI never invokes it (only `proof/router.ts` mocks it); the Projects view reads the Usage & Spend summary, which GPUI ports in settings_window/usage_pane/breakdown.rs `projects_view`. |
 | `get_provider_chart_data` | PORTED | settings_window/providers_pane/charts.rs:72 | shared chart builder; cancel-on-supersede not needed, charts_ensure_loaded dedupes per key. |
 | `get_provider_cookie_source_options` | PORTED | settings_window/providers_pane/cookie_source.rs | options and help keys come from the shared spec (ProviderId::cookie_source_help_key) for both apps. |
-| `get_provider_detail` | PARTIAL | model.rs:550 | usage_items descriptors (usage_items.rs:142) and subscription mapping (bridge.rs:368) are Tauri-only; move to shared first. |
+| get_provider_detail | PORTED | usage_items.rs:45 (descriptors); model.rs:610-617 (subscription mapping), usage.rs:310-316 (plan note) | Usage items ported from Tauri usage_item_descriptors. Subscription mapping is in model.rs and rendered in usage.rs, not Tauri-only. |
 | `get_stay_awake_status` | PORTED | stay_awake.rs (no tray status line) | Ported 2026-12-19 stage 3 batch 2; not yet run on Windows |
 | `get_work_area_rect` | NOT_NEEDED | flyout_placement.rs:136 | Tauri's rect only sizes the webview frontend; GPUI places natively. |
 | `grok_account_remove` | PORTED | providers_pane/grok_accounts.rs | Ported 2026-12-19 stage 3 batch 2; not yet run on Windows |

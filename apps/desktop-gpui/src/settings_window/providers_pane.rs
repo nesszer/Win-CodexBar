@@ -34,6 +34,7 @@ mod token_accounts;
 mod usage;
 mod usage_details;
 mod usage_item_visibility;
+mod usage_items;
 mod usage_source;
 mod wayfinder_gateway;
 mod workbuddy_user_agent;

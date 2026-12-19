@@ -1,12 +1,13 @@
 //! Tauri: apps/desktop-tauri/src/surfaces/settings/providers/sections/UsageItemVisibilitySection.tsx.
-//! Ported: window titles localized through `localize_window_label`, a port of Tauri `localizeWindowLabel` (lib/windowLabels.ts): the 190-entry `PROVIDER_LABEL_KEYS` table, the Claude scoped-weekly label, the Chinese duration labels, `X only`, `Team X`, `X balance`, hour and day counts, and the brand-name split. One checkbox per visible window (primary, secondary, model-specific, tertiary, extra-<id>), hidden ids saved through `hidden_usage_item_ids`, and the restore-defaults button (disabled when nothing is hidden).
-//! Not ported: the not-fetched helper. GPUI lists only windows present in the snapshot, so no row is ever unavailable (Tauri's placeholder rows for unavailable lanes have no GPUI counterpart).
-//! Not ported: the cost-summary helper. Tauri gates only the Claude Extra usage row (`section:claude-extra-usage`), and GPUI's list has no row with that id (suspected: section rows are Tauri-only). This list passes no language, minutes or window id to `localize_window_label`, as Tauri's section does, so the Chinese duration and scoped-weekly branches are implemented but not reached from here.
+//! Ported: window titles localized through `localize_window_label`, a port of Tauri `localizeWindowLabel` (lib/windowLabels.ts): the 190-entry `PROVIDER_LABEL_KEYS` table, the Claude scoped-weekly label, the Chinese duration labels, `X only`, `Team X`, `X balance`, hour and day counts, and the brand-name split. Restore-defaults clears the hidden ids.
+//! Rows come from `usage_items::usage_item_rows`, a port of Tauri `usage_item_descriptors`: window rows, detail sections, Claude section rows (subscription, reset credits, Extra usage) and placeholders for hidden ids with no current data. Available rows show a localized title; unavailable rows show the not-fetched note. Rows that need the cost summary show a note when the cost summary is hidden. Hidden ids are saved through `hidden_usage_item_ids`, and restore-defaults clears them (disabled when nothing is hidden).
+//! Window ids keep the raw keys (`primary`, `extra-<id>`) that GPUI already saves. Tauri prefixes them with `metric:`, so the two apps' window ids differ.
 
+use super::usage_items::{UsageItemSource, usage_item_rows};
 use super::*;
 use crate::model::Lane;
 use codexbar::locale::get_text;
-use codexbar::settings::Language;
+use codexbar::settings::{CostSummaryDisplayStyle, Language};
 
 /// Tauri `PROVIDER_LABEL_KEYS` (lib/windowLabels.ts, lines 49-241), generated from that file.
 /// Lowercase label to locale key.
@@ -417,13 +418,13 @@ impl SettingsView {
     pub(crate) fn prov_usage_item_visibility(&self, id: ProviderId, cx: &mut Context<Self>) -> Div {
         let pal = self.pal;
         // (key, label). Keys match Tauri lib/usageItemVisibility.ts so both apps share settings.
-        let mut items: Vec<(String, String)> = Vec::new();
-        if let Some(provider) = self
+        let mut windows: Vec<(String, String)> = Vec::new();
+        let provider = self
             .providers
             .providers
             .iter()
-            .find(|p| p.id == id.cli_name())
-        {
+            .find(|p| p.id == id.cli_name());
+        if let Some(provider) = provider {
             for (title, w, lane) in &provider.windows {
                 let key = match lane {
                     Lane::Primary => "primary".to_string(),
@@ -435,18 +436,35 @@ impl SettingsView {
                         None => continue,
                     },
                 };
-                if !items.iter().any(|(k, _)| *k == key) {
-                    items.push((key, title.clone()));
+                if !windows.iter().any(|(k, _)| *k == key) {
+                    windows.push((key, title.clone()));
                 }
             }
         }
-        if items.is_empty() {
+        let hidden = self.settings.hidden_usage_item_ids(id);
+        let detail = crate::model::provider_detail(id.cli_name());
+        let source = UsageItemSource {
+            windows: &windows,
+            detail: detail.as_ref(),
+            is_claude: id.cli_name() == "claude",
+            cost_present: provider.is_some_and(|p| p.cost.is_some()),
+            source_label: provider.map_or("", |p| p.source_label.as_str()),
+            hidden: &hidden,
+            lang: self.lang(),
+            hide_personal_info: self.settings.hide_personal_info,
+        };
+        let rows = usage_item_rows(&source);
+        if rows.is_empty() {
             return div().hidden();
         }
-        let hidden = self.settings.hidden_usage_item_ids(id);
+        let cost_summary_hidden = matches!(
+            self.settings.cost_summary_display_style,
+            CostSummaryDisplayStyle::Hidden
+        );
         let mut list = div().flex().flex_col().gap(px(2.0));
-        for (n, (key, title)) in items.iter().enumerate() {
-            let visible = !hidden.contains(key);
+        for (n, row) in rows.iter().enumerate() {
+            let key = row.id.clone();
+            let visible = !hidden.contains(&key);
             let check = div()
                 .flex_none()
                 .size(px(14.0))
@@ -463,7 +481,28 @@ impl SettingsView {
             } else {
                 check.border_color(rgb(pal.text_2))
             };
-            let row = div()
+            let label = if row.available {
+                self.window_title_label(&row.title)
+            } else {
+                row.title.clone().into()
+            };
+            let mut line = div().flex().flex_col().gap(px(2.0)).child(label);
+            if !row.available {
+                line = line.child(
+                    div()
+                        .text_size(px(11.0))
+                        .text_color(rgb(pal.text_2))
+                        .child(self.t(K::ProviderUsageNotFetchedYet)),
+                );
+            } else if row.requires_cost_summary && cost_summary_hidden {
+                line = line.child(
+                    div()
+                        .text_size(px(11.0))
+                        .text_color(rgb(pal.text_2))
+                        .child(self.t(K::UsageItemHiddenByCostSummary)),
+                );
+            }
+            let row_el = div()
                 .id(SharedString::from(format!(
                     "usage-item-{}-{n}",
                     id.cli_name()
@@ -475,24 +514,24 @@ impl SettingsView {
                 .text_size(px(12.5))
                 .text_color(rgb(pal.text))
                 .child(check)
-                .child(self.window_title_label(title))
+                .child(line)
                 .on_click(cx.listener({
-                    let title = key.clone();
+                    let key = key.clone();
                     move |this, _, _, cx| {
-                        let title = title.clone();
+                        let key = key.clone();
                         this.update(cx, move |s| {
                             let mut ids = s.hidden_usage_item_ids(id);
-                            if ids.contains(&title) {
-                                ids.retain(|v| *v != title);
+                            if ids.contains(&key) {
+                                ids.retain(|v| *v != key);
                             } else {
-                                ids.push(title);
+                                ids.push(key);
                             }
                             ids.sort();
                             s.set_hidden_usage_item_ids(id, ids);
                         })
                     }
                 }));
-            list = list.child(row);
+            list = list.child(row_el);
         }
         let restore = Self::button_in(
             pal,
