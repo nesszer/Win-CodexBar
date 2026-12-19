@@ -285,6 +285,7 @@ pub fn settings_changed(cx: &mut App) {
 
 pub fn quit(cx: &mut App) {
     tray::remove(cx);
+    stay_awake::shutdown();
     settings_window::install_ready_on_quit();
     cx.quit();
 }

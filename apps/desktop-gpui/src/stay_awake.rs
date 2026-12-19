@@ -37,6 +37,12 @@ pub fn settings_changed(enabled: bool) {
     }
 }
 
+/// On quit: release a held wake lock and refuse later acquires (Tauri's
+/// `stay_awake::shutdown`).
+pub fn shutdown() {
+    controller().shutdown();
+}
+
 /// Read the setting once and start the scan loop on its own thread.
 pub fn install() {
     controller().set_enabled(Settings::load().stay_awake_enabled);

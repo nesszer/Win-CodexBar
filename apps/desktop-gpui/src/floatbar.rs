@@ -378,10 +378,22 @@ impl FloatBar {
         .detach();
     }
 
+    /// Re-reads settings off the UI thread (Settings::load reads and decrypts
+    /// settings.json; this runs on every store change), then redraws.
     pub fn reload(&mut self, cx: &mut Context<Self>) {
-        self.settings = Settings::load();
-        self.load_local_usage(cx);
-        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let settings = cx
+                .background_executor()
+                .spawn(async { Settings::load() })
+                .await;
+            this.update(cx, |this, cx| {
+                this.settings = settings;
+                this.load_local_usage(cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Loads each visible provider's local usage summary on the background
@@ -771,6 +783,9 @@ fn origin(w: f32, h: f32, cx: &App) -> gpui::Point<Pixels> {
 fn set_native_styles(window: &Window, click_through: bool) {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use windows::Win32::Foundation::HWND;
+    use windows::Win32::Graphics::Dwm::{
+        DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE, DwmSetWindowAttribute,
+    };
     use windows::Win32::UI::WindowsAndMessaging::{
         GWL_EXSTYLE, GetWindowLongPtrW, SetWindowLongPtrW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
         WS_EX_TRANSPARENT,
@@ -789,6 +804,16 @@ fn set_native_styles(window: &Window, click_through: bool) {
             ex |= through;
         }
         SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex);
+        // Suspected source of the 1 px light line along the top edge: the
+        // Windows 11 DWM window border. The bar draws its own outline.
+        let none = DWMWA_COLOR_NONE;
+        DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_BORDER_COLOR,
+            (&none as *const u32).cast(),
+            std::mem::size_of::<u32>() as u32,
+        )
+        .ok();
     }
 }
 
