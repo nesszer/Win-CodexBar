@@ -150,3 +150,53 @@ fn session_meta_incomplete_v2_markers_preserve_inherited_fork_accounting() {
         );
     }
 }
+
+#[test]
+fn paginated_guardian_and_continuation_count_only_owned_deltas() {
+    use std::fmt::Write as _;
+
+    let root = tempfile::tempdir().unwrap();
+    let parent = "00000000-0000-4000-8000-000000000001";
+    let child = "00000000-0000-4000-8000-000000000002";
+    let day = chrono::NaiveDate::from_ymd_opt(2026, 10, 10).unwrap();
+    let range = CostUsageDayRange::new(day.pred_opt().unwrap(), day.succ_opt().unwrap());
+    let guardian = serde_json::json!({
+        "id": child, "session_id": parent, "parent_thread_id": parent,
+        "thread_source": "guardian_review", "multi_agent_version": "disabled",
+        "source": {"subagent": {"other": "guardian"}}, "history_mode": "paginated"
+    });
+    let segment = serde_json::json!({
+        "id": parent, "session_id": parent, "thread_source": "user",
+        "history_mode": "paginated", "history_base": {"thread_id": parent}
+    });
+    for (suffix, payload, opening) in [
+        (child.to_owned(), guardian.clone(), 0),
+        (child.to_owned(), guardian, 100),
+        (format!("{parent}_{child}"), segment, 100),
+    ] {
+        let path = root
+            .path()
+            .join(format!("rollout-2026-10-10T10-01-00-{suffix}.jsonl"));
+        let meta = serde_json::json!({"type": "session_meta", "payload": payload});
+        let mut body = format!("{meta}\n");
+        for (second, total, last) in [(1, opening + 30, 30), (2, opening + 35, 5)] {
+            let row = serde_json::json!({
+                "type": "event_msg",
+                "timestamp": format!("2026-10-10T10:01:0{second}Z"),
+                "payload": {"type": "token_count", "info": {
+                    "model": "gpt-5",
+                    "total_token_usage": {"input_tokens": total},
+                    "last_token_usage": {"input_tokens": last}
+                }}
+            });
+            writeln!(body, "{row}").unwrap();
+        }
+        std::fs::write(&path, body).unwrap();
+        let meta = JsonlScanner::read_codex_session_metadata(&path).unwrap();
+        assert_eq!(meta.session_id.as_deref(), Some(child));
+        assert_eq!(meta.forked_from_id, None);
+        let parsed = JsonlScanner::parse_codex_file(&path, &range, 0, None, None).unwrap();
+        let inputs: Vec<_> = parsed.records.iter().map(|(row, _)| row.input).collect();
+        assert_eq!(inputs, [30, 5]);
+    }
+}
