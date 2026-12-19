@@ -30,6 +30,7 @@ mod notify;
 mod provider_icons;
 mod settings_window;
 mod single_instance;
+mod status_poller;
 mod text_input;
 mod theme;
 mod tray;
@@ -220,6 +221,7 @@ pub fn refresh_all(cx: &mut App) {
         })
     })
     .detach();
+    status_poller::spawn_poll(cx, false);
 }
 
 /// Settings changed in the Settings window: redraw the flyout and float bar.
