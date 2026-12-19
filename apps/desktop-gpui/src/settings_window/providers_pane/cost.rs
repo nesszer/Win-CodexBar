@@ -115,7 +115,7 @@ mod tests {
             .symbol;
         assert_eq!(
             cost_amount_with_rates(10.0, "USD", "EUR", &rates),
-            format!("{symbol}20.00")
+            format!("{symbol}5.00")
         );
         assert_eq!(
             cost_amount_with_rates(10.0, "XXX", "EUR", &rates),

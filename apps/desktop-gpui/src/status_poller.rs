@@ -303,7 +303,17 @@ mod tests {
         let ten_s = start + Duration::from_secs(10);
         assert!(begin(&mut cache, targets(), ten_s, false).is_empty());
         assert_eq!(begin(&mut cache, targets(), ten_s, true).len(), 1);
-        let thirty_one_s = start + Duration::from_secs(31);
-        assert_eq!(begin(&mut cache, targets(), thirty_one_s, false).len(), 1);
+        // A forced poll restarts the spacing, as in the Tauri poller.
+        assert!(
+            begin(
+                &mut cache,
+                targets(),
+                start + Duration::from_secs(31),
+                false
+            )
+            .is_empty()
+        );
+        let forty_one_s = start + Duration::from_secs(41);
+        assert_eq!(begin(&mut cache, targets(), forty_one_s, false).len(), 1);
     }
 }
