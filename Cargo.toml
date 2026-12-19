@@ -43,6 +43,13 @@ lto = true
 codegen-units = 1
 strip = true
 
+# The GPUI app's release build: the release profile (unwinding kept) built for
+# size. Measured on 3619f0bc4: 51.3 MB at opt-level 3, 33.2 MB at "z", with the
+# same flyout first paint (about 190 ms warm). See apps/desktop-gpui/MIGRATION.md.
+[profile.release-gpui]
+inherits = "release"
+opt-level = "z"
+
 [workspace.lints.clippy]
 allow_attributes_without_reason = "deny"
 let_underscore_must_use = "deny"
