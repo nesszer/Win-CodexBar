@@ -29,10 +29,10 @@ mod live;
 mod model;
 mod notify;
 mod provider_icons;
-#[cfg(feature = "snap")]
-mod snap;
 mod settings_window;
 mod single_instance;
+#[cfg(feature = "snap")]
+mod snap;
 mod status_poller;
 mod stay_awake;
 mod text_input;
@@ -195,6 +195,23 @@ impl Global for Flyout {}
 
 fn store(cx: &App) -> Entity<Store> {
     cx.global::<StoreGlobal>().0.clone()
+}
+
+/// Installs the store global with the given data (the seed files, or empty).
+pub(crate) fn install_store(
+    providers: Vec<Provider>,
+    spend: Option<Spend>,
+    accounts: Option<accounts::Sources>,
+    cx: &mut App,
+) {
+    let store = cx.new(|_| Store {
+        providers,
+        spend,
+        accounts,
+        refreshing: false,
+        refreshed: HashMap::new(),
+    });
+    cx.set_global(StoreGlobal(store));
 }
 
 /// Seed mode reloads the files; live mode fetches every enabled provider off
@@ -479,7 +496,7 @@ fn content_height(
 }
 
 // ── View ──────────────────────────────────────────────────────────────
-struct Panel {
+pub(crate) struct Panel {
     providers: Vec<Provider>,
     accounts: Option<accounts::Sources>,
     /// The cards on screen, rebuilt when the data, settings or selection change.
@@ -1387,6 +1404,126 @@ impl Panel {
     }
 }
 
+/// The flyout's rows, spend, look and sessions, read from the store, and the
+/// height that fits them. `open_flyout` and the `--snap` path both build it here.
+pub(crate) struct FlyoutParts {
+    providers: Vec<Provider>,
+    accounts: Option<accounts::Sources>,
+    entries: Vec<accounts::Entry>,
+    spend: Option<Spend>,
+    look: Look,
+    sessions: Option<Entity<agent_sessions_view::AgentSessions>>,
+    content_height: f32,
+}
+
+pub(crate) fn flyout_parts_from_store(cx: &mut App) -> FlyoutParts {
+    let (providers, accounts, spend) = {
+        let s = store(cx).read(cx);
+        (s.providers.clone(), s.accounts.clone(), s.spend.clone())
+    };
+    let look = Look::load(&providers, now_secs());
+    let shown = entries(&providers, accounts.as_ref(), None, &look);
+    let settings = codexbar::settings::Settings::load();
+    let sessions = settings
+        .agent_sessions_enabled
+        .then(|| cx.new(|cx| agent_sessions_view::AgentSessions::new(&settings, cx)));
+    let sessions_h = sessions.as_ref().map_or(0.0, |s| s.read(cx).height());
+    let height = content_height(&shown, spend.as_ref(), None, &look) + sessions_h;
+    FlyoutParts {
+        providers,
+        accounts,
+        entries: shown,
+        spend,
+        look,
+        sessions,
+        content_height: height,
+    }
+}
+
+/// A live flyout dismisses on blur and saves where it was dragged; a snapshot does neither.
+pub(crate) enum FlyoutMode {
+    Live {
+        blur_dismiss: bool,
+    },
+    #[cfg(feature = "snap")]
+    Snapshot,
+}
+
+pub(crate) fn build_panel(
+    parts: FlyoutParts,
+    grows_up: bool,
+    mode: FlyoutMode,
+    window: &mut Window,
+    cx: &mut Context<Panel>,
+) -> Panel {
+    let FlyoutParts {
+        providers,
+        accounts,
+        entries,
+        spend,
+        look,
+        sessions,
+        ..
+    } = parts;
+    let focus = cx.focus_handle();
+    window.focus(&focus, cx);
+    cx.observe_in(&store(cx), window, |this: &mut Panel, _, window, cx| {
+        this.sync(window, cx)
+    })
+    .detach();
+    if let Some(sessions) = &sessions {
+        cx.observe_in(sessions, window, |this: &mut Panel, _, window, cx| {
+            this.fit_window(window, cx)
+        })
+        .detach();
+    }
+    let bounds_sub = match mode {
+        FlyoutMode::Live { blur_dismiss } => {
+            let bounds_sub = cx.observe_window_bounds(window, |this: &mut Panel, window, cx| {
+                this.on_bounds(window, cx)
+            });
+            if blur_dismiss {
+                cx.observe_window_activation(window, |_, window, cx| {
+                    if !window.is_window_active() && !stays_open_on_blur() {
+                        let f = cx.default_global::<Flyout>();
+                        if flyout_placement::gesture_guard_active(f.gesture_began, Instant::now()) {
+                            return;
+                        }
+                        f.handle = None;
+                        f.blurred_at = Some(Instant::now());
+                        window.remove_window();
+                    }
+                })
+                .detach();
+            }
+            Some(bounds_sub)
+        }
+        #[cfg(feature = "snap")]
+        FlyoutMode::Snapshot => None,
+    };
+    let movable = codexbar::settings::Settings::load().tray_panel_movable;
+    Panel {
+        pal: crate::theme::DARK,
+        system_accent: None,
+        providers,
+        accounts,
+        entries,
+        spend,
+        selected: None,
+        now: now_secs(),
+        look,
+        focus,
+        copied: None,
+        movable,
+        opened_at: Instant::now(),
+        tracker: Default::default(),
+        _bounds: bounds_sub,
+        grows_up,
+        reanchored_to: None,
+        sessions,
+    }
+}
+
 fn open_flyout(anchor: Option<tray::Anchor>, cx: &mut App) {
     if !seed_mode() {
         let settings = codexbar::settings::Settings::load();
@@ -1394,18 +1531,8 @@ fn open_flyout(anchor: Option<tray::Anchor>, cx: &mut App) {
             refresh_providers_if_stale(&settings.get_enabled_provider_ids(), cx);
         }
     }
-    let (providers, sources, spend) = {
-        let s = store(cx).read(cx);
-        (s.providers.clone(), s.accounts.clone(), s.spend.clone())
-    };
-    let look = Look::load(&providers, now_secs());
-    let shown = entries(&providers, sources.as_ref(), None, &look);
-    let settings = codexbar::settings::Settings::load();
-    let sessions = settings
-        .agent_sessions_enabled
-        .then(|| cx.new(|cx| agent_sessions_view::AgentSessions::new(&settings, cx)));
-    let sessions_h = sessions.as_ref().map_or(0.0, |s| s.read(cx).height());
-    let content = content_height(&shown, spend.as_ref(), None, &look) + sessions_h;
+    let parts = flyout_parts_from_store(cx);
+    let content = parts.content_height;
     let anchor_point = anchor.as_ref().map(|a| (a.x + a.w / 2.0, a.y + a.h / 2.0));
     let height = work_area(anchor_point, cx).map_or(content, |b| {
         capped_height(content, f32::from(b.size.height))
@@ -1431,60 +1558,13 @@ fn open_flyout(anchor: Option<tray::Anchor>, cx: &mut App) {
         move |window, cx| {
             window_place::pin_origin(window, bounds.origin, cx);
             cx.new(|cx| {
-                let focus = cx.focus_handle();
-                window.focus(&focus, cx);
-                cx.observe_in(&store(cx), window, |this: &mut Panel, _, window, cx| {
-                    this.sync(window, cx)
-                })
-                .detach();
-                if let Some(sessions) = &sessions {
-                    cx.observe_in(sessions, window, |this: &mut Panel, _, window, cx| {
-                        this.fit_window(window, cx)
-                    })
-                    .detach();
-                }
-                let bounds_sub = cx
-                    .observe_window_bounds(window, |this: &mut Panel, window, cx| {
-                        this.on_bounds(window, cx)
-                    });
-                let movable = codexbar::settings::Settings::load().tray_panel_movable;
-                if blur_dismiss {
-                    cx.observe_window_activation(window, |_, window, cx| {
-                        if !window.is_window_active() && !stays_open_on_blur() {
-                            let f = cx.default_global::<Flyout>();
-                            if flyout_placement::gesture_guard_active(
-                                f.gesture_began,
-                                Instant::now(),
-                            ) {
-                                return;
-                            }
-                            f.handle = None;
-                            f.blurred_at = Some(Instant::now());
-                            window.remove_window();
-                        }
-                    })
-                    .detach();
-                }
-                Panel {
-                    pal: crate::theme::DARK,
-                    system_accent: None,
-                    providers,
-                    accounts: sources,
-                    entries: shown,
-                    spend,
-                    selected: None,
-                    now: now_secs(),
-                    look,
-                    focus,
-                    copied: None,
-                    movable,
-                    opened_at: Instant::now(),
-                    tracker: Default::default(),
-                    _bounds: Some(bounds_sub),
+                build_panel(
+                    parts,
                     grows_up,
-                    reanchored_to: None,
-                    sessions,
-                }
+                    FlyoutMode::Live { blur_dismiss },
+                    window,
+                    cx,
+                )
             })
         },
     );
@@ -1521,8 +1601,12 @@ fn open_flyout(anchor: Option<tray::Anchor>, cx: &mut App) {
 
 fn main() {
     #[cfg(feature = "snap")]
-    if let Some(out) = std::env::args().nth(1).filter(|a| a == "--snap").and_then(|_| std::env::args().nth(2)) {
-        match snap::run(std::path::Path::new(&out)) {
+    if std::env::args().nth(1).as_deref() == Some("--snap") {
+        let (Some(view), Some(out)) = (std::env::args().nth(2), std::env::args().nth(3)) else {
+            eprintln!("usage: --snap <flyout|settings:<tab>> <out.png>");
+            std::process::exit(2);
+        };
+        match snap::run(&view, std::path::Path::new(&out)) {
             Ok(()) => println!("wrote {out}"),
             Err(e) => {
                 eprintln!("snap: {e}");
@@ -1556,14 +1640,7 @@ fn main() {
             seed_loads
                 .and_then(|h| h.join().ok())
                 .unwrap_or((Vec::new(), None, None));
-        let store = cx.new(|_| Store {
-            providers,
-            spend,
-            accounts: sources,
-            refreshing: false,
-            refreshed: HashMap::new(),
-        });
-        cx.set_global(StoreGlobal(store));
+        install_store(providers, spend, sources, cx);
         cx.set_global(Flyout::default());
         single_instance::listen(cx, show_flyout);
         stay_awake::install();

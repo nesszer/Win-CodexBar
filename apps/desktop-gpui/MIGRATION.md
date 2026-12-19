@@ -78,3 +78,16 @@ From the code's own "Not ported" notes, plus what the Tauri shell has and GPUI d
 ## Pilot
 
 Build stages 0 and 1 and the single-instance piece first, then replan with what they show. Workers are Haiku 5.5 (owner's pick for GPUI work), with VM builds through `scripts/vm.sh`.
+
+## Mac snapshots
+
+`--snap <view> <out.png>` renders the real flyout (`Panel`) or Settings (`SettingsView`) headless through gpui's test-support path, then writes a PNG. It needs the `snap` feature and Xcode's Metal toolchain, so set `DEVELOPER_DIR` to the full Xcode app:
+
+```sh
+export DEVELOPER_DIR=/Users/truong/Applications/Xcode-26.4.app/Contents/Developer
+cargo +1.100.1 build -p codexbar-desktop-gpui --features snap
+CODEXBAR_SEED_USAGE_JSON=apps/desktop-gpui/eval/seed3.json \
+  target/debug/codexbar-desktop-gpui --snap flyout snap-flyout.png
+```
+
+Views: `flyout` (PANEL_W wide, content height) or `settings:<tab>` with `<tab>` one of `general`, `providers`, `notifications`, `menuBar`, `menu`, `usageSpend`, `advanced`, `hooks`, `about` (WIN_W x WIN_H). Without `CODEXBAR_SEED_USAGE_JSON` the snapshot shows the app's empty state.

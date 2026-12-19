@@ -25,8 +25,8 @@ use gpui::{
 
 use crate::{FONT, status_poller, white};
 
-const WIN_W: f32 = 880.0;
-const WIN_H: f32 = 620.0;
+pub(crate) const WIN_W: f32 = 880.0;
+pub(crate) const WIN_H: f32 = 620.0;
 const TITLE_H: f32 = 32.0;
 const SIDEBAR_W: f32 = 240.0;
 const CONTENT_W: f32 = 541.0;
@@ -430,7 +430,7 @@ pub fn refresh_interval(s: &Settings) -> Option<Duration> {
 }
 
 impl SettingsView {
-    fn new(pane: Pane, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub(crate) fn new(pane: Pane, window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.observe(&crate::store(cx), |this, _, cx| {
             this.schedule_spend_reload(cx);
             cx.notify();

@@ -1,38 +1,57 @@
-//! `--snap <out.png>`: renders a view offscreen through gpui's visual test
-//! context and writes it as a PNG. Build with `--features snap`.
+//! `--snap <view> <out.png>`: renders the real flyout `Panel` or `SettingsView`
+//! offscreen through gpui's visual test context and writes it as a PNG. The data
+//! comes from `CODEXBAR_SEED_USAGE_JSON`, the same loaders the app uses. Build with
+//! `--features snap`; gpui's Metal shaders need Xcode's toolchain via `DEVELOPER_DIR`.
 
 use std::{path::Path, sync::Arc};
 
-use gpui::{
-    AnyWindowHandle, AppContext, Context, IntoElement, ParentElement, Render, Styled, Window, div, px,
-    rgb, size,
-};
+use gpui::{AnyWindowHandle, AppContext, px, size};
 use gpui_platform::current_platform;
 
-use crate::Assets;
+use crate::{
+    Assets, FlyoutMode, PANEL_W, build_panel, flyout_parts_from_store, install_store,
+    load_providers, load_seed_accounts, load_spend,
+    settings_window::{Pane, SettingsView, WIN_H, WIN_W},
+};
 
-struct Probe;
+/// Settings tabs accepted after `settings:`, matching `surface_target.rs`.
+const TABS: [&str; 9] = [
+    "general",
+    "providers",
+    "notifications",
+    "menuBar",
+    "menu",
+    "usageSpend",
+    "advanced",
+    "hooks",
+    "about",
+];
 
-impl Render for Probe {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .size_full()
-            .bg(rgb(0x1e1e22))
-            .text_color(rgb(0xf0f0f0))
-            .p(px(16.0))
-            .child("CodexBar snap probe")
-    }
-}
-
-pub fn run(out: &Path) -> Result<(), String> {
-    let mut cx = gpui::VisualTestAppContext::with_asset_source(
-        current_platform(false),
-        Arc::new(Assets),
-    );
-    let window = cx
-        .open_offscreen_window(size(px(320.0), px(200.0)), |_, cx| cx.new(|_| Probe))
-        .map_err(|e| format!("open window: {e}"))?;
-    let handle: AnyWindowHandle = window.into();
+pub fn run(view: &str, out: &Path) -> Result<(), String> {
+    let mut cx =
+        gpui::VisualTestAppContext::with_asset_source(current_platform(false), Arc::new(Assets));
+    let (providers, spend, accounts) = (load_providers(), load_spend(), load_seed_accounts());
+    cx.update(|app| install_store(providers, spend, accounts, app));
+    let handle: AnyWindowHandle = if view == "flyout" {
+        let height = cx.update(|app| flyout_parts_from_store(app).content_height);
+        cx.open_offscreen_window(size(px(PANEL_W), px(height)), |window, cx| {
+            let parts = flyout_parts_from_store(cx);
+            cx.new(|cx| build_panel(parts, false, FlyoutMode::Snapshot, window, cx))
+        })
+        .map_err(|e| format!("open flyout: {e}"))?
+        .into()
+    } else {
+        let tab = view
+            .strip_prefix("settings:")
+            .filter(|t| TABS.contains(t))
+            .ok_or_else(|| format!("unknown view `{view}`; use flyout or settings:<tab>"))?;
+        cx.open_offscreen_window(size(px(WIN_W), px(WIN_H)), |window, cx| {
+            cx.new(|cx| SettingsView::new(Pane::from_id(tab), window, cx))
+        })
+        .map_err(|e| format!("open settings: {e}"))?
+        .into()
+    };
+    cx.run_until_parked();
     let image = cx
         .capture_screenshot(handle)
         .map_err(|e| format!("capture: {e}"))?;
@@ -94,7 +113,11 @@ fn crc32(bytes: &[u8]) -> u32 {
     for byte in bytes {
         crc ^= u32::from(*byte);
         for _ in 0..8 {
-            crc = if crc & 1 == 1 { (crc >> 1) ^ 0xedb8_8320 } else { crc >> 1 };
+            crc = if crc & 1 == 1 {
+                (crc >> 1) ^ 0xedb8_8320
+            } else {
+                crc >> 1
+            };
         }
     }
     !crc
