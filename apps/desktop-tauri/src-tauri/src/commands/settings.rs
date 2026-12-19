@@ -959,9 +959,9 @@ pub async fn update_settings(
     if tray_promotion_changed {
         let new_promoted = settings.promote_tray_icon;
         if new_promoted
-            || crate::tray_visibility::should_write_demotion(previous_promoted, new_promoted)
+            || codexbar::tray::visibility::should_write_demotion(previous_promoted, new_promoted)
         {
-            crate::tray_visibility::apply_promotion(new_promoted);
+            codexbar::tray::visibility::apply_promotion(new_promoted);
         }
     }
     if tray_panel_always_on_top_changed {

@@ -1,0 +1,4776 @@
+{
+  "rows": [
+    {
+      "providerId": "codex",
+      "displayName": "Codex",
+      "sevenDay": 12.88,
+      "thirtyDay": 55.2,
+      "sevenDayTokens": 2884000,
+      "thirtyDayTokens": 12360000,
+      "periodCost": 55.2,
+      "periodTokens": 12360000,
+      "currency": "USD",
+      "source": "local",
+      "includedInOverview": true,
+      "daily": [
+        {
+          "day": "2026-12-12",
+          "amount": 1.84
+        },
+        {
+          "day": "2026-12-13",
+          "amount": 1.84
+        },
+        {
+          "day": "2026-12-14",
+          "amount": 1.84
+        },
+        {
+          "day": "2026-12-15",
+          "amount": 1.84
+        },
+        {
+          "day": "2026-12-16",
+          "amount": 1.84
+        },
+        {
+          "day": "2026-12-17",
+          "amount": 1.84
+        },
+        {
+          "day": "2026-12-18",
+          "amount": 1.84
+        }
+      ]
+    },
+    {
+      "providerId": "claude",
+      "displayName": "Claude",
+      "sevenDay": 16.59,
+      "thirtyDay": 71.1,
+      "sevenDayTokens": 2023000,
+      "thirtyDayTokens": 8670000,
+      "periodCost": 71.1,
+      "periodTokens": 8670000,
+      "currency": "USD",
+      "source": "local",
+      "includedInOverview": true,
+      "daily": [
+        {
+          "day": "2026-12-12",
+          "amount": 2.37
+        },
+        {
+          "day": "2026-12-13",
+          "amount": 2.37
+        },
+        {
+          "day": "2026-12-14",
+          "amount": 2.37
+        },
+        {
+          "day": "2026-12-15",
+          "amount": 2.37
+        },
+        {
+          "day": "2026-12-16",
+          "amount": 2.37
+        },
+        {
+          "day": "2026-12-17",
+          "amount": 2.37
+        },
+        {
+          "day": "2026-12-18",
+          "amount": 2.37
+        }
+      ]
+    }
+  ],
+  "contract": {
+    "providerId": "codex",
+    "historyDays": 30,
+    "reportingPeriod": "rolling:30",
+    "knownCostUsd": 55.2,
+    "knownZero": false,
+    "provenance": "listPriceEstimate",
+    "priceCoverage": {
+      "priced": 41,
+      "unpriced": 1,
+      "unmetered": 0,
+      "estimated": 2
+    },
+    "priceCoverageRatio": 0.93,
+    "historyCoverageEstablished": false,
+    "tokenMix": {
+      "inputTokens": 8420000,
+      "outputTokens": 1210000,
+      "cacheReadTokens": 2530000,
+      "cacheCreationTokens": null,
+      "reasoningTokens": 200000
+    },
+    "conversationCount": 16,
+    "models": [
+      {
+        "model": "gpt-proof-large",
+        "costUsd": 30.1,
+        "inputTokens": 4270000,
+        "outputTokens": 610000,
+        "cacheReadTokens": 1220000,
+        "totalTokens": 6100000,
+        "customPricing": false
+      },
+      {
+        "model": "gpt-proof-mini",
+        "costUsd": 11.4,
+        "inputTokens": 2030000,
+        "outputTokens": 290000,
+        "cacheReadTokens": 580000,
+        "totalTokens": 2900000,
+        "customPricing": true
+      },
+      {
+        "model": "gpt-proof-codex",
+        "costUsd": 6.2,
+        "inputTokens": 1050000,
+        "outputTokens": 150000,
+        "cacheReadTokens": 300000,
+        "totalTokens": 1500000,
+        "customPricing": false
+      },
+      {
+        "model": "gpt-proof-nano",
+        "costUsd": 3.3,
+        "inputTokens": 560000,
+        "outputTokens": 80000,
+        "cacheReadTokens": 160000,
+        "totalTokens": 800000,
+        "customPricing": false
+      },
+      {
+        "model": "gpt-proof-fast",
+        "costUsd": 2.1,
+        "inputTokens": 350000,
+        "outputTokens": 50000,
+        "cacheReadTokens": 100000,
+        "totalTokens": 500000,
+        "customPricing": false
+      },
+      {
+        "model": "gpt-proof-vision",
+        "costUsd": 1.2,
+        "inputTokens": 210000,
+        "outputTokens": 30000,
+        "cacheReadTokens": 60000,
+        "totalTokens": 300000,
+        "customPricing": false
+      },
+      {
+        "model": "gpt-proof-audio",
+        "costUsd": 0.9,
+        "inputTokens": 140000,
+        "outputTokens": 20000,
+        "cacheReadTokens": 40000,
+        "totalTokens": 200000,
+        "customPricing": false
+      },
+      {
+        "model": "gpt-proof-legacy",
+        "costUsd": null,
+        "inputTokens": 42000,
+        "outputTokens": 6000,
+        "cacheReadTokens": 12000,
+        "totalTokens": 60000,
+        "customPricing": false
+      }
+    ],
+    "projects": [
+      {
+        "id": "p-alpha",
+        "displayName": "alpha-app",
+        "path": "C:/Users/example/src/alpha-app",
+        "totals": {
+          "inputTokens": 630000,
+          "cachedInputTokens": 180000,
+          "outputTokens": 90000,
+          "totalTokens": 900000
+        },
+        "costEstimate": {
+          "knownUsd": 24.5,
+          "unknownTokens": 0
+        },
+        "sessionCount": 9,
+        "latestActivity": "2026-12-17T10:00:00Z",
+        "topModel": "gpt-proof-large",
+        "topSessions": [],
+        "isProjectless": false
+      },
+      {
+        "id": "p-beta",
+        "displayName": "docs-site",
+        "path": "C:/Users/example/src/docs-site",
+        "totals": {
+          "inputTokens": 210000,
+          "cachedInputTokens": 60000,
+          "outputTokens": 30000,
+          "totalTokens": 300000
+        },
+        "costEstimate": {
+          "knownUsd": 12.75,
+          "unknownTokens": 1200
+        },
+        "sessionCount": 3,
+        "latestActivity": "2026-12-17T10:00:00Z",
+        "topModel": "gpt-proof-mini",
+        "topSessions": [],
+        "isProjectless": false
+      },
+      {
+        "id": "p-gamma",
+        "displayName": "docs-site",
+        "path": "D:/work/docs-site",
+        "totals": {
+          "inputTokens": 140000,
+          "cachedInputTokens": 40000,
+          "outputTokens": 20000,
+          "totalTokens": 200000
+        },
+        "costEstimate": {
+          "knownUsd": 4.1,
+          "unknownTokens": 0
+        },
+        "sessionCount": 2,
+        "latestActivity": "2026-12-17T10:00:00Z",
+        "topModel": "gpt-proof-codex",
+        "topSessions": [],
+        "isProjectless": false
+      },
+      {
+        "id": "p-chat",
+        "displayName": "Chats",
+        "path": null,
+        "totals": {
+          "inputTokens": 140000,
+          "cachedInputTokens": 40000,
+          "outputTokens": 20000,
+          "totalTokens": 200000
+        },
+        "costEstimate": {
+          "knownUsd": 1.35,
+          "unknownTokens": 0
+        },
+        "sessionCount": 2,
+        "latestActivity": "2026-12-17T10:00:00Z",
+        "topModel": "gpt-proof-mini",
+        "topSessions": [],
+        "isProjectless": true
+      }
+    ],
+    "conversations": [
+      {
+        "id": "p-alpha-s1",
+        "projectId": "p-alpha",
+        "displayTitle": "Example task 1 in alpha-app",
+        "cwd": "C:/Users/example/src/alpha-app",
+        "startedAt": "2026-12-11T09:00:00Z",
+        "latestActivity": "2026-12-17T10:00:00Z",
+        "totals": {
+          "inputTokens": 35000,
+          "cachedInputTokens": 10000,
+          "outputTokens": 5000,
+          "totalTokens": 50000
+        },
+        "costEstimate": {
+          "knownUsd": 12.25,
+          "unknownTokens": 0
+        },
+        "topModel": "gpt-proof-large",
+        "turnPerformance": {
+          "sampleCount": 24,
+          "outputTokensPerSecond": 61.84,
+          "medianDurationMilliseconds": 18400,
+          "medianFirstTokenMilliseconds": 1320,
+          "firstTokenSampleCount": 22,
+          "details": {
+            "p95DurationMilliseconds": 52100,
+            "p95FirstTokenMilliseconds": 4200,
+            "outputRateLowerQuartile": 44.2,
+            "outputRateUpperQuartile": 77.9,
+            "cachedInputFraction": 0.42,
+            "cacheSampleCount": 24,
+            "groups": [
+              {
+                "model": "gpt-proof-large",
+                "reasoningEffort": "high",
+                "sampleCount": 14,
+                "firstTokenSampleCount": 13,
+                "medianFirstTokenMilliseconds": 1500,
+                "medianDurationMilliseconds": 21000,
+                "outputTokensPerSecond": 55.1
+              },
+              {
+                "model": "gpt-proof-mini",
+                "reasoningEffort": null,
+                "sampleCount": 10,
+                "firstTokenSampleCount": 9,
+                "medianFirstTokenMilliseconds": 900,
+                "medianDurationMilliseconds": 9000,
+                "outputTokensPerSecond": 88
+              }
+            ]
+          }
+        }
+      },
+      {
+        "id": "p-alpha-s2",
+        "projectId": "p-alpha",
+        "displayTitle": "Example task 2 in alpha-app with a deliberately long title that should be cut with an ellipsis",
+        "cwd": "C:/Users/example/src/alpha-app",
+        "startedAt": "2026-12-12T09:00:00Z",
+        "latestActivity": "2026-12-17T10:00:00Z",
+        "totals": {
+          "inputTokens": 35000,
+          "cachedInputTokens": 10000,
+          "outputTokens": 5000,
+          "totalTokens": 50000
+        },
+        "costEstimate": {
+          "knownUsd": 8.17,
+          "unknownTokens": 0
+        },
+        "topModel": "gpt-proof-large",
+        "turnPerformance": null
+      },
+      {
+        "id": "p-alpha-s3",
+        "projectId": "p-alpha",
+        "displayTitle": "Example task 3 in alpha-app",
+        "cwd": "C:/Users/example/src/alpha-app",
+        "startedAt": "2026-12-13T09:00:00Z",
+        "latestActivity": "2026-12-17T10:00:00Z",
+        "totals": {
+          "inputTokens": 35000,
+          "cachedInputTokens": 10000,
+          "outputTokens": 5000,
+          "totalTokens": 50000
+        },
+        "costEstimate": {
+          "knownUsd": 6.12,
+          "unknownTokens": 0
+        },
+        "topModel": "gpt-proof-large",
+        "turnPerformance": null
+      },
+      {
+        "id": "p-alpha-s4",
+        "projectId": "p-alpha",
+        "displayTitle": "Example task 4 in alpha-app",
+        "cwd": "C:/Users/example/src/alpha-app",
+        "startedAt": "2026-12-14T09:00:00Z",
+        "latestActivity": "2026-12-17T10:00:00Z",
+        "totals": {
+          "inputTokens": 35000,
+          "cachedInputTokens": 10000,
+          "outputTokens": 5000,
+          "totalTokens": 50000
+        },
+        "costEstimate": {
+          "knownUsd": 4.9,
+          "unknownTokens": 0
+        },
+        "topModel": "gpt-proof-large",
+        "turnPerformance": null
+      },
+      {
+        "id": "p-alpha-s5",
+        "projectId": "p-alpha",
+        "displayTitle": "Example task 5 in alpha-app",
+        "cwd": "C:/Users/example/src/alpha-app",
+        "startedAt": "2026-12-15T09:00:00Z",
+        "latestActivity": "2026-12-17T10:00:00Z",
+        "totals": {
+          "inputTokens": 35000,
+          "cachedInputTokens": 10000,
+          "outputTokens": 5000,
+          "totalTokens": 50000
+        },
+        "costEstimate": {
+          "knownUsd": 4.08,
+          "unknownTokens": 0
+        },
+        "topModel": "gpt-proof-large",
+        "turnPerformance": null
+      },
+      {
+        "id": "p-alpha-s6",
+        "projectId": "p-alpha",
+        "displayTitle": "Example task 6 in alpha-app",
+        "cwd": "C:/Users/example/src/alpha-app",
+        "startedAt": "2026-12-16T09:00:00Z",
+        "latestActivity": "2026-12-17T10:00:00Z",
+        "totals": {
+          "inputTokens": 35000,
+          "cachedInputTokens": 10000,
+          "outputTokens": 5000,
+          "totalTokens": 50000
+        },
+        "costEstimate": {
+          "knownUsd": 3.5,
+          "unknownTokens": 0
+        },
+        "topModel": "gpt-proof-large",
+        "turnPerformance": null
+      },
+      {
+        "id": "p-alpha-s7",
+        "projectId": "p-alpha",
+        "displayTitle": "Example task 7 in alpha-app",
+        "cwd": "C:/Users/example/src/alpha-app",
+        "startedAt": "2026-12-17T09:00:00Z",
+        "latestActivity": "2026-12-17T10:00:00Z",
+        "totals": {
+          "inputTokens": 35000,
+          "cachedInputTokens": 10000,
+          "outputTokens": 5000,
+          "totalTokens": 50000
+        },
+        "costEstimate": {
+          "knownUsd": 3.06,
+          "unknownTokens": 0
+        },
+        "topModel": "gpt-proof-large",
+        "turnPerformance": null
+      },
+      {
+        "id": "p-alpha-s8",
+        "projectId": "p-alpha",
+        "displayTitle": "Example task 8 in alpha-app",
+        "cwd": "C:/Users/example/src/alpha-app",
+        "startedAt": "2026-12-18T09:00:00Z",
+        "latestActivity": "2026-12-17T10:00:00Z",
+        "totals": {
+          "inputTokens": 35000,
+          "cachedInputTokens": 10000,
+          "outputTokens": 5000,
+          "totalTokens": 50000
+        },
+        "costEstimate": {
+          "knownUsd": 2.72,
+          "unknownTokens": 0
+        },
+        "topModel": "gpt-proof-large",
+        "turnPerformance": null
+      },
+      {
+        "id": "p-alpha-s9",
+        "projectId": "p-alpha",
+        "displayTitle": "Example task 9 in alpha-app",
+        "cwd": "C:/Users/example/src/alpha-app",
+        "startedAt": "2026-12-11T09:00:00Z",
+        "latestActivity": "2026-12-17T10:00:00Z",
+        "totals": {
+          "inputTokens": 35000,
+          "cachedInputTokens": 10000,
+          "outputTokens": 5000,
+          "totalTokens": 50000
+        },
+        "costEstimate": {
+          "knownUsd": 2.45,
+          "unknownTokens": 0
+        },
+        "topModel": "gpt-proof-large",
+        "turnPerformance": null
+      },
+      {
+        "id": "p-beta-s1",
+        "projectId": "p-beta",
+        "displayTitle": "Example task 1 in docs-site",
+        "cwd": "C:/Users/example/src/docs-site",
+        "startedAt": "2026-12-11T09:00:00Z",
+        "latestActivity": "2026-12-17T10:00:00Z",
+        "totals": {
+          "inputTokens": 35000,
+          "cachedInputTokens": 10000,
+          "outputTokens": 5000,
+          "totalTokens": 50000
+        },
+        "costEstimate": {
+          "knownUsd": 6.38,
+          "unknownTokens": 1200
+        },
+        "topModel": "gpt-proof-mini",
+        "turnPerformance": null
+      },
+      {
+        "id": "p-beta-s2",
+        "projectId": "p-beta",
+        "displayTitle": "Example task 2 in docs-site with a deliberately long title that should be cut with an ellipsis",
+        "cwd": "C:/Users/example/src/docs-site",
+        "startedAt": "2026-12-12T09:00:00Z",
+        "latestActivity": "2026-12-17T10:00:00Z",
+        "totals": {
+          "inputTokens": 35000,
+          "cachedInputTokens": 10000,
+          "outputTokens": 5000,
+          "totalTokens": 50000
+        },
+        "costEstimate": {
+          "knownUsd": 4.25,
+          "unknownTokens": 0
+        },
+        "topModel": "gpt-proof-mini",
+        "turnPerformance": null
+      },
+      {
+        "id": "p-beta-s3",
+        "projectId": "p-beta",
+        "displayTitle": "Example task 3 in docs-site",
+        "cwd": "C:/Users/example/src/docs-site",
+        "startedAt": "2026-12-13T09:00:00Z",
+        "latestActivity": "2026-12-17T10:00:00Z",
+        "totals": {
+          "inputTokens": 35000,
+          "cachedInputTokens": 10000,
+          "outputTokens": 5000,
+          "totalTokens": 50000
+        },
+        "costEstimate": {
+          "knownUsd": 3.19,
+          "unknownTokens": 0
+        },
+        "topModel": "gpt-proof-mini",
+        "turnPerformance": null
+      },
+      {
+        "id": "p-gamma-s1",
+        "projectId": "p-gamma",
+        "displayTitle": "Example task 1 in docs-site",
+        "cwd": "D:/work/docs-site",
+        "startedAt": "2026-12-11T09:00:00Z",
+        "latestActivity": "2026-12-17T10:00:00Z",
+        "totals": {
+          "inputTokens": 35000,
+          "cachedInputTokens": 10000,
+          "outputTokens": 5000,
+          "totalTokens": 50000
+        },
+        "costEstimate": {
+          "knownUsd": 2.05,
+          "unknownTokens": 0
+        },
+        "topModel": "gpt-proof-codex",
+        "turnPerformance": null
+      },
+      {
+        "id": "p-gamma-s2",
+        "projectId": "p-gamma",
+        "displayTitle": "Example task 2 in docs-site with a deliberately long title that should be cut with an ellipsis",
+        "cwd": "D:/work/docs-site",
+        "startedAt": "2026-12-12T09:00:00Z",
+        "latestActivity": "2026-12-17T10:00:00Z",
+        "totals": {
+          "inputTokens": 35000,
+          "cachedInputTokens": 10000,
+          "outputTokens": 5000,
+          "totalTokens": 50000
+        },
+        "costEstimate": {
+          "knownUsd": 1.37,
+          "unknownTokens": 0
+        },
+        "topModel": "gpt-proof-codex",
+        "turnPerformance": null
+      },
+      {
+        "id": "p-chat-s1",
+        "projectId": "p-chat",
+        "displayTitle": "Example task 1 in Chats",
+        "cwd": null,
+        "startedAt": "2026-12-11T09:00:00Z",
+        "latestActivity": "2026-12-17T10:00:00Z",
+        "totals": {
+          "inputTokens": 35000,
+          "cachedInputTokens": 10000,
+          "outputTokens": 5000,
+          "totalTokens": 50000
+        },
+        "costEstimate": {
+          "knownUsd": 0.68,
+          "unknownTokens": 0
+        },
+        "topModel": "gpt-proof-mini",
+        "turnPerformance": null
+      },
+      {
+        "id": "p-chat-s2",
+        "projectId": "p-chat",
+        "displayTitle": "Example task 2 in Chats with a deliberately long title that should be cut with an ellipsis",
+        "cwd": null,
+        "startedAt": "2026-12-12T09:00:00Z",
+        "latestActivity": "2026-12-17T10:00:00Z",
+        "totals": {
+          "inputTokens": 35000,
+          "cachedInputTokens": 10000,
+          "outputTokens": 5000,
+          "totalTokens": 50000
+        },
+        "costEstimate": {
+          "knownUsd": 0.45,
+          "unknownTokens": 0
+        },
+        "topModel": "gpt-proof-mini",
+        "turnPerformance": null
+      }
+    ],
+    "daily": [
+      {
+        "day": "2026-12-12",
+        "costUsd": 2.7,
+        "totalTokens": 312000
+      },
+      {
+        "day": "2026-12-13",
+        "costUsd": 2.8,
+        "totalTokens": 313000
+      },
+      {
+        "day": "2026-12-14",
+        "costUsd": 2.9,
+        "totalTokens": 314000
+      },
+      {
+        "day": "2026-12-15",
+        "costUsd": 3,
+        "totalTokens": 315000
+      },
+      {
+        "day": "2026-12-16",
+        "costUsd": 3.1,
+        "totalTokens": 316000
+      },
+      {
+        "day": "2026-12-17",
+        "costUsd": 3.2,
+        "totalTokens": 317000
+      },
+      {
+        "day": "2026-12-18",
+        "costUsd": 3.3,
+        "totalTokens": 318000
+      }
+    ],
+    "hourlyActivity": [],
+    "projectSourceStatus": "partial",
+    "customPricingActive": false,
+    "imports": []
+  },
+  "reportingPeriod": "rolling:30",
+  "reportingDay": "2026-12-18",
+  "dashboardTimezone": "UTC",
+  "costTrackingEnabled": true,
+  "tokenActivity": [
+    {
+      "providerId": "example-a",
+      "days": [
+        {
+          "day": "2025-11-14",
+          "totalTokens": 1123422,
+          "isScanned": true
+        },
+        {
+          "day": "2025-11-15",
+          "totalTokens": 618933,
+          "isScanned": true
+        },
+        {
+          "day": "2025-11-16",
+          "totalTokens": 1090776,
+          "isScanned": true
+        },
+        {
+          "day": "2025-11-17",
+          "totalTokens": 1614069,
+          "isScanned": true
+        },
+        {
+          "day": "2025-11-18",
+          "totalTokens": 1158425,
+          "isScanned": true
+        },
+        {
+          "day": "2025-11-19",
+          "totalTokens": 1149298,
+          "isScanned": true
+        },
+        {
+          "day": "2025-11-20",
+          "totalTokens": 128606,
+          "isScanned": true
+        },
+        {
+          "day": "2025-11-21",
+          "totalTokens": 1451768,
+          "isScanned": true
+        },
+        {
+          "day": "2025-11-22",
+          "totalTokens": 1198474,
+          "isScanned": true
+        },
+        {
+          "day": "2025-11-23",
+          "totalTokens": 1371650,
+          "isScanned": true
+        },
+        {
+          "day": "2025-11-24",
+          "totalTokens": 1244764,
+          "isScanned": true
+        },
+        {
+          "day": "2025-11-25",
+          "totalTokens": 666348,
+          "isScanned": true
+        },
+        {
+          "day": "2025-11-26",
+          "totalTokens": 1323210,
+          "isScanned": true
+        },
+        {
+          "day": "2025-11-27",
+          "totalTokens": 137035,
+          "isScanned": true
+        },
+        {
+          "day": "2025-11-28",
+          "totalTokens": 1015015,
+          "isScanned": true
+        },
+        {
+          "day": "2025-11-29",
+          "totalTokens": 516617,
+          "isScanned": true
+        },
+        {
+          "day": "2025-11-30",
+          "totalTokens": 480886,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-01",
+          "totalTokens": 1314106,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-02",
+          "totalTokens": 1434681,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-03",
+          "totalTokens": 1395342,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-04",
+          "totalTokens": 102098,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-05",
+          "totalTokens": 857358,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-06",
+          "totalTokens": 1233120,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-07",
+          "totalTokens": 707059,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-08",
+          "totalTokens": 582217,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-09",
+          "totalTokens": 710288,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-10",
+          "totalTokens": 1502963,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-11",
+          "totalTokens": 430170,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-12",
+          "totalTokens": 783747,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-13",
+          "totalTokens": 797264,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-14",
+          "totalTokens": 1360380,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-15",
+          "totalTokens": 428726,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-16",
+          "totalTokens": 407968,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-17",
+          "totalTokens": 637733,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-18",
+          "totalTokens": 216855,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-19",
+          "totalTokens": 906476,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-20",
+          "totalTokens": 1581083,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-21",
+          "totalTokens": 853250,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-22",
+          "totalTokens": 1265050,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-23",
+          "totalTokens": 504434,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-24",
+          "totalTokens": 807865,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-25",
+          "totalTokens": 431325,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-26",
+          "totalTokens": 1359269,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-27",
+          "totalTokens": 623331,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-28",
+          "totalTokens": 951548,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-29",
+          "totalTokens": 1399063,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-30",
+          "totalTokens": 1188319,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-31",
+          "totalTokens": 339936,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-01",
+          "totalTokens": 308555,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-02",
+          "totalTokens": 312660,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-03",
+          "totalTokens": 1174957,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-04",
+          "totalTokens": 755411,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-05",
+          "totalTokens": 1187511,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-06",
+          "totalTokens": 545964,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-07",
+          "totalTokens": 730470,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-08",
+          "totalTokens": 226967,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-09",
+          "totalTokens": 782195,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-10",
+          "totalTokens": 1539504,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-11",
+          "totalTokens": 799961,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-12",
+          "totalTokens": 212824,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-13",
+          "totalTokens": 542685,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-14",
+          "totalTokens": 371381,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-15",
+          "totalTokens": 342087,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-16",
+          "totalTokens": 187910,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-17",
+          "totalTokens": 592215,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-18",
+          "totalTokens": 584024,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-19",
+          "totalTokens": 781626,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-20",
+          "totalTokens": 493930,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-21",
+          "totalTokens": 1336760,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-22",
+          "totalTokens": 261090,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-23",
+          "totalTokens": 955067,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-24",
+          "totalTokens": 1401195,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-25",
+          "totalTokens": 1063172,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-26",
+          "totalTokens": 1187120,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-27",
+          "totalTokens": 209961,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-28",
+          "totalTokens": 977868,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-29",
+          "totalTokens": 247830,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-30",
+          "totalTokens": 915646,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-31",
+          "totalTokens": 1135673,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-01",
+          "totalTokens": 600255,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-02",
+          "totalTokens": 882777,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-03",
+          "totalTokens": 1554081,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-04",
+          "totalTokens": 470217,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-05",
+          "totalTokens": 278287,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-06",
+          "totalTokens": 1485017,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-07",
+          "totalTokens": 1057760,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-08",
+          "totalTokens": 200427,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-09",
+          "totalTokens": 1101340,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-10",
+          "totalTokens": 1114449,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-11",
+          "totalTokens": 754577,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-12",
+          "totalTokens": 401620,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-13",
+          "totalTokens": 1167221,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-14",
+          "totalTokens": 587056,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-15",
+          "totalTokens": 1321532,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-16",
+          "totalTokens": 1613385,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-17",
+          "totalTokens": 889679,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-18",
+          "totalTokens": 454028,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-19",
+          "totalTokens": 299789,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-20",
+          "totalTokens": 1149124,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-21",
+          "totalTokens": 1421829,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-22",
+          "totalTokens": 1004024,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-23",
+          "totalTokens": 1177978,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-24",
+          "totalTokens": 304168,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-25",
+          "totalTokens": 1525246,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-26",
+          "totalTokens": 91781,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-27",
+          "totalTokens": 530259,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-28",
+          "totalTokens": 832643,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-01",
+          "totalTokens": 1338263,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-02",
+          "totalTokens": 626059,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-03",
+          "totalTokens": 1419620,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-04",
+          "totalTokens": 518003,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-05",
+          "totalTokens": 401610,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-06",
+          "totalTokens": 768919,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-07",
+          "totalTokens": 799519,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-08",
+          "totalTokens": 192887,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-09",
+          "totalTokens": 644402,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-10",
+          "totalTokens": 1200070,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-11",
+          "totalTokens": 1369807,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-12",
+          "totalTokens": 397118,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-13",
+          "totalTokens": 1616119,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-14",
+          "totalTokens": 1031823,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-15",
+          "totalTokens": 1418196,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-16",
+          "totalTokens": 622505,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-17",
+          "totalTokens": 188199,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-18",
+          "totalTokens": 546029,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-19",
+          "totalTokens": 282293,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-20",
+          "totalTokens": 1111684,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-21",
+          "totalTokens": 1167341,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-22",
+          "totalTokens": 1147675,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-23",
+          "totalTokens": 882883,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-24",
+          "totalTokens": 1124252,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-25",
+          "totalTokens": 1502292,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-26",
+          "totalTokens": 348706,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-27",
+          "totalTokens": 367756,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-28",
+          "totalTokens": 1000414,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-29",
+          "totalTokens": 486698,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-30",
+          "totalTokens": 1153959,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-31",
+          "totalTokens": 817148,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-01",
+          "totalTokens": 641890,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-02",
+          "totalTokens": 349950,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-03",
+          "totalTokens": 691985,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-04",
+          "totalTokens": 722001,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-05",
+          "totalTokens": 533669,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-06",
+          "totalTokens": 656992,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-07",
+          "totalTokens": 350986,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-08",
+          "totalTokens": 962157,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-09",
+          "totalTokens": 472855,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-10",
+          "totalTokens": 1188857,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-11",
+          "totalTokens": 926096,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-12",
+          "totalTokens": 1369594,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-13",
+          "totalTokens": 1332026,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-14",
+          "totalTokens": 640543,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-15",
+          "totalTokens": 867849,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-16",
+          "totalTokens": 260787,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-17",
+          "totalTokens": 375647,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-18",
+          "totalTokens": 1457566,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-19",
+          "totalTokens": 676563,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-20",
+          "totalTokens": 191448,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-21",
+          "totalTokens": 1056563,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-22",
+          "totalTokens": 741721,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-23",
+          "totalTokens": 95829,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-24",
+          "totalTokens": 368444,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-25",
+          "totalTokens": 355290,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-26",
+          "totalTokens": 357857,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-27",
+          "totalTokens": 1288739,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-28",
+          "totalTokens": 1202962,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-29",
+          "totalTokens": 1191734,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-30",
+          "totalTokens": 207125,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-01",
+          "totalTokens": 494865,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-02",
+          "totalTokens": 858263,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-03",
+          "totalTokens": 1511834,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-04",
+          "totalTokens": 631470,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-05",
+          "totalTokens": 317260,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-06",
+          "totalTokens": 1455909,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-07",
+          "totalTokens": 207725,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-08",
+          "totalTokens": 1596097,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-09",
+          "totalTokens": 504102,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-10",
+          "totalTokens": 539333,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-11",
+          "totalTokens": 1017965,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-12",
+          "totalTokens": 1582600,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-13",
+          "totalTokens": 545096,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-14",
+          "totalTokens": 370289,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-15",
+          "totalTokens": 619264,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-16",
+          "totalTokens": 1359309,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-17",
+          "totalTokens": 593853,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-18",
+          "totalTokens": 935094,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-19",
+          "totalTokens": 1227533,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-20",
+          "totalTokens": 936885,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-21",
+          "totalTokens": 354256,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-22",
+          "totalTokens": 1164291,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-23",
+          "totalTokens": 571232,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-24",
+          "totalTokens": 376296,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-25",
+          "totalTokens": 1287969,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-26",
+          "totalTokens": 223997,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-27",
+          "totalTokens": 366820,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-28",
+          "totalTokens": 267291,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-29",
+          "totalTokens": 846771,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-30",
+          "totalTokens": 706198,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-31",
+          "totalTokens": 1185793,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-01",
+          "totalTokens": 1082991,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-02",
+          "totalTokens": 1010874,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-03",
+          "totalTokens": 677777,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-04",
+          "totalTokens": 241413,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-05",
+          "totalTokens": 804345,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-06",
+          "totalTokens": 1030309,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-07",
+          "totalTokens": 630547,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-08",
+          "totalTokens": 1523491,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-09",
+          "totalTokens": 1520796,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-10",
+          "totalTokens": 1065388,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-11",
+          "totalTokens": 227571,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-12",
+          "totalTokens": 1454947,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-13",
+          "totalTokens": 568908,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-14",
+          "totalTokens": 241425,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-15",
+          "totalTokens": 760910,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-16",
+          "totalTokens": 754628,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-17",
+          "totalTokens": 1529827,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-18",
+          "totalTokens": 475513,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-19",
+          "totalTokens": 226265,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-20",
+          "totalTokens": 778418,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-21",
+          "totalTokens": 724494,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-22",
+          "totalTokens": 427004,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-23",
+          "totalTokens": 1473227,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-24",
+          "totalTokens": 604568,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-25",
+          "totalTokens": 466234,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-26",
+          "totalTokens": 1213417,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-27",
+          "totalTokens": 1606888,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-28",
+          "totalTokens": 1308611,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-29",
+          "totalTokens": 852542,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-30",
+          "totalTokens": 1143802,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-01",
+          "totalTokens": 1469180,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-02",
+          "totalTokens": 186746,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-03",
+          "totalTokens": 1307876,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-04",
+          "totalTokens": 1041756,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-05",
+          "totalTokens": 1081423,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-06",
+          "totalTokens": 986041,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-07",
+          "totalTokens": 303083,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-08",
+          "totalTokens": 1490871,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-09",
+          "totalTokens": 375922,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-10",
+          "totalTokens": 216201,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-11",
+          "totalTokens": 1124946,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-12",
+          "totalTokens": 594897,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-13",
+          "totalTokens": 1364214,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-14",
+          "totalTokens": 1230425,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-15",
+          "totalTokens": 1549758,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-16",
+          "totalTokens": 281048,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-17",
+          "totalTokens": 1457579,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-18",
+          "totalTokens": 470756,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-19",
+          "totalTokens": 357569,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-20",
+          "totalTokens": 503238,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-21",
+          "totalTokens": 1488506,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-22",
+          "totalTokens": 1330313,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-23",
+          "totalTokens": 170357,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-24",
+          "totalTokens": 645393,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-25",
+          "totalTokens": 1415880,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-26",
+          "totalTokens": 1296849,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-27",
+          "totalTokens": 1183992,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-28",
+          "totalTokens": 1192885,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-29",
+          "totalTokens": 466332,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-30",
+          "totalTokens": 412449,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-31",
+          "totalTokens": 1365403,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-01",
+          "totalTokens": 1281720,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-02",
+          "totalTokens": 504699,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-03",
+          "totalTokens": 402016,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-04",
+          "totalTokens": 302576,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-05",
+          "totalTokens": 532437,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-06",
+          "totalTokens": 202985,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-07",
+          "totalTokens": 868632,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-08",
+          "totalTokens": 892243,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-09",
+          "totalTokens": 270138,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-10",
+          "totalTokens": 649058,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-11",
+          "totalTokens": 1080227,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-12",
+          "totalTokens": 1484048,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-13",
+          "totalTokens": 134658,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-14",
+          "totalTokens": 240343,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-15",
+          "totalTokens": 543201,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-16",
+          "totalTokens": 1304796,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-17",
+          "totalTokens": 897997,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-18",
+          "totalTokens": 1096883,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-19",
+          "totalTokens": 1001027,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-20",
+          "totalTokens": 103764,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-21",
+          "totalTokens": 1345404,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-22",
+          "totalTokens": 809507,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-23",
+          "totalTokens": 1100870,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-24",
+          "totalTokens": 1077901,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-25",
+          "totalTokens": 639712,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-26",
+          "totalTokens": 348946,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-27",
+          "totalTokens": 307664,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-28",
+          "totalTokens": 975368,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-29",
+          "totalTokens": 1296890,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-30",
+          "totalTokens": 789246,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-31",
+          "totalTokens": 242859,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-01",
+          "totalTokens": 1607516,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-02",
+          "totalTokens": 1326552,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-03",
+          "totalTokens": 399371,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-04",
+          "totalTokens": 517840,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-05",
+          "totalTokens": 463363,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-06",
+          "totalTokens": 1144739,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-07",
+          "totalTokens": 1517513,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-08",
+          "totalTokens": 765565,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-09",
+          "totalTokens": 860707,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-10",
+          "totalTokens": 473592,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-11",
+          "totalTokens": 1151009,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-12",
+          "totalTokens": 866639,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-13",
+          "totalTokens": 1167797,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-14",
+          "totalTokens": 941434,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-15",
+          "totalTokens": 905443,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-16",
+          "totalTokens": 1189901,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-17",
+          "totalTokens": 363997,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-18",
+          "totalTokens": 593915,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-19",
+          "totalTokens": 555814,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-20",
+          "totalTokens": 250350,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-21",
+          "totalTokens": 412289,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-22",
+          "totalTokens": 1408819,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-23",
+          "totalTokens": 892181,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-24",
+          "totalTokens": 194825,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-25",
+          "totalTokens": 186241,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-26",
+          "totalTokens": 327087,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-27",
+          "totalTokens": 1592253,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-28",
+          "totalTokens": 1337325,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-29",
+          "totalTokens": 1024475,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-30",
+          "totalTokens": 1586544,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-01",
+          "totalTokens": 396472,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-02",
+          "totalTokens": 1218639,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-03",
+          "totalTokens": 1379652,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-04",
+          "totalTokens": 1595212,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-05",
+          "totalTokens": 1113283,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-06",
+          "totalTokens": 1144427,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-07",
+          "totalTokens": 372349,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-08",
+          "totalTokens": 397053,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-09",
+          "totalTokens": 692281,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-10",
+          "totalTokens": 1140834,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-11",
+          "totalTokens": 894191,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-12",
+          "totalTokens": 1485133,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-13",
+          "totalTokens": 848503,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-14",
+          "totalTokens": 226780,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-15",
+          "totalTokens": 344043,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-16",
+          "totalTokens": 352016,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-17",
+          "totalTokens": 400830,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-18",
+          "totalTokens": 1609799,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-19",
+          "totalTokens": 761067,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-20",
+          "totalTokens": 820050,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-21",
+          "totalTokens": 258712,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-22",
+          "totalTokens": 453526,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-23",
+          "totalTokens": 811949,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-24",
+          "totalTokens": 1086896,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-25",
+          "totalTokens": 1593455,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-26",
+          "totalTokens": 1314521,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-27",
+          "totalTokens": 1298660,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-28",
+          "totalTokens": 727099,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-29",
+          "totalTokens": 149226,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-30",
+          "totalTokens": 1223675,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-31",
+          "totalTokens": 262313,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-01",
+          "totalTokens": 217234,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-02",
+          "totalTokens": 1394606,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-03",
+          "totalTokens": 775833,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-04",
+          "totalTokens": 1420449,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-05",
+          "totalTokens": 335516,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-06",
+          "totalTokens": 558875,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-07",
+          "totalTokens": 398312,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-08",
+          "totalTokens": 302439,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-09",
+          "totalTokens": 1030384,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-10",
+          "totalTokens": 998670,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-11",
+          "totalTokens": 1131183,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-12",
+          "totalTokens": 88224,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-13",
+          "totalTokens": 579271,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-14",
+          "totalTokens": 556074,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-15",
+          "totalTokens": 312322,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-16",
+          "totalTokens": 441405,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-17",
+          "totalTokens": 332060,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-18",
+          "totalTokens": 588232,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-19",
+          "totalTokens": 418800,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-20",
+          "totalTokens": 330892,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-21",
+          "totalTokens": 876929,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-22",
+          "totalTokens": 1499260,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-23",
+          "totalTokens": 257179,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-24",
+          "totalTokens": 1194729,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-25",
+          "totalTokens": 1157946,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-26",
+          "totalTokens": 231750,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-27",
+          "totalTokens": 198996,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-28",
+          "totalTokens": 375556,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-29",
+          "totalTokens": 466809,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-30",
+          "totalTokens": 1184055,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-01",
+          "totalTokens": 1360807,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-02",
+          "totalTokens": 1121590,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-03",
+          "totalTokens": 147593,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-04",
+          "totalTokens": 873371,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-05",
+          "totalTokens": 512285,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-06",
+          "totalTokens": 1294495,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-07",
+          "totalTokens": 204068,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-08",
+          "totalTokens": 568288,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-09",
+          "totalTokens": 629937,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-10",
+          "totalTokens": 219231,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-11",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-12",
+          "totalTokens": 794857,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-13",
+          "totalTokens": 291214,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-14",
+          "totalTokens": 244578,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-15",
+          "totalTokens": 1475797,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-16",
+          "totalTokens": 297754,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-17",
+          "totalTokens": 279393,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-18",
+          "totalTokens": 1529398,
+          "isScanned": true
+        }
+      ]
+    },
+    {
+      "providerId": "example-b",
+      "days": [
+        {
+          "day": "2025-11-14",
+          "totalTokens": 892621,
+          "isScanned": true
+        },
+        {
+          "day": "2025-11-15",
+          "totalTokens": 301505,
+          "isScanned": true
+        },
+        {
+          "day": "2025-11-16",
+          "totalTokens": 180332,
+          "isScanned": true
+        },
+        {
+          "day": "2025-11-17",
+          "totalTokens": 336851,
+          "isScanned": true
+        },
+        {
+          "day": "2025-11-18",
+          "totalTokens": 1004400,
+          "isScanned": true
+        },
+        {
+          "day": "2025-11-19",
+          "totalTokens": 871705,
+          "isScanned": true
+        },
+        {
+          "day": "2025-11-20",
+          "totalTokens": 137788,
+          "isScanned": true
+        },
+        {
+          "day": "2025-11-21",
+          "totalTokens": 1042991,
+          "isScanned": true
+        },
+        {
+          "day": "2025-11-22",
+          "totalTokens": 408530,
+          "isScanned": true
+        },
+        {
+          "day": "2025-11-23",
+          "totalTokens": 207710,
+          "isScanned": true
+        },
+        {
+          "day": "2025-11-24",
+          "totalTokens": 464423,
+          "isScanned": true
+        },
+        {
+          "day": "2025-11-25",
+          "totalTokens": 742178,
+          "isScanned": true
+        },
+        {
+          "day": "2025-11-26",
+          "totalTokens": 589676,
+          "isScanned": true
+        },
+        {
+          "day": "2025-11-27",
+          "totalTokens": 166043,
+          "isScanned": true
+        },
+        {
+          "day": "2025-11-28",
+          "totalTokens": 574629,
+          "isScanned": true
+        },
+        {
+          "day": "2025-11-29",
+          "totalTokens": 741044,
+          "isScanned": true
+        },
+        {
+          "day": "2025-11-30",
+          "totalTokens": 633946,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-01",
+          "totalTokens": 150406,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-02",
+          "totalTokens": 660105,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-03",
+          "totalTokens": 963757,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-04",
+          "totalTokens": 253984,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-05",
+          "totalTokens": 955466,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-06",
+          "totalTokens": 467893,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-07",
+          "totalTokens": 579909,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-08",
+          "totalTokens": 257219,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-09",
+          "totalTokens": 641462,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-10",
+          "totalTokens": 423291,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-11",
+          "totalTokens": 171767,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-12",
+          "totalTokens": 893388,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-13",
+          "totalTokens": 584819,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-14",
+          "totalTokens": 507452,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-15",
+          "totalTokens": 908267,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-16",
+          "totalTokens": 1044331,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-17",
+          "totalTokens": 587293,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-18",
+          "totalTokens": 147909,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-19",
+          "totalTokens": 533323,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-20",
+          "totalTokens": 908956,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-21",
+          "totalTokens": 656065,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-22",
+          "totalTokens": 1000178,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-23",
+          "totalTokens": 1044757,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-24",
+          "totalTokens": 1043668,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-25",
+          "totalTokens": 71825,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-26",
+          "totalTokens": 691555,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-27",
+          "totalTokens": 803923,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-28",
+          "totalTokens": 400431,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-29",
+          "totalTokens": 569008,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-30",
+          "totalTokens": 248741,
+          "isScanned": true
+        },
+        {
+          "day": "2025-12-31",
+          "totalTokens": 927604,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-01",
+          "totalTokens": 115214,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-02",
+          "totalTokens": 185384,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-03",
+          "totalTokens": 257023,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-04",
+          "totalTokens": 916231,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-05",
+          "totalTokens": 281156,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-06",
+          "totalTokens": 126794,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-07",
+          "totalTokens": 842951,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-08",
+          "totalTokens": 121972,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-09",
+          "totalTokens": 982018,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-10",
+          "totalTokens": 325696,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-11",
+          "totalTokens": 1040725,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-12",
+          "totalTokens": 483489,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-13",
+          "totalTokens": 333670,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-14",
+          "totalTokens": 532307,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-15",
+          "totalTokens": 95347,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-16",
+          "totalTokens": 498355,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-17",
+          "totalTokens": 809565,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-18",
+          "totalTokens": 577117,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-19",
+          "totalTokens": 831527,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-20",
+          "totalTokens": 759945,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-21",
+          "totalTokens": 790568,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-22",
+          "totalTokens": 303146,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-23",
+          "totalTokens": 851510,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-24",
+          "totalTokens": 424579,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-25",
+          "totalTokens": 830897,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-26",
+          "totalTokens": 215407,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-27",
+          "totalTokens": 695740,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-28",
+          "totalTokens": 369073,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-29",
+          "totalTokens": 163598,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-30",
+          "totalTokens": 150101,
+          "isScanned": true
+        },
+        {
+          "day": "2026-01-31",
+          "totalTokens": 1041111,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-01",
+          "totalTokens": 611098,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-02",
+          "totalTokens": 887705,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-03",
+          "totalTokens": 904498,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-04",
+          "totalTokens": 558770,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-05",
+          "totalTokens": 249495,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-06",
+          "totalTokens": 677600,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-07",
+          "totalTokens": 159059,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-08",
+          "totalTokens": 1023123,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-09",
+          "totalTokens": 271459,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-10",
+          "totalTokens": 125601,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-11",
+          "totalTokens": 481643,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-12",
+          "totalTokens": 146776,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-13",
+          "totalTokens": 224773,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-14",
+          "totalTokens": 475698,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-15",
+          "totalTokens": 570121,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-16",
+          "totalTokens": 669005,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-17",
+          "totalTokens": 877832,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-18",
+          "totalTokens": 632526,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-19",
+          "totalTokens": 37558,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-20",
+          "totalTokens": 926743,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-21",
+          "totalTokens": 137496,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-22",
+          "totalTokens": 694430,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-23",
+          "totalTokens": 144728,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-24",
+          "totalTokens": 464665,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-25",
+          "totalTokens": 444783,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-26",
+          "totalTokens": 56258,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-27",
+          "totalTokens": 250830,
+          "isScanned": true
+        },
+        {
+          "day": "2026-02-28",
+          "totalTokens": 433884,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-01",
+          "totalTokens": 1057568,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-02",
+          "totalTokens": 680542,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-03",
+          "totalTokens": 970051,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-04",
+          "totalTokens": 521685,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-05",
+          "totalTokens": 288554,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-06",
+          "totalTokens": 190782,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-07",
+          "totalTokens": 868138,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-08",
+          "totalTokens": 549385,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-09",
+          "totalTokens": 542179,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-10",
+          "totalTokens": 414184,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-11",
+          "totalTokens": 881731,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-12",
+          "totalTokens": 298080,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-13",
+          "totalTokens": 420753,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-14",
+          "totalTokens": 696520,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-15",
+          "totalTokens": 297897,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-16",
+          "totalTokens": 726049,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-17",
+          "totalTokens": 593485,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-18",
+          "totalTokens": 651317,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-19",
+          "totalTokens": 43502,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-20",
+          "totalTokens": 427371,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-21",
+          "totalTokens": 420315,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-22",
+          "totalTokens": 932275,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-23",
+          "totalTokens": 337706,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-24",
+          "totalTokens": 294050,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-25",
+          "totalTokens": 664244,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-26",
+          "totalTokens": 267261,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-27",
+          "totalTokens": 920464,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-28",
+          "totalTokens": 727662,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-29",
+          "totalTokens": 925545,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-30",
+          "totalTokens": 262448,
+          "isScanned": true
+        },
+        {
+          "day": "2026-03-31",
+          "totalTokens": 899381,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-01",
+          "totalTokens": 220840,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-02",
+          "totalTokens": 227411,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-03",
+          "totalTokens": 877918,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-04",
+          "totalTokens": 247642,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-05",
+          "totalTokens": 666567,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-06",
+          "totalTokens": 519048,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-07",
+          "totalTokens": 973360,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-08",
+          "totalTokens": 707261,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-09",
+          "totalTokens": 98908,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-10",
+          "totalTokens": 946678,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-11",
+          "totalTokens": 392793,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-12",
+          "totalTokens": 986780,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-13",
+          "totalTokens": 758474,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-14",
+          "totalTokens": 939530,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-15",
+          "totalTokens": 832872,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-16",
+          "totalTokens": 41941,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-17",
+          "totalTokens": 974931,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-18",
+          "totalTokens": 1077988,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-19",
+          "totalTokens": 853069,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-20",
+          "totalTokens": 403982,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-21",
+          "totalTokens": 279882,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-22",
+          "totalTokens": 271192,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-23",
+          "totalTokens": 92563,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-24",
+          "totalTokens": 455269,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-25",
+          "totalTokens": 981081,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-26",
+          "totalTokens": 459997,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-27",
+          "totalTokens": 799906,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-28",
+          "totalTokens": 337119,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-29",
+          "totalTokens": 388289,
+          "isScanned": true
+        },
+        {
+          "day": "2026-04-30",
+          "totalTokens": 217245,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-01",
+          "totalTokens": 692081,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-02",
+          "totalTokens": 520925,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-03",
+          "totalTokens": 541795,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-04",
+          "totalTokens": 516039,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-05",
+          "totalTokens": 380552,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-06",
+          "totalTokens": 366838,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-07",
+          "totalTokens": 305646,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-08",
+          "totalTokens": 814413,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-09",
+          "totalTokens": 435821,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-10",
+          "totalTokens": 233610,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-11",
+          "totalTokens": 769520,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-12",
+          "totalTokens": 914846,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-13",
+          "totalTokens": 599693,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-14",
+          "totalTokens": 241760,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-15",
+          "totalTokens": 129063,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-16",
+          "totalTokens": 415838,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-17",
+          "totalTokens": 597835,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-18",
+          "totalTokens": 1070733,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-19",
+          "totalTokens": 979796,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-20",
+          "totalTokens": 904097,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-21",
+          "totalTokens": 85794,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-22",
+          "totalTokens": 761911,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-23",
+          "totalTokens": 568383,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-24",
+          "totalTokens": 581787,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-25",
+          "totalTokens": 1069439,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-26",
+          "totalTokens": 1047383,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-27",
+          "totalTokens": 1007796,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-28",
+          "totalTokens": 39456,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-29",
+          "totalTokens": 1041091,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-30",
+          "totalTokens": 238618,
+          "isScanned": true
+        },
+        {
+          "day": "2026-05-31",
+          "totalTokens": 753822,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-01",
+          "totalTokens": 873492,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-02",
+          "totalTokens": 968004,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-03",
+          "totalTokens": 748972,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-04",
+          "totalTokens": 138239,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-05",
+          "totalTokens": 399532,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-06",
+          "totalTokens": 1046122,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-07",
+          "totalTokens": 729802,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-08",
+          "totalTokens": 798530,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-09",
+          "totalTokens": 815817,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-10",
+          "totalTokens": 315852,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-11",
+          "totalTokens": 135380,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-12",
+          "totalTokens": 792276,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-13",
+          "totalTokens": 1036809,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-14",
+          "totalTokens": 721350,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-15",
+          "totalTokens": 497448,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-16",
+          "totalTokens": 531318,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-17",
+          "totalTokens": 977984,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-18",
+          "totalTokens": 294783,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-19",
+          "totalTokens": 825254,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-20",
+          "totalTokens": 620340,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-21",
+          "totalTokens": 277031,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-22",
+          "totalTokens": 1061817,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-23",
+          "totalTokens": 731350,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-24",
+          "totalTokens": 564384,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-25",
+          "totalTokens": 178586,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-26",
+          "totalTokens": 250613,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-27",
+          "totalTokens": 767645,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-28",
+          "totalTokens": 994257,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-29",
+          "totalTokens": 999960,
+          "isScanned": true
+        },
+        {
+          "day": "2026-06-30",
+          "totalTokens": 364664,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-01",
+          "totalTokens": 869524,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-02",
+          "totalTokens": 251748,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-03",
+          "totalTokens": 181078,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-04",
+          "totalTokens": 381790,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-05",
+          "totalTokens": 677129,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-06",
+          "totalTokens": 700120,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-07",
+          "totalTokens": 524859,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-08",
+          "totalTokens": 205134,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-09",
+          "totalTokens": 187187,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-10",
+          "totalTokens": 540997,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-11",
+          "totalTokens": 469663,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-12",
+          "totalTokens": 321548,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-13",
+          "totalTokens": 628924,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-14",
+          "totalTokens": 1007617,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-15",
+          "totalTokens": 172620,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-16",
+          "totalTokens": 235505,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-17",
+          "totalTokens": 934538,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-18",
+          "totalTokens": 222940,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-19",
+          "totalTokens": 734958,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-20",
+          "totalTokens": 1019409,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-21",
+          "totalTokens": 855043,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-22",
+          "totalTokens": 869724,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-23",
+          "totalTokens": 128436,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-24",
+          "totalTokens": 449043,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-25",
+          "totalTokens": 492626,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-26",
+          "totalTokens": 463772,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-27",
+          "totalTokens": 526837,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-28",
+          "totalTokens": 926567,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-29",
+          "totalTokens": 230287,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-30",
+          "totalTokens": 301901,
+          "isScanned": true
+        },
+        {
+          "day": "2026-07-31",
+          "totalTokens": 345580,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-01",
+          "totalTokens": 971289,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-02",
+          "totalTokens": 831977,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-03",
+          "totalTokens": 643144,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-04",
+          "totalTokens": 861228,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-05",
+          "totalTokens": 637452,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-06",
+          "totalTokens": 314372,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-07",
+          "totalTokens": 968776,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-08",
+          "totalTokens": 476893,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-09",
+          "totalTokens": 349343,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-10",
+          "totalTokens": 200885,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-11",
+          "totalTokens": 194766,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-12",
+          "totalTokens": 249596,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-13",
+          "totalTokens": 263966,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-14",
+          "totalTokens": 403371,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-15",
+          "totalTokens": 812429,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-16",
+          "totalTokens": 473018,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-17",
+          "totalTokens": 753473,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-18",
+          "totalTokens": 385788,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-19",
+          "totalTokens": 826127,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-20",
+          "totalTokens": 207053,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-21",
+          "totalTokens": 1026463,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-22",
+          "totalTokens": 328273,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-23",
+          "totalTokens": 732276,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-24",
+          "totalTokens": 581336,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-25",
+          "totalTokens": 334883,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-26",
+          "totalTokens": 145296,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-27",
+          "totalTokens": 315253,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-28",
+          "totalTokens": 808819,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-29",
+          "totalTokens": 883865,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-30",
+          "totalTokens": 516299,
+          "isScanned": true
+        },
+        {
+          "day": "2026-08-31",
+          "totalTokens": 996982,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-01",
+          "totalTokens": 927621,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-02",
+          "totalTokens": 961462,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-03",
+          "totalTokens": 245981,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-04",
+          "totalTokens": 626483,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-05",
+          "totalTokens": 973826,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-06",
+          "totalTokens": 775914,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-07",
+          "totalTokens": 850818,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-08",
+          "totalTokens": 975808,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-09",
+          "totalTokens": 130871,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-10",
+          "totalTokens": 36573,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-11",
+          "totalTokens": 575230,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-12",
+          "totalTokens": 592572,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-13",
+          "totalTokens": 158120,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-14",
+          "totalTokens": 644174,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-15",
+          "totalTokens": 340641,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-16",
+          "totalTokens": 227458,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-17",
+          "totalTokens": 265843,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-18",
+          "totalTokens": 384684,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-19",
+          "totalTokens": 931292,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-20",
+          "totalTokens": 225656,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-21",
+          "totalTokens": 624213,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-22",
+          "totalTokens": 495260,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-23",
+          "totalTokens": 277114,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-24",
+          "totalTokens": 150537,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-25",
+          "totalTokens": 804153,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-26",
+          "totalTokens": 144882,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-27",
+          "totalTokens": 334573,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-28",
+          "totalTokens": 583254,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-29",
+          "totalTokens": 366953,
+          "isScanned": true
+        },
+        {
+          "day": "2026-09-30",
+          "totalTokens": 600237,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-01",
+          "totalTokens": 232587,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-02",
+          "totalTokens": 642518,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-03",
+          "totalTokens": 288595,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-04",
+          "totalTokens": 363574,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-05",
+          "totalTokens": 687634,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-06",
+          "totalTokens": 691499,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-07",
+          "totalTokens": 587070,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-08",
+          "totalTokens": 126795,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-09",
+          "totalTokens": 382040,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-10",
+          "totalTokens": 403329,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-11",
+          "totalTokens": 686901,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-12",
+          "totalTokens": 968284,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-13",
+          "totalTokens": 278975,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-14",
+          "totalTokens": 695853,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-15",
+          "totalTokens": 305740,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-16",
+          "totalTokens": 634777,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-17",
+          "totalTokens": 662285,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-18",
+          "totalTokens": 219088,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-19",
+          "totalTokens": 620233,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-20",
+          "totalTokens": 152869,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-21",
+          "totalTokens": 999705,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-22",
+          "totalTokens": 58075,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-23",
+          "totalTokens": 386557,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-24",
+          "totalTokens": 176134,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-25",
+          "totalTokens": 964161,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-26",
+          "totalTokens": 131775,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-27",
+          "totalTokens": 427783,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-28",
+          "totalTokens": 771785,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-29",
+          "totalTokens": 53316,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-30",
+          "totalTokens": 680400,
+          "isScanned": true
+        },
+        {
+          "day": "2026-10-31",
+          "totalTokens": 867409,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-01",
+          "totalTokens": 284358,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-02",
+          "totalTokens": 783407,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-03",
+          "totalTokens": 980391,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-04",
+          "totalTokens": 226369,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-05",
+          "totalTokens": 170535,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-06",
+          "totalTokens": 688130,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-07",
+          "totalTokens": 144833,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-08",
+          "totalTokens": 683890,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-09",
+          "totalTokens": 607572,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-10",
+          "totalTokens": 927715,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-11",
+          "totalTokens": 818221,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-12",
+          "totalTokens": 74962,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-13",
+          "totalTokens": 166846,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-14",
+          "totalTokens": 449500,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-15",
+          "totalTokens": 928415,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-16",
+          "totalTokens": 292284,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-17",
+          "totalTokens": 664579,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-18",
+          "totalTokens": 813804,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-19",
+          "totalTokens": 229539,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-20",
+          "totalTokens": 747816,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-21",
+          "totalTokens": 834731,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-22",
+          "totalTokens": 969808,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-23",
+          "totalTokens": 618006,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-24",
+          "totalTokens": 151051,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-25",
+          "totalTokens": 633335,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-26",
+          "totalTokens": 71001,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-27",
+          "totalTokens": 133559,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-28",
+          "totalTokens": 220474,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-29",
+          "totalTokens": 573600,
+          "isScanned": true
+        },
+        {
+          "day": "2026-11-30",
+          "totalTokens": 322001,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-01",
+          "totalTokens": 822135,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-02",
+          "totalTokens": 120655,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-03",
+          "totalTokens": 39492,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-04",
+          "totalTokens": 182807,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-05",
+          "totalTokens": 201287,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-06",
+          "totalTokens": 670327,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-07",
+          "totalTokens": 533501,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-08",
+          "totalTokens": 827580,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-09",
+          "totalTokens": 937378,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-10",
+          "totalTokens": 179227,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-11",
+          "totalTokens": null,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-12",
+          "totalTokens": 358636,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-13",
+          "totalTokens": 186847,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-14",
+          "totalTokens": 826417,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-15",
+          "totalTokens": 285279,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-16",
+          "totalTokens": 409331,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-17",
+          "totalTokens": 67938,
+          "isScanned": true
+        },
+        {
+          "day": "2026-12-18",
+          "totalTokens": 886006,
+          "isScanned": true
+        }
+      ]
+    }
+  ],
+  "modelGroups": [
+    {
+      "currency": "USD",
+      "basis": "cost",
+      "partial": false,
+      "modelCount": 7,
+      "collapsedRowCount": 5,
+      "rows": [
+        {
+          "providerId": "codex",
+          "providerName": "Codex",
+          "model": "proof-model-a",
+          "costUsd": 3,
+          "totalTokens": 300000,
+          "share": 0.3
+        },
+        {
+          "providerId": "claude",
+          "providerName": "Claude",
+          "model": "proof-model-b",
+          "costUsd": 2,
+          "totalTokens": 200000,
+          "share": 0.2
+        },
+        {
+          "providerId": "codex",
+          "providerName": "Codex",
+          "model": "proof-model-c",
+          "costUsd": 1.5,
+          "totalTokens": 150000,
+          "share": 0.15
+        },
+        {
+          "providerId": "pi",
+          "providerName": "Pi",
+          "model": "proof-model-d",
+          "costUsd": 1,
+          "totalTokens": 100000,
+          "share": 0.1
+        },
+        {
+          "providerId": "claude",
+          "providerName": "Claude",
+          "model": "proof-model-e",
+          "costUsd": 1,
+          "totalTokens": 100000,
+          "share": 0.1
+        },
+        {
+          "providerId": "codex",
+          "providerName": "Codex",
+          "model": "proof-model-f",
+          "costUsd": 0.8,
+          "totalTokens": 80000,
+          "share": 0.08
+        },
+        {
+          "providerId": "pi",
+          "providerName": "Pi",
+          "model": "proof-model-g",
+          "costUsd": 0.7,
+          "totalTokens": 70000,
+          "share": 0.06999999999999999
+        }
+      ]
+    },
+    {
+      "currency": "EUR",
+      "basis": "tokens",
+      "partial": true,
+      "modelCount": 2,
+      "collapsedRowCount": 2,
+      "rows": [
+        {
+          "providerId": "mistral",
+          "providerName": "Mistral",
+          "model": "proof-model-h",
+          "costUsd": null,
+          "totalTokens": 52000,
+          "share": null
+        },
+        {
+          "providerId": "mistral",
+          "providerName": "Mistral",
+          "model": "proof-model-i",
+          "costUsd": null,
+          "totalTokens": 18000,
+          "share": null
+        }
+      ]
+    }
+  ],
+  "trend": null
+}

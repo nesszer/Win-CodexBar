@@ -1,0 +1,686 @@
+//! Live provider data for the GPUI shell: the same codexbar refresh the Tauri
+//! shell runs (settings, stored cookies, API keys, token accounts, the one
+//! provider factory, per-provider timeout), turned straight into the panel
+//! model without the webview bridge. Ports the card-lane pace, daily targets
+//! and monthly-limit blocks of commands/bridge.rs; forecasts live in Settings.
+//! Also carries what credential alerts and warning identity need: the typed
+//! failure kind (`error_state`), the token-account id of the active account and
+//! the account organization. Fetch errors keep their `ProviderStateKind`
+//! instead of collapsing to a string.
+//! Ported: Tauri's last-good fallback. A failed refresh keeps the previous good
+//! snapshot (rows and live detail) when the failure's policy and ownership allow
+//! it, and marks the provider stale (model::is_stale). The failure text shows
+//! only when nothing is retained.
+//! Ported: per-account Codex lanes. After the Codex fetch, each stored account
+//! fetches its own snapshot as Tauri's background refresh does (60 s cap, four
+//! at once). The needs-auth flag and last good snapshot go to the
+//! `model::codex_lane_needs_auth` registry, which codex_accounts.rs reads.
+//! Not ported: lane snapshots are not saved to the snapshot store, so a restart
+//! drops them until the next refresh.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::time::Duration;
+
+use chrono::{DateTime, Utc};
+use codexbar::codex_accounts::{
+    AccountStore, AccountUsageSnapshot, CodexAccount, CodexAccountApi, CodexAccountManager,
+};
+use codexbar::core::{
+    BlockedWindows, FailureOwnership, FetchContext, LastGoodFailurePolicy, LastGoodOwner,
+    PaceStage, PlanUtilizationHistoryEntry, PlanUtilizationSeriesHistory,
+    PlanUtilizationSeriesName, ProviderFetchResult, ProviderId, ProviderStateKind,
+    QuotaBurndownModel, RateWindow as CoreWindow, UsagePace, UsageSnapshot, load_persisted_history,
+};
+use codexbar::providers::{build_fetch_context, instantiate_provider};
+use codexbar::settings::{ApiKeys, ManualCookies, Settings};
+
+use crate::model::{self, Lane, Pace, Provider, RateWindow};
+
+const SESSION_FALLBACK_MINUTES: u32 = 300;
+const WEEKLY_FALLBACK_MINUTES: u32 = 10_080;
+/// Same bound as the Tauri refresh engine (MAX_CONCURRENT_PROVIDER_FETCHES).
+const MAX_CONCURRENT: usize = 4;
+/// Same bound as the Tauri refresh engine (DEFAULT_FETCH_TIMEOUT_SECONDS) for each Codex lane.
+const CODEX_LANE_TIMEOUT_SECONDS: u64 = 60;
+
+pub(crate) fn stage_str(stage: PaceStage) -> &'static str {
+    match stage {
+        PaceStage::OnTrack => "on_track",
+        PaceStage::SlightlyAhead => "slightly_ahead",
+        PaceStage::Ahead => "ahead",
+        PaceStage::FarAhead => "far_ahead",
+        PaceStage::SlightlyBehind => "slightly_behind",
+        PaceStage::Behind => "behind",
+        PaceStage::FarBehind => "far_behind",
+    }
+}
+
+/// Mirrors fetch_context.rs in the Tauri shell.
+fn fetch_timeout(id: ProviderId, ctx: &FetchContext) -> Duration {
+    let provider = match id {
+        ProviderId::Claude | ProviderId::Codex | ProviderId::Copilot => 75,
+        ProviderId::LiteLLM if ctx.optional_details_enabled => 40,
+        _ => 35,
+    };
+    let context = ctx.web_timeout.saturating_add(5).min(65);
+    Duration::from_secs(provider.max(context))
+}
+
+/// pace.rs \`WindowPaceSnapshot::for_lane\` for card lanes.
+fn lane_pace(
+    id: ProviderId,
+    card: bool,
+    w: &CoreWindow,
+    default_minutes: u32,
+    now: DateTime<Utc>,
+    work_days: Option<u8>,
+) -> Option<Pace> {
+    if w.is_informational {
+        return None;
+    }
+    let capability = id.pace_capability();
+    let (pace, reset_window) = if card && capability.supports_reset_window_pace(w, now) {
+        (capability.reset_window_pace(w, now, work_days)?, true)
+    } else {
+        (
+            UsagePace::weekly(w, Some(now), default_minutes, work_days)?,
+            false,
+        )
+    };
+    Some(Pace {
+        stage: stage_str(pace.stage).to_string(),
+        delta: pace.delta_percent,
+        expected: pace.expected_used_percent,
+        actual: pace.actual_used_percent,
+        eta: pace.eta_seconds,
+        will_last: pace.will_last_to_reset,
+        reset_window,
+    })
+}
+
+/// Bridge `RateWindowSnapshot` for one lane; the row formats the reset text.
+fn window(
+    id: ProviderId,
+    allows_pace: bool,
+    w: &CoreWindow,
+    pace: Option<Pace>,
+    block: Option<Option<DateTime<Utc>>>,
+    now: DateTime<Utc>,
+) -> RateWindow {
+    RateWindow {
+        used: w.used_percent,
+        remaining: w.remaining_percent(),
+        minutes: w.window_minutes.map(f64::from),
+        reset: w
+            .reset_description
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned),
+        resets_at: w.resets_at,
+        regenerates: w.reset_regenerates,
+        hidden: w.hidden_on_card,
+        informational: w.is_informational,
+        exhausted: w.is_exhausted(),
+        extra_id: None,
+        pace,
+        description_is_detail: w.description_is_detail,
+        daily_target: allows_pace
+            .then(|| {
+                id.pace_capability()
+                    .monthly_daily_target(w, now, &chrono::Local)
+            })
+            .flatten()
+            .map(|t| model::DailyTarget {
+                amount: t.amount,
+                unit: t.unit,
+            }),
+        block,
+    }
+}
+
+fn to_provider(
+    id: ProviderId,
+    result: Result<ProviderFetchResult, (String, ProviderStateKind)>,
+    work_days: Option<u8>,
+    now: DateTime<Utc>,
+) -> Provider {
+    let meta = instantiate_provider(id).metadata().clone();
+    let mut p = Provider {
+        id: id.cli_name().to_string(),
+        name: id.display_name().to_string(),
+        plan: None,
+        email: None,
+        updated_at: None,
+        error: None,
+        pace_authoritative: true,
+        windows: Vec::new(),
+        source_label: String::new(),
+        cost: None,
+        error_state: ProviderStateKind::Ready,
+        token_account_id: None,
+        organization: None,
+    };
+    let result = match result {
+        Ok(r) => r,
+        Err((message, kind)) => {
+            p.error = Some(message);
+            p.error_state = kind;
+            return p;
+        }
+    };
+    let u = &result.usage;
+    let allows = result.pace_authoritative;
+    p.pace_authoritative = allows;
+    let blocked = BlockedWindows::evaluate(id, u, now);
+    let block = |is: bool| is.then_some(blocked.resets_at);
+    let lane = |w: &CoreWindow, card: bool, minutes: u32, is_blocked: bool| {
+        let pace = allows
+            .then(|| lane_pace(id, card, w, minutes, now, work_days))
+            .flatten();
+        window(id, allows, w, pace, block(is_blocked), now)
+    };
+    p.source_label = result.source_label.clone();
+    p.cost = result
+        .cost
+        .as_ref()
+        .map(crate::usage_spend::CostSnapshotBridge::from_core);
+    p.plan = u.login_method.clone();
+    p.email = u.account_email.clone();
+    p.organization = u.account_organization.clone();
+    p.updated_at = Some(u.updated_at.timestamp() as f64);
+    let primary_label = u
+        .primary_label
+        .clone()
+        .unwrap_or_else(|| meta.session_label.to_string());
+    p.windows.push((
+        primary_label,
+        lane(&u.primary, true, SESSION_FALLBACK_MINUTES, blocked.primary),
+        Lane::Primary,
+    ));
+    if let Some(w) = &u.secondary {
+        let label = u
+            .secondary_label
+            .clone()
+            .unwrap_or_else(|| meta.weekly_label.to_string());
+        p.windows.push((
+            label,
+            lane(w, true, WEEKLY_FALLBACK_MINUTES, blocked.secondary),
+            Lane::Secondary,
+        ));
+    }
+    if let Some(w) = &u.model_specific {
+        p.windows.push((
+            "Model-specific".into(),
+            lane(w, true, WEEKLY_FALLBACK_MINUTES, blocked.model_specific),
+            Lane::Tertiary,
+        ));
+    }
+    if let Some(w) = &u.tertiary {
+        p.windows.push((
+            "Tertiary".into(),
+            lane(w, true, WEEKLY_FALLBACK_MINUTES, blocked.tertiary),
+            Lane::Tertiary,
+        ));
+    }
+    for (i, e) in u.extra_rate_windows.iter().enumerate() {
+        let is_blocked = blocked.extra.get(i).copied().unwrap_or(false);
+        let mut w = lane(&e.window, false, WEEKLY_FALLBACK_MINUTES, is_blocked);
+        w.extra_id = Some(e.id.clone());
+        p.windows.push((e.title.clone(), w, Lane::Extra));
+    }
+    p.windows.retain(|(_, w, _)| !w.hidden);
+    p
+}
+
+/// The last successful fetch per provider cli name. A failed refresh falls back
+/// to it (Tauri's last-good snapshot).
+#[derive(Clone)]
+struct LastGood {
+    provider: Provider,
+    detail: model::LiveDetail,
+    owner: Option<LastGoodOwner>,
+    /// Failures in a row already served from this snapshot.
+    failures: u32,
+}
+
+static LAST_GOOD: OnceLock<Mutex<HashMap<String, LastGood>>> = OnceLock::new();
+
+fn last_good() -> MutexGuard<'static, HashMap<String, LastGood>> {
+    LAST_GOOD
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+}
+
+/// Whether a failed refresh keeps the cached snapshot, given the provider's
+/// policy and how many failures in a row it has already covered (Tauri's rule).
+fn retain_on_failure(policy: LastGoodFailurePolicy, failures: u32) -> bool {
+    match policy {
+        LastGoodFailurePolicy::Replace => false,
+        LastGoodFailurePolicy::Preserve => true,
+        LastGoodFailurePolicy::PreserveOnce | LastGoodFailurePolicy::PreserveOnceThenSurface => {
+            failures == 0
+        }
+    }
+}
+
+/// One provider's row and live detail for this round. A failed refresh falls
+/// back to the last good snapshot when the failure's policy and ownership allow
+/// it. The bool is true when the row is that retained snapshot (stale).
+fn settle(
+    id: ProviderId,
+    fresh: Result<ProviderFetchResult, (String, ProviderStateKind)>,
+    failure: Option<(LastGoodFailurePolicy, FailureOwnership)>,
+    token_account_id: Option<&str>,
+    work_days: Option<u8>,
+    now: DateTime<Utc>,
+) -> (Provider, model::LiveDetail, bool) {
+    let key = id.cli_name().to_string();
+    let mut cache = last_good();
+    let (message, kind) = match fresh {
+        Ok(result) => {
+            let owner = result.last_good_owner.clone();
+            let detail = live_detail(id, Some(&result), token_account_id, now);
+            let provider = to_provider(id, Ok(result), work_days, now);
+            let entry = LastGood {
+                provider: provider.clone(),
+                detail: detail.clone(),
+                owner,
+                failures: 0,
+            };
+            cache.insert(key, entry);
+            return (provider, detail, false);
+        }
+        Err(e) => e,
+    };
+    let previous = cache.remove(&key);
+    let retained = match (previous, failure) {
+        (Some(last), Some((policy, ownership)))
+            if ownership.allows_retention(last.owner.as_ref()) =>
+        {
+            Some((last, policy))
+        }
+        _ => None,
+    };
+    match retained {
+        Some((mut last, policy)) if retain_on_failure(policy, last.failures) => {
+            last.failures += 1;
+            let mut provider = last.provider.clone();
+            provider.error = None;
+            let detail = last.detail.clone();
+            cache.insert(key, last);
+            (provider, detail, true)
+        }
+        Some((last, LastGoodFailurePolicy::PreserveOnceThenSurface)) => {
+            // The failure is shown once: the cached rows with the fresh error.
+            let mut provider = last.provider;
+            provider.error = Some(message);
+            provider.error_state = kind;
+            (provider, last.detail, true)
+        }
+        _ => (
+            to_provider(id, Err((message, kind)), work_days, now),
+            model::LiveDetail::default(),
+            false,
+        ),
+    }
+}
+
+/// Fetch every enabled provider once. Blocking: run it off the UI thread.
+pub fn fetch_all() -> Vec<Provider> {
+    let settings = Settings::load();
+    let ids = settings.get_enabled_provider_ids();
+    let cookies = ManualCookies::load();
+    let keys = ApiKeys::load();
+    let accounts = codexbar::core::TokenAccountStore::new()
+        .load()
+        .unwrap_or_default();
+    let work_days = settings.weekly_progress_work_days;
+    let Ok(rt) = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(MAX_CONCURRENT)
+        .enable_all()
+        .build()
+    else {
+        return Vec::new();
+    };
+    // Active token-account id per enabled provider, in `ids` order.
+    let account_ids: Vec<Option<String>> = ids
+        .iter()
+        .map(|id| {
+            accounts
+                .get(id)
+                .and_then(|a| a.active_account())
+                .map(|a| a.id.to_string())
+        })
+        .collect();
+    let permits = std::sync::Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT));
+    let tasks: Vec<_> = ids
+        .iter()
+        .map(|&id| {
+            let account = accounts.get(&id).and_then(|a| a.active_account());
+            let ctx = build_fetch_context(id, &settings, &cookies, &keys, account);
+            let permits = permits.clone();
+            rt.spawn(async move {
+                let _permit = permits.acquire_owned().await;
+                let provider = instantiate_provider(id);
+                let outcome =
+                    tokio::time::timeout(fetch_timeout(id, &ctx), provider.fetch_usage(&ctx))
+                        .await
+                        .unwrap_or(Err(codexbar::core::ProviderError::Timeout));
+                match outcome {
+                    Ok(result) => (Ok(result), None),
+                    Err(e) => {
+                        let policy = provider.last_good_failure_policy_for_error(&e);
+                        let ownership = e.failure_ownership();
+                        let message = codexbar::logging::safe_error_message(&e);
+                        (Err((message, e.state_kind())), Some((policy, ownership)))
+                    }
+                }
+            })
+        })
+        .collect();
+    let now = Utc::now();
+    let mut details = Vec::with_capacity(tasks.len());
+    let mut stale: HashSet<String> = HashSet::new();
+    let out = rt.block_on(async {
+        let mut out = Vec::with_capacity(tasks.len());
+        for (idx, (task, &id)) in tasks.into_iter().zip(&ids).enumerate() {
+            let (fresh, failure) = task
+                .await
+                .unwrap_or_else(|e| (Err((e.to_string(), ProviderStateKind::Unknown)), None));
+            let (mut p, detail, is_stale) = settle(
+                id,
+                fresh,
+                failure,
+                account_ids[idx].as_deref(),
+                work_days,
+                now,
+            );
+            p.token_account_id = account_ids[idx].clone();
+            details.push((id.cli_name().to_string(), detail));
+            if is_stale {
+                stale.insert(id.cli_name().to_string());
+            }
+            out.push(p);
+        }
+        out
+    });
+    // Codex lanes run after the provider fetch, as Tauri does. A failed account
+    // load keeps the registry as it was.
+    let lanes = if ids.contains(&ProviderId::Codex) {
+        fetch_codex_lanes(&rt)
+    } else {
+        Some(Vec::new())
+    };
+    if let Some(lanes) = lanes {
+        model::set_codex_lanes(lanes);
+    }
+    // Drop cached snapshots for providers that are no longer enabled.
+    let enabled: HashSet<String> = ids.iter().map(|id| id.cli_name().to_string()).collect();
+    last_good().retain(|name, _| enabled.contains(name));
+    model::set_live_details(details);
+    model::set_stale_providers(stale);
+    out
+}
+
+/// Loads and reconciles the stored Codex account list, as the Tauri shell does.
+pub(crate) fn load_codex_accounts() -> Result<Vec<CodexAccount>, String> {
+    let stored = AccountStore::new()
+        .load_accounts()
+        .map_err(|error| error.to_string())?;
+    let manager = CodexAccountManager::new();
+    let managed = manager
+        .discover_managed_accounts(&stored)
+        .unwrap_or_default();
+    let ambient = manager.discover_ambient_account(&stored);
+    Ok(reconcile(&stored, &managed, ambient))
+}
+
+/// Per-account Codex lane fetch, run as Tauri's background refresh runs it: four
+/// at once, 60 s each. Returns `None` when the account list can't load.
+fn fetch_codex_lanes(
+    rt: &tokio::runtime::Runtime,
+) -> Option<Vec<(String, model::LaneState<AccountUsageSnapshot>)>> {
+    let accounts = load_codex_accounts().ok()?;
+    let permits = std::sync::Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT));
+    let outcomes = rt.block_on(async {
+        let mut tasks = Vec::with_capacity(accounts.len());
+        for account in accounts {
+            let permits = permits.clone();
+            tasks.push(tokio::spawn(async move {
+                let _permit = permits.acquire_owned().await;
+                let api = CodexAccountApi::new();
+                let workspace = account.effective_workspace_account_id();
+                let fetch = api.fetch_snapshot_for_workspace(
+                    &account.codex_home_path,
+                    account.email_hint.as_deref(),
+                    workspace.as_deref(),
+                    true,
+                );
+                let outcome = match tokio::time::timeout(
+                    Duration::from_secs(CODEX_LANE_TIMEOUT_SECONDS),
+                    fetch,
+                )
+                .await
+                {
+                    Err(_elapsed) => model::LaneOutcome::Skipped,
+                    Ok(Ok(snapshot)) if snapshot_belongs(&account, &snapshot) => {
+                        model::LaneOutcome::Fetched(snapshot)
+                    }
+                    Ok(Ok(_)) => model::LaneOutcome::Skipped,
+                    Ok(Err(error)) if error.state_kind().needs_sign_in() => {
+                        model::LaneOutcome::NeedsSignIn
+                    }
+                    Ok(Err(_)) => model::LaneOutcome::Failed,
+                };
+                (account, outcome)
+            }));
+        }
+        let mut out = Vec::with_capacity(tasks.len());
+        for task in tasks {
+            if let Ok(pair) = task.await {
+                out.push(pair);
+            }
+        }
+        out
+    });
+    Some(
+        outcomes
+            .into_iter()
+            .map(|(account, outcome)| {
+                let id = account.id.to_string();
+                let lane = model::next_lane_state(model::codex_lane(&id), outcome);
+                (id, lane)
+            })
+            .collect(),
+    )
+}
+
+/// Reconciles the stored accounts with the discovered managed and ambient ones.
+fn reconcile(
+    existing: &[CodexAccount],
+    managed: &[CodexAccount],
+    ambient: Option<CodexAccount>,
+) -> Vec<CodexAccount> {
+    let mut merged: Vec<CodexAccount> = managed.to_vec();
+    if let Some(ambient) = ambient {
+        if let Some(entry) = merged.iter_mut().find(|a| a.matches(&ambient)) {
+            entry.merge_from(&ambient);
+        } else {
+            merged.push(ambient);
+        }
+    }
+    let mut out: Vec<CodexAccount> = existing
+        .iter()
+        .filter(|a| a.source.owns_files())
+        .filter(|a| {
+            !managed.iter().any(|fresh| {
+                fresh.standardized_home_path() == a.standardized_home_path() && !fresh.matches(a)
+            })
+        })
+        .map(|a| {
+            let mut a = a.clone();
+            if let Some(fresh) = managed.iter().find(|fresh| fresh.matches(&a)) {
+                a.merge_from(fresh);
+            }
+            a
+        })
+        .collect();
+    for candidate in &merged {
+        if !out.iter().any(|a| a.matches(candidate)) {
+            out.push(candidate.clone());
+        }
+    }
+    out
+}
+
+/// A snapshot counts only for the workspace it was fetched for.
+pub(crate) fn snapshot_belongs(account: &CodexAccount, s: &AccountUsageSnapshot) -> bool {
+    let workspace = s
+        .provider_account_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .map(str::to_lowercase);
+    match (account.effective_workspace_account_id(), workspace) {
+        (Some(a), Some(b)) => a == b,
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+/// Live-only fields for one provider from its fetch result (the burndown and
+/// OpenAI API usage that the bridge sends as `quotaBurndown` and `openAiApiUsage`).
+fn live_detail(
+    id: ProviderId,
+    result: Option<&ProviderFetchResult>,
+    token_account_id: Option<&str>,
+    now: DateTime<Utc>,
+) -> model::LiveDetail {
+    let Some(result) = result else {
+        return model::LiveDetail::default();
+    };
+    let usage = &result.usage;
+    let key = account_key(usage, token_account_id);
+    model::LiveDetail {
+        burndown: quota_burndown(
+            id,
+            key.as_deref(),
+            &usage.primary,
+            usage.secondary.as_ref(),
+            now,
+        ),
+        open_ai_api_usage: result.open_ai_api_usage.clone(),
+    }
+}
+
+/// Same key as the bridge's `forecast_account_key`: token account, then email,
+/// then organization.
+fn account_key(usage: &UsageSnapshot, token_account_id: Option<&str>) -> Option<String> {
+    account_key_from(
+        token_account_id,
+        usage.account_email.as_deref(),
+        usage.account_organization.as_deref(),
+    )
+}
+
+fn account_key_from(
+    token_account_id: Option<&str>,
+    email: Option<&str>,
+    organization: Option<&str>,
+) -> Option<String> {
+    if let Some(id) = token_account_id {
+        return Some(format!("token-account:{id}"));
+    }
+    if let Some(email) = email.map(str::trim).filter(|e| !e.is_empty()) {
+        return Some(email.to_lowercase());
+    }
+    organization
+        .map(str::trim)
+        .filter(|o| !o.is_empty())
+        .map(|o| format!("org:{}", o.to_lowercase()))
+}
+
+/// Mirrors the bridge's `quota_burndown_for`: Claude and Codex only; the session
+/// window first, then the weekly window.
+fn quota_burndown(
+    id: ProviderId,
+    account_key: Option<&str>,
+    session: &CoreWindow,
+    weekly: Option<&CoreWindow>,
+    now: DateTime<Utc>,
+) -> Option<model::QuotaBurndown> {
+    if !matches!(id, ProviderId::Claude | ProviderId::Codex) {
+        return None;
+    }
+    let histories = load_persisted_history(id.cli_name(), account_key);
+    let live = |series: &'static str, window: &CoreWindow| {
+        let entries = series_entries(&histories, series);
+        let model = QuotaBurndownModel::build_with_usage_decrease_tolerance(
+            &entries,
+            window,
+            now,
+            id.usage_decrease_tolerance_percent(),
+        )?;
+        // The bridge drops a window without a length.
+        window.window_minutes?;
+        Some(model::QuotaBurndown { model })
+    };
+    live("session", session).or_else(|| weekly.and_then(|w| live("weekly", w)))
+}
+
+/// The history entries for `"session"` or `"weekly"`; empty when none are saved.
+fn series_entries(
+    histories: &[PlanUtilizationSeriesHistory],
+    series: &str,
+) -> Vec<PlanUtilizationHistoryEntry> {
+    histories
+        .iter()
+        .find(|h| match series {
+            "session" => h.name == PlanUtilizationSeriesName::Session,
+            _ => h.name == PlanUtilizationSeriesName::Weekly,
+        })
+        .map(|h| h.entries.clone())
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod account_key_tests {
+    use super::account_key_from;
+
+    #[test]
+    fn token_account_wins_then_email_then_org() {
+        assert_eq!(
+            account_key_from(Some("abc"), Some("a@x.io"), Some("Org")).as_deref(),
+            Some("token-account:abc")
+        );
+        assert_eq!(
+            account_key_from(None, Some("  A@X.io "), Some("Org")).as_deref(),
+            Some("a@x.io")
+        );
+        assert_eq!(
+            account_key_from(None, Some("   "), Some(" Org ")).as_deref(),
+            Some("org:org")
+        );
+        assert_eq!(account_key_from(None, None, None), None);
+    }
+}
+
+#[cfg(test)]
+mod last_good_tests {
+    use super::*;
+
+    #[test]
+    fn retain_on_failure_follows_the_policy_and_failure_count() {
+        use LastGoodFailurePolicy::*;
+        assert!(!retain_on_failure(Replace, 0));
+        assert!(retain_on_failure(Preserve, 0));
+        assert!(retain_on_failure(Preserve, 5));
+        assert!(retain_on_failure(PreserveOnce, 0));
+        assert!(!retain_on_failure(PreserveOnce, 1));
+        assert!(retain_on_failure(PreserveOnceThenSurface, 0));
+        assert!(!retain_on_failure(PreserveOnceThenSurface, 1));
+    }
+}

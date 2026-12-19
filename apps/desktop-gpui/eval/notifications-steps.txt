@@ -1,0 +1,1 @@
+snap:start;wheel:6;wait:300;snap:scrolled;wheel:12;wait:300;snap:bottom

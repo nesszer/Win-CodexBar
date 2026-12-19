@@ -311,14 +311,15 @@ if ($Slice -ne '') {
         }
         # The two test slices split the workspace by crate, so each node builds
         # only its own test binaries: ci-tests-a builds and runs the provider
-        # kit, the provider group crates and the codexbar-providers facade, and
+        # kit, the provider group crates, the codexbar-providers facade and the
+        # GPUI desktop app, and
         # ci-tests-b the other three crates. Until 2026-12-18 both nodes built every test binary
         # and split the run by test path; job 2907 spent about 7 minutes per node
         # on that duplicated cold build. The two package lists must cover every
         # workspace member; circleci-pr.tests.ps1 checks that against Cargo.toml.
         if ($Slice -in @('ci', 'ci-tests-a', 'ci-tests-b')) {
             $testPackages = @(switch ($Slice) {
-                'ci-tests-a' { @("-p", "codexbar-provider-kit", "-p", "codexbar-providers", "-p", "codexbar-providers-antigravity", "-p", "codexbar-providers-claude", "-p", "codexbar-providers-g01", "-p", "codexbar-providers-g02", "-p", "codexbar-providers-g03", "-p", "codexbar-providers-g04", "-p", "codexbar-providers-g05", "-p", "codexbar-providers-g06", "-p", "codexbar-providers-g07") }
+                'ci-tests-a' { @("-p", "codexbar-provider-kit", "-p", "codexbar-providers", "-p", "codexbar-providers-antigravity", "-p", "codexbar-providers-claude", "-p", "codexbar-providers-g01", "-p", "codexbar-providers-g02", "-p", "codexbar-providers-g03", "-p", "codexbar-providers-g04", "-p", "codexbar-providers-g05", "-p", "codexbar-providers-g06", "-p", "codexbar-providers-g07", "-p", "codexbar-desktop-gpui") }
                 'ci-tests-b' { @("-p", "codexbar-base", "-p", "codexbar", "-p", "codexbar-desktop-tauri") }
                 default { @("--workspace") }
             })

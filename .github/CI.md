@@ -31,7 +31,8 @@ GitHub still shows one status, `ci/circleci: pr-check`:
   write-safety tests, then `cargo clippy --workspace`.
 - Node 1 runs `-Slice ci-tests-a`: `cargo test --no-run --timings`, then
   `cargo test`, both for `-p codexbar-provider-kit`, `-p codexbar-providers`
-  and every `codexbar-providers-<group>` crate under `rust/provider-groups/`.
+  every `codexbar-providers-<group>` crate under `rust/provider-groups/` and
+  `-p codexbar-desktop-gpui`.
 - Node 2 runs `-Slice ci-tests-b`: the same two steps for `-p codexbar-base
   -p codexbar -p codexbar-desktop-tauri`, then the generated bridge types
   drift and orphan checks (every ts-rs export test lives in the Tauri crate).

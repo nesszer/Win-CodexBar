@@ -1,0 +1,7 @@
+# Patched gpui_platform_windows 0.3.0
+
+Upstream 0.3.0 doesn't implement `PlatformWindow::frame_waker`, so its vsync thread wakes at every vblank and invalidates every window even when nothing changed. An idle visible window costs about 60 wakeups and redraw requests a second.
+
+This copy implements `frame_waker` and `schedule_frame`: each window has a `frame_wanted` flag that GPUI sets when it has frame demand, the vsync thread invalidates only windows with the flag set, and it sleeps (up to 250 ms) while no window wants a frame. Deferred re-entrant draws set the flag again.
+
+Every change is marked "CodexBar patch". The first commit that adds this folder is the unchanged crate, so `git diff` against it shows the whole patch.

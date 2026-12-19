@@ -1,0 +1,80 @@
+# Migration plan: Tauri + WebView2 to GPUI
+
+Status: draft plan, 2026-12-18. The owner called the eval for GPUI after round 21 (EVAL.md). This plan takes the spike in `apps/desktop-gpui` (PR #1314, 59 commits, 142 behind `main`) to the shipped desktop app, and then removes `apps/desktop-tauri`.
+
+## What we keep
+
+- The shared backend stays as it is: `codexbar-base`, the provider group crates, `codexbar-providers` and `codexbar` (rust/app). GPUI calls the same `instantiate_provider` / `fetch_usage` path; there is still only one provider factory.
+- Same settings file, keys, DPAPI wrapping, locale files (10 languages) and binary names: the installer still ships `codexbar.exe` (desktop) and `codexbar-cli.exe`. Users upgrading in place see the same settings and position.
+- Inno Setup and the portable zip. Only the step that builds the desktop exe changes.
+
+## Gates that need the owner's yes (AGENTS.md "Ask first")
+
+1. Adding `gpui`, `gpui_platform`, `tray-icon` and `global-hotkey` to the root workspace and `Cargo.lock`. The spike keeps its own workspace and lockfile today, so nothing on `main` depends on them yet.
+2. Raising CI's pinned Rust (`scripts/circleci-pinned-rust.txt`, now 1.98.0). GPUI 0.3.0 doesn't build on 1.98; the VM builds with 1.100.1.
+3. The release that ships GPUI as the default, and later the PR that deletes `apps/desktop-tauri`.
+4. Optional: an upstream PR to zed-industries/gpui with our `frame_waker` patch (outside repo).
+
+## Stages
+
+Each stage is one PR to `main` and ends in a checked state. Labels: easy (the plan's test is enough), normal (a different-maker model plans the tests and judges), hard (other makers also review the diff).
+
+### Stage 0: shared changes first (easy)
+The spike edits files outside `apps/desktop-gpui`: locale keys in `rust/src/locale*` and the TypeScript key groups, plus `rust/src/settings*`. Move them to one small PR on `main`, with the Rust locale tests and `pnpm run check-locale`. Tauri ignores the new keys, so the risk is low.
+
+### Stage 1: rebase the spike onto main (normal)
+- Rebase over the 142 commits, including the provider-group split (#1347, #1351). Point `codexbar = { path = ... }` at `rust/app`.
+- Join the root workspace (gate 1), drop the spike's own `[workspace]` and move `[patch.crates-io]` to the root. `vendor/tray-icon` is already shared.
+- Done when: release build and the 253 spike tests pass in the VM; clippy `-D warnings` is clean on all manifests.
+
+### Stage 2: CI (normal)
+- Bump the Rust pin (gate 2), fix any new lints across the workspace, and add `codexbar-desktop-gpui` tests and clippy to the `ci-rust-checks` and `ci-tests-*` slices in `scripts/local-check.ps1`.
+- Release profile: GPUI now uses the root profile (fat LTO, one codegen unit, `panic = "unwind"`). The spike's round 21 `panic = "abort"` is dropped: the panic hook in `rust/src/logging.rs` and tokio's JoinError need unwinding.
+- Done when: CircleCI is green on the PR with GPUI in the gate.
+
+### Stage 3: close the real gaps (normal, hard where marked)
+From the code's own "Not ported" notes, plus what the Tauri shell has and GPUI doesn't:
+- **Single instance (hard).** Missing. A second launch must hand off to the first process and show its flyout, like `tauri-plugin-single-instance`. A named mutex plus a message to the running window.
+- **Adaptive refresh signals.** `coding_activity.rs` (agent process names, Codex rollout mtimes) isn't ported. Move it into the shared crate so both shells use it during the overlap.
+- **Last-good snapshot fallback** on a failed refresh (`notify.rs`), and lane snapshots kept across restarts (`live.rs`).
+- **Synchronous saves.** Several panes save on the UI thread, which is why they have no busy state. Move DPAPI saves to the background executor and add the busy state back (`usage_source.rs`, `openai_extras.rs`, `region.rs`).
+- Smaller: live exchange rates (`cost.rs`), the WM_EXITSIZEMOVE position save (GPUI saves after a debounce now), the flyout's always-on-top blur rule, the Claude reconcile event, `tracing` in place of `eprintln!` (`settings_window.rs:488`).
+- **Answer key (normal, done 2026-12-19).** [PARITY.md](PARITY.md) maps all 143 Tauri commands to GPUI code: 83 ported, 42 partial, 11 gaps, 7 not needed. Any GAP or PARTIAL row is open work. This list is the parity promise the reviews check.
+
+### Stage 4: proof without a webview (normal)
+`pnpm proof:check`, Vitest and the frontend CI job test the React UI, so they retire with it. Replace them with:
+- GPUI view tests (`TestAppContext`) for pane state, run in `cargo test`. Check that they run headless on the CircleCI Windows image first; this is untested.
+- The GPUI proof mode, which already has `CODEXBAR_PROOF_MODE`, seeds, `CODEXBAR_PROOF_WINDOW_ORIGIN` and the tray menu dump, plus the eval's `live-check.ps1` passes (snap, move, click, drag, fbdrag) as the CUA loop in the VM.
+- Update `docs/WINDOWS_PROOF.md` and the AGENTS.md proof sections.
+
+### Stage 5: packaging (normal)
+- In `scripts/windows-release-build.ps1`, replace `pnpm tauri build --no-bundle` with `cargo build --release -p codexbar-desktop-gpui` and copy that exe to `codexbar.exe`. Keep Inno Setup, the portable zip, signing and `verify-windows-executables.ps1`.
+- Drop the WebView2 install step and bootstrapper from the installer.
+- Add the exe icon and version resource, which `tauri-build` set before.
+- Done when: `windows-smoke-install.ps1` passes on the VM, and an upgrade over a Tauri install keeps settings and position.
+
+### Stage 6: ship side by side, then switch (hard)
+1. One release ships both: Tauri stays `codexbar.exe`, and GPUI ships as `codexbar-gpui.exe` in the portable zip and as an opt-in Start-menu entry. Both read the same settings, so each launch also checks the single-instance mutex across both.
+2. The next release makes GPUI `codexbar.exe` (gate 3). Keep the Tauri exe one more release as `codexbar-legacy.exe`; that is the rollback.
+3. Then delete `apps/desktop-tauri`, pnpm, the frontend CI workflow (ADR 0007) and the TypeScript locale key groups. Update AGENTS.md, ARCHITECTURE, BUILDING and CONFIGURATION in the same PR, plus a new ADR.
+
+## Risks
+
+- GPUI is pre-1.0 and its Windows backend is less used. We already hit `start_window_move` as a no-op and a 4 px title-bar offset, and we carry a vendored patch. Pin the version and bump on purpose.
+- Untested: screen readers (accesskit is compiled in, never checked), IME in the older token-account boxes, mixed-DPI multi-monitor setups, and machines without a usable GPU (RDP, WARP fallback). Each gets one VM check in stage 4 before stage 6.
+- Release build time goes up about 4x with fat LTO; check it fits the CircleCI release budget.
+
+## Pilot results (2026-12-19)
+
+- Gates 1 and 2 are done: #1353 pins CI Rust to 1.100.1, and stage 0 merged as #1354.
+- Stage 1 and the GPUI part of stage 2 are on the spike: GPUI is a workspace member, and `ci-tests-a` tests it. CircleCI is green on 90c9823 (255 GPUI tests, workspace clippy).
+- Feature unification is a new risk: gpui pulls in schemars with serde_json `preserve_order`, so in any build that includes GPUI, `serde_json::Map` keeps insertion order instead of sorting. Synthetic's quota parser relied on sorted keys (fixed in #1355). The provider crates' tests pass with the feature on; `codexbar-base` and `codexbar` are tested only without it.
+- Single instance: named mutex plus a reopen event (`src/single_instance.rs`). On Windows 11 (release exe, 3619f0bc4), a second launch exits in 45 ms with code 0 and the first keeps running. The reopen path (showing the flyout) wasn't run, so the test window couldn't take focus.
+- Exe size (`+crt-static`, xwin build of 3619f0bc4, sizes as Windows shows them): 51.3 MB at the release profile's opt-level 3 with `panic = "unwind"`, 34.7 MB with `abort`, 36.8 MB at opt-level "s" and 33.2 MB at "z" (both unwinding). Tauri 0.87.0 is 48.0 MB. Warm flyout first paint on the Windows 11 VM (3 runs each, FC Online running beside it): about 186 ms at 3, 180 at "s", 191 at "z". Settings first paint didn't settle in most runs, so it wasn't measured. GPUI release builds use `--profile release-gpui` (root `Cargo.toml`: release plus opt-level "z").
+- Release builds on the Mac need real shader objects: set `GPUI_SHADERS_DIR` to fxc-built `.cso` files for gpui_renderer_d3d11 0.3.0. A debug build's OUT_DIR holds empty placeholders, and an exe built with them never opens a window ("built without compiled shaders").
+- A fresh Windows install without the VC++ runtime can't start a dynamic-CRT build (0xC0000135), so test exes need `+crt-static` the way release builds do.
+- The Mac compile loop works for GPUI: `cargo xwin clippy --target x86_64-pc-windows-msvc -p codexbar-desktop-gpui` in about 1-2 min warm. `eval/vmq.sh` assumed the spike's own workspace; use `scripts/vm.sh` instead.
+
+## Pilot
+
+Build stages 0 and 1 and the single-instance piece first, then replan with what they show. Workers are Haiku 5.5 (owner's pick for GPUI work), with VM builds through `scripts/vm.sh`.

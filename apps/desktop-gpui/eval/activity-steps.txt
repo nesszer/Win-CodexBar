@@ -1,0 +1,1 @@
+snap:before;click:682:309;snap:weekly;click:766:309;snap:cumulative;click:595:309;snap:daily;click:354:473;snap:earlier;click:436:404;snap:cell

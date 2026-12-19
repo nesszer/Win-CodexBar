@@ -1,0 +1,39 @@
+[package]
+name = "codexbar-desktop-gpui"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Spike: CodexBar tray panel drawn with GPUI instead of Tauri/WebView2"
+
+[dependencies]
+gpui = "0.3.0"
+gpui_platform = { version = "0.3.0", features = ["font-kit"] }
+serde_json = "1"
+# Already in the lockfile through codexbar; derives for the Usage & Spend summary.
+serde = { version = "1", features = ["derive"] }
+# Live data: the shared backend the Tauri shell also uses.
+codexbar = { path = "../../rust/app" }
+chrono = "0.4"
+tokio = { version = "1", features = ["rt-multi-thread", "time", "sync"] }
+futures = "0.3"
+# Owner-approved 2026-12-17 for the full GPUI port; same version as the Tauri shell.
+tray-icon = "0.21"
+# Owner-approved 2026-12-17; the version tauri-plugin-global-shortcut uses.
+global-hotkey = "0.7"
+
+# Float bar: WS_EX_NOACTIVATE and click-through on its HWND. Both are already
+# in the lockfile through gpui_platform_windows.
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Controls_Dialogs",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_Imaging",
+    "Win32_System_Com",
+    "Win32_System_Threading",
+    "Win32_Storage_Xps",
+    "Win32_Security_Cryptography",
+] }
+raw-window-handle = "0.6"
+
