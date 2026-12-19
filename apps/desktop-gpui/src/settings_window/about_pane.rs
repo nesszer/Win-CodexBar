@@ -1,7 +1,8 @@
 //! About pane (apps/desktop-tauri/src/surfaces/settings/tabs/AboutTab.tsx).
 //!
-//! Ported: the app icon; the hero (app name, "Version X", tagline, and the build
-//! date when CODEXBAR_BUILD_DATE is set at compile time); the Updates group
+//! Ported: the app icon; the hero (app name, "Version X (build)" with the build
+//! number unless it is "dev", tagline, and the build date when CODEXBAR_BUILD_DATE
+//! is set at compile time); the Updates group
 //! (auto-download switch, channel select, check button, and the status rows); the
 //! check once after start, 2 s after the first paint as App.tsx does, with
 //! auto-download when the setting is on (once per app process, not per settings
@@ -38,6 +39,10 @@ const ORIGINAL_URL: &str = "https://github.com/steipete/CodexBar";
 const ISSUE_URL: &str =
     "https://github.com/nesszer/Win-CodexBar/issues/new?labels=bug&template=bug_report.yml";
 const BUILD_DATE: Option<&str> = option_env!("CODEXBAR_BUILD_DATE");
+const BUILD_NUMBER: &str = match option_env!("BUILD_NUMBER") {
+    Some(number) => number,
+    None => "dev",
+};
 /// Process-wide, like the reference's once-per-app-load mount check.
 static AUTO_CHECK_STARTED: AtomicBool = AtomicBool::new(false);
 const AUTO_CHECK_DELAY: Duration = Duration::from_secs(2);
@@ -61,6 +66,15 @@ impl AboutState {
             ack_expanded: BTreeSet::new(),
             switcher: SwitcherState::new(cx),
         }
+    }
+}
+
+/// The hero's version text: the build number follows the version unless it is "dev".
+fn version_label(version: &str, build: &str) -> String {
+    if build == "dev" {
+        version.to_string()
+    } else {
+        format!("{version} ({build})")
     }
 }
 
@@ -114,7 +128,11 @@ impl SettingsView {
         }
         let store = &self.about.updates;
         let busy = matches!(store.status, Status::Checking | Status::Downloading(_));
-        let version_line = format!("{} {}", self.t(K::Version), app_version());
+        let version_line = format!(
+            "{} {}",
+            self.t(K::Version),
+            version_label(app_version(), BUILD_NUMBER)
+        );
         let channel = match self.settings.update_channel {
             UpdateChannel::Stable => "stable",
             UpdateChannel::Beta => "beta",
@@ -658,6 +676,12 @@ mod tests {
         let version = app_version();
         assert_ne!(version, "unknown");
         assert!(version.split('.').count() >= 2, "{version}");
+    }
+
+    #[test]
+    fn version_label_shows_the_build_number_unless_dev() {
+        assert_eq!(version_label("1.4.2", "dev"), "1.4.2");
+        assert_eq!(version_label("1.4.2", "42"), "1.4.2 (42)");
     }
 }
 
