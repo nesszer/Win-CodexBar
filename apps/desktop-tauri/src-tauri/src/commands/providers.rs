@@ -59,8 +59,19 @@ impl RefreshScope {
     /// `refresh-started`; the follow-up full refresh finds no providers, so it
     /// ends that batch in the UI instead. The 60-second auto-resume probe has
     /// an empty list whenever auto-resume is off and stays silent.
-    fn reports_empty_refresh(self) -> bool {
-        matches!(self, Self::AllEnabled)
+    ///
+    /// The event is sent only while `current_generation` still equals the
+    /// generation the refresh read before loading settings. A stale empty
+    /// refresh (the user re-enabled a provider after it read the settings)
+    /// must not end the newer batch's `refresh-started` in the UI.
+    ///
+    /// With no providers enabled, every timer tick and every stale-gated
+    /// flyout open also takes this path, so each one emits
+    /// `refresh-complete` 0/0. Today's listeners only reset busy state or
+    /// re-read data, so this is harmless; a new listener with side effects
+    /// must tolerate repeated 0/0 events.
+    fn reports_empty_refresh(self, expected_generation: u64, current_generation: u64) -> bool {
+        matches!(self, Self::AllEnabled) && expected_generation == current_generation
     }
 }
 
@@ -193,7 +204,14 @@ async fn do_refresh_providers_with_policy(
             .retire_credential_episodes_except(&enabled_ids);
     }
     if refresh_ids.is_empty() {
-        if scope.reports_empty_refresh() {
+        // A poisoned lock skips the event rather than risk ending a newer batch.
+        let current_generation = state
+            .lock()
+            .ok()
+            .map(|guard| guard.provider_refresh_generation);
+        if current_generation
+            .is_some_and(|current| scope.reports_empty_refresh(expected_generation, current))
+        {
             events::emit_refresh_complete(app, 0, 0);
         }
         return Ok(ProviderRefreshOutcome::Skipped {
@@ -903,8 +921,14 @@ mod refresh_scope_tests {
 
     #[test]
     fn only_full_refreshes_report_an_empty_provider_list() {
-        assert!(RefreshScope::AllEnabled.reports_empty_refresh());
-        assert!(!RefreshScope::AutoResume.reports_empty_refresh());
+        assert!(RefreshScope::AllEnabled.reports_empty_refresh(7, 7));
+        assert!(!RefreshScope::AutoResume.reports_empty_refresh(7, 7));
+    }
+
+    #[test]
+    fn a_superseded_empty_refresh_stays_silent() {
+        assert!(!RefreshScope::AllEnabled.reports_empty_refresh(7, 8));
+        assert!(!RefreshScope::AutoResume.reports_empty_refresh(7, 8));
     }
 }
 #[cfg(test)]
