@@ -104,17 +104,28 @@ fn load_claude_rows() -> Result<Vec<ClaudeRow>, String> {
         .collect())
 }
 
-/// Refuses a second reauthenticate click while one runs, as the Tauri shell's `MUTATION` try-lock does.
-static REAUTH_MUTATION: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// Process-wide Claude account mutation lock, as the Tauri shell's `MUTATION` try-lock. Shared with
+/// the swap accounts section, so a second mutation is refused rather than queued.
+static CLAUDE_MUTATION: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// The Tauri shell's refusal text. No locale key exists for it.
 const CLAUDE_OPERATION_BUSY: &str = "A Claude account operation is already in progress.";
+
+/// Takes the Claude mutation lock, or refuses with the Tauri shell's text when one is running.
+pub(crate) fn claude_mutation_guard() -> Result<std::sync::MutexGuard<'static, ()>, String> {
+    match CLAUDE_MUTATION.try_lock() {
+        Ok(guard) => Ok(guard),
+        Err(std::sync::TryLockError::Poisoned(poisoned)) => Ok(poisoned.into_inner()),
+        Err(std::sync::TryLockError::WouldBlock) => Err(CLAUDE_OPERATION_BUSY.to_string()),
+    }
+}
 
 impl ClaudeAction {
     /// Runs on a background thread. Mutations hold the credential lock, as the Tauri shell does.
     fn run(self) -> Result<(), String> {
         match self {
             ClaudeAction::Switch(id) => {
+                let _mutation = claude_mutation_guard()?;
                 let _guard = claude_accounts::CREDENTIAL_OPERATION.blocking_lock();
                 claude_accounts::require_cli_closed().map_err(err_text)?;
                 AccountManager::new()
@@ -123,6 +134,7 @@ impl ClaudeAction {
                     .inspect(|()| crate::auto_resume::clear(ProviderId::Claude))
             }
             ClaudeAction::SaveCurrent => {
+                let _mutation = claude_mutation_guard()?;
                 let _guard = claude_accounts::CREDENTIAL_OPERATION.blocking_lock();
                 AccountManager::new()
                     .and_then(|m| m.save_current())
@@ -130,6 +142,7 @@ impl ClaudeAction {
                     .inspect(|()| crate::auto_resume::clear(ProviderId::Claude))
             }
             ClaudeAction::Remove(id) => {
+                let _mutation = claude_mutation_guard()?;
                 let _guard = claude_accounts::CREDENTIAL_OPERATION.blocking_lock();
                 AccountManager::new()
                     .and_then(|m| m.remove(&id))
@@ -137,13 +150,7 @@ impl ClaudeAction {
                     .inspect(|()| crate::auto_resume::clear(ProviderId::Claude))
             }
             ClaudeAction::Reauthenticate(id) => {
-                let _mutation = match REAUTH_MUTATION.try_lock() {
-                    Ok(guard) => guard,
-                    Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
-                    Err(std::sync::TryLockError::WouldBlock) => {
-                        return Err(CLAUDE_OPERATION_BUSY.to_string());
-                    }
-                };
+                let _mutation = claude_mutation_guard()?;
                 claude_accounts::begin_login();
                 let login = claude_accounts::login().map_err(err_text)?;
                 let _guard = claude_accounts::CREDENTIAL_OPERATION.blocking_lock();
@@ -153,6 +160,7 @@ impl ClaudeAction {
                     .inspect(|()| crate::auto_resume::clear(ProviderId::Claude))
             }
             ClaudeAction::Add => {
+                let _mutation = claude_mutation_guard()?;
                 claude_accounts::begin_login();
                 let login = claude_accounts::login().map_err(err_text)?;
                 let _guard = claude_accounts::CREDENTIAL_OPERATION.blocking_lock();
@@ -202,9 +210,10 @@ fn claude_run(cx: &mut Context<SettingsView>, op: Option<ClaudeOp>) {
         ) {
             s.logging_in = true;
         }
-        // A switch opens a reconciliation generation; the reload below completes it.
+        // A switch or an add opens a reconciliation generation (Tauri refresh_after_claude_change);
+        // the reload below completes it.
         let token: Option<ClaudeReconciliationToken> = match op.action {
-            ClaudeAction::Switch(_) => Some(s.reconcile.begin().0),
+            ClaudeAction::Switch(_) | ClaudeAction::Add => Some(s.reconcile.begin().0),
             _ => None,
         };
         Some(token)
@@ -233,6 +242,7 @@ fn claude_run(cx: &mut Context<SettingsView>, op: Option<ClaudeOp>) {
     });
     cx.spawn(async move |this, cx| {
         let (result, listed) = task.await;
+        let applied = acting && result.is_ok();
         CLAUDE_SECTION.with(|s| {
             let mut s = s.borrow_mut();
             s.busy = false;
@@ -251,7 +261,14 @@ fn claude_run(cx: &mut Context<SettingsView>, op: Option<ClaudeOp>) {
                 Err(e) => s.error = Some(e),
             }
         });
-        this.update(cx, |_, cx| cx.notify()).ok();
+        this.update(cx, |_, cx| {
+            if applied {
+                crate::tray::sync(cx);
+                crate::settings_changed(cx);
+            }
+            cx.notify();
+        })
+        .ok();
     })
     .detach();
 }

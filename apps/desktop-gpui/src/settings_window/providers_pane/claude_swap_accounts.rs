@@ -365,7 +365,10 @@ fn swap_run(cx: &mut Context<SettingsView>, ctx: SwapCtx, op: SwapOp, done: Stri
     cx.notify();
     let target = ctx.target.clone();
     let task = cx.background_executor().spawn(async move {
-        let outcome = run_swap_op(&ctx.path, ctx.source, op);
+        let outcome = match super::claude_accounts::claude_mutation_guard() {
+            Ok(_mutation) => run_swap_op(&ctx.path, ctx.source, op),
+            Err(error) => Err(error),
+        };
         let listed = load_swap_accounts(&ctx.path, ctx.source, ctx.hide);
         (outcome, listed)
     });
