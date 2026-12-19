@@ -40,6 +40,15 @@ pub struct Palette {
 }
 
 impl Palette {
+    /// The system accent, when Windows has one, replaces the selection highlight
+    /// (Tauri's `--mac-selection-bg`). None keeps the palette's own selection.
+    pub fn with_system_accent(self, accent: Option<u32>) -> Self {
+        match accent {
+            Some(selection) => Self { selection, ..self },
+            None => self,
+        }
+    }
+
     /// `ink` at `alpha` (0.0..=1.0), in place of the old `white(alpha)` helper.
     pub fn tint(&self, alpha: f32) -> Hsla {
         rgba((self.ink << 8) | (alpha * 255.0).round() as u32).into()
@@ -125,6 +134,14 @@ mod tests {
             palette(ThemePreference::Auto, WindowAppearance::VibrantDark),
             DARK
         );
+    }
+
+    #[test]
+    fn system_accent_replaces_only_selection() {
+        let accented = DARK.with_system_accent(Some(0xffb900));
+        assert_eq!(accented.selection, 0xffb900);
+        assert_eq!(accented.accent, DARK.accent);
+        assert_eq!(DARK.with_system_accent(None), DARK);
     }
 
     #[test]

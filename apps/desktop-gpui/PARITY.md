@@ -4,7 +4,7 @@ Every `#[tauri::command]` in `apps/desktop-tauri/src-tauri/src` (143 commands), 
 
 How it was checked: a first pass read each Tauri command and searched `apps/desktop-gpui/src`. A second pass re-read every row the first pass did not mark PORTED; each PORTED, PARTIAL or NOT_NEEDED verdict there quotes a GPUI line, and a script confirmed every quote is on the cited line. The PORTED rows from the first pass were spot-checked only (sampled). GAP rows list nothing in GPUI after at least 3 searches.
 
-Counts: PORTED 89, PARTIAL 42, NOT_NEEDED 7, GAP 5 (6 gaps closed 2026-12-19 in bf120de8f, CI green, not yet run on Windows).
+Counts: PORTED 90, PARTIAL 42, NOT_NEEDED 7, GAP 4 (6 gaps closed 2026-12-19 in bf120de8f, CI green, not yet run on Windows; system accent closed on s3/accent).
 
 - **PORTED**: GPUI does the job and its visible side effects.
 - **PARTIAL**: GPUI does the job but misses the piece named in the note. Some notes say "not confirmed": the checker could not find the piece, so treat it as missing until a test shows otherwise.
@@ -19,7 +19,7 @@ Counts: PORTED 89, PARTIAL 42, NOT_NEEDED 7, GAP 5 (6 gaps closed 2026-12-19 in 
 | `get_currency_rates` | PORTED | currency_rates.rs | Ported 2026-12-19 (bf120de8f); not yet run on Windows |
 | `get_provider_local_usage_summary` | GAP | - | GPUI has no per-provider local usage summary; Tauri chart data has no native source. |
 | `get_provider_statuses` | PORTED | status_poller.rs | Ported 2026-12-19 (bf120de8f); not yet run on Windows |
-| `get_system_accent_color` | GAP | - | No system accent colour read; only per-provider accents. |
+| `get_system_accent_color` | PORTED | `rust/src/system_accent.rs`, `apps/desktop-gpui/src/main.rs` (`open_flyout`) | Accent read once per flyout open and applied to the selection colour. Selection-text contrast (`--mac-selection-text`) not ported. |
 | `grok_account_switch` | GAP | - | No Orca account selection on switch; only a local switch. |
 | `list_agent_sessions` | PORTED | agent_sessions_view.rs | Ported 2026-12-19 (bf120de8f); not yet run on Windows |
 | `open_path` | PORTED | settings_window/providers_pane/credentials_dispatcher/kiro.rs:37, jetbrains.rs:164, gemini_cli.rs:62 | Reveal via `cx.reveal_path` in three credential rows. jetbrains reveals the IDE entry in its folder, not openPath's exact target. |

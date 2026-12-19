@@ -438,6 +438,8 @@ struct Panel {
     now: f64,
     look: Look,
     pal: crate::theme::Palette,
+    /// The Windows accent, read once when the flyout opened.
+    system_accent: Option<u32>,
     focus: FocusHandle,
     /// The card whose error was just copied; it shows a checkmark.
     copied: Option<usize>,
@@ -1048,7 +1050,8 @@ impl Panel {
 
 impl Render for Panel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let pal = crate::theme::palette(self.look.theme, window.appearance());
+        let pal = crate::theme::palette(self.look.theme, window.appearance())
+            .with_system_accent(self.system_accent);
         self.pal = pal;
         crate::theme::set_current(pal);
         let mut stack = div().flex().flex_col();
@@ -1366,6 +1369,7 @@ fn open_flyout(anchor: Option<tray::Anchor>, cx: &mut App) {
                 }
                 Panel {
                     pal: crate::theme::DARK,
+                    system_accent: None,
                     providers,
                     accounts: sources,
                     entries: shown,
@@ -1386,14 +1390,24 @@ fn open_flyout(anchor: Option<tray::Anchor>, cx: &mut App) {
             })
         },
     );
+    let accent_task = cx
+        .background_executor()
+        .spawn(async { codexbar::system_accent::system_accent_color() });
     cx.spawn(async move |cx| {
         let opened = opened.await;
+        let system_accent = accent_task.await;
         cx.update(|cx| {
             let flyout = cx.default_global::<Flyout>();
             flyout.opening = false;
             match opened {
                 Ok(handle) => {
                     flyout.handle = Some(handle);
+                    handle
+                        .update(cx, |panel, _, cx| {
+                            panel.system_accent = system_accent;
+                            cx.notify();
+                        })
+                        .ok();
                     if blur_dismiss {
                         handle
                             .update(cx, |_, window, _| window.activate_window())

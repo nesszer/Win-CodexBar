@@ -37,6 +37,7 @@ pub mod spend_trend;
 
 pub mod status;
 pub mod switcher_shortcuts;
+pub mod system_accent;
 pub mod tray;
 pub mod tty;
 pub mod updater;
