@@ -31,14 +31,14 @@ Read with care: these runtime numbers are from the flyout-and-tray pilot. The fu
 
 Rune now carries the whole app, like GPUI: the flyout, tray, every Settings pane (General, Usage & Spend, Notifications, Menu Bar, Menu, Advanced, Hooks, About, and the per-provider pages with usage, cost, pace chart, credentials, token and Codex accounts, and the usage charts) and the float bar. 130 unit tests pass.
 
-Windows eval, `eval/run-eval-full.cmd` on the VM "Windows 11 (1)" (FC Online running and idle in the foreground, VM CPU 14-20%), seed3 plus spend3, 3 runs per row. Run 1 of each flyout row was a cold first launch after the copy (Rune 8.9 s, GPUI 6.4 s, Tauri 13.6 s to first paint) and is left out; the table shows the median of the warm runs. Raw rows: `eval/results-2026-12-19.txt`.
+Windows eval, `eval/run-eval-full.cmd` on the VM "Windows 11 (1)" (FC Online running and idle in the foreground, VM CPU 14-20%), seed3 plus spend3, 3 runs per row. Run 1 of each flyout row was a cold first launch after the copy (Rune 8.9 s, GPUI 6.4 s, Tauri 13.6 s to first paint) and is left out. The Settings rows ran after that, so all 3 runs count. The table shows medians. Raw rows: `eval/results-2026-12-19.txt`.
 
 | | Rune | GPUI | Tauri 0.87.0 |
 | --- | --- | --- | --- |
 | Flyout first paint | 137 ms | 237 ms | 1,833 ms |
 | Flyout private memory | 43.3 MB | 20.9 MB | 186 MB |
-| Flyout working set | 102 MB | 77.6 MB | 508 MB |
-| Settings (General) first paint | 203 ms | 432 ms | 1,312 ms |
+| Flyout working set | 102 MB | 77.5 MB | 508 MB |
+| Settings (General) first paint | 382 ms (2 valid runs: 203, 561) | 447 ms | 1,315 ms |
 | Settings private memory | 43.7 MB | 35.2 MB | 151.5 MB |
 | Settings working set | 78.6 MB | 113 MB | 451 MB |
 | Processes | 1 | 1 | 7-8 |
@@ -47,7 +47,7 @@ Windows eval, `eval/run-eval-full.cmd` on the VM "Windows 11 (1)" (FC Online run
 | Source lines (no tests) | 20.8k | 38.7k | 50.6k UI + 51.8k shell |
 
 Reading it:
-- Rune paints first on both surfaces: about 1.7x faster than GPUI and 6-13x faster than Tauri.
+- Rune paints first on both surfaces: 1.7x faster than GPUI on the flyout and 1.2x on Settings, and 3-13x faster than Tauri.
 - Rune's flyout memory tripled from the pilot (14.8 to 43 MB private), and GPUI now uses less on both surfaces. The full app's startup state is the suspected cause; it is not profiled.
 - The exe sizes are not like for like: GPUI builds with opt-level z, Rune with the default release profile. Both link the C runtime statically (`+crt-static`) because the VM has no VC++ runtime.
 - Rune Settings run 3 never matched its settled frame (first paint -1), which suggests the pane changed after it first settled; not investigated.
