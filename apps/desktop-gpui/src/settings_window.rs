@@ -15,6 +15,7 @@ use codexbar::settings::{
     Language, LowPowerModePreference, PreferencesDocument, Settings, ThemePreference,
     normalize_provider_order,
 };
+use codexbar::status::status_source;
 use gpui::{
     AnyElement, App, Bounds, Context, Div, FocusHandle, FontWeight, Global, Hsla, KeyDownEvent,
     MouseButton, MouseMoveEvent, NavigationDirection, PathPromptOptions, ScrollHandle,
@@ -22,7 +23,7 @@ use gpui::{
     WindowOptions, anchored, deferred, div, img, point, prelude::*, px, rgb, size, svg,
 };
 
-use crate::{FONT, white};
+use crate::{FONT, status_poller, white};
 
 const WIN_W: f32 = 880.0;
 const WIN_H: f32 = 620.0;
@@ -1184,7 +1185,19 @@ impl SettingsView {
                 .child(letter)
                 .into_any_element(),
         };
+        let service_id = ProviderId::from_cli_name(&p.id)
+            .filter(|id| self.settings.status_checks_enabled && status_source(*id).is_some());
         let dot = p.enabled.then(|| {
+            if let Some(id) = service_id {
+                let color = status_poller::dot_color(status_poller::current(id).as_ref());
+                return Some(
+                    div()
+                        .flex_none()
+                        .size(px(6.0))
+                        .rounded_full()
+                        .bg(rgb(color)),
+                );
+            }
             let store = crate::store(cx).read(cx);
             let color = match store.providers.iter().find(|x| x.id == p.id) {
                 Some(x) if x.error.is_some() => 0xff453a,
