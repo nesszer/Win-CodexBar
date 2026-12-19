@@ -33,6 +33,7 @@ const CONTENT_W: f32 = 541.0;
 const CONTENT_LEFT: f32 = 44.0;
 const MENU_BG: u32 = 0x2c2c2e;
 mod about_pane;
+pub(crate) use about_pane::updater::install_ready_on_quit;
 pub(crate) mod advanced_pane;
 mod hooks_pane;
 mod menu_bar_pane;

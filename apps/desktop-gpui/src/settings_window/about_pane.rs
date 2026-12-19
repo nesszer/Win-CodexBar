@@ -16,7 +16,7 @@
 //! synchronous, so there is no loading state. The version is the codexbar crate
 //! version. The app does not exit after the installer starts.
 
-mod updater;
+pub(crate) mod updater;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
@@ -224,6 +224,7 @@ impl SettingsView {
                     Some(info) => Some(self.open_release_button(info.release_url.clone(), cx)),
                     None => None,
                 };
+                let action = Some(self.about_dismiss_action(action, cx));
                 update_rows.push(status_row(
                     message.into(),
                     crate::theme::current().text,
@@ -248,6 +249,7 @@ impl SettingsView {
                     Some(info) => Some(self.open_release_button(info.release_url.clone(), cx)),
                     None => None,
                 };
+                let action = Some(self.about_dismiss_action(action, cx));
                 update_rows.push(status_row(
                     self.t(K::UpdateReady),
                     crate::theme::current().text,
@@ -256,10 +258,11 @@ impl SettingsView {
             }
             Status::Error(message) => {
                 let text = format!("{} {}", self.t(K::ErrorPrefix), message);
+                let action = Some(self.about_dismiss_action(None, cx));
                 update_rows.push(status_row(
                     text.into(),
                     crate::theme::current().error_row,
-                    None,
+                    action,
                 ));
             }
         }
@@ -560,6 +563,9 @@ impl SettingsView {
                 .await;
             this.update(cx, |this, cx| {
                 this.about.updates.finish_download(result);
+                if let Ok((path, sha)) = this.about.updates.ready_install() {
+                    updater::remember_ready_installer(path, sha);
+                }
                 cx.notify();
             })
             .ok();
@@ -592,6 +598,29 @@ impl SettingsView {
             }
         })
         .detach();
+    }
+
+    /// Dismiss button on the update notice: back to Idle, and no install on quit.
+    fn about_dismiss_action(
+        &self,
+        action: Option<AnyElement>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        div()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .children(action)
+            .child(
+                Self::button("about-update-dismiss", self.t(K::BannerDismiss), false)
+                    .on_click(cx.listener(|this, _, _, cx| this.about_dismiss_update(cx))),
+            )
+            .into_any_element()
+    }
+
+    fn about_dismiss_update(&mut self, cx: &mut Context<Self>) {
+        self.about.updates.dismiss();
+        cx.notify();
     }
 
     fn about_install(&mut self, cx: &mut Context<Self>) {

@@ -9,6 +9,7 @@
 //! none either).
 
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use codexbar::settings::UpdateChannel;
@@ -24,6 +25,9 @@ pub(crate) const NO_AUTO: &str =
 pub(crate) const NO_INSTALLER: &str = "No downloaded update available to apply";
 pub(crate) const NO_SHA: &str = "Missing SHA256 digest for downloaded update";
 pub(crate) const TIMEOUT: &str = "Update check timed out";
+
+/// Installer path and SHA-256 of the downloaded update, kept for the install-on-quit step.
+static READY_INSTALLER: Mutex<Option<(PathBuf, String)>> = Mutex::new(None);
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) enum Status {
@@ -99,6 +103,13 @@ impl UpdateStore {
         self.status = Status::Error(message);
     }
 
+    /// Drops the update notice and any downloaded installer.
+    pub(crate) fn dismiss(&mut self) {
+        self.status = Status::Idle;
+        self.info = None;
+        forget_ready_installer();
+    }
+
     /// Installer path and expected SHA-256 for a ready update.
     pub(crate) fn ready_install(&self) -> Result<(PathBuf, String), String> {
         let Status::Ready(path) = &self.status else {
@@ -110,6 +121,29 @@ impl UpdateStore {
             .and_then(|info| info.expected_sha256.clone())
             .ok_or_else(|| NO_SHA.to_string())?;
         Ok((path.clone(), sha))
+    }
+}
+
+pub(crate) fn remember_ready_installer(path: PathBuf, sha256: String) {
+    if let Ok(mut slot) = READY_INSTALLER.lock() {
+        *slot = Some((path, sha256));
+    }
+}
+
+pub(crate) fn forget_ready_installer() {
+    if let Ok(mut slot) = READY_INSTALLER.lock() {
+        *slot = None;
+    }
+}
+
+/// Applies a downloaded installer on quit when the user turned on install-on-quit.
+/// A failed apply is ignored: the app closes either way, as the Tauri quit path does.
+pub(crate) fn install_ready_on_quit() {
+    let Some((path, sha256)) = READY_INSTALLER.lock().ok().and_then(|mut slot| slot.take()) else {
+        return;
+    };
+    if codexbar::settings::Settings::load().install_updates_on_quit {
+        let _ = apply_blocking(&path, &sha256);
     }
 }
 
