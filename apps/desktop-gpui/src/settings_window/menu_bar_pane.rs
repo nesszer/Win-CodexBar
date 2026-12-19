@@ -7,9 +7,9 @@
 //! prefer highest usage, overview providers (with its choose-up-to sheet) and
 //! overview all accounts.
 //!
-//! Blocked: the promote toggle's pin-support probe (Tauri
-//! `getTrayVisibilityStatus`). There is no GPUI bridge for it yet, so the
-//! promote toggle stays enabled and shows the supported helper text. No
+//! Promote tray icon: `codexbar::tray::visibility::support_status()` is the pin
+//! probe. When it is not supported (other OSes, Windows 10), the toggle is dimmed,
+//! ignores clicks, and shows the unsupported hint. No
 //! "saving" disabled state: writes are synchronous, so no save is in flight.
 //! Escape closes the overview sheet through the sheet's own focus handle.
 //! Disabled controls are dimmed and their writes are no-ops, because the
@@ -203,13 +203,36 @@ impl SettingsView {
             },
             cx,
         );
-        // Pin support is not probed in GPUI yet, so the helper for a supported
-        // tray is shown and the toggle stays enabled.
-        let promote = self.toggle(
-            "menu-bar-promote-tray",
-            s.promote_tray_icon,
-            |this, on, cx| this.update(cx, move |s| s.promote_tray_icon = on),
-            cx,
+        let promote_supported = matches!(
+            codexbar::tray::visibility::support_status(),
+            codexbar::tray::visibility::TrayVisibilitySupport::Supported
+        );
+        let promote = dimmed(
+            self.toggle(
+                "menu-bar-promote-tray",
+                s.promote_tray_icon,
+                |this, on, cx| {
+                    if !matches!(
+                        codexbar::tray::visibility::support_status(),
+                        codexbar::tray::visibility::TrayVisibilitySupport::Supported
+                    ) {
+                        return;
+                    }
+                    // Demote only when the setting was on, so a manual pin is kept.
+                    let previously_promoted = this.settings.promote_tray_icon;
+                    this.update(cx, move |s| s.promote_tray_icon = on);
+                    if on
+                        || codexbar::tray::visibility::should_write_demotion(
+                            previously_promoted,
+                            on,
+                        )
+                    {
+                        codexbar::tray::visibility::apply_promotion(on);
+                    }
+                },
+                cx,
+            ),
+            !promote_supported,
         );
         let icon_fields = vec![
             Self::field_in(
@@ -239,7 +262,11 @@ impl SettingsView {
             Self::field_in(
                 pal,
                 t(K::PromoteTrayIconLabel),
-                Some(t(K::PromoteTrayIconHelper)),
+                Some(if promote_supported {
+                    t(K::PromoteTrayIconHelper)
+                } else {
+                    t(K::PromoteTrayIconUnsupportedHint)
+                }),
                 promote,
             ),
         ];
