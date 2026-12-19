@@ -203,7 +203,9 @@ fn import_browser_cookies(
     manual.set(id.cli_name(), &header);
     manual
         .save()
-        .map_err(|_| get_text(lang, K::CookieImportSaveFailed))
+        .map_err(|_| get_text(lang, K::CookieImportSaveFailed))?;
+    crate::auto_resume::clear(id);
+    Ok(())
 }
 
 impl SettingsView {
@@ -240,7 +242,11 @@ impl SettingsView {
                 s.imported = result.is_ok();
             });
             this.update(cx, |this, cx| {
+                let imported = result.is_ok();
                 this.prov_error_set(&error_key, result.err());
+                if imported {
+                    crate::refresh_all(cx);
+                }
                 cx.notify();
             })
             .ok();
