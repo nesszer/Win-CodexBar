@@ -31,6 +31,7 @@ mod provider_icons;
 mod settings_window;
 mod single_instance;
 mod status_poller;
+mod stay_awake;
 mod text_input;
 mod theme;
 mod tray;
@@ -1441,6 +1442,7 @@ fn main() {
         cx.set_global(StoreGlobal(store));
         cx.set_global(Flyout::default());
         single_instance::listen(cx, show_flyout);
+        stay_awake::install();
         // CODEXBAR_PROOF_MODE=floatbar opens only the float bar;
         // settings:<tab> opens only Settings on that tab.
         let proof = std::env::var("CODEXBAR_PROOF_MODE").ok();

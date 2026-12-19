@@ -480,10 +480,11 @@ impl SettingsView {
         get_text(self.lang(), key).into()
     }
 
-    /// Load, change, save, then let the tray and flyout follow.
+    /// Load, change, save, then let the tray, flyout, float bar, stay awake
+    /// and provider data follow.
     fn update(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Settings)) {
         let mut s = Settings::load();
-        let currency_before = s.preferred_currency_code.clone();
+        let before = s.clone();
         change(&mut s);
         match s.save() {
             Ok(()) => self.save_error = None,
@@ -493,10 +494,22 @@ impl SettingsView {
                 self.save_error = Some(format!("{e:#}"));
             }
         }
-        if s.preferred_currency_code != currency_before {
+        let follow_ups = save_follow_ups(&before, &s);
+        if s.preferred_currency_code != before.preferred_currency_code {
             crate::currency_rates::refresh_if_stale(cx, &s.preferred_currency_code);
         }
         self.settings = s;
+        if let Some(enabled) = follow_ups.stay_awake {
+            crate::stay_awake::settings_changed(enabled);
+        }
+        match follow_ups.float_bar {
+            Some(true) => crate::floatbar::open(cx),
+            Some(false) => crate::floatbar::close(cx),
+            None => {}
+        }
+        if follow_ups.refresh_providers {
+            crate::refresh_all(cx);
+        }
         crate::tray::sync(cx);
         crate::settings_changed(cx);
         cx.notify();
@@ -2194,6 +2207,29 @@ impl Render for SettingsView {
     }
 }
 
+/// Side effects one settings save needs beyond the tray rebuild that every save gets.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct SaveFollowUps {
+    /// New value when Stay Awake changed.
+    stay_awake: Option<bool>,
+    /// New value when the float bar toggle changed.
+    float_bar: Option<bool>,
+    refresh_providers: bool,
+}
+
+fn save_follow_ups(before: &Settings, after: &Settings) -> SaveFollowUps {
+    SaveFollowUps {
+        stay_awake: (before.stay_awake_enabled != after.stay_awake_enabled)
+            .then_some(after.stay_awake_enabled),
+        float_bar: (before.float_bar_enabled != after.float_bar_enabled)
+            .then_some(after.float_bar_enabled),
+        refresh_providers: before.enabled_providers != after.enabled_providers
+            || ProviderId::all().iter().any(|&id| {
+                before.optional_details_enabled(id) != after.optional_details_enabled(id)
+            }),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2237,5 +2273,44 @@ mod tests {
         s.refresh_interval_secs = 120;
         s.low_power_mode_preference = LowPowerModePreference::On;
         assert_eq!(refresh_interval(&s), Some(Duration::from_secs(1800)));
+    }
+
+    #[test]
+    fn unchanged_save_has_no_follow_ups() {
+        let s = Settings::default();
+        assert_eq!(save_follow_ups(&s, &s.clone()), SaveFollowUps::default());
+    }
+
+    #[test]
+    fn stay_awake_and_float_bar_toggles_report_the_new_value() {
+        let before = Settings::default();
+        let after = Settings {
+            stay_awake_enabled: !before.stay_awake_enabled,
+            float_bar_enabled: !before.float_bar_enabled,
+            ..before.clone()
+        };
+        assert_eq!(
+            save_follow_ups(&before, &after),
+            SaveFollowUps {
+                stay_awake: Some(!before.stay_awake_enabled),
+                float_bar: Some(!before.float_bar_enabled),
+                refresh_providers: false,
+            }
+        );
+    }
+
+    #[test]
+    fn provider_selection_and_optional_details_refresh_providers() {
+        let before = Settings::default();
+        let mut selected = before.clone();
+        selected
+            .enabled_providers
+            .insert("zz-test-provider".to_string());
+        assert!(save_follow_ups(&before, &selected).refresh_providers);
+
+        let mut details = before.clone();
+        let on = before.optional_details_enabled(ProviderId::Claude);
+        details.set_optional_details_enabled(ProviderId::Claude, !on);
+        assert!(save_follow_ups(&before, &details).refresh_providers);
     }
 }
