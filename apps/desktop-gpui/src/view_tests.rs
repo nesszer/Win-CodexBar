@@ -1,6 +1,9 @@
 //! GPUI view tests on gpui's test platform (no desktop session).
 //! `SettingsView::new` reads the real settings file, so view tests must not save.
 
+#[path = "view_tests/panes_b.rs"]
+mod panes_b;
+
 use gpui::TestAppContext;
 
 use crate::model;
