@@ -627,6 +627,7 @@ impl Render for FloatBar {
             });
 
         // Size the window to the content each frame it changes.
+        let click_through = s.float_bar_click_through;
         let viewport = window.viewport_size();
         let measure = canvas(
             move |bounds, window, _| {
@@ -637,6 +638,8 @@ impl Render for FloatBar {
                 let off = |a: Pixels, b: Pixels| (f32::from(a) - f32::from(b)).abs() > 1.0;
                 if off(want.width, viewport.width) || off(want.height, viewport.height) {
                     window.resize(want);
+                    // A resize can drop the native click-through style, as Tauri's resize does.
+                    set_native_styles(window, click_through);
                 }
             },
             |_, _, _, _| {},

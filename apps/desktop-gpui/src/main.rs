@@ -41,8 +41,10 @@ mod usage_spend;
 mod window_place;
 
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use codexbar::core::ProviderId;
 use codexbar::locale::{LocaleKey, current_language, get_text};
 use gpui::{
     App, AssetSource, Bounds, ClipboardItem, Context, Div, Entity, FocusHandle, FontWeight, Global,
@@ -158,6 +160,9 @@ fn load_providers() -> Vec<Provider> {
 /// changed interval applies without waiting out the old one.
 const REFRESH_TICK: Duration = Duration::from_secs(30);
 
+/// Tauri's provider cache staleness: a provider refreshed this recently is not fetched again on menu open.
+const PROVIDER_CACHE_STALE_AFTER: Duration = Duration::from_secs(30);
+
 // ── App state shared by the tray and the flyout ───────────────────────
 pub struct Store {
     pub providers: Vec<Provider>,
@@ -165,6 +170,8 @@ pub struct Store {
     /// Overview account rows; None while "Show all accounts" is off.
     pub accounts: Option<accounts::Sources>,
     pub refreshing: bool,
+    /// When each provider was last refreshed, failed refreshes included.
+    pub refreshed: HashMap<ProviderId, Instant>,
 }
 
 struct StoreGlobal(Entity<Store>);
@@ -206,10 +213,12 @@ pub fn refresh_all(cx: &mut App) {
         return;
     }
     store.update(cx, |s, _| s.refreshing = true);
-    let task = cx.background_executor().spawn(async {
+    let settings = codexbar::settings::Settings::load();
+    let enabled = settings.get_enabled_provider_ids();
+    let task = cx.background_executor().spawn(async move {
         let providers = live::fetch_all();
         auto_resume::observe_all(&providers);
-        let sources = accounts::load(&codexbar::settings::Settings::load(), &providers);
+        let sources = accounts::load(&settings, &providers);
         (providers, sources)
     });
     cx.spawn(async move |cx| {
@@ -220,6 +229,10 @@ pub fn refresh_all(cx: &mut App) {
                 s.providers = providers;
                 s.accounts = sources;
                 s.refreshing = false;
+                let stamp = Instant::now();
+                for id in enabled {
+                    s.refreshed.insert(id, stamp);
+                }
                 cx.notify();
             });
             tray::sync(cx);
@@ -227,6 +240,28 @@ pub fn refresh_all(cx: &mut App) {
     })
     .detach();
     status_poller::spawn_poll(cx, false);
+}
+
+/// Refreshes the enabled providers unless every one was refreshed within
+/// `PROVIDER_CACHE_STALE_AFTER`, as Tauri's `refresh_providers_if_stale` does.
+pub fn refresh_providers_if_stale(cx: &mut App) {
+    let ids = codexbar::settings::Settings::load().get_enabled_provider_ids();
+    let fresh = provider_cache_is_fresh(&store(cx).read(cx).refreshed, &ids, Instant::now());
+    if !fresh {
+        refresh_all(cx);
+    }
+}
+
+fn provider_cache_is_fresh(
+    refreshed: &HashMap<ProviderId, Instant>,
+    ids: &[ProviderId],
+    now: Instant,
+) -> bool {
+    ids.iter().all(|id| {
+        refreshed
+            .get(id)
+            .is_some_and(|at| now.saturating_duration_since(*at) <= PROVIDER_CACHE_STALE_AFTER)
+    })
 }
 
 /// Settings changed in the Settings window: redraw the flyout and float bar.
@@ -1300,7 +1335,7 @@ impl Panel {
 
 fn open_flyout(anchor: Option<tray::Anchor>, cx: &mut App) {
     if !seed_mode() && codexbar::settings::Settings::load().refresh_all_providers_on_menu_open {
-        refresh_all(cx);
+        refresh_providers_if_stale(cx);
     }
     let (providers, sources, spend) = {
         let s = store(cx).read(cx);
@@ -1454,6 +1489,7 @@ fn main() {
             spend,
             accounts: sources,
             refreshing: false,
+            refreshed: HashMap::new(),
         });
         cx.set_global(StoreGlobal(store));
         cx.set_global(Flyout::default());
@@ -1552,4 +1588,65 @@ fn main() {
             .detach();
         }
     });
+}
+
+#[cfg(test)]
+mod provider_staleness_tests {
+    use super::*;
+
+    #[test]
+    fn stamp_exactly_at_the_limit_is_still_fresh() {
+        let base = Instant::now();
+        let mut refreshed = HashMap::new();
+        refreshed.insert(ProviderId::Codex, base);
+        let now = base + Duration::from_secs(30);
+        assert!(provider_cache_is_fresh(
+            &refreshed,
+            &[ProviderId::Codex],
+            now
+        ));
+    }
+
+    #[test]
+    fn stamp_older_than_the_limit_is_stale() {
+        let base = Instant::now();
+        let mut refreshed = HashMap::new();
+        refreshed.insert(ProviderId::Codex, base);
+        let now = base + Duration::from_secs(31);
+        assert!(!provider_cache_is_fresh(
+            &refreshed,
+            &[ProviderId::Codex],
+            now
+        ));
+    }
+
+    #[test]
+    fn missing_stamp_is_stale() {
+        let base = Instant::now();
+        let refreshed = HashMap::new();
+        assert!(!provider_cache_is_fresh(
+            &refreshed,
+            &[ProviderId::Codex],
+            base
+        ));
+    }
+
+    #[test]
+    fn every_id_must_be_fresh() {
+        let base = Instant::now();
+        let mut refreshed = HashMap::new();
+        refreshed.insert(ProviderId::Codex, base);
+        refreshed.insert(ProviderId::Claude, base + Duration::from_secs(10));
+        let now = base + Duration::from_secs(35);
+        assert!(!provider_cache_is_fresh(
+            &refreshed,
+            &[ProviderId::Codex, ProviderId::Claude],
+            now
+        ));
+        assert!(provider_cache_is_fresh(
+            &refreshed,
+            &[ProviderId::Claude],
+            now
+        ));
+    }
 }
