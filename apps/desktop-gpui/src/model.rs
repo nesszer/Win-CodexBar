@@ -93,6 +93,11 @@ pub struct Provider {
     pub token_account_id: Option<String>,
     /// Account organization (bridge `accountOrganization`), for warning keys.
     pub organization: Option<String>,
+    /// Core account identity (`UsageSnapshot::account_identity`). Auto-resume binds to it and fails
+    /// closed when absent. Not on the bridge, so JSON seeds leave it unset.
+    pub account_identity: Option<String>,
+    /// Core `has_successful_claude_cli_quota`: Claude's CLI quota was proven, so it may auto-resume.
+    pub has_successful_claude_cli_quota: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -346,6 +351,8 @@ pub fn provider_from_value(v: &Value) -> Option<Provider> {
             .unwrap_or_default(),
         token_account_id: None,
         organization: string(v, "accountOrganization"),
+        account_identity: None,
+        has_successful_claude_cli_quota: flag(v, "hasSuccessfulClaudeCliQuota"),
     })
 }
 

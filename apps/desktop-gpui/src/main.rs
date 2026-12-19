@@ -19,6 +19,7 @@
 
 mod accounts;
 mod agent_sessions_view;
+mod auto_resume;
 mod claude_reconcile;
 mod currency_rates;
 mod floatbar;
@@ -207,6 +208,7 @@ pub fn refresh_all(cx: &mut App) {
     store.update(cx, |s, _| s.refreshing = true);
     let task = cx.background_executor().spawn(async {
         let providers = live::fetch_all();
+        auto_resume::observe_all(&providers);
         let sources = accounts::load(&codexbar::settings::Settings::load(), &providers);
         (providers, sources)
     });
@@ -1528,6 +1530,23 @@ fn main() {
                         last = Instant::now();
                         cx.update(refresh_all);
                     }
+                }
+            })
+            .detach();
+            cx.spawn(async move |cx| {
+                loop {
+                    cx.background_executor()
+                        .timer(auto_resume::REFRESH_INTERVAL)
+                        .await;
+                    cx.background_executor()
+                        .spawn(async {
+                            if auto_resume::watcher_interval(&codexbar::settings::Settings::load())
+                                .is_some()
+                            {
+                                auto_resume::observe_all(&live::fetch_all());
+                            }
+                        })
+                        .await;
                 }
             })
             .detach();

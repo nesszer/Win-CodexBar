@@ -7,10 +7,6 @@
 //! remove the API key, manual cookie and token accounts, and clear the settings access token. The work
 //! runs off the UI thread, then settings are reloaded and the rows are redrawn from disk. Tauri has no
 //! confirm step, so there is none here.
-//! Blocked: Tauri's revoke also clears the in-process auto-resume watcher (auto_resume::clear) and
-//! forgets the account-usage cache (forget_provider_accounts). GPUI has no runtime watcher, only the
-//! auto-resume settings toggle, which Tauri's clear does not touch, so there is nothing to clear. GPUI
-//! has no account-usage cache either (grep of rust/src finds none), so that step has no counterpart.
 use super::*;
 use codexbar::core::TokenAccountStore;
 use codexbar::secure_file::{self, SecureFileStatus};
@@ -28,6 +24,7 @@ thread_local! {
 /// Runs on the background executor, so it must not touch GPUI state.
 fn revoke_stored_credentials(id: ProviderId) -> Result<(), String> {
     let cli_name = id.cli_name();
+    crate::auto_resume::clear(id);
 
     let mut keys = ApiKeys::load();
     keys.remove(cli_name);

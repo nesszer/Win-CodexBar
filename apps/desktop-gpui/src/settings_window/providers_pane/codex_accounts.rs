@@ -131,6 +131,7 @@ fn run_codex_action(
         CodexAct::Add => {
             manager.add_managed_account(None).map_err(user_message)?;
             refresh_persisted(RegistryOperation::AddOrReauth)?;
+            crate::auto_resume::clear(ProviderId::Codex);
             Ok(None)
         }
         CodexAct::Switch(id) => {
@@ -148,6 +149,7 @@ fn run_codex_action(
                 let _ = persist_materialized(materialized);
             }
             refresh_persisted(RegistryOperation::RegistryWrite)?;
+            crate::auto_resume::clear(ProviderId::Codex);
             Ok(Some(SwitchNote {
                 switch_id: result.switch_id.to_string(),
                 restore: result.desktop_session_restore_path.is_some(),
@@ -169,6 +171,7 @@ fn run_codex_action(
                 saved.into_iter().filter(|a| a.id != target.id).collect();
             persist_codex_accounts(RegistryOperation::Remove, &remaining)?;
             *auth = Some((target.id.to_string(), false));
+            crate::auto_resume::clear(ProviderId::Codex);
             Ok(None)
         }
         CodexAct::Restart(switch_id) => {

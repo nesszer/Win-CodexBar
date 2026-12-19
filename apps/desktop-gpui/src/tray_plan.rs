@@ -502,6 +502,8 @@ mod tests {
             error_state: codexbar::core::ProviderStateKind::Ready,
             token_account_id: None,
             organization: None,
+            account_identity: None,
+            has_successful_claude_cli_quota: false,
         }
     }
 

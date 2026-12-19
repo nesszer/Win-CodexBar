@@ -414,6 +414,8 @@ mod tests {
             error_state: Default::default(),
             token_account_id: None,
             organization: None,
+            account_identity: None,
+            has_successful_claude_cli_quota: false,
         };
         assert!(budget_rows("codex", Some(&provider), now).is_empty());
     }

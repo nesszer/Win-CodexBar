@@ -120,18 +120,21 @@ impl ClaudeAction {
                 AccountManager::new()
                     .and_then(|m| m.switch(&id))
                     .map_err(err_text)
+                    .inspect(|()| crate::auto_resume::clear(ProviderId::Claude))
             }
             ClaudeAction::SaveCurrent => {
                 let _guard = claude_accounts::CREDENTIAL_OPERATION.blocking_lock();
                 AccountManager::new()
                     .and_then(|m| m.save_current())
                     .map_err(err_text)
+                    .inspect(|()| crate::auto_resume::clear(ProviderId::Claude))
             }
             ClaudeAction::Remove(id) => {
                 let _guard = claude_accounts::CREDENTIAL_OPERATION.blocking_lock();
                 AccountManager::new()
                     .and_then(|m| m.remove(&id))
                     .map_err(err_text)
+                    .inspect(|()| crate::auto_resume::clear(ProviderId::Claude))
             }
             ClaudeAction::Reauthenticate(id) => {
                 let _mutation = match REAUTH_MUTATION.try_lock() {
@@ -147,6 +150,7 @@ impl ClaudeAction {
                 AccountManager::new()
                     .and_then(|m| m.reauthenticate(&id, login))
                     .map_err(err_text)
+                    .inspect(|()| crate::auto_resume::clear(ProviderId::Claude))
             }
             ClaudeAction::Add => {
                 claude_accounts::begin_login();
@@ -155,6 +159,7 @@ impl ClaudeAction {
                 AccountManager::new()
                     .and_then(|m| m.import(login))
                     .map_err(err_text)
+                    .inspect(|()| crate::auto_resume::clear(ProviderId::Claude))
             }
         }
     }

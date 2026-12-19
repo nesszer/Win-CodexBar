@@ -161,6 +161,8 @@ fn to_provider(
         error_state: ProviderStateKind::Ready,
         token_account_id: None,
         organization: None,
+        account_identity: None,
+        has_successful_claude_cli_quota: false,
     };
     let result = match result {
         Ok(r) => r,
@@ -189,6 +191,8 @@ fn to_provider(
     p.plan = u.login_method.clone();
     p.email = u.account_email.clone();
     p.organization = u.account_organization.clone();
+    p.account_identity = result.account_identity().map(str::to_owned);
+    p.has_successful_claude_cli_quota = result.has_successful_claude_cli_quota;
     p.updated_at = Some(u.updated_at.timestamp() as f64);
     let primary_label = u
         .primary_label

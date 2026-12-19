@@ -153,6 +153,8 @@ fn account_card(base: &Provider, a: &Account, hide: bool, words: &Words) -> Prov
         error_state: codexbar::core::ProviderStateKind::Ready,
         token_account_id: None,
         organization: None,
+        account_identity: None,
+        has_successful_claude_cli_quota: false,
     }
 }
 
@@ -482,6 +484,8 @@ mod tests {
             error_state: codexbar::core::ProviderStateKind::Ready,
             token_account_id: None,
             organization: None,
+            account_identity: None,
+            has_successful_claude_cli_quota: false,
         }
     }
 
