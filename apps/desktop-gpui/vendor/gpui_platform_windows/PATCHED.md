@@ -4,4 +4,6 @@ Upstream 0.3.0 doesn't implement `PlatformWindow::frame_waker`, so its vsync thr
 
 This copy implements `frame_waker` and `schedule_frame`: each window has a `frame_wanted` flag that GPUI sets when it has frame demand, the vsync thread invalidates only windows with the flag set, and it sleeps (up to 250 ms) while no window wants a frame. Deferred re-entrant draws set the flag again.
 
+`WindowKind::PopUp` windows are created with `WS_POPUP` instead of style 0. Windows turns style 0 into an overlapped window with a caption, and DWM then draws a light line along the window's top edge (seen on the float bar).
+
 Every change is marked "CodexBar patch". The first commit that adds this folder is the unchanged crate, so `git diff` against it shows the whole patch.
