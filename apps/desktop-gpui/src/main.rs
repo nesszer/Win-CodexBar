@@ -1222,10 +1222,11 @@ fn flyout_origin(anchor: Option<tray::Anchor>, height: f32, cx: &App) -> gpui::P
     if let Some(p) = stored_origin(height, cx) {
         return p;
     }
-    let Some(display) = cx.primary_display() else {
+    // The same display the height was capped to: the one under the tray icon.
+    let anchor_point = anchor.as_ref().map(|a| (a.x + a.w / 2.0, a.y + a.h / 2.0));
+    let Some(b) = work_area(anchor_point, cx) else {
         return point(px(0.0), px(0.0));
     };
-    let b = display.visible_bounds();
     let (left, top) = (f32::from(b.origin.x), f32::from(b.origin.y));
     let (right, bottom) = (
         left + f32::from(b.size.width),
