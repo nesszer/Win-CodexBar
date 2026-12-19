@@ -40,6 +40,8 @@ mod theme;
 mod tray;
 mod tray_plan;
 mod usage_spend;
+#[cfg(test)]
+mod view_tests;
 mod window_place;
 
 use std::borrow::Cow;
