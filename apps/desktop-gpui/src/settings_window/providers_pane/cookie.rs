@@ -243,6 +243,9 @@ impl SettingsView {
             });
             this.update(cx, |this, cx| {
                 let imported = result.is_ok();
+                if imported {
+                    crate::credentials_changed(cx, id);
+                }
                 this.prov_error_set(&error_key, result.err());
                 if imported {
                     crate::refresh_all(cx);
@@ -291,7 +294,10 @@ impl SettingsView {
                         let mut cookies = ManualCookies::load();
                         cookies.remove(cli);
                         match cookies.save() {
-                            Ok(()) => this.prov_error_set(&rk, None),
+                            Ok(()) => {
+                                this.prov_error_set(&rk, None);
+                                crate::credentials_changed(cx, id);
+                            }
                             Err(_) => {
                                 let msg = get_text(this.lang(), K::CookieRemoveFailed);
                                 this.prov_error_set(&rk, Some(msg))
@@ -402,6 +408,7 @@ impl SettingsView {
                     return;
                 }
                 this.prov_error_set(&sk, None);
+                crate::credentials_changed(cx, id);
                 this.prov_field_clear(&kb, cx);
                 cx.notify();
             },

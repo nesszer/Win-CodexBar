@@ -98,6 +98,7 @@ fn tok_persist(
         }
         crate::tray::sync(cx);
         crate::settings_changed(cx);
+        crate::credentials_changed(cx, id);
     }
     cx.notify();
     ok

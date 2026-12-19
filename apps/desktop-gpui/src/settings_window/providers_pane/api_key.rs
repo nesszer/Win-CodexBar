@@ -24,10 +24,11 @@ fn api_key_busy(cli: &str) -> bool {
 /// the form's inline error line (key `apikey:{cli}`).
 fn api_key_write(
     cx: &mut Context<SettingsView>,
-    cli: &'static str,
+    id: ProviderId,
     write: impl FnOnce(&mut ApiKeys) + Send + 'static,
     on_ok: impl FnOnce(&mut SettingsView, &mut Context<SettingsView>) + 'static,
 ) {
+    let cli = id.cli_name();
     if !API_KEY_BUSY.with(|b| b.borrow_mut().insert(cli)) {
         return;
     }
@@ -45,6 +46,7 @@ fn api_key_write(
             match result {
                 Ok(()) => {
                     view.prov_error_set(&fk, None);
+                    crate::credentials_changed(cx, id);
                     on_ok(view, cx);
                 }
                 Err(e) => view.prov_error_set(&fk, Some(e)),
@@ -147,7 +149,7 @@ impl SettingsView {
                     .on_click(cx.listener(move |_, _, _, cx| {
                         api_key_write(
                             cx,
-                            cli,
+                            id,
                             move |keys| {
                                 keys.remove(cli);
                             },
@@ -193,7 +195,7 @@ impl SettingsView {
                     let (kb, lb, fk) = (kb.clone(), lb.clone(), fk.clone());
                     api_key_write(
                         cx,
-                        cli,
+                        id,
                         move |keys| {
                             keys.set(cli, &key, (!label.is_empty()).then_some(label.as_str()));
                         },

@@ -73,6 +73,7 @@ impl SettingsView {
                         view.settings = Settings::load();
                         crate::tray::sync(cx);
                         crate::settings_changed(cx);
+                        crate::credentials_changed(cx, id);
                     }
                     Err(e) => view.prov_error_set(&error_key, Some(e)),
                 }

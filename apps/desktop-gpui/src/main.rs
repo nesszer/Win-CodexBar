@@ -213,16 +213,16 @@ pub fn refresh_all(cx: &mut App) {
         return;
     }
     store.update(cx, |s, _| s.refreshing = true);
-    let settings = codexbar::settings::Settings::load();
-    let enabled = settings.get_enabled_provider_ids();
     let task = cx.background_executor().spawn(async move {
+        let settings = codexbar::settings::Settings::load();
+        let enabled = settings.get_enabled_provider_ids();
         let providers = live::fetch_all();
         auto_resume::observe_all(&providers);
         let sources = accounts::load(&settings, &providers);
-        (providers, sources)
+        (enabled, providers, sources)
     });
     cx.spawn(async move |cx| {
-        let (providers, sources) = task.await;
+        let (enabled, providers, sources) = task.await;
         cx.update(|cx| {
             notify::observe(&providers, cx);
             store.update(cx, |s, cx| {
@@ -240,6 +240,21 @@ pub fn refresh_all(cx: &mut App) {
     })
     .detach();
     status_poller::spawn_poll(cx, false);
+}
+
+/// Clears one provider's refresh stamp, so the next menu open fetches it again.
+pub(crate) fn invalidate_provider_freshness(
+    refreshed: &mut HashMap<ProviderId, Instant>,
+    id: ProviderId,
+) {
+    refreshed.remove(&id);
+}
+
+/// Called on the UI thread after a credential or account change for `id`, as Tauri's `credentials_changed` does.
+pub fn credentials_changed(cx: &mut App, id: ProviderId) {
+    store(cx).update(cx, |s, _| {
+        invalidate_provider_freshness(&mut s.refreshed, id)
+    });
 }
 
 /// Refreshes the enabled providers unless every one was refreshed within
@@ -1593,6 +1608,19 @@ fn main() {
 #[cfg(test)]
 mod provider_staleness_tests {
     use super::*;
+
+    #[test]
+    fn invalidated_provider_is_stale_on_the_next_check() {
+        let base = Instant::now();
+        let mut refreshed = HashMap::new();
+        refreshed.insert(ProviderId::Codex, base);
+        invalidate_provider_freshness(&mut refreshed, ProviderId::Codex);
+        assert!(!provider_cache_is_fresh(
+            &refreshed,
+            &[ProviderId::Codex],
+            base
+        ));
+    }
 
     #[test]
     fn stamp_exactly_at_the_limit_is_still_fresh() {
