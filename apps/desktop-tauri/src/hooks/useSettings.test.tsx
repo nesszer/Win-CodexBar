@@ -91,7 +91,8 @@ describe("useSettings update", () => {
     tauriMocks.updateSettings.mockReturnValueOnce(pending.promise);
     const initial = snapshot(100);
     const { result } = renderHook(() => useSettings(initial));
-    // Let the bootstrap snapshot fetch settle so it cannot overwrite the update.
+    // Let the bootstrap snapshot fetch settle first so this test covers only
+    // the optimistic update and the saving flag.
     await act(async () => {});
 
     let done!: Promise<void>;
@@ -108,6 +109,32 @@ describe("useSettings update", () => {
     });
     expect(result.current.settings.windowScalePercent).toBe(150);
     expect(result.current.saving).toBe(false);
+  });
+
+  it("drops the mount read when a save starts before it answers", async () => {
+    const mountRead = deferred<SettingsSnapshot>();
+    tauriMocks.getSettingsSnapshot.mockReturnValueOnce(mountRead.promise);
+    const pending = deferred<SettingsSnapshot>();
+    tauriMocks.updateSettings.mockReturnValueOnce(pending.promise);
+    const initial = snapshot(100);
+    const { result } = renderHook(() => useSettings(initial));
+
+    let done!: Promise<void>;
+    act(() => {
+      done = result.current.update({ windowScalePercent: 150 });
+    });
+
+    // The mount read was sent before the save, so it answers with the old value.
+    await act(async () => {
+      mountRead.resolve(snapshot(100));
+    });
+    expect(result.current.settings.windowScalePercent).toBe(150);
+
+    await act(async () => {
+      pending.resolve(snapshot(150));
+      await done;
+    });
+    expect(result.current.settings.windowScalePercent).toBe(150);
   });
 
   it("reports saving only once a save is slow", async () => {
