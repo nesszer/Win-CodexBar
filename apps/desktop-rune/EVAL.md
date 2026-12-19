@@ -125,3 +125,27 @@ Exes: Rune release-small at 6478d5120, GPUI at 7887cee99, Tauri 0.87.0 portable.
 | Float bar size at 200% DPI | Small: it looks unscaled | Scaled | not covered |
 
 Fixed during the run: the Rune proof float bar opened as a plain window and skipped the app's window options (6478d5120).
+
+## Strict eval v2 (2026-12-20, spec in `eval/EVAL-SPEC-v2.md`, raw data in `eval/bench/`)
+
+The VM was free (FC Online closed, the GPUI session paused). Builds: Rune release-small 6478d5120, GPUI release-gpui a2046e7ba, Tauri 0.87.0. All runs are seeded with 3 providers. Tauri 0.87 only takes the seed in proof mode, so its latency row comes from `-ProofMode popOut` (the same tray toggle); its soak ran unseeded.
+
+| Metric (median of 10 launches / 30 opens) | Rune | GPUI | Tauri | Bar |
+| --- | --- | --- | --- | --- |
+| Cold start to tray | 62 ms | 223 ms | 518 ms | < 1,500 |
+| Flyout painted, first open after launch | 118 ms | 117 ms | 54 ms | < 200 |
+| Flyout painted, warm open | 74 ms | 121 ms | 51 ms | < 200 |
+| Flyout painted, p90 | 121 ms | 134 ms | 58 ms | < 400 |
+| Private memory after open/close | 29 MB | 19.7 MB | 172.8 MB (8 processes) | < 60 |
+| Idle CPU (10 min) | 0.00% | 0.04% | 0.27% | < 0.5% |
+| CPU while used (10 min) | 0.07% | 0.16% | 0.30% | |
+| Private memory, start to end of use | 90.1 to 28.4 MB | 30.1 to 20.5 MB | 154 to 154.2 MB | growth < 10 |
+| Settings parity vs Tauri (106 items, Haiku vision, 9 panes) | 67% (71) | 95% (101) | 100% | >= 90% |
+| UI source lines (non-blank) | 19,447 | 39,180 | 94,519 (TS 46,832 + Rust shell 47,687) | |
+
+Every check passed except two. Rune fails parity at 67%: the Providers pane is missing its usage bars, Usage & Spend is missing the token heatmap and totals, Advanced is missing the log paths and HTTP server rows, and the sidebar has no search or provider icons. Tauri fails memory at about 160 MB. GPUI's missing items are the Codex logo and the 30-day cost on Providers, "Warning at % used" (Rune lacks it too) and the HTTP server toggle.
+
+Notes:
+- Tauri's flyout is fastest to paint, because it keeps a hidden, pre-built webview window.
+- GPUI's cold start (about 220 ms) is slower than Rune's (about 60 ms); both are well under the bar.
+- The GPUI a2046e7 float bar no longer shows the white top line.
