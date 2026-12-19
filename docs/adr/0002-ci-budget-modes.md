@@ -51,6 +51,9 @@ Added 2026-10-12. The decision above is kept as history.
 - Update (2026-12-19): `.github/workflows/interaction-guard.yml` and its
   script were deleted. Its `pull_request_target` runs had failed at startup
   since 2026-12-03, because GitHub's default policy for public repositories
-  blocks that trigger. `CI_BUDGET_MODE` in GitHub Actions now gates only
+  blocks that trigger. Its issue-side check still ran (27 successful runs,
+  the latest on 2026-12-18), but it closed only one issue in its history
+  (#247, August 2026, a real bug report), so it gave little protection.
+  `CI_BUDGET_MODE` in GitHub Actions now gates only
   `frontend-check.yml`. GitHub's built-in interaction limits (Settings >
   Moderation) are the replacement if spam appears.

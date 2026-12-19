@@ -84,7 +84,7 @@ Run the same check as the hosted PR check:
 .\scripts\local-check.ps1 -Slice ci
 ```
 
-`CONTEXT.md` lists its 12 steps. With no parameters, `local-check.ps1` runs a shorter developer check: the worktree storage report, the `gh-safe.sh` tests, both Rust test suites, and the frontend tests and build. Add `-Format`, `-Clippy`, `-ReleaseDoctor` or `-All` for more.
+`CONTEXT.md` lists its 15 steps. With no parameters, `local-check.ps1` runs a shorter developer check: the worktree storage report, the `gh-safe.sh` tests, both Rust test suites, and the frontend tests and build. Add `-Format`, `-Clippy`, `-ReleaseDoctor` or `-All` for more.
 
 To run single steps:
 

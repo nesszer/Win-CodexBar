@@ -144,6 +144,10 @@ Added 2026-10-12. The decision above is kept as history.
   last run was 2026-09-12 and its last five runs failed or were cancelled.
   CircleCI Windows is the only hosted Windows check.
 - Update (2026-12-19): `.github/workflows/interaction-guard.yml` and its
-  script tests were deleted, so the check slice no longer runs them. GitHub's
+  script tests were deleted, so the check slice no longer runs them. Its
+  `pull_request_target` runs had failed at startup since 2026-12-03. Its
+  issue-side check still ran (27 successful runs, the latest on 2026-12-18),
+  but it closed only one issue in its history (#247, August 2026, a real bug
+  report), so it gave little protection. GitHub's
   built-in interaction limits (Settings > Moderation) are the replacement if
   spam appears.
