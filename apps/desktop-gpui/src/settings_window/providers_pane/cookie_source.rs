@@ -1,26 +1,6 @@
 //! Tauri: apps/desktop-tauri/src/surfaces/settings/providers/sections/CookieSourceSection.tsx
 use super::*;
 
-/// Help text per provider and source. Mirrors a subset of Tauri's `cookie_source_options_for`.
-fn cookie_help_key(provider: &str, value: &str) -> Option<K> {
-    match (provider, value) {
-        ("codex", "auto") => Some(K::ProviderCodexAutoImportHelp),
-        ("codex", "manual") => Some(K::CookieHelpCodexManual),
-        ("codex", "off") => Some(K::CookieHelpCodexOff),
-        ("claude", "auto") | ("claude", "manual") => Some(K::ProviderClaudeCookiesHelp),
-        ("cursor", "auto") => Some(K::ProviderCursorCookieSourceHelp),
-        ("cursor", "manual") => Some(K::CookieHelpCursorManual),
-        ("grok", "auto") => Some(K::CookieHelpGrokAuto),
-        ("grok", "manual") => Some(K::CookieHelpGrokManual),
-        ("grok", "off") => Some(K::CookieHelpGrokOff),
-        ("opencode", "auto") => Some(K::CookieHelpOpenCodeAuto),
-        ("opencode", "manual") => Some(K::CookieHelpOpenCodeManual),
-        ("factory", "auto") => Some(K::CookieHelpFactoryAuto),
-        ("factory", "manual") => Some(K::CookieHelpFactoryManual),
-        _ => None,
-    }
-}
-
 impl SettingsView {
     pub(crate) fn prov_cookie_source(&self, id: ProviderId, cx: &mut Context<Self>) -> Div {
         let values = id.cookie_source_values();
@@ -37,7 +17,7 @@ impl SettingsView {
             .iter()
             .map(|v| (v.to_string(), self.cookie_source_label(v)))
             .collect();
-        let help = cookie_help_key(id.cli_name(), &selected).map(|k| self.t(k));
+        let help = id.cookie_source_help_key(&selected).map(|k| self.t(k));
         let manual_missing = selected == "manual"
             && values.contains(&"auto")
             && self.settings.manual_cookie_header(id).trim().is_empty();

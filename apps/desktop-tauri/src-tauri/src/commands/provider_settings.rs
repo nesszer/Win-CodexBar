@@ -843,35 +843,6 @@ pub fn cookie_source_options_for(provider_id: &str, lang: Language) -> Vec<Cooki
                 Some(locale::LocaleKey::CookieHelpFactoryManual),
             ),
         ],
-        "alibaba" | "alibabatokenplan" => vec![
-            cookie_option(lang, "auto", Some(locale::LocaleKey::CookieHelpAlibabaAuto)),
-            cookie_option(
-                lang,
-                "manual",
-                Some(locale::LocaleKey::CookieHelpAlibabaManual),
-            ),
-        ],
-        "kimi" | "kimik2" => vec![
-            cookie_option(
-                lang,
-                "auto",
-                Some(locale::LocaleKey::CookieHelpAutoBrowserCookies),
-            ),
-            cookie_option(
-                lang,
-                "manual",
-                Some(locale::LocaleKey::CookieHelpKimiManual),
-            ),
-            cookie_option(lang, "off", Some(locale::LocaleKey::CookieHelpKimiOff)),
-        ],
-        "minimax" => vec![
-            cookie_option(lang, "auto", Some(locale::LocaleKey::CookieHelpMiniMaxAuto)),
-            cookie_option(
-                lang,
-                "manual",
-                Some(locale::LocaleKey::CookieHelpMiniMaxManual),
-            ),
-        ],
         "augment" => vec![
             cookie_option(
                 lang,
@@ -883,14 +854,6 @@ pub fn cookie_source_options_for(provider_id: &str, lang: Language) -> Vec<Cooki
                 "manual",
                 Some(locale::LocaleKey::CookieHelpAugmentManual),
             ),
-        ],
-        "amp" => vec![
-            cookie_option(
-                lang,
-                "auto",
-                Some(locale::LocaleKey::CookieHelpAutoBrowserCookies),
-            ),
-            cookie_option(lang, "manual", Some(locale::LocaleKey::CookieHelpAmpManual)),
         ],
         "ollama" => vec![
             cookie_option(
@@ -1069,7 +1032,7 @@ pub fn cookie_source_options_for(provider_id: &str, lang: Language) -> Vec<Cooki
             .map(|id| {
                 id.cookie_source_values()
                     .iter()
-                    .map(|value| cookie_option(lang, value, None))
+                    .map(|value| cookie_option(lang, value, id.cookie_source_help_key(value)))
                     .collect()
             })
             .unwrap_or_default(),

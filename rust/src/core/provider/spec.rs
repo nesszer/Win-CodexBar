@@ -306,6 +306,7 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
     spec(P::MiniMax, "minimax", "MiniMax", "#FE603C")
         .labels("Usage", "Monthly")
         .cookie("platform.minimax.io")
+        .cookie_sources(&["manual", "auto"])
         .credits()
         .dashboard("https://platform.minimax.io/user-center/payment/coding-plan?cycle_type=3"),
     spec(P::Kiro, "kiro", "Kiro", "#9046FF")
@@ -335,12 +336,14 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
     spec(P::Kimi, "kimi", "Kimi", "#FE603C")
         .labels("Weekly", "Rate Limit")
         .cookie("kimi.moonshot.cn")
+        .cookie_sources(&["auto", "manual", "off"])
         .dashboard("https://kimi.moonshot.cn")
         .parse_aliases(&["moonshot"]),
     // Soft-removed (upstream #2254); still resolvable via CLI for legacy configs.
     spec(P::KimiK2, "kimik2", "Kimi K2 (removed)", "#4C00FF")
         .labels("Balance", "Cash")
         .cookie("platform.moonshot.cn")
+        .cookie_sources(&["auto", "manual", "off"])
         .metadata_name("Moonshot / Kimi Open Platform")
         .credits()
         .dashboard("https://platform.moonshot.ai/console/account")
@@ -348,6 +351,7 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
     spec(P::Amp, "amp", "Amp", "#F34E3F")
         .labels("Amp Free", "Balance")
         .cookie("sourcegraph.com")
+        .cookie_sources(&["manual", "auto"])
         .credits()
         .dashboard("https://ampcode.com/settings/usage")
         .aliases(&["sourcegraph"]),
@@ -383,6 +387,7 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
     spec(P::Alibaba, "alibaba", "Alibaba", "#FF6A00")
         .labels("5-Hour", "Weekly")
         .cookie("modelstudio.console.alibabacloud.com")
+        .cookie_sources(&["manual", "auto"])
         .dashboard("https://modelstudio.console.alibabacloud.com")
         .aliases(&["tongyi", "qianwen"]),
     spec(
@@ -393,6 +398,7 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
     )
     .labels("Credits", "Usage")
     .cookie("bailian.console.aliyun.com")
+    .cookie_sources(&["manual", "auto"])
     .dashboard(
         "https://bailian.console.aliyun.com/cn-beijing?tab=plan#/efm/subscription/token-plan",
     )
