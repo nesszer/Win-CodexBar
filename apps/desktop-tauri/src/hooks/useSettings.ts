@@ -145,9 +145,12 @@ export function useSettings(initial: SettingsSnapshot): UseSettingsReturn {
       if (request !== latestRequest.current) return;
       const msg = err instanceof Error ? err.message : String(err);
       setError(msg);
-      // Re-fetch to stay in sync with disk state on failure
+      // Re-fetch to stay in sync with disk state on failure. A save started
+      // while the re-fetch was in flight owns the shown state, so check the
+      // order again before applying the older disk copy.
       try {
         const fresh = await getSettingsSnapshot();
+        if (request !== latestRequest.current) return;
         setSettings(fresh);
       } catch {
         // ignore secondary failure
