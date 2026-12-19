@@ -106,3 +106,22 @@ Full-app gaps (from the worker reports):
 - The default Windows build is a console app: add `windows_subsystem = "windows"`.
 - rune-kit's BarChart and LineChart need its `chart` feature (on since 2026-12-19).
 - Work that takes seconds (the local spend scan) must run off the UI thread and post back with `AppHandle::update`; on the UI thread it froze Settings for minutes.
+
+## Windows UI checks (2026-12-20, VM, background only)
+
+Exes: Rune release-small at 6478d5120, GPUI at 7887cee99, Tauri 0.87.0 portable. Tray clicks are posted to each app's tray message window (no real input). Settings and float bar are launched in proof mode with seed3/spend3; tray runs are in live mode, so the blur-hide stays on. Captures: PrintWindow. Contact sheets: `eval/shots/settings-sheet.jpg` (Rune, GPUI, Tauri per row) and `eval/shots/tray-sheet.jpg`.
+
+| Check | Rune | GPUI | Tauri |
+| --- | --- | --- | --- |
+| Tray click opens the flyout (topmost, tool window) | PASS | PASS | not run |
+| Flyout hides when focus moves away | PASS | Not proven: no background method could take focus from it | not run |
+| Second click reopens, third closes | PASS | PASS | not run |
+| Float bar topmost | PASS (after fix 6478d5120) | PASS | not covered: 0.87 has no float-bar proof mode |
+| Float bar hidden from the taskbar (tool window) | FAIL: tool=False | PASS | not covered |
+| Settings: all 9 panes open with content | PASS | PASS | PASS |
+| Settings follows the system theme (VM is light) | FAIL: draws dark | PASS | PASS |
+| Settings matches the Tauri layout | Partial: no search box or sidebar provider icons; no token heatmap on Usage & Spend; no usage bars on the Providers pane; no logo on About | Close match | (reference) |
+| Live flyout with no signed-in providers | Shows "CO CL" tabs and an empty body, with no error text; the fonts are larger than the others | Shows each provider's sign-in error | not run |
+| Float bar size at 200% DPI | Small: it looks unscaled | Scaled | not covered |
+
+Fixed during the run: the Rune proof float bar opened as a plain window and skipped the app's window options (6478d5120).
