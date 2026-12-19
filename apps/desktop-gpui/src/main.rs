@@ -1401,6 +1401,13 @@ fn main() {
                     settings_window::advanced_pane::http_server::start_saved();
                 }
             });
+            cx.background_executor()
+                .spawn(async {
+                    if codexbar::settings::Settings::load().promote_tray_icon {
+                        codexbar::tray::visibility::apply_promotion(true);
+                    }
+                })
+                .detach();
             if opens_floatbar {
                 let on = cx
                     .background_executor()
