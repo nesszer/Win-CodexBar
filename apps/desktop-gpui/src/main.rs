@@ -231,6 +231,7 @@ pub fn settings_changed(cx: &mut App) {
 
 pub fn quit(cx: &mut App) {
     tray::remove(cx);
+    settings_window::install_ready_on_quit();
     cx.quit();
 }
 
@@ -1026,7 +1027,7 @@ impl Panel {
                     Some("Ctrl+Q"),
                     22.0,
                 )
-                .on_click(|_, _, cx| cx.quit()),
+                .on_click(|_, _, cx| quit(cx)),
             )
     }
 }
