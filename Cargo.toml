@@ -16,7 +16,7 @@ members = [
     "apps/desktop-tauri/src-tauri",
 ]
 default-members = ["apps/desktop-tauri/src-tauri"]
-exclude = ["vendor/tray-icon"]
+exclude = ["vendor/tray-icon", "apps/desktop-rune"]
 resolver = "3"
 
 # Cargo reads profiles only from the workspace root; one set in a member's

@@ -1,0 +1,3 @@
+[toolchain]
+# Rune's dev rev pins 1.99.1; CI's 1.98 can't build it (same gap as the GPUI spike).
+channel = "1.99.1"
