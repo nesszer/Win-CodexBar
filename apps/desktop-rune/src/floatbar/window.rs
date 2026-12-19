@@ -65,7 +65,32 @@ fn is_open() -> bool {
         && WINDOW.with(|w| w.borrow().as_ref().is_some_and(|w| !w.is_closed()))
 }
 
+/// The float bar's app with its window options; proof mode runs it as the main window.
+pub fn app(settings: &Settings) -> rune::App<FloatState> {
+    let (options, _) = window_options(settings);
+    rune::App::new(app_spec())
+        .windows_window(crate::shell::windows_options().no_activate(true))
+        .window_options(options)
+}
+
 fn open(settings: &Settings) {
+    let (options, at) = window_options(settings);
+    let proof = crate::shell::proof_origin();
+    let app = rune::App::new(app_spec())
+        .windows_window(crate::shell::windows_options().no_activate(true));
+    publish_handle(app.handle());
+    let window = rune::open_window(WindowSpec::from_app(
+        "floatbar",
+        app.window_options(options),
+    ));
+    WINDOW.with(|w| *w.borrow_mut() = Some(window));
+    TRACK.with(|t| *t.borrow_mut() = proof.is_none().then(|| Track::new(at)));
+    OPEN.store(true, Ordering::SeqCst);
+    WATCH.call_once(start_watch);
+}
+
+/// Borderless, transparent, always-on-top options at the proof, saved or centred origin.
+fn window_options(settings: &Settings) -> (WindowOptions, (i32, i32)) {
     let displays = rune::displays();
     let primary = displays.iter().find(|d| d.primary);
     let scale = primary.map_or(1.0, |d| d.scale as f32);
@@ -99,18 +124,7 @@ fn open(settings: &Settings) {
     options.always_on_top = true;
     options.click_through = settings.float_bar_click_through;
     options.position = Some(at);
-
-    let app = rune::App::new(app_spec())
-        .windows_window(crate::shell::windows_options().no_activate(true));
-    publish_handle(app.handle());
-    let window = rune::open_window(WindowSpec::from_app(
-        "floatbar",
-        app.window_options(options),
-    ));
-    WINDOW.with(|w| *w.borrow_mut() = Some(window));
-    TRACK.with(|t| *t.borrow_mut() = proof.is_none().then(|| Track::new(at)));
-    OPEN.store(true, Ordering::SeqCst);
-    WATCH.call_once(start_watch);
+    (options, at)
 }
 
 fn close() {

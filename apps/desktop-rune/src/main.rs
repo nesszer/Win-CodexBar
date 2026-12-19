@@ -23,7 +23,8 @@ fn main() {
         return;
     }
     if mode == "floatbar" {
-        App::new(floatbar::app_spec()).run();
+        // The same borderless, always-on-top window the app opens, not a plain one.
+        floatbar::app(&codexbar::settings::Settings::load()).run();
         return;
     }
     let spec = AppSpec::<PanelState> {

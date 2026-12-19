@@ -12,7 +12,7 @@ use codexbar::settings::Settings;
 use rune::{AppSpec, Cx, El};
 use serde_json::Value;
 
-pub use window::{publish_providers, sync};
+pub use window::{app, publish_providers, sync};
 
 const OPEN_SIZE: (f32, f32) = (360.0, 36.0);
 
