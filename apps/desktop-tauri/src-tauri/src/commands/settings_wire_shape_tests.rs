@@ -809,3 +809,10 @@ fn settings_update_null_clears_double_option_fields() {
     assert_eq!(update.copilot_seat_credit_entitlement, Some(None));
     assert_eq!(update.weekly_progress_work_days, Some(None));
 }
+
+#[test]
+fn export_bindings_provider_local_usage_summary() {
+    let cfg = ts_rs::Config::from_env();
+    ProviderLocalUsageSummary::export_all(&cfg)
+        .expect("could not export ProviderLocalUsageSummary");
+}

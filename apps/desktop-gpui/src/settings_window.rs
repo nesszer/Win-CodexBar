@@ -2050,6 +2050,7 @@ impl SettingsView {
                     this.settings = s;
                     get_text(lang, K::PreferencesImportSuccess)
                 }));
+                codexbar::local_usage_summary::clear_provider_local_usage_cache();
                 crate::tray::sync(cx);
                 crate::settings_changed(cx);
                 cx.notify();

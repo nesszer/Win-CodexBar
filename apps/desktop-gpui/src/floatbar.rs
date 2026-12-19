@@ -17,11 +17,13 @@ use gpui::{
     WindowOptions, canvas, div, point, prelude::*, px, rgb, rgba, size, svg,
 };
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use codexbar::core::ProviderId;
 use codexbar::cost_reporting_period::CostReportingPeriod;
+use codexbar::local_usage_summary::{ProviderLocalUsageSummary, load_provider_local_usage_summary};
 use codexbar::locale::{LocaleKey, current_language, format_locale, get_text};
 use codexbar::settings::Settings;
 
@@ -215,31 +217,39 @@ struct CostPill {
     items: Vec<String>,
 }
 
-/// The cost pills (FloatBar.tsx): one per visible provider with cost data,
-/// only with float_bar_show_cost. "Today" is the day's amount from the daily
-/// series; the period is the snapshot's total.
-fn cost_pills(shown: &[&Provider], s: &Settings) -> Vec<CostPill> {
+/// The cost pills (FloatBar.tsx): one per visible provider with local cost
+/// data, only with float_bar_show_cost. The amounts come from the provider's
+/// local usage summary, as in the Tauri float bar.
+fn cost_pills(
+    shown: &[&Provider],
+    s: &Settings,
+    usage: &HashMap<String, ProviderLocalUsageSummary>,
+) -> Vec<CostPill> {
     if !s.float_bar_show_cost {
         return Vec::new();
     }
-    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
     shown
         .iter()
         .filter_map(|p| {
-            let c = p.cost.as_ref()?;
+            let summary = usage.get(&p.id)?;
             let mut items = Vec::new();
-            if let Some(d) = c.daily.iter().find(|d| d.day == today) {
+            if let Some(today) = summary.today_cost {
                 items.push(format!(
                     "{} {}",
-                    get_text(current_language(), LocaleKey::CostPeriodToday),
-                    money(Some(d.amount), &c.currency_code)
+                    get_text(current_language(), LocaleKey::PanelToday),
+                    money(Some(today), "USD")
                 ));
             }
-            items.push(format!(
-                "{} {}",
-                period_label(&c.period),
-                money(Some(c.used), &c.currency_code)
-            ));
+            if let Some(period) = summary.period_cost {
+                items.push(format!(
+                    "{} {}",
+                    period_label(&summary.reporting_period),
+                    money(Some(period), "USD")
+                ));
+            }
+            if items.is_empty() {
+                return None;
+            }
             Some(CostPill {
                 id: p.id.clone(),
                 name: p.name.clone(),
@@ -275,17 +285,17 @@ impl Render for CostTooltip {
     }
 }
 
+/// The short period name for the cost pill (costPeriodShortLabel in FloatBar.tsx).
 fn period_label(raw: &str) -> String {
     let key = match raw {
-        "month" => LocaleKey::CostPeriodThisMonth,
+        "month" => LocaleKey::CostPeriodShortMonthToDate,
         _ => match CostReportingPeriod::parse(raw) {
-            Some(CostReportingPeriod::Rolling(1)) => LocaleKey::CostPeriodToday,
-            Some(CostReportingPeriod::MonthToDate) => LocaleKey::CostPeriodMonthToDate,
-            Some(CostReportingPeriod::AllAvailable) => LocaleKey::CostPeriodAll,
+            Some(CostReportingPeriod::MonthToDate) => LocaleKey::CostPeriodShortMonthToDate,
+            Some(CostReportingPeriod::AllAvailable) => LocaleKey::CostPeriodShortAll,
             Some(CostReportingPeriod::Rolling(n)) => {
                 return format_locale(
                     current_language(),
-                    LocaleKey::CostPeriodLastDays,
+                    LocaleKey::CostPeriodShortDays,
                     &[&n.to_string()],
                 );
             }
@@ -327,6 +337,8 @@ fn group(n: u64) -> String {
 
 pub struct FloatBar {
     settings: Settings,
+    /// Local usage summaries by provider id, loaded off the UI thread.
+    local_usage: HashMap<String, ProviderLocalUsageSummary>,
     /// When the window opened; moves inside SETTLE are not the user's.
     opened_at: Instant,
     last_origin: Option<(f32, f32)>,
@@ -368,7 +380,39 @@ impl FloatBar {
 
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         self.settings = Settings::load();
+        self.load_local_usage(cx);
         cx.notify();
+    }
+
+    /// Loads each visible provider's local usage summary on the background
+    /// executor (FloatBar.tsx getProviderLocalUsageSummary), only with
+    /// float_bar_show_cost.
+    fn load_local_usage(&mut self, cx: &mut Context<Self>) {
+        if !self.settings.float_bar_show_cost {
+            self.local_usage.clear();
+            return;
+        }
+        let providers = crate::store(cx).read(cx).providers.clone();
+        let ids: Vec<String> = visible(&providers, &self.settings)
+            .iter()
+            .map(|p| p.id.clone())
+            .collect();
+        cx.spawn(async move |this, cx| {
+            let loaded = cx
+                .background_executor()
+                .spawn(async move {
+                    ids.into_iter()
+                        .filter_map(|id| load_provider_local_usage_summary(&id).map(|s| (id, s)))
+                        .collect::<HashMap<_, _>>()
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                this.local_usage = loaded;
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 }
 
@@ -532,53 +576,55 @@ impl Render for FloatBar {
         });
 
         // Cost pills (float_bar_show_cost): accent border, like the usage pills.
-        let cost_views = cost_pills(&visible(&providers, s), s).into_iter().map(|c| {
-            let border: Hsla = rgb(crate::accent(&c.id)).into();
-            let estimate = get_text(current_language(), LocaleKey::OverviewSpendEstimate);
-            let tip = SharedString::from(cost_tooltip(&c.name, &c.items, &estimate));
-            let tip_fg: Hsla = rgb(crate::theme::current().bg).into();
-            let mut pill = div()
-                .id(SharedString::from(format!("cost-pill-{}", c.id)))
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(px(3.0 * k))
-                .px(px(5.0 * k))
-                .py(px(1.0 * k))
-                .min_h(px(16.0 * k))
-                .rounded_full()
-                .bg(pill_bg)
-                .border_1()
-                .border_color(border)
-                .text_color(text);
-            if vertical {
-                pill = pill.flex_col();
-            }
-            for (i, item) in c.items.into_iter().enumerate() {
-                if i > 0 {
-                    pill = pill.child(div().w(px(1.0)).h(px(10.0 * k)).bg(text).opacity(0.35));
+        let cost_views = cost_pills(&visible(&providers, s), s, &self.local_usage)
+            .into_iter()
+            .map(|c| {
+                let border: Hsla = rgb(crate::accent(&c.id)).into();
+                let estimate = get_text(current_language(), LocaleKey::OverviewSpendEstimate);
+                let tip = SharedString::from(cost_tooltip(&c.name, &c.items, &estimate));
+                let tip_fg: Hsla = rgb(crate::theme::current().bg).into();
+                let mut pill = div()
+                    .id(SharedString::from(format!("cost-pill-{}", c.id)))
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(3.0 * k))
+                    .px(px(5.0 * k))
+                    .py(px(1.0 * k))
+                    .min_h(px(16.0 * k))
+                    .rounded_full()
+                    .bg(pill_bg)
+                    .border_1()
+                    .border_color(border)
+                    .text_color(text);
+                if vertical {
+                    pill = pill.flex_col();
                 }
-                pill = pill.child(item);
-            }
-            // The estimate tag shows on every pill, as in Tauri.
-            pill = pill
-                .child(div().w(px(1.0)).h(px(10.0 * k)).bg(text).opacity(0.35))
-                .child(
-                    div()
-                        .text_size(px(9.0 * k))
-                        .opacity(0.6)
-                        .child(SharedString::from(estimate)),
-                );
-            pill.tooltip(move |_, cx| {
-                let tip = tip.clone();
-                cx.new(|_| CostTooltip {
-                    text: tip,
-                    bg: text,
-                    fg: tip_fg,
+                for (i, item) in c.items.into_iter().enumerate() {
+                    if i > 0 {
+                        pill = pill.child(div().w(px(1.0)).h(px(10.0 * k)).bg(text).opacity(0.35));
+                    }
+                    pill = pill.child(item);
+                }
+                // The estimate tag shows on every pill, as in Tauri.
+                pill = pill
+                    .child(div().w(px(1.0)).h(px(10.0 * k)).bg(text).opacity(0.35))
+                    .child(
+                        div()
+                            .text_size(px(9.0 * k))
+                            .opacity(0.6)
+                            .child(SharedString::from(estimate)),
+                    );
+                pill.tooltip(move |_, cx| {
+                    let tip = tip.clone();
+                    cx.new(|_| CostTooltip {
+                        text: tip,
+                        bg: text,
+                        fg: tip_fg,
+                    })
+                    .into()
                 })
-                .into()
-            })
-        });
+            });
 
         // Size the window to the content each frame it changes.
         let viewport = window.viewport_size();
@@ -792,6 +838,7 @@ pub fn open(cx: &mut App) {
                 .detach();
                 FloatBar {
                     settings,
+                    local_usage: HashMap::new(),
                     opened_at: Instant::now(),
                     last_origin: None,
                     save_gen: 0,
@@ -804,6 +851,7 @@ pub fn open(cx: &mut App) {
                         this.on_bounds(window, cx)
                     }),
                 );
+                this.load_local_usage(cx);
             });
             view
         },
