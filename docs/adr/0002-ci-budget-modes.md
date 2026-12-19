@@ -49,9 +49,9 @@ Added 2026-10-12. The decision above is kept as history.
   last run was 2026-09-12 and its last five runs failed or were cancelled.
   CircleCI Windows is the only hosted Windows check.
 - Update (2026-12-19): `.github/workflows/interaction-guard.yml` and its
-  script were deleted. Its `pull_request_target` runs had failed at startup
-  since 2026-12-03, because GitHub's default policy for public repositories
-  blocks that trigger. Its issue-side check still ran (27 successful runs,
+  script were deleted. Its `pull_request_target` runs had ended in
+  `startup_failure` on every run since 2026-12-03, though the workflow file
+  had not changed then. Its issue-side check still ran (27 successful runs,
   the latest on 2026-12-18), but it closed only one issue in its history
   (#247, August 2026, a real bug report), so it gave little protection.
   `CI_BUDGET_MODE` in GitHub Actions now gates only
