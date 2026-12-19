@@ -169,7 +169,10 @@ mod tests {
         let offline = sanitize_rates(&fallback_rates());
         assert_eq!(merged_rates(None), offline);
 
-        let merged = merged_rates(Some(&cached(NOW, &[("EUR", 0.5), ("XXX", 9.0)])));
+        let merged = merged_rates(Some(&cached(
+            NOW,
+            &[("USD", 1.0), ("EUR", 0.5), ("XXX", 9.0)],
+        )));
         assert_eq!(merged.get("EUR"), Some(&0.5));
         assert!(!merged.contains_key("XXX"));
         assert_eq!(merged.get("USD"), Some(&1.0));
