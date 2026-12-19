@@ -541,13 +541,20 @@ impl Panel {
 
     fn fit_window(&mut self, window: &mut Window, cx: &mut App) {
         self.rebuild();
-        let h = content_height(
+        let old = window.bounds();
+        let content = content_height(
             &self.entries,
             self.spend.as_ref(),
             self.selected,
             &self.look,
         ) + self.sessions_height(cx);
-        let old = window.bounds();
+        let centre = (
+            f32::from(old.origin.x) + f32::from(old.size.width) / 2.0,
+            f32::from(old.origin.y) + f32::from(old.size.height) / 2.0,
+        );
+        let h = work_area(Some(centre), cx).map_or(content, |b| {
+            capped_height(content, f32::from(b.size.height))
+        });
         window.resize(size(px(PANEL_W), px(h)));
         let old_y = f32::from(old.origin.y);
         let y = flyout_placement::reanchored_y(old_y, f32::from(old.size.height), h, self.grows_up);
@@ -1141,14 +1148,23 @@ impl Render for Panel {
             .child(self.grid(cx))
             .child(
                 div()
-                    .mx(px(14.0))
-                    .mt(px(7.0))
-                    .mb(px(5.0))
-                    .h(px(1.0))
-                    .bg(pal.tint(0.08)),
+                    .id("flyout-body")
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .mx(px(14.0))
+                            .mt(px(7.0))
+                            .mb(px(5.0))
+                            .h(px(1.0))
+                            .bg(pal.tint(0.08)),
+                    )
+                    .children(spend)
+                    .child(stack),
             )
-            .children(spend)
-            .child(stack)
             .child(self.footer(cx))
     }
 }
@@ -1179,6 +1195,26 @@ fn tray_grows_up(anchor: Option<&tray::Anchor>, cx: &App) -> bool {
     a.y + a.h / 2.0 > (top + bottom) / 2.0
 }
 
+/// The work area (taskbar excluded) of the display under `point`, else the primary display's.
+fn work_area(point: Option<(f32, f32)>, cx: &App) -> Option<gpui::Bounds<gpui::Pixels>> {
+    let holds_point = |b: &gpui::Bounds<gpui::Pixels>| {
+        point.is_some_and(|(x, y)| {
+            let (l, t) = (f32::from(b.origin.x), f32::from(b.origin.y));
+            x >= l && x < l + f32::from(b.size.width) && y >= t && y < t + f32::from(b.size.height)
+        })
+    };
+    cx.displays()
+        .iter()
+        .map(|d| d.visible_bounds())
+        .find(holds_point)
+        .or_else(|| cx.primary_display().map(|d| d.visible_bounds()))
+}
+
+/// The flyout height, capped to the work area with an 8 px margin top and bottom (200 px floor).
+fn capped_height(content: f32, area_h: f32) -> f32 {
+    content.min((area_h - 2.0 * 8.0).max(200.0))
+}
+
 fn flyout_origin(anchor: Option<tray::Anchor>, height: f32, cx: &App) -> gpui::Point<gpui::Pixels> {
     if let Some(p) = proof_origin() {
         return p;
@@ -1189,7 +1225,7 @@ fn flyout_origin(anchor: Option<tray::Anchor>, height: f32, cx: &App) -> gpui::P
     let Some(display) = cx.primary_display() else {
         return point(px(0.0), px(0.0));
     };
-    let b = display.bounds();
+    let b = display.visible_bounds();
     let (left, top) = (f32::from(b.origin.x), f32::from(b.origin.y));
     let (right, bottom) = (
         left + f32::from(b.size.width),
@@ -1366,7 +1402,11 @@ fn open_flyout(anchor: Option<tray::Anchor>, cx: &mut App) {
         .agent_sessions_enabled
         .then(|| cx.new(|cx| agent_sessions_view::AgentSessions::new(&settings, cx)));
     let sessions_h = sessions.as_ref().map_or(0.0, |s| s.read(cx).height());
-    let height = content_height(&shown, spend.as_ref(), None, &look) + sessions_h;
+    let content = content_height(&shown, spend.as_ref(), None, &look) + sessions_h;
+    let anchor_point = anchor.as_ref().map(|a| (a.x + a.w / 2.0, a.y + a.h / 2.0));
+    let height = work_area(anchor_point, cx).map_or(content, |b| {
+        capped_height(content, f32::from(b.size.height))
+    });
     let grows_up = tray_grows_up(anchor.as_ref(), cx);
     let bounds = Bounds::new(
         flyout_origin(anchor, height, cx),
@@ -1679,5 +1719,25 @@ mod provider_staleness_tests {
             &[ProviderId::Claude],
             now
         ));
+    }
+}
+
+#[cfg(test)]
+mod flyout_height_tests {
+    use super::*;
+
+    #[test]
+    fn content_below_the_cap_is_unchanged() {
+        assert_eq!(capped_height(500.0, 1400.0), 500.0);
+    }
+
+    #[test]
+    fn content_above_the_cap_is_clamped_to_the_work_area() {
+        assert_eq!(capped_height(1500.0, 1400.0), 1384.0);
+    }
+
+    #[test]
+    fn tiny_work_area_floors_at_200() {
+        assert_eq!(capped_height(500.0, 100.0), 200.0);
     }
 }
