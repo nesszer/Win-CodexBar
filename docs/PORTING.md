@@ -108,8 +108,6 @@ Hosted CI and review granularity are intentionally different:
   branch, not the head-branch name; a `port/micro-*` head opened directly to `main`
   still receives the full hosted gate. Their required evidence is focused local tests
   plus any broader local gate justified by the change.
-- High-risk Windows-native micro PRs may use the manual Blacksmith backup workflow
-  as a deliberate second opinion, but it is not automatic.
 - The canonical `port/upstream-X.Y.Z` -> `main` PR receives the full CircleCI
   Windows gate. Run full local checks, CUA for UI-affecting work, and thermo review
   before relying on hosted CI.
@@ -208,7 +206,7 @@ port PR unless that is an explicit separate decision. Port first; release later.
 | Review scope | One complete behavior per micro PR; branch `port/micro-X.Y.Z-<slug>` |
 | Canonical scope | One release-wide PR from `port/upstream-X.Y.Z` to `main` |
 | Commit scope | One workstream per commit; message prefix `Port upstream X.Y.Z: ...` |
-| Hosted CI | Micro branches skip automatic CircleCI; canonical release PR gets full CircleCI; Blacksmith is manual reserve |
+| Hosted CI | Micro branches skip automatic CircleCI; canonical release PR gets full CircleCI |
 | Source pin | Always `vX.Y.Z` tag URLs / compare range — never `main` |
 | Locales | Add keys in existing catalog style; machine translation allowed |
 | Ambiguity | **DEFER-with-evidence** > guess-port |

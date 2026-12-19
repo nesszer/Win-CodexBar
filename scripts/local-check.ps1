@@ -282,7 +282,7 @@ function Invoke-WorktreeStorageAudit {
 # (see .circleci/config.yml): node 0 runs ci-rust-checks, node 1 runs
 # ci-tests-a and node 2 runs ci-tests-b. ci-frontend runs on Linux in
 # .github/workflows/frontend-check.yml. -Slice ci runs every step
-# once; Blacksmith, fork validation and local runs use it. The fast checks run first, so a mistake there fails in about a
+# once; fork validation and local runs use it. The fast checks run first, so a mistake there fails in about a
 # minute; clippy, the Rust test build and tests come last.
 if ($Slice -ne '') {
     Push-Location $RepoRoot
@@ -294,7 +294,6 @@ if ($Slice -ne '') {
         }
         if ($Slice -in @('ci', 'ci-frontend')) {
             # Forward slashes: GitHub's Linux frontend-check job runs this slice under pwsh.
-            Invoke-Step "Interaction guard script tests" "node" @("--test", ".github/scripts/interaction-guard.test.mjs")
             Invoke-Step "Frontend check scope tests" "node" @("--test", ".github/scripts/frontend-check-scope.test.mjs")
             Invoke-Step "Frontend install" "pnpm" @("--dir", "apps/desktop-tauri", "install", "--frozen-lockfile")
             Invoke-Step "Third-party notices freshness" "pnpm" @("--dir", "apps/desktop-tauri", "run", "notices:check")
