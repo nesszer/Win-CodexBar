@@ -131,9 +131,19 @@ impl GrokAction {
     fn run(self) -> Result<(), String> {
         match self {
             GrokAction::Switch(id) => {
-                let _guard = grok_accounts::CREDENTIAL_OPERATION.blocking_lock();
-                AccountManager::new()
-                    .and_then(|m| m.switch(&id))
+                {
+                    let _guard = grok_accounts::CREDENTIAL_OPERATION.blocking_lock();
+                    AccountManager::new()
+                        .and_then(|m| m.switch(&id))
+                        .map_err(|e| e.to_string())?;
+                }
+                // Tauri selects the Orca account after the local switch. The local switch stands if this fails.
+                let runtime = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .map_err(|e| e.to_string())?;
+                runtime
+                    .block_on(grok_accounts::select_orca_account(&id))
                     .map_err(|e| e.to_string())
             }
             GrokAction::SaveCurrent => {
@@ -200,6 +210,13 @@ fn grok_run(cx: &mut Context<SettingsView>, op: Option<GrokOp>) {
     }
     let acting = op.is_some();
     let done = op.as_ref().and_then(|o| o.done.clone());
+    // Switch changes the active account, so usage refreshes even when Orca selection fails.
+    // Save and remove change the stored accounts, so the tray and settings update on success.
+    let switched = matches!(op.as_ref().map(|o| &o.action), Some(GrokAction::Switch(_)));
+    let store_changed = matches!(
+        op.as_ref().map(|o| &o.action),
+        Some(GrokAction::SaveCurrent | GrokAction::Remove(_))
+    );
     if acting {
         cx.notify();
     }
@@ -217,6 +234,7 @@ fn grok_run(cx: &mut Context<SettingsView>, op: Option<GrokOp>) {
     });
     cx.spawn(async move |this, cx| {
         let (result, listed, usage) = task.await;
+        let ok = result.is_ok();
         GROK_SECTION.with(|s| {
             let mut s = s.borrow_mut();
             s.busy = false;
@@ -231,7 +249,17 @@ fn grok_run(cx: &mut Context<SettingsView>, op: Option<GrokOp>) {
             }
             s.usage = usage;
         });
-        this.update(cx, |_, cx| cx.notify()).ok();
+        this.update(cx, |_, cx| {
+            if switched {
+                crate::refresh_all(cx);
+            }
+            if switched || (store_changed && ok) {
+                crate::tray::sync(cx);
+                crate::settings_changed(cx);
+            }
+            cx.notify();
+        })
+        .ok();
     })
     .detach();
 }
