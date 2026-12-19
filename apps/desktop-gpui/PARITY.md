@@ -4,7 +4,7 @@ Every `#[tauri::command]` in `apps/desktop-tauri/src-tauri/src` (143 commands), 
 
 How it was checked: a first pass read each Tauri command and searched `apps/desktop-gpui/src`. A second pass re-read every row the first pass did not mark PORTED; each PORTED, PARTIAL or NOT_NEEDED verdict there quotes a GPUI line, and a script confirmed every quote is on the cited line. The PORTED rows from the first pass were spot-checked only (sampled). GAP rows list nothing in GPUI after at least 3 searches.
 
-Counts: GAP 11, PARTIAL 42, NOT_NEEDED 7, PORTED 83.
+Counts: PORTED 89, PARTIAL 42, NOT_NEEDED 7, GAP 5 (6 gaps closed 2026-12-19 in bf120de8f, CI green, not yet run on Windows).
 
 - **PORTED**: GPUI does the job and its visible side effects.
 - **PARTIAL**: GPUI does the job but misses the piece named in the note. Some notes say "not confirmed": the checker could not find the piece, so treat it as missing until a test shows otherwise.
@@ -14,16 +14,16 @@ Counts: GAP 11, PARTIAL 42, NOT_NEEDED 7, PORTED 83.
 | Command | Status | GPUI location | Note |
 | --- | --- | --- | --- |
 | `begin_flyout_gesture` | GAP | - | No gesture guard; blur dismiss runs without drag suppression. |
-| `dismiss_update` | GAP | - | No dismiss control for an update notice; About pane only starts the update watch at Idle. |
-| `focus_agent_session` | GAP | - | No way to focus an agent session from the sessions list. |
-| `get_currency_rates` | GAP | - | No currency rate fetch, cache or tray refresh in GPUI; Tauri refreshes rates and tray on load. |
+| `dismiss_update` | PORTED | settings_window/about_pane/updater.rs | Ported 2026-12-19 (bf120de8f); not yet run on Windows |
+| `focus_agent_session` | PORTED | agent_sessions_view.rs | Ported 2026-12-19 (bf120de8f); not yet run on Windows |
+| `get_currency_rates` | PORTED | currency_rates.rs | Ported 2026-12-19 (bf120de8f); not yet run on Windows |
 | `get_provider_local_usage_summary` | GAP | - | GPUI has no per-provider local usage summary; Tauri chart data has no native source. |
-| `get_provider_statuses` | GAP | - | No provider status-page poll in GPUI, so status badges and alerts are missing. |
+| `get_provider_statuses` | PORTED | status_poller.rs | Ported 2026-12-19 (bf120de8f); not yet run on Windows |
 | `get_system_accent_color` | GAP | - | No system accent colour read; only per-provider accents. |
 | `grok_account_switch` | GAP | - | No Orca account selection on switch; only a local switch. |
-| `list_agent_sessions` | GAP | - | Session toggle exists in menu pane; no discovery or list code found. |
+| `list_agent_sessions` | PORTED | agent_sessions_view.rs | Ported 2026-12-19 (bf120de8f); not yet run on Windows |
 | `open_path` | GAP | - | Reveal-in-folder exists in three credential rows only; no generic open-path. |
-| `tray_visibility_status` | GAP | - | No tray visibility readout; menu_bar_pane.rs says there is no GPUI bridge yet. |
+| `tray_visibility_status` | PORTED | menu_bar_pane.rs + codexbar::tray::visibility | Ported 2026-12-19 (bf120de8f); not yet run on Windows |
 | `claude_account_add` | PARTIAL | settings_window/providers_pane/claude_accounts.rs:132 | Adds account via login; no auto-resume clear on add. |
 | `claude_account_cancel_login` | PARTIAL | settings_window/providers_pane/claude_accounts.rs:451 | Cancel calls cancel_login; no UI refresh after cancel found. |
 | `claude_account_remove` | PARTIAL | settings_window/providers_pane/claude_accounts.rs:127 | Removes the account but skips the managed-account forget and auto-resume clear. |
