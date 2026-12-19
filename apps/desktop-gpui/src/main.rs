@@ -259,9 +259,8 @@ pub fn credentials_changed(cx: &mut App, id: ProviderId) {
 
 /// Refreshes the enabled providers unless every one was refreshed within
 /// `PROVIDER_CACHE_STALE_AFTER`, as Tauri's `refresh_providers_if_stale` does.
-pub fn refresh_providers_if_stale(cx: &mut App) {
-    let ids = codexbar::settings::Settings::load().get_enabled_provider_ids();
-    let fresh = provider_cache_is_fresh(&store(cx).read(cx).refreshed, &ids, Instant::now());
+pub fn refresh_providers_if_stale(ids: &[ProviderId], cx: &mut App) {
+    let fresh = provider_cache_is_fresh(&store(cx).read(cx).refreshed, ids, Instant::now());
     if !fresh {
         refresh_all(cx);
     }
@@ -1349,8 +1348,11 @@ impl Panel {
 }
 
 fn open_flyout(anchor: Option<tray::Anchor>, cx: &mut App) {
-    if !seed_mode() && codexbar::settings::Settings::load().refresh_all_providers_on_menu_open {
-        refresh_providers_if_stale(cx);
+    if !seed_mode() {
+        let settings = codexbar::settings::Settings::load();
+        if settings.refresh_all_providers_on_menu_open {
+            refresh_providers_if_stale(&settings.get_enabled_provider_ids(), cx);
+        }
     }
     let (providers, sources, spend) = {
         let s = store(cx).read(cx);
