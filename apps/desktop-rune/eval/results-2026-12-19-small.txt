@@ -1,0 +1,14 @@
+START 19:39:21.90 
+[{"label":"rune-loc-flyout","run":1,"window_ms":9177,"first_paint_ms":9631,"frames":65,"procs":1,"private_mb":28.9,"ws_mb":77.3,"idle_cpu_ms_per_10s":0},{"label":"rune-loc-flyout","run":2,"window_ms":47,"first_paint_ms":114,"frames":79,"procs":1,"private_mb":28.6,"ws_mb":80.7,"idle_cpu_ms_per_10s":0},{"label":"rune-loc-flyout","run":3,"window_ms":46,"first_paint_ms":112,"frames":83,"procs":1,"private_mb":28.6,"ws_mb":86.5,"idle_cpu_ms_per_10s":0}]
+exe_mb=77.5
+[{"label":"rune-small-flyout","run":1,"window_ms":4664,"first_paint_ms":5031,"frames":76,"procs":1,"private_mb":29,"ws_mb":70,"idle_cpu_ms_per_10s":0},{"label":"rune-small-flyout","run":2,"window_ms":47,"first_paint_ms":149,"frames":89,"procs":1,"private_mb":28.6,"ws_mb":71,"idle_cpu_ms_per_10s":0},{"label":"rune-small-flyout","run":3,"window_ms":62,"first_paint_ms":128,"frames":75,"procs":1,"private_mb":28.5,"ws_mb":74.3,"idle_cpu_ms_per_10s":0}]
+exe_mb=47
+[{"label":"gpui-flyout","run":1,"window_ms":200,"first_paint_ms":559,"frames":66,"procs":1,"private_mb":20.9,"ws_mb":80.1,"idle_cpu_ms_per_10s":0},{"label":"gpui-flyout","run":2,"window_ms":112,"first_paint_ms":187,"frames":75,"procs":1,"private_mb":20.8,"ws_mb":79.1,"idle_cpu_ms_per_10s":0},{"label":"gpui-flyout","run":3,"window_ms":126,"first_paint_ms":194,"frames":75,"procs":1,"private_mb":20.9,"ws_mb":80.1,"idle_cpu_ms_per_10s":0}]
+exe_mb=33.6
+[{"label":"rune-loc-settings","run":1,"window_ms":152,"first_paint_ms":552,"frames":42,"procs":1,"private_mb":29,"ws_mb":93.4,"idle_cpu_ms_per_10s":0},{"label":"rune-loc-settings","run":2,"window_ms":47,"first_paint_ms":469,"frames":49,"procs":1,"private_mb":28.8,"ws_mb":100.6,"idle_cpu_ms_per_10s":0},{"label":"rune-loc-settings","run":3,"window_ms":47,"first_paint_ms":439,"frames":49,"procs":1,"private_mb":28.4,"ws_mb":102.1,"idle_cpu_ms_per_10s":0}]
+exe_mb=77.5
+[{"label":"rune-small-settings","run":1,"window_ms":152,"first_paint_ms":528,"frames":44,"procs":1,"private_mb":28.9,"ws_mb":63.8,"idle_cpu_ms_per_10s":0},{"label":"rune-small-settings","run":2,"window_ms":46,"first_paint_ms":164,"frames":51,"procs":1,"private_mb":28.1,"ws_mb":70.6,"idle_cpu_ms_per_10s":0},{"label":"rune-small-settings","run":3,"window_ms":51,"first_paint_ms":172,"frames":50,"procs":1,"private_mb":28.3,"ws_mb":75.7,"idle_cpu_ms_per_10s":0}]
+exe_mb=47
+[{"label":"gpui-settings","run":1,"window_ms":214,"first_paint_ms":821,"frames":43,"procs":1,"private_mb":35.2,"ws_mb":113.8,"idle_cpu_ms_per_10s":0},{"label":"gpui-settings","run":2,"window_ms":98,"first_paint_ms":3111,"frames":55,"procs":1,"private_mb":35.1,"ws_mb":113.7,"idle_cpu_ms_per_10s":0},{"label":"gpui-settings","run":3,"window_ms":117,"first_paint_ms":1125,"frames":53,"procs":1,"private_mb":35.2,"ws_mb":109.7,"idle_cpu_ms_per_10s":0}]
+exe_mb=33.6
+DONE 19:45:10.48 

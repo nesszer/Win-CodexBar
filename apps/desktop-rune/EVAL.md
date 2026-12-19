@@ -48,10 +48,29 @@ Windows eval, `eval/run-eval-full.cmd` on the VM "Windows 11 (1)" (FC Online run
 
 Reading it:
 - Rune paints first on both surfaces: 1.7x faster than GPUI on the flyout and 1.2x on Settings, and 3-13x faster than Tauri.
-- Rune's flyout memory tripled from the pilot (14.8 to 43 MB private), and GPUI now uses less on both surfaces. The full app's startup state is the suspected cause; it is not profiled.
-- The exe sizes are not like for like: GPUI builds with opt-level z, Rune with the default release profile. Both link the C runtime statically (`+crt-static`) because the VM has no VC++ runtime.
+- Rune's flyout memory tripled from the pilot (14.8 to 43 MB private). Profiled cause: the shared `rust/src/locale.rs` `static_loader!` parsed all ten FTL files on first use (about 15 MB). GPUI's branch had already replaced it with per-language lazy bundles; see the re-eval below.
+- The exe sizes are not like for like: GPUI builds with opt-level z, Rune with the default release profile (see the re-eval for `release-small`). Both link the C runtime statically (`+crt-static`) because the VM has no VC++ runtime.
 - Rune Settings run 3 never matched its settled frame (first paint -1), which suggests the pane changed after it first settled; not investigated.
 - Not covered: the float bar, tray clicks, blur-hide and live refresh. There are no Windows screenshots of the Rune Settings window yet; it was checked only through the paint timing above and the Mac `--snap` renders.
+
+### Re-eval: same locale loader, size profile (2026-12-19)
+
+The GPUI branch's per-language locale loader (commits `edacc3242`, `cef15f6b8`, cherry-picked) now runs on both branches, so the shared crate no longer differs. Rune was rebuilt twice: `release` (opt-level 3, thin LTO) and `release-small` (opt-level z, fat LTO, one codegen unit, as GPUI's `release-gpui`). `eval/run-eval-small.cmd` on the same VM in the same state (FC Online idle in the foreground, CPU 14%), with GPUI rerun as the same-session control. Flyout medians leave out run 1 (cold after the copy: Rune 9.6 s and 5.0 s, GPUI 0.56 s); Settings medians use all 3 runs. Raw rows: `eval/results-2026-12-19-small.txt`.
+
+| | Rune release | Rune release-small | GPUI |
+| --- | --- | --- | --- |
+| Flyout first paint | 113 ms | 139 ms | 191 ms |
+| Flyout private memory | 28.6 MB | 28.6 MB | 20.9 MB |
+| Flyout working set | 84 MB | 73 MB | 80 MB |
+| Settings first paint | 469 ms | 172 ms | 1,125 ms (821-3,111) |
+| Settings private memory | 28.8 MB | 28.3 MB | 35.2 MB |
+| Settings working set | 101 MB | 71 MB | 114 MB |
+| Exe | 77.5 MiB | 47 MiB | 33.6 MiB |
+
+- The locale fix cut Rune's private memory by about 15 MB on both surfaces (43 to 28.6 MB), as the profile predicted.
+- With the same shared crate, GPUI still uses about 8 MB less on the flyout, and Rune uses about 7 MB less on Settings (Rune keeps one process and one renderer for every window; GPUI's Settings window adds more).
+- `release-small` cuts the exe by 39% (77.5 to 47 MiB) and the working set by 10-30 MB, at no measured paint cost; GPUI's exe stays 13 MiB smaller.
+- Settings paint varies a lot between sessions on this shared VM (GPUI: 447 ms earlier today, 821-3,111 ms here), so compare paints only within one table.
 
 Full-app gaps (from the worker reports):
 
