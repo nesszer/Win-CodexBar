@@ -438,12 +438,14 @@ try {
     }
 
     # Release builds keep debug info in a separate PDB. The token-gated step uploads
-    # the PDBs with the exes to Sentry; only the exes and PDBs in releaseBinDir are sent.
+    # this build's desktop exe and its PDB to Sentry by name: the persisted target dir
+    # also holds copies from earlier builds (codexbar.exe, codexbar-desktop.exe).
     if ($env:SENTRY_AUTH_TOKEN) {
-        $symbolFiles = @(Get-ChildItem -Path $releaseBinDir -File | Where-Object { $_.Extension -in ".pdb", ".exe" })
-        if (-not ($symbolFiles | Where-Object { $_.Extension -eq ".pdb" })) {
-            throw "No .pdb found in $releaseBinDir; the release build must keep debug info for Sentry."
+        $sourcePdb = Join-Path $releaseBinDir "codexbar_desktop_tauri.pdb"
+        if (-not (Test-Path $sourcePdb)) {
+            throw "Missing $sourcePdb; the release build must keep debug info for Sentry."
         }
+        $symbolFiles = @(Get-Item -LiteralPath $sourceExe, $sourcePdb)
         Write-Host "Uploading $($symbolFiles.Count) debug files to Sentry project $env:SENTRY_DESKTOP_PROJECT"
         Push-Location -LiteralPath $desktopAppDir
         try {
