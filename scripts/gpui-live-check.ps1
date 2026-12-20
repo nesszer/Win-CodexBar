@@ -52,6 +52,7 @@ foreach ($f in $realFiles) {
 Add-Type -ReferencedAssemblies System.Drawing @"
 using System; using System.Drawing; using System.Drawing.Imaging; using System.Runtime.InteropServices;
 public static class W {
+  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out RECT r, int s);
   [DllImport("user32.dll")] static extern IntPtr PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
   [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int cx, int cy, uint f);
@@ -86,6 +87,8 @@ public static class W {
   public static IntPtr Smallest(int pid) { IntPtr best = IntPtr.Zero; int bh = int.MaxValue; EnumWindows((h, l) => { if (PidOf(h) == pid && IsWindowVisible(h)) { var r = Rect(h); if (r[3] > 0 && r[3] < bh) { bh = r[3]; best = h; } } return true; }, IntPtr.Zero); return best; }
 }
 "@
+# Physical pixels for SetWindowPos and window rects, as the app uses on a scaled display.
+[void][W]::SetProcessDPIAware()
 
 function Base([string]$Theme, [bool]$Movable) {
   @{ enabled_providers = @('codex', 'claude', 'gemini'); ui_language = 'english'; ui_language_follows_system = $false
