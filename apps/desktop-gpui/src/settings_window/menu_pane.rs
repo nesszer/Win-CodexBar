@@ -755,8 +755,9 @@ impl SettingsView {
         } else {
             (pal.track, pal.text)
         };
+        let label: SharedString = get_text(self.lang(), K::CostPeriodCustomDays).into();
         let text = if draft.is_empty() {
-            let placeholder: SharedString = get_text(self.lang(), K::CostPeriodCustomDays).into();
+            let placeholder = label.clone();
             div().text_color(rgb(pal.text_2)).child(placeholder)
         } else {
             div()
@@ -765,6 +766,8 @@ impl SettingsView {
         };
         div()
             .id("menu-custom-days")
+            .role(Role::TextInput)
+            .aria_label(label)
             .track_focus(&self.menu.custom_focus)
             .w(px(180.))
             .h(px(28.))
@@ -952,6 +955,8 @@ fn ssh_hosts_input(
     let border = if editing { pal.accent } else { pal.menu_bg };
     let input = div()
         .id("menu-ssh-hosts")
+        .role(Role::TextInput)
+        .aria_label(get_text(this.lang(), K::AgentSessionsSshHostsLabel))
         .track_focus(&this.menu.ssh_focus)
         .min_w(px(220.))
         .h(px(28.))

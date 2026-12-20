@@ -486,6 +486,9 @@ impl SettingsView {
         let want = !on;
         div()
             .id(SharedString::from(format!("overview-row-{id}")))
+            .role(Role::Switch)
+            .aria_label(label.clone())
+            .aria_toggled(if on { Toggled::True } else { Toggled::False })
             .py(px(8.0))
             .flex()
             .items_center()
@@ -551,6 +554,8 @@ impl SettingsView {
         }
         div()
             .id("menu-bar-overview")
+            .role(Role::Button)
+            .aria_label(self.t(K::ActionClose))
             .when_some(self.menu_bar.overview_focus.clone(), |b, h| {
                 b.track_focus(&h)
             })

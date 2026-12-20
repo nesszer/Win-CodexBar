@@ -283,6 +283,8 @@ impl SettingsView {
 
         div()
             .id("switcher-sheet")
+            .role(Role::Button)
+            .aria_label(self.t(K::ActionClose))
             .absolute()
             .inset_0()
             .occlude()
