@@ -38,6 +38,9 @@ export default defineConfig(({ mode }) => {
       // a fresh process: 50 s -> 24 s for the suite on a 4-vCPU Linux box.
       pool: "vmThreads",
       globals: true,
+      // The default 5 s per test runs out when the whole suite shares a busy
+      // machine (precheck alongside cargo): a different slow test fails each run.
+      testTimeout: 15_000,
       setupFiles: ["./src/test/setup.ts"],
       include: ["src/**/*.{test,spec}.{ts,tsx}"],
     },
