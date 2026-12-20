@@ -7,6 +7,7 @@ mod a11y;
 mod a11y_a;
 mod a11y_b;
 mod a11y_c;
+mod a11y_d;
 mod panes_a;
 mod panes_b;
 mod settings_changes;
