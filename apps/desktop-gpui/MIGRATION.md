@@ -61,7 +61,9 @@ From the code's own "Not ported" notes, plus what the Tauri shell has and GPUI d
 ## Risks
 
 - GPUI is pre-1.0 and its Windows backend is less used. We already hit `start_window_move` as a no-op and a 4 px title-bar offset, and we carry a vendored patch. Pin the version and bump on purpose.
-- Untested: screen readers (accesskit is compiled in, never checked), IME in the older token-account boxes, mixed-DPI multi-monitor setups, and machines without a usable GPU (RDP, WARP fallback). Each gets one VM check in stage 4 before stage 6.
+- Screen readers (VM check 2026-12-20, proven): a UIA tree read of the flyout, Settings and float bar finds 0 elements under each window. GPUI 0.3 only exposes elements that set `.id()`, `.role()` and `.aria_label()`, and the port sets none, while WebView2 exposes the whole DOM. Annotating every control is a must-do before stage 6.
+- No usable GPU (code read, looked): `gpui_renderer_d3d11` walks every DXGI adapter and takes the first that makes a D3D11 device at feature level 10.1 or better; DXGI lists the software Basic Render Driver (WARP, 11.1) last, so RDP and GPU-less machines should fall back to it. Not run on such a machine.
+- Untested: IME in the older token-account boxes (needs typing, so a manual check by the owner) and mixed-DPI multi-monitor setups (the VM has one monitor).
 - Release build time goes up about 4x with fat LTO; check it fits the CircleCI release budget.
 
 ## Pilot results (2026-12-19)
