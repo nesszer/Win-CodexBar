@@ -1615,7 +1615,26 @@ fn open_flyout(anchor: Option<tray::Anchor>, cx: &mut App) {
     .detach();
 }
 
+/// Whether proof mode is requested, from the raw `CODEXBAR_PROOF_MODE` value.
+/// A set but invalid value still counts, so a broken proof run cannot quietly
+/// fall back to the real settings.
+fn proof_mode_requested(raw: Option<&std::ffi::OsStr>) -> bool {
+    raw.is_some_and(|raw| raw.to_str().is_none_or(|text| !text.trim().is_empty()))
+}
+
+/// Point settings at `CODEXBAR_CONFIG` only in proof mode, as the desktop shell
+/// does, so proof runs never read or write the user's real settings.
+fn settings_override_for_proof(
+    proof: Option<&std::ffi::OsStr>,
+) -> Option<&'static std::path::Path> {
+    if !proof_mode_requested(proof) {
+        return None;
+    }
+    codexbar::settings::apply_config_path_env()
+}
+
 fn main() {
+    settings_override_for_proof(std::env::var_os("CODEXBAR_PROOF_MODE").as_deref());
     #[cfg(feature = "snap")]
     if std::env::args().nth(1).as_deref() == Some("--snap") {
         let (Some(view), Some(out)) = (std::env::args().nth(2), std::env::args().nth(3)) else {
@@ -1846,5 +1865,24 @@ mod flyout_height_tests {
     #[test]
     fn tiny_work_area_floors_at_200() {
         assert_eq!(capped_height(500.0, 100.0), 200.0);
+    }
+}
+
+#[cfg(test)]
+mod proof_config_tests {
+    use super::*;
+    use std::ffi::OsStr;
+
+    #[test]
+    fn proof_mode_needs_a_non_blank_value() {
+        assert!(!proof_mode_requested(None));
+        assert!(!proof_mode_requested(Some(OsStr::new(""))));
+        assert!(!proof_mode_requested(Some(OsStr::new("  "))));
+        assert!(proof_mode_requested(Some(OsStr::new("settings:menu"))));
+    }
+
+    #[test]
+    fn no_proof_mode_leaves_the_settings_override_alone() {
+        assert_eq!(settings_override_for_proof(None), None);
     }
 }
