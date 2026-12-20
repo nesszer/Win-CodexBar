@@ -473,6 +473,23 @@ fn hex_alpha(color: u32, alpha: f32) -> Hsla {
     rgba((color << 8) | (alpha * 255.0).round() as u32).into()
 }
 
+#[cfg(test)]
+impl FloatBar {
+    /// A float bar view with the saved settings and no local usage, for view tests.
+    pub(crate) fn for_test(_cx: &mut Context<Self>) -> Self {
+        let mut settings = Settings::load();
+        settings.cost_usage_enabled = false;
+        FloatBar {
+            settings,
+            local_usage: HashMap::new(),
+            opened_at: Instant::now(),
+            last_origin: None,
+            save_gen: 0,
+            _bounds: None,
+        }
+    }
+}
+
 impl Render for FloatBar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let s = &self.settings;

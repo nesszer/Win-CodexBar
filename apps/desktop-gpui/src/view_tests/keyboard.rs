@@ -148,3 +148,55 @@ fn provider_detail_controls_are_tab_stops() {
         failures.join("\n")
     );
 }
+
+/// Mouse-only controls of one surface, grouped by source location.
+fn assert_surface_reachable(surface: &str, json: &str) {
+    let failures = by_location(&mouse_only_controls(json));
+    assert!(
+        failures.is_empty(),
+        "{surface}: mouse-only controls at {} places:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}
+
+/// The flyout in its live layout, with blur dismiss off so the window stays up.
+fn flyout_tree() -> String {
+    let mut cx = super::test_cx();
+    let providers = model::load_providers_from(SEED_SNAPSHOT);
+    cx.update(|app| crate::install_store(providers, None, None, app));
+    let window = cx.add_window(|window, cx| {
+        let mut settings = codexbar::settings::Settings::load();
+        // Cost tracking off: the flyout would otherwise scan the real usage logs.
+        settings.cost_usage_enabled = false;
+        let parts = crate::flyout_parts(cx, &settings);
+        let mode = crate::FlyoutMode::Live {
+            blur_dismiss: false,
+        };
+        crate::build_panel(parts, false, mode, window, cx)
+    });
+    cx.run_until_parked();
+    let mut vcx = VisualTestContext::from_window(window.into(), &cx);
+    tree_json(&mut vcx)
+}
+
+#[test]
+fn flyout_controls_are_tab_stops() {
+    assert_surface_reachable("flyout", &flyout_tree());
+}
+
+/// The float bar window's view, seeded like the settings tests.
+fn float_bar_tree() -> String {
+    let mut cx = super::test_cx();
+    let providers = model::load_providers_from(SEED_SNAPSHOT);
+    cx.update(|app| crate::install_store(providers, None, None, app));
+    let window = cx.add_window(|_, cx| crate::floatbar::FloatBar::for_test(cx));
+    cx.run_until_parked();
+    let mut vcx = VisualTestContext::from_window(window.into(), &cx);
+    tree_json(&mut vcx)
+}
+
+#[test]
+fn float_bar_controls_are_tab_stops() {
+    assert_surface_reachable("float bar", &float_bar_tree());
+}
