@@ -23,7 +23,7 @@ use gpui::{
     WindowKind, WindowOptions, anchored, deferred, div, img, point, prelude::*, px, rgb, size, svg,
 };
 
-use crate::{FONT, status_poller, white};
+use crate::{FONT, KeyboardFocus, status_poller, white};
 
 pub(crate) const WIN_W: f32 = 880.0;
 pub(crate) const WIN_H: f32 = 620.0;
@@ -649,6 +649,7 @@ impl SettingsView {
     ) -> Stateful<Div> {
         let row = div()
             .id(id)
+            .focus_ring(pal.accent)
             .role(Role::MenuItem)
             .aria_label(label.clone())
             .h(px(24.0))
@@ -703,6 +704,7 @@ impl SettingsView {
             }));
         let mut el = div()
             .id(id)
+            .focus_ring(pal.accent)
             .role(Role::ComboBox)
             .aria_label(current.clone())
             .aria_expanded(open)
@@ -781,6 +783,7 @@ impl SettingsView {
         };
         div()
             .id(id)
+            .focus_ring(pal.accent)
             .role(Role::Switch)
             .aria_label(label)
             .aria_toggled(if on { Toggled::True } else { Toggled::False })
@@ -814,6 +817,7 @@ impl SettingsView {
     ) -> Stateful<Div> {
         let b = div()
             .id(id)
+            .focus_ring(pal.accent)
             .flex_none()
             .h(px(27.0))
             .px(px(12.0))
@@ -1001,6 +1005,7 @@ impl SettingsView {
                 d.child(
                     div()
                         .id("search-clear")
+                        .focus_ring(pal.accent)
                         .role(Role::Button)
                         .aria_label(self.t(K::ProviderSidebarClearSearch))
                         .flex_none()
@@ -1225,6 +1230,7 @@ impl SettingsView {
         };
         div()
             .id(SharedString::from(format!("pane-{pane:?}")))
+            .focus_ring(pal.accent)
             .role(Role::Tab)
             .aria_label(self.t(pane.key()))
             .aria_selected(active)
@@ -2247,6 +2253,7 @@ impl Render for SettingsView {
         }
         div()
             .id("settings-root")
+            .focus_nav()
             .size_full()
             .relative()
             .bg(rgb(pal.bg))

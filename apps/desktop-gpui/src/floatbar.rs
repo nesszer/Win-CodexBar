@@ -11,6 +11,7 @@
 //! pill) and a hover tooltip ("Provider: Today ... / period ... (estimate)"),
 //! drawn by a small CostTooltip view.
 
+use crate::KeyboardFocus;
 use gpui::{
     App, Context, FontWeight, Hsla, MouseButton, Pixels, Render, SharedString, Window,
     WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowHandle, WindowKind,
@@ -681,6 +682,7 @@ impl Render for FloatBar {
         }
 
         div()
+            .focus_nav()
             .size_full()
             .p(px(PAD))
             .flex()

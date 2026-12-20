@@ -51,15 +51,48 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use codexbar::core::ProviderId;
 use codexbar::locale::{LocaleKey, current_language, get_text};
 use gpui::{
-    App, AssetSource, Bounds, ClipboardItem, Context, Div, Entity, FocusHandle, FontWeight, Global,
-    Hsla, KeyBinding, MouseButton, MouseDownEvent, MouseUpEvent, Role, SharedString, Stateful,
-    Window, WindowBounds, WindowControlArea, WindowHandle, WindowKind, WindowOptions, actions, div,
-    point, prelude::*, px, rgb, rgba, size, svg,
+    App, AssetSource, Bounds, BoxShadow, ClipboardItem, Context, Div, Entity, FocusHandle,
+    FontWeight, Global, Hsla, InteractiveElement, KeyBinding, MouseButton, MouseDownEvent,
+    MouseUpEvent, Role, SharedString, Stateful, Window, WindowBounds, WindowControlArea,
+    WindowHandle, WindowKind, WindowOptions, actions, div, point, prelude::*, px, rgb, rgba, size,
+    svg,
 };
 use gpui_platform::application;
 use model::{Display, Provider, Row, RowKind, Spend};
 
-actions!(codexbar, [RefreshAll, QuitApp, NextProvider, PrevProvider]);
+actions!(
+    codexbar,
+    [
+        RefreshAll,
+        QuitApp,
+        NextProvider,
+        PrevProvider,
+        FocusNextControl,
+        FocusPrevControl
+    ]
+);
+
+/// Keyboard focus for a control: a Tab stop that shows an accent ring while focused.
+pub(crate) trait KeyboardFocus: InteractiveElement + Sized {
+    fn focus_ring(self, accent: u32) -> Self {
+        self.tab_index(0).focus_visible(|s| {
+            s.shadow(vec![BoxShadow {
+                color: rgb(accent).into(),
+                offset: point(px(0.), px(0.)),
+                blur_radius: px(0.),
+                spread_radius: px(2.),
+                inset: false,
+            }])
+        })
+    }
+
+    fn focus_nav(self) -> Self {
+        self.on_action(|_: &FocusNextControl, window, cx| window.focus_next(cx))
+            .on_action(|_: &FocusPrevControl, window, cx| window.focus_prev(cx))
+    }
+}
+
+impl<E: InteractiveElement> KeyboardFocus for E {}
 
 // ── Tokens (dark theme, measured from the Tauri panel) ────────────────
 const PANEL_W: f32 = 310.0;
@@ -618,6 +651,7 @@ impl Panel {
     fn grid_item(pal: crate::theme::Palette, id: SharedString, active: bool) -> Stateful<Div> {
         div()
             .id(id)
+            .focus_ring(pal.accent)
             .role(Role::Tab)
             .aria_selected(active)
             .relative()
@@ -955,6 +989,7 @@ impl Panel {
                     .child(
                         div()
                             .id(("copy-error", n))
+                            .focus_ring(pal.accent)
                             .role(Role::Button)
                             .aria_label(get_text(current_language(), LocaleKey::ActionCopyError))
                             .flex_none()
@@ -1043,6 +1078,7 @@ impl Panel {
     ) -> Stateful<Div> {
         div()
             .id(id)
+            .focus_ring(pal.accent)
             .role(Role::Button)
             .aria_label(label.clone())
             .group(id)
@@ -1156,6 +1192,7 @@ impl Render for Panel {
         let strip = self.movable.then(|| self.move_strip(pal, cx));
         div()
             .id("panel")
+            .focus_nav()
             .key_context("Panel")
             .track_focus(&self.focus)
             .on_action(|_: &RefreshAll, _, cx| refresh_all(cx))
@@ -1676,6 +1713,8 @@ fn main() {
             KeyBinding::new("ctrl-q", QuitApp, None),
             KeyBinding::new("right", NextProvider, None),
             KeyBinding::new("left", PrevProvider, None),
+            KeyBinding::new("tab", FocusNextControl, None),
+            KeyBinding::new("shift-tab", FocusPrevControl, None),
         ]);
         text_input::bind_keys(cx);
         let (providers, spend, sources) =
