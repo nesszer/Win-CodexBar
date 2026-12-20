@@ -13,6 +13,7 @@ mod keyboard;
 mod panes_a;
 mod panes_b;
 mod settings_changes;
+mod spend_keys;
 
 use std::sync::{Mutex, MutexGuard, Once};
 

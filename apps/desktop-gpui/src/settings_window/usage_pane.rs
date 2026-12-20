@@ -1224,6 +1224,39 @@ fn caption_color() -> Hsla {
 }
 
 #[cfg(test)]
+impl SettingsView {
+    /// Test seam: shows a synthetic Usage & Spend summary, so no test reads the real usage logs.
+    /// Call it after `navigate`, which clears `requested` and would otherwise start a load.
+    pub(crate) fn set_spend_summary_for_test(&mut self, summary: Value, cx: &mut Context<Self>) {
+        self.settings.cost_usage_enabled = true;
+        self.settings.spend_activity_view_mode = "daily".to_string();
+        self.spend.requested = true;
+        self.spend.generation += 1;
+        self.spend.loading = false;
+        self.spend.error = None;
+        self.spend.summary = Some(summary);
+        self.sync_session_detail(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn text_for_test(&self, key: codexbar::locale::LocaleKey) -> gpui::SharedString {
+        self.t(key)
+    }
+
+    pub(crate) fn spend_keyboard_for_test(&self) -> Option<usize> {
+        self.spend.activity.keyboard_for_test()
+    }
+
+    pub(crate) fn spend_pinned_for_test(&self) -> Option<i64> {
+        self.spend.trend.pinned_key
+    }
+
+    pub(crate) fn spend_focused_interval_for_test(&self) -> Option<(i64, i64)> {
+        self.spend.trend.focused_interval
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

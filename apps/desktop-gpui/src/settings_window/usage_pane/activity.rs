@@ -85,6 +85,13 @@ pub(crate) struct ActivityState {
     width: Rc<Cell<f32>>,
 }
 
+#[cfg(test)]
+impl ActivityState {
+    pub(crate) fn keyboard_for_test(&self) -> Option<usize> {
+        self.keyboard
+    }
+}
+
 fn color(v: u32) -> Hsla {
     rgb(v).into()
 }
