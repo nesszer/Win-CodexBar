@@ -215,6 +215,7 @@ describe("initErrorReporting", () => {
             span_id: "a",
             trace_id: "t",
             start_timestamp: 0,
+            status: "ok",
             description: "Bearer abc123secret",
             data: { "http.url": "https://example.com/?api_key=abc123secret" },
           },
