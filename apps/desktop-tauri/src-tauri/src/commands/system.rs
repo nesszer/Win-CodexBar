@@ -6,7 +6,6 @@ use super::*;
 pub struct ErrorReportingConfigBridge {
     pub enabled: bool,
     pub release: String,
-    pub test_error_requested: bool,
 }
 
 /// What the webview needs to start its own error reporting: the switch as it
@@ -14,13 +13,9 @@ pub struct ErrorReportingConfigBridge {
 /// release tag, so both sides file the same release.
 #[tauri::command]
 pub fn get_error_reporting_config() -> ErrorReportingConfigBridge {
-    let enabled = codexbar::error_reporting::enabled_at_launch();
     ErrorReportingConfigBridge {
-        enabled,
+        enabled: codexbar::error_reporting::enabled_at_launch(),
         release: codexbar::error_reporting::release_name(env!("CARGO_PKG_VERSION")),
-        // TEMP SENTRY TEST TRIGGER start
-        test_error_requested: enabled && codexbar::error_reporting::test_error_requested(),
-        // TEMP SENTRY TEST TRIGGER end
     }
 }
 

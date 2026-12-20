@@ -277,7 +277,6 @@ export function createProofRouter(
     get_error_reporting_config: () => ({
       enabled: false,
       release: `codexbar@${appVersion}`,
-      testErrorRequested: false,
     }),
     get_deepseek_pricing_status: () => null,
     get_stay_awake_status: () => false,

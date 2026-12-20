@@ -1,4 +1,3 @@
-import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import * as Sentry from "@sentry/react";
 import type { Breadcrumb, Event } from "@sentry/react";
 import type { ErrorReportingConfigBridge } from "../types/bridge";
@@ -129,7 +128,6 @@ export function scrubEvent<T extends Event>(event: T): T {
 export async function initErrorReporting(
   dsn: string | undefined = import.meta.env.VITE_SENTRY_DSN,
   loadConfig: () => Promise<ErrorReportingConfigBridge> = getErrorReportingConfig,
-  windowLabel: () => string = () => getCurrentWebviewWindow().label,
 ): Promise<boolean> {
   if (!dsn?.trim()) {
     return false;
@@ -177,12 +175,5 @@ export async function initErrorReporting(
     beforeSendTransaction: (event) => scrubEvent(event),
     beforeBreadcrumb: (breadcrumb) => scrubBreadcrumb(breadcrumb),
   });
-  // TEMP SENTRY TEST TRIGGER start
-  if (config.testErrorRequested && windowLabel() === "main") {
-    setTimeout(() => {
-      throw new Error(`Sentry test error ${Math.floor(Date.now() / 1000)} (frontend)`);
-    }, 0);
-  }
-  // TEMP SENTRY TEST TRIGGER end
   return true;
 }

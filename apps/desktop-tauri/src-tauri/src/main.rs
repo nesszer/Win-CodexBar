@@ -328,11 +328,6 @@ fn main() {
             dsn: option_env!("CODEXBAR_SENTRY_DSN"),
             release: codexbar::error_reporting::release_name(env!("CARGO_PKG_VERSION")),
         });
-    // TEMP SENTRY TEST TRIGGER start
-    if codexbar::error_reporting::is_active() && codexbar::error_reporting::test_error_requested() {
-        codexbar::error_reporting::capture_test_error();
-    }
-    // TEMP SENTRY TEST TRIGGER end
     let launch = launch_behavior(
         force_start_visible,
         settings.start_minimized,

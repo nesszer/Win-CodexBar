@@ -154,7 +154,6 @@ describe("initErrorReporting", () => {
     const off = vi.fn(async () => ({
       enabled: false,
       release: "codexbar@1.0.0",
-      testErrorRequested: false,
     }));
     expect(await initErrorReporting(DSN, off)).toBe(false);
     expect(await initErrorReporting(DSN, () => Promise.reject(new Error("bridge down")))).toBe(false);
@@ -165,9 +164,8 @@ describe("initErrorReporting", () => {
     const loadConfig = vi.fn(async () => ({
       enabled: true,
       release: "codexbar@1.0.0",
-      testErrorRequested: false,
     }));
-    expect(await initErrorReporting(DSN, loadConfig, () => "main")).toBe(true);
+    expect(await initErrorReporting(DSN, loadConfig)).toBe(true);
     expect(Sentry.init).toHaveBeenCalledTimes(1);
 
     const options = vi.mocked(Sentry.init).mock.calls[0]?.[0];
@@ -181,9 +179,8 @@ describe("initErrorReporting", () => {
     const loadConfig = vi.fn(async () => ({
       enabled: true,
       release: "codexbar@1.0.0",
-      testErrorRequested: false,
     }));
-    expect(await initErrorReporting(DSN, loadConfig, () => "main")).toBe(true);
+    expect(await initErrorReporting(DSN, loadConfig)).toBe(true);
 
     const calls = vi.mocked(Sentry.init).mock.calls;
     const options = calls[calls.length - 1]?.[0];
@@ -231,9 +228,8 @@ describe("initErrorReporting", () => {
     const loadConfig = vi.fn(async () => ({
       enabled: true,
       release: "codexbar@1.0.0",
-      testErrorRequested: false,
     }));
-    expect(await initErrorReporting(DSN, loadConfig, () => "main")).toBe(true);
+    expect(await initErrorReporting(DSN, loadConfig)).toBe(true);
     const options = vi.mocked(Sentry.init).mock.calls[0]?.[0];
     const sent = options?.beforeSend?.({ type: undefined, message: "Cookie: sid=abc123" }, {});
     expect(sent && "message" in sent ? sent.message : undefined).toBe("Cookie: [REDACTED]");

@@ -285,27 +285,6 @@ pub fn scrub_log(mut log: Log) -> Log {
     log
 }
 
-// TEMP SENTRY TEST TRIGGER start
-/// Set `CODEXBAR_SENTRY_TEST_ERROR=1` to send one synthetic report per side.
-pub fn test_error_requested() -> bool {
-    std::env::var("CODEXBAR_SENTRY_TEST_ERROR").is_ok_and(|value| value == "1")
-}
-
-/// Sends one test event so the DSN, the scrubbers and the project routing can
-/// be checked by hand against a real Sentry project.
-pub fn capture_test_error() {
-    let ts = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_secs())
-        .unwrap_or_default();
-    let _ignored_event_id = sentry::capture_message(
-        &format!("Sentry test error {ts} (desktop)"),
-        sentry::Level::Error,
-    );
-    flush(std::time::Duration::from_secs(2));
-}
-// TEMP SENTRY TEST TRIGGER end
-
 #[cfg(test)]
 mod tests {
     use super::*;
