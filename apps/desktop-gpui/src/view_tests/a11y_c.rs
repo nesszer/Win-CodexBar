@@ -21,6 +21,9 @@ fn labeled_count(json: &str) -> usize {
         .count()
 }
 
+/// The search box and the 9 sidebar tabs are labeled in every pane.
+const SIDEBAR_LABELS: usize = 10;
+
 fn pane_tree(pane: Pane) -> String {
     let mut cx = super::test_cx();
     cx.update(|app| crate::install_store(Vec::new(), None, None, app));
@@ -36,8 +39,8 @@ fn settings_notifications_pane_labels_its_controls() {
     let unlabeled = unlabeled_controls(&json);
     assert!(unlabeled.is_empty(), "unlabeled controls: {unlabeled:?}");
     assert!(
-        labeled_count(&json) >= 2,
-        "the pane's controls carry labels"
+        labeled_count(&json) > SIDEBAR_LABELS,
+        "the pane body's controls carry labels"
     );
 }
 
@@ -47,8 +50,8 @@ fn settings_menu_bar_pane_labels_its_controls() {
     let unlabeled = unlabeled_controls(&json);
     assert!(unlabeled.is_empty(), "unlabeled controls: {unlabeled:?}");
     assert!(
-        labeled_count(&json) >= 2,
-        "the pane's controls carry labels"
+        labeled_count(&json) > SIDEBAR_LABELS,
+        "the pane body's controls carry labels"
     );
 }
 
@@ -58,7 +61,7 @@ fn settings_menu_pane_labels_its_controls() {
     let unlabeled = unlabeled_controls(&json);
     assert!(unlabeled.is_empty(), "unlabeled controls: {unlabeled:?}");
     assert!(
-        labeled_count(&json) >= 2,
-        "the pane's controls carry labels"
+        labeled_count(&json) > SIDEBAR_LABELS,
+        "the pane body's controls carry labels"
     );
 }

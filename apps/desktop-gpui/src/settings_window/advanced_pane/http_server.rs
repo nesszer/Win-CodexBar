@@ -403,6 +403,18 @@ impl SettingsView {
     pub(crate) fn advanced_http_group(&self, cx: &mut Context<Self>) -> Div {
         let http = &self.advanced.http;
         let config = &http.config;
+        // The boxes have no placeholder, so screen readers get the field label as their name.
+        for (input, key) in [
+            (&http.bind, K::HttpServerBindLabel),
+            (&http.port, K::HttpServerPortLabel),
+            (&http.token, K::HttpServerTokenLabel),
+            (&http.cache, K::HttpServerCacheLabel),
+            (&http.timeout, K::HttpServerTimeoutLabel),
+            (&http.identity, K::HttpServerIdentityLabel),
+        ] {
+            let label = self.t(key);
+            input.update(cx, |input, _| input.set_label(label));
+        }
         let (status_text, dashboard) = match current_status() {
             ServerStatus::Stopped => (self.t(K::HttpServerStatusStopped), None),
             ServerStatus::Running(url) => (self.t(K::HttpServerStatusRunning), Some(url)),

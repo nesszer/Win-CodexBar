@@ -77,6 +77,8 @@ pub struct TextInput {
     focus_handle: FocusHandle,
     content: SharedString,
     placeholder: SharedString,
+    /// The screen-reader name; the placeholder when unset.
+    label: Option<SharedString>,
     masked: bool,
     selected_range: Range<usize>,
     selection_reversed: bool,
@@ -101,6 +103,7 @@ impl TextInput {
             focus_handle: cx.focus_handle(),
             content: SharedString::default(),
             placeholder: placeholder.into(),
+            label: None,
             masked: false,
             selected_range: 0..0,
             selection_reversed: false,
@@ -112,6 +115,11 @@ impl TextInput {
             blur_sub: None,
             on_change: None,
         }
+    }
+
+    /// Names the box for screen readers when its placeholder is empty or not a name.
+    pub fn set_label(&mut self, label: impl Into<SharedString>) {
+        self.label = Some(label.into());
     }
 
     /// Password look: every character drawn as a bullet; copy and cut do nothing.
@@ -781,7 +789,11 @@ impl Render for TextInput {
             .items_center()
             .id(("text-input", cx.entity_id()))
             .role(Role::TextInput)
-            .aria_label(self.placeholder.clone())
+            .aria_label(
+                self.label
+                    .clone()
+                    .unwrap_or_else(|| self.placeholder.clone()),
+            )
             .key_context("TextInput")
             .track_focus(&self.focus_handle)
             .cursor(CursorStyle::IBeam)
