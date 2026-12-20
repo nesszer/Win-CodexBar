@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@sentry/react", () => ({
@@ -239,5 +240,19 @@ describe("initErrorReporting", () => {
     expect(options?.beforeBreadcrumb?.({ message: "password = abcd1234" })).toEqual({
       message: "password = [REDACTED]",
     });
+  });
+});
+
+describe("webview CSP", () => {
+  it("lets the browser SDK reach Sentry ingest", () => {
+    const conf = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8")) as {
+      app: { security: { csp: string } };
+    };
+    const connectSrc = conf.app.security.csp
+      .split(";")
+      .map((directive) => directive.trim())
+      .find((directive) => directive.startsWith("connect-src "));
+    expect(connectSrc).toContain("https://*.ingest.us.sentry.io");
+    expect(connectSrc).toContain("https://*.ingest.sentry.io");
   });
 });
