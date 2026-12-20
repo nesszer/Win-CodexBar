@@ -237,6 +237,21 @@ pnpm --dir apps/desktop-tauri run tauri:build
 
 `tauri:build` makes no installer. The release builder makes the Inno Setup installer, the portable binary and the CLI zip.
 
+## GPUI spike proof
+
+`scripts/gpui-live-check.ps1` live-checks the GPUI desktop app (`codexbar-desktop-gpui.exe`) on a Windows desktop. Run it in PowerShell from the repo root:
+
+```powershell
+.\scripts\gpui-live-check.ps1 -Exe <abs path>\codexbar-desktop-gpui.exe -Out <folder> -Pass snap
+```
+
+- `-Exe` (required) is the built GPUI exe. `-Out` is the screenshot folder (default: a temp folder). `-Seed` sets `CODEXBAR_SEED_USAGE_JSON` to a synthetic usage file.
+- `-Pass`: `snap` (settings panes and flyout, dark and light), `move` (flyout moved, then reopened from `window_geometry.json`), `click` (copy button; needs `LIVE_COPY_X`, `LIVE_COPY_Y`, optional `LIVE_COPY_SCROLL`), `floatbar` (topmost, no focus, idle CPU and memory), `drag` and `fbdrag` (real mouse drags; need `DRAG_GRIP_Y`, and `fbdrag` needs `DRAG_FORCE=1`).
+- `-AllowInput` is required for `drag` and `fbdrag`. Those passes move the real mouse; without the switch they print `SKIP`. `drag` also skips while input was seen in the last 2 minutes or a game is in front. The other passes never move the mouse, send keys or take focus.
+- Isolation: the script points `CODEXBAR_CONFIG` at a temp `settings.json` and always launches in proof mode, because the app reads that variable only in proof mode. The real `%APPDATA%\CodexBar` settings and geometry files are copied to `.live.bak` first and restored in `finally` (#1312). Start at login is never changed.
+- Output: one `PASS <check>` or `FAIL <check>: <why>` line per check. The exit code is 1 if any check fails. Clipboard content is never printed.
+- GPUI proof mode honors `CODEXBAR_CONFIG` the same way the Tauri shell does: it applies only when `CODEXBAR_PROOF_MODE` is set and non-blank.
+
 ## Windows VM on a Mac (Parallels)
 
 On a Mac with a Parallels Windows VM, `scripts/vm.sh` runs the Windows-only checks in the VM. You still edit and commit on the Mac. The VM is a real Windows desktop, so it can run `local-check -Slice ci`, debug builds, the tray, DPAPI and WebView2 paths, and the CUA loop. The VM needs Parallels Desktop Pro or Business, because those editions include `prlctl`.
