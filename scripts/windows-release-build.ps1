@@ -449,8 +449,7 @@ try {
         try {
             Invoke-Native $pnpm.Source (@(
                 "exec", "sentry-cli", "debug-files", "upload",
-                "--org", $env:SENTRY_ORG,
-                "--project", $env:SENTRY_DESKTOP_PROJECT,
+                "$($env:SENTRY_ORG)/$($env:SENTRY_DESKTOP_PROJECT)",
                 "--wait"
             ) + @($symbolFiles.FullName))
         } finally {
