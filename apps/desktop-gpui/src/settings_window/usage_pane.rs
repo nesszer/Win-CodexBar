@@ -891,6 +891,7 @@ impl SettingsView {
                     .child(
                         div()
                             .id(SharedString::from(format!("spend-group-{id}")))
+                            .focus_ring(crate::theme::current().accent)
                             .role(Role::Button)
                             .aria_label(string(row, "displayName").to_string())
                             .aria_expanded(has_models && !collapsed)
@@ -1187,6 +1188,7 @@ impl SettingsView {
             set = set.child(
                 div()
                     .id(("spend-source", i))
+                    .focus_ring(crate::theme::current().accent)
                     .role(Role::CheckBox)
                     .aria_label(name.clone())
                     .aria_toggled(if shown { Toggled::True } else { Toggled::False })

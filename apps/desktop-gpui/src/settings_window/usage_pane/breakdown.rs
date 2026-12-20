@@ -2,6 +2,7 @@
 //! UsageSpendModelRanking, the TokenMix stat grid and ProjectsPanel /
 //! ProjectConversations.
 
+use crate::KeyboardFocus;
 use std::collections::HashSet;
 
 use gpui::{ElementId, Role, Stateful, relative};
@@ -44,6 +45,7 @@ pub(super) fn small_button(
     let label: SharedString = label.into();
     div()
         .id(id)
+        .focus_ring(crate::theme::current().accent)
         .role(Role::Button)
         .aria_label(label.clone())
         .flex_none()
@@ -497,6 +499,7 @@ impl SettingsView {
                 .child(
                     div()
                         .id(SharedString::from(format!("spend-{list_id}-{i}")))
+                        .focus_ring(crate::theme::current().accent)
                         .role(Role::Button)
                         .aria_label(name.clone())
                         .aria_expanded(expanded)
@@ -649,6 +652,7 @@ impl SettingsView {
             .child(
                 div()
                     .id(SharedString::from(format!("spend-perf-{sid}")))
+                    .focus_ring(crate::theme::current().accent)
                     .role(Role::Button)
                     .aria_label(t(K::UsageSpendPerformanceDetails))
                     .aria_expanded(open)

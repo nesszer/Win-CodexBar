@@ -6,6 +6,7 @@
 //! bucket <select> menus (prev/next and the inspected label instead).
 
 use super::*;
+use crate::KeyboardFocus;
 use codexbar::spend_trend::{SpendTrend, SpendTrendSource};
 use gpui::{ElementId, Role, Stateful, Toggled, relative};
 
@@ -190,6 +191,7 @@ fn source_color(sources: &[SpendTrendSource], id: &str) -> Hsla {
 fn trend_button(id: impl Into<ElementId>, label: SharedString, enabled: bool) -> Stateful<Div> {
     div()
         .id(id)
+        .focus_ring(crate::theme::current().accent)
         .role(Role::Button)
         .aria_label(label.clone())
         .flex()
@@ -515,6 +517,7 @@ impl SettingsView {
             list = list.child(
                 div()
                     .id(("trend-source", index))
+                    .focus_ring(crate::theme::current().accent)
                     .role(Role::CheckBox)
                     .aria_label(source_label(source, &trend.sources))
                     .aria_toggled(if selected {

@@ -3,6 +3,7 @@
 //! and tool operations are read on demand off the UI thread, through the
 //! same `codexbar::codex_workspaces` calls the Tauri commands make.
 
+use crate::KeyboardFocus;
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
@@ -268,6 +269,7 @@ fn primary_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> S
     let label: SharedString = label.into();
     div()
         .id(id.into())
+        .focus_ring(crate::theme::current().accent)
         .role(Role::Button)
         .aria_label(label.clone())
         .flex_none()
@@ -541,6 +543,7 @@ impl SettingsView {
             list = list.child(
                 div()
                     .id(SharedString::from(format!("spend-session-{id}")))
+                    .focus_ring(crate::theme::current().accent)
                     .role(Role::Button)
                     .aria_label(string(session, "displayTitle").to_string())
                     .flex_none()
@@ -842,6 +845,7 @@ impl SettingsView {
             let mut item = div().flex().flex_col().child(
                 div()
                     .id(SharedString::from(format!("spend-turn-{key}")))
+                    .focus_ring(crate::theme::current().accent)
                     .role(Role::Button)
                     .aria_label(format!("{title}{rest}"))
                     .aria_expanded(open)
