@@ -407,11 +407,15 @@ impl SettingsView {
     fn hooks_switch(
         pal: crate::theme::Palette,
         key: SharedString,
+        label: SharedString,
         on: bool,
         disabled: bool,
     ) -> Stateful<Div> {
         div()
             .id(key)
+            .role(Role::Switch)
+            .aria_label(label)
+            .aria_toggled(if on { Toggled::True } else { Toggled::False })
             .relative()
             .flex_none()
             .w(px(32.0))
@@ -439,6 +443,8 @@ impl SettingsView {
     ) -> Stateful<Div> {
         div()
             .id(key)
+            .role(Role::Button)
+            .aria_label(label.clone())
             .py(px(4.0))
             .text_size(px(12.5))
             .text_color(rgb(pal.accent))
@@ -449,11 +455,14 @@ impl SettingsView {
     fn hooks_icon(
         pal: crate::theme::Palette,
         key: SharedString,
+        label: SharedString,
         destructive: bool,
         disabled: bool,
     ) -> Stateful<Div> {
         div()
             .id(key)
+            .role(Role::Button)
+            .aria_label(label)
             .flex()
             .flex_none()
             .items_center()
@@ -496,9 +505,13 @@ impl SettingsView {
         label: SharedString,
         width: f32,
         disabled: bool,
+        open: bool,
     ) -> Stateful<Div> {
         div()
             .id(key)
+            .role(Role::ComboBox)
+            .aria_label(label.clone())
+            .aria_expanded(open)
             .relative()
             .flex()
             .items_center()
@@ -546,6 +559,9 @@ impl SettingsView {
             .map(|(n, (pick, label, selected))| {
                 div()
                     .id(SharedString::from(format!("{key}-opt-{n}")))
+                    .role(Role::MenuItem)
+                    .aria_label(label.clone())
+                    .aria_selected(selected)
                     .flex()
                     .items_center()
                     .justify_between()
@@ -693,6 +709,7 @@ impl SettingsView {
         let enabled_toggle = Self::hooks_switch(
             pal,
             SharedString::from(format!("hooks-rule-enabled-{i}")),
+            self.t(K::HooksRuleEnabled),
             rule.enabled,
             locked,
         )
@@ -711,6 +728,7 @@ impl SettingsView {
             SharedString::from(event.as_str()),
             150.0,
             locked,
+            self.hooks.menu == Some(HooksMenu::Event(i)),
         )
         .when(!locked, |d| {
             d.on_click(
@@ -723,6 +741,7 @@ impl SettingsView {
             provider_label,
             180.0,
             locked,
+            self.hooks.menu == Some(HooksMenu::Provider(i)),
         )
         .when(!locked, |d| {
             d.on_click(
@@ -732,6 +751,7 @@ impl SettingsView {
         let delete = Self::hooks_icon(
             pal,
             SharedString::from(format!("hooks-rule-delete-{i}")),
+            self.t(K::HooksDeleteRule),
             true,
             locked,
         )
@@ -846,6 +866,7 @@ impl SettingsView {
             let remove = Self::hooks_icon(
                 pal,
                 SharedString::from(format!("hooks-arg-delete-{i}-{j}")),
+                self.t(K::HooksDeleteArgument),
                 false,
                 locked,
             )
@@ -881,10 +902,16 @@ impl SettingsView {
         let on = settings_on && state.file_enabled;
         let partly_on = settings_on != state.file_enabled;
 
-        let switch = Self::hooks_switch(pal, SharedString::from("hooks-enabled"), on, locked)
-            .when(!locked, |d| {
-                d.on_click(cx.listener(move |this, _, _, cx| this.hooks_set_enabled(!on, cx)))
-            });
+        let switch = Self::hooks_switch(
+            pal,
+            SharedString::from("hooks-enabled"),
+            self.t(K::HooksEnableLabel),
+            on,
+            locked,
+        )
+        .when(!locked, |d| {
+            d.on_click(cx.listener(move |this, _, _, cx| this.hooks_set_enabled(!on, cx)))
+        });
         let mut enable_fields: Vec<AnyElement> = vec![
             Self::field_in(
                 pal,

@@ -303,6 +303,8 @@ impl SettingsView {
             Self::link_row("about-issue", self.t(K::SubmitIssue), ISSUE_URL, cx),
             div()
                 .id("about-ack")
+                .role(Role::Button)
+                .aria_label(self.t(K::AboutLinkAcknowledgements))
                 .py(px(10.0))
                 .flex()
                 .items_center()
@@ -336,6 +338,8 @@ impl SettingsView {
             .child(
                 div()
                     .id("about-copyright-link")
+                    .role(Role::Link)
+                    .aria_label(self.t(K::AppName))
                     .text_color(rgb(crate::theme::current().accent))
                     .on_click(cx.listener(|_, _, _, cx| cx.open_url(ORIGINAL_URL)))
                     .child(self.t(K::AppName)),
@@ -401,6 +405,9 @@ impl SettingsView {
         let expanded = self.about.ack_expanded.contains(&index);
         let header = div()
             .id(("about-ack-row", index))
+            .role(Role::Button)
+            .aria_label(ack.name.clone())
+            .aria_expanded(expanded)
             .py(px(8.0))
             .flex()
             .items_center()
@@ -483,6 +490,8 @@ impl SettingsView {
     ) -> AnyElement {
         div()
             .id(id)
+            .role(Role::Link)
+            .aria_label(label.clone())
             .text_size(px(12.0))
             .text_color(rgb(crate::theme::current().accent))
             .child(label)
@@ -507,6 +516,8 @@ impl SettingsView {
     ) -> AnyElement {
         div()
             .id(id)
+            .role(Role::Link)
+            .aria_label(label.clone())
             .py(px(10.0))
             .flex()
             .items_center()

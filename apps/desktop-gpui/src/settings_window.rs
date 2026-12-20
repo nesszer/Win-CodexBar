@@ -649,6 +649,8 @@ impl SettingsView {
     ) -> Stateful<Div> {
         let row = div()
             .id(id)
+            .role(Role::MenuItem)
+            .aria_label(label.clone())
             .h(px(24.0))
             .px(px(8.0))
             .rounded(px(4.0))
@@ -701,6 +703,9 @@ impl SettingsView {
             }));
         let mut el = div()
             .id(id)
+            .role(Role::ComboBox)
+            .aria_label(current.clone())
+            .aria_expanded(open)
             .relative()
             .flex_none()
             .h(px(28.0))
@@ -854,13 +859,16 @@ impl SettingsView {
 
     fn title_bar(&self, cx: &mut Context<Self>) -> Div {
         let pal = self.pal;
-        let history = |id, icon, enabled: bool| {
+        let history = |id, icon, label: SharedString, enabled: bool| {
             let color: Hsla = if enabled {
                 pal.tint(0.82)
             } else {
                 pal.tint(0.3)
             };
-            let el = Self::control(id).child(svg().path(icon).size(px(12.0)).text_color(color));
+            let el = Self::control(id)
+                .role(Role::Button)
+                .aria_label(label)
+                .child(svg().path(icon).size(px(12.0)).text_color(color));
             if enabled {
                 el.hover(|s| s.bg(pal.tint(0.12)))
             } else {
@@ -874,13 +882,19 @@ impl SettingsView {
             .flex()
             .items_center()
             .child(
-                history("nav-back", "icons/nav-back.svg", !self.back.is_empty())
-                    .on_click(cx.listener(|this, _, _, cx| this.go_back(cx))),
+                history(
+                    "nav-back",
+                    "icons/nav-back.svg",
+                    self.t(K::SettingsHistoryBack),
+                    !self.back.is_empty(),
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.go_back(cx))),
             )
             .child(
                 history(
                     "nav-forward",
                     "icons/nav-forward.svg",
+                    self.t(K::SettingsHistoryForward),
                     !self.forward.is_empty(),
                 )
                 .on_click(cx.listener(|this, _, _, cx| this.go_forward(cx))),
@@ -900,6 +914,8 @@ impl SettingsView {
             )
             .child(
                 Self::control("win-min")
+                    .role(Role::Button)
+                    .aria_label(self.t(K::WindowMinimize))
                     .window_control_area(WindowControlArea::Min)
                     .hover(|s| s.bg(pal.tint(0.12)))
                     .child(
@@ -913,6 +929,8 @@ impl SettingsView {
             )
             .child(
                 Self::control("win-close")
+                    .role(Role::Button)
+                    .aria_label(self.t(K::WindowClose))
                     .window_control_area(WindowControlArea::Close)
                     .hover(|s| s.bg(rgb(0xe81123)))
                     .child(
@@ -983,6 +1001,8 @@ impl SettingsView {
                 d.child(
                     div()
                         .id("search-clear")
+                        .role(Role::Button)
+                        .aria_label(self.t(K::ProviderSidebarClearSearch))
                         .flex_none()
                         .size(px(16.0))
                         .rounded_full()
@@ -1146,6 +1166,13 @@ impl SettingsView {
             .child(
                 div()
                     .id("sidebar-sort")
+                    .role(Role::Switch)
+                    .aria_label(self.t(K::SettingsSidebarSortProviders))
+                    .aria_toggled(if sorted {
+                        Toggled::True
+                    } else {
+                        Toggled::False
+                    })
                     .flex_none()
                     .size(px(28.0))
                     .rounded(px(6.0))
@@ -1290,6 +1317,9 @@ impl SettingsView {
         let id = p.id.clone();
         div()
             .id(SharedString::from(format!("provider-{}", p.id)))
+            .role(Role::Tab)
+            .aria_label(p.name)
+            .aria_selected(active)
             .flex_none()
             .h(px(28.0))
             .px(px(8.0))
@@ -1994,6 +2024,8 @@ impl SettingsView {
         let capture_button = |id: &'static str, label: SharedString, weight: f32| {
             div()
                 .id(id)
+                .role(Role::Button)
+                .aria_label(label.clone())
                 .flex_none()
                 .h(px(30.0))
                 .px(px(13.0))
