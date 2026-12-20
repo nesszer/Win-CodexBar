@@ -235,6 +235,8 @@ pub struct SettingsView {
     pub(crate) forward: Vec<Nav>,
     search: String,
     search_focus: FocusHandle,
+    /// Focused on open so key events (Tab) have a path; not itself a tab stop.
+    root_focus: FocusHandle,
     spend_search_focus: FocusHandle,
     popup: Option<Popup>,
     /// The popup the last outside click closed, so the click on its own
@@ -455,6 +457,10 @@ impl SettingsView {
         })
         .detach();
         let search_focus = cx.focus_handle();
+        // Key events start at the focused node, so Tab needs something focused on open.
+        // The root is not a tab stop, so the first Tab lands on the first control.
+        let root_focus = cx.focus_handle();
+        window.focus(&root_focus, cx);
         let mut lap = Instant::now();
         let settings = Settings::load();
         paint_trace("Settings::load", &mut lap);
@@ -483,6 +489,7 @@ impl SettingsView {
             forward: Vec::new(),
             search: String::new(),
             search_focus,
+            root_focus,
             spend_search_focus: cx.focus_handle(),
             popup: None,
             closed: None,
@@ -2253,6 +2260,7 @@ impl Render for SettingsView {
         }
         div()
             .id("settings-root")
+            .track_focus(&self.root_focus)
             .focus_nav()
             .size_full()
             .relative()

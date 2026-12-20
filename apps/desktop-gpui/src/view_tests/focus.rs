@@ -1,0 +1,90 @@
+//! Keyboard focus checks on gpui's test platform: Tab and Shift-Tab move
+//! through the Settings controls, and Enter on the focused About tab opens it.
+
+use gpui::{FocusHandle, KeyBinding, KeyUpEvent, Keystroke, VisualTestContext, WindowHandle};
+use serde_json::Value;
+
+use super::a11y::tree_json;
+use crate::settings_window::{Pane, SettingsView};
+use crate::{FocusNextControl, FocusPrevControl};
+
+fn open_settings() -> (WindowHandle<SettingsView>, VisualTestContext) {
+    let mut cx = super::test_cx();
+    cx.update(|app| {
+        crate::install_store(Vec::new(), None, None, app);
+        // The app binds these in main; the test app skips main, so bind the same keys here.
+        app.bind_keys([
+            KeyBinding::new("tab", FocusNextControl, None),
+            KeyBinding::new("shift-tab", FocusPrevControl, None),
+        ]);
+    });
+    let window = cx.add_window(|window, cx| SettingsView::new(Pane::General, window, cx));
+    cx.run_until_parked();
+    let vcx = VisualTestContext::from_window(window.into(), &cx);
+    (window, vcx)
+}
+
+fn focused_handle(vcx: &mut VisualTestContext) -> Option<FocusHandle> {
+    vcx.update(|window, cx| window.focused(cx))
+}
+
+/// The accessible label of the control that has keyboard focus, read from the a11y tree.
+fn focused_label(vcx: &mut VisualTestContext) -> Option<String> {
+    let tree: Value = serde_json::from_str(&tree_json(vcx)).expect("the tree is valid JSON");
+    let key = tree["gpui_focus"].as_str()?;
+    tree["nodes"][key]["aria"]["label"]
+        .as_str()
+        .map(str::to_owned)
+}
+
+#[test]
+fn tab_and_shift_tab_move_focus_between_controls() {
+    let (_window, mut vcx) = open_settings();
+    let mut visited: Vec<FocusHandle> = Vec::new();
+    for _ in 0..5 {
+        vcx.simulate_keystrokes("tab");
+        vcx.run_until_parked();
+        let handle = focused_handle(&mut vcx).expect("Tab leaves a control focused");
+        if !visited.contains(&handle) {
+            visited.push(handle);
+        }
+    }
+    assert!(
+        visited.len() >= 4,
+        "five Tab presses visit at least 4 controls, got {}",
+        visited.len()
+    );
+
+    let last = focused_handle(&mut vcx).expect("a control is focused");
+    assert_eq!(last, visited[visited.len() - 1]);
+    vcx.simulate_keystrokes("shift-tab");
+    vcx.run_until_parked();
+    let back = focused_handle(&mut vcx).expect("Shift-Tab leaves a control focused");
+    assert_eq!(back, visited[visited.len() - 2]);
+}
+
+#[test]
+fn tab_reaches_the_about_tab_and_enter_opens_it() {
+    let (window, mut vcx) = open_settings();
+    let mut reached = false;
+    for _ in 0..80 {
+        vcx.simulate_keystrokes("tab");
+        vcx.run_until_parked();
+        if focused_label(&mut vcx).as_deref() == Some("About") {
+            reached = true;
+            break;
+        }
+    }
+    assert!(reached, "Tab reaches the About tab within 80 presses");
+
+    // gpui turns Enter into a click on key-up; simulate_keystrokes sends only key-down.
+    vcx.simulate_keystrokes("enter");
+    vcx.simulate_event(KeyUpEvent {
+        keystroke: Keystroke::parse("enter").expect("enter parses"),
+    });
+    vcx.run_until_parked();
+    let pane = window
+        .update(&mut vcx, |view, _, _| view.nav.pane)
+        .expect("settings window should stay open");
+    assert_eq!(pane, Pane::About);
+}
