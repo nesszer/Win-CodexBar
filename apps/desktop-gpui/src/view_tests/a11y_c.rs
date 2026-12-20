@@ -55,6 +55,16 @@ fn settings_menu_bar_pane_labels_its_controls() {
     );
 }
 
+/// Whether some node in the tree carries exactly this accessible label.
+fn has_label(json: &str, label: &str) -> bool {
+    let tree: Value = serde_json::from_str(json).expect("the tree is valid JSON");
+    tree["nodes"]
+        .as_object()
+        .expect("the tree has a nodes map")
+        .values()
+        .any(|node| node["aria"]["label"].as_str() == Some(label))
+}
+
 #[test]
 fn settings_menu_pane_labels_its_controls() {
     let json = pane_tree(Pane::Menu);
@@ -64,4 +74,10 @@ fn settings_menu_pane_labels_its_controls() {
         labeled_count(&json) > SIDEBAR_LABELS,
         "the pane body's controls carry labels"
     );
+    for label in ["Panel scale", "Floating bar opacity", "Floating bar size"] {
+        assert!(
+            has_label(&json, label),
+            "the menu pane has a slider labeled {label:?}"
+        );
+    }
 }

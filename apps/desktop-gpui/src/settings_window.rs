@@ -1070,6 +1070,8 @@ impl SettingsView {
         let reorderable = s.providers_sorted_alphabetically || s.provider_order != default_order();
         let mut filter = div()
             .id("sidebar-filter")
+            .role(Role::Button)
+            .aria_label(self.t(K::ProviderSidebarOptions))
             .relative()
             .flex_none()
             .w(px(18.0))

@@ -573,6 +573,11 @@ impl SettingsView {
             let mut column = div()
                 .id(("trend-bar", index))
                 .role(Role::Button)
+                .aria_label(format!(
+                    "{} {}",
+                    bucket_text(tm, bucket),
+                    cost_text(bucket.total)
+                ))
                 .relative()
                 .flex_1()
                 .h_full()

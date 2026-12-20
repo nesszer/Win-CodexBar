@@ -65,7 +65,10 @@ fn assert_labeled(provider: Option<&str>, expected: &[&str]) {
 
 #[test]
 fn providers_pane_labels_its_controls() {
-    assert_labeled(None, &["Search settings", "General"]);
+    assert_labeled(
+        None,
+        &["Search settings", "General", "Provider list options"],
+    );
     assert_labeled(Some("codex"), &["Enabled", "Refresh usage", "Add account"]);
     // Not Claude: its 30-day chart scans the real ~/.claude logs, which takes minutes on a dev machine.
     assert_labeled(Some("gemini"), &["Enabled", "Refresh"]);

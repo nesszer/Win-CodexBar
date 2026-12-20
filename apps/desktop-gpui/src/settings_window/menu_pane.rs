@@ -671,6 +671,9 @@ impl SettingsView {
         let fill = SLIDER_WIDTH * frac;
         let measured = self.menu.slider_bounds[kind.index()].clone();
         let track = div()
+            .id(("menu-slider", kind.index()))
+            .role(Role::Slider)
+            .aria_label(self.t(kind.label_key()))
             .relative()
             .w(px(SLIDER_WIDTH))
             .h(px(20.))
@@ -799,6 +802,14 @@ enum SliderKind {
 }
 
 impl SliderKind {
+    fn label_key(self) -> K {
+        match self {
+            Self::TrayScale => K::PanelScaleLabel,
+            Self::FloatOpacity => K::FloatBarOpacityAriaLabel,
+            Self::FloatSize => K::FloatBarSizeAriaLabel,
+        }
+    }
+
     fn index(self) -> usize {
         match self {
             Self::TrayScale => 0,

@@ -949,6 +949,7 @@ export const CORE_LOCALE_KEYS = [
   "TrayMoveHandleHint",
   "TrayPanelResetPositionButton",
   "PanelScaleLabel",
+  "PanelMoveHandle",
   "PanelScaleHelper",
   "PanelStyleLabel",
   "PanelStyleHelper",

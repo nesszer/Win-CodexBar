@@ -331,8 +331,14 @@ impl SettingsView {
                 }));
             if mode == Mode::Daily && covered {
                 let series = series.clone();
+                let label = format!(
+                    "{}: {}",
+                    medium_date(series.day(i)),
+                    format_compact(Some(series.cells[i].daily as f64))
+                );
                 cell = cell
                     .role(Role::Button)
+                    .aria_label(label)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         let next = selection_after_activating(
                             &series,

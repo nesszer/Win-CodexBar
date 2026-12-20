@@ -13,7 +13,7 @@
 
 use crate::KeyboardFocus;
 use gpui::{
-    App, Context, FontWeight, Hsla, MouseButton, Pixels, Render, SharedString, Window,
+    App, Context, FontWeight, Hsla, MouseButton, Pixels, Render, Role, SharedString, Window,
     WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowHandle, WindowKind,
     WindowOptions, canvas, div, point, prelude::*, px, rgb, rgba, size, svg,
 };
@@ -497,6 +497,8 @@ impl Render for FloatBar {
         });
         let handle = div()
             .id("floatbar-handle")
+            .role(Role::Button)
+            .aria_label(get_text(current_language(), LocaleKey::FloatBarMoveHandle))
             .flex_none()
             .w(px(10.0 * k))
             .h(px(16.0 * k))

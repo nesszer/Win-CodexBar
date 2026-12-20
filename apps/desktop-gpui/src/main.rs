@@ -668,6 +668,7 @@ impl Panel {
     fn grid(&self, cx: &mut Context<Self>) -> Div {
         let pal = self.pal;
         let overview = Self::grid_item(pal, "grid-overview".into(), self.selected.is_none())
+            .aria_label(get_text(current_language(), LocaleKey::PanelAllProviders))
             .child(
                 div()
                     .mt(px(6.5))
@@ -1415,6 +1416,8 @@ impl Panel {
     ) -> gpui::Stateful<gpui::Div> {
         div()
             .id("panel-move")
+            .role(Role::Button)
+            .aria_label(get_text(current_language(), LocaleKey::PanelMoveHandle))
             .w_full()
             .h(px(18.0))
             .flex()
