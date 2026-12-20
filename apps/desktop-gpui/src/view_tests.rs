@@ -3,6 +3,7 @@
 //! temp file, so `Settings::load` and saves never touch the user's real settings,
 //! the start-at-login Run key or the migration marker.
 
+mod a11y;
 mod panes_a;
 mod panes_b;
 mod settings_changes;
