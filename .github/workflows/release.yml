@@ -94,6 +94,12 @@ jobs:
         env:
           RELEASE_TAG: ${{ steps.release.outputs.tag }}
           RELEASE_SHA: ${{ steps.release.outputs.sha }}
+          CODEXBAR_SENTRY_DSN: ${{ vars.SENTRY_DSN_DESKTOP }}
+          VITE_SENTRY_DSN: ${{ vars.SENTRY_DSN_FRONTEND }}
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          SENTRY_ORG: nesszer
+          SENTRY_PROJECT: win-codexbar-frontend
+          SENTRY_RELEASE: codexbar@${{ steps.release.outputs.version }}
         run: |
           $ErrorActionPreference = 'Stop'
           & powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File scripts/circleci-release-build.ps1 -Tag $env:RELEASE_TAG -Sha $env:RELEASE_SHA -RepoRoot . -OutputDir release-output

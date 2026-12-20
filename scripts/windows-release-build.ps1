@@ -431,6 +431,12 @@ try {
         throw "pnpm tauri build exited with code $tauriExitCode"
     }
 
+    # The webview source maps are uploaded to Sentry, never embedded in the shipped exe.
+    $leakedSourcemaps = @(Get-ChildItem -Path (Join-Path $desktopAppDir "dist") -Filter "*.map" -Recurse -File -ErrorAction SilentlyContinue)
+    if ($leakedSourcemaps.Count -gt 0) {
+        throw "Source maps were found in apps\desktop-tauri\dist and would ship inside the exe: $($leakedSourcemaps[0].FullName)"
+    }
+
     $desktopExe = Join-Path $releaseBinDir "codexbar.exe"
     $legacyDesktopExe = Join-Path $releaseBinDir "codexbar-desktop.exe"
     $releaseExe = Join-Path $releaseBinDir "codexbar-cli.exe"
