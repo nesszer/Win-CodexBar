@@ -1174,6 +1174,8 @@ impl Panel {
 
 impl Render for Panel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        static FIRST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        first_frame_mark(&FIRST, "flyout", window);
         let pal = crate::theme::palette(self.look.theme, window.appearance())
             .with_system_accent(self.system_accent);
         self.pal = pal;
@@ -1680,7 +1682,51 @@ fn settings_override_for_proof(
     codexbar::settings::apply_config_path_env()
 }
 
+/// Process start, for the launch marks below.
+static LAUNCH: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+
+/// One launch-timing line, only when `CODEXBAR_PAINT_TRACE` is set: `1` prints to stderr,
+/// any other value is a file path to append to (a Windows GUI exe has no stderr).
+pub(crate) fn launch_mark(step: &str) {
+    let Some(dest) = std::env::var_os("CODEXBAR_PAINT_TRACE") else {
+        return;
+    };
+    let ms = LAUNCH.get_or_init(Instant::now).elapsed().as_secs_f64() * 1000.0;
+    let wall = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs_f64() * 1000.0)
+        .unwrap_or_default();
+    let line = format!("launch: {step}: {ms:.1} ms @{wall:.1}\n");
+    if dest == "1" {
+        eprint!("{line}");
+    } else if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dest)
+    {
+        use std::io::Write;
+        let _ = f.write_all(line.as_bytes());
+    }
+}
+
+/// Marks the first render of a surface and the frame after it, once per process.
+pub(crate) fn first_frame_mark(
+    flag: &'static std::sync::atomic::AtomicBool,
+    name: &'static str,
+    window: &Window,
+) {
+    if std::env::var_os("CODEXBAR_PAINT_TRACE").is_none()
+        || flag.swap(true, std::sync::atomic::Ordering::Relaxed)
+    {
+        return;
+    }
+    launch_mark(&format!("{name} first render"));
+    window.on_next_frame(move |_, _| launch_mark(&format!("{name} next frame")));
+}
+
 fn main() {
+    LAUNCH.get_or_init(Instant::now);
+    launch_mark("main");
     settings_override_for_proof(std::env::var_os("CODEXBAR_PROOF_MODE").as_deref());
     #[cfg(feature = "snap")]
     if std::env::args().nth(1).as_deref() == Some("--snap") {
@@ -1708,7 +1754,9 @@ fn main() {
     // the window still opens with the data, so the panel height is right.
     let seed_loads = seeded
         .then(|| std::thread::spawn(|| (load_providers(), load_spend(), load_seed_accounts())));
+    launch_mark("platform start");
     application().with_assets(Assets).run(move |cx: &mut App| {
+        launch_mark("app ready");
         // A tray app lives on with no windows open; only Quit ends it.
         cx.set_quit_mode(gpui::QuitMode::Explicit);
         cx.bind_keys([
@@ -1725,6 +1773,7 @@ fn main() {
                 .and_then(|h| h.join().ok())
                 .unwrap_or((Vec::new(), None, None));
         install_store(providers, spend, sources, cx);
+        launch_mark("store installed");
         cx.set_global(Flyout::default());
         single_instance::listen(cx, show_flyout);
         stay_awake::install();
@@ -1742,6 +1791,7 @@ fn main() {
                 open_flyout(None, cx);
             }
         }
+        launch_mark("first window asked");
         // The tray icon, hotkey, HTTP server and saved float bar come after
         // the first window has been asked for, so they don't delay it.
         let bind_port = proof.is_none();
@@ -1754,6 +1804,7 @@ fn main() {
                 .await;
             cx.update(|cx| {
                 tray::install(cx);
+                launch_mark("tray installed");
                 if let Err(e) = hotkey::install(cx) {
                     eprintln!("hotkey: {e}");
                 }

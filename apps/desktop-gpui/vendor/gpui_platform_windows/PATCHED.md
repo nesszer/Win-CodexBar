@@ -7,3 +7,4 @@ This copy implements `frame_waker` and `schedule_frame`: each window has a `fram
 `WindowKind::PopUp` windows are created with `WS_POPUP` instead of style 0. Windows turns style 0 into an overlapped window with a caption, and DWM then draws a light line along the window's top edge (seen on the float bar).
 
 Every change is marked "CodexBar patch". The first commit that adds this folder is the unchanged crate, so `git diff` against it shows the whole patch.
+- `window.rs` `codexbar_trace` and its calls in `window.rs` and `platform.rs`: launch-timing lines (wall-clock ms) appended to the file named by `CODEXBAR_PAINT_TRACE`; no effect when it is unset.

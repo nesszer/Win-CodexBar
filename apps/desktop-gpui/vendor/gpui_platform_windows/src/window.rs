@@ -116,6 +116,21 @@ pub(crate) struct WindowsWindowInner {
     windows_build_number: u32,
 }
 
+/// CodexBar patch: launch-timing line (wall-clock ms) when CODEXBAR_PAINT_TRACE names a file.
+pub(crate) fn codexbar_trace(step: &str) {
+    let Some(dest) = std::env::var_os("CODEXBAR_PAINT_TRACE") else {
+        return;
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs_f64() * 1000.0)
+        .unwrap_or_default();
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dest) {
+        use std::io::Write;
+        let _ = writeln!(f, "vendor: {step}: @{now:.1}");
+    }
+}
+
 impl WindowsWindowState {
     fn new(
         hwnd: HWND,
@@ -149,7 +164,9 @@ impl WindowsWindowState {
         let font_params = system_font_rendering_params();
         #[cfg(feature = "d3d11")]
         let font_params = font_params.into();
+        codexbar_trace("create_renderer start");
         let renderer = graphics.create_renderer(hwnd, font_params)?;
+        codexbar_trace("create_renderer end");
         let callbacks = Callbacks::default();
         let input_handler = None;
         let pending_surrogate = None;
@@ -472,6 +489,7 @@ impl WindowsWindow {
             graphics,
             draw_coordinator,
         } = creation_info;
+        codexbar_trace("window new");
         register_window_class(icon);
         let parent_hwnd = if params.kind == WindowKind::Dialog {
             let parent_window = unsafe { GetActiveWindow() };
@@ -560,6 +578,7 @@ impl WindowsWindow {
             draw_coordinator,
             parent_hwnd,
         };
+        codexbar_trace("CreateWindowExW start");
         let creation_result = unsafe {
             CreateWindowExW(
                 dwexstyle,
@@ -583,7 +602,9 @@ impl WindowsWindow {
         let hwnd = creation_result?;
         let this = this.unwrap();
 
+        codexbar_trace("CreateWindowExW end");
         register_drag_drop(&this)?;
+        codexbar_trace("drag drop registered");
         set_non_rude_hwnd(hwnd, true);
         configure_dwm_dark_mode(hwnd, appearance);
         if params.kind == WindowKind::PopUp {
@@ -597,7 +618,9 @@ impl WindowsWindow {
             if !params.focus {
                 placement.showCmd = SW_SHOWNOACTIVATE.0 as u32;
             }
+            codexbar_trace("SetWindowPlacement start");
             unsafe { SetWindowPlacement(hwnd, &placement)? };
+            codexbar_trace("SetWindowPlacement end");
         } else {
             this.state.initial_placement.set(Some(WindowOpenStatus {
                 placement,
@@ -605,6 +628,7 @@ impl WindowsWindow {
             }));
         }
 
+        codexbar_trace("window new end");
         Ok(Self { inner: this })
     }
 }

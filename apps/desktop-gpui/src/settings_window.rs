@@ -445,6 +445,7 @@ pub fn refresh_interval(s: &Settings) -> Option<Duration> {
 
 impl SettingsView {
     pub(crate) fn new(pane: Pane, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        crate::launch_mark("settings view new");
         cx.observe(&crate::store(cx), |this, _, cx| {
             this.schedule_spend_reload(cx);
             cx.notify();
@@ -2245,6 +2246,8 @@ impl SettingsView {
 
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        static FIRST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        crate::first_frame_mark(&FIRST, "settings", window);
         let pal = crate::theme::palette(self.settings.theme, window.appearance());
         self.pal = pal;
         crate::theme::set_current(pal);

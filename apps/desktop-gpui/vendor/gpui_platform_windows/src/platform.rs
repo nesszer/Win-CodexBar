@@ -429,7 +429,9 @@ impl WindowsPlatform {
     }
 
     fn attach_gpu(&self) -> Result<()> {
+        crate::window::codexbar_trace("graphics session start");
         let graphics = GraphicsSession::new(self.disable_direct_composition)?;
+        crate::window::codexbar_trace("graphics session end");
         let platform_window: SafeHwnd = self.handle.into();
         let validation_number = WPARAM(self.inner.validation_number);
         let device_monitor = graphics.device_monitor(move |recovered| {
