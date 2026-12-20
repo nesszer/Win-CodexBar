@@ -867,7 +867,7 @@ impl CodexParserState {
                     if self.previous_totals.is_none()
                         && (super::paginated_guardian(payload) || continuation)
                     {
-                        self.paginated_continuation = true;
+                        ledger.pending_paginated_opening = true;
                     }
                 }
                 true
@@ -987,6 +987,9 @@ impl CodexParserState {
             .or(current_turn)
             .or(ledger.turn_id())
             .map(str::to_string);
+        if total.is_some() && last.is_none() {
+            ledger.pending_paginated_opening = false;
+        }
         let usage = last.unwrap_or(CodexTotals {
             input,
             cached,
@@ -1176,11 +1179,18 @@ impl CodexParserState {
         total: CodexTotals,
         last: CodexTotals,
     ) {
-        if !self.paginated_continuation || self.paginated_baseline_checked {
+        let pending_opening = self
+            .request_ledger
+            .as_ref()
+            .is_some_and(|ledger| ledger.pending_paginated_opening);
+        if !(self.paginated_continuation || pending_opening) || self.paginated_baseline_checked {
             return;
         }
         self.paginated_baseline_checked = true;
         if total.input < last.input || total.cached < last.cached || total.output < last.output {
+            if let Some(ledger) = self.request_ledger.as_mut() {
+                ledger.pending_paginated_opening = false;
+            }
             return;
         }
         let local_inherited = CodexTotals {

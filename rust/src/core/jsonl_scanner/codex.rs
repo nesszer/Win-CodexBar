@@ -368,9 +368,23 @@ impl JsonlScanner {
     pub(crate) fn read_codex_session_metadata(
         file_path: &Path,
     ) -> std::io::Result<CodexSessionMetadata> {
+        Self::read_codex_metadata(file_path, Some(file_path))
+    }
+
+    /// Typed records name the original thread, even in a suffixed segment.
+    pub(crate) fn read_codex_request_thread_id(
+        file_path: &Path,
+    ) -> std::io::Result<Option<String>> {
+        Ok(Self::read_codex_metadata(file_path, None)?.session_id)
+    }
+
+    fn read_codex_metadata(
+        file_path: &Path,
+        lineage_path: Option<&Path>,
+    ) -> std::io::Result<CodexSessionMetadata> {
         match File::open(file_path) {
             Ok(file) => {
-                Self::read_codex_session_metadata_prefix(&mut BufReader::new(file), file_path)
+                Self::read_codex_session_metadata_prefix(&mut BufReader::new(file), lineage_path)
             }
             Err(error)
                 if error.kind() == std::io::ErrorKind::NotFound
@@ -380,7 +394,7 @@ impl JsonlScanner {
             {
                 let mut reader =
                     CodexZstReader::open(&codex_zst_twin_path(file_path)).map_err(|_| error)?;
-                Self::read_codex_session_metadata_prefix(&mut reader, file_path)
+                Self::read_codex_session_metadata_prefix(&mut reader, lineage_path)
             }
             Err(error) => Err(error),
         }
@@ -388,7 +402,7 @@ impl JsonlScanner {
 
     fn read_codex_session_metadata_prefix<R: BufRead>(
         reader: &mut R,
-        file_path: &Path,
+        lineage_path: Option<&Path>,
     ) -> std::io::Result<CodexSessionMetadata> {
         let mut bytes_examined = 0_usize;
 
@@ -463,7 +477,7 @@ impl JsonlScanner {
                 .flatten();
             return Ok(CodexSessionMetadata {
                 session_id: payload
-                    .and_then(|value| paginated_segment(file_path, value))
+                    .and_then(|value| paginated_segment(lineage_path?, value))
                     .map(str::to_owned)
                     .or_else(|| {
                         session_meta_field(&obj, payload, &["id", "session_id", "sessionId"])

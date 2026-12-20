@@ -137,6 +137,27 @@ fn tokens_since(records: &[CodexUsageRecord], timestamp: &str) -> i64 {
 }
 
 #[test]
+fn paginated_opening_mirrors_only_the_last_owned_request() {
+    let mut lines = header();
+    lines[0]["payload"] = json!({
+        "id": "synthetic-thread", "session_id": "synthetic-thread",
+        "history_mode": "paginated", "thread_source": "user",
+        "history_base": {"thread_id": "synthetic-thread"}
+    });
+    lines.push(record("a", TIMESTAMP_A, [30, 0, 0, 0], [130, 0, 0, 0]));
+    assert_eq!(tokens_of(&parse(&lines)), 30);
+    let mut single = lines.clone();
+    single.push(legacy(TIMESTAMP_A, [30, 0, 0, 0], [130, 0, 0, 0]));
+    assert_eq!(tokens_of(&parse(&single)), 30);
+    lines.push(record("b", TIMESTAMP_B, [5, 0, 0, 0], [135, 0, 0, 0]));
+    assert_eq!(tokens_of(&parse(&lines)), 35);
+    lines.push(legacy(TIMESTAMP_B, [5, 0, 0, 0], [135, 0, 0, 0]));
+    assert_eq!(tokens_of(&parse(&lines)), 35);
+    lines.push(legacy(TIMESTAMP_C, [7, 0, 0, 0], [142, 0, 0, 0]));
+    assert_eq!(tokens_of(&parse(&lines)), 42);
+}
+
+#[test]
 fn request_ledger_recovers_reset_counters_without_counting_both_formats() {
     let requests = [
         (

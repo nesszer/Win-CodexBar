@@ -178,7 +178,10 @@ fn paginated_guardian_and_continuation_count_only_owned_deltas() {
             .path()
             .join(format!("rollout-2026-10-10T10-01-00-{suffix}.jsonl"));
         let meta = serde_json::json!({"type": "session_meta", "payload": payload});
-        let mut body = format!("{meta}\n");
+        let context = serde_json::json!({"type": "turn_context", "payload": {"model": "gpt-5"}});
+        let mut body = format!("{meta}\n{context}\n");
+        std::fs::write(&path, &body).unwrap();
+        let prefix = JsonlScanner::parse_codex_file(&path, &range, 0, None, None).unwrap();
         for (second, total, last) in [(1, opening + 30, 30), (2, opening + 35, 5)] {
             let row = serde_json::json!({
                 "type": "event_msg",
@@ -198,5 +201,28 @@ fn paginated_guardian_and_continuation_count_only_owned_deltas() {
         let parsed = JsonlScanner::parse_codex_file(&path, &range, 0, None, None).unwrap();
         let inputs: Vec<_> = parsed.records.iter().map(|(row, _)| row.input).collect();
         assert_eq!(inputs, [30, 5]);
+        assert_eq!(
+            JsonlScanner::read_codex_request_thread_id(&path).unwrap().as_deref(),
+            payload["id"].as_str()
+        );
+        let saved = serde_json::to_vec(&prefix.request_ledger).unwrap();
+        let resumed = JsonlScanner::parse_codex(
+            &path,
+            &range,
+            CodexParseMode::Standard {
+                start_offset: prefix.parsed_bytes,
+                initial_model: prefix.last_model,
+                initial_totals: prefix.last_totals,
+                previous_token_timestamp: prefix.last_token_timestamp,
+                token_timestamps_monotonic: prefix.token_timestamps_monotonic,
+                request_ledger: serde_json::from_slice(&saved).unwrap(),
+            },
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        let appended: Vec<_> = resumed.records.iter().map(|(row, _)| row.input).collect();
+        assert_eq!(appended, inputs);
     }
 }
