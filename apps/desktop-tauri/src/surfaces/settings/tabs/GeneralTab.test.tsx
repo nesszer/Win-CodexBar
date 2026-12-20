@@ -95,6 +95,7 @@ const settings: SettingsSnapshot = makeSettings({
   trayPanelMovable: false,
   powertoysStatusPipeEnabled: false,
   shareUsageWithCli: false,
+  errorReportingEnabled: false,
   hidePersonalInfo: false,
   autoDownloadUpdates: false,
   installUpdatesOnQuit: false,

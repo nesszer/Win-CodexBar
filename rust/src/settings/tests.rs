@@ -52,6 +52,14 @@ fn test_settings_default() {
         settings.low_power_mode_preference,
         LowPowerModePreference::Off
     );
+    assert!(!settings.error_reporting_enabled);
+}
+
+#[test]
+fn error_reporting_is_off_by_default() {
+    assert!(!Settings::default().error_reporting_enabled);
+    // A settings file written before the switch existed keeps it off.
+    assert!(!defaulted().error_reporting_enabled);
 }
 
 #[test]

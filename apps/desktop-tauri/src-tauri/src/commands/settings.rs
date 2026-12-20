@@ -91,6 +91,7 @@ pub struct SettingsUpdate {
     pub tray_panel_movable: Option<bool>,
     pub powertoys_status_pipe_enabled: Option<bool>,
     pub share_usage_with_cli: Option<bool>,
+    pub error_reporting_enabled: Option<bool>,
     pub claude_avoid_keychain_prompts: Option<bool>,
     pub claude_allow_reading_claude_code_credentials: Option<bool>,
     pub claude_swap_enabled: Option<bool>,
@@ -608,6 +609,9 @@ impl SettingsUpdate {
         }
         if let Some(v) = self.share_usage_with_cli {
             settings.share_usage_with_cli = v;
+        }
+        if let Some(v) = self.error_reporting_enabled {
+            settings.error_reporting_enabled = v;
         }
         if let Some(v) = self.claude_avoid_keychain_prompts {
             settings.set_claude_avoid_keychain_prompts(v);

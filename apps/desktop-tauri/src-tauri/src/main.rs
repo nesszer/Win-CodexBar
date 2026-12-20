@@ -124,6 +124,7 @@ macro_rules! bridge_commands {
         commands::set_active_token_account,
         commands::set_token_account_claude_config_dir,
         commands::get_app_info,
+        commands::get_error_reporting_config,
         commands::get_safe_diagnostics,
         commands::get_provider_chart_data,
         commands::get_provider_local_usage_summary,
@@ -307,7 +308,8 @@ fn main() {
     // SAFETY: runs before any thread spawns; no concurrent env access exists.
     unsafe { std::env::set_var("CODEXBAR_PROCESS", "desktop") };
     codexbar::logging::install_panic_hook();
-    codexbar::logging::init(false, false).expect("failed to initialize logging");
+    codexbar::logging::init_with_error_reporting(false, false)
+        .expect("failed to initialize logging");
 
     let proof_config = proof_harness::ProofConfig::from_env();
     let is_proof_mode = proof_config.is_some();
@@ -318,6 +320,19 @@ fn main() {
     let mut settings = codexbar::settings::Settings::load();
     settings.apply_display_mode_fold_migration();
     settings.apply_quota_warning_migration();
+    // Opt-in and read once here: the guard must outlive the event loop, and a
+    // settings change takes effect on the next launch.
+    let _error_reporting_guard =
+        codexbar::error_reporting::init(&codexbar::error_reporting::ErrorReportingConfig {
+            enabled: settings.error_reporting_enabled,
+            dsn: option_env!("CODEXBAR_SENTRY_DSN"),
+            release: codexbar::error_reporting::release_name(env!("CARGO_PKG_VERSION")),
+        });
+    // TEMP SENTRY TEST TRIGGER start
+    if codexbar::error_reporting::is_active() && codexbar::error_reporting::test_error_requested() {
+        codexbar::error_reporting::capture_test_error();
+    }
+    // TEMP SENTRY TEST TRIGGER end
     let launch = launch_behavior(
         force_start_visible,
         settings.start_minimized,
@@ -521,6 +536,9 @@ fn main() {
             if matches!(event, tauri::RunEvent::Exit) {
                 stay_awake::shutdown();
                 http_server_controller_for_exit.shutdown();
+                // Windows exits through `process::exit`, so the init guard's
+                // Drop never runs; give queued reports a moment to send.
+                codexbar::error_reporting::flush(std::time::Duration::from_secs(2));
             }
         });
 }

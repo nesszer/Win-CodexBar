@@ -274,6 +274,11 @@ export function createProofRouter(
     check_for_updates: proofUpdateState,
     dismiss_update: proofUpdateState,
     get_app_info: () => proofAppInfo(appVersion),
+    get_error_reporting_config: () => ({
+      enabled: false,
+      release: `codexbar@${appVersion}`,
+      testErrorRequested: false,
+    }),
     get_deepseek_pricing_status: () => null,
     get_stay_awake_status: () => false,
     get_http_server_state: () => httpServer,

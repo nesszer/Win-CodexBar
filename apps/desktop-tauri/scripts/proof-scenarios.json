@@ -962,6 +962,20 @@
       ]
     },
     {
+      "name": "settings-advanced-error-reporting",
+      "query": "window=settings&tab=advanced&theme=dark",
+      "size": [880, 620],
+      "steps": [
+        { "expectText": ["Send error reports", "Cookies, API keys, tokens, emails and request contents are removed first."] },
+        { "expectSelector": "input[aria-label=\"Send error reports\"]:not(:checked)" },
+        { "screenshot": "settings-advanced-error-reporting-off" },
+        { "click": { "selector": "input", "label": "Send error reports" } },
+        { "expectCall": { "cmd": "update_settings", "args": { "patch": { "errorReportingEnabled": true } } } },
+        { "expectSelector": "input[aria-label=\"Send error reports\"]:checked" },
+        { "screenshot": "settings-advanced-error-reporting-on" }
+      ]
+    },
+    {
       "name": "settings-usage-spend-tool-activity",
       "query": "window=settings&tab=usageSpend&fixture=codex-tool-activity&theme=dark",
       "size": [880, 900],
