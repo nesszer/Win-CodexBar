@@ -234,20 +234,22 @@ fn toggle_provider(id: &str, cx: &mut App) {
 
 /// Redraw the icon, tooltip and menu from the store and saved settings.
 pub fn sync(cx: &mut App) {
+    // No tray icon (not created yet, creation failed, or a view test): nothing
+    // to update, so skip the settings load and the native menu build.
+    let Some(Tray(Some(tray))) = cx.try_global::<Tray>() else {
+        return;
+    };
     let settings = Settings::load();
     let s = crate::store(cx).read(cx);
     let plan = crate::tray_plan::resolve(&settings, &s.providers);
     let tip = crate::tray_plan::tooltip(&settings, &s.providers);
-    let menu = build_menu(&settings, &plan.status_rows);
-    if let Some(Tray(Some(tray))) = cx.try_global::<Tray>() {
-        if let Some(icon) = icon_of(&plan) {
-            let _ = tray.set_icon(Some(icon));
-        }
-        let _ = tray.set_tooltip(Some(tip.clone()));
-        if let Some(menu) = menu {
-            proof_dump(&menu, &tip);
-            tray.set_menu(Some(Box::new(menu)));
-        }
+    if let Some(icon) = icon_of(&plan) {
+        let _ = tray.set_icon(Some(icon));
+    }
+    let _ = tray.set_tooltip(Some(tip.clone()));
+    if let Some(menu) = build_menu(&settings, &plan.status_rows) {
+        proof_dump(&menu, &tip);
+        tray.set_menu(Some(Box::new(menu)));
     }
 }
 
