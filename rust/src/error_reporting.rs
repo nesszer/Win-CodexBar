@@ -339,10 +339,10 @@ mod tests {
 
     #[test]
     fn scrub_text_redacts_secrets_emails_jwt_and_user_dirs() {
-        let jwt = "eyJhbGciOiJIUzI1Ni5yZXN0.SflKxwRJMGdKU0FrZQ";
+        let jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJMGdKU0FrZQ";
         let input = format!(
-            "Bearer abc123def; Cookie: a=b; key sk-test12345678; mail user@example.com; \
-             jwt {jwt}; path C:\\Users\\alice\\x and /Users/alice/x"
+            "Bearer abc123def; key sk-test12345678; mail user@example.com; \
+             jwt {jwt}; path C:\\Users\\alice\\x and /Users/alice/x; Cookie: a=b"
         );
         let scrubbed = scrub_text(&input);
         for leaked in [
@@ -380,7 +380,7 @@ mod tests {
         };
         event.exception.values.push(Exception {
             ty: "ProviderError".to_string(),
-            value: Some("token eyJhbGciOiJIUzI1Ni5yZXN0.SflKxwRJMGdKU0FrZQ rejected".to_string()),
+            value: Some("token eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJMGdKU0FrZQ rejected".to_string()),
             ..Default::default()
         });
         event.breadcrumbs.values.push(Breadcrumb {
