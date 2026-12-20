@@ -1183,6 +1183,7 @@ impl Render for Panel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         static FIRST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         first_frame_mark(&FIRST, "flyout", window);
+        launch_mark("flyout render");
         let pal = crate::theme::palette(self.look.theme, window.appearance())
             .with_system_accent(self.system_accent);
         self.pal = pal;
@@ -1599,6 +1600,7 @@ pub(crate) fn build_panel(
 }
 
 fn open_flyout(anchor: Option<tray::Anchor>, cx: &mut App) {
+    launch_mark("flyout open asked");
     let settings = codexbar::settings::Settings::load();
     if !seed_mode() && settings.refresh_all_providers_on_menu_open {
         refresh_providers_if_stale(&settings.get_enabled_provider_ids(), cx);
@@ -1629,35 +1631,35 @@ fn open_flyout(anchor: Option<tray::Anchor>, cx: &mut App) {
         },
         move |window, cx| {
             window_place::pin_origin(window, bounds.origin, cx);
+            // Without this the first paint can find nothing dirty and show a
+            // blank window until something else invalidates it (70-130 ms on
+            // the first open after Settings prewarms).
+            window.on_next_frame(|window, _| window.refresh());
+            // A registry read (microseconds): read it here so the first frame
+            // already has the accent. Fetching it async held the first real
+            // paint until the task came back, ~130 ms on a cold open.
+            let system_accent = codexbar::system_accent::system_accent_color();
             cx.new(|cx| {
-                build_panel(
+                let mut panel = build_panel(
                     parts,
                     grows_up,
                     FlyoutMode::Live { blur_dismiss },
                     window,
                     cx,
-                )
+                );
+                panel.system_accent = system_accent;
+                panel
             })
         },
     );
-    let accent_task = cx
-        .background_executor()
-        .spawn(async { codexbar::system_accent::system_accent_color() });
     cx.spawn(async move |cx| {
         let opened = opened.await;
-        let system_accent = accent_task.await;
         cx.update(|cx| {
             let flyout = cx.default_global::<Flyout>();
             flyout.opening = false;
             match opened {
                 Ok(handle) => {
                     flyout.handle = Some(handle);
-                    handle
-                        .update(cx, |panel, _, cx| {
-                            panel.system_accent = system_accent;
-                            cx.notify();
-                        })
-                        .ok();
                     if blur_dismiss {
                         handle
                             .update(cx, |_, window, _| window.activate_window())
@@ -1835,7 +1837,8 @@ fn main() {
             // Keep a hidden Settings window ready so opening it only shows it.
             // Proof mode settings-warm:<tab> opens it from warm 2 s later (timing runs).
             let warm_proof = warm_settings_proof();
-            if opens_floatbar || warm_proof.is_some() {
+            let no_warm = std::env::var_os("CODEXBAR_NO_WARM_SETTINGS").is_some();
+            if (opens_floatbar && !no_warm) || warm_proof.is_some() {
                 cx.background_executor()
                     .timer(Duration::from_millis(1000))
                     .await;

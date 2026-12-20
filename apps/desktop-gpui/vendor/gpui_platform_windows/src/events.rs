@@ -1384,7 +1384,9 @@ impl WindowsWindowInner {
             // `begin_vsync_thread`), so the deferred frame still gets drawn,
             // at most one vsync late.
             unsafe { ValidateRect(Some(handle), None).ok().log_err() };
-            self.state.frame_wanted.store(true, std::sync::atomic::Ordering::Release);
+            self.state
+                .frame_wanted
+                .store(true, std::sync::atomic::Ordering::Release);
             wake_vsync_thread();
             return Some(0);
         };
@@ -1412,14 +1414,14 @@ impl WindowsWindowInner {
             (None, FrameRequestSource::NativeCallback),
             |(at, source)| (Some(at), source),
         );
-        crate::window::codexbar_trace("draw start");
+        crate::window::codexbar_trace(&format!("draw start {:?}", handle.0));
         request_frame(RequestFrameOptions {
             require_presentation: false,
             force_render,
             signal_at,
             signal_source,
         });
-        crate::window::codexbar_trace("draw end");
+        crate::window::codexbar_trace(&format!("draw end {:?}", handle.0));
 
         self.state.callbacks.request_frame.set(Some(request_frame));
         self.update_ime_enabled(handle);

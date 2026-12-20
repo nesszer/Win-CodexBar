@@ -2335,6 +2335,7 @@ impl SettingsView {
 
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::launch_mark("settings render");
         static FIRST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         crate::first_frame_mark(&FIRST, "settings", window);
         let pal = crate::theme::palette(self.settings.theme, window.appearance());
