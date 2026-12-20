@@ -43,9 +43,9 @@ From the code's own "Not ported" notes, plus what the Tauri shell has and GPUI d
 
 ### Stage 4: proof without a webview (normal)
 `pnpm proof:check`, Vitest and the frontend CI job test the React UI, so they retire with it. Replace them with:
-- GPUI view tests (`TestAppContext`) for pane state, run in `cargo test`. Check that they run headless on the CircleCI Windows image first; this is untested.
+- GPUI view tests (`TestAppContext`) for pane state, run in `cargo test`. They run headless on the CircleCI Windows image (`ci-tests-a`, 365 tests on 2026-12-21).
 - The GPUI proof mode, which already has `CODEXBAR_PROOF_MODE`, seeds, `CODEXBAR_PROOF_WINDOW_ORIGIN` and the tray menu dump, plus the eval's `live-check.ps1` passes (snap, move, click, drag, fbdrag) as the CUA loop in the VM.
-- Update `docs/WINDOWS_PROOF.md` and the AGENTS.md proof sections.
+- Update `docs/WINDOWS_PROOF.md` and the AGENTS.md proof sections. Done 2026-12-21: "GPUI shell proof" in WINDOWS_PROOF.md; the Tauri sections are labelled and stay until stage 6.
 
 ### Stage 5: packaging (normal)
 - In `scripts/windows-release-build.ps1`, replace `pnpm tauri build --no-bundle` with `cargo build --release -p codexbar-desktop-gpui` and copy that exe to `codexbar.exe`. Keep Inno Setup, the portable zip, signing and `verify-windows-executables.ps1`.

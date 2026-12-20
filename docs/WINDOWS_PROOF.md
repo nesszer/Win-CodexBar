@@ -4,6 +4,8 @@ Unit tests and `scripts/local-check.ps1` don't prove tray, Settings, float bar, 
 
 ## The proof loop
 
+This loop applies to the Tauri shell (`apps/desktop-tauri`). That shell retires at GPUI migration stage 6 (`apps/desktop-gpui/MIGRATION.md`). For the GPUI shell, see [GPUI shell proof](#gpui-shell-proof).
+
 1. **Rebuild.** Build a desktop binary that includes the change:
 
    ```powershell
@@ -18,6 +20,8 @@ Unit tests and `scripts/local-check.ps1` don't prove tray, Settings, float bar, 
 6. **Attach the proof** to the PR: CDP assertions and CUA screenshots. List what the proof doesn't cover, such as tray icon or tray menu pixels. If CUA can't run, say why and attach equivalent manual proof, as the PR template asks.
 
 ## Proof mode
+
+The variables and tab list in this section apply to the Tauri shell. The GPUI shell's proof variables are under [GPUI shell proof](#gpui-shell-proof).
 
 `CODEXBAR_PROOF_MODE` opens one surface at startup and keeps it open for automation. In proof mode the app:
 
@@ -158,6 +162,8 @@ $env:CODEXBAR_CONFIG = Join-Path $proofHome 'settings.json'
 
 ## Drive the app
 
+The CDP part of this section applies to the Tauri shell, which runs in WebView2. The GPUI shell has no webview; its checks are under [GPUI shell proof](#gpui-shell-proof).
+
 Drive the app without taking the user's focus or keyboard. Don't use cua-driver's `bring_to_front`, foreground mode, `hotkey` or `type_text`.
 
 The one exception is the global-shortcut checks in the [checklist](#checklist) (`runtime.shortcut-capture-records` and `runtime.shortcut-toggles-panel`). They test a system-wide key binding, so they need a real key press on a Windows desktop. Run them by hand, and note in the PR that they were a manual check. Don't use `hotkey` or `type_text` for them.
@@ -237,20 +243,95 @@ pnpm --dir apps/desktop-tauri run tauri:build
 
 `tauri:build` makes no installer. The release builder makes the Inno Setup installer, the portable binary and the CLI zip.
 
-## GPUI spike proof
+## GPUI shell proof
 
-`scripts/gpui-live-check.ps1` live-checks the GPUI desktop app (`codexbar-desktop-gpui.exe`) on a Windows desktop. Run it in PowerShell from the repo root:
+The GPUI shell is `apps/desktop-gpui`: crate `codexbar-desktop-gpui`, exe `codexbar-desktop-gpui.exe`. It has no webview, so CDP and `pnpm proof:check` don't apply to it. The Tauri shell stays in the repo until migration stage 6 (`apps/desktop-gpui/MIGRATION.md`). The GPUI proof has five parts.
+
+### 1. View tests
+
+Run `cargo test -p codexbar-desktop-gpui`. The tests in `apps/desktop-gpui/src/view_tests.rs` render views on GPUI's test context (`TestAppContext`). They open no real window, and CircleCI's `ci-tests-a` slice runs them on its Windows image.
+
+- `a11y`, `a11y_a`, `a11y_b`, `a11y_c`, `a11y_d`: accessibility tree checks on GPUI's test platform. The tree is read back as JSON. Every clickable Usage & Spend control has an accessible name, except the icon-only ids listed in `a11y_b.rs`.
+- `focus`, `keyboard`: Tab and Shift-Tab through Settings controls; every clickable control is also a Tab stop.
+- `panes_a`, `panes_b`: open each Settings pane. These only read settings and never call `SettingsView::update` or `Settings::save`.
+- `settings_changes`: changes settings through `SettingsView::update`. Each test holds `save_lock()`.
+- `spend_keys`: Usage & Spend keyboard checks on synthetic data.
+
+Rules for new view tests:
+
+- Start from `test_cx()`. It points settings at a temp file, not the real `%APPDATA%\CodexBar`.
+- A test that changes settings holds `save_lock()`.
+- Load usage data through `set_spend_summary_for_test` (test-only). Don't read real usage logs or depend on a real sign-in. CI runners have none: a check for the Codex "Refresh usage" button passed on a dev machine and failed on CircleCI, because that button sits on each signed-in account row.
+- Don't open the Claude provider detail in a test. Its 30-day chart scans the real `~/.claude` logs, which takes minutes on a dev machine.
+
+### 2. Proof mode env vars
+
+Read in `apps/desktop-gpui/src/main.rs` unless noted.
+
+- `CODEXBAR_PROOF_MODE`: a blank value doesn't count; any non-blank value does. `settings:<tab>` opens Settings on that pane. `settings:providers:<id>` also selects that provider. `settings-warm:<tab>` opens that pane from the warm window. `floatbar` selects the float bar proof. Proof runs skip the warm flyout and don't bind the HTTP port. Seed runs and proof runs both turn off blur-dismiss.
+- Settings tab ids (`apps/desktop-gpui/src/settings_window.rs`, `Pane::from_id`): `usageSpend`, `notifications`, `menuBar`, `menu`, `advanced`, `hooks`, `about`, `providers`. Any other id opens General.
+- `CODEXBAR_CONFIG`: a settings file path. Applied only in proof mode.
+- `CODEXBAR_SEED_USAGE_JSON`: a usage seed file. The app shows it instead of live data and opens the flyout at launch.
+- `CODEXBAR_SEED_ACCOUNTS_JSON`, `CODEXBAR_SEED_SPEND_JSON`: seed files for accounts and spend.
+- `CODEXBAR_PROOF_WINDOW_ORIGIN=<x>,<y>`: physical pixels. The flyout opens at that point. Without it, the panel centers on the tray icon.
+- `CODEXBAR_PROOF_TRAY_MENU_DUMP=<abs path>`: writes the live tray menu as JSON (`apps/desktop-gpui/src/tray.rs`, proof only).
+- `CODEXBAR_NO_WARM_FLYOUT`: turns off the warm flyout (A/B only).
+- `CODEXBAR_PAINT_TRACE`: `1` prints launch timing to stderr. Any other value is a file path that timing lines are appended to.
+
+### 3. Native checks
+
+`scripts/gpui-live-check.ps1` checks the GPUI exe on a Windows desktop. Run it in PowerShell from the repo root:
 
 ```powershell
 .\scripts\gpui-live-check.ps1 -Exe <abs path>\codexbar-desktop-gpui.exe -Out <folder> -Pass snap
 ```
 
 - `-Exe` (required) is the built GPUI exe. `-Out` is the screenshot folder (default: a temp folder). `-Seed` sets `CODEXBAR_SEED_USAGE_JSON` to a synthetic usage file.
-- `-Pass`: `snap` (settings panes and flyout, dark and light), `move` (flyout moved, then reopened from `window_geometry.json`), `click` (copy button; needs `LIVE_COPY_X`, `LIVE_COPY_Y`, optional `LIVE_COPY_SCROLL`), `floatbar` (topmost, no focus, idle CPU and memory), `drag` and `fbdrag` (real mouse drags; need `DRAG_GRIP_Y`, and `fbdrag` needs `DRAG_FORCE=1`).
-- `-AllowInput` is required for `drag` and `fbdrag`. Those passes move the real mouse; without the switch they print `SKIP`. `drag` also skips while input was seen in the last 2 minutes or a game is in front. The other passes never move the mouse, send keys or take focus.
-- Isolation: the script points `CODEXBAR_CONFIG` at a temp `settings.json` and always launches in proof mode, because the app reads that variable only in proof mode. The real `%APPDATA%\CodexBar` settings and geometry files are copied to `.live.bak` first and restored in `finally` (#1312). Start at login is never changed.
+- `-Pass`: `snap`, `move`, `click` (needs `LIVE_COPY_X`, `LIVE_COPY_Y`, optional `LIVE_COPY_SCROLL`), `floatbar`, `drag` and `fbdrag` (need `DRAG_GRIP_Y`; `fbdrag` needs `DRAG_FORCE=1`). Check each pass's header in the script for what it asserts.
+- The other passes don't move the mouse or send keys (see the script for the details).
+- Isolation: the script points `CODEXBAR_CONFIG` at a temp `settings.json`. It copies the real `%APPDATA%\CodexBar` settings and geometry files to `.live.bak` first and restores them in `finally` (#1312). Start at login is never changed.
 - Output: one `PASS <check>` or `FAIL <check>: <why>` line per check. The exit code is 1 if any check fails. Clipboard content is never printed.
-- GPUI proof mode honors `CODEXBAR_CONFIG` the same way the Tauri shell does: it applies only when `CODEXBAR_PROOF_MODE` is set and non-blank.
+
+UI Automation reads the GPUI windows through AccessKit. The tree fills lazily: the first `FindAll` on a fresh window can return 0 controls. Query once, wait about 3 s, then query again.
+
+The #1312 rule applies to every GPUI proof run that changes settings or geometry, not only this script: copy the real files aside and restore them in a `finally` block after the app exits.
+
+### 4. Eval scripts
+
+`apps/desktop-gpui/eval/` holds comparison and check scripts. Most compare the GPUI exe with the Tauri exe on the same seed. Each script's header comment says what it measures and its inputs.
+
+- `accounts-check.ps1`: Overview "Show all accounts" on and off, from `seed-accounts*.json`. The answer key is the Tauri DOM. Restores settings (#1312).
+- `cards-check.ps1`: card details on `seed4.json`, read only. Restores settings (#1312).
+- `eval.ps1`: one shell per run. Measures time to window handle, time to first paint, process-tree memory and idle CPU. `-Label gpui|tauri -Exe -Seed [-Runs 5]`.
+- `floatbar-check.ps1`: float bar rect, extended styles, focus, pixels, memory and CPU for both shells. Restores settings in `finally` (#1312).
+- `hotkey-check.ps1`: GPUI global hotkey, in the background. `RegisterHotKey` for Ctrl+Shift+U fails with error 1409 while the app runs. The check sends `WM_HOTKEY` to the global-hotkey window.
+- `live-check.ps1`: live check of the GPUI views with background screenshots and settings read back. Restores `settings.json` and `window_geometry.json` in `finally` (#1312).
+- `settings-check.ps1`: Settings > General screenshots and background clicks. Restores settings (#1312). Start at login is not clicked.
+- `trace.ps1`: first-paint trace per run, with PNG output. `-Exe -Seed -Out -Tag [-Runs 3]`.
+- `trayicon-check.ps1`: tray icon check for both shells on the same seed. Reads the live menu through `CODEXBAR_PROOF_TRAY_MENU_DUMP` and diffs a pixel crop of GPUI against Tauri. Restores settings (#1312).
+- `tray-check.ps1`: live-mode tray check for GPUI, no seed. Left click opens the flyout, a second click hides it, and focus loss hides it. Samples memory and CPU.
+
+Also in the folder, without a summary here: `click-check.ps1`, `interact.ps1`, `usage-check.ps1`, `usage-rich-check.ps1`, `gpui-ref.ps1`, `tauri-ref.ps1`.
+
+### 5. Build the exe
+
+`apps/desktop-gpui/vm-build.cmd` builds in the Windows VM. It:
+
+1. Mirrors the repo from the Mac share `\\Mac\Home\Downloads\gpui-spike-xfer` to `%USERPROFILE%\wcb-gpui`.
+2. Sets `CARGO_TARGET_DIR=%USERPROFILE%\cargo-target\gpui-spike`.
+3. Runs `cargo +stable build --release` (log: `build.log`), then `cargo +stable test --release` (log: `test.log`).
+4. Copies both logs back to the share and prints the BUILD and TEST exit codes.
+
+The exe is then `%CARGO_TARGET_DIR%\release\codexbar-desktop-gpui.exe`, the input to the passes above.
+
+From a Mac, cross-compiling with `cargo xwin` is faster than a VM build. GPUI 0.3.0 needs Rust 1.100.1 or newer:
+
+```bash
+CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS="-C target-feature=+crt-static" \
+  cargo +1.100.1 xwin build --target x86_64-pc-windows-msvc -p codexbar-desktop-gpui --profile release-gpui
+```
+
+Copy the exe to the VM share and run it there.
 
 ## Windows VM on a Mac (Parallels)
 
@@ -308,6 +389,8 @@ scripts/vm.sh run 'cargo test -p codexbar-providers providers::claude'
 ---
 
 ## 5. Mocked-IPC proof build
+
+This section applies to the Tauri shell only.
 
 `apps/desktop-tauri/proof.html` runs the real React surfaces in any browser.
 The Tauri bridge is replaced by `mockIPC` / `mockWindows` from
