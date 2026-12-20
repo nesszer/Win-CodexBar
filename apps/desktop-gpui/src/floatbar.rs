@@ -700,8 +700,8 @@ const SETTLE: Duration = Duration::from_secs(3);
 /// A drag writes its final position once it has been still this long.
 const SAVE_DEBOUNCE: Duration = Duration::from_millis(500);
 
-fn saved_path() -> Option<PathBuf> {
-    codexbar::logging::settings_dir().map(|d| d.join(POSITION_FILE))
+pub(crate) fn saved_path() -> Option<PathBuf> {
+    codexbar::settings::config_store_dir().map(|d| d.join(POSITION_FILE))
 }
 
 fn parse_saved(raw: &str) -> Option<(f32, f32)> {

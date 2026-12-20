@@ -47,8 +47,10 @@ struct GeometryFile {
     entries: BTreeMap<String, StoredGeometry>,
 }
 
-fn file_path() -> Option<PathBuf> {
-    codexbar::logging::settings_dir().map(|dir| dir.join(GEOMETRY_FILE))
+/// Beside the settings file, so a `CODEXBAR_CONFIG` proof run keeps it out of
+/// the real profile.
+pub(crate) fn file_path() -> Option<PathBuf> {
+    codexbar::settings::config_store_dir().map(|dir| dir.join(GEOMETRY_FILE))
 }
 
 /// Reads the whole file; a missing or unreadable file reads as empty, as in Tauri.

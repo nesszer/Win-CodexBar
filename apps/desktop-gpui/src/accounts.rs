@@ -306,7 +306,7 @@ fn load_codex(fallback_updated: Option<f64>) -> Vec<Account> {
 // ── Claude: token accounts and the claude-swap / tcr pool ─────────────
 
 fn read_store(name: &str) -> Option<Value> {
-    let path = codexbar::logging::config_root()?.join(name);
+    let path = codexbar::settings::config_store_dir()?.join(name);
     let raw = codexbar::secure_file::read_string(&path).ok()?;
     let v: Value = serde_json::from_str(&raw).ok()?;
     (v.get("version").and_then(Value::as_u64) == Some(1)).then_some(v)
