@@ -73,6 +73,8 @@ public static class W {
   [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
   [StructLayout(LayoutKind.Sequential)] struct LASTINPUTINFO { public uint cb, t; }
   static IntPtr L(int x, int y) { return (IntPtr)((y << 16) | (x & 0xFFFF)); }
+  [DllImport("user32.dll")] static extern bool SystemParametersInfo(uint a, uint b, out RECT r, uint c);
+  public static int WorkBottom() { RECT r; SystemParametersInfo(0x30, 0, out r, 0); return r.B; }
   public static int[] Rect(IntPtr h) { RECT r; DwmGetWindowAttribute(h, 9, out r, 16); return new[] { r.L, r.T, r.R - r.L, r.B - r.T }; }
   public static long ExStyle(IntPtr h) { return GetWindowLongPtr(h, -20).ToInt64(); }
   public static int PidOf(IntPtr h) { uint p; GetWindowThreadProcessId(h, out p); return (int)p; }
@@ -158,7 +160,10 @@ try {
     Check 'flyout moved to 300,200' (NearPoint $moved 300 200) "at $($moved -join ',')"
     Check 'geometry saved after move' (Test-Path $geo) 'no window_geometry.json in the temp folder'
     $p = Open 'flyout'; $reopened = [W]::Rect($p.MainWindowHandle)
-    Check 'flyout reopens at saved position' (NearPoint $reopened 300 200) "reopened at $($reopened -join ',')"
+    # The app clamps a saved spot so the whole panel stays on the work area, 8 logical px in.
+    $m = [int](8 * [W]::GetDpiForWindow($p.MainWindowHandle) / 96)
+    $wantY = [Math]::Max($m, [Math]::Min(200, [W]::WorkBottom() - $reopened[3] - $m))
+    Check 'flyout reopens at saved position' (NearPoint $reopened 300 $wantY) "reopened at $($reopened -join ','), want 300,$wantY"
     [W]::Shot($p.MainWindowHandle, (Join-Path $Out 'live-moved-flyout.png'))
     Base 'dark' $false
     $p = Open 'flyout'; $off = [W]::Rect($p.MainWindowHandle)
