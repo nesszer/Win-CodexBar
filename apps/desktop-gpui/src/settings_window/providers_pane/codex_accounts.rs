@@ -28,6 +28,7 @@ use std::cell::RefCell;
 use std::time::Duration;
 
 use super::*;
+use crate::KeyboardFocus;
 use crate::accounts::{self, Account, Window};
 use crate::live::{load_codex_accounts, snapshot_belongs};
 use codexbar::codex_accounts::{
@@ -343,6 +344,7 @@ fn codex_button(
 ) -> AnyElement {
     let base = div()
         .id(key)
+        .focus_ring(crate::theme::current().accent)
         .flex_none()
         .h(px(27.0))
         .px(px(12.0))

@@ -16,6 +16,7 @@
 //! warning svg. The provider picker lists every provider, not only the enabled
 //! ones.
 use super::*;
+use crate::KeyboardFocus;
 use crate::text_input::{TextInput, TextInputEvent};
 use codexbar::core::{HookEventType, HookRule, HooksConfig, HooksConfigError};
 
@@ -413,6 +414,7 @@ impl SettingsView {
     ) -> Stateful<Div> {
         div()
             .id(key)
+            .focus_ring(pal.accent)
             .role(Role::Switch)
             .aria_label(label)
             .aria_toggled(if on { Toggled::True } else { Toggled::False })
@@ -443,6 +445,7 @@ impl SettingsView {
     ) -> Stateful<Div> {
         div()
             .id(key)
+            .focus_ring(pal.accent)
             .role(Role::Button)
             .aria_label(label.clone())
             .py(px(4.0))

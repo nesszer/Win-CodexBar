@@ -25,7 +25,7 @@ mod share;
 mod trend;
 
 use super::SettingsView;
-use crate::white;
+use crate::{KeyboardFocus, white};
 
 /// `settings-section__caption`: rgba(235,235,245,.5).
 fn caption_color_in(pal: crate::theme::Palette) -> Hsla {
@@ -1044,6 +1044,7 @@ impl SettingsView {
         let open = self.spend.controls_open;
         let summary_row = div()
             .id("spend-controls-summary")
+            .focus_ring(pal.accent)
             .role(Role::Button)
             .aria_label(t(K::UsageSpendDataControls))
             .aria_expanded(open)

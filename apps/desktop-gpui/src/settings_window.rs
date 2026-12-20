@@ -967,6 +967,7 @@ impl SettingsView {
                 pal.tint(0.3)
             };
             let el = Self::control(id)
+                .focus_ring(pal.accent)
                 .role(Role::Button)
                 .aria_label(label)
                 .child(svg().path(icon).size(px(12.0)).text_color(color));
@@ -1015,6 +1016,7 @@ impl SettingsView {
             )
             .child(
                 Self::control("win-min")
+                    .focus_ring(pal.accent)
                     .role(Role::Button)
                     .aria_label(self.t(K::WindowMinimize))
                     .window_control_area(WindowControlArea::Min)
@@ -1030,6 +1032,7 @@ impl SettingsView {
             )
             .child(
                 Self::control("win-close")
+                    .focus_ring(pal.accent)
                     .role(Role::Button)
                     .aria_label(self.t(K::WindowClose))
                     .window_control_area(WindowControlArea::Close)
@@ -1160,6 +1163,7 @@ impl SettingsView {
         let reorderable = s.providers_sorted_alphabetically || s.provider_order != default_order();
         let mut filter = div()
             .id("sidebar-filter")
+            .focus_ring(pal.accent)
             .role(Role::Button)
             .aria_label(self.t(K::ProviderSidebarOptions))
             .relative()
@@ -1270,6 +1274,7 @@ impl SettingsView {
             .child(
                 div()
                     .id("sidebar-sort")
+                    .focus_ring(pal.accent)
                     .role(Role::Switch)
                     .aria_label(self.t(K::SettingsSidebarSortProviders))
                     .aria_toggled(if sorted {
@@ -1422,6 +1427,7 @@ impl SettingsView {
         let id = p.id.clone();
         div()
             .id(SharedString::from(format!("provider-{}", p.id)))
+            .focus_ring(pal.accent)
             .role(Role::Tab)
             .aria_label(p.name)
             .aria_selected(active)
@@ -2129,6 +2135,7 @@ impl SettingsView {
         let capture_button = |id: &'static str, label: SharedString, weight: f32| {
             div()
                 .id(id)
+                .focus_ring(pal.accent)
                 .role(Role::Button)
                 .aria_label(label.clone())
                 .flex_none()

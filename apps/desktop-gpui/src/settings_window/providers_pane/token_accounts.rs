@@ -8,6 +8,7 @@
 //! cost memo (clear_costs_if_mapping_changed). The shared cost scanner already reads the
 //! mapped directory through claude_projects_roots, so the rescan follows the mapping.
 use super::*;
+use crate::KeyboardFocus;
 use gpui::{Entity, Focusable};
 use std::cell::RefCell;
 
@@ -274,6 +275,7 @@ fn tok_button(
 ) -> AnyElement {
     let base = div()
         .id(key)
+        .focus_ring(crate::theme::current().accent)
         .flex_none()
         .h(px(27.0))
         .px(px(12.0))

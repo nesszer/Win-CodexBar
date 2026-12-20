@@ -24,6 +24,7 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use crate::KeyboardFocus;
 use codexbar::settings::UpdateChannel;
 use codexbar::updater::UpdateState;
 use serde::Deserialize;
@@ -303,6 +304,7 @@ impl SettingsView {
             Self::link_row("about-issue", self.t(K::SubmitIssue), ISSUE_URL, cx),
             div()
                 .id("about-ack")
+                .focus_ring(crate::theme::current().accent)
                 .role(Role::Button)
                 .aria_label(self.t(K::AboutLinkAcknowledgements))
                 .py(px(10.0))
@@ -338,6 +340,7 @@ impl SettingsView {
             .child(
                 div()
                     .id("about-copyright-link")
+                    .focus_ring(crate::theme::current().accent)
                     .role(Role::Link)
                     .aria_label(self.t(K::AppName))
                     .text_color(rgb(crate::theme::current().accent))
@@ -516,6 +519,7 @@ impl SettingsView {
     ) -> AnyElement {
         div()
             .id(id)
+            .focus_ring(crate::theme::current().accent)
             .role(Role::Link)
             .aria_label(label.clone())
             .py(px(10.0))

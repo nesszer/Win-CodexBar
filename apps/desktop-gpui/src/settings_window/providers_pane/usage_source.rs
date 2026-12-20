@@ -6,6 +6,7 @@
 //! error (set_usage_source is infallible and SettingsView::update swallows save() errors).
 //! Labels and descriptions are locale keys (`Text::Key`).
 use super::*;
+use crate::KeyboardFocus;
 use codexbar::core::SourceMode;
 use codexbar::providers::instantiate_provider;
 
@@ -327,6 +328,7 @@ impl SettingsView {
             let picked = value;
             let opt = div()
                 .id(("usage-source", i))
+                .focus_ring(crate::theme::current().accent)
                 .role(Role::RadioButton)
                 .aria_label(label.clone())
                 .aria_selected(active)

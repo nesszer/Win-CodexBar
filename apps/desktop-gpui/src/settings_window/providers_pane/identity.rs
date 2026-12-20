@@ -4,6 +4,7 @@
 //! the seed when it carries one; with no auth type the row is omitted, as in Tauri. The header (title, subtitle) lives in providers_pane.rs.
 
 use super::*;
+use crate::KeyboardFocus;
 use crate::model::{provider_detail, relative_updated};
 use gpui::Hsla;
 
@@ -163,6 +164,7 @@ impl SettingsView {
         };
         div()
             .id("prov-identity-enabled")
+            .focus_ring(pal.accent)
             .role(Role::Switch)
             .aria_label(self.t(K::ProviderEnabled))
             .aria_toggled(if on { Toggled::True } else { Toggled::False })

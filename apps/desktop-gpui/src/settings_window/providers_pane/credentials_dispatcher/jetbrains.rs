@@ -5,6 +5,7 @@
 //! Deviations: Open folder reveals the IDE entry in its folder (GPUI has no openPath); Refresh
 //! re-scans the IDE list only and does not refresh providers; no blur-save (Tauri has none).
 use super::*;
+use crate::KeyboardFocus;
 use codexbar::locale::{LocaleKey as K, format_locale, get_text};
 
 fn jetbrains_ide_name(path: &std::path::Path) -> String {
@@ -154,6 +155,7 @@ impl SettingsView {
                         .child(
                             div()
                                 .id(SharedString::from(format!("jetbrains-open:{i}")))
+                                .focus_ring(crate::theme::current().accent)
                                 .px(px(10.0))
                                 .py(px(4.0))
                                 .rounded(px(6.0))
