@@ -730,7 +730,11 @@ impl SettingsView {
         } else {
             self.t(help)
         };
-        Self::field(self.t(label), Some(desc), self.toggle(id, on, flip, cx))
+        Self::field(
+            self.t(label),
+            Some(desc),
+            self.toggle(id, self.t(label), on, flip, cx),
+        )
     }
 }
 

@@ -18,9 +18,9 @@ use codexbar::settings::{
 use codexbar::status::status_source;
 use gpui::{
     AnyElement, App, Bounds, Context, Div, FocusHandle, FontWeight, Global, Hsla, KeyDownEvent,
-    MouseButton, MouseMoveEvent, NavigationDirection, PathPromptOptions, ScrollHandle,
-    SharedString, Stateful, Window, WindowBounds, WindowControlArea, WindowHandle, WindowKind,
-    WindowOptions, anchored, deferred, div, img, point, prelude::*, px, rgb, size, svg,
+    MouseButton, MouseMoveEvent, NavigationDirection, PathPromptOptions, Role, ScrollHandle,
+    SharedString, Stateful, Toggled, Window, WindowBounds, WindowControlArea, WindowHandle,
+    WindowKind, WindowOptions, anchored, deferred, div, img, point, prelude::*, px, rgb, size, svg,
 };
 
 use crate::{FONT, status_poller, white};
@@ -760,7 +760,14 @@ impl SettingsView {
         el.into_any_element()
     }
 
-    fn toggle(&self, id: &'static str, on: bool, flip: Flip, cx: &mut Context<Self>) -> AnyElement {
+    fn toggle(
+        &self,
+        id: &'static str,
+        label: SharedString,
+        on: bool,
+        flip: Flip,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let pal = self.pal;
         let (track, knob): (Hsla, Hsla) = if on {
             (rgb(pal.accent).into(), rgb(0xffffff).into())
@@ -769,6 +776,9 @@ impl SettingsView {
         };
         div()
             .id(id)
+            .role(Role::Switch)
+            .aria_label(label)
+            .aria_toggled(if on { Toggled::True } else { Toggled::False })
             .flex_none()
             .relative()
             .w(px(32.0))
@@ -810,6 +820,8 @@ impl SettingsView {
             .text_size(px(12.48))
             .font_weight(FontWeight(600.0))
             .whitespace_nowrap()
+            .role(Role::Button)
+            .aria_label(label.clone())
             .child(label);
         if primary {
             b.text_color(rgb(pal.accent))
@@ -924,6 +936,8 @@ impl SettingsView {
         };
         div()
             .id("sidebar-search")
+            .role(Role::TextInput)
+            .aria_label(self.t(K::SettingsSidebarSearch))
             .track_focus(&self.search_focus)
             .flex_1()
             .h(px(28.0))
@@ -1184,6 +1198,9 @@ impl SettingsView {
         };
         div()
             .id(SharedString::from(format!("pane-{pane:?}")))
+            .role(Role::Tab)
+            .aria_label(self.t(pane.key()))
+            .aria_selected(active)
             .flex_none()
             .h(px(28.0))
             .px(px(8.0))
@@ -1671,6 +1688,7 @@ impl SettingsView {
                     None,
                     self.toggle(
                         "start-at-login",
+                        t(K::StartAtLogin),
                         s.start_at_login,
                         |this, on, cx| {
                             this.update(cx, |s| {
@@ -1688,6 +1706,7 @@ impl SettingsView {
                     Some(t(K::StartMinimizedHelper)),
                     self.toggle(
                         "start-minimized",
+                        t(K::StartMinimized),
                         s.start_minimized,
                         |this, on, cx| {
                             this.update(cx, |s| s.start_minimized = on);
@@ -1772,6 +1791,7 @@ impl SettingsView {
                     None,
                     self.toggle(
                         "refresh-on-open",
+                        t(K::RefreshAllProvidersOnMenuOpen),
                         s.refresh_all_providers_on_menu_open,
                         |this, on, cx| {
                             this.update(cx, |s| s.refresh_all_providers_on_menu_open = on)
@@ -1804,6 +1824,7 @@ impl SettingsView {
                     Some(t(K::CheckProviderStatusHelper)),
                     self.toggle(
                         "status-checks",
+                        t(K::CheckProviderStatus),
                         s.status_checks_enabled,
                         |this, on, cx| this.update(cx, |s| s.status_checks_enabled = on),
                         cx,

@@ -255,6 +255,7 @@ impl SettingsView {
                     Some(self.t(K::HidePersonalInfoHelper)),
                     self.toggle(
                         "advanced-hide-personal-info",
+                        self.t(K::HidePersonalInfo),
                         s.hide_personal_info,
                         |this, on, cx| this.update(cx, |s| s.hide_personal_info = on),
                         cx,
@@ -265,6 +266,7 @@ impl SettingsView {
                     Some(self.t(K::DisableAllKeychainHelper)),
                     self.toggle(
                         "advanced-disable-keychain",
+                        self.t(K::DisableAllKeychainLabel),
                         s.disable_keychain_access,
                         |this, on, cx| this.update(cx, |s| s.disable_keychain_access = on),
                         cx,
@@ -298,6 +300,7 @@ impl SettingsView {
                     Some(self.t(K::PowerToysPipeHelper)),
                     self.toggle(
                         "advanced-powertoys-pipe",
+                        self.t(K::PowerToysPipeLabel),
                         s.powertoys_status_pipe_enabled,
                         |this, on, cx| this.update(cx, |s| s.powertoys_status_pipe_enabled = on),
                         cx,
@@ -308,6 +311,7 @@ impl SettingsView {
                     Some(self.t(K::ShareUsageWithCliHelper)),
                     self.toggle(
                         "advanced-share-usage-cli",
+                        self.t(K::ShareUsageWithCliLabel),
                         s.share_usage_with_cli,
                         |this, on, cx| this.update(cx, |s| s.share_usage_with_cli = on),
                         cx,
@@ -366,6 +370,7 @@ impl SettingsView {
                     Some(self.t(K::NetworkProxyEnableHelper)),
                     self.toggle(
                         "advanced-proxy-enabled",
+                        self.t(K::NetworkProxyEnableLabel),
                         s.http_proxy_enabled,
                         |this, on, cx| this.update(cx, |s| s.http_proxy_enabled = on),
                         cx,

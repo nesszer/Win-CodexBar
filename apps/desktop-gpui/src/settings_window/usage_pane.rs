@@ -1058,6 +1058,7 @@ impl SettingsView {
             Some(t(K::UsageSpendTrackCostsHelper)),
             self.toggle(
                 "spend-track-costs",
+                t(K::UsageSpendTrackCosts),
                 s.cost_usage_enabled,
                 |this, on, cx| this.update_spend(cx, |s| s.cost_usage_enabled = on),
                 cx,
@@ -1070,6 +1071,7 @@ impl SettingsView {
                 None,
                 self.toggle(
                     "spend-opencodex",
+                    t(K::UsageSpendOpenCodexImport),
                     s.open_codex_usage_logs_enabled,
                     |this, on, cx| this.update_spend(cx, |s| s.open_codex_usage_logs_enabled = on),
                     cx,
@@ -1082,6 +1084,7 @@ impl SettingsView {
                     None,
                     self.toggle(
                         "spend-hide-native",
+                        t(K::UsageSpendHideNativeCodex),
                         s.hide_native_codex_cost_when_open_codex_present,
                         |this, on, cx| {
                             this.update_spend(cx, |s| {

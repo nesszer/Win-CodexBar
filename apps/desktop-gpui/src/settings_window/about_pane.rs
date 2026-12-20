@@ -189,6 +189,7 @@ impl SettingsView {
                 Some(self.t(K::AutoDownloadUpdatesHelper)),
                 self.toggle(
                     "about-auto-download",
+                    self.t(K::AutoDownloadUpdates),
                     self.settings.auto_download_updates,
                     |this, on, cx| this.update(cx, |s| s.auto_download_updates = on),
                     cx,

@@ -176,12 +176,14 @@ impl SettingsView {
         );
         let color_pace = self.toggle(
             "menu-bar-color-pace",
+            t(K::ColorPaceInTray),
             s.menu_bar_color_pace,
             |this, on, cx| this.update(cx, move |s| s.menu_bar_color_pace = on),
             cx,
         );
         let color_provider = self.toggle(
             "menu-bar-color-by-provider",
+            t(K::ColorByProviderInTray),
             s.menu_bar_color_by_provider,
             |this, on, cx| this.update(cx, move |s| s.menu_bar_color_by_provider = on),
             cx,
@@ -210,6 +212,7 @@ impl SettingsView {
         let promote = dimmed(
             self.toggle(
                 "menu-bar-promote-tray",
+                t(K::PromoteTrayIconLabel),
                 s.promote_tray_icon,
                 |this, on, cx| {
                     if !matches!(
@@ -331,6 +334,7 @@ impl SettingsView {
         }
         let show_every = self.toggle(
             "menu-bar-show-every",
+            t(K::ShowEveryProviderInTrayMenuLabel),
             matches!(s.tray_icon_mode, TrayIconMode::PerProvider),
             |this, on, cx| {
                 if stacked_mode(this) {
@@ -375,6 +379,7 @@ impl SettingsView {
         ));
         let highest = self.toggle(
             "menu-bar-prefer-highest",
+            t(K::PreferHighestUsage),
             s.menu_bar_shows_highest_usage,
             |this, on, cx| {
                 if stacked_mode(this) {
@@ -425,6 +430,7 @@ impl SettingsView {
         ));
         let all_accounts = self.toggle(
             "menu-bar-overview-all-accounts",
+            t(K::OverviewAllAccountsLabel),
             s.merged_overview_all_accounts,
             |this, on, cx| this.update(cx, move |s| s.merged_overview_all_accounts = on),
             cx,

@@ -348,6 +348,7 @@ impl SettingsView {
                     disabled_if(
                         self.toggle(
                             "credential-expiry",
+                            t(K::CredentialExpiryNotifications),
                             s.credential_expiry_notifications_enabled,
                             |this, on, cx| {
                                 this.update(cx, |s| s.credential_expiry_notifications_enabled = on);
@@ -362,6 +363,7 @@ impl SettingsView {
                     Some(t(K::SessionQuotaNotificationsHelper)),
                     self.toggle(
                         "session-quota",
+                        t(K::SessionQuotaNotifications),
                         s.session_quota_notifications_enabled,
                         |this, on, cx| {
                             this.update(cx, |s| s.session_quota_notifications_enabled = on);
@@ -374,6 +376,7 @@ impl SettingsView {
                     Some(t(K::ShowNotificationsHelper)),
                     self.toggle(
                         "show-notifications",
+                        t(K::ShowNotifications),
                         s.show_notifications,
                         |this, on, cx| {
                             this.update(cx, |s| s.show_notifications = on);
@@ -387,6 +390,7 @@ impl SettingsView {
                     disabled_if(
                         self.toggle(
                             "pace-warning",
+                            t(K::PredictivePaceWarnings),
                             pace_on,
                             |this, on, cx| {
                                 this.update(cx, |s| s.predictive_pace_warning_enabled = on);
@@ -419,6 +423,7 @@ impl SettingsView {
                     Some(t(K::LimitResetNotificationsHelper)),
                     self.toggle(
                         "limit-reset",
+                        t(K::LimitResetNotifications),
                         s.limit_reset_notifications_enabled,
                         |this, on, cx| {
                             this.update(cx, |s| s.limit_reset_notifications_enabled = on);
@@ -431,6 +436,7 @@ impl SettingsView {
                     Some(t(K::CodexResetCreditExpiryNotificationsHelper)),
                     self.toggle(
                         "codex-credit-expiry",
+                        t(K::CodexResetCreditExpiryNotifications),
                         s.codex_reset_credit_expiry_notifications_enabled,
                         |this, on, cx| {
                             this.update(cx, |s| {
@@ -446,6 +452,7 @@ impl SettingsView {
                     disabled_if(
                         self.toggle(
                             "upcoming-reset",
+                            t(K::UpcomingResetNotifications),
                             s.upcoming_reset_notifications_enabled,
                             |this, on, cx| {
                                 this.update(cx, |s| s.upcoming_reset_notifications_enabled = on);
@@ -498,6 +505,7 @@ impl SettingsView {
             Some(t(K::SoundEnabledHelper)),
             self.toggle(
                 "sound-enabled",
+                t(K::SoundEnabled),
                 sound_on,
                 |this, on, cx| {
                     this.update(cx, |s| s.sound_enabled = on);

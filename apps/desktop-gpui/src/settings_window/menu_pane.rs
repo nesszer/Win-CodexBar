@@ -92,12 +92,14 @@ impl SettingsView {
         );
         let quota = self.toggle(
             "menu-quota-markers",
+            t(K::QuotaWarningMarkersLabel),
             s.quota_warning_markers_visible,
             |this, v, cx| this.update(cx, |st| st.quota_warning_markers_visible = v),
             cx,
         );
         let pace = self.toggle(
             "menu-show-pace",
+            t(K::ShowPace),
             s.show_pace,
             |this, v, cx| this.update(cx, |st| st.show_pace = v),
             cx,
@@ -166,12 +168,14 @@ impl SettingsView {
         // Windows
         let always_top = self.toggle(
             "menu-panel-top",
+            t(K::TrayPanelAlwaysOnTopLabel),
             s.tray_panel_always_on_top,
             |this, v, cx| this.update(cx, |st| st.tray_panel_always_on_top = v),
             cx,
         );
         let movable = self.toggle(
             "menu-panel-movable",
+            t(K::TrayPanelMovableLabel),
             s.tray_panel_movable,
             |this, v, cx| this.update(cx, |st| st.tray_panel_movable = v),
             cx,
@@ -193,6 +197,7 @@ impl SettingsView {
         );
         let exhausted = self.toggle(
             "menu-reset-exhausted",
+            t(K::ShowResetWhenExhausted),
             s.show_reset_when_exhausted,
             |this, v, cx| this.update(cx, |st| st.show_reset_when_exhausted = v),
             cx,
@@ -212,6 +217,7 @@ impl SettingsView {
         // Content
         let highlight = self.toggle(
             "menu-highlight-hover",
+            t(K::HighlightMenuCardsOnHoverLabel),
             s.highlight_menu_cards_on_hover,
             |this, v, cx| this.update(cx, |st| st.highlight_menu_cards_on_hover = v),
             cx,
@@ -228,6 +234,7 @@ impl SettingsView {
         );
         let token_accounts = self.toggle(
             "menu-token-accounts",
+            t(K::ShowAllTokenAccountsLabel),
             s.show_all_token_accounts_in_menu,
             |this, v, cx| this.update(cx, |st| st.show_all_token_accounts_in_menu = v),
             cx,
@@ -236,12 +243,14 @@ impl SettingsView {
         // Agent sessions
         let stay_awake = self.toggle(
             "menu-stay-awake",
+            t(K::AgentSessionsStayAwakeLabel),
             s.stay_awake_enabled,
             |this, v, cx| this.update(cx, |st| st.stay_awake_enabled = v),
             cx,
         );
         let sessions = self.toggle(
             "menu-sessions",
+            t(K::AgentSessionsEnableLabel),
             s.agent_sessions_enabled,
             |this, v, cx| this.update(cx, |st| st.agent_sessions_enabled = v),
             cx,
@@ -249,6 +258,7 @@ impl SettingsView {
         let local_only = disabled_if(
             self.toggle(
                 "menu-local-only",
+                t(K::AgentSessionsLocalOnlyLabel),
                 s.agent_sessions_local_only,
                 |this, v, cx| this.update(cx, |st| st.agent_sessions_local_only = v),
                 cx,
@@ -322,6 +332,7 @@ impl SettingsView {
         // Float bar
         let float_enabled = self.toggle(
             "menu-float-enabled",
+            t(K::FloatBarShowFloatingBar),
             s.float_bar_enabled,
             |this, v, cx| this.update(cx, |st| st.float_bar_enabled = v),
             cx,
@@ -360,6 +371,7 @@ impl SettingsView {
         let show_cost = disabled_if(
             self.toggle(
                 "menu-float-cost",
+                t(K::FloatBarShowCost),
                 s.float_bar_show_cost,
                 |this, v, cx| this.update(cx, |st| st.float_bar_show_cost = v),
                 cx,
@@ -369,6 +381,7 @@ impl SettingsView {
         let show_reset = disabled_if(
             self.toggle(
                 "menu-float-reset-inline",
+                t(K::FloatBarShowResetInline),
                 s.float_bar_show_reset_inline,
                 |this, v, cx| this.update(cx, |st| st.float_bar_show_reset_inline = v),
                 cx,
@@ -378,6 +391,7 @@ impl SettingsView {
         let show_weekly = disabled_if(
             self.toggle(
                 "menu-float-weekly",
+                t(K::FloatBarShowWeekly),
                 s.float_bar_show_weekly,
                 |this, v, cx| this.update(cx, |st| st.float_bar_show_weekly = v),
                 cx,
@@ -387,6 +401,7 @@ impl SettingsView {
         let provider_order = disabled_if(
             self.toggle(
                 "menu-float-provider-order",
+                t(K::FloatBarUseProviderOrder),
                 s.float_bar_use_provider_order,
                 |this, v, cx| this.update(cx, |st| st.float_bar_use_provider_order = v),
                 cx,
@@ -396,6 +411,7 @@ impl SettingsView {
         let invert = disabled_if(
             self.toggle(
                 "menu-float-invert",
+                t(K::FloatBarInvertColors),
                 s.float_bar_dark_text,
                 |this, v, cx| this.update(cx, |st| st.float_bar_dark_text = v),
                 cx,
@@ -405,6 +421,7 @@ impl SettingsView {
         let click_through = disabled_if(
             self.toggle(
                 "menu-float-click-through",
+                t(K::FloatBarClickThrough),
                 s.float_bar_click_through,
                 |this, v, cx| this.update(cx, |st| st.float_bar_click_through = v),
                 cx,

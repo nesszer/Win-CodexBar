@@ -439,6 +439,7 @@ impl SettingsView {
                 None,
                 self.toggle(
                     "advanced-http-enabled",
+                    self.t(K::HttpServerEnableLabel),
                     config.enabled,
                     |this, on, cx| this.advanced_http_set_enabled(on, cx),
                     cx,
@@ -486,6 +487,7 @@ impl SettingsView {
                 plain_note,
                 self.toggle(
                     "advanced-http-plain",
+                    self.t(K::HttpServerPlainHttpLabel),
                     http.plain_http,
                     |this, on, cx| {
                         this.advanced.http.plain_http = on;
