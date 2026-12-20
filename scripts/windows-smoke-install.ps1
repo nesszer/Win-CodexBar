@@ -49,7 +49,7 @@ if ($signature.Status -eq "Valid") {
     Write-Step "installer signature: $($signature.Status)"
 }
 
-foreach ($name in @("codexbar", "codexbar-desktop", "codexbar-desktop-tauri")) {
+foreach ($name in @("codexbar", "codexbar-desktop", "codexbar-desktop-tauri", "codexbar-gpui")) {
     Get-Process -Name $name -ErrorAction SilentlyContinue | Stop-Process -Force
 }
 
@@ -72,10 +72,12 @@ if ($install.ExitCode -notin @(0, 3010)) {
 $desktopExe = Join-Path $InstallDir "codexbar.exe"
 $cliExe = Join-Path $InstallDir "codexbar-cli.exe"
 $legacyDesktopExe = Join-Path $InstallDir "codexbar-desktop.exe"
+$gpuiExe = Join-Path $InstallDir "codexbar-gpui.exe"
 $icon = Join-Path $InstallDir "icon.ico"
 Assert-Path -Path $desktopExe -Label "installed desktop executable"
 Assert-Path -Path $cliExe -Label "installed CLI executable"
 Assert-Path -Path $legacyDesktopExe -Label "installed desktop compatibility executable"
+Assert-Path -Path $gpuiExe -Label "installed GPUI executable"
 Assert-Path -Path $icon -Label "icon"
 
 $desktopHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $desktopExe).Hash.ToLowerInvariant()
@@ -84,6 +86,8 @@ $cliHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $cliExe).Hash.ToLowerInv
 Write-Step "installed codexbar-cli.exe sha256: $cliHash"
 $legacyDesktopHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $legacyDesktopExe).Hash.ToLowerInvariant()
 Write-Step "installed codexbar-desktop.exe sha256: $legacyDesktopHash"
+$gpuiHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $gpuiExe).Hash.ToLowerInvariant()
+Write-Step "installed codexbar-gpui.exe sha256: $gpuiHash"
 
 $verifyExecutablesScript = Join-Path (Split-Path -Parent $PSScriptRoot) "scripts\verify-windows-executables.ps1"
 if (-not (Test-Path -LiteralPath $verifyExecutablesScript)) {

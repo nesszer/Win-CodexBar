@@ -444,6 +444,20 @@ try {
         throw "codexbar.exe imports WebView2Loader.dll, but release builds are expected to statically link the loader."
     }
 
+    Write-Host "Building GPUI desktop binary"
+    Invoke-Native $cargo.Source @("build", "-p", "codexbar-desktop-gpui", "--profile", "release-gpui")
+    $gpuiBinDir = if ($env:CARGO_BUILD_TARGET) {
+        Join-Path $DesktopCargoTargetDir "$($env:CARGO_BUILD_TARGET)\release-gpui"
+    } else {
+        Join-Path $DesktopCargoTargetDir "release-gpui"
+    }
+    $sourceGpuiExe = Join-Path $gpuiBinDir "codexbar-desktop-gpui.exe"
+    if (-not (Test-Path $sourceGpuiExe)) {
+        throw "Missing expected GPUI binary: $sourceGpuiExe"
+    }
+    $gpuiExe = Join-Path $releaseBinDir "codexbar-gpui.exe"
+    Copy-Item $sourceGpuiExe $gpuiExe -Force
+
     $env:CARGO_TARGET_DIR = $CliCargoTargetDir
     Write-Host "Building CLI binary"
     Write-Host "CLI Cargo target cache: $CliCargoTargetDir"
@@ -474,6 +488,7 @@ try {
         -DesktopExe $desktopExe `
         -CliExe $releaseExe `
         -LegacyDesktopExe $legacyDesktopExe `
+        -GpuiExe $gpuiExe `
         -CheckCliStdout
 
     if ($WarmCacheOnly) {
