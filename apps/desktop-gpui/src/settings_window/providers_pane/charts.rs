@@ -593,6 +593,7 @@ impl SettingsView {
             tab_row = tab_row.child(
                 div()
                     .id(("charts-tab", index))
+                    .focus_ring(crate::theme::current().accent)
                     .role(Role::Tab)
                     .aria_label(label.clone())
                     .aria_selected(active)

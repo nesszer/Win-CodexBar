@@ -9,6 +9,10 @@ use crate::settings_window::{Pane, SettingsView};
 use crate::{FocusNextControl, FocusPrevControl};
 
 fn open_settings() -> (WindowHandle<SettingsView>, VisualTestContext) {
+    open_settings_on(Pane::General)
+}
+
+fn open_settings_on(pane: Pane) -> (WindowHandle<SettingsView>, VisualTestContext) {
     let mut cx = super::test_cx();
     cx.update(|app| {
         crate::install_store(Vec::new(), None, None, app);
@@ -18,7 +22,7 @@ fn open_settings() -> (WindowHandle<SettingsView>, VisualTestContext) {
             KeyBinding::new("shift-tab", FocusPrevControl, None),
         ]);
     });
-    let window = cx.add_window(|window, cx| SettingsView::new(Pane::General, window, cx));
+    let window = cx.add_window(move |window, cx| SettingsView::new(pane, window, cx));
     cx.run_until_parked();
     let vcx = VisualTestContext::from_window(window.into(), &cx);
     (window, vcx)
@@ -87,4 +91,41 @@ fn tab_reaches_the_about_tab_and_enter_opens_it() {
         .update(&mut vcx, |view, _, _| view.nav.pane)
         .expect("settings window should stay open");
     assert_eq!(pane, Pane::About);
+}
+
+#[test]
+fn tab_reaches_the_panel_scale_slider_and_arrows_change_it() {
+    // The arrow keys save settings to the shared temp file.
+    let _guard = super::save_lock();
+    let (window, mut vcx) = open_settings_on(Pane::Menu);
+    let mut reached = false;
+    for _ in 0..200 {
+        vcx.simulate_keystrokes("tab");
+        vcx.run_until_parked();
+        if focused_label(&mut vcx).as_deref() == Some("Panel scale") {
+            reached = true;
+            break;
+        }
+    }
+    assert!(
+        reached,
+        "Tab reaches the Panel scale slider within 200 presses"
+    );
+
+    let scale = |vcx: &mut VisualTestContext| {
+        window
+            .update(vcx, |view, _, _| view.settings.tray_scale_percent)
+            .expect("settings window should stay open")
+    };
+    let before = scale(&mut vcx);
+    vcx.simulate_keystrokes("home");
+    vcx.run_until_parked();
+    let low = scale(&mut vcx);
+    assert!(low <= before, "Home moves to the minimum");
+    vcx.simulate_keystrokes("right");
+    vcx.run_until_parked();
+    assert!(scale(&mut vcx) > low, "Right raises the value");
+    vcx.simulate_keystrokes("left");
+    vcx.run_until_parked();
+    assert_eq!(scale(&mut vcx), low, "Left lowers it back");
 }

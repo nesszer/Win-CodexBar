@@ -420,6 +420,7 @@ impl SettingsView {
             picker = picker.child(
                 div()
                     .id(("trend-section", index))
+                    .focus_ring(crate::theme::current().accent)
                     .flex_1()
                     .h_full()
                     .flex()

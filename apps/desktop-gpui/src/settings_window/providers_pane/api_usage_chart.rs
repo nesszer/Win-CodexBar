@@ -155,6 +155,7 @@ impl SettingsView {
             tabs = tabs.child(
                 div()
                     .id(("openai-metric", tab_index))
+                    .focus_ring(accent)
                     .role(Role::Tab)
                     .aria_label(label.clone())
                     .aria_selected(active)

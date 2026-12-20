@@ -508,6 +508,7 @@ impl SettingsView {
             "activity-earlier",
             format!("‹ {}", self.t(K::TokenActivityEarlier)),
         )
+        .focus_ring(crate::theme::current().accent)
         .when(!nav.can_earlier, |d| d.opacity(0.4));
         if nav.can_earlier {
             earlier = earlier.on_click(cx.listener(|this, _, _, cx| this.page_activity(true, cx)));
@@ -516,6 +517,7 @@ impl SettingsView {
             "activity-later",
             format!("{} ›", self.t(K::TokenActivityLater)),
         )
+        .focus_ring(crate::theme::current().accent)
         .when(!nav.can_later, |d| d.opacity(0.4));
         if nav.can_later {
             later = later.on_click(cx.listener(|this, _, _, cx| this.page_activity(false, cx)));
@@ -638,6 +640,7 @@ impl SettingsView {
             bar = bar.child(
                 div()
                     .id(("activity-mode", i))
+                    .focus_ring(crate::theme::current().accent)
                     .w(px(84.0))
                     .h_full()
                     .flex()

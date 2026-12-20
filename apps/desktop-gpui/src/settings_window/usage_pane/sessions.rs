@@ -1060,15 +1060,19 @@ impl SettingsView {
             };
             let k = key.to_string();
             let selected = filter == tool.filter;
-            filters = filters.child(button.role(Role::Tab).aria_selected(selected).on_click(
-                cx.listener(move |this, _, _, cx| {
-                    if let Some(state) = this.spend.sessions.tools.get_mut(&k) {
-                        state.filter = filter;
-                        state.visible = TOOL_INITIAL_ROWS;
-                    }
-                    cx.notify();
-                }),
-            ));
+            filters = filters.child(
+                button
+                    .focus_ring(crate::theme::current().accent)
+                    .role(Role::Tab)
+                    .aria_selected(selected)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(state) = this.spend.sessions.tools.get_mut(&k) {
+                            state.filter = filter;
+                            state.visible = TOOL_INITIAL_ROWS;
+                        }
+                        cx.notify();
+                    })),
+            );
         }
         col = col.child(filters);
 

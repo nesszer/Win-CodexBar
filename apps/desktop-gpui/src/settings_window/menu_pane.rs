@@ -48,6 +48,8 @@ pub(crate) struct MenuState {
     custom_open: bool,
     /// Text typed in the custom day count input; None when closed.
     custom_draft: Option<String>,
+    /// Focus targets for the three sliders, so Tab reaches each one.
+    slider_focus: [FocusHandle; 3],
     /// Focus target for the custom day count input.
     custom_focus: FocusHandle,
 }
@@ -62,6 +64,7 @@ impl MenuState {
             custom_open: false,
             custom_draft: None,
             custom_focus: cx.focus_handle(),
+            slider_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
         }
     }
 }
@@ -672,6 +675,8 @@ impl SettingsView {
         let measured = self.menu.slider_bounds[kind.index()].clone();
         let track = div()
             .id(("menu-slider", kind.index()))
+            .track_focus(&self.menu.slider_focus[kind.index()])
+            .focus_ring(pal.accent)
             .role(Role::Slider)
             .aria_label(self.t(kind.label_key()))
             .relative()
@@ -734,6 +739,22 @@ impl SettingsView {
                         cx.notify();
                     }),
                 )
+            })
+            .when(!disabled, |d| {
+                d.on_key_down(cx.listener(move |this, ev: &KeyDownEvent, _, cx| {
+                    let (lo, hi) = kind.range();
+                    let current = kind.get(&this.settings);
+                    let next = match ev.keystroke.key.as_str() {
+                        "left" | "down" => current.saturating_sub(STEP).max(lo),
+                        "right" | "up" => (current + STEP).min(hi),
+                        "home" => lo,
+                        "end" => hi,
+                        _ => return,
+                    };
+                    if next != current {
+                        this.update(cx, move |st| kind.set(st, next));
+                    }
+                }))
             });
         let label = div()
             .min_w(px(44.))

@@ -200,3 +200,32 @@ fn float_bar_tree() -> String {
 fn float_bar_controls_are_tab_stops() {
     assert_surface_reachable("float bar", &float_bar_tree());
 }
+
+/// Every menu slider takes focus, so keyboard users can reach it.
+#[test]
+fn menu_pane_sliders_take_focus() {
+    let json = tree(Pane::Menu, None);
+    let tree_value: Value = serde_json::from_str(&json).expect("the tree is valid JSON");
+    let nodes = tree_value["nodes"]
+        .as_object()
+        .expect("the tree has a nodes map");
+    let sliders: Vec<(&String, &Value)> = nodes
+        .iter()
+        .filter(|(_, node)| {
+            node["element_id"]
+                .as_str()
+                .is_some_and(|id| id.contains("menu-slider"))
+        })
+        .collect();
+    assert_eq!(sliders.len(), 3, "the menu pane has three sliders");
+    for (key, node) in sliders {
+        let actions: Vec<&str> = node["aria"]["on_action"]
+            .as_array()
+            .map(|a| a.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default();
+        assert!(
+            actions.contains(&"Focus"),
+            "slider {key} has no Focus action: {actions:?}"
+        );
+    }
+}

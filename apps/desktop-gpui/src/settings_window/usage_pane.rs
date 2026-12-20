@@ -539,6 +539,7 @@ impl SettingsView {
             row = row.child(
                 div()
                     .id(("spend-period", i))
+                    .focus_ring(pal.accent)
                     .role(Role::Tab)
                     .aria_label(label.clone())
                     .aria_selected(active)
@@ -734,6 +735,7 @@ impl SettingsView {
             tabs = tabs.child(
                 div()
                     .id(("spend-view", i))
+                    .focus_ring(pal.accent)
                     .role(Role::Tab)
                     .aria_label(label.clone())
                     .aria_selected(active)
