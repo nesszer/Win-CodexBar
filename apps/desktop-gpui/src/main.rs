@@ -52,9 +52,9 @@ use codexbar::core::ProviderId;
 use codexbar::locale::{LocaleKey, current_language, get_text};
 use gpui::{
     App, AssetSource, Bounds, ClipboardItem, Context, Div, Entity, FocusHandle, FontWeight, Global,
-    Hsla, KeyBinding, MouseButton, MouseDownEvent, MouseUpEvent, SharedString, Stateful, Window,
-    WindowBounds, WindowControlArea, WindowHandle, WindowKind, WindowOptions, actions, div, point,
-    prelude::*, px, rgb, rgba, size, svg,
+    Hsla, KeyBinding, MouseButton, MouseDownEvent, MouseUpEvent, Role, SharedString, Stateful,
+    Window, WindowBounds, WindowControlArea, WindowHandle, WindowKind, WindowOptions, actions, div,
+    point, prelude::*, px, rgb, rgba, size, svg,
 };
 use gpui_platform::application;
 use model::{Display, Provider, Row, RowKind, Spend};
@@ -618,6 +618,8 @@ impl Panel {
     fn grid_item(pal: crate::theme::Palette, id: SharedString, active: bool) -> Stateful<Div> {
         div()
             .id(id)
+            .role(Role::Tab)
+            .aria_selected(active)
             .relative()
             .w(px(26.0))
             .h(px(30.0))
@@ -667,6 +669,7 @@ impl Panel {
             };
             let pct = model::switcher_percent(p) as f32;
             let mut button = Self::grid_item(pal, format!("grid-{}", p.id).into(), active)
+                .aria_label(p.name.clone())
                 .child(div().mt(px(6.5)).child(icon));
             if !active {
                 button = button.child(
@@ -952,6 +955,8 @@ impl Panel {
                     .child(
                         div()
                             .id(("copy-error", n))
+                            .role(Role::Button)
+                            .aria_label(get_text(current_language(), LocaleKey::ActionCopyError))
                             .flex_none()
                             .size(px(COPY_BUTTON))
                             .flex()
@@ -1038,6 +1043,8 @@ impl Panel {
     ) -> Stateful<Div> {
         div()
             .id(id)
+            .role(Role::Button)
+            .aria_label(label.clone())
             .group(id)
             .relative()
             .h(px(height))
