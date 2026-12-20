@@ -75,7 +75,7 @@ pub(crate) fn codex_cache_zone_is_current(bucket_time_zone: Option<&str>) -> boo
 /// Apply the Codex cache schema version and bucket zone policy to a freshly
 /// decoded artifact.
 ///
-/// A mismatched artifact is invalidated: a fresh, current-version cache is
+/// A mismatched artifact is rebuilt. A fresh, current-version cache is
 /// returned with the decoded baseline stamp retained so the caller stays
 /// authoritative over the artifact it just read. A matching artifact keeps its
 /// contents and receives the same stamp.
@@ -86,11 +86,33 @@ pub(crate) fn codex_cache_apply_load_policy(
     if !codex_cache_schema_is_current(cache.codex_cache_schema_version)
         || !codex_cache_zone_is_current(cache.bucket_time_zone.as_deref())
     {
-        return CostUsageCache {
+        let mut rebuilt = CostUsageCache {
             codex_cache_schema_version: CODEX_CACHE_SCHEMA_VERSION,
             loaded_stamp: Some(Some(stamp)),
             ..CostUsageCache::default()
         };
+        // An archived child can outlive its parent. The archive fast path
+        // reuses the child's days without decoding the file, so its baseline
+        // alone is insufficient. Retain only settled forks in the same zone.
+        if cache.codex_cache_schema_version == 10
+            && codex_cache_zone_is_current(cache.bucket_time_zone.as_deref())
+        {
+            cache.files.retain(|_, entry| {
+                !entry.codex_unresolved_fork_parent
+                    && entry.codex_fork_accounting_state.as_ref().is_some_and(|state| {
+                        state.inherited_totals.is_some() && state.resume.is_none()
+                    })
+            });
+            if !cache.files.is_empty() {
+                cache.codex_fork_rows.retain(|path, _| cache.files.contains_key(path));
+                rebuilt.files = cache.files;
+                rebuilt.codex_fork_rows = cache.codex_fork_rows;
+                rebuilt.scan_since_key = cache.scan_since_key;
+                rebuilt.scan_until_key = cache.scan_until_key;
+                rebuilt.codex_scan_incomplete = true;
+            }
+        }
+        return rebuilt;
     }
     cache.loaded_stamp = Some(Some(stamp));
     if !codex_pricing_fingerprint_is_current(cache.codex_pricing_fingerprint.as_deref()) {
