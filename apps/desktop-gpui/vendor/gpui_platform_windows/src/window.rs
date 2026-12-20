@@ -131,6 +131,17 @@ pub(crate) fn codexbar_trace(step: &str) {
     }
 }
 
+/// CodexBar patch: traces "first show end" when dropped.
+fn scopeguard_trace() -> impl Drop {
+    struct End;
+    impl Drop for End {
+        fn drop(&mut self) {
+            codexbar_trace("first show end");
+        }
+    }
+    End
+}
+
 impl WindowsWindowState {
     fn new(
         hwnd: HWND,
@@ -397,6 +408,8 @@ impl WindowsWindowInner {
         let Some(open_status) = self.state.initial_placement.take() else {
             return Ok(());
         };
+        codexbar_trace("first show start");
+        let _shown = scopeguard_trace();
         match open_status.state {
             WindowOpenState::Maximized => unsafe {
                 SetWindowPlacement(self.hwnd, &open_status.placement)
@@ -626,6 +639,17 @@ impl WindowsWindow {
                 placement,
                 state: WindowOpenState::Windowed,
             }));
+            // CodexBar patch: a hidden window gets no WM_PAINT, so ask for one
+            // forced draw. Its first frame is then ready before it is shown.
+            unsafe {
+                PostMessageW(
+                    Some(hwnd),
+                    WM_GPUI_FORCE_UPDATE_WINDOW,
+                    WPARAM(this.validation_number),
+                    LPARAM(0),
+                )
+            }
+            .log_err();
         }
 
         codexbar_trace("window new end");

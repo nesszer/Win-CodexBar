@@ -149,12 +149,22 @@ pub(crate) struct Nav {
 struct Open {
     handle: Option<WindowHandle<SettingsView>>,
     opening: bool,
+    /// The window has drawn its first frame, so showing it costs no paint.
+    drawn: bool,
+    /// `open` asked for this pane before the window could be shown.
+    show_pending: Option<Pane>,
+    /// `prewarm` ran: keep a hidden window ready, and build a new one after a close.
+    keep_warm: bool,
+    /// A pane the first frame showed the window for, before the handle was known.
+    nav_after_open: Option<Pane>,
 }
 impl Global for Open {}
 
 /// Focus the open Settings window on `pane`, or open it.
 pub fn open(pane: Pane, cx: &mut App) {
-    let handle = cx.default_global::<Open>().handle;
+    crate::launch_mark("settings open asked");
+    let open = cx.default_global::<Open>();
+    let (handle, drawn) = (open.handle, open.drawn);
     if let Some(handle) = handle {
         let shown = handle.update(cx, |view, window, cx| {
             view.navigate(
@@ -164,12 +174,41 @@ pub fn open(pane: Pane, cx: &mut App) {
                 },
                 cx,
             );
-            window.activate_window();
+            if drawn {
+                show(window);
+            }
         });
-        if shown.is_ok() {
-            return;
+        match shown {
+            Ok(()) if drawn => return,
+            Ok(()) => {
+                cx.default_global::<Open>().show_pending = Some(pane);
+                return;
+            }
+            Err(_) => *cx.default_global::<Open>() = Open::default(),
         }
     }
+    cx.default_global::<Open>().show_pending = Some(pane);
+    build(pane, cx);
+}
+
+/// Builds Settings hidden and draws its first frame, so a later `open` only
+/// shows it. Also rebuilds it after each close.
+pub fn prewarm(cx: &mut App) {
+    let open = cx.default_global::<Open>();
+    open.keep_warm = true;
+    if open.handle.is_none() {
+        build(Pane::General, cx);
+    }
+}
+
+fn show(window: &mut Window) {
+    window.activate_window();
+    crate::launch_mark("settings shown");
+}
+
+/// Opens the Settings window hidden; it is shown after its first frame when
+/// `open` asked for it.
+fn build(pane: Pane, cx: &mut App) {
     if std::mem::replace(&mut cx.default_global::<Open>().opening, true) {
         return;
     }
@@ -186,10 +225,21 @@ pub fn open(pane: Pane, cx: &mut App) {
             is_resizable: true,
             is_minimizable: true,
             window_min_size: Some(gpui::size(px(800.0), px(540.0))),
+            show: false,
             ..Default::default()
         },
         move |window, cx| {
             window.set_window_title("CodexBar Settings");
+            window.on_next_frame(move |window, cx| {
+                let open = cx.default_global::<Open>();
+                open.drawn = true;
+                if let Some(wanted) = open.show_pending.take() {
+                    if open.handle.is_none() {
+                        open.nav_after_open = Some(wanted);
+                    }
+                    show(window);
+                }
+            });
             cx.new(|cx| SettingsView::new(pane, window, cx))
         },
     );
@@ -201,15 +251,57 @@ pub fn open(pane: Pane, cx: &mut App) {
             match opened {
                 Ok(handle) => {
                     open.handle = Some(handle);
-                    handle
-                        .update(cx, |_, window, _| window.activate_window())
-                        .ok();
+                    let drawn = open.drawn;
+                    let pending = if drawn {
+                        open.show_pending.take()
+                    } else {
+                        open.show_pending
+                    };
+                    let target = open.nav_after_open.take().or(pending);
+                    if let Some(target) = target.filter(|p| *p != pane) {
+                        handle
+                            .update(cx, |view, _, cx| {
+                                view.navigate(
+                                    Nav {
+                                        pane: target,
+                                        provider: None,
+                                    },
+                                    cx,
+                                )
+                            })
+                            .ok();
+                    }
+                    if drawn && pending.is_some() {
+                        handle.update(cx, |_, window, _| show(window)).ok();
+                    }
                 }
                 Err(e) => eprintln!("settings: {e:#}"),
             }
         })
     })
     .detach();
+}
+
+/// After a close, build the next hidden window once the app is idle again.
+fn rewarm_after_close(cx: &mut App) {
+    let keep_warm = cx.default_global::<Open>().keep_warm;
+    *cx.default_global::<Open>() = Open {
+        keep_warm,
+        ..Open::default()
+    };
+    if keep_warm {
+        cx.spawn(async move |cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(500))
+                .await;
+            cx.update(|cx| {
+                if cx.default_global::<Open>().handle.is_none() {
+                    prewarm(cx);
+                }
+            });
+        })
+        .detach();
+    }
 }
 
 struct Drag {
@@ -453,10 +545,7 @@ impl SettingsView {
         .detach();
         cx.observe_window_appearance(window, |_, _, cx| cx.notify())
             .detach();
-        cx.on_release(|_, cx| {
-            cx.default_global::<Open>().handle = None;
-        })
-        .detach();
+        cx.on_release(|_, cx| rewarm_after_close(cx)).detach();
         let search_focus = cx.focus_handle();
         // Key events start at the focused node, so Tab needs something focused on open.
         // The root is not a tab stop, so the first Tab lands on the first control.

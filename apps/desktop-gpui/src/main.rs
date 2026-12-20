@@ -179,6 +179,13 @@ fn read_env_file(var: &str) -> Option<String> {
     std::fs::read_to_string(std::env::var_os(var)?).ok()
 }
 
+/// `CODEXBAR_PROOF_MODE=settings-warm:<tab>`: the pane to open from the warm window.
+fn warm_settings_proof() -> Option<settings_window::Pane> {
+    let proof = std::env::var("CODEXBAR_PROOF_MODE").ok()?;
+    let tab = proof.strip_prefix("settings-warm:")?;
+    Some(settings_window::Pane::from_id(tab))
+}
+
 fn seed_mode() -> bool {
     std::env::var_os("CODEXBAR_SEED_USAGE_JSON").is_some()
 }
@@ -1786,6 +1793,11 @@ fn main() {
             // settings:providers:<id> also picks that provider (proof runs).
             let pane = tab.split(':').next().unwrap_or(tab);
             settings_window::open(settings_window::Pane::from_id(pane), cx);
+        } else if proof
+            .as_deref()
+            .is_some_and(|p| p.starts_with("settings-warm:"))
+        {
+            // Opened from the warm window after startup (below).
         } else {
             if seeded || proof.is_some() {
                 open_flyout(None, cx);
@@ -1797,7 +1809,7 @@ fn main() {
         let bind_port = proof.is_none();
         let opens_floatbar = proof
             .as_deref()
-            .is_none_or(|p| p != "floatbar" && !p.starts_with("settings:"));
+            .is_none_or(|p| p != "floatbar" && !p.starts_with("settings"));
         cx.spawn(async move |cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(1))
@@ -1820,6 +1832,21 @@ fn main() {
                     }
                 })
                 .detach();
+            // Keep a hidden Settings window ready so opening it only shows it.
+            // Proof mode settings-warm:<tab> opens it from warm 2 s later (timing runs).
+            let warm_proof = warm_settings_proof();
+            if opens_floatbar || warm_proof.is_some() {
+                cx.background_executor()
+                    .timer(Duration::from_millis(1000))
+                    .await;
+                cx.update(settings_window::prewarm);
+            }
+            if let Some(pane) = warm_proof {
+                cx.background_executor()
+                    .timer(Duration::from_millis(2000))
+                    .await;
+                cx.update(|cx| settings_window::open(pane, cx));
+            }
             if opens_floatbar {
                 let on = cx
                     .background_executor()
