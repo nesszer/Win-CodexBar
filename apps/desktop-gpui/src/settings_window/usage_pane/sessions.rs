@@ -10,7 +10,7 @@ use chrono::{DateTime, Local};
 use codexbar::codex_workspaces::{
     CodexSessionToolActivity, CodexWorkspacesIndex, SessionDetailCheckpoint,
 };
-use gpui::{ElementId, KeyDownEvent, Stateful};
+use gpui::{ElementId, KeyDownEvent, Role, Stateful};
 
 use super::breakdown::small_button;
 use super::*;
@@ -265,8 +265,11 @@ fn tool_duration(ms: Option<f64>, lang: codexbar::settings::Language) -> String 
 
 /// `credential-btn--primary`.
 fn primary_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Stateful<Div> {
+    let label: SharedString = label.into();
     div()
         .id(id.into())
+        .role(Role::Button)
+        .aria_label(label.clone())
         .flex_none()
         .h(px(27.0))
         .px(px(12.0))
@@ -283,7 +286,7 @@ fn primary_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> S
         .text_size(px(12.48))
         .font_weight(FontWeight(600.0))
         .text_color(rgb(crate::theme::current().accent))
-        .child(label.into())
+        .child(label)
 }
 
 // ── Loading ───────────────────────────────────────────────────────────
@@ -538,6 +541,8 @@ impl SettingsView {
             list = list.child(
                 div()
                     .id(SharedString::from(format!("spend-session-{id}")))
+                    .role(Role::Button)
+                    .aria_label(string(session, "displayTitle").to_string())
                     .flex_none()
                     .h(px(39.0))
                     .flex()
@@ -618,6 +623,8 @@ impl SettingsView {
         let placeholder = get_text(self.lang(), K::UsageSpendSearchSessions);
         div()
             .id("spend-session-search")
+            .role(Role::TextInput)
+            .aria_label(placeholder.clone())
             .track_focus(&self.spend_search_focus)
             .flex_1()
             .min_w(px(0.0))
@@ -835,6 +842,9 @@ impl SettingsView {
             let mut item = div().flex().flex_col().child(
                 div()
                     .id(SharedString::from(format!("spend-turn-{key}")))
+                    .role(Role::Button)
+                    .aria_label(format!("{title}{rest}"))
+                    .aria_expanded(open)
                     .flex()
                     .cursor_pointer()
                     .child(
@@ -924,6 +934,7 @@ impl SettingsView {
                         t(K::UsageSpendToolsTitle),
                     )
                     .text_color(rgb(crate::theme::current().text))
+                    .aria_expanded(tool.is_some_and(|t| t.open))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         let state = this.spend.sessions.tools.entry(k.clone()).or_default();
                         state.open = !state.open;
@@ -1048,13 +1059,16 @@ impl SettingsView {
                 small_button(id, t(fkey))
             };
             let k = key.to_string();
-            filters = filters.child(button.on_click(cx.listener(move |this, _, _, cx| {
-                if let Some(state) = this.spend.sessions.tools.get_mut(&k) {
-                    state.filter = filter;
-                    state.visible = TOOL_INITIAL_ROWS;
-                }
-                cx.notify();
-            })));
+            let selected = filter == tool.filter;
+            filters = filters.child(button.role(Role::Tab).aria_selected(selected).on_click(
+                cx.listener(move |this, _, _, cx| {
+                    if let Some(state) = this.spend.sessions.tools.get_mut(&k) {
+                        state.filter = filter;
+                        state.visible = TOOL_INITIAL_ROWS;
+                    }
+                    cx.notify();
+                }),
+            ));
         }
         col = col.child(filters);
 

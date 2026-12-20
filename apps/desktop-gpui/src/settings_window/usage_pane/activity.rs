@@ -331,17 +331,19 @@ impl SettingsView {
                 }));
             if mode == Mode::Daily && covered {
                 let series = series.clone();
-                cell = cell.on_click(cx.listener(move |this, _, _, cx| {
-                    let next = selection_after_activating(
-                        &series,
-                        i,
-                        this.spend.activity.selected.as_deref(),
-                    );
-                    if let Some(next) = next {
-                        this.spend.activity.selected = next;
-                        cx.notify();
-                    }
-                }));
+                cell = cell
+                    .role(Role::Button)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let next = selection_after_activating(
+                            &series,
+                            i,
+                            this.spend.activity.selected.as_deref(),
+                        );
+                        if let Some(next) = next {
+                            this.spend.activity.selected = next;
+                            cx.notify();
+                        }
+                    }));
             }
             cell_els.push(cell);
         }
@@ -626,6 +628,7 @@ impl SettingsView {
             .rounded(px(8.0));
         for (i, (mode, key)) in tabs.into_iter().enumerate() {
             let is_active = mode == active;
+            let label = self.t(key);
             bar = bar.child(
                 div()
                     .id(("activity-mode", i))
@@ -642,7 +645,10 @@ impl SettingsView {
                         caption_color()
                     })
                     .when(is_active, |d| d.bg(white(0.06)))
-                    .child(self.t(key))
+                    .role(Role::Tab)
+                    .aria_label(label.clone())
+                    .aria_selected(is_active)
+                    .child(label)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.update(cx, |s| {
                             s.spend_activity_view_mode = mode_setting(mode).to_string()

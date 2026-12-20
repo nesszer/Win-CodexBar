@@ -13,8 +13,8 @@ use codexbar::currency::CURRENCIES;
 use codexbar::locale::{LocaleKey as K, format_locale, get_text};
 use codexbar::settings::normalize_spend_dashboard_hidden_source_ids;
 use gpui::{
-    AnyElement, ClipboardItem, Context, Div, FontWeight, Hsla, SharedString, div, prelude::*, px,
-    rgb, svg,
+    AnyElement, ClipboardItem, Context, Div, FontWeight, Hsla, Role, SharedString, Toggled, div,
+    prelude::*, px, rgb, svg,
 };
 use serde_json::Value;
 
@@ -535,9 +535,13 @@ impl SettingsView {
             .rounded(px(8.0));
         for (i, p) in options.into_iter().enumerate() {
             let active = p == current;
+            let label = self.period_label(p, p != CostReportingPeriod::MonthToDate);
             row = row.child(
                 div()
                     .id(("spend-period", i))
+                    .role(Role::Tab)
+                    .aria_label(label.clone())
+                    .aria_selected(active)
                     .flex_1()
                     .h_full()
                     .flex()
@@ -552,7 +556,7 @@ impl SettingsView {
                     })
                     .when(active, |d| d.bg(pal.tint(0.06)))
                     .when(!active, |d| d.hover(|s| s.text_color(rgb(pal.text))))
-                    .child(self.period_label(p, p != CostReportingPeriod::MonthToDate))
+                    .child(label)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if this.settings.spend_dashboard_period != p {
                             this.update_spend(cx, |s| s.spend_dashboard_period = p);
@@ -730,6 +734,9 @@ impl SettingsView {
             tabs = tabs.child(
                 div()
                     .id(("spend-view", i))
+                    .role(Role::Tab)
+                    .aria_label(label.clone())
+                    .aria_selected(active)
                     .flex_1()
                     .h_full()
                     .flex()
@@ -882,6 +889,9 @@ impl SettingsView {
                     .child(
                         div()
                             .id(SharedString::from(format!("spend-group-{id}")))
+                            .role(Role::Button)
+                            .aria_label(string(row, "displayName").to_string())
+                            .aria_expanded(has_models && !collapsed)
                             .flex()
                             .items_center()
                             .gap(px(8.0))
@@ -1034,6 +1044,9 @@ impl SettingsView {
         let open = self.spend.controls_open;
         let summary_row = div()
             .id("spend-controls-summary")
+            .role(Role::Button)
+            .aria_label(t(K::UsageSpendDataControls))
+            .aria_expanded(open)
             .mt(px(30.0))
             .mb(px(8.0))
             .h(px(16.0))
@@ -1171,6 +1184,9 @@ impl SettingsView {
             set = set.child(
                 div()
                     .id(("spend-source", i))
+                    .role(Role::CheckBox)
+                    .aria_label(name.clone())
+                    .aria_toggled(if shown { Toggled::True } else { Toggled::False })
                     .h(px(16.0))
                     .flex()
                     .items_center()

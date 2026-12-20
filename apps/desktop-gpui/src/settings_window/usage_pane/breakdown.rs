@@ -4,7 +4,7 @@
 
 use std::collections::HashSet;
 
-use gpui::{ElementId, Stateful, relative};
+use gpui::{ElementId, Role, Stateful, relative};
 
 use super::*;
 
@@ -41,8 +41,11 @@ pub(super) fn small_button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
 ) -> Stateful<Div> {
+    let label: SharedString = label.into();
     div()
         .id(id)
+        .role(Role::Button)
+        .aria_label(label.clone())
         .flex_none()
         .h(px(27.0))
         .px(px(12.0))
@@ -58,7 +61,7 @@ pub(super) fn small_button(
         .font_weight(FontWeight(600.0))
         .text_color(rgb(crate::theme::current().text_2))
         .whitespace_nowrap()
-        .child(label.into())
+        .child(label)
 }
 
 /// `spendModelShareText`: whole percent, one decimal under 1%.
@@ -478,7 +481,7 @@ impl SettingsView {
                         .line_height(px(16.0))
                         .font_weight(FontWeight::BOLD)
                         .truncate()
-                        .child(name),
+                        .child(name.clone()),
                 )
                 .child(Self::caption(meta).mb(px(8.0)));
             if let Some(path) = path.filter(|_| shares_name) {
@@ -494,6 +497,9 @@ impl SettingsView {
                 .child(
                     div()
                         .id(SharedString::from(format!("spend-{list_id}-{i}")))
+                        .role(Role::Button)
+                        .aria_label(name.clone())
+                        .aria_expanded(expanded)
                         .flex()
                         .items_center()
                         .gap(px(12.0))
@@ -643,6 +649,9 @@ impl SettingsView {
             .child(
                 div()
                     .id(SharedString::from(format!("spend-perf-{sid}")))
+                    .role(Role::Button)
+                    .aria_label(t(K::UsageSpendPerformanceDetails))
+                    .aria_expanded(open)
                     .cursor_pointer()
                     .child(Self::caption(format!(
                         "{} {}",

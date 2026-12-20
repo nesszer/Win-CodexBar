@@ -7,7 +7,7 @@
 
 use super::*;
 use codexbar::spend_trend::{SpendTrend, SpendTrendSource};
-use gpui::{ElementId, Stateful, relative};
+use gpui::{ElementId, Role, Stateful, Toggled, relative};
 
 mod model;
 
@@ -190,6 +190,8 @@ fn source_color(sources: &[SpendTrendSource], id: &str) -> Hsla {
 fn trend_button(id: impl Into<ElementId>, label: SharedString, enabled: bool) -> Stateful<Div> {
     div()
         .id(id)
+        .role(Role::Button)
+        .aria_label(label.clone())
         .flex()
         .items_center()
         .h(px(24.0))
@@ -413,6 +415,7 @@ impl SettingsView {
         .enumerate()
         {
             let active = hourly == is_hourly;
+            let label = self.t(label);
             let w = window.clone();
             picker = picker.child(
                 div()
@@ -436,7 +439,10 @@ impl SettingsView {
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.trend_update(&w, cx, move |s| s.hourly = is_hourly)
                     }))
-                    .child(self.t(label)),
+                    .role(Role::Tab)
+                    .aria_label(label.clone())
+                    .aria_selected(active)
+                    .child(label),
             );
         }
         picker
@@ -508,6 +514,13 @@ impl SettingsView {
             list = list.child(
                 div()
                     .id(("trend-source", index))
+                    .role(Role::CheckBox)
+                    .aria_label(source_label(source, &trend.sources))
+                    .aria_toggled(if selected {
+                        Toggled::True
+                    } else {
+                        Toggled::False
+                    })
                     .flex()
                     .items_center()
                     .gap(px(6.0))
@@ -559,6 +572,7 @@ impl SettingsView {
             let w = window.clone();
             let mut column = div()
                 .id(("trend-bar", index))
+                .role(Role::Button)
                 .relative()
                 .flex_1()
                 .h_full()
