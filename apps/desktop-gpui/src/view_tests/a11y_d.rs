@@ -69,7 +69,9 @@ fn providers_pane_labels_its_controls() {
         None,
         &["Search settings", "General", "Provider list options"],
     );
-    assert_labeled(Some("codex"), &["Enabled", "Refresh usage", "Add account"]);
+    // Not "Refresh usage": it sits on each account row, and the rows come from the machine's
+    // real ~/.codex sign-in, which CI runners don't have.
+    assert_labeled(Some("codex"), &["Enabled", "Add account"]);
     // Not Claude: its 30-day chart scans the real ~/.claude logs, which takes minutes on a dev machine.
     assert_labeled(Some("gemini"), &["Enabled", "Refresh"]);
 }
