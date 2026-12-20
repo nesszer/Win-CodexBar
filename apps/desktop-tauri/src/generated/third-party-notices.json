@@ -1961,6 +1961,26 @@
       ]
     },
     {
+      "name": "findshlibs",
+      "ecosystem": "cargo",
+      "versions": [
+        "0.10.2"
+      ],
+      "authors": [],
+      "url": "https://github.com/gimli-rs/findshlibs",
+      "license": "MIT OR Apache-2.0",
+      "notices": [
+        {
+          "file": "LICENSE-APACHE",
+          "textId": "954f335b8baf5e1a"
+        },
+        {
+          "file": "LICENSE-MIT",
+          "textId": "033a9383ff21d1e4"
+        }
+      ]
+    },
+    {
       "name": "flate2",
       "ecosystem": "cargo",
       "versions": [
@@ -5474,6 +5494,24 @@
     },
     {
       "name": "sentry-core",
+      "ecosystem": "cargo",
+      "versions": [
+        "0.49.6"
+      ],
+      "authors": [
+        "Sentry <hello@sentry.io>"
+      ],
+      "url": "https://github.com/getsentry/sentry-rust",
+      "license": "MIT",
+      "notices": [
+        {
+          "file": "LICENSE",
+          "textId": "20517a897be9b7ea"
+        }
+      ]
+    },
+    {
+      "name": "sentry-debug-images",
       "ecosystem": "cargo",
       "versions": [
         "0.49.6"

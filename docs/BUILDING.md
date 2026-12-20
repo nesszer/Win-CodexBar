@@ -173,7 +173,7 @@ The smoke test checks the silent install switches (`/VERYSILENT /SUPPRESSMSGBOXE
 
 ## Sentry in release builds
 
-Release builds in `release.yml` embed two Sentry DSNs from repo variables: `SENTRY_DSN_DESKTOP` (Rust) and `SENTRY_DSN_FRONTEND` (webview). The secret `SENTRY_AUTH_TOKEN` lets the build upload the webview source maps to Sentry, so frontend stack traces are readable. Without the token, no source maps are made or uploaded, so local builds, PR CI and proof runs are unchanged. The release script refuses to ship any `*.map` file found in `apps\desktop-tauri\dist`.
+Release builds in `release.yml` embed two Sentry DSNs from repo variables: `SENTRY_DSN_DESKTOP` (Rust) and `SENTRY_DSN_FRONTEND` (webview). The secret `SENTRY_AUTH_TOKEN` lets the build upload the webview source maps to Sentry, so frontend stack traces are readable. Without the token, no source maps are made or uploaded, so local builds, PR CI and proof runs are unchanged. The release script refuses to ship any `*.map` file found in `apps\desktop-tauri\dist`. Release builds also write Rust debug info to a `.pdb` file; the same token-gated step uploads those PDBs with the exes to the `win-codexbar-desktop` Sentry project. PDBs are never shipped in the installer, portable exe or CLI zip.
 
 ## Cross-build from macOS
 

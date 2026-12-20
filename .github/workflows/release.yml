@@ -99,6 +99,7 @@ jobs:
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
           SENTRY_ORG: nesszer
           SENTRY_PROJECT: win-codexbar-frontend
+          SENTRY_DESKTOP_PROJECT: win-codexbar-desktop
           SENTRY_RELEASE: codexbar@${{ steps.release.outputs.version }}
         run: |
           $ErrorActionPreference = 'Stop'

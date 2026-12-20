@@ -437,6 +437,29 @@ try {
         throw "Source maps were found in apps\desktop-tauri\dist and would ship inside the exe: $($leakedSourcemaps[0].FullName)"
     }
 
+    # Release builds keep debug info in a separate PDB. The token-gated step uploads
+    # the PDBs with the exes to Sentry; only the exes and PDBs in releaseBinDir are sent.
+    if ($env:SENTRY_AUTH_TOKEN) {
+        $symbolFiles = @(Get-ChildItem -Path $releaseBinDir -File | Where-Object { $_.Extension -in ".pdb", ".exe" })
+        if (-not ($symbolFiles | Where-Object { $_.Extension -eq ".pdb" })) {
+            throw "No .pdb found in $releaseBinDir; the release build must keep debug info for Sentry."
+        }
+        Write-Host "Uploading $($symbolFiles.Count) debug files to Sentry project $env:SENTRY_DESKTOP_PROJECT"
+        Push-Location -LiteralPath $desktopAppDir
+        try {
+            Invoke-Native $pnpm.Source (@(
+                "exec", "sentry-cli", "debug-files", "upload",
+                "--org", $env:SENTRY_ORG,
+                "--project", $env:SENTRY_DESKTOP_PROJECT,
+                "--wait"
+            ) + @($symbolFiles.FullName))
+        } finally {
+            Pop-Location
+        }
+    } else {
+        Write-Host "SENTRY_AUTH_TOKEN is not set; skipping the Sentry PDB upload."
+    }
+
     $desktopExe = Join-Path $releaseBinDir "codexbar.exe"
     $legacyDesktopExe = Join-Path $releaseBinDir "codexbar-desktop.exe"
     $releaseExe = Join-Path $releaseBinDir "codexbar-cli.exe"
