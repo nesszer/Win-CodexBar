@@ -8,7 +8,8 @@
 use super::*;
 use crate::KeyboardFocus;
 use codexbar::spend_trend::{SpendTrend, SpendTrendSource};
-use gpui::{ElementId, Role, Stateful, Toggled, relative};
+use gpui::{ElementId, FocusHandle, Role, Stateful, Toggled, relative};
+use std::cell::OnceCell;
 
 mod model;
 
@@ -38,6 +39,8 @@ pub(crate) struct TrendState {
     /// Bucket key pinned by a click; None inspects the peak bucket.
     pub pinned_key: Option<i64>,
     window: Option<(String, String)>,
+    /// Keyboard focus for the bar chart; kept across window changes.
+    focus: OnceCell<FocusHandle>,
 }
 
 impl TrendState {
@@ -46,6 +49,7 @@ impl TrendState {
             *self = TrendState {
                 hourly: self.hourly,
                 window: Some(window.clone()),
+                focus: std::mem::take(&mut self.focus),
                 ..Default::default()
             };
         }
@@ -563,16 +567,74 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) -> Div {
         let inspected_key = self.inspected_bucket(tm, pinned_key).map(|b| b.key);
+        let focus = self
+            .spend
+            .trend
+            .focus
+            .get_or_init(|| cx.focus_handle().tab_stop(true))
+            .clone();
+        let bucket_keys: Vec<i64> = tm.buckets.iter().map(|b| b.key).collect();
+        let zooms: Vec<_> = tm
+            .buckets
+            .iter()
+            .map(|b| zoom_of(drill_target(tm, b.key, days)))
+            .collect();
+        let bars_window = window.clone();
+        let key_zooms = zooms.clone();
         let mut bars = div()
+            .id("trend-bars")
+            .track_focus(&focus)
+            .focus_ring(crate::theme::current().accent)
+            .role(Role::Group)
+            .aria_label(self.t(if self.spend.trend.hourly {
+                K::UsageSpendHourlyEstimatedSpend
+            } else {
+                K::UsageSpendDailySpend
+            }))
             .relative()
             .h(px(CHART_H))
             .w_full()
             .flex()
             .items_end()
-            .gap(px(2.0));
+            .gap(px(2.0))
+            .on_key_down(cx.listener(move |this, ev: &gpui::KeyDownEvent, _, cx| {
+                let keys = &ev.keystroke;
+                if keys.modifiers.control || keys.modifiers.alt || keys.modifiers.platform {
+                    return;
+                }
+                let Some(last) = bucket_keys.len().checked_sub(1) else {
+                    return;
+                };
+                let key = keys.key.as_str();
+                let activate = matches!(key, "enter" | "space" | " ");
+                let current = this
+                    .spend
+                    .trend
+                    .pinned_key
+                    .and_then(|k| bucket_keys.iter().position(|&b| b == k));
+                // With nothing pinned, the first arrow press pins the last bucket.
+                let target = match key {
+                    "left" => current.map_or(last, |i| i.saturating_sub(1)),
+                    "right" => current.map_or(last, |i| (i + 1).min(last)),
+                    "home" => 0,
+                    "end" => last,
+                    _ if activate => current.unwrap_or(last),
+                    _ => return,
+                };
+                let target_key = bucket_keys[target];
+                if activate {
+                    let zoom = key_zooms[target].clone();
+                    this.trend_update(&bars_window, cx, move |s| match zoom {
+                        Some(z) => apply_zoom(s, z),
+                        None => s.pinned_key = Some(target_key),
+                    });
+                } else {
+                    this.trend_update(&bars_window, cx, move |s| s.pinned_key = Some(target_key));
+                }
+            }));
         for (index, bucket) in tm.buckets.iter().enumerate() {
             let key = bucket.key;
-            let zoom = zoom_of(drill_target(tm, key, days));
+            let zoom = zooms[index].clone();
             let w = window.clone();
             let mut column = div()
                 .id(("trend-bar", index))

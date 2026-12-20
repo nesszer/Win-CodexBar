@@ -20,10 +20,13 @@ pub(super) fn mouse_only_controls(json: &str) -> Vec<String> {
                 .as_array()
                 .map(|a| a.iter().filter_map(Value::as_str).collect())
                 .unwrap_or_default();
-            (actions.contains(&"Click") && !actions.contains(&"Focus")).then(|| {
+            let element_id = node["element_id"].as_str().unwrap_or(key);
+            // Chart cells and bars take no focus of their own: their chart's Tab stop moves between them with arrows.
+            let in_chart = element_id.contains("activity-cell") || element_id.contains("trend-bar");
+            (actions.contains(&"Click") && !actions.contains(&"Focus") && !in_chart).then(|| {
                 format!(
                     "{} @ {}",
-                    node["element_id"].as_str().unwrap_or(key),
+                    element_id,
                     node["source_location"].as_str().unwrap_or("?")
                 )
             })

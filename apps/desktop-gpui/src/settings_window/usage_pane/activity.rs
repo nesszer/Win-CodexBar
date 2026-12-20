@@ -6,7 +6,7 @@
 //! the daily grid with month labels, the weekly and cumulative grids, Earlier/Later paging for both
 //! grids, the legend and captions (with the Unavailable marker), hover tooltips, click to select a
 //! day (click again to clear it), the empty state, keyboard grid navigation in Daily mode (arrows
-//! move the highlight and scroll it into view; Enter or Space selects it), horizontal mouse-wheel
+//! move the highlight and scroll it into view, Home and End jump to the first and last day; Enter or Space selects it), horizontal mouse-wheel
 //! scrolling (a horizontal wheel, or shift + wheel), and a viewport width measured from the scroller.
 //!
 //! The mode is saved in the `spend_activity_view_mode` settings field (Tauri: localStorage
@@ -175,7 +175,10 @@ impl SettingsView {
         } else {
             None
         };
-        let focus = state.focus.get_or_init(|| cx.focus_handle()).clone();
+        let focus = state
+            .focus
+            .get_or_init(|| cx.focus_handle().tab_stop(true))
+            .clone();
         let hovered = state.hovered.or(keyboard);
         let selected = state.selected.clone();
 
@@ -434,6 +437,9 @@ impl SettingsView {
             .h(px(grid_h))
             .overflow_hidden()
             .track_focus(&focus)
+            .focus_ring(crate::theme::current().accent)
+            .role(Role::Grid)
+            .aria_label(self.t(K::TokenActivityTitle))
             .on_key_down(cx.listener(move |this, ev: &gpui::KeyDownEvent, _, cx| {
                 let keys = &ev.keystroke;
                 if keys.modifiers.control || keys.modifiers.alt || keys.modifiers.platform {
@@ -461,7 +467,12 @@ impl SettingsView {
                 let current = activity
                     .keyboard
                     .unwrap_or_else(|| last_visible_index(bounded, key_viewport, key_pitch));
-                let Some(next) = navigation_candidate(current, key) else {
+                let next = match key {
+                    "home" => (0..CELL_COUNT).find(|&i| key_series.is_visible(i)),
+                    "end" => (0..CELL_COUNT).rev().find(|&i| key_series.is_visible(i)),
+                    _ => navigation_candidate(current, key),
+                };
+                let Some(next) = next else {
                     return;
                 };
                 if !key_series.is_visible(next) {
