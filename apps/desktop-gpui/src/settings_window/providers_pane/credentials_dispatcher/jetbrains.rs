@@ -160,6 +160,8 @@ impl SettingsView {
                                 .border_1()
                                 .border_color(white(0.12))
                                 .text_color(rgb(crate::theme::current().text))
+                                .role(Role::Button)
+                                .aria_label(open_label.clone())
                                 .child(open_label.clone())
                                 .on_click(move |_, _, cx| cx.reveal_path(&p)),
                         )

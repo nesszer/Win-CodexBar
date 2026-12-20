@@ -327,6 +327,9 @@ impl SettingsView {
             let picked = value;
             let opt = div()
                 .id(("usage-source", i))
+                .role(Role::RadioButton)
+                .aria_label(label.clone())
+                .aria_selected(active)
                 .flex_none()
                 .h(px(27.0))
                 .px(px(12.0))

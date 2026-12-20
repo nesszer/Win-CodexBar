@@ -285,6 +285,8 @@ fn tok_button(
         .text_size(px(12.48))
         .font_weight(FontWeight(600.0))
         .whitespace_nowrap()
+        .role(Role::Button)
+        .aria_label(label.clone())
         .child(label);
     let base = if primary {
         base.text_color(rgb(crate::theme::current().accent))

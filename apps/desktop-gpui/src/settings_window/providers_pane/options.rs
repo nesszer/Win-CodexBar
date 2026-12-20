@@ -137,6 +137,8 @@ impl SettingsView {
                             .text_size(px(12.0))
                             .text_color(rgb(crate::theme::current().text_2))
                             .cursor_pointer()
+                            .role(Role::Button)
+                            .aria_label(self.t(K::OpenAiLimitRemove))
                             .child(self.t(K::OpenAiLimitRemove))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.remove_openai_limit(&gone, cx);
@@ -589,6 +591,8 @@ impl SettingsView {
                                 .text_size(px(12.0))
                                 .text_color(rgb(crate::theme::current().text_2))
                                 .cursor_pointer()
+                                .role(Role::Button)
+                                .aria_label(self.t(K::AntigravityProfileHomesRemove))
                                 .child(self.t(K::AntigravityProfileHomesRemove))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     let gone = remove.clone();
@@ -1214,6 +1218,8 @@ impl SettingsView {
             };
             window_row = window_row.child(
                 Self::button(id, self.t(label), minutes == window)
+                    .role(Role::RadioButton)
+                    .aria_selected(minutes == window)
                     .on_click(
                         cx.listener(move |this, _, _, cx| this.set_openai_live_window(minutes, cx)),
                     )

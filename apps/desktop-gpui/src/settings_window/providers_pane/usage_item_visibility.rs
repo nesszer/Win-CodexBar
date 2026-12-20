@@ -486,7 +486,7 @@ impl SettingsView {
             } else {
                 row.title.clone().into()
             };
-            let mut line = div().flex().flex_col().gap(px(2.0)).child(label);
+            let mut line = div().flex().flex_col().gap(px(2.0)).child(label.clone());
             if !row.available {
                 line = line.child(
                     div()
@@ -513,6 +513,13 @@ impl SettingsView {
                 .py(px(4.0))
                 .text_size(px(12.5))
                 .text_color(rgb(pal.text))
+                .role(Role::CheckBox)
+                .aria_label(label)
+                .aria_toggled(if visible {
+                    Toggled::True
+                } else {
+                    Toggled::False
+                })
                 .child(check)
                 .child(line)
                 .on_click(cx.listener({

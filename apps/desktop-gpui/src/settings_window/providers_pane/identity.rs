@@ -163,6 +163,9 @@ impl SettingsView {
         };
         div()
             .id("prov-identity-enabled")
+            .role(Role::Switch)
+            .aria_label(self.t(K::ProviderEnabled))
+            .aria_toggled(if on { Toggled::True } else { Toggled::False })
             .flex_none()
             .relative()
             .w(px(32.0))
