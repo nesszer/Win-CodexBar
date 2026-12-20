@@ -140,9 +140,9 @@ impl Pane {
 }
 
 #[derive(Clone, PartialEq, Debug)]
-struct Nav {
-    pane: Pane,
-    provider: Option<String>,
+pub(crate) struct Nav {
+    pub(crate) pane: Pane,
+    pub(crate) provider: Option<String>,
 }
 
 #[derive(Default)]
@@ -229,10 +229,10 @@ type Flip = fn(&mut SettingsView, bool, &mut Context<SettingsView>);
 
 pub struct SettingsView {
     pal: crate::theme::Palette,
-    settings: Settings,
-    nav: Nav,
-    back: Vec<Nav>,
-    forward: Vec<Nav>,
+    pub(crate) settings: Settings,
+    pub(crate) nav: Nav,
+    pub(crate) back: Vec<Nav>,
+    pub(crate) forward: Vec<Nav>,
     search: String,
     search_focus: FocusHandle,
     spend_search_focus: FocusHandle,
@@ -517,7 +517,7 @@ impl SettingsView {
 
     /// Load, change, save, then let the tray, flyout, float bar, stay awake
     /// and provider data follow.
-    fn update(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Settings)) {
+    pub(crate) fn update(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Settings)) {
         let mut s = Settings::load();
         let before = s.clone();
         change(&mut s);
@@ -564,7 +564,7 @@ impl SettingsView {
         })
     }
 
-    fn navigate(&mut self, nav: Nav, cx: &mut Context<Self>) {
+    pub(crate) fn navigate(&mut self, nav: Nav, cx: &mut Context<Self>) {
         if nav != self.nav {
             self.back.push(std::mem::replace(&mut self.nav, nav));
             self.forward.clear();
@@ -573,7 +573,7 @@ impl SettingsView {
         cx.notify();
     }
 
-    fn go_back(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn go_back(&mut self, cx: &mut Context<Self>) {
         if let Some(prev) = self.back.pop() {
             self.forward.push(std::mem::replace(&mut self.nav, prev));
             self.after_nav();
@@ -581,7 +581,7 @@ impl SettingsView {
         }
     }
 
-    fn go_forward(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn go_forward(&mut self, cx: &mut Context<Self>) {
         if let Some(next) = self.forward.pop() {
             self.back.push(std::mem::replace(&mut self.nav, next));
             self.after_nav();

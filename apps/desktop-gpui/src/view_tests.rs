@@ -5,13 +5,22 @@
 
 mod panes_a;
 mod panes_b;
+mod settings_changes;
 
-use std::sync::Once;
+use std::sync::{Mutex, MutexGuard, Once};
 
 use gpui::TestAppContext;
 
 use crate::model;
 use crate::settings_window::{Pane, SettingsView};
+
+/// Held by every test that saves settings, because all view tests share one temp settings file.
+pub(super) fn save_lock() -> MutexGuard<'static, ()> {
+    static SAVE_LOCK: Mutex<()> = Mutex::new(());
+    SAVE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
 
 /// A test app context whose settings live in a per-process temp file.
 pub(super) fn test_cx() -> TestAppContext {
