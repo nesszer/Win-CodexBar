@@ -4,6 +4,7 @@
 //! the start-at-login Run key or the migration marker.
 
 mod a11y;
+mod a11y_a;
 mod panes_a;
 mod panes_b;
 mod settings_changes;
