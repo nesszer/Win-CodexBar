@@ -232,8 +232,107 @@ struct Flyout {
     last_anchor: Option<tray::Anchor>,
     /// When a drag of the move strip began; blur does not dismiss the flyout during it.
     gesture_began: Option<Instant>,
+    /// A hidden flyout window kept ready, so a click swaps in fresh content
+    /// and shows it instead of making a new window (swap chain, glyph atlas).
+    spare: Option<WindowHandle<Panel>>,
+    spare_building: bool,
 }
 impl Global for Flyout {}
+
+/// The root of a parked flyout: draws nothing, observes nothing.
+struct Blank;
+impl Render for Blank {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
+
+/// Keep a ready flyout (off for proof runs and the `CODEXBAR_NO_WARM_FLYOUT` A/B).
+fn warm_flyout_enabled() -> bool {
+    cfg!(windows)
+        && std::env::var_os("CODEXBAR_NO_WARM_FLYOUT").is_none()
+        && std::env::var_os("CODEXBAR_PROOF_MODE").is_none()
+}
+
+/// Closes the flyout: hides it as the ready window when there is none yet,
+/// else removes it.
+fn park_flyout(window: &mut Window, cx: &mut App) {
+    let any = window.window_handle();
+    let handle = any.downcast::<Panel>();
+    let hwnd = window_place::raw_hwnd(window);
+    let free = cx.default_global::<Flyout>().spare.is_none();
+    let (true, true, Some(handle), Some(hwnd)) = (warm_flyout_enabled(), free, handle, hwnd) else {
+        window.remove_window();
+        return;
+    };
+    cx.default_global::<Flyout>().spare = Some(handle);
+    // Hide first, then drop the panel, so the blank root never shows.
+    cx.spawn(async move |cx| {
+        window_place::hide(hwnd);
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.replace_root(cx, |_, _| Blank);
+        });
+    })
+    .detach();
+}
+
+/// Builds the hidden ready flyout once, shortly after launch.
+fn prewarm_flyout(cx: &mut App) {
+    let f = cx.default_global::<Flyout>();
+    if !warm_flyout_enabled() || f.spare.is_some() || f.handle.is_some() || f.spare_building {
+        return;
+    }
+    f.spare_building = true;
+    let settings = codexbar::settings::Settings::load();
+    let parts = flyout_parts(cx, &settings);
+    let bounds = Bounds::new(
+        point(px(0.), px(0.)),
+        size(px(PANEL_W), px(parts.content_height)),
+    );
+    let grows_up = tray_grows_up(None, cx);
+    let opened = cx.open_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            titlebar: None,
+            kind: WindowKind::PopUp,
+            is_resizable: false,
+            is_minimizable: false,
+            show: false,
+            focus: false,
+            ..Default::default()
+        },
+        move |window, cx| {
+            cx.new(|cx| {
+                build_panel(
+                    parts,
+                    grows_up,
+                    FlyoutMode::Live {
+                        blur_dismiss: false,
+                    },
+                    window,
+                    cx,
+                )
+            })
+        },
+    );
+    cx.spawn(async move |cx| {
+        let opened = opened.await;
+        cx.update(|cx| {
+            let f = cx.default_global::<Flyout>();
+            f.spare_building = false;
+            match opened {
+                Ok(handle) if f.spare.is_none() && f.handle.is_none() => f.spare = Some(handle),
+                Ok(handle) => {
+                    handle
+                        .update(cx, |_, window, _| window.remove_window())
+                        .ok();
+                }
+                Err(e) => eprintln!("flyout prewarm: {e:#}"),
+            }
+        });
+    })
+    .detach();
+}
 
 fn store(cx: &App) -> Entity<Store> {
     cx.global::<StoreGlobal>().0.clone()
@@ -356,8 +455,8 @@ pub fn quit(cx: &mut App) {
 pub fn toggle_flyout(anchor: Option<tray::Anchor>, cx: &mut App) {
     let flyout = cx.default_global::<Flyout>();
     if let Some(handle) = flyout.handle.take()
-        && handle
-            .update(cx, |_, window, _| window.remove_window())
+        && cx
+            .update_window(handle.into(), |_, window, cx| park_flyout(window, cx))
             .is_ok()
     {
         return;
@@ -1567,7 +1666,7 @@ pub(crate) fn build_panel(
                         }
                         f.handle = None;
                         f.blurred_at = Some(Instant::now());
-                        window.remove_window();
+                        park_flyout(window, cx);
                     }
                 })
                 .detach();
@@ -1619,6 +1718,53 @@ fn open_flyout(anchor: Option<tray::Anchor>, cx: &mut App) {
     let blur_dismiss = !seed_mode() && std::env::var_os("CODEXBAR_PROOF_MODE").is_none();
     if std::mem::replace(&mut cx.default_global::<Flyout>().opening, true) {
         return;
+    }
+    if let Some(spare) = cx.default_global::<Flyout>().spare.take() {
+        let system_accent = codexbar::system_accent::system_accent_color();
+        let placed = cx.update_window(spare.into(), |_, window, cx| {
+            window.replace_root(cx, |window, cx| {
+                let mut panel = build_panel(
+                    parts,
+                    grows_up,
+                    FlyoutMode::Live { blur_dismiss },
+                    window,
+                    cx,
+                );
+                panel.system_accent = system_accent;
+                panel
+            });
+            let s = window.scale_factor();
+            let phys = |v: gpui::Pixels| (f32::from(v) * s).round() as i32;
+            window_place::raw_hwnd(window).map(|hwnd| {
+                (
+                    hwnd,
+                    phys(bounds.origin.x),
+                    phys(bounds.origin.y),
+                    phys(bounds.size.width),
+                    phys(bounds.size.height),
+                )
+            })
+        });
+        let flyout = cx.default_global::<Flyout>();
+        flyout.opening = false;
+        if let Ok(Some((hwnd, x, y, w, h))) = placed {
+            flyout.handle = Some(spare);
+            // Win32 calls that send window messages run outside the update.
+            cx.spawn(async move |cx| {
+                window_place::show_at(hwnd, x, y, w, h);
+                if blur_dismiss {
+                    let _ = cx.update(|cx| {
+                        spare
+                            .update(cx, |_, window, _| window.activate_window())
+                            .ok()
+                    });
+                }
+            })
+            .detach();
+            return;
+        }
+        spare.update(cx, |_, window, _| window.remove_window()).ok();
+        return open_flyout(anchor, cx);
     }
     let opened = cx.open_window(
         WindowOptions {
@@ -1834,6 +1980,11 @@ fn main() {
                     }
                 })
                 .detach();
+            // Keep a hidden flyout ready so a tray click only shows it.
+            cx.background_executor()
+                .timer(Duration::from_millis(600))
+                .await;
+            cx.update(prewarm_flyout);
             // Keep a hidden Settings window ready so opening it only shows it.
             // Proof mode settings-warm:<tab> opens it from warm 2 s later (timing runs).
             let warm_proof = warm_settings_proof();

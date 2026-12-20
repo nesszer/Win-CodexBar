@@ -9,3 +9,4 @@ This copy implements `frame_waker` and `schedule_frame`: each window has a `fram
 Every change is marked "CodexBar patch". The first commit that adds this folder is the unchanged crate, so `git diff` against it shows the whole patch.
 - `window.rs` `codexbar_trace` and its calls in `window.rs` and `platform.rs`: launch-timing lines (wall-clock ms) appended to the file named by `CODEXBAR_PAINT_TRACE`; no effect when it is unset.
 - `window.rs` `WindowsWindow::new`: a window opened with `show: false` posts itself one forced draw, so its first frame is ready before it is shown (Settings opens hidden and shows after that frame).
+- `window.rs` `set_window_placement`: skipped when the window is already visible. CodexBar shows its ready flyout (created with `show: false`) itself with `SetWindowPos`; without this, the first `activate` moved it back to its creation rect.

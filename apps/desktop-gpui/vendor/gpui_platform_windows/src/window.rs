@@ -408,6 +408,11 @@ impl WindowsWindowInner {
         let Some(open_status) = self.state.initial_placement.take() else {
             return Ok(());
         };
+        // CodexBar patch: the app already showed this hidden-created window at
+        // its own rect; the stale creation placement must not move it back.
+        if unsafe { IsWindowVisible(self.hwnd) }.as_bool() {
+            return Ok(());
+        }
         codexbar_trace("first show start");
         let _shown = scopeguard_trace();
         match open_status.state {
