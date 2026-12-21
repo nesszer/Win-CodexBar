@@ -294,11 +294,18 @@ if ($Slice -ne '') {
         }
         if ($Slice -in @('ci', 'ci-frontend')) {
             # FRONTEND_TEST_SHARD (for example 2/2) splits Vitest across parallel
-            # frontend-check jobs. Shard 1 (or no shard) runs every frontend step;
-            # the other shards run only the install and their part of the tests.
-            $testShard = [string]$env:FRONTEND_TEST_SHARD
-            if ($testShard -ne '' -and $testShard -notmatch '^\d+/\d+$') { throw "FRONTEND_TEST_SHARD '$testShard' must look like 1/2." }
-            $fullFrontend = ($testShard -eq '' -or $testShard -match '^1/')
+            # frontend-check jobs. Only -Slice ci-frontend reads it, so -Slice ci
+            # always runs everything. Shard 1 (or no shard) runs every frontend
+            # step; the other shards run only the install and their part of the tests.
+            $testShard = ''
+            if ($Slice -eq 'ci-frontend') { $testShard = [string]$env:FRONTEND_TEST_SHARD }
+            $fullFrontend = $true
+            if ($testShard -ne '') {
+                if ($testShard -notmatch '^([1-9]\d*)/([1-9]\d*)$' -or [int]$Matches[1] -gt [int]$Matches[2]) { throw "FRONTEND_TEST_SHARD '$testShard' must look like 1/2." }
+                $shardIndex = [int]$Matches[1]
+                $testShard = "$shardIndex/$([int]$Matches[2])"
+                $fullFrontend = ($shardIndex -eq 1)
+            }
             $testArgs = @("--dir", "apps/desktop-tauri", "test")
             if ($testShard -ne '') { $testArgs += "--shard=$testShard" }
             # Forward slashes: GitHub's Linux frontend-check job runs this slice under pwsh.

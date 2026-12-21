@@ -105,11 +105,13 @@ jobs:
         run: ./scripts/local-check.ps1 -Slice ci-frontend
 
   # The required status. It runs on the free runner and only reads the shard
-  # results: success or skipped passes, anything else fails.
+  # results: success or skipped passes, anything else fails. CI_BUDGET_MODE=off
+  # skips it too, so that mode still starts no runner (a skipped required
+  # check passes).
   gate:
     name: Frontend check
     needs: [scope, frontend]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && vars.CI_BUDGET_MODE != 'off' }}
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
