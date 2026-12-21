@@ -31,12 +31,22 @@ function Assert-Throws {
 
 function Remove-ViteConfigComments {
     param([Parameter(Mandatory)][string]$Text)
-    $pattern = '(?s)("(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''|`(?:\\.|[^`\\])*`)|/\*.*?\*/|//[^\r\n]*'
+    $regexLiteral = '(?:^|\breturn|=>|[=(:,&|?;\[{}]|(?<![\w)\]])!)\s*/(?![/*])(?:\\[^\r\n]|\[(?:\\[^\r\n]|[^\]\\\r\n])*\]|[^/\\\[\r\n])+/[a-z]*'
+    $pattern = '(?s)("(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''|`(?:\\.|[^`\\])*`|' + $regexLiteral + ')|/\*.*?\*/|//[^\r\n]*'
     return [regex]::Replace($Text, $pattern, [Text.RegularExpressions.MatchEvaluator]{
         param($match)
         if ($match.Groups[1].Success) { return $match.Value }
         return ' '
     })
+}
+
+function Assert-ReleaseDebugProfile {
+    param([Parameter(Mandatory)][string]$Text)
+    $section = [regex]::Match($Text, '(?ms)^[ \t]*\[profile\.release\][ \t]*(?:#[^\r\n]*)?\r?\n(?<body>.*?)(?=^[ \t]*\[|\z)')
+    Assert-True $section.Success 'root release profile exists'
+    $body = $section.Groups['body'].Value
+    Assert-True ($body -match '(?m)^[ \t]*debug[ \t]*=[ \t]*"line-tables-only"[ \t]*(?:#[^\r\n]*)?\r?$') 'release profile writes PDB debug info'
+    Assert-True ($body -match '(?m)^[ \t]*strip[ \t]*=[ \t]*"none"[ \t]*(?:#[^\r\n]*)?\r?$') 'release profile preserves debug info'
 }
 
 Assert-Equal (Get-NodeMajor 'v24.18.0') 24 'Node 24 major parsing'
@@ -174,11 +184,43 @@ Assert-True ((Remove-ViteConfigComments $handler) -match $handlerPattern) 'activ
 Assert-True ((Remove-ViteConfigComments "/*`r`n$handler`r`n*/") -notmatch $handlerPattern) 'block-comment handler ignored'
 Assert-True ((Remove-ViteConfigComments "// $handler`r`n") -notmatch $handlerPattern) 'line-comment handler ignored'
 Assert-Equal (Remove-ViteConfigComments '"a//b" "./dist/**/*.map"') '"a//b" "./dist/**/*.map"' 'quoted strings retained'
+$regexConfig = 'const r = /[/*]+/; const escaped = /a\/b/;'
+Assert-Equal (Remove-ViteConfigComments $regexConfig) $regexConfig 'regex literals retained'
+foreach ($eol in @("`n", "`r`n")) {
+    Assert-True ((Remove-ViteConfigComments ($regexConfig + $eol + $handler)) -match $handlerPattern) 'handler after regex retained'
+    Assert-True ((Remove-ViteConfigComments ($regexConfig + $eol + "/* $handler */")) -notmatch $handlerPattern) 'comment after regex removed'
+}
+Assert-True ((Remove-ViteConfigComments "const ratio = 10 / 2; /* $handler */") -notmatch $handlerPattern) 'division does not hide a comment opener'
+Assert-True ((Remove-ViteConfigComments "const ratio = width! / 2; /* $handler */") -notmatch $handlerPattern) 'postfix non-null assertion does not hide a comment opener'
+Assert-True ((Remove-ViteConfigComments "const ok = !/x/.test(s); $handler") -match $handlerPattern) 'regex literal after a prefix negation is kept'
+Assert-True ((Remove-ViteConfigComments "const ok = !/[/*]/.test(s); $handler /* */") -match $handlerPattern) 'prefix-negated regex holding a comment opener is kept'
+Assert-True ((Remove-ViteConfigComments "if (!/x/.test(s)) { /* $handler */ }") -notmatch $handlerPattern) 'comment after a prefix-negated regex is stripped'
 Assert-True ((Remove-ViteConfigComments $viteText) -match $handlerPattern) 'Sentry upload errors fail the build'
 Assert-True ($releaseWorkflowText -match [regex]::Escape('SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}')) 'release workflow reads the Sentry token from a secret'
 $rootCargoText = Get-Content -Raw -LiteralPath (Join-Path (Split-Path -Parent $scriptRoot) 'Cargo.toml')
-Assert-True ($rootCargoText -match [regex]::Escape('debug = "line-tables-only"')) 'release profile writes PDB debug info'
+foreach ($eol in @("`n", "`r`n")) {
+    $dev = '[profile.dev]' + $eol + 'debug = "line-tables-only"' + $eol + 'strip = "none"' + $eol
+    $release = '[profile.release]' + $eol + 'debug = "line-tables-only"' + $eol + 'strip = "none"' + $eol
+    Assert-ReleaseDebugProfile ($dev + $release)
+    Assert-ReleaseDebugProfile ($dev + $release + '[profile.release.package."*"]' + $eol + 'debug = false' + $eol)
+    Assert-Throws { Assert-ReleaseDebugProfile $dev } 'dev profile alone rejected'
+    Assert-Throws { Assert-ReleaseDebugProfile ($dev + ($release.Replace('debug = "line-tables-only"', ''))) } 'missing release debug rejected'
+    Assert-Throws { Assert-ReleaseDebugProfile ($dev + ($release.Replace('debug = "line-tables-only"', 'debug = false'))) } 'wrong release debug rejected'
+    Assert-Throws { Assert-ReleaseDebugProfile ($dev + ($release.Replace('strip = "none"', ''))) } 'missing release strip rejected'
+    Assert-Throws { Assert-ReleaseDebugProfile ($dev + ($release.Replace('strip = "none"', 'strip = "symbols"'))) } 'wrong release strip rejected'
+}
+Assert-ReleaseDebugProfile $rootCargoText
 Assert-True ($builderText -match '"debug-files",\s*"upload"') 'release build uploads PDBs to Sentry'
+Assert-Equal (Get-SentryDebugFilesTarget -Org 'nesszer' -Project 'win-codexbar-desktop') 'nesszer/win-codexbar-desktop' 'Sentry target joins org and project'
+Assert-Equal (Get-SentryDebugFilesTarget -Org ' nesszer ' -Project ' win-codexbar-desktop ') 'nesszer/win-codexbar-desktop' 'Sentry target trims blanks'
+Assert-Throws { Get-SentryDebugFilesTarget -Org '' -Project 'win-codexbar-desktop' } 'empty Sentry org rejected'
+Assert-Throws { Get-SentryDebugFilesTarget -Org '   ' -Project 'win-codexbar-desktop' } 'whitespace-only Sentry org rejected'
+Assert-Throws { Get-SentryDebugFilesTarget -Org 'nesszer' -Project '' } 'empty Sentry project rejected'
+Assert-Throws { Get-SentryDebugFilesTarget } 'missing Sentry values rejected'
+Assert-True ($builderText -match [regex]::Escape('Get-SentryDebugFilesTarget -Org $env:SENTRY_ORG -Project $env:SENTRY_DESKTOP_PROJECT')) 'release build resolves the Sentry target through the shared helper'
+Assert-True ($builderText -notmatch '\$\(\$env:SENTRY_ORG\)\s*/') 'release build never builds the Sentry target inline'
+Assert-True ($releaseWorkflowText -match [regex]::Escape('SENTRY_ORG: nesszer')) 'release workflow sets the Sentry org'
+Assert-True ($releaseWorkflowText -match [regex]::Escape('SENTRY_DESKTOP_PROJECT: win-codexbar-desktop')) 'release workflow sets the desktop Sentry project'
 Assert-True ($prerequisiteText -match '(?s)function Add-PrerequisitePath.*?if \(\$AssertOnly\) \{\s*return') 'AssertOnly does not persist PATH changes'
 $verifierText = Get-Content -Raw -LiteralPath (Join-Path $scriptRoot 'verify-windows-executables.ps1')
 Assert-True ($verifierText -match 'Get-DynamicCrtImports \(Get-PeImportedDllNames') 'executable verifier rejects dynamic CRT imports'

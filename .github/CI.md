@@ -311,7 +311,8 @@ PR diff gates: after the budget and scope gates, a PR pipeline diffs its base
 against HEAD (`--no-renames`) and halts all three nodes green when every
 changed file is docs-only (`docs/**`, `**/*.md`) or — the frontend-only gate —
 frontend-only: docs paths plus `apps/desktop-tauri/src/**`, the frontend
-`package.json` and `pnpm-lock.yaml`, `vite.config.*`, `vitest.config.*`,
+`package.json` and `pnpm-lock.yaml`, `vite.config.*` (both except the
+never-skip files below), `vitest.config.*`,
 `eslint.config.*`, `tsconfig*.json`, `proof.html`, `index.html`, and the
 `apps/desktop-tauri` `scripts/`, `tools/` and `public/` folders. Anything else,
 including `src-tauri/`, `oxlint.config.ts`, `pnpm-workspace.yaml`, `.npmrc` and
@@ -321,7 +322,9 @@ folders: `src/types/generated/` (the committed bridge-types step rewrites it),
 Rust crate embeds through `include_str!`/`include_bytes!`, computed at CI time
 — today `src/lib/trayScale.ts`, `src/styles/tray-panel.css`,
 `src/styles/tokens-and-forms.css` and `src/surfaces/tray-card-dark.css` under
-`apps/desktop-tauri`. The frontend itself is still checked on Linux by
+`apps/desktop-tauri`, plus `apps/desktop-tauri/vite.config.ts` and
+`apps/desktop-tauri/package.json`, which the release-pipeline helper tests
+read. The frontend itself is still checked on Linux by
 `frontend-check.yml`, so a skipped PR keeps its frontend coverage. 34 of 339
 merges in the 90 days to 2026-12-17 were frontend-only, and each waited about
 10 minutes for a Rust gate its diff can't change. The halt reports success

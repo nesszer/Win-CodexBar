@@ -82,8 +82,8 @@ $neverSkipSample = @(
     'apps/desktop-tauri/src/lib/trayScale.ts',
     'apps/desktop-tauri/src/styles/tray-panel.css'
 )
-Assert-True (Test-FrontendOnlyDiff -ChangedFiles @('apps/desktop-tauri/src/App.tsx', 'apps/desktop-tauri/src/hooks/useProviders.ts', 'apps/desktop-tauri/package.json', 'docs/guide.md') -NeverSkipPaths $neverSkipSample) 'frontend-only diff detected'
-Assert-True (Test-FrontendOnlyDiff -ChangedFiles @('apps/desktop-tauri/vite.config.ts', 'apps/desktop-tauri/vitest.config.mts', 'apps/desktop-tauri/tsconfig.anti-slop.json', 'apps/desktop-tauri/eslint.config.js', 'apps/desktop-tauri/proof.html', 'apps/desktop-tauri/index.html', 'apps/desktop-tauri/pnpm-lock.yaml') -NeverSkipPaths $neverSkipSample) 'listed frontend root files skip'
+Assert-True (Test-FrontendOnlyDiff -ChangedFiles @('apps/desktop-tauri/src/App.tsx', 'apps/desktop-tauri/src/hooks/useProviders.ts', 'docs/guide.md') -NeverSkipPaths $neverSkipSample) 'frontend-only diff detected'
+Assert-True (Test-FrontendOnlyDiff -ChangedFiles @('apps/desktop-tauri/vitest.config.mts', 'apps/desktop-tauri/tsconfig.anti-slop.json', 'apps/desktop-tauri/eslint.config.js', 'apps/desktop-tauri/proof.html', 'apps/desktop-tauri/index.html', 'apps/desktop-tauri/pnpm-lock.yaml') -NeverSkipPaths $neverSkipSample) 'listed frontend root files skip'
 Assert-True (Test-FrontendOnlyDiff -ChangedFiles @('apps/desktop-tauri/scripts/proof-check.mjs', 'apps/desktop-tauri/tools/oxlint/rules/a.ts', 'apps/desktop-tauri/public/favicon.png') -NeverSkipPaths $neverSkipSample) 'frontend scripts, tools and public folders skip'
 Assert-True (-not (Test-FrontendOnlyDiff -ChangedFiles @('apps/desktop-tauri/src/styles/tray-panel.css') -NeverSkipPaths $neverSkipSample)) 'an include_str! target runs the checks'
 Assert-True (-not (Test-FrontendOnlyDiff -ChangedFiles @('apps/desktop-tauri/src/types/generated/ProviderUsage.ts') -NeverSkipPaths $neverSkipSample)) 'a generated bridge type runs the checks'
@@ -106,6 +106,19 @@ foreach ($expected in @('apps/desktop-tauri/src/lib/trayScale.ts', 'apps/desktop
     Assert-True ($realIncludes -contains $expected) "include scan finds $expected"
 }
 $realNeverSkip = @(Get-FrontendNeverSkipPaths -RepoRoot $repoRoot)
+$releaseInputs = @(
+    'apps/desktop-tauri/vite.config.ts', 'apps/desktop-tauri/package.json',
+    'Cargo.toml', '.circleci/config.yml', '.signpath/artifact-configuration.xml',
+    '.github/workflows/release.yml', '.github/workflows/signpath-test.yml',
+    'scripts/windows-release-build.ps1', 'scripts/install-release-prerequisites.ps1',
+    'scripts/publish-github-release.ps1', 'scripts/finalize-signed-release.ps1',
+    'scripts/verify-windows-executables.ps1'
+) + @(& git -C $repoRoot ls-files 'scripts/release-pipeline*.ps1')
+Assert-Equal $LASTEXITCODE 0 'release helper input enumeration succeeds'
+foreach ($path in $releaseInputs) {
+    Assert-True (-not (Test-DocsOnlyDiff -ChangedFiles @($path))) "$path is not docs-only"
+    Assert-True (-not (Test-FrontendOnlyDiff -ChangedFiles @($path, 'docs/guide.md') -NeverSkipPaths $realNeverSkip)) "$path keeps the Windows checks active"
+}
 Assert-True ($realNeverSkip -contains 'apps/desktop-tauri/src/types/generated/') 'never-skip list carries the generated types dir'
 Assert-True ($realNeverSkip -contains 'apps/desktop-tauri/src/lib/currencyCatalog.generated.ts') 'never-skip list carries the currency catalog'
 foreach ($included in $realIncludes) {
@@ -390,6 +403,12 @@ try {
     & git -C $repoRoot read-tree --empty
     & git -C $repoRoot update-index --add --cacheinfo "100644,$probeBlob,apps/desktop-tauri/src/styles/tray-panel.css"
     $probeTreeCss = (& git -C $repoRoot write-tree)
+    $releaseProbeTrees = @{}
+    foreach ($path in @('apps/desktop-tauri/vite.config.ts', 'apps/desktop-tauri/package.json')) {
+        & git -C $repoRoot read-tree --empty
+        & git -C $repoRoot update-index --add --cacheinfo "100644,$probeBlob,$path"
+        $releaseProbeTrees[$path] = (& git -C $repoRoot write-tree)
+    }
 } finally {
     $env:GIT_INDEX_FILE = $savedIndex
 }
@@ -406,6 +425,11 @@ $mainFeOutput = (& (Join-Path $scriptRoot 'circleci-pr-gates.ps1') -BudgetMode '
 Assert-True ($mainFeOutput -match 'frontend-only skips never apply' -and $mainFeOutput -notmatch 'clear of the never-skip list') 'a main push with a frontend-only tree never takes the frontend skip'
 $queueFeOutput = (& (Join-Path $scriptRoot 'circleci-pr-gates.ps1') -BudgetMode '' -Branch 'gh-readonly-queue/main/pr-9-abc' -PrUrl '' -Sha $probeFeHead -PlanOnly -RepoRoot $repoRoot 6>&1 | Out-String)
 Assert-True ($queueFeOutput -match 'frontend-only skips never apply' -and $queueFeOutput -notmatch 'clear of the never-skip list') 'a merge-queue push with a frontend-only tree never takes the frontend skip'
+foreach ($path in $releaseProbeTrees.Keys) {
+    $head = (& git -C $repoRoot @gitId commit-tree $releaseProbeTrees[$path] -p $probeFeBase -m 'release input probe')
+    $output = (& (Join-Path $scriptRoot 'circleci-pr-gates.ps1') -BudgetMode '' -Branch 'test/release-input-probe' -PrUrl 'https://github.com/nesszer/Win-CodexBar/pull/1' -PrBaseSha $probeFeBase -Sha $head -PlanOnly -RepoRoot $repoRoot 6>&1 | Out-String)
+    Assert-True ($output -match 'passes frontend gate' -and $output -notmatch 'hosted pr-check skips') "$path keeps the real gate active"
+}
 
 Write-Host '==> Proven-tree gate wiring (circleci-pr-gates.ps1)'
 $gatesText = Get-Content -Raw -LiteralPath (Join-Path $scriptRoot 'circleci-pr-gates.ps1')
@@ -431,6 +455,34 @@ Assert-Equal $missing.Line '' 'a failing git call returns no line'
 
 Write-Host '==> Local check slices (local-check.ps1 text guard)'
 $localCheckText = Get-Content -Raw -LiteralPath (Join-Path $scriptRoot 'local-check.ps1')
+function Assert-ReleasePipelineStep {
+    param([Parameter(Mandatory)][string]$Text)
+    $ast = [System.Management.Automation.Language.Parser]::ParseInput($Text, [ref]$null, [ref]$null)
+    $steps = @($ast.FindAll({
+        param($node)
+        $node -is [System.Management.Automation.Language.CommandAst] -and
+        $node.GetCommandName() -ceq 'Invoke-Step' -and
+        $node.CommandElements.Count -gt 1 -and
+        $node.CommandElements[1].Extent.Text -ceq '"Release pipeline helper tests"'
+    }, $true))
+    Assert-Equal $steps.Count 1 'exactly one release helper invocation exists'
+    Assert-Equal $steps[0].Extent.Text 'Invoke-Step "Release pipeline helper tests" "powershell.exe" @("-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", "scripts\release-pipeline.tests.ps1")' 'release helper command is pinned'
+    $block = $steps[0].Parent.Parent
+    Assert-True ($block -is [System.Management.Automation.Language.StatementBlockAst] -and $block.Parent -is [System.Management.Automation.Language.IfStatementAst]) 'release helper is directly inside its slice guard'
+    Assert-Equal $block.Parent.Clauses.Count 1 'release helper has one slice condition'
+    Assert-Equal $block.Parent.Clauses[0].Item1.Extent.Text '$Slice -in @(''ci'', ''ci-rust-checks'')' 'release helper runs in ci and ci-rust-checks'
+    $ifBody = $block.Parent.Clauses[0].Item2
+    Assert-True ($block.Extent.StartOffset -eq $ifBody.Extent.StartOffset -and $block.Extent.EndOffset -eq $ifBody.Extent.EndOffset) 'release helper sits in the if body, not its else block'
+}
+Assert-ReleasePipelineStep $localCheckText
+Assert-Throws { Assert-ReleasePipelineStep ($localCheckText.Replace('"Release pipeline helper tests" "powershell.exe"', '"Release pipeline helper tests" "pwsh"')) } 'wrong executable rejected'
+Assert-Throws { Assert-ReleasePipelineStep ($localCheckText.Replace('scripts\release-pipeline.tests.ps1', 'scripts\missing.tests.ps1')) } 'wrong script rejected'
+Assert-Throws { Assert-ReleasePipelineStep ($localCheckText.Replace('$Slice -in @(''ci'', ''ci-rust-checks'')', '$Slice -in @(''ci'')')) } 'missing Rust-check slice rejected'
+$releaseStepText = 'Invoke-Step "Release pipeline helper tests" "powershell.exe" @("-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", "scripts\release-pipeline.tests.ps1")'
+$anchor = '            Invoke-Step "GitHub write-safety tests" (Resolve-GitBash) @("scripts/gh-safe.tests.sh")'
+$withoutStep = $localCheckText.Replace($anchor, $anchor + "`n        } else {`n" + $releaseStepText)
+$movedToElse = $withoutStep.Replace('            ' + $releaseStepText, '')
+Assert-Throws { Assert-ReleasePipelineStep $movedToElse } 'release helper moved into the else block rejected'
 Assert-True ($localCheckText -match '\[ValidateSet\("ci",\s*"ci-rust-checks",\s*"ci-frontend",\s*"ci-tests-a",\s*"ci-tests-b"\)\]') 'local-check -Slice accepts ci, ci-rust-checks, ci-frontend and both test slices'
 Assert-True ($localCheckText -match [regex]::Escape('(@("test") + $testPackages + @("--no-run", "--timings"))')) 'local-check builds the test binaries in their own step'
 Assert-True ($localCheckText -match '"clippy", "--workspace"') 'local-check runs workspace clippy'
