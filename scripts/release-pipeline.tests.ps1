@@ -32,7 +32,8 @@ function Assert-Throws {
 function Remove-ViteConfigComments {
     param([Parameter(Mandatory)][string]$Text)
     # A postfix ! is read as postfix even with spaces before it, so `width ! / 2` cannot swallow a comment opener.
-    $regexLiteral = '(?:^|\breturn(?:\s*!)?|=>|[=(:,&|?;\[{}]|(?<![\w)\]]\s*)!)\s*/(?![/*])(?:\\[^\r\n]|\[(?:\\[^\r\n]|[^\]\\\r\n])*\]|[^/\\\[\r\n])+/[a-z]*'
+    # Expression keywords introduce a prefix ! or a regex; a member name such as a.delete does not. Keep `of` and `in` out.
+    $regexLiteral = '(?:^|(?<![\w$.#])(?:return|typeof|yield|case|default|void|delete|await|throw|new|else|do)(?:\s*!)?|=>|[=(:,&|?;\[{}]|(?<![\w)\]]\s*)!)\s*/(?![/*])(?:\\[^\r\n]|\[(?:\\[^\r\n]|[^\]\\\r\n])*\]|[^/\\\[\r\n])+/[a-z]*'
     $pattern = '(?s)("(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''|`(?:\\.|[^`\\])*`|' + $regexLiteral + ')|/\*.*?\*/|//[^\r\n]*'
     return [regex]::Replace($Text, $pattern, [Text.RegularExpressions.MatchEvaluator]{
         param($match)
@@ -48,6 +49,35 @@ function Assert-ReleaseDebugProfile {
     $body = $section.Groups['body'].Value
     Assert-True ($body -match '(?m)^[ \t]*debug[ \t]*=[ \t]*"line-tables-only"[ \t]*(?:#[^\r\n]*)?\r?$') 'release profile writes PDB debug info'
     Assert-True ($body -match '(?m)^[ \t]*strip[ \t]*=[ \t]*"none"[ \t]*(?:#[^\r\n]*)?\r?$') 'release profile preserves debug info'
+}
+
+# Blanks comment tokens and keeps offsets and newlines, so commented-out code cannot satisfy a text check.
+function Remove-PowerShellComments {
+    param([Parameter(Mandatory)][string]$Text)
+    $tokens = $null
+    $parseErrors = $null
+    [System.Management.Automation.Language.Parser]::ParseInput($Text, [ref]$tokens, [ref]$parseErrors) | Out-Null
+    $chars = $Text.ToCharArray()
+    foreach ($token in $tokens) {
+        if ($token.Kind -ne [System.Management.Automation.Language.TokenKind]::Comment) { continue }
+        for ($i = $token.Extent.StartOffset; $i -lt $token.Extent.EndOffset; $i++) {
+            if ($chars[$i] -ne [char]13 -and $chars[$i] -ne [char]10) { $chars[$i] = [char]32 }
+        }
+    }
+    return [string]::new($chars)
+}
+
+function Assert-SentryBuilderWiring {
+    param([Parameter(Mandatory)][string]$Text)
+    $code = Remove-PowerShellComments $Text
+    Assert-True ($code -match '"debug-files",\s*"upload"') 'release build uploads PDBs to Sentry'
+    Assert-True ($code -match [regex]::Escape('Get-SentryDebugFilesTarget -Org $env:SENTRY_ORG -Project $env:SENTRY_DESKTOP_PROJECT')) 'release build resolves the Sentry target through the shared helper'
+    Assert-True ($code -match '"debug-files",\s*"upload",\s*\$sentryTarget\s*,') 'release build passes the resolved target right after the debug-files upload verb'
+    $sentryGuardAt = $code.IndexOf('$sentryTarget = if ($env:SENTRY_AUTH_TOKEN) { Get-SentryDebugFilesTarget -Org $env:SENTRY_ORG -Project $env:SENTRY_DESKTOP_PROJECT } else { $null }', [StringComparison]::Ordinal)
+    $tauriStartAt = $code.IndexOf('$process = Start-Process -FilePath "cmd.exe"', [StringComparison]::Ordinal)
+    Assert-True ($sentryGuardAt -ge 0) 'release build resolves the Sentry target only under a token guard'
+    Assert-True ($tauriStartAt -ge 0) 'release build launches the Tauri build step'
+    Assert-True ($sentryGuardAt -lt $tauriStartAt) 'release build checks the Sentry target before the long Tauri build'
 }
 
 Assert-Equal (Get-NodeMajor 'v24.18.0') 24 'Node 24 major parsing'
@@ -193,12 +223,16 @@ foreach ($eol in @("`n", "`r`n")) {
 }
 Assert-True ((Remove-ViteConfigComments "const ratio = 10 / 2; /* $handler */") -notmatch $handlerPattern) 'division does not hide a comment opener'
 Assert-True ((Remove-ViteConfigComments "const ratio = width! / 2; /* $handler */") -notmatch $handlerPattern) 'postfix non-null assertion does not hide a comment opener'
-foreach ($postfix in @('width ! ', 'f() ! ', 'a[0] ! ')) {
+foreach ($postfix in @('width ! ', 'f() ! ', 'a[0] ! ', 'of ! ', 'myreturn ! ', 'mytypeof ! ', '$case ! ', 'a.delete ! ', 'a.default ')) {
     Assert-True ((Remove-ViteConfigComments "const ratio = $postfix/ 2; /* $handler */") -notmatch $handlerPattern) "spaced postfix non-null assertion ($postfix) does not hide a comment opener"
 }
 Assert-True ((Remove-ViteConfigComments "const ok = !/x/.test(s); $handler") -match $handlerPattern) 'regex literal after a prefix negation is kept'
 Assert-True ((Remove-ViteConfigComments "const ok = !/[/*]/.test(s); $handler /* */") -match $handlerPattern) 'prefix-negated regex holding a comment opener is kept'
 Assert-True ((Remove-ViteConfigComments "function f(){ return !/[/*]/.test(s); } $handler /* */") -match $handlerPattern) 'regex literal after return and a prefix negation is kept'
+foreach ($keyword in @('typeof', 'yield', 'case', 'default', 'void', 'delete', 'await', 'throw', 'new', 'else', 'do')) {
+    Assert-True ((Remove-ViteConfigComments "$keyword !/[/*]/.test(s); $handler /* */") -match $handlerPattern) "regex literal after $keyword and a prefix negation is kept"
+}
+Assert-True ((Remove-ViteConfigComments "// Done.`nreturn !/[/*]/.test(s); $handler /* */") -match $handlerPattern) 'comment ending in a period does not hide a keyword'
 Assert-True ((Remove-ViteConfigComments "if (!/x/.test(s)) { /* $handler */ }") -notmatch $handlerPattern) 'comment after a prefix-negated regex is stripped'
 Assert-True ((Remove-ViteConfigComments $viteText) -match $handlerPattern) 'Sentry upload errors fail the build'
 Assert-True ($releaseWorkflowText -match [regex]::Escape('SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}')) 'release workflow reads the Sentry token from a secret'
@@ -215,21 +249,42 @@ foreach ($eol in @("`n", "`r`n")) {
     Assert-Throws { Assert-ReleaseDebugProfile ($dev + ($release.Replace('strip = "none"', 'strip = "symbols"'))) } 'wrong release strip rejected'
 }
 Assert-ReleaseDebugProfile $rootCargoText
-Assert-True ($builderText -match '"debug-files",\s*"upload"') 'release build uploads PDBs to Sentry'
 Assert-Equal (Get-SentryDebugFilesTarget -Org 'nesszer' -Project 'win-codexbar-desktop') 'nesszer/win-codexbar-desktop' 'Sentry target joins org and project'
 Assert-Equal (Get-SentryDebugFilesTarget -Org ' nesszer ' -Project ' win-codexbar-desktop ') 'nesszer/win-codexbar-desktop' 'Sentry target trims blanks'
 Assert-Throws { Get-SentryDebugFilesTarget -Org '' -Project 'win-codexbar-desktop' } 'empty Sentry org rejected'
 Assert-Throws { Get-SentryDebugFilesTarget -Org '   ' -Project 'win-codexbar-desktop' } 'whitespace-only Sentry org rejected'
 Assert-Throws { Get-SentryDebugFilesTarget -Org 'nesszer' -Project '' } 'empty Sentry project rejected'
 Assert-Throws { Get-SentryDebugFilesTarget } 'missing Sentry values rejected'
-Assert-True ($builderText -match [regex]::Escape('Get-SentryDebugFilesTarget -Org $env:SENTRY_ORG -Project $env:SENTRY_DESKTOP_PROJECT')) 'release build resolves the Sentry target through the shared helper'
 Assert-True ($builderText -notmatch '\$\(\$env:SENTRY_ORG\)\s*/|\$env:SENTRY_ORG\s*/') 'release build never builds the Sentry target inline'
-Assert-True ($builderText -match '"debug-files",\s*"upload",\s*\$sentryTarget\s*,') 'release build passes the resolved target right after the debug-files upload verb'
-$sentryGuardAt = $builderText.IndexOf('$sentryTarget = if ($env:SENTRY_AUTH_TOKEN) { Get-SentryDebugFilesTarget -Org $env:SENTRY_ORG -Project $env:SENTRY_DESKTOP_PROJECT } else { $null }', [StringComparison]::Ordinal)
-$tauriStartAt = $builderText.IndexOf('$process = Start-Process -FilePath "cmd.exe"', [StringComparison]::Ordinal)
-Assert-True ($sentryGuardAt -ge 0) 'release build resolves the Sentry target only under a token guard'
-Assert-True ($tauriStartAt -ge 0) 'release build launches the Tauri build step'
-Assert-True ($sentryGuardAt -lt $tauriStartAt) 'release build checks the Sentry target before the long Tauri build'
+Assert-SentryBuilderWiring $builderText
+
+# Mutation checks: each mutant keeps the text but comments part of it out, so it must be rejected.
+$sentryGuardLine = '$sentryTarget = if ($env:SENTRY_AUTH_TOKEN) { Get-SentryDebugFilesTarget -Org $env:SENTRY_ORG -Project $env:SENTRY_DESKTOP_PROJECT } else { $null }'
+$tauriLine = '$process = Start-Process -FilePath "cmd.exe"'
+$sentryFixture = @'
+$sentryTarget = if ($env:SENTRY_AUTH_TOKEN) { Get-SentryDebugFilesTarget -Org $env:SENTRY_ORG -Project $env:SENTRY_DESKTOP_PROJECT } else { $null }
+$process = Start-Process -FilePath "cmd.exe"
+Invoke-Native $pnpm.Source @(
+    "exec", "sentry-cli", "debug-files", "upload",
+    $sentryTarget,
+    "--wait"
+)
+'@
+Assert-SentryBuilderWiring $sentryFixture
+$mutations = @(
+    @($sentryGuardLine, "# $sentryGuardLine"),
+    @($sentryGuardLine, "<#`n$sentryGuardLine`n#>"),
+    @($tauriLine, "# $tauriLine"),
+    @('"debug-files", "upload",', '# "debug-files", "upload",'),
+    @('"debug-files", "upload",', '<# "debug-files", "upload", #>'),
+    @('$sentryTarget,', '# $sentryTarget,'),
+    @('$sentryTarget,', '<# $sentryTarget, #>')
+)
+foreach ($mutation in $mutations) {
+    $mutant = $sentryFixture.Replace($mutation[0], $mutation[1])
+    Assert-Throws { Assert-SentryBuilderWiring $mutant } "commented-out builder text rejected: $($mutation[1])"
+}
+Assert-Equal (Remove-PowerShellComments '$a = "#kept" # gone') ('$a = "#kept" ' + (' ' * 6)) 'comment blanked, quoted hash kept'
 Assert-True ($releaseWorkflowText -match [regex]::Escape('SENTRY_ORG: nesszer')) 'release workflow sets the Sentry org'
 Assert-True ($releaseWorkflowText -match [regex]::Escape('SENTRY_DESKTOP_PROJECT: win-codexbar-desktop')) 'release workflow sets the desktop Sentry project'
 Assert-True ($prerequisiteText -match '(?s)function Add-PrerequisitePath.*?if \(\$AssertOnly\) \{\s*return') 'AssertOnly does not persist PATH changes'
