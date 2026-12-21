@@ -54,9 +54,13 @@ pub fn reorder_providers(
     app: tauri::AppHandle,
     ids: Vec<String>,
 ) -> Result<Vec<ProviderSummary>, String> {
+    // Hold the settings write lock so this load -> save can't overwrite a
+    // change (such as turning error reporting off) saved in between.
+    let write_guard = super::settings::lock_settings_writes();
     let mut settings = Settings::load();
     settings.provider_order = codexbar::settings::normalize_provider_order(&ids);
     settings.save().map_err(|e| e.to_string())?;
+    drop(write_guard);
     crate::tray_bridge::refresh_tray_presentation(&app);
     // Notify open surfaces (tray flyout, pop-out window) so their provider grid
     // and cards re-render in the new order immediately after a drag-reorder.
@@ -70,11 +74,13 @@ fn save_visible_provider_order(
     app: &tauri::AppHandle,
     visible: Vec<String>,
 ) -> Result<Vec<ProviderSummary>, String> {
+    let write_guard = super::settings::lock_settings_writes();
     let mut settings = Settings::load();
     let full = settings.provider_display_order_names();
     settings.provider_order = codexbar::settings::merge_visible_provider_order(&full, &visible)
         .ok_or_else(|| "Provider order names an unknown or repeated provider".to_string())?;
     settings.save().map_err(|e| e.to_string())?;
+    drop(write_guard);
     crate::tray_bridge::refresh_tray_presentation(app);
     crate::events::emit_settings_changed(app);
     Ok(build_provider_summaries(&settings))

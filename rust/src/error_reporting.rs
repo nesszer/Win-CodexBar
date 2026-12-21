@@ -85,6 +85,9 @@ pub fn init(config: &ErrorReportingConfig) -> Option<sentry::ClientInitGuard> {
     let guard = sentry::init(options);
     if guard.is_enabled() {
         ACTIVE.store(true, Relaxed);
+        // The Sentry layers' filters cache a per-callsite answer; any callsite
+        // hit before this point cached "off", so ask every callsite again.
+        tracing::callsite::rebuild_interest_cache();
         tracing::info!("error reporting enabled");
     }
     Some(guard)
@@ -181,12 +184,25 @@ static JWT_RE: LazyLock<Regex> = LazyLock::new(|| {
         .expect("Invalid JWT regex")
 });
 
+// An account folder name runs to the next separator, quote or character a
+// path can't hold. An apostrophe counts as part of the name only when another
+// name character follows it (O'Brien), so a closing quote and the text after
+// it survive: `open 'C:\Users\Alice': denied` keeps `': denied`.
 static WINDOWS_USER_DIR_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?i)(\\+users\\+)[^\\/"\r\n]+"#).expect("Invalid Windows user dir regex")
+    Regex::new(r#"(?i)(\\+users\\+)(?:[^\\/"'\r\n:*?<>|]|'[^\\/"'\s:*?<>|])+"#)
+        .expect("Invalid Windows user dir regex")
 });
 
 static UNIX_USER_DIR_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(/(?:Users|home)/)[^/"\r\n]+"#).expect("Invalid Unix user dir regex")
+    Regex::new(r#"(/(?:Users|home)/)(?:[^/"'\r\n:]|'[^/"'\s:])+"#)
+        .expect("Invalid Unix user dir regex")
+});
+
+// The shared email pattern stops at an apostrophe, so `o'brien@example.com`
+// would keep `o'`. This one lets apostrophes join the local part.
+static APOSTROPHE_EMAIL_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)[A-Z0-9._%+-]+(?:'[A-Z0-9._%+-]+)+@[A-Z0-9.-]+\.[A-Z]{2,}")
+        .expect("Invalid apostrophe email regex")
 });
 
 /// Redacts secrets, tokens, emails and account directory names from free text.
@@ -198,6 +214,9 @@ pub fn scrub_text(input: &str) -> String {
         .to_string();
     let scrubbed = UNIX_USER_DIR_RE
         .replace_all(&scrubbed, "${1}[USER]")
+        .to_string();
+    let scrubbed = APOSTROPHE_EMAIL_RE
+        .replace_all(&scrubbed, crate::core::EMAIL_PLACEHOLDER)
         .to_string();
     crate::core::PersonalInfoRedactor::redact_emails_in_text(Some(&scrubbed), true)
         .unwrap_or(scrubbed)
@@ -240,6 +259,13 @@ pub fn scrub_event(mut event: Event<'static>) -> Event<'static> {
         if let Some(value) = exception.value.as_mut() {
             *value = scrub_text(value);
         }
+        scrub_stacktrace(exception.stacktrace.as_mut());
+        scrub_stacktrace(exception.raw_stacktrace.as_mut());
+    }
+    scrub_stacktrace(event.stacktrace.as_mut());
+    for thread in &mut event.threads.values {
+        scrub_stacktrace(thread.stacktrace.as_mut());
+        scrub_stacktrace(thread.raw_stacktrace.as_mut());
     }
     for extra in event.extra.values_mut() {
         scrub_value(extra);
@@ -257,6 +283,36 @@ pub fn scrub_event(mut event: Event<'static>) -> Event<'static> {
     let breadcrumbs = std::mem::take(&mut event.breadcrumbs.values);
     event.breadcrumbs.values = breadcrumbs.into_iter().map(scrub_breadcrumb).collect();
     event
+}
+
+/// Scrubs the paths, source lines and variables of every frame, since a frame
+/// path built under a user profile names the account.
+fn scrub_stacktrace(stacktrace: Option<&mut sentry::protocol::Stacktrace>) {
+    let Some(stacktrace) = stacktrace else {
+        return;
+    };
+    for frame in &mut stacktrace.frames {
+        for field in [
+            &mut frame.filename,
+            &mut frame.abs_path,
+            &mut frame.package,
+            &mut frame.context_line,
+        ] {
+            if let Some(text) = field.as_mut() {
+                *text = scrub_text(text);
+            }
+        }
+        for line in frame
+            .pre_context
+            .iter_mut()
+            .chain(frame.post_context.iter_mut())
+        {
+            *line = scrub_text(line);
+        }
+        for value in frame.vars.values_mut() {
+            scrub_value(value);
+        }
+    }
 }
 
 /// Scrubs a breadcrumb's message and its data map.
@@ -472,6 +528,59 @@ mod tests {
         for name in ["Alice", "Bob", "Carol", "Dave"] {
             assert!(!scrubbed.contains(name), "{name} left in {scrubbed}");
         }
+    }
+
+    #[test]
+    fn scrub_text_keeps_text_after_a_quoted_account_dir() {
+        assert_eq!(
+            scrub_text("open 'C:\\Users\\Alice': access denied"),
+            "open 'C:\\Users\\[USER]': access denied"
+        );
+        assert_eq!(
+            scrub_text("open '/home/Alice': access denied"),
+            "open '/home/[USER]': access denied"
+        );
+        assert_eq!(
+            scrub_text("open \"C:\\Users\\O'Brien\": denied"),
+            "open \"C:\\Users\\[USER]\": denied"
+        );
+    }
+
+    #[test]
+    fn scrub_text_removes_emails_with_apostrophes() {
+        let scrubbed = scrub_text("sent to o'brien@example.com and 'jane@example.com'");
+        assert!(!scrubbed.contains("brien"), "{scrubbed}");
+        assert!(!scrubbed.contains("jane"), "{scrubbed}");
+        assert!(scrubbed.contains("'Hidden'"), "{scrubbed}");
+    }
+
+    #[test]
+    fn scrub_event_scrubs_stack_frame_paths() {
+        use sentry::protocol::{Frame, Stacktrace, Thread};
+        let frames = || Stacktrace {
+            frames: vec![Frame {
+                filename: Some("C:\\Users\\Alice\\src\\main.rs".into()),
+                abs_path: Some("/home/Alice/src/main.rs".into()),
+                context_line: Some("let p = \"C:\\Users\\Alice\";".into()),
+                pre_context: vec!["// /Users/Alice/notes".into()],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let mut event = Event::default();
+        event.exception.values.push(Exception {
+            ty: "panic".into(),
+            stacktrace: Some(frames()),
+            ..Default::default()
+        });
+        event.stacktrace = Some(frames());
+        event.threads.values.push(Thread {
+            stacktrace: Some(frames()),
+            ..Default::default()
+        });
+        let json = serde_json::to_string(&scrub_event(event)).expect("event serializes");
+        assert!(!json.contains("Alice"), "{json}");
+        assert!(json.contains("[USER]"), "{json}");
     }
 
     #[test]

@@ -77,6 +77,19 @@ describe("redactText", () => {
 
   it("redacts email addresses", () => {
     expect(redactText("mail me at a.user@corp.example.com")).toBe("mail me at Hidden");
+    expect(redactText("to o'brien@example.com and 'jane@example.com'")).toBe("to Hidden and 'Hidden'");
+  });
+
+  it("keeps the text after a quoted user folder", () => {
+    expect(redactText("open 'C:\\Users\\Alice': access denied")).toBe("open 'C:\\Users\\[USER]': access denied");
+    expect(redactText("open '/home/Alice': access denied")).toBe("open '/home/[USER]': access denied");
+  });
+
+  it("scrubs a long backslash run quickly", () => {
+    const run = "\\".repeat(50_000) + "x";
+    const started = performance.now();
+    expect(redactText(run)).toBe(run);
+    expect(performance.now() - started).toBeLessThan(500);
   });
 });
 
@@ -144,6 +157,16 @@ describe("scrubEvent", () => {
     expect(scrubbed.breadcrumbs?.[0]?.message).toBe("Bearer [REDACTED]");
     expect(scrubbed.extra).toEqual({ authorization: "Bearer [REDACTED]" });
     expect(scrubbed.spans?.[0]?.description).toBe("GET C:\\Users\\[USER]\\.codex");
+  });
+
+  it("redacts user folders in stack frame paths", () => {
+    const event = wireEvent();
+    event.exception = {
+      values: [{ value: "boom", stacktrace: { frames: [{ filename: "C:\\Users\\Alice\\app.js", abs_path: "/home/Alice/app.js" }] } }],
+    };
+    const frame = scrubEvent(event).exception?.values?.[0]?.stacktrace?.frames?.[0];
+    expect(frame?.filename).toBe("C:\\Users\\[USER]\\app.js");
+    expect(frame?.abs_path).toBe("/home/[USER]/app.js");
   });
 });
 
