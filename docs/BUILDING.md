@@ -171,6 +171,10 @@ To test an installer on its own:
 
 The smoke test checks the silent install switches (`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART`), the installed files, the CLI `--help` and `--version` output, the Start Menu shortcut, the uninstall registry entry and the silent uninstall. Add `-LeaveInstalled` to keep the app installed for manual checks, or `-InstallDir` to choose the install folder.
 
+## Sentry in release builds
+
+Release builds in `release.yml` embed two Sentry DSNs from repo variables: `SENTRY_DSN_DESKTOP` (Rust) and `SENTRY_DSN_FRONTEND` (webview). The secret `SENTRY_AUTH_TOKEN` lets the build upload the webview source maps to Sentry, so frontend stack traces are readable. Without the token, no source maps are made or uploaded, so local builds, PR CI and proof runs are unchanged. The release script refuses to ship any `*.map` file found in `apps\desktop-tauri\dist`.
+
 ## Cross-build from macOS
 
 For a compile check from a Mac, use the cross-build wrapper:

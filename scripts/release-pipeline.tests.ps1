@@ -144,6 +144,13 @@ Assert-True ($builderText -match [regex]::Escape('-WorkingDirectory $desktopAppD
 Assert-True ($builderText -notmatch '"--dir",\s*"apps\\desktop-tauri"') 'release build no longer runs pnpm from the source root'
 Assert-True ($builderText -match '\$activePnpm -ne \$expectedPnpm') 'release build rejects a pnpm other than the pinned one'
 Assert-True ($builderText -match [regex]::Escape('$env:CI = "true"')) 'release build keeps pnpm from prompting'
+$viteText = Get-Content -Raw -LiteralPath (Join-Path $scriptRoot '..\apps\desktop-tauri\vite.config.ts')
+Assert-True ($viteText -match 'errorHandler:\s*\(err\)\s*=>\s*\{\s*throw\s+err;\s*\}') 'Sentry upload errors fail the build'
+Assert-True ($builderText -match [regex]::Escape('-Filter "*.map"')) 'release build scans for webview source maps'
+Assert-True ($builderText -match '(?m)^\s*if \(\$leakedSourcemaps\.Count -gt 0\) \{\s*throw "Source maps were found in apps\\desktop-tauri\\dist') 'release build throws when webview source maps remain'
+$strictMapScan = '$leakedSourcemaps = @(Get-ChildItem -LiteralPath (Join-Path $desktopAppDir "dist") -Filter "*.map" -Recurse -File -Force -ErrorAction Stop)'
+Assert-True ($builderText -match ('(?m)^\s*' + [regex]::Escape($strictMapScan) + '\s*$')) 'release build requires a complete literal-path source-map scan'
+Assert-True ($releaseWorkflowText -match [regex]::Escape('SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}')) 'release workflow reads the Sentry token from a secret'
 Assert-True ($prerequisiteText -match '(?s)function Add-PrerequisitePath.*?if \(\$AssertOnly\) \{\s*return') 'AssertOnly does not persist PATH changes'
 $verifierText = Get-Content -Raw -LiteralPath (Join-Path $scriptRoot 'verify-windows-executables.ps1')
 Assert-True ($verifierText -match 'Get-DynamicCrtImports \(Get-PeImportedDllNames') 'executable verifier rejects dynamic CRT imports'
