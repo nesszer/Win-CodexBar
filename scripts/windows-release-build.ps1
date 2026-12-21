@@ -432,7 +432,7 @@ try {
     }
 
     # The webview source maps are uploaded to Sentry, never embedded in the shipped exe.
-    $leakedSourcemaps = @(Get-ChildItem -Path (Join-Path $desktopAppDir "dist") -Filter "*.map" -Recurse -File -ErrorAction SilentlyContinue)
+    $leakedSourcemaps = @(Get-ChildItem -LiteralPath (Join-Path $desktopAppDir "dist") -Filter "*.map" -Recurse -File -Force -ErrorAction Stop)
     if ($leakedSourcemaps.Count -gt 0) {
         throw "Source maps were found in apps\desktop-tauri\dist and would ship inside the exe: $($leakedSourcemaps[0].FullName)"
     }
