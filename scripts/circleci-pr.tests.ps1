@@ -182,6 +182,10 @@ $configText = Get-Content -Raw -LiteralPath (Join-Path (Split-Path -Parent $scri
 Assert-True ($configText -match '(?m)^\s*parallelism:\s*3\s*$') 'config.yml runs the three nodes Get-CiSliceForNode maps'
 $frontendWorkflowText = Get-Content -Raw -LiteralPath (Join-Path (Split-Path -Parent $scriptRoot) '.github\workflows\frontend-check.yml')
 Assert-True ($frontendWorkflowText -match 'local-check\.ps1 -Slice ci-frontend') 'the GitHub frontend-check workflow runs the ci-frontend slice CircleCI no longer runs'
+Assert-True ($frontendWorkflowText -match 'FRONTEND_TEST_SHARD: \$\{\{ matrix\.shard \}\}/2') 'the frontend-check workflow passes each matrix shard to local-check'
+Assert-True ($frontendWorkflowText -match '(?m)^    name: Frontend check\s*$') 'a job named Frontend check still reports the required status'
+$localCheckShardText = Get-Content -Raw -LiteralPath (Join-Path $scriptRoot 'local-check.ps1')
+Assert-True ($localCheckShardText -match [regex]::Escape('$testArgs += "--shard=$testShard"')) 'local-check passes FRONTEND_TEST_SHARD to Vitest'
 
 Write-Host '==> Proven main tree decision (Get-ProvenTreeDecision)'
 $treeA = 'aaaa'

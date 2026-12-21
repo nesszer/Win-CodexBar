@@ -67,10 +67,38 @@ describe("redactText", () => {
 
   it("redacts the unix user folder", () => {
     expect(redactText("/Users/truong/.codex/sessions")).toBe("/Users/[USER]/.codex/sessions");
+    expect(redactText("C:\\Users\\Jane Smith\\.claude")).toBe("C:\\Users\\[USER]\\.claude");
+    expect(redactText("/home/Jane Smith/.claude")).toBe("/home/[USER]/.claude");
+    expect(redactText("C:\\Users\\O'Brien\\x")).toBe("C:\\Users\\[USER]\\x");
+    expect(redactText("/Users/O'Brien/x")).toBe("/Users/[USER]/x");
+    const twoPaths = redactText("copy C:\\Users\\Alice to D:\\Users\\Bob\\f; /home/Carol to /home/Dave/g");
+    for (const name of ["Alice", "Bob", "Carol", "Dave"]) expect(twoPaths).not.toContain(name);
   });
 
   it("redacts email addresses", () => {
     expect(redactText("mail me at a.user@corp.example.com")).toBe("mail me at Hidden");
+    expect(redactText("to o'brien@example.com and 'jane@example.com'")).toBe("to Hidden and 'Hidden'");
+  });
+
+  it("hides the whole user folder name in quotes and odd names", () => {
+    for (const input of [
+      "open 'C:\\Users\\Alice': access denied",
+      "open '/home/Alice': access denied",
+      "C:\\Users\\O' Brien\\x and /home/O' Brien/x",
+      "C:\\Users\\O''Brien\\x and /Users/O''Brien/x",
+    ]) {
+      const scrubbed = redactText(input);
+      expect(scrubbed).not.toContain("Alice");
+      expect(scrubbed).not.toContain("Brien");
+    }
+    expect(redactText('open "C:\\Users\\O\'Brien": denied')).toBe('open "C:\\Users\\[USER]": denied');
+  });
+
+  it("scrubs a long backslash run quickly", () => {
+    const run = "\\".repeat(50_000) + "x";
+    const started = performance.now();
+    expect(redactText(run)).toBe(run);
+    expect(performance.now() - started).toBeLessThan(500);
   });
 });
 
@@ -138,6 +166,16 @@ describe("scrubEvent", () => {
     expect(scrubbed.breadcrumbs?.[0]?.message).toBe("Bearer [REDACTED]");
     expect(scrubbed.extra).toEqual({ authorization: "Bearer [REDACTED]" });
     expect(scrubbed.spans?.[0]?.description).toBe("GET C:\\Users\\[USER]\\.codex");
+  });
+
+  it("redacts user folders in stack frame paths", () => {
+    const event = wireEvent();
+    event.exception = {
+      values: [{ value: "boom", stacktrace: { frames: [{ filename: "C:\\Users\\Alice\\app.js", abs_path: "/home/Alice/app.js" }] } }],
+    };
+    const frame = scrubEvent(event).exception?.values?.[0]?.stacktrace?.frames?.[0];
+    expect(frame?.filename).toBe("C:\\Users\\[USER]\\app.js");
+    expect(frame?.abs_path).toBe("/home/[USER]/app.js");
   });
 });
 

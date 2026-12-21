@@ -907,7 +907,11 @@ pub async fn update_settings(
     patch.validate_shortcut_change(&app, &settings.global_shortcut)?;
     let float_bar_patch = patch.apply_to(&mut settings)?;
 
-    settings.save().map_err(|e| e.to_string())?;
+    // The only writer of the error-reporting choice: it loaded the file under
+    // the write lock, so its copy of the choice is current.
+    settings
+        .save_with_error_reporting_choice()
+        .map_err(|e| e.to_string())?;
     drop(write_guard);
     if settings.ui_language != previous_language {
         let _ = app.emit(events::LOCALE_CHANGED, language_label(settings.ui_language));
