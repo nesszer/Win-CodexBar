@@ -57,6 +57,17 @@ function Assert-NodeVersionAtLeast {
     }
 }
 
+function Assert-NoWebviewSourceMaps {
+    param([Parameter(Mandatory)][string]$DistDir)
+    if (-not (Test-Path -LiteralPath $DistDir -PathType Container)) {
+        throw "Missing webview dist directory: $DistDir"
+    }
+    $leakedSourcemaps = @(Get-ChildItem -LiteralPath $DistDir -Filter "*.map" -Recurse -File -Force -ErrorAction Stop)
+    if ($leakedSourcemaps.Count -gt 0) {
+        throw "Source maps were found in $DistDir and would ship inside the exe: $($leakedSourcemaps[0].FullName)"
+    }
+}
+
 function Normalize-GitHubRepository {
     param([Parameter(Mandatory)][string]$Url)
 
