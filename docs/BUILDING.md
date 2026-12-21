@@ -138,9 +138,11 @@ The script renames the binaries for release. The desktop app becomes `codexbar.e
 
 | Asset | Contents |
 | --- | --- |
-| `CodexBar-<version>-Setup.exe` | Inno Setup installer for `codexbar.exe`, `codexbar-cli.exe` and `codexbar-desktop.exe` |
+| `CodexBar-<version>-Setup.exe` | Inno Setup installer for `codexbar.exe`, `codexbar-cli.exe`, `codexbar-desktop.exe` and `codexbar-gpui.exe` |
 | `CodexBar-<version>-portable.exe` | The desktop app as one file |
 | `CodexBarCLI-v<version>-windows-x64.zip` | `codexbar-cli.exe` |
+
+The local builder also writes `CodexBar-<version>-portable.zip` (`codexbar.exe` and `codexbar-gpui.exe`, unsigned) with a `.sha256`; it is not published yet.
 
 Keep the `.sha256` files. They are the source for Winget's `InstallerSha256`.
 
@@ -169,7 +171,7 @@ To test an installer on its own:
 .\scripts\windows-smoke-install.ps1 -InstallerPath <path-to-Setup.exe> -ExpectedVersion X.Y.Z
 ```
 
-The smoke test checks the silent install switches (`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART`), the installed files, the CLI `--help` and `--version` output, the Start Menu shortcut, the uninstall registry entry and the silent uninstall. Add `-LeaveInstalled` to keep the app installed for manual checks, or `-InstallDir` to choose the install folder.
+The smoke test checks the silent install switches (`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART`), the installed files (including the GPUI exe), the CLI `--help` and `--version` output, the Start Menu shortcut (including the GPUI preview shortcut), the uninstall registry entry and the silent uninstall. Add `-LeaveInstalled` to keep the app installed for manual checks, or `-InstallDir` to choose the install folder.
 
 ## Cross-build from macOS
 

@@ -598,7 +598,7 @@ try {
     $installerAsset = Join-Path $AssetsDir "CodexBar-$version-Setup.exe"
     $cliZip = Join-Path $AssetsDir "CodexBarCLI-v$version-windows-x64.zip"
 
-    foreach ($path in @($desktopExe, $releaseExe, $installer)) {
+    foreach ($path in @($desktopExe, $gpuiExe, $releaseExe, $installer)) {
         if (-not (Test-Path $path)) {
             throw "Missing expected asset: $path"
         }
@@ -614,7 +614,21 @@ try {
     if (-not (Test-Path -LiteralPath $extractedCli -PathType Leaf)) { throw "CLI zip missing codexbar-cli.exe entry: $cliZip" }
     if ((Get-FileHash -LiteralPath $extractedCli -Algorithm SHA256).Hash -cne (Get-FileHash -LiteralPath $releaseExe -Algorithm SHA256).Hash) { throw "CLI zip entry hash mismatch: $cliZip" }
 
-    foreach ($asset in @($installerAsset, $portableExe, $cliZip)) {
+    $portableZip = Join-Path $AssetsDir "CodexBar-$version-portable.zip"
+    Compress-Archive -Path $desktopExe, $gpuiExe -DestinationPath $portableZip -Force
+    $portableVerifyDir = Join-Path ([IO.Path]::GetTempPath()) ("codexbar-portable-zip-verify-" + [guid]::NewGuid().ToString('N'))
+    try {
+        Expand-Archive -LiteralPath $portableZip -DestinationPath $portableVerifyDir -Force
+        foreach ($exe in @($desktopExe, $gpuiExe)) {
+            $entry = Join-Path $portableVerifyDir (Split-Path $exe -Leaf)
+            if (-not (Test-Path -LiteralPath $entry -PathType Leaf)) { throw "Portable zip missing $(Split-Path $exe -Leaf): $portableZip" }
+            if ((Get-FileHash -LiteralPath $entry -Algorithm SHA256).Hash -cne (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash) { throw "Portable zip entry hash mismatch: $entry" }
+        }
+    } finally {
+        if (Test-Path -LiteralPath $portableVerifyDir) { Remove-Item -LiteralPath $portableVerifyDir -Recurse -Force }
+    }
+
+    foreach ($asset in @($installerAsset, $portableExe, $portableZip, $cliZip)) {
         $fileName = Split-Path $asset -Leaf
         $hash = (Get-FileHash -Algorithm SHA256 $asset).Hash.ToLower()
         "$hash  $fileName" | Set-Content -Encoding ascii "$asset.sha256"

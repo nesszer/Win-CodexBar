@@ -149,6 +149,17 @@ Assert-True ($builderText -match [regex]::Escape('$buildVelopack = -not ($WarmCa
 Assert-True ([regex]::Matches($builderText, 'if \(\$buildVelopack\) \{').Count -ge 2) 'both Velopack preflight and pack call are guarded'
 Assert-True ($builderText -match '(?s)if \(\$buildVelopack\) \{\s+\$vpk = Get-GlobalVpkPath') 'Velopack preflight runs only when enabled'
 Assert-True ($builderText -match '(?s)if \(\$buildVelopack\) \{\s+\$velopackOut = .*?& \$packer -GpuiExe \$gpuiExe -CliExe \$releaseExe -Version \$version') 'Velopack pack call is guarded and binds the GPUI, CLI and version inputs'
+$smokeText = Get-Content -Raw -LiteralPath (Join-Path $scriptRoot 'windows-smoke-install.ps1')
+$issText = Get-Content -Raw -LiteralPath (Join-Path $scriptRoot '..\rust\installer\codexbar.iss')
+Assert-True ($builderText -match [regex]::Escape('Compress-Archive -Path $desktopExe, $gpuiExe -DestinationPath $portableZip')) 'portable zip holds both desktop exes'
+Assert-True ($builderText -match [regex]::Escape('@($installerAsset, $portableExe, $portableZip, $cliZip)')) 'portable zip gets a sha256 sidecar'
+# Guards on behaviour this change must not move: the published set and the installer's GPUI entries.
+Assert-True (@(Get-RequiredReleaseAssets '0.48.0').Count -eq 6) 'published asset set stays at six'
+Assert-True ($issText -match [regex]::Escape('{#TargetBinDir}\codexbar-gpui.exe')) 'installer ships the GPUI exe'
+Assert-True ($issText -match [regex]::Escape('{autoprograms}\CodexBar GPUI preview')) 'installer adds the GPUI shortcut'
+Assert-True ($smokeText -match '-GpuiExe \$gpuiExe') 'smoke verifies the installed GPUI exe'
+Assert-True ($smokeText -match [regex]::Escape('CodexBar GPUI preview.lnk')) 'smoke checks the GPUI shortcut'
+Assert-True ($smokeText -match [regex]::Escape('$legacyDesktopExe, $gpuiExe, $gpuiShortcut)')) 'smoke checks GPUI removal on uninstall'
 $circleBuildText = Get-Content -Raw -LiteralPath (Join-Path $scriptRoot 'circleci-release-build.ps1')
 Assert-True ($circleBuildText -match "'-SkipVelopack'") 'hosted release wrapper skips Velopack until publishing is decided'
 Assert-True ($prerequisiteText -match '(?s)if \(-not \$SkipVelopack\) \{\s+Refresh-PrerequisitePath\s+\$dotnet = ') 'prerequisites skip the .NET SDK and vpk check with -SkipVelopack'

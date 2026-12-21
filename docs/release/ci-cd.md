@@ -91,8 +91,9 @@ through this manual path instead:
    .\scripts\windows-release-build.ps1 -Ref <full-40-character-sha>
    ~~~
 
-   It writes the installer, the portable exe and the CLI zip, each with a
-   `.sha256` sidecar, to `<WorkRoot>\assets`. Recompute each hash and compare
+   It writes the installer, the portable exe, the portable zip
+   (`CodexBar-<version>-portable.zip`, not uploaded yet) and the CLI zip, each
+   with a `.sha256` sidecar, to `<WorkRoot>\assets`. Recompute each hash and compare
    it with its sidecar before uploading. Add `-SmokeInstall` only on a
    disposable Windows VM: it stops CodexBar, installs over an existing install
    and then uninstalls it.

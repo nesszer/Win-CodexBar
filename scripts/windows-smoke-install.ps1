@@ -97,6 +97,7 @@ if (-not (Test-Path -LiteralPath $verifyExecutablesScript)) {
     -DesktopExe $desktopExe `
     -CliExe $cliExe `
     -LegacyDesktopExe $legacyDesktopExe `
+    -GpuiExe $gpuiExe `
     -CheckCliStdout
 
 if ($ExpectedVersion) {
@@ -151,7 +152,14 @@ if (-not $shortcut) {
 }
 Write-Step "Start Menu shortcut: $shortcut"
 
+$gpuiShortcut = Join-Path $startMenu "CodexBar GPUI preview.lnk"
+Assert-Path -Path $gpuiShortcut -Label "GPUI Start Menu shortcut"
+Write-Step "GPUI Start Menu shortcut: $gpuiShortcut"
+
 if (-not $LeaveInstalled) {
+    foreach ($name in @("codexbar", "codexbar-desktop", "codexbar-desktop-tauri", "codexbar-gpui")) {
+        Get-Process -Name $name -ErrorAction SilentlyContinue | Stop-Process -Force
+    }
     $uninstallLog = Join-Path $logDir "uninstall.log"
     $uninstallCommand = [string]$uninstallEntry.UninstallString
     if (-not $uninstallCommand) {
@@ -170,9 +178,9 @@ if (-not $LeaveInstalled) {
     if ($uninstall.ExitCode -notin @(0, 3010)) {
         throw "Uninstaller exited with $($uninstall.ExitCode). Log: $uninstallLog"
     }
-    foreach ($leftover in @($desktopExe, $cliExe, $legacyDesktopExe)) {
+    foreach ($leftover in @($desktopExe, $cliExe, $legacyDesktopExe, $gpuiExe, $gpuiShortcut)) {
         if (Test-Path -LiteralPath $leftover) {
-            throw "Executable still exists after uninstall: $leftover"
+            throw "File still exists after uninstall: $leftover"
         }
     }
 }
