@@ -146,6 +146,8 @@ function Get-FrontendNeverSkipPaths {
     foreach ($included in (Get-RustIncludedPaths -RepoRoot $RepoRoot)) {
         [void]$paths.Add($included)
     }
+    [void]$paths.Add('apps/desktop-tauri/vite.config.ts')
+    [void]$paths.Add('apps/desktop-tauri/package.json')
     return @($paths | Sort-Object)
 }
 

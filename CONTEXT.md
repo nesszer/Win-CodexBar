@@ -36,7 +36,7 @@ The release workflow triggers on any `v*.*.*` tag, then fails at once unless the
 
 Porting micro PRs that target a `port/upstream-*` branch save compute in a different way: CircleCI skips them. See `docs/PORTING.md`.
 
-A PR whose diff is docs-only or frontend-only also skips the Windows check: the gate halts all three nodes green with the reason, and the frontend check on Linux still covers the frontend. "Frontend-only" means docs paths plus the `apps/desktop-tauri` files the Windows slices never read; a never-skip list (`src/types/generated/`, the currency catalog the Rust tests read, and every `include_str!`/`include_bytes!` target computed at CI time) forces the full checks. 34 of 339 merges in the 90 days to 2026-12-17 qualified. `.github/CI.md` lists the exact paths.
+A PR whose diff is docs-only or frontend-only also skips the Windows check: the gate halts all three nodes green with the reason, and the frontend check on Linux still covers the frontend. "Frontend-only" means docs paths plus the `apps/desktop-tauri` files the Windows slices never read; a never-skip list (`src/types/generated/`, the currency catalog the Rust tests read, and every `include_str!`/`include_bytes!` target computed at CI time) forces the full checks. 34 of 339 merges in the 90 days to 2026-12-17 qualified. `.github/CI.md` lists the exact paths. The never-skip list also includes `apps/desktop-tauri/vite.config.ts` and `apps/desktop-tauri/package.json`, which the release-pipeline helper tests read.
 
 Set the variable in each CI service's settings, not in source code:
 
