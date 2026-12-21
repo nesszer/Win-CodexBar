@@ -29,15 +29,19 @@ function Assert-Throws {
     Assert-True $thrown $Message
 }
 
-# vite.config.ts is held to one shape instead of being lexed: it has no block comments (a slash-star is allowed
-# only inside a double-quoted glob such as "src/**/*.ts"), and the handler starts its own line, so a line comment
-# cannot precede it.
+# vite.config.ts is held to one shape instead of being lexed, so that every line starts in code: it has no
+# multi-line strings (no backtick, no trailing backslash) and no block comments (a slash-star is allowed only
+# inside the exact globs listed below). The handler starts its own line, so a line comment cannot precede it.
+# This catches an accidental removal or disabling, not dead code, an unused object or a later override.
 $viteHandlerPattern = '(?m)^[ \t]*errorHandler:\s*\(err\)\s*=>\s*\{\s*throw\s+err;\s*\}'
+$viteGlobs = '"./dist/**/*.map"', '"src/**/*.{test,spec}.{ts,tsx}"'
 function Assert-ViteSentryErrorHandler {
     param([Parameter(Mandatory)][string]$Text)
-    $withoutGlobs = $Text -replace '"[^"\s]*\*\*/[^"\s]*"', '""'
-    Assert-True (-not $withoutGlobs.Contains('/*')) 'vite.config.ts uses line comments only'
-    Assert-True ($Text -cmatch $viteHandlerPattern) 'Sentry upload errors fail the build'
+    Assert-True ($Text -notmatch '`|\\\r?\n') 'vite.config.ts has no multi-line strings: remove the backtick or the trailing backslash'
+    $withoutGlobs = $Text
+    foreach ($glob in $viteGlobs) { $withoutGlobs = $withoutGlobs.Replace($glob, '""') }
+    Assert-True (-not $withoutGlobs.Contains('/*')) 'vite.config.ts uses line comments only; add a new glob containing slash-star to $viteGlobs in scripts/release-pipeline.tests.ps1'
+    Assert-True ($Text -cmatch $viteHandlerPattern) 'Sentry upload errors fail the build: keep "errorHandler: (err) => { throw err; }" in vite.config.ts, starting on its own line'
 }
 
 function Assert-ReleaseDebugProfile {
@@ -216,7 +220,7 @@ Assert-True ($builderText -match '(?m)^\s*Assert-NoWebviewSourceMaps -DistDir \(
 $viteText = Get-Content -Raw -LiteralPath (Join-Path $scriptRoot '..\apps\desktop-tauri\vite.config.ts')
 $handler = 'errorHandler: (err) => { throw err; }'
 Assert-ViteSentryErrorHandler $handler
-Assert-ViteSentryErrorHandler ("// Release.`r`nconst map = [`"./dist/**/*.map`", `"src/**/*.{ts,tsx}`"]; // note`r`n  errorHandler: (err) => {`r`n    throw err;`r`n  },`r`n")
+Assert-ViteSentryErrorHandler ("// Release.`r`nconst map = [`"./dist/**/*.map`", `"src/**/*.{test,spec}.{ts,tsx}`"]; // note`r`n  errorHandler: (err) => {`r`n    throw err;`r`n  },`r`n")
 $inactive = @(
     "/*`r`n$handler`r`n*/",
     "// $handler`r`n",
@@ -224,7 +228,10 @@ $inactive = @(
     "errorHandler: (err) => {`n  // throw err;`n},",
     "const ratio = a. delete ! / 2; /*`n$handler`n*/",
     "/* `"src/**/*.ts`"`n$handler`n*/",
-    'sentryVitePlugin({ telemetry: false })'
+    'sentryVitePlugin({ telemetry: false })',
+    ('const s = `' + "`n$handler`n" + '`;'),
+    ('const note = ''"**/'';/*"' + "`n$handler`n*/"),
+    ('const s = "\' + "`r`n$handler\`r`n" + '";')
 )
 foreach ($fixture in $inactive) {
     Assert-Throws { Assert-ViteSentryErrorHandler $fixture } "inactive handler rejected: $fixture"
