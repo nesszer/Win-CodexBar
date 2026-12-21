@@ -27,6 +27,9 @@ importers:
       '@oxlint/plugins':
         specifier: 1.78.0
         version: 1.78.0
+      '@sentry/cli':
+        specifier: 4.9.0
+        version: 4.9.0
       '@sentry/vite-plugin':
         specifier: 11.28.0
         version: 11.28.0(rollup@4.60.1)
@@ -777,6 +780,15 @@ packages:
       webpack:
         optional: true
 
+  '@sentry/cli-sqlite-wasm@0.8.59':
+    resolution: {integrity: sha512-HIRpw5de8VcIpySK4nhkYCQgyGG6uT4LFaSLjExffzNS9Zpm8HJMQj7wzrgku6Y4J2fWFxGJeEE1TmLWpxWXiw==}
+    engines: {node: <22.15}
+
+  '@sentry/cli@4.9.0':
+    resolution: {integrity: sha512-MSSV7nyi+/Nl6oE6ZVMidqoDGmN0Zvi+wsNs+n9vimboSQciAzjoIWx6BehoMdOlqBXV0H1WCBwZJaCQxo57RQ==}
+    engines: {node: '>=20.0'}
+    hasBin: true
+
   '@sentry/conventions@0.38.0':
     resolution: {integrity: sha512-JMjECG8vRRZUffebxoqx9BVorVd0J0u4t9xJGY3E2VAGce47v/C6JutV+5muoEXHgDrx68OnMFaQA8qNeD/0tw==}
     engines: {node: '>=14'}
@@ -1448,6 +1460,9 @@ packages:
 
   node-releases@2.0.37:
     resolution: {integrity: sha512-1h5gKZCF+pO/o3Iqt5Jp7wc9rH3eJJ0+nh/CIoiRwjRxde/hAHyLPXYN4V3CqKAbiZPSeJFSWHmJsbkicta0Eg==}
+
+  node-sqlite3-wasm@0.8.59:
+    resolution: {integrity: sha512-BsVATSCxLzgpdj6Ey6bZ72MzhkXTCPmb9aVCqyptiwRojo/hzCCoXILoU0SiU7av+iiSyLCTLsCrV96yNUf2/w==}
 
   nwsapi@2.2.23:
     resolution: {integrity: sha512-7wfH4sLbt4M0gCDzGE6vzQBo0bfTKjU7Sfpqy/7gs1qBfYz2vEJH6vXcBKpO3+6Yu1telwd0t9HpyOoLEQQbIQ==}
@@ -2219,6 +2234,15 @@ snapshots:
     optionalDependencies:
       rollup: 4.60.1
 
+  '@sentry/cli-sqlite-wasm@0.8.59':
+    dependencies:
+      node-sqlite3-wasm: 0.8.59
+    optional: true
+
+  '@sentry/cli@4.9.0':
+    optionalDependencies:
+      '@sentry/cli-sqlite-wasm': 0.8.59
+
   '@sentry/conventions@0.38.0': {}
 
   '@sentry/core@11.28.0':
@@ -2830,6 +2854,9 @@ snapshots:
   nanoid@3.3.11: {}
 
   node-releases@2.0.37: {}
+
+  node-sqlite3-wasm@0.8.59:
+    optional: true
 
   nwsapi@2.2.23: {}
 

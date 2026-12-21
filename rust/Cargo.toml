@@ -47,7 +47,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 # Opt-in error reporting. Pinned to the ring crypto backend (already in the
 # tree) so no new provider is pulled in; reqwest 0.13 panics unless a rustls
 # crypto provider is installed, so error_reporting::init installs it first.
-sentry = { version = "0.49.6", default-features = false, features = ["backtrace", "contexts", "panic", "reqwest", "rustls-no-provider", "logs"] }
+sentry = { version = "0.49.6", default-features = false, features = ["backtrace", "contexts", "debug-images", "panic", "reqwest", "rustls-no-provider", "logs"] }
 sentry-tracing = { version = "0.49.6", default-features = false, features = ["backtrace", "logs"] }
 rustls = { version = "0.23.48", default-features = false, features = ["ring", "std"] }
 

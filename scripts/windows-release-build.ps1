@@ -434,6 +434,30 @@ try {
     # The webview source maps are uploaded to Sentry, never embedded in the shipped exe.
     Assert-NoWebviewSourceMaps -DistDir (Join-Path $desktopAppDir "dist")
 
+    # Release builds keep debug info in a separate PDB. The token-gated step uploads
+    # this build's desktop exe and its PDB to Sentry by name: the persisted target dir
+    # also holds copies from earlier builds (codexbar.exe, codexbar-desktop.exe).
+    if ($env:SENTRY_AUTH_TOKEN) {
+        $sourcePdb = Join-Path $releaseBinDir "codexbar_desktop_tauri.pdb"
+        if (-not (Test-Path $sourcePdb)) {
+            throw "Missing $sourcePdb; the release build must keep debug info for Sentry."
+        }
+        $symbolFiles = @(Get-Item -LiteralPath $sourceExe, $sourcePdb)
+        Write-Host "Uploading $($symbolFiles.Count) debug files to Sentry project $env:SENTRY_DESKTOP_PROJECT"
+        Push-Location -LiteralPath $desktopAppDir
+        try {
+            Invoke-Native $pnpm.Source (@(
+                "exec", "sentry-cli", "debug-files", "upload",
+                "$($env:SENTRY_ORG)/$($env:SENTRY_DESKTOP_PROJECT)",
+                "--wait"
+            ) + @($symbolFiles.FullName))
+        } finally {
+            Pop-Location
+        }
+    } else {
+        Write-Host "SENTRY_AUTH_TOKEN is not set; skipping the Sentry PDB upload."
+    }
+
     $desktopExe = Join-Path $releaseBinDir "codexbar.exe"
     $legacyDesktopExe = Join-Path $releaseBinDir "codexbar-desktop.exe"
     $releaseExe = Join-Path $releaseBinDir "codexbar-cli.exe"
