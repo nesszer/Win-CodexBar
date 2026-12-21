@@ -1,5 +1,24 @@
 use super::*;
 
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
+#[serde(rename_all = "camelCase")]
+pub struct ErrorReportingConfigBridge {
+    pub enabled: bool,
+    pub release: String,
+}
+
+/// What the webview needs to start its own error reporting: the switch as it
+/// stood at launch (a settings change applies on the next start) and the
+/// release tag, so both sides file the same release.
+#[tauri::command]
+pub fn get_error_reporting_config() -> ErrorReportingConfigBridge {
+    ErrorReportingConfigBridge {
+        enabled: codexbar::error_reporting::enabled_at_launch(),
+        release: codexbar::error_reporting::release_name(env!("CARGO_PKG_VERSION")),
+    }
+}
+
 #[tauri::command]
 pub fn get_app_info() -> AppInfoBridge {
     let settings = Settings::load();

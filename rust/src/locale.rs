@@ -855,6 +855,8 @@ locale_keys! {
     PowerToysPipeHelper,
     ShareUsageWithCliLabel,
     ShareUsageWithCliHelper,
+    ErrorReportingLabel,
+    ErrorReportingHelper,
     HooksEnableLabel,
     HooksEnableSubtitle,
     HooksTrustWarning,

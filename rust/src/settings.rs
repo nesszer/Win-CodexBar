@@ -460,6 +460,9 @@ pub struct Settings {
     #[serde(default)]
     pub share_usage_with_cli: bool,
 
+    #[serde(default)]
+    pub error_reporting_enabled: bool,
+
     /// Show the always-on-top floating capacity bar.
     #[serde(default)]
     pub float_bar_enabled: bool,
@@ -949,6 +952,7 @@ impl Default for Settings {
             tray_panel_movable: false,
             powertoys_status_pipe_enabled: false,
             share_usage_with_cli: false,
+            error_reporting_enabled: false,
             float_bar_enabled: false,
             float_bar_opacity: default_float_bar_opacity(),
             float_bar_scale: default_float_bar_scale(),
