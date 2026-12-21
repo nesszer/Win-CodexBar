@@ -28,6 +28,17 @@ function Assert-Throws {
     try { & $Block } catch { $thrown = $true }
     Assert-True $thrown $Message
 }
+
+function Remove-ViteConfigComments {
+    param([Parameter(Mandatory)][string]$Text)
+    $pattern = '(?s)("(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''|`(?:\\.|[^`\\])*`)|/\*.*?\*/|//[^\r\n]*'
+    return [regex]::Replace($Text, $pattern, [Text.RegularExpressions.MatchEvaluator]{
+        param($match)
+        if ($match.Groups[1].Success) { return $match.Value }
+        return ' '
+    })
+}
+
 Assert-Equal (Get-NodeMajor 'v24.18.0') 24 'Node 24 major parsing'
 Assert-Equal (Assert-NodeMajor 'v24.18.0' 24) 24 'Node 24 requirement'
 Assert-Throws { Assert-NodeMajor 'v23.11.0' 24 } 'non-24 Node major rejected by release prerequisite'
@@ -64,6 +75,17 @@ Assert-Equal $assetNames[5] 'CodexBarCLI-v0.48.0-windows-x64.zip.sha256' 'CLI si
 $testRoot = Join-Path ([IO.Path]::GetTempPath()) ('win-codexbar-release-tests-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force -Path $testRoot | Out-Null
 try {
+    $cleanDist = Join-Path $testRoot 'dist[clean]'
+    [IO.Directory]::CreateDirectory($cleanDist) | Out-Null
+    Assert-NoWebviewSourceMaps -DistDir $cleanDist
+    [IO.File]::WriteAllText((Join-Path $cleanDist 'app.js'), 'fixture')
+    Assert-NoWebviewSourceMaps -DistDir $cleanDist
+    $dirtyDist = Join-Path $testRoot 'dist[dirty]'
+    [IO.Directory]::CreateDirectory((Join-Path $dirtyDist 'assets')) | Out-Null
+    [IO.File]::WriteAllText((Join-Path $dirtyDist 'assets\app.js.map'), '{}')
+    Assert-Throws { Assert-NoWebviewSourceMaps -DistDir $dirtyDist } 'nested source map rejected'
+    Assert-Throws { Assert-NoWebviewSourceMaps -DistDir (Join-Path $testRoot 'missing-dist') } 'missing dist rejected'
+
     $asset = Join-Path $testRoot 'CodexBar-0.48.0-Setup.exe'
     [IO.File]::WriteAllText($asset, 'deterministic fixture')
     $hash = Get-AssetSha256 $asset
@@ -144,12 +166,15 @@ Assert-True ($builderText -match [regex]::Escape('-WorkingDirectory $desktopAppD
 Assert-True ($builderText -notmatch '"--dir",\s*"apps\\desktop-tauri"') 'release build no longer runs pnpm from the source root'
 Assert-True ($builderText -match '\$activePnpm -ne \$expectedPnpm') 'release build rejects a pnpm other than the pinned one'
 Assert-True ($builderText -match [regex]::Escape('$env:CI = "true"')) 'release build keeps pnpm from prompting'
+Assert-True ($builderText -match '(?m)^\s*Assert-NoWebviewSourceMaps -DistDir \(Join-Path \$desktopAppDir "dist"\)\s*$') 'release build runs the source-map guard on the webview dist'
 $viteText = Get-Content -Raw -LiteralPath (Join-Path $scriptRoot '..\apps\desktop-tauri\vite.config.ts')
-Assert-True ($viteText -match 'errorHandler:\s*\(err\)\s*=>\s*\{\s*throw\s+err;\s*\}') 'Sentry upload errors fail the build'
-Assert-True ($builderText -match [regex]::Escape('-Filter "*.map"')) 'release build scans for webview source maps'
-Assert-True ($builderText -match '(?m)^\s*if \(\$leakedSourcemaps\.Count -gt 0\) \{\s*throw "Source maps were found in apps\\desktop-tauri\\dist') 'release build throws when webview source maps remain'
-$strictMapScan = '$leakedSourcemaps = @(Get-ChildItem -LiteralPath (Join-Path $desktopAppDir "dist") -Filter "*.map" -Recurse -File -Force -ErrorAction Stop)'
-Assert-True ($builderText -match ('(?m)^\s*' + [regex]::Escape($strictMapScan) + '\s*$')) 'release build requires a complete literal-path source-map scan'
+$handlerPattern = 'errorHandler:\s*\(err\)\s*=>\s*\{\s*throw\s+err;\s*\}'
+$handler = 'errorHandler: (err) => { throw err; }'
+Assert-True ((Remove-ViteConfigComments $handler) -match $handlerPattern) 'active handler retained'
+Assert-True ((Remove-ViteConfigComments "/*`r`n$handler`r`n*/") -notmatch $handlerPattern) 'block-comment handler ignored'
+Assert-True ((Remove-ViteConfigComments "// $handler`r`n") -notmatch $handlerPattern) 'line-comment handler ignored'
+Assert-Equal (Remove-ViteConfigComments '"a//b" "./dist/**/*.map"') '"a//b" "./dist/**/*.map"' 'quoted strings retained'
+Assert-True ((Remove-ViteConfigComments $viteText) -match $handlerPattern) 'Sentry upload errors fail the build'
 Assert-True ($releaseWorkflowText -match [regex]::Escape('SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}')) 'release workflow reads the Sentry token from a secret'
 $rootCargoText = Get-Content -Raw -LiteralPath (Join-Path (Split-Path -Parent $scriptRoot) 'Cargo.toml')
 Assert-True ($rootCargoText -match [regex]::Escape('debug = "line-tables-only"')) 'release profile writes PDB debug info'

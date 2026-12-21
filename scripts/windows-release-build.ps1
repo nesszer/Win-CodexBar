@@ -432,10 +432,7 @@ try {
     }
 
     # The webview source maps are uploaded to Sentry, never embedded in the shipped exe.
-    $leakedSourcemaps = @(Get-ChildItem -LiteralPath (Join-Path $desktopAppDir "dist") -Filter "*.map" -Recurse -File -Force -ErrorAction Stop)
-    if ($leakedSourcemaps.Count -gt 0) {
-        throw "Source maps were found in apps\desktop-tauri\dist and would ship inside the exe: $($leakedSourcemaps[0].FullName)"
-    }
+    Assert-NoWebviewSourceMaps -DistDir (Join-Path $desktopAppDir "dist")
 
     # Release builds keep debug info in a separate PDB. The token-gated step uploads
     # this build's desktop exe and its PDB to Sentry by name: the persisted target dir

@@ -27,8 +27,8 @@ credential.
 The pr-check job runs on three parallel nodes. All nodes run the same job, so
 GitHub still shows one status, `ci/circleci: pr-check`:
 
-- Node 0 runs `-Slice ci-rust-checks`: the CI helper tests, format and
-  write-safety tests, then `cargo clippy --workspace`.
+- Node 0 runs `-Slice ci-rust-checks`: the CircleCI and release-pipeline helper
+  tests, format and write-safety tests, then `cargo clippy --workspace`.
 - Node 1 runs `-Slice ci-tests-a`: `cargo test --no-run --timings`, then
   `cargo test`, both for `-p codexbar-provider-kit`, `-p codexbar-providers`
   and every `codexbar-providers-<group>` crate under `rust/provider-groups/`.
@@ -71,6 +71,7 @@ and `CIRCLE_NODE_TOTAL`. The hosted PR check delegates to
 
 ~~~powershell
 powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File scripts\circleci-pr.tests.ps1
+powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File scripts\release-pipeline.tests.ps1
 cargo fmt --all --check
 # Git Bash from Git's own install; a bare `bash` may be missing or start WSL.
 $gitBash = Join-Path (Split-Path (Split-Path (Split-Path (git --exec-path).Trim()))) 'bin\bash.exe'
@@ -531,6 +532,9 @@ Do not replace its assets. The first signed release is the next normal version
 after SignPath production onboarding is complete.
 
 ## Local checks
+
+Release-pipeline helper tests run automatically in the `ci` and
+`ci-rust-checks` slices. Use the standalone command below for a focused rerun.
 
 ~~~powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\release-pipeline.tests.ps1

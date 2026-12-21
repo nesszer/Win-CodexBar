@@ -138,5 +138,6 @@ Added 2026-10-12. The decision above is kept as history.
   fork PR locally in a disposable, credential-free environment and merge it
   with an admin override. `.github/CI.md` under "Fork pull requests" has the
   steps.
-- The `-Slice ci` check now has 12 steps, including oxlint and the anti-slop
-  checks. `CONTEXT.md` under "Local check slice" lists them.
+- The `-Slice ci` check includes the release-pipeline helper tests, oxlint and
+  the anti-slop checks. `CONTEXT.md` under "Local check slice" lists the current
+  steps.
