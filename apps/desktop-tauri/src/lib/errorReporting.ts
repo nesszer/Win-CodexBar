@@ -15,9 +15,13 @@ export const SECRET_FIELD =
   /(\b(?:api_key|access_token|refresh_token|id_token|oauth_token|device_code|verification_code|authorization_code|client_secret|secret|password)\b\s*[:=]\s*)[^\s,;&"']+/gi;
 export const API_KEY = /\b(?:sk|ghp|gho|github_pat|zai|nanogpt|openrouter|fk)-[A-Za-z0-9_-]{8,}\b/gi;
 export const JWT = /\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}/g;
-export const WINDOWS_USER_DIR = /([a-z]:\\+users\\+)[^\\/\s"']+/gi;
-export const UNIX_USER_DIR = /(\/(?:Users|home)\/)[^/\s"']+/g;
-export const EMAIL = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
+// Same rules as rust/src/error_reporting.rs: the account name runs to the
+// next separator, double quote or line end, apostrophes and spaces included.
+// The lookbehind starts each backslash run once, so a long run without
+// "users" stays linear.
+export const WINDOWS_USER_DIR = /(?<!\\)(\\+users\\+)[^\\/"\r\n]+/gi;
+export const UNIX_USER_DIR = /(\/(?:Users|home)\/)[^/"\r\n]+/g;
+export const EMAIL = /[A-Z0-9._%+-]+(?:'[A-Z0-9._%+-]+)*@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
 
 const REDACTIONS: ReadonlyArray<[RegExp, string]> = [
   [BEARER, "$1[REDACTED]"],
@@ -96,6 +100,14 @@ export function scrubEvent<T extends Event>(event: T): T {
   for (const value of target.exception?.values ?? []) {
     if (typeof value.value === "string") {
       value.value = redactText(value.value);
+    }
+    for (const frame of value.stacktrace?.frames ?? []) {
+      if (typeof frame.filename === "string") {
+        frame.filename = redactText(frame.filename);
+      }
+      if (typeof frame.abs_path === "string") {
+        frame.abs_path = redactText(frame.abs_path);
+      }
     }
   }
   if (target.breadcrumbs) {

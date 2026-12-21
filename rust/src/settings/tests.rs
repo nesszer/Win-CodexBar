@@ -56,6 +56,36 @@ fn test_settings_default() {
 }
 
 #[test]
+fn plain_save_keeps_the_error_reporting_choice_on_disk() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("settings.json");
+
+    // A plain save never turns reporting on, even on a first write.
+    let opted_in = Settings {
+        error_reporting_enabled: true,
+        ..Settings::default()
+    };
+    opted_in.save_to_path(&path).expect("save");
+    assert!(!Settings::load_from_path(Some(&path)).error_reporting_enabled);
+
+    // The settings patch path can turn it on.
+    opted_in
+        .save_to_path_with_error_reporting_choice(&path)
+        .expect("save with choice");
+    assert!(Settings::load_from_path(Some(&path)).error_reporting_enabled);
+
+    // A stale copy loaded before an opt-out can't undo it.
+    let stale = Settings::load_from_path(Some(&path));
+    let mut opted_out = Settings::load_from_path(Some(&path));
+    opted_out.error_reporting_enabled = false;
+    opted_out
+        .save_to_path_with_error_reporting_choice(&path)
+        .expect("opt out");
+    stale.save_to_path(&path).expect("stale save");
+    assert!(!Settings::load_from_path(Some(&path)).error_reporting_enabled);
+}
+
+#[test]
 fn error_reporting_is_off_by_default() {
     assert!(!Settings::default().error_reporting_enabled);
     // A settings file written before the switch existed keeps it off.
