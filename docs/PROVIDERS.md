@@ -1411,7 +1411,7 @@ Claude local cost reads Claude transcript `.jsonl` files and prices assistant re
 - A mapped token account or a set `CLAUDE_CONFIG_DIR` leaves Claude Desktop out. Only the default history includes it.
 - Desktop discovery stops at 16,384 directory entries or 5 seconds. If it stops early, the Claude scan counts an unreadable root, so cost stays unavailable rather than showing a partial total.
 - Symbolic links are not followed during Desktop discovery.
-- Windows keeps no on-disk Claude cost cache. Each scan rereads the transcripts in the window.
+- Windows keeps no on-disk Claude cost cache. The first scan after launch reads the transcripts in the window; later scans keep the parsed rows in memory and read only what was appended. A transcript is read in full again after 24 hours, or when it was replaced or shortened.
 - `codexbar cost --provider claude --group-by project|session` groups the same de-duplicated rows by project (the first `cwd` on one of a session's counted usage rows) and by conversation (the `sessionId`, with a `<sessionId>.jsonl` or `<sessionId>/subagents/` path fallback). Pi/OMP-compatible usage merged into the Claude scan lands in the unnamed project only.
 
 ### AWS Bedrock monitoring
