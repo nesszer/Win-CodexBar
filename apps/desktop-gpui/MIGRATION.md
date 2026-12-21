@@ -51,7 +51,8 @@ From the code's own "Not ported" notes, plus what the Tauri shell has and GPUI d
 - Decided 2026-12-21: stage 5 adds GPUI next to Tauri instead of replacing it, so it feeds stage 6.1 directly. Tauri stays `codexbar.exe` and the WebView2 steps stay until stage 6.2.
 - Done (e3c745e2c): `windows-release-build.ps1` builds `-p codexbar-desktop-gpui --profile release-gpui` and copies it to `codexbar-gpui.exe`. `verify-windows-executables.ps1 -GpuiExe` checks that it exists, is a GUI-subsystem exe, has a static CRT and isn't a copy of the desktop or CLI exe. The installer ships it with a "CodexBar GPUI preview" Start-menu entry, and `windows-smoke-install.ps1` checks it is installed.
 - Pilot (Windows 11 VM, `-WarmCacheOnly`, 2026-12-21, proven): the build and verify passed (`EXIT ok 0`). `codexbar-gpui.exe` is 33.9 MB, and its build took 12m 47s next to 11m 36s for the CLI.
-- Still to do: the installer and `windows-smoke-install.ps1` run (Inno Setup isn't on the VM), the exe icon and version resource (needs `embed-resource` as a build dependency, gate), a GPUI exe in the portable zip, and the cross-shell single-instance check (stage 6.1).
+- Done: `build.rs` embeds the app icon and a version block (0.87.0, read from `rust/app/Cargo.toml`) through `embed-resource` (owner-approved 2026-12-21); llvm-readobj shows ICON, VERSIONINFO and gpui's MANIFEST in the xwin debug exe, and `verify-windows-executables.ps1` fails a GPUI exe with no version block.
+- Still to do: the installer and `windows-smoke-install.ps1` run (Inno Setup isn't on the VM), a GPUI exe in the portable zip, and the cross-shell single-instance check (stage 6.1).
 - Done when: `windows-smoke-install.ps1` passes with both exes, and an upgrade over a Tauri-only install keeps settings and position.
 
 ### Stage 6: ship side by side, then switch (hard)

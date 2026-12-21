@@ -87,6 +87,10 @@ if ($GpuiExe) {
     if ($gpuiHash -eq $desktopHash -or $gpuiHash -eq $cliHash) {
         throw "codexbar-gpui.exe must not be byte-identical to codexbar.exe or codexbar-cli.exe."
     }
+    $gpuiVersion = (Get-Item -LiteralPath $gpui).VersionInfo
+    if ([string]::IsNullOrWhiteSpace($gpuiVersion.ProductVersion)) {
+        throw "codexbar-gpui.exe has no version resource (apps/desktop-gpui/build.rs)."
+    }
     $gpuiSubsystem = Get-PeSubsystem $gpui
     if ($gpuiSubsystem -ne 2) {
         throw "codexbar-gpui.exe must be a Windows GUI-subsystem desktop binary; got subsystem $gpuiSubsystem."

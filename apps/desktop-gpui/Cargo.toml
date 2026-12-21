@@ -25,6 +25,11 @@ tray-icon = "0.21"
 # Owner-approved 2026-12-17; the version tauri-plugin-global-shortcut uses.
 global-hotkey = "0.7"
 
+# Owner-approved 2026-12-21: exe icon and version block (build.rs). Same
+# version gpui's own build script already pulls in.
+[build-dependencies]
+embed-resource = "3.0.8"
+
 # Test-only: TestAppContext needs gpui's test platform.
 [dev-dependencies]
 gpui_platform = { version = "0.3.0", features = ["test-support"] }

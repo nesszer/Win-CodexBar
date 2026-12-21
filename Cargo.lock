@@ -1211,6 +1211,7 @@ version = "0.0.0"
 dependencies = [
  "chrono",
  "codexbar",
+ "embed-resource",
  "futures",
  "global-hotkey",
  "gpui",
