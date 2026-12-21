@@ -636,3 +636,78 @@ mod tripo {
         assert!(text.contains("Balance: 125.75"), "{text}");
     }
 }
+
+mod bf16 {
+    use mockito::{Matcher, Server};
+
+    use crate::core::{
+        FetchContext, Provider, ProviderError, ProviderFetchResult, ProviderId, SourceMode,
+    };
+    use crate::providers::bf16::{BALANCE_PATH, Bf16Provider};
+
+    const KEY: &str = "sk-bf16-v1-fixture";
+    const CONTRACT: &str = r#"{
+      "object": "account",
+      "balance": { "available_usd": 24.5, "reserved_usd": 0.15 },
+      "tier": {
+        "id": "L1",
+        "name": "Tier L1",
+        "max_concurrent_requests": 10,
+        "max_input_tokens": 1048576,
+        "requests_per_minute": 60
+      },
+      "concurrency": { "limit": 10, "in_use": 2 }
+    }"#;
+
+    fn context() -> FetchContext {
+        FetchContext {
+            source_mode: SourceMode::Auto,
+            api_key: Some(KEY.to_string()),
+            ..FetchContext::default()
+        }
+    }
+
+    async fn fetch(body: &str) -> Result<ProviderFetchResult, ProviderError> {
+        let mut server = Server::new_async().await;
+        let mock = server
+            .mock("GET", BALANCE_PATH)
+            .match_header("authorization", format!("Bearer {KEY}").as_str())
+            .match_header("accept", "application/json")
+            .match_header("cookie", Matcher::Missing)
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(body)
+            .expect(1)
+            .create_async()
+            .await;
+        let result = Bf16Provider::with_base_url(&server.url())
+            .fetch_usage(&context())
+            .await;
+        mock.assert_async().await;
+        result
+    }
+
+    #[tokio::test]
+    async fn brief_cli_prints_the_balance_without_unavailable() {
+        let result = fetch(CONTRACT).await.expect("fixture fetch succeeds");
+        let brief = crate::cli::usage::render_brief_text(ProviderId::Bf16, &result);
+        assert!(brief.contains("Balance $24.50"), "{brief}");
+        assert!(!brief.contains("unavailable"), "{brief}");
+    }
+
+    #[tokio::test]
+    async fn full_text_output_renders_balance_and_limits() {
+        let result = fetch(CONTRACT).await.expect("fixture fetch succeeds");
+        let text = crate::cli::usage::render_text_with_status(
+            ProviderId::Bf16,
+            &result,
+            None,
+            false,
+            None,
+        );
+        assert!(text.contains("Balance: $24.50"), "{text}");
+        assert!(text.contains("Tier: Tier L1"), "{text}");
+        assert!(text.contains("Concurrency: 2 / 10"), "{text}");
+        assert!(text.contains("Rate limit: 60 RPM"), "{text}");
+    }
+}

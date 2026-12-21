@@ -104,6 +104,7 @@
       "aiand",
       "atlascloud",
       "azureopenai",
+      "bf16",
       "codebuff",
       "crossmodel",
       "deepgram",

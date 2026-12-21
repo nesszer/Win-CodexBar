@@ -846,6 +846,15 @@ pub fn get_api_key_providers() -> Vec<ProviderConfigInfo> {
             dashboard_url: Some("https://developers.tripo3d.ai/en/keys"),
         },
         ProviderConfigInfo {
+            id: ProviderId::Bf16,
+            name: "bf16.ai",
+            api_key_env_var: Some("BF16_API_KEY"),
+            api_key_help: Some(
+                "API key from your bf16.ai account. Or set BF16_API_KEY. Refresh only reads your prepaid balance and account limits.",
+            ),
+            dashboard_url: Some("https://bf16.ai/dashboard/keys"),
+        },
+        ProviderConfigInfo {
             id: ProviderId::Cosmic,
             name: "Cosmic AI",
             api_key_env_var: Some("COSMIC_TOKEN"),

@@ -395,7 +395,8 @@ impl TokenAccountSupport {
             | ProviderId::TrustedRouter
             | ProviderId::Tripo
             | ProviderId::OpenDesign
-            | ProviderId::GoogleDeveloper => None,
+            | ProviderId::GoogleDeveloper
+            | ProviderId::Bf16 => None,
         }
     }
 

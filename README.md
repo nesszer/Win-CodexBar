@@ -173,6 +173,7 @@ For Claude, browser cookies (the `sessionKey`) are preferred, because they match
 | TrustedRouter | API Key | Key spending limit: remaining balance and daily, weekly, monthly and total spend |
 | Tripo | API Key | Available credit balance and reserved (frozen) credits |
 | OpenDesign | Browser cookies / manual Cookie header | Five-hour and weekly subscription allowance for the active workspace |
+| bf16.ai | API Key | Prepaid USD balance, reserved in-flight amount, tier, concurrency and RPM limits |
 
 </details>
 

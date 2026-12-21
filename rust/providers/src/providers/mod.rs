@@ -38,6 +38,7 @@ pub use atlascloud::AtlasCloudProvider;
 pub use augment::AugmentProvider;
 pub use azureopenai::AzureOpenAIProvider;
 pub use bedrock::BedrockProvider;
+pub use bf16::Bf16Provider;
 pub use bifrost::BifrostProvider;
 pub use chatbox::ChatboxProvider;
 pub use chutes::ChutesProvider;
@@ -72,8 +73,8 @@ pub use codexbar_providers_g06::providers::{
     siliconflow, sofya, stepfun, tavily, tinyapi, vertexai, xapi,
 };
 pub use codexbar_providers_g07::providers::{
-    abliteration, aerostack, aiand, atlascloud, azureopenai, codebuff, crossmodel, deepgram, fal,
-    fireworks, infini, linkup, longcat, meta, nanogpt, pi, poe, sailresearch, t3chat, tripo,
+    abliteration, aerostack, aiand, atlascloud, azureopenai, bf16, codebuff, crossmodel, deepgram,
+    fal, fireworks, infini, linkup, longcat, meta, nanogpt, pi, poe, sailresearch, t3chat, tripo,
     trustedrouter, typesafe, v0, warp, wayfinder, windsurf, xkiro, zenmux,
 };
 pub use commandcode::CommandCodeProvider;

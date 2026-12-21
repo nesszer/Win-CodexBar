@@ -143,6 +143,7 @@ pub enum ProviderId {
     SiliconFlow,
     OpenDesign,
     GoogleDeveloper,
+    Bf16,
 }
 
 impl ProviderId {
@@ -903,7 +904,8 @@ mod tests {
     }
 
     #[test]
-    fn balance_detail_ids_are_declared_only_by_nous_lithosai_trustedrouter_siliconflow_and_tripo() {
+    fn balance_detail_ids_are_declared_only_by_nous_lithosai_trustedrouter_siliconflow_tripo_and_bf16()
+     {
         assert_eq!(
             ProviderId::Nous.balance_display_detail_ids(),
             &["total-usable", "top-up-credits"]
@@ -921,12 +923,14 @@ mod tests {
             &["balance"]
         );
         assert_eq!(ProviderId::Tripo.balance_display_detail_ids(), &["balance"]);
+        assert_eq!(ProviderId::Bf16.balance_display_detail_ids(), &["balance"]);
         for &id in ProviderId::all() {
             if id != ProviderId::Nous
                 && id != ProviderId::LithosAI
                 && id != ProviderId::TrustedRouter
                 && id != ProviderId::SiliconFlow
                 && id != ProviderId::Tripo
+                && id != ProviderId::Bf16
             {
                 assert!(id.balance_display_detail_ids().is_empty(), "{id:?}");
             }

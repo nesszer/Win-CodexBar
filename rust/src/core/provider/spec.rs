@@ -219,11 +219,11 @@ const fn spec(
     }
 }
 
-const COUNT: usize = 120;
+const COUNT: usize = 121;
 
 pub(crate) static ALL: [ProviderId; COUNT] = {
     // Indexing SPECS by discriminant relies on rows following declaration order.
-    assert!(P::GoogleDeveloper as usize + 1 == COUNT);
+    assert!(P::Bf16 as usize + 1 == COUNT);
     let mut ids = [P::Codex; COUNT];
     let mut i = 0;
     while i < COUNT {
@@ -921,4 +921,9 @@ pub(crate) static SPECS: [ProviderSpec; COUNT] = [
     .cookie_sources(&["auto", "manual", "off"])
     .aliases(&["google-developer"])
     .parse_aliases(&["google developer program"]),
+    spec(P::Bf16, "bf16", "bf16.ai", "#F7D147")
+        .labels("Balance", "Balance")
+        .dashboard("https://bf16.ai/dashboard/credits")
+        .balance_details(&["balance"])
+        .parse_aliases(&["bf16.ai"]),
 ];

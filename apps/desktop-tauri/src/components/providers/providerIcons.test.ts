@@ -80,6 +80,13 @@ describe("provider icon registry", () => {
     expect(PROVIDER_ICON_REGISTRY.trustedrouter.svgPath).toContain('fill="currentColor"');
   });
 
+  it("registers bf16.ai with its brand color, alias, and currentColor glyph", () => {
+    expect(providerBarAccent("bf16")).toBe("#F7D147");
+    expect(providerBarAccent("bf16.ai")).toBe("#F7D147");
+    expect(PROVIDER_ICON_REGISTRY.bf16.brandColor.toLowerCase()).toBe("#f7d147");
+    expect(PROVIDER_ICON_REGISTRY.bf16.svgPath).toContain('fill="currentColor"');
+  });
+
   it("reads label-colored bars from the provider icon entry", () => {
     for (const id of ["elevenlabs", "abliteration", "trustedrouter"]) {
       expect(PROVIDER_ICON_REGISTRY[id].barColor).toBe("label");

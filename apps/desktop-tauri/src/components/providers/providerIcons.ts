@@ -13,6 +13,7 @@ import antigravity from "./icons/ProviderIcon-antigravity.svg?raw";
 import atlascloud from "./icons/ProviderIcon-atlascloud.svg?raw";
 import augment from "./icons/ProviderIcon-augment.svg?raw";
 import bedrock from "./icons/ProviderIcon-bedrock.svg?raw";
+import bf16 from "./icons/ProviderIcon-bf16.svg?raw";
 import chatbox from "./icons/ProviderIcon-chatbox.svg?raw";
 import claude from "./icons/ProviderIcon-claude.svg?raw";
 import claudeplatform from "./icons/ProviderIcon-claudeplatform.svg?raw";
@@ -147,6 +148,7 @@ const RAW: Record<string, string> = {
   atlascloud: tint(atlascloud),
   augment: tint(augment),
   bedrock: tint(bedrock),
+  bf16: tint(bf16),
   claude: tint(claude),
   claudeplatform: tint(claudeplatform),
   siliconflow: tint(siliconflow),
@@ -262,6 +264,7 @@ export const PROVIDER_ICON_REGISTRY: Record<string, ProviderIcon> = {
   chatbox:     { id: "chatbox",     brandColor: "#228BE6", fallbackLetter: "C", svgPath: RAW.chatbox },
   abliteration: { id: "abliteration", brandColor: "#1B1B1B", fallbackLetter: "A", svgPath: RAW.abliteration, barColor: "label" },
   tripo:       { id: "tripo",       brandColor: "#F8CF00", fallbackLetter: "T", svgPath: RAW.tripo },
+  bf16:        { id: "bf16",        brandColor: "#F7D147", fallbackLetter: "B", svgPath: RAW.bf16 },
   opendesign: { id: "opendesign", brandColor: "#202020", fallbackLetter: "O", svgPath: RAW.opendesign, barColor: "label" },
   pi:          { id: "pi",          brandColor: "#4d9abf", fallbackLetter: "P", svgPath: RAW.pi },
   codebuff:    { id: "codebuff",    brandColor: "#00ff95", fallbackLetter: "B", svgPath: RAW.codebuff },
@@ -451,6 +454,7 @@ const ALIASES: Record<string, string> = {
   "chatbox-ai": "chatbox",
   "abliteration.ai": "abliteration",
   "abliteration ai": "abliteration",
+  "bf16.ai": "bf16",
   "open-design": "opendesign",
   "google-developer": "googledeveloper",
   "chutes ai": "chutes",

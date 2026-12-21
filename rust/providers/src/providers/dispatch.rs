@@ -9,6 +9,7 @@ use crate::core::{CostCliExtension, Provider, ProviderId};
 use crate::providers::AbliterationProvider;
 use crate::providers::AerostackProvider;
 use crate::providers::AtlasCloudProvider;
+use crate::providers::Bf16Provider;
 use crate::providers::ChatboxProvider;
 use crate::providers::ClaudePlatformProvider;
 use crate::providers::ClawRouterProvider;
@@ -180,6 +181,7 @@ pub fn instantiate(id: ProviderId) -> Box<dyn Provider> {
         ProviderId::Tripo => Box::new(TripoProvider::new()),
         ProviderId::OpenDesign => Box::new(OpenDesignProvider::new()),
         ProviderId::GoogleDeveloper => Box::new(GoogleDeveloperProvider::new()),
+        ProviderId::Bf16 => Box::new(Bf16Provider::new()),
     }
 }
 
@@ -309,7 +311,8 @@ pub fn cost_cli_extension_for(id: ProviderId) -> Option<&'static dyn CostCliExte
         | ProviderId::TrustedRouter
         | ProviderId::Tripo
         | ProviderId::OpenDesign
-        | ProviderId::GoogleDeveloper => None,
+        | ProviderId::GoogleDeveloper
+        | ProviderId::Bf16 => None,
     }
 }
 

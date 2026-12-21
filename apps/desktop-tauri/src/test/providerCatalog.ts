@@ -117,4 +117,5 @@ export const TEST_PROVIDER_CATALOG: Array<[string, string]> = [
   ["trustedrouter", "TrustedRouter"],
   ["tripo", "Tripo"],
   ["opendesign", "OpenDesign"],
+  ["bf16", "bf16.ai"],
 ];

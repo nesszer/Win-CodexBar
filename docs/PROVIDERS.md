@@ -1161,6 +1161,32 @@ balance. Both are credits, not dollars, so no currency symbol is shown.
   that the request failed. A connection or DNS failure shows a network error
   instead. Response bodies are never echoed in errors.
 
+### bf16.ai
+
+bf16.ai is disabled by default. In Settings → Providers → bf16.ai, enter your
+**API key**, or set `BF16_API_KEY`; the saved key wins. The key is stored with
+the other API keys and is never written to logs or errors.
+
+The provider makes one non-billable request per refresh. It never sends
+inference requests, imports browser cookies, or starts a login flow:
+
+```text
+GET https://api.bf16.ai/v1/me
+Authorization: Bearer <API key>
+```
+
+- The **Balance** row shows `balance.available_usd` in USD and supplies the tray
+  and CLI brief value. **Reserved** (`balance.reserved_usd`), **Tier**
+  (`tier.name`), **Concurrency** (`concurrency.in_use / concurrency.limit`), and
+  **Rate limit** (`tier.requests_per_minute` RPM) rows appear when reported.
+- There is no quota meter, reset date, pace, cost, or history, because the
+  endpoint reports a prepaid wallet balance and concurrency limits rather than a
+  rolling quota window.
+- Redirects are not followed. Missing or invalid balance fields fail parsing.
+  401 and 403 ask you to check the API key in Settings, 429 reports rate
+  limiting, and any other status reports a failed request. Response bodies are
+  never echoed in errors.
+
 ### Aerostack
 
 Aerostack is disabled by default. In Settings → Providers → Aerostack, enter an

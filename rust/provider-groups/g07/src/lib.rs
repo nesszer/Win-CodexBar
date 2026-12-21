@@ -20,6 +20,7 @@ pub mod providers {
     pub mod aiand;
     pub mod atlascloud;
     pub mod azureopenai;
+    pub mod bf16;
     pub mod codebuff;
     pub mod crossmodel;
     pub mod deepgram;
@@ -48,6 +49,7 @@ pub mod providers {
     pub use aiand::AiAndProvider;
     pub use atlascloud::AtlasCloudProvider;
     pub use azureopenai::AzureOpenAIProvider;
+    pub use bf16::Bf16Provider;
     pub use codebuff::CodebuffProvider;
     pub use crossmodel::CrossModelProvider;
     pub use deepgram::DeepgramProvider;
