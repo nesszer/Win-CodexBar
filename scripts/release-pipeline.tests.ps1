@@ -132,6 +132,12 @@ Assert-True ($builderText -match '(?s)if \(-not \(Get-Command node -ErrorAction 
 # #761: release binaries link the C runtime statically and the verifier rejects dynamic CRT imports.
 Assert-True ($builderText -match [regex]::Escape('-C target-feature=+crt-static')) 'release build links the C runtime statically'
 Assert-True ($builderText -match [regex]::Escape('$env:STATIC_VCRUNTIME = "false"')) 'release build keeps tauri-build from linking the UCRT dynamically'
+Assert-True ($builderText -match [regex]::Escape('$GpuiCargoTargetDir = Join-Path $CacheDir "cargo-target-gpui"')) 'GPUI builds in its own target dir so it runs beside the Tauri build'
+Assert-True ($builderText -match [regex]::Escape('@("build", "-p", "codexbar-desktop-gpui", "--profile", "release-gpui")')) 'GPUI keeps the release-gpui profile'
+Assert-True ($builderText -match [regex]::Escape('@("build", "--manifest-path", "rust\app\Cargo.toml", "--release", "--bin", "codexbar")')) 'CLI keeps its own release build without the Tauri ts feature'
+Assert-True ($builderText.IndexOf('Start-LoggedCargoBuild -Name "gpui"') -ge 0 -and $builderText.IndexOf('Start-LoggedCargoBuild -Name "gpui"') -lt $builderText.IndexOf('-FilePath "cmd.exe"')) 'GPUI and CLI builds start before the Tauri build'
+Assert-True ($builderText -notmatch 'PriorityClass') 'release build never changes the priority the caller set'
+Assert-True ([regex]::Matches($builderText, 'Assert-LoggedCargoBuild \$(gpuiBuild|cliBuild)').Count -eq 2) 'both parallel builds are checked for failure'
 Assert-True ($builderText -match [regex]::Escape('Push-Location -LiteralPath $desktopAppDir')) 'release build runs pnpm from the app folder so Corepack honors packageManager'
 Assert-True ($builderText -match [regex]::Escape('Join-Path $env:LOCALAPPDATA ''Programs\nodejs''')) 'release build finds the per-user Node the prerequisite check accepts'
 Assert-True ($prerequisiteText -match [regex]::Escape('$env:COREPACK_ENABLE_NETWORK = ''0''')) 'AssertOnly keeps Corepack offline'

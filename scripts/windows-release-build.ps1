@@ -70,6 +70,7 @@ $InstallerDepsDir = Join-Path $CacheDir "installer-deps"
 $AssetsDir = Join-Path $WorkRoot "assets"
 $DesktopCargoTargetDir = Join-Path $CacheDir "cargo-target"
 $CliCargoTargetDir = Join-Path $CacheDir "cargo-target-cli"
+$GpuiCargoTargetDir = Join-Path $CacheDir "cargo-target-gpui"
 
 function Add-PathIfPresent {
     param([AllowNull()][string]$Path)
@@ -134,6 +135,44 @@ function Invoke-Native {
     }
     if ($nativeExitCode -ne 0) {
         throw "$FilePath exited with code $nativeExitCode"
+    }
+}
+
+function Start-LoggedCargoBuild {
+    param([string]$Name, [string]$CargoPath, [string[]]$ArgumentList,
+          [string]$TargetDir, [string]$WorkingDirectory, [string]$LogDir)
+    # PS 5.1 Start-Process joins arguments with spaces and does not quote them.
+    foreach ($arg in $ArgumentList) { if ($arg -match '\s') { throw "Cargo argument has a space: $arg" } }
+    $log = Join-Path $LogDir "$Name-build.log"
+    $errLog = Join-Path $LogDir "$Name-build.err.log"
+    $previousTargetDir = $env:CARGO_TARGET_DIR
+    try {
+        $env:CARGO_TARGET_DIR = $TargetDir
+        $process = Start-Process -FilePath $CargoPath -ArgumentList $ArgumentList `
+            -WorkingDirectory $WorkingDirectory -NoNewWindow -PassThru `
+            -RedirectStandardOutput $log -RedirectStandardError $errLog
+    } finally {
+        $env:CARGO_TARGET_DIR = $previousTargetDir
+    }
+    $null = $process.Handle  # keeps ExitCode readable after the process exits
+    Write-Host "Started $Name build (PID $($process.Id)), target $TargetDir. Logs: $log and $errLog"
+    return [pscustomobject]@{ Name = $Name; Process = $process; Log = $log; ErrLog = $errLog }
+}
+
+function Assert-LoggedCargoBuild {
+    param($Build)
+    $Build.Process.WaitForExit()
+    $Build.Process.Refresh()
+    $code = $Build.Process.ExitCode
+    $minutes = '?'
+    try { $minutes = [math]::Round(($Build.Process.ExitTime - $Build.Process.StartTime).TotalMinutes, 1) } catch { }
+    Write-Host "$($Build.Name) build finished in $minutes min (exit code $code)"
+    if ($null -eq $code -or $code -ne 0) {
+        Write-Host "$($Build.Name) build failed. Last 200 stdout lines:"
+        if (Test-Path $Build.Log) { Get-Content $Build.Log -Tail 200 }
+        Write-Host "Last 200 stderr lines:"
+        if (Test-Path $Build.ErrLog) { Get-Content $Build.ErrLog -Tail 200 }
+        throw "$($Build.Name) build exited with code $code"
     }
 }
 
@@ -304,7 +343,7 @@ Write-Host "Rustup command: $($rustup.Source)"
 Write-Host "Cargo command: $($cargo.Source)"
 Write-Host "Rustc command: $($rustcCmd.Source)"
 
-New-Item -ItemType Directory -Force $WorkRoot, $CacheDir, $DesktopCargoTargetDir, $CliCargoTargetDir, $PnpmStoreDir, $InstallerDepsDir, $AssetsDir | Out-Null
+New-Item -ItemType Directory -Force $WorkRoot, $CacheDir, $DesktopCargoTargetDir, $CliCargoTargetDir, $GpuiCargoTargetDir, $PnpmStoreDir, $InstallerDepsDir, $AssetsDir | Out-Null
 
 if (-not (Test-Path (Join-Path $SourceDir ".git"))) {
     if (Test-Path $SourceDir) {
@@ -351,6 +390,7 @@ try {
     Write-Host "Building Win-CodexBar $version from $commit"
     Write-Host "Source: $SourceDir"
     Write-Host "Cargo target cache: $DesktopCargoTargetDir"
+    Write-Host "GPUI Cargo target cache: $GpuiCargoTargetDir"
     Write-Host "pnpm store cache: $PnpmStoreDir"
 
     # Corepack picks the pnpm version from the package.json above the working
@@ -384,6 +424,13 @@ try {
         Pop-Location
     }
 
+    Write-Host "Starting GPUI and CLI builds alongside the Tauri build"
+    $gpuiBuild = Start-LoggedCargoBuild -Name "gpui" -CargoPath $cargo.Source `
+        -ArgumentList @("build", "-p", "codexbar-desktop-gpui", "--profile", "release-gpui") `
+        -TargetDir $GpuiCargoTargetDir -WorkingDirectory $SourceDir -LogDir $AssetsDir
+    $cliBuild = Start-LoggedCargoBuild -Name "cli" -CargoPath $cargo.Source `
+        -ArgumentList @("build", "--manifest-path", "rust\app\Cargo.toml", "--release", "--bin", "codexbar") `
+        -TargetDir $CliCargoTargetDir -WorkingDirectory $SourceDir -LogDir $AssetsDir
     $tauriBuildLog = Join-Path $AssetsDir "tauri-build.log"
     $tauriBuildErrLog = Join-Path $AssetsDir "tauri-build.err.log"
     Write-Host "Running Tauri build. Logs: $tauriBuildLog and $tauriBuildErrLog"
@@ -413,10 +460,14 @@ try {
         -PassThru `
         -RedirectStandardOutput $tauriBuildLog `
         -RedirectStandardError $tauriBuildErrLog
-    while (-not $process.HasExited) {
+    $parallelProcesses = @($process, $gpuiBuild.Process, $cliBuild.Process)
+    while (@($parallelProcesses | Where-Object { -not $_.HasExited }).Count -gt 0) {
         Start-Sleep -Seconds 30
-        Write-Host "Tauri build still running..."
-        $process.Refresh()
+        $running = @()
+        if (-not $process.HasExited) { $running += "tauri" }
+        if (-not $gpuiBuild.Process.HasExited) { $running += "gpui" }
+        if (-not $cliBuild.Process.HasExited) { $running += "cli" }
+        Write-Host "Builds still running: $($running -join ', ')"
     }
     $process.WaitForExit()
     $process.Refresh()
@@ -467,12 +518,11 @@ try {
         throw "codexbar.exe imports WebView2Loader.dll, but release builds are expected to statically link the loader."
     }
 
-    Write-Host "Building GPUI desktop binary"
-    Invoke-Native $cargo.Source @("build", "-p", "codexbar-desktop-gpui", "--profile", "release-gpui")
+    Assert-LoggedCargoBuild $gpuiBuild
     $gpuiBinDir = if ($env:CARGO_BUILD_TARGET) {
-        Join-Path $DesktopCargoTargetDir "$($env:CARGO_BUILD_TARGET)\release-gpui"
+        Join-Path $GpuiCargoTargetDir "$($env:CARGO_BUILD_TARGET)\release-gpui"
     } else {
-        Join-Path $DesktopCargoTargetDir "release-gpui"
+        Join-Path $GpuiCargoTargetDir "release-gpui"
     }
     $sourceGpuiExe = Join-Path $gpuiBinDir "codexbar-desktop-gpui.exe"
     if (-not (Test-Path $sourceGpuiExe)) {
@@ -481,16 +531,8 @@ try {
     $gpuiExe = Join-Path $releaseBinDir "codexbar-gpui.exe"
     Copy-Item $sourceGpuiExe $gpuiExe -Force
 
-    $env:CARGO_TARGET_DIR = $CliCargoTargetDir
-    Write-Host "Building CLI binary"
     Write-Host "CLI Cargo target cache: $CliCargoTargetDir"
-    Invoke-Native $cargo.Source @(
-        "build",
-        "--manifest-path", "rust\app\Cargo.toml",
-        "--release",
-        "--bin", "codexbar"
-    )
-    $env:CARGO_TARGET_DIR = $DesktopCargoTargetDir
+    Assert-LoggedCargoBuild $cliBuild
 
     $cliBinDir = if ($env:CARGO_BUILD_TARGET) {
         Join-Path $CliCargoTargetDir "$($env:CARGO_BUILD_TARGET)\release"
