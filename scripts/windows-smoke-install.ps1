@@ -64,7 +64,10 @@ $installArgs = @(
     "/NORESTART",
     "/LOG=`"$installLog`""
 )
-$install = Start-Process -FilePath $installer -ArgumentList $installArgs -Wait -PassThru
+# Wait on Setup only: in Windows PowerShell 5.1, -Wait also waits for every child,
+# and a silent install starts codexbar.exe (the skipifnotsilent [Run] entry).
+$install = Start-Process -FilePath $installer -ArgumentList $installArgs -PassThru
+$install.WaitForExit()
 if ($install.ExitCode -notin @(0, 3010)) {
     throw "Installer exited with $($install.ExitCode). Log: $installLog"
 }

@@ -158,6 +158,7 @@ Assert-True (@(Get-RequiredReleaseAssets '0.48.0').Count -eq 6) 'published asset
 Assert-True ($issText -match [regex]::Escape('{#TargetBinDir}\codexbar-gpui.exe')) 'installer ships the GPUI exe'
 Assert-True ($issText -match [regex]::Escape('{autoprograms}\CodexBar GPUI preview')) 'installer adds the GPUI shortcut'
 Assert-True ($smokeText -match '-GpuiExe \$gpuiExe') 'smoke verifies the installed GPUI exe'
+Assert-True ($smokeText -match [regex]::Escape('$install.WaitForExit()') -and $smokeText -notmatch 'installArgs -Wait') 'smoke waits on Setup only, not the app a silent install starts'
 Assert-True ($smokeText -match [regex]::Escape('CodexBar GPUI preview.lnk')) 'smoke checks the GPUI shortcut'
 Assert-True ($smokeText -match [regex]::Escape('$legacyDesktopExe, $gpuiExe, $gpuiShortcut)')) 'smoke checks GPUI removal on uninstall'
 $circleBuildText = Get-Content -Raw -LiteralPath (Join-Path $scriptRoot 'circleci-release-build.ps1')

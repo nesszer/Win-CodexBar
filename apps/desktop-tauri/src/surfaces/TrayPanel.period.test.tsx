@@ -170,7 +170,9 @@ describe("TrayPanel History window", () => {
       </LocaleProvider>,
     );
 
-    expect(await screen.findByText("OverviewSpendPeriodTitle")).toHaveClass(
+    // The spend scan resolves after several mocked promises; under a loaded
+    // full-suite run it can take longer than findByText's 1 s default.
+    expect(await screen.findByText("OverviewSpendPeriodTitle", {}, { timeout: 5000 })).toHaveClass(
       "overview-spend__heading",
     );
     expect(screen.getByText("$9.00")).toHaveClass("overview-spend__total");
