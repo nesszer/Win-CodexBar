@@ -13,6 +13,8 @@
 [CmdletBinding()]
 param(
     [switch]$AssertOnly,
+    # Skip the .NET SDK and vpk check for builds that pass -SkipVelopack.
+    [switch]$SkipVelopack,
     [string]$RepoRoot = ''
 )
 
@@ -618,5 +620,58 @@ if ($innoVersion -notmatch '^6\.') {
 }
 Write-Host "[ok] Inno Setup $innoVersion ($iscc)"
 
+if (-not $SkipVelopack) {
+    Refresh-PrerequisitePath
+    $dotnet = Get-CommandPath 'dotnet'
+    if (-not $dotnet) {
+        throw "dotnet.exe is required for .NET SDK 8 or newer. Install it with: winget install --id Microsoft.DotNet.SDK.8 --exact"
+    }
+    $previousErrorActionPreference = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        $sdkList = @(& $dotnet --list-sdks 2>&1)
+        $sdkExitCode = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $previousErrorActionPreference
+    }
+    if ($sdkExitCode -ne 0) {
+        throw "$dotnet --list-sdks exited with code $sdkExitCode"
+    }
+    $hasDotnet8Sdk = $false
+    foreach ($line in $sdkList) {
+        if (([string]$line) -match '^\s*(\d+)\.' -and [int]$Matches[1] -ge 8) {
+            $hasDotnet8Sdk = $true
+            break
+        }
+    }
+    if (-not $hasDotnet8Sdk) {
+        throw ".NET SDK 8 or newer is required. Install it with: winget install --id Microsoft.DotNet.SDK.8 --exact"
+    }
+    $installVpkCommand = "dotnet tool install -g vpk --version $ReleaseVpkVersion"
+    $updateVpkCommand = "dotnet tool update -g vpk --version $ReleaseVpkVersion --allow-downgrade"
+    $vpkVersion = Get-GlobalVpkVersion $dotnet
+    if (-not $vpkVersion) {
+        if ($AssertOnly) {
+            throw "vpk is not installed. Run: $installVpkCommand"
+        }
+        Invoke-Native $dotnet @('tool', 'install', '-g', 'vpk', '--version', $ReleaseVpkVersion)
+        $vpkVersion = Get-GlobalVpkVersion $dotnet
+    } elseif ($vpkVersion -ne $ReleaseVpkVersion) {
+        if ($AssertOnly) {
+            throw "vpk $vpkVersion is installed; expected $ReleaseVpkVersion. Run: $updateVpkCommand"
+        }
+        Invoke-Native $dotnet @('tool', 'update', '-g', 'vpk', '--version', $ReleaseVpkVersion, '--allow-downgrade')
+        $vpkVersion = Get-GlobalVpkVersion $dotnet
+    }
+    $vpkPath = Get-GlobalVpkPath
+    if ($vpkVersion -ne $ReleaseVpkVersion -or -not $vpkPath -or -not (Test-Path -LiteralPath $vpkPath -PathType Leaf)) {
+        $foundVpkVersion = if ($vpkVersion) { $vpkVersion } else { 'none' }
+        throw "vpk $ReleaseVpkVersion is unavailable after provisioning (found $foundVpkVersion)."
+    }
+    Invoke-Native $vpkPath @('--version')
+    Write-Host "[ok] vpk $vpkVersion ($vpkPath)"
+}
+
 Write-Host ''
-Write-Host "Release prerequisites passed (Git, Node $requiredNodeMajor, pnpm $expectedPnpm, Rust MSVC target, Inno Setup 6)."
+$velopackSummary = if ($SkipVelopack) { 'Velopack skipped' } else { ".NET SDK 8+, vpk $ReleaseVpkVersion" }
+Write-Host "Release prerequisites passed (Git, Node $requiredNodeMajor, pnpm $expectedPnpm, Rust MSVC target, Inno Setup 6, $velopackSummary)."

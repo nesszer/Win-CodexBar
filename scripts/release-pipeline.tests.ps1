@@ -135,6 +135,21 @@ Assert-True ($builderText -match [regex]::Escape('$env:STATIC_VCRUNTIME = "false
 Assert-True ($builderText -match [regex]::Escape('Push-Location -LiteralPath $desktopAppDir')) 'release build runs pnpm from the app folder so Corepack honors packageManager'
 Assert-True ($builderText -match [regex]::Escape('Join-Path $env:LOCALAPPDATA ''Programs\nodejs''')) 'release build finds the per-user Node the prerequisite check accepts'
 Assert-True ($prerequisiteText -match [regex]::Escape('$env:COREPACK_ENABLE_NETWORK = ''0''')) 'AssertOnly keeps Corepack offline'
+$gpuiCargoText = Get-Content -Raw -LiteralPath (Join-Path $scriptRoot '..\apps\desktop-gpui\Cargo.toml')
+$gpuiVpkPin = [regex]::Match($gpuiCargoText, 'velopack\s*=\s*"=([^"]+)"').Groups[1].Value
+Assert-True ($gpuiVpkPin -and $ReleaseVpkVersion -eq $gpuiVpkPin) 'release vpk pin matches the velopack crate pin'
+Assert-True ($builderText -match '\[switch\]\$SkipVelopack') 'release build exposes the SkipVelopack switch'
+Assert-True ($builderText -match [regex]::Escape('$buildVelopack = -not ($WarmCacheOnly -or $SkipVelopack)')) 'release build gates Velopack on both skip switches'
+Assert-True ([regex]::Matches($builderText, 'if \(\$buildVelopack\) \{').Count -ge 2) 'both Velopack preflight and pack call are guarded'
+Assert-True ($builderText -match '(?s)if \(\$buildVelopack\) \{\s+\$vpk = Get-GlobalVpkPath') 'Velopack preflight runs only when enabled'
+Assert-True ($builderText -match '(?s)if \(\$buildVelopack\) \{\s+\$velopackOut = .*?& \$packer -GpuiExe \$gpuiExe -CliExe \$releaseExe -Version \$version') 'Velopack pack call is guarded and binds the GPUI, CLI and version inputs'
+$circleBuildText = Get-Content -Raw -LiteralPath (Join-Path $scriptRoot 'circleci-release-build.ps1')
+Assert-True ($circleBuildText -match "'-SkipVelopack'") 'hosted release wrapper skips Velopack until publishing is decided'
+Assert-True ($prerequisiteText -match '(?s)if \(-not \$SkipVelopack\) \{\s+Refresh-PrerequisitePath\s+\$dotnet = ') 'prerequisites skip the .NET SDK and vpk check with -SkipVelopack'
+foreach ($workflowName in @('release.yml', 'signpath-test.yml')) {
+    $workflowText = Get-Content -Raw -LiteralPath (Join-Path $scriptRoot "..\.github\workflows\$workflowName")
+    Assert-True ($workflowText -match 'install-release-prerequisites\.ps1 -RepoRoot \. -SkipVelopack') "$workflowName skips vpk provisioning like its build"
+}
 $builderNodeMinimum = [regex]::Match($builderText, '\$minimumNodeVersion\s*=\s*''(v[\d.]+)''').Groups[1].Value
 $prerequisiteNodeMinimum = [regex]::Match($prerequisiteText, '\$nodeFallbackVersion\s*=\s*''(v[\d.]+)''').Groups[1].Value
 Assert-True ($builderNodeMinimum -and $builderNodeMinimum -eq $prerequisiteNodeMinimum) 'release build requires the same minimum Node as the prerequisites'

@@ -7,7 +7,8 @@
     Creates or updates a clean managed checkout for the requested Git ref, builds
     the Tauri desktop release binary with pnpm and Cargo caches outside the
     source tree, packages the Inno Setup installer, and emits the same release
-    assets used by GitHub Releases.
+    assets used by GitHub Releases. Separately packs the GPUI preview with
+    Velopack into assets\velopack-<version>.
 
     This is intended for the Windows build server path. It preserves expensive
     build caches between releases without reusing a dirty source checkout.
@@ -32,6 +33,10 @@
     After packaging, run scripts/windows-smoke-install.ps1 against the generated
     installer and uninstall it again.
 
+.PARAMETER SkipVelopack
+    Skip only the GPUI Velopack packaging. The Inno Setup installer, portable
+    executable, CLI ZIP and sidecars are still built.
+
 
 .EXAMPLE
     .\scripts\windows-release-build.ps1 -Ref v0.27.4
@@ -44,7 +49,8 @@ param(
     [string]$WorkRoot = "C:\code\Win-CodexBar-release",
     [switch]$RefreshInstallerDependencies,
     [switch]$WarmCacheOnly,
-    [switch]$SmokeInstall
+    [switch]$SmokeInstall,
+    [switch]$SkipVelopack
 )
 
 Set-StrictMode -Version Latest
@@ -214,6 +220,24 @@ function Get-ObjdumpImportsWebView2Loader {
     return [bool]($output | Select-String -Pattern "DLL Name: WebView2Loader.dll" -Quiet)
 }
 
+. (Join-Path $PSScriptRoot 'release-pipeline-common.ps1')
+$buildVelopack = -not ($WarmCacheOnly -or $SkipVelopack)
+if ($buildVelopack) {
+    $vpk = Get-GlobalVpkPath
+    if (-not $vpk -or -not (Test-Path -LiteralPath $vpk -PathType Leaf)) {
+        throw "vpk missing. With .NET SDK 8 or newer, run: dotnet tool install -g vpk --version $ReleaseVpkVersion"
+    }
+    # Resolve dotnet.exe as an Application; the global tool listing needs it.
+    $dotnet = Get-Command dotnet -CommandType Application -ErrorAction SilentlyContinue
+    if (-not $dotnet) {
+        throw "dotnet.exe not found. With .NET SDK 8 or newer, run scripts\install-release-prerequisites.ps1."
+    }
+    $installedVpkVersion = Get-GlobalVpkVersion $dotnet.Source
+    if ($installedVpkVersion -ne $ReleaseVpkVersion) {
+        $foundVpkVersion = if ($installedVpkVersion) { $installedVpkVersion } else { 'none' }
+        throw "vpk $foundVpkVersion is installed; expected $ReleaseVpkVersion. Run: dotnet tool update -g vpk --version $ReleaseVpkVersion --allow-downgrade"
+    }
+}
 $git = Require-Command "git"
 $rustupBinCandidates = @()
 if ($env:CARGO_HOME) {
@@ -269,7 +293,6 @@ $env:Path = "$rustupBinDir;$env:Path"
 $cargo = Get-Command cargo -ErrorAction Stop
 $rustcCmd = Get-Command rustc -ErrorAction Stop
 $pnpm = Require-Command "pnpm"
-. (Join-Path $PSScriptRoot 'release-pipeline-common.ps1')
 # Same floor as install-release-prerequisites.ps1 ($nodeFallbackVersion).
 $minimumNodeVersion = 'v24.22.1'
 $node = Require-Command "node"
@@ -566,6 +589,17 @@ try {
         }
     }
 
+    if ($buildVelopack) {
+        $velopackOut = Join-Path $AssetsDir "velopack-$version"
+        $packer = Join-Path $SourceDir 'scripts\velopack-pack.ps1'
+        # vpk refuses to repack a version already in its output folder.
+        if (Test-Path -LiteralPath $velopackOut) {
+            Remove-Item -LiteralPath $velopackOut -Recurse -Force
+        }
+        Write-Host "Packaging GPUI with Velopack: $velopackOut"
+        & $packer -GpuiExe $gpuiExe -CliExe $releaseExe -Version $version `
+            -OutDir $velopackOut -Vpk $vpk
+    }
 
     Write-Host ""
     Write-Host "Release assets:"

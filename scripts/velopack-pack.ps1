@@ -5,7 +5,7 @@ portable zip, full and delta nupkg).
 
 .DESCRIPTION
 Trial packaging for the GPUI build (apps/desktop-gpui/MIGRATION.md, Stage 5).
-It is not part of windows-release-build.ps1 yet. Needs the .NET SDK and
+It runs by default in windows-release-build.ps1 unless -SkipVelopack is passed. Needs the .NET SDK and
 Velopack's vpk tool (dotnet tool install -g vpk --version 1.2.161; keep it equal
 to the velopack crate version in apps/desktop-gpui/Cargo.toml).
 
