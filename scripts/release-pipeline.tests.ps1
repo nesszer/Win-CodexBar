@@ -29,17 +29,15 @@ function Assert-Throws {
     Assert-True $thrown $Message
 }
 
-function Remove-ViteConfigComments {
+# vite.config.ts is held to one shape instead of being lexed: it has no block comments (a slash-star is allowed
+# only inside a double-quoted glob such as "src/**/*.ts"), and the handler starts its own line, so a line comment
+# cannot precede it.
+$viteHandlerPattern = '(?m)^[ \t]*errorHandler:\s*\(err\)\s*=>\s*\{\s*throw\s+err;\s*\}'
+function Assert-ViteSentryErrorHandler {
     param([Parameter(Mandatory)][string]$Text)
-    # A postfix ! is read as postfix even with spaces before it, so `width ! / 2` cannot swallow a comment opener.
-    # Expression keywords introduce a prefix ! or a regex; a member name such as a.delete does not. Keep `of` and `in` out.
-    $regexLiteral = '(?:^|(?<![\w$.#])(?:return|typeof|yield|case|default|void|delete|await|throw|new|else|do)(?:\s*!)?|=>|[=(:,&|?;\[{}]|(?<![\w)\]]\s*)!)\s*/(?![/*])(?:\\[^\r\n]|\[(?:\\[^\r\n]|[^\]\\\r\n])*\]|[^/\\\[\r\n])+/[a-z]*'
-    $pattern = '(?s)("(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''|`(?:\\.|[^`\\])*`|' + $regexLiteral + ')|/\*.*?\*/|//[^\r\n]*'
-    return [regex]::Replace($Text, $pattern, [Text.RegularExpressions.MatchEvaluator]{
-        param($match)
-        if ($match.Groups[1].Success) { return $match.Value }
-        return ' '
-    })
+    $withoutGlobs = $Text -replace '"[^"\s]*\*\*/[^"\s]*"', '""'
+    Assert-True (-not $withoutGlobs.Contains('/*')) 'vite.config.ts uses line comments only'
+    Assert-True ($Text -cmatch $viteHandlerPattern) 'Sentry upload errors fail the build'
 }
 
 function Assert-ReleaseDebugProfile {
@@ -58,7 +56,14 @@ function Remove-PowerShellComments {
     $parseErrors = $null
     [System.Management.Automation.Language.Parser]::ParseInput($Text, [ref]$tokens, [ref]$parseErrors) | Out-Null
     $chars = $Text.ToCharArray()
-    foreach ($token in $tokens) {
+    # A comment inside $( ) in an expandable string is only in that token's NestedTokens, so walk those too.
+    $pending = [System.Collections.Generic.Queue[object]]::new()
+    foreach ($token in $tokens) { $pending.Enqueue($token) }
+    while ($pending.Count -gt 0) {
+        $token = $pending.Dequeue()
+        if ($token -is [System.Management.Automation.Language.StringExpandableToken] -and $null -ne $token.NestedTokens) {
+            foreach ($nested in $token.NestedTokens) { $pending.Enqueue($nested) }
+        }
         if ($token.Kind -ne [System.Management.Automation.Language.TokenKind]::Comment) { continue }
         for ($i = $token.Extent.StartOffset; $i -lt $token.Extent.EndOffset; $i++) {
             if ($chars[$i] -ne [char]13 -and $chars[$i] -ne [char]10) { $chars[$i] = [char]32 }
@@ -209,32 +214,32 @@ Assert-True ($builderText -match '\$activePnpm -ne \$expectedPnpm') 'release bui
 Assert-True ($builderText -match [regex]::Escape('$env:CI = "true"')) 'release build keeps pnpm from prompting'
 Assert-True ($builderText -match '(?m)^\s*Assert-NoWebviewSourceMaps -DistDir \(Join-Path \$desktopAppDir "dist"\)\s*$') 'release build runs the source-map guard on the webview dist'
 $viteText = Get-Content -Raw -LiteralPath (Join-Path $scriptRoot '..\apps\desktop-tauri\vite.config.ts')
-$handlerPattern = 'errorHandler:\s*\(err\)\s*=>\s*\{\s*throw\s+err;\s*\}'
 $handler = 'errorHandler: (err) => { throw err; }'
-Assert-True ((Remove-ViteConfigComments $handler) -match $handlerPattern) 'active handler retained'
-Assert-True ((Remove-ViteConfigComments "/*`r`n$handler`r`n*/") -notmatch $handlerPattern) 'block-comment handler ignored'
-Assert-True ((Remove-ViteConfigComments "// $handler`r`n") -notmatch $handlerPattern) 'line-comment handler ignored'
-Assert-Equal (Remove-ViteConfigComments '"a//b" "./dist/**/*.map"') '"a//b" "./dist/**/*.map"' 'quoted strings retained'
-$regexConfig = 'const r = /[/*]+/; const escaped = /a\/b/;'
-Assert-Equal (Remove-ViteConfigComments $regexConfig) $regexConfig 'regex literals retained'
-foreach ($eol in @("`n", "`r`n")) {
-    Assert-True ((Remove-ViteConfigComments ($regexConfig + $eol + $handler)) -match $handlerPattern) 'handler after regex retained'
-    Assert-True ((Remove-ViteConfigComments ($regexConfig + $eol + "/* $handler */")) -notmatch $handlerPattern) 'comment after regex removed'
+Assert-ViteSentryErrorHandler $handler
+Assert-ViteSentryErrorHandler ("// Release.`r`nconst map = [`"./dist/**/*.map`", `"src/**/*.{ts,tsx}`"]; // note`r`n  errorHandler: (err) => {`r`n    throw err;`r`n  },`r`n")
+$inactive = @(
+    "/*`r`n$handler`r`n*/",
+    "// $handler`r`n",
+    "const x = 1; // $handler",
+    "errorHandler: (err) => {`n  // throw err;`n},",
+    "const ratio = a. delete ! / 2; /*`n$handler`n*/",
+    "/* `"src/**/*.ts`"`n$handler`n*/",
+    'sentryVitePlugin({ telemetry: false })'
+)
+foreach ($fixture in $inactive) {
+    Assert-Throws { Assert-ViteSentryErrorHandler $fixture } "inactive handler rejected: $fixture"
 }
-Assert-True ((Remove-ViteConfigComments "const ratio = 10 / 2; /* $handler */") -notmatch $handlerPattern) 'division does not hide a comment opener'
-Assert-True ((Remove-ViteConfigComments "const ratio = width! / 2; /* $handler */") -notmatch $handlerPattern) 'postfix non-null assertion does not hide a comment opener'
-foreach ($postfix in @('width ! ', 'f() ! ', 'a[0] ! ', 'of ! ', 'myreturn ! ', 'mytypeof ! ', '$case ! ', 'a.delete ! ', 'a.default ')) {
-    Assert-True ((Remove-ViteConfigComments "const ratio = $postfix/ 2; /* $handler */") -notmatch $handlerPattern) "spaced postfix non-null assertion ($postfix) does not hide a comment opener"
+Assert-ViteSentryErrorHandler $viteText
+$activeHandler = [regex]::Match($viteText, $viteHandlerPattern).Value
+$handlerMutants = @(
+    "/*$activeHandler*/",
+    ($activeHandler -replace '(?m)^', '//'),
+    '',
+    $activeHandler.Replace('throw err;', '// throw err;')
+)
+foreach ($mutant in $handlerMutants) {
+    Assert-Throws { Assert-ViteSentryErrorHandler $viteText.Replace($activeHandler, $mutant) } "vite.config.ts mutant rejected: '$mutant'"
 }
-Assert-True ((Remove-ViteConfigComments "const ok = !/x/.test(s); $handler") -match $handlerPattern) 'regex literal after a prefix negation is kept'
-Assert-True ((Remove-ViteConfigComments "const ok = !/[/*]/.test(s); $handler /* */") -match $handlerPattern) 'prefix-negated regex holding a comment opener is kept'
-Assert-True ((Remove-ViteConfigComments "function f(){ return !/[/*]/.test(s); } $handler /* */") -match $handlerPattern) 'regex literal after return and a prefix negation is kept'
-foreach ($keyword in @('typeof', 'yield', 'case', 'default', 'void', 'delete', 'await', 'throw', 'new', 'else', 'do')) {
-    Assert-True ((Remove-ViteConfigComments "$keyword !/[/*]/.test(s); $handler /* */") -match $handlerPattern) "regex literal after $keyword and a prefix negation is kept"
-}
-Assert-True ((Remove-ViteConfigComments "// Done.`nreturn !/[/*]/.test(s); $handler /* */") -match $handlerPattern) 'comment ending in a period does not hide a keyword'
-Assert-True ((Remove-ViteConfigComments "if (!/x/.test(s)) { /* $handler */ }") -notmatch $handlerPattern) 'comment after a prefix-negated regex is stripped'
-Assert-True ((Remove-ViteConfigComments $viteText) -match $handlerPattern) 'Sentry upload errors fail the build'
 Assert-True ($releaseWorkflowText -match [regex]::Escape('SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}')) 'release workflow reads the Sentry token from a secret'
 $rootCargoText = Get-Content -Raw -LiteralPath (Join-Path (Split-Path -Parent $scriptRoot) 'Cargo.toml')
 foreach ($eol in @("`n", "`r`n")) {
@@ -285,6 +290,18 @@ foreach ($mutation in $mutations) {
     Assert-Throws { Assert-SentryBuilderWiring $mutant } "commented-out builder text rejected: $($mutation[1])"
 }
 Assert-Equal (Remove-PowerShellComments '$a = "#kept" # gone') ('$a = "#kept" ' + (' ' * 6)) 'comment blanked, quoted hash kept'
+Assert-Equal (Remove-PowerShellComments '"a $( "b $( <# gone #> 1 ) c" ) d"') ('"a $( "b $( ' + (' ' * 10) + ' 1 ) c" ) d"') 'comment in a nested string subexpression blanked'
+foreach ($eol in @("`n", "`r`n")) {
+    Assert-Equal (Remove-PowerShellComments ('"a $( # gone' + $eol + '1 ) b"')) ('"a $( ' + (' ' * 6) + $eol + '1 ) b"') 'comment in a string subexpression blanked'
+    Assert-Equal (Remove-PowerShellComments ('@"' + $eol + '$( # gone' + $eol + '1 )' + $eol + '"@')) ('@"' + $eol + '$( ' + (' ' * 6) + $eol + '1 )' + $eol + '"@') 'comment in a here-string subexpression blanked'
+}
+# The upload arguments survive only in a nested comment, so the builder text must be rejected.
+$noUploadFixture = $sentryFixture.Replace('"debug-files", "upload",', '"debug", "files",')
+$nestedComment = 'a $( # "debug-files", "upload", $sentryTarget,' + "`n1 ) b"
+foreach ($quoted in @(('"' + $nestedComment + '"'), ("@`"`n" + $nestedComment + "`n`"@"))) {
+    $mutant = $noUploadFixture + "`n" + '$x = ' + $quoted
+    Assert-Throws { Assert-SentryBuilderWiring $mutant } "nested-comment builder text rejected: $quoted"
+}
 Assert-True ($releaseWorkflowText -match [regex]::Escape('SENTRY_ORG: nesszer')) 'release workflow sets the Sentry org'
 Assert-True ($releaseWorkflowText -match [regex]::Escape('SENTRY_DESKTOP_PROJECT: win-codexbar-desktop')) 'release workflow sets the desktop Sentry project'
 Assert-True ($prerequisiteText -match '(?s)function Add-PrerequisitePath.*?if \(\$AssertOnly\) \{\s*return') 'AssertOnly does not persist PATH changes'
