@@ -432,7 +432,7 @@ Assert-True ($localCheckText -match [regex]::Escape('(@("test") + $testPackages 
 Assert-True ($localCheckText -match '"clippy", "--workspace"') 'local-check runs workspace clippy'
 $sliceSteps = @(
     'CircleCI helper tests', 'Rust format check', 'GitHub write-safety tests', 'Interaction guard script tests',
-    'Frontend install', 'Third-party notices freshness', 'Frontend Oxlint', 'Anti-slop tooling type check',
+    'Frontend install', 'Frontend Oxlint', 'Anti-slop tooling type check',
     'Anti-slop rule tests', 'Frontend type check / build', 'Frontend tests', 'Rust clippy (workspace)',
     'Rust test build (workspace)', 'Rust tests (workspace)'
 )
