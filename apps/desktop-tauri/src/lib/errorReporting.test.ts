@@ -80,9 +80,18 @@ describe("redactText", () => {
     expect(redactText("to o'brien@example.com and 'jane@example.com'")).toBe("to Hidden and 'Hidden'");
   });
 
-  it("keeps the text after a quoted user folder", () => {
-    expect(redactText("open 'C:\\Users\\Alice': access denied")).toBe("open 'C:\\Users\\[USER]': access denied");
-    expect(redactText("open '/home/Alice': access denied")).toBe("open '/home/[USER]': access denied");
+  it("hides the whole user folder name in quotes and odd names", () => {
+    for (const input of [
+      "open 'C:\\Users\\Alice': access denied",
+      "open '/home/Alice': access denied",
+      "C:\\Users\\O' Brien\\x and /home/O' Brien/x",
+      "C:\\Users\\O''Brien\\x and /Users/O''Brien/x",
+    ]) {
+      const scrubbed = redactText(input);
+      expect(scrubbed).not.toContain("Alice");
+      expect(scrubbed).not.toContain("Brien");
+    }
+    expect(redactText('open "C:\\Users\\O\'Brien": denied')).toBe('open "C:\\Users\\[USER]": denied');
   });
 
   it("scrubs a long backslash run quickly", () => {

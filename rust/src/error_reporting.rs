@@ -184,18 +184,16 @@ static JWT_RE: LazyLock<Regex> = LazyLock::new(|| {
         .expect("Invalid JWT regex")
 });
 
-// An account folder name runs to the next separator, quote or character a
-// path can't hold. An apostrophe counts as part of the name only when another
-// name character follows it (O'Brien), so a closing quote and the text after
-// it survive: `open 'C:\Users\Alice': denied` keeps `': denied`.
+// An account folder name runs to the next separator, double quote or line
+// end, apostrophes and spaces included. That can also hide text after a
+// single-quoted path (`'C:\Users\Alice': denied` loses `': denied`); hiding
+// too much is the safe side.
 static WINDOWS_USER_DIR_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?i)(\\+users\\+)(?:[^\\/"'\r\n:*?<>|]|'[^\\/"'\s:*?<>|])+"#)
-        .expect("Invalid Windows user dir regex")
+    Regex::new(r#"(?i)(\\+users\\+)[^\\/"\r\n]+"#).expect("Invalid Windows user dir regex")
 });
 
 static UNIX_USER_DIR_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(/(?:Users|home)/)(?:[^/"'\r\n:]|'[^/"'\s:])+"#)
-        .expect("Invalid Unix user dir regex")
+    Regex::new(r#"(/(?:Users|home)/)[^/"\r\n]+"#).expect("Invalid Unix user dir regex")
 });
 
 // The shared email pattern stops at an apostrophe, so `o'brien@example.com`
@@ -531,15 +529,17 @@ mod tests {
     }
 
     #[test]
-    fn scrub_text_keeps_text_after_a_quoted_account_dir() {
-        assert_eq!(
-            scrub_text("open 'C:\\Users\\Alice': access denied"),
-            "open 'C:\\Users\\[USER]': access denied"
-        );
-        assert_eq!(
-            scrub_text("open '/home/Alice': access denied"),
-            "open '/home/[USER]': access denied"
-        );
+    fn scrub_text_hides_whole_account_dirs_in_quotes_and_odd_names() {
+        for input in [
+            "open 'C:\\Users\\Alice': access denied",
+            "open '/home/Alice': access denied",
+            "C:\\Users\\O' Brien\\x and /home/O' Brien/x",
+            "C:\\Users\\O''Brien\\x and /Users/O''Brien/x",
+        ] {
+            let scrubbed = scrub_text(input);
+            assert!(!scrubbed.contains("Alice"), "{scrubbed}");
+            assert!(!scrubbed.contains("Brien"), "{scrubbed}");
+        }
         assert_eq!(
             scrub_text("open \"C:\\Users\\O'Brien\": denied"),
             "open \"C:\\Users\\[USER]\": denied"

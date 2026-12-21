@@ -15,12 +15,12 @@ export const SECRET_FIELD =
   /(\b(?:api_key|access_token|refresh_token|id_token|oauth_token|device_code|verification_code|authorization_code|client_secret|secret|password)\b\s*[:=]\s*)[^\s,;&"']+/gi;
 export const API_KEY = /\b(?:sk|ghp|gho|github_pat|zai|nanogpt|openrouter|fk)-[A-Za-z0-9_-]{8,}\b/gi;
 export const JWT = /\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}/g;
-// Same rules as rust/src/error_reporting.rs: an apostrophe joins the account
-// name only when a name character follows it, so a closing quote and the text
-// after it survive. The lookbehind starts each backslash run once, so a long
-// run without "users" stays linear.
-export const WINDOWS_USER_DIR = /(?<!\\)(\\+users\\+)(?:[^\\/"'\r\n:*?<>|]|'[^\\/"'\s:*?<>|])+/gi;
-export const UNIX_USER_DIR = /(\/(?:Users|home)\/)(?:[^/"'\r\n:]|'[^/"'\s:])+/g;
+// Same rules as rust/src/error_reporting.rs: the account name runs to the
+// next separator, double quote or line end, apostrophes and spaces included.
+// The lookbehind starts each backslash run once, so a long run without
+// "users" stays linear.
+export const WINDOWS_USER_DIR = /(?<!\\)(\\+users\\+)[^\\/"\r\n]+/gi;
+export const UNIX_USER_DIR = /(\/(?:Users|home)\/)[^/"\r\n]+/g;
 export const EMAIL = /[A-Z0-9._%+-]+(?:'[A-Z0-9._%+-]+)*@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
 
 const REDACTIONS: ReadonlyArray<[RegExp, string]> = [
