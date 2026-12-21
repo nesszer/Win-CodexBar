@@ -296,13 +296,14 @@ if ($Slice -ne '') {
             # Forward slashes: GitHub's Linux frontend-check job runs this slice under pwsh.
             Invoke-Step "Interaction guard script tests" "node" @("--test", ".github/scripts/interaction-guard.test.mjs")
             Invoke-Step "Frontend check scope tests" "node" @("--test", ".github/scripts/frontend-check-scope.test.mjs")
-            Invoke-Step "Frontend install" "pnpm" @("--dir", "apps/desktop-tauri", "install", "--frozen-lockfile")
-            Invoke-Step "Third-party notices freshness" "pnpm" @("--dir", "apps/desktop-tauri", "run", "notices:check")
-            Invoke-Step "Frontend Oxlint" "pnpm" @("--dir", "apps/desktop-tauri", "run", "lint")
-            Invoke-Step "Anti-slop tooling type check" "pnpm" @("--dir", "apps/desktop-tauri", "run", "check:anti-slop")
-            Invoke-Step "Anti-slop rule tests" "pnpm" @("--dir", "apps/desktop-tauri", "run", "test:anti-slop")
-            Invoke-Step "Frontend type check / build" "pnpm" @("--dir", "apps/desktop-tauri", "run", "build")
-            Invoke-Step "Frontend tests" "pnpm" @("--dir", "apps/desktop-tauri", "test")
+            Invoke-Step "Frontend install" "bun" @("install", "--cwd", "apps/desktop-tauri", "--frozen-lockfile")
+            # Bun experiment: notices:check reads `pnpm licenses list`, which has no Bun equivalent yet.
+            Write-Host "[skip] Third-party notices freshness (needs pnpm licenses; Bun experiment)"
+            Invoke-Step "Frontend Oxlint" "bun" @("run", "--cwd", "apps/desktop-tauri", "lint")
+            Invoke-Step "Anti-slop tooling type check" "bun" @("run", "--cwd", "apps/desktop-tauri", "check:anti-slop")
+            Invoke-Step "Anti-slop rule tests" "bun" @("run", "--cwd", "apps/desktop-tauri", "test:anti-slop")
+            Invoke-Step "Frontend type check / build" "bun" @("run", "--cwd", "apps/desktop-tauri", "build")
+            Invoke-Step "Frontend tests" "bun" @("run", "--cwd", "apps/desktop-tauri", "test")
         }
         # Clippy belongs to ci-rust-checks but runs after the frontend steps, so
         # -Slice ci keeps its order: fast checks first, workspace compiles last.

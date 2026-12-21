@@ -2,7 +2,7 @@
   "name": "desktop-tauri",
   "private": true,
   "version": "0.87.0",
-  "packageManager": "pnpm@11.25.0",
+  "packageManager": "bun@1.5.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -11,7 +11,7 @@
     "notices": "node scripts/third-party-notices.mjs",
     "notices:check": "node scripts/third-party-notices.mjs --check",
     "lint": "oxlint src",
-    "prebuild": "pnpm run check-locale",
+    "prebuild": "node scripts/check-locale-drift.mjs",
     "build": "tsc --noEmit && vite build",
     "build:proof": "tsc --noEmit && vite build --mode proof",
     "proof:check": "node scripts/proof-check.mjs",

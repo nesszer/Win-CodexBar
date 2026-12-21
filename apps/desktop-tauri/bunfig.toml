@@ -1,0 +1,3 @@
+# Mirrors pnpm-workspace.yaml: only install versions published at least a day ago.
+[install]
+minimumReleaseAge = 86400

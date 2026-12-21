@@ -80,17 +80,22 @@ jobs:
           key: frontend-cargo-registry-${{ hashFiles('Cargo.lock') }}
           restore-keys: frontend-cargo-registry-
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
         with:
-          package_json_file: apps/desktop-tauri/package.json
+          bun-version: 1.5.0
+
+      - name: Cache Bun packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: frontend-bun-${{ hashFiles('apps/desktop-tauri/bun.lock') }}
+          restore-keys: frontend-bun-
 
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
           node-version: 24.22.1
-          cache: pnpm
-          cache-dependency-path: apps/desktop-tauri/pnpm-lock.yaml
 
       - name: Run local-check ci-frontend slice
         shell: pwsh
