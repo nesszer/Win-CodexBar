@@ -289,6 +289,7 @@ if ($Slice -ne '') {
     try {
         if ($Slice -in @('ci', 'ci-rust-checks')) {
             Invoke-Step "CircleCI helper tests" "powershell.exe" @("-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", "scripts\circleci-pr.tests.ps1")
+            Invoke-Step "Release pipeline helper tests" "powershell.exe" @("-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", "scripts\release-pipeline.tests.ps1")
             Invoke-Step "Rust format check" "cargo" @("fmt", "--all", "--check")
             Invoke-Step "GitHub write-safety tests" (Resolve-GitBash) @("scripts/gh-safe.tests.sh")
         }
