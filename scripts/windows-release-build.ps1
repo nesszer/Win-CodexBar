@@ -270,6 +270,8 @@ $cargo = Get-Command cargo -ErrorAction Stop
 $rustcCmd = Get-Command rustc -ErrorAction Stop
 $pnpm = Require-Command "pnpm"
 . (Join-Path $PSScriptRoot 'release-pipeline-common.ps1')
+# Check the Sentry PDB upload target before the long build, not after it.
+$sentryTarget = if ($env:SENTRY_AUTH_TOKEN) { Get-SentryDebugFilesTarget -Org $env:SENTRY_ORG -Project $env:SENTRY_DESKTOP_PROJECT } else { $null }
 # Same floor as install-release-prerequisites.ps1 ($nodeFallbackVersion).
 $minimumNodeVersion = 'v24.22.1'
 $node = Require-Command "node"
@@ -443,12 +445,12 @@ try {
             throw "Missing $sourcePdb; the release build must keep debug info for Sentry."
         }
         $symbolFiles = @(Get-Item -LiteralPath $sourceExe, $sourcePdb)
-        Write-Host "Uploading $($symbolFiles.Count) debug files to Sentry project $env:SENTRY_DESKTOP_PROJECT"
+        Write-Host "Uploading $($symbolFiles.Count) debug files to Sentry project $sentryTarget"
         Push-Location -LiteralPath $desktopAppDir
         try {
             Invoke-Native $pnpm.Source (@(
                 "exec", "sentry-cli", "debug-files", "upload",
-                "$($env:SENTRY_ORG)/$($env:SENTRY_DESKTOP_PROJECT)",
+                $sentryTarget,
                 "--wait"
             ) + @($symbolFiles.FullName))
         } finally {

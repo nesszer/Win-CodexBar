@@ -471,11 +471,18 @@ function Assert-ReleasePipelineStep {
     Assert-True ($block -is [System.Management.Automation.Language.StatementBlockAst] -and $block.Parent -is [System.Management.Automation.Language.IfStatementAst]) 'release helper is directly inside its slice guard'
     Assert-Equal $block.Parent.Clauses.Count 1 'release helper has one slice condition'
     Assert-Equal $block.Parent.Clauses[0].Item1.Extent.Text '$Slice -in @(''ci'', ''ci-rust-checks'')' 'release helper runs in ci and ci-rust-checks'
+    $ifBody = $block.Parent.Clauses[0].Item2
+    Assert-True ($block.Extent.StartOffset -eq $ifBody.Extent.StartOffset -and $block.Extent.EndOffset -eq $ifBody.Extent.EndOffset) 'release helper sits in the if body, not its else block'
 }
 Assert-ReleasePipelineStep $localCheckText
 Assert-Throws { Assert-ReleasePipelineStep ($localCheckText.Replace('"Release pipeline helper tests" "powershell.exe"', '"Release pipeline helper tests" "pwsh"')) } 'wrong executable rejected'
 Assert-Throws { Assert-ReleasePipelineStep ($localCheckText.Replace('scripts\release-pipeline.tests.ps1', 'scripts\missing.tests.ps1')) } 'wrong script rejected'
 Assert-Throws { Assert-ReleasePipelineStep ($localCheckText.Replace('$Slice -in @(''ci'', ''ci-rust-checks'')', '$Slice -in @(''ci'')')) } 'missing Rust-check slice rejected'
+$releaseStepText = 'Invoke-Step "Release pipeline helper tests" "powershell.exe" @("-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", "scripts\release-pipeline.tests.ps1")'
+$anchor = '            Invoke-Step "GitHub write-safety tests" (Resolve-GitBash) @("scripts/gh-safe.tests.sh")'
+$withoutStep = $localCheckText.Replace($anchor, $anchor + "`n        } else {`n" + $releaseStepText)
+$movedToElse = $withoutStep.Replace('            ' + $releaseStepText, '')
+Assert-Throws { Assert-ReleasePipelineStep $movedToElse } 'release helper moved into the else block rejected'
 Assert-True ($localCheckText -match '\[ValidateSet\("ci",\s*"ci-rust-checks",\s*"ci-frontend",\s*"ci-tests-a",\s*"ci-tests-b"\)\]') 'local-check -Slice accepts ci, ci-rust-checks, ci-frontend and both test slices'
 Assert-True ($localCheckText -match [regex]::Escape('(@("test") + $testPackages + @("--no-run", "--timings"))')) 'local-check builds the test binaries in their own step'
 Assert-True ($localCheckText -match '"clippy", "--workspace"') 'local-check runs workspace clippy'
