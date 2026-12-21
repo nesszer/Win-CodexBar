@@ -49,4 +49,8 @@ windows = { version = "0.62", features = [
     "Win32_Security_Cryptography",
 ] }
 raw-window-handle = "0.6"
+# Owner-approved 2026-12-21: answers Velopack's install, update and uninstall
+# hooks so Setup doesn't wait out its 30 s timeout. Pinned to the vpk version
+# that packs it.
+velopack = "=1.2.161"
 

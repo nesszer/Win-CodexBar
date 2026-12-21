@@ -1880,6 +1880,10 @@ pub(crate) fn first_frame_mark(
 }
 
 fn main() {
+    // Velopack runs the exe with --veloapp-* hook arguments during install,
+    // update and uninstall; this answers them and exits before any UI starts.
+    #[cfg(windows)]
+    velopack::VelopackApp::build().run();
     LAUNCH.get_or_init(Instant::now);
     launch_mark("main");
     settings_override_for_proof(std::env::var_os("CODEXBAR_PROOF_MODE").as_deref());
