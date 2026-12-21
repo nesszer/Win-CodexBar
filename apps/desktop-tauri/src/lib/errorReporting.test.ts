@@ -67,6 +67,8 @@ describe("redactText", () => {
 
   it("redacts the unix user folder", () => {
     expect(redactText("/Users/truong/.codex/sessions")).toBe("/Users/[USER]/.codex/sessions");
+    expect(redactText("C:\\Users\\Jane Smith\\.claude")).toBe("C:\\Users\\[USER]\\.claude");
+    expect(redactText("/home/Jane Smith/.claude")).toBe("/home/[USER]/.claude");
   });
 
   it("redacts email addresses", () => {

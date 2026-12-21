@@ -182,11 +182,11 @@ static JWT_RE: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 static WINDOWS_USER_DIR_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?i)([a-z]:\\+users\\+)[^\\/\s"']+"#).expect("Invalid Windows user dir regex")
+    Regex::new(r#"(?i)([a-z]:\\+users\\+)[^\\/"'\r\n]+"#).expect("Invalid Windows user dir regex")
 });
 
 static UNIX_USER_DIR_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(/(?:Users|home)/)[^/\s"']+"#).expect("Invalid Unix user dir regex")
+    Regex::new(r#"(/(?:Users|home)/)[^/"'\r\n]+"#).expect("Invalid Unix user dir regex")
 });
 
 /// Redacts secrets, tokens, emails and account directory names from free text.
@@ -452,10 +452,17 @@ mod tests {
     }
 
     #[test]
+    fn scrub_text_removes_account_dirs_with_spaces() {
+        let scrubbed = scrub_text("open C:\\Users\\Alice Smith\\x and /home/Alice Smith/y");
+        assert!(!scrubbed.contains("Smith"), "{scrubbed}");
+        assert!(scrubbed.contains("C:\\Users\\[USER]\\x"), "{scrubbed}");
+        assert!(scrubbed.contains("/home/[USER]/y"), "{scrubbed}");
+    }
+
+    #[test]
     fn traces_sample_rate_is_full_in_debug_and_tenth_in_release() {
         assert_eq!(traces_sample_rate(true), 1.0);
         assert_eq!(traces_sample_rate(false), 0.1);
-        assert_eq!(traces_sample_rate(cfg!(debug_assertions)), 1.0);
     }
 
     #[test]

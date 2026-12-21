@@ -15,8 +15,8 @@ export const SECRET_FIELD =
   /(\b(?:api_key|access_token|refresh_token|id_token|oauth_token|device_code|verification_code|authorization_code|client_secret|secret|password)\b\s*[:=]\s*)[^\s,;&"']+/gi;
 export const API_KEY = /\b(?:sk|ghp|gho|github_pat|zai|nanogpt|openrouter|fk)-[A-Za-z0-9_-]{8,}\b/gi;
 export const JWT = /\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}/g;
-export const WINDOWS_USER_DIR = /([a-z]:\\+users\\+)[^\\/\s"']+/gi;
-export const UNIX_USER_DIR = /(\/(?:Users|home)\/)[^/\s"']+/g;
+export const WINDOWS_USER_DIR = /([a-z]:\\+users\\+)[^\\/"'\r\n]+/gi;
+export const UNIX_USER_DIR = /(\/(?:Users|home)\/)[^/"'\r\n]+/g;
 export const EMAIL = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
 
 const REDACTIONS: ReadonlyArray<[RegExp, string]> = [
