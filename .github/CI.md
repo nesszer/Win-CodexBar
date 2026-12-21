@@ -514,8 +514,12 @@ it can find something:
 - Merge-queue runs skip the paid job: strict branch protection already ran it
   on the PR merged with the current `main`.
 - Fork PRs run on the free `ubuntu-latest` runner, never on Blacksmith.
-- A skipped job reports success, so the required "Frontend check" status never
-  blocks a PR that doesn't need it.
+- Vitest is split over two parallel jobs ("Frontend shard 1/2" and "2/2", set
+  through `FRONTEND_TEST_SHARD`). Shard 1 runs every frontend step and its half
+  of the tests; shard 2 runs the install and the other half. The small "Frontend
+  check" job on the free runner is the required status: it passes when both
+  shards passed or were skipped, so the status never blocks a PR that doesn't
+  need the check.
 - `CI_BUDGET_MODE=off` skips the whole workflow.
 - **Out of Blacksmith minutes:** set the Actions variable
   `FRONTEND_CHECK_RUNNER` to `ubuntu-latest`. Every run moves to GitHub's free
