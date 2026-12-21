@@ -153,7 +153,7 @@ Assert-True ($builderText -match ('(?m)^\s*' + [regex]::Escape($strictMapScan) +
 Assert-True ($releaseWorkflowText -match [regex]::Escape('SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}')) 'release workflow reads the Sentry token from a secret'
 $rootCargoText = Get-Content -Raw -LiteralPath (Join-Path (Split-Path -Parent $scriptRoot) 'Cargo.toml')
 Assert-True ($rootCargoText -match [regex]::Escape('debug = "line-tables-only"')) 'release profile writes PDB debug info'
-Assert-True ($builderText -match [regex]::Escape('debug-files upload')) 'release build uploads PDBs to Sentry'
+Assert-True ($builderText -match '"debug-files",\s*"upload"') 'release build uploads PDBs to Sentry'
 Assert-True ($prerequisiteText -match '(?s)function Add-PrerequisitePath.*?if \(\$AssertOnly\) \{\s*return') 'AssertOnly does not persist PATH changes'
 $verifierText = Get-Content -Raw -LiteralPath (Join-Path $scriptRoot 'verify-windows-executables.ps1')
 Assert-True ($verifierText -match 'Get-DynamicCrtImports \(Get-PeImportedDllNames') 'executable verifier rejects dynamic CRT imports'

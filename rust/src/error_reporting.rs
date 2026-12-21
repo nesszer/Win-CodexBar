@@ -280,7 +280,34 @@ pub fn scrub_event(mut event: Event<'static>) -> Event<'static> {
     }
     let breadcrumbs = std::mem::take(&mut event.breadcrumbs.values);
     event.breadcrumbs.values = breadcrumbs.into_iter().map(scrub_breadcrumb).collect();
+    scrub_debug_images(&mut event.debug_meta.to_mut().images);
     event
+}
+
+/// Scrubs the module paths of loaded debug images. Sentry attaches them for
+/// PDB symbolication, and a binary run from a user profile names the account.
+/// The debug ids, code ids and addresses stay, because symbolication needs them.
+fn scrub_debug_images(images: &mut [sentry::protocol::DebugImage]) {
+    use sentry::protocol::DebugImage;
+    for image in images {
+        match image {
+            DebugImage::Apple(apple) => apple.name = scrub_text(&apple.name),
+            DebugImage::Symbolic(symbolic) => {
+                symbolic.name = scrub_text(&symbolic.name);
+                if let Some(debug_file) = symbolic.debug_file.as_mut() {
+                    *debug_file = scrub_text(debug_file);
+                }
+            }
+            DebugImage::Wasm(wasm) => {
+                wasm.name = scrub_text(&wasm.name);
+                wasm.code_file = scrub_text(&wasm.code_file);
+                if let Some(debug_file) = wasm.debug_file.as_mut() {
+                    *debug_file = scrub_text(debug_file);
+                }
+            }
+            DebugImage::Proguard(_) => {}
+        }
+    }
 }
 
 /// Scrubs the paths, source lines and variables of every frame, since a frame
@@ -581,6 +608,40 @@ mod tests {
         let json = serde_json::to_string(&scrub_event(event)).expect("event serializes");
         assert!(!json.contains("Alice"), "{json}");
         assert!(json.contains("[USER]"), "{json}");
+    }
+
+    #[test]
+    fn scrub_event_scrubs_debug_image_paths() {
+        use sentry::protocol::{DebugImage, DebugMeta, SymbolicDebugImage};
+        let debug_id = "3249d99d-0c40-4931-8610-f4e4fb0b6936-1"
+            .parse()
+            .expect("valid debug id");
+        let event = Event {
+            debug_meta: std::borrow::Cow::Owned(DebugMeta {
+                images: vec![DebugImage::Symbolic(SymbolicDebugImage {
+                    name: "C:\\Users\\alice\\AppData\\Local\\Programs\\CodexBar\\codexbar.exe"
+                        .into(),
+                    arch: None,
+                    image_addr: 0x1000.into(),
+                    image_size: 4096,
+                    image_vmaddr: 0.into(),
+                    id: debug_id,
+                    code_id: None,
+                    debug_file: Some("C:\\Users\\alice\\build\\codexbar.pdb".into()),
+                })],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let scrubbed = scrub_event(event);
+        let json = serde_json::to_string(&scrubbed).expect("event serializes");
+        assert!(!json.contains("alice"), "{json}");
+        assert!(json.contains("[USER]"), "{json}");
+        let DebugImage::Symbolic(image) = &scrubbed.debug_meta.images[0] else {
+            panic!("image kind changed");
+        };
+        assert_eq!(image.id, debug_id, "symbolication keeps the debug id");
+        assert_eq!(image.image_size, 4096);
     }
 
     #[test]
