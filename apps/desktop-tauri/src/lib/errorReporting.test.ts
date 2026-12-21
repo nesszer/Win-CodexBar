@@ -69,6 +69,10 @@ describe("redactText", () => {
     expect(redactText("/Users/truong/.codex/sessions")).toBe("/Users/[USER]/.codex/sessions");
     expect(redactText("C:\\Users\\Jane Smith\\.claude")).toBe("C:\\Users\\[USER]\\.claude");
     expect(redactText("/home/Jane Smith/.claude")).toBe("/home/[USER]/.claude");
+    expect(redactText("C:\\Users\\O'Brien\\x")).toBe("C:\\Users\\[USER]\\x");
+    expect(redactText("/Users/O'Brien/x")).toBe("/Users/[USER]/x");
+    const twoPaths = redactText("copy C:\\Users\\Alice to D:\\Users\\Bob\\f; /home/Carol to /home/Dave/g");
+    for (const name of ["Alice", "Bob", "Carol", "Dave"]) expect(twoPaths).not.toContain(name);
   });
 
   it("redacts email addresses", () => {

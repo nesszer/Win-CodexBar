@@ -182,11 +182,11 @@ static JWT_RE: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 static WINDOWS_USER_DIR_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?i)([a-z]:\\+users\\+)[^\\/"'\r\n]+"#).expect("Invalid Windows user dir regex")
+    Regex::new(r#"(?i)(\\+users\\+)[^\\/"\r\n]+"#).expect("Invalid Windows user dir regex")
 });
 
 static UNIX_USER_DIR_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(/(?:Users|home)/)[^/"'\r\n]+"#).expect("Invalid Unix user dir regex")
+    Regex::new(r#"(/(?:Users|home)/)[^/"\r\n]+"#).expect("Invalid Unix user dir regex")
 });
 
 /// Redacts secrets, tokens, emails and account directory names from free text.
@@ -457,6 +457,21 @@ mod tests {
         assert!(!scrubbed.contains("Smith"), "{scrubbed}");
         assert!(scrubbed.contains("C:\\Users\\[USER]\\x"), "{scrubbed}");
         assert!(scrubbed.contains("/home/[USER]/y"), "{scrubbed}");
+    }
+
+    #[test]
+    fn scrub_text_removes_account_dirs_with_apostrophes() {
+        let scrubbed = scrub_text("C:\\Users\\O'Brien\\x and /Users/O'Brien/y");
+        assert!(!scrubbed.contains("Brien"), "{scrubbed}");
+    }
+
+    #[test]
+    fn scrub_text_removes_every_account_dir_in_one_message() {
+        let scrubbed =
+            scrub_text("copy C:\\Users\\Alice to D:\\Users\\Bob\\f; /home/Carol to /home/Dave/g");
+        for name in ["Alice", "Bob", "Carol", "Dave"] {
+            assert!(!scrubbed.contains(name), "{name} left in {scrubbed}");
+        }
     }
 
     #[test]
