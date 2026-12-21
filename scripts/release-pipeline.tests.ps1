@@ -31,7 +31,8 @@ function Assert-Throws {
 
 function Remove-ViteConfigComments {
     param([Parameter(Mandatory)][string]$Text)
-    $regexLiteral = '(?:^|\breturn|=>|[=(:,&|?;\[{}]|(?<![\w)\]])!)\s*/(?![/*])(?:\\[^\r\n]|\[(?:\\[^\r\n]|[^\]\\\r\n])*\]|[^/\\\[\r\n])+/[a-z]*'
+    # A postfix ! is read as postfix even with spaces before it, so `width ! / 2` cannot swallow a comment opener.
+    $regexLiteral = '(?:^|\breturn(?:\s*!)?|=>|[=(:,&|?;\[{}]|(?<![\w)\]]\s*)!)\s*/(?![/*])(?:\\[^\r\n]|\[(?:\\[^\r\n]|[^\]\\\r\n])*\]|[^/\\\[\r\n])+/[a-z]*'
     $pattern = '(?s)("(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''|`(?:\\.|[^`\\])*`|' + $regexLiteral + ')|/\*.*?\*/|//[^\r\n]*'
     return [regex]::Replace($Text, $pattern, [Text.RegularExpressions.MatchEvaluator]{
         param($match)
@@ -192,8 +193,12 @@ foreach ($eol in @("`n", "`r`n")) {
 }
 Assert-True ((Remove-ViteConfigComments "const ratio = 10 / 2; /* $handler */") -notmatch $handlerPattern) 'division does not hide a comment opener'
 Assert-True ((Remove-ViteConfigComments "const ratio = width! / 2; /* $handler */") -notmatch $handlerPattern) 'postfix non-null assertion does not hide a comment opener'
+foreach ($postfix in @('width ! ', 'f() ! ', 'a[0] ! ')) {
+    Assert-True ((Remove-ViteConfigComments "const ratio = $postfix/ 2; /* $handler */") -notmatch $handlerPattern) "spaced postfix non-null assertion ($postfix) does not hide a comment opener"
+}
 Assert-True ((Remove-ViteConfigComments "const ok = !/x/.test(s); $handler") -match $handlerPattern) 'regex literal after a prefix negation is kept'
 Assert-True ((Remove-ViteConfigComments "const ok = !/[/*]/.test(s); $handler /* */") -match $handlerPattern) 'prefix-negated regex holding a comment opener is kept'
+Assert-True ((Remove-ViteConfigComments "function f(){ return !/[/*]/.test(s); } $handler /* */") -match $handlerPattern) 'regex literal after return and a prefix negation is kept'
 Assert-True ((Remove-ViteConfigComments "if (!/x/.test(s)) { /* $handler */ }") -notmatch $handlerPattern) 'comment after a prefix-negated regex is stripped'
 Assert-True ((Remove-ViteConfigComments $viteText) -match $handlerPattern) 'Sentry upload errors fail the build'
 Assert-True ($releaseWorkflowText -match [regex]::Escape('SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}')) 'release workflow reads the Sentry token from a secret'
@@ -218,7 +223,13 @@ Assert-Throws { Get-SentryDebugFilesTarget -Org '   ' -Project 'win-codexbar-des
 Assert-Throws { Get-SentryDebugFilesTarget -Org 'nesszer' -Project '' } 'empty Sentry project rejected'
 Assert-Throws { Get-SentryDebugFilesTarget } 'missing Sentry values rejected'
 Assert-True ($builderText -match [regex]::Escape('Get-SentryDebugFilesTarget -Org $env:SENTRY_ORG -Project $env:SENTRY_DESKTOP_PROJECT')) 'release build resolves the Sentry target through the shared helper'
-Assert-True ($builderText -notmatch '\$\(\$env:SENTRY_ORG\)\s*/') 'release build never builds the Sentry target inline'
+Assert-True ($builderText -notmatch '\$\(\$env:SENTRY_ORG\)\s*/|\$env:SENTRY_ORG\s*/') 'release build never builds the Sentry target inline'
+Assert-True ($builderText -match '"debug-files",\s*"upload",\s*\$sentryTarget\s*,') 'release build passes the resolved target right after the debug-files upload verb'
+$sentryGuardAt = $builderText.IndexOf('$sentryTarget = if ($env:SENTRY_AUTH_TOKEN) { Get-SentryDebugFilesTarget -Org $env:SENTRY_ORG -Project $env:SENTRY_DESKTOP_PROJECT } else { $null }', [StringComparison]::Ordinal)
+$tauriStartAt = $builderText.IndexOf('$process = Start-Process -FilePath "cmd.exe"', [StringComparison]::Ordinal)
+Assert-True ($sentryGuardAt -ge 0) 'release build resolves the Sentry target only under a token guard'
+Assert-True ($tauriStartAt -ge 0) 'release build launches the Tauri build step'
+Assert-True ($sentryGuardAt -lt $tauriStartAt) 'release build checks the Sentry target before the long Tauri build'
 Assert-True ($releaseWorkflowText -match [regex]::Escape('SENTRY_ORG: nesszer')) 'release workflow sets the Sentry org'
 Assert-True ($releaseWorkflowText -match [regex]::Escape('SENTRY_DESKTOP_PROJECT: win-codexbar-desktop')) 'release workflow sets the desktop Sentry project'
 Assert-True ($prerequisiteText -match '(?s)function Add-PrerequisitePath.*?if \(\$AssertOnly\) \{\s*return') 'AssertOnly does not persist PATH changes'
