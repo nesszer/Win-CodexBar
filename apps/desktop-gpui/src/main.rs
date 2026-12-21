@@ -25,6 +25,7 @@ mod currency_rates;
 mod floatbar;
 mod flyout_placement;
 mod hotkey;
+mod inno_retire;
 mod live;
 mod model;
 mod notify;
@@ -1882,8 +1883,11 @@ pub(crate) fn first_frame_mark(
 fn main() {
     // Velopack runs the exe with --veloapp-* hook arguments during install,
     // update and uninstall; this answers them and exits before any UI starts.
+    // A fresh install also retires the Inno-installed Tauri app (owner 2026-12-21).
     #[cfg(windows)]
-    velopack::VelopackApp::build().run();
+    velopack::VelopackApp::build()
+        .on_after_install_fast_callback(|_| println!("{}", inno_retire::retire()))
+        .run();
     LAUNCH.get_or_init(Instant::now);
     launch_mark("main");
     settings_override_for_proof(std::env::var_os("CODEXBAR_PROOF_MODE").as_deref());
