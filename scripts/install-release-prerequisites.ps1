@@ -668,7 +668,8 @@ if (-not $SkipVelopack) {
         $foundVpkVersion = if ($vpkVersion) { $vpkVersion } else { 'none' }
         throw "vpk $ReleaseVpkVersion is unavailable after provisioning (found $foundVpkVersion)."
     }
-    Invoke-Native $vpkPath @('--version')
+    # vpk 1.2.161 has no --version flag; its help exits 0 once the tool can start.
+    Invoke-Native $vpkPath @('-h') | Out-Null
     Write-Host "[ok] vpk $vpkVersion ($vpkPath)"
 }
 
