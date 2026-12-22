@@ -134,15 +134,15 @@ It builds from a clean checkout under `-WorkRoot` (default `C:\code\Win-CodexBar
 - `cache\` keeps the pnpm store, the Cargo output and the installer downloads between runs.
 - `assets\` receives the release files.
 
-The script renames the binaries for release. The desktop app becomes `codexbar.exe`, with `codexbar-desktop.exe` as a second name for older shortcuts. The CLI becomes `codexbar-cli.exe`. It writes these assets, each with a `.sha256` file:
+The script renames the binaries for release. The GPUI desktop app becomes `codexbar.exe`, with `codexbar-desktop.exe` as an identical copy for old pins and Run values. The Tauri app becomes `codexbar-legacy.exe` (the previous version, kept for one release). The CLI becomes `codexbar-cli.exe`. It writes these assets, each with a `.sha256` file:
 
 | Asset | Contents |
 | --- | --- |
-| `CodexBar-<version>-Setup.exe` | Inno Setup installer for `codexbar.exe`, `codexbar-cli.exe`, `codexbar-desktop.exe` and `codexbar-gpui.exe` |
-| `CodexBar-<version>-portable.exe` | The desktop app as one file |
+| `CodexBar-<version>-Setup.exe` | Inno Setup installer for `codexbar.exe`, `codexbar-cli.exe`, `codexbar-desktop.exe` and `codexbar-legacy.exe`. Setup deletes `codexbar-gpui.exe` and the `CodexBar GPUI preview` shortcut. |
+| `CodexBar-<version>-portable.exe` | The GPUI desktop app as one file |
 | `CodexBarCLI-v<version>-windows-x64.zip` | `codexbar-cli.exe` |
 
-The local builder also writes `CodexBar-<version>-portable.zip` (`codexbar.exe` and `codexbar-gpui.exe`, unsigned) with a `.sha256`; it is not published yet.
+The local builder also writes `CodexBar-<version>-portable.zip` (`codexbar.exe` and `codexbar-legacy.exe`, unsigned) with a `.sha256`; it is not published yet. The released asset names are unchanged, so Winget and SignPath need no edit.
 
 Keep the `.sha256` files. They are the source for Winget's `InstallerSha256`.
 
@@ -171,7 +171,7 @@ To test an installer on its own:
 .\scripts\windows-smoke-install.ps1 -InstallerPath <path-to-Setup.exe> -ExpectedVersion X.Y.Z
 ```
 
-The smoke test checks the silent install switches (`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART`), the installed files (including the GPUI exe), the CLI `--help` and `--version` output, the Start Menu shortcut (including the GPUI preview shortcut), the uninstall registry entry and the silent uninstall. Add `-LeaveInstalled` to keep the app installed for manual checks, or `-InstallDir` to choose the install folder.
+The smoke test checks the silent install switches (`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART`), the installed files (including `codexbar-legacy.exe` and that `codexbar-gpui.exe` is absent), the CLI `--help` and `--version` output, the Start Menu shortcuts (including `CodexBar (previous version)`), the uninstall registry entry and the silent uninstall. Add `-LeaveInstalled` to keep the app installed for manual checks, or `-InstallDir` to choose the install folder.
 
 ## Cross-build from macOS
 

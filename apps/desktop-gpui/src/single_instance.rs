@@ -269,6 +269,17 @@ where
     args.is_empty() || should_open_primary_window_from_args(&args)
 }
 
+/// Whether the primary launch opens the flyout: a plain launch does unless
+/// start-minimized is on, and so does a `menubar` or `tray-panel` arg.
+pub fn opens_flyout_at_launch<I, S>(args: I, start_minimized: bool) -> bool
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let args = nonblank_launch_args(args);
+    should_open_primary_window_from_args(&args) || (args.is_empty() && !start_minimized)
+}
+
 fn should_open_primary_window_from_args<I, S>(args: I) -> bool
 where
     I: IntoIterator<Item = S>,
@@ -311,6 +322,14 @@ mod tests {
     #[test]
     fn single_instance_unrelated_args_do_not_reopen_primary_window() {
         assert!(!reopen_from_args(["usage", "-p", "claude"]));
+    }
+
+    #[test]
+    fn launch_flyout_follows_args_and_start_minimized() {
+        assert!(opens_flyout_at_launch(std::iter::empty::<&str>(), false));
+        assert!(!opens_flyout_at_launch(std::iter::empty::<&str>(), true));
+        assert!(opens_flyout_at_launch(["menubar"], true));
+        assert!(!opens_flyout_at_launch(["--x"], false));
     }
 
     #[test]

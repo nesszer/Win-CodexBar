@@ -83,6 +83,8 @@ pub struct Provider {
     /// The fetch allows pace (bridge `paceAuthoritative`, default true).
     pub pace_authoritative: bool,
     pub windows: Vec<(String, RateWindow, Lane)>,
+    /// Lanes kept off the card (`hiddenOnCard`); the PowerToys pipe still reports them.
+    pub hidden_windows: Vec<(String, RateWindow, Lane)>,
     /// Fetch source (bridge `sourceLabel`), read by Usage & Spend.
     pub source_label: String,
     /// Provider-reported cost (bridge `cost`), read by Usage & Spend.
@@ -328,8 +330,9 @@ pub fn provider_from_value(v: &Value) -> Option<Provider> {
             }
         }
     }
-    windows.retain(|(_, w, _)| !w.hidden);
+    let (hidden_windows, windows) = windows.into_iter().partition(|(_, w, _)| w.hidden);
     Some(Provider {
+        hidden_windows,
         name: string(v, "displayName").unwrap_or_else(|| id.clone()),
         id,
         plan: string(v, "planName"),

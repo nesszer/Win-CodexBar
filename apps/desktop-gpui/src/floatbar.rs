@@ -736,7 +736,7 @@ fn load_saved() -> Option<(f32, f32)> {
     parse_saved(&std::fs::read_to_string(saved_path()?).ok()?)
 }
 
-fn save_saved(x: f32, y: f32) {
+pub(crate) fn save_saved(x: f32, y: f32) {
     let Some(path) = saved_path() else {
         return;
     };
@@ -790,10 +790,12 @@ fn origin(w: f32, h: f32, cx: &App) -> gpui::Point<Pixels> {
     match cx.primary_display() {
         Some(d) => {
             let b = d.bounds();
-            point(
-                b.origin.x + (b.size.width - px(w)) / 2.0,
-                b.origin.y + px(8.0),
-            )
+            let y = if codexbar::settings::Settings::load().float_bar_style == "taskbar" {
+                b.origin.y + b.size.height - px(h) - px(8.0)
+            } else {
+                b.origin.y + px(8.0)
+            };
+            point(b.origin.x + (b.size.width - px(w)) / 2.0, y)
         }
         None => point(px(0.0), px(0.0)),
     }

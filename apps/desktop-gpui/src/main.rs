@@ -29,6 +29,8 @@ mod inno_retire;
 mod live;
 mod model;
 mod notify;
+#[cfg(windows)]
+mod powertoys;
 mod provider_icons;
 mod settings_window;
 mod single_instance;
@@ -222,6 +224,10 @@ pub struct Store {
 struct StoreGlobal(Entity<Store>);
 impl Global for StoreGlobal {}
 
+/// Version of an update found by the launch check, shown in the flyout footer.
+struct UpdateNotice(String);
+impl Global for UpdateNotice {}
+
 /// The open flyout, and when blur last closed it: a tray click first blurs
 /// the flyout, so the click that follows must not reopen it.
 #[derive(Default)]
@@ -353,6 +359,9 @@ pub(crate) fn install_store(
         refreshing: false,
         refreshed: HashMap::new(),
     });
+    #[cfg(windows)]
+    cx.observe(&store, |s, cx| powertoys::publish(&s.read(cx).providers))
+        .detach();
     cx.set_global(StoreGlobal(store));
 }
 
@@ -483,6 +492,7 @@ const GRID_DIVIDER_H: f32 = 13.0; // 7 + 1 + 5
 const SPEND_H: f32 = 75.0;
 const CARD_SEP_H: f32 = 15.0; // 7 + 1 + 7
 const FOOTER_H: f32 = 101.0;
+const UPDATE_ROW_H: f32 = 22.0;
 const SURFACE_PAD: f32 = 5.0;
 
 /// Card display settings and the clock the rows are formatted against.
@@ -619,6 +629,7 @@ fn content_height(
     spend: Option<&Spend>,
     selected: Option<usize>,
     look: &Look,
+    update_notice: bool,
 ) -> f32 {
     let look = Look {
         overview: selected.is_none(),
@@ -634,7 +645,17 @@ fn content_height(
     } else {
         0.0
     };
-    SURFACE_PAD + GRID_H + GRID_DIVIDER_H + spend + cards + seps + 1.0 + FOOTER_H + SURFACE_PAD
+    let update = if update_notice { UPDATE_ROW_H } else { 0.0 };
+    SURFACE_PAD
+        + GRID_H
+        + GRID_DIVIDER_H
+        + spend
+        + cards
+        + seps
+        + 1.0
+        + FOOTER_H
+        + update
+        + SURFACE_PAD
 }
 
 // ── View ──────────────────────────────────────────────────────────────
@@ -708,6 +729,7 @@ impl Panel {
             self.spend.as_ref(),
             self.selected,
             &self.look,
+            cx.try_global::<UpdateNotice>().is_some(),
         ) + self.sessions_height(cx);
         let centre = (
             f32::from(old.origin.x) + f32::from(old.size.width) / 2.0,
@@ -1231,9 +1253,9 @@ impl Panel {
             }))
     }
 
-    fn footer(&self, _cx: &mut Context<Self>) -> Div {
+    fn footer(&self, cx: &mut Context<Self>) -> Div {
         let pal = self.pal;
-        div()
+        let mut footer = div()
             .mt(px(1.0))
             .flex()
             .flex_col()
@@ -1253,7 +1275,24 @@ impl Panel {
                     22.0,
                 )
                 .on_click(|_, _, cx| settings_window::open(settings_window::Pane::General, cx)),
-            )
+            );
+        if let Some(version) = cx.try_global::<UpdateNotice>().map(|n| n.0.clone()) {
+            let prefix = get_text(current_language(), LocaleKey::BannerUpdateAvailablePrefix);
+            footer = footer.child(
+                Self::footer_row(
+                    pal,
+                    "update",
+                    format!("{prefix} {version}").into(),
+                    Some("icons/about.svg"),
+                    None,
+                    UPDATE_ROW_H,
+                )
+                .on_click(|_, _, cx| {
+                    settings_window::open(settings_window::Pane::from_id("about"), cx)
+                }),
+            );
+        }
+        footer
             .child(
                 Self::footer_row(
                     pal,
@@ -1602,7 +1641,13 @@ fn flyout_parts(cx: &mut App, settings: &codexbar::settings::Settings) -> Flyout
         .agent_sessions_enabled
         .then(|| cx.new(|cx| agent_sessions_view::AgentSessions::new(settings, cx)));
     let sessions_h = sessions.as_ref().map_or(0.0, |s| s.read(cx).height());
-    let height = content_height(&shown, spend.as_ref(), None, &look) + sessions_h;
+    let height = content_height(
+        &shown,
+        spend.as_ref(),
+        None,
+        &look,
+        cx.try_global::<UpdateNotice>().is_some(),
+    ) + sessions_h;
     FlyoutParts {
         providers,
         accounts,
@@ -1917,6 +1962,8 @@ fn main() {
         .then(|| std::thread::spawn(|| (load_providers(), load_spend(), load_seed_accounts())));
     launch_mark("platform start");
     application().with_assets(Assets).run(move |cx: &mut App| {
+        #[cfg(windows)]
+        flyout_placement::import_tauri();
         launch_mark("app ready");
         // A tray app lives on with no windows open; only Quit ends it.
         cx.set_quit_mode(gpui::QuitMode::Explicit);
@@ -1953,7 +2000,13 @@ fn main() {
         {
             // Opened from the warm window after startup (below).
         } else {
-            if seeded || proof.is_some() {
+            if seeded
+                || proof.is_some()
+                || single_instance::opens_flyout_at_launch(
+                    std::env::args().skip(1),
+                    codexbar::settings::Settings::load().start_minimized,
+                )
+            {
                 open_flyout(None, cx);
             }
         }
@@ -1964,6 +2017,22 @@ fn main() {
         let opens_floatbar = proof
             .as_deref()
             .is_none_or(|p| p != "floatbar" && !p.starts_with("settings"));
+        if proof.is_none() {
+            cx.spawn(async move |cx| {
+                cx.background_executor().timer(Duration::from_secs(2)).await;
+                let found = cx
+                    .background_executor()
+                    .spawn(async { settings_window::launch_check_blocking() })
+                    .await;
+                if let Some(v) = found {
+                    cx.update(|cx| {
+                        cx.set_global(UpdateNotice(v));
+                        settings_changed(cx);
+                    });
+                }
+            })
+            .detach();
+        }
         cx.spawn(async move |cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(1))
@@ -1971,12 +2040,23 @@ fn main() {
             cx.update(|cx| {
                 tray::install(cx);
                 launch_mark("tray installed");
+                cx.background_executor()
+                    .spawn(async {
+                        if let Err(e) =
+                            codexbar::providers::claude::accounts::cleanup_abandoned_logins()
+                        {
+                            eprintln!("claude login cleanup: {e}");
+                        }
+                    })
+                    .detach();
                 if let Err(e) = hotkey::install(cx) {
                     eprintln!("hotkey: {e}");
                 }
                 // Proof runs never bind a port (as in the Tauri shell).
                 if bind_port {
                     settings_window::advanced_pane::http_server::start_saved();
+                    #[cfg(windows)]
+                    powertoys::start();
                 }
             });
             cx.background_executor()

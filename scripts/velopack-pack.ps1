@@ -4,18 +4,18 @@ Packs the GPUI desktop app and the CLI into a Velopack release (Setup.exe,
 portable zip, full and delta nupkg).
 
 .DESCRIPTION
-Trial packaging for the GPUI build (apps/desktop-gpui/MIGRATION.md, Stage 5).
-It runs by default in windows-release-build.ps1 unless -SkipVelopack is passed. Needs the .NET SDK and
-Velopack's vpk tool (dotnet tool install -g vpk --version 1.2.161; keep it equal
-to the velopack crate version in apps/desktop-gpui/Cargo.toml).
+Packaging for the GPUI build. It runs by default in windows-release-build.ps1
+unless -SkipVelopack is passed. Needs the .NET SDK and Velopack's vpk tool
+(dotnet tool install -g vpk --version 1.2.161; keep it equal to the velopack
+crate version in apps/desktop-gpui/Cargo.toml).
 
 The package installs per user under %LOCALAPPDATA%\CodexBarGpui. The app is
-current\codexbar-gpui.exe and the CLI is current\codexbar-cli.exe, the same file
+current\codexbar.exe and the CLI is current\codexbar-cli.exe, the same file
 name the Inno install used, which the Velopack install removes
 (apps/desktop-gpui/src/inno_retire.rs).
 
 .EXAMPLE
-.\scripts\velopack-pack.ps1 -GpuiExe target\release-gpui\codexbar-desktop-gpui.exe -CliExe target\release\codexbar.exe -Version 0.88.0 -OutDir out\velopack
+.\scripts\velopack-pack.ps1 -GpuiExe target\release\codexbar.exe -CliExe target\release\codexbar-cli.exe -Version 0.88.0 -OutDir out\velopack
 #>
 [CmdletBinding()]
 param(
@@ -26,7 +26,7 @@ param(
     [string] $Icon = (Join-Path $PSScriptRoot '..\rust\icons\icon.ico'),
     [string] $Vpk = 'vpk',
     [string] $PackId = 'CodexBarGpui',
-    [string] $PackTitle = 'CodexBar GPUI preview'
+    [string] $PackTitle = 'CodexBar'
 )
 $ErrorActionPreference = 'Stop'
 
@@ -38,12 +38,12 @@ $stage = Join-Path ([IO.Path]::GetTempPath()) ("codexbar-velopack-" + [guid]::Ne
 New-Item -ItemType Directory -Force $stage | Out-Null
 New-Item -ItemType Directory -Force $OutDir | Out-Null
 try {
-    Copy-Item -LiteralPath $GpuiExe (Join-Path $stage 'codexbar-gpui.exe')
+    Copy-Item -LiteralPath $GpuiExe (Join-Path $stage 'codexbar.exe')
     Copy-Item -LiteralPath $CliExe (Join-Path $stage 'codexbar-cli.exe')
     # Start menu only: Inno leaves its Desktop shortcut unticked by default.
     $vpkArgs = @(
         'pack', '--packId', $PackId, '--packVersion', $Version, '--packDir', $stage,
-        '--mainExe', 'codexbar-gpui.exe', '--icon', $Icon, '--packTitle', $PackTitle,
+        '--mainExe', 'codexbar.exe', '--icon', $Icon, '--packTitle', $PackTitle,
         '--shortcuts', 'StartMenuRoot', '--outputDir', $OutDir
     )
     & $Vpk @vpkArgs

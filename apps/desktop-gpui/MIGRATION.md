@@ -63,7 +63,11 @@ From the code's own "Not ported" notes, plus what the Tauri shell has and GPUI d
    - Flyout hand-off proven on the VM with the release exes (a914c2271): GPUI launched with no args opens the running Tauri app's flyout, and `codexbar.exe menubar` opens the running GPUI app's flyout. Not run: an elevated first app.
    - Eval and proof runs of the two apps must run one at a time in a session, because the second one now exits.
 2. The next release makes GPUI `codexbar.exe` (gate 3). Keep the Tauri exe one more release as `codexbar-legacy.exe`; that is the rollback.
-3. Then delete `apps/desktop-tauri`, pnpm, the frontend CI workflow (ADR 0007) and the TypeScript locale key groups. Update AGENTS.md, ARCHITECTURE, BUILDING and CONFIGURATION in the same PR, plus a new ADR.
+   - Built on the branch 2026-12-22, not released: `codexbar.exe` and `codexbar-desktop.exe` are the GPUI exe, `codexbar-legacy.exe` is Tauri, and Setup deletes `codexbar-gpui.exe` and its preview shortcut. The six released asset names are unchanged.
+   - GPUI gained what the switch needs: the PowerToys status pipe, the flyout on a plain or `menubar` launch, an update check at launch, and a one-time import of Tauri's flyout and float bar positions that leaves Tauri's entries alone. The pipe sends `pace`, reserve and `monthlyLimitBlock` as null.
+   - Rollback: quit CodexBar, then start "CodexBar (previous version)". Never attach a second `*-Setup.exe` to a release: released updaters take the first one.
+   - Proven on the VM: the related unit tests. Not run yet: the release build, install, upgrade and rollback.
+3. Then delete `apps/desktop-tauri`, pnpm, the frontend CI workflow (ADR 0007) and the TypeScript locale key groups. Update AGENTS.md, ARCHITECTURE, BUILDING and CONFIGURATION in the same PR, plus a new ADR. That release must also rewrite a start-at-login Run value that points at `codexbar-legacy.exe`.
 
 ## Risks
 

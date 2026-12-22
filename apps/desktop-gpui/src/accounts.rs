@@ -140,6 +140,7 @@ fn account_card(base: &Provider, a: &Account, hide: bool, words: &Words) -> Prov
         }
     }
     Provider {
+        hidden_windows: Vec::new(),
         id: base.id.clone(),
         name: base.name.clone(),
         plan: a.plan.clone(),
@@ -471,6 +472,7 @@ mod tests {
 
     fn provider(id: &str, email: &str) -> Provider {
         Provider {
+            hidden_windows: Vec::new(),
             id: id.into(),
             name: id.into(),
             plan: Some("Active plan".into()),

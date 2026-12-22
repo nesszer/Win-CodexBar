@@ -18,7 +18,7 @@ serde = { version = "1", features = ["derive"] }
 # Live data: the shared backend the Tauri shell also uses.
 codexbar = { path = "../../rust/app" }
 chrono = "0.4"
-tokio = { version = "1", features = ["rt-multi-thread", "time", "sync"] }
+tokio = { version = "1", features = ["rt-multi-thread", "time", "sync", "net", "io-util"] }
 futures = "0.3"
 # Owner-approved 2026-12-17 for the full GPUI port; same version as the Tauri shell.
 tray-icon = "0.21"
@@ -41,6 +41,7 @@ windows = { version = "0.62", features = [
     "Win32_Foundation",
     "Win32_UI_WindowsAndMessaging",
     "Win32_UI_Controls_Dialogs",
+    "Win32_UI_HiDpi",
     "Win32_Graphics_Gdi",
     "Win32_Graphics_Imaging",
     "Win32_System_Com",

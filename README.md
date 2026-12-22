@@ -209,7 +209,7 @@ Other `dev.ps1` options:
 
 ## Use the CLI
 
-The installer puts the console CLI in `codexbar-cli.exe`. `codexbar.exe` is the tray app, and `codexbar-desktop.exe` is a copy kept for older shortcuts and autostart entries. Start menu shortcuts start the tray app.
+The installer puts the console CLI in `codexbar-cli.exe`. `codexbar.exe` is the tray app, and `codexbar-desktop.exe` is an identical copy kept for older shortcuts and autostart entries. `codexbar-legacy.exe` is the previous version of the tray app, kept for one release. Quit CodexBar, then start "CodexBar (previous version)" from the Start menu to run it. The CodexBar Start menu shortcut starts the tray app.
 
 ```powershell
 codexbar-cli --help

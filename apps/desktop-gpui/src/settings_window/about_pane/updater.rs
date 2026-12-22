@@ -166,6 +166,23 @@ pub(crate) fn auto_download_due(
         && info.is_some_and(|i| i.supports_auto_download())
 }
 
+/// Checks once at launch and downloads the installer when auto-download is on.
+/// Returns the available version for the flyout footer.
+pub(crate) fn launch_check_blocking() -> Option<String> {
+    let s = codexbar::settings::Settings::load();
+    let info = check_blocking(s.update_channel).ok()??;
+    if s.auto_download_updates
+        && info.supports_auto_download()
+        && let Some(sha) = info.expected_sha256.clone()
+    {
+        let (tx, _rx) = watch::channel(UpdateState::Idle);
+        if let Ok(path) = download_blocking(info.clone(), tx) {
+            remember_ready_installer(path, sha);
+        }
+    }
+    Some(info.version)
+}
+
 pub(crate) fn check_blocking(channel: UpdateChannel) -> Result<Option<UpdateInfo>, String> {
     runtime()?.block_on(async {
         tokio::time::timeout(

@@ -486,6 +486,7 @@ mod tests {
 
     fn provider(id: &str, session: f64, weekly: f64) -> Provider {
         Provider {
+            hidden_windows: Vec::new(),
             id: id.into(),
             name: id.to_uppercase(),
             plan: None,

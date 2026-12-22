@@ -507,15 +507,15 @@ try {
 
     $desktopExe = Join-Path $releaseBinDir "codexbar.exe"
     $legacyDesktopExe = Join-Path $releaseBinDir "codexbar-desktop.exe"
+    $tauriExe = Join-Path $releaseBinDir "codexbar-legacy.exe"
     $releaseExe = Join-Path $releaseBinDir "codexbar-cli.exe"
     if (-not (Test-Path $sourceExe)) {
         throw "Missing expected Tauri binary: $sourceExe"
     }
 
-    Copy-Item $sourceExe $desktopExe -Force
-    Copy-Item $sourceExe $legacyDesktopExe -Force
-    if (Get-ObjdumpImportsWebView2Loader -ExePath $desktopExe) {
-        throw "codexbar.exe imports WebView2Loader.dll, but release builds are expected to statically link the loader."
+    Copy-Item $sourceExe $tauriExe -Force
+    if (Get-ObjdumpImportsWebView2Loader -ExePath $tauriExe) {
+        throw "codexbar-legacy.exe imports WebView2Loader.dll, but release builds are expected to statically link the loader."
     }
 
     Assert-LoggedCargoBuild $gpuiBuild
@@ -528,8 +528,8 @@ try {
     if (-not (Test-Path $sourceGpuiExe)) {
         throw "Missing expected GPUI binary: $sourceGpuiExe"
     }
-    $gpuiExe = Join-Path $releaseBinDir "codexbar-gpui.exe"
-    Copy-Item $sourceGpuiExe $gpuiExe -Force
+    Copy-Item $sourceGpuiExe $desktopExe -Force
+    Copy-Item $sourceGpuiExe $legacyDesktopExe -Force
 
     Write-Host "CLI Cargo target cache: $CliCargoTargetDir"
     Assert-LoggedCargoBuild $cliBuild
@@ -553,7 +553,7 @@ try {
         -DesktopExe $desktopExe `
         -CliExe $releaseExe `
         -LegacyDesktopExe $legacyDesktopExe `
-        -GpuiExe $gpuiExe `
+        -TauriExe $tauriExe `
         -CheckCliStdout
 
     if ($WarmCacheOnly) {
@@ -598,7 +598,7 @@ try {
     $installerAsset = Join-Path $AssetsDir "CodexBar-$version-Setup.exe"
     $cliZip = Join-Path $AssetsDir "CodexBarCLI-v$version-windows-x64.zip"
 
-    foreach ($path in @($desktopExe, $gpuiExe, $releaseExe, $installer)) {
+    foreach ($path in @($desktopExe, $tauriExe, $releaseExe, $installer)) {
         if (-not (Test-Path $path)) {
             throw "Missing expected asset: $path"
         }
@@ -615,11 +615,11 @@ try {
     if ((Get-FileHash -LiteralPath $extractedCli -Algorithm SHA256).Hash -cne (Get-FileHash -LiteralPath $releaseExe -Algorithm SHA256).Hash) { throw "CLI zip entry hash mismatch: $cliZip" }
 
     $portableZip = Join-Path $AssetsDir "CodexBar-$version-portable.zip"
-    Compress-Archive -Path $desktopExe, $gpuiExe -DestinationPath $portableZip -Force
+    Compress-Archive -Path $desktopExe, $tauriExe -DestinationPath $portableZip -Force
     $portableVerifyDir = Join-Path ([IO.Path]::GetTempPath()) ("codexbar-portable-zip-verify-" + [guid]::NewGuid().ToString('N'))
     try {
         Expand-Archive -LiteralPath $portableZip -DestinationPath $portableVerifyDir -Force
-        foreach ($exe in @($desktopExe, $gpuiExe)) {
+        foreach ($exe in @($desktopExe, $tauriExe)) {
             $entry = Join-Path $portableVerifyDir (Split-Path $exe -Leaf)
             if (-not (Test-Path -LiteralPath $entry -PathType Leaf)) { throw "Portable zip missing $(Split-Path $exe -Leaf): $portableZip" }
             if ((Get-FileHash -LiteralPath $entry -Algorithm SHA256).Hash -cne (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash) { throw "Portable zip entry hash mismatch: $entry" }
@@ -653,7 +653,7 @@ try {
             Remove-Item -LiteralPath $velopackOut -Recurse -Force
         }
         Write-Host "Packaging GPUI with Velopack: $velopackOut"
-        & $packer -GpuiExe $gpuiExe -CliExe $releaseExe -Version $version `
+        & $packer -GpuiExe $desktopExe -CliExe $releaseExe -Version $version `
             -OutDir $velopackOut -Vpk $vpk
     }
 
