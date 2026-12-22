@@ -17,8 +17,9 @@ Last updated: 2026-12-22.
 - Everything the app reads or stores stays on your device unless you
   use a provider, in which case the app talks to that provider's API using your
   credentials for it, or you turn on error reports.
-- Update checks contact GitHub only (details below), with no identifiers or
-  usage data attached.
+- Update checks contact GitHub only, and public model prices and exchange rates
+  are downloaded from two other services (details below). None of these requests
+  carry identifiers or usage data.
 
 ## What the app collects
 
@@ -45,9 +46,9 @@ Before anything is sent, the app removes request contents, user details and the
 computer name, and redacts API keys, tokens, cookies, email addresses and
 Windows account folder names from the remaining text. This redaction works by
 recognizing patterns, so it can miss some: a secret or personal detail in an
-unusual format could remain in a report or log line. No screen recordings or screenshots are
-sent. As with any internet connection, Sentry's servers can see the IP address
-a report comes from; the app does not add it to the report.
+unusual format could remain in a report or log line. No screen recordings or
+screenshots are sent. As with any internet connection, Sentry's servers can see
+the IP address a report comes from; the app does not add it to the report.
 
 ## What stays on your disk
 
