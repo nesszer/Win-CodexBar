@@ -223,10 +223,26 @@ impl HttpServerUi {
         }
     }
 
-    /// Applies an enable or disable click.    /// Applies an enable or disable click. Returns the config to start now, if any.
+    /// True when the saved file can't be read. It is read again on each save, because it can
+    /// break while Settings is open. Stays true until Overwrite, even if the file is repaired,
+    /// because the boxes may not show what it holds.
+    fn file_unreadable(&mut self) -> bool {
+        self.load_failed |= self
+            .config_path
+            .as_deref()
+            .is_some_and(|path| HttpServerConfig::load_from(path).is_err());
+        self.load_failed
+    }
+
+    /// Applies an enable or disable click. Returns the config to start now, if any.
     fn set_enabled(&mut self, on: bool) -> Option<HttpServerConfig> {
         self.notice = None;
-        if self.load_failed {
+        // Turning off always stops the server, even when that can't be saved.
+        if !on {
+            stop();
+            self.config.enabled = false;
+        }
+        if self.file_unreadable() {
             self.notice = Some(K::HttpServerLoadError);
             return None;
         }
@@ -237,10 +253,6 @@ impl HttpServerUi {
                 return None;
             }
         };
-        if !on {
-            stop();
-            self.config.enabled = false;
-        }
         let saved = self
             .config_path
             .as_ref()
@@ -353,7 +365,7 @@ impl SettingsView {
         let candidate = self.advanced.http.candidate(cx);
         let http = &mut self.advanced.http;
         http.notice = None;
-        if http.load_failed && !overwrite {
+        if !overwrite && http.file_unreadable() {
             http.confirm_overwrite = true;
             cx.notify();
             return;
