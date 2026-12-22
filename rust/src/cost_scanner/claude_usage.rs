@@ -1,8 +1,10 @@
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 use std::collections::HashSet;
+use std::sync::Arc;
 
-use super::ClaudeUsageRecord;
+use super::claude_pricing::ClaudeScanPricingResolver;
+use super::{ClaudeEvent, ClaudeUsageRecord, is_preliminary_claude_usage};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(super) enum ClaudeUsageDedupKey {
@@ -110,4 +112,97 @@ pub(super) fn should_count_claude_record(
     }
 
     true
+}
+
+/// A billable usage line before pricing.
+#[derive(Debug, Clone)]
+pub(super) struct ClaudeUsageRow {
+    pub(super) model: Arc<str>,
+    timestamp: Option<DateTime<Utc>>,
+    dedup_key: Option<ClaudeUsageDedupKey>,
+    input: u64,
+    pub(super) output: u64,
+    cache_create: u64,
+    cache_create_1h: u64,
+    cache_read: u64,
+    /// The line's own session id, without the transcript-path fallback.
+    pub(super) session_id: Option<Arc<str>>,
+    pub(super) cwd: Option<Arc<str>>,
+}
+
+impl ClaudeUsageRow {
+    pub(super) fn from_event(event: &ClaudeEvent) -> Option<Self> {
+        if event.event_type.as_deref() != Some("assistant") || is_preliminary_claude_usage(event) {
+            return None;
+        }
+
+        let message = event.message.as_ref()?;
+        let usage = message.usage.as_ref()?;
+        let input = usage.input_tokens.unwrap_or(0);
+        let output = usage.output_tokens.unwrap_or(0);
+        let cache_create = usage.cache_creation_input_tokens.unwrap_or(0);
+        let cache_read = usage.cache_read_input_tokens.unwrap_or(0);
+        if input == 0 && output == 0 && cache_create == 0 && cache_read == 0 {
+            return None;
+        }
+
+        Some(Self {
+            model: event_model(event).into(),
+            timestamp: event.parsed_timestamp(),
+            dedup_key: event_dedup_key(event),
+            input,
+            output,
+            cache_create,
+            cache_create_1h: usage.one_hour_cache_creation_tokens(cache_create),
+            cache_read,
+            session_id: event.session_id().map(Arc::from),
+            cwd: event.cwd().map(Arc::from),
+        })
+    }
+
+    /// Price the row. `session_id` and `cwd` stay unset until it is counted.
+    pub(super) fn to_record(&self, pricing: &mut ClaudeScanPricingResolver) -> ClaudeUsageRecord {
+        let pricing_known = pricing.is_known(&self.model);
+        let cost = pricing.cost_usd_with_cache_ttl(
+            &self.model,
+            self.timestamp,
+            self.input,
+            self.cache_create,
+            self.cache_create_1h,
+            self.cache_read,
+            self.output,
+        );
+        ClaudeUsageRecord {
+            model: self.model.to_string(),
+            pricing_known,
+            timestamp: self.timestamp,
+            dedup_key: self.dedup_key.clone(),
+            input: self.input,
+            output: self.output,
+            cache_create: self.cache_create,
+            cache_read: self.cache_read,
+            cost: cost.is_finite().then_some(cost),
+            session_id: None,
+            cwd: None,
+        }
+    }
+}
+
+pub(super) fn event_model(event: &ClaudeEvent) -> &str {
+    event
+        .message
+        .as_ref()
+        .and_then(|message| message.model.as_deref())
+        .unwrap_or("claude-3-5-sonnet")
+}
+
+pub(super) fn event_dedup_key(event: &ClaudeEvent) -> Option<ClaudeUsageDedupKey> {
+    claude_usage_dedup_key(
+        event
+            .message
+            .as_ref()
+            .and_then(|message| message.id.as_deref()),
+        event.request_id.as_deref(),
+        event.session_id(),
+    )
 }

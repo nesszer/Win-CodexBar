@@ -161,8 +161,8 @@ impl<K: PartialEq, V: Clone> TimedMemo<K, V> {
     }
 }
 
-/// The Claude walk reads every transcript in the year and has no incremental
-/// cache, so a complete result is reused for the cost scan debounce interval
+/// The Claude walk aggregates every transcript row in the year, so a complete
+/// result is reused for the cost scan debounce interval
 /// (`CostScanOptions::default().refresh_min_interval_secs`, 60 s).
 static CLAUDE_ACTIVITY_MEMO: Mutex<TimedMemo<ClaudeActivityKey, Vec<TokenActivityDay>>> =
     Mutex::new(TimedMemo::new());

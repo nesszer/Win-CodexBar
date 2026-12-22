@@ -22,6 +22,7 @@ mod agent_sessions_view;
 mod auto_resume;
 mod claude_reconcile;
 mod currency_rates;
+mod error_report_prompt;
 mod floatbar;
 mod flyout_placement;
 mod hotkey;
@@ -506,6 +507,8 @@ struct Look {
     /// "Show all accounts in Overview".
     all_accounts: bool,
     hide_personal_info: bool,
+    /// The one-time error report question is still open.
+    ask_error_reports: bool,
 }
 
 impl Look {
@@ -517,7 +520,16 @@ impl Look {
             overview: true,
             all_accounts: settings.merged_overview_all_accounts,
             hide_personal_info: settings.hide_personal_info,
+            ask_error_reports: error_report_prompt::should_ask(&settings),
             theme: settings.theme,
+        }
+    }
+
+    fn prompt_height(&self, cx: &App) -> f32 {
+        if self.ask_error_reports {
+            error_report_prompt::height(cx)
+        } else {
+            0.0
         }
     }
 
@@ -730,7 +742,8 @@ impl Panel {
             self.selected,
             &self.look,
             cx.try_global::<UpdateNotice>().is_some(),
-        ) + self.sessions_height(cx);
+        ) + self.sessions_height(cx)
+            + self.look.prompt_height(cx);
         let centre = (
             f32::from(old.origin.x) + f32::from(old.size.width) / 2.0,
             f32::from(old.origin.y) + f32::from(old.size.height) / 2.0,
@@ -1340,6 +1353,10 @@ impl Render for Panel {
             .filter(|_| self.selected.is_none())
             .map(|s| Self::spend_section(pal, s));
         let strip = self.movable.then(|| self.move_strip(pal, cx));
+        let prompt = self
+            .look
+            .ask_error_reports
+            .then(|| error_report_prompt::card(pal, cx));
         div()
             .id("panel")
             .focus_nav()
@@ -1359,6 +1376,7 @@ impl Render for Panel {
             .flex()
             .flex_col()
             .children(strip)
+            .children(prompt)
             .children(self.sessions.clone())
             .child(self.grid(cx))
             .child(
@@ -1647,7 +1665,8 @@ fn flyout_parts(cx: &mut App, settings: &codexbar::settings::Settings) -> Flyout
         None,
         &look,
         cx.try_global::<UpdateNotice>().is_some(),
-    ) + sessions_h;
+    ) + sessions_h
+        + look.prompt_height(cx);
     FlyoutParts {
         providers,
         accounts,

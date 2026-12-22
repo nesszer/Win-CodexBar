@@ -108,6 +108,7 @@
   "trayPanelWidth": 380,
   "trayPanelAlwaysOnTop": true,
   "trayPanelMovable": true,
+  "trayPanelKeepHeight": true,
   "powertoysStatusPipeEnabled": true,
   "shareUsageWithCli": true,
   "errorReportingEnabled": true,

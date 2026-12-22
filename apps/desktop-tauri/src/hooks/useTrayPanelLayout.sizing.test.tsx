@@ -501,6 +501,77 @@ describe("useTrayPanelLayout sizing", () => {
     expect(Math.max(...heights)).toBe(704);
   });
 
+  it("keeps the tallest height while open", async () => {
+    setScrollHeight(600);
+    const { result } = renderHook(() =>
+      useTrayPanelLayout(hookProps({ keepHeight: true })),
+    );
+    await waitFor(() => expect(result.current.layoutReady).toBe(true), {
+      timeout: 3000,
+    });
+    await nudgePass(result, 600, "601px");
+    const resizesAfterTall = windowMocks.setSize.mock.calls.length;
+    await nudgePass(result, 500, "601px");
+    expect(surface.style.maxHeight).toBe("601px");
+    expect(windowMocks.setSize.mock.calls.length).toBe(resizesAfterTall);
+    await nudgePass(result, 650, "651px");
+    expect(lastResize()).toEqual({ width: 310, height: 651 });
+  });
+
+  it("never holds a height above the work-area cap", async () => {
+    setScrollHeight(1_200);
+    const { result } = renderHook(() =>
+      useTrayPanelLayout(hookProps({ keepHeight: true })),
+    );
+    await waitFor(() => expect(result.current.layoutReady).toBe(true), {
+      timeout: 3000,
+    });
+    await nudgePass(result, 1_200, "704px");
+    tauriMocks.getWorkAreaRect.mockResolvedValue({
+      x: 0,
+      y: 0,
+      width: 1280,
+      height: 750,
+    });
+    await nudgePass(result, 500, "584px");
+  });
+
+  it("refits when hidden and holds again after it is shown", async () => {
+    setScrollHeight(600);
+    const { result } = renderHook(() =>
+      useTrayPanelLayout(hookProps({ keepHeight: true })),
+    );
+    await waitFor(() => expect(result.current.layoutReady).toBe(true), {
+      timeout: 3000,
+    });
+    await nudgePass(result, 600, "601px");
+    setScrollHeight(500);
+    act(() => eventListeners.get("tray-panel-hidden")!());
+    await waitFor(() => expect(surface.style.maxHeight).toBe("501px"), {
+      timeout: 3000,
+    });
+    await nudgePass(result, 480, "481px");
+    act(() => eventListeners.get("tray-panel-shown")!());
+    await nudgePass(result, 600, "601px");
+    await nudgePass(result, 500, "601px");
+  });
+
+  it("fits again as soon as the setting is turned off", async () => {
+    setScrollHeight(600);
+    const { result, rerender } = renderHook(useTrayPanelLayout, {
+      initialProps: hookProps({ keepHeight: true }),
+    });
+    await waitFor(() => expect(result.current.layoutReady).toBe(true), {
+      timeout: 3000,
+    });
+    await nudgePass(result, 600, "601px");
+    await nudgePass(result, 500, "601px");
+    rerender(hookProps({ keepHeight: false }));
+    await waitFor(() => expect(surface.style.maxHeight).toBe("501px"), {
+      timeout: 3000,
+    });
+  });
+
   it("ignores layout requests that arrive after unmount", () => {
     const { result, unmount } = renderHook(() =>
       useTrayPanelLayout(hookProps({ canMeasure: false })),
