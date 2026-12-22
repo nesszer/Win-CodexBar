@@ -254,6 +254,17 @@ impl HttpServerUi {
     }
 }
 
+/// Why Apply must not save the draft. A server that is off may keep an incomplete
+/// draft, but never a non-finite time: JSON stores it as null, which neither app loads.
+fn apply_error(candidate: &HttpServerConfig) -> Option<HttpServerValidationError> {
+    if candidate.enabled {
+        return candidate.validation_error();
+    }
+    let finite =
+        candidate.refresh_interval_secs.is_finite() && candidate.request_timeout_secs.is_finite();
+    (!finite).then_some(HttpServerValidationError::InvalidTiming)
+}
+
 /// The config that results from switching the server on or off. Turning it on
 /// runs the same validation as the Tauri pane.
 pub(crate) fn enable_decision(
@@ -342,9 +353,7 @@ impl SettingsView {
             cx.notify();
             return;
         }
-        if candidate.enabled
-            && let Some(error) = candidate.validation_error()
-        {
+        if let Some(error) = apply_error(&candidate) {
             stop();
             http.notice = Some(validation_key(error));
             cx.notify();
@@ -609,6 +618,35 @@ mod tests {
         );
         assert!(matches!(enable_decision(&default, false), Ok(c) if !c.enabled));
         assert!(matches!(enable_decision(&ready_config(), true), Ok(c) if c.enabled));
+    }
+
+    #[test]
+    fn apply_never_saves_a_non_finite_time() {
+        for enabled in [false, true] {
+            for bad in [f64::NAN, f64::INFINITY] {
+                let base = HttpServerConfig {
+                    enabled,
+                    ..ready_config()
+                };
+                assert_eq!(apply_error(&base), None);
+                let cache = HttpServerConfig {
+                    refresh_interval_secs: bad,
+                    ..base.clone()
+                };
+                let timeout = HttpServerConfig {
+                    request_timeout_secs: bad,
+                    ..base
+                };
+                for config in [cache, timeout] {
+                    assert_eq!(
+                        apply_error(&config),
+                        Some(HttpServerValidationError::InvalidTiming)
+                    );
+                }
+            }
+        }
+        // A server that is off may still save an incomplete draft.
+        assert_eq!(apply_error(&HttpServerConfig::default()), None);
     }
 
     #[test]
