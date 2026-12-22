@@ -1,5 +1,7 @@
 # Win-CodexBar
 
+[![VirusTotal：發行版本已掃描，報告連結在發行說明末尾](https://img.shields.io/badge/VirusTotal-releases_scanned-3d3d44?labelColor=232326)](https://github.com/nesszer/Win-CodexBar/releases/latest)
+
 [English](./README.md) | [简体中文](./README.zh-CN.md) | [繁體中文（臺灣）](./README.zh-TW.md) | [日本語](./README.ja-JP.md) | [한국어](./README.ko-KR.md) | [Español mexicano](./README.es-MX.md) | [Português (Brasil)](./README.pt-BR.md) | [Türkçe](./README.tr-TR.md)
 
 [CodexBar](https://github.com/steipete/CodexBar) 的 Windows 移植版 —— 一個系統系統匣應用，讓你隨時掌握各個 AI 程式設計工具的用量額度。
@@ -23,6 +25,12 @@
 - **Windows 釋出打包** — Inno Setup 安裝包、獨立便攜 exe、WebView2 Runtime 引導、VC++ 執行庫引導和 SHA-256 校驗檔案
 - **CLI** — `codexbar usage`、`codexbar cost`、`codexbar config` 和本機迴環 `codexbar serve`，便於指令碼化、本機整合和 CI
 - **WSL 支援** — CLI 開箱即用，桌面殼層透過 WSLg 執行
+
+> [!WARNING]
+> **Windows Defender 或 SmartScreen 可能會警告或封鎖 Win-CodexBar。** 發行版本尚未進行程式碼簽署：SignPath Foundation 已核准本專案，Release 憑證核發後即會啟用簽署。部分防毒引擎也會因瀏覽器 Cookie 匯入功能（與惡意軟體一樣使用 Windows DPAPI 讀取 Cookie）而觸發機器學習偵測，例如 `Trojan:Win32/Wacatac.B!ml`。這些都是誤判。執行前請先驗證：在下載資料夾中對您下載的檔案執行 `Get-FileHash` (PowerShell; cmd: `certutil -hashfile <file> SHA256`)（例如 `Get-FileHash .\CodexBar-0.87.0-Setup.exe`），並與對應 `.sha256` 檔案中的雜湊比較；不一致請刪除該檔案。只有一致時，在看到「Windows 已保護您的電腦」時，按一下**其他資訊**，再按**仍要執行**。新版本發行後會在 VirusTotal 上掃描，掃描完成後連結會附在發行說明末尾。更新與回報：[#1356](https://github.com/nesszer/Win-CodexBar/issues/1356)。
+
+> [!IMPORTANT]
+> 唯一官方下載來源是 [GitHub Releases](https://github.com/nesszer/Win-CodexBar/releases) 和 `winget install Finesssee.Win-CodexBar`。請勿從其他網站安裝 CodexBar，也不要貼上他人發布的所謂「修復」指令。
 
 ## v0.33.2 更新內容
 

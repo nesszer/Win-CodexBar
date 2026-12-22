@@ -550,6 +550,8 @@ export const CORE_LOCALE_KEYS = [
   "PowerToysPipeHelper",
   "ShareUsageWithCliLabel",
   "ShareUsageWithCliHelper",
+  "ErrorReportingLabel",
+  "ErrorReportingHelper",
   "HooksEnableLabel",
   "HooksEnableSubtitle",
   "HooksTrustWarning",

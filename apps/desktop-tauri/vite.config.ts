@@ -2,6 +2,7 @@
 import { fileURLToPath } from "node:url";
 import { defineConfig, searchForWorkspaceRoot } from "vite";
 import react from "@vitejs/plugin-react";
+import { sentryVitePlugin } from "@sentry/vite-plugin";
 
 export default defineConfig(({ mode }) => {
   // The mocked-IPC proof page is a separate entry so the desktop bundle never
@@ -9,8 +10,37 @@ export default defineConfig(({ mode }) => {
   const proof = mode === "proof";
   // Vitest runs with mode "test" and imports the proof bridge in its tests.
   const allowLocaleFiles = proof || mode === "test";
+  // Release builds with a Sentry token upload the webview source maps. The maps are
+  // hidden (no sourceMappingURL comment) and deleted from dist after upload.
+  const uploadSourcemaps = !proof && mode !== "test" && Boolean(process.env.SENTRY_AUTH_TOKEN);
+  const build = {
+    ...(proof
+      ? {
+          outDir: "dist-proof",
+          rollupOptions: { input: fileURLToPath(new URL("./proof.html", import.meta.url)) },
+        }
+      : {}),
+    ...(uploadSourcemaps ? { sourcemap: "hidden" as const } : {}),
+  };
   return {
-    plugins: [react()],
+    plugins: [
+      react(),
+      ...(uploadSourcemaps
+        ? [
+            sentryVitePlugin({
+              org: process.env.SENTRY_ORG,
+              project: process.env.SENTRY_PROJECT,
+              authToken: process.env.SENTRY_AUTH_TOKEN,
+              release: { name: process.env.SENTRY_RELEASE },
+              errorHandler: (err) => {
+                throw err;
+              },
+              sourcemaps: { filesToDeleteAfterUpload: ["./dist/**/*.map"] },
+              telemetry: false,
+            }),
+          ]
+        : []),
+    ],
     server: {
       host: "127.0.0.1",
       port: 1420,
@@ -25,12 +55,7 @@ export default defineConfig(({ mode }) => {
           }
         : undefined,
     },
-    build: proof
-      ? {
-          outDir: "dist-proof",
-          rollupOptions: { input: fileURLToPath(new URL("./proof.html", import.meta.url)) },
-        }
-      : undefined,
+    build: Object.keys(build).length > 0 ? build : undefined,
     clearScreen: false,
     test: {
       environment: "jsdom",

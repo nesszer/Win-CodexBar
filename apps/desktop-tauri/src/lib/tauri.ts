@@ -19,6 +19,7 @@ import type {
   CurrentSurfaceStateWire,
   CookieInfoBridge,
   DetectedBrowserBridge,
+  ErrorReportingConfigBridge,
   Language,
   LocaleStrings,
   NotificationSoundEvent,
@@ -356,6 +357,10 @@ export function importBrowserCookies(
 
 export function getAppInfo(): Promise<AppInfoBridge> {
   return invoke<AppInfoBridge>(COMMANDS.get_app_info);
+}
+
+export function getErrorReportingConfig(): Promise<ErrorReportingConfigBridge> {
+  return invoke<ErrorReportingConfigBridge>(COMMANDS.get_error_reporting_config);
 }
 
 export function getProviderChartData(

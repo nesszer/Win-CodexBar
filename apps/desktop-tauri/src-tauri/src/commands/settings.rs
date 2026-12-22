@@ -91,6 +91,7 @@ pub struct SettingsUpdate {
     pub tray_panel_movable: Option<bool>,
     pub powertoys_status_pipe_enabled: Option<bool>,
     pub share_usage_with_cli: Option<bool>,
+    pub error_reporting_enabled: Option<bool>,
     pub claude_avoid_keychain_prompts: Option<bool>,
     pub claude_allow_reading_claude_code_credentials: Option<bool>,
     pub claude_swap_enabled: Option<bool>,
@@ -609,6 +610,9 @@ impl SettingsUpdate {
         if let Some(v) = self.share_usage_with_cli {
             settings.share_usage_with_cli = v;
         }
+        if let Some(v) = self.error_reporting_enabled {
+            settings.error_reporting_enabled = v;
+        }
         if let Some(v) = self.claude_avoid_keychain_prompts {
             settings.set_claude_avoid_keychain_prompts(v);
         }
@@ -903,7 +907,11 @@ pub async fn update_settings(
     patch.validate_shortcut_change(&app, &settings.global_shortcut)?;
     let float_bar_patch = patch.apply_to(&mut settings)?;
 
-    settings.save().map_err(|e| e.to_string())?;
+    // The only writer of the error-reporting choice: it loaded the file under
+    // the write lock, so its copy of the choice is current.
+    settings
+        .save_with_error_reporting_choice()
+        .map_err(|e| e.to_string())?;
     drop(write_guard);
     if settings.ui_language != previous_language {
         let _ = app.emit(events::LOCALE_CHANGED, language_label(settings.ui_language));

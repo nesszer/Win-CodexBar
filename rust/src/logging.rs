@@ -219,6 +219,22 @@ pub fn capture_dispatch(buffer: &DiagnosticBuffer) -> tracing::Dispatch {
 
 /// Initialize the logging system for this process (default: CLI file name).
 pub fn init(verbose: bool, json: bool) -> anyhow::Result<()> {
+    init_inner(verbose, json, None)
+}
+
+/// [`init`] plus the Sentry layers, for a shell that may turn error reporting
+/// on. The layers stay inert until `error_reporting::init` activates them.
+pub fn init_with_error_reporting(verbose: bool, json: bool) -> anyhow::Result<()> {
+    init_inner(verbose, json, Some(crate::error_reporting::tracing_layer()))
+}
+
+/// The boxed layer comes first: it is typed for `Registry`, and the `EnvFilter`
+/// added after it still gates every event before any layer sees it.
+fn init_inner(
+    verbose: bool,
+    json: bool,
+    extra: Option<crate::error_reporting::RegistryLayer>,
+) -> anyhow::Result<()> {
     let _recorded = INIT_OPTIONS.set((verbose, json));
     let filter = log_filter(verbose);
 
@@ -231,11 +247,13 @@ pub fn init(verbose: bool, json: bool) -> anyhow::Result<()> {
 
     match file_writer {
         Some(w) => tracing_subscriber::registry()
+            .with(extra)
             .with(filter)
             .with(stderr_layer)
             .with(fmt::layer().with_writer(move || w))
             .init(),
         None => tracing_subscriber::registry()
+            .with(extra)
             .with(filter)
             .with(stderr_layer)
             .init(),
