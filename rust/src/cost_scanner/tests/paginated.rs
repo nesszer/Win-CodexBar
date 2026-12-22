@@ -713,3 +713,36 @@ fn unresolved_legacy_fork_old_no_progress_pause_retains_report_in_background() {
         Some(11)
     );
 }
+
+#[test]
+fn paginated_guardian_opening_survives_an_append_resume() {
+    let (_root, sessions, cache_root) = codex_scan_dirs();
+    let base = recent_codex_fixture_time();
+    let day_dir = partition_dir(&sessions, base.with_timezone(&Local).date_naive());
+    std::fs::create_dir_all(&day_dir).unwrap();
+    let path = day_dir.join("guardian.jsonl");
+    let meta = serde_json::json!({"type": "session_meta", "timestamp": base.to_rfc3339(), "payload": {
+        "id": "guardian-id", "session_id": "parent-id", "parent_thread_id": "parent-id",
+        "thread_source": "guardian_review", "multi_agent_version": "disabled",
+        "history_mode": "paginated", "source": {"subagent": {"other": "guardian"}}}});
+    let context = serde_json::json!({"type": "turn_context", "payload": {"model": "gpt-5"}});
+    std::fs::write(&path, format!("{meta}\n{context}\n")).unwrap();
+    let scanner = app_scanner(7, &cache_root, &sessions);
+    let _ = scanner.scan_codex_detailed_with_cache(None);
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&path)
+        .unwrap();
+    for (seconds, total, last) in [(1, 130, 30), (2, 135, 5)] {
+        let row = serde_json::json!({"type": "event_msg",
+            "timestamp": (base + Duration::seconds(seconds)).to_rfc3339(),
+            "payload": {"type": "token_count", "info": {"model": "gpt-5",
+                "total_token_usage": {"input_tokens": total},
+                "last_token_usage": {"input_tokens": last}}}});
+        writeln!(file, "{row}").unwrap();
+    }
+    drop(file);
+    let (summary, stats, _cache) = scanner.scan_codex_detailed_with_cache(None);
+    assert_eq!(stats.files_resumed, 1);
+    assert_eq!(summary.input_tokens, 35);
+}
