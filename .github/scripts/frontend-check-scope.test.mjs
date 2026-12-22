@@ -10,6 +10,7 @@ const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
 test("runs for frontend sources and lockfiles", () => {
   assert.equal(needsFrontendCheck(["apps/desktop-tauri/src/App.tsx"]), true);
+  assert.equal(needsFrontendCheck([".bun-version"]), true);
   assert.equal(needsFrontendCheck(["apps/desktop-tauri/pnpm-lock.yaml"]), true);
   assert.equal(needsFrontendCheck(["Cargo.lock"]), true);
   assert.equal(needsFrontendCheck(["rust/src/locale/en-US.ftl"]), true);

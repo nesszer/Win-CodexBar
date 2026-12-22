@@ -18,6 +18,9 @@
       scripts\circleci-pinned-node.sha256 before extraction. The checksum never
       comes from the network. The zip extracts into a fresh directory under
       %TEMP%, so the image's own Node is not replaced.
+    - Bun: the exact version in .bun-version; when the image's Bun differs, the
+      official Windows zip is downloaded and checked against
+      scripts\circleci-pinned-bun.sha256 before extraction.
     - pnpm: the exact packageManager pin from apps/desktop-tauri/package.json
       is activated by corepack and asserted.
     - Checks: delegates everything else to scripts\local-check.ps1 -Slice <slice>,
@@ -179,6 +182,31 @@ try {
         $pnpmVersion = (& pnpm --version).Trim()
         if ($pnpmVersion -ne $expectedPnpm) { throw "pnpm $pnpmVersion is active; expected exact $expectedPnpm (packageManager $packageManager)." }
         Write-Host "[ok] pnpm $pnpmVersion"
+
+        # --- Bun ---
+        $bunVersion = (Get-Content -Raw -LiteralPath (Join-Path $RepoRoot '.bun-version')).Trim()
+        if ($bunVersion -notmatch '^\d+\.\d+\.\d+$') { throw ".bun-version '$bunVersion' is not an exact semver version." }
+        $imageBunVersion = $null
+        if (Get-Command bun -ErrorAction SilentlyContinue) { $imageBunVersion = ((& bun --version) -join '').Trim() }
+        if ($imageBunVersion -ne $bunVersion) {
+            $bunZipName = 'bun-windows-x64.zip'
+            $bunShaText = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'circleci-pinned-bun.sha256')
+            $expectedBunSha = Get-ExpectedSha256 -ChecksumText $bunShaText -FileName "bun-v$bunVersion/$bunZipName"
+            $bunZipPath = Join-Path $env:TEMP $bunZipName
+            & curl.exe -sSfL -o $bunZipPath "https://github.com/oven-sh/bun/releases/download/bun-v$bunVersion/$bunZipName"
+            if ($LASTEXITCODE -ne 0) { throw "downloading Bun zip exited with code $LASTEXITCODE" }
+            Assert-FileSha256 -Path $bunZipPath -ExpectedSha256 $expectedBunSha
+            Write-Host "[ok] $bunZipName SHA-256 verified ($expectedBunSha)"
+            $bunRoot = Join-Path $env:TEMP ('wcb-bun-' + [guid]::NewGuid().ToString('N'))
+            Expand-Archive -LiteralPath $bunZipPath -DestinationPath $bunRoot -Force
+            $bunDir = Join-Path $bunRoot 'bun-windows-x64'
+            if (-not (Test-Path -LiteralPath (Join-Path $bunDir 'bun.exe') -PathType Leaf)) { throw 'bun.exe is missing from the extracted Bun zip.' }
+            $env:Path = "$bunDir;$env:Path"
+        }
+        $activeBun = ((& bun --version) -join '').Trim()
+        if ($activeBun -ne $bunVersion) { throw "Bun $activeBun is active; expected pinned $bunVersion." }
+        Write-Host "[ok] Bun $activeBun"
+
         $nodeSetupSeconds = [math]::Round($nodeStopwatch.Elapsed.TotalSeconds, 1)
     }
 

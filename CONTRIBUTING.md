@@ -43,6 +43,8 @@ pnpm --dir apps\desktop-tauri test
 pnpm --dir apps\desktop-tauri run build
 ```
 
+The frontend lint (`pnpm run lint`) needs Bun 1.5.0, pinned in `.bun-version`; rule tests, Vitest and scripts stay on Node, and formatting is unchanged.
+
 Build the desktop shell through Tauri:
 
 ```powershell

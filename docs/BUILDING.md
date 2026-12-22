@@ -8,6 +8,7 @@ This page shows how to build and test Win-CodexBar on Windows. The desktop app i
 - Visual Studio Build Tools with the **Desktop development with C++** workload.
 - Node.js. CI uses Node 24.22.1, so use the same version locally.
 - pnpm, at the exact version in the `packageManager` field of `apps/desktop-tauri/package.json` (`pnpm@11.29.1`). Corepack can activate it. Don't use npm or yarn.
+- Bun 1.5.0 (the version in `.bun-version`), required for `pnpm run lint`, including on a Windows machine or VM that runs `local-check.ps1`. Lint rule tests, Vitest and `scripts/*.mjs` stay on Node. Formatting is unchanged.
 
 Install the tools yourself with rustup, winget or corepack, or with a tool manager such as mise. The repo has no setup script that installs them.
 

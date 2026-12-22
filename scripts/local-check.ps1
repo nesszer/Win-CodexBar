@@ -318,6 +318,8 @@ if ($Slice -ne '') {
             if ($fullFrontend) {
                 Invoke-Step "Third-party notices freshness" "pnpm" @("--dir", "apps/desktop-tauri", "run", "notices:check")
                 Invoke-Step "Frontend Oxlint" "pnpm" @("--dir", "apps/desktop-tauri", "run", "lint")
+                Invoke-Step "Toolchain contract" "node" @("scripts/check-toolchain-contract.mjs")
+                Invoke-Step "Toolchain contract tests" "node" @("--test", "scripts/check-toolchain-contract.test.mjs")
                 Invoke-Step "Anti-slop tooling type check" "pnpm" @("--dir", "apps/desktop-tauri", "run", "check:anti-slop")
                 Invoke-Step "Anti-slop rule tests" "pnpm" @("--dir", "apps/desktop-tauri", "run", "test:anti-slop")
                 Invoke-Step "Frontend type check / build" "pnpm" @("--dir", "apps/desktop-tauri", "run", "build")
