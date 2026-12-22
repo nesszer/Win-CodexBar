@@ -6,6 +6,8 @@ use super::*;
 pub struct ErrorReportingConfigBridge {
     pub enabled: bool,
     pub release: String,
+    /// True when this build has a Sentry DSN, so there is something to report to.
+    pub available: bool,
 }
 
 /// What the webview needs to start its own error reporting: the switch as it
@@ -16,7 +18,12 @@ pub fn get_error_reporting_config() -> ErrorReportingConfigBridge {
     ErrorReportingConfigBridge {
         enabled: codexbar::error_reporting::enabled_at_launch(),
         release: codexbar::error_reporting::release_name(env!("CARGO_PKG_VERSION")),
+        available: dsn_available(option_env!("CODEXBAR_SENTRY_DSN")),
     }
+}
+
+fn dsn_available(dsn: Option<&str>) -> bool {
+    dsn.is_some_and(|value| !value.trim().is_empty())
 }
 
 #[tauri::command]
@@ -468,5 +475,18 @@ mod tests {
     fn apps_use_light_theme_zero_or_unreadable_reads_as_dark() {
         assert_eq!(theme_from_apps_use_light(Some(0)), "dark");
         assert_eq!(theme_from_apps_use_light(None), "dark");
+    }
+}
+
+#[cfg(test)]
+mod error_reporting_config_tests {
+    use super::dsn_available;
+
+    #[test]
+    fn dsn_is_available_only_when_present_and_not_blank() {
+        assert!(!dsn_available(None));
+        assert!(!dsn_available(Some("")));
+        assert!(!dsn_available(Some("   ")));
+        assert!(dsn_available(Some("https://key@example.invalid/1")));
     }
 }

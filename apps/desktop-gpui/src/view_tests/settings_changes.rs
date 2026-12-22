@@ -231,6 +231,7 @@ fn settings_advanced_error_reporting_saves() {
         .expect("settings window should stay open");
     cx.run_until_parked();
     assert!(!Settings::load().error_reporting_enabled);
+    assert!(Settings::load().error_reporting_prompted);
 }
 
 #[test]

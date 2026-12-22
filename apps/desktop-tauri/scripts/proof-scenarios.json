@@ -962,6 +962,84 @@
       ]
     },
     {
+      "name": "error-report-prompt-light",
+      "query": "window=main&fixture=error-report-prompt&theme=light",
+      "size": [310, 1032],
+      "steps": [
+        { "expectText": ["Send error reports?","Send reports","No thanks"] },
+        { "expectSelector": ".error-report-prompt" },
+        { "expectNoOverflow": ".error-report-prompt__action" },
+        { "screenshot": "error-report-prompt-light", "clip": "panel" }
+      ]
+    },
+    {
+      "name": "error-report-prompt-dark",
+      "query": "window=main&fixture=error-report-prompt&theme=dark",
+      "size": [310, 1032],
+      "steps": [
+        { "expectText": ["Send error reports?","Send reports","No thanks"] },
+        { "expectSelector": ".error-report-prompt" },
+        { "expectNoOverflow": ".error-report-prompt__action" },
+        { "expectSelector": ".tray-panel-reveal[data-theme=\"dark\"]" },
+        { "screenshot": "error-report-prompt-dark", "clip": "panel" }
+      ]
+    },
+    {
+      "name": "error-report-prompt-classic",
+      "query": "window=flyout&fixture=error-report-prompt-classic&theme=dark",
+      "size": [310, 1032],
+      "steps": [
+        { "expectSelector": ".menu-surface--classic" },
+        { "expectText": ["Send error reports?","Send reports","No thanks"] },
+        { "expectSelector": ".error-report-prompt" },
+        { "expectNoOverflow": ".error-report-prompt__action" },
+        { "screenshot": "error-report-prompt-classic-dark", "clip": "panel" }
+      ]
+    },
+    {
+      "name": "error-report-prompt-empty",
+      "query": "window=main&fixture=error-report-prompt-empty&theme=light",
+      "size": [310, 1032],
+      "steps": [
+        { "expectText": ["No providers configured","Send error reports?","Send reports","No thanks"] },
+        { "expectSelector": ".error-report-prompt" },
+        { "screenshot": "error-report-prompt-empty", "clip": "panel" }
+      ]
+    },
+    {
+      "name": "error-report-prompt-long",
+      "query": "window=main&fixture=error-report-prompt-long&theme=light",
+      "size": [310, 1032],
+      "steps": [
+        { "expectText": ["¿Enviar informes de errores?","Enviar informes","No, gracias"] },
+        { "expectSelector": ".error-report-prompt" },
+        { "expectNoOverflow": ".error-report-prompt__action" },
+        { "screenshot": "error-report-prompt-long-es-mx", "clip": "panel" }
+      ]
+    },
+    {
+      "name": "error-report-prompt-accept",
+      "query": "window=main&fixture=error-report-prompt&theme=light",
+      "size": [310, 1032],
+      "steps": [
+        { "expectText": ["Send error reports?","Send reports"] },
+        { "click": {"selector":".error-report-prompt__action","label":"Send reports"} },
+        { "expectCall": {"cmd":"update_settings","args":{"patch":{"errorReportingEnabled":true}}} },
+        { "expectNoText": "Send error reports?" }
+      ]
+    },
+    {
+      "name": "error-report-prompt-decline",
+      "query": "window=main&fixture=error-report-prompt&theme=light",
+      "size": [310, 1032],
+      "steps": [
+        { "expectText": ["Send error reports?","No thanks"] },
+        { "click": {"selector":".error-report-prompt__action","label":"No thanks"} },
+        { "expectCall": {"cmd":"update_settings","args":{"patch":{"errorReportingEnabled":false}}} },
+        { "expectNoText": "Send error reports?" }
+      ]
+    },
+    {
       "name": "settings-advanced-error-reporting",
       "query": "window=settings&tab=advanced&theme=dark",
       "size": [880, 620],

@@ -463,6 +463,11 @@ pub struct Settings {
     #[serde(default)]
     pub error_reporting_enabled: bool,
 
+    /// Whether the one-time "Send error reports?" card was answered. Set by
+    /// the settings patch that changes `error_reporting_enabled`.
+    #[serde(default)]
+    pub error_reporting_prompted: bool,
+
     /// Show the always-on-top floating capacity bar.
     #[serde(default)]
     pub float_bar_enabled: bool,
@@ -953,6 +958,7 @@ impl Default for Settings {
             powertoys_status_pipe_enabled: false,
             share_usage_with_cli: false,
             error_reporting_enabled: false,
+            error_reporting_prompted: false,
             float_bar_enabled: false,
             float_bar_opacity: default_float_bar_opacity(),
             float_bar_scale: default_float_bar_scale(),

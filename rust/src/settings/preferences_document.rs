@@ -194,6 +194,7 @@ pub const EXCLUDED_KEYS: &[&str] = &[
     "powertoys_status_pipe_enabled",
     "share_usage_with_cli",
     "error_reporting_enabled",
+    "error_reporting_prompted",
     "float_bar_enabled",
     "float_bar_click_through",
     "tray_panel_always_on_top",

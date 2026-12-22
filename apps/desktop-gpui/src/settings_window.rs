@@ -622,7 +622,9 @@ impl SettingsView {
     /// Saves the error-reporting choice, which only this save path may change.
     pub(crate) fn set_error_reporting(&mut self, on: bool, cx: &mut Context<Self>) {
         self.update_with(cx, Settings::save_with_error_reporting_choice, |s| {
-            s.error_reporting_enabled = on
+            s.error_reporting_enabled = on;
+            // Answers the Tauri app's one-time question too.
+            s.error_reporting_prompted = true;
         });
     }
 
