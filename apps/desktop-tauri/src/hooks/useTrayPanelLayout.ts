@@ -167,13 +167,12 @@ export function useTrayPanelLayout({
       const html = document.documentElement;
       const pageBody = document.body;
       const workArea = await getWorkAreaRect().catch(() => null);
-      const maxHeight = Math.max(
-        minHeight,
-        Math.min(
-          TRAY_MAX_MEASURE_HEIGHT,
-          (workArea?.height ?? TRAY_MAX_MEASURE_HEIGHT) - 16,
-        ),
-      );
+      const scale = window.devicePixelRatio > 0 ? window.devicePixelRatio : 1;
+      const workHeight = workArea
+        ? Math.floor(workArea.height / scale)
+        : TRAY_MAX_MEASURE_HEIGHT;
+      const maxHeight = Math.max(1, Math.min(TRAY_MAX_MEASURE_HEIGHT, workHeight - 16));
+      const floorHeight = Math.min(minHeight, maxHeight);
       const width = fitTrayWidthToWorkArea(
         requestedWidth,
         workArea?.width ?? null,
@@ -231,7 +230,7 @@ export function useTrayPanelLayout({
         const nativeScaleChanged = fittedScaleRevisionRef.current !== nativeScaleRevision;
         if (!layoutReadyRef.current || committed?.width !== width || nativeScaleChanged) {
           const height =
-            layoutReadyRef.current && committed ? committed.height : minHeight;
+            layoutReadyRef.current && committed ? committed.height : floorHeight;
           await applySize(new LogicalSize(width, height));
           sizingStateRef.current = recordAutoFitCommit(
             nativeScaleChanged ? EMPTY_AUTOFIT_STATE : sizingStateRef.current,
@@ -266,7 +265,7 @@ export function useTrayPanelLayout({
           surfaceRect.bottom,
         );
         const height = Math.min(
-          Math.max(Math.ceil(contentBottom - spare) + TRAY_HEIGHT_SLACK, minHeight),
+          Math.max(Math.ceil(contentBottom - spare) + TRAY_HEIGHT_SLACK, floorHeight),
           maxHeight,
         );
 
@@ -280,7 +279,7 @@ export function useTrayPanelLayout({
           {
             measuredHeight: height,
             expectedWidth: width,
-            minHeight,
+            minHeight: floorHeight,
             maxHeight,
             scaleFactor: window.devicePixelRatio,
             zoom,

@@ -116,6 +116,7 @@ describe("useTrayPanelLayout sizing", () => {
     feedbackObserverCallbacks = 0;
     nativeScale = SCALE;
     scaleListeners.clear();
+    tauriMocks.getWorkAreaRect.mockResolvedValue({ x: 0, y: 0, width: 1280, height: 900 });
     windowMocks.onScaleChanged.mockImplementation(async (handler) => {
       scaleListeners.add(handler);
       return () => {
@@ -184,11 +185,11 @@ describe("useTrayPanelLayout sizing", () => {
     // WebView2 is back at 150%, but Tauri still applies 310 logical px at 100%.
     vi.stubGlobal("devicePixelRatio", 1.5);
     const resizesBeforeWake = windowMocks.setSize.mock.calls.length;
-    await nudgePass(result, 600, "601px");
+    await nudgePass(result, 600, "584px");
     await waitFor(() => {
       expect(windowMocks.setSize.mock.calls.length).toBeGreaterThan(resizesBeforeWake);
     });
-    expect(await windowMocks.innerSize()).toEqual({ width: 310, height: 601 });
+    expect(await windowMocks.innerSize()).toEqual({ width: 310, height: 584 });
 
     // No content change or new layout request accompanies the native DPI event.
     nativeScale = 1.5;
@@ -196,19 +197,19 @@ describe("useTrayPanelLayout sizing", () => {
       for (const notify of scaleListeners) notify();
     });
     await waitFor(async () => {
-      expect(await windowMocks.innerSize()).toEqual({ width: 465, height: 902 });
+      expect(await windowMocks.innerSize()).toEqual({ width: 465, height: 876 });
     });
-    expect(lastResize()).toEqual({ width: 310, height: 601 });
+    expect(lastResize()).toEqual({ width: 310, height: 584 });
 
     const resizesAfterRecovery = windowMocks.setSize.mock.calls.length;
-    await nudgePass(result, 600, "601px");
+    await nudgePass(result, 600, "584px");
     expect(windowMocks.setSize).toHaveBeenCalledTimes(resizesAfterRecovery);
     unmount();
     await waitFor(() => expect(scaleListeners.size).toBe(0));
   });
 
   it("reanchors once when another layout pass supersedes the native scale refit", async () => {
-    setScrollHeight(600);
+    setScrollHeight(500);
     const { rerender } = renderHook(useTrayPanelLayout, {
       initialProps: hookProps(),
     });
@@ -229,7 +230,7 @@ describe("useTrayPanelLayout sizing", () => {
     expect(windowMocks.setSize).toHaveBeenCalledTimes(1);
     expect(tauriMocks.reanchorTrayPanel).not.toHaveBeenCalled();
 
-    // Switching views restarts the effect but leaves the measured height at 601.
+    // Switching views restarts the effect but leaves the measured height at 501.
     rerender(hookProps({ detailMode: false }));
     await act(async () => {
       await vi.runAllTimersAsync();
@@ -299,8 +300,8 @@ describe("useTrayPanelLayout sizing", () => {
     });
 
     expect(feedbackObserverCallbacks).toBeGreaterThan(0);
-    expect(lastResize()).toEqual({ width: 310, height: 884 });
-    expect(surface.style.maxHeight).toBe("884px");
+    expect(lastResize()).toEqual({ width: 310, height: 704 });
+    expect(surface.style.maxHeight).toBe("704px");
     expect(surface.style.minHeight).toBe("");
     expect(surface.style.height).toBe("");
     expect(surface.style.overflow).toBe("");
@@ -438,6 +439,39 @@ describe("useTrayPanelLayout sizing", () => {
     });
     expect(windowMocks.setSize.mock.calls[0][0]).toEqual({ width: 465, height: 200 });
     expect(lastResize()).toEqual({ width: 465, height: 600 });
+  });
+
+  it("caps the height in logical px on a scaled monitor", async () => {
+    tauriMocks.getWorkAreaRect.mockResolvedValue({ x: 0, y: 0, width: 1920, height: 1080 });
+    setScrollHeight(1_200);
+    const { result } = renderHook(() => useTrayPanelLayout(hookProps()));
+    await waitFor(() => expect(result.current.layoutReady).toBe(true), {
+      timeout: 3000,
+    });
+    await waitFor(() => expect(surface.style.maxHeight).toBe("848px"), {
+      timeout: 3000,
+    });
+    expect(lastResize()).toEqual({ width: 310, height: 848 });
+  });
+
+  it("lets the dense overview minimum yield to a short screen", async () => {
+    tauriMocks.getWorkAreaRect.mockResolvedValue({ x: 0, y: 0, width: 1920, height: 1080 });
+    nativeScale = 1.5;
+    vi.stubGlobal("devicePixelRatio", 1.5);
+    setScrollHeight(1_200);
+    const { result } = renderHook(() =>
+      useTrayPanelLayout(hookProps({ denseOverview: true, detailMode: false })),
+    );
+    await waitFor(() => expect(result.current.layoutReady).toBe(true), {
+      timeout: 3000,
+    });
+    await waitFor(() => expect(surface.style.maxHeight).toBe("704px"), {
+      timeout: 3000,
+    });
+    const heights = windowMocks.setSize.mock.calls.map(
+      (call) => (call[0] as { height: number }).height,
+    );
+    expect(Math.max(...heights)).toBe(704);
   });
 
   it("ignores layout requests that arrive after unmount", () => {
