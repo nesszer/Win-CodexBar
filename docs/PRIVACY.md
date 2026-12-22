@@ -5,24 +5,50 @@ displays AI provider usage quotas on your own machine. It applies to the
 installer and portable builds published on
 [GitHub Releases](https://github.com/nesszer/Win-CodexBar/releases).
 
-Last updated: 2026-08-06.
+Last updated: 2026-12-22.
 
 ## Summary
 
 - Win-CodexBar sends **nothing** to project-controlled servers. There are none.
-- **No analytics, no telemetry, no crash reporting, no advertising SDKs.**
+- **No usage analytics and no advertising SDKs.**
+- **Error reports are off unless you turn them on.** If you do, crash and error
+  reports go to the developers through Sentry, with secrets and personal
+  details removed first. See [Error reports](#error-reports-opt-in).
 - Everything the app reads or stores stays on your device unless you
-  explicitly configure a provider, in which case the app talks only to that
-  provider's API using the credentials you supplied.
+  explicitly configure a provider, in which case the app talks to that
+  provider's API using the credentials you supplied, or you turn on error
+  reports.
 - Update checks contact GitHub only (details below), with no identifiers or
   usage data attached.
 
 ## What the app collects
 
-**Nothing.** The project operates no servers, accounts, or data pipelines.
-No usage data, device identifiers, provider metrics, credentials, or content
-leave your machine for any project-controlled destination, because no such
-destination exists.
+**Nothing, unless you turn on error reports.** The project operates no servers
+or accounts of its own. With error reports off, no usage data, device
+identifiers, provider metrics, credentials, or content leave your machine for
+the developers.
+
+### Error reports (opt-in)
+
+**Send error reports** (Settings > Advanced > Privacy) is off by default. The
+choice takes effect the next time the app starts, both when you turn it on and
+when you turn it off. While it is on, the app sends these to
+[Sentry](https://sentry.io), the error-tracking service the developers use:
+
+- crashes and errors, with their stack traces;
+- the app's own log lines at info, warning and error level, on their own and
+  as the steps that led to an error;
+- timings of app operations, for about one in ten operations;
+- the app version, and basic system details such as the Windows version and
+  processor type.
+
+Before anything is sent, the app removes request contents, user details and the
+computer name, and redacts API keys, tokens, cookies, email addresses and
+Windows account folder names from the remaining text. This redaction works by
+recognizing patterns, so it can't be guaranteed to catch every possible
+personal detail in an error message. No screen recordings or screenshots are
+sent. As with any internet connection, Sentry's servers can see the IP address
+a report comes from; the app does not add it to the report.
 
 ## What stays on your disk
 
@@ -94,20 +120,27 @@ The app makes outbound connections only for the following purposes:
    no telemetry — they are ordinary GitHub API requests; GitHub's own privacy
    statement applies to them.
 
-There is no other update or telemetry channel, and no request is made before
-you enable a provider or trigger an update check.
+3. **Error reports, only if you turn them on.** Reports go to Sentry's servers
+   at `sentry.io`. See [Error reports](#error-reports-opt-in).
+
+There is no other update or reporting channel, and no request is made before
+you enable a provider, trigger an update check or turn on error reports.
 
 ## Third-party data processors
 
-**None.** No analytics vendor, crash-reporting service, or other third party
-receives data from Win-CodexBar. The only external parties that ever see a
-request are (a) the AI providers you deliberately configure and (b) GitHub as
-the release host you contact for updates.
+**None by default.** If you turn on error reports, Sentry (Functional Software,
+Inc.) processes them for the developers and stores them in the United States,
+under [Sentry's privacy policy](https://sentry.io/privacy/). No analytics vendor
+or other third party receives data from Win-CodexBar. The only other external
+parties that ever see a request are (a) the AI providers you deliberately
+configure and (b) GitHub as the release host you contact for updates.
 
 ## Retention
 
-- **Remote:** not applicable — the project holds no data about you, so there
-  is nothing to retain or delete remotely.
+- **Remote:** nothing, unless you turned on error reports. Sentry keeps errors
+  for 90 days, log lines for 30 days, and a sample of the timings for up to
+  13 months ([Sentry's retention periods](https://docs.sentry.io/security-legal-pii/security/data-retention-periods/)).
+  Turning the setting off stops new reports from the next start.
 - **Local:** settings and secrets persist until you change or delete them in
   the app; caches persist until refreshed or removed. You can erase everything
   at any time by deleting the `%APPDATA%\CodexBar\` and
