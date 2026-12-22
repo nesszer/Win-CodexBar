@@ -188,6 +188,10 @@ function checkLintScript(root, violations) {
     violations.push(`[c] ${rel}: invalid JSON`);
     return;
   }
+  // Without this guard, an older Bun runs the lint script again without end.
+  if (data?.scripts?.prelint !== "node scripts/require-bun.mjs") {
+    violations.push(`[c] ${rel}: scripts.prelint must be "node scripts/require-bun.mjs"`);
+  }
   const lint = data?.scripts?.lint;
   if (typeof lint !== "string") {
     violations.push(`[c] ${rel}: scripts.lint is missing`);
@@ -221,9 +225,10 @@ function checkLintInvocations(root, violations) {
     const rel = toPosix(path.relative(root, full));
     const lines = splitLines(readText(full));
     for (let i = 0; i < lines.length; i += 1) {
-      const line = lines[i];
-      if (isCommentLine(line)) continue;
-      if (/\boxlint\s+(src|\.)(?=$|[\s"';&|)])/.test(line)) {
+      if (isCommentLine(lines[i])) continue;
+      // local-check.ps1 passes arguments as quoted arrays: "bun" @("lint", "src").
+      const line = lines[i].replace(/["',@()]+/g, " ");
+      if (/\boxlint\b(?!\.config)[^;&|]*\s(src|\.)(?=$|[\s;&|])/.test(line)) {
         violations.push(`[d] ${rel}:${i + 1}: oxlint must not be invoked with src or .`);
       }
       if (/\bbun(\.exe)?\s+lint\b/.test(line) && !line.includes("--threads=")) {

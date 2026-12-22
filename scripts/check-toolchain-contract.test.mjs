@@ -12,7 +12,7 @@ function packageJson(lint, devDependencies) {
   return JSON.stringify({
     name: "fixture",
     private: true,
-    scripts: { lint },
+    scripts: { prelint: "node scripts/require-bun.mjs", lint },
     devDependencies,
   }, null, 2) + "\n";
 }
@@ -153,6 +153,22 @@ test("[c] lint script without --config fails", () => {
     },
     "c",
   );
+});
+
+test("[c] removing the prelint guard fails", () => {
+  const data = JSON.parse(goodPackageJson());
+  delete data.scripts.prelint;
+  assertRule({ "apps/desktop-tauri/package.json": JSON.stringify(data) }, "c");
+});
+
+test("[d] quoted PowerShell arguments and flags before the path are seen", () => {
+  assertRule({ "scripts/x.ps1": 'Invoke-Step "L" "pnpm" @("--dir", "apps/desktop-tauri", "exec", "oxlint", "src")\n' }, "d");
+  assertRule({ "scripts/x.ps1": 'Invoke-Step "L" "bun" @("lint", "src")\n' }, "d");
+  assertRule({ "scripts/x.sh": "pnpm exec oxlint --config=oxlint.config.ts src\n" }, "d");
+});
+
+test("[d] the approved lint command passes in a script", () => {
+  assert.deepEqual(check({ "scripts/x.sh": REAL_LINT + "\ncp apps/desktop-tauri/oxlint.config.ts .\n" }), []);
 });
 
 test("[d] shell script running oxlint src fails", () => {
