@@ -127,6 +127,7 @@ fn cached_archive_is_reusable(
             !entry.codex_unresolved_fork_parent
                 && (!codex_fork_uses_local_inference(entry)
                     || planner.cached_usage_is_safe(cache, entry))
+                && !planner.cached_baseline_is_stale(cache, entry)
         })
 }
 
@@ -718,12 +719,16 @@ impl CostScanner {
             .unwrap_or_default();
         let parent_owner_expected =
             prepared_candidate.is_some_and(|candidate| candidate.parent_owner_expected);
+        let fork_child = CodexForkChild {
+            session_id: codex_session_id.as_deref(),
+            fork_timestamp: codex_fork_timestamp.as_deref(),
+        };
         let lineage_decision = planner.decision_for_scan(
             cache,
             is_fork,
             lineage_gate,
             codex_forked_from_id.as_deref(),
-            codex_fork_timestamp.as_deref(),
+            fork_child,
             parent_owner_expected,
         );
         // A cached baseline of a child whose parent is archived (or whose state
@@ -750,10 +755,7 @@ impl CostScanner {
             && lineage_decision == CodexLineageDecision::ParentAbsent
             && matching_cached_fork_state.is_some_and(|state| {
                 state.archived_replay
-                    || planner.parent_may_be_archived(
-                        codex_forked_from_id.as_deref(),
-                        codex_fork_timestamp.as_deref(),
-                    )
+                    || planner.parent_may_be_archived(codex_forked_from_id.as_deref(), fork_child)
             });
         let deferred = |bytes: i64| CodexFileScanOutcome {
             bytes_read: bytes,
@@ -828,11 +830,8 @@ impl CostScanner {
         if accounting_mode.is_unresolved()
             && lineage_decision == CodexLineageDecision::ParentAbsent
             && !paginated_continuation
-            && let Some(baseline) = planner.archived_parent_baseline(
-                cache,
-                codex_forked_from_id.as_deref(),
-                codex_fork_timestamp.as_deref(),
-            )
+            && let Some(baseline) =
+                planner.archived_parent_baseline(cache, codex_forked_from_id.as_deref(), fork_child)
             && let Some(fork_timestamp) = codex_fork_timestamp.as_deref()
         {
             // Reuse the identity check's replay of this file when there was one.

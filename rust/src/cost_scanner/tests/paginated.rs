@@ -1047,3 +1047,244 @@ fn fork_of_a_continued_fork_uses_its_latest_segment() {
     assert_eq!(again.input_tokens, 135);
     assert!(stats.codex_history_read_paths.is_empty());
 }
+
+#[test]
+fn a_continued_forks_segment_inherits_from_the_parents_first_rollout() {
+    let (_root, sessions, cache_root) = codex_scan_dirs();
+    let base = recent_codex_fixture_time();
+    write_paged_thread_root(&sessions, base);
+    write_codex_fork_session_fixture(
+        &sessions,
+        &thread_rollout_name(FORKED_THREAD),
+        FORKED_THREAD,
+        Some(PAGED_THREAD),
+        base + Duration::seconds(5),
+        base + Duration::seconds(6),
+        &[110],
+    );
+    let parent_page = write_codex_thread_segment(
+        &sessions,
+        PAGED_THREAD,
+        PAGE_ONE,
+        None,
+        base + Duration::seconds(10),
+        (1000, 900),
+    );
+    let page = write_codex_thread_segment(
+        &sessions,
+        FORKED_THREAD,
+        FORKED_PAGE,
+        Some(PAGED_THREAD),
+        base + Duration::seconds(20),
+        (130, 20),
+    );
+    let scanner = app_scanner(7, &cache_root, &sessions);
+
+    let (summary, _, cache) = scanner.scan_codex_detailed_with_cache(None);
+    assert_eq!(cached_input_total(cached_file(&cache, &page)), 20);
+    assert_eq!(summary.input_tokens, 1030);
+
+    let row = serde_json::json!({
+        "type": "event_msg",
+        "timestamp": (base + Duration::seconds(30)).to_rfc3339(),
+        "payload": {
+            "type": "token_count",
+            "info": {
+                "model": "gpt-5",
+                "total_token_usage": {
+                    "input_tokens": 1100,
+                    "cached_input_tokens": 0,
+                    "output_tokens": 5
+                },
+                "last_token_usage": {
+                    "input_tokens": 100,
+                    "cached_input_tokens": 0,
+                    "output_tokens": 0
+                }
+            }
+        }
+    });
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&parent_page)
+        .unwrap();
+    writeln!(file, "{row}").unwrap();
+    drop(file);
+
+    let (summary, _, cache) = scanner.scan_codex_detailed_with_cache(None);
+    assert_eq!(cached_input_total(cached_file(&cache, &page)), 20);
+    assert_eq!(summary.input_tokens, 1130);
+}
+
+#[test]
+fn a_segment_forked_from_its_own_thread_inherits_from_its_first_rollout() {
+    let (_root, sessions, cache_root) = codex_scan_dirs();
+    let base = recent_codex_fixture_time();
+    write_paged_thread_root(&sessions, base);
+    let page = write_codex_thread_segment(
+        &sessions,
+        PAGED_THREAD,
+        PAGE_ONE,
+        Some(PAGED_THREAD),
+        base + Duration::seconds(10),
+        (130, 30),
+    );
+    let scanner = app_scanner(7, &cache_root, &sessions);
+
+    let (summary, _, cache) = scanner.scan_codex_detailed_with_cache(None);
+    assert_eq!(cached_input_total(cached_file(&cache, &page)), 30);
+    assert_eq!(summary.input_tokens, 130);
+
+    let (again, stats, _) = scanner.scan_codex_detailed_with_cache(None);
+    assert_eq!(again.input_tokens, 130);
+    assert!(stats.codex_history_read_paths.is_empty());
+}
+
+/// A segment whose session_meta is at `opened` and whose one row is at `used`.
+fn write_late_segment(
+    sessions_root: &Path,
+    segment: &str,
+    opened: DateTime<Utc>,
+    used: DateTime<Utc>,
+    usage: (i64, i64),
+) {
+    let start = used - Duration::seconds(1);
+    let path = write_codex_thread_segment(sessions_root, PAGED_THREAD, segment, None, start, usage);
+    let text = std::fs::read_to_string(&path).unwrap();
+    let text = text.replacen(&start.to_rfc3339(), &opened.to_rfc3339(), 1);
+    std::fs::write(&path, text).unwrap();
+}
+
+#[test]
+fn a_segment_with_no_usage_by_the_fork_leaves_the_earlier_totals() {
+    let (_root, sessions, cache_root) = codex_scan_dirs();
+    let base = recent_codex_fixture_time();
+    write_paged_thread_root(&sessions, base);
+    write_late_segment(
+        &sessions,
+        PAGE_ONE,
+        base + Duration::seconds(10),
+        base + Duration::seconds(20),
+        (130, 30),
+    );
+    let child = write_fork_of(
+        &sessions,
+        "child",
+        PAGED_THREAD,
+        base + Duration::seconds(15),
+        &[100, 105],
+    );
+    let scanner = app_scanner(7, &cache_root, &sessions);
+
+    let (summary, _, cache) = scanner.scan_codex_detailed_with_cache(None);
+    assert_eq!(cached_input_total(cached_file(&cache, &child)), 5);
+    assert_eq!(summary.input_tokens, 135);
+}
+
+#[test]
+fn a_fork_skips_a_segment_with_no_usage_yet_for_the_one_before_it() {
+    let (_root, sessions, cache_root) = codex_scan_dirs();
+    let base = recent_codex_fixture_time();
+    write_paged_thread_root(&sessions, base);
+    write_codex_thread_segment(
+        &sessions,
+        PAGED_THREAD,
+        PAGE_ONE,
+        None,
+        base + Duration::seconds(2),
+        (130, 30),
+    );
+    write_late_segment(
+        &sessions,
+        PAGE_TWO,
+        base + Duration::seconds(10),
+        base + Duration::seconds(20),
+        (170, 40),
+    );
+    let child = write_fork_of(
+        &sessions,
+        "child",
+        PAGED_THREAD,
+        base + Duration::seconds(15),
+        &[130, 137],
+    );
+    let scanner = app_scanner(7, &cache_root, &sessions);
+
+    let (summary, _, cache) = scanner.scan_codex_detailed_with_cache(None);
+    assert_eq!(cached_input_total(cached_file(&cache, &child)), 7);
+    assert_eq!(summary.input_tokens, 177);
+}
+
+#[test]
+fn a_continued_fork_ignores_a_parent_segment_above_its_own_opening() {
+    let (_root, sessions, cache_root) = codex_scan_dirs();
+    let base = recent_codex_fixture_time();
+    write_paged_thread_root(&sessions, base);
+    write_codex_fork_session_fixture(
+        &sessions,
+        &thread_rollout_name(FORKED_THREAD),
+        FORKED_THREAD,
+        Some(PAGED_THREAD),
+        base + Duration::seconds(5),
+        base + Duration::seconds(6),
+        &[110],
+    );
+    write_codex_thread_segment(
+        &sessions,
+        PAGED_THREAD,
+        PAGE_ONE,
+        None,
+        base + Duration::seconds(10),
+        (120, 20),
+    );
+    let page = write_codex_thread_segment(
+        &sessions,
+        FORKED_THREAD,
+        FORKED_PAGE,
+        Some(PAGED_THREAD),
+        base + Duration::seconds(20),
+        (130, 20),
+    );
+    let scanner = app_scanner(7, &cache_root, &sessions);
+
+    let (summary, _, cache) = scanner.scan_codex_detailed_with_cache(None);
+    assert_eq!(cached_input_total(cached_file(&cache, &page)), 20);
+    assert_eq!(summary.input_tokens, 150);
+}
+
+#[test]
+fn an_archived_fork_is_decoded_again_when_a_segment_changes_its_baseline() {
+    let (root, sessions, cache_root) = codex_scan_dirs();
+    let base = recent_codex_fixture_time();
+    write_paged_thread_root(&sessions, base);
+    let child = write_fork_of(
+        &sessions,
+        "child",
+        PAGED_THREAD,
+        base + Duration::seconds(20),
+        &[130, 135],
+    );
+    let scanner = app_scanner(7, &cache_root, &sessions);
+    let (_, _, cache) = scanner.scan_codex_detailed_with_cache(None);
+    assert_eq!(cached_input_total(cached_file(&cache, &child)), 35);
+
+    write_codex_thread_segment(
+        &sessions,
+        PAGED_THREAD,
+        PAGE_ONE,
+        None,
+        base + Duration::seconds(10),
+        (130, 30),
+    );
+    let compressed = ruzstd::encoding::compress_to_vec(
+        std::fs::read(&child).unwrap().as_slice(),
+        ruzstd::encoding::CompressionLevel::Fastest,
+    );
+    std::fs::write(format!("{}.zst", child.display()), compressed).unwrap();
+    std::fs::rename(&child, root.path().join("child.moved")).unwrap();
+
+    scanner.scan_codex_detailed_with_cache(None);
+    let (summary, _, cache) = scanner.scan_codex_detailed_with_cache(None);
+    assert_eq!(cached_input_total(cached_file(&cache, &child)), 5);
+    assert_eq!(summary.input_tokens, 135);
+}

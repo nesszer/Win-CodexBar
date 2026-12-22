@@ -219,6 +219,25 @@ fn paginated_segment<'a>(path: &'a Path, payload: &Value) -> Option<&'a str> {
     (segment != thread).then_some(segment)
 }
 
+/// The timestamp of the first `token_count` row that carries cumulative totals.
+fn first_codex_token_timestamp<R: BufRead>(reader: &mut R) -> Option<String> {
+    while let Ok(Some(line)) = read_bounded_jsonl_line(reader, CODEX_JSONL_MAX_LINE_BYTES) {
+        let BoundedJsonlLine::Retained { bytes, .. } = line else {
+            continue;
+        };
+        let Ok(row) = serde_json::from_slice::<Value>(&bytes) else {
+            continue;
+        };
+        if row["type"] == "event_msg"
+            && row["payload"]["type"] == "token_count"
+            && row["payload"]["info"]["total_token_usage"].is_object()
+        {
+            return row["timestamp"].as_str().map(str::to_string);
+        }
+    }
+    None
+}
+
 impl JsonlScanner {
     /// Get default Codex sessions root directory
     pub fn default_codex_sessions_root() -> Option<PathBuf> {
@@ -409,6 +428,19 @@ impl JsonlScanner {
         file_path: &Path,
     ) -> std::io::Result<CodexSessionMetadata> {
         Self::read_codex_metadata(file_path, Some(file_path))
+    }
+
+    /// The earliest moment this rollout can supply its thread's counters. Reads
+    /// the `.zst` twin when the plain file is gone. `None` when no row does.
+    pub(crate) fn read_codex_first_token_timestamp(file_path: &Path) -> Option<String> {
+        match File::open(file_path) {
+            Ok(file) => first_codex_token_timestamp(&mut BufReader::new(file)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                let mut reader = CodexZstReader::open(&codex_zst_twin_path(file_path)).ok()?;
+                first_codex_token_timestamp(&mut reader)
+            }
+            Err(_) => None,
+        }
     }
 
     /// Typed records name the original thread, even in a suffixed segment.
