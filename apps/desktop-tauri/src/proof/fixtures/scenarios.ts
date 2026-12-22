@@ -91,6 +91,7 @@ export const PROOF_SCENARIO_NAMES = [
   "error-report-prompt-classic",
   "error-report-prompt-empty",
   "error-report-prompt-long",
+  "http-server-file-breaks",
 ] as const;
 
 export type ProofScenarioName = (typeof PROOF_SCENARIO_NAMES)[number];
@@ -119,6 +120,8 @@ export interface ProofScenario {
   localeOverrides?: Record<string, string>;
   /** Whether this build offers error reporting (a Sentry DSN is compiled in); absent means it does not. */
   errorReportingAvailable?: boolean;
+  /** The HTTP server settings file turns unreadable after Settings read it; absent means it stays readable. */
+  httpServerFileBreaks?: boolean;
   /** Local Codex conversations in the Usage & Spend contract, unmasked. */
   codexConversations?: CodexWorkspacesSessionUsage[];
   /** Per-session Codex tool activity, unredacted; the router redacts it under Hide personal information. */
@@ -2211,6 +2214,11 @@ const BUILDERS: Record<ProofScenarioName, (now: Date) => ProofScenario> = {
   "error-report-prompt-classic": errorReportPromptClassicScenario,
   "error-report-prompt-empty": errorReportPromptEmptyScenario,
   "error-report-prompt-long": errorReportPromptLongScenario,
+  "http-server-file-breaks": (now) => ({
+    ...defaultScenario(now),
+    name: "http-server-file-breaks",
+    httpServerFileBreaks: true,
+  }),
 };
 
 /**
