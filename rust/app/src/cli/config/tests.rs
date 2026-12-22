@@ -4,7 +4,7 @@ use super::{
     apply_set_cookie, clean_cookie_header, clear_stored_credentials, config_cookie_provider,
     config_login_command, config_source_selection, consent_text, credential_fields,
     ensure_provider_accepts_api_key, load_credential_store, provider_statuses, read_json_config,
-    sanitize_settings_for_dump, source_mode_name,
+    sanitize_settings_for_dump, set_cookie_source, source_mode_name,
 };
 use crate::cli::{Cli, Commands};
 use crate::core::TokenAccountSupport;
@@ -815,6 +815,50 @@ mod copilot_login_output {
                 .is_empty()
         );
     }
+}
+
+#[test]
+fn set_cookie_source_parses() {
+    let ConfigCommand::SetCookieSource {
+        target,
+        source,
+        output,
+    } = parse_config(&["set-cookie-source", "-p", "opencode", "--source", "auto"]).unwrap()
+    else {
+        panic!("expected set-cookie-source");
+    };
+    assert_eq!(target.name(), "opencode");
+    assert_eq!(source, "auto");
+    assert!(!output.is_json());
+}
+
+#[test]
+fn set_cookie_source_rejects_unknown_value() {
+    let error = set_cookie_source("opencode", "chrome", ConfigOutputArgs::default())
+        .unwrap_err()
+        .to_string();
+    assert_eq!(
+        error,
+        "Unknown cookie source 'chrome'. Use --source auto|manual."
+    );
+}
+
+#[test]
+fn set_cookie_source_json_shape() {
+    let value = serde_json::to_value(super::ConfigSetCookieSourceResult {
+        provider: "opencode".into(),
+        cookie_source: "auto".into(),
+        config_path: Some("C:/cfg/settings.json".into()),
+    })
+    .unwrap();
+    assert_eq!(
+        value,
+        json!({
+            "provider": "opencode",
+            "cookieSource": "auto",
+            "configPath": "C:/cfg/settings.json"
+        })
+    );
 }
 
 #[test]
