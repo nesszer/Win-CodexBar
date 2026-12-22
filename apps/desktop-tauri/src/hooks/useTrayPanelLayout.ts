@@ -112,9 +112,10 @@ export function useTrayPanelLayout({
   useTauriEvent(EVENTS.TRAY_PANEL_HIDDEN, () => {
     panelOpenRef.current = false;
     heldHeightRef.current = 0;
-    // Refit while hidden, so the next open doesn't shrink on screen.
-    requestLayout();
-  }, [requestLayout]);
+    // Refit while hidden, so the next open doesn't shrink on screen. With the
+    // setting off nothing was held, so there is nothing to refit.
+    if (keepHeight) requestLayout();
+  }, [keepHeight, requestLayout]);
   // The shell can reopen the panel on another monitor with the same content
   // and scale; measure again so the height cap follows that work area.
   useTauriEvent(EVENTS.TRAY_PANEL_SHOWN, () => {
