@@ -269,14 +269,14 @@ fn schedule_tray_promotion_retries(app_handle: AppHandle) {
     if !codexbar::settings::Settings::load().promote_tray_icon {
         return;
     }
-    crate::tray_visibility::apply_promotion(true);
+    codexbar::tray::visibility::apply_promotion(true);
     tauri::async_runtime::spawn(async move {
         for secs in [1_u64, 3, 8] {
             tokio::time::sleep(std::time::Duration::from_secs(secs)).await;
             if !codexbar::settings::Settings::load().promote_tray_icon {
                 break;
             }
-            crate::tray_visibility::apply_promotion(true);
+            codexbar::tray::visibility::apply_promotion(true);
         }
         drop(app_handle);
     });

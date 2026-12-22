@@ -715,3 +715,59 @@ body:has(.tray-panel-reveal),
   gap: 16px;
 }
 
+/* ── Error report prompt ──────────────────────────────────────────── */
+
+.error-report-prompt {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  border-radius: 10px;
+  background: rgba(var(--surface-tint-rgb), 0.06);
+  color: inherit;
+  font-size: 0.82rem;
+}
+
+.error-report-prompt__title {
+  margin: 0;
+  font-weight: 600;
+}
+
+.error-report-prompt__body {
+  margin: 0;
+  opacity: 0.8;
+  line-height: 1.4;
+}
+
+.error-report-prompt__actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 6px;
+}
+
+.error-report-prompt__action {
+  min-width: 0;
+  padding: 5px 10px;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1.25;
+  text-align: center;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  transition: background 0.12s;
+}
+
+.error-report-prompt__action:hover:not(:disabled) {
+  background: rgba(var(--surface-tint-rgb), 0.06);
+}
+
+.error-report-prompt__action:disabled {
+  opacity: 0.5;
+  cursor: default;
+}

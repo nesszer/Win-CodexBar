@@ -179,6 +179,7 @@ These need the user's confirmation, because they are hard to undo or affect shar
 
 - Rust: prefer focused `#[cfg(test)]` unit tests next to the changed module. After a Rust change, run the tests for both manifests.
 - Frontend: Vitest 3 with jsdom and Testing Library. From `apps/desktop-tauri`: `pnpm test` (`src/**/*.{test,spec}.{ts,tsx}`).
+- GPUI shell (`apps/desktop-gpui`): view tests run with `cargo test -p codexbar-desktop-gpui`. A test that changes settings holds `save_lock()`; use `test_cx()` and synthetic `example.com` data, never real sign-ins or usage logs. Proof steps: [GPUI shell proof](docs/WINDOWS_PROOF.md#gpui-shell-proof).
 - Parser and fetcher changes: add deterministic samples or fixtures where practical.
 - In `codexbar-base` unit tests, and in tests of the `codexbar-provider-kit`, the `codexbar-providers-<group>` crates under `rust/provider-groups/`, `codexbar-providers` and `codexbar` (their dev-dependencies turn on base's `test-support` feature), `credentialed_http_client_builder()` and `apply_app_proxy()` connect direct: no saved app proxy, no OS proxy. Any other client a test builds for a mock server adds `.no_proxy()`, because reqwest's `system-proxy` feature can send loopback through the OS proxy. Release builds (the desktop app, the CLI) never enable `test-support`, so there those two functions read the saved app proxy, which applies even to loopback.
 - Tests with expiry or reset dates pass in a fixed `now`. A fixed future date checked against `Utc::now()` starts failing when that date passes.
@@ -191,6 +192,8 @@ These need the user's confirmation, because they are hard to undo or affect shar
 ### UI validation with CUA ([trycua/cua](https://github.com/trycua/cua))
 
 Unit tests and `local-check` don't prove tray, Settings, float bar, theme or WebView2 behavior. Changes that only touch webview content can use the [browser proof](#browser-proof-pnpm-proofcheck) instead. For every other UI, tray, Settings, float-bar or visual change, retest on a real Windows desktop build. Vitest, jsdom and `cargo test` alone are never enough for the tray icon, DWM, the WebView2 theme, float bar z-order or Settings chrome.
+
+The steps below are for the Tauri shell. The GPUI shell (`apps/desktop-gpui`) uses its own proof in [GPUI shell proof](docs/WINDOWS_PROOF.md#gpui-shell-proof); its settings backup rule (#1312) in step 3 applies there too.
 
 1. **Rebuild** a desktop binary that includes the change: `pnpm --dir apps/desktop-tauri run tauri:build:debug` or `.\scripts\dev.ps1`. Proof from an exe built before the change (a **stale exe**) proves nothing.
 2. **Close** any running CodexBar. The single-instance plugin can hand a new launch to the old process.
@@ -205,6 +208,8 @@ Unit tests and `local-check` don't prove tray, Settings, float bar, theme or Web
 [docs/WINDOWS_PROOF.md](docs/WINDOWS_PROOF.md) has the cua-driver install command (driver usually at `%LOCALAPPDATA%\Programs\Cua\cua-driver\bin\cua-driver.exe`), the CDP target URLs, the cua-driver session rules and the post-install checklist.
 
 ### Browser proof (`pnpm proof:check`)
+
+Tauri shell only. The GPUI shell has no webview and doesn't use `proof:check`.
 
 The React surfaces also run in a plain browser over mocked IPC (`apps/desktop-tauri/proof.html`, fixtures in `src/proof/`). `pnpm proof:check`, run from `apps/desktop-tauri`, drives Chrome, Edge or Chromium over CDP through `scripts/proof-scenarios.json`. It prints PASS or FAIL for each scenario and saves screenshots. It runs on any OS, so subagents and CI can use it without a Windows desktop. Details: `docs/WINDOWS_PROOF.md` section 5.
 

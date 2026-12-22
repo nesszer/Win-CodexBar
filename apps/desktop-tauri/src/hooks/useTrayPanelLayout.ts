@@ -12,6 +12,8 @@ import {
   type TrayAutoFitState,
 } from "../lib/traySizing";
 import { TRAY_PANEL_WIDTH_DEFAULT, fitTrayWidthToWorkArea } from "../lib/trayScale";
+import { useTauriEvent } from "./useTauriEvent";
+import { EVENTS } from "../types/generated/bridgeNames";
 
 const TRAY_MAX_MEASURE_HEIGHT = 920;
 const TRAY_OVERVIEW_MIN_HEIGHT = 200;
@@ -32,6 +34,7 @@ export interface TrayPanelLayoutOptions {
    * applies the matching native fill and border before it shows the window.
    */
   dark?: boolean;
+  /** Never shrink while the panel is open (#1349). */ keepHeight?: boolean;
 }
 
 export interface TrayPanelLayout {
@@ -47,6 +50,7 @@ export function useTrayPanelLayout({
   zoom = 1,
   baseWidth = TRAY_PANEL_WIDTH_DEFAULT,
   dark = false,
+  keepHeight = false,
 }: TrayPanelLayoutOptions): TrayPanelLayout {
   // Read at reveal time; a theme change alone needs no new layout pass.
   const darkRef = useRef(dark);
@@ -64,6 +68,8 @@ export function useTrayPanelLayout({
   const lastSizeRef = useRef<{ width: number; height: number } | null>(null);
   const programmaticInFlightRef = useRef(0);
   const sizingStateRef = useRef<TrayAutoFitState>(EMPTY_AUTOFIT_STATE);
+  const panelOpenRef = useRef(true);
+  const heldHeightRef = useRef(0);
 
   const applySize = useCallback(async (size: LogicalSize): Promise<void> => {
     const win = getCurrentWindow();
@@ -102,6 +108,20 @@ export function useTrayPanelLayout({
   useEffect(() => {
     requestLayout();
   }, [layoutKey, requestLayout]);
+
+  useTauriEvent(EVENTS.TRAY_PANEL_HIDDEN, () => {
+    panelOpenRef.current = false;
+    heldHeightRef.current = 0;
+    // Refit while hidden, so the next open doesn't shrink on screen. With the
+    // setting off nothing was held, so there is nothing to refit.
+    if (keepHeight) requestLayout();
+  }, [keepHeight, requestLayout]);
+  // The shell can reopen the panel on another monitor with the same content
+  // and scale; measure again so the height cap follows that work area.
+  useTauriEvent(EVENTS.TRAY_PANEL_SHOWN, () => {
+    panelOpenRef.current = true;
+    requestLayout();
+  }, [requestLayout]);
 
   useEffect(() => {
     let active = true;
@@ -167,13 +187,12 @@ export function useTrayPanelLayout({
       const html = document.documentElement;
       const pageBody = document.body;
       const workArea = await getWorkAreaRect().catch(() => null);
-      const maxHeight = Math.max(
-        minHeight,
-        Math.min(
-          TRAY_MAX_MEASURE_HEIGHT,
-          (workArea?.height ?? TRAY_MAX_MEASURE_HEIGHT) - 16,
-        ),
-      );
+      const scale = window.devicePixelRatio > 0 ? window.devicePixelRatio : 1;
+      const workHeight = workArea
+        ? Math.floor(workArea.height / scale)
+        : TRAY_MAX_MEASURE_HEIGHT;
+      const maxHeight = Math.max(1, Math.min(TRAY_MAX_MEASURE_HEIGHT, workHeight - 16));
+      const floorHeight = Math.min(minHeight, maxHeight);
       const width = fitTrayWidthToWorkArea(
         requestedWidth,
         workArea?.width ?? null,
@@ -231,7 +250,7 @@ export function useTrayPanelLayout({
         const nativeScaleChanged = fittedScaleRevisionRef.current !== nativeScaleRevision;
         if (!layoutReadyRef.current || committed?.width !== width || nativeScaleChanged) {
           const height =
-            layoutReadyRef.current && committed ? committed.height : minHeight;
+            layoutReadyRef.current && committed ? committed.height : floorHeight;
           await applySize(new LogicalSize(width, height));
           sizingStateRef.current = recordAutoFitCommit(
             nativeScaleChanged ? EMPTY_AUTOFIT_STATE : sizingStateRef.current,
@@ -265,10 +284,15 @@ export function useTrayPanelLayout({
           surfaceRect.top + surface.scrollHeight * zoom,
           surfaceRect.bottom,
         );
-        const height = Math.min(
-          Math.max(Math.ceil(contentBottom - spare) + TRAY_HEIGHT_SLACK, minHeight),
+        const fitted = Math.min(
+          Math.max(Math.ceil(contentBottom - spare) + TRAY_HEIGHT_SLACK, floorHeight),
           maxHeight,
         );
+        const height =
+          keepHeight && panelOpenRef.current
+            ? Math.min(Math.max(fitted, heldHeightRef.current), maxHeight)
+            : fitted;
+        heldHeightRef.current = height;
 
         // #261: two-state cycle detection on physical targets. Normal rule
         // commits ANY real change (even +5 physical px); only exact same-
@@ -280,7 +304,7 @@ export function useTrayPanelLayout({
           {
             measuredHeight: height,
             expectedWidth: width,
-            minHeight,
+            minHeight: floorHeight,
             maxHeight,
             scaleFactor: window.devicePixelRatio,
             zoom,
@@ -343,7 +367,7 @@ export function useTrayPanelLayout({
       window.clearTimeout(timer);
       resizeRunRef.current += 1;
     };
-  }, [canMeasure, denseOverview, detailMode, layoutRevision, nativeScaleRevision, applySize, zoom, baseWidth]);
+  }, [canMeasure, denseOverview, detailMode, layoutRevision, nativeScaleRevision, applySize, zoom, baseWidth, keepHeight]);
 
   return { layoutReady, requestLayout };
 }

@@ -9,8 +9,8 @@
 //
 // Sources (no extra tools):
 //   cargo metadata --format-version 1 --filter-platform x86_64-pc-windows-msvc --locked
-//     normal (non-dev, non-build) dependency closure of `codexbar` and
-//     `codexbar-desktop-tauri`; texts come from the local Cargo registry.
+//     normal (non-dev, non-build) dependency closure of `codexbar`,
+//     `codexbar-desktop-tauri` and `codexbar-desktop-gpui`; texts come from the local Cargo registry.
 //   pnpm licenses list --json --prod
 //     production frontend dependencies; texts come from node_modules.
 //   NOTICE (repo root)
@@ -38,7 +38,7 @@ const appDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const repoRoot = resolve(appDir, "..", "..");
 const outPath = join(appDir, "src", "generated", "third-party-notices.json");
 const TARGET = "x86_64-pc-windows-msvc";
-const ROOT_CRATES = ["codexbar", "codexbar-desktop-tauri"];
+const ROOT_CRATES = ["codexbar", "codexbar-desktop-tauri", "codexbar-desktop-gpui"];
 const NOTICE_FILE = /^(licen[cs]e|copying|notice|copyright|unlicense)/i;
 const NOT_A_NOTICE = /\.(rs|toml|json|js|cjs|mjs|ts|html|py|sh|yml|yaml)$/i;
 

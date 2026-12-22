@@ -1,0 +1,209 @@
+{
+ "rows": [
+  {
+   "providerId": "codex",
+   "displayName": "Codex",
+   "sevenDay": 12.88,
+   "thirtyDay": 55.2,
+   "sevenDayTokens": 2884000,
+   "thirtyDayTokens": 12360000,
+   "periodCost": 55.2,
+   "periodTokens": 12360000,
+   "currency": "USD",
+   "source": "local",
+   "includedInOverview": true,
+   "daily": [
+    {
+     "day": "2026-12-12",
+     "amount": 1.84
+    },
+    {
+     "day": "2026-12-13",
+     "amount": 1.84
+    },
+    {
+     "day": "2026-12-14",
+     "amount": 1.84
+    },
+    {
+     "day": "2026-12-15",
+     "amount": 1.84
+    },
+    {
+     "day": "2026-12-16",
+     "amount": 1.84
+    },
+    {
+     "day": "2026-12-17",
+     "amount": 1.84
+    },
+    {
+     "day": "2026-12-18",
+     "amount": 1.84
+    }
+   ]
+  },
+  {
+   "providerId": "claude",
+   "displayName": "Claude",
+   "sevenDay": 16.59,
+   "thirtyDay": 71.1,
+   "sevenDayTokens": 2023000,
+   "thirtyDayTokens": 8670000,
+   "periodCost": 71.1,
+   "periodTokens": 8670000,
+   "currency": "USD",
+   "source": "local",
+   "includedInOverview": true,
+   "daily": [
+    {
+     "day": "2026-12-12",
+     "amount": 2.37
+    },
+    {
+     "day": "2026-12-13",
+     "amount": 2.37
+    },
+    {
+     "day": "2026-12-14",
+     "amount": 2.37
+    },
+    {
+     "day": "2026-12-15",
+     "amount": 2.37
+    },
+    {
+     "day": "2026-12-16",
+     "amount": 2.37
+    },
+    {
+     "day": "2026-12-17",
+     "amount": 2.37
+    },
+    {
+     "day": "2026-12-18",
+     "amount": 2.37
+    }
+   ]
+  }
+ ],
+ "contract": {
+  "providerId": "codex",
+  "historyDays": 30,
+  "reportingPeriod": "rolling:30",
+  "knownCostUsd": null,
+  "knownZero": false,
+  "provenance": "listPriceEstimate",
+  "priceCoverage": {
+   "priced": 0,
+   "unpriced": 0,
+   "unmetered": 0,
+   "estimated": 0
+  },
+  "priceCoverageRatio": null,
+  "historyCoverageEstablished": true,
+  "tokenMix": {
+   "inputTokens": null,
+   "outputTokens": null,
+   "cacheReadTokens": null,
+   "cacheCreationTokens": null,
+   "reasoningTokens": null
+  },
+  "conversationCount": 4,
+  "models": [],
+  "projects": [],
+  "conversations": [
+   {
+    "id": "019f0000-0000-7000-8000-00000000b001",
+    "projectId": "proof-project",
+    "displayTitle": "Port the session inspector",
+    "cwd": null,
+    "startedAt": "2026-12-17T18:08:21.954Z",
+    "latestActivity": "2026-12-17T18:38:21.954Z",
+    "totals": {
+     "inputTokens": 184000,
+     "cachedInputTokens": 120000,
+     "outputTokens": 9400,
+     "totalTokens": 193400
+    },
+    "costEstimate": {
+     "knownUsd": 0.4213,
+     "unknownTokens": 0
+    },
+    "topModel": "gpt-5-codex",
+    "turnPerformance": null
+   },
+   {
+    "id": "019f0000-0000-7000-8000-00000000b002",
+    "projectId": "proof-project",
+    "displayTitle": "Index the archived rollouts",
+    "cwd": null,
+    "startedAt": "2026-12-17T14:23:21.954Z",
+    "latestActivity": "2026-12-17T14:53:21.954Z",
+    "totals": {
+     "inputTokens": 184000,
+     "cachedInputTokens": 120000,
+     "outputTokens": 9400,
+     "totalTokens": 193400
+    },
+    "costEstimate": {
+     "knownUsd": 7.5,
+     "unknownTokens": 0
+    },
+    "topModel": "gpt-5-codex",
+    "turnPerformance": null
+   },
+   {
+    "id": "019f0000-0000-7000-8000-00000000b003",
+    "projectId": "proof-project",
+    "displayTitle": "Review the parser fixture",
+    "cwd": null,
+    "startedAt": "2026-12-17T17:23:21.954Z",
+    "latestActivity": "2026-12-17T17:53:21.954Z",
+    "totals": {
+     "inputTokens": 184000,
+     "cachedInputTokens": 120000,
+     "outputTokens": 9400,
+     "totalTokens": 193400
+    },
+    "costEstimate": {
+     "knownUsd": 1.2,
+     "unknownTokens": 0
+    },
+    "topModel": "gpt-5-codex",
+    "turnPerformance": null
+   },
+   {
+    "id": "proof-session-tools",
+    "projectId": "proof-project",
+    "displayTitle": "Fix the proof harness",
+    "cwd": null,
+    "startedAt": "2026-12-17T16:53:25.435Z",
+    "latestActivity": "2026-12-17T18:13:25.435Z",
+    "totals": {
+     "inputTokens": 182000,
+     "cachedInputTokens": 96000,
+     "outputTokens": 14500,
+     "totalTokens": 196500
+    },
+    "costEstimate": {
+     "knownUsd": 1.42,
+     "unknownTokens": 0
+    },
+    "topModel": "gpt-5-codex",
+    "turnPerformance": null
+   }
+  ],
+  "daily": [],
+  "hourlyActivity": [],
+  "projectSourceStatus": null,
+  "customPricingActive": false,
+  "imports": []
+ },
+ "reportingPeriod": "rolling:30",
+ "reportingDay": "2026-12-18",
+ "dashboardTimezone": "UTC",
+ "costTrackingEnabled": true,
+ "tokenActivity": [],
+ "modelGroups": []
+}

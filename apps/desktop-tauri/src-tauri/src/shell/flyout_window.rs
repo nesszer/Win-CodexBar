@@ -370,6 +370,7 @@ pub fn hide(app: &AppHandle) -> Result<(), String> {
             .map_err(|e| e.to_string())?
             .clear_flyout_reveal();
         window.hide().map_err(|e| e.to_string())?;
+        let _ = app.emit_to(FLYOUT_LABEL, crate::events::TRAY_PANEL_HIDDEN, ());
     }
     Ok(())
 }

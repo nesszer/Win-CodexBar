@@ -1,0 +1,173 @@
+//! Tauri: apps/desktop-tauri/src/surfaces/settings/providers/sections/CredentialStorageSection.tsx (62 lines),
+//! and revoke_provider_credentials in apps/desktop-tauri/src-tauri/src/commands/provider_detail.rs.
+//! Ported: the four storage rows. Each shows the protection state of its file ("missing", "plaintext",
+//! "protected: <kind>", "unreadable") with the same mapping as Tauri's get_credential_storage_status.
+//! Only status names are read, never file contents.
+//! Ported: "Revoke stored credentials" for this provider. It runs the rust/src steps of Tauri's revoke:
+//! remove the API key, manual cookie and token accounts, and clear the settings access token. The work
+//! runs off the UI thread, then settings are reloaded and the rows are redrawn from disk. Tauri has no
+//! confirm step, so there is none here.
+use super::*;
+use codexbar::core::TokenAccountStore;
+use codexbar::secure_file::{self, SecureFileStatus};
+use codexbar::settings::{ApiKeys, ManualCookies, Settings};
+use std::cell::RefCell;
+use std::collections::HashSet;
+use std::path::PathBuf;
+
+thread_local! {
+    // Main-thread state: providers whose revoke is running. A second click waits for the first.
+    static REVOKE_INFLIGHT: RefCell<HashSet<&'static str>> = RefCell::new(HashSet::new());
+}
+
+/// Removes this provider's app-managed credentials. Missing entries are ignored; I/O errors are returned.
+/// Runs on the background executor, so it must not touch GPUI state.
+fn revoke_stored_credentials(id: ProviderId) -> Result<(), String> {
+    let cli_name = id.cli_name();
+    crate::auto_resume::clear(id);
+
+    let mut keys = ApiKeys::load();
+    keys.remove(cli_name);
+    keys.save().map_err(|e| e.to_string())?;
+
+    let mut cookies = ManualCookies::load();
+    cookies.remove(cli_name);
+    cookies.save().map_err(|e| e.to_string())?;
+
+    let token_store = TokenAccountStore::new();
+    let mut token_accounts = token_store.load().map_err(|e| e.to_string())?;
+    if token_accounts.remove(&id).is_some() {
+        token_store
+            .save(&token_accounts)
+            .map_err(|e| e.to_string())?;
+    }
+
+    let mut settings = Settings::load();
+    if settings.management_api_token(id).is_some() {
+        settings.set_management_api_token(id, None);
+        settings.save().map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+impl SettingsView {
+    /// Starts the revoke for one provider. The rows redraw from disk, so a notify is enough for them.
+    fn revoke_stored(&self, cx: &mut Context<Self>, id: ProviderId) {
+        let cli_name = id.cli_name();
+        if !REVOKE_INFLIGHT.with(|f| f.borrow_mut().insert(cli_name)) {
+            return;
+        }
+        let error_key = format!("credential-revoke:{cli_name}");
+        self.prov_error_set(&error_key, None);
+        cx.notify();
+        let task = cx
+            .background_executor()
+            .spawn(async move { revoke_stored_credentials(id) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            REVOKE_INFLIGHT.with(|f| f.borrow_mut().remove(cli_name));
+            this.update(cx, |view, cx| {
+                match result {
+                    Ok(()) => {
+                        // Access tokens may have left settings.json: reload and resync, as update() does.
+                        view.settings = Settings::load();
+                        crate::tray::sync(cx);
+                        crate::settings_changed(cx);
+                        crate::credentials_changed(cx, id);
+                    }
+                    Err(e) => view.prov_error_set(&error_key, Some(e)),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(crate) fn prov_credential_storage(&self, id: ProviderId, cx: &mut Context<Self>) -> Div {
+        // Localized status text, matching storageLabel() in the Tauri section.
+        let localize = |raw: &str| -> String {
+            if let Some(kind) = raw.strip_prefix("protected:") {
+                return format!("{} ({kind})", self.t(K::CredentialProtectedPrefix));
+            }
+            match raw {
+                "missing" => self.t(K::CredentialStatusNotCreated).to_string(),
+                "plaintext" => self.t(K::CredentialStatusPlaintext).to_string(),
+                "unavailable" => self.t(K::CredentialStatusUnavailable).to_string(),
+                "unreadable" => self.t(K::CredentialStatusUnreadable).to_string(),
+                other => other.to_string(),
+            }
+        };
+        // Raw protection state of one file, as credential_file_status_label() reports it.
+        let file_status = |path: Option<PathBuf>| -> String {
+            match path {
+                None => localize("unavailable"),
+                Some(path) => localize(&match secure_file::status(&path) {
+                    SecureFileStatus::Missing => "missing".to_string(),
+                    SecureFileStatus::Plaintext => "plaintext".to_string(),
+                    SecureFileStatus::Protected(kind) => format!("protected:{kind}"),
+                    SecureFileStatus::Unreadable(_) => "unreadable".to_string(),
+                }),
+            }
+        };
+        // Access tokens live in settings.json, so that file only counts while a token is stored.
+        let access_tokens = if ProviderId::all()
+            .iter()
+            .any(|id| self.settings.management_api_token(*id).is_some())
+        {
+            file_status(Settings::settings_path())
+        } else {
+            localize("missing")
+        };
+
+        let rows: Vec<(SharedString, String)> = vec![
+            (
+                self.t(K::CredentialApiKeys),
+                file_status(ApiKeys::keys_path()),
+            ),
+            (
+                self.t(K::CredentialManualCookies),
+                file_status(ManualCookies::cookies_path()),
+            ),
+            (
+                self.t(K::CredentialTokenAccounts),
+                file_status(Some(TokenAccountStore::default_path())),
+            ),
+            (self.t(K::CredentialAccessTokens), access_tokens),
+        ];
+        let fields: Vec<AnyElement> = rows
+            .into_iter()
+            .map(|(label, value)| {
+                let value = div()
+                    .text_size(px(12.0))
+                    .text_color(rgb(crate::theme::current().text))
+                    .child(SharedString::from(value));
+                Self::field(label, None, value.into_any_element())
+            })
+            .collect();
+
+        // While a revoke runs for this provider the button is drawn dimmed and ignores clicks.
+        let busy = REVOKE_INFLIGHT.with(|f| f.borrow().contains(id.cli_name()));
+        let revoke = Self::button(
+            "credential-revoke",
+            self.t(K::CredentialRevokeStored),
+            false,
+        );
+        let revoke = if busy {
+            revoke.opacity(0.5)
+        } else {
+            revoke.on_click(cx.listener(move |this, _, _, cx| this.revoke_stored(cx, id)))
+        };
+        let error_key = format!("credential-revoke:{}", id.cli_name());
+        let mut footer = div().flex().flex_col().gap(px(8.0)).child(revoke);
+        if let Some(error) = self.prov_error(&error_key) {
+            footer = footer.child(error);
+        }
+
+        Self::group(
+            Some(self.t(K::CredentialStorageTitle)),
+            fields,
+            Some(footer.into_any_element()),
+        )
+    }
+}

@@ -1,0 +1,1 @@
+click:725:336;snap:list;click:380:385;key:parser;snap:search;esc;click:350:425;wheel:4;click:553:448;snap:turn;click:361:297;snap:limit;click:361:211;click:586:526;wheel:3;snap:tools;click:637:489;snap:attn

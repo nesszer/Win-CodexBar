@@ -167,6 +167,15 @@ impl ProviderId {
         self.spec().cookie_source_values
     }
 
+    /// Help text for one cookie source of this provider, if it has any.
+    pub fn cookie_source_help_key(self, value: &str) -> Option<crate::locale::LocaleKey> {
+        self.spec()
+            .cookie_source_help
+            .iter()
+            .find(|(source, _)| *source == value)
+            .map(|(_, key)| *key)
+    }
+
     /// Static metadata for this provider.
     pub fn metadata(self) -> &'static ProviderMetadata {
         &self.spec().metadata

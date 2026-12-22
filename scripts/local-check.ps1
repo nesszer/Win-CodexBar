@@ -289,20 +289,40 @@ if ($Slice -ne '') {
     try {
         if ($Slice -in @('ci', 'ci-rust-checks')) {
             Invoke-Step "CircleCI helper tests" "powershell.exe" @("-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", "scripts\circleci-pr.tests.ps1")
+            Invoke-Step "Release pipeline helper tests" "powershell.exe" @("-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", "scripts\release-pipeline.tests.ps1")
             Invoke-Step "Rust format check" "cargo" @("fmt", "--all", "--check")
             Invoke-Step "GitHub write-safety tests" (Resolve-GitBash) @("scripts/gh-safe.tests.sh")
         }
         if ($Slice -in @('ci', 'ci-frontend')) {
+            # FRONTEND_TEST_SHARD (for example 2/2) splits Vitest across parallel
+            # frontend-check jobs. Only -Slice ci-frontend reads it, so -Slice ci
+            # always runs everything. Shard 1 (or no shard) runs every frontend
+            # step; the other shards run only the install and their part of the tests.
+            $testShard = ''
+            if ($Slice -eq 'ci-frontend') { $testShard = [string]$env:FRONTEND_TEST_SHARD }
+            $fullFrontend = $true
+            if ($testShard -ne '') {
+                if ($testShard -notmatch '^([1-9]\d*)/([1-9]\d*)$' -or [int]$Matches[1] -gt [int]$Matches[2]) { throw "FRONTEND_TEST_SHARD '$testShard' must look like 1/2." }
+                $shardIndex = [int]$Matches[1]
+                $testShard = "$shardIndex/$([int]$Matches[2])"
+                $fullFrontend = ($shardIndex -eq 1)
+            }
+            $testArgs = @("--dir", "apps/desktop-tauri", "test")
+            if ($testShard -ne '') { $testArgs += "--shard=$testShard" }
             # Forward slashes: GitHub's Linux frontend-check job runs this slice under pwsh.
-            Invoke-Step "Interaction guard script tests" "node" @("--test", ".github/scripts/interaction-guard.test.mjs")
-            Invoke-Step "Frontend check scope tests" "node" @("--test", ".github/scripts/frontend-check-scope.test.mjs")
+            if ($fullFrontend) {
+                Invoke-Step "Interaction guard script tests" "node" @("--test", ".github/scripts/interaction-guard.test.mjs")
+                Invoke-Step "Frontend check scope tests" "node" @("--test", ".github/scripts/frontend-check-scope.test.mjs")
+            }
             Invoke-Step "Frontend install" "pnpm" @("--dir", "apps/desktop-tauri", "install", "--frozen-lockfile")
-            Invoke-Step "Third-party notices freshness" "pnpm" @("--dir", "apps/desktop-tauri", "run", "notices:check")
-            Invoke-Step "Frontend Oxlint" "pnpm" @("--dir", "apps/desktop-tauri", "run", "lint")
-            Invoke-Step "Anti-slop tooling type check" "pnpm" @("--dir", "apps/desktop-tauri", "run", "check:anti-slop")
-            Invoke-Step "Anti-slop rule tests" "pnpm" @("--dir", "apps/desktop-tauri", "run", "test:anti-slop")
-            Invoke-Step "Frontend type check / build" "pnpm" @("--dir", "apps/desktop-tauri", "run", "build")
-            Invoke-Step "Frontend tests" "pnpm" @("--dir", "apps/desktop-tauri", "test")
+            if ($fullFrontend) {
+                Invoke-Step "Third-party notices freshness" "pnpm" @("--dir", "apps/desktop-tauri", "run", "notices:check")
+                Invoke-Step "Frontend Oxlint" "pnpm" @("--dir", "apps/desktop-tauri", "run", "lint")
+                Invoke-Step "Anti-slop tooling type check" "pnpm" @("--dir", "apps/desktop-tauri", "run", "check:anti-slop")
+                Invoke-Step "Anti-slop rule tests" "pnpm" @("--dir", "apps/desktop-tauri", "run", "test:anti-slop")
+                Invoke-Step "Frontend type check / build" "pnpm" @("--dir", "apps/desktop-tauri", "run", "build")
+            }
+            Invoke-Step "Frontend tests" "pnpm" $testArgs
         }
         # Clippy belongs to ci-rust-checks but runs after the frontend steps, so
         # -Slice ci keeps its order: fast checks first, workspace compiles last.
@@ -311,14 +331,15 @@ if ($Slice -ne '') {
         }
         # The two test slices split the workspace by crate, so each node builds
         # only its own test binaries: ci-tests-a builds and runs the provider
-        # kit, the provider group crates and the codexbar-providers facade, and
+        # kit, the provider group crates, the codexbar-providers facade and the
+        # GPUI desktop app, and
         # ci-tests-b the other three crates. Until 2026-12-18 both nodes built every test binary
         # and split the run by test path; job 2907 spent about 7 minutes per node
         # on that duplicated cold build. The two package lists must cover every
         # workspace member; circleci-pr.tests.ps1 checks that against Cargo.toml.
         if ($Slice -in @('ci', 'ci-tests-a', 'ci-tests-b')) {
             $testPackages = @(switch ($Slice) {
-                'ci-tests-a' { @("-p", "codexbar-provider-kit", "-p", "codexbar-providers", "-p", "codexbar-providers-antigravity", "-p", "codexbar-providers-claude", "-p", "codexbar-providers-g01", "-p", "codexbar-providers-g02", "-p", "codexbar-providers-g03", "-p", "codexbar-providers-g04", "-p", "codexbar-providers-g05", "-p", "codexbar-providers-g06", "-p", "codexbar-providers-g07") }
+                'ci-tests-a' { @("-p", "codexbar-provider-kit", "-p", "codexbar-providers", "-p", "codexbar-providers-antigravity", "-p", "codexbar-providers-claude", "-p", "codexbar-providers-g01", "-p", "codexbar-providers-g02", "-p", "codexbar-providers-g03", "-p", "codexbar-providers-g04", "-p", "codexbar-providers-g05", "-p", "codexbar-providers-g06", "-p", "codexbar-providers-g07", "-p", "codexbar-desktop-gpui") }
                 'ci-tests-b' { @("-p", "codexbar-base", "-p", "codexbar", "-p", "codexbar-desktop-tauri") }
                 default { @("--workspace") }
             })

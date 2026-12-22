@@ -1,5 +1,31 @@
 use super::*;
 
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/types/generated/")]
+#[serde(rename_all = "camelCase")]
+pub struct ErrorReportingConfigBridge {
+    pub enabled: bool,
+    pub release: String,
+    /// True when this build has a Sentry DSN, so there is something to report to.
+    pub available: bool,
+}
+
+/// What the webview needs to start its own error reporting: the switch as it
+/// stood at launch (a settings change applies on the next start) and the
+/// release tag, so both sides file the same release.
+#[tauri::command]
+pub fn get_error_reporting_config() -> ErrorReportingConfigBridge {
+    ErrorReportingConfigBridge {
+        enabled: codexbar::error_reporting::enabled_at_launch(),
+        release: codexbar::error_reporting::release_name(env!("CARGO_PKG_VERSION")),
+        available: dsn_available(option_env!("CODEXBAR_SENTRY_DSN")),
+    }
+}
+
+fn dsn_available(dsn: Option<&str>) -> bool {
+    dsn.is_some_and(|value| !value.trim().is_empty())
+}
+
 #[tauri::command]
 pub fn get_app_info() -> AppInfoBridge {
     let settings = Settings::load();
@@ -133,40 +159,19 @@ pub struct WorkAreaRect {
 }
 
 #[tauri::command]
-pub fn get_work_area_rect(app: tauri::AppHandle) -> Result<WorkAreaRect, String> {
-    use tauri::Manager;
-
-    // Prefer the OS-native probe on Windows because it reliably excludes the
-    // taskbar; Tauri's monitor API forwards to the same APIs but we keep the
-    // direct path to preserve parity with the egui build.
-    if let Some(area) = codexbar::host::session::primary_work_area_pixels() {
-        return Ok(WorkAreaRect {
-            x: area.x,
-            y: area.y,
-            width: area.width,
-            height: area.height,
-        });
-    }
-
-    // Cross-platform fallback (macOS: NSScreen.visibleFrame; Linux: GTK /
-    // X11 work-area) via Tauri's monitor wrapper. Require a window so tao's
-    // screen backend is initialised.
-    let window = app
-        .get_webview_window("main")
-        .ok_or_else(|| "Main window is not available".to_string())?;
-
+pub fn get_work_area_rect(window: tauri::WebviewWindow) -> Result<WorkAreaRect, String> {
     let monitor = window
         .current_monitor()
         .map_err(|e| e.to_string())?
         .or_else(|| window.primary_monitor().ok().flatten())
         .ok_or_else(|| "No monitor detected".to_string())?;
 
-    let work_area = monitor.work_area();
+    let work_area = crate::shell::monitor_work_area_rect(&monitor);
     Ok(WorkAreaRect {
-        x: work_area.position.x,
-        y: work_area.position.y,
-        width: work_area.size.width as i32,
-        height: work_area.size.height as i32,
+        x: work_area.x,
+        y: work_area.y,
+        width: work_area.width as i32,
+        height: work_area.height as i32,
     })
 }
 
@@ -174,35 +179,7 @@ pub fn get_work_area_rect(app: tauri::AppHandle) -> Result<WorkAreaRect, String>
 
 #[tauri::command]
 pub fn get_system_accent_color() -> Option<String> {
-    system_accent_abgr().map(abgr_to_hex)
-}
-
-#[cfg(windows)]
-fn system_accent_abgr() -> Option<u32> {
-    use winreg::RegKey;
-    use winreg::enums::HKEY_CURRENT_USER;
-
-    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
-    [
-        (
-            r"Software\Microsoft\Windows\CurrentVersion\Explorer\Accent",
-            "AccentColorMenu",
-        ),
-        (r"Software\Microsoft\Windows\DWM", "AccentColor"),
-    ]
-    .into_iter()
-    .find_map(|(path, name)| hkcu.open_subkey(path).ok()?.get_value::<u32, _>(name).ok())
-}
-
-#[cfg(not(windows))]
-fn system_accent_abgr() -> Option<u32> {
-    None
-}
-
-/// Windows stores accent colors as 0xAABBGGRR.
-fn abgr_to_hex(value: u32) -> String {
-    let [r, g, b, _] = value.to_le_bytes();
-    format!("#{r:02x}{g:02x}{b:02x}")
+    codexbar::system_accent::system_accent_color().map(|rgb| format!("#{rgb:06x}"))
 }
 
 /// The Windows app-theme setting (`"light"` or `"dark"`) that the Settings
@@ -453,12 +430,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn accent_registry_dword_reads_as_abgr() {
-        assert_eq!(abgr_to_hex(0xffd4_7800), "#0078d4");
-        assert_eq!(abgr_to_hex(0xff00_b9ff), "#ffb900");
-    }
-
-    #[test]
     fn dashboard_url_resolves_from_codex_provider_metadata() {
         assert_eq!(
             dashboard_url_for_provider("codex", None).as_deref(),
@@ -483,5 +454,18 @@ mod tests {
     fn apps_use_light_theme_zero_or_unreadable_reads_as_dark() {
         assert_eq!(theme_from_apps_use_light(Some(0)), "dark");
         assert_eq!(theme_from_apps_use_light(None), "dark");
+    }
+}
+
+#[cfg(test)]
+mod error_reporting_config_tests {
+    use super::dsn_available;
+
+    #[test]
+    fn dsn_is_available_only_when_present_and_not_blank() {
+        assert!(!dsn_available(None));
+        assert!(!dsn_available(Some("")));
+        assert!(!dsn_available(Some("   ")));
+        assert!(dsn_available(Some("https://key@example.invalid/1")));
     }
 }

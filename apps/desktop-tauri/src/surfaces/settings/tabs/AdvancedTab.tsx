@@ -107,6 +107,18 @@ export default function AdvancedTab({ settings, set, saving }: TabProps) {
             onChange={(v) => set({ disableKeychainAccess: v })}
           />
         </Field>
+        <Field
+          label={t("ErrorReportingLabel")}
+          description={t("ErrorReportingHelper")}
+        >
+          <Toggle
+            variant="switch"
+            checked={settings.errorReportingEnabled}
+            ariaLabel={t("ErrorReportingLabel")}
+            disabled={saving}
+            onChange={(v) => set({ errorReportingEnabled: v })}
+          />
+        </Field>
       </SettingsGroup>
 
       <SettingsGroup

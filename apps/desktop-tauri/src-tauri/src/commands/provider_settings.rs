@@ -54,9 +54,13 @@ pub fn reorder_providers(
     app: tauri::AppHandle,
     ids: Vec<String>,
 ) -> Result<Vec<ProviderSummary>, String> {
+    // Hold the settings write lock so this load -> save can't overwrite a
+    // change (such as turning error reporting off) saved in between.
+    let write_guard = super::settings::lock_settings_writes();
     let mut settings = Settings::load();
     settings.provider_order = codexbar::settings::normalize_provider_order(&ids);
     settings.save().map_err(|e| e.to_string())?;
+    drop(write_guard);
     crate::tray_bridge::refresh_tray_presentation(&app);
     // Notify open surfaces (tray flyout, pop-out window) so their provider grid
     // and cards re-render in the new order immediately after a drag-reorder.
@@ -70,11 +74,13 @@ fn save_visible_provider_order(
     app: &tauri::AppHandle,
     visible: Vec<String>,
 ) -> Result<Vec<ProviderSummary>, String> {
+    let write_guard = super::settings::lock_settings_writes();
     let mut settings = Settings::load();
     let full = settings.provider_display_order_names();
     settings.provider_order = codexbar::settings::merge_visible_provider_order(&full, &visible)
         .ok_or_else(|| "Provider order names an unknown or repeated provider".to_string())?;
     settings.save().map_err(|e| e.to_string())?;
+    drop(write_guard);
     crate::tray_bridge::refresh_tray_presentation(app);
     crate::events::emit_settings_changed(app);
     Ok(build_provider_summaries(&settings))
@@ -843,35 +849,6 @@ pub fn cookie_source_options_for(provider_id: &str, lang: Language) -> Vec<Cooki
                 Some(locale::LocaleKey::CookieHelpFactoryManual),
             ),
         ],
-        "alibaba" | "alibabatokenplan" => vec![
-            cookie_option(lang, "auto", Some(locale::LocaleKey::CookieHelpAlibabaAuto)),
-            cookie_option(
-                lang,
-                "manual",
-                Some(locale::LocaleKey::CookieHelpAlibabaManual),
-            ),
-        ],
-        "kimi" | "kimik2" => vec![
-            cookie_option(
-                lang,
-                "auto",
-                Some(locale::LocaleKey::CookieHelpAutoBrowserCookies),
-            ),
-            cookie_option(
-                lang,
-                "manual",
-                Some(locale::LocaleKey::CookieHelpKimiManual),
-            ),
-            cookie_option(lang, "off", Some(locale::LocaleKey::CookieHelpKimiOff)),
-        ],
-        "minimax" => vec![
-            cookie_option(lang, "auto", Some(locale::LocaleKey::CookieHelpMiniMaxAuto)),
-            cookie_option(
-                lang,
-                "manual",
-                Some(locale::LocaleKey::CookieHelpMiniMaxManual),
-            ),
-        ],
         "augment" => vec![
             cookie_option(
                 lang,
@@ -883,14 +860,6 @@ pub fn cookie_source_options_for(provider_id: &str, lang: Language) -> Vec<Cooki
                 "manual",
                 Some(locale::LocaleKey::CookieHelpAugmentManual),
             ),
-        ],
-        "amp" => vec![
-            cookie_option(
-                lang,
-                "auto",
-                Some(locale::LocaleKey::CookieHelpAutoBrowserCookies),
-            ),
-            cookie_option(lang, "manual", Some(locale::LocaleKey::CookieHelpAmpManual)),
         ],
         "ollama" => vec![
             cookie_option(
@@ -1069,7 +1038,7 @@ pub fn cookie_source_options_for(provider_id: &str, lang: Language) -> Vec<Cooki
             .map(|id| {
                 id.cookie_source_values()
                     .iter()
-                    .map(|value| cookie_option(lang, value, None))
+                    .map(|value| cookie_option(lang, value, id.cookie_source_help_key(value)))
                     .collect()
             })
             .unwrap_or_default(),

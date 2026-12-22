@@ -52,6 +52,70 @@ fn test_settings_default() {
         settings.low_power_mode_preference,
         LowPowerModePreference::Off
     );
+    assert!(!settings.error_reporting_enabled);
+}
+
+#[test]
+fn plain_save_keeps_the_error_reporting_choice_on_disk() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("settings.json");
+
+    // A plain save never turns reporting on, even on a first write.
+    let opted_in = Settings {
+        error_reporting_enabled: true,
+        ..Settings::default()
+    };
+    opted_in.save_to_path(&path).expect("save");
+    assert!(!Settings::load_from_path(Some(&path)).error_reporting_enabled);
+
+    // The settings patch path can turn it on.
+    opted_in
+        .save_to_path_with_error_reporting_choice(&path)
+        .expect("save with choice");
+    assert!(Settings::load_from_path(Some(&path)).error_reporting_enabled);
+
+    // A stale copy loaded before an opt-out can't undo it.
+    let stale = Settings::load_from_path(Some(&path));
+    let mut opted_out = Settings::load_from_path(Some(&path));
+    opted_out.error_reporting_enabled = false;
+    opted_out
+        .save_to_path_with_error_reporting_choice(&path)
+        .expect("opt out");
+    stale.save_to_path(&path).expect("stale save");
+    assert!(!Settings::load_from_path(Some(&path)).error_reporting_enabled);
+}
+
+#[test]
+fn error_reporting_is_off_by_default() {
+    assert!(!Settings::default().error_reporting_enabled);
+    // A settings file written before the switch existed keeps it off.
+    assert!(!defaulted().error_reporting_enabled);
+}
+
+#[test]
+fn error_reporting_prompt_is_unanswered_by_default() {
+    assert!(!Settings::default().error_reporting_prompted);
+    // A settings file written before the prompt existed shows it once.
+    assert!(!defaulted().error_reporting_prompted);
+}
+
+#[test]
+fn plain_save_keeps_the_prompt_answer_on_disk() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("settings.json");
+
+    let answered = Settings {
+        error_reporting_prompted: true,
+        ..Settings::default()
+    };
+    answered
+        .save_to_path_with_error_reporting_choice(&path)
+        .expect("save with choice");
+
+    // A stale copy that never saw the answer must not erase it.
+    let stale = Settings::default();
+    stale.save_to_path(&path).expect("stale save");
+    assert!(Settings::load_from_path(Some(&path)).error_reporting_prompted);
 }
 
 #[test]
@@ -169,6 +233,21 @@ fn tray_panel_movable_defaults_off_and_round_trips() {
     assert!(json.contains(r#""tray_panel_movable":true"#));
 
     assert!(loaded.tray_panel_movable);
+}
+
+#[test]
+fn tray_panel_keep_height_defaults_off_and_round_trips() {
+    let defaulted = defaulted();
+    assert!(!defaulted.tray_panel_keep_height);
+
+    let enabled = Settings {
+        tray_panel_keep_height: true,
+        ..Settings::default()
+    };
+    let (json, loaded) = round_trip(&enabled);
+    assert!(json.contains(r#""tray_panel_keep_height":true"#));
+
+    assert!(loaded.tray_panel_keep_height);
 }
 
 #[test]
@@ -2097,4 +2176,20 @@ fn spend_activity_view_mode_normalizes_unknown_values_to_daily() {
     )
     .expect("parse");
     assert_eq!(loaded.spend_activity_view_mode, "daily");
+}
+
+#[test]
+fn declared_cookie_sources_keep_the_previous_defaults() {
+    use crate::core::ProviderId;
+    let settings = Settings::default();
+    for (id, expected) in [
+        (ProviderId::Alibaba, "manual"),
+        (ProviderId::AlibabaTokenPlan, "manual"),
+        (ProviderId::Kimi, "auto"),
+        (ProviderId::KimiK2, "manual"),
+        (ProviderId::MiniMax, "manual"),
+        (ProviderId::Amp, "manual"),
+    ] {
+        assert_eq!(settings.cookie_source(id), expected, "{id:?}");
+    }
 }

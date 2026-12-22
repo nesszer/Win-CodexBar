@@ -102,7 +102,9 @@ try {
     Invoke-LoggedPowerShell (Join-Path $RepoRoot 'scripts\windows-release-build.ps1') @(
         '-Ref', $Sha,
         '-RepoUrl', $Repository,
-        '-WorkRoot', $workRoot
+        '-WorkRoot', $workRoot,
+        # Hosted releases skip Velopack until publishing is decided.
+        '-SkipVelopack'
     ) $buildLog
     Invoke-LoggedPowerShell (Join-Path $RepoRoot 'scripts\emit-release-manifest.ps1') @(
         '-AssetsDir', $assetsDir,

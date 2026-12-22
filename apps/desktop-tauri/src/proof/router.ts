@@ -245,6 +245,8 @@ export function createProofRouter(
     update_settings: (args) => {
       const patch = argsRecord(args.patch) as SettingsUpdate;
       settings = { ...settings, ...patch } as SettingsSnapshot;
+      // Mirrors commands/settings.rs apply_to: answering the error-report prompt marks it answered.
+      if ("errorReportingEnabled" in patch) settings = { ...settings, errorReportingPrompted: true };
       return settings;
     },
     get_provider_catalog: () => scenario.catalog,
@@ -274,6 +276,11 @@ export function createProofRouter(
     check_for_updates: proofUpdateState,
     dismiss_update: proofUpdateState,
     get_app_info: () => proofAppInfo(appVersion),
+    get_error_reporting_config: () => ({
+      enabled: false,
+      release: `codexbar@${appVersion}`,
+      available: scenario.errorReportingAvailable ?? false,
+    }),
     get_deepseek_pricing_status: () => null,
     get_stay_awake_status: () => false,
     get_http_server_state: () => httpServer,

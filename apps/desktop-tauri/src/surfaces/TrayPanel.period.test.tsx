@@ -39,6 +39,7 @@ const tauriMocks = vi.hoisted(() => ({
   getProviderChartData: vi.fn(),
   getCurrentSurfaceState: vi.fn(),
   getLocaleStrings: vi.fn(),
+  getErrorReportingConfig: vi.fn(),
   setUiLanguage: vi.fn(),
   getDeepSeekPricingStatus: vi.fn().mockResolvedValue(null),
   getUsageSpendSummary: vi.fn(),
@@ -140,6 +141,7 @@ describe("TrayPanel History window", () => {
       localUsage: null,
     });
     tauriMocks.getLocaleStrings.mockResolvedValue(buildBundle({}));
+    tauriMocks.getErrorReportingConfig.mockResolvedValue({ enabled: false, release: "test", available: false });
     eventMocks.listen.mockResolvedValue(() => {});
   });
 

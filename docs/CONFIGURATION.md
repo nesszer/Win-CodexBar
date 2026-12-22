@@ -224,6 +224,7 @@ These controls set the tray panel and the float bar.
 | Reset times as countdown | `reset_time_relative` | on |
 | Keep the tray panel on top | `tray_panel_always_on_top` | off |
 | Movable panel | `tray_panel_movable` | off |
+| Keep panel height when switching tabs | `tray_panel_keep_height` | off |
 | Show reset time when exhausted | `show_reset_when_exhausted` | off |
 | Panel scale | `tray_scale_percent` (100 to 200, step 5) | 100 |
 | Panel look | `tray_panel_style` (`modern` or `classic`) | `modern` |
@@ -268,6 +269,7 @@ The float bar section is on this pane too. Every control except the first is dis
 | Codex local log folders | `codex_custom_sessions_dirs` (`;`-separated) | none |
 | PowerToys status pipe | `powertoys_status_pipe_enabled` | off |
 | Share usage with the CLI | `share_usage_with_cli` | off |
+| Send error reports | `error_reporting_enabled` | off |
 | Network proxy | `http_proxy_enabled`, `http_proxy_url`, `http_proxy_username`, `http_proxy_password` | off |
 
 The proxy password is stored in `settings.json`, which is DPAPI-wrapped. Advanced also has a button that copies diagnostics.
@@ -281,6 +283,8 @@ The proxy password is stored in `settings.json`, which is DPAPI-wrapped. Advance
 - Proof mode (`CODEXBAR_PROOF_MODE`) never starts the server.
 
 **Share usage with the CLI** is in the Local integrations group. It is a machine-local setting and is not part of portable preferences. When it is on, the app writes `cli-usage-cache.json` after each refresh with the rate windows of every provider that last refreshed without an error. The file holds only limit windows, labels and the update time: no emails, plans, costs, credits or credentials. It is plain JSON written atomically, because `codexbar usage` must read it in sessions where DPAPI can't decrypt `settings.json`. Providers refreshed through a token account are left out. Turning the setting off removes the file. See [CLI.md](./CLI.md#app-usage-cache-fallback) for when the CLI uses it.
+
+**Send error reports** is in the Privacy group and is opt-in. It sends crash and error reports to the developers through Sentry, after secrets, emails, user folders and request bodies are stripped from every event, breadcrumb and log. Turning it on takes effect the next time the app starts, and only for a build that was compiled with a DSN (`CODEXBAR_SENTRY_DSN` for the Rust side, `VITE_SENTRY_DSN` for the webview); without a DSN nothing is initialized and nothing is sent. Like the CLI cache, it is machine-local and is not part of portable preferences. The tray panel asks once, in builds with a `CODEXBAR_SENTRY_DSN` and only while reporting is off, with "Send reports" and "No thanks" buttons; either answer, or changing the switch in Settings, sets `error_reporting_prompted` to `true` in `settings.json`, and the question is not asked again.
 
 **Hide personal information** is in the Privacy group. When it is on:
 

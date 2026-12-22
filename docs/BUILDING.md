@@ -7,7 +7,7 @@ This page shows how to build and test Win-CodexBar on Windows. The desktop app i
 - Rust stable with the `x86_64-pc-windows-msvc` target. CI pins the version in `scripts/circleci-pinned-rust.txt` (1.100.1).
 - Visual Studio Build Tools with the **Desktop development with C++** workload.
 - Node.js. CI uses Node 24.22.1, so use the same version locally.
-- pnpm, at the exact version in the `packageManager` field of `apps/desktop-tauri/package.json` (`pnpm@11.25.0`). Corepack can activate it. Don't use npm or yarn.
+- pnpm, at the exact version in the `packageManager` field of `apps/desktop-tauri/package.json` (`pnpm@11.29.1`). Corepack can activate it. Don't use npm or yarn.
 
 Install the tools yourself with rustup, winget or corepack, or with a tool manager such as mise. The repo has no setup script that installs them.
 
@@ -84,7 +84,7 @@ Run the same check as the hosted PR check:
 .\scripts\local-check.ps1 -Slice ci
 ```
 
-`CONTEXT.md` lists its 12 steps. With no parameters, `local-check.ps1` runs a shorter developer check: the worktree storage report, the `gh-safe.sh` tests, both Rust test suites, and the frontend tests and build. Add `-Format`, `-Clippy`, `-ReleaseDoctor` or `-All` for more.
+`CONTEXT.md` lists its steps, including the release-pipeline helper tests. With no parameters, `local-check.ps1` runs a shorter developer check: the worktree storage report, the `gh-safe.sh` tests, both Rust test suites, and the frontend tests and build. Add `-Format`, `-Clippy`, `-ReleaseDoctor` or `-All` for more. Release-pipeline helper tests run in `ci` and `ci-rust-checks`; changes to their Vite config, package metadata and release inputs keep the Windows gate active.
 
 To run single steps:
 
@@ -110,7 +110,7 @@ pnpm --dir apps/desktop-tauri run notices:check  # fail if it is stale (part of 
 
 `scripts/third-party-notices.mjs` uses only tools the build already has:
 
-- `cargo metadata --format-version 1 --filter-platform x86_64-pc-windows-msvc --locked` for the normal (not dev or build) dependency closure of `codexbar` and `codexbar-desktop-tauri`. License and notice files (`LICENSE*`, `COPYING*`, `NOTICE*`, `COPYRIGHT*`, `UNLICENSE*` and any `license-file`) are read from the local Cargo registry sources.
+- `cargo metadata --format-version 1 --filter-platform x86_64-pc-windows-msvc --locked` for the normal (not dev or build) dependency closure of `codexbar`, `codexbar-desktop-tauri` and `codexbar-desktop-gpui`. License and notice files (`LICENSE*`, `COPYING*`, `NOTICE*`, `COPYRIGHT*`, `UNLICENSE*` and any `license-file`) are read from the local Cargo registry sources.
 - `pnpm licenses list --json --prod` for the production frontend packages, with their license files read from `node_modules`.
 - The repository `NOTICE` for vendored code (codexcontrol).
 
@@ -138,9 +138,11 @@ The script renames the binaries for release. The desktop app becomes `codexbar.e
 
 | Asset | Contents |
 | --- | --- |
-| `CodexBar-<version>-Setup.exe` | Inno Setup installer for `codexbar.exe`, `codexbar-cli.exe` and `codexbar-desktop.exe` |
+| `CodexBar-<version>-Setup.exe` | Inno Setup installer for `codexbar.exe`, `codexbar-cli.exe`, `codexbar-desktop.exe` and `codexbar-gpui.exe` |
 | `CodexBar-<version>-portable.exe` | The desktop app as one file |
 | `CodexBarCLI-v<version>-windows-x64.zip` | `codexbar-cli.exe` |
+
+The local builder also writes `CodexBar-<version>-portable.zip` (`codexbar.exe` and `codexbar-gpui.exe`, unsigned) with a `.sha256`; it is not published yet.
 
 Keep the `.sha256` files. They are the source for Winget's `InstallerSha256`.
 
@@ -169,7 +171,11 @@ To test an installer on its own:
 .\scripts\windows-smoke-install.ps1 -InstallerPath <path-to-Setup.exe> -ExpectedVersion X.Y.Z
 ```
 
-The smoke test checks the silent install switches (`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART`), the installed files, the CLI `--help` and `--version` output, the Start Menu shortcut, the uninstall registry entry and the silent uninstall. Add `-LeaveInstalled` to keep the app installed for manual checks, or `-InstallDir` to choose the install folder.
+The smoke test checks the silent install switches (`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART`), the installed files (including the GPUI exe), the CLI `--help` and `--version` output, the Start Menu shortcut (including the GPUI preview shortcut), the uninstall registry entry and the silent uninstall. Add `-LeaveInstalled` to keep the app installed for manual checks, or `-InstallDir` to choose the install folder.
+
+## Sentry in release builds
+
+Release builds in `release.yml` embed two Sentry DSNs from repo variables: `SENTRY_DSN_DESKTOP` (Rust) and `SENTRY_DSN_FRONTEND` (webview). The secret `SENTRY_AUTH_TOKEN` lets the build upload the webview source maps to Sentry, so frontend stack traces are readable. Without the token, no source maps are made or uploaded, so local builds, PR CI and proof runs are unchanged. The release script refuses to ship any `*.map` file found in `apps\desktop-tauri\dist`. Release builds also write Rust debug info to a `.pdb` file; the same token-gated step uploads those PDBs with the exes to the `win-codexbar-desktop` Sentry project. PDBs are never shipped in the installer, portable exe or CLI zip.
 
 ## Cross-build from macOS
 
