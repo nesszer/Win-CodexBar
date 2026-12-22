@@ -397,6 +397,7 @@ mod tests {
     fn budget_rows_empty_when_pace_not_authoritative() {
         let now = Utc.with_ymd_and_hms(2026, 12, 18, 12, 0, 0).unwrap();
         let provider = Provider {
+            hidden_windows: Vec::new(),
             id: "codex".into(),
             name: "Codex".into(),
             plan: None,

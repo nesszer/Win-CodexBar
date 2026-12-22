@@ -148,6 +148,7 @@ fn to_provider(
 ) -> Provider {
     let meta = instantiate_provider(id).metadata().clone();
     let mut p = Provider {
+        hidden_windows: Vec::new(),
         id: id.cli_name().to_string(),
         name: id.display_name().to_string(),
         plan: None,
@@ -234,7 +235,9 @@ fn to_provider(
         w.extra_id = Some(e.id.clone());
         p.windows.push((e.title.clone(), w, Lane::Extra));
     }
-    p.windows.retain(|(_, w, _)| !w.hidden);
+    (p.hidden_windows, p.windows) = std::mem::take(&mut p.windows)
+        .into_iter()
+        .partition(|(_, w, _)| w.hidden);
     p
 }
 
