@@ -12,6 +12,7 @@ import { useStayAwakeStatus } from "../hooks/useStayAwakeStatus";
 import MenuCard from "../components/MenuCard";
 import MenuSurface, { MenuEmpty } from "../components/MenuSurface";
 import UpdateBanner from "../components/UpdateBanner";
+import ErrorReportingPrompt from "../components/ErrorReportingPrompt";
 import ProviderGrid from "../components/ProviderGrid";
 import PanelResizeHandle from "../components/PanelResizeHandle";
 import AgentSessions from "../components/AgentSessions";
@@ -202,6 +203,9 @@ export default function TrayPanel({ state }: { state: BootstrapState }) {
     </p>
   ) : null;
 
+  const errorReportingAnswered = settings.errorReportingEnabled || settings.errorReportingPrompted;
+  const errorReportingPrompt = <ErrorReportingPrompt answered={errorReportingAnswered} />;
+
   if (sorted.length === 0) {
     return (
       <div className={containerClassName} data-theme={panelTheme}>
@@ -210,6 +214,7 @@ export default function TrayPanel({ state }: { state: BootstrapState }) {
           statusLine={statusLine} style={surfaceStyle} hoverHighlight={hoverHighlight}
           variant={panelStyle}>
           {stayAwakeStatus}
+          {errorReportingPrompt}
           {settings.agentSessionsEnabled && <AgentSessions key={settings.agentSessionsLocalOnly ? "local-only" : "all-hosts"} />}
           <MenuEmpty
             isLoading={isRefreshing && !hasCachedData}
@@ -228,6 +233,7 @@ export default function TrayPanel({ state }: { state: BootstrapState }) {
         statusLine={statusLine} style={surfaceStyle} hoverHighlight={hoverHighlight}
         variant={panelStyle}>
         {stayAwakeStatus}
+        {errorReportingPrompt}
         {settings.agentSessionsEnabled && <AgentSessions key={settings.agentSessionsLocalOnly ? "local-only" : "all-hosts"} />}
         <ProviderGrid
           providers={gridProviders}

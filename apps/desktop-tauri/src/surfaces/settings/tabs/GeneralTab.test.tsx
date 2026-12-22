@@ -96,6 +96,7 @@ const settings: SettingsSnapshot = makeSettings({
   powertoysStatusPipeEnabled: false,
   shareUsageWithCli: false,
   errorReportingEnabled: false,
+  errorReportingPrompted: false,
   hidePersonalInfo: false,
   autoDownloadUpdates: false,
   installUpdatesOnQuit: false,

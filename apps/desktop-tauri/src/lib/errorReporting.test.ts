@@ -192,6 +192,7 @@ describe("initErrorReporting", () => {
     const off = vi.fn(async () => ({
       enabled: false,
       release: "codexbar@1.0.0",
+      available: true,
     }));
     expect(await initErrorReporting(DSN, off)).toBe(false);
     expect(await initErrorReporting(DSN, () => Promise.reject(new Error("bridge down")))).toBe(false);
@@ -202,6 +203,7 @@ describe("initErrorReporting", () => {
     const loadConfig = vi.fn(async () => ({
       enabled: true,
       release: "codexbar@1.0.0",
+      available: true,
     }));
     expect(await initErrorReporting(DSN, loadConfig)).toBe(true);
     expect(Sentry.init).toHaveBeenCalledTimes(1);
@@ -217,6 +219,7 @@ describe("initErrorReporting", () => {
     const loadConfig = vi.fn(async () => ({
       enabled: true,
       release: "codexbar@1.0.0",
+      available: true,
     }));
     expect(await initErrorReporting(DSN, loadConfig)).toBe(true);
 
@@ -266,6 +269,7 @@ describe("initErrorReporting", () => {
     const loadConfig = vi.fn(async () => ({
       enabled: true,
       release: "codexbar@1.0.0",
+      available: true,
     }));
     expect(await initErrorReporting(DSN, loadConfig)).toBe(true);
     const options = vi.mocked(Sentry.init).mock.calls[0]?.[0];

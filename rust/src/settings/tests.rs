@@ -93,6 +93,32 @@ fn error_reporting_is_off_by_default() {
 }
 
 #[test]
+fn error_reporting_prompt_is_unanswered_by_default() {
+    assert!(!Settings::default().error_reporting_prompted);
+    // A settings file written before the prompt existed shows it once.
+    assert!(!defaulted().error_reporting_prompted);
+}
+
+#[test]
+fn plain_save_keeps_the_prompt_answer_on_disk() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("settings.json");
+
+    let answered = Settings {
+        error_reporting_prompted: true,
+        ..Settings::default()
+    };
+    answered
+        .save_to_path_with_error_reporting_choice(&path)
+        .expect("save with choice");
+
+    // A stale copy that never saw the answer must not erase it.
+    let stale = Settings::default();
+    stale.save_to_path(&path).expect("stale save");
+    assert!(Settings::load_from_path(Some(&path)).error_reporting_prompted);
+}
+
+#[test]
 fn kimi_cookie_source_defaults_to_automatic_discovery() {
     let settings = Settings::default();
     assert_eq!(settings.cookie_source(ProviderId::Kimi), "auto");

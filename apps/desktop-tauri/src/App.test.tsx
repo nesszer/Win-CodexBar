@@ -132,6 +132,7 @@ function settings(overrides: Partial<SettingsSnapshot> = {}): SettingsSnapshot {
     powertoysStatusPipeEnabled: false,
     shareUsageWithCli: false,
     errorReportingEnabled: false,
+    errorReportingPrompted: false,
     claudeAvoidKeychainPrompts: false,
     codexSparkUsageVisible: true,
     disableKeychainAccess: false,
