@@ -10,6 +10,7 @@ mod a11y_c;
 mod a11y_d;
 mod error_report_prompt;
 mod focus;
+mod keep_height;
 mod keyboard;
 mod panes_a;
 mod panes_b;
