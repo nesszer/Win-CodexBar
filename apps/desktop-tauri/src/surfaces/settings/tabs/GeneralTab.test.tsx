@@ -93,6 +93,7 @@ const settings: SettingsSnapshot = makeSettings({
   trayPanelWidth: 310,
   trayPanelAlwaysOnTop: false,
   trayPanelMovable: false,
+  trayPanelKeepHeight: false,
   powertoysStatusPipeEnabled: false,
   shareUsageWithCli: false,
   errorReportingEnabled: false,

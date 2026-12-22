@@ -22,6 +22,7 @@ const baseSettings = {
   trayIconMode: "single",
   trayPanelAlwaysOnTop: false,
   trayPanelMovable: false,
+  trayPanelKeepHeight: false,
   overviewLayout: "detailed",
   showAsUsed: false,
   showAllTokenAccountsInMenu: false,

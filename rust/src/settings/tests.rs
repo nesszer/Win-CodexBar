@@ -236,6 +236,21 @@ fn tray_panel_movable_defaults_off_and_round_trips() {
 }
 
 #[test]
+fn tray_panel_keep_height_defaults_off_and_round_trips() {
+    let defaulted = defaulted();
+    assert!(!defaulted.tray_panel_keep_height);
+
+    let enabled = Settings {
+        tray_panel_keep_height: true,
+        ..Settings::default()
+    };
+    let (json, loaded) = round_trip(&enabled);
+    assert!(json.contains(r#""tray_panel_keep_height":true"#));
+
+    assert!(loaded.tray_panel_keep_height);
+}
+
+#[test]
 fn low_power_mode_migrates_legacy_boolean_and_round_trips_preference() {
     let defaulted = defaulted();
     assert_eq!(

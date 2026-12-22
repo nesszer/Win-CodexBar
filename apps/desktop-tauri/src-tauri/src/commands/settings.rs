@@ -89,6 +89,7 @@ pub struct SettingsUpdate {
     pub tray_panel_width: Option<u16>,
     pub tray_panel_always_on_top: Option<bool>,
     pub tray_panel_movable: Option<bool>,
+    pub tray_panel_keep_height: Option<bool>,
     pub powertoys_status_pipe_enabled: Option<bool>,
     pub share_usage_with_cli: Option<bool>,
     pub error_reporting_enabled: Option<bool>,
@@ -433,6 +434,9 @@ impl SettingsUpdate {
         }
         if let Some(v) = self.tray_panel_movable {
             settings.tray_panel_movable = v;
+        }
+        if let Some(v) = self.tray_panel_keep_height {
+            settings.tray_panel_keep_height = v;
         }
         if let Some(v) = self.switcher_shows_icons {
             settings.switcher_shows_icons = v;

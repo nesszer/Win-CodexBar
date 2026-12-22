@@ -450,6 +450,11 @@ pub struct Settings {
     #[serde(default)]
     pub tray_panel_movable: bool,
 
+    /// Keep the tray flyout at the tallest height it has had since it was
+    /// opened, so switching provider tabs doesn't shrink it. Off by default.
+    #[serde(default)]
+    pub tray_panel_keep_height: bool,
+
     /// Enable the local PowerToys Command Palette status pipe.
     #[serde(default)]
     pub powertoys_status_pipe_enabled: bool,
@@ -955,6 +960,7 @@ impl Default for Settings {
             tray_panel_width: default_tray_panel_width(),
             tray_panel_always_on_top: false,
             tray_panel_movable: false,
+            tray_panel_keep_height: false,
             powertoys_status_pipe_enabled: false,
             share_usage_with_cli: false,
             error_reporting_enabled: false,

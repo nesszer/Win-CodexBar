@@ -71,6 +71,7 @@ export function makeSettings(overrides: Partial<SettingsSnapshot> = {}): Setting
     trayPanelWidth: 310,
     trayPanelAlwaysOnTop: false,
     trayPanelMovable: false,
+    trayPanelKeepHeight: false,
     powertoysStatusPipeEnabled: false,
     shareUsageWithCli: false,
     errorReportingEnabled: false,

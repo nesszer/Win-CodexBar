@@ -84,6 +84,7 @@
   "trayPanelWidth": 0,
   "trayPanelAlwaysOnTop": false,
   "trayPanelMovable": false,
+  "trayPanelKeepHeight": false,
   "powertoysStatusPipeEnabled": false,
   "shareUsageWithCli": false,
   "errorReportingEnabled": false,

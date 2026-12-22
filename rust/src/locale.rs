@@ -1276,6 +1276,8 @@ locale_keys! {
     TrayPanelMovableHelper,
     TrayMoveHandleHint,
     TrayPanelResetPositionButton,
+    TrayPanelKeepHeightLabel,
+    TrayPanelKeepHeightHelper,
     PanelScaleLabel,
     PanelScaleHelper,
     PanelStyleLabel,
