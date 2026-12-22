@@ -866,27 +866,12 @@ fn parse_language(s: &str) -> Option<Language> {
     Language::resolve(s)
 }
 
-/// Serializes the load -> patch -> save of `update_settings`. Commands run
-/// concurrently, so two overlapping patches would otherwise both load the same
-/// file and the later save would drop the earlier change.
-pub(super) static UPDATE_SETTINGS_LOCK: Mutex<()> = Mutex::new(());
-
-/// Hold [`UPDATE_SETTINGS_LOCK`] around a settings load -> change -> save made
-/// outside `update_settings`. Drop it before follow-up work that may save again.
-pub(crate) fn lock_settings_writes() -> std::sync::MutexGuard<'static, ()> {
-    UPDATE_SETTINGS_LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
 #[tauri::command]
 pub async fn update_settings(
     app: tauri::AppHandle,
     patch: SettingsUpdate,
 ) -> Result<SettingsSnapshot, String> {
-    let write_guard = UPDATE_SETTINGS_LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let write_guard = Settings::lock_writes();
     let mut settings = Settings::load();
     let notify_float_bar = patch.notifies_float_bar();
     let refresh_provider_data = patch.refreshes_provider_data();

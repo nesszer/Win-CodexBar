@@ -173,9 +173,7 @@ pub fn save_hooks_config(
     request: HooksConfigSave,
 ) -> Result<HooksConfigSnapshot, String> {
     let path = hooks_path()?;
-    let write_guard = super::settings::UPDATE_SETTINGS_LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let write_guard = Settings::lock_writes();
     let mut settings = Settings::load();
     let master = write_hooks_file(&path, request).map_err(|e| e.to_string())?;
     let settings_changed = master.is_some_and(|on| on != settings.hooks_enabled);

@@ -463,6 +463,7 @@ pub fn revoke_provider_credentials(
         Err(error) => failures.push(format!("Token accounts: {error}")),
     }
 
+    let write_guard = Settings::lock_writes();
     let mut settings = Settings::load();
     if settings.management_api_token(id).is_some() {
         settings.set_management_api_token(id, None);
@@ -470,6 +471,7 @@ pub fn revoke_provider_credentials(
             failures.push(format!("Access token: {error}"));
         }
     }
+    drop(write_guard);
 
     // Some stores may be cleared even when another failed, so always drop
     // the freshness stamp so the next refresh fetches again.

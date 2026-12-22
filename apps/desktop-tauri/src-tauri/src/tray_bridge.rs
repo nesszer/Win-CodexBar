@@ -314,7 +314,7 @@ fn handle_menu_event(app: &AppHandle, id: &str) {
             });
         }
         Some(MenuAction::ToggleProvider(provider_id)) => {
-            let write_guard = crate::commands::lock_settings_writes();
+            let write_guard = Settings::lock_writes();
             let mut settings = Settings::load();
             if settings.enabled_providers.contains(&provider_id) {
                 settings.enabled_providers.remove(&provider_id);

@@ -42,6 +42,7 @@ fn revoke_stored_credentials(id: ProviderId) -> Result<(), String> {
             .map_err(|e| e.to_string())?;
     }
 
+    let _write_guard = Settings::lock_writes();
     let mut settings = Settings::load();
     if settings.management_api_token(id).is_some() {
         settings.set_management_api_token(id, None);
@@ -169,5 +170,58 @@ impl SettingsView {
             fields,
             Some(footer.into_any_element()),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    /// Puts the shared settings back when the test ends, also after a failed assert.
+    struct Restore(Settings);
+
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            if let Err(e) = self.0.save() {
+                eprintln!("restore settings: {e:#}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_revoke_and_a_tray_change_survive_an_overlapping_save() {
+        let _guard = crate::view_tests::save_lock();
+        crate::view_tests::test_cx();
+        let _restore = Restore(Settings::load());
+        let id = ProviderId::Vercel;
+        Settings::update(|s| {
+            s.set_management_api_token(id, Some("synthetic-token".to_string()));
+            s.tray_panel_keep_height = false;
+            s.float_bar_enabled = false;
+        })
+        .expect("settings save");
+
+        // One writer is between its load and its save while two others start.
+        let write_guard = Settings::lock_writes();
+        let mut slow = Settings::load();
+        slow.tray_panel_keep_height = true;
+        let revoke = std::thread::spawn(move || revoke_stored_credentials(id));
+        let float_bar =
+            std::thread::spawn(|| Settings::update(|s| s.float_bar_enabled = true).map(|_| ()));
+        // Long enough for a writer that ignores the lock to finish first.
+        std::thread::sleep(Duration::from_millis(300));
+        slow.save().expect("settings save");
+        drop(write_guard);
+        revoke.join().expect("revoke thread").expect("revoke");
+        float_bar
+            .join()
+            .expect("float bar thread")
+            .expect("settings save");
+
+        let saved = Settings::load();
+        assert!(saved.management_api_token(id).is_none(), "token came back");
+        assert!(saved.tray_panel_keep_height, "slow change lost");
+        assert!(saved.float_bar_enabled, "float bar change lost");
     }
 }
