@@ -118,6 +118,7 @@
   "powertoysStatusPipeEnabled": true,
   "shareUsageWithCli": true,
   "errorReportingEnabled": true,
+  "errorReportingPrompted": true,
   "claudeAvoidKeychainPrompts": true,
   "claudeSwapEnabled": true,
   "claudeSwapExecutablePath": "C:\\Tools\\cswap.exe",

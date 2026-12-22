@@ -238,6 +238,7 @@ export function baseSettings(overrides: Partial<SettingsSnapshot> = {}): Setting
     powertoysStatusPipeEnabled: false,
     shareUsageWithCli: false,
     errorReportingEnabled: false,
+    errorReportingPrompted: false,
     claudeAvoidKeychainPrompts: false,
     claudeSwapEnabled: false,
     claudeSwapExecutablePath: "",

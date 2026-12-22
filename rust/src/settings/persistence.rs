@@ -246,14 +246,16 @@ impl Settings {
         self.merged_overview_selected_providers = raw::normalize_merged_overview_selection(ids);
     }
 
-    /// Save settings to disk, keeping the error-reporting choice already on
-    /// disk. Only [`Self::save_with_error_reporting_choice`] may change it,
-    /// so a writer holding an older copy can't undo the user's opt-out.
+    /// Save settings to disk, keeping the error-reporting choice and prompt
+    /// answer already on disk. Only [`Self::save_with_error_reporting_choice`]
+    /// may change them, so a writer holding an older copy can't undo the
+    /// user's opt-out or show the one-time prompt again.
     pub fn save(&self) -> anyhow::Result<()> {
         self.save_to_path(&Self::required_settings_path()?)
     }
 
-    /// Save settings to disk including `error_reporting_enabled`. Only the
+    /// Save settings to disk including `error_reporting_enabled` and
+    /// `error_reporting_prompted`. Only the
     /// settings patch command, which loads and saves under the settings write
     /// lock, calls this.
     pub fn save_with_error_reporting_choice(&self) -> anyhow::Result<()> {
@@ -265,14 +267,18 @@ impl Settings {
     }
 
     /// [`Self::save`] for an explicit path: the file's error-reporting choice
-    /// wins over this copy's (off when the file is missing or unreadable).
+    /// and prompt answer win over this copy's (off and unanswered when the
+    /// file is missing or unreadable).
     pub fn save_to_path(&self, path: &Path) -> anyhow::Result<()> {
-        let on_disk = Self::load_from_path(Some(path)).error_reporting_enabled;
-        if on_disk == self.error_reporting_enabled {
+        let on_disk = Self::load_from_path(Some(path));
+        if on_disk.error_reporting_enabled == self.error_reporting_enabled
+            && on_disk.error_reporting_prompted == self.error_reporting_prompted
+        {
             return self.save_to_path_with_error_reporting_choice(path);
         }
         let mut kept = self.clone();
-        kept.error_reporting_enabled = on_disk;
+        kept.error_reporting_enabled = on_disk.error_reporting_enabled;
+        kept.error_reporting_prompted = on_disk.error_reporting_prompted;
         kept.save_to_path_with_error_reporting_choice(path)
     }
 
