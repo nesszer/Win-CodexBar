@@ -123,7 +123,10 @@ impl HttpServerController {
     /// Save `config` and restart the server to match it. An enabled but
     /// invalid configuration is neither saved nor started; a running server
     /// is stopped first so its port closes instead of serving stale settings.
-    pub async fn apply(&self, config: HttpServerConfig) -> HttpServerSnapshot {
+    /// A saved file that cannot be read is replaced only with `overwrite`;
+    /// otherwise the server stops and the status turns `LoadFailed`, so
+    /// Settings can ask.
+    pub async fn apply(&self, config: HttpServerConfig, overwrite: bool) -> HttpServerSnapshot {
         {
             let mut lifecycle = self.lifecycle.lock().await;
             if self.shutting_down.load(Ordering::SeqCst) {
@@ -135,6 +138,17 @@ impl HttpServerController {
             {
                 self.stop(&mut lifecycle).await;
                 self.set_status(HttpServerStatus::Invalid { code });
+                drop(lifecycle);
+                return self.snapshot().await;
+            }
+            // Read the file again: it can break after `start_saved` read it.
+            if !overwrite
+                && let Some(path) = &self.path
+                && let Err(error) = HttpServerConfig::load_from(path)
+            {
+                tracing::warn!("could not read HTTP server settings: {error}");
+                self.stop(&mut lifecycle).await;
+                self.set_status(HttpServerStatus::LoadFailed);
                 drop(lifecycle);
                 return self.snapshot().await;
             }
@@ -255,9 +269,10 @@ pub async fn get_http_server_state(
 #[tauri::command]
 pub async fn apply_http_server_config(
     config: HttpServerConfig,
+    overwrite: bool,
     controller: tauri::State<'_, Arc<HttpServerController>>,
 ) -> Result<HttpServerSnapshot, String> {
-    Ok(controller.apply(config).await)
+    Ok(controller.apply(config, overwrite).await)
 }
 
 #[cfg(test)]

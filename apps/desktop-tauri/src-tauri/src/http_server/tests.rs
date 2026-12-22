@@ -110,7 +110,7 @@ fn invalid_enabled_settings_are_neither_saved_nor_started() {
         let controller = HttpServerController::new(Some(path.clone()));
         let mut config = enabled(free_port());
         config.host = "0.0.0.0".to_string();
-        let snapshot = controller.apply(config).await;
+        let snapshot = controller.apply(config, false).await;
         assert_eq!(
             snapshot.status,
             HttpServerStatus::Invalid {
@@ -136,14 +136,14 @@ fn invalid_apply_stops_the_running_server_and_keeps_the_saved_config() {
         // `apply` does — the TOCTOU race behind the os error 10048 flake.
         // Re-apply on a fresh port when the first bind loses that race, at
         // most three attempts; the applies below reuse the bound port.
-        let mut snapshot = controller.apply(lan.clone()).await;
+        let mut snapshot = controller.apply(lan.clone(), false).await;
         for _ in 1..3 {
             if !start_failed_on_busy_port(&snapshot.status) {
                 break;
             }
             port = free_port();
             lan.port = port;
-            snapshot = controller.apply(lan.clone()).await;
+            snapshot = controller.apply(lan.clone(), false).await;
         }
         assert!(
             matches!(snapshot.status, HttpServerStatus::Running { .. }),
@@ -160,7 +160,7 @@ fn invalid_apply_stops_the_running_server_and_keeps_the_saved_config() {
         let mut invalid = lan.clone();
         invalid.host = "0.0.0.0".to_string();
         invalid.allow_plain_http = false;
-        let snapshot = controller.apply(invalid).await;
+        let snapshot = controller.apply(invalid, false).await;
         assert_eq!(
             snapshot.status,
             HttpServerStatus::Invalid {
@@ -182,7 +182,7 @@ fn invalid_apply_stops_the_running_server_and_keeps_the_saved_config() {
         );
 
         // A valid apply recovers from the invalid state.
-        let snapshot = controller.apply(lan.clone()).await;
+        let snapshot = controller.apply(lan.clone(), false).await;
         assert!(matches!(snapshot.status, HttpServerStatus::Running { .. }));
         assert_eq!(
             status_line(port, "/", None).await.as_deref(),
@@ -203,7 +203,7 @@ fn pathless_controller_never_saves_nor_binds() {
         assert_eq!(snapshot.config, HttpServerConfig::default());
 
         let port = free_port();
-        let snapshot = controller.apply(enabled(port)).await;
+        let snapshot = controller.apply(enabled(port), false).await;
         assert_eq!(snapshot.status, HttpServerStatus::SaveFailed);
         assert_eq!(
             snapshot.config,
@@ -223,7 +223,7 @@ fn server_starts_restarts_on_change_stops_on_disable_and_on_shutdown() {
         let path = temp_config_path();
         let controller = HttpServerController::new(Some(path.clone()));
         let first_port = free_port();
-        let snapshot = controller.apply(enabled(first_port)).await;
+        let snapshot = controller.apply(enabled(first_port), false).await;
         assert_eq!(
             snapshot.status,
             HttpServerStatus::Running {
@@ -252,7 +252,7 @@ fn server_starts_restarts_on_change_stops_on_disable_and_on_shutdown() {
 
         let mut new_token = enabled(first_port);
         new_token.token = "rotated-token".to_string();
-        let snapshot = controller.apply(new_token).await;
+        let snapshot = controller.apply(new_token, false).await;
         assert_eq!(
             snapshot.status,
             HttpServerStatus::Running {
@@ -262,7 +262,7 @@ fn server_starts_restarts_on_change_stops_on_disable_and_on_shutdown() {
         );
 
         let second_port = free_port();
-        let snapshot = controller.apply(enabled(second_port)).await;
+        let snapshot = controller.apply(enabled(second_port), false).await;
         assert!(matches!(snapshot.status, HttpServerStatus::Running { .. }));
         assert!(wait_closed(first_port).await, "old listener is released");
         assert_eq!(
@@ -272,12 +272,12 @@ fn server_starts_restarts_on_change_stops_on_disable_and_on_shutdown() {
 
         let mut disabled = enabled(second_port);
         disabled.enabled = false;
-        let snapshot = controller.apply(disabled).await;
+        let snapshot = controller.apply(disabled, false).await;
         assert_eq!(snapshot.status, HttpServerStatus::Stopped);
         assert!(wait_closed(second_port).await);
 
         // A fresh controller (next app launch) starts from the saved file.
-        controller.apply(enabled(second_port)).await;
+        controller.apply(enabled(second_port), false).await;
         controller.shutdown();
         assert!(wait_closed(second_port).await, "shutdown releases the port");
         let relaunched = HttpServerController::new(Some(path.clone()));
@@ -292,7 +292,7 @@ fn server_starts_restarts_on_change_stops_on_disable_and_on_shutdown() {
         relaunched.shutdown();
         assert!(wait_closed(second_port).await);
         let late_port = free_port();
-        let snapshot = relaunched.apply(enabled(late_port)).await;
+        let snapshot = relaunched.apply(enabled(late_port), false).await;
         assert_eq!(snapshot.status, HttpServerStatus::Stopped);
         assert!(
             wait_closed(late_port).await,
@@ -312,7 +312,7 @@ fn port_conflicts_and_corrupt_settings_surface_without_touching_the_file() {
         let busy = std::net::TcpListener::bind("127.0.0.1:0").expect("busy port");
         let busy_port = u32::from(busy.local_addr().expect("addr").port());
         let controller = HttpServerController::new(Some(temp_config_path()));
-        let snapshot = controller.apply(enabled(busy_port)).await;
+        let snapshot = controller.apply(enabled(busy_port), false).await;
         assert!(
             matches!(snapshot.status, HttpServerStatus::StartFailed { .. }),
             "{:?}",
@@ -327,6 +327,49 @@ fn port_conflicts_and_corrupt_settings_surface_without_touching_the_file() {
         let snapshot = controller.start_saved().await;
         assert_eq!(snapshot.status, HttpServerStatus::LoadFailed);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "invalid");
+    });
+}
+
+#[test]
+fn a_file_that_breaks_after_startup_is_replaced_only_on_request() {
+    run(async {
+        let path = temp_config_path();
+        let controller = HttpServerController::new(Some(path.clone()));
+        let mut port = free_port();
+        let mut snapshot = controller.apply(enabled(port), false).await;
+        for _ in 1..3 {
+            if !start_failed_on_busy_port(&snapshot.status) {
+                break;
+            }
+            port = free_port();
+            snapshot = controller.apply(enabled(port), false).await;
+        }
+        assert!(
+            matches!(snapshot.status, HttpServerStatus::Running { .. }),
+            "{:?}",
+            snapshot.status
+        );
+
+        std::fs::write(&path, "invalid").unwrap();
+        let mut changed = enabled(port);
+        changed.token = "rotated-token".to_string();
+        let snapshot = controller.apply(changed.clone(), false).await;
+        assert_eq!(snapshot.status, HttpServerStatus::LoadFailed);
+        assert_eq!(snapshot.config, enabled(port), "the draft is not adopted");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "invalid");
+        assert!(wait_closed(port).await, "the status says it is stopped");
+
+        let snapshot = controller.apply(changed.clone(), true).await;
+        assert!(
+            matches!(snapshot.status, HttpServerStatus::Running { .. }),
+            "{:?}",
+            snapshot.status
+        );
+        assert_eq!(
+            HttpServerConfig::load_from(&path).expect("saved settings"),
+            changed
+        );
+        controller.shutdown();
     });
 }
 

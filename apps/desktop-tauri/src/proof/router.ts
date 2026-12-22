@@ -186,10 +186,15 @@ export function createProofRouter(
     status: { state: "stopped" },
   };
   // Mirrors only the token rule of the shell's validation; enough for scenarios.
-  const applyHttpServer = (config: HttpServerConfig): HttpServerSnapshot => {
+  let httpServerFileBroken = scenario.httpServerFileBreaks ?? false;
+  const applyHttpServer = (config: HttpServerConfig, overwrite: boolean): HttpServerSnapshot => {
     if (config.enabled && config.token.trim() === "") {
       return { ...httpServer, status: { state: "invalid", code: "invalidToken" } };
     }
+    if (httpServerFileBroken && !overwrite) {
+      return { ...httpServer, status: { state: "loadFailed" } };
+    }
+    httpServerFileBroken = false;
     const host = config.host.trim() === "localhost" ? "127.0.0.1" : config.host.trim();
     httpServer = {
       config,
@@ -285,7 +290,10 @@ export function createProofRouter(
     get_stay_awake_status: () => false,
     get_http_server_state: () => httpServer,
     apply_http_server_config: (args) =>
-      applyHttpServer(argsRecord(args.config) as unknown as HttpServerConfig),
+      applyHttpServer(
+        argsRecord(args.config) as unknown as HttpServerConfig,
+        args.overwrite === true,
+      ),
     get_system_accent_color: () => "#4c8bf5",
     get_system_theme: () => options.systemTheme ?? "dark",
     // A fixed 1080p desktop minus the taskbar: headless browsers report a
