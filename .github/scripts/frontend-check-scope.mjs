@@ -26,6 +26,7 @@ export const FRONTEND_READS = [
   "rust/src/locale/",
   "rust/src/core/provider/spec.rs",
   "apps/desktop-tauri/src-tauri/Cargo.toml",
+  "apps/desktop-tauri/src-tauri/tauri.conf.json",
   "apps/desktop-tauri/src-tauri/src/commands/bridge/fixtures/",
   ".github/scripts/",
   ".github/workflows/frontend-check.yml",

@@ -28,6 +28,67 @@ function Assert-Throws {
     try { & $Block } catch { $thrown = $true }
     Assert-True $thrown $Message
 }
+
+# vite.config.ts is held to one shape instead of being lexed, so that every line starts in code: it has no
+# multi-line strings (no backtick, no trailing backslash) and no block comments (a slash-star is allowed only
+# inside the exact globs listed below). The handler starts its own line, so a line comment cannot precede it.
+# This catches an accidental removal or disabling, not dead code, an unused object or a later override.
+$viteHandlerPattern = '(?m)^[ \t]*errorHandler:\s*\(err\)\s*=>\s*\{\s*throw\s+err;\s*\}'
+$viteGlobs = '"./dist/**/*.map"', '"src/**/*.{test,spec}.{ts,tsx}"'
+function Assert-ViteSentryErrorHandler {
+    param([Parameter(Mandatory)][string]$Text)
+    Assert-True ($Text -notmatch '`|\\\r?\n') 'vite.config.ts has no multi-line strings: remove the backtick or the trailing backslash'
+    $withoutGlobs = $Text
+    foreach ($glob in $viteGlobs) { $withoutGlobs = $withoutGlobs.Replace($glob, '""') }
+    Assert-True (-not $withoutGlobs.Contains('/*')) 'vite.config.ts uses line comments only; add a new glob containing slash-star to $viteGlobs in scripts/release-pipeline.tests.ps1'
+    Assert-True ($Text -cmatch $viteHandlerPattern) 'Sentry upload errors fail the build: keep "errorHandler: (err) => { throw err; }" in vite.config.ts, starting on its own line'
+}
+
+function Assert-ReleaseDebugProfile {
+    param([Parameter(Mandatory)][string]$Text)
+    $section = [regex]::Match($Text, '(?ms)^[ \t]*\[profile\.release\][ \t]*(?:#[^\r\n]*)?\r?\n(?<body>.*?)(?=^[ \t]*\[|\z)')
+    Assert-True $section.Success 'root release profile exists'
+    $body = $section.Groups['body'].Value
+    Assert-True ($body -match '(?m)^[ \t]*debug[ \t]*=[ \t]*"line-tables-only"[ \t]*(?:#[^\r\n]*)?\r?$') 'release profile writes PDB debug info'
+    Assert-True ($body -match '(?m)^[ \t]*strip[ \t]*=[ \t]*"none"[ \t]*(?:#[^\r\n]*)?\r?$') 'release profile preserves debug info'
+}
+
+# Blanks comment tokens and keeps offsets and newlines, so commented-out code cannot satisfy a text check.
+function Remove-PowerShellComments {
+    param([Parameter(Mandatory)][string]$Text)
+    $tokens = $null
+    $parseErrors = $null
+    [System.Management.Automation.Language.Parser]::ParseInput($Text, [ref]$tokens, [ref]$parseErrors) | Out-Null
+    $chars = $Text.ToCharArray()
+    # A comment inside $( ) in an expandable string is only in that token's NestedTokens, so walk those too.
+    $pending = [System.Collections.Generic.Queue[object]]::new()
+    foreach ($token in $tokens) { $pending.Enqueue($token) }
+    while ($pending.Count -gt 0) {
+        $token = $pending.Dequeue()
+        if ($token -is [System.Management.Automation.Language.StringExpandableToken] -and $null -ne $token.NestedTokens) {
+            foreach ($nested in $token.NestedTokens) { $pending.Enqueue($nested) }
+        }
+        if ($token.Kind -ne [System.Management.Automation.Language.TokenKind]::Comment) { continue }
+        for ($i = $token.Extent.StartOffset; $i -lt $token.Extent.EndOffset; $i++) {
+            if ($chars[$i] -ne [char]13 -and $chars[$i] -ne [char]10) { $chars[$i] = [char]32 }
+        }
+    }
+    return [string]::new($chars)
+}
+
+function Assert-SentryBuilderWiring {
+    param([Parameter(Mandatory)][string]$Text)
+    $code = Remove-PowerShellComments $Text
+    Assert-True ($code -match '"debug-files",\s*"upload"') 'release build uploads PDBs to Sentry'
+    Assert-True ($code -match [regex]::Escape('Get-SentryDebugFilesTarget -Org $env:SENTRY_ORG -Project $env:SENTRY_DESKTOP_PROJECT')) 'release build resolves the Sentry target through the shared helper'
+    Assert-True ($code -match '"debug-files",\s*"upload",\s*\$sentryTarget\s*,') 'release build passes the resolved target right after the debug-files upload verb'
+    $sentryGuardAt = $code.IndexOf('$sentryTarget = if ($env:SENTRY_AUTH_TOKEN) { Get-SentryDebugFilesTarget -Org $env:SENTRY_ORG -Project $env:SENTRY_DESKTOP_PROJECT } else { $null }', [StringComparison]::Ordinal)
+    $tauriStartAt = $code.IndexOf('$process = Start-Process -FilePath "cmd.exe"', [StringComparison]::Ordinal)
+    Assert-True ($sentryGuardAt -ge 0) 'release build resolves the Sentry target only under a token guard'
+    Assert-True ($tauriStartAt -ge 0) 'release build launches the Tauri build step'
+    Assert-True ($sentryGuardAt -lt $tauriStartAt) 'release build checks the Sentry target before the long Tauri build'
+}
+
 Assert-Equal (Get-NodeMajor 'v24.18.0') 24 'Node 24 major parsing'
 Assert-Equal (Assert-NodeMajor 'v24.18.0' 24) 24 'Node 24 requirement'
 Assert-Throws { Assert-NodeMajor 'v23.11.0' 24 } 'non-24 Node major rejected by release prerequisite'
@@ -64,6 +125,17 @@ Assert-Equal $assetNames[5] 'CodexBarCLI-v0.48.0-windows-x64.zip.sha256' 'CLI si
 $testRoot = Join-Path ([IO.Path]::GetTempPath()) ('win-codexbar-release-tests-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force -Path $testRoot | Out-Null
 try {
+    $cleanDist = Join-Path $testRoot 'dist[clean]'
+    [IO.Directory]::CreateDirectory($cleanDist) | Out-Null
+    Assert-NoWebviewSourceMaps -DistDir $cleanDist
+    [IO.File]::WriteAllText((Join-Path $cleanDist 'app.js'), 'fixture')
+    Assert-NoWebviewSourceMaps -DistDir $cleanDist
+    $dirtyDist = Join-Path $testRoot 'dist[dirty]'
+    [IO.Directory]::CreateDirectory((Join-Path $dirtyDist 'assets')) | Out-Null
+    [IO.File]::WriteAllText((Join-Path $dirtyDist 'assets\app.js.map'), '{}')
+    Assert-Throws { Assert-NoWebviewSourceMaps -DistDir $dirtyDist } 'nested source map rejected'
+    Assert-Throws { Assert-NoWebviewSourceMaps -DistDir (Join-Path $testRoot 'missing-dist') } 'missing dist rejected'
+
     $asset = Join-Path $testRoot 'CodexBar-0.48.0-Setup.exe'
     [IO.File]::WriteAllText($asset, 'deterministic fixture')
     $hash = Get-AssetSha256 $asset
@@ -144,6 +216,101 @@ Assert-True ($builderText -match [regex]::Escape('-WorkingDirectory $desktopAppD
 Assert-True ($builderText -notmatch '"--dir",\s*"apps\\desktop-tauri"') 'release build no longer runs pnpm from the source root'
 Assert-True ($builderText -match '\$activePnpm -ne \$expectedPnpm') 'release build rejects a pnpm other than the pinned one'
 Assert-True ($builderText -match [regex]::Escape('$env:CI = "true"')) 'release build keeps pnpm from prompting'
+Assert-True ($builderText -match '(?m)^\s*Assert-NoWebviewSourceMaps -DistDir \(Join-Path \$desktopAppDir "dist"\)\s*$') 'release build runs the source-map guard on the webview dist'
+$viteText = Get-Content -Raw -LiteralPath (Join-Path $scriptRoot '..\apps\desktop-tauri\vite.config.ts')
+$handler = 'errorHandler: (err) => { throw err; }'
+Assert-ViteSentryErrorHandler $handler
+Assert-ViteSentryErrorHandler ("// Release.`r`nconst map = [`"./dist/**/*.map`", `"src/**/*.{test,spec}.{ts,tsx}`"]; // note`r`n  errorHandler: (err) => {`r`n    throw err;`r`n  },`r`n")
+$inactive = @(
+    "/*`r`n$handler`r`n*/",
+    "// $handler`r`n",
+    "const x = 1; // $handler",
+    "errorHandler: (err) => {`n  // throw err;`n},",
+    "const ratio = a. delete ! / 2; /*`n$handler`n*/",
+    "/* `"src/**/*.ts`"`n$handler`n*/",
+    'sentryVitePlugin({ telemetry: false })',
+    ('const s = `' + "`n$handler`n" + '`;'),
+    ('const note = ''"**/'';/*"' + "`n$handler`n*/"),
+    ('const s = "\' + "`r`n$handler\`r`n" + '";')
+)
+foreach ($fixture in $inactive) {
+    Assert-Throws { Assert-ViteSentryErrorHandler $fixture } "inactive handler rejected: $fixture"
+}
+Assert-ViteSentryErrorHandler $viteText
+$activeHandler = [regex]::Match($viteText, $viteHandlerPattern).Value
+$handlerMutants = @(
+    "/*$activeHandler*/",
+    ($activeHandler -replace '(?m)^', '//'),
+    '',
+    $activeHandler.Replace('throw err;', '// throw err;')
+)
+foreach ($mutant in $handlerMutants) {
+    Assert-Throws { Assert-ViteSentryErrorHandler $viteText.Replace($activeHandler, $mutant) } "vite.config.ts mutant rejected: '$mutant'"
+}
+Assert-True ($releaseWorkflowText -match [regex]::Escape('SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}')) 'release workflow reads the Sentry token from a secret'
+$rootCargoText = Get-Content -Raw -LiteralPath (Join-Path (Split-Path -Parent $scriptRoot) 'Cargo.toml')
+foreach ($eol in @("`n", "`r`n")) {
+    $dev = '[profile.dev]' + $eol + 'debug = "line-tables-only"' + $eol + 'strip = "none"' + $eol
+    $release = '[profile.release]' + $eol + 'debug = "line-tables-only"' + $eol + 'strip = "none"' + $eol
+    Assert-ReleaseDebugProfile ($dev + $release)
+    Assert-ReleaseDebugProfile ($dev + $release + '[profile.release.package."*"]' + $eol + 'debug = false' + $eol)
+    Assert-Throws { Assert-ReleaseDebugProfile $dev } 'dev profile alone rejected'
+    Assert-Throws { Assert-ReleaseDebugProfile ($dev + ($release.Replace('debug = "line-tables-only"', ''))) } 'missing release debug rejected'
+    Assert-Throws { Assert-ReleaseDebugProfile ($dev + ($release.Replace('debug = "line-tables-only"', 'debug = false'))) } 'wrong release debug rejected'
+    Assert-Throws { Assert-ReleaseDebugProfile ($dev + ($release.Replace('strip = "none"', ''))) } 'missing release strip rejected'
+    Assert-Throws { Assert-ReleaseDebugProfile ($dev + ($release.Replace('strip = "none"', 'strip = "symbols"'))) } 'wrong release strip rejected'
+}
+Assert-ReleaseDebugProfile $rootCargoText
+Assert-Equal (Get-SentryDebugFilesTarget -Org 'nesszer' -Project 'win-codexbar-desktop') 'nesszer/win-codexbar-desktop' 'Sentry target joins org and project'
+Assert-Equal (Get-SentryDebugFilesTarget -Org ' nesszer ' -Project ' win-codexbar-desktop ') 'nesszer/win-codexbar-desktop' 'Sentry target trims blanks'
+Assert-Throws { Get-SentryDebugFilesTarget -Org '' -Project 'win-codexbar-desktop' } 'empty Sentry org rejected'
+Assert-Throws { Get-SentryDebugFilesTarget -Org '   ' -Project 'win-codexbar-desktop' } 'whitespace-only Sentry org rejected'
+Assert-Throws { Get-SentryDebugFilesTarget -Org 'nesszer' -Project '' } 'empty Sentry project rejected'
+Assert-Throws { Get-SentryDebugFilesTarget } 'missing Sentry values rejected'
+Assert-True ($builderText -notmatch '\$\(\$env:SENTRY_ORG\)\s*/|\$env:SENTRY_ORG\s*/') 'release build never builds the Sentry target inline'
+Assert-SentryBuilderWiring $builderText
+
+# Mutation checks: each mutant keeps the text but comments part of it out, so it must be rejected.
+$sentryGuardLine = '$sentryTarget = if ($env:SENTRY_AUTH_TOKEN) { Get-SentryDebugFilesTarget -Org $env:SENTRY_ORG -Project $env:SENTRY_DESKTOP_PROJECT } else { $null }'
+$tauriLine = '$process = Start-Process -FilePath "cmd.exe"'
+$sentryFixture = @'
+$sentryTarget = if ($env:SENTRY_AUTH_TOKEN) { Get-SentryDebugFilesTarget -Org $env:SENTRY_ORG -Project $env:SENTRY_DESKTOP_PROJECT } else { $null }
+$process = Start-Process -FilePath "cmd.exe"
+Invoke-Native $pnpm.Source @(
+    "exec", "sentry-cli", "debug-files", "upload",
+    $sentryTarget,
+    "--wait"
+)
+'@
+Assert-SentryBuilderWiring $sentryFixture
+$mutations = @(
+    @($sentryGuardLine, "# $sentryGuardLine"),
+    @($sentryGuardLine, "<#`n$sentryGuardLine`n#>"),
+    @($tauriLine, "# $tauriLine"),
+    @('"debug-files", "upload",', '# "debug-files", "upload",'),
+    @('"debug-files", "upload",', '<# "debug-files", "upload", #>'),
+    @('$sentryTarget,', '# $sentryTarget,'),
+    @('$sentryTarget,', '<# $sentryTarget, #>')
+)
+foreach ($mutation in $mutations) {
+    $mutant = $sentryFixture.Replace($mutation[0], $mutation[1])
+    Assert-Throws { Assert-SentryBuilderWiring $mutant } "commented-out builder text rejected: $($mutation[1])"
+}
+Assert-Equal (Remove-PowerShellComments '$a = "#kept" # gone') ('$a = "#kept" ' + (' ' * 6)) 'comment blanked, quoted hash kept'
+Assert-Equal (Remove-PowerShellComments '"a $( "b $( <# gone #> 1 ) c" ) d"') ('"a $( "b $( ' + (' ' * 10) + ' 1 ) c" ) d"') 'comment in a nested string subexpression blanked'
+foreach ($eol in @("`n", "`r`n")) {
+    Assert-Equal (Remove-PowerShellComments ('"a $( # gone' + $eol + '1 ) b"')) ('"a $( ' + (' ' * 6) + $eol + '1 ) b"') 'comment in a string subexpression blanked'
+    Assert-Equal (Remove-PowerShellComments ('@"' + $eol + '$( # gone' + $eol + '1 )' + $eol + '"@')) ('@"' + $eol + '$( ' + (' ' * 6) + $eol + '1 )' + $eol + '"@') 'comment in a here-string subexpression blanked'
+}
+# The upload arguments survive only in a nested comment, so the builder text must be rejected.
+$noUploadFixture = $sentryFixture.Replace('"debug-files", "upload",', '"debug", "files",')
+$nestedComment = 'a $( # "debug-files", "upload", $sentryTarget,' + "`n1 ) b"
+foreach ($quoted in @(('"' + $nestedComment + '"'), ("@`"`n" + $nestedComment + "`n`"@"))) {
+    $mutant = $noUploadFixture + "`n" + '$x = ' + $quoted
+    Assert-Throws { Assert-SentryBuilderWiring $mutant } "nested-comment builder text rejected: $quoted"
+}
+Assert-True ($releaseWorkflowText -match [regex]::Escape('SENTRY_ORG: nesszer')) 'release workflow sets the Sentry org'
+Assert-True ($releaseWorkflowText -match [regex]::Escape('SENTRY_DESKTOP_PROJECT: win-codexbar-desktop')) 'release workflow sets the desktop Sentry project'
 Assert-True ($prerequisiteText -match '(?s)function Add-PrerequisitePath.*?if \(\$AssertOnly\) \{\s*return') 'AssertOnly does not persist PATH changes'
 $verifierText = Get-Content -Raw -LiteralPath (Join-Path $scriptRoot 'verify-windows-executables.ps1')
 Assert-True ($verifierText -match 'Get-DynamicCrtImports \(Get-PeImportedDllNames') 'executable verifier rejects dynamic CRT imports'

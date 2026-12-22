@@ -237,6 +237,7 @@ export function baseSettings(overrides: Partial<SettingsSnapshot> = {}): Setting
     trayPanelMovable: false,
     powertoysStatusPipeEnabled: false,
     shareUsageWithCli: false,
+    errorReportingEnabled: false,
     claudeAvoidKeychainPrompts: false,
     claudeSwapEnabled: false,
     claudeSwapExecutablePath: "",

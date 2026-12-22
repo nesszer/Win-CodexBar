@@ -131,6 +131,7 @@ function settings(overrides: Partial<SettingsSnapshot> = {}): SettingsSnapshot {
     trayPanelMovable: false,
     powertoysStatusPipeEnabled: false,
     shareUsageWithCli: false,
+    errorReportingEnabled: false,
     claudeAvoidKeychainPrompts: false,
     codexSparkUsageVisible: true,
     disableKeychainAccess: false,

@@ -17,6 +17,7 @@ export type { DailyCostPoint } from "../generated/DailyCostPoint";
 export type { DailyTokenPoint } from "../generated/DailyTokenPoint";
 export type { DailyUsageBreakdown } from "../generated/DailyUsageBreakdown";
 export type { DetectedBrowserBridge } from "../generated/DetectedBrowserBridge";
+export type { ErrorReportingConfigBridge } from "../generated/ErrorReportingConfigBridge";
 export type { GeminiCliStatus } from "../generated/GeminiCliStatus";
 export type { JetbrainsIde } from "../generated/JetbrainsIde";
 export type { KiroStatus } from "../generated/KiroStatus";

@@ -117,6 +117,7 @@
   "trayPanelMovable": true,
   "powertoysStatusPipeEnabled": true,
   "shareUsageWithCli": true,
+  "errorReportingEnabled": true,
   "claudeAvoidKeychainPrompts": true,
   "claudeSwapEnabled": true,
   "claudeSwapExecutablePath": "C:\\Tools\\cswap.exe",

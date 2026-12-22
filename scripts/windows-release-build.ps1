@@ -270,6 +270,8 @@ $cargo = Get-Command cargo -ErrorAction Stop
 $rustcCmd = Get-Command rustc -ErrorAction Stop
 $pnpm = Require-Command "pnpm"
 . (Join-Path $PSScriptRoot 'release-pipeline-common.ps1')
+# Check the Sentry PDB upload target before the long build, not after it.
+$sentryTarget = if ($env:SENTRY_AUTH_TOKEN) { Get-SentryDebugFilesTarget -Org $env:SENTRY_ORG -Project $env:SENTRY_DESKTOP_PROJECT } else { $null }
 # Same floor as install-release-prerequisites.ps1 ($nodeFallbackVersion).
 $minimumNodeVersion = 'v24.22.1'
 $node = Require-Command "node"
@@ -429,6 +431,33 @@ try {
             Get-Content $tauriBuildErrLog -Tail 200
         }
         throw "pnpm tauri build exited with code $tauriExitCode"
+    }
+
+    # The webview source maps are uploaded to Sentry, never embedded in the shipped exe.
+    Assert-NoWebviewSourceMaps -DistDir (Join-Path $desktopAppDir "dist")
+
+    # Release builds keep debug info in a separate PDB. The token-gated step uploads
+    # this build's desktop exe and its PDB to Sentry by name: the persisted target dir
+    # also holds copies from earlier builds (codexbar.exe, codexbar-desktop.exe).
+    if ($env:SENTRY_AUTH_TOKEN) {
+        $sourcePdb = Join-Path $releaseBinDir "codexbar_desktop_tauri.pdb"
+        if (-not (Test-Path $sourcePdb)) {
+            throw "Missing $sourcePdb; the release build must keep debug info for Sentry."
+        }
+        $symbolFiles = @(Get-Item -LiteralPath $sourceExe, $sourcePdb)
+        Write-Host "Uploading $($symbolFiles.Count) debug files to Sentry project $sentryTarget"
+        Push-Location -LiteralPath $desktopAppDir
+        try {
+            Invoke-Native $pnpm.Source (@(
+                "exec", "sentry-cli", "debug-files", "upload",
+                $sentryTarget,
+                "--wait"
+            ) + @($symbolFiles.FullName))
+        } finally {
+            Pop-Location
+        }
+    } else {
+        Write-Host "SENTRY_AUTH_TOKEN is not set; skipping the Sentry PDB upload."
     }
 
     $desktopExe = Join-Path $releaseBinDir "codexbar.exe"

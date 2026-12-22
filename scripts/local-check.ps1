@@ -289,20 +289,40 @@ if ($Slice -ne '') {
     try {
         if ($Slice -in @('ci', 'ci-rust-checks')) {
             Invoke-Step "CircleCI helper tests" "powershell.exe" @("-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", "scripts\circleci-pr.tests.ps1")
+            Invoke-Step "Release pipeline helper tests" "powershell.exe" @("-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", "scripts\release-pipeline.tests.ps1")
             Invoke-Step "Rust format check" "cargo" @("fmt", "--all", "--check")
             Invoke-Step "GitHub write-safety tests" (Resolve-GitBash) @("scripts/gh-safe.tests.sh")
         }
         if ($Slice -in @('ci', 'ci-frontend')) {
+            # FRONTEND_TEST_SHARD (for example 2/2) splits Vitest across parallel
+            # frontend-check jobs. Only -Slice ci-frontend reads it, so -Slice ci
+            # always runs everything. Shard 1 (or no shard) runs every frontend
+            # step; the other shards run only the install and their part of the tests.
+            $testShard = ''
+            if ($Slice -eq 'ci-frontend') { $testShard = [string]$env:FRONTEND_TEST_SHARD }
+            $fullFrontend = $true
+            if ($testShard -ne '') {
+                if ($testShard -notmatch '^([1-9]\d*)/([1-9]\d*)$' -or [int]$Matches[1] -gt [int]$Matches[2]) { throw "FRONTEND_TEST_SHARD '$testShard' must look like 1/2." }
+                $shardIndex = [int]$Matches[1]
+                $testShard = "$shardIndex/$([int]$Matches[2])"
+                $fullFrontend = ($shardIndex -eq 1)
+            }
+            $testArgs = @("--dir", "apps/desktop-tauri", "test")
+            if ($testShard -ne '') { $testArgs += "--shard=$testShard" }
             # Forward slashes: GitHub's Linux frontend-check job runs this slice under pwsh.
-            Invoke-Step "Interaction guard script tests" "node" @("--test", ".github/scripts/interaction-guard.test.mjs")
-            Invoke-Step "Frontend check scope tests" "node" @("--test", ".github/scripts/frontend-check-scope.test.mjs")
+            if ($fullFrontend) {
+                Invoke-Step "Interaction guard script tests" "node" @("--test", ".github/scripts/interaction-guard.test.mjs")
+                Invoke-Step "Frontend check scope tests" "node" @("--test", ".github/scripts/frontend-check-scope.test.mjs")
+            }
             Invoke-Step "Frontend install" "pnpm" @("--dir", "apps/desktop-tauri", "install", "--frozen-lockfile")
-            Invoke-Step "Third-party notices freshness" "pnpm" @("--dir", "apps/desktop-tauri", "run", "notices:check")
-            Invoke-Step "Frontend Oxlint" "pnpm" @("--dir", "apps/desktop-tauri", "run", "lint")
-            Invoke-Step "Anti-slop tooling type check" "pnpm" @("--dir", "apps/desktop-tauri", "run", "check:anti-slop")
-            Invoke-Step "Anti-slop rule tests" "pnpm" @("--dir", "apps/desktop-tauri", "run", "test:anti-slop")
-            Invoke-Step "Frontend type check / build" "pnpm" @("--dir", "apps/desktop-tauri", "run", "build")
-            Invoke-Step "Frontend tests" "pnpm" @("--dir", "apps/desktop-tauri", "test")
+            if ($fullFrontend) {
+                Invoke-Step "Third-party notices freshness" "pnpm" @("--dir", "apps/desktop-tauri", "run", "notices:check")
+                Invoke-Step "Frontend Oxlint" "pnpm" @("--dir", "apps/desktop-tauri", "run", "lint")
+                Invoke-Step "Anti-slop tooling type check" "pnpm" @("--dir", "apps/desktop-tauri", "run", "check:anti-slop")
+                Invoke-Step "Anti-slop rule tests" "pnpm" @("--dir", "apps/desktop-tauri", "run", "test:anti-slop")
+                Invoke-Step "Frontend type check / build" "pnpm" @("--dir", "apps/desktop-tauri", "run", "build")
+            }
+            Invoke-Step "Frontend tests" "pnpm" $testArgs
         }
         # Clippy belongs to ci-rust-checks but runs after the frontend steps, so
         # -Slice ci keeps its order: fast checks first, workspace compiles last.

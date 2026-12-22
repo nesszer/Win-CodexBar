@@ -2,7 +2,7 @@
   "name": "desktop-tauri",
   "private": true,
   "version": "0.87.0",
-  "packageManager": "pnpm@11.25.0",
+  "packageManager": "pnpm@11.29.1",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -26,6 +26,7 @@
     "tauri:build:debug": "tauri build --debug --no-bundle"
   },
   "dependencies": {
+    "@sentry/react": "11.28.0",
     "@tauri-apps/api": "2.10.1",
     "@tauri-apps/plugin-dialog": "2.7.2",
     "react": "18.3.1",
@@ -33,6 +34,8 @@
   },
   "devDependencies": {
     "@oxlint/plugins": "1.78.0",
+    "@sentry/cli": "4.9.0",
+    "@sentry/vite-plugin": "11.28.0",
     "@tauri-apps/cli": "2.10.1",
     "@testing-library/jest-dom": "6.6.3",
     "@testing-library/react": "16.1.0",

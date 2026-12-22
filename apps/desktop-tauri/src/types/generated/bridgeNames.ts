@@ -48,6 +48,7 @@ export const COMMANDS = {
   get_currency_rates: "get_currency_rates",
   get_current_surface_state: "get_current_surface_state",
   get_deepseek_pricing_status: "get_deepseek_pricing_status",
+  get_error_reporting_config: "get_error_reporting_config",
   get_gemini_cli_signed_in: "get_gemini_cli_signed_in",
   get_hooks_config: "get_hooks_config",
   get_http_server_state: "get_http_server_state",
