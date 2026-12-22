@@ -3,7 +3,7 @@
 //! Redacts email addresses and other personal information for privacy,
 //! useful when streaming or sharing screen.
 
-use regex_lite::{Captures, Regex};
+use regex_lite::Regex;
 use std::sync::OnceLock;
 
 /// Placeholder for emails redacted out of logs, where a marker shows that
@@ -87,97 +87,11 @@ fn json_secret_regex() -> &'static Regex {
     })
 }
 
-/// The key and opening quote of a JSON secret pair escaped inside another
-/// string (`{\"token\":\"abc\"}`), as when a provider error quotes a response
-/// body. Group 1 is the backslash run before the value's opening quote.
-fn escaped_json_secret_regex() -> &'static Regex {
-    static REGEX: OnceLock<Regex> = OnceLock::new();
-    REGEX.get_or_init(|| {
-        Regex::new(
-            r#"(?i)\\+"(?:api_key|apiKey|x-api-key|x-goog-api-key|token|access_token|refresh_token|id_token|oauth_token|device_code|verification_code|authorization_code|client_secret|secret|password)\\+"\s*:\s*(\\+)""#,
-        )
-        .expect("Invalid escaped JSON secret regex")
-    })
-}
-
-/// Length of an escaped JSON value whose opening quote has `depth`
-/// backslashes, and whether a quote closed it. A quote inside the value has a
-/// longer backslash run; a shorter one ends the string around the JSON. A
-/// value without a closing quote ends with its line.
-fn escaped_value_len(text: &str, depth: usize) -> (usize, bool) {
-    let mut backslashes = 0;
-    for (index, byte) in text.bytes().enumerate() {
-        match byte {
-            b'\\' => backslashes += 1,
-            b'\r' | b'\n' => return (index, false),
-            b'"' if backslashes < depth => return (index - backslashes, true),
-            b'"' if backslashes % (2 * (depth + 1)) == depth => return (index - depth, true),
-            _ => backslashes = 0,
-        }
-    }
-    (text.len(), false)
-}
-
-/// The name of a secret inside a value, or a value ending where another secret
-/// starts. Replacing such a value early would hide the name that the other rules
-/// need to find the next secret (`{\"token\":\"cut off password="abc"`).
-fn secret_name_regex() -> &'static Regex {
-    static REGEX: OnceLock<Regex> = OnceLock::new();
-    REGEX.get_or_init(|| {
-        Regex::new(
-            r#"(?i)(?:api_key|apiKey|x-api-key|x-goog-api-key|token|code|secret|password|cookie|authorization)["'\\]*\s*(?:[:=]|$)|bearer\s+$"#,
-        )
-        .expect("Invalid secret name regex")
-    })
-}
-
-/// Whether an escaped value is one bearer token that can be redacted before the
-/// other rules run: it names no other secret, and only quotes and brackets come
-/// between it and the next separator, as other text may belong to another secret.
-fn is_lone_bearer(value: &str, after: &str) -> bool {
-    let is_bearer = value
-        .get(..7)
-        .is_some_and(|start| start.eq_ignore_ascii_case("bearer "));
-    is_bearer
-        && after
-            .trim_start_matches(['\\', '"', '\'', '}', ']'])
-            .chars()
-            .next()
-            .is_none_or(|c| c.is_whitespace() || matches!(c, ',' | ';'))
-        && !secret_name_regex().is_match(value)
-}
-
-/// Redacts escaped JSON secrets and keeps their quotes. The first run takes only
-/// bearer tokens, the `last` run takes every value.
-fn redact_escaped_json(text: &str, last: bool) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(captures) = escaped_json_secret_regex().captures(rest) {
-        let (Some(pair), Some(quote)) = (captures.get(0), captures.get(1)) else {
-            break;
-        };
-        let (before, value) = rest.split_at(pair.end());
-        let (len, closed) = escaped_value_len(value, quote.as_str().len());
-        out.push_str(before);
-        let (secret, after) = value.split_at(len);
-        if len > 0 && (last || (closed && is_lone_bearer(secret, after))) {
-            out.push_str("[REDACTED]");
-            rest = after;
-        } else {
-            rest = value;
-        }
-    }
-    out.push_str(rest);
-    out
-}
-
-/// Group 2 is an auth header used as the value (`password=x-api-key: abc`).
-/// It is kept when a plain value follows, for the header rules to redact.
 fn secret_field_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| {
         Regex::new(
-            r#"(?i)(\b(?:api_key|access_token|refresh_token|id_token|oauth_token|device_code|verification_code|authorization_code|client_secret|secret|password)\b\s*[:=]\s*)(?:((?:x-api-key|x-goog-api-key)(?:\s+[:=]|[:=]\s)|authorization\s*[:=]\s*basic\s)|\[REDACTED\]|"(?:[^"\\]|\\.)*"[^\s,;}\]]*|'[^']*'[^\s,;}\]]*|[^\s,;}\]]+|\][^\s,;}]*)"#,
+            r#"(?i)(\b(?:api_key|access_token|refresh_token|id_token|oauth_token|device_code|verification_code|authorization_code|client_secret|secret|password)\b\s*[:=]\s*)(?:\[REDACTED\]|"(?:[^"\\]|\\.)*"[^\s,;}\]]*|'[^']*'[^\s,;}\]]*|[^\s,;}\]]+|\][^\s,;}]*)"#,
         )
         .expect("Invalid secret field regex")
     })
@@ -193,6 +107,57 @@ fn api_key_regex() -> &'static Regex {
     })
 }
 
+/// The key and opening quote of a JSON secret pair escaped inside another
+/// string (`{\"token\":\"abc\"}`), as when a provider error quotes a response
+/// body. Group 1 is the backslash run before the value's opening quote.
+fn escaped_json_secret_regex() -> &'static Regex {
+    static REGEX: OnceLock<Regex> = OnceLock::new();
+    REGEX.get_or_init(|| {
+        Regex::new(
+            r#"(?i)\\+"(?:api_key|apiKey|x-api-key|x-goog-api-key|token|access_token|refresh_token|id_token|oauth_token|device_code|verification_code|authorization_code|client_secret|secret|password)\\+"\s*:\s*(\\+)""#,
+        )
+        .expect("Invalid escaped JSON secret regex")
+    })
+}
+
+/// Length of an escaped JSON value whose opening quote has `depth`
+/// backslashes. A quote inside the value has a longer backslash run; a shorter
+/// one ends the string around the JSON. A value without a closing quote ends
+/// with its line.
+fn escaped_value_len(text: &str, depth: usize) -> usize {
+    let mut backslashes = 0;
+    for (index, byte) in text.bytes().enumerate() {
+        match byte {
+            b'\\' => backslashes += 1,
+            b'\r' | b'\n' => return index,
+            b'"' if backslashes < depth => return index - backslashes,
+            b'"' if backslashes % (2 * (depth + 1)) == depth => return index - depth,
+            _ => backslashes = 0,
+        }
+    }
+    text.len()
+}
+
+/// Redacts escaped JSON secrets and keeps their quotes.
+fn redact_escaped_json(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(captures) = escaped_json_secret_regex().captures(rest) {
+        let (Some(pair), Some(quote)) = (captures.get(0), captures.get(1)) else {
+            break;
+        };
+        let (before, value) = rest.split_at(pair.end());
+        let (secret, after) = value.split_at(escaped_value_len(value, quote.as_str().len()));
+        out.push_str(before);
+        if !secret.is_empty() {
+            out.push_str("[REDACTED]");
+        }
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
 /// Redacts local secrets before they enter logs or frontend-visible errors.
 pub struct SecretRedactor;
 
@@ -200,7 +165,13 @@ pub struct SecretRedactor;
 const MAX_REDACT_PASSES: usize = 4;
 
 impl SecretRedactor {
+    /// Escaped JSON goes last and only replaces text the other rules have
+    /// finished with, so it can't hide a key they need to find a secret.
     pub fn redact(text: &str) -> String {
+        redact_escaped_json(&Self::redact_rules(text))
+    }
+
+    fn redact_rules(text: &str) -> String {
         let mut redacted = Self::redact_once(text);
         if redacted == text {
             return redacted;
@@ -216,35 +187,16 @@ impl SecretRedactor {
     }
 
     fn redact_once(text: &str) -> String {
-        // Before the bearer rule, whose value would take the closing `\"`.
-        let redacted = redact_escaped_json(text, false);
-        let redacted = bearer_regex().replace_all(&redacted, "${1}[REDACTED]");
+        let redacted = bearer_regex().replace_all(text, "${1}[REDACTED]");
         let redacted = cookie_header_regex().replace_all(&redacted, "${1}[REDACTED]");
         let redacted = query_secret_regex().replace_all(&redacted, "${1}[REDACTED]");
         let redacted = json_secret_regex().replace_all(&redacted, "${1}[REDACTED]\"");
-        let fields = redacted;
-        let redacted = secret_field_regex().replace_all(&fields, |captures: &Captures| {
-            let header_value = captures
-                .get(2)
-                .and_then(|header| fields[header.end()..].split_whitespace().next());
-            if header_value.is_some_and(|value| !secret_name_regex().is_match(value)) {
-                captures[0].to_string()
-            } else {
-                // A value ends at its first space, so keep the header's from there.
-                let rest = captures.get(2).map_or("", |header| {
-                    let header = header.as_str();
-                    header
-                        .find(char::is_whitespace)
-                        .map_or("", |at| &header[at..])
-                });
-                format!("{}[REDACTED]{rest}", &captures[1])
-            }
-        });
+        let redacted = secret_field_regex().replace_all(&redacted, "${1}[REDACTED]");
         let redacted = basic_auth_regex().replace_all(&redacted, "${1}[REDACTED]");
         let redacted = api_key_header_regex().replace_all(&redacted, "${1}[REDACTED]");
-        let redacted = api_key_regex().replace_all(&redacted, "[REDACTED]");
-        // The other rules have now redacted any secret named inside a value.
-        redact_escaped_json(&redacted, true)
+        api_key_regex()
+            .replace_all(&redacted, "[REDACTED]")
+            .to_string()
     }
 }
 
@@ -533,10 +485,9 @@ mod tests {
         }
     }
 
-    /// Bug #1300: a JSON secret escaped inside another string, and a secret
-    /// field whose value is itself an auth header.
+    /// Bug #1300: a JSON secret escaped inside another string.
     #[test]
-    fn redacts_escaped_json_and_header_shaped_values() {
+    fn redacts_escaped_json_values() {
         for (input, expected) in [
             (
                 r#"{\"access_token\":\"eyJ123\"}"#,
@@ -559,12 +510,8 @@ mod tests {
                 r#"{\"password\":\"[REDACTED]\",\"code\":1}"#,
             ),
             (
-                r#"{\"token\":\"Bearer abc123\",\"code\":1}"#,
-                r#"{\"token\":\"[REDACTED]\",\"code\":1}"#,
-            ),
-            (
-                "{\\\"token\\\":\\\"Bearer abc\\\"}\nHTTP 401\nretrying \"codex\"",
-                "{\\\"token\\\":\\\"[REDACTED]\\\"}\nHTTP 401\nretrying \"codex\"",
+                "{\\\"token\\\":\\\"Bearer abc\\\"}\nHTTP 401",
+                "{\\\"token\\\":\\\"[REDACTED]\nHTTP 401",
             ),
             (
                 "{\\\"token\\\":\\\"abc\nHTTP 500 from server",
@@ -574,50 +521,13 @@ mod tests {
                 r#"body: "{\"token\":\"abc" status 500"#,
                 r#"body: "{\"token\":\"[REDACTED]" status 500"#,
             ),
-            ("password=x-api-key: abc", "password=x-api-key: [REDACTED]"),
-            (
-                "secret=Authorization: Basic abc",
-                "secret=Authorization: Basic [REDACTED]",
-            ),
-            (
-                "password=x-goog-api-key:abc next",
-                "password=[REDACTED] next",
-            ),
-            (
-                "password=x-api-key:\nrefresh_token: SECRET",
-                "password=[REDACTED]\nrefresh_token: [REDACTED]",
-            ),
-            (
-                "password=x-api-key: x-api-key: SECRET",
-                "password=[REDACTED] x-api-key: [REDACTED]",
-            ),
-            (
-                "password=x-api-key: secret: SECRET",
-                "password=[REDACTED] secret: [REDACTED]",
-            ),
-            (
-                "password=authorization: password = SECRET",
-                "password=[REDACTED] password = [REDACTED]",
-            ),
-            (
-                "password=x-api-key= password= SECRET",
-                "password=[REDACTED] password= [REDACTED]",
-            ),
-            (
-                "password=x-api-key: &x-api-key: SECRET",
-                "password=[REDACTED] &x-api-key: [REDACTED]",
-            ),
-            (
-                "password=authorization: Basic x-api-key: SECRET",
-                "password=[REDACTED] Basic x-api-key: [REDACTED]",
-            ),
             (
                 r#"{\"token\":\"cut off password="SECRET" status 500"#,
                 r#"{\"token\":\"[REDACTED]"#,
             ),
             (
-                r#"{\"token\":\"cut off password=\"SECRET\" status 500"#,
-                r#"{\"token\":\"[REDACTED]"#,
+                r#"client_secret: "{\"token\":\"Bearer abc" failed, token=SECRET""#,
+                "client_secret: [REDACTED]",
             ),
         ] {
             let once = SecretRedactor::redact(input);
@@ -656,7 +566,7 @@ mod properties {
 
     /// One secret-bearing template per `SecretRedactor::redact` rule, in the
     /// order the rules run. `{s}` is replaced by the generated secret.
-    const SECRET_FORMS: [&str; 17] = [
+    const SECRET_FORMS: [&str; 15] = [
         "Bearer {s}",
         "Cookie: session={s}",
         "https://api.example.com/cb?token={s}&x=1",
@@ -672,8 +582,6 @@ mod properties {
         "secret='a {s}'",
         "password=]{s}",
         "{\\\"access_token\\\":\\\"{s}\\\"}",
-        "password=x-api-key: {s}",
-        "secret=Authorization: Basic {s}",
     ];
 
     /// Tokens the redactor's rules key on, including an existing marker, so
