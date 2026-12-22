@@ -38,6 +38,7 @@ mod claude_incomplete;
 mod claude_pricing;
 mod claude_roots;
 mod claude_scan;
+mod claude_transcript_cache;
 mod claude_usage;
 mod codex;
 pub use codex::hydrate_request_splits as hydrate_codex_request_splits;
@@ -644,8 +645,8 @@ impl CostScanner {
         summary.claude_projects = claude_projects;
 
         // Claude has no persisted provider cost-report cache in the Windows
-        // port. Rebuilding from the transcript inventory on every scan makes
-        // pricing-semantics changes naturally reprice older rows. A malformed
+        // port. The in-memory transcript cache keeps unpriced rows, so every
+        // scan reprices older rows with the current pricing semantics. A malformed
         // line or preliminary proxy estimate keeps coverage unknown rather
         // than turning a partial zero into a known zero.
         finalize_claude_summary(

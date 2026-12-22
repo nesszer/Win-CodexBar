@@ -5,8 +5,9 @@ use crate::core::{CodexSessionLineage, CostUsagePricing};
 use crate::cost_reporting_period::cost_bucket_zone;
 use chrono::{Duration, FixedOffset, Local, NaiveTime, TimeZone};
 use claude_pricing::FALLBACK_CLAUDE_MODEL;
-use claude_scan::claude_usage_record_from_event_with_pricing;
-use claude_usage::{claude_usage_dedup_key, session_key_from_path, should_count_claude_record};
+use claude_usage::{
+    ClaudeUsageRow, claude_usage_dedup_key, session_key_from_path, should_count_claude_record,
+};
 use daily_history::mark_claude_daily_token_coverage;
 use std::fs::File;
 use std::io::Write;
