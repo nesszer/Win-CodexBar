@@ -175,8 +175,10 @@ impl OllamaProvider {
 
 /// Parse `GET /api/balance` (upstream `ollama-api.ts`, CodexBar v0.74.1, #4401).
 ///
-/// - `included`: the monthly allowance becomes the Monthly window with
-///   `used = allowance - balance` (clamped at zero) and resets at `period.until`.
+/// - `included`: either the monthly allowance becomes the Monthly window with
+///   `used = allowance - balance` (clamped at zero) and resets at `period.until`,
+///   or `session`/`weekly` percent meters become the primary/secondary windows
+///   with `used = 100 - remaining_percent`.
 /// - `purchased`: purchased credits become a balance-only cost.
 ///
 /// Any unrecognized shape fails with one generic parse error. Numeric and
@@ -193,36 +195,74 @@ fn parse_api_balance(bytes: &[u8]) -> Result<ProviderFetchResult, ProviderError>
     }
 
     let mut monthly: Option<RateWindow> = None;
+    let mut session: Option<RateWindow> = None;
+    let mut weekly: Option<RateWindow> = None;
     if let Some(included) = included {
         let included = included.as_object().ok_or_else(fail)?;
-        let allowance = balance_amount(included.get("allowance_usd")).ok_or_else(fail)?;
-        let balance = balance_amount(included.get("balance_usd")).ok_or_else(fail)?;
-        if allowance < 0.0 {
-            return Err(fail());
-        }
-        let used = (allowance - balance).max(0.0);
-        if !used.is_finite() {
-            return Err(fail());
-        }
-        let resets_at = match included.get("period").filter(|value| !value.is_null()) {
-            None => None,
-            Some(period) => {
-                let period = period.as_object().ok_or_else(fail)?;
-                match period.get("until").filter(|value| !value.is_null()) {
-                    None => None,
-                    Some(until) => Some(parse_balance_until(until).ok_or_else(fail)?),
-                }
+        let has_monthly_fields =
+            included.contains_key("allowance_usd") || included.contains_key("balance_usd");
+        if has_monthly_fields {
+            let allowance = balance_amount(included.get("allowance_usd")).ok_or_else(fail)?;
+            let balance = balance_amount(included.get("balance_usd")).ok_or_else(fail)?;
+            if allowance < 0.0 {
+                return Err(fail());
             }
-        };
-        // A zero allowance has no meter to draw; the cost/identity still show.
-        if allowance > 0.0 {
-            let percent = (used / allowance * 100.0).min(100.0);
-            monthly = Some(RateWindow::with_details(
-                percent,
-                Some(OLLAMA_MONTHLY_WINDOW_MINUTES),
-                resets_at,
-                None,
-            ));
+            let used = (allowance - balance).max(0.0);
+            if !used.is_finite() {
+                return Err(fail());
+            }
+            let resets_at = match included.get("period").filter(|value| !value.is_null()) {
+                None => None,
+                Some(period) => {
+                    let period = period.as_object().ok_or_else(fail)?;
+                    match period.get("until").filter(|value| !value.is_null()) {
+                        None => None,
+                        Some(until) => Some(parse_balance_until(until).ok_or_else(fail)?),
+                    }
+                }
+            };
+            // A zero allowance has no meter to draw; the cost/identity still show.
+            if allowance > 0.0 {
+                let percent = (used / allowance * 100.0).min(100.0);
+                monthly = Some(RateWindow::with_details(
+                    percent,
+                    Some(OLLAMA_MONTHLY_WINDOW_MINUTES),
+                    resets_at,
+                    None,
+                ));
+            }
+        } else {
+            let parse_percent_window = |key: &str,
+                                        window_minutes: u32|
+             -> Result<Option<RateWindow>, ProviderError> {
+                let Some(value) = included.get(key) else {
+                    return Ok(None);
+                };
+                let block = value.as_object().ok_or_else(fail)?;
+                let remaining = balance_amount(block.get("remaining_percent")).ok_or_else(fail)?;
+                if remaining < 0.0 {
+                    return Err(fail());
+                }
+                let used = (100.0 - remaining).clamp(0.0, 100.0);
+                if !used.is_finite() {
+                    return Err(fail());
+                }
+                let resets_at = match block.get("resets_at").filter(|value| !value.is_null()) {
+                    None => None,
+                    Some(resets) => Some(parse_balance_until(resets).ok_or_else(fail)?),
+                };
+                Ok(Some(RateWindow::with_details(
+                    used,
+                    Some(window_minutes),
+                    resets_at,
+                    None,
+                )))
+            };
+            session = parse_percent_window("session", 5 * 60)?;
+            weekly = parse_percent_window("weekly", 7 * 24 * 60)?;
+            if session.is_none() && weekly.is_none() {
+                return Err(fail());
+            }
         }
     }
 
@@ -234,13 +274,18 @@ fn parse_api_balance(bytes: &[u8]) -> Result<ProviderFetchResult, ProviderError>
     }
 
     let has_monthly = monthly.is_some();
-    // Without a monthly allowance there is no quota to show; keep the primary
-    // lane informational and hidden so no fake 0% meter is drawn.
-    let primary =
-        monthly.unwrap_or_else(|| RateWindow::informational("No quota reported").hidden_on_card());
+    // Without a monthly allowance or session meter there is no primary quota to
+    // show; keep the primary lane informational and hidden so no fake 0% meter
+    // is drawn.
+    let primary = monthly
+        .or(session)
+        .unwrap_or_else(|| RateWindow::informational("No quota reported").hidden_on_card());
     let mut usage = UsageSnapshot::new(primary).with_login_method("API key");
     if has_monthly {
         usage = usage.with_primary_label("Monthly");
+    }
+    if let Some(weekly) = weekly {
+        usage = usage.with_secondary(weekly);
     }
     let mut result = ProviderFetchResult::new(usage, "api");
     if let Some(cost) = cost {
@@ -493,6 +538,7 @@ impl Provider for OllamaProvider {
 
         match ctx.source_mode {
             SourceMode::Auto => {
+                let mut api_error = None;
                 if Self::has_api_key(ctx) {
                     // Non-transport API failures (HTTP status, malformed body) fall
                     // through to the web source, so a bad balance response does not
@@ -500,10 +546,12 @@ impl Provider for OllamaProvider {
                     match self.fetch_usage_api(ctx).await {
                         Ok(result) => return Ok(result),
                         Err(error) if error.is_transport_failure() => return Err(error),
-                        Err(_) => {}
+                        Err(error) => api_error = Some(error),
                     }
                 }
-                self.fetch_usage_web(ctx).await
+                self.fetch_usage_web(ctx)
+                    .await
+                    .map_err(|web| auto_fallback_error(api_error, web))
             }
             SourceMode::Web => self.fetch_usage_web(ctx).await,
             SourceMode::OAuth | SourceMode::Cli => {
@@ -522,6 +570,16 @@ impl Provider for OllamaProvider {
 
     fn manual_empty_cookie_policy(&self) -> ManualEmptyCookiePolicy {
         ManualEmptyCookiePolicy::FailClosedWeb
+    }
+}
+
+/// Decide which error Auto reports when the API source failed and the web
+/// fallback also failed: keep the API error when the web path only lacked a
+/// browser session (`NoCookies`/`AuthRequired`), otherwise report the web error.
+fn auto_fallback_error(api: Option<ProviderError>, web: ProviderError) -> ProviderError {
+    match api {
+        Some(api) if matches!(web, ProviderError::NoCookies | ProviderError::AuthRequired) => api,
+        _ => web,
     }
 }
 
@@ -880,6 +938,54 @@ mod tests {
         assert_eq!(cost.used, 0.0);
         assert_eq!(cost.limit, None);
         assert_eq!(cost.balance, Some(18.25));
+    }
+
+    #[tokio::test]
+    async fn api_balance_maps_session_and_weekly_windows() {
+        let result = run_api_balance(
+            200,
+            r#"{"included":{"session":{"remaining_percent":95.85,"resets_at":"2026-12-17T19:00:00Z"},"weekly":{"remaining_percent":35.04,"resets_at":"2026-12-21T00:00:00Z"}},"purchased":{"balance_usd":0}}"#,
+        )
+        .await
+        .expect("valid session/weekly balance response");
+
+        assert_eq!(result.source_label, "api");
+        assert!((result.usage.primary.used_percent - 4.15).abs() < 0.001);
+        assert_eq!(result.usage.primary.window_minutes, Some(5 * 60));
+        assert_eq!(
+            result.usage.primary.resets_at,
+            DateTime::parse_from_rfc3339("2026-12-17T19:00:00Z")
+                .ok()
+                .map(|date| date.with_timezone(&Utc))
+        );
+        let secondary = result.usage.secondary.expect("weekly window");
+        assert!((secondary.used_percent - 64.96).abs() < 0.001);
+        assert_eq!(secondary.window_minutes, Some(7 * 24 * 60));
+        assert!(result.cost.is_some());
+        assert_eq!(result.usage.login_method.as_deref(), Some("API key"));
+        assert_eq!(result.usage.primary_label, None);
+    }
+
+    #[tokio::test]
+    async fn api_balance_rejects_included_without_known_fields() {
+        let error = run_api_balance(200, r#"{"included":{}}"#)
+            .await
+            .expect_err("included without known fields must fail");
+        assert!(matches!(error, ProviderError::Parse(_)));
+    }
+
+    #[test]
+    fn auto_fallback_keeps_api_error_without_web_session() {
+        let api_error = || ProviderError::Other("x".to_string());
+
+        let kept = auto_fallback_error(Some(api_error()), ProviderError::NoCookies);
+        assert!(matches!(kept, ProviderError::Other(message) if message == "x"));
+
+        let web = auto_fallback_error(Some(api_error()), ProviderError::Parse("y".to_string()));
+        assert!(matches!(web, ProviderError::Parse(message) if message == "y"));
+
+        let none = auto_fallback_error(None, ProviderError::NoCookies);
+        assert!(matches!(none, ProviderError::NoCookies));
     }
 
     #[tokio::test]
