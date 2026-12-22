@@ -79,3 +79,17 @@ fn test_start_at_login_repairs_legacy_desktop_command_after_update() {
         &legacy_desktop_path
     ));
 }
+
+#[test]
+fn test_start_at_login_never_registers_the_gpui_preview() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let preview = temp.path().join("codexbar-gpui.exe");
+    let desktop = temp.path().join("codexbar.exe");
+    std::fs::write(&preview, b"preview").expect("write preview");
+    std::fs::write(&desktop, b"desktop").expect("write desktop");
+    let command = format!("\"{}\"", desktop.display());
+    assert_eq!(Settings::start_at_login_command(&preview), command);
+    assert!(!Settings::start_at_login_command_needs_repair(
+        &command, &preview
+    ));
+}
