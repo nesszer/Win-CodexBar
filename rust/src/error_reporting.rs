@@ -124,6 +124,13 @@ pub fn is_active() -> bool {
     ACTIVE.load(Relaxed)
 }
 
+/// Tags later events with the sending shell. Does nothing while reporting is off.
+pub fn set_shell_tag(shell: &'static str) {
+    if is_active() {
+        sentry::configure_scope(|scope| scope.set_tag("shell", shell));
+    }
+}
+
 /// The switch as it stood when the process started, which is what the
 /// webview is told: changing the setting takes effect on the next launch.
 pub fn enabled_at_launch() -> bool {

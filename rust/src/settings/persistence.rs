@@ -254,8 +254,8 @@ impl Settings {
     }
 
     /// Save settings to disk including `error_reporting_enabled`. Only the
-    /// settings patch command, which loads and saves under the settings write
-    /// lock, calls this.
+    /// Tauri settings patch command, which loads and saves under the settings
+    /// write lock, and the GPUI error-reporting switch call this.
     pub fn save_with_error_reporting_choice(&self) -> anyhow::Result<()> {
         self.save_to_path_with_error_reporting_choice(&Self::required_settings_path()?)
     }

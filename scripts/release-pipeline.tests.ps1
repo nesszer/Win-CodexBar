@@ -302,6 +302,11 @@ Assert-Throws { Get-SentryDebugFilesTarget -Org 'nesszer' -Project '' } 'empty S
 Assert-Throws { Get-SentryDebugFilesTarget } 'missing Sentry values rejected'
 Assert-True ($builderText -notmatch '\$\(\$env:SENTRY_ORG\)\s*/|\$env:SENTRY_ORG\s*/') 'release build never builds the Sentry target inline'
 Assert-SentryBuilderWiring $builderText
+$builderCode = Remove-PowerShellComments $builderText
+Assert-True ($builderCode -match [regex]::Escape('$gpuiPdb = Join-Path $gpuiBinDir "codexbar_desktop_gpui.pdb"')) 'release build uploads the GPUI PDB'
+Assert-True ($builderCode -match [regex]::Escape('Get-Item -LiteralPath $sourceGpuiExe, $gpuiPdb')) 'release build uploads the GPUI exe and its PDB'
+Assert-Equal ([regex]::Matches($builderCode, '"debug-files",\s*"upload",\s*\$sentryTarget\s*,').Count) 2 'release build uploads both Tauri and GPUI debug files'
+Assert-True ($releaseWorkflowText -match [regex]::Escape('CODEXBAR_SENTRY_DSN: ${{ vars.SENTRY_DSN_DESKTOP }}')) 'release workflow passes the Sentry DSN to the build'
 
 # Mutation checks: each mutant keeps the text but comments part of it out, so it must be rejected.
 $sentryGuardLine = '$sentryTarget = if ($env:SENTRY_AUTH_TOKEN) { Get-SentryDebugFilesTarget -Org $env:SENTRY_ORG -Project $env:SENTRY_DESKTOP_PROJECT } else { $null }'

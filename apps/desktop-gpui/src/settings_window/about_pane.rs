@@ -80,7 +80,7 @@ fn version_label(version: &str, build: &str) -> String {
 }
 
 /// The codexbar crate version, read from rust/Cargo.toml at build time.
-fn app_version() -> &'static str {
+pub(crate) fn app_version() -> &'static str {
     include_str!("../../../../rust/Cargo.toml")
         .lines()
         .find_map(|line| {
