@@ -14,16 +14,16 @@ Counts: PORTED 130, PARTIAL 2, NOT_NEEDED 11 (after stage 3 batches 1-3, 2026-12
 | Command | Status | GPUI location | Note |
 | --- | --- | --- | --- |
 | `begin_flyout_gesture` | PORTED | main.rs gesture guard | Ported 2026-12-19 stage 3 batch 2; not yet run on Windows |
-| `dismiss_update` | PORTED | settings_window/about_pane/updater.rs | Ported 2026-12-19 (bf120de8f); not yet run on Windows |
-| `focus_agent_session` | PORTED | agent_sessions_view.rs | Ported 2026-12-19 (bf120de8f); not yet run on Windows |
-| `get_currency_rates` | PORTED | currency_rates.rs | Ported 2026-12-19 (bf120de8f); not yet run on Windows |
+| `dismiss_update` | PORTED | settings_window/about_pane/updater.rs | Ported 2026-12-19 (883189236); not yet run on Windows |
+| `focus_agent_session` | PORTED | agent_sessions_view.rs | Ported 2026-12-19 (883189236); not yet run on Windows |
+| `get_currency_rates` | PORTED | currency_rates.rs | Ported 2026-12-19 (883189236); not yet run on Windows |
 | `get_provider_local_usage_summary` | PORTED | floatbar.rs + codexbar::local_usage_summary | Ported 2026-12-19 stage 3 batch 2; not yet run on Windows |
-| `get_provider_statuses` | PORTED | status_poller.rs | Ported 2026-12-19 (bf120de8f); not yet run on Windows |
+| `get_provider_statuses` | PORTED | status_poller.rs | Ported 2026-12-19 (883189236); not yet run on Windows |
 | `get_system_accent_color` | PORTED | `rust/src/system_accent.rs`, `apps/desktop-gpui/src/main.rs` (`open_flyout`) | Accent read once per flyout open and applied to the selection colour. Selection-text contrast (`--mac-selection-text`) not ported. |
 | `grok_account_switch` | PORTED | providers_pane/grok_accounts.rs | Ported 2026-12-19 stage 3 batch 2; not yet run on Windows |
-| `list_agent_sessions` | PORTED | agent_sessions_view.rs | Ported 2026-12-19 (bf120de8f); not yet run on Windows |
+| `list_agent_sessions` | PORTED | agent_sessions_view.rs | Ported 2026-12-19 (883189236); not yet run on Windows |
 | `open_path` | PORTED | settings_window/providers_pane/credentials_dispatcher/kiro.rs:37, jetbrains.rs:164, gemini_cli.rs:62 | Reveal via `cx.reveal_path` in three credential rows. jetbrains reveals the IDE entry in its folder, not openPath's exact target. |
-| `tray_visibility_status` | PORTED | menu_bar_pane.rs + codexbar::tray::visibility | Ported 2026-12-19 (bf120de8f); not yet run on Windows |
+| `tray_visibility_status` | PORTED | menu_bar_pane.rs + codexbar::tray::visibility | Ported 2026-12-19 (883189236); not yet run on Windows |
 | `claude_account_add` | PORTED | settings_window/providers_pane/claude_accounts.rs ClaudeAction::Add | mutation guard, reconcile token, tray sync. |
 | `claude_account_cancel_login` | PORTED | settings_window/providers_pane/claude_accounts.rs cancel_login | matches Tauri. |
 | `claude_account_remove` | PORTED | settings_window/providers_pane/claude_accounts.rs ClaudeAction::Remove | usage-cache forget not needed: GPUI has no such cache. |

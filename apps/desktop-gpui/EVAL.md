@@ -312,7 +312,7 @@ Gaps that remain: token-account label and token boxes still use the older custom
 
 ## Round 16 (2026-12-18): remaining ports, light theme, locale, rerun vs v0.87.0
 
-Ported every item the earlier rounds listed as missing, using parallel Haiku workers plus lead fixes (commits 45815c616, e0c368eee, 63cd85144): credential revoke, the native accent color picker, inline validation lines, saving on blur, cookie import, notification sounds and credential failure/recovery alerts, hooks, Share's Save PNG, token accounts (Claude, Codex, Grok), the JetBrains detected-IDE list, Menu drag sliders, tray panel position reset, float bar drag-save, the Advanced HTTP server (editable fields, token generation via the system RNG, overwrite confirm for a corrupt config, start at launch), diagnostics, About licences, OpenAI live usage and organization rate limits, and the remembered spend activity view. A light theme follows the saved Auto/Light/Dark setting (Auto tracks the OS live; the float bar and the share card stay dark, as in Tauri). The 99 English placeholder strings now have locale keys in all 10 languages (`pnpm run check-locale` passes).
+Ported every item the earlier rounds listed as missing, using parallel Haiku workers plus lead fixes (commits 54b012494, b9bf48de7, 91510179e): credential revoke, the native accent color picker, inline validation lines, saving on blur, cookie import, notification sounds and credential failure/recovery alerts, hooks, Share's Save PNG, token accounts (Claude, Codex, Grok), the JetBrains detected-IDE list, Menu drag sliders, tray panel position reset, float bar drag-save, the Advanced HTTP server (editable fields, token generation via the system RNG, overwrite confirm for a corrupt config, start at launch), diagnostics, About licences, OpenAI live usage and organization rate limits, and the remembered spend activity view. A light theme follows the saved Auto/Light/Dark setting (Auto tracks the OS live; the float bar and the share card stay dark, as in Tauri). The 99 English placeholder strings now have locale keys in all 10 languages (`pnpm run check-locale` passes).
 
 Checks: VM build with no warnings, 191 GPUI tests pass. Not run here: the Rust locale tests in `rust/` (CircleCI runs them on push). Not driven live: the share PNG capture, native dialogs, the light theme on screen, Copilot and other live sign-ins.
 
@@ -334,7 +334,7 @@ Verdict: on the measured numbers GPUI is better (first paint, memory, processes,
 
 ## Round 18 (2026-12-18): last ports, rerun vs v0.87.0
 
-Ported the gaps round 16 listed, using parallel Haiku workers plus lead fixes (commits 28437eb53 through 708b74110):
+Ported the gaps round 16 listed, using parallel Haiku workers plus lead fixes (commits 728cd70fb through f8ba365bc):
 - Switch account (Copilot and Kiro sign-in, dashboard links for the rest) and the OpenAI/Groq usage chart fed from live history.
 - The pace chart, quota steppers that save per keystroke, the DeepSeek pricing repaint and pricing-transition toasts.
 - A last-good usage fallback with a stale marker, and per-account Codex sign-in state.
@@ -365,7 +365,7 @@ Verdict: GPUI still wins on first paint (about 7x on the flyout, 3x on Settings)
 
 **The Settings slowdown was the harness, not the app.** A per-frame trace (`eval/trace.ps1`) showed GPUI Settings fully drawn by about 245 ms. Windows' open animation finishes by about 400 ms, and from then on every frame was the same. The eval still scored those frames 0.965–0.98 against the final frame because the outer ring of its 48×48 sample grid sits on the window edge, which blends with whatever draws behind the window (a game was running in the VM). `FirstPaint.Match` now skips that ring.
 
-A/B under identical conditions (`.vmq/batch/ab.sh`): the round-16 commit 63cd85144 and HEAD, built back to back and traced 5 runs × 2 each. Warm runs settle at 426–480 ms (round 16) and 430–463 ms (HEAD); content first shows at about 280–315 ms in both. No regression. Round 16's 170 ms came from scoring before the open animation ended.
+A/B under identical conditions (`.vmq/batch/ab.sh`): the round-16 commit 91510179e and HEAD, built back to back and traced 5 runs × 2 each. Warm runs settle at 426–480 ms (round 16) and 430–463 ms (HEAD); content first shows at about 280–315 ms in both. No regression. Round 16's 170 ms came from scoring before the open animation ended.
 
 Rerun with the fixed match (r18c + r18d pooled, warm medians):
 
@@ -382,15 +382,15 @@ Rerun with the fixed match (r18c + r18d pooled, warm medians):
 - Snap: Codex, Claude, Gemini, Advanced, About and Menu panes render scrolled top to bottom, in dark and light, plus the flyout in light. Checked by looking at the frames.
 - Copy error: a click shows "Copied", it reverts to "Copy error" after 900 ms, and the clipboard holds `Gemini: Example: the usage endpoint returned HTTP 503 (synthetic).` Checked by frames and a clipboard read.
 - Movable panel: a SetWindowPos move to (300,200) saved `{"flyout_gpui":{"x":308,"y":200}}`. The reopened panel came back at (307,31): y is clamped because the 828-px panel would not fit in the work area. With Movable off it opens at the default spot. The real drag gesture is not tested.
-- Two bugs found and fixed (commit 88719bc96, VM build with no warnings, 253 tests pass, re-snapped): empty sections added a ~70 px blank in the Gemini error view (they now return `div().hidden()`, which flex skips), and Advanced's "Bind IPv4 address" label wrapped one letter per line beside a full-width input (labels now keep at least 140 px).
+- Two bugs found and fixed (commit 86fa54da1, VM build with no warnings, 253 tests pass, re-snapped): empty sections added a ~70 px blank in the Gemini error view (they now return `div().hidden()`, which flex skips), and Advanced's "Bind IPv4 address" label wrapped one letter per line beside a full-width input (labels now keep at least 140 px).
 
-Follow-up the same day (commits 5d7f86120, f0e5aae50, 430639b34): the Server token input now has full width. A real cursor drag of the panel grip (VM idle, owner away) first did nothing: gpui_platform_windows 0.3.0 has no `start_window_move`, so the grip and the float bar handle were dead on Windows. Both now mark `WindowControlArea::Drag`, which hit-tests as the caption. Retest: Windows entered its move loop (GUI_INMOVESIZE), the panel followed the cursor to (611,156), `flyout_gpui` saved (612,156), the panel reopened there (y clamped to 31 to fit), and a real double-click on the grip put it back at the tray and cleared the entry. A real drag of the float bar handle (pass `fbdrag`) then moved the bar from (394,4) to (94,204) inside the move loop, wrote `floatbar-position.json` {x:95, y:204}, and a restart reopened it 4 px higher. Cause (read in gpui_platform_windows 0.3.0 `calculate_window_rect`): a title-bar-less window opens half its border height too high, while moves report the real client top. Fix (20fd57d6a): after opening, the float bar and the panel shift so their client area starts at the requested origin. Rerun: the float bar saved (95,208) and reopened exactly where it was dropped. The defaults moved too: the float bar now sits at its intended 8 px from the top (was 4), and the panel's top edge is on screen (was 4 px above it).
+Follow-up the same day (commits 9563573b8, f0a710fdb, e9315bb67): the Server token input now has full width. A real cursor drag of the panel grip (VM idle, owner away) first did nothing: gpui_platform_windows 0.3.0 has no `start_window_move`, so the grip and the float bar handle were dead on Windows. Both now mark `WindowControlArea::Drag`, which hit-tests as the caption. Retest: Windows entered its move loop (GUI_INMOVESIZE), the panel followed the cursor to (611,156), `flyout_gpui` saved (612,156), the panel reopened there (y clamped to 31 to fit), and a real double-click on the grip put it back at the tray and cleared the entry. A real drag of the float bar handle (pass `fbdrag`) then moved the bar from (394,4) to (94,204) inside the move loop, wrote `floatbar-position.json` {x:95, y:204}, and a restart reopened it 4 px higher. Cause (read in gpui_platform_windows 0.3.0 `calculate_window_rect`): a title-bar-less window opens half its border height too high, while moves report the real client top. Fix (90538f820): after opening, the float bar and the panel shift so their client area starts at the requested origin. Rerun: the float bar saved (95,208) and reopened exactly where it was dropped. The defaults moved too: the float bar now sits at its intended 8 px from the top (was 4), and the panel's top edge is on screen (was 4 px above it).
 
 Not covered: live sign-ins and real provider data, the tray icon and menu pixels, and DWM facts under `auto`.
 
 Verdict: unchanged from round 18, with a cleaner number. GPUI paints the flyout about 7x faster and Settings about 3x faster, uses about 8x less memory in one process and no idle CPU. It loses on exe size (+6.1 MB) and window handle (+62 ms).
 
-## Round 20 (2026-12-18): rerun on the latest build (c7902c74f)
+## Round 20 (2026-12-18): rerun on the latest build (d022c136e)
 
 Same harness as round 19 (edge ring skipped), same seed, two eval runs of 5 runs each, pooled. Warm medians (run 1 left out):
 
@@ -411,7 +411,7 @@ Verdict: unchanged. GPUI paints the flyout about 7x and Settings about 3.5x fast
 
 Two changes aimed at the two places GPUI lost in round 20:
 
-- c356f6c01: release profile now uses fat LTO, `codegen-units = 1` and `panic = "abort"` (was thin LTO). Seed files load on a side thread during platform start. The tray icon, hotkey, HTTP server and the saved float bar start after the first window is requested.
+- b78886317: release profile now uses fat LTO, `codegen-units = 1` and `panic = "abort"` (was thin LTO). Seed files load on a side thread during platform start. The tray icon, hotkey, HTTP server and the saved float bar start after the first window is requested.
 - The VM built from a hand-copied `Cargo.toml`, so the first rerun (r21a/b) measured only the startup change. `vmq.sh` now syncs `Cargo.toml` on every build, and r22a/b measured both changes. A clean fat-LTO build takes about 21 min in the VM (was about 5); `vmq.sh` waits 40 min now.
 
 Warm medians, two eval runs of 5 runs each, pooled (run 1 left out):
