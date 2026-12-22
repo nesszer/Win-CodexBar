@@ -201,7 +201,8 @@ fn paginated_guardian(payload: &Value) -> bool {
 }
 
 // A paginated thread can span several physical logs. Only the unsuffixed
-// rollout owns the thread ID for parent lookup. Keep the original metadata
+// rollout owns the thread ID; parent lookup also considers the segments (see
+// `cost_scanner/codex/logical_target.rs`). Keep the original metadata
 // intact for the request ledger, which matches typed records by thread ID.
 fn paginated_segment<'a>(path: &'a Path, payload: &Value) -> Option<&'a str> {
     if payload["history_mode"] != "paginated" || payload["thread_source"] != "user" {

@@ -750,7 +750,10 @@ impl CostScanner {
             && lineage_decision == CodexLineageDecision::ParentAbsent
             && matching_cached_fork_state.is_some_and(|state| {
                 state.archived_replay
-                    || planner.parent_may_be_archived(codex_forked_from_id.as_deref())
+                    || planner.parent_may_be_archived(
+                        codex_forked_from_id.as_deref(),
+                        codex_fork_timestamp.as_deref(),
+                    )
             });
         let deferred = |bytes: i64| CodexFileScanOutcome {
             bytes_read: bytes,

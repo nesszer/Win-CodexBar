@@ -28,6 +28,8 @@ const CODEX_MAX_LINEAGE_DEPTH: usize = 64;
 struct CodexLineageNode {
     path: String,
     session_id: Option<String>,
+    /// When this file's session_meta says it started.
+    started_at: Option<String>,
     parent_id: Option<String>,
     candidate_index: Option<usize>,
     may_infer_missing_parent: bool,
@@ -35,9 +37,67 @@ struct CodexLineageNode {
     initially_unsafe: bool,
 }
 
+impl CodexLineageNode {
+    /// The thread a paginated segment continues. A segment is named
+    /// `rollout-<time>-<thread>_<segment>.jsonl` and owns only its segment id.
+    fn segment_thread_id(&self) -> Option<&str> {
+        let segment = self.session_id.as_deref()?;
+        let prefix = Path::new(&self.path)
+            .file_name()?
+            .to_str()?
+            .strip_prefix("rollout-")?
+            .strip_suffix(".jsonl")?
+            .strip_suffix(segment)?
+            .strip_suffix('_')?;
+        let start = prefix.len().checked_sub(36)?;
+        let thread = prefix.get(start..)?;
+        if !prefix.get(..start)?.ends_with('-') || thread == segment {
+            return None;
+        }
+        uuid::Uuid::parse_str(thread).ok()?;
+        Some(thread)
+    }
+}
+
+/// The file holding a thread's cumulative counters at `at`: its latest segment
+/// started by then, else its unsuffixed rollout. `Err` means it cannot be told.
+fn thread_owner_at(
+    nodes: &[CodexLineageNode],
+    session_owners: &HashMap<String, Vec<usize>>,
+    thread_segments: &HashMap<String, Vec<usize>>,
+    thread_id: &str,
+    at: Option<&str>,
+) -> Result<Option<usize>, ()> {
+    let root = match session_owners.get(thread_id).map(Vec::as_slice) {
+        None | Some([]) => None,
+        Some([index]) => Some(*index),
+        Some(_) => return Err(()),
+    };
+    let Some(segments) = thread_segments.get(thread_id) else {
+        return Ok(root);
+    };
+    let at = at.ok_or(())?;
+    let mut latest: Option<(usize, &str)> = None;
+    for &index in segments {
+        let started = nodes[index].started_at.as_deref().ok_or(())?;
+        if JsonlScanner::codex_timestamp_cmp(started, at)
+            .ok_or(())?
+            .is_le()
+            && latest.is_none_or(|(_, best)| {
+                JsonlScanner::codex_timestamp_cmp(best, started)
+                    .is_some_and(std::cmp::Ordering::is_lt)
+            })
+        {
+            latest = Some((index, started));
+        }
+    }
+    Ok(latest.map(|(index, _)| index).or(root))
+}
+
 struct CodexLineageGraph {
     nodes: Vec<CodexLineageNode>,
     session_owners: HashMap<String, Vec<usize>>,
+    thread_segments: HashMap<String, Vec<usize>>,
     parent_indices: Vec<Option<usize>>,
     gates: Vec<CodexLineageGate>,
     candidate_node_indices: Vec<usize>,
@@ -69,6 +129,7 @@ impl CodexLineageGraph {
             nodes.push(CodexLineageNode {
                 path,
                 session_id: usage.codex_session_id.clone(),
+                started_at: usage.codex_fork_timestamp.clone(),
                 parent_id: uses_parent
                     .then(|| usage.codex_forked_from_id.clone())
                     .flatten(),
@@ -132,9 +193,19 @@ impl CodexLineageGraph {
                 } else {
                     cached_identity_matches.then_some(cached).flatten()
                 };
+                let started_at = candidate
+                    .session_metadata
+                    .fork_timestamp
+                    .clone()
+                    .or_else(|| {
+                        cached_identity_matches
+                            .then(|| cached.and_then(|usage| usage.codex_fork_timestamp.clone()))
+                            .flatten()
+                    });
                 nodes.push(CodexLineageNode {
                     path: candidate.path.to_string_lossy().to_string(),
                     session_id,
+                    started_at,
                     parent_id: uses_parent.then_some(parent_id).flatten(),
                     candidate_index: Some(candidate_index),
                     may_infer_missing_parent: candidate.session_metadata.is_subagent
@@ -155,6 +226,16 @@ impl CodexLineageGraph {
             if let Some(session_id) = node.session_id.as_ref() {
                 session_owners
                     .entry(session_id.clone())
+                    .or_default()
+                    .push(index);
+            }
+        }
+
+        let mut thread_segments = HashMap::<String, Vec<usize>>::new();
+        for (index, node) in nodes.iter().enumerate() {
+            if let Some(thread) = node.segment_thread_id() {
+                thread_segments
+                    .entry(thread.to_string())
                     .or_default()
                     .push(index);
             }
@@ -181,15 +262,16 @@ impl CodexLineageGraph {
             let Some(parent_id) = node.parent_id.as_ref() else {
                 continue;
             };
-            match session_owners.get(parent_id) {
-                Some(owners) if owners.len() == 1 => parent_indices[index] = Some(owners[0]),
-                Some(_) => {
-                    gates[index] = CodexLineageGate::Unsafe;
-                }
-                None if !node.may_infer_missing_parent => {
-                    gates[index] = CodexLineageGate::Unsafe;
-                }
-                None => {}
+            match thread_owner_at(
+                &nodes,
+                &session_owners,
+                &thread_segments,
+                parent_id,
+                node.started_at.as_deref(),
+            ) {
+                Ok(Some(owner)) => parent_indices[index] = Some(owner),
+                Ok(None) if node.may_infer_missing_parent => {}
+                Ok(None) | Err(()) => gates[index] = CodexLineageGate::Unsafe,
             }
         }
 
@@ -235,6 +317,7 @@ impl CodexLineageGraph {
         Self {
             nodes,
             session_owners,
+            thread_segments,
             parent_indices,
             gates,
             candidate_node_indices,
@@ -242,12 +325,14 @@ impl CodexLineageGraph {
         }
     }
 
-    fn unique_owner(&self, session_id: &str) -> Result<Option<usize>, ()> {
-        match self.session_owners.get(session_id).map(Vec::as_slice) {
-            None | Some([]) => Ok(None),
-            Some([index]) => Ok(Some(*index)),
-            Some(_) => Err(()),
-        }
+    fn owner_at(&self, thread_id: &str, at: Option<&str>) -> Result<Option<usize>, ()> {
+        thread_owner_at(
+            &self.nodes,
+            &self.session_owners,
+            &self.thread_segments,
+            thread_id,
+            at,
+        )
     }
 
     fn apply_candidate_plan(
@@ -288,12 +373,16 @@ impl CodexLineageGraph {
             let Some(parent_id) = self.nodes[index].parent_id.as_deref() else {
                 continue;
             };
-            if let Some(owners) = self.session_owners.get(parent_id) {
-                for &owner in owners {
-                    if !relevant[owner] {
-                        relevant[owner] = true;
-                        pending.push_back(owner);
-                    }
+            let owners = self
+                .session_owners
+                .get(parent_id)
+                .into_iter()
+                .chain(self.thread_segments.get(parent_id))
+                .flatten();
+            for &owner in owners {
+                if !relevant[owner] {
+                    relevant[owner] = true;
+                    pending.push_back(owner);
                 }
             }
         }
@@ -374,9 +463,44 @@ impl CodexLineagePlanner {
         match self.decision_for_usage(cache, usage) {
             CodexLineageDecision::Root => true,
             CodexLineageDecision::ParentAbsent => locally_resolved,
-            CodexLineageDecision::ParentReady(_) => !locally_resolved,
+            CodexLineageDecision::ParentReady(baseline) => {
+                !locally_resolved && self.segmented_baseline_is_current(usage, &baseline)
+            }
             CodexLineageDecision::Unsafe => false,
         }
+    }
+
+    /// A segment found after a fork was cached changes which file supplies its
+    /// baseline. A paginated continuation raises its own inherited totals above
+    /// the parent's, so it is not compared.
+    fn segmented_baseline_is_current(
+        &self,
+        usage: &CostUsageFileUsage,
+        baseline: &crate::core::CodexTotals,
+    ) -> bool {
+        let Some(parent_id) = usage.codex_forked_from_id.as_deref() else {
+            return true;
+        };
+        if !self
+            .graph()
+            .is_some_and(|graph| graph.thread_segments.contains_key(parent_id))
+        {
+            return true;
+        }
+        let Some(state) = usage.codex_fork_accounting_state.as_ref() else {
+            return true;
+        };
+        if state
+            .history_base_thread_id
+            .as_deref()
+            .is_some_and(|base| base != parent_id)
+        {
+            return true;
+        }
+        state
+            .inherited_totals
+            .as_ref()
+            .is_none_or(|inherited| inherited == baseline)
     }
 
     pub(super) fn decision_for_scan(
@@ -436,7 +560,7 @@ impl CodexLineagePlanner {
         let Some(graph) = self.graph() else {
             return CodexLineageDecision::Unsafe;
         };
-        let node_index = match graph.unique_owner(parent_session_id) {
+        let node_index = match graph.owner_at(parent_session_id, child_fork_timestamp) {
             Ok(None) if !parent_owner_expected => return CodexLineageDecision::ParentAbsent,
             Ok(None) | Err(()) => return CodexLineageDecision::Unsafe,
             Ok(Some(index)) => index,
@@ -479,7 +603,9 @@ impl CodexLineagePlanner {
         child_fork_timestamp: Option<&str>,
     ) -> Option<crate::core::CodexTotals> {
         let graph = self.graph()?;
-        let node_index = graph.unique_owner(parent_session_id?).ok()??;
+        let node_index = graph
+            .owner_at(parent_session_id?, child_fork_timestamp)
+            .ok()??;
         if codex_archive_state(Path::new(&graph.nodes[node_index].path))
             != CodexArchiveState::Archived
         {
@@ -491,11 +617,15 @@ impl CodexLineagePlanner {
     /// Whether a fork's parent is cached and is archived, or its archive state
     /// cannot be told. A cached baseline of such a child is tied to the physical
     /// file that replayed or resolved it, as nothing live can recheck it.
-    pub(super) fn parent_may_be_archived(&self, parent_session_id: Option<&str>) -> bool {
+    pub(super) fn parent_may_be_archived(
+        &self,
+        parent_session_id: Option<&str>,
+        child_fork_timestamp: Option<&str>,
+    ) -> bool {
         self.graph()
             .zip(parent_session_id)
             .and_then(|(graph, parent)| {
-                let node_index = graph.unique_owner(parent).ok()??;
+                let node_index = graph.owner_at(parent, child_fork_timestamp).ok()??;
                 Some(
                     codex_archive_state(Path::new(&graph.nodes[node_index].path))
                         != CodexArchiveState::NotArchived,
@@ -531,7 +661,16 @@ impl CodexLineagePlanner {
             return None;
         }
 
-        let fork_origin = if super::codex_usage_uses_parent(usage) {
+        // A segment that continues its own thread inherits from its opening
+        // counter, not from the thread's fork parent.
+        let continues_own_thread = node.segment_thread_id().is_some_and(|thread| {
+            usage
+                .codex_fork_accounting_state
+                .as_ref()
+                .and_then(|state| state.history_base_thread_id.as_deref())
+                == Some(thread)
+        });
+        let fork_origin = if !continues_own_thread && super::codex_usage_uses_parent(usage) {
             let state = usage.codex_fork_accounting_state.as_ref()?;
             let inherited = state.inherited_totals.as_ref()?;
             let parent_index = graph.parent_indices[node_index]?;
