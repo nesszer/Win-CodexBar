@@ -151,6 +151,31 @@ fn rewritten_file_is_read_from_the_start() {
     assert_eq!(transcript.rows().count(), 0);
 }
 
+/// Windows locks are mandatory, so the file opens but its bytes cannot be read.
+#[cfg(windows)]
+#[test]
+fn rows_that_cannot_be_checked_against_the_file_are_dropped() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.jsonl");
+    std::fs::write(&path, format!("{}\n", usage_line("1", 0, 1))).unwrap();
+    let mut transcript = CachedTranscript::default();
+    transcript.refresh(&path, Instant::now(), None).unwrap();
+
+    append(&path, &format!("{}\n", usage_line("2", 1, 2)));
+    let locked = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&path)
+        .unwrap();
+    locked.lock().unwrap();
+    assert!(transcript.refresh(&path, Instant::now(), None).is_err());
+    assert_eq!(transcript.rows().count(), 0);
+
+    drop(locked);
+    transcript.refresh(&path, Instant::now(), None).unwrap();
+    assert_eq!(outputs(&transcript), [1, 2]);
+}
+
 #[test]
 fn edit_in_the_middle_with_an_append_is_seen_at_the_next_full_read() {
     let dir = tempfile::tempdir().unwrap();

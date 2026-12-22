@@ -126,8 +126,9 @@ pub(super) struct CachedTranscript {
 }
 
 impl CachedTranscript {
-    /// Bring the rows up to date with the file. An error leaves the rows read
-    /// so far in place.
+    /// Bring the rows up to date with the file. A file that cannot be opened or
+    /// compared with the cached rows leaves none; a later read error leaves the
+    /// rows read so far in place.
     pub(super) fn refresh(
         &mut self,
         path: &Path,
@@ -135,15 +136,14 @@ impl CachedTranscript {
         cancel: Option<&AtomicBool>,
     ) -> io::Result<()> {
         self.unterminated = ParsedLines::default();
-        let mut file = match File::open(path) {
-            Ok(file) => file,
+        let (mut file, before, can_resume) = match self.open(path, now) {
+            Ok(opened) => opened,
             Err(error) => {
                 *self = Self::default();
                 return Err(error);
             }
         };
-        let before = file.metadata()?;
-        if !self.can_resume(&mut file, &before, now)? {
+        if !can_resume {
             *self = Self {
                 full_read_at: Some(now),
                 created: before.created().ok(),
@@ -175,6 +175,14 @@ impl CachedTranscript {
             }
         }
         Ok(())
+    }
+
+    /// Open the file and tell whether the cached lines can be resumed.
+    fn open(&self, path: &Path, now: Instant) -> io::Result<(File, Metadata, bool)> {
+        let mut file = File::open(path)?;
+        let metadata = file.metadata()?;
+        let can_resume = self.can_resume(&mut file, &metadata, now)?;
+        Ok((file, metadata, can_resume))
     }
 
     /// Whether the cached lines are still a prefix of the file, as far as the
