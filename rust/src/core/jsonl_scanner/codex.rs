@@ -97,14 +97,20 @@ pub(crate) fn codex_cache_apply_load_policy(
         if cache.codex_cache_schema_version == 10
             && codex_cache_zone_is_current(cache.bucket_time_zone.as_deref())
         {
-            cache.files.retain(|_, entry| {
+            cache.files.retain(|path, entry| {
                 !entry.codex_unresolved_fork_parent
-                    && entry.codex_fork_accounting_state.as_ref().is_some_and(|state| {
-                        state.inherited_totals.is_some() && state.resume.is_none()
-                    })
+                    && entry
+                        .codex_fork_accounting_state
+                        .as_ref()
+                        .is_some_and(|state| {
+                            state.inherited_totals.is_some() && state.resume.is_none()
+                        })
+                    && !codex_rollout_owns_its_counters(Path::new(path))
             });
             if !cache.files.is_empty() {
-                cache.codex_fork_rows.retain(|path, _| cache.files.contains_key(path));
+                cache
+                    .codex_fork_rows
+                    .retain(|path, _| cache.files.contains_key(path));
                 rebuilt.files = cache.files;
                 rebuilt.codex_fork_rows = cache.codex_fork_rows;
                 rebuilt.scan_since_key = cache.scan_since_key;
@@ -119,6 +125,14 @@ pub(crate) fn codex_cache_apply_load_policy(
         codex_drop_stale_pricing_report(&mut cache);
     }
     cache
+}
+
+/// A rollout that now reads as not using a parent baseline must be re-read.
+/// Unreadable rollouts keep their cached days.
+fn codex_rollout_owns_its_counters(path: &Path) -> bool {
+    JsonlScanner::read_codex_session_metadata(path).is_ok_and(|metadata| {
+        metadata.session_id.is_some() && !metadata.lineage.uses_parent_baseline()
+    })
 }
 
 /// Stamp the current schema version, bucket zone and pricing fingerprint before

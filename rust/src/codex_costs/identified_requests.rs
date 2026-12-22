@@ -662,7 +662,9 @@ struct LegacyCandidate {
 
 fn scan_file(path: &Path, start_unix_ms: i64, end_unix_ms: i64, builder: &mut LedgerBuilder) {
     let before = file_fingerprint(path);
-    let session_id = JsonlScanner::read_codex_request_thread_id(path).ok().flatten();
+    let session_id = JsonlScanner::read_codex_request_thread_id(path)
+        .ok()
+        .flatten();
     let Ok(file) = File::open(path) else {
         builder.partial = true;
         return;

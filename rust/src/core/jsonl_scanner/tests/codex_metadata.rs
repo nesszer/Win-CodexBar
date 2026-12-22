@@ -202,7 +202,9 @@ fn paginated_guardian_and_continuation_count_only_owned_deltas() {
         let inputs: Vec<_> = parsed.records.iter().map(|(row, _)| row.input).collect();
         assert_eq!(inputs, [30, 5]);
         assert_eq!(
-            JsonlScanner::read_codex_request_thread_id(&path).unwrap().as_deref(),
+            JsonlScanner::read_codex_request_thread_id(&path)
+                .unwrap()
+                .as_deref(),
             payload["id"].as_str()
         );
         let saved = serde_json::to_vec(&prefix.request_ledger).unwrap();
