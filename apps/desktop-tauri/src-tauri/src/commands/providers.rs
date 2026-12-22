@@ -52,6 +52,27 @@ impl RefreshScope {
     fn polls_status(self) -> bool {
         matches!(self, Self::AllEnabled)
     }
+
+    /// Whether a refresh with no providers to fetch still emits
+    /// `refresh-complete`. Disabling the last enabled provider supersedes the
+    /// running batch, which never emits `refresh-complete` for its
+    /// `refresh-started`; the follow-up full refresh finds no providers, so it
+    /// ends that batch in the UI instead. The 60-second auto-resume probe has
+    /// an empty list whenever auto-resume is off and stays silent.
+    ///
+    /// The event is sent only while `current_generation` still equals the
+    /// generation the refresh read before loading settings. A stale empty
+    /// refresh (the user re-enabled a provider after it read the settings)
+    /// must not end the newer batch's `refresh-started` in the UI.
+    ///
+    /// With no providers enabled, every timer tick and every stale-gated
+    /// flyout open also takes this path, so each one emits
+    /// `refresh-complete` 0/0. Today's listeners only reset busy state or
+    /// re-read data, so this is harmless; a new listener with side effects
+    /// must tolerate repeated 0/0 events.
+    fn reports_empty_refresh(self, expected_generation: u64, current_generation: u64) -> bool {
+        matches!(self, Self::AllEnabled) && expected_generation == current_generation
+    }
 }
 
 /// Account changes supersede the old identity's cache and any in-flight batch.
@@ -183,6 +204,14 @@ async fn do_refresh_providers_with_policy(
             .retire_credential_episodes_except(&enabled_ids);
     }
     if refresh_ids.is_empty() {
+        // Emit under the lock, so a newer batch cannot reserve and start between
+        // the check and the event. A poisoned lock skips the event rather than
+        // risk ending a newer batch.
+        if let Ok(guard) = state.lock()
+            && scope.reports_empty_refresh(expected_generation, guard.provider_refresh_generation)
+        {
+            events::emit_refresh_complete(app, 0, 0);
+        }
         return Ok(ProviderRefreshOutcome::Skipped {
             reason: ProviderRefreshSkipReason::NoEnabledProviders,
         });
@@ -216,13 +245,20 @@ async fn do_refresh_providers_with_policy(
         prune_provider_cache_to_enabled(&mut guard.provider_cache, &inputs.enabled_ids);
     }
 
-    events::emit_refresh_started(
-        app,
-        refresh_ids
-            .iter()
-            .map(|id| id.cli_name().to_string())
-            .collect(),
-    );
+    // A batch superseded before this point never emits `refresh-complete`, so it
+    // must not start the spinner either. Emit under the lock, so an empty refresh
+    // cannot report completion between the check and the event.
+    if let Ok(guard) = state.lock()
+        && is_current_provider_refresh_generation(&guard, generation)
+    {
+        events::emit_refresh_started(
+            app,
+            refresh_ids
+                .iter()
+                .map(|id| id.cli_name().to_string())
+                .collect(),
+        );
+    }
     let enabled_count = refresh_ids.len();
 
     // Non-forced refreshes are automatic (timer, auto-resume, stale-gated launch and
@@ -886,6 +922,18 @@ mod refresh_scope_tests {
     fn only_full_refreshes_poll_status_pages() {
         assert!(RefreshScope::AllEnabled.polls_status());
         assert!(!RefreshScope::AutoResume.polls_status());
+    }
+
+    #[test]
+    fn only_full_refreshes_report_an_empty_provider_list() {
+        assert!(RefreshScope::AllEnabled.reports_empty_refresh(7, 7));
+        assert!(!RefreshScope::AutoResume.reports_empty_refresh(7, 7));
+    }
+
+    #[test]
+    fn a_superseded_empty_refresh_stays_silent() {
+        assert!(!RefreshScope::AllEnabled.reports_empty_refresh(7, 8));
+        assert!(!RefreshScope::AutoResume.reports_empty_refresh(7, 8));
     }
 }
 #[cfg(test)]
