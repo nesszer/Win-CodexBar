@@ -1,9 +1,10 @@
 //! Settings > Menu > "Keep panel height when switching tabs" in the flyout.
 
 use codexbar::settings::Settings;
-use gpui::{TestAppContext, WindowHandle};
+use gpui::{KeyUpEvent, Keystroke, TestAppContext, WindowHandle};
 
-use crate::settings_window::{Pane, SettingsView};
+use super::focus::{focused_label, open_settings_on};
+use crate::settings_window::Pane;
 use crate::{FlyoutMode, Panel, model};
 
 /// Two providers, so Overview is taller than either provider's own tab.
@@ -121,22 +122,25 @@ fn a_change_applies_to_the_open_flyout() {
     assert_eq!(height(window, &mut cx), provider, "turned off");
 }
 
+/// Tab reaches the Menu pane's switch, and Enter turns it on and saves it.
 #[test]
 fn the_menu_switch_saves() {
     let _guard = super::save_lock();
-    let mut cx = super::test_cx();
+    super::test_cx();
     let _restore = Restore(Settings::load());
     save_keep(false);
-    cx.update(|app| crate::install_store(Vec::new(), None, None, app));
-    let window = cx.add_window(|window, cx| SettingsView::new(Pane::Menu, window, cx));
-    cx.run_until_parked();
-    let mut vcx = gpui::VisualTestContext::from_window(window.into(), &cx);
-    assert!(super::a11y::tree_json(&mut vcx).contains("menu-panel-keep-height"));
-    window
-        .update(&mut cx, |view, _, cx| {
-            view.update(cx, |s| s.tray_panel_keep_height = true)
-        })
-        .expect("the settings window stays open");
+    let (_window, mut cx) = open_settings_on(Pane::Menu);
+    let reached = (0..200).any(|_| {
+        cx.simulate_keystrokes("tab");
+        cx.run_until_parked();
+        focused_label(&mut cx).as_deref() == Some("Keep panel height when switching tabs")
+    });
+    assert!(reached, "Tab reaches the switch");
+    // gpui turns Enter into a click on key-up; simulate_keystrokes sends only key-down.
+    cx.simulate_keystrokes("enter");
+    cx.simulate_event(KeyUpEvent {
+        keystroke: Keystroke::parse("enter").expect("a key name"),
+    });
     cx.run_until_parked();
     assert!(Settings::load().tray_panel_keep_height);
 }
