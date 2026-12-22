@@ -191,7 +191,7 @@ try {
         if ($imageBunVersion -ne $bunVersion) {
             $bunZipName = 'bun-windows-x64.zip'
             $bunShaText = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'circleci-pinned-bun.sha256')
-            $expectedBunSha = Get-ExpectedSha256 -ChecksumText $bunShaText -FileName $bunZipName
+            $expectedBunSha = Get-ExpectedSha256 -ChecksumText $bunShaText -FileName "bun-v$bunVersion/$bunZipName"
             $bunZipPath = Join-Path $env:TEMP $bunZipName
             & curl.exe -sSfL -o $bunZipPath "https://github.com/oven-sh/bun/releases/download/bun-v$bunVersion/$bunZipName"
             if ($LASTEXITCODE -ne 0) { throw "downloading Bun zip exited with code $LASTEXITCODE" }

@@ -39,6 +39,33 @@ function indentOf(line) {
   return line.match(/^\s*/)[0].length;
 }
 
+// Value of a one-line YAML scalar: quotes removed, trailing comment dropped.
+function yamlScalar(raw) {
+  const text = raw.trim();
+  const quoted = text.match(/^(["'])(.*?)\1\s*(?:\s#.*)?$/);
+  return quoted ? quoted[2] : text.replace(/(^|\s+)#.*$/, "");
+}
+
+// Splits a workflow into its jobs, because each job runs on its own machine.
+function workflowJobs(lines) {
+  const jobsLine = lines.findIndex((line) => /^jobs:\s*(#.*)?$/.test(line));
+  if (jobsLine === -1) return [];
+  const jobs = [];
+  let jobIndent = null;
+  for (const line of lines.slice(jobsLine + 1)) {
+    if (line.trim() === "" || isCommentLine(line)) continue;
+    const indent = indentOf(line);
+    if (indent === 0) break;
+    jobIndent ??= indent;
+    if (indent === jobIndent) {
+      jobs.push({ name: line.trim().replace(/:.*$/, ""), lines: [] });
+    } else {
+      jobs.at(-1).lines.push(line);
+    }
+  }
+  return jobs;
+}
+
 function listWorkflowFiles(root) {
   const dir = path.join(root, ".github", "workflows");
   if (!existsSync(dir)) return [];
@@ -87,6 +114,14 @@ function checkBunVersion(root, violations) {
   const atLeast = major > 1 || (major === 1 && (minor > 5 || (minor === 5 && patch >= 0)));
   if (!atLeast) {
     violations.push(`[a] ${rel}: version ${text.trim()} must be >= 1.5.0`);
+  }
+  // PR checks never download the Windows zip, so catch a stale checksum here.
+  const shaRel = "scripts/circleci-pinned-bun.sha256";
+  const shaFull = path.join(root, shaRel);
+  const entry = `bun-v${text.trim()}/bun-windows-x64.zip`;
+  const pinned = existsSync(shaFull) ? splitLines(readText(shaFull)) : [];
+  if (!pinned.some((line) => /^[0-9a-f]{64}\s/.test(line) && line.slice(64).trim() === entry)) {
+    violations.push(`[a] ${shaRel}: needs a SHA-256 entry for ${entry}`);
   }
 }
 
@@ -242,18 +277,11 @@ function checkSetupBunVersions(root, violations) {
         const line = lines[j];
         if (isCommentLine(line)) continue;
         const trimmed = line.trim();
-        if (/^bun-version-file:\s*(['"]?)\.bun-version\1\s*$/.test(trimmed)) {
-          hasVersionFile = true;
-        }
+        const fileMatch = trimmed.match(/^bun-version-file:\s*(.+)$/);
+        if (fileMatch && yamlScalar(fileMatch[1]) === ".bun-version") hasVersionFile = true;
         const versionMatch = trimmed.match(/^bun-version:\s*(.+)$/);
         if (versionMatch) {
-          let value = versionMatch[1].trim();
-          if (
-            (value.startsWith('"') && value.endsWith('"')) ||
-            (value.startsWith("'") && value.endsWith("'"))
-          ) {
-            value = value.slice(1, -1);
-          }
+          const value = yamlScalar(versionMatch[1]);
           if (/^\d+\.\d+\.\d+$/.test(value)) {
             hasExactVersion = true;
           } else {
@@ -277,23 +305,23 @@ function checkSetupBunVersions(root, violations) {
 function checkWorkflowsRunningLint(root, violations) {
   for (const full of listWorkflowFiles(root)) {
     const rel = toPosix(path.relative(root, full));
-    const lines = splitLines(readText(full));
-    let runsFrontendLint = false;
-    let hasSetupBun = false;
-    for (const line of lines) {
-      if (isCommentLine(line)) continue;
-      if (/uses:\s*['"]?oven-sh\/setup-bun@/.test(line)) hasSetupBun = true;
-      if (
-        /\bpnpm(\.cmd)?(\s+(--dir|-C|--filter|-F)(\s+|=)\S+|\s+-\S+)*\s+(run\s+)?lint(?![\w:.-])/.test(line) ||
-        /\bbun(\.exe)?\s+lint\b/.test(line) ||
-        (line.includes("local-check.ps1") &&
-          !/-Slice\s+['"]?ci-(rust-checks|tests-a|tests-b)\b/.test(line))
-      ) {
-        runsFrontendLint = true;
+    for (const job of workflowJobs(splitLines(readText(full)))) {
+      let runsFrontendLint = false;
+      let hasSetupBun = false;
+      for (const line of job.lines) {
+        if (/uses:\s*['"]?oven-sh\/setup-bun@/.test(line)) hasSetupBun = true;
+        if (
+          /\bpnpm(\.cmd)?(\s+(--dir|-C|--filter|-F)(\s+|=)\S+|\s+-\S+)*\s+(run\s+)?lint(?![\w:.-])/.test(line) ||
+          /\bbun(\.exe)?\s+lint\b/.test(line) ||
+          (line.includes("local-check.ps1") &&
+            !/-Slice\s+['"]?ci-(rust-checks|tests-a|tests-b)\b/.test(line))
+        ) {
+          runsFrontendLint = true;
+        }
       }
-    }
-    if (runsFrontendLint && !hasSetupBun) {
-      violations.push(`[f] ${rel}: workflow runs frontend lint without oven-sh/setup-bun`);
+      if (runsFrontendLint && !hasSetupBun) {
+        violations.push(`[f] ${rel}: job ${job.name} runs frontend lint without oven-sh/setup-bun`);
+      }
     }
   }
 }

@@ -49,6 +49,7 @@ function goodWorkflow() {
 function check(overrides = {}) {
   const defaults = {
     ".bun-version": "1.5.0\n",
+    "scripts/circleci-pinned-bun.sha256": "a".repeat(64) + "  bun-v1.5.0/bun-windows-x64.zip\n",
     "apps/desktop-tauri/package.json": goodPackageJson(),
     ".github/workflows/frontend-check.yml": goodWorkflow(),
   };
@@ -196,6 +197,39 @@ test("[f] pnpm lint without run, with a directory option, needs setup-bun", () =
       "f",
     );
   }
+});
+
+test("[a] a new Bun pin without its Windows checksum fails", () => {
+  assertRule({ ".bun-version": "1.5.1\n" }, "a");
+  assertRule({ "scripts/circleci-pinned-bun.sha256": null }, "a");
+});
+
+test("[e] inline comments after pinned Bun inputs are accepted", () => {
+  for (const input of [
+    "bun-version-file: .bun-version # shared pin",
+    'bun-version-file: ".bun-version" # shared pin',
+    'bun-version: "1.5.0" # shared pin',
+    "bun-version: 1.5.0 # shared pin",
+  ]) {
+    assert.deepEqual(check({ ".github/workflows/frontend-check.yml": workflowWith("          " + input) }), [], input);
+  }
+});
+
+test("[e] a comment does not hide an unpinned version", () => {
+  for (const input of ["bun-version: latest # 1.5.0", 'bun-version: "1.5.0 # x"']) {
+    assertRule({ ".github/workflows/frontend-check.yml": workflowWith("          " + input) }, "e");
+  }
+});
+
+test("[f] setup-bun in another job does not cover the lint job", () => {
+  const lintJob = [
+    "  lint:",
+    "    runs-on: ubuntu-latest",
+    "    steps:",
+    "      - run: pnpm --dir apps/desktop-tauri run lint",
+    "",
+  ].join("\n");
+  assertRule({ ".github/workflows/frontend-check.yml": goodWorkflow() + lintJob }, "f");
 });
 
 test("real repo passes the contract", () => {
