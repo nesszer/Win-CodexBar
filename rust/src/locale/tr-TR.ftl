@@ -789,6 +789,7 @@ OverviewLayoutLabel = Genel bakış düzeni
 OverviewLayoutHelper = Genel bakışta ne kadar bilgi gösterileceğini seçin.
 OverviewLayoutDetailed = Ayrıntılı
 OverviewLayoutCompact = Kompakt
+OverviewLayoutMinimal = Minimal
 EnableAnimationsLabel = Animasyonları etkinleştir
 EnableAnimationsHelper = Yumuşak geçişler ve hareketli ilerleme çubukları.
 UpdateChannelStableOption = Kararlı

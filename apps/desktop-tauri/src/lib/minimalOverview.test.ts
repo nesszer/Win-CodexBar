@@ -1,0 +1,154 @@
+import { describe, expect, it } from "vitest";
+import { makeRateWindow, makeUsageSnapshot } from "../test/fixtures";
+import { fromFtl } from "../test/localeHarness";
+import type { ProviderUsageSnapshot } from "../types/bridge";
+import {
+  type MinimalOverviewOptions,
+  minimalOverviewRows,
+  minimalOverviewWindow,
+  resetProximity,
+} from "./minimalOverview";
+import { WEEK_MINUTES } from "./metricRowModel";
+import type { OverviewEntry } from "./overviewAccountRows";
+
+const NOW = Date.parse("2026-12-21T16:00:00Z");
+const HOUR = 3_600_000;
+const en = fromFtl("en-US.ftl");
+
+function weekly(usedPercent: number, resetsInHours: number | null) {
+  return makeRateWindow(usedPercent, {
+    windowMinutes: WEEK_MINUTES,
+    resetsAt: resetsInHours === null ? null : new Date(NOW + resetsInHours * HOUR).toISOString(),
+  });
+}
+
+function entry(
+  id: string,
+  overrides: Partial<ProviderUsageSnapshot> = {},
+  accountId: string | null = null,
+): OverviewEntry {
+  return {
+    key: accountId === null ? id : `${id}/${accountId}`,
+    provider: makeUsageSnapshot(id, overrides),
+    accountId,
+  };
+}
+
+function rows(entries: OverviewEntry[], options: Partial<MinimalOverviewOptions> = {}) {
+  return minimalOverviewRows(
+    entries,
+    {
+      showAsUsed: false,
+      resetTimeRelative: true,
+      hidePersonalInfo: false,
+      providerMetrics: {},
+      now: NOW,
+      ...options,
+    },
+    en,
+  );
+}
+
+describe("resetProximity", () => {
+  it.each([
+    [1, "within24h"],
+    [24 * HOUR, "within24h"],
+    [24 * HOUR + 1, "within48h"],
+    [48 * HOUR, "within48h"],
+    [48 * HOUR + 1, "later"],
+    [0, "unknown"],
+    [-1, "unknown"],
+    [Number.NaN, "unknown"],
+  ])("puts a reset %d ms away in %s", (offset, expected) => {
+    expect(resetProximity(NOW + offset, NOW)).toBe(expected);
+  });
+});
+
+describe("minimalOverviewWindow", () => {
+  const session = makeRateWindow(90, { windowMinutes: 300 });
+  const week = weekly(10, 50);
+  const lanes = { primary: session, secondary: week, selectedMetric: session };
+
+  it("shows the weekly quota on Automatic", () => {
+    expect(minimalOverviewWindow(entry("codex", lanes), "automatic")).toBe(week);
+  });
+
+  it("falls back to the backend's Automatic pick without a weekly quota", () => {
+    const monthly = makeRateWindow(40, { windowMinutes: 43_200 });
+    const cursor = entry("cursor", { secondary: monthly, selectedMetric: monthly });
+    expect(minimalOverviewWindow(cursor, "automatic")).toBe(monthly);
+  });
+
+  it("follows a metric the user chose", () => {
+    expect(minimalOverviewWindow(entry("codex", lanes), "session")).toBe(session);
+    const extra = makeRateWindow(5);
+    expect(
+      minimalOverviewWindow(entry("codex", { ...lanes, selectedMetric: extra }), "extra:spark"),
+    ).toBe(extra);
+  });
+
+  it("uses an account row's own weekly quota unless Session is chosen", () => {
+    const row = entry("codex", lanes, "work");
+    expect(minimalOverviewWindow(row, "weekly")).toBe(week);
+    expect(minimalOverviewWindow(row, "session")).toBe(session);
+  });
+});
+
+describe("minimalOverviewRows", () => {
+  it("sorts by the next reset and keeps the order of unknown ones at the end", () => {
+    const result = rows([
+      entry("none-a"),
+      entry("later", { secondary: weekly(0, 90) }),
+      entry("passed", { secondary: weekly(55, -1) }),
+      entry("next", { secondary: weekly(15, 48) }),
+      entry("soon", { secondary: weekly(20, 24) }),
+    ]);
+    expect(result.map((row) => [row.key, row.value, row.reset, row.proximity])).toEqual([
+      ["soon", "80%", "1d", "within24h"],
+      ["next", "85%", "2d", "within48h"],
+      ["later", "100%", "3d 18h", "later"],
+      ["none-a", "100%", "—", "unknown"],
+      ["passed", "—", "—", "unknown"],
+    ]);
+  });
+
+  it("follows show-as-used and describes the whole row", () => {
+    const [row] = rows([entry("codex", { displayName: "Codex", secondary: weekly(20, 24) })], {
+      showAsUsed: true,
+    });
+    expect(row.value).toBe("20%");
+    expect(row.description).toBe("Codex, 20% used, Resets in 1d");
+  });
+
+  it("marks estimates and shows a balance in place of a percent", () => {
+    const result = rows([
+      entry("estimated", { quotaEstimated: true, secondary: weekly(20, 24) }),
+      entry("balance", { balanceText: "$4.20" }),
+    ]);
+    expect(result.map((row) => row.value)).toEqual(["~80%", "$4.20"]);
+  });
+
+  it("shows no reading for a failed provider and hides emails in its error", () => {
+    const failed = entry("codex", {
+      displayName: "Codex",
+      secondary: weekly(20, 24),
+      error: "Sign in again as user@example.com",
+    });
+    expect(rows([failed])[0]).toMatchObject({
+      value: "—",
+      proximity: "unknown",
+      description: "Codex, Sign in again as user@example.com",
+    });
+    expect(rows([failed], { hidePersonalInfo: true })[0].description).not.toContain("@");
+  });
+
+  it("keeps the last reading after a failed refresh", () => {
+    const retained = entry("codex", { secondary: weekly(20, 24), quotaRefreshFailed: true });
+    expect(rows([retained])[0]).toMatchObject({ value: "80%", proximity: "within24h" });
+  });
+
+  it("names the account on an account row", () => {
+    const row = entry("codex", { displayName: "Codex", accountEmail: "Account 1" }, "work");
+    expect(rows([row])[0]).toMatchObject({ key: "codex/work", name: "Codex · Account 1" });
+  });
+});

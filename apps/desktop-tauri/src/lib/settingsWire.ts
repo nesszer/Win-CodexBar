@@ -60,7 +60,11 @@ export const isMenuBarDisplayMode = allowList<MenuBarDisplayMode>({
   compact: true,
   detailed: true,
 });
-export const isOverviewLayout = allowList<OverviewLayout>({ detailed: true, compact: true });
+export const isOverviewLayout = allowList<OverviewLayout>({
+  detailed: true,
+  compact: true,
+  minimal: true,
+});
 export const isUpdateChannel = allowList<UpdateChannel>({ stable: true, beta: true });
 export const isLanguage = allowList<Language>({
   english: true,

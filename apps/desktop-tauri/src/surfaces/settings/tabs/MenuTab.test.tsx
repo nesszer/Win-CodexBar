@@ -165,6 +165,8 @@ describe("MenuTab Content section", () => {
     const { set } = renderTab();
     fireEvent.change(select("OverviewLayoutLabel"), { target: { value: "compact" } });
     expect(set).toHaveBeenCalledWith({ overviewLayout: "compact" });
+    fireEvent.change(select("OverviewLayoutLabel"), { target: { value: "minimal" } });
+    expect(set).toHaveBeenCalledWith({ overviewLayout: "minimal" });
     fireEvent.click(screen.getByRole("checkbox", { name: "ShowAllTokenAccountsLabel" }));
     expect(set).toHaveBeenCalledWith({ showAllTokenAccountsInMenu: true });
   });

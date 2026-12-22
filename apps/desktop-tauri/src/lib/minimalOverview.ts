@@ -1,0 +1,126 @@
+import { weeklyLane } from "../components/providerGridUtils";
+import type { LocaleKey } from "../i18n/keys";
+import type { MetricPreference, RateWindowSnapshot } from "../types/bridge";
+import { metricResetShortText, metricResetText, quotaPercentText } from "./metricRowModel";
+import type { OverviewEntry } from "./overviewAccountRows";
+import { hideEmailsInText } from "./personalInfo";
+import { localizeProviderText } from "./providerText";
+
+type Translate = (key: LocaleKey) => string;
+
+const HOUR_MS = 60 * 60 * 1000;
+
+/** Shown for a value the provider did not report. */
+const NO_VALUE = "—";
+
+/** How close a reset is. It colors the row's dot and says nothing about usage. */
+export type ResetProximity = "within24h" | "within48h" | "later" | "unknown";
+
+export interface MinimalOverviewRow {
+  key: string;
+  providerId: string;
+  name: string;
+  /** Percent or balance on its own, for example "80%". */
+  value: string;
+  /** Reset time without its "Resets" wording, for example "Sun 2:10 PM". */
+  reset: string;
+  proximity: ResetProximity;
+  /** The whole row as a sentence, for the tooltip and screen readers. */
+  description: string;
+}
+
+export interface MinimalOverviewOptions {
+  showAsUsed: boolean;
+  resetTimeRelative: boolean;
+  hidePersonalInfo: boolean;
+  providerMetrics: Readonly<Record<string, MetricPreference>>;
+  now: number;
+}
+
+export function resetProximity(resetsAt: number, now: number): ResetProximity {
+  const remaining = resetsAt - now;
+  if (!(remaining > 0)) return "unknown";
+  if (remaining <= 24 * HOUR_MS) return "within24h";
+  return remaining <= 48 * HOUR_MS ? "within48h" : "later";
+}
+
+/**
+ * The one quota a row shows. A metric chosen in the provider's settings wins,
+ * as resolved by the backend (`selectedMetric`). Automatic means the weekly
+ * quota here, because this layout is for planning around resets, and falls back
+ * to the backend's Automatic pick for providers without one. Account rows carry
+ * only their primary lane as `selectedMetric`, so they use the weekly rule for
+ * every choice but Session.
+ */
+export function minimalOverviewWindow(
+  { provider, accountId }: OverviewEntry,
+  metric: MetricPreference,
+): RateWindowSnapshot {
+  const prefersWeekly = metric === "automatic" || (accountId !== null && metric !== "session");
+  const weekly = prefersWeekly ? weeklyLane(provider) : null;
+  return weekly && !weekly.isInformational ? weekly : provider.selectedMetric;
+}
+
+/** One row per Overview entry, soonest reset first; unknown resets keep their order at the end. */
+export function minimalOverviewRows(
+  entries: readonly OverviewEntry[],
+  options: MinimalOverviewOptions,
+  t: Translate,
+): MinimalOverviewRow[] {
+  return entries
+    .map((entry) => {
+      const { provider } = entry;
+      const metric = options.providerMetrics[provider.providerId] ?? "automatic";
+      return minimalOverviewRow(entry, minimalOverviewWindow(entry, metric), options, t);
+    })
+    .sort((a, b) => a.sortKey - b.sortKey)
+    .map(({ row }) => row);
+}
+
+function minimalOverviewRow(
+  { key, provider, accountId }: OverviewEntry,
+  window: RateWindowSnapshot,
+  { showAsUsed, resetTimeRelative, hidePersonalInfo, now }: MinimalOverviewOptions,
+  t: Translate,
+): { row: MinimalOverviewRow; sortKey: number } {
+  const resetsAt = window.resetsAt ? Date.parse(window.resetsAt) : Number.NaN;
+  // A passed reset means the reading is from the previous window.
+  const isStale = resetsAt <= now;
+  const error = provider.quotaRefreshFailed ? null : provider.error;
+  const failed = error !== null;
+  const measured = !failed && !isStale && !window.isInformational && !window.isPlaceholder;
+  const balance = failed ? null : localizeProviderText(provider.balanceText?.trim(), t) || null;
+  const proximity = measured ? resetProximity(resetsAt, now) : "unknown";
+
+  const percent = measured ? quotaPercentText(window, showAsUsed) : null;
+  const estimate = provider.quotaEstimated ? "~" : "";
+  const value = balance ?? (percent === null ? NO_VALUE : `${estimate}${percent}`);
+  const spokenValue =
+    balance ??
+    (percent === null
+      ? null
+      : `${estimate}${percent} ${t(showAsUsed ? "PanelUsedSuffix" : "PanelLeftSuffix")}`);
+
+  // An account row's label is already safe to show when personal info is hidden.
+  const account = accountId === null ? null : provider.accountEmail;
+  const name = account ? `${provider.displayName} · ${account}` : provider.displayName;
+  const details = failed
+    ? [localizeProviderText(hidePersonalInfo ? hideEmailsInText(error) : error, t)]
+    : [spokenValue, measured ? metricResetText(window, resetTimeRelative, now, t) : null];
+
+  return {
+    row: {
+      key,
+      providerId: provider.providerId,
+      name,
+      value,
+      reset:
+        proximity === "unknown"
+          ? NO_VALUE
+          : metricResetShortText(resetsAt, resetTimeRelative, now, t),
+      proximity,
+      description: [name, ...details].filter(Boolean).join(", "),
+    },
+    sortKey: proximity === "unknown" ? Number.MAX_SAFE_INTEGER : resetsAt,
+  };
+}

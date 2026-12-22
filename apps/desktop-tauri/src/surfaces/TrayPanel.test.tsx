@@ -1121,6 +1121,45 @@ describe("TrayPanel provider grid", () => {
     expect(container.querySelectorAll(".menu-metric")).toHaveLength(3);
   });
 
+  it("shows one line per provider in minimal Overview, soonest reset first", async () => {
+    const ids = ["codex", "claude"];
+    const snapshots = ids.map((id, index) => {
+      const snapshot = providerWithThreeQuotaWindows(id, id);
+      snapshot.secondary = {
+        ...rateWindow(35),
+        windowMinutes: 10_080,
+        resetsAt: new Date(Date.now() + (5 - index * 4) * 86_400_000).toISOString(),
+      };
+      return snapshot;
+    });
+    const { container } = renderTrayPanel(
+      snapshots,
+      { overviewLayout: "minimal", enabledProviders: ids, providerOrder: ids },
+      overviewCatalog(2),
+    );
+
+    await waitFor(() => {
+      expect(container.querySelectorAll(".minimal-overview__row")).toHaveLength(2);
+    });
+    const names = () =>
+      Array.from(container.querySelectorAll(".minimal-overview__name"), (node) => node.textContent);
+    expect(names()).toEqual(["claude", "codex"]);
+    expect(container.querySelector(".provider-grid")).toBeNull();
+    expect(container.querySelector(".menu-stack")).toBeNull();
+    expect(container.querySelector(".menu-surface__footer--inline")).not.toBeNull();
+    expect(container.querySelectorAll(".menu-surface__footer-row")).toHaveLength(2);
+    expect(container.querySelectorAll(".panel-resize-handle")).toHaveLength(2);
+
+    // A line opens the provider's card, and "All providers" leads back.
+    fireEvent.click(container.querySelector(".minimal-overview__row")!);
+    await waitFor(() => {
+      expect(container.querySelector(".card-header__name")?.textContent).toBe("claude");
+    });
+    expect(container.querySelector(".menu-surface__footer--inline")).toBeNull();
+    fireEvent.click(container.querySelector(".provider-grid__item")!);
+    await waitFor(() => expect(names()).toEqual(["claude", "codex"]));
+  });
+
   it("shows the first six providers on Overview when none are chosen", async () => {
     const providers = TEST_PROVIDER_CATALOG.slice(0, 8).map(([id, displayName], index) =>
       provider(id, displayName, (index * 7) % 100),

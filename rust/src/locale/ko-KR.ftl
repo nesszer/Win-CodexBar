@@ -817,6 +817,7 @@ OverviewLayoutLabel = Overview 레이아웃
 OverviewLayoutHelper = Overview에 표시되는 정보의 양을 선택합니다.
 OverviewLayoutDetailed = 자세히
 OverviewLayoutCompact = 컴팩트
+OverviewLayoutMinimal = 최소
 EnableAnimationsLabel = 애니메이션 활성화
 EnableAnimationsHelper = 부드러운 전환 효과 및 애니메이션 진행 표시줄을 사용합니다.
 UpdateChannelStableOption = 안정(Stable)

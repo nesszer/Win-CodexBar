@@ -753,6 +753,7 @@ OverviewLayoutLabel = Layout de visão geral
 OverviewLayoutHelper = Escolha a quantidade de informações que a Visão geral mostra.
 OverviewLayoutDetailed = Detalhado
 OverviewLayoutCompact = Compacto
+OverviewLayoutMinimal = Mínimo
 ShowAllTokenAccountsLabel = Mostrar todas as contas de token
 ShowAllTokenAccountsHelper = Liste todas as contas de token nos menus do provedor em vez de recolhê-las.
 EnableAnimationsLabel = Habilitar animações

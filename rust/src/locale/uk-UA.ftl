@@ -787,6 +787,7 @@ OverviewLayoutLabel = Вигляд огляду
 OverviewLayoutHelper = Виберіть, скільки інформації показує «Огляд».
 OverviewLayoutDetailed = Докладно
 OverviewLayoutCompact = Компактно
+OverviewLayoutMinimal = Мінімально
 ShowAllTokenAccountsLabel = Показувати всі облікові записи з токенами
 ShowAllTokenAccountsHelper = Показувати в меню провайдерів усі облікові записи з токенами, не згортаючи їх.
 EnableAnimationsLabel = Увімкнути анімацію

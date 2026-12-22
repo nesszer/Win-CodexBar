@@ -743,6 +743,7 @@ OverviewLayoutLabel = Overview レイアウト
 OverviewLayoutHelper = Overview に表示する情報量を選択します。
 OverviewLayoutDetailed = 詳細
 OverviewLayoutCompact = コンパクト
+OverviewLayoutMinimal = 最小
 EnableAnimationsLabel = アニメーションを有効化
 EnableAnimationsHelper = スムーズなトランジションとプログレスバーのアニメーション。
 UpdateChannelStableOption = 安定版

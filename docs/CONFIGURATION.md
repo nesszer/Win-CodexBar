@@ -229,7 +229,7 @@ These controls set the tray panel and the float bar.
 | Panel scale | `tray_scale_percent` (100 to 200, step 5) | 100 |
 | Panel look | `tray_panel_style` (`modern` or `classic`) | `modern` |
 | Panel width | `tray_panel_width` (280 to 560 logical px at 100 % scale; drag a panel edge to change it, double-click the edge to reset) | 310 |
-| Overview layout | `overview_layout` (`detailed`, `compact`) | `detailed` |
+| Overview layout | `overview_layout` (`detailed`, `compact`, `minimal`) | `detailed` |
 | Show all token accounts | `show_all_token_accounts_in_menu` | off |
 | Stay awake | `stay_awake_enabled` | off |
 | Agent sessions | `agent_sessions_enabled` | off |
@@ -237,6 +237,8 @@ These controls set the tray panel and the float bar.
 | SSH hosts for agent sessions | `agent_session_ssh_hosts` (comma-separated) | none |
 | Cost summary | `cost_summary_display_style` (`compact`, `detailed`, `hidden`) | `compact` |
 | Cost reporting period | `cost_reporting_period` | `rolling:30` |
+
+The `minimal` Overview layout shows one line per Overview provider, soonest reset first: the percent, the reset time, and a dot for how close the reset is (red within 24 hours, amber within 48 hours, green later, gray when unknown). A provider's own metric choice picks the quota; Automatic shows the weekly quota, or the usual Automatic pick when there is none. Click a line for the provider's card. Refresh stays on `Ctrl+R`. The GPUI preview shows `minimal` as `compact` for now.
 
 Workday ticks are disabled while Work days is Automatic. SSH hosts are disabled while agent sessions are off or local-only is on.
 

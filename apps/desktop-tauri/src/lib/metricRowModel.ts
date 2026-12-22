@@ -131,9 +131,19 @@ function roundHalfEven(value: number): number {
   return Math.abs(value % 1) === 0.5 && rounded % 2 !== 0 ? rounded - 1 : rounded;
 }
 
-function percentLabel(percent: number, suffix: string): string {
-  if (percent > 0 && percent < 1) return `<1% ${suffix}`;
-  return `${roundHalfEven(percent)}% ${suffix}`;
+function percentText(percent: number): string {
+  return percent > 0 && percent < 1 ? "<1%" : `${roundHalfEven(percent)}%`;
+}
+
+/** The used or remaining share of a window, by the "show as used" setting. */
+function shownPercent(snap: RateWindowSnapshot, showAsUsed: boolean): number {
+  const used = Number.isFinite(snap.usedPercent) ? Math.max(0, snap.usedPercent) : 0;
+  return clampPercent(showAsUsed ? used : 100 - used);
+}
+
+/** A window's percent as the card rounds it, without the "used" or "left" suffix. */
+export function quotaPercentText(snap: RateWindowSnapshot, showAsUsed: boolean): string {
+  return percentText(shownPercent(snap, showAsUsed));
 }
 
 function countdownParts(seconds: number) {
@@ -210,6 +220,28 @@ export function metricResetText(
     return fill(t("ResetsAtLabel"), absoluteResetDescription(new Date(target), new Date(now), t));
   }
   return formatCountdown((target - now) / 1000, RESET_KEYS, t) ?? t("ProviderTextResetsNow");
+}
+
+/**
+ * A future reset without the "Resets" wording, for one-line layouts: a bare
+ * countdown, or the weekday and time, or the date once it is a week or more away.
+ */
+export function metricResetShortText(
+  target: number,
+  relative: boolean,
+  now: number,
+  t: Translate,
+): string {
+  if (relative) {
+    return formatCountdown((target - now) / 1000, DURATION_KEYS, t) ?? t("ProviderTextResetsNow");
+  }
+  const withinWeek = target - now < WEEK_MINUTES * 60_000;
+  return new Intl.DateTimeFormat(
+    intlLocale(t),
+    withinWeek
+      ? { weekday: "short", hour: "numeric", minute: "2-digit" }
+      : { month: "short", day: "numeric" },
+  ).format(target);
 }
 
 function paceKind(lane: MetricLane, windowMinutes: number | null, resetWindow: boolean): PaceKind | null {
@@ -350,8 +382,7 @@ function renderedFillPercent(percent: number): number {
 
 export function metricRowPresentation(input: MetricRowInput, t: Translate): MetricRowPresentation {
   const { snap, showAsUsed } = input;
-  const used = Number.isFinite(snap.usedPercent) ? Math.max(0, snap.usedPercent) : 0;
-  const shown = clampPercent(showAsUsed ? used : 100 - used);
+  const shown = shownPercent(snap, showAsUsed);
   const resetTarget = snap.resetsAt ? Date.parse(snap.resetsAt) : Number.NaN;
   const replacesPercent =
     input.showResetWhenExhausted && snap.isExhausted && resetTarget > input.now && input.resetText !== null;
@@ -374,7 +405,7 @@ export function metricRowPresentation(input: MetricRowInput, t: Translate): Metr
   return {
     percentText: replacesPercent
       ? null
-      : percentLabel(shown, t(showAsUsed ? "PanelUsedSuffix" : "PanelLeftSuffix")),
+      : `${percentText(shown)} ${t(showAsUsed ? "PanelUsedSuffix" : "PanelLeftSuffix")}`,
     resetText: input.compact && !replacesPercent ? null : input.resetText,
     metaText: metaParts.length > 0 ? metaParts.join(" · ") : null,
     bar: {
